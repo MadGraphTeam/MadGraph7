@@ -5,6 +5,13 @@
 
 using namespace madspace;
 
+namespace {
+
+// maximum number of subprocess rows shown in the pretty training box
+constexpr std::size_t max_pretty_subproc_rows = 10;
+
+} // namespace
+
 MadnisTraining::MadnisTraining(
     ContextPtr generator_context,
     ContextPtr optimizer_context,
@@ -12,7 +19,8 @@ MadnisTraining::MadnisTraining(
     const std::vector<std::shared_ptr<Integrand>>& integrands,
     const std::optional<ChannelWeightNetwork>& cwnet,
     std::optional<std::uint64_t> seed,
-    std::size_t channel_index_offset
+    std::size_t channel_index_offset,
+    const nested_vector2<std::size_t>& channel_resonances
 ) :
     _generator_context(generator_context),
     _optimizer_context(optimizer_context),
@@ -21,6 +29,10 @@ MadnisTraining::MadnisTraining(
     _cwnet(cwnet),
     _seed(seed),
     _channel_index_offset(channel_index_offset) {
+    // without buffered steps, the buffer would be allocated and filled for nothing
+    if (_config.buffered_steps_fraction <= 0.) {
+        _config.buffer_capacity = 0;
+    }
     for (std::size_t index = 0;
          auto [integrand, channel] : zip(integrands, _channels)) {
         channel.index = index;
@@ -50,6 +62,20 @@ MadnisTraining::MadnisTraining(
                 _active_flavors_count.resize(flav_index + 1);
             }
             ++_active_flavors_count.at(flav_index);
+        }
+        if (channel_resonances.size() > 0) {
+            if (channel_resonances.size() != integrands.size()) {
+                throw std::invalid_argument(
+                    "channel_resonances needs one entry per integrand"
+                );
+            }
+            channel.resonances = channel_resonances.at(index);
+            for (std::size_t res_index : channel.resonances) {
+                if (_active_resonances_count.size() <= res_index) {
+                    _active_resonances_count.resize(res_index + 1);
+                }
+                ++_active_resonances_count.at(res_index);
+            }
         }
         ++index;
     }
@@ -506,7 +532,12 @@ void MadnisTraining::start_single_job(
     // buffer content depend on thread scheduling
     bool store_buffer = _batch_index >= _config.buffer_skip_batches;
     _generator_context->thread_pool().submit(
-        [this, channel_index, global_channel_index, batch_size, job_id, store_buffer,
+        [this,
+         channel_index,
+         global_channel_index,
+         batch_size,
+         job_id,
+         store_buffer,
          &job]() {
             auto& channel = _channels.at(channel_index);
             if (_seed) {
@@ -899,15 +930,31 @@ void MadnisTraining::drop_channels(std::size_t batch) {
                     active_flavors.begin(),
                     active_flavors.end(),
                     [&](std::size_t flav_index) {
-                        return _active_flavors_count.at(flav_index) == 0;
+                        // the count includes this channel
+                        return _active_flavors_count.at(flav_index) <= 1;
                     }
                 )) {
                 // a flavor of this channel has no other channel to fall back to
                 continue;
             }
-            for (std::size_t flav_index : active_flavors) {
+        }
+        // a resonance of this channel has no other channel to map it
+        if (std::any_of(
+                channel.resonances.begin(),
+                channel.resonances.end(),
+                [&](std::size_t res_index) {
+                    return _active_resonances_count.at(res_index) <= 1;
+                }
+            )) {
+            continue;
+        }
+        if (_active_flavors_count.size() > 0) {
+            for (std::size_t flav_index : channel.integrand->active_flavors()) {
                 --_active_flavors_count.at(flav_index);
             }
+        }
+        for (std::size_t res_index : channel.resonances) {
+            --_active_resonances_count.at(res_index);
         }
 
         for (me_int_t index : channel.integrand->channel_indices()) {
@@ -997,7 +1044,8 @@ void MultiMadnisTraining::train() {
             args.integrands,
             args.cwnet,
             _seed,
-            channel_index_offset
+            channel_index_offset,
+            args.channel_resonances
         );
         for (std::size_t batch_index = 0; batch_index < subproc.config().batches;
              ++batch_index) {
@@ -1022,8 +1070,10 @@ void MultiMadnisTraining::print_progress_init() {
     }
 
     if (_training_args.size() > 1) {
-        _pretty_box_lower =
-            PrettyBox("Subprocesses", _training_args.size() + 1, {12, 12, 12, 0});
+        std::size_t row_count =
+            std::min(_training_args.size(), max_pretty_subproc_rows);
+        _pretty_subproc_rows.assign(_training_args.size(), std::vector<std::string>(4));
+        _pretty_box_lower = PrettyBox("Subprocesses", row_count + 1, {12, 12, 12, 0});
         _pretty_box_lower.set_row(0, {"Subprocess", "Loss", "Channels", "Batch"});
         _pretty_box_upper =
             PrettyBox("MadNIS training", 2, {18, 0}, _pretty_box_lower.line_count());
@@ -1113,8 +1163,8 @@ void MultiMadnisTraining::print_progress_update(
             );
             _pretty_box_upper.print_update();
         } else {
-            // Weight each subprocess's contribution to the global progress bar by its
-            // own batch count, since subprocesses no longer share a single batch count.
+            // weight each subprocess's share of the global progress bar by its batch
+            // count
             std::size_t total_batches = 0;
             std::size_t batches_before = 0;
             for (std::size_t i = 0; i < subproc_count; ++i) {
@@ -1147,13 +1197,21 @@ void MultiMadnisTraining::print_progress_update(
             _pretty_box_upper.set_column(
                 1, {std::format("{:<15} {}", subproc_str, progress_bar_all), time_str}
             );
-            _pretty_box_lower.set_row(
-                subproc_index + 1,
-                {std::format("{}", subproc_index),
-                 std::format("{:>.4f}", loss),
-                 std::format("{}", chan_count),
-                 std::format("{:<15} {}", batch_str, progress_bar)}
-            );
+            _pretty_subproc_rows.at(subproc_index) = {
+                std::format("{}", subproc_index),
+                std::format("{:>.4f}", loss),
+                std::format("{}", chan_count),
+                std::format("{:<15} {}", batch_str, progress_bar)
+            };
+            // scroll so that the last rows up to the current subprocess are shown
+            std::size_t row_count = std::min(subproc_count, max_pretty_subproc_rows);
+            std::size_t first_row =
+                subproc_index + 1 > row_count ? subproc_index + 1 - row_count : 0;
+            for (std::size_t row = 0; row < row_count; ++row) {
+                _pretty_box_lower.set_row(
+                    row + 1, _pretty_subproc_rows.at(first_row + row)
+                );
+            }
             _pretty_box_upper.print_update();
             _pretty_box_lower.print_update();
         }

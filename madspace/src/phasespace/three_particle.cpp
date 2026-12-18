@@ -137,8 +137,7 @@ TwoToThreeParticleScattering::TwoToThreeParticleScattering(
     _p12_condition(p12_condition),
     _incoming_recoil(incoming_recoil),
     _cut_aware_branch(cut_aware_branch && has_cut) {
-    // The block peels a particle off a t-channel chain, where no s-channel
-    // resonance is expected; the arcsine sampling covers power laws only.
+    // The arcsine sampling covers power laws only.
     if (arcsine_s23 && s_width != 0.) {
         throw std::invalid_argument(
             "TwoToThreeParticleScattering: arcsine_s23 does not support a "
@@ -161,10 +160,8 @@ Value negated(FunctionBuilder& fb, Value x) { return fb.sub(fb.sub(x, x), x); }
 std::array<Value, 3> TwoToThreeParticleScattering::split_conditions(
     FunctionBuilder& fb, const NamedVector<Value>& conditions
 ) const {
-    // The kernels take the outgoing system p_12 = p1 + p2 itself. By default it
-    // is formed from the incoming momenta as pa + pb - p3; a caller that already
-    // holds p_12 more precisely (ColorOrderedMapping, where it can be a soft
-    // system next to the beams) passes it as the second condition instead.
+    // The kernels take p_12 = p1 + p2: pa + pb - p3 by default, or the second
+    // condition itself with p12_condition.
     auto p_a = conditions.at(0), p_3 = conditions.at(2);
     if (_p12_condition) {
         auto p_12 = conditions.at(1);
@@ -178,6 +175,7 @@ std::array<Value, 4> TwoToThreeParticleScattering::sampling_ranges(
     FunctionBuilder& fb,
     Value s23_min,
     Value s23_max,
+    Value m2_squared,
     const NamedVector<Value>& conditions
 ) const {
     // returns the sampled and the kinematic range of the sampled variable
@@ -188,8 +186,11 @@ std::array<Value, 4> TwoToThreeParticleScattering::sampling_ranges(
     auto v_phys_min = negated(fb, s23_max), v_phys_max = negated(fb, s23_min);
     auto v_min = v_phys_min, v_max = v_phys_max;
     if (_has_cut) {
-        // |(p2 - k)^2| >= m_T(p2)^2 for a massless k along the beam axis
-        v_min = fb.max(v_min, fb.square(conditions.at(4)));
+        // |(p2 - k)^2| >= m_T(p2)^2 - m2^2 = p_T(p2)^2 for a massless k along
+        // the beam axis: the ETmin floor of a massive particle bounds m_T
+        v_min = fb.max(
+            v_min, fb.max(fb.sub(fb.square(conditions.at(4)), m2_squared), Value(0.))
+        );
         // an empty range keeps a small width; the weight is zero there, as
         // the point then lies outside the kinematic range
         auto width = fb.max(fb.mul(v_min, Value(1e-10)), Value(1e-300));
@@ -217,7 +218,7 @@ Mapping::Result TwoToThreeParticleScattering::build_forward_impl(
     std::array<Value, 4> ranges;
     if (_incoming_recoil) {
         auto [lo, hi] = fb.s23_min_max(p_a, p_12, p_3, t1, m1, m2);
-        ranges = sampling_ranges(fb, lo, hi, conditions);
+        ranges = sampling_ranges(fb, lo, hi, fb.square(m2), conditions);
     } else if (_has_cut) {
         auto [s_min, s_max] = fb.s23_min_max_cut(
             p_a,
@@ -289,6 +290,32 @@ Mapping::Result TwoToThreeParticleScattering::build_inverse_impl(
     const NamedVector<Value>& inputs,
     const NamedVector<Value>& conditions
 ) const {
+    return inverse(fb, inputs, conditions, std::nullopt);
+}
+
+NamedVector<Value> TwoToThreeParticleScattering::build_inverse_with_masses(
+    FunctionBuilder& fb,
+    const ValueVec& inputs,
+    const ValueVec& conditions,
+    Value m1,
+    Value m2
+) const {
+    auto [outputs, det] = inverse(
+        fb,
+        {output_types().keys(), inputs},
+        {condition_types().keys(), conditions},
+        std::array<Value, 2>{m1, m2}
+    );
+    outputs.push_back("det", det);
+    return outputs;
+}
+
+Mapping::Result TwoToThreeParticleScattering::inverse(
+    FunctionBuilder& fb,
+    const NamedVector<Value>& inputs,
+    const NamedVector<Value>& conditions,
+    const std::optional<std::array<Value, 2>>& masses
+) const {
     auto p1 = inputs.at(0), p2 = inputs.at(1);
     auto p_3 = _incoming_recoil ? negated(fb, conditions.at(2)) : conditions.at(2);
     auto [p_a, p_12, p_c] = split_conditions(fb, conditions);
@@ -297,13 +324,57 @@ Mapping::Result TwoToThreeParticleScattering::build_inverse_impl(
               p_a, p_c, p1, p2, conditions.at(3), conditions.at(4)
           )
         : fb.t_inv_value_and_min_max(p_a, p_c, p1, p2);
+    if (masses) {
+        // |t1| without cancellations of order E^2, and its range as in the
+        // forward map, from the masses
+        auto [m1, m2] = *masses;
+        t1_abs = fb.t_inv_value(p_a, p_c, p1, p2, m1, m2);
+        auto t1_range = _has_cut
+            ? fb.t_inv_min_max_cut(p_a, p_c, m1, m2, conditions.at(3), conditions.at(4))
+            : fb.t_inv_min_max(p_a, p_c, m1, m2);
+        t1_min = t1_range.at(0);
+        t1_max = t1_range.at(1);
+    }
     auto t_inv_result = _t_invariant.build_inverse(fb, {t1_abs}, {t1_min, t1_max});
     Value v;
     std::array<Value, 4> ranges;
-    if (_incoming_recoil) {
+    if (masses) {
+        // the ranges of s23 as in the forward map, from the masses and p_12
+        auto [m1, m2] = *masses;
+        nested_vector2<double> factors_p23{{1.0, 1.0}};
+        auto s23 =
+            fb.unstack(fb.invariants_from_momenta(fb.stack({p2, p_3}), factors_p23))
+                .at(0);
+        auto [lo, hi] = fb.s23_min_max(p_a, p_12, p_3, t1_abs, m1, m2);
+        if (_incoming_recoil) {
+            v = negated(fb, s23);
+            ranges = sampling_ranges(fb, lo, hi, fb.square(m2), conditions);
+        } else if (_has_cut) {
+            v = s23;
+            auto [s_min, s_max] = fb.s23_min_max_cut(
+                p_a,
+                p_12,
+                p_3,
+                t1_abs,
+                m1,
+                m2,
+                conditions.at(3),
+                conditions.at(4),
+                conditions.at(5),
+                conditions.at(6)
+            );
+            ranges = {s_min, s_max, lo, hi};
+        } else {
+            v = s23;
+            ranges = {lo, hi, lo, hi};
+        }
+    } else if (_incoming_recoil) {
         auto [s23, lo, hi] = fb.s23_value_and_min_max(p_a, p_3, t1_abs, p1, p2);
         v = negated(fb, s23);
-        ranges = sampling_ranges(fb, lo, hi, conditions);
+        nested_vector2<double> factors_p2{{1.0}};
+        auto m2_squared =
+            fb.unstack(fb.invariants_from_momenta(fb.stack({p2}), factors_p2)).at(0);
+        ranges = sampling_ranges(fb, lo, hi, m2_squared, conditions);
     } else if (_has_cut) {
         auto [s23, s_min, s_max] = fb.s23_value_and_min_max_cut(
             p_a,
@@ -333,6 +404,7 @@ Mapping::Result TwoToThreeParticleScattering::build_inverse_impl(
         fb.two_to_three_particle_scattering_inverse(p1, p2, p_3, p_a, p_12, t1_abs);
     Value det_branch = Value(1.);
     if (_cut_aware_branch) {
+        auto [m1_branch, m2_branch] = masses ? *masses : std::array<Value, 2>{m1, m2};
         auto [index_pass, factor, inv_factor] = fb.two_to_three_branch_choice(
             index_choice,
             p_a,
@@ -341,8 +413,8 @@ Mapping::Result TwoToThreeParticleScattering::build_inverse_impl(
             u,
             u_c,
             t1_abs,
-            m1,
-            m2,
+            m1_branch,
+            m2_branch,
             conditions.at(3),
             conditions.at(4)
         );

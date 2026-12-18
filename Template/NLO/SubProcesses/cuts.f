@@ -39,27 +39,24 @@ C     file, others are in ./Source/kin_functions.f
       REAL*8 R2_04,invm2_04,pt_04,eta_04,pt,eta
       external R2_04,invm2_04,pt_04,eta_04,pt,eta
 C     recombination of photons
-      double precision p_reco(0:4,nexternal), R_reco
-      integer iPDG_reco(nexternal),nphiso
+      double precision p_reco(0:4,nexternal)
+      integer iPDG_reco(nexternal)
 c local integers
-      integer i,j
 c bare parton algorithm
       integer nPART
       double precision pPART(0:3,nexternal)
 c jet cluster algorithm
-      integer nQCD,NJET,JET(nexternal)
-      double precision pQCD(0:3,nexternal),PJET(0:3,nexternal)
-      integer njet_eta
-      double precision pgamma(0:3,nexternal),pgamma_iso(0:3,nexternal)
+      integer nQCD
+      double precision pQCD(0:3,nexternal)
+      double precision pgamma(0:3,nexternal)
       integer nph
       include "run.inc" ! includes the ickkw parameter
 c logicals that define if particles are leptons, jets or photons. These
 c are filled from the PDG codes (iPDG array) in this function.
-      logical is_a_lp(nexternal),is_a_lm(nexternal),is_a_j(nexternal)
-     $,is_a_ph(nexternal),is_nph_iso(nexternal),is_nextph_iso(nexternal)
-     $,is_nextph_iso_reco(nexternal)
+      logical is_a_lp(nexternal),is_a_lm(nexternal),is_a_j(nexternal),is_nph_iso(nexternal),is_nextph_iso(nexternal),
+     $     is_nextph_iso_reco(nexternal)
       logical is_a_lp_reco(nexternal),is_a_lm_reco(nexternal)
-      logical passcuts_leptons, passcuts_unlops_jv, passcuts_photons, 
+      logical passcuts_leptons, passcuts_photons,
      $        passcuts_jets, passcuts_pdgs,passcuts_fxfx
       logical dummy_cuts
       passcuts_user=.true. ! event is okay; otherwise it is changed
@@ -75,9 +72,8 @@ C***************************************************************
       call identify_PART_partons(p,istatus,ipdg,pPART,nPART,is_a_lp,is_a_lm)
 
       ! Apply the Photon cuts on isolated photons based on the bare particles
-      passcuts_user = passcuts_user .and.
-     $ passcuts_photons(p,istatus,ipdg,is_a_lp,is_a_lm,pPART,nPART,
-     $ pgamma,nph,is_nph_iso,is_nextph_iso)
+      passcuts_user = passcuts_user .and.passcuts_photons(p,ipdg,is_a_lp,is_a_lm,pPART,nPART,pgamma,nph,is_nph_iso,
+     $     is_nextph_iso)
       if (.not.passcuts_user) return
 
       ! Recombine the photons and fermions
@@ -94,25 +90,17 @@ C***************************************************************
       ! B. Non-iso, non-reco photons if reco is on
       call identify_QCD_partons(is_nextph_iso_reco,p_reco,istatus,ipdg_reco,is_a_j,pQCD,nQCD)
 
-      ! Apply the UNLOPS/JetVeto cuts
-      passcuts_user = passcuts_user .and. 
-     $                  passcuts_unlops_jv(p_reco,istatus,ipdg_reco,pQCD,nQCD,ickkw)
-      if (.not.passcuts_user) return
-
       ! Apply the Jet cuts
       if (ickkw.ne.3) then
-         passcuts_user = passcuts_user .and. 
-     $                  passcuts_jets(p_reco,pQCD,nQCD,pgamma,nph,is_nph_iso,ickkw)
+      passcuts_user = passcuts_user .and.passcuts_jets(p_reco,pQCD,nQCD)
          if (.not.passcuts_user) return
       else
-         passcuts_user=passcuts_user .and.
-     $                  passcuts_fxfx(p_reco,pQCD,nQCD)
+      passcuts_user=passcuts_user .and.passcuts_fxfx(pQCD,nQCD)
          if (.not.passcuts_user) return
       endif
 
       ! Apply PDG specific cuts
-      passcuts_user = passcuts_user .and. 
-     $                  passcuts_pdgs(p_reco,istatus,ipdg_reco)
+      passcuts_user = passcuts_user .and.passcuts_pdgs(p_reco)
       if (.not.passcuts_user) return
 
 C***************************************************************
@@ -186,11 +174,9 @@ c Leptons
       return
       end
 
-      logical function passcuts_photons(p,istatus,ipdg,is_a_lp,is_a_lm,
-     $pPART,nPART,pgamma,nph,is_nph_iso,is_nextph_iso)
+      logical function passcuts_photons(p,ipdg,is_a_lp,is_a_lm,pPART,nPART,pgamma,nph,is_nph_iso,is_nextph_iso)
       implicit none
       include 'nexternal.inc'
-      integer istatus(nexternal)
       integer iPDG(nexternal)
       double precision p(0:4,nexternal)
       logical is_a_lp(nexternal),is_a_lm(nexternal)
@@ -214,7 +200,7 @@ c Photon isolation
       real drlist(nexternal)
       double precision pem(0:3,nexternal)
 
-      logical alliso,isolated
+      logical isolated
       integer get_n_tagged_photons
       integer get_n_tagged_photons_initial
       logical is_a_ph(nexternal)
@@ -338,7 +324,7 @@ c First of list must be the photon: check this, and drop it
                enddo
                isolated=.True.
                do i=1,nin
-                 if(Etsum(i).gt.chi_gamma_iso(dble(drlist(isorted(i))),
+                 if(Etsum(i).gt.chi_gamma_iso(dble(drlist(isorted(i+1))),
      $               R0gamma,xn,epsgamma,ptg)) then
                     isolated=.False.
                     exit
@@ -445,23 +431,22 @@ c more than the Born).
       end
 
 
-      logical function passcuts_fxfx(p,pQCD,nQCD)
+      logical function passcuts_fxfx(pQCD,nQCD)
 c In case of FxFx merging, use the lowest clustering scale to apply the cut
       implicit none
       include 'nexternal.inc'
       include 'cuts.inc'
-      double precision p(0:4,nexternal)
       integer nQCD
       double precision pQCD(0:3,nexternal)
       integer NJET,JET(nexternal)
       double precision rfj,sycut,palg,amcatnlo_fastjetdmergemax
       external amcatnlo_fastjetdmergemax
       double precision PJET(0:3,nexternal)
-      integer nFxFx_ren_scales
       double precision FxFx_ren_scales(0:nexternal),
      $                 FxFx_fac_scale(2)
-      common/c_FxFx_scales/FxFx_ren_scales,nFxFx_ren_scales,
-     $                     FxFx_fac_scale
+      integer nFxFx_ren_scales
+      common/c_FxFx_scales/FxFx_fac_scale,FxFx_ren_scales
+     $                    ,nFxFx_ren_scales
       passcuts_fxfx=.true.
 c Require at least nQCD-1 jets resolved at the generation kT scale.
 c nQCD includes the zero-momentum FKS slot for Born/counterevents.
@@ -487,23 +472,20 @@ c Second apply the actual ptj cut on the minimum FxFx_ren_scales(i)
       return
       end
       
-      logical function passcuts_jets(p,pQCD,nQCD,pgamma,nph,is_nph_iso,ickkw)
+      logical function passcuts_jets(p,pQCD,nQCD)
       implicit none
       include 'nexternal.inc'
       double precision p(0:4,nexternal)
-      integer nQCD, nph
-      double precision pQCD(0:3,nexternal), pgamma(0:3,nexternal)
-      logical is_nph_iso(nexternal)
-      integer ickkw
+      integer nQCD
+      double precision pQCD(0:3,nexternal)
       include "cuts.inc"
 
       integer NJET,JET(nexternal)
-      double precision rfj,sycut,palg,amcatnlo_fastjetdmerge
+      double precision rfj,sycut,palg
       double precision PJET(0:3,nexternal)
       integer mm
-      integer i,j
+      integer j
 
-      integer get_n_tagged_photons
 
       REAL*8 pt,eta
       external pt,eta
@@ -511,9 +493,6 @@ c Second apply the actual ptj cut on the minimum FxFx_ren_scales(i)
       passcuts_jets=.true.
 
 c JET CUTS
-
-C       do nothing if ickkw=4 (UNLOPS)
-      if (ickkw.eq.4)return
 
       if (ptj.gt.0d0.and.nQCD.gt.1) then
 
@@ -570,61 +549,32 @@ c Apply the jet cuts
 
 
 
-      logical function passcuts_unlops_jv(p,istatus,ipdg,pQCD,nQCD,ickkw)
-      implicit none
-      include 'nexternal.inc'
-      integer istatus(nexternal)
-      integer iPDG(nexternal)
-      double precision p(0:4,nexternal)
-      logical is_a_j(nexternal)
-      integer nQCD
-      double precision pQCD(0:3,nexternal)
-      integer ickkw
-      include "cuts.inc"
-      double precision p_unlops(0:3,nexternal)
-      logical passUNLOPScuts
-      integer i, j 
-
-      REAL*8 pt
-      external pt
-
-      passcuts_unlops_jv=.true.
-
-
-c THE UNLOPS CUT:
-      if (ickkw.eq.4 .and. ptj.gt.0d0) then
-c Use special pythia pt cut for minimal pT
-         do i=1,nexternal
-            do j=0,3
-               p_unlops(j,i)=p(j,i)
-            enddo
-         enddo
-         call pythia_UNLOPS(p_unlops,passUNLOPScuts)
-         if (.not. passUNLOPScuts) then
-            passcuts_unlops_jv=.false.
-            return
-         endif
-c THE VETO XSEC CUT:
-      elseif (ickkw.eq.-1 .and. ptj.gt.0d0) then
-c Use veto'ed Xsec for analytic NNLL resummation
-         if (nQCD.ne.1) then
-            write (*,*) 'ERROR: more than one QCD parton in '/
-     $           /'this event in cuts.f. There should only be one'
-            stop
-         endif
-         if (pt(pQCD(0,1)) .gt. ptj) then
-            passcuts_unlops_jv=.false.
-            return
-         endif
-      endif
-      return
-      end
-
-
-
       logical function passcuts_leptons(p,istatus,ipdg,is_a_lp_reco,is_a_lm_reco)
+c Charged-lepton cuts (ptl, etal, drll, mll, drll_sf, mll_sf).
+c
+c As for the jets (where at least nQCD-1 jets are required), the cuts
+c must not be imposed on a charged lepton that is the FKS parton i_fks
+c of an initial-state splitting (e.g. a -> l+ l- or l -> l a with the
+c lepton going down the beam, as in e+ a > mu+ mu- e+). Such a lepton
+c is absent at the Born level, it can be soft/collinear to the beam
+c and it is exactly collinear in the collinear counterevent. Imposing
+c the cuts on it vetoes the collinear counterevent and leaves the
+c overlap with the lepton/photon PDFs unsubtracted.
+c Therefore, separately for each lepton flavour f (e, mu, tau), with
+c n_f the number of final-state charged leptons of flavour f in the
+c real-emission process:
+c  - n_f^Born = n_f-1 if i_fks is a charged lepton of flavour f and
+c    j_fks is initial state, otherwise n_f^Born = n_f;
+c  - at least n_f^Born leptons of flavour f must pass ptl and etal;
+c  - the pair cuts are imposed on the n_f^Born hardest (in pT) leptons
+c    of flavour f among those that pass ptl and etal.
+c The rule is the same for the events and all the counterevents of a
+c given FKS configuration, so it is IR safe. If i_fks is not a charged
+c lepton the cuts are unchanged with respect to the previous version.
       implicit none
       include 'nexternal.inc'
+      include 'nFKSconfigs.inc'
+      include 'fks_info.inc'
       integer istatus(nexternal)
       integer iPDG(nexternal)
       double precision p(0:4,nexternal)
@@ -632,7 +582,14 @@ c Use veto'ed Xsec for analytic NNLL resummation
 
       REAL*8 R2_04,invm2_04,pt_04,eta_04,pt,eta
       external R2_04,invm2_04,pt_04,eta_04,pt,eta
-      integer i,j
+      integer i,j,k,i_fks,j_fks,ifl,nlep(3),nreq(3),npass(3)
+      integer iflav(nexternal)
+      logical covered,warned(fks_configs)
+      data warned /fks_configs*.false./
+      save warned
+      logical sel(nexternal)
+      INTEGER NFKSPROCESS
+      COMMON/C_NFKSPROCESS/NFKSPROCESS
 
       include 'cuts.inc'
 
@@ -656,68 +613,147 @@ c find the charged leptons (also used in the photon isolation cuts below)
             is_a_lp_reco(i)=.false.
          endif
       enddo
-c apply the charged lepton cuts
-      do i=nincoming+1,nexternal
+c count the charged leptons per flavour (1=e, 2=mu, 3=tau)
+      nlep(1:3)=0
+      do i=1,nexternal
+         iflav(i)=0
          if (is_a_lp_reco(i).or.is_a_lm_reco(i)) then
-c transverse momentum
-            if (ptl.gt.0d0) then
-               if (pt_04(p(0,i)).lt.ptl) then
-                  passcuts_leptons=.false.
-                  return
-               endif
-            endif
-c pseudo-rapidity
-            if (etal.gt.0d0) then
-               if (abs(eta_04(p(0,i))).gt.etal) then
-                  passcuts_leptons=.false.
-                  return
-               endif
-            endif
-c DeltaR and invariant mass cuts
-            if (is_a_lp_reco(i)) then
-               do j=nincoming+1,nexternal
-                  if (is_a_lm_reco(j)) then
-                     if (drll.gt.0d0) then
-                        if (R2_04(p(0,i),p(0,j)).lt.drll**2) then
-                           passcuts_leptons=.false.
-                           return
-                        endif
-                     endif
-                     if (mll.gt.0d0) then
-                        if (invm2_04(p(0,i),p(0,j),1d0).lt.mll**2) then
-                           passcuts_leptons=.false.
-                           return
-                        endif
-                     endif
-                     if (ipdg(i).eq.-ipdg(j)) then
-                        if (drll_sf.gt.0d0) then
-                           if (R2_04(p(0,i),p(0,j)).lt.drll_sf**2) then
-                              passcuts_leptons=.false.
-                              return
-                           endif
-                        endif
-                        if (mll_sf.gt.0d0) then
-                           if (invm2_04(p(0,i),p(0,j),1d0).lt.mll_sf**2)
-     $                          then
-                              passcuts_leptons=.false.
-                              return
-                           endif
-                        endif
-                     endif
-                  endif
-               enddo
+            iflav(i)=(abs(ipdg(i))-9)/2
+            nlep(iflav(i))=nlep(iflav(i))+1
+         endif
+      enddo
+c number of leptons of each flavour present at the Born level. The
+c flavour of i_fks is taken from the FKS information, in the labelling
+c of the real emission: p and ipdg are the momenta and PDG codes after
+c the recombination of the photons, which removes the recombined photon
+c from the list and shifts the following particles.
+      nreq(1:3)=nlep(1:3)
+      if (nFKSprocess.ge.1 .and. nFKSprocess.le.fks_configs) then
+         i_fks=FKS_I_D(nFKSprocess)
+         j_fks=FKS_J_D(nFKSprocess)
+         ifl=abs(PDG_TYPE_D(nFKSprocess,i_fks))
+         if (j_fks.le.nincoming .and.
+     &        (ifl.eq.11 .or. ifl.eq.13 .or. ifl.eq.15)) then
+c The FKS lepton can be left uncut only if all its collinear
+c singularities with the incoming legs are subtracted. This requires
+c that also the Born obtained from the splitting with the other
+c incoming leg (a photon, or a lepton of the same flavour) is in the
+c same process definition (e.g. define ep = e+ a; define em = e- a;
+c generate ep em > mu+ mu- [QED]). Otherwise (e.g. a e- > mu- e- mu+
+c from e+ e- > mu+ mu- [QED] alone, where the e- -> e- a* region is
+c not subtracted) the lepton cuts are kept on it, as they regulate
+c that region, and a warning is printed.
+            covered=.true.
+            do k=1,nincoming
+               if (k.eq.j_fks) cycle
+               if (PDG_TYPE_D(nFKSprocess,k).ne.22 .and.
+     &             PDG_TYPE_D(nFKSprocess,k).ne.
+     &             PDG_TYPE_D(nFKSprocess,i_fks)) cycle
+               if (.not.any(FKS_J_FROM_I_D(nFKSprocess,i_fks,
+     &              1:FKS_J_FROM_I_D(nFKSprocess,i_fks,0)).eq.k))
+     &              covered=.false.
+            enddo
+            if (covered) then
+               ifl=(ifl-9)/2
+               nreq(ifl)=nreq(ifl)-1
+            elseif (.not.warned(nFKSprocess)) then
+               warned(nFKSprocess)=.true.
+               write (*,*) 'WARNING in passcuts_leptons: FKS '//
+     &              'configuration',nFKSprocess,': the FKS lepton',
+     &              i_fks,' can be collinear to an incoming leg '//
+     &              'without the corresponding subtraction (Born '//
+     &              'process not in the same process definition). '//
+     &              'The lepton cuts are applied to it.'
             endif
          endif
+      endif
+c apply the single-lepton cuts
+      npass(1:3)=0
+      do i=nincoming+1,nexternal
+         sel(i)=.false.
+         if (iflav(i).eq.0) cycle
+c the particle with zero momentum of the n-body kinematics (the FKS
+c parton) is absent: never select it (with ptl=0 it would pass the cuts,
+c and fail the pair cuts)
+         if (p(0,i).eq.0d0) cycle
+         if (ptl.gt.0d0) then
+            if (pt_04(p(0,i)).lt.ptl) cycle
+         endif
+         if (etal.gt.0d0) then
+            if (abs(eta_04(p(0,i))).gt.etal) cycle
+         endif
+         sel(i)=.true.
+         npass(iflav(i))=npass(iflav(i))+1
+      enddo
+      do k=1,3
+         if (npass(k).lt.nreq(k)) then
+            passcuts_leptons=.false.
+            return
+         endif
+      enddo
+c The pair cuts are applied only to the nreq(k) hardest (in pT) leptons
+c of each flavour that pass the cuts above. Otherwise, if those cuts do
+c not exclude it (e.g. ptl=0 and no etal), the FKS lepton collinear to
+c the beam would enter the pair cuts (e.g. mll with a lepton of the
+c Born), and the collinear counterevents could be vetoed by a cut on a
+c lepton absent at the Born level, which is not collinear safe. In the
+c collinear limit the FKS lepton has pT -> 0, so it is never among the
+c hardest ones.
+      do k=1,3
+         do while (npass(k).gt.nreq(k))
+            j=0
+            do i=nincoming+1,nexternal
+               if (.not.sel(i) .or. iflav(i).ne.k) cycle
+               if (j.eq.0) then
+                  j=i
+               elseif (pt_04(p(0,i)).lt.pt_04(p(0,j))) then
+                  j=i
+               endif
+            enddo
+            sel(j)=.false.
+            npass(k)=npass(k)-1
+         enddo
+      enddo
+c DeltaR and invariant mass cuts on the selected leptons
+      do i=nincoming+1,nexternal
+         if (.not.(sel(i).and.is_a_lp_reco(i))) cycle
+         do j=nincoming+1,nexternal
+            if (.not.(sel(j).and.is_a_lm_reco(j))) cycle
+            if (drll.gt.0d0) then
+               if (R2_04(p(0,i),p(0,j)).lt.drll**2) then
+                  passcuts_leptons=.false.
+                  return
+               endif
+            endif
+            if (mll.gt.0d0) then
+               if (invm2_04(p(0,i),p(0,j),1d0).lt.mll**2) then
+                  passcuts_leptons=.false.
+                  return
+               endif
+            endif
+            if (ipdg(i).eq.-ipdg(j)) then
+               if (drll_sf.gt.0d0) then
+                  if (R2_04(p(0,i),p(0,j)).lt.drll_sf**2) then
+                     passcuts_leptons=.false.
+                     return
+                  endif
+               endif
+               if (mll_sf.gt.0d0) then
+                  if (invm2_04(p(0,i),p(0,j),1d0).lt.mll_sf**2) then
+                     passcuts_leptons=.false.
+                     return
+                  endif
+               endif
+            endif
+         enddo
       enddo
 
       return
       end
 
-      logical function passcuts_pdgs(p,istatus,ipdg)
+      logical function passcuts_pdgs(p)
       implicit none
       include 'nexternal.inc'
-      integer istatus(nexternal)
-      integer iPDG(nexternal)
       double precision p(0:4,nexternal)
 c PDG specific cut
       double precision etmin(nincoming+1:nexternal-1)
@@ -766,6 +802,7 @@ C NO NEED TO CHANGE ANY OF THE FUNCTIONS BELOW
 C***************************************************************
 C***************************************************************
       logical function passcuts(p,rwgt)
+      use fks_phase_space_data, only: ybst_til_tolab
       implicit none
       include "nexternal.inc"
       include 'run.inc'
@@ -775,9 +812,6 @@ C***************************************************************
       REAL*8 P(0:3,nexternal),rwgt
       integer i,j,istatus(nexternal),iPDG(nexternal)
 c For boosts
-      double precision ybst_til_tolab,ybst_til_tocm,sqrtshat,shat
-      common/parton_cms_stuff/ybst_til_tolab,ybst_til_tocm,
-     #                        sqrtshat,shat
       double precision chybst,shybst,chybstmo
       double precision xd(1:3)
       data (xd(i),i=1,3)/0,0,1/
@@ -792,18 +826,18 @@ c PDG codes of particles
       common /c_leshouche_inc/idup,mothup,icolup,niprocs
       logical passcuts_user
       external passcuts_user
-      call cpu_time(tBefore)
 c Make sure have reasonable 4-momenta
+      if(timing_sampled)call timing_enter(timing_cuts)
       if (p(0,1) .le. 0d0) then
          passcuts=.false.
-         return
+         goto 9909
       endif
 c Also make sure there's no INF or NAN
       do i=1,nexternal
          do j=0,3
             if(p(j,i).gt.1d32.or.p(j,i).ne.p(j,i))then
                passcuts=.false.
-               return
+               goto 9909
             endif
          enddo
       enddo
@@ -833,9 +867,9 @@ c Fill the arrays (momenta, status and PDG):
       enddo
 c Call the actual cuts function  
       passcuts = passcuts_user(pp,istatus,ipdg)
-      call cpu_time(tAfter)
-      t_cuts=t_cuts+(tAfter-tBefore)
-      RETURN
+ 9909 continue
+      if(timing_sampled)call timing_leave(timing_cuts)
+      return
       END
 
 
@@ -875,11 +909,18 @@ C
       N = N1
       IF (N.LE.0)            RETURN
       IF (NSORT.NE.0) GO TO 2
-      DO 1 I=1,N
-    1 INDEX(I)=I
+      DO 9000 I=1,N
+      INDEX(I)=I
+ 9000 continue
 C
     2 IF (N.EQ.1)            RETURN
-      IF (MODE)    10,20,30
+      if (MODE.lt.0) then
+         go to 10
+      elseif (MODE.eq.0) then
+         go to 20
+      else
+         go to 30
+      endif
    10 STOP 5 ! CALL SORTTI (A,INDEX,N)
       GO TO 40
 C
@@ -890,11 +931,12 @@ C
 C
    40 IF (NWAY.EQ.0) GO TO 50
       N2 = N/2
-      DO 41 I=1,N2
+      DO 9001 I=1,N2
       ISWAP = INDEX(I)
       K = N+1-I
       INDEX(I) = INDEX(K)
-   41 INDEX(K) = ISWAP
+      INDEX(K) = ISWAP
+ 9001 continue
    50 RETURN
       END
 *     ========================================
@@ -903,32 +945,43 @@ C
       DIMENSION A(N1),INDEX(N1)
 C
       N = N1
-      DO 3 I1=2,N
+      DO 9000 I1=2,N
       I3 = I1
       I33 = INDEX(I3)
       AI = A(I33)
     1 I2 = I3/2
-      IF (I2) 3,3,2
+      if (I2.le.0) go to 3
+      go to 2
     2 I22 = INDEX(I2)
       IF (AI.LE.A (I22)) GO TO 3
       INDEX (I3) = I22
       I3 = I2
       GO TO 1
     3 INDEX (I3) = I33
+ 9000 continue
     4 I3 = INDEX (N)
       INDEX (N) = INDEX (1)
       AI = A(I3)
       N = N-1
-      IF (N-1) 12,12,5
+      if (N-1.le.0) go to 12
+      go to 5
     5 I1 = 1
     6 I2 = I1 + I1
       IF (I2.LE.N) I22= INDEX(I2)
-      IF (I2-N) 7,9,11
+      if (I2-N.lt.0) then
+         go to 7
+      elseif (I2-N.eq.0) then
+         go to 9
+      else
+         go to 11
+      endif
     7 I222 = INDEX (I2+1)
-      IF (A(I22)-A(I222)) 8,9,9
+      if (A(I22)-A(I222).lt.0) go to 8
+      go to 9
     8 I2 = I2+1
       I22 = I222
-    9 IF (AI-A(I22)) 10,11,11
+    9 if (AI-A(I22).lt.0) go to 10
+      go to 11
    10 INDEX(I1) = I22
       I1 = I2
       GO TO 6
@@ -944,32 +997,43 @@ C
       DIMENSION A(N1),INDEX(N1)
 C
       N = N1
-      DO 3 I1=2,N
+      DO 9000 I1=2,N
       I3 = I1
       I33 = INDEX(I3)
       AI = A(I33)
     1 I2 = I3/2
-      IF (I2) 3,3,2
+      if (I2.le.0) go to 3
+      go to 2
     2 I22 = INDEX(I2)
       IF (AI.LE.A (I22)) GO TO 3
       INDEX (I3) = I22
       I3 = I2
       GO TO 1
     3 INDEX (I3) = I33
+ 9000 continue
     4 I3 = INDEX (N)
       INDEX (N) = INDEX (1)
       AI = A(I3)
       N = N-1
-      IF (N-1) 12,12,5
+      if (N-1.le.0) go to 12
+      go to 5
     5 I1 = 1
     6 I2 = I1 + I1
       IF (I2.LE.N) I22= INDEX(I2)
-      IF (I2-N) 7,9,11
+      if (I2-N.lt.0) then
+         go to 7
+      elseif (I2-N.eq.0) then
+         go to 9
+      else
+         go to 11
+      endif
     7 I222 = INDEX (I2+1)
-      IF (A(I22)-A(I222)) 8,9,9
+      if (A(I22)-A(I222).lt.0) go to 8
+      go to 9
     8 I2 = I2+1
       I22 = I222
-    9 IF (AI-A(I22)) 10,11,11
+    9 if (AI-A(I22).lt.0) go to 10
+      go to 11
    10 INDEX(I1) = I22
       I1 = I2
       GO TO 6
@@ -985,32 +1049,44 @@ C
       DIMENSION A(N1),INDEX(N1)
 C
       N = N1
-      DO 3 I1=2,N
+      DO 9000 I1=2,N
       I3 = I1
       I33 = INDEX(I3)
       AI = A(I33)
     1 I2 = I3/2
-      IF (I2) 3,3,2
+      if (I2.le.0) go to 3
+      go to 2
     2 I22 = INDEX(I2)
-      IF(ICMPCH(AI,A(I22)))3,3,21
+      if (ICMPCH(AI,A(I22)).le.0) go to 3
+      go to 21
    21 INDEX (I3) = I22
       I3 = I2
       GO TO 1
     3 INDEX (I3) = I33
+ 9000 continue
     4 I3 = INDEX (N)
       INDEX (N) = INDEX (1)
       AI = A(I3)
       N = N-1
-      IF (N-1) 12,12,5
+      if (N-1.le.0) go to 12
+      go to 5
     5 I1 = 1
     6 I2 = I1 + I1
       IF (I2.LE.N) I22= INDEX(I2)
-      IF (I2-N) 7,9,11
+      if (I2-N.lt.0) then
+         go to 7
+      elseif (I2-N.eq.0) then
+         go to 9
+      else
+         go to 11
+      endif
     7 I222 = INDEX (I2+1)
-      IF (ICMPCH(A(I22),A(I222))) 8,9,9
+      if (ICMPCH(A(I22),A(I222)).lt.0) go to 8
+      go to 9
     8 I2 = I2+1
       I22 = I222
-    9 IF (ICMPCH(AI,A(I22))) 10,11,11
+    9 if (ICMPCH(AI,A(I22)).lt.0) go to 10
+      go to 11
    10 INDEX(I1) = I22
       I1 = I2
       GO TO 6
@@ -1032,8 +1108,20 @@ C     ICMPCH=+1 IF HEX VALUES OF IC1 IS GREATER THAN IC2
       IF(I2.GE.0)GOTO 80
       I1=-I1
       I2=-I2
-      IF(I1-I2)80,70,60
- 40   IF(I1-I2)60,70,80
+      if (I1-I2.lt.0) then
+         go to 80
+      elseif (I1-I2.eq.0) then
+         go to 70
+      else
+         go to 60
+      endif
+ 40   if (I1-I2.lt.0) then
+         go to 60
+      elseif (I1-I2.eq.0) then
+         go to 70
+      else
+         go to 80
+      endif
  60   ICMPCH=-1
       RETURN
  70   ICMPCH=0
@@ -1048,28 +1136,25 @@ C     ICMPCH=+1 IF HEX VALUES OF IC1 IS GREATER THAN IC2
       real*8 iso_getdrv40,p1(0:3),p2(0:3)
       real*8 iso_getdr
 c
-      iso_getdrv40=iso_getdr(p1(0),p1(1),p1(2),p1(3),
-     #                       p2(0),p2(1),p2(2),p2(3))
+      iso_getdrv40=iso_getdr(p1(1),p1(2),p1(3),p2(1),p2(2),p2(3))
       return
       end
 
 
-      function iso_getdr(en1,ptx1,pty1,pl1,en2,ptx2,pty2,pl2)
+      function iso_getdr(ptx1,pty1,pl1,ptx2,pty2,pl2)
       implicit none
-      real*8 iso_getdr,en1,ptx1,pty1,pl1,en2,ptx2,pty2,pl2,deta,dphi,
-     # iso_getpseudorap,iso_getdelphi
+      real*8 iso_getdr,ptx1,pty1,pl1,ptx2,pty2,pl2,deta,dphi,iso_getpseudorap,iso_getdelphi
 c
-      deta=iso_getpseudorap(en1,ptx1,pty1,pl1)-
-     #     iso_getpseudorap(en2,ptx2,pty2,pl2)
+      deta=iso_getpseudorap(ptx1,pty1,pl1)-iso_getpseudorap(ptx2,pty2,pl2)
       dphi=iso_getdelphi(ptx1,pty1,ptx2,pty2)
       iso_getdr=sqrt(dphi**2+deta**2)
       return
       end
 
 
-      function iso_getpseudorap(en,ptx,pty,pl)
+      function iso_getpseudorap(ptx,pty,pl)
       implicit none
-      real*8 iso_getpseudorap,en,ptx,pty,pl,tiny,pt,eta,th
+      real*8 iso_getpseudorap,ptx,pty,pl,tiny,pt,eta,th
       parameter (tiny=1.d-5)
 c
       pt=sqrt(ptx**2+pty**2)
@@ -1243,15 +1328,26 @@ c
       implicit none
       include "genps.inc"
       include 'nexternal.inc'
-      integer idup(nexternal,maxproc)
-      integer mothup(2,nexternal,maxproc)
-      integer icolup(2,nexternal,maxflow)
+      include 'orders.inc'
+      include 'fks_info.inc'
+      include 'born_nhel.inc'
+      integer idup(nexternal-1,maxproc)
+      integer mothup(2,nexternal-1,maxproc)
+      integer icolup(2,nexternal-1,max_bcol)
       include 'born_leshouche.inc'
       integer IDUP_tmp(nexternal),i
+      integer nFKSprocess
+      common/c_nFKSprocess/nFKSprocess
 c
-      do i=1,nexternal-1
-         IDUP_tmp(i)=IDUP(i,1)
-      enddo
+      if (HAS_PHYSICAL_FKS_CLASSES) then
+         do i=1,nexternal-1
+            IDUP_tmp(i)=BORN_PDG_TYPE_D(nFKSprocess,i)
+         enddo
+      else
+         do i=1,nexternal-1
+            IDUP_tmp(i)=IDUP(i,1)
+         enddo
+      endif
       IDUP_tmp(nexternal)=0
 c
       return
@@ -1292,6 +1388,4 @@ c     (entry custom_fct of the run_card)
 
       return
       end
-
-
 

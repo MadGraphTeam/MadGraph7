@@ -22,7 +22,18 @@ import unittest
 import subprocess
 from unittest import mock
 import madgraph.various.misc as misc
+from madgraph import MG5DIR
 class TEST_misc(unittest.TestCase):
+
+    def test_pool_chunksize(self):
+        """same chunks as CPython's map without chunksize, from the pool size"""
+        for nprocs in (1, 3, 8):
+            pool = mock.Mock(_processes=nprocs, _pool=[])
+            for nitems in (0, 1, 4 * nprocs - 1, 4 * nprocs, 4 * nprocs + 1, 100):
+                chunksize, extra = divmod(nitems, 4 * nprocs)
+                expected = max(1, chunksize + bool(extra))
+                self.assertEqual(misc.pool_chunksize(pool, nitems), expected)
+
 
     def test_gzip_keep_preserves_plain_source(self):
         data = b"<event>\n1 2 3\n</event>\n" * 100
@@ -252,6 +263,28 @@ class TEST_misc(unittest.TestCase):
             proc = misc.Popen(['echo', 'ok'], stdout=None, stderr=subprocess.STDOUT)
             self.assertEqual(proc.wait(), 0)
 
+    def test_same_cpp_code(self):
+        """the FxFx JetMatching.h check: comments and layout do not matter,
+        code and string literals do"""
+        ref = ('// Alpgen or MadGraph 5 input.\n'
+               'int n = 1; /* multipicity\n */ s = "a//b";\n')
+        self.assertTrue(misc.same_cpp_code(
+            ref, '// Alpgen or MadGraph7 input.\nint n = 1;\n'
+                 '// multiplicity\ns  =  "a//b";'))
+        self.assertFalse(misc.same_cpp_code(ref, ref.replace('n = 1', 'n = 2')))
+        self.assertFalse(misc.same_cpp_code(ref, ref.replace('a//b', 'a/b')))
+        # the shipped plugin against itself with its comments rewritten
+        path = os.path.join(MG5DIR, 'Template', 'NLO', 'MCatNLO', 'Scripts',
+                            'JetMatching.h')
+        source = open(path).read()
+        self.assertTrue(misc.same_cpp_code(
+            source, source.replace('MadGraph7 input', 'MadGraph 5 input')
+                          .replace('non-highest multiplicity',
+                                   'non-highest multipicity')))
+        # "multiplicity" also appears in a string literal
+        self.assertFalse(misc.same_cpp_code(
+            source, source.replace('multiplicity', 'multipicity')))
+
 
 _HEPTOOLS_LHAPDF = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.dirname(os.path.abspath(__file__))))), 'HEPTools', 'lhapdf6_py3', 'bin', 'lhapdf-config')
@@ -306,6 +339,7 @@ class TEST_pythia8_main164(unittest.TestCase):
         '  pythia.settings.addWord("InternalAnalysis:output", "analysis.dat");\n'
         '  vector<Hist> d01Hists, d12Hists, d23Hists, d34Hists;\n'
         '      d34Hists.push_back(Hist("d34", 100., 0., 3.));\n'
+        '        for (int i=int(result.size())-1; i>=0; --i) dij.push_back(result[i]);\n'
         '        if (dij.size() > 3) d34Hists.back().fill(log10(dij[3]), w);\n'
         '      output << "<run id=\\"" << i << "\\"" << "\\">\\n";\n'
         '      d34Hists[i].table(output, false, false);\n'
@@ -481,6 +515,25 @@ class TEST_pythia8_main164(unittest.TestCase):
         self.assertFalse(misc.pythia8_main164_writes_jet_sample_djrs(
                                                     self.main164_djr_anchors))
         self.assertIsNone(misc.patch_pythia8_main164_djrs('int main() {}\n'))
+        # the DJRs of the event the MLM veto clustered, set before they are
+        # histogrammed
+        self.assertIn('pythia.settings.addFlag("InternalAnalysis:matchingDJR", false);',
+                      patched)
+        self.assertTrue(misc.pythia8_main164_writes_matching_djrs(patched))
+        getdjr = patched.index('dij = jetMatchingPtr->getDJR();')
+        self.assertLess(patched.index('bool doMatchingDJR'), getdjr)
+        self.assertLess(getdjr, patched.index('d34Hists.back().fill'))
+        # nothing left to patch
+        self.assertIsNone(misc.patch_pythia8_main164_djrs(patched))
+        # a main164.cc with jetSamples only (the upstream proposal) gets the
+        # matchingDJR part alone
+        upstream = patched.replace('if (doMatchingDJR && jetMatchingPtr) dij = jetMatchingPtr->getDJR();\n', '') \
+            .replace('  bool doMatchingDJR = pythia.flag("InternalAnalysis:matchingDJR");\n', '') \
+            .replace('  pythia.settings.addFlag("InternalAnalysis:matchingDJR", false);\n', '')
+        self.assertFalse(misc.pythia8_main164_writes_matching_djrs(upstream))
+        again = misc.patch_pythia8_main164_djrs(upstream)
+        self.assertEqual(again.count('<jetsample njet='), 1)
+        self.assertEqual(again.count('dij = jetMatchingPtr->getDJR();'), 1)
 
     def test_jet_sample_djrs_build_a_patched_main164(self):
         self.write_sources(source=self.main164_djr_anchors)
@@ -613,3 +666,45 @@ class TEST_pythia8_main164(unittest.TestCase):
         self.assertEqual(misc.hepmc_file_version(hepmc2), 2)
         self.assertEqual(misc.hepmc_file_version(hepmc3), 3)
         self.assertEqual(misc.hepmc_file_version(os.path.join(self.tmpdir, 'none')), None)
+
+    # how main164.cc of Pythia8 8.318 requests its merging hook
+    main164_with_merging_plugin = (
+        '  if (doMerging) {\n'
+        '    pythia.readString("Init:plugins += {libpythia8amcatnloHooks.so"\n'
+        '      "::aMCatNLOHooks}");\n'
+        '  }\n')
+
+    def write_merging_plugin(self, pythia8_path):
+        library = os.path.join(pythia8_path, 'lib', 'libpythia8amcatnloHooks.so')
+        os.makedirs(os.path.dirname(library))
+        open(library, 'w').close()
+        return library
+
+    def test_merging_plugin(self):
+        """main164 of Pythia8 8.318 loads its merging hook as a plugin: the
+        entry for Init:plugins, with the absolute path of the library"""
+
+        self.assertEqual(misc.get_pythia8_merging_plugin(self.py8), None)
+        library = self.write_merging_plugin(self.py8)
+        # up to Pythia8 8.317, main164 sets the hook itself
+        with open(os.path.join(self.examples, 'main164.cc'), 'w') as fsock:
+            fsock.write('  if (doMerging) pythia.setUserHooksPtr(mergingHooks);\n')
+        self.assertEqual(misc.get_pythia8_merging_plugin(self.py8), None)
+
+        with open(os.path.join(self.examples, 'main164.cc'), 'w') as fsock:
+            fsock.write(self.main164_with_merging_plugin)
+        self.assertEqual(misc.get_pythia8_merging_plugin(self.py8),
+                         '%s::aMCatNLOHooks' % os.path.abspath(library))
+        os.remove(library)
+        self.assertEqual(misc.get_pythia8_merging_plugin(self.py8), None)
+
+    def test_merging_plugin_path_the_card_cannot_hold(self):
+        """a ',' or a space in the path of the library: its bare name"""
+
+        source_tree = os.path.join(self.tmpdir, 'pythia 8,318')
+        os.makedirs(os.path.join(source_tree, 'examples'))
+        with open(os.path.join(source_tree, 'examples', 'main164.cc'), 'w') as fsock:
+            fsock.write(self.main164_with_merging_plugin)
+        self.write_merging_plugin(source_tree)
+        self.assertEqual(misc.get_pythia8_merging_plugin(source_tree),
+                         'libpythia8amcatnloHooks.so::aMCatNLOHooks')

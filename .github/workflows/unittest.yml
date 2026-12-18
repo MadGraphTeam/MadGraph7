@@ -4,20 +4,17 @@ name: running unittest
 # Controls when the workflow will run
 # branches: [ main LTS ]
 on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   # Triggers the workflow on push or pull request events but only for the 3.4.0 branch
   push:
-    # All branches, no tags: a release tag points at a commit that already
-    # ran this suite when it was pushed to main, and release.yml gates on
-    # that main run rather than re-testing the same tree. '**' is needed
-    # over '*' so branch names containing a slash still match.
+    # main only: other branches run through workflow_dispatch
     branches:
-      - '**'
+      - main
     paths-ignore:
       - 'docs/**'
 # - '.github/**'
 
-  pull_request:
-    types: [opened, synchronize, reopened]
 
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
@@ -35,10 +32,23 @@ concurrency:
   cancel-in-progress: true
 
 
-# A workflow run is made up of one or more jobs that can run sequentially or in parallel
 jobs:
-  # This workflow contains a single job called "build"
-
+  # The full bundle below skips same-repository PR events, so give the MC@NLO
+  # regressions a focused PR check in addition to their push-run coverage.
+  nlo_mc_lane_state_pr:
+    runs-on: ubuntu-24.04
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false
+    steps:
+      - uses: actions/checkout@v5
+      - name: "Check Fortran compiler"
+        run: gfortran --version
+      - name: "NLO MC per-lane state"
+        run: ./tests/test_manager.py -t0 TestMCLaneState
+      - name: "NLO MC@NLO event queue"
+        run: ./tests/test_manager.py -t0 TestMCEventQueue
+      - name: "Native MINT scheduling and real-provider ownership"
+        if: ${{ !cancelled() }}
+        run: ./tests/test_manager.py -t0 TestMintChannels TestNativeScheduler TestNativeRealContinuation TestNativeWeightLines TestNativeContextMemory TestMCDecisionLedger NativeDispatchGate NativeProviderWave TestProviderPacking TestVirtualFiniteCommon TestNLOModelReload TestFlavourCouplingVectorScope TestLoopCheckFlavourDependencies TestBornHelicitySnapshot TestVirtualFoldCache TestNLOCouplingTimer TestHostBlasBuild TestNLORealDiagramRouting TestNLOAlphasWrapper TestProviderBufferedBorn TestProviderHelicitySampler
 
   unittest_bundle_1:
     # former jobs, run one after the other: test_additional_unittest unittest_0
@@ -50,17 +60,49 @@ jobs:
     # Runs on the self-hosted alma10 runners (cern1, ...) to spare the hosted queue;
     # fork PRs stay on ubuntu-24.04 so outside code never runs on our machines.
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || fromJSON('["self-hosted", "alma10"]') }}
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.fork == true
+    if: ${{ (github.event_name != 'pull_request' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.fork == true)) || (github.event_name == 'pull_request') }}
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/clean_tmp
+
+      - name: "Phase-04 NLO real offload contracts"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py -t0 TestNLORealOffloadContract
+
+      - name: "NLO MC per-lane state"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py -t0 TestMCLaneState
+
+      - name: "NLO MC@NLO event queue"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py -t0 TestMCEventQueue
+      - name: "Native MINT scheduling and real-provider ownership"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py -t0 TestMintChannels TestNativeScheduler TestNativeRealContinuation TestNativeWeightLines TestNativeContextMemory TestMCDecisionLedger NativeDispatchGate NativeProviderWave TestProviderPacking TestVirtualFiniteCommon TestNLOModelReload TestFlavourCouplingVectorScope TestLoopCheckFlavourDependencies TestBornHelicitySnapshot TestVirtualFoldCache TestNLOCouplingTimer TestHostBlasBuild TestNLORealDiagramRouting TestNLOAlphasWrapper TestProviderBufferedBorn TestProviderHelicitySampler
+      - name: "MadLoop NinjaRS interfaces, defaults, and reporting"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            command -v gfortran
+            python3 -m unittest discover -s tests/unit_tests/loop -p 'test_ninjars*.py'
+            python3 -m unittest discover -s tests/unit_tests/various -p 'test_ninjars*.py'
+            python3 -m unittest tests.unit_tests.various.test_cargo_build tests.unit_tests.various.test_tirust_install tests.unit_tests.various.test_tirust_capture
+            python3 -m unittest tests.unit_tests.loop.test_loop_poles tests.unit_tests.interface.test_madevent_loop_warnings
 
       # ---- unittest_0 ----
       - name: "unittest_0"
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_v31_syntax_crash test_polarisation_nlo_regimes test_the_exit_from_child_cmd test_the_exit_from_child_cmd2 test_get_final_part test_InvalidCmd test_check_generate test_cleaning_history test_generate_polarised test_help_category test_output_default test_shell_and_continuation_line test_simple_generate test_card_type_recognition test_help_category test_autocompletion test_modif_ML_card test_modif_madweight_card test_modif_param_card test_modif_pythia8_card test_modif_run_card test_modif_shower_card test_modif_reweight_card test_wrapped_model_path test_wrapped_processes test_processes_after_last_import_model test_model_v4 test_default_model test_density_option_survives_every_wrap_position test_regression_layout test_last_output_options test_wrapped_modelname test_density_flag_split_by_the_wrap test_density_flag_on_one_line test_no_density test_write_keeps_long_lines_whole -t0
+            ./tests/test_manager.py test_v31_syntax_crash test_polarisation_nlo_regimes test_the_exit_from_child_cmd test_the_exit_from_child_cmd2 test_get_final_part test_InvalidCmd test_check_generate test_cleaning_history test_generate_polarised test_help_category test_output_default test_output_pythia8_refused test_color_basis_follows_exporter_capability test_shell_and_continuation_line test_simple_generate test_card_type_recognition test_help_category test_autocompletion test_modif_ML_card test_modif_madweight_card test_modif_param_card test_modif_pythia8_card test_modif_run_card test_modif_shower_card test_modif_reweight_card test_wrapped_model_path test_wrapped_processes test_processes_after_last_import_model test_model_v4 test_default_model test_density_option_survives_every_wrap_position test_regression_layout test_last_output_options test_wrapped_modelname test_density_flag_split_by_the_wrap test_density_flag_on_one_line test_no_density test_write_keeps_long_lines_whole -t0
 
       # ---- unittest_2 ----
       - name: "unittest_2"
@@ -95,7 +137,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_check_param test_load_with_restrict_model test_make_valid test_read test_read_write_param_card test_write test_model_name test_use_as_benchmark test_get_lepton_pdgs_sm test_get_lepton_pdgs_sm_nobmass test_get_lepton_pdgs_sm_nomasses test_get_quark_pdgs_sm test_get_quark_pdgs_sm_nobmass test_get_quark_pdgs_sm_nomasses test_coupling_hierarchy test_expansion_order test_ImportUFONoSideEffectLO test_ImportUFONoSideEffectNLO test_ImportUFOcheckgoldstone test_import_from_cmd test_get_nflav_sm test_get_nflav_sm_nobmass test_get_nflav_sm_nomasses test_get_nleps_sm test_get_nleps_sm_nobmass test_zz_goldstone_normalization -t0
+            ./tests/test_manager.py test_check_param test_load_with_restrict_model test_make_valid test_read test_read_write_param_card test_write test_model_name test_use_as_benchmark test_get_lepton_pdgs_sm test_get_lepton_pdgs_sm_nobmass test_get_lepton_pdgs_sm_nomasses test_get_quark_pdgs_sm test_get_quark_pdgs_sm_nobmass test_get_quark_pdgs_sm_nomasses test_coupling_hierarchy test_expansion_order test_ImportUFONoSideEffectLO test_ImportUFONoSideEffectNLO test_ImportUFOcheckgoldstone test_import_from_cmd test_get_nflav_sm test_get_nflav_sm_nobmass test_get_nflav_sm_nomasses test_get_nleps_sm test_get_nleps_sm_nobmass test_zz_goldstone_normalization test_loop_sm_gggpgm_r2_quarter test_loop_sm_cdg_tdg_counterterms -t0
 
       # ---- unittest_16 ----
       - name: "unittest_16"
@@ -130,7 +172,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_case_sensitive test_refactorize test_export_matrix_element_python_madevent_group test_python_export_functions test_run_python_matrix_element test_python_template_uses_decay_aware_broken_symmetry_metadata test_broken_symmetry_decomposes_each_decay_component test_broken_symmetry_distinguishes_identical_parent_with_different_decays test_get_fortran_str test_generate_virtuals_helas_matrix_element test_generate_virtuals_single_process test_fks_helas_multi_process_pptt test_fks_helas_multi_process_ppwj test_fks_helas_multi_process_ppz test_fks_helas_multi_process_ppz_loonly test_fks_helas_process_init test_fks_helas_real_process_init test_get_fks_info_list test_set_color_links test_FKSMultiProcess test_FKSMultiProcess_add test_FKSMultiProcess_no_fsr test_FKSMultiProcess_no_isr test_FKSProcess_aguux_qed -t0
+            ./tests/test_manager.py test_case_sensitive test_refactorize test_create_mod_coupl_without_running_coupling test_export_matrix_element_python_madevent_group test_python_export_functions test_run_python_matrix_element test_python_template_uses_decay_aware_broken_symmetry_metadata test_broken_symmetry_decomposes_each_decay_component test_broken_symmetry_distinguishes_identical_parent_with_different_decays test_get_fortran_str test_generate_virtuals_helas_matrix_element test_generate_virtuals_single_process test_fks_helas_multi_process_pptt test_fks_helas_multi_process_ppwj test_fks_helas_multi_process_ppz test_fks_helas_multi_process_ppz_loonly test_fks_helas_process_init test_fks_helas_real_process_init test_get_fks_info_list test_set_color_links test_FKSMultiProcess test_FKSMultiProcess_add test_FKSMultiProcess_no_fsr test_FKSMultiProcess_no_isr test_FKSProcess_aguux_qed -t0
 
       # ---- unittest_25 ----
       - name: "unittest_25"
@@ -160,7 +202,9 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_check_flavor_qqbar_to_tt test_check_flavor_qqbar_to_zg test_check_language_function_epem_aa test_check_language_gg_ttx_cpp_ps_point test_check_language_proclist_merged_expansion test_fd_python_value_matches_unitary_fixed_point test_output_flavor_summary test_parse_sa_output_flavor_selection test_python_vs_cpp_epem_aa test_python_vs_fortran_epem_aa -t0
+            # test_check_precision_v_epem_mupmum builds and runs FPTYPE=v (double precision momenta
+            # and denominators) against FPTYPE=d, on the widest SIMD backend of the runner and on scalar
+            ./tests/test_manager.py test_check_flavor_qqbar_to_tt test_check_flavor_qqbar_to_zg test_check_language_function_epem_aa test_check_language_gg_ttx_cpp_ps_point test_check_language_proclist_merged_expansion test_fd_python_value_matches_unitary_fixed_point test_output_flavor_summary test_parse_sa_output_flavor_selection test_python_vs_cpp_epem_aa test_python_vs_fortran_epem_aa test_check_precision_v_epem_mupmum -t0
 
       # ---- unittest_32 ----
       # Uncovered unit tests in tests/unit_tests/various/test_import_ufo.py
@@ -168,7 +212,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_fd_gauge_import test_get_symmetric_color test_get_symmetric_lorentz test_merge_iden_couplings_with_minus test_remove_interactions2 test_remove_interactions3 test_reshape_FFV_coeff test_reshape_FFV_coeff_gamma5_and_vector test_reshape_FFV_coeff_unknown_structure_ignored test_read_feynman_diagram_count test_read_feynman_diagram_count_missing_file -t0
+            ./tests/test_manager.py test_fd_gauge_import test_fd_gauge_unverified_tag test_get_symmetric_color test_get_symmetric_lorentz test_merge_iden_couplings_with_minus test_remove_interactions2 test_remove_interactions3 test_reshape_FFV_coeff test_reshape_FFV_coeff_gamma5_and_vector test_reshape_FFV_coeff_unknown_structure_ignored test_read_feynman_diagram_count test_read_feynman_diagram_count_missing_file -t0
 
       # ---- unittest_33 ----
       # Uncovered unit tests in tests/unit_tests/fks/test_ewsudakov.py
@@ -198,6 +242,15 @@ jobs:
             cd $GITHUB_WORKSPACE
             ./tests/test_manager.py test_madspace_install -t0
 
+      # ---- unittest_pyamplicol_install ----
+      # tests/unit_tests/various/test_pyamplicol_install.py: install.py (build
+      # stubbed), the version sync with VERSION and the source hash
+      - name: "unittest_pyamplicol_install: run the pyamplicol installer unit tests"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_pyamplicol_install -t0
+
       # ---- unittest_hwu ----
       # tests/unit_tests/various/test_mg7_hwu_output.py: the MADatLO.HwU an mg7
       # run writes, read back and overlaid on an aMC@NLO MADatNLO.HwU by
@@ -212,6 +265,20 @@ jobs:
       # Leave /tmp empty for the next job on this self-hosted machine.
       - if: always()
         uses: ./.github/actions/clean_tmp
+      - name: Cancel the other CI runs of this commit (fail fast)
+        if: ${{ failure() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-ci') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh run list --repo "$REPO" --commit "$HEAD_SHA" --event pull_request --limit 300 \
+            --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId' |
+          while read -r id; do
+            [ "$id" = "$RUN_ID" ] || gh run cancel "$id" --repo "$REPO" || true
+          done
+          gh run cancel "$RUN_ID" --repo "$REPO" || true
 
 
   unittest_bundle_2:
@@ -222,7 +289,7 @@ jobs:
     # Runs on the self-hosted alma10 runners (cern1, ...) to spare the hosted queue;
     # fork PRs stay on ubuntu-24.04 so outside code never runs on our machines.
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || fromJSON('["self-hosted", "alma10"]') }}
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.fork == true
+    if: ${{ (github.event_name != 'pull_request' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.fork == true)) || (github.event_name == 'pull_request') }}
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/clean_tmp
@@ -274,14 +341,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_get_nleps_sm_nomasses test_detect_identical_parameters test_detect_special_parameters test_detect_zero_iden_couplings test_get_new_coupling_name test_locate_couplings test_merge_iden_couplings test_merge_identical_parameters test_put_parameters_to_zero test_remove_couplings test_remove_interactions test_restrict_from_a_param_card test_massivecase test_massless test_rambo_validity_check test_I test_O test_T test_V test_shower_card_edit test_shower_card_hw6 test_shower_card_hw6_analyse test_shower_card_hwpp test_shower_card_hwpp_analyse test_shower_card_py6 -t0
+            ./tests/test_manager.py test_get_nleps_sm_nomasses test_detect_identical_parameters test_detect_special_parameters test_detect_zero_iden_couplings test_get_new_coupling_name test_locate_couplings test_merge_iden_couplings test_merge_identical_parameters test_put_parameters_to_zero test_remove_couplings test_remove_interactions test_restrict_from_a_param_card test_massivecase test_massless test_rambo_validity_check test_I test_O test_T test_V test_shower_card_edit test_shower_card_hw6 test_shower_card_hw6_analyse test_shower_card_hw7 test_shower_card_hw7_analyse test_shower_card_py6 -t0
 
       # ---- unittest_14 ----
       - name: "unittest_14"
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_shower_card_py6_analyse test_shower_card_py8 test_shower_card_py8_analyse test_configuration_file test_install_update test_banner test_auto_handling test_config_iadd test_float_handling test_for_loop test_guess_type test_handling_dict_of_values test_handling_list_of_values test_integer_handling test_sum_object test_system_only test_MadAnalysis5Card test_initMadLoopParam test_modifparameter test_sum_object test_writeMLparam test_PY8Card_basic test_PY8Card_with_subruns test_add_definition test_add_unknown_entry test_cite_writes_logfile test_cite_deduplicates test_cite_noop_without_env test_cite_follows_env_across_runs test_nlo_output_ships_citation_files test_collect_unions_and_keeps_contexts test_collect_empty_dir test_bibliography_parsing test_write_bibtex_reports_missing test_finalize_produces_two_files test_finalize_no_citation_returns_none test_write_log_and_collect_file test_generation_pairs_render_to_dir test_generation_log_seeds_a_run test_database_loads test_generation_pairs_keys_known test_optional_generation_pairs_keys_known test_every_cited_key_is_known -t0
+            ./tests/test_manager.py test_shower_card_py6_analyse test_shower_card_py8 test_shower_card_py8_analyse test_configuration_file test_install_update test_banner test_auto_handling test_config_iadd test_float_handling test_for_loop test_guess_type test_handling_dict_of_values test_handling_list_of_values test_integer_handling test_sum_object test_system_only test_MadAnalysis5Card test_initMadLoopParam test_modifparameter test_sum_object test_writeMLparam test_PY8Card_basic test_PY8Card_with_subruns test_add_definition test_add_unknown_entry test_cite_writes_logfile test_cite_deduplicates test_cite_noop_without_env test_cite_follows_env_across_runs test_nlo_output_ships_citation_files test_collect_unions_and_keeps_contexts test_collect_empty_dir test_bibliography_parsing test_write_bibtex_reports_missing test_finalize_produces_two_files test_finalize_no_citation_returns_none test_write_log_and_collect_file test_generation_pairs_render_to_dir test_generation_cites_onia test_generation_log_seeds_a_run test_database_loads test_generation_pairs_keys_known test_optional_generation_pairs_keys_known test_every_cited_key_is_known -t0
 
       # ---- unittest_15 ----
       - name: "unittest_15"
@@ -304,7 +371,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_allow_reversed_initial_state test_boost_to_restframe test_get_helicity_accepts_merged_map_kwarg test_identity_mapping test_merged_map_remapping test_out1_out2_are_inverse test_parse_event_nlo test_reordered_final_state test_y_eta_massless -t0
+            ./tests/test_manager.py test_allow_reversed_initial_state test_boost_to_restframe test_get_helicity_accepts_merged_map_kwarg test_identity_mapping test_merged_map_remapping test_out1_out2_are_inverse test_parse_event_nlo test_nlo_weight_letterless_exponent test_reordered_final_state test_y_eta_massless -t0
 
       # ---- unittest_config_location ----
       # tests/unit_tests/various/test_lhapdf_resolve.py: where the configuration
@@ -338,16 +405,30 @@ jobs:
       # Leave /tmp empty for the next job on this self-hosted machine.
       - if: always()
         uses: ./.github/actions/clean_tmp
+      - name: Cancel the other CI runs of this commit (fail fast)
+        if: ${{ failure() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-ci') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh run list --repo "$REPO" --commit "$HEAD_SHA" --event pull_request --limit 300 \
+            --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId' |
+          while read -r id; do
+            [ "$id" = "$RUN_ID" ] || gh run cancel "$id" --repo "$REPO" || true
+          done
+          gh run cancel "$RUN_ID" --repo "$REPO" || true
 
 
   unittest_bundle_3:
     # former jobs, run one after the other: unittest_10 unittest_density_29
-    #   unittest_madspin_sequential
+    #   unittest_ewsudakov unittest_mg7_event_stream unittest_madspin_sequential
     # Each keeps its own steps, run even when an earlier one failed.
     # Runs on the self-hosted alma10 runners (cern1, ...) to spare the hosted queue;
     # fork PRs stay on ubuntu-24.04 so outside code never runs on our machines.
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || fromJSON('["self-hosted", "alma10"]') }}
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.fork == true
+    if: ${{ (github.event_name != 'pull_request' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.fork == true)) || (github.event_name == 'pull_request') }}
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/clean_tmp
@@ -373,7 +454,22 @@ jobs:
             cd $GITHUB_WORKSPACE
             # no sudo/apt on the self-hosted runner: user install there
             if command -v apt-get > /dev/null; then sudo pip install scipy; else python3 -m pip install --user scipy; fi
-            ./tests/test_manager.py test_DensityMatrixObservables test_DensityMatrixObservables22 test_additional_steering test_DensityMatrixObservables23 test_DensityMatrixObservables33 test_utilities test_density_selection_not_used test_density_selection_default_order test_density_selection_observable_order test_density_selection_observable_ranks test_density_selection_tie test_density_selection_wrong_inputs -t0
+            ./tests/test_manager.py test_DensityMatrixObservables test_DensityMatrixObservables22 test_additional_steering test_DensityMatrixObservables23 test_DensityMatrixObservables33 test_utilities test_density_selection_not_used test_density_selection_default_order test_matrix_normalisation test_density_selection_observable_order test_density_selection_observable_ranks test_density_selection_tie test_density_selection_wrong_inputs -t0
+
+      # ---- unittest_ewsudakov ----
+      - name: "unittest_ewsudakov: run the EW Sudakov unit tests"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py tests.unit_tests.ewsudakov -t0
+
+      # ---- unittest_mg7_event_stream ----
+      - name: "unittest_mg7_event_stream: run EventStream and cluster-combine tests with NumPy"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py tests.unit_tests.iolibs.test_mg7_event_stream -t0
+            ./tests/test_manager.py tests.unit_tests.iolibs.test_mg7_combine_cluster -t0
 
       # ---- unittest_madspin_sequential ----
       # MadSpin density primitives and decay/mass drawing (sequential accept/reject),
@@ -390,6 +486,20 @@ jobs:
       # Leave /tmp empty for the next job on this self-hosted machine.
       - if: always()
         uses: ./.github/actions/clean_tmp
+      - name: Cancel the other CI runs of this commit (fail fast)
+        if: ${{ failure() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-ci') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh run list --repo "$REPO" --commit "$HEAD_SHA" --event pull_request --limit 300 \
+            --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId' |
+          while read -r id; do
+            [ "$id" = "$RUN_ID" ] || gh run cancel "$id" --repo "$REPO" || true
+          done
+          gh run cancel "$RUN_ID" --repo "$REPO" || true
 
 
   unittest_bundle_4:
@@ -399,7 +509,7 @@ jobs:
     # Runs on the self-hosted alma10 runners (cern1, ...) to spare the hosted queue;
     # fork PRs stay on ubuntu-24.04 so outside code never runs on our machines.
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || fromJSON('["self-hosted", "alma10"]') }}
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.fork == true
+    if: ${{ (github.event_name != 'pull_request' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.fork == true)) || (github.event_name == 'pull_request') }}
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/clean_tmp
@@ -425,7 +535,16 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_CF_simple test_cf_computation test_generate_ewsud_ttbar test_generate_ewsud_ww test_generate_ewsud_zz testIO_test_pptt_ewsudakovSA testIO_test_ppzz_ewsudakov testIO_test_ppw_fksall testIO_Loop_sqso_uux_ddx test_check_import_model test_schedular test_dummy_fcts test_UFO_Python_helas_call_writer_fd test_get_symmetric_color test_get_symmetric_lorentz test_remove_interactions2 test_remove_interactions3 test_fd_python_value_matches_unitary_fixed_point test_shower_card_write -t0
+            ./tests/test_manager.py test_CF_simple test_cf_computation test_generate_ewsud_ttbar test_generate_ewsud_ww test_generate_ewsud_zz test_check_import_model test_schedular test_dummy_fcts test_UFO_Python_helas_call_writer_fd test_get_symmetric_color test_get_symmetric_lorentz test_remove_interactions2 test_remove_interactions3 test_fd_python_value_matches_unitary_fixed_point test_shower_card_write -t0
+
+      # ---- grouped FKS metadata ----
+      # Physical flavour classes of grouped NLO P directories, and the virtual
+      # row the MadLoop filters (HelFilter.dat) are set up for.
+      - name: "grouped FKS metadata: flavour classes and MadLoop filters"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py -t0 TestGroupedFKSMetadata
 
       # ---- unittest_run_output (from mg5 3.8.2) ----
       # combine_runs, histograms and the madevent run helpers (Delphes split
@@ -448,6 +567,20 @@ jobs:
       # Leave /tmp empty for the next job on this self-hosted machine.
       - if: always()
         uses: ./.github/actions/clean_tmp
+      - name: Cancel the other CI runs of this commit (fail fast)
+        if: ${{ failure() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-ci') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh run list --repo "$REPO" --commit "$HEAD_SHA" --event pull_request --limit 300 \
+            --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId' |
+          while read -r id; do
+            [ "$id" = "$RUN_ID" ] || gh run cancel "$id" --repo "$REPO" || true
+          done
+          gh run cancel "$RUN_ID" --repo "$REPO" || true
 
 
   unittest_bundle_5:
@@ -457,7 +590,7 @@ jobs:
     # Runs on the self-hosted alma10 runners (cern1, ...) to spare the hosted queue;
     # fork PRs stay on ubuntu-24.04 so outside code never runs on our machines.
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || fromJSON('["self-hosted", "alma10"]') }}
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.fork == true
+    if: ${{ (github.event_name != 'pull_request' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.fork == true)) || (github.event_name == 'pull_request') }}
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/clean_tmp
@@ -486,6 +619,20 @@ jobs:
       # Leave /tmp empty for the next job on this self-hosted machine.
       - if: always()
         uses: ./.github/actions/clean_tmp
+      - name: Cancel the other CI runs of this commit (fail fast)
+        if: ${{ failure() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-ci') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh run list --repo "$REPO" --commit "$HEAD_SHA" --event pull_request --limit 300 \
+            --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId' |
+          while read -r id; do
+            [ "$id" = "$RUN_ID" ] || gh run cancel "$id" --repo "$REPO" || true
+          done
+          gh run cancel "$RUN_ID" --repo "$REPO" || true
 
 
   unittest_bundle_6:
@@ -494,7 +641,7 @@ jobs:
     # Runs on the self-hosted alma10 runners (cern1, ...) to spare the hosted queue;
     # fork PRs stay on ubuntu-24.04 so outside code never runs on our machines.
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || fromJSON('["self-hosted", "alma10"]') }}
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.fork == true
+    if: ${{ (github.event_name != 'pull_request' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.fork == true)) || (github.event_name == 'pull_request') }}
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/clean_tmp
@@ -530,6 +677,20 @@ jobs:
       # Leave /tmp empty for the next job on this self-hosted machine.
       - if: always()
         uses: ./.github/actions/clean_tmp
+      - name: Cancel the other CI runs of this commit (fail fast)
+        if: ${{ failure() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-ci') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh run list --repo "$REPO" --commit "$HEAD_SHA" --event pull_request --limit 300 \
+            --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId' |
+          while read -r id; do
+            [ "$id" = "$RUN_ID" ] || gh run cancel "$id" --repo "$REPO" || true
+          done
+          gh run cancel "$RUN_ID" --repo "$REPO" || true
 
 
   unittest_bundle_7:
@@ -544,7 +705,7 @@ jobs:
     # Runs on the self-hosted alma10 runners (cern1, ...) to spare the hosted queue;
     # fork PRs stay on ubuntu-24.04 so outside code never runs on our machines.
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || fromJSON('["self-hosted", "alma10"]') }}
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.fork == true
+    if: ${{ (github.event_name != 'pull_request' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.fork == true)) || (github.event_name == 'pull_request') }}
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/clean_tmp
@@ -555,7 +716,7 @@ jobs:
       - name: install matplotlib and pigz
         run: |
             if command -v apt-get > /dev/null; then
-              sudo apt-get update -q && sudo apt-get install -y --no-install-recommends python3-matplotlib pigz
+              sudo apt-get -o Acquire::Retries=5 update -q && sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends python3-matplotlib pigz
             else
               python3 -c 'import matplotlib' 2> /dev/null || python3 -m pip install --user matplotlib
             fi
@@ -564,63 +725,125 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_plugin_diagram_filter test_tree_interference DDMColorBasisTest TestQuarticUnrolling TestSeedRule TestAsymmetricFlavorRestriction TestDiagramFlavorCheck TestDiagramFlavorCheckQQG TestDiagramFlavorCheckQQbarG TestExternalFlavorsQGTTXQG TestFlavorStore TestFlavorStoreDecayChain TestFlavorStoreNoMerged test_depends_on_scale test_get_running_blocks test_rge_parameters_used test_running_coupling_indexed_by_event test_nice_string_offshell_and_polarization test_nice_string_offshell_last_leg test_color_basis_symmetry test_color_basis_symmetry_no_symmetry test_color_factor_simplify_merges_like_strings test_color_matrix_matches_direct_computation test_permute_immutable test_relabel_canonical test_spanning_generators test_spanning_tree_rebuilds_color_matrix test_born_basis_link_matrices -t0
+            ./tests/test_manager.py test_plugin_diagram_filter test_tree_interference DDMColorBasisTest DDMColorSingletTest TestQuarticUnrolling TestSeedRule TestAsymmetricFlavorRestriction TestDiagramFlavorCheck TestDiagramFlavorCheckQQG TestDiagramFlavorCheckQQbarG TestExternalFlavorsQGTTXQG TestFlavorStore TestFlavorStoreDecayChain TestFlavorStoreNoMerged FLVCouplingTableTest test_depends_on_scale test_get_running_blocks test_rge_parameters_used test_running_coupling_indexed_by_event test_nice_string_offshell_and_polarization test_nice_string_offshell_last_leg test_color_basis_symmetry test_color_basis_symmetry_no_symmetry test_color_factor_simplify_merges_like_strings test_color_matrix_matches_direct_computation test_permute_immutable test_relabel_canonical test_spanning_generators test_spanning_tree_rebuilds_color_matrix test_born_basis_link_matrices -t0
 
       - name: "unittest_interface_uncovered"
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_default_switch test_history_recording test_interference_syntax test_mg7_systematics_summary test_reweight_card_input test_tutorials TestNoFileOutsideOutputDir CheckDisplayWithoutProcessTest DisplayInertCouplingOrderTest NeglectedMassAdviceTest RequiredSChannelErrorTest TestHepToolsInstallTarget TestDelphesFusion TestLhapdfInfoPatch TestSharedPdfsetsDir test_generate_propagator_only_polarisation test_propagator_polarisation_round_trip test_dynamical_scale_choice_ht -e TestOneImplementation -e TestRealRunNumbers -t0
+            ./tests/test_manager.py test_default_switch test_history_recording test_interference_syntax test_mg7_systematics_summary TestPrecisionDefault TestSummarize TestFlavorTable test_reweight_card_input test_tutorials TestNoFileOutsideOutputDir CheckDisplayWithoutProcessTest DisplayInertCouplingOrderTest NeglectedMassAdviceTest RequiredSChannelErrorTest TestHepToolsInstallTarget test_display_processes TestDelphesFusion TestLhapdfInfoPatch TestSharedPdfsetsDir test_generate_propagator_only_polarisation test_propagator_polarisation_round_trip test_dynamical_scale_choice_ht TestAutomaticGauge TestAutomaticGaugeOutput TestProcessGauge TestProcessGaugeOutput TestProcCardOneGauge TestGaugeHelpers test_save_and_load_processes_are_refused -e TestOneImplementation -e TestRealRunNumbers -t0
 
       - name: "unittest_iolibs_uncovered"
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_madmatrix_writer test_mg7_gridpack_compression test_mg7_launcher_script AlohaModelPathTest DDMColorFlowMG7Test IOExportPythia8Test TestBornGscale F2PYSplitterFlavorOrderTest OptimiseJampTest AxialGaugeReferenceTest CombineNameHashTest test_flavor_mask_placeholders_present_in_nonstandalone_templates test_splitorders_entry_points_agree_with_their_callers test_standalone_files_next_to_matrix_file test_UFO_cpp_flavor_mask_prefix_uses_index_bits test_UFO_fortran_flavor_mask_prefix_uses_index_bits -t0
+            ./tests/test_manager.py test_madmatrix_writer test_mg7_gridpack_compression test_mg7_launcher_script AlohaModelPathTest DDMColorFlowMG7Test CPPTemplateWriterTest TestBornGscale F2PYSplitterFlavorOrderTest OptimiseJampTest AxialGaugeReferenceTest CombineNameHashTest test_flavor_mask_placeholders_present_in_nonstandalone_templates test_splitorders_entry_points_agree_with_their_callers test_standalone_files_next_to_matrix_file test_UFO_cpp_flavor_mask_prefix_uses_index_bits test_UFO_fortran_flavor_mask_prefix_uses_index_bits TestFlavorTableGuard -t0
 
       - name: "unittest_loop_madevent_uncovered"
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_loop_induced_output test_loop_induced_x_tree test_hel_recycle test_transpole test_copy_events_no_blank_line test_combine_grid test_gen_ximprove_resubmit -t0
+            ./tests/test_manager.py test_loop_induced_output test_loop_induced_x_tree test_loop_f2py_makefile test_hel_recycle test_transpole test_copy_events_no_blank_line test_combine_grid test_gen_ximprove_resubmit -t0
 
       - name: "unittest_various_uncovered"
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_cluster test_collect_events test_make_opts test_mg7_plots test_systematics test_test_finder TestHistogramRegressions TestLorentzStructureCanonicalisation TestRestrictionDoesNotLeakIntoTheUFO TEST_pythia8_main164 TestPrecisionCheck test_write_inc_file_running_scale test_scan_summary_json test_collapse_duplicate_lorentz test_goldstone_mass_mismatches test_goldstone_merge_is_atomic test_goldstone_merge_keeps_coupling_orders_apart test_goldstone_phase_detects_a_rotated_convention test_goldstone_phase_of_the_sm_is_trivial test_lorentz_info_cache_refresh test_optimise_iden_coup_lorentz_added_after_cache test_optimise_iden_coup_unknown_lorentz_is_skipped test_parse_fermion_structure test_rotate_coupling test_fd_gauge_interaction_ids_stay_unique test_configure_gzip_resets_pigz_threads test_external_gzip_failure_removes_partial_archive test_external_gzip_keep_passes_thread_limit test_gzip_failure_keeps_source_and_leaves_no_archive test_gzip_keep_preserves_plain_source test_interrupted_gzip_removes_partial_archive -t0
+            ./tests/test_manager.py test_cluster test_collect_events test_make_opts test_mg7_plots test_systematics test_test_finder TestHistogramRegressions TestLorentzStructureCanonicalisation TestRestrictionDoesNotLeakIntoTheUFO TEST_pythia8_main164 TestPhotonPDFDefault TestRunCardLOResetSimd test_same_cpp_code TestPrecisionCheck test_write_inc_file_running_scale test_scan_summary_json test_collapse_duplicate_lorentz test_goldstone_mass_mismatches test_goldstone_merge_is_atomic test_goldstone_merge_keeps_coupling_orders_apart test_goldstone_phase_detects_a_rotated_convention test_goldstone_phase_of_the_sm_is_trivial test_lorentz_info_cache_refresh test_optimise_iden_coup_lorentz_added_after_cache test_optimise_iden_coup_unknown_lorentz_is_skipped test_parse_fermion_structure test_rotate_coupling test_fd_gauge_interaction_ids_stay_unique test_configure_gzip_resets_pigz_threads test_external_gzip_failure_removes_partial_archive test_external_gzip_keep_passes_thread_limit test_gzip_failure_keeps_source_and_leaves_no_archive test_gzip_keep_preserves_plain_source test_interrupted_gzip_removes_partial_archive -t0
+
+      # gamma-UPC run_card labels, makefiles and exporters, plus the gamma-UPC
+      # Fortran library compiled and checked directly (needs gfortran: the
+      # module would be skipped without it, which fails the step).
+      # Named by module, so tests added to it later run too.
+      - name: "unittest_gamma_upc"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            gfortran --version
+            ./tests/test_manager.py test_gamma_upc -t0
 
       # Leave /tmp empty for the next job on this self-hosted machine.
       - if: always()
         uses: ./.github/actions/clean_tmp
+      - name: Cancel the other CI runs of this commit (fail fast)
+        if: ${{ failure() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-ci') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh run list --repo "$REPO" --commit "$HEAD_SHA" --event pull_request --limit 300 \
+            --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId' |
+          while read -r id; do
+            [ "$id" = "$RUN_ID" ] || gh run cancel "$id" --repo "$REPO" || true
+          done
+          gh run cancel "$RUN_ID" --repo "$REPO" || true
 
 
   unittest_new_coverage:
-    # New unit tests added in 3.7.1: q_polynomial and hepmc_parser
+    # New unit tests added in 3.7.1: q_polynomial and hepmc_parser, and the
+    # reweight density / merged-label ones added with crossing symmetry
     # Runs on the self-hosted alma10 runners (cern1, ...) to spare the hosted queue;
     # fork PRs stay on ubuntu-24.04 so outside code never runs on our machines.
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || fromJSON('["self-hosted", "alma10"]') }}
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.fork == true
+    if: ${{ (github.event_name != 'pull_request' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.fork == true)) || (github.event_name == 'pull_request') }}
     permissions:
       contents: read
 
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/clean_tmp
+      - uses: ./.github/actions/restore-pip-cache
 
       - name: test q_polynomial and hepmc_parser modules
         run: |
             cd $GITHUB_WORKSPACE
             ./tests/test_manager.py test_q_polynomial test_hepmc_parser -t0
 
+      # TestAverageDensityMatrix: the average-density-matrix helpers shared by
+      # DensityInterface and do_reweight's multicore recombination.
+      # TestPdgForMeCall: merged-particle labels, both signs, resolved to the
+      # event's concrete PDGs before the fortran call. Pure python.
+      - name: reweight density / merged-label unit tests
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py TestAverageDensityMatrix TestPdgForMeCall -t0
+
+      # Crossing on by default: the reweight folds the crossed subprocesses
+      # (and keys their helicity on the crossed process's own code), the
+      # interface lists them in display processes and the generation summary;
+      # the C++ outputs' diagram drawings stay light (smooth curls, one
+      # decimal, gzip).
+      - name: crossing reweight / display and SVG drawing unit tests
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py TestReweightGenerationFoldsCrossings TestReweightGenerationUnfoldsIncompleteRecords TestFindMatrixElement TestCrossingRecordsCoverTheFoldedSubprocesses TestFoldedCrossingHelicity CrossingDisplayTest TestSvgCurls TestMultiSvgFiles -t0
+
       # Leave /tmp empty for the next job on this self-hosted machine.
       - if: always()
         uses: ./.github/actions/clean_tmp
+      - name: Cancel the other CI runs of this commit (fail fast)
+        if: ${{ failure() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-ci') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh run list --repo "$REPO" --commit "$HEAD_SHA" --event pull_request --limit 300 \
+            --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId' |
+          while read -r id; do
+            [ "$id" = "$RUN_ID" ] || gh run cancel "$id" --repo "$REPO" || true
+          done
+          gh run cancel "$RUN_ID" --repo "$REPO" || true
 
 
   unittest_real_channels:
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || fromJSON('["self-hosted", "alma10"]') }}
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.fork == true
+    if: ${{ (github.event_name != 'pull_request' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.fork == true)) || (github.event_name == 'pull_request') }}
 
     steps:
       - uses: actions/checkout@v5
@@ -629,7 +852,21 @@ jobs:
         run: |
             cd $GITHUB_WORKSPACE
             gfortran --version
-            ./tests/test_manager.py TestRealChannelExport TestBornGscale test_amcatnlo_real_channels test_real_channels_weights test_real_channels_phase_space test_mint_channels test_real_channels_auto -t0
+            ./tests/test_manager.py TestRealChannelExport TestBornGscale test_amcatnlo_real_channels test_real_channels_weights test_real_channels_phase_space test_born_spreading test_fks_explicit_sum test_mc_flow_sum test_born_flow_rejection test_tau_cut_cache test_mint_channels test_mint_uncertainty test_folding_virtual test_virtual_surrogate test_virtual_surrogate_mixed test_nlo_call_arguments test_real_channels_auto -t0
+      - name: Cancel the other CI runs of this commit (fail fast)
+        if: ${{ failure() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-ci') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh run list --repo "$REPO" --commit "$HEAD_SHA" --event pull_request --limit 300 \
+            --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId' |
+          while read -r id; do
+            [ "$id" = "$RUN_ID" ] || gh run cancel "$id" --repo "$REPO" || true
+          done
+          gh run cancel "$RUN_ID" --repo "$REPO" || true
 
 
   unittest_write_model:
@@ -637,7 +874,7 @@ jobs:
     # Runs on the self-hosted alma10 runners (cern1, ...) to spare the hosted queue;
     # fork PRs stay on ubuntu-24.04 so outside code never runs on our machines.
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || fromJSON('["self-hosted", "alma10"]') }}
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.fork == true
+    if: ${{ (github.event_name != 'pull_request' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.fork == true)) || (github.event_name == 'pull_request') }}
 
     steps:
       - uses: actions/checkout@v5
@@ -651,4 +888,203 @@ jobs:
       # Leave /tmp empty for the next job on this self-hosted machine.
       - if: always()
         uses: ./.github/actions/clean_tmp
+      - name: Cancel the other CI runs of this commit (fail fast)
+        if: ${{ failure() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-ci') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh run list --repo "$REPO" --commit "$HEAD_SHA" --event pull_request --limit 300 \
+            --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId' |
+          while read -r id; do
+            [ "$id" = "$RUN_ID" ] || gh run cancel "$id" --repo "$REPO" || true
+          done
+          gh run cancel "$RUN_ID" --repo "$REPO" || true
 
+
+
+  unittest_native_born:
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || fromJSON('["self-hosted", "alma10"]') }}
+    if: ${{ (github.event_name != 'pull_request' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.fork == true)) || (github.event_name == 'pull_request') }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/clean_tmp
+      - uses: ./.github/actions/checkout_mg5
+      - uses: ./.github/actions/restore-pip-cache
+      - name: Check shared Born providers and native subtraction
+        run: |
+          ./tests/test_manager.py test_born_support test_born_amplitude_cache test_compact_model_state test_model_state_layout test_real_helicity_filter test_native_frame_masks TestPythia8FxFxPlugin test_amcatnlo_shower_preflight test_mcatnlo_delta_scales test_herwig7_scales test_soft_col_limits test_momentum_maps test_mc_dead_zones test_mc_kernels test_mc_event_colours test_event_alphas test_mc_history_weights test_rwgt_momenta_labels test_pdf_luminosity_cache test_cluster test_pythia8 test_pythia8_matching test_qed_mc_kernels test_pythia8_qed_dipoles test_qed_shower_scales test_pythia8_qed_support -t0
+
+      # Leave /tmp empty for the next job on this self-hosted machine.
+      - if: always()
+        uses: ./.github/actions/clean_tmp
+      - name: Cancel the other CI runs of this commit (fail fast)
+        if: ${{ failure() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-ci') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh run list --repo "$REPO" --commit "$HEAD_SHA" --event pull_request --limit 300 \
+            --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId' |
+          while read -r id; do
+            [ "$id" = "$RUN_ID" ] || gh run cancel "$id" --repo "$REPO" || true
+          done
+          gh run cancel "$RUN_ID" --repo "$REPO" || true
+
+
+  unittest_uncovered:
+    # unit tests that were not listed in any workflow (CI coverage audit).
+    # test_fks_ppzz_in_RS is left out: the RS UFO model is still python2 only.
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || fromJSON('["self-hosted", "alma10"]') }}
+    if: ${{ (github.event_name != 'pull_request' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.fork == true)) || (github.event_name == 'pull_request') }}
+
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/clean_tmp
+      - uses: ./.github/actions/checkout_mg5
+      - uses: ./.github/actions/restore-pip-cache
+
+      - name: run the previously untriggered unit tests
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_gmu_dependencies_do_not_leak_between_models test_loop_scale_dependencies_do_not_leak_between_models -t0
+            ./tests/test_manager.py test_CF_simple test_cf_computation test_generate_ewsud_ttbar test_generate_ewsud_ww test_generate_ewsud_zz test_check_import_model test_schedular test_dummy_fcts test_UFO_Python_helas_call_writer_fd test_get_symmetric_color test_get_symmetric_lorentz test_remove_interactions2 test_remove_interactions3 test_fd_python_value_matches_unitary_fixed_point test_shower_card_write -t0
+
+      # IOtest.yml runs these IOTests on push only, so a pull request from a
+      # fork would otherwise run no IOTest at all. A push already runs them there.
+      - name: run the NLO and squared-order IOTests (fork pull requests)
+        if: github.event.pull_request.head.repo.fork == true
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py testIO_test_pptt_ewsudakovSA testIO_test_ppzz_ewsudakov testIO_test_ppw_fksall testIO_Loop_sqso_uux_ddx -t0
+
+      # Leave /tmp empty for the next job on this self-hosted machine.
+      - if: always()
+        uses: ./.github/actions/clean_tmp
+      - name: Cancel the other CI runs of this commit (fail fast)
+        if: ${{ failure() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-ci') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh run list --repo "$REPO" --commit "$HEAD_SHA" --event pull_request --limit 300 \
+            --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId' |
+          while read -r id; do
+            [ "$id" = "$RUN_ID" ] || gh run cancel "$id" --repo "$REPO" || true
+          done
+          gh run cancel "$RUN_ID" --repo "$REPO" || true
+
+  unittest_uncovered_2:
+    # Unit tests that no workflow selected (audit of 2026-11-29). Whole modules
+    # and classes are named where possible, so the tests added to them later
+    # run too. The ones needing a compiled madspace (they launch, or import the
+    # mg7 launcher, which builds it) run in unittest_mg7_launch of
+    # acceptancetest_mg7.yml.
+    # Not here: test_mcatnlo_pythia8_driver (live Pythia8 runs, opt-in through
+    # MG7_TEST_PYTHIA8), TestSudGen (needs $PYTHIA8) and
+    # TEST_import_python_lhapdf.test_import_without_ld_library_path (needs the
+    # HEPTools lhapdf6_py3 under the MG root): they would skip, which fails the step.
+    # Also not here: test_fxfx_fixed_order. Its fixture
+    # (tests/input_files/check_fxfx_fixed_order.f90) models sigint before the
+    # buffered rework of driver_mintFO.f in #512 and has to be ported to it.
+    # Each step runs even when an earlier one failed.
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || fromJSON('["self-hosted", "alma10"]') }}
+    if: ${{ (github.event_name != 'pull_request' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.fork == true)) || (github.event_name == 'pull_request') }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/clean_tmp
+      - uses: ./.github/actions/restore-pip-cache
+      # test_fks_taggedphotons imports loop_qcd_qed_sm
+      - uses: ./.github/actions/restore_ufomodel
+
+      - name: "unittest_fks_uncovered"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py TestLowMemMap TestMeFrameCharacteristics test_FKSMultiProcess_add_other_mode test_FKSMultiProcess_loop_filter test_FKSMultiProcess_no_correction test_automatic_storage test_cluster_optimization test_colour_density_insertions test_find_real_amplitude test_fks_helas_process_eq_ewsudakov test_fks_sij_light_systems test_fxfx_clustering test_fxfx_sudakov test_ieee_scope test_initial_recoil test_isr_mapping_selection test_link_born_reals_error test_link_born_reals_qed test_low_mem_generation_error test_mc_born_cuts test_mc_momentum_permutation test_native_isr_threshold test_output_goldstone_color_data test_recoil_selection test_resonance_analysis test_resonance_recoil test_sampled_timing test_soft_eikonal test_sudakov_table test_warning_fixes -t0
+
+      # alone: it imports its own copy of loop_qcd_qed_sm, which clashes with
+      # the models/ one another fks test has already imported in the same process
+      - name: "unittest_fks_tagged_photons"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py TestTaggedPhotonStatistics  -t0
+
+      # -e test_mg7_launch: test_invalid_set_* has a madspace-gated namesake there
+      - name: "unittest_interface_uncovered_2"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py AmplicolExportTest BackendLineSplitTest LaunchCopiesOnlyRunTimeSetsTest NoCrossingAliasTest TestGenerateInfoWithoutModel TestLowMemModeOfAddProcess TestMergeProcCharacteristics test_amcatnlo_shower test_amcatnlo_split_grids test_copy_lep_densities test_dollar_massless_is_refused test_energy_shortcut_with_unit test_invalid_set_is_an_error_in_scripted_runs test_invalid_set_warns_interactively test_mg7_cluster_enable_adds_the_cluster_sections test_mg7_update_option_group test_no_diagrams_are_generated test_polarised_propagator_gauges test_qed_ps_option test_rejected_param_value_changes_nothing test_reweight_beampol test_reweight_nlo_weights test_set_emela test_set_with_energy_unit test_unsupported_options_are_refused test_zerowidth_external_poles -e test_mg7_launch -t0
+
+      - name: "unittest_iolibs_uncovered_2"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py ComplexMassCustomPropagatorTest DressedLeptonBeamTest FDPropagatorComplexMassTest HelstateDataPolarizationTest MG7LeptonDensityShippingTest MG7MergedChannelsTest RunningModelLibraryTest TestZeroWidthPdgs test_add_process_nlo_gen test_add_process_other_orders_nlo_gen test_born_finiteness test_crossed_get_all_inter_takes_nhel_in_caller_order test_crossing_table test_ewsudakov_added_process_nlo_gen test_fks_standalone_info_page test_loop_filter_of_added_process_nlo_gen test_low_mem_failed_generation_keeps_the_output test_low_mem_output_twice test_madanalysis5_card_processes test_madevent_csym_self_pair_latch_is_per_subprocess test_matchbox_drivers_use_the_matrix_element_prefix test_matrix_template_provides_reports_the_missing_entry_points test_mg7_gridpack_card test_mg7_merge_gridpacks test_model_function_precision test_nlo_mixed_expansion_false_gen test_output_after_add_process_nlo_gen test_polarised_default_frame_is_the_massive_final_state test_reals_of_each_definition_nlo_gen test_splitorders_template_carries_the_standalone_api test_splitting_types_nlo_gen FlavorMixingTablesTest test_me_frame_boosts test_overweight_limit  -t0
+
+      - name: "unittest_loop_uncovered"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_collier_cache_layout test_dp_terminal_export test_dp_terminal_wavefunctions test_factorized_wl_export test_loop_output_twice test_terminal_wavefunctions test_tir_cache_zero test_tirust_benchmark test_tirust_benchmark_cache test_tirust_benchmark_campaign test_tirust_benchmark_chain_probe test_tirust_benchmark_integrity test_tirust_benchmark_local test_tirust_benchmark_orchestration test_tirust_benchmark_points test_tirust_benchmark_poles test_tirust_benchmark_provisional test_tirust_benchmark_reuse test_tirust_benchmark_warmup test_tirust_fortran test_tirust_physical_card_origins test_tirust_pole_timing test_tirust_pole_timing_driver test_tirust_precision_stream test_tirust_profile_explicit_poles test_tirust_reduction_latch test_tirust_transport_cache  -t0
+
+      # -e: that test_tirust_capture test needs cargo, which some runners (cern2,
+      # mgcism4) lack; there it skips, which fails this step. unittest_bundle_1
+      # ("MadLoop NinjaRS interfaces") runs it under plain unittest, where a
+      # skip does not fail.
+      - name: "unittest_various_uncovered_2"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py TestCheckGaugeDecayChain TestDiagramSymmetryMergedFlavor TestDownloadLhapdfSet TestF2pyLibraryName TestLoopWardCheckSetup TestReferenceMomentaChecks test_amplicol_clustering test_check_sa_energy_absolute_masses test_deepcopy test_dp_terminal_compiled test_export_amplicol test_external_polarisation_in_every_gauge test_fd_complex_mass_scheme_matches_unitary test_fd_polarised_propagator_projections test_fd_polarised_propagator_vs_unitary test_helas_reference_spinors test_lhe_split test_lhe_utilities test_mcatnlo_shower test_parallel_pythia_seeds test_pool_chunksize test_process_timer_completion test_pythia8_options_alternative_syntax_and_round_trip test_pythia8_options_preserve_colons_case_and_quotes test_q_polynomial_compiled test_q_polynomial_factorized test_rust_dependency_notices test_tirust_benchmark_bundle test_tirust_benchmark_cohorts test_tirust_benchmark_compiler test_tirust_benchmark_route_statistics test_tirust_benchmark_worker test_tirust_capture test_tirust_complex_stress test_tirust_install test_tirust_process_checks test_tirust_stress -e test_real_cargo_keeps_a_build_dir_set_only_in_the_users_cargo_home -t0
+
+      # added on main the same day as the audit (merged before this job landed)
+      - name: "unittest_core_fks_uncovered_3"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_charge_flow_difference_with_merged_charges test_complex_mass_ghost_inherits_vector_width test_merge_flavor_keeps_additive_counterterms test_merge_flavor_translates_loop_particles test_deepcopy_preserves_color_object_type_and_indices test_deepcopy_preserves_nested_color_algebra test_insert_legs_ignores_massless_merged_charge_in_mass_sort test_map_physical_real_to_underlying_born_pdgs test_merged_fks_leg_keeps_and_resolves_physical_charge test_grouped_drell_yan_default_run_card_has_hadron_beams test_grouped_fks_explicit_flavor_restrictions test_grouped_fks_extra_counterterm_flavor_map test_grouped_fks_low_memory_flavor_map test_grouped_fks_physical_flavor_map test_grouped_fks_qed_virtual_flavor_map test_grouped_mixed_wj_physical_maps test_grouped_wj_runtime_preserves_fks_flavor_order test_make_unique_couplings_handles_flavor_tables_linearly test_mc_shower_swap test_nlo_main_merge -t0
+
+      - name: "unittest_interface_uncovered_3"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_merged_question_help_routing test_mg7_enable_disable_shortcuts test_mg7_help_on_a_parameter test_mg7_update_all_and_list test_progress_stays_with_its_answer test_unchanged_question_is_drawn_once_per_answer test_wrapped_lines_are_erased_by_the_redraw test_heptools_install_env -t0
+
+      - name: "unittest_iolibs_uncovered_3"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_add_wgt_calls_pass_all_arguments test_bornsoftvirtual_recomputes_link_borns test_fks_wavefunction_calls_exist_without_loops test_tir_library_paths_are_available_at_runtime LoopCutFlavorTest PartonShowerGaugePropagatorTest test_UFO_fortran_direct_flavor_mask_uses_row_bits test_io_flavour_identifiers test_madmatrix_components test_madmatrix_invariants test_nlo_fo_born_reuse test_nlo_mc_born_partition test_nlo_mc_mapping_cache test_nlo_real_commonlib_once test_nlo_single_lane_preparation test_create_intparam_loop test_create_intparam_loop_vector -t0
+
+      - name: "unittest_loop_madspin_various_uncovered_3"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py GroupedLoopCounterTermTest GroupedPhysicalLoopTest test_loop_identification_tag_supports_flavor_couplings test_loop_denominators_use_exported_cms_mass test_gridpack_decay test_fd_gauge_direction TestNLOFlavorGrouping test_lo_makefile_source_libs -t0
+
+      # Leave /tmp empty for the next job on this self-hosted machine.
+      - if: always()
+        uses: ./.github/actions/clean_tmp
+      - name: Cancel the other CI runs of this commit (fail fast)
+        if: ${{ failure() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-ci') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh run list --repo "$REPO" --commit "$HEAD_SHA" --event pull_request --limit 300 \
+            --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId' |
+          while read -r id; do
+            [ "$id" = "$RUN_ID" ] || gh run cancel "$id" --repo "$REPO" || true
+          done
+          gh run cancel "$RUN_ID" --repo "$REPO" || true

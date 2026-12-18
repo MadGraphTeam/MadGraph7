@@ -136,7 +136,7 @@ c MonteCarlo Masses
 c     parameter to allow to include run_card.inc 
       include './run.inc'
       include './cuts.inc'
-      integer lhaid,pdfscheme
+      integer pdfscheme
       character*20 pdlabel
       logical pineappl
       character*7 event_norm
@@ -309,7 +309,6 @@ c Write here the reweight information if need be
          write(ifile,'(a)') '  </initrwgt>'
       endif
       write(ifile,'(a)') '  </header>'
- 250  format(1x,i8)
       return
  99   write (*,*) 'ERROR in write_lhef_header_banner: '/
      &     /' proc_card_mg5.dat not found   :',path(1:index(path," ")-1)
@@ -331,7 +330,7 @@ c Write here the reweight information if need be
       implicit none 
       include './run.inc'
       logical already_found
-      integer ifile,nevents,i,ii,ii2,iistr,itemp
+      integer ifile,nevents,i,ii,ii2,iistr
       double precision temp
       character*10 MonteCarlo
       character*180 string,string0
@@ -650,7 +649,6 @@ c if the file is a partial file the header is non-standard
       integer ifile,i,IDBMUP(2),PDFGUP(2),PDFSUP(2),IDWTUP,NPRUP
      $     ,LPRUP(100)
       double precision EBMUP(2),XSECUP(100),XERRUP(100),XMAXUP(100)
-      double precision XSECUP2(100),XERRUP2(100),XMAXUP2(100)
 c
       write(ifile,'(a)')
      # '  <init>'
@@ -693,17 +691,19 @@ c
       subroutine write_lhef_event(ifile,
      # NUP,IDPRUP,XWGTUP,SCALUP,AQEDUP,AQCDUP,
      # IDUP,ISTUP,MOTHUP,ICOLUP,PUP,VTIMUP,SPINUP,buff,SCALUP_a)
+      use mc_event_records, only: emit_event_line
       use extra_weights
       implicit none
       INTEGER NUP,IDPRUP,IDUP(*),ISTUP(*),MOTHUP(2,*),ICOLUP(2,*)
       DOUBLE PRECISION XWGTUP,SCALUP,AQEDUP,AQCDUP,
      # PUP(5,*),VTIMUP(*),SPINUP(*)
+      character*256 event_line
       character*1000 buff
-      integer ifile,i,kk,oo
+      integer ifile,i,kk,oo,cid
       character*9 ch1
       integer isorh_lhe,ifks_lhe,jfks_lhe,fksfather_lhe,ipartner_lhe
       double precision scale1_lhe,scale2_lhe
-      integer ii,j,nps,nng,iFKS,idwgt
+      integer ii,j,idwgt
       double precision wgtcentral,wgtmumin,wgtmumax,wgtpdfmin,wgtpdfmax
       integer event_id
       common /c_event_id/ event_id
@@ -716,40 +716,73 @@ c
       CHARACTER(LEN=1000) ptclusstring
       common /c_ptclusstring/ ptclusstring
       include './run.inc'
-      include 'unlops.inc'
-      include 'madfks_mcatnlo.inc'
+      INTEGER MAXFKSLOC
+      PARAMETER (MAXFKSLOC=512)
+      CHARACTER(LEN=2000) clusterstrings(0:MAXFKSLOC)
+      common /c_clusterstrings/ clusterstrings
+      INTEGER MAXNUP
+      PARAMETER (MAXNUP=500)
       DOUBLE PRECISION SCALUP_a(MAXNUP,MAXNUP)
-      logical are_col_conn(MAXNUP,MAXNUP)
+      logical are_col_conn
       integer n_orderstags
       integer orderstags_glob(maxorders)
       common /c_orderstags_glob/n_orderstags, orderstags_glob
+      INTEGER NFKSPROCESS
+      COMMON/C_NFKSPROCESS/NFKSPROCESS
+      integer ipos,qend,iproc_val,nFKS_map,nFKS_attr,ipos_nfks,ipos2,ipos_evt,qend_evt
+      character*2000 tmpstr
+      character*16 nFKSstr
+      character*20 event_type_str
+      logical do_rwgt, printed_real, do_print, match_real
+      logical is_fxfx_ptclusstring
+c Matching scales also encode which FxFx partons need jet matching.
+c Check before writing any part of the event; an omitted or truncated
+c record would silently lose that information in the shower interface.
+      if (ickkw.eq.3) then
+         call require_lhef_fxfx_info(buff,'write_lhef_event')
+         if (.not.is_fxfx_ptclusstring(ptclusstring)) then
+            write(*,*) 'ERROR: Missing or invalid FxFx matching scales '
+     &           //'in write_lhef_event (ickkw=3).'
+            write(*,*) 'Expected a complete <scales pt_clust_...>'
+     &           //'</scales> record; cannot write this FxFx event.'
+            stop 1
+         endif
+      endif
 c     if event_id is zero or positive (that means that there was a call
 c     to write_lhef_header_banner) update it and write it
 c RF: don't use the event_id:
-      logical do_rwgt
       event_id = -99
 c
       do_rwgt = do_rwgt_scale .or. do_rwgt_pdf .or. store_rwgt_info
       if (event_id.ge.0) then
          event_id=event_id+1
          if (event_id.le.9) then
-            write(ifile,'(a,i1,a)') "  <event id='",event_id,"'>"
+            write(event_line,'(a,i1,a)') "  <event id='",event_id,"'>"
+            call emit_event_line(ifile,trim(event_line))
          elseif(event_id.le.99) then
-            write(ifile,'(a,i2,a)') "  <event id='",event_id,"'>"
+            write(event_line,'(a,i2,a)') "  <event id='",event_id,"'>"
+            call emit_event_line(ifile,trim(event_line))
          elseif(event_id.le.999) then
-            write(ifile,'(a,i3,a)') "  <event id='",event_id,"'>"
+            write(event_line,'(a,i3,a)') "  <event id='",event_id,"'>"
+            call emit_event_line(ifile,trim(event_line))
          elseif(event_id.le.9999) then
-            write(ifile,'(a,i4,a)') "  <event id='",event_id,"'>"
+            write(event_line,'(a,i4,a)') "  <event id='",event_id,"'>"
+            call emit_event_line(ifile,trim(event_line))
          elseif(event_id.le.99999) then
-            write(ifile,'(a,i5,a)') "  <event id='",event_id,"'>"
+            write(event_line,'(a,i5,a)') "  <event id='",event_id,"'>"
+            call emit_event_line(ifile,trim(event_line))
          elseif(event_id.le.999999) then
-            write(ifile,'(a,i6,a)') "  <event id='",event_id,"'>"
+            write(event_line,'(a,i6,a)') "  <event id='",event_id,"'>"
+            call emit_event_line(ifile,trim(event_line))
          elseif(event_id.le.9999999) then
-            write(ifile,'(a,i7,a)') "  <event id='",event_id,"'>"
+            write(event_line,'(a,i7,a)') "  <event id='",event_id,"'>"
+            call emit_event_line(ifile,trim(event_line))
          elseif(event_id.le.99999999) then
-            write(ifile,'(a,i8,a)') "  <event id='",event_id,"'>"
+            write(event_line,'(a,i8,a)') "  <event id='",event_id,"'>"
+            call emit_event_line(ifile,trim(event_line))
          elseif(event_id.le.999999999) then
-            write(ifile,'(a,i9,a)') "  <event id='",event_id,"'>"
+            write(event_line,'(a,i9,a)') "  <event id='",event_id,"'>"
+            call emit_event_line(ifile,trim(event_line))
          else
             write (ifile,*) "ERROR: EVENT ID TOO LARGE",event_id
             write (*,*) "ERROR: EVENT ID TOO LARGE",event_id
@@ -758,71 +791,68 @@ c
       elseif(nattr.eq.2) then
          if ( (npLO.ge.10.or.npLO.lt.0) .and.
      &        (npNLO.ge.10.or.npNLO.lt.0)) then
-            write(ifile,'(a,i2,a,i2,a)') "  <event npLO=' ",npLO
+            write(event_line,'(a,i2,a,i2,a)') "  <event npLO=' ",npLO
      $           ," ' npNLO=' ",npNLO," '>"
+            call emit_event_line(ifile,trim(event_line))
          elseif( (npLO.lt.10.or.npLO.ge.0) .and.
      &        (npNLO.ge.10.or.npNLO.lt.0)) then
-            write(ifile,'(a,i1,a,i2,a)') "  <event npLO=' ",npLO
+            write(event_line,'(a,i1,a,i2,a)') "  <event npLO=' ",npLO
      $           ," ' npNLO=' ",npNLO," '>"
+            call emit_event_line(ifile,trim(event_line))
          elseif( (npLO.ge.10.or.npLO.lt.0) .and.
      &        (npNLO.lt.10.or.npNLO.ge.0)) then
-            write(ifile,'(a,i2,a,i1,a)') "  <event npLO=' ",npLO
+            write(event_line,'(a,i2,a,i1,a)') "  <event npLO=' ",npLO
      $           ," ' npNLO=' ",npNLO," '>"
+            call emit_event_line(ifile,trim(event_line))
          elseif( (npLO.lt.10.or.npLO.ge.0) .and.
      &        (npNLO.lt.10.or.npNLO.ge.0)) then
-            write(ifile,'(a,i1,a,i1,a)') "  <event npLO=' ",npLO
+            write(event_line,'(a,i1,a,i1,a)') "  <event npLO=' ",npLO
      $           ," ' npNLO=' ",npNLO," '>"
+            call emit_event_line(ifile,trim(event_line))
          endif
       else
-         write(ifile,'(a)') '  <event>'
+         call emit_event_line(ifile,'  <event>')
       endif
-      write(ifile,503)NUP,IDPRUP,XWGTUP,SCALUP,AQEDUP,AQCDUP
+      write(event_line,503)NUP,IDPRUP,XWGTUP,SCALUP,AQEDUP,AQCDUP
+      call emit_event_line(ifile,trim(event_line))
       do i=1,nup
-        write(ifile,504)IDUP(I),ISTUP(I),MOTHUP(1,I),MOTHUP(2,I),
+        write(event_line,504)IDUP(I),ISTUP(I),MOTHUP(1,I),MOTHUP(2,I),
      #                  ICOLUP(1,I),ICOLUP(2,I),
      #                  PUP(1,I),PUP(2,I),PUP(3,I),PUP(4,I),PUP(5,I),
      #                  VTIMUP(I),SPINUP(I)
+        call emit_event_line(ifile,trim(event_line))
       enddo
       !! TV: changed this line below to output commented line in events
       !when no scale or pdf variation is performed
       !if(buff(1:1).eq.'#' .and. (do_rwgt .or.
 !     &     jwgtinfo.lt.0)) then
       if(buff(1:1).eq.'#') then
-         write(ifile,'(a)') buff(1:len_trim(buff))
+         call emit_event_line(ifile,buff(1:len_trim(buff)))
          read(buff,*)ch1,iSorH_lhe,ifks_lhe,jfks_lhe,
      #                    fksfather_lhe,ipartner_lhe,
      #                    scale1_lhe,scale2_lhe,
      #                    jwgtinfo,mexternal,iwgtnumpartn,
      #         wgtcentral,wgtmumin,wgtmumax,wgtpdfmin,wgtpdfmax
          if(jwgtinfo.eq.-5.or.jwgtinfo.eq.-9) then
-            write(ifile,'(a)')'  <mgrwgt>'
-            write (ifile,'(1x,d16.10,3(1x,i4))') wgtref,n_ctr_found
+            call emit_event_line(ifile,'  <mgrwgt>')
+            write(event_line,'(1x,d16.10,3(1x,i4))') wgtref,n_ctr_found
      &           ,n_mom_conf, nint(wgtcpower)
+            call emit_event_line(ifile,trim(event_line))
             do i=1,n_mom_conf
                do j=1,mexternal
-                  write (ifile,'(4(1x,d21.15))')
+                  write(event_line,'(4(1x,d21.15))')
      &                 (momenta_str(ii,j,i),ii=0,3)
+                  call emit_event_line(ifile,trim(event_line))
                enddo
             enddo
             do i=1,n_ctr_found
-               write (ifile,'(a)') trim(adjustl(n_ctr_str(i)))
+               call emit_event_line(ifile,trim(adjustl(n_ctr_str(i))))
             enddo
-            write(ifile,'(a)')'  </mgrwgt>'
-         endif
-         if(jwgtinfo.eq.15) then
-            write(ifile,'(a)')'  <unlops>'
-            write(ifile,*)NUP_H
-            do i=1,NUP_H
-               write(ifile,504)IDUP_H(I),ISTUP_H(I),MOTHUP_H(1,I)
-     $              ,MOTHUP_H(2,I),ICOLUP_H(1,I),ICOLUP_H(2,I),PUP_H(1
-     $              ,I),PUP_H(2,I),PUP_H(3,I),PUP_H(4,I),PUP_H(5,I),
-     $              VTIMUP_H(I),SPINUP_H(I)
-            enddo
-            write(ifile,'(a)')'  </unlops>'
+            call emit_event_line(ifile,'  </mgrwgt>')
          endif
          if(abs(jwgtinfo).eq.9)then
             if (do_rwgt_scale .or. do_rwgt_pdf) then
-               write(ifile,'(a)') '  <rwgt>'
+               call emit_event_line(ifile,'  <rwgt>')
                idwgt=1000
                if (do_rwgt_scale) then
                   do oo=0,n_orderstags
@@ -831,15 +861,17 @@ c
                            do i=1,nint(scalevarF(0))
                               do j=1,nint(scalevarR(0))
                                  idwgt=idwgt+1
-                                 write(ifile,601) 
+                                 write(event_line,601)
      $                                "   <wgt id='",idwgt,"'>"
      $                                ,wgtxsecmu(oo,j,i,kk)," </wgt>"
+                                 call emit_event_line(ifile,trim(event_line))
                               enddo
                            enddo
                         else
                            idwgt=idwgt+1
-                           write(ifile,601) "   <wgt id='",idwgt,"'>"
+                           write(event_line,601) "   <wgt id='",idwgt,"'>"
      $                          ,wgtxsecmu(oo,1,1,kk)," </wgt>"
+                           call emit_event_line(ifile,trim(event_line))
                         endif
                      enddo
                   enddo
@@ -849,69 +881,187 @@ c
                      if (lpdfvar(j)) then
                         do i=0,nmemPDF(j)
                            idwgt=idwgt+1
-                           write(ifile,601) "   <wgt id='",idwgt,"'>"
+                           write(event_line,601) "   <wgt id='",idwgt,"'>"
      $                          ,wgtxsecPDF(i,j)," </wgt>"
+                           call emit_event_line(ifile,trim(event_line))
                         enddo
                      else
                         idwgt=idwgt+1
-                        write(ifile,601) "   <wgt id='",idwgt,"'>"
+                        write(event_line,601) "   <wgt id='",idwgt,"'>"
      $                       ,wgtxsecPDF(0,j)," </wgt>"
+                        call emit_event_line(ifile,trim(event_line))
                      endif
                   enddo
                endif
-               write(ifile,'(a)') '  </rwgt>'
+               call emit_event_line(ifile,'  </rwgt>')
             endif
          endif
       endif
+      printed_real = .false.
+c FxFx: ptclusstring holds the <scales ...> line with pt_clust_*,
+c clusterstrings(iproc) one <clustering ...> line per iproc (0 = Born).
+c Matching scales were validated before writing the event. Clustering
+c strings are written only when set. S-events write the Born clustering
+c (iproc=0), H-events at
+c most one real clustering: the first whose iproc equals its nFKS
+c attribute, or NFKSPROCESS if it has none (any, if NFKSPROCESS <= 0).
+c event_type and nFKS attributes are added when absent.
       if (ickkw.eq.3) then
-         write(ifile,'(a)') trim(adjustl(ptclusstring))
+         call emit_event_line(ifile,trim(adjustl(ptclusstring)))
+          do cid = 0, MAXFKSLOC
+             if (len_trim(clusterstrings(cid)).gt.0) then
+                if (index(clusterstrings(cid),'<clustering').ne.0) then
+                   tmpstr = trim(adjustl(clusterstrings(cid)))
+                   iproc_val = 0
+                   ipos = index(tmpstr,'iproc="')
+                   if (ipos.gt.0) then
+                      qend = index(tmpstr(ipos+7:), '"')
+                      if (qend.gt.1) then
+                         read(tmpstr(ipos+7:ipos+7+qend-2),*,err=998) iproc_val
+998                      continue
+                      endif
+                   endif
+                  do_print = .false.
+                  nFKS_attr = -1
+                  ipos_nfks = index(tmpstr,'nFKS="')
+                  if (ipos_nfks.gt.0) then
+                     qend = index(tmpstr(ipos_nfks+6:), '"')
+                     if (qend.gt.1) then
+                        read(tmpstr(ipos_nfks+6:ipos_nfks+6+qend-2),*,err=999) 
+     &                       nFKS_attr
+ 999                    continue
+                     endif
+                  endif
+                  if (iSorH_lhe.eq.1 .and. iproc_val.eq.0) then
+                     do_print = .true.
+                  elseif (iSorH_lhe.eq.2 .and. iproc_val.ne.0) then
+                     match_real = .false.
+                     nFKS_map = NFKSPROCESS
+                     if (nFKS_attr.gt.0) then
+                        if (nFKS_attr.eq.iproc_val) match_real = .true.
+                     elseif (nFKS_map.gt.0) then
+                        if (iproc_val.eq.nFKS_map) match_real = .true.
+                     else
+                        match_real = .true.
+                     endif
+                     if (match_real .and. .not.printed_real) do_print = .true.
+                  endif
+                  if (.not.do_print) cycle
+                  if (index(tmpstr,'event_type="').eq.0) then
+                     if (iSorH_lhe.eq.1) then
+                        event_type_str = 'event_type="S"'
+                     else
+                        event_type_str = 'event_type="H"'
+                     endif
+                     if (index(tmpstr,'iproc="').gt.0) then
+                        ipos = index(tmpstr,'iproc="')
+                        qend = index(tmpstr(ipos+7:), '"')
+                        if (qend.gt.0) then
+                           tmpstr = tmpstr(1:ipos+7+qend-1)//
+     &                              ' '//trim(adjustl(event_type_str))//
+     &                              tmpstr(ipos+7+qend:)
+                        endif
+                     endif
+                  endif
+                  if (nFKS_attr.le.0) then
+                     nFKS_map = NFKSPROCESS
+                     if (nFKS_map.gt.0) then
+                        if (index(tmpstr,'nFKS="').eq.0) then
+                           write(nFKSstr,'(I0)') nFKS_map
+                           if (index(tmpstr,'iproc="').gt.0) then
+                              ipos = index(tmpstr,'iproc="')
+                              qend = index(tmpstr(ipos+7:), '"')
+                              if (qend.gt.0) then
+                                 ! insert after iproc="..." and event_type="..."
+                                 ipos2 = ipos+7+qend
+                                 if (index(tmpstr(ipos2:),'event_type="').gt.0) then
+                                    ipos_evt = index(tmpstr(ipos2:),'event_type="')
+                                    qend_evt = index(tmpstr(ipos2+ipos_evt+11:), '"')
+                                    if (qend_evt.gt.0) then
+                                       ipos2 = ipos2+ipos_evt+11+qend_evt
+                                    endif
+                                 endif
+                                 tmpstr = tmpstr(1:ipos2)//
+     &                                 ' nFKS="'//trim(adjustl(nFKSstr))//'"'//
+     &                                 tmpstr(ipos2+1:)
+                              endif
+                           endif
+                        endif
+                     endif
+                  endif
+                   call emit_event_line(ifile,trim(adjustl(tmpstr)))
+                  if (iproc_val.ne.0) printed_real = .true.
+                endif
+             endif
+          enddo
       endif
       if (mcatnlo_delta) then
 c Write the <scales> block only for scales related to valid colour lines
-         are_col_conn=.false.
-         scale_str="<scales muf='-.10000000E+01' mur='-.1000000E+01'"
+         scale_str="<scales muf='-.1E+01' mur='-.1E+01'"
          do i=1,NUP
             if (abs(ISTUP(i)).ne.1) cycle
             do j=1,NUP
                if (abs(ISTUP(j)).ne.1) cycle
                if(i.eq.j)cycle
-               are_col_conn(i,j)=
+               are_col_conn=
      &             (ICOLUP(1,i).ne.0.and.ICOLUP(1,i).eq.ICOLUP(1,j)).or.
      &             (ICOLUP(1,i).ne.0.and.ICOLUP(1,i).eq.ICOLUP(2,j)).or.
      &             (ICOLUP(2,i).ne.0.and.ICOLUP(2,i).eq.ICOLUP(1,j)).or.
      &             (ICOLUP(2,i).ne.0.and.ICOLUP(2,i).eq.ICOLUP(2,j))
-               if(are_col_conn(i,j) .and. SCALUP_a(i,j)
-     $              .lt.scaleMCcut)then
-                  write(*,*)'Colour error in write_lhef_event',i,j
-                  do ii=1,NUP
-                     write (*,*) scalup_a(ii,1:NUP)
-                  enddo
-                  stop
-               endif
-               if(are_col_conn(i,j))then
+               if(are_col_conn)then
+                  if (.not.(SCALUP_a(i,j).ge.0d0.and.
+     &                 SCALUP_a(i,j).le.huge(1d0))) then
+                     write(*,*) 'Invalid MC@NLO-Delta dipole scale',
+     &                    i,j,SCALUP_a(i,j)
+                     stop 1
+                  endif
                   write(str_tmp,701)
      &                 " scalup_",i,"_",j,"='",SCALUP_a(i,j),"'"
                   scale_str=trim(scale_str)//trim(str_tmp)
                endif
             enddo
          enddo
-         write(ifile,'(a)')"  "//trim(scale_str)//">"
-         write(ifile,'(a)') "  </scales>"
+         call emit_event_line(ifile,"  "//trim(scale_str)//">")
+         call emit_event_line(ifile,"  </scales>")
       endif
-      write(ifile,'(a)') '  </event>'
- 401  format(2(1x,e14.8))
- 402  format(8(1x,e14.8))
- 403  format(6(1x,e14.8))
- 404  format(3(1x,e14.8))
- 405  format(4(1x,e14.8))
- 406  format(2(1x,e14.8),2(1x,i3))
- 441  format(4(1x,e16.10))
- 442  format(1x,e16.10,2(1x,e14.8))
+      call emit_event_line(ifile,'  </event>')
+      do cid = 0, MAXFKSLOC
+         clusterstrings(cid) = ''
+      enddo
  503  format(1x,i2,1x,i6,4(1x,e14.8))
  504  format(1x,i8,1x,i2,4(1x,i4),5(1x,e24.17),2(1x,e10.4))
  601  format(a12,i4,a2,1x,e11.5,a7)
  701  format(a8,i1,a1,i1,a2,e14.8,a1)
 c
+      return
+      end
+
+
+      subroutine require_lhef_fxfx_info(buff,routine)
+c FxFx history selection needs the S/H information in this record.
+c AddInfoLHE is true by default; disabling it is unsupported for FxFx.
+      implicit none
+      character*(*) buff,routine
+      if (buff(1:9).ne.'#aMCatNLO') then
+         write(*,*) 'ERROR: FxFx event is missing the #aMCatNLO info '
+     &        //'line in '//trim(routine)//'.'
+         write(*,*) 'Enable AddInfoLHE when generating FxFx '
+     &        //'(ickkw=3) events.'
+         stop 1
+      endif
+      return
+      end
+
+
+      logical function is_fxfx_ptclusstring(line)
+c Distinguish the one-line FxFx matching record from ordinary <scales>
+c blocks and from the separate EW Sudakov <clustering> history.
+      implicit none
+      character*(*) line
+      is_fxfx_ptclusstring=
+     &     index(adjustl(line),'<scales ').eq.1 .and.
+     &     index(line,'pt_clust_').ne.0 .and.
+     &     index(line,'</scales>').ne.0
       return
       end
 
@@ -926,13 +1076,11 @@ c
      # PUP(5,*),VTIMUP(*),SPINUP(*)
       integer ifile,i,kk,jj,oo
       character*1000 buff
-      character*500 string
-      character*12 dummy12
-      character*2 dummy2
+      character*2000 string
       character*9 ch1
       integer isorh_lhe,ifks_lhe,jfks_lhe,fksfather_lhe,ipartner_lhe
       double precision scale1_lhe,scale2_lhe
-      integer ii,j,nps,nng,iFKS,idwgt
+      integer ii,j,idwgt
       double precision wgtcentral,wgtmumin,wgtmumax,wgtpdfmin,wgtpdfmax
       integer i_process
       common/c_i_process/i_process
@@ -940,15 +1088,22 @@ c
       common/event_attributes/nattr,npNLO,npLO
       CHARACTER(LEN=1000) ptclusstring
       common /c_ptclusstring/ ptclusstring
+      INTEGER FKS_CONFIGS
+      PARAMETER (FKS_CONFIGS=512)
+      CHARACTER(LEN=2000) clusterstrings(0:FKS_CONFIGS)
+      common /c_clusterstrings/ clusterstrings
       integer n_orderstags
       integer orderstags_glob(maxorders)
       common /c_orderstags_glob/n_orderstags, orderstags_glob
-      include 'unlops.inc'
+      INTEGER MAXNUP
+      PARAMETER (MAXNUP=500)
       include 'run.inc'
       DOUBLE PRECISION SCALUP_a(MAXNUP,MAXNUP)
       integer mg_rwgt_count
       common/rwgt_count/mg_rwgt_count
+      logical is_fxfx_ptclusstring
 c
+      ptclusstring=' '
       read(ifile,'(a)')string
       nattr=0
       npNLO=-1
@@ -969,6 +1124,8 @@ c
      #                  VTIMUP(I),SPINUP(I)
       enddo
       read(ifile,'(a)')buff
+      if (ickkw.eq.3) call require_lhef_fxfx_info(
+     &     buff,'read_lhef_event')
       if(buff(1:1).eq.'#')then
          read(buff,*)ch1,iSorH_lhe,ifks_lhe,jfks_lhe,
      #                    fksfather_lhe,ipartner_lhe,
@@ -1003,17 +1160,6 @@ c
                read (ifile,'(a)') n_ctr_str(i)
             enddo
             read(ifile,'(a)')string
-         endif
-         if(jwgtinfo.eq.15) then
-            read(ifile,'(a)') string
-            read(ifile,*)NUP_H
-            do i=1,NUP_H
-               read(ifile,*) IDUP_H(I),ISTUP_H(I),MOTHUP_H(1,I)
-     $              ,MOTHUP_H(2,I),ICOLUP_H(1,I),ICOLUP_H(2,I),PUP_H(1
-     $              ,I),PUP_H(2,I),PUP_H(3,I),PUP_H(4,I),PUP_H(5,I),
-     $              VTIMUP_H(I),SPINUP_H(I)
-            enddo
-            read(ifile,'(a)') string
          endif
          if(abs(jwgtinfo).eq.9)then
             if (do_rwgt_scale .or. do_rwgt_pdf) then
@@ -1067,9 +1213,42 @@ c
             endif
          endif
 
-         if (ickkw.eq.3) then
-            read(ifile,'(a)') ptclusstring
-         endif
+          if (ickkw.eq.3) then
+             read(ifile,'(a)') string
+             if (is_fxfx_ptclusstring(string)) then
+                if (len_trim(string).gt.len(ptclusstring)) then
+                   write(*,*) 'ERROR: FxFx matching scales exceed '
+     &                  //'the ptclusstring buffer in read_lhef_event.'
+                   stop 1
+                endif
+                ptclusstring=string
+                read(ifile,'(a)') string
+             endif
+             ! Consume one or more <clustering ...> lines
+             do i=0,FKS_CONFIGS
+                clusterstrings(i) = ''
+             enddo
+             do while (index(string,'<clustering').ne.0)
+                ! slot = iproc attribute (0 if absent or out of range)
+                ii = 0
+                if (index(string,'iproc="').ne.0) then
+                   jj = index(string,'iproc="')
+                   kk = index(string(jj+7:), '"')
+                   if (kk.gt.1) then
+                      read(string(jj+7:jj+7+kk-2),*,err=1110) ii
+                   endif
+                endif
+1110            continue
+                if (ii.ge.0 .and. ii.le.FKS_CONFIGS) then
+                   clusterstrings(ii) = trim(adjustl(string))
+                else
+                   clusterstrings(0) = trim(adjustl(string))
+                endif
+                read(ifile,'(a)') string
+             enddo
+             ! re-read the first non-<clustering> line
+             backspace(ifile)
+          endif
       else
          if(mg_rwgt_count.ne.0) then
              read(ifile,'(a)')string ! this is for beginning <rwgt>
@@ -1077,10 +1256,6 @@ c
                 read(ifile,'(a)')string
              enddo
              read(ifile,'(a)')string ! this is for closing <\rwgt>
-         endif
-         if (ickkw.eq.3) then
-            ptclusstring=buff
-            read(ifile,'(a)')buff
          endif
          string=buff(1:len_trim(buff))
          buff=' '
@@ -1111,22 +1286,37 @@ c Read the <scales> block
          endif
       endif
       read(ifile,'(a)')string
+      ! a <scales> block not read above is read here (SCALUP_a);
+      ! otherwise the </event> check below would fail
+      if(index(string,'<scales').ne.0) then
+         do i=1,NUP
+            do j=1,NUP
+               SCALUP_a(i,j)=-1d0
+            enddo
+         enddo
+         do i=1,len(trim(string))-6
+            if(string(i:i+5).eq.'scalup' .or.
+     &           string(i:i+5).eq.'SCALUP')then
+               read(string(i+7:i+7),*)ii
+               read(string(i+9:i+9),*)jj
+               read(string(i+12:i+25),*)SCALUP_a(ii,jj)
+            endif
+         enddo
+         read(ifile,'(a)')string
+         if(index(string,'</scales').eq.0)then
+            write(*,*)'In read_lhef_event (late):'
+            write(*,*)'Could not find the end of scales block:'
+            write(*,*)string(1:len_trim(string))
+            stop
+         endif
+         read(ifile,'(a)')string
+      endif
       if(index(string,'</event').eq.0) then
          write (*,*) 'ERROR #3: Cannot find end of event in'/
      $        /' handling_lhe_event.f'
          write (*,*) string
          stop 1
       endif
- 401  format(2(1x,e14.8))
- 402  format(8(1x,e14.8))
- 403  format(6(1x,e14.8))
- 404  format(3(1x,e14.8))
- 405  format(4(1x,e14.8))
- 406  format(2(1x,e14.8),2(1x,i3))
- 441  format(4(1x,e16.10))
- 442  format(1x,e16.10,2(1x,e14.8))
- 503  format(1x,i2,1x,i6,4(1x,e14.8))
- 504  format(1x,i8,1x,i2,4(1x,i4),5(1x,e14.8),2(1x,e10.4))
 c
       return
       end
@@ -1143,13 +1333,11 @@ c Same as read_lhef_event, except for the end-of-file catch
      # PUP(5,*),VTIMUP(*),SPINUP(*)
       integer ifile,i,kk,jj,oo
       character*1000 buff
-      character*500 string
-      character*12 dummy12
-      character*2 dummy2
+      character*2000 string
       character*9 ch1
       integer isorh_lhe,ifks_lhe,jfks_lhe,fksfather_lhe,ipartner_lhe
       double precision scale1_lhe,scale2_lhe
-      integer ii,j,nps,nng,iFKS,idwgt
+      integer ii,j,idwgt
       double precision wgtcentral,wgtmumin,wgtmumax,wgtpdfmin,wgtpdfmax
       integer i_process
       common/c_i_process/i_process
@@ -1158,12 +1346,19 @@ c Same as read_lhef_event, except for the end-of-file catch
       integer n_orderstags
       integer orderstags_glob(maxorders)
       common /c_orderstags_glob/n_orderstags, orderstags_glob
-      include 'unlops.inc'
+      INTEGER MAXNUP
+      PARAMETER (MAXNUP=500)
       include 'run.inc'
       DOUBLE PRECISION SCALUP_a(MAXNUP,MAXNUP)
       CHARACTER(LEN=1000) ptclusstring
       common /c_ptclusstring/ ptclusstring
+      INTEGER FKS_CONFIGS
+      PARAMETER (FKS_CONFIGS=512)
+      CHARACTER(LEN=2000) clusterstrings(0:fks_configs)
+      common /c_clusterstrings/ clusterstrings
+      logical is_fxfx_ptclusstring
 c
+      ptclusstring=' '
       read(ifile,'(a)')string
       if(index(string,'<event').eq.0)then
         if(index(string,'</LesHouchesEvents>').ne.0)then
@@ -1194,6 +1389,8 @@ c
      #                  VTIMUP(I),SPINUP(I)
       enddo
       read(ifile,'(a)')buff
+      if (ickkw.eq.3) call require_lhef_fxfx_info(
+     &     buff,'read_lhef_event_catch')
       if(buff(1:1).eq.'#')then
          read(buff,*)ch1,iSorH_lhe,ifks_lhe,jfks_lhe,
      #                    fksfather_lhe,ipartner_lhe,
@@ -1228,17 +1425,6 @@ c
                read (ifile,'(a)') n_ctr_str(i)
             enddo
             read(ifile,'(a)')string
-         endif
-         if(jwgtinfo.eq.15) then
-            read(ifile,'(a)') string
-            read(ifile,*)NUP_H
-            do i=1,NUP_H
-               read(ifile,*) IDUP_H(I),ISTUP_H(I),MOTHUP_H(1,I)
-     $              ,MOTHUP_H(2,I),ICOLUP_H(1,I),ICOLUP_H(2,I),PUP_H(1
-     $              ,I),PUP_H(2,I),PUP_H(3,I),PUP_H(4,I),PUP_H(5,I),
-     $              VTIMUP_H(I),SPINUP_H(I)
-            enddo
-            read(ifile,'(a)') string
          endif
          if(abs(jwgtinfo).eq.9)then
             if (do_rwgt_scale .or. do_rwgt_pdf) then
@@ -1276,14 +1462,42 @@ c
                read(ifile,'(a)')string
             endif
          endif
-         if (ickkw.eq.3) then
-            read(ifile,'(a)') ptclusstring
-         endif
+          if (ickkw.eq.3) then
+             read(ifile,'(a)') string
+             if (is_fxfx_ptclusstring(string)) then
+                if (len_trim(string).gt.len(ptclusstring)) then
+                   write(*,*) 'ERROR: FxFx matching scales exceed the '
+     &                  //'ptclusstring buffer in read_lhef_event_catch.'
+                   stop 1
+                endif
+                ptclusstring=string
+                read(ifile,'(a)') string
+             endif
+             ! Consume one or more <clustering ...> lines
+             do i=0,fks_configs
+                clusterstrings(i) = ''
+             enddo
+             do while (index(string,'<clustering').ne.0)
+                ! slot = iproc attribute (0 if absent or out of range)
+                ii = 0
+                if (index(string,'iproc="').ne.0) then
+                   jj = index(string,'iproc="')
+                   kk = index(string(jj+7:), '"')
+                   if (kk.gt.1) then
+                      read(string(jj+7:jj+7+kk-2),*,err=2110) ii
+                   endif
+                endif
+2110            continue
+                if (ii.ge.0 .and. ii.le.fks_configs) then
+                   clusterstrings(ii) = trim(adjustl(string))
+                else
+                   clusterstrings(0) = trim(adjustl(string))
+                endif
+                read(ifile,'(a)') string
+             enddo
+             backspace(ifile)
+          endif
       else
-         if (ickkw.eq.3) then
-            ptclusstring=buff
-            read(ifile,'(a)')buff
-         endif
          string=buff(1:len_trim(buff))
          buff=' '
          backspace(ifile)
@@ -1313,21 +1527,36 @@ c Read the <scales> block
          endif
       endif
       read(ifile,'(a)')string
+      ! a <scales> block not read above is read here (SCALUP_a);
+      ! otherwise the </event> check below would fail
+      if(index(string,'<scales').ne.0) then
+         do i=1,NUP
+            do j=1,NUP
+               SCALUP_a(i,j)=-1d0
+            enddo
+         enddo
+         do i=1,len(trim(string))-6
+            if(string(i:i+5).eq.'scalup' .or.
+     &           string(i:i+5).eq.'SCALUP')then
+               read(string(i+7:i+7),*)ii
+               read(string(i+9:i+9),*)jj
+               read(string(i+12:i+25),*)SCALUP_a(ii,jj)
+            endif
+         enddo
+         read(ifile,'(a)')string
+         if(index(string,'</scales').eq.0)then
+            write(*,*)'In read_lhef_event_catch (late):'
+            write(*,*)'Could not find the end of scales block:'
+            write(*,*)string(1:len_trim(string))
+            stop
+         endif
+         read(ifile,'(a)')string
+      endif
       if(index(string,'</event').eq.0) then
          write (*,*) 'ERROR #4: Cannot find end of event in'/
      $        /' handling_lhe_event.f'
          stop 1
       endif
- 401  format(2(1x,e14.8))
- 402  format(8(1x,e14.8))
- 403  format(6(1x,e14.8))
- 404  format(3(1x,e14.8))
- 405  format(4(1x,e14.8))
- 406  format(2(1x,e14.8),2(1x,i3))
- 441  format(4(1x,e16.10))
- 442  format(1x,e16.10,2(1x,e14.8))
- 503  format(1x,i2,1x,i6,4(1x,e14.8))
- 504  format(1x,i8,1x,i2,4(1x,i4),5(1x,e14.8),2(1x,e10.4))
 c
       return
       end

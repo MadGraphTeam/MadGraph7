@@ -54,7 +54,6 @@ CLOSING = """That is the syntax tour. A few things worth remembering:
 Where to go next:
  * `tutorial lo`         take a process all the way to events
  * `tutorial nlo`        the same process line at next-to-leading order
- * `tutorial exercises`  practise, with the answers checked
  * `tutorial list`       everything on offer
 
 Leave tutorial mode with `tutorial stop`."""
@@ -88,12 +87,12 @@ def _exclusion_note(interface, line=None):
 
     if '$$' in (line or ''):
         what = (
-"""`$$` forbids the photon as an s-channel outright, so the diagram is dropped.
+"""`$$` forbids the Z as an s-channel outright, so the diagram is dropped.
 Fewer than you started with -- and what is left is a subset of an amplitude,
 so the gauge warning from the lesson above applies to it in full.""")
     else:
         what = (
-"""`$` kept every diagram and subtracted only the photon's on-shell
+"""`$` kept every diagram and subtracted only the Z's on-shell
 contribution. The count is the one you get with no constraint at all, because
 nothing was deleted: what changed is where the propagator may sit, not which
 diagrams exist. That is why this one is the safe operator.""")
@@ -239,7 +238,12 @@ electroweak amplitude to interfere with, so its interference term is empty and
 the subprocess is gone: only the quark ones are left.
 
 **Side quest** -- two commands, and you see it instead of taking my word:
-%(p)s output standalone
+%(p)s output standalone --use_crossing=False
+
+(`--use_crossing=False` gives every subprocess a directory of its own. By
+default MG7 evaluates `q q~ > q q~` with the matrix element of `q q > q q`,
+of which it is a crossing, and writes no directory for it -- but its numbers
+are the ones worth looking at.)
 
 Either way, what carries on is the pure QCD term of the same process -- the
 first line of the table above, and worth generating for what it does to the
@@ -248,8 +252,8 @@ subprocess list:
 """ % {'counts': counts_line(interface), 'p': P, 'qcd': PURE_QCD},
      title='the interference is not in the diagrams',
      setup=_remember_counts,
-     hint="`output standalone` takes the side quest; `%s` carries on."
-          % PURE_QCD,
+     hint="`output standalone --use_crossing=False` takes the side quest; "
+          "`%s` carries on." % PURE_QCD,
      solution=PURE_QCD),
 
 Step('output', lambda interface: """
@@ -297,7 +301,7 @@ it asked for:
      title='side quest: the sign gives it away',
      hint="Nothing to do here -- `%s` picks the main line back up." % PURE_QCD,
      on_failure="`launch` needs a directory to run: write one first with "
-                "`output standalone`.",
+                "`output standalone --use_crossing=False`.",
      solution=PURE_QCD),
 
 Step('generate', lambda interface: """
@@ -378,11 +382,12 @@ between them is exactly the gauge question from the last lesson.
 
   $   exclude the ON-SHELL contribution of an s-channel particle. The diagram
       is KEPT and only the resonance peak is subtracted, so this one is safe
-      by construction.
+      by construction. It needs a massive particle: a massless one has no
+      peak to cut out, and `$ a` is refused.
   $$  forbid that s-channel entirely -- the diagram is dropped.
   /   forbid a particle ANYWHERE in the diagram, internal or external.
 
-`generate p p > e+ e- $ a` and `generate p p > e+ e- $$ a` are both worth
+`generate p p > e+ e- $ z` and `generate p p > e+ e- $$ z` are both worth
 typing here, in either order: the contrast between their diagram counts is the
 lesson, and neither of them ends this one.
 
@@ -396,14 +401,14 @@ Worth running once, so that you have watched it happen:
 Dropping the photon from W pair production leaves a matrix element several
 times the full one, and destroys the cancellation that keeps it from growing
 with energy. `check gauge` computes the same thing in four gauges and compares
-them; `tutorial checks` is the one that goes through it. (`check` needs a model
-imported, which `generate` does for you but `check` does not.)
+them. (`check` needs a model imported, which `generate` does for you but
+`check` does not.)
 
 Forbid the photon everywhere and see what is left:
 %(p)s %(exclusion)s
 """ % {'p': P, 'exclusion': EXCLUSION, 'counts': counts_line(interface)},
      title='excluding particles and s-channels',
-     hint="'/ a' forbids the photon everywhere; '$ a' only removes it on shell.",
+     hint="'/ a' forbids the photon everywhere; '$$ a' only drops its s-channel.",
      solution=EXCLUSION),
 
 # answers the `$` and `$$` the lesson above invites, and stays put: without it
@@ -490,8 +495,8 @@ define the rest frame:
 Those numbers are positions in the *normalised* leg order -- 1 and 2 incoming,
 then `e+ e- mu+ mu-` -- not the order you typed. All three are legitimate and
 they are different measurements: a polarised cross section quoted without its
-frame does not mean anything. (`tutorial madevent` goes through the cards
-properly; this is the one line of them that the process line cannot carry.)
+frame does not mean anything. (This is the one line of the cards that the
+process line cannot carry.)
 
 %(p)s launch
 """ % {'p': P, 'dir': _run_dir(interface)},

@@ -1,8 +1,6 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/source/_static/logo-wide-dark.png">
-    <img src="docs/source/_static/logo-wide-light.png" width="450" alt="MadGraph7">
-  </picture>
+  <img src="docs/source/_static/logo-wide-light.png#gh-light-mode-only" width="450" alt="MadGraph7">
+  <img src="docs/source/_static/logo-wide-dark.png#gh-dark-mode-only" width="450" alt="MadGraph7">
 </p>
 
 MadGraph7 is the next major release of the MadGraph event generator. Its new features
@@ -10,33 +8,45 @@ include vectorization and GPU support for matrix element evaluation and phase-sp
 sampling, machine-learning-accelerated phase-space integration and sampling through
 MadNIS, and more accurate handling of spin correlations in MadSpin.
 
-## Alpha release
+## Scope
 
-This is an **alpha release**, meant for testing and feedback, **not for production**.
-The MadGraph7 workflow currently covers leading-order event generation. The LO
+The MadGraph7 workflow covers leading-order event generation. The LO
 workflow from MG5_aMC@NLO is still reachable through the `output madevent` mode.
 The NLO workflow is also available (with only minor updates).
-AmpliCol mode is not included in this release.
+The AmpliCol backend is available for the MG7 output: `generate p p > j j j [amplicol]`
+takes the matrix elements from AmpliCol instead of Feynman diagrams (see below for its
+installation).
 
-If you need a stable release, use
-[MadGraph5_aMC@NLO](https://github.com/mg5amcnlo/mg5amcnlo) (also on
+The previous major version,
+[MadGraph5_aMC@NLO](https://github.com/mg5amcnlo/mg5amcnlo), remains available (also on
 [Launchpad](http://launchpad.net/madgraph5)).
 
 ## Installation
 
 Download the latest release tarball from the
 [releases page](https://github.com/MadGraphTeam/MadGraph7/releases), unpack it and start
-the interface:
+the interface (replace `X.Y.Z` with the version you downloaded):
 
 ```sh
-tar xzf MG7_v0.2.0.tar.gz
-cd MG7_v0_2_0
+tar xzf MG7_vX.Y.Z.tar.gz
+cd MG7_vX_Y_Z
 ./bin/madgraph
 ```
 
-Python 3.12 or higher and a C++ compiler are required. The `madspace` library is
+Python 3.12 or higher with `pip`, and a C++ compiler, are required. `pip` is what
+installs madspace, pre-compiled or from source, so if MadGraph runs from a virtual
+environment, activate it first. The `madspace` library is
 installed automatically the first time you launch a run. To build it yourself instead,
 run `install madspace` from the MadGraph7 prompt.
+
+MadLoop also provides the optional TIRust reduction backend through
+`install tirust` and `MLReductionLib=9`. See the
+[installation and parameter guide](docs/source/tirust.md) and the
+[numerical and performance report](docs/source/tirust_benchmarks.md).
+
+The `pyamplicol` package, the matrix-element generator of the `[amplicol]` backend, is
+installed in the same way with `install pyamplicol`. It lives in `pyamplicol/` and keeps
+its own license (0BSD, see `pyamplicol/LICENSE` and `pyamplicol/THIRD_PARTY_NOTICES.md`).
 
 ## First steps
 

@@ -2,9 +2,20 @@
       IMPLICIT NONE
       INCLUDE 'nexternal.inc'
       INCLUDE 'born_nhel.inc'
+      INCLUDE 'genps.inc'
+      DOUBLE PRECISION P(0:3,NEXTERNAL-1)
+      DOUBLE COMPLEX SAVED(NGRAPHS,MAX_BHEL)
+      COMMON/TO_SAVEAMP/SAVED
+      CALL SUDAKOV_WRAPPER_AMP(P,SAVED)
+      END
+
+      SUBROUTINE SUDAKOV_WRAPPER_AMP(P,RET_SAVEAMP)
+      IMPLICIT NONE
+      INCLUDE 'nexternal.inc'
+      INCLUDE 'born_nhel.inc'
       DOUBLE PRECISION P(0:3, NEXTERNAL-1)
 
-      INTEGER I,J
+      INTEGER I
       INTEGER IHEL
       INTEGER     NCOMB
       PARAMETER ( NCOMB=  36 )
@@ -48,6 +59,7 @@
       DOUBLE COMPLEX ANS_SUMMED
 
       INCLUDE 'orders.inc'
+      INCLUDE 'genps.inc'
       DOUBLE COMPLEX AMP_SPLIT_EWSUD(AMP_SPLIT_SIZE)
       COMMON /TO_AMP_SPLIT_EWSUD/ AMP_SPLIT_EWSUD
       DOUBLE COMPLEX AMP_SPLIT_EWSUD_LO2(AMP_SPLIT_SIZE)
@@ -68,8 +80,10 @@
       DOUBLE COMPLEX AMP_SPLIT_EWSUD_PARQCD(AMP_SPLIT_SIZE)
       COMMON /TO_AMP_EWSUD_PARQCD/AMP_SPLIT_EWSUD_PARQCD
 
-      INTEGER IFLIST(NEXTERNAL-1), PDGLIST(NEXTERNAL-1),
-     $  PDGLIST_OTH(NEXTERNAL-1)
+      INTEGER IFLIST(NEXTERNAL-1)
+      INTEGER PDGLIST(NEXTERNAL-1)
+      INTEGER PDGLIST_OTH(NEXTERNAL-1)
+      DOUBLE PRECISION COMP_IDFAC
 
       DOUBLE PRECISION INVARIANTS(NEXTERNAL-1, NEXTERNAL-1)
 
@@ -84,15 +98,13 @@
       DOUBLE COMPLEX GET_QCD_LO2
       EXTERNAL GET_QCD_LO2
 
-      LOGICAL CALCULATEDBORN
-      COMMON/CCALCULATEDBORN/CALCULATEDBORN
+
 
       INTEGER EWSUD_HELSELECT
       COMMON/TO_EWSUD_HELSELECT/EWSUD_HELSELECT
 
       DOUBLE PRECISION COMPENSATE_IDENTICAL_FACTOR
       EXTERNAL COMPENSATE_IDENTICAL_FACTOR
-      DOUBLE PRECISION COMP_IDFAC
 
       LOGICAL GOOD_HEL(NCOMB), FIRSTTIME_HEL(NCOMB)
       DATA GOOD_HEL  /NCOMB*.TRUE./
@@ -105,10 +117,13 @@ C     stuff for the MC over helicities
       COMMON /TO_MC_HEL/ SUD_MC_HEL
       INTEGER IGOOD_HEL(NCOMB), HEL(0:NCOMB)
       DATA IGOOD_HEL  /NCOMB * 0/
+      SAVE HEL
       LOGICAL FIRSTTIME
       DATA FIRSTTIME /.TRUE./
       INTEGER HEL_MIN, HEL_MAX, HEL_PICK
       DOUBLE PRECISION VOLH
+      DOUBLE COMPLEX RET_SAVEAMP(NGRAPHS,MAX_BHEL)
+
 
       INCLUDE 'ewsudakov_haslo.inc'
 
@@ -133,12 +148,12 @@ C     stuff for the MC over helicities
         VOLH=1D0
         FIRSTTIME=.FALSE.
       ELSE
-        CALL PICKHELICITYMC(P,IGOOD_HEL,HEL,HEL_PICK,VOLH)
+        CALL PICKHELICITYMC(P,IGOOD_HEL,HEL,HEL_PICK,VOLH,RET_SAVEAMP)
         HEL_MIN = HEL(HEL_PICK)
         HEL_MAX = HEL_MIN
       ENDIF
 
-      CALCULATEDBORN=.FALSE.
+
 
 C     Main loop over the helicities
       DO IHEL=HEL_MIN, HEL_MAX
@@ -148,7 +163,7 @@ C       if an helicity is selected, then filter it
         IF (.NOT.GOOD_HEL(IHEL).AND.SUD_FILTER_HEL) CYCLE
 
 C       call the born amplitude and store the result
-        CALL SBORN_ONEHEL(P,NHEL(1,IHEL),IHEL,ANS_SUMMED)
+        call sborn_onehel_amp(P,NHEL(1,IHEL),IHEL,ANS_SUMMED,RET_SAVEAMP)
         AMP_SPLIT_BORN_ONEHEL(:) = AMP_SPLIT_EWSUD(:)
 
         IF (FIRSTTIME_HEL(IHEL)) THEN
@@ -171,7 +186,7 @@ C          nhel(:,ihel), good_hel(ihel)
 
 C       call the amplitudes with the goldstones for the
 C        longitudinally-polarised legs and the born for all-transverse
-        CALL SBORN_ONEHEL(P,NHEL(1,IHEL),IHEL,ANS_SUMMED)
+        call sborn_onehel_amp(P,NHEL(1,IHEL),IHEL,ANS_SUMMED,RET_SAVEAMP)
         COMP_IDFAC = 1D0
         PDGLIST = (/-5,5,23,23/)
 C       the LSC term (diagonal)
@@ -272,7 +287,7 @@ C       the SSC terms (charged)
 
 
 
-      CALCULATEDBORN=.FALSE.
+
 
       RETURN
       END
@@ -365,5 +380,4 @@ C
 
       RETURN
       END
-
 

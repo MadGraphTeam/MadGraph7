@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <map>
 #include <set>
 #include <sstream>
@@ -161,6 +162,42 @@ std::atomic<std::size_t> calculator_counter{0};
 
 } // namespace
 
+std::size_t SystematicsCalculator::add_function(const Function& function) {
+    _functions.push_back(function);
+    return _functions.size() - 1;
+}
+
+void SystematicsCalculator::reserve_threads(std::size_t thread_count) {
+    bool has_matrix_elements = std::any_of(
+        _matrix_elements.begin(), _matrix_elements.end(), [](const auto& me) {
+            return me.has_value();
+        }
+    );
+    auto& pool = _context->thread_pool();
+    if (has_matrix_elements && pool.thread_count() < thread_count) {
+        pool.set_thread_count(thread_count);
+    }
+}
+
+TensorVec
+SystematicsCalculator::run_function(std::size_t index, const TensorVec& inputs) const {
+    // Runtimes of the calculator this thread used last, found without locking.
+    thread_local std::size_t cached_id = std::numeric_limits<std::size_t>::max();
+    thread_local std::vector<RuntimePtr>* cached_runtimes = nullptr;
+    if (cached_id != _id) {
+        std::lock_guard<std::mutex> lock(_thread_runtimes_mutex);
+        cached_runtimes = &_thread_runtimes[std::this_thread::get_id()];
+        cached_runtimes->resize(_functions.size());
+        cached_id = _id;
+    }
+    auto& runtime = cached_runtimes->at(index);
+    if (!runtime) {
+        std::lock_guard<std::mutex> lock(_thread_runtimes_mutex);
+        runtime = build_runtime(_functions.at(index), _context, false);
+    }
+    return runtime->run(inputs);
+}
+
 SystematicsCalculator::PdfEvaluator SystematicsCalculator::make_pdf_evaluator(
     const PdfGrid& grid,
     const std::vector<int>& pids,
@@ -172,7 +209,7 @@ SystematicsCalculator::PdfEvaluator SystematicsCalculator::make_pdf_evaluator(
     reduced.initialize_globals(_context, prefix);
     PartonDensity density(reduced, pids, true, prefix);
     return PdfEvaluator{
-        .runtime = build_runtime(density.function(), _context, false),
+        .function_index = add_function(density.function()),
         .pids = pids,
         .alpha_s_index = alpha_s_index,
     };
@@ -191,7 +228,8 @@ SystematicsCalculator::SystematicsCalculator(
     _config(config),
     _subproc_args(subproc_args),
     _context(context ? context : std::make_shared<Context>(cpu_device(), 1)),
-    _prefix(std::format("systematics{}", calculator_counter++)) {
+    _id(calculator_counter++),
+    _prefix(std::format("systematics{}", _id)) {
     if (!nominal_alpha_s) {
         throw std::invalid_argument(
             "SystematicsCalculator requires the nominal alpha_s grid"
@@ -212,13 +250,11 @@ SystematicsCalculator::SystematicsCalculator(
 
     // alpha_s of the nominal set: batched RunningCoupling on the context
     auto add_alpha_s = [&](const AlphaSGrid& grid) {
-        std::size_t index = _alpha_s_runtimes.size();
+        std::size_t index = _alpha_s_functions.size();
         std::string prefix = std::format("{}.alpha_s{}", _prefix, index);
         grid.initialize_globals(_context, prefix);
         RunningCoupling coupling(grid, prefix);
-        _alpha_s_runtimes.push_back(
-            build_runtime(coupling.function(), _context, false)
-        );
+        _alpha_s_functions.push_back(add_function(coupling.function()));
         return index;
     };
     add_alpha_s(nominal_alpha_s.value());
@@ -281,7 +317,7 @@ SystematicsCalculator::SystematicsCalculator(
                 );
             }
             _matrix_elements.at(i) = MatrixElementData{
-                .runtime = build_runtime(me->function(), _context, false),
+                .function_index = add_function(me->function()),
                 .particle_count = me->particle_count(),
                 .flavor_remap = remap,
             };
@@ -573,11 +609,8 @@ std::vector<double> SystematicsCalculator::evaluate_pdf(
         q_view[i] = q[i];
         slot_view[i] = slots[i];
     }
-    TensorVec outputs;
-    {
-        std::lock_guard<std::mutex> lock(_runtime_mutex);
-        outputs = evaluator.runtime->run({x_tensor, q_tensor, slot_tensor});
-    }
+    TensorVec outputs =
+        run_function(evaluator.function_index, {x_tensor, q_tensor, slot_tensor});
     Tensor result = outputs.at(0).cpu().contiguous();
     auto result_view = result.view<double, 1>();
     for (std::size_t i = 0; i < count; ++i) {
@@ -599,11 +632,7 @@ std::vector<double> SystematicsCalculator::evaluate_alpha_s(
     for (std::size_t i = 0; i < count; ++i) {
         q_view[i] = q[i];
     }
-    TensorVec outputs;
-    {
-        std::lock_guard<std::mutex> lock(_runtime_mutex);
-        outputs = _alpha_s_runtimes.at(alpha_s_index)->run({q_tensor});
-    }
+    TensorVec outputs = run_function(_alpha_s_functions.at(alpha_s_index), {q_tensor});
     Tensor result = outputs.at(0).cpu().contiguous();
     auto result_view = result.view<double, 1>();
     for (std::size_t i = 0; i < count; ++i) {
@@ -657,11 +686,8 @@ std::vector<double> SystematicsCalculator::matrix_elements(
         flavor_view[i] = me_data.flavor_remap.at(event.flavor_index());
         (void)has_subproc;
     }
-    TensorVec outputs;
-    {
-        std::lock_guard<std::mutex> lock(_runtime_mutex);
-        outputs = me_data.runtime->run({momenta, alpha_s_tensor, flavor});
-    }
+    TensorVec outputs =
+        run_function(me_data.function_index, {momenta, alpha_s_tensor, flavor});
     Tensor result = outputs.at(0).cpu().contiguous();
     auto result_view = result.view<double, 1>();
     std::vector<double> values(count);
@@ -762,13 +788,10 @@ void SystematicsCalculator::compute(
 
     // per-event inputs
     struct EventInput {
-        // the scales of the MLM clustering vertices whose alpha_s is evaluated
-        // at their own scale rather than at mu_R (empty if none)
+        // scales of the MLM clustering vertices (empty if none)
         std::vector<double> vertex_scales;
-        // the MLM pdf reweighting ladder of each beam, as madevent books it
-        // for its systematics (pdfrwt): the beam parton at x_beam and its
-        // leading scale, then for every step the line's flavour, its momentum
-        // fraction before the step and the scale the step takes it to
+        // MLM pdf ladder of each beam (madevent's pdfrwt): the beam parton
+        // at its x and leading scale, then one entry per step
         struct LadderEntry {
             double x, q;
             me_int_t slot;
@@ -995,13 +1018,11 @@ void SystematicsCalculator::compute(
         }
     }
 
-    // MLM pdf reweighting ladder, as madevent's systematics.py rebuilds it
-    // from the pdfrwt entries (q_0..q_N-1, x_0..x_N-1) of each beam:
+    // MLM pdf ladder as in madevent's systematics.py, per beam:
     //   f(x_N-1, k S) prod_i<N-1 f_i(x_i, Q_i) / f_i(x_i+1, Q_i),
     //   Q_i = min(alpsfact q_i, k S),
-    // S being the last entry's scale (mu_F where the ladder reaches it) or
-    // the alternative dynamical scale. A PDF member evaluates all of it. The
-    // nominal is rebuilt the same way, so the central point is exactly one.
+    // with S the last entry's scale or the dynamical scale. The nominal is
+    // rebuilt the same way, so the central point is exactly one.
     std::vector<std::size_t> ladder_events;
     for (std::size_t i = 0; use_pdf && i < count; ++i) {
         if (inputs[i].has_ladder) {
@@ -1081,7 +1102,7 @@ void SystematicsCalculator::compute(
         }
     }
 
-    // alpha_s part: the distinct (alpha_s grid, mur, dyn) combinations, one
+    // alpha_s part: the distinct (alpha_s grid, mur, dyn, alps) combinations, one
     // batched alpha_s call each; the matrix element is re-evaluated for the
     // events of the mixed-order subprocesses
     std::vector<AlphaSKey> keys;
@@ -1170,14 +1191,10 @@ void SystematicsCalculator::compute(
                 }
             }
         }
-        // MLM vertices, as madevent's systematics.py: the weight is
-        // alpha_s(mu_R)^(n - n_v) prod_v alpha_s(q_v), and a variation takes the
-        // n - n_v powers at k mu_R but every vertex at alpsfact q_v. The ratio
-        // above moved all n powers to k mu_R, so the vertices are taken back
-        // out of it and put in at their own scales:
+        // MLM vertices: the weight is alpha_s(mu_R)^(n - n_v) prod_v alpha_s(q_v),
+        // with vertices varied at alpsfact q_v. The ratio above moved all n
+        // powers to k mu_R, so the vertex factor is
         //   prod_v alpha'(alps q_v) / alpha(q_v) * (alpha(mu_R) / alpha'(k mu_R))^n_v
-        // which holds for the matrix element re-evaluation too, since that
-        // ratio is the same (alpha'(k mu_R) / alpha(mu_R))^n.
         if (has_vertices) {
             std::vector<double> vq;
             for (auto& in : inputs) {
@@ -1341,6 +1358,17 @@ std::string SystematicsCalculator::initrwgt() const {
 }
 
 json SystematicsCalculator::summary() const {
+    // snapshot under the lock: combine threads accumulate during status writes
+    double nominal_sum;
+    std::vector<double> variation_sums;
+    std::size_t event_count;
+    {
+        std::lock_guard<std::mutex> lock(_accumulate_mutex);
+        nominal_sum = _nominal_sum;
+        variation_sums = _variation_sums;
+        event_count = _event_count;
+    }
+
     json variations = json::array();
     for (std::size_t k = 0; k < _variations.size(); ++k) {
         auto& var = _variations.at(k);
@@ -1355,11 +1383,11 @@ json SystematicsCalculator::summary() const {
             j["pdf_lhaid"] = spec.set_lhaid;
             j["pdf_member"] = spec.member;
         }
-        if (_event_count > 0) {
+        if (event_count > 0) {
             // the combined events carry "average" normalised weights (each event
             // weight estimates the total cross section), so the cross section of
             // a variation is the mean of its weights
-            j["cross_section"] = _variation_sums.at(k) / _event_count;
+            j["cross_section"] = variation_sums.at(k) / event_count;
         }
         variations.push_back(j);
     }
@@ -1368,17 +1396,17 @@ json SystematicsCalculator::summary() const {
         {"variations", variations},
         {"nominal",
          {{"pdf_set", _config.nominal_set_name}, {"pdf_lhaid", _config.nominal_lhaid}}},
-        {"event_count", _event_count},
+        {"event_count", event_count},
         {"warnings", _warnings},
     };
-    if (_event_count == 0) {
+    if (event_count == 0) {
         return result;
     }
-    double nominal_xsec = _nominal_sum / _event_count;
+    double nominal_xsec = nominal_sum / event_count;
     result["nominal"]["cross_section"] = nominal_xsec;
-    std::vector<double> variation_xsecs(_variation_sums.size());
-    for (std::size_t k = 0; k < _variation_sums.size(); ++k) {
-        variation_xsecs[k] = _variation_sums[k] / _event_count;
+    std::vector<double> variation_xsecs(variation_sums.size());
+    for (std::size_t k = 0; k < variation_sums.size(); ++k) {
+        variation_xsecs[k] = variation_sums[k] / event_count;
     }
 
     // scale envelope

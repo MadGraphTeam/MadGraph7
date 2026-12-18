@@ -6,10 +6,9 @@ state machine of possible clustering histories; the kernel walks that state
 machine for one phase-space point, picks a history, and reads the
 renormalisation / factorisation / per-jet scales off it.
 
-There is no single "right answer" to compare against (see the discussion in the
-branch notes: the resonance handling and the factorisation-scale definition
-differ from what madevent does on purpose), so these tests pin down the
-properties the implementation must have whatever those choices end up being:
+There is no single "right answer" to compare against (the resonance handling and
+the factorisation-scale definition differ from madevent's on purpose), so these
+tests pin down properties the implementation must have:
 
   * the compiled state machine is well formed and reachable,
   * the kernel's outputs are finite, positive and ordered as documented,
@@ -26,6 +25,9 @@ import numpy as np
 import pytest
 
 import madspace as ms
+
+# numpy inputs and CPU contexts
+pytestmark = pytest.mark.cpu_only
 
 CM_ENERGY = 13000.0
 BATCH_SIZE = 200
@@ -119,13 +121,8 @@ def run(clustering, momenta):
 
 
 def run_all(clustering, momenta):
-    """As run(), plus the trailing xqcut_weight.
-
-    Deliberately stops there: the clustering also returns the per-vertex
-    alpha_s scales and their weight, which these tests are not about, and
-    unpacking everything would break every caller each time an output is
-    added. Use alphas_outputs() for those.
-    """
+    """As run(), plus the xqcut_weight. The alpha_s and pdf outputs that follow
+    are left out; see alphas_outputs() and pdf_outputs()."""
     return tuple(np.asarray(v) for v in clustering(momenta))[:6]
 
 
@@ -150,15 +147,13 @@ PDF_OUTPUTS = [
 
 
 def pdf_outputs(clustering, momenta):
-    """The pdf reweighting outputs, by name: the scale each beam density is to
-    be evaluated at, and one slot per step of the ladder it is walked back up.
-    Named rather than positional because there are eight of them and their
-    order is not something a test should be pinning down."""
+    """The pdf reweighting outputs (the trailing outputs of the clustering), by
+    name: the scale each beam density is to be evaluated at, and one slot per
+    step of the ladder it is walked back up."""
     out = clustering(momenta)
     first = len(out) - len(PDF_OUTPUTS)
     return {
-        name: np.asarray(value)
-        for name, value in zip(PDF_OUTPUTS, list(out)[first:])
+        name: np.asarray(value) for name, value in zip(PDF_OUTPUTS, list(out)[first:])
     }
 
 
@@ -207,20 +202,50 @@ def test_pdg_id_count_is_checked(process):
 def test_flavor_information_selects_which_legs_are_jets(process):
     """Only jets get a real clustering scale. Without pdg ids the clustering has
     to assume every leg is one; with them, the tops (legs 2 and 3 of these
-    processes) never are and always fall back to sqrt(s)."""
+    processes) never are: they get the core-process scale (see
+    test_particles_that_are_not_light_partons_carry_the_core_scale)."""
     _, diagrams, pdg_ids = process
     momenta = sample_momenta(diagrams)
     *_, out_no_pdg, _ = run(make_clustering(diagrams), momenta)
-    *_, out_pdg, _ = run(
-        make_clustering(diagrams, external_pdg_ids=pdg_ids), momenta
-    )
-    # the tops are not jets, so with flavor information they never get one
-    assert np.all(out_pdg[:, 0] == CM_ENERGY)
-    assert np.all(out_pdg[:, 1] == CM_ENERGY)
+    *_, out_pdg, _ = run(make_clustering(diagrams, external_pdg_ids=pdg_ids), momenta)
+    # the tops are not jets, so with flavor information they never get a jet
+    # scale of their own: both carry the same core-process scale
+    np.testing.assert_array_equal(out_pdg[:, 0], out_pdg[:, 1])
     # ... whereas without it they do, at least sometimes
     assert np.any(out_no_pdg[:, :2] < CM_ENERGY)
     # the gluons are jets either way and usually pick up a real scale
     assert np.mean(out_pdg[:, 2:].min(axis=1) < CM_ENERGY) > 0.5
+
+
+def test_particles_that_are_not_light_partons_carry_the_core_scale(process):
+    """The tops get the core-process scale, madevent's central factorisation
+    scale: the mu_F of the pdf-ladder walk (the default), whatever the pdf
+    reweighting. Without it clustering_mean puts mu_F at the softest clustering
+    scale, and with SCALUP = mu_F the tops' shower would start there, below
+    the merging scale."""
+    _, diagrams, pdg_ids = process
+    momenta = sample_momenta(diagrams, batch_size=500, seed=97)
+    _, fac1, fac2, out, _ = run(
+        make_clustering(diagrams, external_pdg_ids=pdg_ids), momenta
+    )
+    _, fac1_off, fac2_off, out_off, _ = run(
+        make_clustering(diagrams, external_pdg_ids=pdg_ids, pdf_reweighting=False),
+        momenta,
+    )
+    core = np.maximum(fac1, fac2)
+    inside = core < CM_ENERGY
+    assert inside.mean() > 0.5
+    np.testing.assert_array_equal(out[inside, 0], core[inside])
+    np.testing.assert_array_equal(out[inside, 1], core[inside])
+    np.testing.assert_array_equal(out[~inside, :2], CM_ENERGY)
+    # the same scale without the pdf reweighting ...
+    np.testing.assert_array_equal(out_off[:, :2], out[:, :2])
+    # ... where mu_F itself is the softest clustering scale, mostly lower
+    fac_off = np.maximum(fac1_off, fac2_off)
+    assert np.all(fac_off <= core * (1 + 1e-12))
+    assert np.mean(fac_off < 0.5 * core) > 0.5
+    # the gluons' scales do not move
+    np.testing.assert_array_equal(out_off[:, 2:], out[:, 2:])
 
 
 def test_unclustered_legs_fall_back_to_the_collider_energy(process):
@@ -250,13 +275,9 @@ def test_the_fallback_value_follows_the_collider_energy(process):
     changing it moves only the unassigned legs."""
     _, diagrams, pdg_ids = process
     momenta = sample_momenta(diagrams)
-    *_, out, _ = run(
-        make_clustering(diagrams, external_pdg_ids=pdg_ids), momenta
-    )
+    *_, out, _ = run(make_clustering(diagrams, external_pdg_ids=pdg_ids), momenta)
     *_, out_half, _ = run(
-        make_clustering(
-            diagrams, external_pdg_ids=pdg_ids, cm_energy=CM_ENERGY / 2
-        ),
+        make_clustering(diagrams, external_pdg_ids=pdg_ids, cm_energy=CM_ENERGY / 2),
         momenta,
     )
     assigned = out != CM_ENERGY
@@ -300,9 +321,11 @@ def test_factorization_scale_does_not_exceed_renormalization_scale(process):
     momenta = sample_momenta(diagrams)
     ren, fac1, fac2, _, _ = run(
         make_clustering(
-            diagrams, external_pdg_ids=pdg_ids,
+            diagrams,
+            external_pdg_ids=pdg_ids,
             clustering_mean_pdf_ladder=False,
-        ), momenta
+        ),
+        momenta,
     )
     assert np.array_equal(fac1, fac2)
     assert np.all(fac1 <= ren * (1.0 + 1e-12))
@@ -313,9 +336,7 @@ def test_diagram_index_is_in_range(process):
     constructor, since it is passed straight to the matrix element."""
     _, diagrams, pdg_ids = process
     momenta = sample_momenta(diagrams)
-    *_, diagram = run(
-        make_clustering(diagrams, external_pdg_ids=pdg_ids), momenta
-    )
+    *_, diagram = run(make_clustering(diagrams, external_pdg_ids=pdg_ids), momenta)
     total = sum(len(d["permutations"]) for d in diagrams)
     assert diagram.min() >= 0
     assert diagram.max() < total
@@ -355,7 +376,8 @@ def test_longitudinal_boosts_barely_change_the_scales(process):
     """
     _, diagrams, pdg_ids = process
     clustering = make_clustering(
-        diagrams, external_pdg_ids=pdg_ids,
+        diagrams,
+        external_pdg_ids=pdg_ids,
         clustering_mean_pdf_ladder=False,
     )
     momenta = sample_momenta(diagrams)
@@ -385,7 +407,8 @@ def test_scales_are_azimuthally_invariant(process):
     """Rotating the event around the beam axis must not change any scale."""
     _, diagrams, pdg_ids = process
     clustering = make_clustering(
-        diagrams, external_pdg_ids=pdg_ids,
+        diagrams,
+        external_pdg_ids=pdg_ids,
         clustering_mean_pdf_ladder=False,
     )
     momenta = sample_momenta(diagrams)
@@ -412,9 +435,15 @@ BEAM_LINE_SCHEMES = {
     "clustering_mean_pdf_ladder": {"clustering_mean_pdf_ladder": True},
 }
 
-# What the beam-line walk hands the pdf reweighting, all of it built from
-# transverse masses and invariants.
-LADDER_OUTPUTS = ["pdf_scale1", "pdf_scale2", "pdf_rw_x", "pdf_rw_q_num", "pdf_rw_q_den"]
+# What the beam-line walk hands the pdf reweighting (built from transverse
+# masses and invariants).
+LADDER_OUTPUTS = [
+    "pdf_scale1",
+    "pdf_scale2",
+    "pdf_rw_x",
+    "pdf_rw_q_num",
+    "pdf_rw_q_den",
+]
 
 
 def rotate_about_beam(momenta, angle):
@@ -434,10 +463,9 @@ def test_beam_line_scales_are_azimuthally_invariant(process, scheme):
 
     Equal measures are common there. With two massless partons left in the
     final state they balance in transverse momentum, so clustering either one
-    into the beam it travels along scores the same. Settled by rounding, a
-    rotation moved mu_F from 832 to 1195 GeV for one ttgg event in 200; the
-    tie now goes the way cluster.f's loop order takes it, so nothing may
-    change, not even which leg a jet scale is booked against.
+    into the beam it travels along scores the same. Ties are broken in the
+    order of cluster.f's loops rather than by rounding, so nothing may change
+    under a rotation, not even which leg a jet scale is booked against.
     """
     _, diagrams, pdg_ids = process
     clustering = make_clustering(
@@ -581,9 +609,11 @@ def test_renormalization_scale_is_a_geometric_mean(process):
     momenta = sample_momenta(diagrams)
     ren, fac, _, out, _ = run(
         make_clustering(
-            diagrams, external_pdg_ids=pdg_ids,
+            diagrams,
+            external_pdg_ids=pdg_ids,
             clustering_mean_pdf_ladder=False,
-        ), momenta
+        ),
+        momenta,
     )
     assert np.all(ren >= fac * (1.0 - 1e-12))
     # mu_F is the smallest QCD clustering scale, so every jet scale - each of
@@ -637,9 +667,7 @@ Z_TO_BB_PDGS = [2, -2, 5, -5, 21, 21]
 def test_resonant_propagators_get_a_breit_wigner_index():
     """Only a propagator with a width can be resonant, and only in a final-state
     clustering: a t-channel line is spacelike and never goes on shell."""
-    with_width = make_clustering(
-        z_to_bb_diagram(W_Z), external_pdg_ids=Z_TO_BB_PDGS
-    )
+    with_width = make_clustering(z_to_bb_diagram(W_Z), external_pdg_ids=Z_TO_BB_PDGS)
     without = make_clustering(z_to_bb_diagram(0.0), external_pdg_ids=Z_TO_BB_PDGS)
 
     assert list(with_width.bw_masses) == [pytest.approx(M_Z)]
@@ -658,6 +686,67 @@ def test_resonant_propagators_get_a_breit_wigner_index():
     assert resonant_pairs == {(2, 3)}
 
 
+M_T, W_T = 173.0, 1.49
+
+
+def top_radiation_diagram(top_pdg):
+    """g g > t t~ g with the gluon radiated off the outgoing top: p0 = t* > t g
+    (legs 2 and 4), p1 a t-channel top. top_pdg is the flavour handed for both
+    top propagators, 0 for "not supplied" as in the mass-only fixtures.
+
+    Legs: (g, g, t, t~, g).
+    """
+    return [
+        {
+            "incoming_masses": [0.0, 0.0],
+            "outgoing_masses": [M_T, M_T, 0.0],
+            "propagators": [
+                [M_T, W_T, 0, 0.0, 0.0, top_pdg],
+                [M_T, 0.0, 0, 0.0, 0.0, top_pdg],
+            ],
+            "vertices": [
+                ["o0", "o2", "p0"],
+                ["i0", "o1", "p1"],
+                ["p1", "p0", "i1"],
+            ],
+            "permutations": [[0, 1, 2, 3, 4]],
+        }
+    ]
+
+
+def resonant_pairs_of(clustering, n_ext):
+    non_terminal, _ = walk(np.asarray(clustering.cluster_state_machine), n_ext)
+    return {
+        (field(data, BIT_PARTICLE1), field(data, BIT_PARTICLE2))
+        for _, (_, transitions) in non_terminal.items()
+        for data, _, _ in transitions
+        if field(data, BIT_MASS_INDEX) != 0
+    }
+
+
+@pytest.mark.parametrize("top_pdg", [6, -6])
+def test_radiation_off_a_top_is_not_a_resonance(top_pdg):
+    """t* > t g is an emission, not a decay: as in madevent's cut_bw ("Only
+    allow OnBW if no decay to identical particle") a line that repeats a
+    daughter's flavour never gets a Breit-Wigner index, so the gluon is
+    clustered at its kt and not at m(t g) whenever that falls within
+    bw_cutoff widths of m_t. The sign of the propagator does not matter."""
+    clustering = make_clustering(
+        top_radiation_diagram(top_pdg), external_pdg_ids=[21, 21, 6, -6, 21]
+    )
+    assert resonant_pairs_of(clustering, 5) == set()
+    assert list(clustering.bw_masses) == []
+
+
+def test_top_line_without_flavour_stays_resonant():
+    """Without the propagator's flavour the rule cannot apply, and the width
+    alone keeps making the t g clustering a resonance candidate."""
+    clustering = make_clustering(
+        top_radiation_diagram(0), external_pdg_ids=[21, 21, 6, -6, 21]
+    )
+    assert resonant_pairs_of(clustering, 5) == {(2, 4)}
+
+
 def test_resonant_clustering_uses_the_invariant_mass():
     """A clustering onto a propagator inside its Breit-Wigner window is scored
     with the invariant mass of the pair rather than the kt measure. Compare
@@ -665,11 +754,14 @@ def test_resonant_clustering_uses_the_invariant_mass():
     resonance branch off entirely."""
     momenta = sample_momenta(z_to_bb_diagram(W_Z))
     resonant = make_clustering(
-        z_to_bb_diagram(W_Z), external_pdg_ids=Z_TO_BB_PDGS, bw_cutoff=15.0,
+        z_to_bb_diagram(W_Z),
+        external_pdg_ids=Z_TO_BB_PDGS,
+        bw_cutoff=15.0,
         clustering_mean_pdf_ladder=False,
     )
     non_resonant = make_clustering(
-        z_to_bb_diagram(0.0), external_pdg_ids=Z_TO_BB_PDGS,
+        z_to_bb_diagram(0.0),
+        external_pdg_ids=Z_TO_BB_PDGS,
         clustering_mean_pdf_ladder=False,
     )
 
@@ -691,9 +783,7 @@ def test_breit_wigner_cutoff_widens_the_resonance_window():
     closed = make_clustering(
         z_to_bb_diagram(W_Z), external_pdg_ids=Z_TO_BB_PDGS, bw_cutoff=0.0
     )
-    zero_width = make_clustering(
-        z_to_bb_diagram(0.0), external_pdg_ids=Z_TO_BB_PDGS
-    )
+    zero_width = make_clustering(z_to_bb_diagram(0.0), external_pdg_ids=Z_TO_BB_PDGS)
     wide = make_clustering(
         z_to_bb_diagram(W_Z), external_pdg_ids=Z_TO_BB_PDGS, bw_cutoff=15.0
     )
@@ -756,8 +846,10 @@ def collinear_pair_event(hadronic):
     or 2 and 3 (g g > g g g), with the third one recoiling and the beams along
     z: momentum is conserved. For such a pair cosh(deta) - cos(dphi), or
     1 - cos_theta, is of order 1e-10."""
+
     def pt_eta_phi(pt, eta, phi):
         return massless(pt * np.cos(phi), pt * np.sin(phi), pt * np.sinh(eta))
+
     a = pt_eta_phi(300.0, 2.5, 0.7)
     b = pt_eta_phi(250.0, 2.5 + 8e-6, 0.7 + 6e-6)
     if hadronic:
@@ -777,7 +869,7 @@ def collinear_pair_event(hadronic):
 def test_a_nearly_collinear_pair_keeps_its_clustering_scale(hadronic):
     """The clustering scale of two partons 1e-5 apart. Written as in cluster.f,
     cosh(deta) - cos(dphi) (or 1 - cos_theta) is the difference of two numbers
-    within 1e-10 of one, which left about 1e-6 of relative error, enough for
+    within 1e-10 of one, which loses about 1e-6 of relative error, enough for
     scalar and SIMD math to give different scales and histories. The kernel's
     form of the measure has none of that cancellation."""
     jet_radius = 0.4
@@ -789,16 +881,21 @@ def test_a_nearly_collinear_pair_keeps_its_clustering_scale(hadronic):
         pdg_ids = [-11, 11, 1, -1, 21]
         vertices = [["o0", "o2", "p0"], ["p0", "o1", "p1"], ["i0", "p1", "i1"]]
         legs = (2, 4)
-    diagrams = [{
-        "incoming_masses": [0.0, 0.0],
-        "outgoing_masses": [0.0, 0.0, 0.0],
-        "propagators": [[0.0, 0.0], [0.0, 0.0]],
-        "vertices": vertices,
-        "permutations": [[0, 1, 2, 3, 4]],
-    }]
+    diagrams = [
+        {
+            "incoming_masses": [0.0, 0.0],
+            "outgoing_masses": [0.0, 0.0, 0.0],
+            "propagators": [[0.0, 0.0], [0.0, 0.0]],
+            "vertices": vertices,
+            "permutations": [[0, 1, 2, 3, 4]],
+        }
+    ]
     clustering = make_clustering(
-        diagrams, external_pdg_ids=pdg_ids, jet_radius=jet_radius,
-        hadronic=hadronic, clustering_mean_pdf_ladder=False,
+        diagrams,
+        external_pdg_ids=pdg_ids,
+        jet_radius=jet_radius,
+        hadronic=hadronic,
+        clustering_mean_pdf_ladder=False,
         jet_scale_scheme=ms.MLMClustering.JetScaleScheme.emission,
     )
     event = collinear_pair_event(hadronic)
@@ -860,7 +957,8 @@ def test_single_clustering_scale_matches_the_measures():
     ]
     pdg_ids = [21, 21, 21, 21]
     clustering = make_clustering(
-        diagrams, external_pdg_ids=pdg_ids,
+        diagrams,
+        external_pdg_ids=pdg_ids,
         clustering_mean_pdf_ladder=False,
     )
     momenta = sample_momenta(diagrams, batch_size=128, seed=99)
@@ -879,9 +977,9 @@ def test_single_clustering_scale_matches_the_measures():
 
 def test_the_default_jet_radius_is_madevents():
     """madevent's hidden run_card d (common/to_dj/D in kin_functions.f) and
-    FxFx both put 1 in the final-state kt measure. With 0.4 that measure came
-    out 2.5 times larger, and the merging cut weaker for final-state
-    splittings, than in the madevent samples it is compared against."""
+    FxFx both put 1 in the final-state kt measure. A radius of 0.4 would make
+    that measure 2.5 times larger, and the merging cut weaker for final-state
+    splittings, than in madevent."""
     diagrams = load_diagrams(PROCESSES["ttggg"][0])
     pdg_ids = PROCESSES["ttggg"][1]
     momenta = sample_momenta(diagrams)
@@ -919,7 +1017,9 @@ def test_kt_measure_matches_the_fortran():
     ]
     pdg_ids = [21, 21, 21, 21, 21]
     clustering = make_clustering(
-        diagrams, external_pdg_ids=pdg_ids, jet_radius=jet_radius,
+        diagrams,
+        external_pdg_ids=pdg_ids,
+        jet_radius=jet_radius,
         clustering_mean_pdf_ladder=False,
     )
     momenta = sample_momenta(diagrams, batch_size=128, seed=99)
@@ -936,9 +1036,7 @@ def test_kt_measure_matches_the_fortran():
 
     masses = [0.0] * 5
     for event, scale in zip(momenta, fac):
-        candidates = first_step_candidates(
-            clustering, 5, event, jet_radius, masses
-        )
+        candidates = first_step_candidates(clustering, 5, event, jet_radius, masses)
         # two clustering steps here (n_ext - 3), and mu_F is the smallest QCD
         # clustering scale of the whole history, so it is at most the smallest
         # measure available in the first step
@@ -950,8 +1048,8 @@ def test_kt_measure_matches_the_fortran():
 # --------------------------------------------------------------------------
 #
 # The kernel walks a flat integer array. A non-terminal state is a run of
-# (data, next_offset) pairs ending at the pair whose data has bit 30 set; a
-# terminal state is a count followed by that many diagram indices. Which of the
+# (data, next_offset, trace_data) triples ending at the triple whose data has
+# bit 30 set; a terminal state is a count followed by that many diagram indices. Which of the
 # two a given offset is depends only on how many clusterings have been done, so
 # the walker below tracks the depth the same way the kernel does.
 
@@ -992,9 +1090,9 @@ def decode_transitions(machine, offset):
     `offset`."""
     transitions = []
     while True:
-        assert offset + STATE_ITEM_SIZE <= len(machine), (
-            "transition list runs past the machine"
-        )
+        assert offset + STATE_ITEM_SIZE <= len(
+            machine
+        ), "transition list runs past the machine"
         data, next_offset, trace = machine[offset : offset + STATE_ITEM_SIZE]
         transitions.append((data, next_offset, trace))
         if field(data, BIT_IS_LAST):
@@ -1262,9 +1360,8 @@ def test_extreme_kinematics_do_not_break_the_walk(process):
     it would jump to a stale or unset state offset and read outside the state
     machine.
 
-    Strongly asymmetric beam energies reach that configuration, so this is a
-    regression test for the crash it used to cause. Three guards stand between
-    that crash and this assertion - dj_clus zeroing a NaN, the selection
+    Strongly asymmetric beam energies reach that configuration. Three guards
+    stand between that crash and this assertion - dj_clus zeroing a NaN, the selection
     mapping a non-finite measure onto SCALE_MAX, and taking the first candidate
     unconditionally - and they are deliberately redundant, so dropping any one
     of them leaves the others covering it. What is pinned here is the behaviour
@@ -1315,9 +1412,7 @@ def test_production_scheme_is_never_softer_than_emission(process):
     _, diagrams, pdg_ids = process
     momenta = sample_momenta(diagrams, batch_size=1000, seed=2468)
     *_, emission, _ = run(
-        make_clustering(
-            diagrams, external_pdg_ids=pdg_ids, jet_scale_scheme=EMISSION
-        ),
+        make_clustering(diagrams, external_pdg_ids=pdg_ids, jet_scale_scheme=EMISSION),
         momenta,
     )
     *_, production, _ = run(
@@ -1359,9 +1454,7 @@ def test_the_two_schemes_disagree_on_continuing_lines():
     pdg_ids = [21] * 6
     momenta = sample_momenta(diagrams, batch_size=1000, seed=2468)
     *_, emission, _ = run(
-        make_clustering(
-            diagrams, external_pdg_ids=pdg_ids, jet_scale_scheme=EMISSION
-        ),
+        make_clustering(diagrams, external_pdg_ids=pdg_ids, jet_scale_scheme=EMISSION),
         momenta,
     )
     *_, production, _ = run(
@@ -1385,9 +1478,7 @@ def test_the_schemes_coincide_when_no_line_continues(process):
     _, diagrams, pdg_ids = process
     momenta = sample_momenta(diagrams, batch_size=500, seed=2468)
     *_, emission, _ = run(
-        make_clustering(
-            diagrams, external_pdg_ids=pdg_ids, jet_scale_scheme=EMISSION
-        ),
+        make_clustering(diagrams, external_pdg_ids=pdg_ids, jet_scale_scheme=EMISSION),
         momenta,
     )
     *_, production, _ = run(
@@ -1406,9 +1497,7 @@ def test_the_schemes_agree_for_a_single_clustering():
     pdg_ids = [21] * 5
     momenta = sample_momenta(diagrams, batch_size=256, seed=1357)
     *_, emission, _ = run(
-        make_clustering(
-            diagrams, external_pdg_ids=pdg_ids, jet_scale_scheme=EMISSION
-        ),
+        make_clustering(diagrams, external_pdg_ids=pdg_ids, jet_scale_scheme=EMISSION),
         momenta,
     )
     *_, production, _ = run(
@@ -1426,9 +1515,7 @@ def test_the_scheme_does_not_change_the_scales(process):
     _, diagrams, pdg_ids = process
     momenta = sample_momenta(diagrams, batch_size=1000, seed=2468)
     ren_e, fac_e, _, _, _ = run(
-        make_clustering(
-            diagrams, external_pdg_ids=pdg_ids, jet_scale_scheme=EMISSION
-        ),
+        make_clustering(diagrams, external_pdg_ids=pdg_ids, jet_scale_scheme=EMISSION),
         momenta,
     )
     ren_p, fac_p, _, _, _ = run(
@@ -1444,9 +1531,7 @@ def test_the_scheme_does_not_change_the_scales(process):
 def test_production_is_the_default():
     """The default matches madevent, which is the validated reference."""
     diagrams = three_gluon_diagram([21, 21])
-    assert (
-        ms.MLMClustering.JetScaleScheme.__members__["production"] == PRODUCTION
-    )
+    assert ms.MLMClustering.JetScaleScheme.__members__["production"] == PRODUCTION
     default = make_clustering(diagrams, external_pdg_ids=[21] * 5)
     explicit = make_clustering(
         diagrams, external_pdg_ids=[21] * 5, jet_scale_scheme=PRODUCTION
@@ -1472,9 +1557,7 @@ def test_xqcut_is_off_by_default(process):
     feature on is the only thing that can change an existing result."""
     _, diagrams, pdg_ids = process
     momenta = sample_momenta(diagrams)
-    weights = run_all(
-        make_clustering(diagrams, external_pdg_ids=pdg_ids), momenta
-    )[5]
+    weights = run_all(make_clustering(diagrams, external_pdg_ids=pdg_ids), momenta)[5]
     assert np.all(weights == 1.0)
 
 
@@ -1628,8 +1711,10 @@ def t_channel_clustering(**kwargs):
                 ms.Diagram(
                     d["incoming_masses"],
                     d["outgoing_masses"],
-                    [ms.Propagator(mass=m, width=w, pdg_id=i)
-                     for m, w, i in d["propagators"]],
+                    [
+                        ms.Propagator(mass=m, width=w, pdg_id=i)
+                        for m, w, i in d["propagators"]
+                    ],
                     d["vertices"],
                 )
             )
@@ -1664,7 +1749,8 @@ def test_alphas_scales_are_clustering_scales_or_zero(process):
     assert np.mean(scales == 0.0) < 0.5
     # without alpha_s reweighting none is
     clustering = make_clustering(
-        diagrams, external_pdg_ids=pdg_ids,
+        diagrams,
+        external_pdg_ids=pdg_ids,
         alphas_scheme=ms.MLMClustering.AlphasScheme.none,
     )
     scales, weight = alphas_outputs(clustering, momenta)
@@ -1691,7 +1777,8 @@ def test_clustering_mean_pdf_ladder_takes_only_the_densities_from_madevent(
     vertex scales and the xqcut veto stay clustering_mean's."""
     scheme = ms.MLMClustering.ScaleScheme
     mean = t_channel_clustering(
-        scale_scheme=scheme.clustering_mean, xqcut=20.0,
+        scale_scheme=scheme.clustering_mean,
+        xqcut=20.0,
         clustering_mean_pdf_ladder=False,
     )
     madevent = t_channel_clustering(scale_scheme=scheme.madevent, xqcut=20.0)
@@ -1724,7 +1811,9 @@ def test_clustering_mean_pdf_ladder_takes_only_the_densities_from_madevent(
 
     # and the switch is inert without pdf_reweighting
     off = t_channel_clustering(
-        scale_scheme=scheme.clustering_mean, xqcut=20.0, pdf_reweighting=False,
+        scale_scheme=scheme.clustering_mean,
+        xqcut=20.0,
+        pdf_reweighting=False,
     )
     _, fact1_o, fact2_o, _, _ = run(off, t_channel_momenta)
     _, fact1_m, fact2_m, _, _ = run(mean, t_channel_momenta)
@@ -1752,8 +1841,11 @@ def test_the_ladder_leaves_every_other_clustering_mean_output_alone(
 
     def clustering(**kwargs):
         return make_clustering(
-            diagrams, external_pdg_ids=pdg_ids, xqcut=20.0,
-            clustering_history=history, jet_scale_scheme=jet_scale_scheme,
+            diagrams,
+            external_pdg_ids=pdg_ids,
+            xqcut=20.0,
+            clustering_history=history,
+            jet_scale_scheme=jet_scale_scheme,
             **kwargs,
         )
 
@@ -1903,14 +1995,19 @@ def write_flat_pdf_grid(path, value):
 
 
 def t_channel_integrand_outputs(
-    tmp_path, pdf_value, batch_size=4000, pdf_reweighting=True, partial_weights=False,
-    min_scale=0.0, **clustering_kwargs,
+    tmp_path,
+    pdf_value,
+    batch_size=4000,
+    pdf_reweighting=True,
+    partial_weights=False,
+    min_scale=0.0,
+    **clustering_kwargs,
 ):
     """Every output of the t-channel process run through a whole Integrand
     under MLM (pdf reweighting by default), with the built-in flat test matrix
     element and a flat PDF of the given value. clustering_kwargs go to
     t_channel_clustering (scale_scheme madevent unless given); min_scale is the
-    scale floor of the EnergyScale, beam.min_scale in a run."""
+    scale floor of the EnergyScale, scale.min_scale in a run."""
     context = ms.Context(device=ms.cpu_device(), thread_count=1)
     alphas_file = tmp_path / "alphas.info"
     alphas_file.write_text(
@@ -1976,14 +2073,19 @@ def t_channel_integrand_weights(tmp_path, pdf_value, batch_size=4000, **kwargs):
 # mirror, which is where a weight_after_cuts left out of the weight product
 # would drop the ladder's veto without a trace. With no jet cut, the geometric
 # mean mu_R of clustering_mean falls below the alpha_s grid for a few percent of
-# the events, so that case runs with the 2 GeV floor of beam.min_scale, which
+# the events, so that case runs with the 2 GeV floor of scale.min_scale, which
 # drops them as a run does (without it their weight is 0 * NaN).
 LADDER_SCHEMES = [
-    pytest.param({"scale_scheme": ms.MLMClustering.ScaleScheme.madevent},
-                 id="madevent"),
-    pytest.param({"scale_scheme": ms.MLMClustering.ScaleScheme.clustering_mean,
-                  "min_scale": 2.0},
-                 id="clustering_mean_pdf_ladder"),
+    pytest.param(
+        {"scale_scheme": ms.MLMClustering.ScaleScheme.madevent}, id="madevent"
+    ),
+    pytest.param(
+        {
+            "scale_scheme": ms.MLMClustering.ScaleScheme.clustering_mean,
+            "min_scale": 2.0,
+        },
+        id="clustering_mean_pdf_ladder",
+    ),
 ]
 
 
@@ -1993,8 +2095,7 @@ def test_a_density_too_small_to_divide_by_drops_the_event(tmp_path, scheme):
     1e-10. With x f = 1e-12 everywhere every step of the ladder is such a
     division, so every event with a step on it must come out at zero.
 
-    A ramp in the denominator used to let these through at num den 1e20 - a
-    hundredth of the weight per step here, not zero."""
+    A smooth ramp in the denominator would leave a small nonzero weight."""
     weights, momenta = t_channel_integrand_weights(tmp_path, 1e-12, **scheme)
     clustering = {k: v for k, v in scheme.items() if k != "min_scale"}
     out = pdf_outputs(t_channel_clustering(pdf_reweighting=True, **clustering), momenta)
@@ -2011,26 +2112,30 @@ def test_no_pdf_product_for_the_systematics_under_pdf_reweighting(tmp_path):
     """The systematics divide each PDF variation, taken at (k times) the
     factorisation scale, by the event's partial_weight_product. Under pdf
     reweighting that product is of the densities at pdf_scale, low on the
-    clustering ladder, so even the central member came out != 1. The
-    integrand leaves it out there, and the systematics take the nominal
+    clustering ladder, so even the central member would not give a ratio of 1.
+    The integrand leaves it out there, and the systematics take the nominal
     densities at the factorisation scale themselves."""
+
     def output_count(**kwargs):
         return len(t_channel_integrand_outputs(tmp_path, 1.0, 16, **kwargs))
 
     # the product is there without pdf reweighting ...
-    assert (output_count(pdf_reweighting=False, partial_weights=True)
-            == output_count(pdf_reweighting=False) + 1)
+    assert (
+        output_count(pdf_reweighting=False, partial_weights=True)
+        == output_count(pdf_reweighting=False) + 1
+    )
     # ... and left out with it
-    assert (output_count(pdf_reweighting=True, partial_weights=True)
-            == output_count(pdf_reweighting=True))
+    assert output_count(pdf_reweighting=True, partial_weights=True) == output_count(
+        pdf_reweighting=True
+    )
     # the same under clustering_mean: left out with the ladder, which is on by
     # default, and there without it
     mean = {"scale_scheme": ms.MLMClustering.ScaleScheme.clustering_mean}
-    assert (output_count(partial_weights=True, **mean)
-            == output_count(**mean))
+    assert output_count(partial_weights=True, **mean) == output_count(**mean)
     no_ladder = dict(mean, clustering_mean_pdf_ladder=False)
-    assert (output_count(partial_weights=True, **no_ladder)
-            == output_count(**no_ladder) + 1)
+    assert (
+        output_count(partial_weights=True, **no_ladder) == output_count(**no_ladder) + 1
+    )
 
 
 # --------------------------------------------------------------------------
@@ -2050,8 +2155,8 @@ def w_plus_jet_diagram():
 
     That vertex is not a QCD splitting - the W carries no color - and madevent
     never applies the merging cut to a leg that was not emitted at a jet vertex
-    (its iqjets gate). Reading the cut off any vertex instead removed 19% of
-    this process at xqcut = 60, all of it jets that were already above the cut.
+    (its iqjets gate). Reading the cut off any vertex would veto jets that are
+    already above the cut.
     """
     return [
         {
@@ -2081,8 +2186,10 @@ def w_plus_jet_clustering(xqcut):
                 ms.Diagram(
                     d["incoming_masses"],
                     d["outgoing_masses"],
-                    [ms.Propagator(mass=m, width=w, pdg_id=i)
-                     for m, w, i in d["propagators"]],
+                    [
+                        ms.Propagator(mass=m, width=w, pdg_id=i)
+                        for m, w, i in d["propagators"]
+                    ],
                     d["vertices"],
                 )
             )
@@ -2115,9 +2222,11 @@ def test_a_jet_above_the_merging_cut_is_never_vetoed():
     above = mt > xqcut * (1.0 + 1e-9)
 
     assert above.sum() > 200, "too few jets above the cut to prove anything"
-    assert np.all(weight[above] == 1.0), (
-        "%d of %d events with the jet above the merging cut were vetoed"
-        % (int((weight[above] != 1.0).sum()), int(above.sum()))
+    assert np.all(
+        weight[above] == 1.0
+    ), "%d of %d events with the jet above the merging cut were vetoed" % (
+        int((weight[above] != 1.0).sum()),
+        int(above.sum()),
     )
 
 
@@ -2136,9 +2245,11 @@ def test_a_jet_emitted_at_the_w_vertex_is_not_a_merging_jet():
     momenta = sample_momenta(diagrams, batch_size=4000)
     for xqcut in (60.0, 500.0):
         weight = run_all(w_plus_jet_clustering(xqcut), momenta)[5]
-        assert np.all(weight == 1.0), (
-            "xqcut = %g vetoed %d events whose jet is not a QCD emission"
-            % (xqcut, int((weight != 1.0).sum()))
+        assert np.all(
+            weight == 1.0
+        ), "xqcut = %g vetoed %d events whose jet is not a QCD emission" % (
+            xqcut,
+            int((weight != 1.0).sum()),
         )
 
 
@@ -2176,8 +2287,10 @@ def s_channel_ttbar_clustering(propagator):
                 ms.Diagram(
                     d["incoming_masses"],
                     d["outgoing_masses"],
-                    [ms.Propagator(mass=m, width=w, pdg_id=i)
-                     for m, w, i in d["propagators"]],
+                    [
+                        ms.Propagator(mass=m, width=w, pdg_id=i)
+                        for m, w, i in d["propagators"]
+                    ],
                     d["vertices"],
                 )
             )
@@ -2197,16 +2310,12 @@ def transverse_mass(p):
 
 def test_an_s_channel_qcd_root_uses_the_mean_transverse_mass_of_the_pair():
     """q q~ > g > t t~ is reported at sqrt(mT(t) mT(t~)), madevent's mt2last,
-    for both scales. Before this rule the root kept the mT of the whole final
-    state, sqrt(shat), which made q q~ > t t~ 18% low against madevent at
-    0 jets."""
+    for both scales, rather than at the mT of the whole final state, sqrt(shat)."""
     gluon = (0.0, 0.0, 21)
     momenta = sample_momenta(s_channel_ttbar_diagram(gluon), batch_size=500)
     ren, fac1, fac2, _, _ = run(s_channel_ttbar_clustering(gluon), momenta)
 
-    expected = np.sqrt(
-        transverse_mass(momenta[:, 2]) * transverse_mass(momenta[:, 3])
-    )
+    expected = np.sqrt(transverse_mass(momenta[:, 2]) * transverse_mass(momenta[:, 3]))
     shat_mt = transverse_mass(momenta[:, 2] + momenta[:, 3])
     assert ren == pytest.approx(expected, rel=1e-9)
     assert fac1 == pytest.approx(expected, rel=1e-9)
@@ -2264,8 +2373,10 @@ def gg_ttbar_g_chain_clustering():
                 ms.Diagram(
                     d["incoming_masses"],
                     d["outgoing_masses"],
-                    [ms.Propagator(mass=m, width=w, pdg_id=i)
-                     for m, w, i in d["propagators"]],
+                    [
+                        ms.Propagator(mass=m, width=w, pdg_id=i)
+                        for m, w, i in d["propagators"]
+                    ],
                     d["vertices"],
                 )
             )
@@ -2298,9 +2409,9 @@ def first_initial_state_transitions(clustering, n_ext):
 def test_each_end_of_a_t_channel_chain_gets_its_own_flavour():
     """Beam 0 emitting the jet leaves the gluon propagator, massless and a jet;
     beam 1 taking back the t~ leaves the top propagator, massive and not a jet.
-    With the two ends swapped the gluon was read as the top, the beam's parton
-    line stopped at the jet, and mu_R picked up the jet's own scale - 3 to 12%
-    too much t t~ + jets against madevent."""
+    With the two ends swapped the gluon would be read as the top, the beam's
+    parton line would stop at the jet, and mu_R would pick up the jet's own
+    scale."""
     first = first_initial_state_transitions(gg_ttbar_g_chain_clustering(), 5)
     assert first[(0, 4)] == (0, 1), "beam 0 + jet should leave a massless jet line"
     assert first[(1, 3)] == (1, 0), "beam 1 + t~ should leave a massive, non-jet line"
@@ -2310,11 +2421,10 @@ def test_a_jet_emitted_before_the_tops_does_not_set_the_renormalisation_scale():
     """setclscales carries a beam's parton line on past a jet emission to the
     vertex where the top attaches, so when the jet is clustered into a beam and
     the tops make up the rest, all four scales in the mu_R average are central
-    ones and mu_R equals mu_F. The jet's own scale entering mu_R is exactly the
-    symptom of the swapped chain, whose kernel gave mu_R == mu_F on no point.
-    It also needs the root measured where cluster.f measures it: not boosted
-    after the last clustering, and in the current frame after an initial-state
-    one. Taking it in the lab left mu_R a few per cent below mu_F."""
+    ones and mu_R equals mu_F. The jet's own scale entering mu_R would break
+    that. It also needs the root measured where cluster.f measures it: not
+    boosted after the last clustering, and in the current frame after an
+    initial-state one; measured in the lab, mu_R would sit below mu_F."""
     clustering = gg_ttbar_g_chain_clustering()
     momenta = sample_momenta(gg_ttbar_g_chain_diagram(), batch_size=4000)
     ren, fac1, fac2, outgoing, _ = run(clustering, momenta)
@@ -2326,9 +2436,10 @@ def test_a_jet_emitted_before_the_tops_does_not_set_the_renormalisation_scale():
     # the root is measured in the frame the boost after the jet left behind,
     # where t and t~ balance, so the equality holds up to rounding
     same = np.abs(ren / fac1 - 1.0) < 1e-6
-    assert np.mean(same[jet_into_beam]) > 0.5, (
-        "mu_R == mu_F on only %.1f%% of jet-into-beam points"
-        % (100 * np.mean(same[jet_into_beam]))
+    assert (
+        np.mean(same[jet_into_beam]) > 0.5
+    ), "mu_R == mu_F on only %.1f%% of jet-into-beam points" % (
+        100 * np.mean(same[jet_into_beam])
     )
 
 
@@ -2375,8 +2486,10 @@ def w_plus_jet_two_diagram_clustering(**kwargs):
                 ms.Diagram(
                     d["incoming_masses"],
                     d["outgoing_masses"],
-                    [ms.Propagator(mass=m, width=w, pdg_id=i)
-                     for m, w, i in d["propagators"]],
+                    [
+                        ms.Propagator(mass=m, width=w, pdg_id=i)
+                        for m, w, i in d["propagators"]
+                    ],
                     d["vertices"],
                 )
             )
@@ -2418,8 +2531,7 @@ def test_the_madevent_measure_takes_the_jet_into_the_beam():
 
 def test_the_fxfx_measure_lets_the_jet_pair_with_the_w():
     """The FxFx score of the (W, d) pair is often below the d's pt, so some jets
-    pair with the W instead - which is exactly what made W + 1 jet (quark jets)
-    and h + 1 jet (gluon jets) low against madevent."""
+    pair with the W instead."""
     momenta = sample_momenta(w_plus_jet_two_diagrams(), batch_size=4000)
     fxfx = jet_into_beam_fraction(
         w_plus_jet_two_diagram_clustering(
@@ -2478,7 +2590,9 @@ def test_every_diagram_gets_a_state_machine_after_the_union_one(process):
 def test_the_history_setting_leaves_the_union_walk_alone(process):
     _, diagrams, pdg_ids = process
     momenta = sample_momenta(diagrams)
-    reference = run_all(history_clustering(diagrams, pdg_ids, HISTORY.all_diagrams), momenta)
+    reference = run_all(
+        history_clustering(diagrams, pdg_ids, HISTORY.all_diagrams), momenta
+    )
     for history in (HISTORY.diagram, HISTORY.madevent):
         other = run_all(history_clustering(diagrams, pdg_ids, history), momenta)
         for a, b in zip(reference, other):
@@ -2524,12 +2638,26 @@ def test_the_madevent_history_is_either_the_union_or_the_diagram(process):
     count = sum(len(d["permutations"]) for d in diagrams)
     picked = np.random.default_rng(4).integers(0, count, len(momenta))
     union = run_all(history_clustering(diagrams, pdg_ids, HISTORY.madevent), momenta)
-    diagram = along(history_clustering(diagrams, pdg_ids, HISTORY.diagram), momenta, picked)
-    madevent = along(history_clustering(diagrams, pdg_ids, HISTORY.madevent), momenta, picked)
-    is_union = np.all([np.isclose(a, b).reshape(len(momenta), -1).all(axis=1)
-                       for a, b in zip(union, madevent)], axis=0)
-    is_diagram = np.all([np.isclose(a, b).reshape(len(momenta), -1).all(axis=1)
-                         for a, b in zip(diagram[:6], madevent[:6])], axis=0)
+    diagram = along(
+        history_clustering(diagrams, pdg_ids, HISTORY.diagram), momenta, picked
+    )
+    madevent = along(
+        history_clustering(diagrams, pdg_ids, HISTORY.madevent), momenta, picked
+    )
+    is_union = np.all(
+        [
+            np.isclose(a, b).reshape(len(momenta), -1).all(axis=1)
+            for a, b in zip(union, madevent)
+        ],
+        axis=0,
+    )
+    is_diagram = np.all(
+        [
+            np.isclose(a, b).reshape(len(momenta), -1).all(axis=1)
+            for a, b in zip(diagram[:6], madevent[:6])
+        ],
+        axis=0,
+    )
     assert np.all(is_union | is_diagram)
     # both outcomes occur for a process with this many diagrams
     assert 0 < np.mean(is_union) < 1
@@ -2591,8 +2719,10 @@ def vbf_like_fsr_clustering(**kwargs):
                 ms.Diagram(
                     d["incoming_masses"],
                     d["outgoing_masses"],
-                    [ms.Propagator(mass=m, width=w, pdg_id=i)
-                     for m, w, i in d["propagators"]],
+                    [
+                        ms.Propagator(mass=m, width=w, pdg_id=i)
+                        for m, w, i in d["propagators"]
+                    ],
                     d["vertices"],
                 )
             )
@@ -2627,11 +2757,94 @@ def test_a_quark_that_is_not_a_merging_jet_is_written_at_the_collider_energy():
 
 
 def test_the_emission_scheme_still_books_the_radiating_quark():
-    """The emission scheme is not madevent's and keeps booking the (u, g)
-    vertex onto both of its legs."""
+    """The emission scheme books the (u, g) vertex onto both of its legs,
+    unlike madevent's."""
     emission = fsr_jet_scales(jet_scale_scheme=ms.MLMClustering.JetScaleScheme.emission)
     np.testing.assert_array_equal(emission[:, 0], emission[:, 2])
     np.testing.assert_array_equal(emission[:, 1], CM_ENERGY)
+
+
+# --------------------------------------------------------------------------
+# a gluon radiated off an antitop
+# --------------------------------------------------------------------------
+
+W_TOP = 1.50833649
+# g g > t t~ g as launch.py hands it over: clean_pids strips the signs
+TTG_PDGS = [21, 21, 6, 6, 21]
+
+
+def ttg_t_channel_diagram():
+    """g g > t t~ g through a t-channel top, the gluon radiated off the
+    outgoing t~ (and, in the second permutation, off the t):
+
+      t~* > t~ g    (final state; the mother repeats the t~, a jet vertex)
+      g t > t*      (beam 0 line, the t-channel top)
+      t* t~* > g    (beam 1)
+
+    MG5 signs a propagator by the particle flowing into the legs it joins, so
+    the t~* is a -6, while the external legs reach the clustering unsigned."""
+    return [
+        {
+            "incoming_masses": [0.0, 0.0],
+            "outgoing_masses": [M_TOP, M_TOP, 0.0],
+            "propagators": [(M_TOP, W_TOP, -6), (M_TOP, 0.0, 6)],
+            "vertices": [["o1", "o2", "p0"], ["o0", "i0", "p1"], ["p0", "p1", "i1"]],
+            "permutations": [[0, 1, 2, 3, 4], [0, 1, 3, 2, 4]],
+        }
+    ]
+
+
+def ttg_t_channel_clustering(**kwargs):
+    diagrams = ttg_t_channel_diagram()
+    return ms.MLMClustering(
+        [
+            ms.Topology(
+                ms.Diagram(
+                    d["incoming_masses"],
+                    d["outgoing_masses"],
+                    [
+                        ms.Propagator(mass=m, width=w, pdg_id=i)
+                        for m, w, i in d["propagators"]
+                    ],
+                    d["vertices"],
+                )
+            )
+            for d in diagrams
+        ],
+        [d["permutations"] for d in diagrams],
+        make_diagram_indices(diagrams),
+        cm_energy=CM_ENERGY,
+        external_pdg_ids=TTG_PDGS,
+        scale_scheme=ms.MLMClustering.ScaleScheme.madevent,
+        clustering_measure=ms.MLMClustering.ClusteringMeasure.madevent,
+        **kwargs,
+    )
+
+
+@pytest.mark.parametrize(
+    "history", [HISTORY.all_diagrams, HISTORY.diagram, HISTORY.madevent]
+)
+def test_a_gluon_radiated_off_an_antitop_keeps_its_clustering_scale(history):
+    """madevent's isjetvx makes t~* > t~ g a jet vertex (the mother repeats a
+    daughter), so the gluon gets the scale of that vertex. Comparing the
+    signed -6 of the propagator with the unsigned 6 of the leg made it a
+    non-jet vertex instead: the gluon was written at sqrt(s), which the
+    shower's MLM matching reads as "never match, never veto", in every
+    history along these diagrams (7-10 % of the g g > t t~ + jets events
+    under clustering_history = madevent)."""
+    momenta = sample_momenta(ttg_t_channel_diagram(), batch_size=500)
+    clustering = ttg_t_channel_clustering(clustering_history=history)
+    if history == HISTORY.all_diagrams:
+        outputs = [run(clustering, momenta)]
+    else:
+        outputs = [along(clustering, momenta, diagram) for diagram in (0, 1)]
+    for out in outputs:
+        scales = out[3]
+        # the tops are never jets: they carry the core-process scale, both the
+        # same one, below sqrt(s)
+        np.testing.assert_array_equal(scales[:, 0], scales[:, 1])
+        assert np.all(scales[:, :2] < CM_ENERGY)
+        assert np.all(scales[:, 2] != CM_ENERGY)
 
 
 # --------------------------------------------------------------------------
@@ -2743,15 +2956,19 @@ def two_to_one_momenta(batch_size=BATCH_SIZE, seed=SEED):
 
 @pytest.mark.parametrize(
     "scale_scheme",
-    [ms.MLMClustering.ScaleScheme.clustering_mean, ms.MLMClustering.ScaleScheme.madevent],
+    [
+        ms.MLMClustering.ScaleScheme.clustering_mean,
+        ms.MLMClustering.ScaleScheme.madevent,
+    ],
 )
 @pytest.mark.parametrize(
     "history",
     list(ms.MLMClustering.ClusteringHistory.__members__.values()),
 )
 def test_a_two_to_one_process_takes_its_scales_from_shat(scale_scheme, history):
-    """Used to throw "MLM clustering found no valid clustering for this
-    process", which killed the 0-jet sample of every p p > z @0 + jets run."""
+    """A 2 -> 1 process has no clustering to find and must not raise "MLM
+    clustering found no valid clustering for this process", which would kill
+    the 0-jet sample of a p p > z @0 + jets run."""
     clustering = drell_yan_two_to_one_clustering(
         scale_scheme=scale_scheme, clustering_history=history, xqcut=20.0
     )
@@ -2760,8 +2977,172 @@ def test_a_two_to_one_process_takes_its_scales_from_shat(scale_scheme, history):
     np.testing.assert_allclose(ren, shat_root, rtol=1e-12)
     np.testing.assert_allclose(fact1, shat_root, rtol=1e-12)
     np.testing.assert_allclose(fact2, shat_root, rtol=1e-12)
-    # the z is no jet: written at the collider energy, where no veto trips
-    assert np.all(outgoing == CM_ENERGY)
+    # the z is no jet: it carries the core-process scale, here sqrt(s-hat)
+    np.testing.assert_allclose(outgoing[:, 0], shat_root, rtol=1e-12)
     assert np.all(diagram == 0)
     # nothing was emitted, so nothing can fail the merging cut
     assert np.all(xqcut_weight == 1.0)
+
+
+# --------------------------------------------------------------------------
+# clustering classes: diagrams given line by line, one class per flavour
+# --------------------------------------------------------------------------
+
+
+def fixture_lines(diagram, permutation):
+    """The internal lines of a topology fixture as ms.ClusteringLine: the legs
+    away from beam 1, and both sides of a t-channel line."""
+    n_ext = len(diagram["outgoing_masses"]) + 2
+    full = (1 << n_ext) - 1
+    leg_of_slot = {slot: leg for leg, slot in enumerate(permutation)}
+
+    def leg(name):
+        if name[0] == "i":
+            return int(name[1:])
+        return leg_of_slot[int(name[1:]) + 2]
+
+    vertices = diagram["vertices"]
+
+    def side(vertex, via):
+        """The legs reachable from a vertex without crossing the propagator via."""
+        mask, stack, seen = 0, [(vertex, via)], set()
+        while stack:
+            index, came = stack.pop()
+            if index in seen:
+                continue
+            seen.add(index)
+            for name in vertices[index]:
+                if name == came:
+                    continue
+                if name[0] == "p":
+                    stack += [
+                        (j, name)
+                        for j, v in enumerate(vertices)
+                        if j != index and name in v
+                    ]
+                else:
+                    mask |= 1 << leg(name)
+        return mask
+
+    lines = []
+    for k, propagator in enumerate(diagram["propagators"]):
+        # the fixtures list Propagator arguments: mass, width, ..., pdg_id (6th)
+        mass, width = propagator[:2]
+        pdg = propagator[5] if len(propagator) > 5 else 0
+        name = f"p{k}"
+        first = next(j for j, v in enumerate(vertices) if name in v)
+        mask = side(first, name)
+        if mask & 1:
+            mask = full ^ mask
+        lines.append(ms.ClusteringLine(mask, pdg, mass, width))
+        if mask & 2:
+            lines.append(ms.ClusteringLine(full ^ mask, pdg, mass, 0.0))
+    return lines
+
+
+def fixture_class(diagrams, pdg_ids):
+    return ms.ClusteringClass(
+        pdg_ids,
+        [fixture_lines(d, p) for d in diagrams for p in d["permutations"]],
+    )
+
+
+def fixture_masses(diagrams):
+    d = diagrams[0]
+    permutation = d["permutations"][0]
+    return d["incoming_masses"] + [
+        d["outgoing_masses"][permutation[leg] - 2] for leg in range(2, len(permutation))
+    ]
+
+
+def class_clustering(classes, flavor_classes, masses, **kwargs):
+    return ms.MLMClustering(
+        classes, flavor_classes, masses, cm_energy=CM_ENERGY, **kwargs
+    )
+
+
+def test_a_class_compiles_the_state_machine_of_its_topologies(process):
+    """Lines read off the topologies, in their order, give the very state
+    machine the topology constructor compiles."""
+    _, diagrams, pdg_ids = process
+    reference = make_clustering(diagrams, external_pdg_ids=pdg_ids)
+    clustering = class_clustering(
+        [fixture_class(diagrams, pdg_ids)], [0], fixture_masses(diagrams)
+    )
+    assert list(clustering.cluster_state_machine) == list(
+        reference.cluster_state_machine
+    )
+    assert list(clustering.class_start_states) == [0]
+    momenta = sample_momenta(diagrams)
+    for ref, out in zip(run(reference, momenta)[:4], run(clustering, momenta)[:4]):
+        np.testing.assert_array_equal(ref, out)
+
+
+def test_identical_classes_share_one_state_machine(process):
+    _, diagrams, pdg_ids = process
+    masses = fixture_masses(diagrams)
+    single = class_clustering([fixture_class(diagrams, pdg_ids)], [0], masses)
+    double = class_clustering(
+        [fixture_class(diagrams, pdg_ids), fixture_class(diagrams, pdg_ids)],
+        [0, 1],
+        masses,
+    )
+    assert list(double.class_start_states) == [0, 0]
+    assert len(double.cluster_state_machine) == len(single.cluster_state_machine)
+
+
+def test_each_flavour_is_clustered_along_its_own_class():
+    """g g > g g g and g g > q q~ g in one clustering, picked per event by the
+    flavour index, give the scales of each class on its own: the quark legs
+    change which clusterings are QCD jets and how the lines are traced."""
+    diagrams = load_diagrams(PROCESSES["ttggg"][0])
+    masses = fixture_masses(diagrams)
+    massless = [0.0] * len(masses)
+    momenta = sample_momenta(diagrams)
+    # the same diagrams, with the tops as light quarks in one class
+    gluons = [21] * 7
+    quarks = [21, 21, 1, -1, 21, 21, 21]
+    classes = [fixture_class(diagrams, gluons), fixture_class(diagrams, quarks)]
+    combined = class_clustering(classes, [1, 0, 1], massless)
+    alone = [class_clustering([c], [0], massless) for c in classes]
+    for flavor, cls in ((0, 1), (1, 0), (2, 1)):
+        expected = with_flavors(alone[cls], [], momenta, 0)
+        out = with_flavors(combined, [], momenta, flavor)
+        for index in (0, 1, 2, 3):
+            np.testing.assert_array_equal(expected[index], out[index])
+    # without a flavour, the class of the first one
+    for ref, out in zip(run(alone[1], momenta)[:4], run(combined, momenta)[:4]):
+        np.testing.assert_array_equal(ref, out)
+    assert combined.class_start_states[0] != combined.class_start_states[1]
+
+
+def test_class_arguments_are_checked():
+    diagrams, pdg_ids = load_diagrams("ttgg.json"), PROCESSES["ttgg"][1]
+    masses = fixture_masses(diagrams)
+    good = fixture_class(diagrams, pdg_ids)
+    with pytest.raises(ValueError):
+        class_clustering([good], [1], masses)
+    with pytest.raises(ValueError):
+        class_clustering([ms.ClusteringClass(pdg_ids[:-1], good.diagrams)], [0], masses)
+    with pytest.raises(ValueError):
+        bad_line = ms.ClusteringLine(3, 21, 0.0, 0.0)
+        class_clustering([ms.ClusteringClass(pdg_ids, [[bad_line]])], [0], masses)
+
+
+def test_the_state_machine_can_be_a_context_global(process):
+    """Read from a context global, the state machine gives the same scales as
+    the copy each function otherwise holds, and is left out of the function."""
+    name, diagrams, pdg_ids = process
+    momenta = sample_momenta(diagrams)
+    reference = make_clustering(diagrams, external_pdg_ids=pdg_ids)
+    clustering = make_clustering(diagrams, external_pdg_ids=pdg_ids)
+    clustering.global_name = f"test_mlm_state_machine_{name}"
+    clustering.initialize_globals(ms.default_context())
+    # set up again in the same context
+    clustering.initialize_globals(ms.default_context())
+    for ref, out in zip(run(reference, momenta)[:4], run(clustering, momenta)[:4]):
+        np.testing.assert_array_equal(ref, out)
+    machine_size = len(clustering.cluster_state_machine)
+    assert f"int32[1, {machine_size}] = {clustering.global_name}" in str(
+        clustering.function()
+    )

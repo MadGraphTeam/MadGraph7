@@ -21,11 +21,14 @@ RUNNING = ../alfas_functions.o ../RUNNING/matrix_exponential.o ../RUNNING/c8lib.
 
 all: $(LIBDIR)$(LIBRARY) ../param_card.inc
 
+coupl.o: coupl.f90
+	$(FC) $(FFLAGS) -ffixed-form -c -o coupl.o coupl.f90
+
 rw_para.o: ../param_card.inc 
 	$(FC) $(FFLAGS) -c -o rw_para.o rw_para.f
 
 ../param_card.inc: ../../Cards/param_card.dat
-	../../bin/madevent treatcards param
+	../../bin/madevent --allow-stdin treatcards param
 helas_couplings: helas_couplings.o $(LIBRARY)
 	$(FC) $(FFLAGS) -o $@ $^
 
@@ -51,6 +54,11 @@ clean:
 # consumer before the .mod exists, without making them depend on its content.
 $(filter-out flavor_couplings.o,$(MODEL)): | flavor_couplings.o
 
+# couplings_vec*.f 'use couplings', the module defined by coupl.f90: same
+# order-only rule. couplings.mod itself is not in $(MODEL): it would be
+# archived in libmodel.a, and Apple's ar drops every member after it.
+$(filter couplings_vec%.o,$(MODEL)): | coupl.o
+
 couplings.o: ../maxparticles.inc ../run.inc ../vector.inc
 couplings2.o: ../vector.inc
 rw_onia.o: ldme.inc onia_read.inc
@@ -60,6 +68,12 @@ ldme.inc:
 
 onia_read.inc:
 	touch onia_read.inc
+
+# flavor_couplings.o provides the model_object F90 module (MODULE MODEL_OBJECT)
+# that every other object in $(MODEL) does "use model_object". Build it first so
+# a parallel (-j) sub-make cannot compile a consumer before model_object.mod
+# exists. Order-only (|) so consumers are not relinked when it merely rebuilds.
+$(filter-out flavor_couplings.o,$(MODEL)): | flavor_couplings.o
 
 ../run.inc:
 	touch ../run.inc

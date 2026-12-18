@@ -71,6 +71,7 @@ except ImportError as error:
     import internal.sum_html as sum_html
     import internal.combine_runs as combine_runs
     import internal.lhe_parser as lhe_parser
+    import internal.py8_bstrahl as py8_bstrahl
 #    import internal.histograms as histograms # imported later to not slow down the loading of the code
     from internal.files import ln
 else:
@@ -88,6 +89,7 @@ else:
     import madgraph.various.misc as misc
     import madgraph.madevent.combine_runs as combine_runs
     import madgraph.various.lhe_parser as lhe_parser
+    import madgraph.various.py8_bstrahl as py8_bstrahl
 #    import madgraph.various.histograms as histograms  # imported later to not slow down the loading of the code
     import madgraph.models.check_param_card as check_param_card
     from madgraph.iolibs.files import ln    
@@ -113,11 +115,11 @@ class CmdExtended(common_run.CommonRunCmd):
     }
     
     debug_output = 'ME5_debug'
-    error_debug = 'Please report this bug on https://bugs.launchpad.net/mg5amcnlo\n'
+    error_debug = 'Please report this bug on https://github.com/MadGraphTeam/MadGraph7/issues\n'
     error_debug += 'More information is found in \'%(debug)s\'.\n' 
     error_debug += 'Please attach this file to your report.'
 
-    config_debug = 'If you need help with this issue please contact us on https://answers.launchpad.net/mg5amcnlo\n'
+    config_debug = 'If you need help with this issue please open an issue on https://github.com/MadGraphTeam/MadGraph7/issues\n'
 
 
     keyboard_stop_msg = """stopping all operation
@@ -589,23 +591,25 @@ class AskRun(cmd.ControlSwitch):
         if hasattr(self, 'allowed_shower'):
             return self.allowed_shower
         
+        # Pythia8 first: the shower to use, and the first one the switch
+        # cycles to from OFF
         self.allowed_shower = []
-        if 'PY6' in self.available_module:
-            self.allowed_shower.append('Pythia6')
         if 'PY8' in self.available_module:
             self.allowed_shower.append('Pythia8')
+        if 'PY6' in self.available_module:
+            self.allowed_shower.append('Pythia6')
         if self.allowed_shower:
             self.allowed_shower.append('OFF')
         return self.allowed_shower
     
     def set_default_shower(self):
         
-        if 'PY6' in self.available_module and\
-                   os.path.exists(pjoin(self.me_dir,'Cards','pythia_card.dat')):
-            self.switch['shower'] = 'Pythia6'
-        elif 'PY8' in self.available_module and\
+        if 'PY8' in self.available_module and\
                   os.path.exists(pjoin(self.me_dir,'Cards','pythia8_card.dat')):
             self.switch['shower'] = 'Pythia8'
+        elif 'PY6' in self.available_module and\
+                   os.path.exists(pjoin(self.me_dir,'Cards','pythia_card.dat')):
+            self.switch['shower'] = 'Pythia6'
         elif self.get_allowed_shower():
             self.switch['shower'] = 'OFF'
         else:
@@ -954,7 +958,7 @@ class AskRun(cmd.ControlSwitch):
             value = 'ON'
         if value in ['density']:
             content_rwgt_card = open(pjoin(self.me_dir, "Cards", "reweight_card.dat"), "r")
-            if 'change particle_in_density_matrix' in content_rwgt_card.read():
+            if common_run.is_density_reweight_card(content_rwgt_card.read()):
                 content_rwgt_card.close()
                 return [] #if reweight_card.dat has information for density matrices, we keep it
             else:
@@ -964,7 +968,7 @@ class AskRun(cmd.ControlSwitch):
                 return []
         elif value in ['ON']:
             content_rwgt_card = open(pjoin(self.me_dir, "Cards", "reweight_card.dat"), "r")
-            if 'change particle_in_density_matrix' in content_rwgt_card.read():
+            if common_run.is_density_reweight_card(content_rwgt_card.read()):
                 content_rwgt_card.close()
                 import shutil
                 shutil.copyfile(pjoin(self.me_dir, "Cards", "reweight_card_default.dat"), pjoin(self.me_dir, "Cards", "reweight_card.dat"))
@@ -988,7 +992,7 @@ class AskRun(cmd.ControlSwitch):
             return None
         with open(path) as fsock:
             content = fsock.read()
-        if 'change particle_in_density_matrix' in content:
+        if common_run.is_density_reweight_card(content):
             return 'density'
         if getattr(self, 'reweight_env', None) is not None:
             # a backend picked in the question outranks the card's line
@@ -3542,7 +3546,7 @@ Beware that MadGraph7 now changes your runtime options to a multi-core mode with
             # when running in multi-core with a central disk. So it is turned
             # off here. If these filters were not initialized then they will 
             # have to be re-computed at the beginning of each run.
-            if 'WriteOutFilters' in self.MadLoopparam.user_set and \
+            if 'writeoutfilters' in self.MadLoopparam.user_set and \
                                        self.MadLoopparam.get('WriteOutFilters'):
                 logger.info(
 """You chose to have MadLoop writing out filters. 
@@ -3588,18 +3592,16 @@ Beware that this can be dangerous for local multicore runs.""")
             else:
                 run_card = self.run_card
             if run_card['nhel'] == 0:
-                if 'MLReductionLib' in self.MadLoopparam.user_set and \
-                    (self.MadLoopparam.get('MLReductionLib').startswith('1') or
-                     self.MadLoopparam.get('MLReductionLib').startswith('6')):
+                if 'mlreductionlib' in self.MadLoopparam.user_set and \
+                    self.MadLoopparam.get('MLReductionLib').startswith(('1', '6', '8')):
                     logger.warning(
     """You chose to set the preferred reduction technique in MadLoop to be OPP (see parameter MLReductionLib).
     Beware that this can bring significant slowdown; the optimal choice --when not MC over helicity-- being to first start with TIR reduction.""")
                 # We do not include GOLEM for now since it cannot recycle TIR coefs yet.
                 self.MadLoopparam.set('MLReductionLib','7|6|1', changeifuserset=False)
             else:
-                if 'MLReductionLib' in self.MadLoopparam.user_set and \
-                    not (self.MadLoopparam.get('MLReductionLib').startswith('1') or
-                         self.MadLoopparam.get('MLReductionLib').startswith('6')):
+                if 'mlreductionlib' in self.MadLoopparam.user_set and \
+                    not self.MadLoopparam.get('MLReductionLib').startswith(('1', '6', '8')):
                     logger.warning(
     """You chose to set the preferred reduction technique in MadLoop to be different than OPP (see parameter MLReductionLib).
     Beware that this can bring significant slowdown; the optimal choice --when MC over helicity-- being to first start with OPP reduction.""")
@@ -3610,9 +3612,9 @@ Beware that this can be dangerous for local multicore runs.""")
             # to zero when not MC-ing over helicities, unless the parameter
             # Force_ML_Helicity_Sum is set to True in the matrix<i>.f codes.
             if run_card['nhel'] == 0:
-                if ('NRotations_DP' in self.MadLoopparam.user_set and \
+                if ('nrotations_dp' in self.MadLoopparam.user_set and \
                                      self.MadLoopparam.get('NRotations_DP')!=0) or \
-                   ('NRotations_QP' in self.MadLoopparam.user_set and \
+                   ('nrotations_qp' in self.MadLoopparam.user_set and \
                                          self.MadLoopparam.get('NRotations_QP')!=0):
                     logger.warning(
     """You chose to also use a lorentz rotation for stability tests (see parameter NRotations_[DP|QP]).
@@ -3641,7 +3643,7 @@ Beware that this can be dangerous for local multicore runs.""")
             # This is important for getting g g > z z [QCD] working with a
             # ptheavy cut as low as 1 GeV.  
             if self.proc_characteristics['nexternal']<=4:
-                if ('MLStabThres' in self.MadLoopparam.user_set and \
+                if ('mlstabthres' in self.MadLoopparam.user_set and \
                                    self.MadLoopparam.get('MLStabThres')>1.0e-7):
                     logger.warning(
     """You chose to increase the default value of the MadLoop parameter 'MLStabThres' above 1.0e-7.
@@ -3680,6 +3682,7 @@ Beware that this can be dangerous for local multicore runs.""")
         args = self.split_arg(line)
         # Check argument's validity
         self.check_survey(args)
+        gen_ximprove.ow_clear_marker(self.me_dir)
         # initialize / remove lhapdf mode
 
         if os.path.exists(pjoin(self.me_dir,'error')):
@@ -3816,7 +3819,8 @@ Beware that this can be dangerous for local multicore runs.""")
                     break
         # Check argument's validity
         self.check_refine(args)
-        
+        gen_ximprove.ow_clear_marker(self.me_dir)
+
         refine_opt = {'err_goal': args[0], 'split_channels': True}   
         precision = args[0]
         if len(args) == 2:
@@ -3917,8 +3921,14 @@ Beware that this can be dangerous for local multicore runs.""")
             # for split runs. (and partly in store_events).
             combine_runs.CombineRuns(self.me_dir)
             self.refine_mode = "old"
+            if self.run_card['enforce_overweight_limit'] and x_improve.gen_events:
+                self.update_status("Enforcing the overweight limit", level='parton')
+                x_improve.enforce_overweight_limit()
         else:
             self.refine_mode = "new"
+            if self.run_card['enforce_overweight_limit']:
+                logger.warning('enforce_overweight_limit is not supported with this refine '
+                               'mode (loop-induced or job_strategy=2): not applied')
             
         cross, error, across = self.make_make_all_html_results(get_attr=('xsec','xerru','axsec'))
         
@@ -4147,7 +4157,8 @@ Beware that this can be dangerous for local multicore runs.""")
                           proc_charac=self.proc_characteristic,
                           keep_overshoot=self.run_card['allow_overshoot_events'],
                           nb_output=self.run_card['nb_unweight_output'],
-                          keep_overweight_weight=True)
+                          keep_overweight_weight=True,
+                          max_overweight_fraction=self.overweight_limit_fraction())
             self.zip_unweighted_output(pjoin(self.me_dir, "Events", self.run_name,
                                              "unweighted_events.lhe"), start)
 
@@ -4191,7 +4202,8 @@ Beware that this can be dangerous for local multicore runs.""")
                                 proc_charac=self.proc_characteristic,
                                 keep_overshoot=self.run_card['allow_overshoot_events'],
                                 nb_output=self.run_card['nb_unweight_output'],
-                                keep_overweight_weight=True)
+                                keep_overweight_weight=True,
+                                max_overweight_fraction=self.overweight_limit_fraction())
                 self.zip_unweighted_output(pjoin(self.me_dir, "Events", self.run_name,
                                                  "unweighted_events.lhe"), start)
 
@@ -4215,6 +4227,17 @@ Beware that this can be dangerous for local multicore runs.""")
         logger.info("combination of events done in %s s ", time.time()-start)
         
         self.to_store.append('event')
+
+    def overweight_limit_fraction(self):
+        """overweight fraction below which the event combination keeps the
+        maximum weight (enforce_overweight_limit), 0 otherwise"""
+        # only when the refine of these events enforced it (not loop-induced/job_strategy=2)
+        if self.run_card['enforce_overweight_limit'] and \
+                self.run_card['max_overweight_truncation'] > 0 and \
+                os.path.exists(gen_ximprove.ow_marker_path(self.me_dir,
+                                                           getattr(self, 'readonly', False))):
+            return self.run_card['max_overweight_truncation']
+        return 0
 
     ############################################################################ 
     def do_combine_events_partial(self, line, preprocess_only=False):
@@ -4267,7 +4290,8 @@ Beware that this can be dangerous for local multicore runs.""")
         get_wgt = lambda event: event.wgt   
         AllEvent.unweight(output,
                           get_wgt, log_level=5,  trunc_error=1e-2, event_target=nb_event,
-                          keep_overweight_weight=True)  
+                          keep_overweight_weight=True,
+                          max_overweight_fraction=self.overweight_limit_fraction())  
         return output, sum_xsec, math.sqrt(sum(x**2 for x in sum_xerru)), sum_axsec
 
     ############################################################################ 
@@ -4513,6 +4537,82 @@ Beware that this can be dangerous for local multicore runs.""")
         """launch MadAnalysis5 at the parton level."""
         return self.run_madanalysis5(line,mode='parton')
 
+    @staticmethod
+    def default_mlm_qcut(xqcut):
+        """The Pythia8 matching scale qCut of an MLM shower without one in the
+        pythia8 card: max(xqcut + 20 GeV, 1.5 xqcut). The shower smears a
+        jet's scale, so the jets just above qCut also come from partons a bit
+        below it, which the matrix element only has down to xqcut. With qCut
+        = 1.5 xqcut, 45 GeV at xqcut = 30, the merged d01 of t t~ + 0,1 jet
+        was 5 % low just above qCut; at 2 xqcut it is continuous. The 20 GeV
+        gap matters at small xqcut, 1.5 xqcut above 40 GeV."""
+        return max(float(xqcut) + 20.0, 1.5 * float(xqcut))
+
+    # alpha_s(MZ) of madevent's built-in PDF sets (Source/PDF/pdfwrap.f)
+    BUILTIN_PDF_ALPHAS_MZ = {'cteq6_m': 0.118, 'cteq6_d': 0.118, 'cteq6_l': 0.118,
+                             'cteq6l1': 0.130, 'nn23lo': 0.119, 'nn23lo1': 0.130,
+                             'nn23nlo': 0.119}
+
+    def get_me_alphas_mz(self):
+        """alpha_s(MZ) of the matrix element of this run, the one of its PDF
+        set: the AlphaS_MZ of the LHAPDF set's .info, or madevent's value for
+        its built-in sets. None when it cannot be told."""
+
+        run_card = self.run_card
+        names = []
+        try:
+            # mg7: the set is named in the card
+            names = [run_card['beam']['pdf1']]
+        except Exception:
+            try:
+                pdlabel = run_card['pdlabel']
+            except Exception:
+                return None
+            if pdlabel in self.BUILTIN_PDF_ALPHAS_MZ:
+                return self.BUILTIN_PDF_ALPHAS_MZ[pdlabel]
+            if pdlabel != 'lhapdf':
+                return None
+        search = []
+        if os.environ.get('LHAPDF_DATA_PATH'):
+            search += os.environ['LHAPDF_DATA_PATH'].split(os.pathsep)
+        try:
+            search.append(self.get_lhapdf_pdfsetsdir())
+        except Exception:
+            pass
+        if not names:
+            # madevent with lhapdf: the set whose first id is the largest one
+            # not above lhaid, in pdfsets.index
+            try:
+                lhaid = int(run_card.get_lhapdf_id())
+            except Exception:
+                return None
+            for base in search:
+                index = pjoin(base, 'pdfsets.index')
+                if not os.path.exists(index):
+                    continue
+                best = None
+                for line in open(index):
+                    fields = line.split()
+                    if len(fields) >= 2 and fields[0].isdigit() and \
+                            int(fields[0]) <= lhaid and \
+                            (best is None or int(fields[0]) > best[0]):
+                        best = (int(fields[0]), fields[1])
+                if best:
+                    names = [best[1]]
+                    break
+        for name in names:
+            for base in search:
+                info = pjoin(base, name, '%s.info' % name)
+                if not os.path.exists(info):
+                    continue
+                for line in open(info):
+                    if line.strip().startswith('AlphaS_MZ:'):
+                        try:
+                            return float(line.split(':', 1)[1].split()[0])
+                        except (IndexError, ValueError):
+                            return None
+        return None
+
     def get_pythia8_main164(self, PY8_Card):
         """Return Pythia8's main164, which runs the shower, compiled (if needed)
         against the HepMC version asked by 'HEPMCoutput:format' in the card."""
@@ -4532,8 +4632,11 @@ Beware that this can be dangerous for local multicore runs.""")
         # The jet rates of an MLM shower (Main:InternalAnalysis) split per jet
         # sample (InternalAnalysis:jetSamples), for the DJR plots: a main164
         # that cannot do it is patched (misc.patch_pythia8_main164_djrs).
-        jet_sample_djrs = bool(PY8_Card['Main:InternalAnalysis']) and \
-                                  bool(PY8_Card['InternalAnalysis:jetSamples'])
+        # Also the jet rates the matching itself clustered
+        # (InternalAnalysis:matchingDJR), the same patch.
+        jet_sample_djrs = bool(PY8_Card['Main:InternalAnalysis']) and (
+                              bool(PY8_Card['InternalAnalysis:jetSamples']) or
+                              bool(PY8_Card['InternalAnalysis:matchingDJR']))
         executable = None
         if jet_sample_djrs:
             try:
@@ -4547,6 +4650,8 @@ Beware that this can be dangerous for local multicore runs.""")
         # a main164 that does not know the setting would refuse it
         if not misc.pythia8_main164_knows_jet_samples(executable):
             PY8_Card.vetoParamWriteOut('InternalAnalysis:jetSamples')
+        if not misc.pythia8_main164_knows_matching_djr(executable):
+            PY8_Card.vetoParamWriteOut('InternalAnalysis:matchingDJR')
         return executable
 
     def _get_pythia8_main164(self, hepmc_format, hepmc_version, jet_sample_djrs):
@@ -4677,7 +4782,8 @@ already exists and is not a fifo file."""%fifo_path)
             # MadGraphSet sets the corresponding value (in system mode)
             # only if it is not already user_set.
             if PY8_Card['JetMatching:qCut']==-1.0:
-                PY8_Card.MadGraphSet('JetMatching:qCut',1.5*self.run_card['xqcut'], force=True)
+                PY8_Card.MadGraphSet('JetMatching:qCut',
+                    MadEventCmd.default_mlm_qcut(self.run_card["xqcut"]), force=True)
             
             if PY8_Card['JetMatching:qCut']<(1.5*self.run_card['xqcut']):
                 logger.error(
@@ -4688,6 +4794,32 @@ already exists and is not a fifo file."""%fifo_path)
             # Also make sure to use the shower starting scales specified in the LHE
             # unless the user specified it
             PY8_Card.systemSet('Beams:setProductionScalesFromLHEF',True)
+            # Pythia8 then starts the initial-state shower from the largest
+            # pt_clust. Without this, a sample with no light parton in the final
+            # state (0 jets) radiates up to the kinematic limit regardless. The
+            # mg7 output writes the event's hardest scale for the non-jet
+            # particles (beam.mlm_shower_start), so its shower starts there;
+            # madevent writes sqrt(s) for them, where this changes nothing.
+            PY8_Card.MadGraphSet('SpaceShower:pTmaxMatch', 1)
+            # The shower radiates with alpha_s(MZ) of its tune (0.1365 for
+            # Pythia8's default), the matrix element with that of the PDF set.
+            # Below qCut the jets come from the shower, above it from the
+            # matrix element: with two values the 0-jet sample overshoots just
+            # below qCut and the 1-jet one undershoots just above it, a step in
+            # the merged d01 (-20 % for t t~ + 0,1j with NNPDF4.0 LO, 0.118).
+            # So the shower takes the matrix element's, unless the card says.
+            alphas_mz = self.get_me_alphas_mz()
+            if alphas_mz:
+                for name in ('TimeShower:alphaSvalue', 'SpaceShower:alphaSvalue'):
+                    if name.lower() not in PY8_Card.user_set:
+                        PY8_Card.MadGraphSet(name, alphas_mz)
+                logger.info('MLM shower: alpha_s(MZ) = %s in the shower, as in '
+                            'the matrix element (TimeShower/SpaceShower:alphaSvalue '
+                            'in the pythia8 card to change it).' % alphas_mz)
+            else:
+                logger.warning('MLM shower: the alpha_s(MZ) of the matrix element '
+                               'is unknown, the shower keeps its own. The merged '
+                               'jet rates may then show a step at qCut.')
 
 
             if PY8_Card['SysCalc:qCutList']!='auto':
@@ -4700,14 +4832,28 @@ already exists and is not a fifo file."""%fifo_path)
             ' the run_card parameter (=%f)\n'%self.run_card['xqcut']+
             'It would be better/safer to use a larger qCut or a smaller xqcut.')
                 
-            # Specific MLM settings
-            PY8_Card.MadGraphSet('JetMatching:merge',True)
-            PY8_Card.MadGraphSet('JetMatching:scheme',1)
+            # Specific MLM settings. A value the pythia8 card sets is kept
+            # (MadGraphSet would refuse to change it and stop the shower),
+            # with a warning when it is not the one the events need.
+            def set_mlm_matching(name, value, why):
+                if name.lower() not in PY8_Card.user_set:
+                    PY8_Card.MadGraphSet(name, value)
+                elif PY8_Card[name] != value:
+                    logger.warning('%s = %s in the pythia8 card differs from %s, '
+                                   '%s.' % (name, PY8_Card[name], value, why))
+            set_mlm_matching('JetMatching:merge', True,
+                             'needed for the MLM matching of this sample')
+            set_mlm_matching('JetMatching:scheme', 1,
+                             'the MadGraph matching scheme of this sample')
             # Use the parameter maxjetflavor for JetMatching:nQmatch which specifies
             # up to which parton must be matched.Merging:nQuarksMerge
-            PY8_Card.MadGraphSet('JetMatching:nQmatch',self.run_card['maxjetflavor'])
-            # For MLM, a cone radius of 1.0 is to be preferred.
-            PY8_Card.MadGraphSet('JetMatching:coneRadius',1.0)
+            set_mlm_matching('JetMatching:nQmatch', self.run_card['maxjetflavor'],
+                             'the heaviest quark the events were clustered as a jet')
+            # The matching clusters the showered event with the D the events
+            # were clustered with at generation (the hidden run_card d of
+            # madevent, merging.jet_radius of mg7; 1.0 by default in both)
+            set_mlm_matching('JetMatching:coneRadius', float(self.run_card['d']),
+                             'the jet radius D the events were clustered with')
             # And the value of etaj_max is already infinity by default.
             # PY8_Card.MadGraphSet('JetMatching:etaJetMax',1000.0)
             if not hasattr(self,'proc_characteristic'):
@@ -4724,6 +4870,10 @@ already exists and is not a fifo file."""%fifo_path)
             # and per jet sample (the 0/1/2-jet contributions)
             if 'internalanalysis:jetsamples' not in PY8_Card.user_set:
                 PY8_Card.MadGraphSet('InternalAnalysis:jetSamples', True)
+            # from the event the MLM veto clustered, not from every hadron
+            # (the top decay products of t t~ + jets would fill them)
+            if 'internalanalysis:matchingdjr' not in PY8_Card.user_set:
+                PY8_Card.MadGraphSet('InternalAnalysis:matchingDJR', True)
             if PY8_Card['Main:InternalAnalysis'] and \
                     'internalanalysis:output' not in PY8_Card.user_set:
                 PY8_Card.MadGraphSet('InternalAnalysis:output', './djrs.dat')
@@ -4741,6 +4891,15 @@ already exists and is not a fifo file."""%fifo_path)
                     " specify the option 'Merging:Process' in pythia8_card.dat.\n"+
                     "Read section 'Defining the hard process' of "+\
                     "http://home.thep.lu.se/~torbjorn/pythia81html/CKKWLMerging.html for more information.")
+
+            # Since Pythia8 8.318, main164 loads its merging hook as a plugin with
+            # a readString after reading the card. Pythia8 ignores that readString
+            # for a card with 'Main:subrun' lines, as ours always has: without
+            # the hook, 'Merging:Process = guess' crashes and UMEPS loses
+            # their subtractive samples. Load the hook from the card instead.
+            merging_plugin = misc.get_pythia8_merging_plugin(self.options['pythia8_path'])
+            if merging_plugin:
+                PY8_Card.add_plugin(merging_plugin)
 
             # When running CKKWL make sure that we do not write out the parameter
             # JetMatching:xxx as this can interfere with the MLM merging in older
@@ -4918,6 +5077,48 @@ already exists and is not a fifo file."""%fifo_path)
         # which selects a main164 that also splits them per jet sample
         pythia_main = self.get_pythia8_main164(PY8_Card)
 
+        # An event file from a dressed-lepton density that includes
+        # beamstrahlung carries the split of x into its beamstrahlung and ISR
+        # parts, and only a main that consumes it can shower the file
+        # correctly. Every other main leaves the beams at full energy and
+        # gives the whole of 1-x to the ISR shower, so falling back to one is
+        # not an option: this has to be an error rather than a warning.
+        # The file to inspect is the one Pythia8 will actually read, which is
+        # not necessarily unweighted_events.lhe.gz: setup_Pythia8RunAndCard
+        # sets Beams:LHEF with systemSet, so a value the user put in
+        # pythia8_card.dat survives. Asking the card rather than guessing is
+        # what keeps this check from silently passing on the wrong file.
+        lhe_path = pjoin(self.me_dir, 'Events', self.run_name,
+                         PY8_Card.subruns[0]['Beams:LHEF'])
+        if py8_bstrahl.event_file_needs_bstrahl(lhe_path):
+            # generation refuses these already; a file produced elsewhere, or
+            # before that check existed, has to be refused here too
+            error = py8_bstrahl.beamstrahlung_setup_error(
+                self.run_card['pdlabel'],
+                self.run_card['ebeam1'], self.run_card['ebeam2'],
+                self.run_card['ickkw'] > 0)
+            if error:
+                raise self.InvalidCmd(error)
+            # A standalone process directory has no MadGraph tree to build
+            # from, so there the main must already have been built, normally
+            # when Pythia8 was installed.
+            bstrahl_main = py8_bstrahl.get_main(self.options['pythia8_path'],
+                                                None if MADEVENT else MG5DIR)
+            if not bstrahl_main:
+                raise self.InvalidCmd(
+"""This event file was generated with a lepton density that includes
+beamstrahlung, so it carries the per-event beamstrahlung fractions and needs
+the dedicated Pythia8 main to be showered correctly. That main could not be
+built against the Pythia8 installation in:
+    %s
+Showering with any other main would leave the beams at their nominal energy
+and attribute the beamstrahlung energy loss to initial-state radiation, so
+MadEvent will not do it. See vendor/py8main/README.""" %
+                    self.options['pythia8_path'])
+            if pythia_main != bstrahl_main:
+                logger.info('Event file carries beamstrahlung fractions: '
+                            'showering with %s.' % os.path.basename(bstrahl_main))
+            pythia_main = bstrahl_main
 
         if self.options['run_mode']==0 or (self.options['run_mode']==2 and self.options['nb_core']==1):
             PY8_Card['Main:numberOfEvents']= self.run_card['nevents']
@@ -5303,8 +5504,9 @@ tar -czf split_$1.tar.gz split_$1
                         if djr_HwU is None:
                             djr_HwU = new_djr_HwU
                         else:
-                            for i, hist in enumerate(djr_HwU):
-                                djr_HwU[i] = hist + new_djr_HwU[i]
+                            # by title and jet sample: a job without a kept
+                            # event of some jet sample has no histogram of it
+                            djr_HwU.add_matching(new_djr_HwU)
                         continue
                     xsecs = self.extract_cross_sections_from_DJR(djr_file)
                     if len(xsecs)>0:
@@ -5507,13 +5709,20 @@ tar -czf split_$1.tar.gz split_$1
 
             # From the djr file generated
             djr_output = pjoin(self.me_dir,'Events',self.run_name,'%s_djrs.dat'%tag)
-            if os.path.isfile(djr_output) and len(PY8_extracted_information['cross_sections'])==0:
+            # Only the XML of the former MG5aMC_PY8_interface holds merged
+            # cross-sections; the DJRs of main164 are HwU histograms, which
+            # the XML parser would raise on.
+            djr_is_xml = False
+            if os.path.isfile(djr_output):
+                with open(djr_output) as djr_stream:
+                    djr_is_xml = djr_stream.read(256).lstrip().startswith('<')
+            if djr_is_xml and len(PY8_extracted_information['cross_sections'])==0:
                 # When parallelization is enable we shouldn't have cannot look in the log in this way
                 if self.options['run_mode']==0 or (self.options['run_mode']==2 and self.options['nb_core']==1):
                     PY8_extracted_information['cross_sections'] = self.extract_cross_sections_from_DJR(djr_output)
                 else:
                     logger.warning('Pythia8 merged cross-sections could not be retrieved.\n'+
-                       'Try turning parallelization off by setting the option nb_core to 1.XXXXX')
+                       'Try turning parallelization off by setting the option nb_core to 1.')
                     PY8_extracted_information['cross_sections'] = {} 
                     
             cross_sections = PY8_extracted_information['cross_sections']
@@ -6641,10 +6850,12 @@ tar -czf split_$1.tar.gz split_$1
             self.make_opts_var['pdlabel1'] = 'eva'
         if self.run_card['pdlabel2'] in ['eva', 'iww']:
             self.make_opts_var['pdlabel2'] = 'eva'
-        if self.run_card['pdlabel1'] in ['edff','chff']:
+        if banner_mod.is_upc_label(self.run_card['pdlabel1']):
             self.make_opts_var['pdlabel1'] = self.run_card['pdlabel1']
-        if self.run_card['pdlabel2'] in ['edff','chff']:
+        if banner_mod.is_upc_label(self.run_card['pdlabel2']):
             self.make_opts_var['pdlabel2'] = self.run_card['pdlabel2']
+        # also in RunCard.check_validity (only a warning on some read paths): stop before compiling
+        banner_mod.check_upc_neutron_tagging(self.run_card, self.run_card['pdlabel1'])
 
 
         # set  lhapdf.
@@ -6674,6 +6885,15 @@ tar -czf split_$1.tar.gz split_$1
                     self.copy_lep_densities(self.run_card['pdlabel'], pjoin(self.me_dir, 'Source'))
                     self.make_opts_var['pdlabel1'] = 'ee'
                     self.make_opts_var['pdlabel2'] = 'ee'
+                    # refuse before the survey what could not be showered
+                    if py8_bstrahl.density_has_bstrahl(
+                            self.run_card['pdlabel'], pjoin(self.me_dir, 'Source')):
+                        error = py8_bstrahl.beamstrahlung_setup_error(
+                            self.run_card['pdlabel'],
+                            self.run_card['ebeam1'], self.run_card['ebeam2'],
+                            self.run_card['ickkw'] > 0)
+                        if error:
+                            raise self.InvalidCmd(error)
         
         # set random number
         if self.run_card['iseed'] != 0:
@@ -7721,6 +7941,7 @@ class GridPackCmd(MadEventCmd):
         refine_opt = {'err_goal': nb_event, 'split_channels': True,
                       'ngran':self.granularity, 'readonly': self.readonly,
                       'nprocs': self.nprocs, 'maxevts': self.maxevts}
+        gen_ximprove.ow_clear_marker(self.me_dir, self.readonly)
         x_improve = gen_ximprove.gen_ximprove_gridpack(self, refine_opt)
         x_improve.launch() # create the ajob for the refinement and run those!
         self.gscalefact = x_improve.gscalefact #store jacobian associate to the gridpack 
@@ -7834,6 +8055,10 @@ class GridPackCmd(MadEventCmd):
         AllEvent = lhe_parser.MultiEventFile()
         AllEvent.banner = self.banner
         
+        # with max_overweight_truncation set, the events heavier than the maximum
+        # weight keep their weight, as in the non-gridpack combination (which
+        # always keeps them); otherwise they are truncated, as before
+        keep_ow = self.run_card['max_overweight_truncation'] > 0
         partials = 0 # if too many file make some partial unweighting
         sum_xsec, sum_xerru, sum_axsec = 0,[],0
         partials_info = []
@@ -7864,7 +8089,9 @@ class GridPackCmd(MadEventCmd):
                         nb_event = min(abs(1.01*self.nb_event*sum_axsec/self.results.current.get('axsec')),self.run_card['nevents'], self.nb_event, self.gridpack_cross, sum_axsec)
                     AllEvent.unweight(pjoin(outdir, self.run_name, "partials%s.lhe.gz" % partials),
                           get_wgt, log_level=5,  trunc_error=1e-2, event_target=nb_event, 
-                          keep_overshoot=self.run_card['allow_overshoot_events'])
+                          keep_overshoot=self.run_card['allow_overshoot_events'],
+                          keep_overweight_weight=keep_ow,
+                          max_overweight_fraction=self.overweight_limit_fraction())
                     AllEvent = lhe_parser.MultiEventFile()
                     AllEvent.banner = self.banner
                     partials_info.append((pjoin(outdir, self.run_name, "partials%s.lhe.gz" % partials),
@@ -7886,7 +8113,9 @@ class GridPackCmd(MadEventCmd):
                           get_wgt, trunc_error=1e-2, event_target=self.nb_event,
                           log_level=logging.DEBUG, normalization=self.run_card['event_norm'],
                           proc_charac=self.proc_characteristic,
-                          keep_overshoot=self.run_card['allow_overshoot_events'])
+                          keep_overshoot=self.run_card['allow_overshoot_events'],
+                          keep_overweight_weight=keep_ow,
+                          max_overweight_fraction=self.overweight_limit_fraction())
         
         
         if partials:
@@ -7941,16 +8170,15 @@ class MadLoopInitializer(object):
                 ptimer.execute()
                 #poll as often as possible; otherwise the subprocess might 
                 # "sneak" in some extra memory usage while you aren't looking
-                # Accuracy of .2 seconds is enough for the timing.
+                # Wake when the child exits, independently of RSS sampling.
                 while ptimer.poll():
-                    time.sleep(.2)
+                    ptimer.wait(.2)
             finally:
                 #make sure that we don't leave the process dangling.
                 ptimer.close()
             # Notice that ptimer.max_vms_memory is also available if needed.
             ram_usage = ptimer.max_rss_memory
-            # Unfortunately the running time is less precise than with the
-            # above version
+            # The waiter records completion independently of RSS sampling.
             run_time = (ptimer.t1 - ptimer.t0)
             retcode = ptimer.p.returncode
 

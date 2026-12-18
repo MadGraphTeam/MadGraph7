@@ -7,7 +7,7 @@ c Wrapper routines for the fixed order analyses
       integer nwgt
       character(len=50),allocatable :: weights_info(:),ctemp(:)
       character*13 temp
-      integer i,npdfs,ii,jj,n,kk,nn,ndens,density_n_active
+      integer ii,jj,n,kk,nn,ndens,density_n_active
       external density_n_active
       double precision xsecScale_acc(maxscales,maxscales,maxdynscales)
      $     ,xsecPDFr_acc(0:maxPDFs,maxPDFsets)
@@ -28,17 +28,10 @@ c set the weights_info string for scale variations
                      allocate(ctemp(nwgt))
                      ctemp(1:nwgt-1)=weights_info
                      call move_alloc(ctemp,weights_info)
-                     if (ickkw.ne.-1) then
-                        write(weights_info(nwgt),
-     &                                '(a4,i4,x,a4,f6.3,x,a4,f6.3)')
-     $                       "dyn=",dyn_scale(kk),"muR=",scalevarR(jj)
-     $                       ,"muF=",scalevarF(ii)
-                     else
-                        write(weights_info(nwgt),
-     &                                '(a4,i4,x,a4,f6.3,x,a4,f6.3)')
-     $                       "dyn=",dyn_scale(kk),"muS=",scalevarR(jj)
-     $                       ,"muH=",scalevarF(ii)
-                     endif
+                     write(weights_info(nwgt),
+     &                             '(a4,i4,x,a4,f6.3,x,a4,f6.3)')
+     $                    "dyn=",dyn_scale(kk),"muR=",scalevarR(jj)
+     $                    ,"muF=",scalevarF(ii)
                   enddo
                enddo
             else
@@ -46,15 +39,9 @@ c set the weights_info string for scale variations
                allocate(ctemp(nwgt))
                ctemp(1:nwgt-1)=weights_info
                call move_alloc(ctemp,weights_info)
-               if (ickkw.ne.-1) then
-                  write(weights_info(nwgt),'(a4,i4,x,a4,f6.3,x,a4,f6.3)')
-     $                 "dyn=",dyn_scale(kk),"muR=",scalevarR(1)
-     $                 ,"muF=",scalevarF(1)
-               else
-                  write(weights_info(nwgt),'(a4,i4,x,a4,f6.3,x,a4,f6.3)')
-     $                 "dyn=",dyn_scale(kk),"muS=",scalevarR(1)
-     $                 ,"muH=",scalevarF(1)
-               endif
+               write(weights_info(nwgt),'(a4,i4,x,a4,f6.3,x,a4,f6.3)')
+     $              "dyn=",dyn_scale(kk),"muR=",scalevarR(1)
+     $              ,"muF=",scalevarF(1)
             endif
          enddo
       endif
@@ -349,5 +336,5 @@ c Fill the accumulated results
             endif
          enddo
       endif
- 999  return      
+      return
       end

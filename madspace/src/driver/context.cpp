@@ -34,7 +34,8 @@ MatrixElementApi::MatrixElementApi(
     ThreadPool& thread_pool,
     DevicePtr device,
     std::size_t index,
-    const std::unordered_map<std::string, double>& parameters
+    const std::unordered_map<std::string, double>& parameters,
+    const std::vector<int>& helicity_choice
 ) :
     _file_name(file), _index(index), _device(device) {
     _shared_lib = std::unique_ptr<void, std::function<void(void*)>>(
@@ -57,7 +58,7 @@ MatrixElementApi::MatrixElementApi(
     resolve_symbol(lib, "umami_matrix_element", _functions.matrix_element);
     resolve_symbol(lib, "umami_free", _functions.free);
     init_functions(parameters);
-    init_instances(thread_pool, device, param_card, parameters);
+    init_instances(thread_pool, device, param_card, parameters, helicity_choice);
 }
 
 MatrixElementApi::MatrixElementApi(
@@ -86,6 +87,23 @@ void MatrixElementApi::init_functions(
     require(bool(_functions.initialize), "umami_initialize");
     require(bool(_functions.matrix_element), "umami_matrix_element");
     require(bool(_functions.free), "umami_free");
+    // The unreleased NLO prototype used minor 1.4 with key numbers that now
+    // belong to the public 1.3 flavour-switch interface. Capability queries
+    // cannot distinguish those meanings (including double versus int outputs).
+    // Older public providers need not expose ABI metadata, so only reject an
+    // explicitly reported experimental version, before initializing instances.
+    int abi_major = 0;
+    int abi_minor = 0;
+    if (_functions.get_meta(UMAMI_META_ABI_MAJOR_VERSION, &abi_major) ==
+            UMAMI_SUCCESS &&
+        _functions.get_meta(UMAMI_META_ABI_MINOR_VERSION, &abi_minor) ==
+            UMAMI_SUCCESS &&
+        abi_major == 1 && abi_minor == 4) {
+        throw_error(
+            "experimental UMAMI 1.4 provider uses incompatible key numbers; "
+            "regenerate it with the current MadGraph7 version"
+        );
+    }
     // Implementations may not report which keys they support; queries for that
     // information then fail with UMAMI_ERROR_NOT_IMPLEMENTED.
     if (!_functions.supported_inputs) {
@@ -106,11 +124,25 @@ void MatrixElementApi::init_instances(
     ThreadPool& thread_pool,
     DevicePtr device,
     const std::string& param_card,
-    const std::unordered_map<std::string, double>& parameters
+    const std::unordered_map<std::string, double>& parameters,
+    const std::vector<int>& helicity_choice
 ) {
+    // MadMatrix: the good helicities, given to every instance, see load_matrix_element
+    std::function<UmamiStatus(UmamiHandle, int const*, int)> set_helicity_choice;
+    if (!helicity_choice.empty()) {
+        resolve_symbol(
+            _shared_lib.get(), "madmatrix_set_helicity_choice", set_helicity_choice
+        );
+        if (!set_helicity_choice) {
+            throw_error(
+                "a helicity choice for a library without "
+                "madmatrix_set_helicity_choice"
+            );
+        }
+    }
     _instances = ThreadResource<InstanceType>(
         thread_pool,
-        [this, device, param_card, parameters] {
+        [this, device, param_card, parameters, helicity_choice, set_helicity_choice] {
             device->activate();
             void* instance;
             check_umami_status(_functions.initialize(&instance, param_card.c_str()));
@@ -121,6 +153,16 @@ void MatrixElementApi::init_instances(
                     _functions.free(instance);
                     throw_error(std::format("could not set parameter {}", name));
                 }
+            }
+            // after the parameters, whose change makes an instance choose again
+            if (set_helicity_choice &&
+                set_helicity_choice(
+                    instance,
+                    helicity_choice.data(),
+                    static_cast<int>(helicity_choice.size())
+                ) != UMAMI_SUCCESS) {
+                _functions.free(instance);
+                throw_error("the helicity choice does not fit the process");
             }
             return InstanceType(instance, [this, device](void* proc) {
                 device->activate();
@@ -162,39 +204,53 @@ void MatrixElementApi::throw_error(const std::string& message) const {
     );
 }
 
-void MatrixElementApi::set_parameter(const std::string& name, double real, double imag) const {
+void MatrixElementApi::set_parameter(
+    const std::string& name, double real, double imag
+) const {
     if (!_functions.set_parameter) {
         check_umami_status(UMAMI_ERROR_NOT_IMPLEMENTED);
     }
-    check_umami_status(_functions.set_parameter(process_instance(), name.c_str(), real, imag));
+    check_umami_status(
+        _functions.set_parameter(process_instance(), name.c_str(), real, imag)
+    );
 }
 
-std::pair<double, double> MatrixElementApi::get_parameter(const std::string& name) const {
+std::pair<double, double>
+MatrixElementApi::get_parameter(const std::string& name) const {
     if (!_functions.get_parameter) {
         check_umami_status(UMAMI_ERROR_NOT_IMPLEMENTED);
     }
     double real = 0.0, imag = 0.0;
-    check_umami_status(_functions.get_parameter(process_instance(), name.c_str(), &real, &imag));
+    check_umami_status(
+        _functions.get_parameter(process_instance(), name.c_str(), &real, &imag)
+    );
     return {real, imag};
 }
 
 const MatrixElementApi& Context::load_matrix_element(
     const std::string& file,
     const std::string& param_card,
-    const std::unordered_map<std::string, double>& parameters
+    const std::unordered_map<std::string, double>& parameters,
+    const std::vector<int>& helicity_choice,
+    int index
 ) {
-    _param_card_paths.push_back(param_card);
-    _matrix_elements.push_back(
-        std::unique_ptr<MatrixElementApi>(new MatrixElementApi(
-            file,
-            param_card,
-            *_thread_pool,
-            _device,
-            _matrix_elements.size(),
-            parameters
-        ))
-    );
-    return *_matrix_elements.back().get();
+    std::size_t slot = index < 0 ? _matrix_elements.size() : index;
+    if (slot < _matrix_elements.size() && _matrix_elements[slot]) {
+        throw std::invalid_argument(
+            "Matrix element index " + std::to_string(slot) + " is already loaded"
+        );
+    }
+    // construct first, so that a failing load leaves the context untouched
+    auto api = std::unique_ptr<MatrixElementApi>(new MatrixElementApi(
+        file, param_card, *_thread_pool, _device, slot, parameters, helicity_choice
+    ));
+    if (slot >= _matrix_elements.size()) {
+        _matrix_elements.resize(slot + 1);
+        _param_card_paths.resize(slot + 1);
+    }
+    _param_card_paths[slot] = param_card;
+    _matrix_elements[slot] = std::move(api);
+    return *_matrix_elements[slot];
 }
 
 const MatrixElementApi& Context::add_matrix_element(
@@ -345,7 +401,13 @@ const MatrixElementApi& Context::matrix_element(std::size_t index) const {
     if (index >= _matrix_elements.size()) {
         throw std::runtime_error("Matrix element index out of bounds");
     }
-    return *_matrix_elements.at(index).get();
+    if (!_matrix_elements[index]) {
+        throw std::runtime_error(
+            "Matrix element index " + std::to_string(index) +
+            " is not loaded in this context"
+        );
+    }
+    return *_matrix_elements[index];
 }
 
 void Context::save_globals(const std::string& file) const {

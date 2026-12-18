@@ -14,6 +14,9 @@ namespace {
 // Largest number of external particles the kernel can handle (mlm.hpp
 // N_EXT_MAX), and the number of bits available for a clustering mask.
 constexpr std::size_t n_ext_max = 12;
+// Where the Breit-Wigner (mass, width) pairs start in the kernel parameters,
+// after bw_cutoff, jet_radius, cm_energy and xqcut (mlm.hpp MLM_PARAM_BW).
+constexpr me_int_t mlm_param_bw = 4;
 
 // Properties of the line a clustering mask stands for: the external particle
 // itself for a single-bit mask, the propagator recombining them otherwise.
@@ -76,8 +79,9 @@ constexpr int flavor_class_first_absolute = 3;
 // already been mapped through by the time it gets here.
 constexpr int merged_quark_representative = 1;
 
-// Color representation of a line, as the signed color of the model (1 for a
-// singlet, +-3 for a (anti)triplet, 8 for an octet, +-6 for a sextet). The
+// Color representation of a line, as the absolute value of the signed color of
+// the model (1 for a singlet, 3 for a (anti)triplet, 8 for an octet, 6 for a
+// sextet). The
 // merged-flavor placeholders that survive in propagator pdg ids stand for the
 // particles clean_pids() maps them to in launch.py: 81 is a quark, 82 an
 // electron and 83 a neutrino.
@@ -112,10 +116,10 @@ bool is_octet_pdg(int pdg_id, const std::unordered_map<int, int>& pdg_color_type
 // color representations (its leading pdg-equality tests give the same answer
 // as the color ones for every case they cover).
 enum TraceMode {
-    trace_first = 0,   // the line continues into daughter 1
-    trace_second = 1,  // ... into daughter 2
-    trace_harder = 2,  // ... into whichever daughter is harder (decided per event)
-    trace_both = 3,    // the mother stands for both daughters' lines
+    trace_first = 0,  // the line continues into daughter 1
+    trace_second = 1, // ... into daughter 2
+    trace_harder = 2, // ... into whichever daughter is harder (decided per event)
+    trace_both = 3,   // the mother stands for both daughters' lines
 };
 
 TraceMode trace_mode_for(int color_in, int color_1, int color_2) {
@@ -193,7 +197,10 @@ bool is_flavored_fermion_pdg(int pdg_id) {
 // on it, so that the two bare external legs it joins must share their flavour.
 // madevent's cluster.f checks the same per graph, see flavor_filter there.
 bool joins_same_flavor(
-    const CompileContext& ctx, int mask, int mask_1, int mask_2,
+    const CompileContext& ctx,
+    int mask,
+    int mask_1,
+    int mask_2,
     const std::vector<int>& diags
 ) {
     if (!ctx.have_pdg_ids || std::popcount(static_cast<unsigned int>(mask_1)) != 1 ||
@@ -329,9 +336,28 @@ StateItem make_state_item(
     // (t-channel) clustering is exactly the case particle1 < 2.
     bool is_initial = particle1 < 2;
 
+    // "The mother repeats a daughter's flavour" compares |pdg|: the external
+    // legs come without their sign (clean_pids in launch.py) while a propagator
+    // keeps the one MG5 gave it, so the t~* of t~* > t~ g is -6 against the t~
+    // leg's 6. For a light quark is_jet_in makes the vertex a jet vertex anyway;
+    // for a top this is the only way it is one, and without it the gluon was
+    // written at sqrt(s) and never counted as a merging jet.
+    bool mother_is_daughter1 =
+        meta_in.pdg_id != 0 && std::abs(meta_in.pdg_id) == std::abs(meta_1.pdg_id);
+    bool mother_is_daughter2 =
+        meta_in.pdg_id != 0 && std::abs(meta_in.pdg_id) == std::abs(meta_2.pdg_id);
+
     // A t-channel propagator is spacelike and can never go on shell, so the
-    // resonance test is only meaningful for a final-state clustering.
-    int mass_index = is_initial ? 0 : breit_wigner_index(ctx, meta_in);
+    // resonance test is only meaningful for a final-state clustering. Nor is a
+    // line that "decays" into itself plus a radiated particle, t* > t g: as in
+    // madevent's cut_bw ("Only allow OnBW if no decay to identical particle"),
+    // that is an emission, clustered at its kT, not a resonance at m(t g).
+    // (cut_bw keeps whichever of two identical s-channel lines is closer to its
+    // mass shell; here the daughter keeps it, which is what cut_bw does when the
+    // daughter is a decaying, forced-on-shell line.)
+    int mass_index = is_initial || mother_is_daughter1 || mother_is_daughter2
+        ? 0
+        : breit_wigner_index(ctx, meta_in);
 
     int color_1 = color_rep(meta_1.pdg_id, ctx.pdg_color_types);
     int color_2 = color_rep(meta_2.pdg_id, ctx.pdg_color_types);
@@ -369,8 +395,7 @@ StateItem make_state_item(
         // the two children then: a splitting of two colored lines is QCD unless
         // the parent says otherwise, which is also the only test available for
         // t-channel lines whose flavor changes along the chain.
-        is_qcd = color_1 != 1 && color_2 != 1 &&
-            (meta_in.pdg_id == 0 || color_in != 1);
+        is_qcd = color_1 != 1 && color_2 != 1 && (meta_in.pdg_id == 0 || color_in != 1);
         // Only final state particles get a clustering scale in the LHE output,
         // so a beam leg is never a jet here.
         is_jet1 = !is_initial && is_jet_pdg(meta_1.pdg_id, ctx.max_jet_flavor);
@@ -394,17 +419,15 @@ StateItem make_state_item(
         .is_jet1 = is_jet1,
         .is_jet2 = is_jet2,
         .trace_mode = trace_mode,
-        .is_jet_in = !ctx.have_pdg_ids ||
-            is_jet_pdg(meta_in.pdg_id, ctx.max_jet_flavor),
+        .is_jet_in =
+            !ctx.have_pdg_ids || is_jet_pdg(meta_in.pdg_id, ctx.max_jet_flavor),
         .is_colored_in = !ctx.have_pdg_ids || color_in != 1,
-        .is_octet_in = !ctx.have_pdg_ids ||
-            is_octet_pdg(meta_in.pdg_id, ctx.pdg_color_types),
-        .mother_is_daughter1 =
-            meta_in.pdg_id != 0 && meta_in.pdg_id == meta_1.pdg_id,
-        .mother_is_daughter2 =
-            meta_in.pdg_id != 0 && meta_in.pdg_id == meta_2.pdg_id,
-        .all_colorless = ctx.have_pdg_ids && color_in == 1 && color_1 == 1 &&
-            color_2 == 1,
+        .is_octet_in =
+            !ctx.have_pdg_ids || is_octet_pdg(meta_in.pdg_id, ctx.pdg_color_types),
+        .mother_is_daughter1 = mother_is_daughter1,
+        .mother_is_daughter2 = mother_is_daughter2,
+        .all_colorless =
+            ctx.have_pdg_ids && color_in == 1 && color_1 == 1 && color_2 == 1,
         .flavor_class_in =
             flavor_class(ctx, meta_in.pdg_id, is_initial ? particle1 : -1),
         .same_flavor = same_flavor,
@@ -516,8 +539,7 @@ void find_clusterings(
                     append_terminal_items(states.at(index), new_diags);
                 } else {
                     find_clusterings(
-                        ctx, new_masks, new_diags, states, state_map,
-                        dead_states, index
+                        ctx, new_masks, new_diags, states, state_map, dead_states, index
                     );
                 }
                 // The expansion may have found nothing: every clustering left
@@ -531,7 +553,9 @@ void find_clusterings(
             }
 
             states.at(prev_index)
-                .push_back(make_state_item(ctx, index, mask, mask_i, mask_j, new_diags));
+                .push_back(
+                    make_state_item(ctx, index, mask, mask_i, mask_j, new_diags)
+                );
         }
     }
 }
@@ -588,8 +612,7 @@ std::vector<int> append_state_layout(
                 machine.push_back(first_indices.at(item.next_state));
                 machine.push_back(
                     static_cast<int>(item.trace_mode) + (item.is_jet_in << 2) +
-                    (item.is_colored_in << 3) +
-                    ((item.flavor_class_in + 1) << 4) +
+                    (item.is_colored_in << 3) + ((item.flavor_class_in + 1) << 4) +
                     (item.is_octet_in << 12) + (item.mother_is_daughter1 << 13) +
                     (item.mother_is_daughter2 << 14) + (item.all_colorless << 15) +
                     (item.same_flavor << 16)
@@ -598,6 +621,278 @@ std::vector<int> append_state_layout(
         }
     }
     return first_indices;
+}
+
+// The lines of each diagram on its own, as (diagram index, (mask, properties)):
+// what the union of every diagram merges away. A diagram index may come more
+// than once (one entry per permutation); the first one counts.
+using DiagramLines =
+    std::vector<std::pair<std::size_t, std::vector<std::pair<int, LineMeta>>>>;
+
+struct DiagramStates {
+    nested_vector2<StateItem> states;
+    // (diagram index, its root in states) for the diagrams with a history
+    std::vector<std::pair<std::size_t, int>> roots;
+};
+
+// One state machine per diagram, each compiled exactly as the union is, only
+// from that diagram's lines: where the union takes a line's flavour from
+// whichever diagram came first - the gluon of gluon fusion on a t-channel line
+// that a VBF diagram puts a W on - these see the diagram's own, and with it
+// its own QCD vertices, parton lines and merging jets. leg_meta holds the
+// external legs at their single-bit masks; base gives the shared tables.
+DiagramStates compile_diagram_states(
+    const DiagramLines& diagram_lines,
+    std::size_t n_ext,
+    const std::vector<LineMeta>& leg_meta,
+    const CompileContext& base
+) {
+    nested_vector2<int> diagram_valid(1 << n_ext);
+    std::vector<LineMeta> diagram_meta(1 << n_ext);
+    for (std::size_t leg = 0; leg < n_ext; ++leg) {
+        diagram_meta.at(1 << leg) = leg_meta.at(1 << leg);
+    }
+    CompileContext ctx{
+        .valid_diags = diagram_valid,
+        .mask_meta = diagram_meta,
+        .bw_masses = base.bw_masses,
+        .bw_widths = base.bw_widths,
+        .bw_indices = base.bw_indices,
+        .pdg_color_types = base.pdg_color_types,
+        .have_pdg_ids = base.have_pdg_ids,
+        .max_jet_flavor = base.max_jet_flavor,
+        .beam_pdg = {base.beam_pdg[0], base.beam_pdg[1]},
+        .absolute_pdgs = base.absolute_pdgs,
+        .line_pdgs = base.line_pdgs,
+        .has_same_flavor = base.has_same_flavor,
+    };
+    std::vector<int> masks;
+    for (std::size_t i = 0; i < n_ext; ++i) {
+        masks.push_back(1 << i);
+    }
+    DiagramStates out;
+    std::map<StateKey, int> state_map;
+    std::set<int> dead_states;
+    std::set<std::size_t> compiled;
+    for (auto& [diag_index, lines] : diagram_lines) {
+        if (!compiled.insert(diag_index).second) {
+            continue;
+        }
+        int diag = static_cast<int>(diag_index);
+        for (auto& [mask, meta] : lines) {
+            diagram_valid.at(mask) = {diag};
+            diagram_meta.at(mask) = meta;
+        }
+        // The state keys carry the diagram, so no state is shared between two
+        // diagrams: their lines differ even where their masks agree.
+        int root = static_cast<int>(out.states.size());
+        out.states.push_back({});
+        state_map[{masks, {diag}}] = root;
+        if (n_ext == 3) {
+            append_terminal_items(out.states.at(root), {diag});
+        } else {
+            find_clusterings(ctx, masks, {diag}, out.states, state_map, dead_states, root);
+        }
+        if (out.states.at(root).size() > 0) {
+            out.roots.push_back({diag_index, root});
+        }
+        for (auto& [mask, meta] : lines) {
+            diagram_valid.at(mask).clear();
+            diagram_meta.at(mask) = {};
+        }
+    }
+    return out;
+}
+
+// The two legs a line ties to one flavour, as two 4-bit fields of leg + 1
+// (zero: none): a g, a, Z or h between two bare external fermions, which then
+// carry the same flavour (TRACE_SAME_FLAVOR). Either side of the line can be
+// such a pair.
+int same_flavor_legs(
+    int mask, int pdg_id, std::size_t n_ext, const std::vector<LineMeta>& leg_meta
+) {
+    int a = std::abs(pdg_id);
+    if (a != 21 && a != 22 && a != 23 && a != 25) {
+        return 0;
+    }
+    int full = (1 << n_ext) - 1;
+    int word = 0, shift = 0;
+    for (int side : {mask, full ^ mask}) {
+        if (std::popcount(static_cast<unsigned int>(side)) != 2) {
+            continue;
+        }
+        int leg1 = std::countr_zero(static_cast<unsigned int>(side));
+        int leg2 = std::countr_zero(static_cast<unsigned int>(side & (side - 1)));
+        if (!is_flavored_fermion_pdg(leg_meta.at(1 << leg1).pdg_id) ||
+            !is_flavored_fermion_pdg(leg_meta.at(1 << leg2).pdg_id)) {
+            continue;
+        }
+        word |= ((leg1 + 1) | ((leg2 + 1) << 4)) << shift;
+        shift += 8;
+    }
+    return word;
+}
+
+// The table kernel_mlm_clustering draws the diagram of an event from under
+// ClusteringDiagramWeight::propagator (draw_diagram in kernels/mlm.hpp),
+// appended to the machine; returns its offset. Layout: the root of the history
+// over every diagram, the diagram count, the offset of the propagator masses
+// and widths in the kernel parameters, then per diagram its root, its
+// propagator count and two words per propagator: mask | index << 12 (index
+// into those masses and widths, one based, zero for a massless line without
+// width) and its same_flavor_legs. A propagator is listed once: a t-channel
+// line by its beam 2 side.
+me_int_t append_pick_table(
+    std::vector<me_int_t>& machine,
+    me_int_t union_root,
+    const DiagramLines& diagram_lines,
+    const std::vector<std::pair<std::size_t, me_int_t>>& diagram_roots,
+    std::size_t n_ext,
+    const std::vector<LineMeta>& leg_meta,
+    std::vector<double>& prop_masses,
+    std::vector<double>& prop_widths,
+    std::map<std::pair<double, double>, int>& prop_indices
+) {
+    std::map<std::size_t, me_int_t> roots(diagram_roots.begin(), diagram_roots.end());
+    int full = (1 << n_ext) - 1;
+    std::vector<me_int_t> body;
+    me_int_t count = 0;
+    std::set<std::size_t> listed;
+    for (auto& [diag_index, lines] : diagram_lines) {
+        auto root = roots.find(diag_index);
+        if (root == roots.end() || !listed.insert(diag_index).second) {
+            continue;
+        }
+        std::vector<me_int_t> words;
+        std::set<int> seen;
+        for (auto& [mask, meta] : lines) {
+            if (!meta.known || (mask & 1) || std::popcount(static_cast<unsigned int>(mask)) < 2 ||
+                std::popcount(static_cast<unsigned int>(full ^ mask)) < 2 ||
+                !seen.insert(mask).second) {
+                continue;
+            }
+            int index = 0;
+            if (meta.mass != 0. || meta.width != 0.) {
+                auto key = std::pair{meta.mass, meta.width};
+                auto found = prop_indices.find(key);
+                if (found == prop_indices.end()) {
+                    prop_masses.push_back(meta.mass);
+                    prop_widths.push_back(meta.width);
+                    found = prop_indices.emplace(key, static_cast<int>(prop_masses.size()))
+                                .first;
+                }
+                index = found->second;
+            }
+            if (index >= (1 << 19)) {
+                throw std::logic_error("too many propagator masses for the MLM clustering");
+            }
+            words.push_back(mask | (index << 12));
+            words.push_back(same_flavor_legs(mask, meta.pdg_id, n_ext, leg_meta));
+        }
+        body.push_back(root->second);
+        body.push_back(static_cast<me_int_t>(words.size() / 2));
+        body.insert(body.end(), words.begin(), words.end());
+        ++count;
+    }
+    me_int_t offset = static_cast<me_int_t>(machine.size());
+    machine.push_back(union_root);
+    machine.push_back(count);
+    // the parameter offset, filled in once every Breit-Wigner line is known
+    machine.push_back(-1);
+    machine.insert(machine.end(), body.begin(), body.end());
+    return offset;
+}
+
+NamedVector<Type> mlm_arg_types(std::size_t n_out) {
+    return {{"momenta", batch_four_vec_array(n_out + 2)}};
+}
+
+NamedVector<Type> mlm_return_types(std::size_t n_out) {
+    return {
+        {"ren_scale", batch_float},
+        {"fact_scale1", batch_float},
+        {"fact_scale2", batch_float},
+        {"outgoing_scales", batch_float_array(n_out)},
+        {"diagram_index", batch_int},
+        {"xqcut_weight", batch_float},
+        {"alphas_scales", batch_float_array(n_out - 1)},
+        {"alphas_weight", batch_float},
+        // The scale the beam density itself is evaluated at. Not the same as
+        // fact_scale under pdf reweighting: madevent drops the density low on
+        // the clustering ladder and walks it back up, so the reported
+        // factorisation scale and the one the pdf is asked for differ.
+        {"pdf_scale1", batch_float},
+        {"pdf_scale2", batch_float},
+        // One slot per clustering that can put a pdf ratio on a beam line,
+        // plus one per beam for the 2 -> 1 root, which lies on both.
+        {"pdf_rw_flavor", batch_int_array(n_out + 1)},
+        {"pdf_rw_x", batch_float_array(n_out + 1)},
+        {"pdf_rw_q_num", batch_float_array(n_out + 1)},
+        {"pdf_rw_q_den", batch_float_array(n_out + 1)},
+        {"pdf_rw_active", batch_float_array(n_out + 1)},
+        {"pdf_rw_beam", batch_float_array(n_out + 1)},
+        // the beam line's momentum fraction before each step's z, which
+        // madevent books for its systematics
+        {"pdf_rw_x_prev", batch_float_array(n_out + 1)}
+    };
+}
+
+void check_external_count(std::size_t n_ext) {
+    if (n_ext > n_ext_max) {
+        throw std::invalid_argument(
+            std::format(
+                "MLM clustering supports at most {} external particles, got {}",
+                n_ext_max,
+                n_ext
+            )
+        );
+    }
+}
+
+// The beam flags and the jet / octet leg mask the kernel takes, from the pdg
+// ids of the external legs (empty: every leg a gluon).
+std::pair<int, int> leg_flags(
+    const std::vector<int>& external_pdg_ids,
+    std::size_t n_ext,
+    const std::unordered_map<int, int>& pdg_color_types,
+    int max_jet_flavor
+) {
+    bool have_pdg_ids = external_pdg_ids.size() > 0;
+    int beam_flags = 0, jet_leg_mask = 0;
+    // madevent seeds its walk with the flavour of each beam: qcdline from
+    // isqcd(beam) and partonline from the same. Bake those two bits per beam
+    // in, since they are a property of the subprocess.
+    for (int beam = 0; beam < 2; ++beam) {
+        int pdg = have_pdg_ids ? external_pdg_ids.at(beam) : 21;
+        if (color_rep(pdg, pdg_color_types) != 1) {
+            beam_flags |= 1 << (2 * beam);
+        }
+        if (is_jet_pdg(pdg, max_jet_flavor)) {
+            beam_flags |= 1 << (2 * beam + 1);
+        }
+        // The flavour class the pdf reweighting starts each beam line at,
+        // stored as class + 1 so that 0 means "not a parton" and the chain
+        // never starts. A beam that is a parton is by construction either the
+        // gluon or its own class, so this needs no lookup.
+        int beam_class = !have_pdg_ids || !is_parton_pdg(pdg) ? flavor_class_none
+            : std::abs(pdg) == 21
+            ? flavor_class_gluon
+            : flavor_class_beam1 + beam;
+        beam_flags |= (beam_class + 1) << (8 * (beam + 1));
+    }
+    for (std::size_t leg = 0; leg < n_ext; ++leg) {
+        int pdg = have_pdg_ids ? external_pdg_ids.at(leg) : 21;
+        if (is_jet_pdg(pdg, max_jet_flavor)) {
+            jet_leg_mask |= 1 << leg;
+        }
+        // The high half carries octet-ness for the same leg. The kernel needs
+        // both and n_ext_max is 12, so one word holds them without another
+        // kernel argument.
+        if (is_octet_pdg(pdg, pdg_color_types)) {
+            jet_leg_mask |= 1 << (leg + 16);
+        }
+    }
+    return {beam_flags, jet_leg_mask};
 }
 
 } // namespace
@@ -621,46 +916,13 @@ MLMClustering::MLMClustering(
     bool pdf_reweighting,
     ClusteringMeasure clustering_measure,
     ClusteringHistory clustering_history,
-    bool clustering_mean_pdf_ladder
+    bool clustering_mean_pdf_ladder,
+    ClusteringDiagramWeight diagram_weight
 ) :
     FunctionGenerator(
         "MLMClustering",
-        {{"momenta",
-          batch_four_vec_array(topologies.at(0).outgoing_masses().size() + 2)}},
-        {{"ren_scale", batch_float},
-         {"fact_scale1", batch_float},
-         {"fact_scale2", batch_float},
-         {"outgoing_scales",
-          batch_float_array(topologies.at(0).outgoing_masses().size())},
-         {"diagram_index", batch_int},
-         {"xqcut_weight", batch_float},
-         {"alphas_scales",
-          batch_float_array(topologies.at(0).outgoing_masses().size() - 1)},
-         {"alphas_weight", batch_float},
-         // The scale the beam density itself is evaluated at. Not the same as
-         // fact_scale under pdf reweighting: madevent drops the density low on
-         // the clustering ladder and walks it back up, so the reported
-         // factorisation scale and the one the pdf is asked for differ.
-         {"pdf_scale1", batch_float},
-         {"pdf_scale2", batch_float},
-         // One slot per clustering that can put a pdf ratio on a beam line,
-         // plus one per beam for the 2 -> 1 root, which lies on both.
-         {"pdf_rw_flavor",
-          batch_int_array(topologies.at(0).outgoing_masses().size() + 1)},
-         {"pdf_rw_x",
-          batch_float_array(topologies.at(0).outgoing_masses().size() + 1)},
-         {"pdf_rw_q_num",
-          batch_float_array(topologies.at(0).outgoing_masses().size() + 1)},
-         {"pdf_rw_q_den",
-          batch_float_array(topologies.at(0).outgoing_masses().size() + 1)},
-         {"pdf_rw_active",
-          batch_float_array(topologies.at(0).outgoing_masses().size() + 1)},
-         {"pdf_rw_beam",
-          batch_float_array(topologies.at(0).outgoing_masses().size() + 1)},
-         // the beam line's momentum fraction before each step's z, which
-         // madevent books for its systematics
-         {"pdf_rw_x_prev",
-          batch_float_array(topologies.at(0).outgoing_masses().size() + 1)}}
+        mlm_arg_types(topologies.at(0).outgoing_masses().size()),
+        mlm_return_types(topologies.at(0).outgoing_masses().size())
     ),
     _cm_energy(cm_energy),
     _jet_scale_scheme(jet_scale_scheme),
@@ -671,6 +933,7 @@ MLMClustering::MLMClustering(
     _clustering_mean_pdf_ladder(clustering_mean_pdf_ladder),
     _clustering_measure(clustering_measure),
     _clustering_history(clustering_history),
+    _diagram_weight(diagram_weight),
     _beam_flags(0),
     _jet_leg_mask(0),
     _xqcut(xqcut),
@@ -678,53 +941,17 @@ MLMClustering::MLMClustering(
     _jet_radius(jet_radius),
     _hadronic(hadronic) {
     std::size_t n_ext = topologies.at(0).outgoing_masses().size() + 2;
-    if (n_ext > n_ext_max) {
-        throw std::invalid_argument(std::format(
-            "MLM clustering supports at most {} external particles, got {}",
-            n_ext_max,
-            n_ext
-        ));
-    }
+    check_external_count(n_ext);
     bool have_pdg_ids = external_pdg_ids.size() > 0;
     if (have_pdg_ids && external_pdg_ids.size() != n_ext) {
-        throw std::invalid_argument(std::format(
-            "expected {} external pdg ids, got {}", n_ext, external_pdg_ids.size()
-        ));
+        throw std::invalid_argument(
+            std::format(
+                "expected {} external pdg ids, got {}", n_ext, external_pdg_ids.size()
+            )
+        );
     }
-
-    // madevent seeds its walk with the flavour of each beam: qcdline from
-    // isqcd(beam) and partonline from the same. Bake those two bits per beam
-    // in, since they are a property of the subprocess.
-    for (int beam = 0; beam < 2; ++beam) {
-        int pdg = have_pdg_ids ? external_pdg_ids.at(beam) : 21;
-        if (color_rep(pdg, pdg_color_types) != 1) {
-            _beam_flags |= 1 << (2 * beam);
-        }
-        if (is_jet_pdg(pdg, max_jet_flavor)) {
-            _beam_flags |= 1 << (2 * beam + 1);
-        }
-        // The flavour class the pdf reweighting starts each beam line at,
-        // stored as class + 1 so that 0 means "not a parton" and the chain
-        // never starts. A beam that is a parton is by construction either the
-        // gluon or its own class, so this needs no lookup.
-        int beam_class = !have_pdg_ids || !is_parton_pdg(pdg) ? flavor_class_none
-            : std::abs(pdg) == 21                             ? flavor_class_gluon
-                                                              : flavor_class_beam1 + beam;
-        _beam_flags |= (beam_class + 1) << (8 * (beam + 1));
-    }
-
-    for (std::size_t leg = 0; leg < n_ext; ++leg) {
-        int pdg = have_pdg_ids ? external_pdg_ids.at(leg) : 21;
-        if (is_jet_pdg(pdg, max_jet_flavor)) {
-            _jet_leg_mask |= 1 << leg;
-        }
-        // The high half carries octet-ness for the same leg. The kernel needs
-        // both and n_ext_max is 12, so one word holds them without another
-        // kernel argument.
-        if (is_octet_pdg(pdg, pdg_color_types)) {
-            _jet_leg_mask |= 1 << (leg + 16);
-        }
-    }
+    std::tie(_beam_flags, _jet_leg_mask) =
+        leg_flags(external_pdg_ids, n_ext, pdg_color_types, max_jet_flavor);
 
     nested_vector2<int> valid_diags(1 << n_ext);
     std::vector<LineMeta> mask_meta(1 << n_ext);
@@ -773,13 +1000,16 @@ MLMClustering::MLMClustering(
                     // The kernel keeps a single external mass per leg, so a
                     // permutation that moves a mass between legs would silently
                     // give the wrong clustering measure.
-                    throw std::invalid_argument(std::format(
-                        "MLM clustering needs the mass of external leg {} to be the "
-                        "same for every diagram and permutation, got {} and {}",
-                        leg,
-                        stored,
-                        mass
-                    ));
+                    throw std::invalid_argument(
+                        std::format(
+                            "MLM clustering needs the mass of external leg {} to be "
+                            "the "
+                            "same for every diagram and permutation, got {} and {}",
+                            leg,
+                            stored,
+                            mass
+                        )
+                    );
                 }
                 set_mask_meta(
                     mask_meta,
@@ -816,18 +1046,9 @@ MLMClustering::MLMClustering(
                 continue;
             }
 
-            // for the t-channel part, one of the initial state particles has to be
-            // involved in the clustering. find_t_vertices collects the t-channel
-            // propagators on the way back from beam 1 (index 0 of the incoming
-            // legs), so t_propagator_masses/pdg_ids start at the propagator next
-            // to that beam. The k-th mask accumulated from beam 1 (mask 1) is
-            // therefore propagator k, and the k-th from beam 2 (mask 2), walking
-            // the children in reverse, is propagator t_count - 1 - k. Getting
-            // this backwards swaps the flavour and mass of the two ends of every
-            // chain with two or more t-channel propagators: in g g > t t~ g the
-            // gluon line left after the beam emits the jet was read as the top,
-            // so the beam's parton line stopped at the jet and mu_R picked up
-            // the jet's own scale.
+            // t-channel lines: find_t_vertices collects the propagators from beam 1
+            // on, so the k-th mask accumulated from beam 1 (mask 1) is propagator
+            // k, and the k-th from beam 2 (mask 2) is propagator t_count - 1 - k.
             auto& t_masses = topo.t_propagator_masses();
             auto& t_pdg_ids = topo.t_propagator_pdg_ids();
             std::size_t t_count = t_masses.size();
@@ -891,8 +1112,9 @@ MLMClustering::MLMClustering(
         .pdg_color_types = pdg_color_types,
         .have_pdg_ids = have_pdg_ids,
         .max_jet_flavor = max_jet_flavor,
-        .beam_pdg = {have_pdg_ids ? external_pdg_ids.at(0) : 21,
-                     have_pdg_ids ? external_pdg_ids.at(1) : 21},
+        .beam_pdg =
+            {have_pdg_ids ? external_pdg_ids.at(0) : 21,
+             have_pdg_ids ? external_pdg_ids.at(1) : 21},
         .absolute_pdgs = _pdf_absolute_pdgs,
         .line_pdgs = line_pdgs,
         .has_same_flavor = _has_same_flavor,
@@ -924,96 +1146,317 @@ MLMClustering::MLMClustering(
         ++i;
     }
 
-    append_state_layout(_cluster_state_machine, states);
+    append_state_layout(*_cluster_state_machine, states);
 
     if (clustering_history == ClusteringHistory::all_diagrams) {
         return;
     }
 
-    // One state machine per diagram, appended after the one over every
-    // diagram, so that offset 0 can keep meaning "no diagram of its own". Each
-    // is compiled exactly as the union is, only from that diagram's lines:
-    // where the union takes a line's flavour from whichever diagram came first
-    // - the gluon of gluon fusion on a t-channel line that a VBF diagram puts
-    // a W on - these see the diagram's own, and with it its own QCD vertices,
-    // parton lines and merging jets.
+    // One state machine per diagram (compile_diagram_states), appended after
+    // the one over every diagram, so that offset 0 can keep meaning "no
+    // diagram of its own".
     std::size_t diagram_table_size = 0;
     for (auto& [diag_index, lines] : diagram_lines) {
         diagram_table_size = std::max(diagram_table_size, diag_index + 1);
     }
     _diagram_start_states.assign(diagram_table_size, 0);
-    nested_vector2<int> diagram_valid(1 << n_ext);
-    std::vector<LineMeta> diagram_meta(1 << n_ext);
-    for (std::size_t leg = 0; leg < n_ext; ++leg) {
-        diagram_meta.at(1 << leg) = mask_meta.at(1 << leg);
+    auto diagram_states = compile_diagram_states(diagram_lines, n_ext, mask_meta, ctx);
+    auto diagram_offsets =
+        append_state_layout(*_cluster_state_machine, diagram_states.states);
+    std::vector<std::pair<std::size_t, me_int_t>> diagram_roots;
+    for (auto [diag_index, root] : diagram_states.roots) {
+        _diagram_start_states.at(diag_index) = diagram_offsets.at(root);
+        diagram_roots.push_back({diag_index, diagram_offsets.at(root)});
     }
-    CompileContext diagram_ctx{
-        .valid_diags = diagram_valid,
-        .mask_meta = diagram_meta,
-        .bw_masses = _bw_masses,
-        .bw_widths = _bw_widths,
-        .bw_indices = bw_indices,
-        .pdg_color_types = pdg_color_types,
-        .have_pdg_ids = have_pdg_ids,
-        .max_jet_flavor = max_jet_flavor,
-        .beam_pdg = {have_pdg_ids ? external_pdg_ids.at(0) : 21,
-                     have_pdg_ids ? external_pdg_ids.at(1) : 21},
-        .absolute_pdgs = _pdf_absolute_pdgs,
-        .line_pdgs = line_pdgs,
-        .has_same_flavor = _has_same_flavor,
-    };
-    nested_vector2<StateItem> diagram_states;
-    std::map<StateKey, int> diagram_state_map;
-    std::set<int> diagram_dead_states;
-    std::vector<std::pair<std::size_t, int>> diagram_roots;
-    std::set<std::size_t> compiled;
-    for (auto& [diag_index, lines] : diagram_lines) {
-        if (!compiled.insert(diag_index).second) {
-            continue;
-        }
-        int diag = static_cast<int>(diag_index);
-        for (auto& [mask, meta] : lines) {
-            diagram_valid.at(mask) = {diag};
-            diagram_meta.at(mask) = meta;
-        }
-        // The state keys carry the diagram, so no state is shared between two
-        // diagrams: their lines differ even where their masks agree.
-        int root = static_cast<int>(diagram_states.size());
-        diagram_states.push_back({});
-        diagram_state_map[{masks, {diag}}] = root;
-        if (n_ext == 3) {
-            append_terminal_items(diagram_states.at(root), {diag});
-        } else {
-            find_clusterings(
-                diagram_ctx,
-                masks,
-                {diag},
-                diagram_states,
-                diagram_state_map,
-                diagram_dead_states,
-                root
+    if (picks_diagram()) {
+        std::map<std::pair<double, double>, int> prop_indices;
+        _pick_tables.push_back(append_pick_table(
+            *_cluster_state_machine,
+            0,
+            diagram_lines,
+            diagram_roots,
+            n_ext,
+            mask_meta,
+            _prop_masses,
+            _prop_widths,
+            prop_indices
+        ));
+        (*_cluster_state_machine).at(_pick_tables.back() + 2) =
+            mlm_param_bw + 2 * static_cast<me_int_t>(_bw_masses.size());
+    }
+}
+
+MLMClustering::MLMClustering(
+    std::vector<ClusteringClass> classes,
+    std::vector<me_int_t> flavor_classes,
+    std::vector<double> external_masses,
+    double cm_energy,
+    JetScaleScheme jet_scale_scheme,
+    ScaleScheme scale_scheme,
+    std::unordered_map<int, int> pdg_color_types,
+    double xqcut,
+    double bw_cutoff,
+    double jet_radius,
+    bool hadronic,
+    int max_jet_flavor,
+    PartonLineScheme parton_line_scheme,
+    AlphasScheme alphas_scheme,
+    bool pdf_reweighting,
+    ClusteringMeasure clustering_measure,
+    bool clustering_mean_pdf_ladder,
+    ClusteringHistory clustering_history
+) :
+    FunctionGenerator(
+        "MLMClustering",
+        mlm_arg_types(external_masses.size() - 2),
+        mlm_return_types(external_masses.size() - 2)
+    ),
+    _external_masses(external_masses),
+    _cm_energy(cm_energy),
+    _jet_scale_scheme(jet_scale_scheme),
+    _scale_scheme(scale_scheme),
+    _parton_line_scheme(parton_line_scheme),
+    _alphas_scheme(alphas_scheme),
+    _pdf_reweighting(pdf_reweighting),
+    _clustering_mean_pdf_ladder(clustering_mean_pdf_ladder),
+    _clustering_measure(clustering_measure),
+    _clustering_history(clustering_history),
+    // a class has no single-diagram weights
+    _diagram_weight(ClusteringDiagramWeight::propagator),
+    _beam_flags(0),
+    _jet_leg_mask(0),
+    _flavor_classes(std::move(flavor_classes)),
+    _xqcut(xqcut),
+    _bw_cutoff(bw_cutoff),
+    _jet_radius(jet_radius),
+    _hadronic(hadronic) {
+    std::size_t n_ext = _external_masses.size();
+    check_external_count(n_ext);
+    if (n_ext < 3 || classes.empty()) {
+        throw std::invalid_argument(
+            "MLM clustering needs three or more external particles and a class"
+        );
+    }
+    if (_flavor_classes.empty()) {
+        _flavor_classes = {0};
+    }
+    for (me_int_t index : _flavor_classes) {
+        if (index < 0 || index >= static_cast<me_int_t>(classes.size())) {
+            throw std::invalid_argument(
+                std::format("flavour class {} out of range", index)
             );
         }
-        if (diagram_states.at(root).size() > 0) {
-            diagram_roots.push_back({diag_index, root});
-        }
-        for (auto& [mask, meta] : lines) {
-            diagram_valid.at(mask).clear();
-            diagram_meta.at(mask) = {};
-        }
     }
-    auto diagram_offsets = append_state_layout(_cluster_state_machine, diagram_states);
-    for (auto [diag_index, root] : diagram_roots) {
-        _diagram_start_states.at(diag_index) = diagram_offsets.at(root);
+
+    std::vector<int> masks;
+    for (std::size_t i = 0; i < n_ext; ++i) {
+        masks.push_back(1 << i);
+    }
+    int full_mask = (1 << n_ext) - 1;
+    std::map<std::pair<double, double>, int> bw_indices;
+    // compiled layout (as if at offset 0) and leg flags -> offset of the copy kept
+    std::map<std::tuple<std::vector<me_int_t>, int, int>, me_int_t> compiled;
+    // the same for the per-diagram histories and their draw table: the union
+    // they fall back to, the per-diagram layout (as if at offset 0) and the
+    // propagators each diagram is weighed with -> offset of the table kept
+    std::map<
+        std::tuple<me_int_t, std::vector<me_int_t>, std::vector<double>>,
+        me_int_t>
+        compiled_tables;
+    std::map<std::pair<double, double>, int> prop_indices;
+    for (auto& cls : classes) {
+        if (cls.external_pdg_ids.size() != n_ext) {
+            throw std::invalid_argument(
+                std::format(
+                    "expected {} external pdg ids, got {}",
+                    n_ext,
+                    cls.external_pdg_ids.size()
+                )
+            );
+        }
+        if (cls.diagrams.empty()) {
+            throw std::invalid_argument("a clustering class needs a diagram");
+        }
+        auto [beam_flags, jet_leg_mask] =
+            leg_flags(cls.external_pdg_ids, n_ext, pdg_color_types, max_jet_flavor);
+
+        nested_vector2<int> valid_diags(1 << n_ext);
+        std::vector<LineMeta> mask_meta(1 << n_ext);
+        std::map<std::pair<int, int>, std::vector<int>> line_pdgs;
+        for (std::size_t leg = 0; leg < n_ext; ++leg) {
+            set_mask_meta(
+                mask_meta,
+                1 << leg,
+                {.mass = _external_masses.at(leg),
+                 .width = 0.,
+                 .pdg_id = cls.external_pdg_ids.at(leg)}
+            );
+        }
+        std::vector<int> all_diags;
+        for (int diag = 0; auto& lines : cls.diagrams) {
+            all_diags.push_back(diag);
+            for (auto& line : lines) {
+                bool initial = (line.mask & 3) != 0;
+                if (line.mask <= 0 || line.mask >= full_mask ||
+                    std::popcount(static_cast<unsigned int>(line.mask)) < 2 ||
+                    (line.mask & 3) == 3) {
+                    throw std::invalid_argument(
+                        std::format("invalid clustering line mask {}", line.mask)
+                    );
+                }
+                // a spacelike line is never resonant
+                LineMeta meta{
+                    .mass = line.mass,
+                    .width = initial ? 0. : line.width,
+                    .pdg_id = line.pdg_id
+                };
+                valid_diags.at(line.mask).push_back(diag);
+                set_mask_meta(mask_meta, line.mask, meta);
+                line_pdgs[{diag, line.mask}].push_back(line.pdg_id);
+            }
+            ++diag;
+        }
+
+        CompileContext ctx{
+            .valid_diags = valid_diags,
+            .mask_meta = mask_meta,
+            .bw_masses = _bw_masses,
+            .bw_widths = _bw_widths,
+            .bw_indices = bw_indices,
+            .pdg_color_types = pdg_color_types,
+            .have_pdg_ids = true,
+            .max_jet_flavor = max_jet_flavor,
+            .beam_pdg = {cls.external_pdg_ids.at(0), cls.external_pdg_ids.at(1)},
+            .absolute_pdgs = _pdf_absolute_pdgs,
+            .line_pdgs = line_pdgs,
+            .has_same_flavor = _has_same_flavor,
+        };
+        nested_vector2<StateItem> states{{}};
+        std::map<StateKey, int> state_map;
+        std::set<int> dead_states;
+        state_map[{masks, all_diags}] = 0;
+        if (n_ext == 3) {
+            append_terminal_items(states.at(0), all_diags);
+        } else {
+            find_clusterings(ctx, masks, all_diags, states, state_map, dead_states, 0);
+        }
+        if (states.at(0).size() == 0) {
+            throw std::logic_error(
+                "MLM clustering found no valid clustering for a class"
+            );
+        }
+
+        std::vector<me_int_t> layout;
+        append_state_layout(layout, states);
+        auto key = std::tuple{std::move(layout), beam_flags, jet_leg_mask};
+        auto [found, inserted] = compiled.try_emplace(
+            key, static_cast<me_int_t>(_cluster_state_machine->size())
+        );
+        if (inserted) {
+            append_state_layout(*_cluster_state_machine, states);
+        }
+        _class_start_states.push_back(found->second);
+        _class_beam_flags.push_back(beam_flags);
+        _class_jet_leg_masks.push_back(jet_leg_mask);
+
+        if (_clustering_history == ClusteringHistory::all_diagrams) {
+            continue;
+        }
+        // One state machine per diagram of the class and the table the kernel
+        // draws one of them from (picks_diagram).
+        DiagramLines diagram_lines;
+        for (std::size_t diag = 0; auto& lines : cls.diagrams) {
+            diagram_lines.push_back({diag, {}});
+            for (auto& line : lines) {
+                bool initial = (line.mask & 3) != 0;
+                diagram_lines.back().second.push_back(
+                    {line.mask,
+                     {.mass = line.mass,
+                      .width = initial ? 0. : line.width,
+                      .pdg_id = line.pdg_id,
+                      .known = true}}
+                );
+            }
+            ++diag;
+        }
+        auto diagram_states = compile_diagram_states(diagram_lines, n_ext, mask_meta, ctx);
+        std::vector<me_int_t> diagram_layout;
+        auto relative = append_state_layout(diagram_layout, diagram_states.states);
+        std::vector<double> weighed;
+        for (auto [diag_index, root] : diagram_states.roots) {
+            weighed.push_back(static_cast<double>(diag_index));
+            weighed.push_back(static_cast<double>(relative.at(root)));
+            for (auto& [mask, meta] : diagram_lines.at(diag_index).second) {
+                weighed.push_back(mask);
+                weighed.push_back(meta.mass);
+                weighed.push_back(meta.width);
+                weighed.push_back(same_flavor_legs(mask, meta.pdg_id, n_ext, mask_meta));
+            }
+        }
+        auto table_key =
+            std::tuple{found->second, std::move(diagram_layout), std::move(weighed)};
+        auto table = compiled_tables.find(table_key);
+        if (table == compiled_tables.end()) {
+            auto offsets =
+                append_state_layout(*_cluster_state_machine, diagram_states.states);
+            std::vector<std::pair<std::size_t, me_int_t>> diagram_roots;
+            for (auto [diag_index, root] : diagram_states.roots) {
+                diagram_roots.push_back({diag_index, offsets.at(root)});
+            }
+            auto offset = append_pick_table(
+                *_cluster_state_machine,
+                found->second,
+                diagram_lines,
+                diagram_roots,
+                n_ext,
+                mask_meta,
+                _prop_masses,
+                _prop_widths,
+                prop_indices
+            );
+            table = compiled_tables.emplace(std::move(table_key), offset).first;
+        }
+        _pick_tables.push_back(table->second);
+    }
+    // where the propagators start in the parameters, once every Breit-Wigner
+    // line of every class is known
+    for (auto& [key, offset] : compiled_tables) {
+        _cluster_state_machine->at(offset + 2) =
+            mlm_param_bw + 2 * static_cast<me_int_t>(_bw_masses.size());
+    }
+    // the flags of the topology constructor's single class
+    _beam_flags = _class_beam_flags.at(_flavor_classes.at(0));
+    _jet_leg_mask = _class_jet_leg_masks.at(_flavor_classes.at(0));
+}
+
+void MLMClustering::initialize_globals(ContextPtr context) const {
+    if (_global_name.empty()) {
+        throw std::logic_error("the MLM clustering has no global name");
+    }
+    auto& machine = *_cluster_state_machine;
+    // the subprocess may be set up again in the same context
+    if (context->global_exists(_global_name)) {
+        context->delete_global(_global_name);
+    }
+    auto global =
+        context->define_global(_global_name, DataType::dt_int32, {machine.size()});
+    Tensor host = context->device() == cpu_device()
+        ? global
+        : Tensor(DataType::dt_int32, {1, machine.size()});
+    auto view = host.view<me_int_t, 2>();
+    for (std::size_t i = 0; i < machine.size(); ++i) {
+        view[0][i] = machine[i];
+    }
+    if (context->device() != cpu_device()) {
+        global.copy_from(host);
     }
 }
 
 NamedVector<Value> MLMClustering::build_function_impl(
     FunctionBuilder& fb, const NamedVector<Value>& args
 ) const {
-    auto start_state =
-        fb.full({static_cast<me_int_t>(0), fb.batch_size({args.at(0)})});
-    return build_kernel(fb, args.at(0), start_state, 0, Value(), {});
+    auto start_state = fb.full({static_cast<me_int_t>(0), fb.batch_size({args.at(0)})});
+    return build_kernel(fb, args.at(0), start_state, 0, Value(), {}, picks_diagram());
 }
 
 NamedVector<Value> MLMClustering::build_with_flavors(
@@ -1023,7 +1466,9 @@ NamedVector<Value> MLMClustering::build_with_flavors(
     const std::vector<me_int_t>& leg_flavors
 ) const {
     auto start_state = fb.full({static_cast<me_int_t>(0), fb.batch_size({momenta})});
-    return build_kernel(fb, momenta, start_state, 0, flavor_index, leg_flavors);
+    return build_kernel(
+        fb, momenta, start_state, 0, flavor_index, leg_flavors, picks_diagram()
+    );
 }
 
 NamedVector<Value> MLMClustering::build_along_diagram(
@@ -1059,7 +1504,8 @@ NamedVector<Value> MLMClustering::build_from_start_state(
         start_state,
         static_cast<me_int_t>(_clustering_history),
         flavor_index,
-        leg_flavors
+        leg_flavors,
+        false
     );
 }
 
@@ -1069,10 +1515,41 @@ NamedVector<Value> MLMClustering::build_kernel(
     Value start_state,
     me_int_t history_mode,
     Value flavor_index,
-    const std::vector<me_int_t>& leg_flavors
+    const std::vector<me_int_t>& leg_flavors,
+    bool draw_diagram
 ) const {
     std::array<Value, 17> mlm_out;
-    Value random = fb.squeeze(fb.random(fb.batch_size({momenta}), 1));
+    auto batch_size = fb.batch_size({momenta});
+    Value state_machine = _global_name.empty()
+        ? Value(*_cluster_state_machine)
+        : fb.global(
+              _global_name,
+              DataType::dt_int32,
+              {static_cast<int>(_cluster_state_machine->size())}
+          );
+    Value random = fb.squeeze(fb.random(batch_size, 1));
+    // With draw_diagram the walk starts at the draw table of the class, which
+    // names the history over every diagram to fall back to.
+    if (draw_diagram) {
+        history_mode = static_cast<me_int_t>(_clustering_history);
+    }
+    Value beam_flags, jet_leg_mask;
+    if (_class_start_states.empty()) {
+        if (draw_diagram) {
+            start_state = fb.full({_pick_tables.at(0), batch_size});
+        }
+        beam_flags = fb.full({static_cast<me_int_t>(_beam_flags), batch_size});
+        jet_leg_mask = fb.full({static_cast<me_int_t>(_jet_leg_mask), batch_size});
+    } else {
+        // before the flavour is known, the class of the first flavour
+        Value cls = flavor_index
+            ? fb.gather_int(flavor_index, _flavor_classes)
+            : fb.full({_flavor_classes.at(0), batch_size});
+        start_state =
+            fb.gather_int(cls, draw_diagram ? _pick_tables : _class_start_states);
+        beam_flags = fb.gather_int(cls, _class_beam_flags);
+        jet_leg_mask = fb.gather_int(cls, _class_jet_leg_masks);
+    }
     // Without the flavours of the event a single row of zeros, which leaves
     // every clustering allowed: the history over the union of all diagrams.
     if (!flavor_index || leg_flavors.empty()) {
@@ -1081,63 +1558,41 @@ NamedVector<Value> MLMClustering::build_kernel(
     std::vector<me_int_t> flavor_table = leg_flavors.empty()
         ? std::vector<me_int_t>(_external_masses.size(), 0)
         : leg_flavors;
-    if (_hadronic) {
-        mlm_out = fb.mlm_clustering_hadronic(
-            momenta,
-            random,
-            start_state,
-            _cluster_state_machine,
-            _external_masses,
-            _bw_masses,
-            _bw_widths,
-            _bw_cutoff,
-            _jet_radius,
-            _cm_energy,
-            static_cast<me_int_t>(_jet_scale_scheme),
-            _xqcut,
-            static_cast<me_int_t>(_scale_scheme),
-            static_cast<me_int_t>(_beam_flags),
-            static_cast<me_int_t>(_jet_leg_mask),
-            static_cast<me_int_t>(_parton_line_scheme),
-            static_cast<me_int_t>(_alphas_scheme),
-            // 2: the ladder under clustering_mean too (see the kernel)
-            static_cast<me_int_t>(
-                _pdf_reweighting ? (_clustering_mean_pdf_ladder ? 2 : 1) : 0
-            ),
-            static_cast<me_int_t>(_clustering_measure),
-            history_mode,
-            flavor_index,
-            flavor_table
-        );
-    } else {
-        mlm_out = fb.mlm_clustering_leptonic(
-            momenta,
-            random,
-            start_state,
-            _cluster_state_machine,
-            _external_masses,
-            _bw_masses,
-            _bw_widths,
-            _bw_cutoff,
-            _jet_radius,
-            _cm_energy,
-            static_cast<me_int_t>(_jet_scale_scheme),
-            _xqcut,
-            static_cast<me_int_t>(_scale_scheme),
-            static_cast<me_int_t>(_beam_flags),
-            static_cast<me_int_t>(_jet_leg_mask),
-            static_cast<me_int_t>(_parton_line_scheme),
-            static_cast<me_int_t>(_alphas_scheme),
-            // 2: the ladder under clustering_mean too (see the kernel)
-            static_cast<me_int_t>(
-                _pdf_reweighting ? (_clustering_mean_pdf_ladder ? 2 : 1) : 0
-            ),
-            static_cast<me_int_t>(_clustering_measure),
-            history_mode,
-            flavor_index,
-            flavor_table
-        );
+    // the layouts of MLM_SHIFT_* and MLM_PARAM_* in kernels/mlm.hpp
+    me_int_t flags = static_cast<me_int_t>(_jet_scale_scheme) << 0 |
+        static_cast<me_int_t>(_scale_scheme) << 2 |
+        static_cast<me_int_t>(_parton_line_scheme) << 4 |
+        static_cast<me_int_t>(_alphas_scheme) << 6 |
+        // 2: the ladder under clustering_mean too (see the kernel)
+        (_pdf_reweighting ? (_clustering_mean_pdf_ladder ? 2 : 1) : 0) << 8 |
+        static_cast<me_int_t>(_clustering_measure) << 10 | history_mode << 12 |
+        static_cast<me_int_t>(_hadronic) << 14 |
+        static_cast<me_int_t>(draw_diagram) << 16;
+    std::vector<double> parameters{_bw_cutoff, _jet_radius, _cm_energy, _xqcut};
+    for (auto [mass, width] : zip(_bw_masses, _bw_widths)) {
+        parameters.push_back(mass);
+        parameters.push_back(width);
     }
+    // the propagators the draw weighs, where its table says they start
+    if (draw_diagram) {
+        for (auto [mass, width] : zip(_prop_masses, _prop_widths)) {
+            parameters.push_back(mass);
+            parameters.push_back(width);
+        }
+    }
+    mlm_out = fb.mlm_clustering(
+        momenta,
+        random,
+        start_state,
+        state_machine,
+        _external_masses,
+        parameters,
+        flags,
+        beam_flags,
+        jet_leg_mask,
+        flavor_index,
+        flavor_table
+    );
     return {return_types().keys(), {mlm_out.begin(), mlm_out.end()}};
 }
 

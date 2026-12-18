@@ -19,7 +19,6 @@ import glob
 import logging
 import math
 import os
-import pydoc
 import re
 import subprocess
 import time
@@ -31,6 +30,7 @@ import madgraph.various.misc as misc
 import madgraph.various.process_checks as process_checks
 import madgraph.various.banner as banner_mod
 import madgraph.interface.extended_cmd as extended_cmd
+from madgraph import MadGraph5Error
 import sys
 
 #from madgraph import MG4DIR, MG5DIR, MadGraph5Error
@@ -594,12 +594,12 @@ class SALauncher(ExtLauncher):
 class FKSSALauncher(ExtLauncher):
     """Launch the FKS Born building-block standalone check ('check_fks').
 
-    Produced by 'output standalone_fortran --fks'. ExtLauncher.run() first offers to
-    edit the param_card (bypassed with -f); launch_program() then compiles the
+    Produced by 'output standalone_fortran --fks'. ExtLauncher.run() first
+    offers to edit the param_card (bypassed with -f); launch_program() compiles
     Source libraries, builds 'check_fks' in every born subprocess directory and
-    runs it, echoing the Born, spin-correlated Born and color/charge-linked
-    Borns for one phase-space point. The --energy / --timings / --nb_run
-    options are honoured.
+    runs it, echoing the momenta, Born, spin-correlated Born and
+    color/charge-linked Borns. The --energy, --points, --seed, --flavor,
+    --timings and --nb_run options are honoured.
 
     For an output made with '--limits', it then also builds and runs the
     aMC@NLO soft/collinear limit test (test_soft_col_limits) in every born
@@ -615,6 +615,21 @@ class FKSSALauncher(ExtLauncher):
     def __init__(self, cmd_int, running_dir, **options):
         """initialize the FKS standalone version"""
         ExtLauncher.__init__(self, cmd_int, running_dir, './Cards', **options)
+        self.points = int(getattr(self, 'points', 1))
+        self.timings = int(getattr(self, 'timings', 0))
+        self.nb_run = int(getattr(self, 'nb_run', 1))
+        self.flavor = int(getattr(self, 'flavor', 0))
+        self.seed_ij, self.seed_kl = self._parse_seed(
+            getattr(self, 'seed', '1802,9373'))
+        if self.points < 1:
+            raise MadGraph5Error('--points must be a positive integer')
+        if self.timings < 0:
+            raise MadGraph5Error('--timings must be non-negative')
+        if self.flavor < 0:
+            raise MadGraph5Error('--flavor must be a non-negative integer')
+        if self.timings and self.nb_run < 1:
+            raise MadGraph5Error(
+                '--nb_run must be positive when --timings is enabled')
         self.with_limits = os.path.isfile(
             pjoin(running_dir, 'SubProcesses', 'check_sa_fks_limits'))
         self.cards = ['param_card.dat']
@@ -625,6 +640,7 @@ class FKSSALauncher(ExtLauncher):
     def launch_program(self):
         """compile and run check_fks in each born subprocess directory."""
         me_dir = self.running_dir
+        self._set_nlo_real_backend(me_dir)
         logger.info(
             'Compiling Source libraries for the FKS standalone check...')
         misc.compile(cwd=pjoin(me_dir, 'Source'))
@@ -634,29 +650,41 @@ class FKSSALauncher(ExtLauncher):
                            if p.startswith('P') and os.path.isfile(
                                pjoin(sub_path, p, 'check_sa_fks.f')))
         if not born_dirs:
-            logger.error(
+            raise MadGraph5Error(
                 'No FKS standalone born directory found in %s' % sub_path)
-            return
 
         energy = float(getattr(self, 'energy', 0) or 0)
-        timings = int(getattr(self, 'timings', 0) or 0)
-        nb_run = int(getattr(self, 'nb_run', 1) or 1)
 
         for born_path in born_dirs:
             pdir = os.path.basename(born_path)
             logger.info('Building check_fks in %s ...' % pdir)
             misc.compile(['check_fks'], cwd=born_path)
             logger.info('==== %s ====' % pdir)
-            # print the building-block values once (honouring --energy)
-            output = subprocess.Popen(
-                ['./check_fks', self._energy_arg(energy)],
+            # Print each scientific point once. Timing repetitions are run in
+            # separate processes below, with one point and the same seed.
+            process = subprocess.Popen(
+                ['./check_fks'] + self._driver_args(
+                    energy, 1, self.points, self.seed_ij, self.seed_kl,
+                    self.flavor),
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                cwd=born_path).communicate()[0]
+                cwd=born_path)
+            output = process.communicate()[0]
             if isinstance(output, bytes):
                 output = output.decode('utf-8', errors='replace')
             logger.info(output)
-            if timings > 0:
-                self._run_with_timings(born_path, energy, timings, nb_run)
+            if process.returncode:
+                raise MadGraph5Error(
+                    'check_fks failed in %s with status %d' %
+                    (pdir, process.returncode))
+            point_count = len(re.findall(r'^POINT\s+\d+\s*$', output,
+                                         re.MULTILINE))
+            if point_count != self.points:
+                raise MadGraph5Error(
+                    'check_fks in %s produced %d of %d requested points' %
+                    (pdir, point_count, self.points))
+            if self.timings > 0:
+                self._run_with_timings(born_path, energy, self.timings,
+                                       self.nb_run, self.flavor)
 
         if self.with_limits:
             failed = [os.path.basename(p) for p in born_dirs
@@ -668,10 +696,28 @@ class FKSSALauncher(ExtLauncher):
                        and glob.glob(pjoin(p, 'V*'))
                        and not self._run_poles(p)]
             if failed:
-                from madgraph import MadGraph5Error
                 raise MadGraph5Error('Soft/collinear limit or pole test FAILED '
                     'in %s (see test_ME*.log / check_poles*.log there)'
                     % ', '.join(sorted(set(failed))))
+
+    @staticmethod
+    def _set_nlo_real_backend(me_dir):
+        """For an output made with --me_exporter=mg7, compile the run_card
+        nlo_real_backend into the real-emission wrapper, as the aMC@NLO run
+        interface does. The run_card is the only source of the backend."""
+        if not misc.glob(pjoin(me_dir, 'SubProcesses', 'P*',
+                               'nlo_real_offload.mk')):
+            return
+        run_card_path = pjoin(me_dir, 'Cards', 'run_card.dat')
+        backend = 'fortran'
+        if os.path.isfile(run_card_path):
+            backend = banner_mod.RunCardNLO(run_card_path)['nlo_real_backend']
+        import madgraph.interface.common_run_interface as common_run_interface
+        common_run_interface.CommonRunCmd.update_make_opts_full(
+            pjoin(me_dir, 'Source', 'make_opts'),
+            {'NLO_REAL_RUNTIME_BACKEND': backend})
+        logger.info('NLO real-emission backend (run_card nlo_real_backend): '
+                    '%s' % backend)
 
     def mc_limits_input(self):
         """the input of test_soft_col_limits for the MC counterterms
@@ -689,9 +735,11 @@ class FKSSALauncher(ExtLauncher):
             fsock.write(input or self.limits_input)
         with open(pjoin(born_path, 'test_ME_input.txt')) as stdin, \
                 open(log, 'w') as stdout:
-            misc.call(['./test_soft_col_limits'], cwd=born_path, stdin=stdin,
-                      stdout=stdout, stderr=subprocess.STDOUT)
-        return open(log, errors='replace').read()
+            returncode = misc.call(
+                ['./test_soft_col_limits'], cwd=born_path, stdin=stdin,
+                stdout=stdout, stderr=subprocess.STDOUT)
+        with open(log, errors='replace') as fsock:
+            return returncode, fsock.read()
 
     @staticmethod
     def density_basis(n_comb):
@@ -777,10 +825,16 @@ class FKSSALauncher(ExtLauncher):
             def run_one(label):
                 log = pjoin(born_path, '%s%s.log'
                             % (test, '_' + label if label else ''))
-                content = self._run_limits_once(born_path, log, input)
+                returncode, content = self._run_limits_once(born_path, log,
+                                                            input)
+                what = label or 'helicity sum'
+                if returncode:
+                    logger.error('%s %s: test_soft_col_limits (%s '
+                        'counterterms) exited with status %d; see %s'
+                        % (pdir, what, name, returncode, log))
+                    return False
                 npass = content.count('PASSED')
                 nfail = content.count('FAILED')
-                what = label or 'helicity sum'
                 if nfail or not npass:
                     logger.error('%s %s: soft/collinear limit test (%s '
                         'counterterms) FAILED (%d passed, %d failed), see %s'
@@ -842,15 +896,19 @@ class FKSSALauncher(ExtLauncher):
         logger.info('Building test_soft_col_limits in %s ...' % pdir)
         misc.compile(['test_soft_col_limits'], cwd=born_path)
         log = pjoin(born_path, 'test_ME.log')
-        content = self._run_limits_once(born_path, log)
+        returncode, content = self._run_limits_once(born_path, log)
+        if returncode:
+            logger.error('%s: test_soft_col_limits exited with status %d; '
+                         'see %s' % (pdir, returncode, log))
+            return False
         if 'incoming j_fks, but fixed shat' in content:
             # an initial-state FKS parton needs a varying momentum fraction,
             # i.e. PDF beams; for incoming leptons ([QED]) that means lepton
             # densities, which the default run_card does not set up
-            logger.warning('%s: soft/collinear limit test NOT RUN: an FKS '
+            logger.error('%s: soft/collinear limit test NOT RUN: an FKS '
                 'parton is in the initial state, which needs PDF beams '
                 '(set lpp1/lpp2 in Cards/run_card.dat). See %s' % (pdir, log))
-            return True
+            return False
         npass, nfail = content.count('PASSED'), content.count('FAILED')
         if nfail or not npass:
             logger.error('%s: soft/collinear limit test FAILED '
@@ -868,15 +926,42 @@ class FKSSALauncher(ExtLauncher):
         """command-line sqrt(s) for check_fks; '0' means built-in default."""
         return ('%.16g' % energy) if energy and energy > 0 else '0'
 
-    def _run_with_timings(self, born_path, energy, nb_try, nb_run):
+    @staticmethod
+    def _parse_seed(seed):
+        """Return a validated RANMAR (IJ, KL) seed pair."""
+        try:
+            parts = str(seed).split(',')
+            if len(parts) != 2:
+                raise ValueError
+            ij, kl = (int(part.strip()) for part in parts)
+        except (TypeError, ValueError):
+            raise MadGraph5Error(
+                '--seed must have the form IJ,KL (for example 1802,9373)')
+        if not 0 <= ij <= 31328 or not 0 <= kl <= 30081:
+            raise MadGraph5Error(
+                '--seed requires 0 <= IJ <= 31328 and 0 <= KL <= 30081')
+        return ij, kl
+
+    @classmethod
+    def _driver_args(cls, energy, ncalls, points, seed_ij, seed_kl, flavor=0):
+        """Build the positional check_fks arguments used behind the CLI."""
+        return [cls._energy_arg(energy), str(ncalls), str(points),
+                str(seed_ij), str(seed_kl), str(flavor)]
+
+    def _run_with_timings(self, born_path, energy, nb_try, nb_run, flavor=0):
         """time nb_try Born re-evaluations, averaged over nb_run repetitions."""
         run_times = []
         for _ in range(nb_run):
             t0 = time.time()
-            subprocess.call(
-                ['./check_fks', self._energy_arg(energy), str(nb_try)],
+            returncode = subprocess.call(
+                ['./check_fks'] + self._driver_args(
+                    energy, nb_try, 1, self.seed_ij, self.seed_kl, flavor),
                 cwd=born_path, stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL)
+            if returncode:
+                raise MadGraph5Error(
+                    'timed check_fks failed in %s with status %d' %
+                    (os.path.basename(born_path), returncode))
             run_times.append(time.time() - t0)
         avg = sum(run_times) / len(run_times)
         if len(run_times) > 1:
@@ -1133,10 +1218,9 @@ class aMCatNLOLauncher(ExtLauncher):
             usecmd = run_int.aMCatNLOCmd(me_dir=self.running_dir, options = self.cmd_int.options)
         
         #Check if some configuration were overwritten by a command. If so use it    
-        set_cmd = [l for l in self.cmd_int.history if l.strip().startswith('set')
-                   # an answer to an earlier launch's question is not a
-                   # setting of this prompt (extended_cmd.QuestionAnswer)
-                   and not extended_cmd.is_question_answer(l)]
+        # neither an answer to an earlier launch's question (not a setting of
+        # this prompt) nor a generation-time option the run rejects
+        set_cmd = extended_cmd.set_lines_for_run(self.cmd_int.history)
         all_options = list(usecmd.options_configuration.keys()) +  list(usecmd.options_madgraph.keys()) + list(usecmd.options_madevent.keys())
         for line in set_cmd:
             arg = line.split()
@@ -1246,10 +1330,9 @@ class MELauncher(ExtLauncher):
                 usecmd = ME.MadEventCmd(me_dir=self.running_dir, options=self.options, force_run=True)
                 usecmd.pass_in_web_mode()
             #Check if some configuration were overwritten by a command. If so use it    
-            set_cmd = [l for l in self.cmd_int.history if l.strip().startswith('set')
-                       # an answer to an earlier launch's question is not a
-                       # setting of this prompt (extended_cmd.QuestionAnswer)
-                       and not extended_cmd.is_question_answer(l)]
+            # neither an answer to an earlier launch's question (not a setting
+            # of this prompt) nor a generation-time option the run rejects
+            set_cmd = extended_cmd.set_lines_for_run(self.cmd_int.history)
             all_options = list(usecmd.options_configuration.keys()) +  list(usecmd.options_madgraph.keys()) + list(usecmd.options_madevent.keys())
             for line in set_cmd:
                 arg = line.split()
@@ -1311,105 +1394,6 @@ class MELauncher(ExtLauncher):
             logger.info('more information in %s' 
                                      % os.path.join(self.running_dir, 'index.html'))
                 
-
-class Pythia8Launcher(ExtLauncher):
-    """A class to launch Pythia8 run"""
-    
-    def __init__(self, running_dir, cmd_int, **option):
-        """ initialize launching Pythia 8"""
-
-        running_dir = os.path.join(running_dir, 'examples')
-        ExtLauncher.__init__(self, cmd_int, running_dir, '.', **option)
-        self.cards = []
-    
-    def prepare_run(self):
-        """ ask for pythia-pgs/delphes run """
-
-        # Find all main_model_process.cc files
-        date_file_list = []
-        for file in misc.glob('main_*_*.cc', self.running_dir):
-            # retrieves the stats for the current file as a tuple
-            # (mode, ino, dev, nlink, uid, gid, size, atime, mtime, ctime)
-            # the tuple element mtime at index 8 is the last-modified-date
-            stats = os.stat(file)
-            # create tuple (year yyyy, month(1-12), day(1-31), hour(0-23), minute(0-59), second(0-59),
-            # weekday(0-6, 0 is monday), Julian day(1-366), daylight flag(-1,0 or 1)) from seconds since epoch
-            # note:  this tuple can be sorted properly by date and time
-            lastmod_date = time.localtime(stats[8])
-            date_file_list.append((lastmod_date, os.path.split(file)[-1]))
-
-        if not date_file_list:
-            raise MadGraph5Error('No Pythia output found')
-        # Sort files according to date with newest first
-        date_file_list.sort()
-        date_file_list.reverse()
-        files = [d[1] for d in date_file_list]
-        
-        answer = ''
-        answer = self.ask('Select a main file to run:', files[0], files)
-
-        self.cards.append(answer)
-    
-        self.executable = self.cards[-1].replace(".cc","")
-
-        # Assign a valid run name if not put in options
-        if self.name == '':
-            for i in range(1000):
-                path = os.path.join(self.running_dir, '',
-                                    '%s_%02i.log' % (self.executable, i))
-                if not os.path.exists(path):
-                    self.name = '%s_%02i.log' % (self.executable, i)
-                    break
-        
-        if self.name == '':
-            raise MadGraph5Error('too many runs in this directory')
-
-        # Find all exported models
-        models = misc.glob("Processes_*", pjoin(self.running_dir,os.path.pardir))
-        models = [os.path.split(m)[-1].replace("Processes_","") for m in models]
-        # Extract model name from executable
-        models.sort(key=len)
-        models.reverse()
-        model_dir = ""
-        for model in models:
-            if self.executable.replace("main_", "").startswith(model):
-                model_dir = "Processes_%s" % model
-                break
-        if model_dir:
-            self.model = model
-            self.model_dir = os.path.realpath(os.path.join(self.running_dir,
-                                                           os.path.pardir,
-                                                           model_dir))
-            self.cards.append(os.path.join(self.model_dir,
-                                           "param_card_%s.dat" % model))
-        
-    def launch_program(self):
-        """launch the main program"""
-
-        # Make pythia8
-        print("Running make for pythia8 directory")
-        if self.model_dir:
-            print("Running make in %s" % self.model_dir)
-            misc.compile(cwd=self.model_dir, mode='cpp')
-        # Finally run make for executable
-        makefile = self.executable.replace("main_","Makefile_")
-        print("Running make with %s" % makefile)
-        misc.compile(arg=['-f', makefile], cwd=self.running_dir, mode='cpp')
-        
-        print("Running " + self.executable)
-        
-        output = open(os.path.join(self.running_dir, self.name), 'w')
-        if not self.executable.startswith('./'):
-            self.executable = os.path.join(".", self.executable)
-        subprocess.call([self.executable], stdout = output, stderr = output,
-                        cwd=self.running_dir)
-        
-        # Display the cross-section to the screen
-        path = os.path.join(self.running_dir, self.name) 
-        pydoc.pager(open(path).read())
-
-        print("Output of the run is found at " + \
-              os.path.realpath(os.path.join(self.running_dir, self.name)))
 
 # old compatibility shortcut
 open_file = misc.open_file

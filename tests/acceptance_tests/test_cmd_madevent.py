@@ -32,6 +32,7 @@ import madgraph
 
 logger = logging.getLogger('test_cmd')
 
+import tests
 import tests.unit_tests.iolibs.test_file_writers as test_file_writers
 
 import madgraph.interface.master_interface as MGCmd
@@ -78,30 +79,40 @@ def _mg7_datadir_or_skip(test):
     """Return a usable LHAPDF data dir for mg7 runs, or skipTest (on *test*) if
     the mg7 runtime stack (madspace + LHAPDF + the run_card.toml default PDF) is
     not available."""
-    import glob
-    try:
-        import madspace
-        has_mg7 = hasattr(madspace, 'ChannelEventGenerator')
-    except ImportError:
-        has_mg7 = False
-    datadir = os.environ.get('LHAPDF_DATA_PATH')
+    madspace = tests.import_madspace()
+    if not hasattr(madspace, 'ChannelEventGenerator'):
+        test.skipTest('mg7 runtime stack (madspace) unavailable')
+    datadir = tests.lhapdf_data_path('NNPDF40_lo_as_01180')
     if not datadir:
-        mg = MGCmd.MasterCmd()
-        lhapdf = mg.options['lhapdf']
-        if not lhapdf:
-            lhapdf = 'lhapdf-config'
-        try:
-            datadir = subprocess.check_output(
-            [lhapdf, '--datadir']).decode().strip()
-        except Exception:
-            datadir = None 
-        
-    misc.sprint(datadir)
-    if not has_mg7 or not datadir or not os.path.isdir(datadir):
-        test.skipTest('mg7 runtime stack (madspace + LHAPDF data) unavailable')
-    if not glob.glob(pjoin(datadir, 'NNPDF40_lo_as_01180*')):
-        test.skipTest('NNPDF40_lo_as_01180 PDF set not available')
+        test.skipTest('NNPDF40_lo_as_01180 LHAPDF data not found (set the '
+                      'lhapdf option or $LHAPDF_DATA_PATH)')
     return datadir
+
+
+def _set_toml_key(text, section, key, value):
+    """`text` (a run_card.toml) with `key` of the table `[section]` set to
+    `value`, whatever it was; the same key of any other table (the `enable`
+    of [vegas] next to the one of [systematics]) is left alone. A regex
+    spanning from the section header to the next `key = ...` would not stop
+    at the end of the table. A key missing from the card (in a hidden option
+    group) is added to its table, which is created if needed."""
+    lines, current, found = text.split('\n'), None, False
+    for i, line in enumerate(lines):
+        header = re.match(r'^\s*\[+\s*([^\]]+?)\s*\]+\s*(#.*)?$', line)
+        if header:
+            current = header.group(1)
+        elif current == section and \
+                re.match(r'^\s*%s\s*=' % re.escape(key), line):
+            lines[i] = '%s = %s' % (key, value)
+            found = True
+    text = '\n'.join(lines)
+    if found:
+        return text
+    line = '%s = %s' % (key, value)
+    header = re.search(r'(?m)^\[%s\][ \t]*\n' % re.escape(section), text)
+    if header:
+        return text[:header.end()] + line + '\n' + text[header.end():]
+    return text.rstrip('\n') + '\n\n[%s]\n%s\n' % (section, line)
 
 
 def _run_mg7_xsec(test, setup_cmds, run_dir, datadir):
@@ -133,12 +144,10 @@ def _run_mg7_xsec(test, setup_cmds, run_dir, datadir):
     t = t.replace('fixed_ren_scale = true', 'fixed_ren_scale = false')
     t = t.replace('fixed_fact_scale = true', 'fixed_fact_scale = false')
     t = re.sub(r'events = \d+', 'events = 50000', t)
-    # Switch both systematics paths off: [postprocessing] systematics (the
-    # legacy systematics.py pass) and the native [systematics] enable, which
-    # defaults to true and is the one that actually costs the time here. The
-    # cross-section these callers read does not depend on either.
-    t = re.sub(r'^systematics = true$', 'systematics = false', t, flags=re.M)
-    t = re.sub(r'(?ms)^(\[systematics\].*?^enable = )true$', r'\1false', t)
+    # Switch the systematics off: [systematics] enable defaults to true and
+    # costs the time here; the cross-section these callers read does not
+    # depend on it.
+    t = _set_toml_key(t, 'systematics', 'enable', 'false')
     open(toml, 'w').write(t)
     env = dict(os.environ)
     env['LHAPDF_DATA_PATH'] = datadir
@@ -170,19 +179,30 @@ _MG7_DEFAULT_CARDS = {
 
 def _mg7_tool_or_skip(test, cmd, *option_keys):
     """skipTest unless every configured tool path in *option_keys* (e.g.
-    'pythia8_path', 'delphes_path', 'rivet_path') is available; otherwise the
-    post-processing driver would silently skip the tool and the output-file
-    assertions would fail for an unrelated (missing-tool) reason."""
+    'pythia8_path', 'delphes_path', 'rivet_path', or 'fastjet' for the
+    fastjet-config executable) is available; otherwise the post-processing
+    driver would skip or fail on the tool and the output-file assertions would
+    fail for an unrelated (missing-tool) reason. Used by the madevent
+    post-processing tests too."""
     for key in option_keys:
         path = cmd.options.get(key)
+        if path and key == 'fastjet':
+            # fastjet-config may be given by name and found on the PATH
+            path = misc.which(path) or path
         if not path or path in ('None', 'NA') or not os.path.exists(path):
-            test.skipTest('mg7 post-processing tool %s not configured (%s)'
+            test.skipTest('post-processing tool %s not configured (%s)'
                           % (key, path))
+
+
+# Rivet runs need rivet, yoda and a full fastjet (fastjet-config) next to the
+# Pythia8 shower; contur adds its own installation on top.
+_RIVET_TOOLS = ('pythia8_path', 'rivet_path', 'yoda_path', 'fastjet')
 
 
 def _run_mg7_postproc(test, setup_cmds, run_dir, datadir, switch_lines=None,
                       toml_edits=None, precopy_cards=None, extra_cards=None,
-                      events=100, require_tools=(), timeout=1800):
+                      events=100, require_tools=(), timeout=1800,
+                      tolerated_crashes=()):
     """Drive an mg7 post-processing chain through the command interface.
 
     Runs *setup_cmds* (MG5 lines ending with the ``generate``) + ``output mg7
@@ -199,8 +219,12 @@ def _run_mg7_postproc(test, setup_cmds, run_dir, datadir, switch_lines=None,
 
     Returns the run directory (``Events/run_01``). Assertions/skips are made on
     *test*; the run self-skips when the mg7 runtime stack or a *require_tools*
-    program is unavailable.
+    program is unavailable. A tool failure (a ``*_crash.log`` in the run) fails
+    the test, unless its name matches one of the *tolerated_crashes* patterns:
+    the tools' output is otherwise easy to mistake for a success (a glob on
+    ``*delphes*`` matched ``Delphes_crash.log``).
     """
+    import fnmatch
     import glob
     if os.path.isdir(run_dir):
         shutil.rmtree(run_dir)
@@ -234,8 +258,9 @@ def _run_mg7_postproc(test, setup_cmds, run_dir, datadir, switch_lines=None,
     t = t.replace('fixed_ren_scale = true', 'fixed_ren_scale = false')
     t = t.replace('fixed_fact_scale = true', 'fixed_fact_scale = false')
     t = re.sub(r'events = \d+', 'events = %d' % events, t)
-    for pat, repl in (toml_edits or []):
-        t = re.sub(pat, repl, t)
+    for edit in (toml_edits or []):
+        # a (pattern, replacement) pair, or a function of the card text
+        t = edit(t) if callable(edit) else re.sub(edit[0], edit[1], t)
     open(toml, 'w').write(t)
 
     env = dict(os.environ)
@@ -243,7 +268,9 @@ def _run_mg7_postproc(test, setup_cmds, run_dir, datadir, switch_lines=None,
     log = pjoin(run_dir, 'mg7_postproc.log')
     if switch_lines:
         stdin_text = '\n'.join(list(switch_lines) + ['done']) + '\n'
-        args = [sys.executable, pjoin(run_dir, 'bin', 'generate_events')]
+        # the switches are answered through stdin on purpose
+        args = [sys.executable, pjoin(run_dir, 'bin', 'generate_events'),
+                '--allow-stdin']
     else:
         stdin_text = None
         args = [sys.executable, pjoin(run_dir, 'bin', 'generate_events'), '-f']
@@ -254,17 +281,24 @@ def _run_mg7_postproc(test, setup_cmds, run_dir, datadir, switch_lines=None,
     # Surface any per-tool *_crash.log written by run_selected_tools when a
     # post-processing tool fails *without* failing generate_events (rc stays 0),
     # so a silently-swallowed tool failure is visible in CI.
+    crashes = []
     for cl in sorted(glob.glob(pjoin(run_dir, '**', '*_crash.log'), recursive=True)):
         try:
             print('\n----- %s -----\n%s' % (cl, open(cl).read()),
                   file=sys.stderr, flush=True)
         except Exception:
             pass
+        if not any(fnmatch.fnmatch(os.path.basename(cl), pattern)
+                   for pattern in tolerated_crashes):
+            crashes.append(cl)
     if proc.returncode != 0:
         # surface the generate_events output (the log lives in a tmp dir that CI
         # does not upload) so the real crash is visible in the test failure.
         test.fail('mg7 generate_events failed (rc=%s)\n%s'
                   % (proc.returncode, _mg7_postproc_report(run_dir)))
+    if crashes:
+        test.fail('mg7 post-processing tool(s) failed: %s\n%s'
+                  % (', '.join(crashes), _mg7_postproc_report(run_dir)))
     runs = sorted(glob.glob(pjoin(run_dir, 'Events', 'run_*')))
     test.assertTrue(runs, 'no mg7 run directory under %s' % run_dir)
     return runs[0]
@@ -496,6 +530,97 @@ class TestMECmdShell(unittest.TestCase):
                         4 * stat_err,
                         'biased %s +- %s vs unbiased %s' % (biased_events.cross,
                                                 stat_err, unbiased_events.cross))
+
+    def get_smin(self, processes, cuts):
+        """generate the processes, run a survey with the given run_card
+        values and return {process number: set of smin (Define smin to)}"""
+
+        try:
+            shutil.rmtree(self.run_dir)
+        except Exception:
+            pass
+        interface = MGCmd.MasterCmd()
+        interface.no_notification()
+        interface.run_cmd('import model sm')
+        interface.run_cmd('generate %s' % processes[0])
+        for proc in processes[1:]:
+            interface.run_cmd('add process %s' % proc)
+        interface.onecmd('output madevent %s -f' % self.run_dir)
+
+        run_card = banner.RunCardLO(pjoin(self.run_dir, 'Cards', 'run_card.dat'))
+        # no MLM matching (it resets ptj): exact values are checked
+        for name, value in [('nevents', 100), ('use_syst', False),
+                            ('ickkw', 0), ('xqcut', 0)] + cuts:
+            run_card.set(name, value, user=True)
+        run_card.write(pjoin(self.run_dir, 'Cards', 'run_card.dat'))
+
+        self.cmd_line = MECmd.MadEventCmdShell(me_dir=self.run_dir)
+        self.cmd_line.no_notification()
+        self.do('survey -f')
+
+        smin = {}
+        for pdir in os.listdir(pjoin(self.run_dir, 'SubProcesses')):
+            if not pdir.startswith('P'):
+                continue
+            iproc = int(pdir[1:pdir.index('_')])
+            for root, _, files_in in os.walk(pjoin(self.run_dir, 'SubProcesses', pdir)):
+                for name in files_in:
+                    if not name.endswith('.log'):
+                        continue
+                    with open(pjoin(root, name)) as fsock:
+                        for line in fsock:
+                            if 'Define smin to' in line:
+                                smin.setdefault(iproc, set()).add(float(line.split()[-1]))
+        return smin
+
+    def check_smin(self, smin, expected):
+        """compare to the expected smin of each process"""
+        self.assertEqual(sorted(smin), sorted(expected))
+        for iproc, values in smin.items():
+            for value in values:
+                self.assertAlmostEqual(value, expected[iproc], delta=1e-6*expected[iproc],
+                                 msg='process %s: smin=%s (expected %s)' % (iproc, value, expected[iproc]))
+
+    def test_smin_below_cut_threshold(self):
+        """ Check the lower bound on shat (smin, setcuts.f): it must never be
+        above the minimal shat allowed by the cuts (cuts.f), otherwise allowed
+        phase space is removed, and it should keep the bounds that are safe.
+        Exact values are checked; the comments give the value of 3.5.17.
+        A: ihtmin, jets from decays (cut_decays=F) with ptj1min, neutrinos only
+           with a negative misset.
+        B: leptons and photons from decays with ptl1min/xpta, misset for
+           neutrinos only, negative ihtmin/htjmin.
+        C: mmll (same-flavour opposite-sign only), ptllmin (only with a pair
+           it applies to), mmnl (exactly two leptons/neutrinos), negative misset.
+        """
+
+        # A: ptj1min=160 on top of ptj=150, ihtmin=300
+        smin = self.get_smin(['p p > b b~ j', 'p p > w+ j j, w+ > j j',
+                              'p p > z j, z > vl vl~'],
+                             [('cut_decays', False), ('ptj', 150), ('ptj1min', 160),
+                              ('ptb', 20), ('etab', -1), ('drbb', 0), ('drbj', 0),
+                              ('ihtmin', 300), ('misset', -500)])
+        self.check_smin(smin, {1: 300.**2,   # 3.5.17: 160^2+300^2 (allowed at ~320^2)
+                               2: 310.**2,   # 3.5.17: 460^2 (allowed at ~390^2)
+                               3: 300.**2})  # 3.5.17: 160^2 (ihtmin ignored)
+
+        # B: ptl1min=160 on top of ptl=150, xpta=100 on top of pta=50
+        smin = self.get_smin(['p p > w+ e+ e- j, w+ > mu+ vm', 'p p > z j, z > vl vl~',
+                              'p p > w+ a, w+ > e+ ve a'],
+                             [('cut_decays', False), ('ptl', 150), ('ptl1min', 160),
+                              ('pta', 50), ('xpta', 100), ('misset', 30),
+                              ('ihtmin', -500), ('htjmin', -500)])
+        self.check_smin(smin, {1: 20.**2 + 310.**2,  # 3.5.17: 500^2+20^2+460^2
+                               2: 20.**2 + 30.**2,   # 3.5.17: 500^2 (no neutrino block)
+                               3: 100.**2 + 160.**2}) # 3.5.17: 150^2+160^2
+
+        # C: pair cuts
+        smin = self.get_smin(['p p > e+ ve mu- vm~', 'p p > e+ ve', 'p p > e+ e-'],
+                             [('ptl', 10), ('mmll', 300), ('ptllmin', 200),
+                              ('mmnl', 250), ('misset', -500)])
+        self.check_smin(smin, {1: 200.**2,   # 3.5.17: 500^2
+                               2: 250.**2,   # 3.5.17: 500^2
+                               3: 300.**2})  # 3.5.17: 500^2
 
     def test_madspin_gridpack(self):
 
@@ -867,23 +992,7 @@ class TestMECmdShell(unittest.TestCase):
         import glob, json
         # The mg7 cross-section run needs the madspace runtime and a resolvable
         # LHAPDF data path; skip cleanly where that stack is unavailable.
-        try:
-            import madspace
-            has_mg7 = hasattr(madspace, 'ChannelEventGenerator')
-        except ImportError:
-            has_mg7 = False
-        datadir = os.environ.get('LHAPDF_DATA_PATH')
-        if not datadir:
-            try:
-                datadir = subprocess.check_output(
-                    ['lhapdf-config', '--datadir']).decode().strip()
-            except Exception:
-                datadir = None
-        if not has_mg7 or not datadir or not os.path.isdir(datadir):
-            self.skipTest('mg7 runtime stack (madspace + LHAPDF data) unavailable')
-        # the mg7 run_card.toml default PDF must be present in the data dir
-        if not glob.glob(pjoin(datadir, 'NNPDF40_lo_as_01180*')):
-            self.skipTest('NNPDF40_lo_as_01180 PDF set not available')
+        datadir = _mg7_datadir_or_skip(self)
 
         def run_mg7(group):
             run_dir = pjoin(self.path, 'MG7_%s' % ('grp' if group else 'ungrp'))
@@ -1210,24 +1319,16 @@ class TestMECmdShell(unittest.TestCase):
         if a color flow doesn't close. Exercises the real C++ code directly
         against every (channel, diagram, active color) in subprocesses.json."""
         import json
-        # Prefer the locally-built module (madspace/install) over whatever
-        # madspace happens to be on the system path, since this test exercises
-        # local C++ source changes (diagram_propagator_pdgs).
-        local_install = pjoin(MG5DIR, 'madspace', 'install')
-        if os.path.isdir(local_install):
-            if local_install not in sys.path:
-                sys.path.insert(0, local_install)
-            for mod_name in [m for m in sys.modules if m.startswith('madspace')]:
-                mod_file = getattr(sys.modules[mod_name], '__file__', '') or ''
-                if not mod_file.startswith(local_install):
-                    del sys.modules[mod_name]
-        try:
-            import madspace as ms
-            has_mg7 = hasattr(ms.SubprocArgs(), 'diagram_propagator_pdgs')
-        except ImportError:
-            has_mg7 = False
-        if not has_mg7:
+        # This exercises local C++ source changes (diagram_propagator_pdgs),
+        # so it needs the locally-built module (madspace/install). It cannot
+        # be swapped in once another madspace is loaded: the second
+        # extension fails to load and breaks madspace for every later test.
+        ms = tests.import_madspace()
+        if ms is None:
             self.skipTest('mg7 runtime stack (madspace) unavailable')
+        if not hasattr(ms.SubprocArgs(), 'diagram_propagator_pdgs'):
+            self.skipTest('madspace loaded from %s lacks '
+                          'diagram_propagator_pdgs' % ms.__file__)
 
         mg = MGCmd.MasterCmd()
         mg.no_notification()
@@ -1435,8 +1536,6 @@ class TestMECmdShell(unittest.TestCase):
         for lo, nom, hi in zip(env['low'], hist['bin_values'], env['high']):
             self.assertLessEqual(lo, nom + 1e-12)
             self.assertGreaterEqual(hi, nom - 1e-12)
-        # no legacy systematics.py run happened
-        self.assertFalse(glob.glob(pjoin(run, '*systematics*crash.log')))
 
     def test_systematics_mixed_order_mg7(self):
         """A process whose |M|^2 mixes several alpha_s powers (u u~ > d d~ with
@@ -1473,34 +1572,6 @@ class TestMECmdShell(unittest.TestCase):
                 moved += 1
         self.assertGreater(moved, 0, 'the mu_R weights equal the nominal weight')
 
-    def test_systematics_mg7_legacy(self):
-        """The legacy path ([postprocessing] systematics = true, systematics.py
-        + the LHAPDF python module) still works when the native computation is
-        switched off, and reads the reweighting inputs from the LHE (the
-        single alpha_s power recorded at output time, single_qcd_order)."""
-        datadir = _mg7_datadir_or_skip(self)
-        run = _run_mg7_postproc(
-            self,
-            ['set automatic_html_opening False --no_save',
-             'import model sm',
-             'generate u u > u u'],
-            pjoin(self.path, 'MG7_syst_legacy'), datadir,
-            switch_lines=None,   # -f: run_lhe_postprocessing runs systematics
-            toml_edits=[(r'\nenable = true\nmur', '\nenable = false\nmur'),
-                        (r'\nsystematics = false\n', '\nsystematics = true\n'),
-                        (r'systematics_pdf = \[[^\]]*\]',
-                         'systematics_pdf = ["central"]')],
-            events=100)
-
-        lhe_path = pjoin(run, 'events.lhe')
-        if not os.path.exists(lhe_path):
-            misc.gunzip(pjoin(run, 'events.lhe.gz'), keep=True, stdout=lhe_path)
-        crash = glob.glob(pjoin(run, '*systematics*crash.log'))
-        if crash:
-            self.skipTest('legacy systematics.py could not run (LHAPDF python '
-                          'module?): %s' % open(crash[0]).read()[-500:])
-        self._check_systematics_weights(lhe_path)
-
     def test_relaunch_switch_defaults_mg7(self):
         """Re-launching an mg7 output must not turn every tool on.
 
@@ -1523,7 +1594,7 @@ class TestMECmdShell(unittest.TestCase):
         mg.exec_cmd('output mg7 %s' % out_dir)
 
         launcher = importlib.import_module(
-            'madgraph.iolibs.template_files.mg7.launch')
+            'madgraph.mg7.launch')
         tool_cards = ('pythia8_card.dat', 'madspin_card.dat', 'delphes_card.dat',
                       'reweight_card.dat', 'rivet_card.dat',
                       'madanalysis5_parton_card.dat',
@@ -1579,22 +1650,7 @@ class TestMECmdShell(unittest.TestCase):
         Self-skips where the mg7 runtime stack is unavailable.
         """
         import glob, json
-        try:
-            import madspace
-            has_mg7 = hasattr(madspace, 'ChannelEventGenerator')
-        except ImportError:
-            has_mg7 = False
-        datadir = os.environ.get('LHAPDF_DATA_PATH')
-        if not datadir:
-            try:
-                datadir = subprocess.check_output(
-                    ['lhapdf-config', '--datadir']).decode().strip()
-            except Exception:
-                datadir = None
-        if not has_mg7 or not datadir or not os.path.isdir(datadir):
-            self.skipTest('mg7 runtime stack (madspace + LHAPDF data) unavailable')
-        if not glob.glob(pjoin(datadir, 'NNPDF40_lo_as_01180*')):
-            self.skipTest('NNPDF40_lo_as_01180 PDF set not available')
+        datadir = _mg7_datadir_or_skip(self)
 
         run_dir = pjoin(self.path, 'MG7_uq')
         if os.path.isdir(run_dir):
@@ -1650,16 +1706,12 @@ class TestMECmdShell(unittest.TestCase):
         events.
         """
         import glob, re as _re
-        try:
-            import madspace
-            has_mg7 = hasattr(madspace, 'ChannelEventGenerator')
-        except ImportError:
-            has_mg7 = False
-        if not has_mg7:
+        if not hasattr(tests.import_madspace(), 'ChannelEventGenerator'):
             self.skipTest('mg7 runtime stack (madspace) unavailable')
         # e+ e- > mu+ mu- is leptonic, so no parton density is ever evaluated
-        # and the [systematics] PDF variations are empty -- but alpha_s still
-        # comes from the nominal set, and the mu_R/mu_F weights are computed.
+        # and the [systematics] PDF variations are empty -- but alpha_s comes
+        # from the param-card grid the launcher writes (fixed_alphas.info), and
+        # the mu_R/mu_F weights are computed.
         # They are deliberately left enabled: the gridpack has to reproduce the
         # calculator the launcher built, and used to die doing so.
         datadir = os.environ.get('LHAPDF_DATA_PATH')
@@ -1678,7 +1730,7 @@ class TestMECmdShell(unittest.TestCase):
         toml = pjoin(self.run_dir, 'Cards', 'run_card.toml')
         t = open(toml).read()
         t = _re.sub(r'(?m)^events = \d+', 'events = 2000', t)
-        t = _re.sub(r'(?m)^save_gridpack = .*', 'save_gridpack = true', t)
+        t = _set_toml_key(t, 'gridpack', 'save_gridpack', 'true')
         open(toml, 'w').write(t)
 
         env = dict(os.environ)
@@ -2153,6 +2205,78 @@ class TestMECmdShell(unittest.TestCase):
             self.assertGreater(checked[3], 0, checked)
             self.assertGreater(checked[4], 0, checked)
 
+    def test_mlm_top_is_not_a_jet(self):
+        """With MLM (ickkw=1) a top is never a jet. cluster() mapped every
+        quark leg up to pdg 6 to the coupling class of the event, which is
+        1 on a leg that is not merged: the tops were clustered as d quarks
+        and got their own finite pt_clust in ~20% of the p p > t t~ + 0,1j
+        events (sigma of t t~ + 0,1,2j 6.7% low, 2-jet MLM acceptance 14.4%
+        instead of 12.1%).
+
+        A top that no clustering booked a scale onto gets pt_clust = sqrt(s)
+        from setclscales. With the default mlm_shower_start = hardest_scale,
+        unwgt.f (mlm_hardest_shower_scale) then rewrites it to the event's
+        hardest scale, max(SCALUP, pt_clust of the light partons below
+        sqrt(s)), the same value for both tops. A top clustered as a jet
+        keeps its own clustering scale (the rewrite only touches sqrt(s)),
+        so every top must carry exactly that hardest scale. With cluster.f
+        before the fix, 281 of the 1000 tops fail this, the same tops that
+        sit below sqrt(s) with mlm_shower_start = collider_energy."""
+
+        import gzip
+        mg_cmd = MGCmd.MasterCmd()
+        mg_cmd.no_notification()
+        mg_cmd.exec_cmd('set automatic_html_opening False --no_save')
+        mg_cmd.exec_cmd('import model sm')
+        mg_cmd.exec_cmd('generate p p > t t~ @0')
+        mg_cmd.exec_cmd('add process p p > t t~ j @1')
+        mg_cmd.exec_cmd('output madevent %s' % self.run_dir)
+
+        run_card = banner.RunCardLO(pjoin(self.run_dir, 'Cards', 'run_card.dat'))
+        run_card.set('nevents', 500, user=True)
+        run_card.set('iseed', 31337, user=True)
+        run_card.set('ickkw', 1, user=True)
+        run_card.set('xqcut', 20.0, user=True)
+        run_card.set('use_syst', False, user=True)
+        run_card.write(pjoin(self.run_dir, 'Cards', 'run_card.dat'))
+
+        self.cmd_line = MECmd.MadEventCmdShell(me_dir=self.run_dir)
+        self.cmd_line.no_notification()
+        self.cmd_line.exec_cmd('set automatic_html_opening False')
+        self.do('generate_events -f')
+
+        self.assertEqual(run_card['mlm_shower_start'], 'hardest_scale')
+        sqrts = run_card['ebeam1'] + run_card['ebeam2']
+        maxjetflavor = run_card['maxjetflavor']
+        path = pjoin(self.run_dir, 'Events', 'run_01', 'unweighted_events.lhe.gz')
+        text = gzip.open(path, 'rt').read()
+        ntops, njets, clustered_tops = 0, 0, []
+        for event in re.findall(r'<event[^>]*>(.*?)</event>', text, re.S):
+            body = event.split('<')[0].strip().splitlines()
+            scalup = float(body[0].split()[3])
+            pdgs = [int(l.split()[0]) for l in body[1:]]
+            scales = dict((int(i), float(v)) for i, v in
+                          re.findall(r'pt_clust_(\d+)="([^"]+)"', event))
+            self.assertEqual(sorted(scales), list(range(3, len(pdgs) + 1)), event)
+            light = [ptclust for i, ptclust in scales.items()
+                     if (pdgs[i-1] == 21 or 1 <= abs(pdgs[i-1]) <= maxjetflavor)
+                     and ptclust < 0.999 * sqrts]
+            njets += len(light)
+            hardest = max([scalup] + light)
+            for i, ptclust in scales.items():
+                if abs(pdgs[i-1]) == 6:
+                    ntops += 1
+                    if abs(ptclust - hardest) > 1e-5 * hardest:
+                        clustered_tops.append(event)
+        # the tops of every event, and some clustered jets
+        self.assertGreater(ntops, 900)
+        self.assertGreater(njets, 50)
+        self.assertEqual(len(clustered_tops), 0,
+            '%d tops (of %d) do not carry the hardest scale of the event '
+            '(clustered as a jet?), e.g.:\n%s'
+            % (len(clustered_tops), ntops,
+               clustered_tops[0] if clustered_tops else ''))
+
     def test_t_channel_survey_grid(self):
         """check that refining on the survey grid is not biased for
         u q > z u q (all channels pure t-channel chains). With the grid
@@ -2386,7 +2510,7 @@ class TestMECmdShell(unittest.TestCase):
         """mg7 equivalent of test_e_p_collision for e- p > e- j.
 
         The madevent test pins the cross-section (3933 pb) via a full
-        generate_events run. The mg7 (madmatrix/cudacpp) integrator is far too
+        generate_events run. The mg7 (madmatrix) integrator is far too
         slow for a CI cross-section run on this process, so this equivalent
         validates the mg7 *output* path instead: that `output mg7` generates the
         e- p > e- j subprocess directories and that they compile (scalar
@@ -2959,6 +3083,13 @@ C
         fsock.close()
         
         self.cmd_line.exec_cmd('decay_events run_01 -f')
+        # the matrix elements came from madmatrix (the default density_backend),
+        # not from the Fortran output it falls back to when it cannot build:
+        # it used to be forced to Fortran in the complex-mass scheme, where
+        # madmatrix did not compile. Both give byte-identical decayed events.
+        self.assertTrue(os.path.exists(pjoin(self.run_dir, 'madspin_me', 'SubProcesses',
+                                             'madmatrix_processes.json')),
+                        'MadSpin did not use madmatrix in the complex-mass scheme')
         val1 = self.cmd_line.results.current['cross']
         err1 = self.cmd_line.results.current['error']
         # Not the production 440.779 any more. BR(t -> w+ b) is 1 to seven
@@ -2982,10 +3113,76 @@ C
         self.assertTrue(misc.equal(target, val1, 4*err1),
             'MadSpin-decayed cross-section %s +- %s far from reference %s'
             % (val1, err1, target))
-             
-        
-        
-        
+
+    def test_complex_mass_scheme_mg7_compile(self):
+        """`output mg7` of a complex-mass-scheme process compiles.
+
+        Under the complex-mass scheme Parameters.cc takes the sqrt of complex
+        parameters (CMASS_mdl_MT = sqrt(MT^2 - i*MT*WT), mdl_cw = sqrt(1 -
+        mdl_sw2), ...), which did not compile for want of a sqrt(cxsmpl). That
+        broke MadSpin's mg7 decay generator in test_complex_mass_scheme, but
+        only where madspace is built -- elsewhere MadSpin falls back to
+        madevent -- so this checks the compile directly, without madspace.
+        """
+        mg_cmd = MGCmd.MasterCmd()
+        mg_cmd.no_notification()
+        mg_cmd.exec_cmd('set automatic_html_opening False --no_save')
+        mg_cmd.exec_cmd('set complex_mass_scheme', precmd=True)
+        mg_cmd.exec_cmd('generate t > w+ b', precmd=True)
+        mg_cmd.exec_cmd('output mg7 %s' % self.run_dir, precmd=True)
+
+        sub_root = pjoin(self.run_dir, 'SubProcesses')
+        proc_dirs = sorted(d for d in os.listdir(sub_root)
+                           if d.startswith('P') and
+                           os.path.isdir(pjoin(sub_root, d)))
+        self.assertTrue(proc_dirs, 'no subprocess generated for t > w+ b')
+        with open(pjoin(self.run_dir, 'src', 'Parameters.cc')) as fsock:
+            self.assertIn('CMASS_mdl_MT = sqrt(', fsock.read())
+        for d in proc_dirs:
+            proc = subprocess.run(['make', 'bldnone'], cwd=pjoin(sub_root, d),
+                                  stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, text=True)
+            self.assertEqual(proc.returncode, 0,
+                             'CMS mg7 subprocess %s did not compile:\n%s'
+                             % (d, proc.stdout[-3000:]))
+
+    def test_complex_mass_scheme_qcd_mg7_compile(self):
+        """`output mg7` of a complex-mass-scheme QCD process compiles.
+
+        Under the complex-mass scheme the alphaS-dependent parameters are
+        complex (mdl_sqrt__aS = sqrt(aS), G, mdl_G__exp__2), and they were
+        left as constexpr cxsmpl lines reading the undeclared aS inside
+        computeDependentCouplings_fromG; the HelAmps propagator denominators
+        also cast the complex mass to a real. g g > t t~ g has both: the
+        four-gluon coupling GC_12 (from mdl_G__exp__2) and top propagators.
+        """
+        mg_cmd = MGCmd.MasterCmd()
+        mg_cmd.no_notification()
+        mg_cmd.exec_cmd('set automatic_html_opening False --no_save')
+        mg_cmd.exec_cmd('set complex_mass_scheme', precmd=True)
+        mg_cmd.exec_cmd('generate g g > t t~ g', precmd=True)
+        mg_cmd.exec_cmd('output mg7 %s' % self.run_dir, precmd=True)
+
+        with open(pjoin(self.run_dir, 'src', 'Parameters.h')) as fsock:
+            text = fsock.read()
+        self.assertIn('const cxtype_sv mdl_G__exp__2 =', text)
+        # no live (uncommented) constexpr assignment from aS is left
+        self.assertFalse(re.search(r'^\s*constexpr cxsmpl<double> '
+                                   r'(G|mdl_sqrt__aS|mdl_G__exp__2) =',
+                                   text, re.M))
+        sub_root = pjoin(self.run_dir, 'SubProcesses')
+        proc_dirs = sorted(d for d in os.listdir(sub_root)
+                           if d.startswith('P') and
+                           os.path.isdir(pjoin(sub_root, d)))
+        self.assertTrue(proc_dirs, 'no subprocess generated for g g > t t~ g')
+        for d in proc_dirs:
+            proc = subprocess.run(['make', 'bldnone'], cwd=pjoin(sub_root, d),
+                                  stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, text=True)
+            self.assertEqual(proc.returncode, 0,
+                             'CMS mg7 subprocess %s did not compile:\n%s'
+                             % (d, proc.stdout[-3000:]))
+
     def test_width_scan(self):
         """check that the width settings works on a scan based.
            and check that MW is updated."""
@@ -3675,7 +3872,6 @@ class TestMEfromfile(unittest.TestCase):
         set ickkw 1
         set xqcut 10
         set mmll 50
-        set auto_ptj_mmjj False
         set ptj 0.01
         """ % {'path':self.run_dir})
         command.close()
@@ -3740,8 +3936,8 @@ class TestMEfromfile(unittest.TestCase):
         generate g g > b b~ HIW<=1
         output madevent %(path)s
         launch 
+        shower=OFF
         set nevents 1000
-        set shower none
         """ % {'path':self.run_dir})
         command.close()
         
@@ -3773,8 +3969,10 @@ class TestMEfromfile(unittest.TestCase):
         # alpha_s^2 (-22% at the ~20 GeV dynamical scale).
         # Spread over 6 runs: 2.0872e+08-2.0901e+08, mean 2.089e+08.
         # previously PDF was NNPDF40MC_lo_as_01180 with this reference value 1.820e+08
+        # The tolerance is well above that spread but below the 11% the good-
+        # helicity scan once lost by dropping the b-mass-suppressed rows.
         target = 2.089e+08
-        self.assertLess(abs(cross - target) / target, 0.10,
+        self.assertLess(abs(cross - target) / target, 0.03,
             'mg7 HEFT cross-section %s far from physical reference %s'
             % (cross, target))
 
@@ -3783,6 +3981,9 @@ class TestMEfromfile(unittest.TestCase):
         Test 1: check that various permutations can be called
         Test 2: check helicity-flipping process (massive limit)
         Test 3: check helicity-flipping process (massless limit)
+        In the unitary gauge: {A} and {S} are the remainders of -g + qq/M^2
+        (vanishing with m_tau), the FD gauge chosen automatically for t > w+ b
+        has its own remainder.
         """
 
         cwd = os.getcwd()
@@ -3806,6 +4007,7 @@ class TestMEfromfile(unittest.TestCase):
         command = open(pjoin(self.path, 'cmd'), 'w')
         command.write("""set group_subprocesses False
         import model loop_sm
+        set gauge unitary
         set automatic_html_opening False --no_save
         set notification_center False --no_save
         generate    t{L} > w+{0} b{R}, w+ > ta+ vt
@@ -3844,6 +4046,7 @@ class TestMEfromfile(unittest.TestCase):
         command = open(pjoin(self.path, 'cmd'), 'w')
         command.write("""set group_subprocesses False
         import model loop_sm
+        set gauge unitary
         set automatic_html_opening False --no_save
         set notification_center False --no_save
         generate    t > w+{A} b, w+ > ta+ vt
@@ -3878,6 +4081,7 @@ class TestMEfromfile(unittest.TestCase):
         command = open(pjoin(self.path, 'cmd'), 'w')
         command.write("""set group_subprocesses False
         import model loop_sm
+        set gauge unitary
         set automatic_html_opening False --no_save
         set notification_center False --no_save
         generate    t > w+{A} b, w+ > ta+ vt
@@ -3998,6 +4202,8 @@ class TestMEfromfile(unittest.TestCase):
     def test_contur_from_file(self):
         """check that contur runs as expected"""
 
+        _mg7_tool_or_skip(self, MGCmd.MasterCmd(),
+                          *(_RIVET_TOOLS + ('contur_path',)))
         cwd = os.getcwd()
         import subprocess
         if logging.getLogger('madgraph').level <= 20:
@@ -4030,8 +4236,9 @@ class TestMEfromfile(unittest.TestCase):
 
 
     def test_rivet_from_file(self):
-        """check that contur runs as expected"""
+        """check that rivet runs as expected"""
 
+        _mg7_tool_or_skip(self, MGCmd.MasterCmd(), *_RIVET_TOOLS)
         cwd = os.getcwd()
         import subprocess
         if logging.getLogger('madgraph').level <= 20:
@@ -4078,7 +4285,12 @@ set draw_rivet_plots True
                          stdout=stdout, stderr=stderr)
 
         self.assertTrue(os.path.exists(pjoin(self.run_dir, 'Events', 'run_01',  'rivet_result.yoda')))
-        self.assertTrue(os.path.exists(pjoin(self.run_dir, 'Events', 'run_01',  'rivet-plots','index.html')))
+        # rivet-mkhtml writes its errors to rivet-plots.log, which tearDown
+        # deletes: show its end in the failure message
+        log = pjoin(self.run_dir, 'Events', 'run_01', 'rivet-plots.log')
+        tail = open(log).read()[-3000:] if os.path.exists(log) else 'no %s' % log
+        self.assertTrue(os.path.exists(pjoin(self.run_dir, 'Events', 'run_01',  'rivet-plots','index.html')),
+                        'rivet-mkhtml made no index.html; rivet-plots.log ends with:\n%s' % tail)
 
 
     #==========================================================================
@@ -4094,7 +4306,7 @@ set draw_rivet_plots True
     def test_add_time_of_flight_mg7(self):
         """time-of-flight LHE post-processing chained on the mg7 output.
 
-        Mirrors test_add_time_of_flight: the run_card.toml [postprocessing]
+        Mirrors test_add_time_of_flight: the run_card.toml [output]
         time_of_flight threshold is applied to the generated events (this is the
         mg7 equivalent of the madevent 'add_time_of_flight' command), and the
         invariant lifetime written on the LHE particles is checked against the
@@ -4107,8 +4319,8 @@ set draw_rivet_plots True
              'generate p p > w+ z'],
             pjoin(self.path, 'MG7_tof'), datadir,
             switch_lines=None,
-            toml_edits=[(r'time_of_flight = -?[\d.eE+-]+',
-                         'time_of_flight = 4e-14')],
+            toml_edits=[lambda t: _set_toml_key(t, 'output', 'time_of_flight',
+                                                '4e-14')],
             events=100)
 
         event = pjoin(run, 'events.lhe')
@@ -4172,7 +4384,6 @@ set draw_rivet_plots True
     def test_delphes_mg7(self):
         """Delphes detector simulation chained on the mg7 output (Pythia8 shower
         + Delphes) through the command interface."""
-        import glob
         datadir = _mg7_datadir_or_skip(self)
         run = _run_mg7_postproc(
             self,
@@ -4185,8 +4396,10 @@ set draw_rivet_plots True
             require_tools=('pythia8_path', 'delphes_path'),
             events=100)
 
-        self.assertTrue(glob.glob(pjoin(run, '*delphes*')),
-                        'mg7 Delphes run produced no output in %s\n%s'
+        # the ROOT file itself: a glob on '*delphes*' also matched the
+        # Delphes_crash.log of a run where Delphes could not start
+        self.assertTrue(os.path.exists(pjoin(run, 'tag_1_delphes_events.root')),
+                        'mg7 Delphes run produced no ROOT file in %s\n%s'
                         % (run, _mg7_postproc_report(pjoin(self.path, 'MG7_delphes'))))
 
     def test_rivet_from_file_mg7(self):
@@ -4212,7 +4425,7 @@ set draw_rivet_plots True
             pjoin(self.path, 'MG7_rivet'), datadir,
             switch_lines=['shower=Pythia8', 'analysis=Rivet'],
             precopy_cards=['pythia8', 'rivet'],
-            require_tools=('pythia8_path', 'rivet_path'),
+            require_tools=_RIVET_TOOLS,
             events=100)
 
         self.assertTrue(os.path.exists(pjoin(run, 'rivet_result.yoda')),
@@ -4395,6 +4608,31 @@ set draw_rivet_plots True
         cmd.run_cmd('launch -f')
         
         # previously PDF was nn23lo1 (lhaid 230000) with this reference value cross=15.73, error=0.04
+        self.check_parton_output(cross=12.18, error=0.514)
+
+    def test_loop_induced_ggh_nogroup(self):
+        """Same as test_loop_induced_ggh but with group_subprocesses=False,
+        i.e. through LoopInducedExporterMENoGroup (issue #486: the output
+        crashed on the second_exporter keyword)"""
+
+        cmd = MGCmd.MasterCmd()
+        cmd.no_notification()
+        cmd.run_cmd('set automatic_html_opening False --no_save')
+        cmd.run_cmd('set group_subprocesses False --no_save')
+        cmd.run_cmd('generate g g > h QCD=0 [QCD]')
+        cmd.run_cmd('output madevent %s -f' % self.run_dir)
+        self.assertTrue(os.path.isdir(pjoin(self.run_dir, 'SubProcesses',
+                                            'P0_gg_h')))
+        #modify the run_card
+        run_card = banner.RunCardLO(pjoin(self.run_dir, 'Cards','run_card.dat'))
+        run_card['nevents'] = 100
+        run_card['use_syst'] = 'F'
+        run_card.write('%s/Cards/run_card.dat'% self.run_dir,
+                                    '%s/Cards/run_card_default.dat'% self.run_dir)
+
+        cmd.run_cmd('launch -f')
+
+        # same reference as test_loop_induced_ggh (default PDF of MadGraph7)
         self.check_parton_output(cross=12.18, error=0.514)
 
     def _get_delphes_path(self):

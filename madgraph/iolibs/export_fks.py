@@ -22,6 +22,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import string
@@ -31,7 +32,6 @@ import platform
 
 import madgraph
 import madgraph.core.color_algebra as color
-import madgraph.core.color_amp as color_amp
 import madgraph.core.helas_objects as helas_objects
 import madgraph.core.base_objects as base_objects
 import madgraph.fks.fks_helas_objects as fks_helas_objects
@@ -48,6 +48,9 @@ import madgraph.iolibs.file_writers as writers
 import madgraph.iolibs.template_files as template_files
 import madgraph.iolibs.ufo_expression_parsers as parsers
 import madgraph.iolibs.export_v4 as export_v4
+import madgraph.iolibs.born_support as born_support
+from madgraph.iolibs.export_ewsud_density import (colour_matrix,
+    DensityExporter, sudakov_term_expressions)
 import madgraph.loop.loop_exporters as loop_exporters
 import madgraph.various.q_polynomial as q_polynomial
 import madgraph.various.banner as banner_mod
@@ -65,6 +68,29 @@ _file_path = os.path.split(os.path.dirname(os.path.realpath(__file__)))[0] + '/'
 logger = logging.getLogger('madgraph.export_fks')
 if madgraph.ordering:
     set	= misc.OrderedSet
+
+
+def get_splitting_types(fksborn):
+    """The splitting types of the FKS configurations of the FKSHelasProcess
+    fksborn, without the doubles, in order"""
+    return list(dict.fromkeys(split_type for real in fksborn.real_processes
+                              for info in real.fks_infos
+                              for split_type in info['splitting_type']))
+
+
+def add_splitting_types(splitting_types, split_types):
+    """The splitting types of proc_characteristic with those of a matrix
+    element added, as generate_directories_fks accumulates them (also used
+    by the low_mem_multicore_nlo_generation mode: the order of the result,
+    from the set of this module, goes in proc_characteristics)"""
+    return list(set(splitting_types).union(set(split_types)))
+
+
+def born_dir_name(process):
+    """The name of the P directory of the matrix element whose first born
+    process is process"""
+    return "P%s" % process.shell_string()
+
 
 # the base to compute the orders_tag
 orderstag_base = 100
@@ -86,7 +112,7 @@ def make_jpeg_async(args):
     devnull = os.open(os.devnull, os.O_RDWR)
   
     os.chdir(Pdir)
-    subprocess.call([os.path.join(old_pos, dir_path, 'bin', 'internal', 'gen_jpeg-pl')],
+    subprocess.call(['perl', '-w', os.path.join(old_pos, dir_path, 'bin', 'internal', 'gen_jpeg-pl')],
                     stdout = devnull)
     os.chdir(os.path.pardir)  
 
@@ -98,12 +124,18 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
     """Class to take care of exporting a set of matrix elements to
     Fortran (v4) format."""
 
-    # When True (default), born.f carries the colour-linked Borns itself:
-    # the Born JAMPs are contracted with one colour matrix per link, all
-    # expressed in the Born colour basis (see
-    # fks_common.born_basis_link_matrices). False restores the former layout:
-    # one b_sf_NNN.f per link, each with its own colour basis.
-    born_color_links_in_born = True
+    # Default MadLoop output normally exposes only its process-wide sum in
+    # slot zero.  The FKS BinothLHA ABI iterates positive split-order slots, so
+    # this exporter asks the shared loop writer for one explicit summed slot.
+    default_loop_fks_abi = True
+
+    # The current FKS callers exchange explicit saved-amplitude arrays, also
+    # for ungrouped processes. The combined-colour template's scalar COMMON
+    # interface cannot provide those arrays yet.
+    born_color_links_in_born = False
+    # density_matrix_wrapper.f, the EW Sudakov spin-interference kernel, is
+    # written only for the reweighting library (ProcessExporterEWSudakovSA).
+    sudakov_density_kernel = False
 
 #===============================================================================
 # copy the Template in a new directory.
@@ -209,6 +241,9 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
         if os.path.exists(pjoin(self.dir_path, 'Cards', 'MadLoopParams.dat')):          
                 self.MadLoopparam = banner_mod.MadLoopParam(pjoin(self.dir_path, 
                                                   'Cards', 'MadLoopParams.dat'))
+                if self.set_default_reduction_library(self.MadLoopparam):
+                    self.MadLoopparam.write(pjoin(self.dir_path, 'Cards', 'MadLoopParams.dat'))
+                    self.MadLoopparam.write(pjoin(self.dir_path, 'Cards', 'MadLoopParams_default.dat'))
                 # write the output file
                 self.MadLoopparam.write(pjoin(self.dir_path,"SubProcesses",
                                                            "MadLoopParams.dat"))
@@ -283,16 +318,19 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
         file = open(os.path.join(self.mgme_dir,'Template','NLO',
                                  'Source','make_opts.inc')).read()  
         replace_dict={}
-        replace_dict['link_tir_libs']=' '.join(link_tir_libs)
-        if 'collier' in replace_dict['link_tir_libs']:
-            collierpath = ''
-            for lib in link_tir_libs:
-                if '-lcollier' in lib:
-                    collierpath = lib.split()[0][2:]
-                    break
-            if collierpath:
-                replace_dict['link_tir_libs'] = ' -Wl,-rpath,%s %s ' % (collierpath, replace_dict['link_tir_libs'])
-        #raise Exception
+        # External TIR libraries are linked from their installation directory.
+        # Add those directories to the runtime search path as well: ``-L`` only
+        # helps the linker and does not let the generated executable find a
+        # shared library such as libninja.so when it is launched.
+        rpath_dirs = []
+        for lib in link_tir_libs:
+            for flag in lib.split():
+                if flag.startswith('-L') and len(flag) > 2:
+                    libdir = flag[2:]
+                    if libdir not in rpath_dirs:
+                        rpath_dirs.append(libdir)
+        rpath_flags = ['-Wl,-rpath,%s' % libdir for libdir in rpath_dirs]
+        replace_dict['link_tir_libs']=' '.join(rpath_flags + link_tir_libs)
 
         replace_dict['tir_libs']=' '.join(tir_libs)
         replace_dict['dotf']='%.f'
@@ -316,12 +354,15 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
           pjoin('interface','coloring_logging.py'),
           pjoin('various','misc.py'),
           pjoin('various','shower_card.py'),
+          pjoin('various','mcatnlo_shower.py'),
           pjoin('various','FO_analyse_card.py'),
           pjoin('various','histograms.py'),      
           pjoin('various','banner.py'),          
           pjoin('various','cluster.py'),
           pjoin('various','systematics.py'),          
           pjoin('various','lhe_parser.py'),
+          # imported by common_run_interface: picks the beamstrahlung Pythia8 main
+          pjoin('various','py8_bstrahl.py'),
           pjoin('various','collect_events.py'),
           # citation tracking (module + bibliography database)
           pjoin('various','citation.py'),
@@ -519,9 +560,13 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
     # generate_directories_fks
     #===============================================================================
     def generate_directories_fks(self, matrix_element, fortran_model, me_number,
-                                    me_ntot, path=os.getcwd(),OLP='MadLoop'):
+                                    me_ntot, path=os.getcwd(),OLP='MadLoop',
+                                    second_exporter=None, second_helas=None):
         """Generate the Pxxxxx_i directories for a subprocess in MadFKS,
-        including the necessary matrix.f and various helper files"""
+        including the necessary matrix.f and various helper files.
+        The caller lists the directories in subproc.mg and makes the info page
+        with write_born_dirs, once all of them are written (possibly in
+        parallel, in the low_mem_multicore_nlo_generation mode)"""
         proc = matrix_element.born_me['processes'][0]
 
         if not self.model:
@@ -539,10 +584,8 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
         
         calls = 0
         
-        self.fksdirs = []
         #first make and cd the direcrory corresponding to the born process:
-        borndir = "P%s" % \
-        (matrix_element.born_me.get('processes')[0].shell_string())
+        borndir = born_dir_name(matrix_element.born_me.get('processes')[0])
         self.mkdir_born_dir(borndir, matrix_element.born_me.get('processes')[0])
         os.chdir(borndir)
         logger.info('Writing files in %s (%d / %d)' % (borndir, me_number + 1, me_ntot))
@@ -558,6 +601,8 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
             self.write_lh_order(filename, [matrix_element.born_me.get('processes')[0]], OLP)
         
         if matrix_element.virt_matrix_element:
+                    matrix_element.virt_matrix_element.evaluated_flavor_pdgs = \
+                        self.get_virtual_evaluated_flavor_pdgs(matrix_element)
                     calls += self.generate_virt_directory( \
                             matrix_element.virt_matrix_element, \
                             fortran_model, \
@@ -570,8 +615,11 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
         filename = 'extra_cnt_wrapper.f'
         self.write_extra_cnt_wrapper(writers.FortranWriter(filename),
                                      matrix_element.extra_cnt_me_list, 
-                                     fortran_model)
+                                     fortran_model, matrix_element)
         for i, extra_cnt_me in enumerate(matrix_element.extra_cnt_me_list):
+            if (hasattr(self, 'born_support_registry') and
+                    self.born_support_registry[borndir]['source'] != borndir):
+                continue
             replace_dict = {}
 
             den_factor_lines = self.get_den_factor_lines(matrix_element,
@@ -604,10 +652,11 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                                  matrix_element, 
                                  fortran_model)
 
+        self.write_mc_history_files(matrix_element)
+
         # update the splitting types
-        self.proc_characteristic['splitting_types'] = list(\
-                set(self.proc_characteristic['splitting_types']).union(\
-                    split_types))
+        self.proc_characteristic['splitting_types'] = add_splitting_types(
+                self.proc_characteristic['splitting_types'], split_types)
 
         filename = 'leshouche_info.dat'
         nfksconfs,maxproc,maxflow,nexternal=\
@@ -642,11 +691,17 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                               nconfigs,max_leg_number,nfksconfs,
                               fortran_model)
         
-        # For processes with only QCD splittings, write
+        # For a directory with QCD splittings, write
         # the file with the mapping of born vs real diagrams
         # Otherwise, write a dummy file
+        # (the mapping of each FKS configuration with a QCD splitting, the
+        # rb_links set by FKSProcess.link_born_reals: it does not depend on
+        # the directories written before this one. An [LOonly] directory,
+        # which has no FKS configuration, gets its trivial mapping.)
         filename = 'real_from_born_configs.inc'
-        if self.proc_characteristic['splitting_types'] == ['QCD']:
+        fks_info_list = matrix_element.get_fks_info_list()
+        if not fks_info_list or \
+           any(info['fks_info'].get('rb_links') is not None for info in fks_info_list):
             self.write_real_from_born_configs(
                               writers.FortranWriter(filename), 
                               matrix_element,
@@ -703,6 +758,10 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
         self.write_amp_split_orders_file(
                             writers.FortranWriter(filename),
                             amp_split_orders)
+        if second_exporter is not None:
+            second_exporter.generate_real_processes(
+                matrix_element, second_helas, me_number, borndir,
+                amp_split_orders)
         self.proc_characteristic['ninitial'] = ninitial
         self.proc_characteristic['nexternal'] = max(self.proc_characteristic['nexternal'], nexternal)
         
@@ -727,7 +786,7 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                      'check_sudakov_angle2.f',
                      'momentum_reshuffling.f',
                      'MCmasses_HERWIG6.inc',
-                     'MCmasses_HERWIGPP.inc',
+                     'MCmasses_HERWIG7.inc',
                      'MCmasses_PYTHIA6Q.inc',
                      'MCmasses_PYTHIA6PT.inc',
                      'MCmasses_PYTHIA8.inc',
@@ -740,33 +799,38 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                      'OLE_order.olc',
                      'FKSParams.f90',
                      'cuts.inc',
-                     'unlops.inc',
-                     'pythia_unlops.f',
                      'driver_mintMC.f',
                      'driver_mintFO.f',
+                     'driver.f90',
+                     'driver_vec.f',
                      'pineappl_interface.cc',
                      'pineappl_interface_dummy.f',
                      'pineappl_common.inc',
                      'reweight_pineappl.inc',
-                     'fastjetfortran_madfks_core.cc',
                      'fastjetfortran_madfks_full.cc',
-                     'fjcore.cc',
                      'fastjet_wrapper.f',
-                     'fjcore.hh',
                      'fks_Sij.f',
                      'fks_powers.inc',
                      'fks_singular.f',
+                     'fks_buffered.f',
                      'splitorders_stuff.f',
                      'orderstags_glob.f',
                      'chooser_functions.f',
-                     'veto_xsec.f',
-                     'veto_xsec.inc',
+                     'mc_native_runtime.f',
                      'weight_lines.f',
+                     'weight_lines_vec.f',
+                     'fks_phase_space_data.f',
                      'genps_fks.f',
+                     'genps_fks_sampling.f',
+                     'genps_fks_radiation.f',
+                     'genps_fks_helpers.f',
+                     'resonance_recoil.f',
+                     'initial_recoil.f',
+                     'recoil_selection.f',
+                     'recoil_selection.inc',
+                     'resonance_histories.f',
                      'boostwdir2.f',
                      'boost_to_frame.f',
-                     'me_frame_boost.f',
-                     'madfks_mcatnlo.inc',
                      'open_output_files.f',
                      'open_output_files_dummy.f',
                      'HwU_dummy.f',
@@ -774,12 +838,22 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                      'analysis_dummy.f',
                      'analysis_lhe.f',
                      'mint_module.f90',
+                     'mc_decision_ledger.f90',
+                     'mc_batch_trace.f90',
+                     'mc_point_state.f',
+                     'mc_shower_state.f',
+                     'mc_context_memory.f90', 'mc_event_records.f90',
+                     'native_mc_point.f',
+                     'mc_native_cohort.f90',
+                     'mc_event_queues.f90',
+                     'mc_native_generation.f90',
+                     'virtual_surrogate.f90',
+                     'virtual_approximation.f',
                      'MC_integer.f',
-                     'mint.inc',
                      'montecarlocounter.f',
+                     'mcatnlo_delta_scales.f90',
+                     'herwig7_scales.f90',
                      'q_es.inc',
-                     'recluster.cc',
-                     'Boosts.h',
                      'reweight_xsec.f',
                      'reweight_xsec_events.f',
                      'reweight_xsec_events_pdf_dummy.f',
@@ -802,18 +876,13 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                      'pineappl_maxproc.inc',
                      'pineappl_maxproc.h',
                      'timing_variables.inc',
-                     'pythia8_fortran_dummy.cc',
-                     'pythia8_fortran.cc',
-                     'pythia8_wrapper.cc',
-                     'pythia8_control_setup.inc',
-                     'pythia8_control.inc',
-                     'dire_fortran.cc',
-                     'LHAFortran_aMCatNLO.h',
                      'sudakov.f',
-                     'hep_event_streams.inc',
                      'orderstag_base.inc',
                      'orderstags_glob.dat',
-                     'polfit.f']
+                     'polfit.f',
+                     'qed_shower_support.f90',
+                     'process_module.f90',
+                     'scale_module.f90']
 
         if matrix_element.ewsudakov:
             linkfiles.append('ewsudakov_functions.f')
@@ -833,28 +902,142 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
         else:
             os.system("ln -s ../BinothLHA_user.f ./BinothLHA.f")
 
-        # Return to SubProcesses dir
-        os.chdir(os.path.pardir)
-        # Add subprocess to subproc.mg
-        filename = 'subproc.mg'
-        files.append_to_file(filename,
-                             self.write_subproc,
-                             borndir)
-            
+        if hasattr(self, 'born_support_registry'):
+            born_support.worker_record(self, matrix_element, amp_split_orders)
+
+        # (subproc.mg and the info page: write_born_dirs)
         os.chdir(cwd)
-        # Generate info page
-        gen_infohtml.make_info_html_nlo(self.dir_path)
 
         return calls, amp_split_orders
+
+    def write_born_dirs(self, borndirs):
+        """Once all the P directories are written (possibly in parallel): the
+        list of them, in order, in subproc.mg, and the info page"""
+        with open(pjoin(self.dir_path, 'SubProcesses', 'subproc.mg'), 'a') as subproc:
+            for borndir in borndirs:
+                self.write_subproc(subproc, borndir)
+        gen_infohtml.make_info_html_nlo(self.dir_path)
+
+    def born_support_record(self, matrix_element):
+        """The HELAS tag and the compatibility signature of the
+        FKSHelasProcess matrix_element, from which prepare_born_support
+        assigns the Born providers (None instead of this method for an
+        exporter without them). In the low_mem_multicore_nlo_generation mode,
+        the process which finalizes the matrix element computes it."""
+        return born_support.context_record(self, matrix_element)
+
+    def prepare_born_support(self, records):
+        """Assign the Born providers of the P directories, before writing
+        them, from records: the name of the P directory (born_dir_name) of
+        each matrix element, followed by its born_support_record"""
+        # Native providers build their own packed Born colour density. Keep
+        # the ordinary Born/linked sources as their input; the standalone
+        # outputs use the integrated MG7 colour-link template instead.
+        self.born_color_links_in_born = False
+        born_support.prepare(self, records)
 
     #===========================================================================
     #  create the run_card 
     #===========================================================================
+    # ------------------------------------------------------------------
+    # Spin-density matrix and frame of the helicities (--density=i,j,
+    # --me_frame=...): shared by the production and standalone outputs
+    # ------------------------------------------------------------------
+    def density_legs_born(self, matrix_element):
+        """The Born positions of the --density legs of this P directory, in
+        the order the user gave them ([] without --density). Each must be a
+        massive final-state particle: the density matrix of a massless or an
+        initial-state leg is not defined at NLO (see help polarization)."""
+        user_legs = self.opt.get('fks_density') or []
+        if not user_legs:
+            return []
+        # The Born-level density (GET_DENSITY_BORN, SB_SF_LINK and the
+        # projector of SBORN/BORNTILDE) lived in the combined colour-link
+        # Born template, which main no longer uses for FKS outputs. It has
+        # to be ported to born.f/b_sf_*.f (and to the native Born providers
+        # for production runs) before an output with --density can build.
+        raise InvalidCmd('--density is not available yet: the Born-level '
+            'spin-density matrix still has to be ported to the split-order '
+            'Born (born.f, b_sf_*.f) and to the Born providers. See '
+            'dev/plans/nlo_density_matrix_plan.md.')
+        born_proc = matrix_element.born_me.get('processes')[0]
+        born_legs = born_proc.get('legs')
+        model = born_proc.get('model')
+        user_order = self.get_user_leg_order(matrix_element)
+        positions = []
+        for n in user_legs:
+            if n not in user_order:
+                raise InvalidCmd('--density=%s: there is no leg %d in %s.'
+                    % (','.join(str(i) for i in user_legs), n,
+                       born_proc.nice_string(print_weighted=False)))
+            pos = user_order.index(n) + 1
+            leg = born_legs[pos - 1]
+            particle = model.get_particle(leg.get('id'))
+            if not leg.get('state'):
+                raise InvalidCmd('--density: leg %d (%s) is in the initial '
+                    'state. Only massive final-state particles can carry the '
+                    'density matrix.' % (n, particle.get_name()))
+            if particle.get('mass').upper() == 'ZERO':
+                raise InvalidCmd('--density: leg %d (%s) is massless. Only '
+                    'massive final-state particles can carry the density '
+                    'matrix: the helicity of a massless one is not defined '
+                    'across a collinear splitting.' % (n, particle.get_name()))
+            positions.append(pos)
+        return positions
+
+    @staticmethod
+    def get_user_leg_order(matrix_element):
+        """user_order[i-1] is the number, in the process as the user wrote it,
+        of the Born leg at position i (see write_frame_info_file)."""
+        nexternal_born = len(matrix_element.born_me.get('processes')[0].get('legs'))
+        user_order = list(getattr(matrix_element, 'user_leg_order', []))
+        if len(user_order) != nexternal_born:
+            user_order = list(range(1, nexternal_born + 1))
+        return user_order
+
+    def me_frame_legs(self, matrix_element):
+        """The legs (user numbering) defining the frame of the helicities:
+        --me_frame if given, else the density legs, else none (no boost).
+        A frame built from part of the initial state, or mixing initial- and
+        final-state legs, is refused: it is not infrared safe at NLO (the
+        same rule as for me_frame in the NLO run_card)."""
+        legs = self.opt.get('fks_me_frame') or self.opt.get('fks_density') or []
+        ninitial = len([l for l in matrix_element.born_me.get('processes')[0].get('legs')
+                        if not l.get('state')])
+        initial = [n for n in legs if n <= ninitial]
+        if initial and (len(initial) < ninitial or len(legs) > len(initial)):
+            raise InvalidCmd('--me_frame=%s: a frame built from part of the '
+                'initial state, or from initial- and final-state legs together, '
+                'is not infrared safe at NLO. Use final-state legs only.'
+                % ','.join(str(n) for n in legs))
+        return legs
+
+    @staticmethod
+    def strip_density_frame_rephase(subproc_path):
+        """Without --density, density_frame_rephase is the no-op of
+        density_weights_dummy.f: drop its calls from the frame wrappers of
+        boost_to_frame.f (SubProcesses and the P directories that have
+        their own copy, e.g. after the native frame bridge), so that such
+        an output is the same as without the density feature."""
+        call = re.compile(r'(?im)^[ \t]*call[ \t]+density_frame_rephase[ \t]*'
+                          r'\([^)\n]*\)[ \t]*\n')
+        paths = [pjoin(subproc_path, 'boost_to_frame.f')]
+        paths += misc.glob(pjoin(subproc_path, 'P*', 'boost_to_frame.f'))
+        for path in paths:
+            if not os.path.isfile(path) or os.path.islink(path):
+                continue
+            with open(path) as fsock:
+                text = fsock.read()
+            new_text = call.sub('', text)
+            if new_text != text:
+                with open(path, 'w') as fsock:
+                    fsock.write(new_text)
+
     @staticmethod
     def write_density_weights_file(filename, n_comb):
         """density_weights.f (outputs with --density): the elements of the
         spin-density matrix that each weight carries with density_weights
-        (docs/nlo_density_usage_plan.md). Without --density, the makefile
+        (dev/plans/nlo_density_usage_plan.md). Without --density, the makefile
         compiles SubProcesses/density_weights_dummy.f instead (none). There
         are n_comb**2 elements, those of the hermitian basis, in the order
           for I: rho_II, then for J > I: Re_rho_IJ (W = E_IJ + E_JI) and
@@ -1169,10 +1352,18 @@ c     on, MadLoop returns Re Tr(W rho) instead of the helicity sum
         """ """
  
         run_card = banner_mod.RunCardNLO()
-        
         run_card.create_default_for_process(self.proc_characteristic, 
                                             history,
                                             processes)
+        if 'nlo_real_vector_size' in self.opt:
+            requested_vector_size = banner_mod.ConfigFile.format_variable(
+                self.opt['nlo_real_vector_size'], int, 'vector_size')
+            run_card.set(
+                'vector_size', max(1, requested_vector_size), user=True)
+        if self.opt.get('nlo_real_offload'):
+            # Show the real-ME backend of the MadMatrix offload in the run
+            # card, with the safe Fortran default.
+            run_card.set('nlo_real_backend', 'fortran', user=True)
         
         run_card.write(pjoin(self.dir_path, 'Cards', 'run_card_default.dat'))
         run_card.write(pjoin(self.dir_path, 'Cards', 'run_card.dat'))
@@ -1250,6 +1441,7 @@ c     on, MadLoop returns Re Tr(W rho) instead of the helicity sum
             perturbation_order.append('QCD')
         self.proc_characteristic['perturbation_order'] = perturbation_order 
         self.set_real_channels_default()
+        self.set_me_frame_characteristics()
 
         self.create_proc_charac()
 
@@ -1269,6 +1461,11 @@ c     on, MadLoop returns Re Tr(W rho) instead of the helicity sum
         filename = os.path.join(self.dir_path,'Source','MODEL','get_mass_width_fcts.f')
         makeinc = os.path.join(self.dir_path,'Source','MODEL','makeinc.inc')
         self.write_get_mass_width_file(writers.FortranWriter(filename), makeinc, self.model)
+
+        born_support.finalize(self)
+        if not self.opt.get('fks_density'):
+            self.strip_density_frame_rephase(
+                pjoin(self.dir_path, 'SubProcesses'))
         
         # Touch "done" file
         os.system('touch %s/done' % os.path.join(self.dir_path,'SubProcesses'))
@@ -1276,6 +1473,13 @@ c     on, MadLoop returns Re Tr(W rho) instead of the helicity sum
         # Check for compiler
         fcompiler_chosen = self.set_fortran_compiler(compiler_dict)
         ccompiler_chosen = self.set_cpp_compiler(compiler_dict['cpp'])
+
+        # Every source and build recipe of the loop directories now exists:
+        # keep the private DP terminal updaters only where the rendered proof
+        # succeeds (optimized output), before the export is packed below.
+        finalize_dp_terminal = getattr(self, 'finalize_dp_terminal_updates', None)
+        if finalize_dp_terminal and getattr(self, '_dp_terminal_pending', None):
+            finalize_dp_terminal()
 
         old_pos = os.getcwd()
         os.chdir(os.path.join(self.dir_path, 'SubProcesses'))
@@ -1288,14 +1492,14 @@ c     on, MadLoop returns Re Tr(W rho) instead of the helicity sum
             logger.info("Generate jpeg diagrams")
             for Pdir in P_dir_list:
                 os.chdir(Pdir)
-                subprocess.call([os.path.join(old_pos, self.dir_path, 'bin', 'internal', 'gen_jpeg-pl')],
+                subprocess.call(['perl', '-w', os.path.join(old_pos, self.dir_path, 'bin', 'internal', 'gen_jpeg-pl')],
                                 stdout = devnull)
                 os.chdir(os.path.pardir)
 #
         logger.info("Generate web pages")
         # Create the WebPage using perl script
 
-        subprocess.call([os.path.join(old_pos, self.dir_path, 'bin', 'internal', 'gen_cardhtml-pl')], \
+        subprocess.call(['perl', '-w', os.path.join(old_pos, self.dir_path, 'bin', 'internal', 'gen_cardhtml-pl')], \
                                                                 stdout = devnull)
 
         os.chdir(os.path.pardir)
@@ -1324,7 +1528,7 @@ c     on, MadLoop returns Re Tr(W rho) instead of the helicity sum
                 logger.warning("Failed to copy " + card + ".dat to default")
 
 
-        subprocess.call([os.path.join(old_pos, self.dir_path, 'bin', 'internal', 'gen_cardhtml-pl')],
+        subprocess.call(['perl', '-w', os.path.join(old_pos, self.dir_path, 'bin', 'internal', 'gen_cardhtml-pl')],
                         stdout = devnull)
 
         # Run "make" to generate madevent.tar.gz file
@@ -1334,46 +1538,24 @@ c     on, MadLoop returns Re Tr(W rho) instead of the helicity sum
             subprocess.call([os.path.join(old_pos, self.dir_path, 'bin', 'internal', 'make_amcatnlo_tar')],
                         stdout = devnull)
 #
-        subprocess.call([os.path.join(old_pos, self.dir_path, 'bin', 'internal', 'gen_cardhtml-pl')],
+        subprocess.call(['perl', '-w', os.path.join(old_pos, self.dir_path, 'bin', 'internal', 'gen_cardhtml-pl')],
                         stdout = devnull)
 
         #return to the initial dir
         os.chdir(old_pos)
         
-        # Setup stdHep
+        # Setup stdHep. StdHEP is only used to write HERWIG6 and PYTHIA6
+        # event files; it is compiled when such a shower is first run (see
+        # aMCatNLOCmd.ensure_stdhep), not here.
         # Find the correct fortran compiler
         base_compiler= ['FC=g77','FC=gfortran']
         
         StdHep_path = pjoin(MG5DIR, 'vendor', 'StdHEP')
         if output_dependencies == 'external':
-            # check if stdhep has to be compiled (only the first time)
-            if (not os.path.exists(pjoin(MG5DIR, 'vendor', 'StdHEP', 'lib', 'libstdhep.a')) or \
-                not os.path.exists(pjoin(MG5DIR, 'vendor', 'StdHEP', 'lib', 'libFmcfio.a'))) and \
-                not os.path.exists(pjoin(MG5DIR, 'vendor', 'StdHEP','fail')):
-                if 'FC' not in os.environ or not os.environ['FC']:
-                    path = os.path.join(StdHep_path, 'src', 'make_opts')
-                    text = open(path).read()
-                    for base in base_compiler:
-                        text = text.replace(base,'FC=%s' % fcompiler_chosen)
-                    open(path, 'w').writelines(text)
-                logger.info('Compiling StdHEP. This has to be done only once.')
-                try:
-                    misc.compile(cwd = pjoin(MG5DIR, 'vendor', 'StdHEP'))
-                except Exception as error:
-                    logger.debug(str(error))
-                    logger.warning("StdHep failed to compiled. This forbids to run NLO+PS with PY6 and Herwig6")
-                    logger.info("details on the compilation error are available on %s", pjoin(MG5DIR, 'vendor', 'StdHEP','fail'))
-                    logger.info("if you want to retry the compilation automatically, you have to remove that file first")
-                    with open(pjoin(MG5DIR, 'vendor', 'StdHEP','fail'),'w') as fsock:
-                        fsock.write(str(error))
-                else:
-                    logger.info('Done.')
-            if os.path.exists(pjoin(StdHep_path, 'lib', 'libstdhep.a')):
-                #then link the libraries in the exported dir
-                files.ln(pjoin(StdHep_path, 'lib', 'libstdhep.a'), \
-                                         pjoin(self.dir_path, 'MCatNLO', 'lib'))
-                files.ln(pjoin(StdHep_path, 'lib', 'libFmcfio.a'), \
-                                         pjoin(self.dir_path, 'MCatNLO', 'lib'))
+            # Link the libraries, even if they are not compiled yet.
+            for name in ['libstdhep.a', 'libFmcfio.a']:
+                files.ln(pjoin(StdHep_path, 'lib', name),
+                         pjoin(self.dir_path, 'MCatNLO', 'lib'))
 
         elif output_dependencies == 'internal':
             StdHEP_internal_path = pjoin(self.dir_path,'Source','StdHEP')
@@ -1418,14 +1600,14 @@ c     on, MadLoop returns Re Tr(W rho) instead of the helicity sum
                                 for me in matrix_elements.get('matrix_elements')],[])
 
             # Try getting the processes from the generation info directly if no ME are
-            # available (as it is the case for parallel generation
+            # available (as it is the case for parallel generation: the born
+            # processes of each matrix element, as above)
             if len(processes)==0:
-                processes = self.born_processes
+                processes = sum(self.born_processes, [])
             if len(processes)==0:
                 logger.warning(
 """MadGraph7 could not provide to Madanalysis5 the list of processes generated.
-As a result, the default card will not be tailored to the process generated.
-This typically happens when using the 'low_mem_multicore_nlo_generation' NLO generation mode.""")
+As a result, the default card will not be tailored to the process generated.""")
             # For now, simply assign all processes to each proc_defs.
             # That shouldn't really affect the default analysis card created by MA5
             self.create_default_madanalysis5_cards(
@@ -1450,7 +1632,11 @@ This typically happens when using the 'low_mem_multicore_nlo_generation' NLO gen
         born_me = matrix_element.born_me
         for iFKS, conf in enumerate(matrix_element.get_fks_info_list()):
             iFKS = iFKS+1
-            links = conf['fks_info']['rb_links']
+            links = conf['fks_info'].get('rb_links')
+            if links is None:
+                # an FKS configuration with another splitting than QCD, not
+                # mapped (see FKSProcess.link_born_reals)
+                continue
             max_links = max(max_links,len(links))
             for i,diags in enumerate(links):
                 if not i == diags['born_conf']:
@@ -1840,7 +2026,7 @@ This typically happens when using the 'low_mem_multicore_nlo_generation' NLO gen
         """writes the declarations for the variables relevant for configs_and_props
         """
         lines = []
-        lines.append("integer ifr,lmaxconfigs_used,max_branch_used")
+        lines.append("integer lmaxconfigs_used,max_branch_used")
         lines.append("parameter (lmaxconfigs_used=%4d)" % max_iconfig)
         lines.append("parameter (max_branch_used =%4d)" % -max_leg_number)
         lines.append("integer mapconfig_d(%3d,0:lmaxconfigs_used)" % nfksconfs)
@@ -2182,8 +2368,13 @@ This typically happens when using the 'low_mem_multicore_nlo_generation' NLO gen
         maxproc = 0
         maxflow = 0
         for i, conf in enumerate(matrix_element.get_fks_info_list()):
+            physical_pdgs = None
+            if conf.get('flavor_class'):
+                physical_pdgs = conf['flavor_class']['real_pdgs']
             (newlines, nprocs, nflows) = self.get_leshouche_lines(
-                    matrix_element.real_processes[conf['n_me'] - 1].matrix_element, i + 1)
+                    matrix_element.real_processes[
+                        conf['n_me'] - 1].matrix_element,
+                    i + 1, physical_pdgs=physical_pdgs)
             lines.extend(newlines)
             maxproc = max(maxproc, nprocs)
             maxflow = max(maxflow, nflows)
@@ -2206,13 +2397,27 @@ This typically happens when using the 'low_mem_multicore_nlo_generation' NLO gen
 
         # the real me wrapper
         text = \
-            """subroutine smatrix_real(p, wgt)
+            """subroutine smatrix_real(p, ret_amp_split, wgt)
             implicit none
             include 'nexternal.inc'
+            include 'orders.inc'
+            double precision ret_amp_split(amp_split_size)
             double precision p(0:3, nexternal)
             double precision wgt
             integer nfksprocess
             common/c_nfksprocess/nfksprocess
+            """ 
+        # the real me wrapper
+        text_vec = \
+             """recursive subroutine smatrix_real_vec(p, ret_amp_split, wgt, ivec, nfksprocess, real_flav_idx)
+             implicit none
+             include 'nexternal.inc'
+             include 'orders.inc'
+             double precision ret_amp_split(amp_split_size)
+             double precision p(0:3, nexternal)
+             double precision wgt
+             integer ivec
+             integer nfksprocess, real_flav_idx
             """ 
         # the pdf wrapper
         text1 = \
@@ -2221,16 +2426,31 @@ This typically happens when using the 'low_mem_multicore_nlo_generation' NLO gen
             integer nfksprocess
             common/c_nfksprocess/nfksprocess
             """
+        # the pdf wrapper
+        text1_vec = \
+            """\n\ndouble precision function dlum_vec(nfksprocess)
+            implicit none
+            integer nfksprocess
+            """
 
         if matrix_element.real_processes:
             for n, info in enumerate(matrix_element.get_fks_info_list()):
                 text += \
                     """if (nfksprocess.eq.%(n)d) then
-                    call smatrix%(n_me)d(p, wgt)
+                    call smatrix%(n_me)d_amp(p, ret_amp_split, wgt)
+                    else""" % {'n': n + 1, 'n_me' : info['n_me']}
+                text_vec += \
+                    """if (nfksprocess.eq.%(n)d) then
+                    call smatrix%(n_me)d_amp_vec(p, ret_amp_split, wgt, ivec,
+     $                   real_flav_idx, nfksprocess)
                     else""" % {'n': n + 1, 'n_me' : info['n_me']}
                 text1 += \
                     """if (nfksprocess.eq.%(n)d) then
                     call dlum_%(n_me)d(dlum)
+                    else""" % {'n': n + 1, 'n_me' : info['n_me']}
+                text1_vec += \
+                    """if (nfksprocess.eq.%(n)d) then
+                    call dlum_%(n_me)d(dlum_vec)
                     else""" % {'n': n + 1, 'n_me' : info['n_me']}
 
             text += \
@@ -2239,13 +2459,30 @@ This typically happens when using the 'low_mem_multicore_nlo_generation' NLO gen
                 stop\n endif
                 return \n end
                 """
+            text_vec += \
+                """
+                write(*,*) 'ERROR: invalid n in real_matrix_vec :', nfksprocess
+                stop\n endif
+                return \n end
+                """
             text1 += \
                 """
                 write(*,*) 'ERROR: invalid n in dlum :', nfksprocess\n stop\n endif
                 return \nend
                 """
+            text1_vec += \
+                """
+                write(*,*) 'ERROR: invalid n in dlum_vec :', nfksprocess\n stop\n endif
+                return \nend
+                """
         else:
             text += \
+                """
+                wgt=0d0
+                return
+                end
+                """
+            text_vec += \
                 """
                 wgt=0d0
                 return
@@ -2257,10 +2494,72 @@ This typically happens when using the 'low_mem_multicore_nlo_generation' NLO gen
                 return
                 end
                 """
+            text1_vec += \
+                """
+                call dlum_0(dlum_vec)
+                return
+                end
+                """
+
+        text_vec_batch = """
+             recursive subroutine smatrix_real_vec_batch(p,g_strong,
+     $            ret_amp_split,wgt,active,coup_index,vector_size,
+     $            nfksprocess,real_flav_idx)
+              implicit none
+              include 'nexternal.inc'
+              include 'orders.inc'
+              integer vector_size,nfksprocess,real_flav_idx,ivec
+              integer coup_index(vector_size)
+              logical active(vector_size)
+              double precision p(0:3,nexternal,vector_size)
+              double precision g_strong(vector_size)
+              double precision ret_amp_split(amp_split_size,vector_size)
+              double precision wgt(vector_size)
+              ret_amp_split(:,:) = 0d0
+              wgt(:) = 0d0
+              do ivec = 1,vector_size
+                 if (active(ivec)) then
+                    call smatrix_real_vec(p(:,:,ivec),
+     $                   ret_amp_split(:,ivec),wgt(ivec),
+     $                   coup_index(ivec),nfksprocess,real_flav_idx)
+                 endif
+              enddo
+              return
+              end
+              """
 
         # Write the file
         writer_me.writelines(text)
+        writer_me.writelines(text_vec)
+        writer_me.writelines(text_vec_batch)
+        writer_me.writelines("""
+              logical function mc_provider_can_batch(row,flav)
+              implicit none
+              integer row,flav
+              mc_provider_can_batch=.false.
+              end
+
+              subroutine mc_evaluate_provider_batch(p,g,ew,row,flav,n,
+     $             wgt,amps,ok)
+              implicit none
+              include 'nexternal.inc'
+              include 'orders.inc'
+              integer row,flav,n
+              double precision p(0:3,nexternal,n),g(n),ew
+              double precision wgt(n),amps(amp_split_size,n)
+              logical ok
+              ok=.false.
+              wgt=0d0
+              amps=0d0
+              end
+
+              logical function mg7_nlo_real_is_fortran()
+              implicit none
+              mg7_nlo_real_is_fortran=.true.
+              end
+              """)
         writer_lum.writelines(text1)
+        writer_lum.writelines(text1_vec)
         return 0
 
 
@@ -2335,23 +2634,35 @@ This typically happens when using the 'low_mem_multicore_nlo_generation' NLO gen
         """
         sectors = matrix_element.get_fks_info_list()
         sector_me = [info['n_me'] for info in sectors]
-        representative = [sector_me.index(ime + 1) + 1
+        representative = [sector_me.index(ime + 1) + 1 if ime + 1 in sector_me else 0
                           for ime in range(len(matrix_element.real_processes))]
+        # A generated real ME can contain several physical flavours with
+        # different denominators, diagrams and PDFs. Each owns its partition.
+        representatives_by_flavour = {}
+        for isector, info in enumerate(sectors, 1):
+            iflav = info.get('flavor_class', {}).get('real_flavor_index', 1)
+            representatives_by_flavour.setdefault((info['n_me'], iflav), isector)
         channels = []
         for ime, real in enumerate(matrix_element.real_processes, 1):
+            if not representative[ime - 1]:
+                continue
             me = real.matrix_element
             diagrams = me.get('base_amplitude').get('diagrams')
             minvert = min(max(len(vertex.get('legs'))
                               for vertex in diag.get('vertices'))
                           for diag in diagrams)
             iconfig = 0
+            eligible = []
             for idiag, diag in enumerate(diagrams):
                 if any(len(vertex.get('legs')) > minvert
                        for vertex in diag.get('vertices')):
                     continue
                 iconfig += 1
-                channels.append((ime, representative[ime - 1], iconfig,
-                                 me.get('diagrams')[idiag].get('number')))
+                eligible.append((iconfig, me.get('diagrams')[idiag].get('number')))
+            for (real_id, iflav), isector in representatives_by_flavour.items():
+                if real_id == ime:
+                    channels.extend((ime, isector, config, diagram)
+                                    for config, diagram in eligible)
         return channels, sector_me, representative
 
     def write_real_channels_structure(self, filename, matrix_element):
@@ -2401,6 +2712,28 @@ This typically happens when using the 'low_mem_multicore_nlo_generation' NLO gen
                         % (n_hard_channels,
                            fks_real_channels_auto.MAX_HARD_CHANNELS))
 
+    def set_me_frame_characteristics(self):
+        """Record the default me_frame of the run_card, what me_frame = [1, 2]
+        means for these processes at NLO, and which legs may not enter an
+        me_frame once real emission is computed
+        (fks_common.me_frame_characteristics). RunCardNLO uses the first for
+        its default and resolves the run_card against all three at launch."""
+        cm_legs, unsafe_legs, default_legs = \
+            fks_common.me_frame_characteristics(
+                getattr(self, 'proc_defs', None) or [],
+                density=self.proc_characteristic['density_matrix'],
+                splitting_types=self.proc_characteristic['splitting_types']
+                                or ['QCD'])
+        self.proc_characteristic['me_frame_cm_legs'] = cm_legs
+        self.proc_characteristic['me_frame_unsafe_legs'] = unsafe_legs
+        self.proc_characteristic['me_frame_default_legs'] = default_legs
+        if default_legs:
+            logger.info(
+                'Polarised NLO: the default me_frame is %s, the rest frame of '
+                'the massive final-state particles. The partonic c.m. [1, 2] '
+                'is not infrared safe once the initial state radiates.'
+                % default_legs)
+
     def write_real_channels_file(self, writer, matrix_element):
         """Write compact hard-channel IDs without a Born-channel factor."""
         channels, sector_me, representative = self.get_real_channels(matrix_element)
@@ -2427,12 +2760,33 @@ This typically happens when using the 'low_mem_multicore_nlo_generation' NLO gen
 
         
     
-    def write_extra_cnt_wrapper(self, writer, cnt_me_list, fortran_model):
+    def write_extra_cnt_wrapper(self, writer, cnt_me_list, fortran_model,
+                                fksborn=None):
         """write a wrapper for the extra born counterterms that may be 
         present e.g. if the process has gluon at the born
         """
 
         replace_dict = {'ncnt': max(len(cnt_me_list),1)}
+        grouped = bool(fksborn and fksborn.born_me.get('processes')[0].
+                       get('model').get('merged_particles'))
+        if grouped:
+            replace_dict['cnt_metadata_common'] = """INTEGER NFKSPROCESS
+      COMMON/C_NFKSPROCESS/NFKSPROCESS
+      INCLUDE 'fks_info.inc'"""
+            replace_dict['cnt_color_result'] = \
+                'GET_EXTRA_CNT_COLOR=EXTRA_CNT_COLOR_D(NFKSPROCESS,IPART)'
+            replace_dict['cnt_pdg_result'] = \
+                'GET_EXTRA_CNT_PDG=EXTRA_CNT_PDG_D(NFKSPROCESS,IPART)'
+            replace_dict['cnt_charge_result'] = \
+                'GET_EXTRA_CNT_CHARGE=EXTRA_CNT_CHARGE_D(NFKSPROCESS,IPART)'
+        else:
+            replace_dict['cnt_metadata_common'] = ''
+            replace_dict['cnt_color_result'] = \
+                'GET_EXTRA_CNT_COLOR=CNT_COLOR(ICNT,IPART)'
+            replace_dict['cnt_pdg_result'] = \
+                'GET_EXTRA_CNT_PDG=CNT_PDG(ICNT,IPART)'
+            replace_dict['cnt_charge_result'] = \
+                'GET_EXTRA_CNT_CHARGE=CNT_CHARGE(ICNT,IPART)'
 
         # this is the trivial case with no cnt.
         # fill everything with 0s (or 1 for color)
@@ -2461,12 +2815,26 @@ This typically happens when using the 'low_mem_multicore_nlo_generation' NLO gen
                     iflines += \
                        'else if (icnt.eq.%d) then\n call sborn_cnt%d(p,cnts)\n' % (icnt, icnt)
 
+                if grouped:
+                    nlegs = len(cnt['processes'][0]['legs'])
+                    cnt_charges = [0.] * nlegs
+                    cnt_colors = [1] * nlegs
+                    cnt_pdgs = [0] * nlegs
+                else:
+                    cnt_charges = [leg['charge']
+                                   for leg in cnt['processes'][0]['legs']]
+                    cnt_colors = [leg['color']
+                                  for leg in cnt['processes'][0]['legs']]
+                    cnt_pdgs = [leg['id']
+                                for leg in cnt['processes'][0]['legs']]
                 cnt_charge_lines += 'data (cnt_charge(%d,i), i=1,nexternalB) / %s /\n' % \
-                        (icnt, ', '.join(['%19.15fd0' % l['charge'] for l in cnt['processes'][0]['legs']]))
+                        (icnt, ', '.join('%19.15fd0' % charge
+                                         for charge in cnt_charges))
                 cnt_color_lines += 'data (cnt_color(%d,i), i=1,nexternalB) / %s /\n' % \
-                        (icnt, ', '.join(['%d' % l['color'] for l in cnt['processes'][0]['legs']]))
+                        (icnt, ', '.join('%d' % color
+                                         for color in cnt_colors))
                 cnt_pdg_lines += 'data (cnt_pdg(%d,i), i=1,nexternalB) / %s /\n' % \
-                        (icnt, ', '.join(['%d' % l['id'] for l in cnt['processes'][0]['legs']]))
+                        (icnt, ', '.join('%d' % pdg for pdg in cnt_pdgs))
 
             iflines += 'endif\n'
 
@@ -2525,7 +2893,9 @@ This typically happens when using the 'low_mem_multicore_nlo_generation' NLO gen
         # Set lowercase/uppercase Fortran code
         writers.FortranWriter.downcase = False
 
-        replace_dict = {'global_variable':'', 'amp2_lines':''}
+        replace_dict = {'global_variable':'', 'amp2_lines':'',
+                        'flavor_mask_decl':'', 'flavor_mask_setup':'',
+                        'flavor_den_factor_setup':''}
         if proc_prefix:
             replace_dict['proc_prefix'] = proc_prefix
 
@@ -2533,10 +2903,53 @@ This typically happens when using the 'low_mem_multicore_nlo_generation' NLO gen
         for k,v in start_dict.items():
             replace_dict[k] = v
 
-        # Extract helas calls
-        helas_calls = fortran_model.get_matrix_element_calls(\
-                    matrix_element)
+        # Grouped matrix elements need independent helicity-discovery state for
+        # each physical FKS class.  Ordinary output historically shared that
+        # state between configurations represented by the same matrix element;
+        # keep that cheaper behavior instead of unconditionally multiplying the
+        # tables and first-point scan by FKS_CONFIGS.
+        grouped = bool(matrix_element.get('processes')[0].get('model').get(
+            'merged_particles'))
+        replace_dict['hel_configs'] = 'FKS_CONFIGS' if grouped else '1'
+        replace_dict['hel_index_setup'] = (
+            'HEL_INDEX=NFKSPROCESS' if grouped else 'HEL_INDEX=1')
+
+        # Reuse the standalone flavor-table and per-call mask machinery.  The
+        # NLO templates keep their historical public entry points and obtain
+        # the local row from the physical NFKSPROCESS class instead.
+        mask_decl, mask_setup, n_mask, active_flavor_mask = \
+            self._get_flavor_mask_blocks(matrix_element)
+        if proc_type in ('born', 'cnt', 'bhel'):
+            # nexternal.inc describes the real process in an FKS directory;
+            # underlying-Born matrix elements have one fewer external leg.
+            mask_decl = mask_decl.replace('NEXTERNAL', 'NEXTERNAL-1')
+            mask_setup = mask_setup.replace('NEXTERNAL', 'NEXTERNAL-1')
+        replace_dict['flavor_mask_decl'] = mask_decl
+        replace_dict['flavor_mask_setup'] = mask_setup
+
+        fortran_model.use_flavor_mask = (n_mask > 0)
+        fortran_model.me_n_flavors = n_mask
+        fortran_model.me_active_flavor_mask = active_flavor_mask
+        try:
+            helas_calls = fortran_model.get_matrix_element_calls(
+                matrix_element)
+        finally:
+            fortran_model.use_flavor_mask = False
+            fortran_model.me_n_flavors = 0
+            fortran_model.me_active_flavor_mask = None
         replace_dict['helas_calls'] = "\n".join(helas_calls)
+        
+        coupling_dep = fortran_model.get('model').get('coupling_dep')
+        hel_vec = "\n".join(helas_calls)
+        # Only couplings recomputed for each scale point are arrays in the
+        # generated COUPLINGS module.  Electroweak-only dependencies such as
+        # aEWM1 remain scalar and must not acquire a spurious _VEC suffix.
+        for coup, dependencies in coupling_dep.items():
+            if not any(dep in ('aS', 'MU_R') for dep in dependencies):
+                continue
+            hel_vec = hel_vec.replace(coup+",", coup + "_vec(ivec),")
+        
+        replace_dict['helas_calls_vec'] = hel_vec
 
         # Extract version number and date from VERSION file
         info_lines = self.get_mg5_info_lines()
@@ -2566,7 +2979,23 @@ This typically happens when using the 'low_mem_multicore_nlo_generation' NLO gen
 
         # Extract overall denominator
         # Averaging initial state color, spin, and identical FS particles
-        replace_dict['den_factor_line'] = self.get_den_factor_line(matrix_element)
+        den_factor_line = self.get_den_factor_line(matrix_element)
+        if proc_type == 'real' and matrix_element.get('processes')[0].get(
+                'model').get('merged_particles'):
+            den_factors = self.get_flavor_denominator_factors(
+                matrix_element)
+            # IDEN is selected at run time for grouped physical rows.  Do not
+            # retain the ordinary DATA initialization: DATA implies SAVE and
+            # would turn this otherwise-local value into shared writable state
+            # in the OpenMP amplitude loop.
+            den_factor_line = (
+                'INTEGER IDEN_FLAVOR(%d)\nDATA IDEN_FLAVOR / %s /' %
+                (len(den_factors),
+                 ', '.join('%d' % factor for factor in den_factors)))
+            replace_dict['flavor_den_factor_setup'] = (
+                'IF (FLAV_IDX.GE.1.AND.FLAV_IDX.LE.%d) '
+                'IDEN=IDEN_FLAVOR(FLAV_IDX)' % len(den_factors))
+        replace_dict['den_factor_line'] = den_factor_line
 
         # Extract ngraphs
         ngraphs = matrix_element.get_number_of_amplitudes()
@@ -2624,9 +3053,13 @@ This typically happens when using the 'low_mem_multicore_nlo_generation' NLO gen
         replace_dict['nb_temp_jamp'] = nb_temp_jamp
         
         if proc_type=='born':
+            replace_dict.update(self.get_born_coupling_check_dict(matrix_element))
             file = open(pjoin(_file_path, \
             'iolibs/template_files/bornmatrix_splitorders_fks.inc')).read()
         elif proc_type=='born_links':
+            raise MadGraph5Error(
+                'The combined-colour Born template does not implement the '
+                'explicit saved-amplitude FKS interface')
             file = open(pjoin(_file_path, \
             'iolibs/template_files/bornmatrix_colorlinks_fks.inc')).read()
         elif proc_type=='bhel':
@@ -2643,7 +3076,7 @@ This typically happens when using the 'low_mem_multicore_nlo_generation' NLO gen
         file = file % replace_dict
 
         # Write the file. 'density': the spin-density-matrix routines of the
-        # FKS standalone output with --density (docs/nlo_density_matrix_plan.md)
+        # FKS standalone output with --density (dev/plans/nlo_density_matrix_plan.md)
         writer.writelines(file,
                           context={'density': bool(self.opt.get('fks_density'))})
 
@@ -2698,18 +3131,37 @@ This typically happens when using the 'low_mem_multicore_nlo_generation' NLO gen
         filename = 'born_coloramps.inc'
         self.write_coloramps_file(writers.FortranWriter(filename),
                                   mapconfigs, born_me, fortran_model)
+
+        # Equivalent contexts keep their own immutable mapping data, but only
+        # the preassigned provider worker emits the evaluator implementations.
+        borndir = os.path.basename(pathdir)
+        if (hasattr(self, 'born_support_registry') and
+                self.born_support_registry[borndir]['source'] != borndir):
+            self.write_maxamps_file(writers.FortranWriter('born_maxamps.inc'),
+                                    len(matrix_element.get('diagrams')),
+                                    max(1, len(born_me['color_basis'])),
+                                    len(born_me['processes']), 1)
+            self.color_link_files = []
+            self.generate_ewsudakov_fks_files(matrix_element, fortran_model)
+            return
         
         # the born ME's and color/charge links
         sqsorders_list = []
         filename = 'born.f'
 
         born_dict = {}
-        born_dict['nconfs'] = max(len(matrix_element.get_fks_info_list()),1)
+        # Resolving virtual rows trims and renumbers a grouped loop ME. MadLoop
+        # must be exported first because its split-order bookkeeping still owns
+        # the original amplitude numbering. Born generation only needs the
+        # physical class cardinality, not the virtual local row.
+        born_dict['nconfs'] = max(len(matrix_element.get_fks_info_list(
+            resolve_virtual=False)), 1)
 
-        den_factor_lines = self.get_den_factor_lines(matrix_element)
+        den_factor_lines = self.get_den_factor_lines(
+            matrix_element, resolve_virtual=False)
         born_dict['den_factor_lines'] = '\n'.join(den_factor_lines)
 
-        ij_lines = self.get_ij_lines(matrix_element)
+        ij_lines = self.get_ij_lines(matrix_element, resolve_virtual=False)
         born_dict['ij_lines'] = '\n'.join(ij_lines)
 
         #this is to skip computing amp_split_cnt if the process has no corrections
@@ -2767,6 +3219,12 @@ This typically happens when using the 'low_mem_multicore_nlo_generation' NLO gen
                             nsqorders,
                             fortran_model)
 
+        self.generate_ewsudakov_fks_files(matrix_element, fortran_model)
+
+    def generate_ewsudakov_fks_files(self, matrix_element, fortran_model):
+        """Write context-local EW files, also for a reused Born provider."""
+        if matrix_element.ewsudakov:
+            self.check_sudakov_beams(matrix_element)
         # finally the matrix elements needed for the sudakov approximation
         # of ew corrections. 
         # First, the squared amplitudes involving the goldstones
@@ -2794,7 +3252,9 @@ This typically happens when using the 'low_mem_multicore_nlo_generation' NLO gen
             self.write_numder_me(writers.FortranWriter(filename),
                              None, fortran_model)
 
-        # Then, the interferences with the goldstones or with the born amplitudes
+        # Then, the interferences with the goldstones or with the born amplitudes.
+        # Their colour matrices are reused by the density kernel below.
+        color_matrices = {}
         for j, sud_me in enumerate([me for me in matrix_element.sudakov_matrix_elements if me['type'] != 'goldstone']):
             filename = "ewsudakov_me_%d.f" % (j + 1)
             if sud_me['base_amp']:
@@ -2804,13 +3264,21 @@ This typically happens when using the 'low_mem_multicore_nlo_generation' NLO gen
             else:
                 base_me = matrix_element.born_me
             self.write_sudakov_me(writers.FortranWriter(filename),
-                         base_me, sud_me, j, fortran_model)
+                         base_me, sud_me, j, fortran_model, color_matrices)
 
         # finally, the wrapper for all matrix elements needed
         # for the Sudakov approximation
         filename = "ewsudakov_wrapper.f"
         self.write_sudakov_wrapper(writers.FortranWriter(filename),
                                    matrix_element,has_lo,fortran_model)
+
+        # full spin-interference kernel for the spin-correlated reweighting,
+        # which only the reweighting library links
+        if matrix_element.ewsudakov and self.sudakov_density_kernel:
+            filename = "density_matrix_wrapper.f"
+            self.write_density_matrix_wrapper(writers.FortranWriter(filename),
+                                              matrix_element, fortran_model,
+                                              color_matrices)
 
 
 
@@ -2964,6 +3432,23 @@ This typically happens when using the 'low_mem_multicore_nlo_generation' NLO gen
                       'The OLP could not process the following line: \n%s'%line)
         
         return proc_def_to_label
+            
+                                
+    @staticmethod
+    def get_virtual_evaluated_flavor_pdgs(matrix_element):
+        """Return the physical Born rows (signed PDGs) for which this P
+        directory evaluates its virtual.
+
+        MadLoop only keeps its filters, and so writes the HelFilter.dat that
+        BinothLHA reads for the MC over helicities, when these are a single
+        row of the virtual (see
+        LoopProcessExporterFortranSA.get_virtual_filter_flavor).  The rows
+        are read without resolving the virtual ones, since that can trim the
+        loop matrix element before it is exported.
+        """
+        return [info['flavor_class']['born_pdgs'] for info in
+                matrix_element.get_fks_info_list(resolve_virtual=False)
+                if 'flavor_class' in info]
 
 
     def write_bornmatrix(self, writer, matrix_element, fortran_model):
@@ -3267,11 +3752,12 @@ Parameters              %(params)s\n\
             replace_dict['wavefunctionsize'] = 8
 
         # Extract glu_ij_lines
-        ij_lines = self.get_ij_lines(fksborn)
+        ij_lines = self.get_ij_lines(fksborn, resolve_virtual=False)
         replace_dict['ij_lines'] = '\n'.join(ij_lines)
 
         # Extract den_factor_lines
-        den_factor_lines = self.get_den_factor_lines(fksborn)
+        den_factor_lines = self.get_den_factor_lines(
+            fksborn, resolve_virtual=False)
         replace_dict['den_factor_lines'] = '\n'.join(den_factor_lines)
 
         # Extract the number of FKS process
@@ -3356,13 +3842,15 @@ Parameters              %(params)s\n\
         replace_dict['nb_temp_jamp'] = nb_tmp_jamp
 
         # Extract den_factor_lines
-        den_factor_lines = self.get_den_factor_lines(fksborn)
+        den_factor_lines = self.get_den_factor_lines(
+            fksborn, resolve_virtual=False)
         replace_dict['den_factor_lines'] = '\n'.join(den_factor_lines)
         misc.sprint(replace_dict['den_factor_lines'])
         replace_dict['den_factor_lines'] = ''
 
         # Extract the number of FKS process
-        replace_dict['nconfs'] = len(fksborn.get_fks_info_list())
+        replace_dict['nconfs'] = len(fksborn.get_fks_info_list(
+            resolve_virtual=False))
 
         file = open(os.path.join(_file_path, \
                           'iolibs/template_files/born_fks_hel.inc')).read()
@@ -3388,10 +3876,7 @@ Parameters              %(params)s\n\
 
         replace_dict['nsqorders'] = nsqorders
         replace_dict['iflines_col'] = ''
-        if self.born_color_links_in_born:
-            call = 'call sb_sf_link(p_born,%(ilink)d,wgt_col)'
-        else:
-            call = 'call sb_sf_%(ilink)3.3d(p_born,wgt_col)'
+        replace_dict['iflines_col_nocheck'] = ''
          
         for i, c_link in enumerate(color_links):
             ilink = i+1
@@ -3401,21 +3886,33 @@ Parameters              %(params)s\n\
                 replace_dict['iflines_col'] += \
                 "c link partons %(m)d and %(n)d \n\
                     %(iff)s ((m.eq.%(m)d .and. n.eq.%(n)d).or.(m.eq.%(n)d .and. n.eq.%(m)d)) then \n\
-                    " % {'m':m, 'n': n, 'iff': iff} + \
-                    call % {'ilink': ilink} + "\n"
+                    call sb_sf_%(ilink)3.3d(p_born,wgt_col,ret_amp_split_cnt,loc_saveamp)\n" \
+                    % {'m':m, 'n': n, 'iff': iff, 'ilink': ilink}
+                replace_dict['iflines_col_nocheck'] += \
+                "c link partons %(m)d and %(n)d \n\
+                    %(iff)s ((m.eq.%(m)d .and. n.eq.%(n)d).or.(m.eq.%(n)d .and. n.eq.%(m)d)) then \n\
+                    call sb_sf_nocheck_%(ilink)3.3d(p_born,wgt_col,ret_amp_split_cnt,loc_saveamp)\n" \
+                    % {'m':m, 'n': n, 'iff': iff, 'ilink': ilink}
             else:
                 replace_dict['iflines_col'] += \
                 "c link partons %(m)d and %(n)d \n\
                     %(iff)s (m.eq.%(m)d .and. n.eq.%(n)d) then \n\
-                    " % {'m':m, 'n': n, 'iff': iff} + \
-                    call % {'ilink': ilink} + "\n"
+                    call sb_sf_%(ilink)3.3d(p_born,wgt_col,ret_amp_split_cnt,loc_saveamp)\n" \
+                    % {'m':m, 'n': n, 'iff': iff, 'ilink': ilink}
+                replace_dict['iflines_col_nocheck'] += \
+                "c link partons %(m)d and %(n)d \n\
+                    %(iff)s (m.eq.%(m)d .and. n.eq.%(n)d) then \n\
+                    call sb_sf_nocheck_%(ilink)3.3d(p_born,wgt_col,ret_amp_split_cnt,loc_saveamp)\n" \
+                    % {'m':m, 'n': n, 'iff': iff, 'ilink': ilink}
 
         
         if replace_dict['iflines_col']:
             replace_dict['iflines_col'] += 'endif\n'
+            replace_dict['iflines_col_nocheck'] += 'endif\n'
         else:
             # this is when no color links are there
             replace_dict['iflines_col'] += 'write(*,*) \'Error in sborn_sf, no color links\'\nstop\n'
+            replace_dict['iflines_col_nocheck'] += 'write(*,*) \'Error in sborn_sf, no color links\'\nstop\n'
 
         file = open(os.path.join(_file_path, \
                           'iolibs/template_files/sborn_sf_fks.inc')).read()
@@ -3493,7 +3990,6 @@ Parameters              %(params)s\n\
         names = []
         for c in born_me.get_used_couplings(output="set"):
             names.extend(c if isinstance(c, (list, tuple)) else [c])
-        names = sorted(set(names), key=lambda c: str(c))
         if not names or not all(isinstance(c, str) and
                 re.match(r'^[A-Za-z_][A-Za-z0-9_]*$', c) for c in names):
             out.update({'ncoup_check': 1, 'coup_check_lines': '',
@@ -3501,6 +3997,7 @@ Parameters              %(params)s\n\
                         'born_checks_amps': '.FALSE.',
                         'born_gscale': '.FALSE.'})
             return out
+        names = sorted(set(names))
         check = ['         if (saved_coup(%d).ne.%s) coup_changed=.true.'
                  % (i + 1, c) for i, c in enumerate(names)]
         record = ['         saved_coup(%d)=%s' % (i + 1, c)
@@ -3657,10 +4154,6 @@ Parameters              %(params)s\n\
         # classify the different kind of matrix-elements
         goldstone_mes = [sud for sud in sudakov_list if sud['type'] == 'goldstone']
         non_goldstone_mes = [sud for sud in sudakov_list if sud['type'] != 'goldstone']
-        non_goldstone_mes_lsc = [sud for sud in non_goldstone_mes if sud['type'] == 'cew'] 
-        non_goldstone_mes_ssc_n1 = [sud for sud in non_goldstone_mes if sud['type'] == 'iz1'] 
-        non_goldstone_mes_ssc_n2 = [sud for sud in non_goldstone_mes if sud['type'] == 'iz2'] 
-        non_goldstone_mes_ssc_c = [sud for sud in non_goldstone_mes if sud['type'] == 'ipm2'] 
 
         replace_dict = {}
 
@@ -3673,7 +4166,8 @@ Parameters              %(params)s\n\
         else:
             replace_dict['sdk_ident_goldstone'] = "0"
 
-        den_factor_lines = self.get_den_factor_lines(matrix_element)
+        den_factor_lines = self.get_den_factor_lines(
+            matrix_element, resolve_virtual=False)
         replace_dict['den_factor_lines'] = '\n'.join(den_factor_lines)
         replace_dict['bornspincol'] = born_me.get_denominator_factor() / born_me['identical_particle_factor']
 
@@ -3700,7 +4194,7 @@ Parameters              %(params)s\n\
                 # the last one (or only one if no MEs with goldstones exists), will use the born
                 if goldstone_mes:
                     calls_to_me += "else\n"
-                calls_to_me += "call sborn_onehel(p,nhel(1,ihel),ihel,ans_summed)\n"
+                calls_to_me += "call sborn_onehel(p,nhel(1,ihel),ihel,ans_summed,ret_saveamp)\n"
                 calls_to_me += "comp_idfac = 1d0\n"
                 par_ren = "par_ren_sborn_onehel"
                 i = -1 # so that i+1 is 0
@@ -3718,10 +4212,12 @@ Parameters              %(params)s\n\
                 calls_to_me += "comp_idfac = compensate_identical_factor(%d)\n" % (i + 1)
                 par_ren = "par_ren_EWSDK_GOLD_ME_%d" % (i + 1)
 
+            # the PDG codes of base_amp, also for GET_QCD_LO2 without a LO1
+            calls_to_me += "pdglist = (/%s/)\n" % ','.join([str(leg['id']) for leg in me['matrix_element']['processes'][0]['legs']])
+
             # here the calls to all contributions where the particles of base_amp are not changed
             # these are corrections on top of the LO1
             if has_lo[1]:
-                calls_to_me += "pdglist = (/%s/)\n" % ','.join([str(leg['id']) for leg in me['matrix_element']['processes'][0]['legs']])
                 calls_to_me += "C the LSC term (diagonal)\n" 
                 calls_to_me += "AMP_SPLIT_EWSUD_LSC(:) = AMP_SPLIT_EWSUD_LSC(:)+AMP_SPLIT_EWSUD(:)*get_lsc_diag(pdglist,nhel(1,ihel),iflist,invariants)*comp_idfac\n"
                 calls_to_me += "C the SSC term (neutral/diagonal)\n" 
@@ -3747,66 +4243,83 @@ Parameters              %(params)s\n\
             if not has_lo[1]: 
                 continue
 
-            mes_same_charge_lsc = [me for me in non_goldstone_mes_lsc if me['base_amp'] == i+1]
-            if mes_same_charge_lsc:
-                calls_to_me += "C LSC and C non diag\n"
-            for mesc in mes_same_charge_lsc:
-                idx = non_goldstone_mes.index(mesc)
-                calls_to_me += "call EWSDK_ME_%d(p,nhel(1,ihel),ans_summed)\n" % (idx + 1)
-                calls_to_me += "pdglist_oth = (/%s/)\n" % ','.join([str(leg['id']) for leg in mesc['matrix_element']['processes'][0]['legs']])
-                calls_to_me += "AMP_SPLIT_EWSUD_LSC(:) = AMP_SPLIT_EWSUD_LSC(:)+AMP_SPLIT_EWSUD(:)*get_lsc_nondiag(pdglist,nhel(1,ihel),iflist,invariants,%d,%d,%d)*comp_idfac\n" % \
-                                        (mesc['legs'][0]['number'],mesc['pdgs'][0][0], mesc['pdgs'][1][0]) # old and new pdg of the leg that changes
-                calls_to_me += "AMP_SPLIT_EWSUD_XXC(:) = AMP_SPLIT_EWSUD_XXC(:)+AMP_SPLIT_EWSUD(:)*get_xxc_nondiag(pdglist,nhel(1,ihel),iflist,invariants,%d,%d,%d)*comp_idfac\n" % \
-                                        (mesc['legs'][0]['number'],mesc['pdgs'][0][0], mesc['pdgs'][1][0]) # old and new pdg of the leg that changes
-
-            # now the calls to the SSC non-diagonal, with one particle different wrt base amp
-            mes_same_charge_ssc1 = [me for me in non_goldstone_mes_ssc_n1 if me['base_amp'] == i+1]
-            if mes_same_charge_ssc1:
-                calls_to_me += "C SSC non diag #1\n"
-            for mesc in mes_same_charge_ssc1:
-                idx = non_goldstone_mes.index(mesc)
-                calls_to_me += "call EWSDK_ME_%d(p,nhel(1,ihel),ans_summed)\n" % (idx + 1)
-                calls_to_me += "pdglist_oth = (/%s/)\n" % ','.join([str(leg['id']) for leg in mesc['matrix_element']['processes'][0]['legs']])
-                calls_to_me += "AMP_SPLIT_EWSUD_SSC(:) = AMP_SPLIT_EWSUD_SSC(:)+AMP_SPLIT_EWSUD(:)*get_ssc_n_nondiag_1(pdglist,nhel(1,ihel),iflist,invariants,%d,%d,%d)*comp_idfac\n" % \
-                                        (mesc['legs'][0]['number'],mesc['pdgs'][0][0], mesc['pdgs'][1][0]) # number, old and new pdg of the leg that changes
-
-            # now the calls to the SSC non-diagonal, with two particles different wrt base amp
-            mes_same_charge_ssc2 = [me for me in non_goldstone_mes_ssc_n2 if me['base_amp'] == i+1]
-            if mes_same_charge_ssc2:
-                calls_to_me += "C SSC non diag #2\n"
-            for mesc in mes_same_charge_ssc2:
-                idx = non_goldstone_mes.index(mesc)
-                calls_to_me += "call EWSDK_ME_%d(p,nhel(1,ihel),ans_summed)\n" % (idx + 1)
-                calls_to_me += "pdglist_oth = (/%s/)\n" % ','.join([str(leg['id']) for leg in mesc['matrix_element']['processes'][0]['legs']])
-                calls_to_me += "AMP_SPLIT_EWSUD_SSC(:) = AMP_SPLIT_EWSUD_SSC(:)+AMP_SPLIT_EWSUD(:)*get_ssc_n_nondiag_2(pdglist,nhel(1,ihel),iflist,invariants,%d,%d,%d,%d,%d,%d)*comp_idfac\n" % \
-                                        (mesc['legs'][0]['number'],mesc['pdgs'][0][0], mesc['pdgs'][1][0], \
-                                         mesc['legs'][1]['number'],mesc['pdgs'][0][1], mesc['pdgs'][1][1]) # number, old and new pdg of the legs that change
-
-            # SSC calls, charged
-            mes_ssc_charged = [me for me in non_goldstone_mes_ssc_c if me['base_amp'] == i+1]
-            if mes_ssc_charged:
-                calls_to_me += "C the SSC terms (charged)\n"
-            for messc in mes_ssc_charged:
-                idx = non_goldstone_mes.index(messc)
-                calls_to_me += "call EWSDK_ME_%d(p,nhel(1,ihel),ans_summed)\n" % (idx + 1)
-                calls_to_me += "pdglist_oth = (/%s/)\n" % ','.join([str(leg['id']) for leg in messc['matrix_element']['processes'][0]['legs']])
-                calls_to_me += "AMP_SPLIT_EWSUD_SSC(:) = AMP_SPLIT_EWSUD_SSC(:)+AMP_SPLIT_EWSUD(:)*get_ssc_c(%d,%d,pdglist,%d,%d,nhel(1,ihel),iflist,invariants)*comp_idfac\n" % \
-                                (messc['legs'][0]['number'], messc['legs'][1]['number'], messc['pdgs'][1][0], messc['pdgs'][1][1])
+            # the non-diagonal LSC/C (cew) and SSC (iz1, iz2, ipm2) terms of
+            # the auxiliary amplitudes built on this base amplitude
+            for kind, comment in (('cew', 'LSC and C non diag'),
+                                  ('iz1', 'SSC non diag #1'),
+                                  ('iz2', 'SSC non diag #2'),
+                                  ('ipm2', 'the SSC terms (charged)')):
+                mes_kind = [me for me in non_goldstone_mes
+                            if me['type'] == kind and me['base_amp'] == i+1]
+                if mes_kind:
+                    calls_to_me += "C %s\n" % comment
+                for mesc in mes_kind:
+                    idx = non_goldstone_mes.index(mesc)
+                    calls_to_me += "call EWSDK_ME_%d(p,nhel(1,ihel),ans_summed)\n" % (idx + 1)
+                    calls_to_me += "pdglist_oth = (/%s/)\n" % ','.join([str(leg['id']) for leg in mesc['matrix_element']['processes'][0]['legs']])
+                    for term, expression in sudakov_term_expressions(mesc, 'nhel(1,ihel)'):
+                        calls_to_me += "AMP_SPLIT_EWSUD_%s(:) = AMP_SPLIT_EWSUD_%s(:)+AMP_SPLIT_EWSUD(:)*%s*comp_idfac\n" % \
+                                       (term, term, expression)
 
         if goldstone_mes:
             calls_to_me += "endif\n"
             
         replace_dict['calls_to_me'] = calls_to_me
+        replace_dict['process_declarations'] = '\n'.join(
+            declaration for name, declaration in (
+                ('pdglist', 'integer pdglist(nexternal-1)'),
+                ('pdglist_oth', 'integer pdglist_oth(nexternal-1)'),
+                ('comp_idfac', 'double precision comp_idfac'))
+            if re.search(r'\b%s\b' % name, calls_to_me, re.IGNORECASE))
+
+        # FKS providers own their amplitude cache. Standalone Sudakov
+        # exports keep the original Born evaluator and its shared flag.
+        standalone_born = not hasattr(self, 'born_support_registry')
+        replace_dict['born_cache_declarations'] = (
+            'LOGICAL CALCULATEDBORN\nCOMMON/CCALCULATEDBORN/CALCULATEDBORN'
+            if standalone_born else '')
+        replace_dict['reset_born_cache'] = (
+            'CALCULATEDBORN=.FALSE.' if standalone_born else '')
 
         file = open(os.path.join(_file_path, \
                           'iolibs/template_files/ewsudakov_wrapper.inc')).read()
         file = file % replace_dict
-        
+
         # Write the file
         writer.writelines(file)
-    
-        return 
 
+        return
+
+
+    def check_sudakov_beams(self, matrix_element):
+        """Stop the export of EW Sudakov corrections for a massive beam.
+
+        The Sudakov charges and the initial-state momentum reshuffling assume
+        massless incoming particles, so neither the scalar nor the density
+        kernel may run with a W, Z, top or other massive beam.
+        """
+        for process in matrix_element.born_me['processes']:
+            model = process['model']
+            for leg in process['legs']:
+                if (not leg['state'] and
+                        model.get_particle(leg['id'])['mass'].lower() != 'zero'):
+                    raise MadGraph5Error('EW Sudakov corrections require massless '
+                                         'beams: %s' % process.base_string())
+
+    #===============================================================================
+    # write_density_matrix_wrapper
+    #===============================================================================
+    def write_density_matrix_wrapper(self, writer, matrix_element, fortran_model,
+                                     color_matrices=None):
+        """Write density_matrix_wrapper.f for the spin-correlated EW Sudakov.
+
+        It holds the kernel of export_ewsud_density: the complex Born and
+        linear Sudakov interference matrices of the resonance helicities,
+        summed over spectator helicities and colours. color_matrices holds
+        the colour matrices already computed for the Sudakov interferences.
+        """
+        DensityExporter(self, matrix_element, fortran_model,
+                        color_matrices).write(writer)
 
 
     #===============================================================================
@@ -3822,9 +4335,16 @@ Parameters              %(params)s\n\
         if ime != None:
             replace_dict['mename'] = 'EWSDK_GOLD_ME_%d' % (ime + 1)
             replace_dict['hell'] = ''
+            replace_dict['saved_amplitude_declarations'] = ''
+            replace_dict['saved_amplitude_argument'] = ''
         else:
             replace_dict['mename'] = 'SBORN_ONEHEL'
             replace_dict['hell'] = 'hell,'
+            replace_dict['saved_amplitude_declarations'] = (
+                "      INCLUDE 'genps.inc'\n"
+                "      INCLUDE 'born_nhel.inc'\n"
+                '      DOUBLE COMPLEX SAVED_AMPLITUDES(NGRAPHS,MAX_BHEL)')
+            replace_dict['saved_amplitude_argument'] = ',SAVED_AMPLITUDES'
 
         if not 'Gmu' in  self.model.get('name'):
             logger.warning('Warning, the parameter renormalisation should be done in the alpha(MZ) scheme')
@@ -3984,7 +4504,10 @@ Parameters              %(params)s\n\
 
         # Extract color data lines
         color_data_lines = self.get_color_data_lines(matrix_element)
-        replace_dict['color_data_lines'] = "\n".join(color_data_lines)
+        # get_color_data_lines emits "%(proc_prefix)s" placeholders for a second
+        # pass (as in the other Sudakov-ME writers); left unsubstituted they break
+        # the Fortran DATA statements of ewsudakov_goldstone_me_*.f.
+        replace_dict['color_data_lines'] = "\n".join(color_data_lines) % {'proc_prefix': ''}
 
         # Extract helas calls of the base  matrix element
         helas_calls = fortran_model.get_matrix_element_calls(\
@@ -4028,9 +4551,11 @@ Parameters              %(params)s\n\
     #===============================================================================
     # write_sudakov_me
     #===============================================================================
-    def write_sudakov_me(self, writer, base_me, sudakov, ime, fortran_model):
+    def write_sudakov_me(self, writer, base_me, sudakov, ime, fortran_model,
+                         color_matrices=None):
         """Create the sudakov_me_*.f file for the sudakov approximation of EW
-        corrections
+        corrections. color_matrices caches the colour matrices of the
+        base/Sudakov pairs for the density kernel.
         """
 
         sudakov_me = sudakov['matrix_element']
@@ -4093,7 +4618,9 @@ Parameters              %(params)s\n\
         replace_dict['ncolor2'] = ncolor2
 
         # compute the color matrix between basis of the Born and of the Sudakov
-        color_matrix= color_amp.ColorMatrix(matrix_element.get('color_basis'), sudakov_me.get('color_basis'))
+        color_matrix = colour_matrix({} if color_matrices is None else color_matrices,
+                                     matrix_element.get('color_basis'),
+                                     sudakov_me.get('color_basis'))
     
         # Extract color data lines
         color_data_lines = self.get_color_data_lines_from_color_matrix(color_matrix)
@@ -4243,7 +4770,8 @@ Parameters              %(params)s\n\
         replace_dict['ic_line'] = ic_line
 
         # Extract den_factor_lines
-        den_factor_lines = self.get_den_factor_lines(fksborn)
+        den_factor_lines = self.get_den_factor_lines(
+            fksborn, resolve_virtual=False)
         replace_dict['den_factor_lines'] = '\n'.join(den_factor_lines)
     
         # Extract ngraphs
@@ -4306,7 +4834,8 @@ Parameters              %(params)s\n\
         replace_dict['nb_temp_jamp'] = max(nb_tmp_jamp, replace_dict['nb_temp_jamp'])
         
         # Extract the number of FKS process
-        replace_dict['nconfs'] = len(fksborn.get_fks_info_list())
+        replace_dict['nconfs'] = len(fksborn.get_fks_info_list(
+            resolve_virtual=False))
 
         file = open(os.path.join(_file_path, \
                           'iolibs/template_files/b_sf_xxx_splitorders_fks.inc')).read()
@@ -4371,7 +4900,7 @@ Parameters              %(params)s\n\
         replace_dict['splitorders_name'] = ', '.join(split_orders)
 
         bool_dict = {True: '.true.', False: '.false.'}
-        split_types_return = set(sum([info['fks_info']['splitting_type'] for info in fks_info_list], []))
+        split_types_return = set(get_splitting_types(fksborn))
 
         # this is for processes with 'real' or 'all' as NLO mode 
         if len(fks_info_list) > 0:
@@ -4408,24 +4937,158 @@ Parameters              %(params)s\n\
             replace_dict['need_charge_links'] = ', '.join(\
                     [bool_dict[info['fks_info']['need_charge_links']] for \
                     info in fks_info_list ])
+            replace_dict['real_flavor_index_values'] = ', '.join(
+                '%d' % info.get('flavor_class', {}).get(
+                    'real_flavor_index', 1)
+                for info in fks_info_list)
+            replace_dict['born_flavor_index_values'] = ', '.join(
+                '%d' % info.get('flavor_class', {}).get(
+                    'born_flavor_index', 1)
+                for info in fks_info_list)
+            replace_dict['extra_cnt_flavor_index_values'] = ', '.join(
+                '%d' % info.get('flavor_class', {}).get(
+                    'extra_cnt_flavor_index', 0)
+                for info in fks_info_list)
+            virtual_flavor_indices = [
+                info.get('flavor_class', {}).get(
+                    'virtual_flavor_index', 0)
+                for info in fks_info_list]
+            replace_dict['virtual_flavor_index_values'] = ', '.join(
+                '%d' % index for index in virtual_flavor_indices)
+            replace_dict['max_virtual_flavor_index'] = max(
+                [1] + virtual_flavor_indices)
+            replace_dict['n_virtual_flavor_configs'] = len(set(
+                index for index in virtual_flavor_indices if index > 0))
+            # The virtual directory is already written: with several rows,
+            # MadLoop keeps one helicity filter per row (FILTER_FLAV_IDX=-1,
+            # see LoopProcessExporterFortranSA.get_virtual_filter_flavor),
+            # unless it could not resolve them. The drivers then sum the
+            # helicities explicitly, since BinothLHA has no filter to read.
+            replace_dict['helfilter_per_virtual_flavor'] = bool_dict[
+                replace_dict['n_virtual_flavor_configs'] > 1 and
+                getattr(fksborn.virt_matrix_element, 'virtual_filter_flavor',
+                        None) == -1]
+            has_physical_fks_classes = all(
+                info.get('flavor_class') for info in fks_info_list)
+            replace_dict['has_physical_fks_classes'] = (
+                '.true.' if has_physical_fks_classes else '.false.')
+            replace_dict['fks_flavor_class_values'] = ', '.join(
+                '%d' % (index if has_physical_fks_classes else 0)
+                for index, unused in enumerate(fks_info_list, 1))
+            replace_dict['fks_topology_values'] = ', '.join(
+                '%d' % info.get('flavor_class', {}).get(
+                    'fks_config_index', index)
+                for index, info in enumerate(fks_info_list, 1))
+
+            # Pick one soft-capable representative for each physical Born
+            # row whenever possible.  BORN_FKS_MAP_D is the direct map from
+            # every physical FKS class to that representative; unlike the
+            # compact BORN_FKS_CONFIG_D list it does not assume dense local
+            # Born row numbers.
+            born_representatives = {}
+            for config_index, info in enumerate(fks_info_list, 1):
+                born_flavor_index = info.get('flavor_class', {}).get(
+                    'born_flavor_index', 1)
+                current = born_representatives.get(born_flavor_index)
+                has_links = (info['fks_info']['need_color_links'] or
+                             info['fks_info']['need_charge_links'])
+                if current is None or (has_links and not current[1]):
+                    born_representatives[born_flavor_index] = (
+                        config_index, has_links)
+            born_flavor_configs = [
+                value[0] for unused, value in
+                sorted(born_representatives.items())]
+            replace_dict['n_born_flavor_configs'] = len(
+                born_flavor_configs)
+            replace_dict['born_fks_config_values'] = ', '.join(
+                '%d' % config_index
+                for config_index in born_flavor_configs)
+            replace_dict['born_fks_map_values'] = ', '.join(
+                '%d' % born_representatives[
+                    info.get('flavor_class', {}).get(
+                        'born_flavor_index', 1)][0]
+                if has_physical_fks_classes else '%d' % config_index
+                for config_index, info in enumerate(fks_info_list, 1))
 
             col_lines = []
             pdg_lines = []
             charge_lines = []
+            born_pdg_lines = []
+            born_charge_lines = []
+            extra_cnt_pdg_lines = []
+            extra_cnt_color_lines = []
+            extra_cnt_charge_lines = []
             tag_lines = []
             fks_j_from_i_lines = []
             split_type_lines = []
             for i, info in enumerate(fks_info_list):
+                flavor_class = info.get('flavor_class')
+                if flavor_class:
+                    colors = flavor_class['real_colors']
+                    charges = flavor_class['real_charges']
+                    born_pdgs = flavor_class['born_pdgs']
+                    born_charges = flavor_class['born_charges']
+                    extra_cnt_pdgs = flavor_class['extra_cnt_pdgs']
+                    extra_cnt_colors = flavor_class['extra_cnt_colors']
+                    extra_cnt_charges = flavor_class['extra_cnt_charges']
+                else:
+                    real_process = fksborn.real_processes[info['n_me']-1]
+                    colors = real_process.colors
+                    charges = real_process.charges
+                    born_pdgs = [0] * (len(charges) - 1)
+                    born_charges = fksborn.charges_born
+                    extra_cnt_index = info['fks_info']['extra_cnt_index']
+                    if extra_cnt_index != -1:
+                        extra_process = fksborn.extra_cnt_me_list[
+                            extra_cnt_index].get('processes')[0]
+                        extra_cnt_pdgs = [leg.get('id')
+                                          for leg in extra_process.get('legs')]
+                        extra_cnt_colors = [leg.get('color')
+                                            for leg in extra_process.get('legs')]
+                        extra_cnt_charges = [leg.get('charge')
+                                             for leg in extra_process.get('legs')]
+                    else:
+                        extra_cnt_pdgs = None
+                        extra_cnt_colors = None
+                        extra_cnt_charges = None
+                if extra_cnt_pdgs is None:
+                    extra_cnt_pdgs = [0] * len(born_charges)
+                    extra_cnt_colors = [1] * len(born_charges)
+                    extra_cnt_charges = [0.] * len(born_charges)
                 col_lines.append( \
                     'DATA (PARTICLE_TYPE_D(%d, IPOS), IPOS=1, NEXTERNAL) / %s /' \
-                    % (i + 1, ', '.join('%d' % col for col in fksborn.real_processes[info['n_me']-1].colors) ))
+                    % (i + 1, ', '.join('%d' % col for col in colors)))
                 pdg_lines.append( \
                     'DATA (PDG_TYPE_D(%d, IPOS), IPOS=1, NEXTERNAL) / %s /' \
                     % (i + 1, ', '.join('%d' % pdg for pdg in info['pdgs'])))
                 charge_lines.append(\
                     'DATA (PARTICLE_CHARGE_D(%d, IPOS), IPOS=1, NEXTERNAL) / %s /'\
                     % (i + 1, ', '.join('%19.15fd0' % charg\
-                                        for charg in fksborn.real_processes[info['n_me']-1].charges) ))
+                                         for charg in charges)))
+                born_pdg_lines.append(
+                    'DATA (BORN_PDG_TYPE_D(%d, IPOS), '
+                    'IPOS=1, NEXTERNAL-1) / %s /' %
+                    (i + 1, ', '.join('%d' % pdg for pdg in born_pdgs)))
+                born_charge_lines.append(
+                    'DATA (BORN_PARTICLE_CHARGE_D(%d, IPOS), '
+                    'IPOS=1, NEXTERNAL-1) / %s /' %
+                    (i + 1, ', '.join('%19.15fd0' % charge
+                                      for charge in born_charges)))
+                extra_cnt_pdg_lines.append(
+                    'DATA (EXTRA_CNT_PDG_D(%d, IPOS), '
+                    'IPOS=1, NEXTERNAL-1) / %s /' %
+                    (i + 1, ', '.join('%d' % pdg
+                                      for pdg in extra_cnt_pdgs)))
+                extra_cnt_color_lines.append(
+                    'DATA (EXTRA_CNT_COLOR_D(%d, IPOS), '
+                    'IPOS=1, NEXTERNAL-1) / %s /' %
+                    (i + 1, ', '.join('%d' % color
+                                      for color in extra_cnt_colors)))
+                extra_cnt_charge_lines.append(
+                    'DATA (EXTRA_CNT_CHARGE_D(%d, IPOS), '
+                    'IPOS=1, NEXTERNAL-1) / %s /' %
+                    (i + 1, ', '.join('%19.15fd0' % charge
+                                      for charge in extra_cnt_charges)))
                 tag_lines.append( \
                     'DATA (PARTICLE_TAG_D(%d, IPOS), IPOS=1, NEXTERNAL) / %s /' \
                     % (i + 1, ', '.join(bool_dict[tag] for tag in fksborn.real_processes[info['n_me']-1].particle_tags) ))
@@ -4440,9 +5103,24 @@ Parameters              %(params)s\n\
         # - i_fks = nexternal, pdg type = -21 and color =8
         # - j_fks = the last colored particle
             bornproc = fksborn.born_me.get('processes')[0]
-            pdgs = [l.get('id') for l in bornproc.get('legs')] + [-21]
-            colors = [l.get('color') for l in bornproc.get('legs')] + [8]
-            charges = [l.get('charge') for l in bornproc.get('legs')] + [0.]
+            model = bornproc.get('model')
+            if model.get('merged_particles'):
+                # The fake LOonly configuration has no real-emission mapping
+                # from which to recover scalar properties.  Use its first
+                # executable physical Born row; pseudo-PDGs and tuple-valued
+                # merged charges must never enter the generated FKS tables.
+                pdgs = fksborn.born_me.get_external_flavors(
+                    return_pdgs=True)[1][0]
+                particles = [model.get_particle(pdg) for pdg in pdgs]
+                colors = [particle.get('color') for particle in particles]
+                charges = [particle.get('charge') for particle in particles]
+            else:
+                pdgs = [leg.get('id') for leg in bornproc.get('legs')]
+                colors = [leg.get('color') for leg in bornproc.get('legs')]
+                charges = [leg.get('charge') for leg in bornproc.get('legs')]
+            pdgs = pdgs + [-21]
+            colors = colors + [8]
+            charges = charges + [0.]
             tags = [l.get('is_tagged') for l in bornproc.get('legs')] + [False]
 
             fks_i = len(colors)
@@ -4472,6 +5150,19 @@ Parameters              %(params)s\n\
             # set both color/charge links to true
             replace_dict['need_color_links'] = '.true.'
             replace_dict['need_charge_links'] = '.true.'
+            replace_dict['real_flavor_index_values'] = '1'
+            replace_dict['born_flavor_index_values'] = '1'
+            replace_dict['extra_cnt_flavor_index_values'] = '0'
+            replace_dict['virtual_flavor_index_values'] = '0'
+            replace_dict['max_virtual_flavor_index'] = 1
+            replace_dict['n_virtual_flavor_configs'] = 0
+            replace_dict['helfilter_per_virtual_flavor'] = '.false.'
+            replace_dict['has_physical_fks_classes'] = '.false.'
+            replace_dict['fks_flavor_class_values'] = '0'
+            replace_dict['fks_topology_values'] = '1'
+            replace_dict['born_fks_map_values'] = '1'
+            replace_dict['n_born_flavor_configs'] = 1
+            replace_dict['born_fks_config_values'] = '1'
 
             col_lines = ['DATA (PARTICLE_TYPE_D(1, IPOS), IPOS=1, NEXTERNAL) / %s /' \
                             % ', '.join([str(col) for col in colors])]
@@ -4479,6 +5170,26 @@ Parameters              %(params)s\n\
                             % ', '.join([str(pdg) for pdg in pdgs])]
             charge_lines = ['DATA (PARTICLE_CHARGE_D(1, IPOS), IPOS=1, NEXTERNAL) / %s /' \
                             % ', '.join('%19.15fd0' % charg for charg in charges)]
+            born_pdg_lines = [
+                'DATA (BORN_PDG_TYPE_D(1, IPOS), '
+                'IPOS=1, NEXTERNAL-1) / %s /' %
+                ', '.join('0' for unused in charges[:-1])]
+            born_charge_lines = [
+                'DATA (BORN_PARTICLE_CHARGE_D(1, IPOS), '
+                'IPOS=1, NEXTERNAL-1) / %s /' %
+                ', '.join('%19.15fd0' % charge for charge in charges[:-1])]
+            extra_cnt_pdg_lines = [
+                'DATA (EXTRA_CNT_PDG_D(1, IPOS), '
+                'IPOS=1, NEXTERNAL-1) / %s /' %
+                ', '.join('0' for unused in charges[:-1])]
+            extra_cnt_color_lines = [
+                'DATA (EXTRA_CNT_COLOR_D(1, IPOS), '
+                'IPOS=1, NEXTERNAL-1) / %s /' %
+                ', '.join('1' for unused in charges[:-1])]
+            extra_cnt_charge_lines = [
+                'DATA (EXTRA_CNT_CHARGE_D(1, IPOS), '
+                'IPOS=1, NEXTERNAL-1) / %s /' %
+                ', '.join('0D0' for unused in charges[:-1])]
             tag_lines = ['DATA (PARTICLE_TAG_D(1, IPOS), IPOS=1, NEXTERNAL) / %s /' \
                             %  ', '.join(bool_dict[tag] for tag in tags)]
             fks_j_from_i_lines = ['DATA (FKS_J_FROM_I_D(1, %d, JPOS), JPOS = 0, 1)  / 1, %d /' \
@@ -4492,6 +5203,14 @@ Parameters              %(params)s\n\
         replace_dict['col_lines'] = '\n'.join(col_lines)
         replace_dict['pdg_lines'] = '\n'.join(pdg_lines)
         replace_dict['charge_lines'] = '\n'.join(charge_lines)
+        replace_dict['born_pdg_lines'] = '\n'.join(born_pdg_lines)
+        replace_dict['born_charge_lines'] = '\n'.join(born_charge_lines)
+        replace_dict['extra_cnt_pdg_lines'] = '\n'.join(
+            extra_cnt_pdg_lines)
+        replace_dict['extra_cnt_color_lines'] = '\n'.join(
+            extra_cnt_color_lines)
+        replace_dict['extra_cnt_charge_lines'] = '\n'.join(
+            extra_cnt_charge_lines)
         replace_dict['tag_lines'] = '\n'.join(tag_lines)
         replace_dict['fks_j_from_i_lines'] = '\n'.join(fks_j_from_i_lines)
         replace_dict['split_type_lines'] = '\n'.join(split_type_lines)
@@ -4508,6 +5227,227 @@ Parameters              %(params)s\n\
         writer.writelines(content)
     
         return split_types_return
+
+
+    def write_mc_history_files(self, fksborn):
+        """Export the statistical ledger and the full ordered MC history sum.
+
+        FKS_INFO remains the reduced outer integration list. Each row here has
+        unit multiplicity and refers back to its native FKS_INFO entry for the
+        Born/extra-counterterm, splitting orders and native colour basis. No
+        outer-to-inner colour-flow identification is made: flows are sampled
+        independently at each native Born point.
+
+        Outer statistical factors can compensate photon label permutations
+        excluded from the strict identities used by these history rows.
+        """
+        infos = fksborn.get_fks_info_list()
+        nexternal, nincoming = fksborn.born_me.get_nexternal_ninitial()
+        nexternal += 1
+        born_iden = fksborn.born_me['identical_particle_factor']
+        symmetry = []
+        groups = []
+        allowed_pairs = []
+        group_keys = []
+        sector_groups = []
+        native_rows = [0] * len(infos)
+
+        def process_identity(proc, tags):
+            # Decay-chain NLO generation is not supported by the FKS exporter.
+            # Do not silently erase resonance ancestry if that ever changes.
+            if proc['decay_chains']:
+                raise MadGraph5Error('MC histories require explicit resonance ancestry '
+                                     'for decay-chain processes')
+            legs = proc.get_legs_with_decays()
+            if len(legs) != nexternal or len(tags) != nexternal:
+                raise MadGraph5Error('Inconsistent external states in MC history export')
+            return fks_common.external_process_identity(proc, tags)
+
+        def statistical_identity(state):
+            # Photon tags select the Born multiplicity/isolation requirement;
+            # the real ME denominator and photon cuts remain symmetric in
+            # final photons. Their omitted label permutations therefore need
+            # statistical compensation, without making them safe MC relabels.
+            state = list(state)
+            if state[0] == 22 and state[1]:
+                state[3] = False
+            return tuple(state)
+
+        for sector, info in enumerate(infos, 1):
+            real = fksborn.real_processes[info['n_me']-1]
+            real_iden = real.matrix_element['identical_particle_factor']
+            sector_processes = fks_common.physical_fks_processes(real.matrix_element, info)
+            sector_born_iden = born_iden
+            if 'flavor_class' in info:
+                real_iden = sector_processes[0].identical_particle_factor()
+                sector_born_iden = fks_common.physical_fks_processes(
+                    fksborn.born_me, info, 'born')[0].identical_particle_factor()
+            if sector_born_iden <= 0 or real_iden <= 0:
+                raise MadGraph5Error('Non-positive MC statistical denominator')
+            # Preserve the entire ordered subprocess list: the inner PDF index
+            # is subsequently interpreted in the outer event's flavour list.
+            processes = tuple(process_identity(proc, real.particle_tags)
+                              for proc in sector_processes)
+            key = (processes, real_iden)
+            if key not in group_keys:
+                if any(any(proc in old_processes for proc in processes)
+                       for old_processes, _ in group_keys):
+                    raise MadGraph5Error('Incompatible ordered subprocess lists in MC '
+                                         'history export; separate these process groups')
+                group_keys.append(key)
+                groups.append([])
+                allowed_pairs.append(set())
+            group = group_keys.index(key)
+            allowed_pairs[group].update((i, j) for i, js in real.fks_j_from_i.items()
+                                        for j in js if i > nincoming and i != j)
+            sector_groups.append(group)
+            states = tuple(tuple(proc[1][leg] for proc in processes)
+                           for leg in range(nexternal))
+            fks_info = info['fks_info']
+            i, j = fks_info['i'], fks_info['j']
+            if not (nincoming < i <= nexternal and 1 <= j <= nexternal and i != j):
+                raise MadGraph5Error('Invalid ordered MC history in FKS sector %d' % sector)
+            ii_list = [k for k in range(nincoming+1, nexternal+1)
+                       if states[k-1] == states[i-1]]
+            jj_list = ([j] if j <= nincoming else
+                       [k for k in range(nincoming+1, nexternal+1)
+                        if states[k-1] == states[j-1]])
+            statistical_states = tuple(tuple(statistical_identity(state)
+                                             for state in leg_states)
+                                       for leg_states in states)
+            stat_ii_list = [k for k in range(nincoming+1, nexternal+1)
+                            if statistical_states[k-1] == statistical_states[i-1]]
+            stat_jj_list = ([j] if j <= nincoming else
+                            [k for k in range(nincoming+1, nexternal+1)
+                             if statistical_states[k-1] == statistical_states[j-1]])
+            fac_i = len(stat_ii_list)
+            fac_j = len(stat_jj_list) - int(i in stat_jj_list)
+            # A common matrix element/PDF list must have one common orbit.
+            # Otherwise split the process group instead of losing histories.
+            for _, proc_states in processes:
+                if (ii_list != [k for k in range(nincoming+1, nexternal+1)
+                                if proc_states[k-1] == proc_states[i-1]] or
+                    (j > nincoming and jj_list !=
+                     [k for k in range(nincoming+1, nexternal+1)
+                      if proc_states[k-1] == proc_states[j-1]])):
+                    raise MadGraph5Error('Different FKS orbits in grouped subprocesses '
+                                         'of sector %d; separate these processes' % sector)
+                stat_proc_states = tuple(statistical_identity(state) for state in proc_states)
+                if (stat_ii_list != [k for k in range(nincoming+1, nexternal+1)
+                                    if stat_proc_states[k-1] == stat_proc_states[i-1]] or
+                    (j > nincoming and stat_jj_list !=
+                     [k for k in range(nincoming+1, nexternal+1)
+                      if stat_proc_states[k-1] == stat_proc_states[j-1]])):
+                    raise MadGraph5Error('Different FKS statistical factors in grouped '
+                                         'subprocesses of sector %d; separate these processes' % sector)
+            symmetry.append((fac_i, fac_j, sector_born_iden, real_iden))
+            orbit = []
+            for ii in ii_list:
+                for jj in jj_list:
+                    if ii == jj:
+                        continue
+                    # p_native(:,leg) = p_outer(:,perm(leg)). Locate jj
+                    # AFTER the first swap so overlapping swaps remain bijective.
+                    perm = list(range(1, nexternal+1))
+                    perm[i-1], perm[ii-1] = perm[ii-1], perm[i-1]
+                    pos = perm.index(jj)
+                    perm[j-1], perm[pos] = perm[pos], perm[j-1]
+                    if (sorted(perm) != list(range(1, nexternal+1)) or
+                        perm[:nincoming] != list(range(1, nincoming+1)) or
+                        any(states[k] != states[label-1] for k, label in enumerate(perm)) or
+                        perm[i-1] != ii or perm[j-1] != jj):
+                        raise MadGraph5Error('Invalid MC permutation in FKS sector %d' % sector)
+                    # The existing native evaluator already handles the full
+                    # splitting-order/extra-Born content of a fixed pair. Two
+                    # retained representatives covering that same ordered pair
+                    # would double its real term; never resolve this with seen().
+                    if any(row[1:3] == (ii, jj) for row in groups[group]):
+                        raise MadGraph5Error('Overlapping MC history (%d,%d) in FKS '
+                                             'sector %d; ambiguous Born/splitting identity' %
+                                             (ii, jj, sector))
+                    row = (sector, ii, jj, perm)
+                    groups[group].append(row)
+                    orbit.append(row)
+            # Statistical photon compensation may exceed the strict identity
+            # orbit. Only safe label permutations belong in this history list.
+            if len(orbit) != len(ii_list) * (len(jj_list) - int(i in jj_list)) or not orbit:
+                raise MadGraph5Error('Incorrect MC orbit size in FKS sector %d' % sector)
+
+        # No real correction: retain the fake LO-only sector, but no MC histories.
+        if not infos:
+            symmetry = [(1, 1, born_iden, born_iden)]
+        lines = ['C Generated statistical factors: no initial spin/colour averages.',
+                 'INTEGER FKS_FAC_I_D(%d),FKS_FAC_J_D(%d)' %
+                 (len(symmetry), len(symmetry)),
+                 'DOUBLE PRECISION FKS_IDEN_BORN_D(%d),FKS_IDEN_REAL_D(%d)' %
+                 (len(symmetry), len(symmetry))]
+        for column, name in enumerate(('FKS_FAC_I_D', 'FKS_FAC_J_D',
+                                       'FKS_IDEN_BORN_D', 'FKS_IDEN_REAL_D')):
+            fmt = '%d' if column < 2 else '%dd0'
+            lines.append('DATA %s / %s /' %
+                         (name, ', '.join(fmt % row[column] for row in symmetry)))
+        # Extra Born counterterms use the primary Born statistical convention;
+        # see get_den_factor_lines(). Do not substitute their raw denominators.
+        lines.append('C I_B follows get_den_factor_lines, including extra Borns.')
+        writers.FortranWriter('fks_symmetry.inc').writelines(lines)
+
+        # fks_j_from_i can refer to a Born in ANOTHER P* directory. Such a
+        # history cannot be evaluated by this directory's sborn. Flag this
+        # explicitly for the hatted-H driver; fixed-order export still works.
+        missing_pairs = [allowed - set(row[1:3] for row in group)
+                         for allowed, group in zip(allowed_pairs, groups)]
+        rows = []
+        starts, ends = [], []
+        for group in groups:
+            starts.append(len(rows)+1)
+            rows.extend(group)
+            ends.append(len(rows))
+        for index, (sector, ii, jj, perm) in enumerate(rows, 1):
+            fks_info = infos[sector-1]['fks_info']
+            if (ii, jj) == (fks_info['i'], fks_info['j']):
+                native_rows[sector-1] = index
+        if any(index == 0 for index in native_rows):
+            raise MadGraph5Error('Missing native MC history')
+        size = max(len(rows), 1)
+        lines = ['C Ordered MC histories; each row has UNIT multiplicity.',
+                 'C NATIVE points to fks_info.inc: Born, orders and colour basis.',
+                 'C Both gg orientations are kept; native fks_Hij supplies eta.',
+                 'INTEGER MC_HIST_COUNT,MC_HIST_POS',
+                 'PARAMETER (MC_HIST_COUNT=%d)' % len(rows),
+                 'INTEGER MC_HIST_FIRST(%d),MC_HIST_LAST(%d),MC_HIST_OWN(%d)' %
+                 (len(symmetry), len(symmetry), len(symmetry)),
+                 'LOGICAL MC_HIST_COMPLETE(%d)' % len(symmetry),
+                 'INTEGER MC_HIST_NATIVE(%d),MC_HIST_I(%d),MC_HIST_J(%d)' %
+                 (size, size, size),
+                 'INTEGER MC_HIST_PERM(NEXTERNAL,%d)' % size]
+        for name, values in (
+                ('MC_HIST_FIRST', [starts[g] for g in sector_groups] or [1]),
+                ('MC_HIST_LAST', [ends[g] for g in sector_groups] or [0]),
+                ('MC_HIST_OWN', native_rows or [0])):
+            lines.append('DATA %s / %s /' % (name, ', '.join(str(v) for v in values)))
+        for column, name in enumerate(('MC_HIST_NATIVE', 'MC_HIST_I', 'MC_HIST_J')):
+            lines.append('DATA %s / %s /' %
+                         (name, ', '.join(str(row[column]) for row in rows) or '0'))
+        lines.append('DATA MC_HIST_COMPLETE / %s /' %
+                     (', '.join('.false.' if missing_pairs[g] else '.true.'
+                                for g in sector_groups) or '.true.'))
+        for sector, group in enumerate(sector_groups, 1):
+            if missing_pairs[group]:
+                lines.append('C Sector %d needs histories from another Born context: %s' %
+                             (sector, ', '.join('(%d,%d)' % pair
+                                               for pair in sorted(missing_pairs[group]))))
+        for index, (sector, ii, jj, perm) in enumerate(rows, 1):
+            info = infos[sector-1]
+            native = info['fks_info']
+            lines.append('C History %d: native %d, real ME %d, father %d (PDG %d),' %
+                         (index, sector, info['n_me'], native['ij'], native['ij_id']))
+            lines.append('C primary Born 0, extra Born %d, splitting %s.' %
+                         (native['extra_cnt_index']+1, '/'.join(native['splitting_type'])))
+            lines.append('DATA (MC_HIST_PERM(MC_HIST_POS,%d),MC_HIST_POS=1,NEXTERNAL) / %s /' %
+                         (index, ', '.join(str(label) for label in perm)))
+        if not rows:
+            lines.append('DATA MC_HIST_PERM / %d*0 /' % nexternal)
+        writers.FortranWriter('mc_histories.inc').writelines(lines)
 
  
     #===============================================================================
@@ -4545,6 +5485,9 @@ Parameters              %(params)s\n\
         replace_dict['ee_comp_vars'] = eepdf_vars
         replace_dict['pdf_data'] = pdf_data
         replace_dict['pdf_lines'] = pdf_lines
+        replace_dict['photon_pdf_declaration'] = (
+            'DOUBLE PRECISION PHOTONPDFSQUARE'
+            if 'PHOTONPDFSQUARE(' in pdf_lines.upper() else '')
 
         file = open(os.path.join(_file_path, \
                           'iolibs/template_files/parton_lum_n_fks.inc')).read()
@@ -4625,6 +5568,8 @@ Parameters              %(params)s\n\
                                   ",".join(["%3r" % color_flow_dict[l.get('number')][i] \
                                             for l in legs])))
 
+        lines.append("INTEGER IPROC_BORN")
+        lines.append("PARAMETER (IPROC_BORN=%d)"%(iproc+1))
         # Write the file
         writer.writelines(lines)
     
@@ -4848,19 +5793,36 @@ Parameters              %(params)s\n\
     #===============================================================================
     # get_leshouche_lines
     #===============================================================================
-    def get_leshouche_lines(self, matrix_element, ime):
+    def get_leshouche_lines(self, matrix_element, ime, physical_pdgs=None):
         #test written
-        """Write the leshouche.inc file for MG4"""
+        """Write the leshouche.inc file for MG4.
+
+        Grouped FKS output exports one executable physical class per
+        ``NFKSPROCESS``.  Its IDUP_D row must therefore contain that class's
+        physical PDGs, not the merged pseudo-PDGs carried by the topology
+        process used to generate the matrix element.
+        """
     
         # Extract number of external particles
         (nexternal, ninitial) = matrix_element.get_nexternal_ninitial()
     
         lines = []
-        for iproc, proc in enumerate(matrix_element.get('processes')):
+        processes = matrix_element.get('processes')
+        if physical_pdgs is not None:
+            if len(physical_pdgs) != nexternal:
+                raise fks_common.FKSProcessError(
+                    'Physical Les Houches row has %d PDGs, expected %d' %
+                    (len(physical_pdgs), nexternal))
+            # A grouped FKS class already denotes one physical subprocess.
+            # Keep only one topology process for its mothers/color flows.
+            processes = processes[:1]
+        for iproc, proc in enumerate(processes):
             legs = proc.get_legs_with_decays()
+            pdgs = (physical_pdgs if physical_pdgs is not None else
+                    [leg.get('id') for leg in legs])
             lines.append("I   %4d   %4d       %s" % \
                          (ime, iproc + 1,
-                          " ".join([str(l.get('id')) for l in legs])))
+                          " ".join(str(pdg) for pdg in pdgs)))
             for i in [1, 2]:
                 lines.append("M   %4d   %4d   %4d      %s" % \
                          (ime, i, iproc + 1,
@@ -4900,7 +5862,7 @@ Parameters              %(params)s\n\
 
                     nflow = len(color_flow_list)
 
-        nproc = len(matrix_element.get('processes'))
+        nproc = len(processes)
     
         return lines, nproc, nflow
 
@@ -5008,10 +5970,40 @@ Parameters              %(params)s\n\
         return lines, nproc, nflow
 
 
+    @staticmethod
+    def get_flavor_denominator_factors(matrix_element, physical_rows=None,
+                                       normalization_process=None):
+        """Return the denominator for each physical matrix-element row.
+
+        Members of one merged topology share initial spin/color averages but
+        can have different final-state identical-particle factors.  Rebuild a
+        physical process for each row rather than inheriting the representative
+        pseudo-particle factor.
+        """
+
+        if physical_rows is None:
+            physical_rows = matrix_element.get_external_flavors(
+                return_pdgs=True)[1]
+        if normalization_process is None:
+            normalization_process = matrix_element.get('processes')[0]
+        base_denominator = (matrix_element.get_denominator_factor() //
+                            matrix_element['identical_particle_factor'])
+        factors = []
+        for physical_pdgs in physical_rows:
+            physical_process = copy.deepcopy(normalization_process)
+            for leg, pdg in zip(
+                    physical_process.get_legs_with_decays(), physical_pdgs):
+                leg.set('id', pdg)
+            factors.append(
+                base_denominator *
+                physical_process.identical_particle_factor())
+        return factors
+
     #===============================================================================
     # get_den_factor_lines
     #===============================================================================
-    def get_den_factor_lines(self, fks_born, born_me=None):
+    def get_den_factor_lines(self, fks_born, born_me=None,
+                             resolve_virtual=True):
         """returns the lines with the information on the denominator keeping care
         of the identical particle factors in the various real emissions
         If born_me is provided, it is used instead of fksborn.born_me"""
@@ -5022,11 +6014,22 @@ Parameters              %(params)s\n\
             compensate = False
     
         lines = []
-        info_list = fks_born.get_fks_info_list()
+        info_list = fks_born.get_fks_info_list(
+            resolve_virtual=resolve_virtual)
         if info_list:
             # if the reals have been generated, fill with the corresponding average factor
             lines.append('INTEGER IDEN_VALUES(%d)' % len(info_list))
-            if not compensate:
+            if any(info.get('flavor_class') for info in info_list):
+                born_process = fks_born.born_me.get('processes')[0]
+                physical_rows = [info['flavor_class']['born_pdgs']
+                                 for info in info_list]
+                factors = self.get_flavor_denominator_factors(
+                    born_me, physical_rows=physical_rows,
+                    normalization_process=born_process)
+                lines.append('DATA IDEN_VALUES /' +
+                             ', '.join('%d' % factor
+                                       for factor in factors) + '/')
+            elif not compensate:
                 lines.append('DATA IDEN_VALUES /' + \
                              ', '.join(['%d' % ( 
                              born_me.get_denominator_factor()) \
@@ -5050,10 +6053,11 @@ Parameters              %(params)s\n\
     #===============================================================================
     # get_ij_lines
     #===============================================================================
-    def get_ij_lines(self, fks_born):
+    def get_ij_lines(self, fks_born, resolve_virtual=True):
         """returns the lines with the information on the particle number of the born 
         that splits"""
-        info_list = fks_born.get_fks_info_list()
+        info_list = fks_born.get_fks_info_list(
+            resolve_virtual=resolve_virtual)
         lines = []
         if info_list:
             # if the reals have been generated, fill with the corresponding value of ij if
@@ -5077,6 +6081,10 @@ Parameters              %(params)s\n\
 
         processes = matrix_element.get('processes')
         model = processes[0].get('model')
+
+        if ninitial == 2 and model.get('merged_particles') and \
+                not subproc_group:
+            return self.get_grouped_pdf_lines_mir(mirror=mirror)
 
         pdf_definition_lines = ""
         ee_pdf_definition_lines = ""
@@ -5114,7 +6122,6 @@ Parameters              %(params)s\n\
                     pdgtopdf[pdg] = 6000000 + pdg
 
             # Get PDF variable declarations for all initial states
-            ee_pdf_definition_lines += "DOUBLE PRECISION dummy_components(n_ee)\n" 
             for i in [0,1]:
                 pdf_definition_lines += "DOUBLE PRECISION " + \
                                        ",".join(["%s%d" % (pdf_codes[pdg],i+1) \
@@ -5139,13 +6146,13 @@ Parameters              %(params)s\n\
             if 22 in initial_states[0] and 22 in initial_states[1]:
                 if subproc_group:
                     pdf_lines = pdf_lines + \
-                        "IF (ABS(LPP(IB(1))).EQ.2.AND.ABS(LPP(IB(2))).EQ.2.AND.(PDLABEL(1:4).EQ.'edff'.OR.PDLABEL(1:4).EQ.'chff'))THEN\n"
+                        "IF (ABS(LPP(IB(1))).EQ.2.AND.ABS(LPP(IB(2))).EQ.2.AND.(PDLABEL(1:2).EQ.'ed'.OR.PDLABEL(1:2).EQ.'ch'))THEN\n"
                     pdf_lines = pdf_lines + \
                         ("%s%d=PHOTONPDFSQUARE(XBK(IB(1)),XBK(IB(2)))\n%s%d=DSQRT(%s%d)\n%s%d=%s%d\n") % \
                         (pdf_codes[22],1,pdf_codes[22],2,pdf_codes[22],1,pdf_codes[22],1,pdf_codes[22],2)
                 else:
                     pdf_lines = pdf_lines + \
-                        "IF (ABS(LPP(1)).EQ.2.AND.ABS(LPP(2)).EQ.2.AND.(PDLABEL(1:4).EQ.'edff'.OR.PDLABEL(1:4).EQ.'chff'))THEN\n"
+                        "IF (ABS(LPP(1)).EQ.2.AND.ABS(LPP(2)).EQ.2.AND.(PDLABEL(1:2).EQ.'ed'.OR.PDLABEL(1:2).EQ.'ch'))THEN\n"
                     pdf_lines = pdf_lines + \
                         ("%s%d=PHOTONPDFSQUARE(XBK(1),XBK(2))\n%s%d=DSQRT(%s%d)\n%s%d=%s%d\n") % \
                         (pdf_codes[22],1,pdf_codes[22],2,pdf_codes[22],1,pdf_codes[22],1,pdf_codes[22],2)
@@ -5233,8 +6240,93 @@ Parameters              %(params)s\n\
                              "PD(IPROC)=ee_comp_prod(%s_components,%s_components)\n" % \
                              tuple(comp_list)
 
+        if 'DUMMY_COMPONENTS' in pdf_lines.upper():
+            ee_pdf_definition_lines = "DOUBLE PRECISION dummy_components(n_ee)\n" + ee_pdf_definition_lines
+
         # Remove last line break from pdf_lines
         return pdf_definition_lines[:-1], pdf_data_lines[:-1], pdf_lines[:-1], ee_pdf_definition_lines
+
+    def get_grouped_pdf_lines_mir(self, mirror=False):
+        """Return NLO luminosity code selected by the physical FKS class.
+
+        A grouped topology carries pseudo-PDGs whose names are neither valid
+        Fortran identifiers nor valid PDF flavors.  ``PDG_TYPE_D`` is the
+        authoritative physical row, so resolve both incoming PDF codes from
+        ``NFKSPROCESS`` at runtime instead of creating topology-named scalar
+        variables.
+        """
+
+        pdf_vars = """INTEGER NFKSPROCESS
+      COMMON/C_NFKSPROCESS/NFKSPROCESS
+      INCLUDE 'fks_info.inc'
+      INTEGER FKS_PDF_PDG1,FKS_PDF_PDG2
+      DOUBLE PRECISION FKS_PDF1,FKS_PDF2"""
+        ee_vars = """DOUBLE PRECISION DUMMY_COMPONENTS(N_EE)
+      DOUBLE PRECISION FKS_PDF1_COMPONENTS(N_EE)
+      DOUBLE PRECISION FKS_PDF2_COMPONENTS(N_EE)"""
+
+        def beam_lines(beam):
+            pdf_beam = 3 - beam if mirror else beam
+            return """FKS_PDF_PDG%(beam)d=PDG_TYPE_D(NFKSPROCESS,%(beam)d)
+      IF (FKS_PDF_PDG%(beam)d.EQ.21) THEN
+        FKS_PDF_PDG%(beam)d=0
+      ELSEIF (FKS_PDF_PDG%(beam)d.EQ.22) THEN
+        FKS_PDF_PDG%(beam)d=7
+      ELSEIF (FKS_PDF_PDG%(beam)d.EQ.-11) THEN
+        FKS_PDF_PDG%(beam)d=-8
+      ELSEIF (FKS_PDF_PDG%(beam)d.EQ.11) THEN
+        FKS_PDF_PDG%(beam)d=8
+      ELSEIF (FKS_PDF_PDG%(beam)d.EQ.-13) THEN
+        FKS_PDF_PDG%(beam)d=-9
+      ELSEIF (FKS_PDF_PDG%(beam)d.EQ.13) THEN
+        FKS_PDF_PDG%(beam)d=9
+      ELSEIF (FKS_PDF_PDG%(beam)d.EQ.-15) THEN
+        FKS_PDF_PDG%(beam)d=-10
+      ELSEIF (FKS_PDF_PDG%(beam)d.EQ.15) THEN
+        FKS_PDF_PDG%(beam)d=10
+      ENDIF
+      FKS_PDF%(beam)d=1D0
+      FKS_PDF%(beam)d_COMPONENTS(1:N_EE)=0D0
+      IF (ABS(LPP(%(pdf_beam)d)).GE.1) THEN
+        IF (ABS(FKS_PDF_PDG%(beam)d).LE.10) THEN
+          FKS_PDF%(beam)d=PDG2PDF(LPP(%(pdf_beam)d),
+     $      FKS_PDF_PDG%(beam)d,%(pdf_beam)d,
+     $      XBK(%(pdf_beam)d),DSQRT(Q2FACT(%(pdf_beam)d)))
+          IF ((ABS(LPP(%(pdf_beam)d)).EQ.4.OR.
+     $         ABS(LPP(%(pdf_beam)d)).EQ.3)
+     $        .AND.PDLABEL.NE.'none')
+     $      FKS_PDF%(beam)d_COMPONENTS(1:N_EE)=EE_COMPONENTS(1:N_EE)
+        ELSE
+          FKS_PDF%(beam)d=0D0
+        ENDIF
+      ENDIF""" % {'beam': beam, 'pdf_beam': pdf_beam}
+
+        pdf_lines = """IF (PDG_TYPE_D(NFKSPROCESS,1).EQ.22.AND.
+     $    PDG_TYPE_D(NFKSPROCESS,2).EQ.22.AND.
+     $    ABS(LPP(1)).EQ.2.AND.ABS(LPP(2)).EQ.2.AND.
+     $    (PDLABEL(1:2).EQ.'ed'.OR.PDLABEL(1:2).EQ.'ch')) THEN
+        FKS_PDF1=DSQRT(PHOTONPDFSQUARE(XBK(1),XBK(2)))
+        FKS_PDF2=FKS_PDF1
+      ENDIF
+      IF (.NOT.(PDG_TYPE_D(NFKSPROCESS,1).EQ.22.AND.
+     $    PDG_TYPE_D(NFKSPROCESS,2).EQ.22.AND.
+     $    ABS(LPP(1)).EQ.2.AND.ABS(LPP(2)).EQ.2.AND.
+     $    (PDLABEL(1:2).EQ.'ed'.OR.PDLABEL(1:2).EQ.'ch'))) THEN
+%(beam1)s
+%(beam2)s
+      ENDIF
+      PD(0)=0D0
+      IPROC=1
+      PD(IPROC)=FKS_PDF1*FKS_PDF2
+      IF (ABS(LPP(1)).EQ.ABS(LPP(2)).AND.
+     $   (ABS(LPP(1)).EQ.3.OR.ABS(LPP(1)).EQ.4).AND.
+     $    PDLABEL.NE.'none')
+     $  PD(IPROC)=EE_COMP_PROD(FKS_PDF1_COMPONENTS,
+     $                         FKS_PDF2_COMPONENTS)""" % {
+            'beam1': beam_lines(1),
+            'beam2': beam_lines(2),
+        }
+        return pdf_vars, '', pdf_lines, ee_vars
 
 
     #test written
@@ -5458,7 +6550,7 @@ class ProcessOptimizedExporterFortranFKS(loop_exporters.LoopProcessOptimizedExpo
 
     # ------------------------------------------------------------------
     # Spin-density matrix (output ... --density=i,j [--me_frame=...]):
-    # docs/nlo_density_matrix_plan.md, docs/nlo_density_usage_plan.md
+    # dev/plans/nlo_density_matrix_plan.md, dev/plans/nlo_density_usage_plan.md
     # ------------------------------------------------------------------
     def __init__(self, *args, **opts):
         super(ProcessOptimizedExporterFortranFKS, self).__init__(*args, **opts)
@@ -5467,66 +6559,6 @@ class ProcessOptimizedExporterFortranFKS(loop_exporters.LoopProcessOptimizedExpo
         # and must not leak into the dict the caller holds.
         self.opt['output_options'] = dict(self.opt.get('output_options') or {})
         self.cmd_options = self.opt['output_options']
-
-    def density_legs_born(self, matrix_element):
-        """The Born positions of the --density legs of this P directory, in
-        the order the user gave them ([] without --density). Each must be a
-        massive final-state particle: the density matrix of a massless or an
-        initial-state leg is not defined at NLO (see help polarization)."""
-        user_legs = self.opt.get('fks_density') or []
-        if not user_legs:
-            return []
-        born_proc = matrix_element.born_me.get('processes')[0]
-        born_legs = born_proc.get('legs')
-        model = born_proc.get('model')
-        user_order = self.get_user_leg_order(matrix_element)
-        positions = []
-        for n in user_legs:
-            if n not in user_order:
-                raise InvalidCmd('--density=%s: there is no leg %d in %s.'
-                    % (','.join(str(i) for i in user_legs), n,
-                       born_proc.nice_string(print_weighted=False)))
-            pos = user_order.index(n) + 1
-            leg = born_legs[pos - 1]
-            particle = model.get_particle(leg.get('id'))
-            if not leg.get('state'):
-                raise InvalidCmd('--density: leg %d (%s) is in the initial '
-                    'state. Only massive final-state particles can carry the '
-                    'density matrix.' % (n, particle.get_name()))
-            if particle.get('mass').upper() == 'ZERO':
-                raise InvalidCmd('--density: leg %d (%s) is massless. Only '
-                    'massive final-state particles can carry the density '
-                    'matrix: the helicity of a massless one is not defined '
-                    'across a collinear splitting.' % (n, particle.get_name()))
-            positions.append(pos)
-        return positions
-
-    @staticmethod
-    def get_user_leg_order(matrix_element):
-        """user_order[i-1] is the number, in the process as the user wrote it,
-        of the Born leg at position i (see write_frame_info_file)."""
-        nexternal_born = len(matrix_element.born_me.get('processes')[0].get('legs'))
-        user_order = list(getattr(matrix_element, 'user_leg_order', []))
-        if len(user_order) != nexternal_born:
-            user_order = list(range(1, nexternal_born + 1))
-        return user_order
-
-    def me_frame_legs(self, matrix_element):
-        """The legs (user numbering) defining the frame of the helicities:
-        --me_frame if given, else the density legs, else none (no boost).
-        A frame built from part of the initial state, or mixing initial- and
-        final-state legs, is refused: it is not infrared safe at NLO (the
-        same rule as for me_frame in the NLO run_card)."""
-        legs = self.opt.get('fks_me_frame') or self.opt.get('fks_density') or []
-        ninitial = len([l for l in matrix_element.born_me.get('processes')[0].get('legs')
-                        if not l.get('state')])
-        initial = [n for n in legs if n <= ninitial]
-        if initial and (len(initial) < ninitial or len(legs) > len(initial)):
-            raise InvalidCmd('--me_frame=%s: a frame built from part of the '
-                'initial state, or from initial- and final-state legs together, '
-                'is not infrared safe at NLO. Use final-state legs only.'
-                % ','.join(str(n) for n in legs))
-        return legs
 
     def write_density_info_file(self, filename, matrix_element, positions):
         """density_info.inc: the legs carrying the density matrix (Born
@@ -5622,7 +6654,8 @@ class ProcessOptimizedExporterFortranFKS(loop_exporters.LoopProcessOptimizedExpo
             json.dump(basis, stream, indent=1)
 
     def generate_directories_fks(self, matrix_element, fortran_model, me_number,
-                                 me_ntot, path=os.getcwd(), OLP='MadLoop'):
+                                 me_ntot, path=os.getcwd(), OLP='MadLoop',
+                                 second_exporter=None, second_helas=None):
         """The regular FKS generation; with --density, the MadLoop virtual
         is written with the density legs of this P directory and the P
         directory gets density_info.inc (the density legs, their helicity
@@ -5649,10 +6682,11 @@ class ProcessOptimizedExporterFortranFKS(loop_exporters.LoopProcessOptimizedExpo
 
         result = super(ProcessOptimizedExporterFortranFKS, self).\
             generate_directories_fks(matrix_element, fortran_model, me_number,
-                                     me_ntot, path, OLP)
+                                     me_ntot, path, OLP,
+                                     second_exporter=second_exporter,
+                                     second_helas=second_helas)
         if density_pos:
-            borndir = "P%s" % \
-                matrix_element.born_me.get('processes')[0].shell_string()
+            borndir = born_dir_name(matrix_element.born_me.get('processes')[0])
             n_comb = self.write_density_info_file(
                 os.path.join(path, borndir, 'density_info.inc'),
                 matrix_element, density_pos)
@@ -5682,6 +6716,21 @@ class ProcessOptimizedExporterFortranFKS(loop_exporters.LoopProcessOptimizedExpo
             run_card = banner_mod.RunCardNLO(path)
             run_card.set('me_frame', list(frame), user=True)
             run_card.write(path)
+
+    # The private DP terminal calls are kept without the rendered-source proof.
+    # The HELAS graph (get_terminal_wavefunctions) already selects loop
+    # wavefunctions read only by CREATE_LOOP_COEFS, i.e. on the diagonal, and
+    # this exporter (no subclass, see get_dp_terminal_wavefunctions) renders
+    # them from the repository templates, where nothing else reads the loop
+    # COMMON.  prepare_dp_terminal_batch must still recognize every producer
+    # call, and dp_terminal_selection_is_terminal checks, in the batches of
+    # each loop directory, that no updater reads a selected wavefunction and
+    # that each reaches CREATE_LOOP_COEFS.  Other template or writer drift is caught by the proof in
+    # test_export_fks.test_w_nlo_gen_qcd rather than at every output: across
+    # all the V directories it was quadratic in the process count.  With
+    # loop_optimized_tensor_ops False nothing is selected, so only the dense
+    # updaters are written and finalize_dp_terminal_updates does not run.
+    dp_terminal_rendered_proof = False
 
     def finalize(self, *args, **opts):
         if self.opt.get('fks_density'):
@@ -5769,11 +6818,37 @@ class ProcessOptimizedExporterFortranFKS(loop_exporters.LoopProcessOptimizedExpo
                                               libpath,"lib%s.a"%tir,tir_name=tir)
             setattr(self,tir_dir,libpath)
             if libpath != "":
-                if tir in ['pjfry','ninja','golem', 'samurai','collier']:
+                if tir in ['pjfry','ninja','golem', 'samurai','collier','ninjars','tirust']:
                     # We should link dynamically when possible, so we use the original
                     # location of these libraries.
-                    link_tir_libs.append('-L%s/ -l%s'%(libpath,tir))
-                    tir_libs.append('%s/lib%s.$(libext)'%(libpath,tir))
+                    copied_ninjars = tir in ('ninjars', 'tirust') and self.dependencies == 'internal'
+                    if tir == 'ninjars':
+                        from madgraph.various import ninjars_install
+                        # Recorded flags are argv words; quote them for the makefile shell.
+                        link_tir_libs.extend(shlex.quote(flag) for flag in
+                            ninjars_install.pre_link_flags(
+                                libpath, getattr(self, 'fortran_compiler', None) or 'gfortran'))
+                    if tir == 'tirust':
+                        from madgraph.various import tirust_install
+                        link_tir_libs.extend(tirust_install.pre_link_flags(libpath))
+                    if copied_ninjars:
+                        link_tir_libs.append('-L$(LIBDIR) -l' + tir)
+                        tir_libs.append('$(LIBDIR)lib' + tir + '.a')
+                    else:
+                        link_tir_libs.append('-L%s/ -l%s'%(libpath,tir))
+                        tir_libs.append('%s/lib%s.%s' % (
+                            libpath, tir, 'a' if tir in ('ninjars', 'tirust') else '$(libext)'))
+                    if tir == 'ninjars':
+                        from madgraph.various import ninjars_install
+                        link_tir_libs.extend(shlex.quote(flag) for flag in
+                            ninjars_install.native_link_flags(libpath))
+                    if tir == 'tirust':
+                        from madgraph.various import tirust_install
+                        link_tir_libs.extend(tirust_install.native_link_flags(libpath))
+                        # Executables live in SubProcesses or its process directories;
+                        # shared process libraries live in lib.
+                        link_tir_libs.extend(tirust_install.runtime_search_flags(
+                            libpath, copied_ninjars))
                     # For Ninja, we must also link against OneLoop.
                     if tir in ['ninja']:
                         if not any(os.path.isfile(pjoin(libpath,'libavh_olo.%s'%ext)) 
@@ -5783,7 +6858,7 @@ class ProcessOptimizedExporterFortranFKS(loop_exporters.LoopProcessOptimizedExpo
                         link_tir_libs.append('-L%s/ -l%s'%(libpath,'avh_olo'))
                         tir_libs.append('%s/lib%s.$(libext)'%(libpath,'avh_olo'))
                     # We must add the corresponding includes for these TIR
-                    if tir in ['golem','samurai','ninja','collier']:
+                    if tir in ['golem','samurai','ninja','collier','ninjars','tirust']:
                         trg_path = pjoin(os.path.dirname(libpath),'include')
                         trg_path2 = pjoin(trg_path,tir)
                         to_include = None
@@ -5793,6 +6868,9 @@ class ProcessOptimizedExporterFortranFKS(loop_exporters.LoopProcessOptimizedExpo
                         if to_include is None and os.path.isdir(trg_path2):
                             to_include = misc.find_includes_path(trg_path2,
                                                         self.include_names[tir])
+                        if to_include is None and tir in ('ninjars', 'tirust'):
+                            to_include = misc.find_includes_path(
+                                libpath, self.include_names[tir])
                         # Special possible location for collier
                         if to_include is None and tir=='collier':
                             to_include = misc.find_includes_path(
@@ -5802,7 +6880,8 @@ class ProcessOptimizedExporterFortranFKS(loop_exporters.LoopProcessOptimizedExpo
 'Could not find the include directory for %s, looking in %s and %s.\n' % (tir ,str(trg_path), str(trg_path2))+
 'Generation carries on but you will need to edit the include path by hand in the makefiles.')
                             to_include = '<Not_found_define_it_yourself>'
-                        tir_include.append('-I %s'%to_include)
+                        tir_include.append('-I %s' % (
+                            '$(LIBDIR)' if copied_ninjars else to_include))
                 else:
                     link_tir_libs.append('-l%s'%tir)
                     tir_libs.append('$(LIBDIR)lib%s.$(libext)'%tir)
@@ -5860,6 +6939,9 @@ class ProcessOptimizedExporterFortranFKS(loop_exporters.LoopProcessOptimizedExpo
         if os.path.exists(pjoin(self.dir_path, 'Cards', 'MadLoopParams.dat')):          
                 self.MadLoopparam = banner_mod.MadLoopParam(pjoin(self.dir_path, 
                                                   'Cards', 'MadLoopParams.dat'))
+                if self.set_default_reduction_library(self.MadLoopparam):
+                    self.MadLoopparam.write(pjoin(self.dir_path, 'Cards', 'MadLoopParams.dat'))
+                    self.MadLoopparam.write(pjoin(self.dir_path, 'Cards', 'MadLoopParams_default.dat'))
                 # write the output file
                 self.MadLoopparam.write(pjoin(self.dir_path,"SubProcesses",
                                                            "MadLoopParams.dat"))
@@ -6052,7 +7134,15 @@ class ProcessOptimizedExporterFortranFKS(loop_exporters.LoopProcessOptimizedExpo
 class ProcessExporterEWSudakovSA(ProcessOptimizedExporterFortranFKS):
     """exports the EW sudakov matrix element in a standalone format
     """
-    dirstopdg = []
+    # The reweighting library links the spin-interference kernel.
+    sudakov_density_kernel = True
+
+    # No Born providers (prepare_born_support): keep Born evaluators in each
+    # standalone Sudakov library. This exporter builds libsudpy instead of
+    # the FKS runtime and does not finalize a shared Born registry.
+    # Deduplicating here would remove the Born sources needed by equivalent
+    # subprocesses such as u u~ and u~ u.
+    born_support_record = None
 
     def finalize(self, *args, **opts):
         """do the usual finalize, then call the function that writes
@@ -6067,16 +7157,23 @@ class ProcessExporterEWSudakovSA(ProcessOptimizedExporterFortranFKS):
         template = open(os.path.join(_file_path, \
                           'iolibs/template_files/ewsudakov_pydispatcher.inc')).read()
 
+        # the P directory of each born process (see born_dir_name), with its
+        # pdgs and number of incoming particles
+        dirstopdg = [(born_dir_name(processes[0]),
+                      [l.get('id') for l in pp['legs']],
+                      [l.get('state') for l in pp['legs']].count(False)) \
+                     for processes in self.born_processes for pp in processes]
+
         replace_dict = {}
         replace_dict['path'] = os.path.join(self.dir_path, 'SubProcesses')
-        replace_dict['pdir_list'] = ", ".join(["'%s'" % dd[0] for dd in self.dirstopdg])  
+        replace_dict['pdir_list'] = ", ".join(["'%s'" % dd[0] for dd in dirstopdg])  
         replace_dict['pdg2sud'] = ",\n".join([str(self.get_pdg_tuple(dd[1], dd[2], sortfinal=True)) + \
-                ": import_lib('%s')" % dd[0] for dd in self.dirstopdg])   
+                ": import_lib('%s')" % dd[0] for dd in dirstopdg])
 
         replace_dict['pdgsorted'] = ",\n".join(["%s: %s" % (
                         str(self.get_pdg_tuple(dd[1], dd[2], sortfinal=True)),
                         str(self.get_pdg_tuple(dd[1], dd[2], sortfinal=False))) \
-                                                for dd in self.dirstopdg])
+                                                for dd in dirstopdg])
 
         outfile = open(fname ,'w')
         outfile.write(misc.apply_template(template, replace_dict))
@@ -6098,9 +7195,11 @@ class ProcessExporterEWSudakovSA(ProcessOptimizedExporterFortranFKS):
     # generate_directories_fks
     #===============================================================================
     def generate_directories_fks(self, matrix_element, fortran_model, me_number,
-                                    me_ntot, path=os.getcwd(),OLP='MadLoop'):
+                                    me_ntot, path=os.getcwd(),OLP='MadLoop',
+                                    second_exporter=None, second_helas=None):
         """Generate the Pxxxxx_i directories for a subprocess in MadFKS,
-        only generating the relevant files for the EW Sudakov"""
+        only generating the relevant files for the EW Sudakov (the caller
+        then calls write_born_dirs, as for ProcessExporterFortranFKS)"""
         proc = matrix_element.born_me['processes'][0]
 
         if not self.model:
@@ -6118,10 +7217,8 @@ class ProcessExporterEWSudakovSA(ProcessOptimizedExporterFortranFKS):
         
         calls = 0
         
-        self.fksdirs = []
         #first make and cd the direcrory corresponding to the born process:
-        borndir = "P%s" % \
-        (matrix_element.born_me.get('processes')[0].shell_string())
+        borndir = born_dir_name(matrix_element.born_me.get('processes')[0])
         self.mkdir_born_dir(borndir, matrix_element.born_me.get('processes')[0])
         os.chdir(borndir)
         logger.info('Writing files in %s (%d / %d)' % (borndir, me_number + 1, me_ntot))
@@ -6138,7 +7235,11 @@ class ProcessExporterEWSudakovSA(ProcessOptimizedExporterFortranFKS):
         filename = 'extra_cnt_wrapper.f'
         self.write_extra_cnt_wrapper(writers.FortranWriter(filename),
                                      matrix_element.extra_cnt_me_list, 
-                                     fortran_model)
+                                     fortran_model, matrix_element)
+
+        filename = 'nFKSconfigs.inc'
+        self.write_nfksconfigs_file(writers.FortranWriter(filename),
+                                    matrix_element, fortran_model)
 
         filename = 'iproc.dat'
         self.write_iproc_file(writers.FortranWriter(filename),
@@ -6146,11 +7247,11 @@ class ProcessExporterEWSudakovSA(ProcessOptimizedExporterFortranFKS):
 
         filename = 'fks_info.inc'
         # write_fks_info_list returns a set of the splitting types
-        self.proc_characteristic['splitting_types'] = list(\
-                set(self.proc_characteristic['splitting_types']).union(\
-                    self.write_fks_info_file(writers.FortranWriter(filename), 
+        self.proc_characteristic['splitting_types'] = add_splitting_types(
+                self.proc_characteristic['splitting_types'],
+                self.write_fks_info_file(writers.FortranWriter(filename), 
                                  matrix_element, 
-                                 fortran_model)))
+                                 fortran_model))
 
         filename = 'leshouche_info.dat'
         nfksconfs,maxproc,maxflow,nexternal=\
@@ -6162,6 +7263,9 @@ class ProcessExporterEWSudakovSA(ProcessOptimizedExporterFortranFKS):
             nfksconfs = 1
             (dummylines, maxproc, maxflow) = self.get_leshouche_lines(
                     matrix_element.born_me, 1)
+
+        self.write_maxconfigs_file(writers.FortranWriter('maxconfigs.inc'),
+            max(1, matrix_element.born_me.get_number_of_amplitudes()))
 
         filename = 'genps.inc'
         ngraphs = matrix_element.born_me.get_number_of_amplitudes()
@@ -6181,13 +7285,17 @@ class ProcessExporterEWSudakovSA(ProcessOptimizedExporterFortranFKS):
         filename = 'orders.inc'
         amp_split_orders, amp_split_size, amp_split_size_born = \
 			   self.write_orders_file(
-                            writers.FortranWriter(filename),
+                            writers.FortranWriter90(filename),
                             matrix_element)
 
         filename = 'amp_split_orders.inc'
         self.write_amp_split_orders_file(
                             writers.FortranWriter(filename),
                             amp_split_orders)
+        if second_exporter is not None:
+            second_exporter.generate_real_processes(
+                matrix_element, second_helas, me_number, borndir,
+                amp_split_orders)
         self.proc_characteristic['ninitial'] = ninitial
         self.proc_characteristic['nexternal'] = max(self.proc_characteristic['nexternal'], nexternal)
         
@@ -6207,6 +7315,8 @@ class ProcessExporterEWSudakovSA(ProcessOptimizedExporterFortranFKS):
         self.draw_feynman_diagrams(matrix_element)
 
         linkfiles = ['sa_ewsudakov.f',
+                     'fks_phase_space_data.f',
+                     'driver.f90',
                      'sub_f2py_ewsudakov.f',
                      'sa_ewsudakov_dummyfcts.f',
                      'ewsudakov_functions.f',
@@ -6215,6 +7325,7 @@ class ProcessExporterEWSudakovSA(ProcessOptimizedExporterFortranFKS):
                      'add_write_info.f',
                      'coupl.inc',
                      'weight_lines.f',
+                     'weight_lines_vec.f',
                      'run.inc',
                      'run_card.inc',
                      'q_es.inc',
@@ -6235,26 +7346,16 @@ class ProcessExporterEWSudakovSA(ProcessOptimizedExporterFortranFKS):
 
         os.system('touch %s/analyse_opts' % os.path.join(self.dir_path,'SubProcesses'))
 
-        # Return to SubProcesses dir
-        os.chdir(os.path.pardir)
-        # Add subprocess to subproc.mg
-        filename = 'subproc.mg'
-        files.append_to_file(filename,
-                             self.write_subproc,
-                             borndir)
-            
+        # (subproc.mg and the info page: write_born_dirs)
         os.chdir(cwd)
-        # Generate info page
-        gen_infohtml.make_info_html_nlo(self.dir_path)
-        
-        # update the dirs to pdg information
-        self.dirstopdg.extend([(borndir, [l.get('id') for l in pp['legs']], [l.get('state') for l in pp['legs']].count(False)) for pp in matrix_element.born_me['processes']])
 
         return calls, amp_split_orders
 
 
-class ProcessExporterFortranFKS_SA(ProcessOptimizedExporterFortranFKS):
-    """FKS Born building-block standalone output ('output standalone_fortran --fks').
+class _ProcessExporterFortranFKSSAMixin(object):
+    """FKS Born building-block standalone output.
+
+    Selected by ``output standalone_fortran --fks``.
 
     The full optimized FKS directory is generated as usual (so the Born,
     color/charge-linked Born and spin-correlated Born code is byte-for-byte
@@ -6266,7 +7367,7 @@ class ProcessExporterFortranFKS_SA(ProcessOptimizedExporterFortranFKS):
 
     With --density=i,j (legs numbered as in the process definition) the
     output also targets the spin-density matrix of those massive final-state
-    legs (docs/nlo_density_matrix_plan.md): each P directory gets
+    legs (dev/plans/nlo_density_matrix_plan.md): each P directory gets
     density_info.inc, and keeps its virtual, whose MadLoop code then computes
     the density matrix too. --me_frame=... sets the frame the helicities are
     defined in, by default the rest frame of the density legs.
@@ -6281,18 +7382,20 @@ class ProcessExporterFortranFKS_SA(ProcessOptimizedExporterFortranFKS):
         writers.FortranWriter(filename).writelines(['frame_id=%d' % frame_id])
 
     def generate_directories_fks(self, matrix_element, fortran_model, me_number,
-                                 me_ntot, path=os.getcwd(), OLP='MadLoop'):
+                                 me_ntot, path=os.getcwd(), OLP='MadLoop',
+                                 second_exporter=None, second_helas=None):
         """Run the regular FKS generation (with --density, the density legs
         are handled there), then drop in the standalone Born driver and its
         data files."""
         density_pos = self.density_legs_born(matrix_element)
-        result = super(ProcessExporterFortranFKS_SA, self).\
+        result = super(_ProcessExporterFortranFKSSAMixin, self).\
             generate_directories_fks(matrix_element, fortran_model, me_number,
-                                     me_ntot, path, OLP)
+                                     me_ntot, path, OLP,
+                                     second_exporter=second_exporter,
+                                     second_helas=second_helas)
 
-        borndir = "P%s" % \
-            matrix_element.born_me.get('processes')[0].shell_string()
-        born_path = os.path.join(path, borndir)
+        born_path = os.path.join(path,
+                            born_dir_name(matrix_element.born_me.get('processes')[0]))
 
         # the frame of the helicities, set by the driver (no run_card there)
         self.write_me_frame_sa_file(os.path.join(born_path, 'me_frame_sa.inc'),
@@ -6328,17 +7431,54 @@ class ProcessExporterFortranFKS_SA(ProcessOptimizedExporterFortranFKS):
             os.path.join(_file_path, 'iolibs/template_files/check_sa_fks.f'),
             os.path.join(born_path, 'check_sa_fks.f'))
 
-        if self.opt.get('fks_limits'):
-            # keep the real-emission / counterterm chain that
-            # test_soft_col_limits links; only the virtuals are never used
-            # (except for the density matrix, which needs the virtual's)
-            if not density_pos:
-                self.drop_virtuals(born_path)
-        else:
-            # strip the Born directory down to just what 'check_fks' needs
-            self.trim_born_dir(born_path, keep_virtuals=bool(density_pos))
-
+        # the frame kinematics check_fks links (me_frame_boost.f)
+        self.write_me_frame_boost_file(
+            os.path.join(born_path, 'me_frame_boost.f'))
+        # (trimmed by write_born_dirs)
         return result
+
+    def write_born_dirs(self, borndirs):
+        """The list of the P directories and the info page, made from all
+        their files, then remove those which the standalone checks do not
+        need"""
+        super(_ProcessExporterFortranFKSSAMixin, self).write_born_dirs(borndirs)
+        for borndir in borndirs:
+            born_path = os.path.join(self.dir_path, 'SubProcesses', borndir)
+            # with --density the virtual is kept: its MadLoop code gives the
+            # density matrix of the virtual (density_info.inc marks the
+            # directories with density legs)
+            density = os.path.isfile(os.path.join(born_path, 'density_info.inc'))
+            if self.opt.get('fks_limits'):
+                # keep the real-emission / counterterm chain that
+                # test_soft_col_limits links; only the virtuals are never used
+                if not density:
+                    self.drop_virtuals(born_path)
+            else:
+                # strip the Born directory down to just what 'check_fks' needs
+                self.trim_born_dir(born_path, keep_virtuals=density)
+
+    # The frame kinematics of boost_to_frame.f that check_fks links. The
+    # matrix-element wrappers of that file need the whole FKS chain, which
+    # the Born-only check leaves out, so these routines are copied from it
+    # into me_frame_boost.f (one source for both).
+    me_frame_boost_routines = ('get_frame_mask_born', 'get_me_frame_boost',
+                               'me_frame_apply', 'boost_to_me_frame')
+
+    def write_me_frame_boost_file(self, filename):
+        """me_frame_boost.f: the routines me_frame_boost_routines of
+        Template/NLO/SubProcesses/boost_to_frame.f, for check_fks."""
+        source = open(pjoin(MG5DIR, 'Template', 'NLO', 'SubProcesses',
+                            'boost_to_frame.f')).read()
+        text = ['c Generated from Template/NLO/SubProcesses/boost_to_frame.f:'
+                ' the frame', 'c kinematics linked by check_fks', '']
+        for name in self.me_frame_boost_routines:
+            match = re.search(r'(?ims)^\s{6}subroutine\s+%s\b.*?^\s{6}end\s*$'
+                              % name, source)
+            if not match:
+                raise MadGraph5Error('No routine %s in boost_to_frame.f' % name)
+            text += [match.group(0), '', '']
+        with open(filename, 'w') as stream:
+            stream.write('\n'.join(text))
 
     @staticmethod
     def drop_virtuals(born_path):
@@ -6356,9 +7496,10 @@ class ProcessExporterFortranFKS_SA(ProcessOptimizedExporterFortranFKS):
     # target of the P* makefile. Kept in sync with the makefile template;
     # b_sf_*.f is globbed because the count is process dependent (a pure [QED]
     # Born has none) and check_sa_fks.f is the driver we just copied in.
-    check_fks_sources = ('check_sa_fks.f', 'born.f', 'sborn_sf.f',
-                         'splitorders_stuff.f', 'orderstags_glob.f',
-                         'me_frame_boost.f', 'check_sa_fks_density.f')
+    check_fks_sources = ('check_sa_fks.f', 'born.f', 'driver.f90',
+                         'sborn_sf.f', 'splitorders_stuff.f',
+                         'orderstags_glob.f', 'me_frame_boost.f',
+                         'check_sa_fks_density.f')
     # the build file plus the run-time inputs the driver reads (the
     # param_card.dat symlink and the link-topology data file), and the files
     # the 'launch' flow itself touches in each P* directory. born_leshouche.inc
@@ -6439,6 +7580,18 @@ class ProcessExporterFortranFKS_SA(ProcessOptimizedExporterFortranFKS):
         model = matrix_element.born_me.get('base_amplitude').\
             get('process').get('model')
         born_legs = matrix_element.born_me.get('processes')[0].get('legs')
+        fks_info_entry = matrix_element.get_fks_info_list(
+            resolve_virtual=False)[0]
+        flavor_class = fks_info_entry.get('flavor_class')
+        if flavor_class:
+            # Link positions are topology-level, but charge-link discovery must
+            # never inspect tuple-valued merged charges. Use the first physical
+            # class as the representative topology; all members of an NLO
+            # flavor group have the same charged-leg positions.
+            born_legs = copy.deepcopy(born_legs)
+            for leg, physical_pdg in zip(
+                    born_legs, flavor_class['born_pdgs']):
+                leg.set('id', physical_pdg)
         fks_legs = fks_common.to_fks_legs(born_legs, model)
         pdg, col = {}, {}
         for i, leg in enumerate(fks_legs):
@@ -6446,7 +7599,7 @@ class ProcessExporterFortranFKS_SA(ProcessOptimizedExporterFortranFKS):
             col[i + 1] = leg.get('color')
 
         # config 1 (NFKSPROCESS=1) decides the link type, matching the driver
-        fks_info = matrix_element.get_fks_info_list()[0]['fks_info']
+        fks_info = fks_info_entry['fks_info']
         lines = []
         if fks_info['need_charge_links']:
             for c_link in fks_common.find_color_links(fks_legs, symm=True,
@@ -6474,14 +7627,12 @@ class ProcessExporterFortranFKS_SA(ProcessOptimizedExporterFortranFKS):
         sborn_sf's charge ([QED]) branch builds the charge-linked Born as
         born * charges_born(m) * charges_born(n) * gal**2, so the driver needs
         these charges; the colour ([QCD]) branch ignores them."""
-        model = matrix_element.born_me.get('base_amplitude').\
-            get('process').get('model')
-        born_legs = matrix_element.born_me.get('processes')[0].get('legs')
-        fks_legs = fks_common.to_fks_legs(born_legs, model)
         lines = []
-        for i, leg in enumerate(fks_legs):
-            lines.append("      particle_charge_born(%d) = %19.15fd0" %
-                         (i + 1, leg.get('charge')))
+        nexternal, _ = matrix_element.get_nexternal_ninitial()
+        for i in range(1, nexternal):
+            lines.append(
+                "      particle_charge_born(%d) = "
+                "born_particle_charge_d(nfksprocess,%d)" % (i, i))
         out = open(filename, 'w')
         out.write("\n".join(lines))
         out.write("\n")
@@ -6491,7 +7642,7 @@ class ProcessExporterFortranFKS_SA(ProcessOptimizedExporterFortranFKS):
         """Regular FKS finalize, plus a marker file so that 'launch' routes
         to the lightweight Born 'check_fks' build/run instead of the full
         aMC@NLO integration."""
-        result = super(ProcessExporterFortranFKS_SA, self).\
+        result = super(_ProcessExporterFortranFKSSAMixin, self).\
             finalize(matrix_elements, history, mg5options, flaglist)
         subproc = os.path.join(self.dir_path, 'SubProcesses')
         open(os.path.join(subproc, 'check_sa_fks_mode'), 'w').write('1\n')
@@ -6513,21 +7664,35 @@ class ProcessExporterFortranFKS_SA(ProcessOptimizedExporterFortranFKS):
         return result
 
     def create_run_card(self, processes, history):
-        """Regular NLO run_card, but with --limits use a built-in PDF set.
+        """Regular NLO run_card with no external PDF dependency.
 
-        test_soft_col_limits only compares the real emission with its
-        counterterms, so PDF values never enter; hadronic beams are still
-        needed when an FKS parton is in the initial state (the momentum
-        fraction must vary), and setrun then initialises the PDF for
-        alpha_s(MZ). The built-in set keeps LHAPDF out of the check."""
-        # (the frame of the helicities, me_frame, is set by the parent)
-        super(ProcessExporterFortranFKS_SA, self).create_run_card(processes,
-                                                                  history)
-        if not self.opt.get('fks_limits'):
-            return
+        ``check_fks`` does not use PDF values. ``test_soft_col_limits`` only
+        compares the real emission with its counterterms; hadronic beams are
+        nevertheless needed when an FKS parton is in the initial state (the
+        momentum fraction must vary), and setrun then initialises a PDF for
+        alpha_s(MZ). Use the built-in set for both paths to keep LHAPDF out of
+        these self-contained checks."""
+        super(_ProcessExporterFortranFKSSAMixin, self).create_run_card(
+            processes, history)
         for name in ('run_card_default.dat', 'run_card.dat'):
             path = pjoin(self.dir_path, 'Cards', name)
             run_card = banner_mod.RunCardNLO(path)
             run_card['pdlabel'] = 'nn23nlo'
             run_card['reweight_pdf'] = [False]
+            # the frame of the helicities (also for the default-loop output)
+            frame = self.opt.get('fks_me_frame') or self.opt.get('fks_density')
+            if frame:
+                run_card.set('me_frame', list(frame), user=True)
             run_card.write(path)
+
+
+class ProcessExporterFortranFKS_SA(
+        _ProcessExporterFortranFKSSAMixin,
+        ProcessOptimizedExporterFortranFKS):
+    """Optimized-loop FKS standalone exporter."""
+
+
+class ProcessExporterFortranFKS_SA_Default(
+        _ProcessExporterFortranFKSSAMixin,
+        ProcessExporterFortranFKS):
+    """Default-loop FKS standalone exporter."""

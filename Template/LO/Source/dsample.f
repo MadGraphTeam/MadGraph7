@@ -119,6 +119,14 @@ c     refine last iteration decided before it was run (sample_put_point)
 
 C     data for vectorization      
       double precision all_xbk(2, VECSIZE_MEMMAX), all_q2fact(2, VECSIZE_MEMMAX), all_cm_rap(VECSIZE_MEMMAX)
+C     1-x of each beam, per lane. genps sets omx_ee with xbk, and the
+C     dressed-lepton densities read it rather than 1-xbk (the (1-x)**(-k)
+C     factor needs it exact), so it has to travel with xbk: otherwise
+C     every lane of a vector sees the 1-x of the last point generated.
+      double precision omx_ee(2)
+      common /to_ee_omx1/ omx_ee
+      double precision all_omx_ee(2, VECSIZE_MEMMAX)
+      common /to_ee_omx_vec/ all_omx_ee
       double precision all_fx(VECSIZE_MEMMAX)
       
       
@@ -202,6 +210,7 @@ c              write(*,*) 'pass_point ivec is ', ivec
                all_wgt(ivec) = wgt
                all_x(:,ivec) = x(:)
                all_xbk(:, ivec) = xbk(:)
+               all_omx_ee(:, ivec) = omx_ee(:)
                all_q2fact(:, ivec) = q2fact(:)
                all_cm_rap(ivec) = cm_rap
                all_cuts_orient(:, ivec) = cuts_orient(:)
@@ -229,6 +238,7 @@ c                 Here "i" is the position in the full grid of the event
                      
 c                 need to restore common block                  
                   xbk(:) = all_xbk(:, i)
+                  omx_ee(:) = all_omx_ee(:, i)
                   cm_rap = all_cm_rap(i)
                   q2fact(:) = all_q2fact(:,i)
                   CUTSDONE=.TRUE.
@@ -262,6 +272,7 @@ c              reset variable for the next grid
                 do i=1, VECSIZE_USED
 c                 need to restore common block                  
                   xbk(:) = all_xbk(:, i)
+                  omx_ee(:) = all_omx_ee(:, i)
                   cm_rap = all_cm_rap(i)
                   q2fact(:) = all_q2fact(:,i)
 c                  all_fx(i) = dsig(all_p(1,i),all_wgt(i),0)
@@ -374,17 +385,17 @@ c     first iteration for gridpack runs
 C     OM 02/2015 Added maxwgt (target of the secondary unweight) to allow split
 C        generation of event.
       if (icor .eq. 0) then
-         write(66,'(3e12.5,2i9,i5,i9,e10.3,e12.5,3e13.5,i9)')tmean,tsigma, 0.0,
+         write(66,'(3e24.15,2i10,i5,i10,e10.3,e24.15,3e24.15,i10)')tmean,tsigma, 0.0,
      &     kevent, nw, cur_it-1, nun, nun/max(tmean,1d-99), twgt, trmean, 
      &     maxwgt, th_maxwgt, th_nunwgt
       else
-         write(66,'(3e12.5,2i9,i5,i9,e10.3,e12.5,3e13.5,i9)')tmean,0.0,tsigma,
+         write(66,'(3e24.15,2i10,i5,i10,e10.3,e24.15,3e24.15,i10)')tmean,0.0,tsigma,
      &     kevent, nw, cur_it-1, nun, nun/max(tmean,1d-99), twgt, trmean, 
      &     maxwgt, th_maxwgt, th_nunwgt
       endif
 c      do i=1,cur_it-1
       do i=cur_it-itsum,cur_it-1
-         write(66,'(i4,5e15.5)') i,xmean(i),xsigma(i),xeff(i),xwmax(i),xrmean(i)
+         write(66,'(i4,5e24.15)') i,xmean(i),xsigma(i),xeff(i),xwmax(i),xrmean(i)
       enddo
 c     Write out MadLoop statistics, if any
       call output_run_statistics(66)
@@ -393,9 +404,9 @@ c     Write out MadLoop statistics, if any
       close(66, status='KEEP')
       else
          open(unit=66,file='results.dat',status='unknown')
-         write(66,'(3e12.5,2i9,i5,i9,5e10.3,i9)')0.,0.,0.,kevent,nw,
+         write(66,'(3e12.5,2i10,i5,i10,5e10.3,i10)')0.,0.,0.,kevent,nw,
      &     1,0,0.,0.,0.,0.,0.,0
-         write(66,'(i4,5e15.5)') 1,0.,0.,0.,0.,0.
+         write(66,'(i4,5e24.15)') 1,0.,0.,0.,0.,0.
 c        Write out MadLoop statistics, if any
          call output_run_statistics(66)
          call output_subprocess_weights(66)
@@ -432,6 +443,12 @@ C
 c
 c     Global
 c
+      INTEGER NINJARS_DP_USAGE,NINJARS_QP_USAGE
+      COMMON/NINJARSSTATS/NINJARS_DP_USAGE,NINJARS_QP_USAGE
+      INTEGER TIRUST_DP_USAGE,TIRUST_QP_USAGE
+      COMMON/TIRUSTSTATS/TIRUST_DP_USAGE,TIRUST_QP_USAGE
+      DATA NINJARS_DP_USAGE,NINJARS_QP_USAGE/0,0/
+      DATA TIRUST_DP_USAGE,TIRUST_QP_USAGE/0,0/
       INTEGER U_RETURN_CODES(0:9)
       INTEGER T_RETURN_CODES(0:9)
       INTEGER H_RETURN_CODES(0:9)
@@ -468,6 +485,15 @@ c-----
       
       write(outUnit,*) '<run_statistics> '
       write(outUnit,33) '<u_return_code>',U_RETURN_CODES,'</u_return_code>'
+      write(outUnit,'(A)') '<return_code_version>2</return_code_version>'
+      write(outUnit,'(A,I0,A)') '<ninjars_dp_usage>',NINJARS_DP_USAGE,
+     &     '</ninjars_dp_usage>'
+      write(outUnit,'(A,I0,A)') '<ninjars_qp_usage>',NINJARS_QP_USAGE,
+     &     '</ninjars_qp_usage>'
+      write(outUnit,'(A,I0,A)') '<tirust_dp_usage>',TIRUST_DP_USAGE,
+     &     '</tirust_dp_usage>'
+      write(outUnit,'(A,I0,A)') '<tirust_qp_usage>',TIRUST_QP_USAGE,
+     &     '</tirust_qp_usage>'
       write(outUnit,33) '<t_return_code>',T_RETURN_CODES,'</t_return_code>'
       write(outUnit,33) '<h_return_code>',H_RETURN_CODES,'</h_return_code>'
       write(outUnit,*) '<average_time>'//trim(toStr_real(AVG_TIMING))
@@ -1764,8 +1790,9 @@ c     to which its events are normalised.
       double precision last_uref, last_ufix, last_lumi, last_goal, last_xnorm
       common /to_refine_last/ last_uref, last_ufix, last_lumi, last_goal,
      &     last_xnorm, last_it
-c     last_on: this job adapts its grid from scratch (normal refine); jobs that
-c     start from a stored grid (gridpack, MadSpin decays) keep the old stop rule
+c     last_on: this job adapts its grid from scratch (normal refine), or starts
+c     from a stored grid (gridpack, second refine) with max_overweight_truncation
+c     set; the other stored-grid jobs keep the old stop rule
       logical last_stop, last_on
       integer last_min
       save last_on, last_min
@@ -1784,6 +1811,8 @@ c     max_overweight_truncation (set in run.inc, see store_events in unwgt.f)
       common /to_refine_lastn/ last_nref
       double precision max_overweight_truncation
       common/to_overweight/max_overweight_truncation
+      double precision ow_thr, ow_fix, ow_kn, ow_nz
+      common/to_unwgt_thr/ow_thr, ow_fix, ow_kn, ow_nz
 
       data prb/maxprb*1d0/
       data fprb/maxfprb*1d0/
@@ -1796,7 +1825,17 @@ c-----
       if (first_time) then
          first_time = .false.
          last_it = .false.
-         last_on = use_cut .ne. 0 .and. use_cut .ne. -2
+         ow_thr = 0d0
+c        fixed unweighting threshold of an enforce_overweight_limit top-up job
+         ow_fix = 0d0
+         ow_kn = 0d0
+         ow_nz = 0d0
+         open(unit=93, file='ow_threshold.dat', status='old', err=9302)
+         read(93, *, err=9301, end=9301) ow_fix
+ 9301    close(93)
+ 9302    continue
+         last_on = use_cut .ne. -2 .and. (use_cut .ne. 0 .or.
+     &        max_overweight_truncation .gt. 0d0)
          last_ufix = 0d0
          last_xnorm = 0d0
          last_lumi = 0d0
@@ -1852,6 +1891,7 @@ c        Add the current point to the DiscreteSamplerGrid
          endif
 
          kn = kn + 1
+         ow_kn = kn
          if (.true.) then       !Average points to increase error estimate
             twgt1=twgt1+dabs(wgt)     !This doesn't change anything should remove
             iavg = iavg+1
@@ -1868,6 +1908,7 @@ c        Add the current point to the DiscreteSamplerGrid
                wmax=dabs(wgt)*itm*events
             endif
             non_zero = non_zero + 1
+            ow_nz = non_zero
             mean = mean + dabs(wgt)
             rmean = rmean + wgt
 c           expected number of unweighted events of this point: a large weight
@@ -2370,6 +2411,10 @@ c     when that one contains a large weight)
                if (last_it) last_xnorm = xmean(cur_it-1)
                if (use_cut.eq.-2) then
                   call store_events(force_max_wgt, .False.)
+               elseif (ow_fix .gt. 0d0) then
+c                 overweight-limit top-up job (ow_threshold.dat):
+c                 the finest consistent maximum, gen_ximprove unweights the pool
+                  call store_events(0d0, .True.)
                else
                   call store_events(-1d0, .True.)
                endif
@@ -2407,8 +2452,9 @@ c     (no further grid update happens) until its number of unweighted events
 c     at this iteration's maximum weight reaches the request (plus three
 c     standard deviations, so that the job does not end short); its events
 c     are unweighted against that same maximum weight and kept whatever they
-c     contain. Jobs that start from a stored grid (last_on false: gridpack,
-c     MadSpin decays) keep the previous rule.
+c     contain. Jobs that start from a stored grid (gridpack, a second refine,
+c     MadSpin decays) keep the previous rule unless max_overweight_truncation
+c     is set (last_on).
 c     The request is counted with this iteration's own mean, the estimate the
 c     job reports and normalises the last iteration with: the (x/sigma)^2
 c     average tmeant is biased low with heavy-tailed weights. The decision is
@@ -2482,12 +2528,16 @@ c 129              close(22)
             if (cur_it .gt. itm) then               
                if (use_cut.eq.-2)then
                   call store_events(force_max_wgt, .False.)
+               elseif (ow_fix .gt. 0d0) then
+c                 overweight-limit top-up job (ow_threshold.dat):
+c                 the finest consistent maximum, gen_ximprove unweights the pool
+                  call store_events(0d0, .True.)
                else
                   call store_events(-1d0, .True.)
                endif
                tmean = tmean / tsigma
                trmean = trmean / tsigma
-               chi2 = dabs(chi2 / tmean / tmean - tsigma) / dble(itm - 1)
+               chi2 = dabs(chi2 / tmean / tmean - tsigma) / dble(max(itm - 1, 1))
                tsigma = tmean / sqrt(tsigma)
                write(*, 80) real(tmean), real(tsigma), real(trmean), real(chi2)
  80            format(/1X,79(1H-)/1X,23HAccumulated results:   ,
@@ -2572,9 +2622,9 @@ c 23   close(22)
  222  format(a10,I3,3x,a6,e10.4,a16,e10.3,e12.3,3x,f5.1,a1)
 
       open(unit=66,file='results.dat',status='unknown')
-      write(66,'(3e12.5,2i9,i5,i9,5e10.3,i9)')0.,0.,0.,0,0,
+      write(66,'(3e12.5,2i10,i5,i10,5e10.3,i10)')0.,0.,0.,0,0,
      &     0,1,0.,0.,0.,0.,0.,0
-      write(66,'(i4,5e15.5)') 1,0.,0.,0.,0.,0.
+      write(66,'(i4,5e24.15)') 1,0.,0.,0.,0.,0.
 c     Write out MadLoop statistics, if any
       call output_run_statistics(66)
       call output_subprocess_weights(66)

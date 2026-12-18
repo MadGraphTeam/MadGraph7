@@ -26,6 +26,7 @@ import subprocess
 import sys
 import optparse
 import time
+import threading
 import shutil
 import stat
 import tempfile
@@ -733,8 +734,7 @@ def compile(arg=[], cwd=None, mode='fortran', job_specs = True, nb_core=1 ,**opt
         error_text += 'The compilation fails with the following output message:\n'
         error_text += '    '+out.replace('\n','\n    ')+'\n'
         error_text += 'Please try to fix this compilations issue and retry.\n'
-        error_text += 'Help might be found at https://answers.launchpad.net/mg5amcnlo.\n'
-        error_text += 'If you think that this is a bug, you can report this at https://bugs.launchpad.net/mg5amcnlo'
+        error_text += 'For help, or if you think that this is a bug, open an issue at https://github.com/MadGraphTeam/MadGraph7/issues'
         raise MadGraph5Error(error_text)
     return p.returncode
 
@@ -752,6 +752,105 @@ def get_gfortran_version(compiler='gfortran'):
     except Exception as error:
         raise error
         return '0'
+
+def get_gcc_version(compiler='gcc'):
+    """ Returns the version of the gcc found in the PATH as a tuple of int,
+        e.g. (13, 2, 1).
+        Returns None if the compiler is not in the PATH, if its version cannot
+        be parsed, or if it is not a real gcc -- on MacOS 'gcc' usually is a
+        clang wrapper, whose version numbering is unrelated to gcc's."""
+    if not which(compiler):
+        return None
+    try:
+        p = Popen([compiler, '--version'], stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE)
+        output, error = p.communicate()
+        banner = output.decode("utf-8",errors='ignore').split('\n',1)[0]
+        if p.returncode or 'clang' in banner.lower():
+            return None
+        p = Popen([compiler, '-dumpversion'], stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE)
+        output, error = p.communicate()
+        output = output.decode("utf-8",errors='ignore')
+        version = re.search(r"(?P<version>\d[\d.]*)", output).group('version')
+        return tuple(int(v) for v in version.rstrip('.').split('.'))
+    except Exception:
+        return None
+
+def _parse_min_version(min_version):
+    """ '13' or '13.2' -> (13,) or (13, 2); None if it cannot be parsed."""
+    try:
+        return tuple(int(v) for v in str(min_version).split('.'))
+    except ValueError:
+        logger.debug('ignoring invalid minimal compiler version: %s' % min_version)
+        return None
+
+def _too_old_compiler_warning(compiler, version, min_version, name):
+    return ('The %s found in your PATH is version %s, older than the minimal '
+            'version supported by MadGraph7 (%s). Compiling the generated code '
+            'or installing packages is likely to fail: please put a more recent '
+            '%s in your PATH.' %
+            (compiler, '.'.join(str(v) for v in version), min_version, name))
+
+def check_gcc_version(min_version, compiler='gcc'):
+    """ Returns a warning message if the gcc of the PATH is older than
+        min_version (a string such as '12' or '12.2'), None otherwise.
+        This is called at start-up because a too old gcc otherwise only shows
+        up much later, when compiling the generated code or when installing
+        madspace."""
+    minimum = _parse_min_version(min_version)
+    if minimum is None:
+        return None
+    version = get_gcc_version(compiler)
+    if version is None or version >= minimum:
+        return None
+    return _too_old_compiler_warning(compiler, version, min_version, 'gcc')
+
+def get_clang_version(compiler='clang'):
+    """ Returns the version of the clang found in the PATH as a tuple
+        (is_apple, version), e.g. (False, (17, 0, 6)) or (True, (15, 0, 0)).
+        Apple clang has its own version numbering (Apple clang 15 ~ LLVM 16),
+        hence the flag.
+        Returns None if the compiler is not in the PATH, if it is not clang
+        (e.g. a real gcc) or if its version cannot be parsed."""
+    if not which(compiler):
+        return None
+    try:
+        p = Popen([compiler, '--version'], stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE)
+        output, error = p.communicate()
+        if p.returncode:
+            return None
+        output = output.decode("utf-8",errors='ignore')
+        # 'clang version 17.0.6', 'Ubuntu clang version 14.0.0-1ubuntu1',
+        # 'Homebrew clang version 19.1.7', 'Apple clang version 15.0.0 (...)'
+        match = re.search(r"(?P<apple>Apple )?clang version (?P<version>\d+(?:\.\d+)*)",
+                          output)
+        if not match:
+            return None
+        version = tuple(int(v) for v in match.group('version').split('.'))
+        return (bool(match.group('apple')), version)
+    except Exception:
+        return None
+
+def check_clang_version(min_version, min_apple_version, compiler='clang'):
+    """ Returns a warning message if the clang of the PATH is older than
+        min_version (LLVM numbering) or, for Apple clang, than
+        min_apple_version (Apple numbering), None otherwise.
+        This is the clang counterpart of check_gcc_version: on MacOS 'gcc' is
+        usually Apple clang, which check_gcc_version skips."""
+    info = get_clang_version(compiler)
+    if info is None:
+        return None
+    is_apple, version = info
+    if is_apple:
+        min_version = min_apple_version
+    minimum = _parse_min_version(min_version)
+    if minimum is None or version >= minimum:
+        return None
+    return _too_old_compiler_warning(
+        'Apple %s' % compiler if is_apple else compiler, version, min_version,
+        'clang (or Xcode command line tools)' if is_apple else 'clang')
 
 def mod_compilator(directory, new='gfortran', current=None, compiler_type='gfortran'):
     #define global regular expression
@@ -818,6 +917,16 @@ def pid_exists(pid):
             raise
     else:
         return True
+
+def pool_chunksize(pool, nitems):
+    """chunksize to pass to pool.map / pool.map_async: ceil(nitems / (4 * nprocs)),
+    as CPython computes when no chunksize is given, but from the number of
+    processes the pool was created with. CPython uses len(pool._pool) instead,
+    which drops to zero (ZeroDivisionError) while a maxtasksperchild pool
+    replaces the workers that exited after their last task.
+    """
+    nprocs = max(1, pool._processes)
+    return max(1, -(-nitems // (4 * nprocs)))
 
 
 
@@ -1675,10 +1784,9 @@ class open_file(object):
                     cls.eps_viewer = configuration[key]
                 if sys.platform == 'darwin':
                     import platform
-                    ver, _, _ =  platform.mac_ver()
-                    # open does not support eps anymore since 13.0
-                    # pass by a converter first
-                    if int(ver.split('.')[0]) > 12: 
+                    # open does not support eps since macOS 13 (Darwin 22), convert first.
+                    # mac_ver() can be empty, uname release always set.
+                    if int(platform.release().split('.')[0]) >= 22:
                         if which('pstopdf'):
                             cls.eps_viewer = 'pstopdf'
                         elif  which('ps2pdf'):
@@ -1787,6 +1895,51 @@ def find_pythia8_main164(pythia8_path):
             examples_dir = examples
     return None, examples_dir
 
+def get_pythia8_merging_plugin(pythia8_path):
+    """The 'Init:plugins' entry ('<library>::aMCatNLOHooks') of the merging
+    hook that main164 of this Pythia8 installation loads as a plugin, as the
+    main164 of Pythia8 8.318 does, or None if its main164 does not (up to
+    Pythia8 8.317, main164 sets the hook itself) or the plugin is missing.
+    The library is given by its absolute path, since the shower does not run
+    with the Pythia8 library directory in the library search path."""
+
+    for examples in (pjoin(pythia8_path, 'share', 'Pythia8', 'examples'),
+                     pjoin(pythia8_path, 'examples')):
+        try:
+            source = open(pjoin(examples, 'main164.cc')).read()
+        except IOError:
+            continue
+        # join the adjacent string literals of the C++ source
+        source = re.sub(r'"\s*"', '', source)
+        if 'Init:plugins += {libpythia8amcatnloHooks.so::aMCatNLOHooks}' not in source:
+            return None
+        library = os.path.abspath(pjoin(pythia8_path, 'lib', 'libpythia8amcatnloHooks.so'))
+        if not os.path.isfile(library):
+            return None
+        # a path that the Pythia8 card (or MadGraph7's reading of it) would cut
+        if re.search(r'[\s,{}"!=]', library):
+            library = os.path.basename(library)
+        return '%s::aMCatNLOHooks' % library
+    return None
+
+_cpp_token = re.compile(r'"(?:\\.|[^"\\])*"'      # string literal
+                        r"|'(?:\\.|[^'\\])*'"     # character literal
+                        r'|//[^\n]*'                 # line comment
+                        r'|/\*.*?\*/', re.S)         # block comment
+
+def strip_cpp_comments(source):
+    """The C/C++ source without its comments and with its whitespace
+    collapsed, so that two copies of a file differing only in comments or
+    layout compare equal. String and character literals are kept as is."""
+
+    code = _cpp_token.sub(lambda m: m.group(0) if m.group(0)[0] in '"\'' else ' ',
+                          source)
+    return ' '.join(code.split())
+
+def same_cpp_code(source1, source2):
+    """True if the two C/C++ sources differ at most by comments and whitespace"""
+    return strip_cpp_comments(source1) == strip_cpp_comments(source2)
+
 def get_pythia8_version(pythia8_path):
     """The version of a Pythia8 installation (e.g. '8.317'), from its
     pythia8-config or its xmldoc, or None if it cannot be told."""
@@ -1884,13 +2037,29 @@ def get_pythia8_hepmc_flags(pythia8_path, hepmc_version, hepmc_paths=()):
 
 # Version of the per-jet-sample DJR patch of main164 below. It is part of the
 # build stamp, so that a change to the patch rebuilds the patched main164.
-MAIN164_DJR_PATCH_VERSION = 2
+MAIN164_DJR_PATCH_VERSION = 3
 
 def pythia8_main164_writes_jet_sample_djrs(source):
     """Whether a main164.cc can histogram the differential jet rates per jet
     sample by itself (its InternalAnalysis:jetSamples setting)."""
 
     return '"InternalAnalysis:jetSamples"' in source
+
+def pythia8_main164_writes_matching_djrs(source):
+    """Whether a main164.cc can histogram the differential jet rates the MLM
+    jet matching clustered (its InternalAnalysis:matchingDJR setting)."""
+
+    return '"InternalAnalysis:matchingDJR"' in source
+
+def pythia8_main164_knows_matching_djr(executable):
+    """Whether the main164 executable was built from a main164.cc that knows
+    InternalAnalysis:matchingDJR, see pythia8_main164_knows_jet_samples."""
+
+    try:
+        source = open(pjoin(os.path.dirname(executable), 'main164.cc')).read()
+    except (IOError, OSError):
+        return False
+    return pythia8_main164_writes_matching_djrs(source)
 
 def pythia8_main164_knows_jet_samples(executable):
     """Whether the main164 executable was built from a main164.cc that knows
@@ -1913,11 +2082,55 @@ def patch_pythia8_main164_djrs(source):
     getProcessSubset().size() for shower-kT, npNLO() for FxFx), or
     Merging:nRequested less Merging:nRecluster for merging.
 
+    It also adds the setting InternalAnalysis:matchingDJR (default off, not
+    part of that proposal): the histograms are then filled with the jet rates
+    the MLM jet matching itself clustered (JetMatchingMadgraph::getDJR), on
+    the event its veto looked at -- without the resonance decay products,
+    leptons, photons and electroweak bosons, before hadronization, with the
+    matching's jet radius and rapidity range. Those are the DJRs that show
+    the merging, with each jet sample switching off at qCut where the next
+    one switches on. main164's own analysis clusters every final hadron with
+    R = 0.4 instead: for t t~ + jets the top decay products then fill d01
+    and d12, and the merging is no longer visible in them.
+
     Until a Pythia8 release has it, MadGraph7 builds this patched copy for
     its MLM showers; Pythia8's own main164.cc is never modified. Returns None
     when the source is not the main164.cc this was written against (Pythia8
-    8.316 to 8.318): the stock main164 is then used, and the DJR plots show
-    the summed histograms only."""
+    8.316 to 8.318), or already has both settings: the stock main164 is then
+    used. A main164.cc with InternalAnalysis:jetSamples only gets the
+    matchingDJR part."""
+
+    if pythia8_main164_writes_jet_sample_djrs(source):
+        patched = source
+    else:
+        patched = _patch_pythia8_main164_jet_samples(source)
+        if patched is None:
+            return None
+    if pythia8_main164_writes_matching_djrs(patched):
+        return None
+    edits = [
+        ('  pythia.settings.addWord("InternalAnalysis:output", "analysis.dat");\n',
+         '  // Optionally histogram the jet rates the MLM jet matching clustered.\n'
+         '  pythia.settings.addFlag("InternalAnalysis:matchingDJR", false);\n'),
+        ("    = dynamic_pointer_cast<JetMatchingMadgraph>(jetMatchingHook.hook);\n",
+         '  bool doMatchingDJR = pythia.flag("InternalAnalysis:matchingDJR");\n'),
+        ("        for (int i=int(result.size())-1; i>=0; --i) dij.push_back(result[i]);\n",
+         "        // Optionally the jet rates of the event the MLM veto clustered:\n"
+         "        // no resonance decay products, leptons, photons or electroweak\n"
+         "        // bosons, before hadronization, with the matching's jet radius.\n"
+         "        if (doMatchingDJR && jetMatchingPtr) dij = jetMatchingPtr->getDJR();\n"),
+    ]
+    for anchor, addition in edits:
+        if patched.count(anchor) != 1:
+            return None
+        patched = patched.replace(anchor, anchor + addition)
+    return ('// Patched by MadGraph7 (version %d of the DJR patch, see\n'
+            '// patch_pythia8_main164_djrs in madgraph/various/misc.py).\n'
+            % MAIN164_DJR_PATCH_VERSION) + patched
+
+def _patch_pythia8_main164_jet_samples(source):
+    """The InternalAnalysis:jetSamples part of patch_pythia8_main164_djrs,
+    the change proposed to Pythia8. None when an anchor is missing."""
 
     edits = [
         ('  pythia.settings.addWord("InternalAnalysis:output", "analysis.dat");\n',
@@ -1984,9 +2197,7 @@ def patch_pythia8_main164_djrs(source):
         '        output << "</jetsample>\\n";\n'
         "      }\n"
         "\n" + run_end)
-    return ('// Patched by MadGraph7 (version %d of the per-jet-sample DJR patch,\n'
-            '// see patch_pythia8_main164_djrs in madgraph/various/misc.py).\n'
-            % MAIN164_DJR_PATCH_VERSION) + source
+    return source
 
 def _pythia8_main164_djr_source(examples):
     """The patched main164.cc for per-jet-sample DJRs, or None when it is not
@@ -1997,13 +2208,14 @@ def _pythia8_main164_djr_source(examples):
         source = open(pjoin(examples, 'main164.cc')).read()
     except (IOError, OSError):
         return None
-    if pythia8_main164_writes_jet_sample_djrs(source):
+    if pythia8_main164_writes_jet_sample_djrs(source) and \
+            pythia8_main164_writes_matching_djrs(source):
         return None
     patched = patch_pythia8_main164_djrs(source)
     if patched is None:
-        logger.info('The main164 of this Pythia8 version cannot be patched to ' +
-                    'histogram the jet rates per jet sample: the DJR plots show ' +
-                    'their sum only.')
+        logger.info('The main164 of this Pythia8 version cannot be patched for ' +
+                    'the DJR plots: they show the jet rates of all final-state ' +
+                    'hadrons, summed over the jet samples.')
     return patched
 
 def get_pythia8_main164(pythia8_path, fallback_dir=None, hepmc_version=None,
@@ -2484,28 +2696,57 @@ class ProcessTimer:
     self.cmd_args = args
     self.cmd_opts = opts
     self.execution_state = False
+    self.p = None
 
   def execute(self):
+    if self.execution_state and not self._completion.is_set():
+      raise RuntimeError('ProcessTimer is already running')
+    self.execution_state = False
+    self.p = None
     self.max_vms_memory = 0
     self.max_rss_memory = 0
 
     self.t1 = None
-    self.t0 = time.time()
+    self._wait_error = None
+    self._completion = threading.Event()
+    self.t0 = time.perf_counter()
     self.p = subprocess.Popen(*self.cmd_args,**self.cmd_opts)
     self.execution_state = True
+    self._waiter = threading.Thread(target=self._wait_for_process, daemon=True)
+    self._waiter.start()
+
+  def _wait_for_process(self):
+    try:
+      self.p.wait()
+    except Exception as error:
+      self._wait_error = error
+    finally:
+      # Record completion independently of the memory sampling interval.
+      self.t1 = time.perf_counter()
+      self._completion.set()
+
+  def wait(self, timeout=None):
+    completed = self._completion.wait(timeout)
+    if completed and self._wait_error is not None:
+      raise self._wait_error
+    return completed
 
   def poll(self):
     if not self.check_execution_state():
       return False
 
-    self.t1 = time.time()
     # I redirect stderr to void, because from MacOX snow leopard onward, this
     # ps -p command writes a million times the following stupid warning
     # dyld: DYLD_ environment variables being ignored because main executable (/bin/ps) is setuid or setgid
-    flash = subprocess.Popen("ps -p %i -o rss"%self.p.pid,
-                  shell=True,stdout=subprocess.PIPE,stderr=open(os.devnull,"w"))
-    stdout_list = flash.communicate()[0].decode(errors='ignore').split('\n')
-    rss_memory = int(stdout_list[1])
+    with open(os.devnull,"w") as devnull:
+      flash = subprocess.Popen("ps -p %i -o rss"%self.p.pid,
+                    shell=True,stdout=subprocess.PIPE,stderr=devnull)
+      stdout_list = flash.communicate()[0].decode(errors='ignore').splitlines()
+    try:
+      rss_memory = int(stdout_list[1])
+    except (IndexError, ValueError):
+      # A short-lived child may exit before ps obtains its memory sample.
+      return self.check_execution_state()
     # for now we ignore vms
     vms_memory = 0
 
@@ -2549,14 +2790,17 @@ class ProcessTimer:
   def check_execution_state(self):
     if not self.execution_state:
       return False
-    if self.is_running():
+    if not self._completion.is_set() and self.is_running():
       return True
-    self.executation_state = False
-    self.t1 = time.time()
+    # poll() can observe exit before the waiter publishes its timestamp.
+    self.wait()
+    self.execution_state = False
     return False
 
   def close(self,kill=False):
 
+    if self.p is None:
+      return
     if self.p.poll() == None:
         if kill:
             self.p.kill()
@@ -2828,7 +3072,10 @@ class EasterEgg(object):
         to_add = []
         ff = open(authors, 'r')
         for line in ff:
-            author, fdate = line.split()
+            data = line.split()
+            if len(data) != 2:
+                continue
+            author, fdate = data
             year, month, day = [int(i) for i in fdate.split('-')]
             if (day, month) == date:
                 to_add.append((author, year))
@@ -2838,7 +3085,7 @@ class EasterEgg(object):
             return ""
         
         text= """
-*                CONTRIBUTOR OF THE DAY:                    *
+*                CONTRIBUTOR OF THE DAY:                   *
 """
         for author, year in to_add:
             one = "*  - %s (first contribution in %s)" % (author, year) 

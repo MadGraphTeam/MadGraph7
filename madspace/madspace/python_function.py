@@ -13,6 +13,8 @@ from ._madspace_py import (
 # input name: (data type, shape after the batch dimension); "n" is the particle count
 _INPUT_SHAPES = {
     "momenta": (DataType.float64, ("n", 4)),
+    "g_strong": (DataType.float64, ()),
+    "g_ew": (DataType.float64, ()),
     "alpha_s": (DataType.float64, ()),
     "flavor_index": (DataType.int32, ()),
     "random_color": (DataType.float64, ()),
@@ -27,6 +29,8 @@ _INPUT_SHAPES = {
     "scale": (DataType.float64, ()),
     "pdg_id": (DataType.int32, ()),
     "beam_index": (DataType.int32, ()),
+    "random_flavor": (DataType.float64, ()),
+    "parton_densities": (DataType.float64, (2, 13)),
 }
 _OUTPUT_TYPES = {
     "matrix_element": DataType.float64,
@@ -39,6 +43,8 @@ _OUTPUT_TYPES = {
     "fact_scale2": DataType.float64,
     "pdf": DataType.float64,
     "bias": DataType.float64,
+    "matrix_element_ratio": DataType.float64,
+    "flavor_index": DataType.int32,
 }
 
 

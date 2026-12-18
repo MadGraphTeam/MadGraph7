@@ -42,6 +42,7 @@ import madgraph.iolibs.helas_call_writers as helas_call_writers
 import madgraph.iolibs.file_writers as writers
 import madgraph.interface.launch_ext_program as launch_ext
 import madgraph.various.misc as misc
+from madgraph.various import ninjars_install
 import madgraph.fks.fks_base as fks_base
 import aloha
 
@@ -163,6 +164,10 @@ class HelpLoop(mg_interface.HelpToCmd):
 class CommonLoopInterface(mg_interface.MadGraphCmd):
     """ An additional layer between MadGraphInterface and LoopInterface as well
     as aMCatNLO interface, to put the common feature of these two here."""
+
+    # Developer opt-in for experiments with grouped FKS and MadLoop amplitudes.
+    # Deliberately outside the command options, saved configuration and run cards.
+    _experimental_nlo_flavor_grouping = False
 
     def rate_proc_difficulty(self, proc, mode):
         """ Gives an integer more or less representing the difficulty of the process.
@@ -308,8 +313,54 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
 
 
 
-    def validate_model(self, loop_type='virtual',coupling_type=['QCD'], stop=True):
-        """ Upgrade the model sm to loop_sm if needed """
+    def validate_model(self, loop_type='virtual', coupling_type='QCD', stop=True):
+        """Use physical flavours for NLO, including any automatic model upgrade."""
+        if self._experimental_nlo_flavor_grouping:
+            return self._validate_loop_model(loop_type, coupling_type, stop)
+
+        with misc.TMP_variable(self.options, 'apply_flavor_grouping', False):
+            if self._curr_model and self._curr_model.merged_particles:
+                if self.model_edited_since_import():
+                    raise self.InvalidCmd('NLO generation requires physical flavours. '
+                        'Use "set apply_flavor_grouping False" before importing and '
+                        'modifying this model.')
+                logger.info('Reloading the model with physical flavours for NLO.')
+                model = self._curr_model.get('modelpath+restriction')
+                import_flags = [flag for flag in self.history.get('full_model_line').split()
+                                if flag in ('-modelname', '--modelname', '--noprefix')]
+                merged = self._curr_model.merged_particles
+
+                def physical_members(values):
+                    # Aliases such as "all" can contain the old model's merged
+                    # IDs. Preserve signed members and alternative groups when
+                    # reloading the physical model used by NLO and MadLoop.
+                    result = []
+                    for value in values:
+                        if isinstance(value, list):
+                            expanded = [physical_members(value)]
+                        elif abs(value) in merged:
+                            sign = 1 if value > 0 else -1
+                            expanded = [sign * pid for pid in merged[abs(value)]]
+                        else:
+                            expanded = [value]
+                        for member in expanded:
+                            if member not in result:
+                                result.append(member)
+                    return result
+
+                multiparticles = {
+                    name: physical_members(values)
+                    for name, values in self._multiparticles.items()}
+                # do_import clears both the current process and its generate line.
+                generate_info = self._generate_info
+                mg_interface.MadGraphCmd.do_import(
+                    self, ' '.join(['model', model] + import_flags))
+                self._generate_info = generate_info
+                self._multiparticles.update(multiparticles)
+            return self._validate_loop_model(loop_type, coupling_type, stop)
+
+    def _validate_loop_model(self, loop_type, coupling_type, stop):
+        """Upgrade sm to loop_sm and select a supported gauge if needed."""
 
         # Allow to call this function with a string instead of a list of
         # perturbation orders.
@@ -329,21 +380,15 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
 ##            c = ' '.join(coupling_type)
 ##            raise self.InvalidCmd('MadGraph7 can only handle QCD at NLO accuracy.\n We can however compute loop with [virt=%s].\n We can also compute cross-section for loop-induced processes with [noborn=%s]' % (c,c))
         if self._curr_model.merged_particles:
-            logger.debug('Unmerge particles for loop computations')
-            self.exec_cmd('set apply_flavor_grouping False', precmd=False)
-            assert self.options['apply_flavor_grouping'] == False
-            model_name = self._curr_model.get('name')
-            # Preserve user-defined multiparticles: reloading the model triggers
-            # add_default_multiparticles which auto-removes the photon from p/j
-            # when the plain (non-loop) model has no QED perturbation couplings.
-            # Since this reload is an internal NLO operation (not a user model
-            # switch), all previously valid multiparticle definitions must survive.
-            saved_multiparticles = copy.deepcopy(self._multiparticles)
-            self.exec_cmd(" import model %s" % (model_name), precmd=False)
-            if active_interface and hasattr(self, 'change_principal_cmd') and \
-                        getattr(self, 'current_interface', None) != active_interface:
-                self.change_principal_cmd(active_interface)
-            self._multiparticles = saved_multiparticles
+            unsupported_reason = self._curr_model.\
+                get_flavor_grouping_unsupported_reason()
+            if unsupported_reason:
+                raise self.InvalidCmd(
+                    'Flavor grouping is not supported for NLO model %s: %s. '
+                    'Run "set apply_flavor_grouping False" and re-import the '
+                    'model.' % (self._curr_model.get('name'),
+                                unsupported_reason))
+            logger.debug('Keep supported flavor grouping for loop computations')
         
         if not isinstance(self._curr_model,loop_base_objects.LoopModel) or \
            self._curr_model['perturbation_couplings']==[] or \
@@ -478,11 +523,6 @@ class LoopInterface(CheckLoop, CompleteLoop, HelpLoop, CommonLoopInterface):
         noclean = '-noclean' in args
         force = '-f' in args 
         nojpeg = '-nojpeg' in args
-        main_file_name = ""
-        try:
-            main_file_name = args[args.index('-name') + 1]
-        except Exception:
-            pass
         line_options = dict(arg[2:].split('=') for arg in args if arg.startswith('--') and '=' in arg)
 
         # Whatever the format we always output the quadruple precision routines
@@ -534,7 +574,7 @@ class LoopInterface(CheckLoop, CompleteLoop, HelpLoop, CommonLoopInterface):
         self._done_export = False
 
         # Perform export and finalize right away
-        self.ML5export(nojpeg, main_file_name)
+        self.ML5export(nojpeg)
 
         # Automatically run finalize
         self.ML5finalize(nojpeg)
@@ -555,7 +595,21 @@ class LoopInterface(CheckLoop, CompleteLoop, HelpLoop, CommonLoopInterface):
         opt = self.options
                 
         # Check if first time:
-        if not force and ((opt['ninja'] is None) or (os.path.isfile(pjoin(MG5DIR, opt['ninja'],'libninja.a')))): 
+        # NinjaRS is the default for Born processes, but loop-induced outputs
+        # retain 7|6|1. Do not suppress their Ninja/COLLIER installation offer
+        # just because a usable NinjaRS library happens to be installed.
+        processes = [amp.get('process') for amp in self._curr_amps]
+        if not processes and getattr(self, '_fks_multi_proc', None):
+            processes = self._fks_multi_proc.get('process_definitions')
+        ninjars_ready = bool(processes) and all(
+            proc.get('has_born') for proc in processes) and \
+            ninjars_install.is_available(opt.get('ninjars'))
+        collier_ready = isinstance(opt.get('collier'), str) and any(
+            os.path.isfile(pjoin(MG5DIR, opt['collier'], suffix))
+            for suffix in ('libcollier.a', pjoin('lib', 'libcollier.a')))
+        if not force and ((opt['ninja'] is None) or ninjars_ready or
+                collier_ready or
+                os.path.isfile(pjoin(MG5DIR, opt['ninja'], 'libninja.a'))):
             return
 
         # do not trigger the question for tests
@@ -647,7 +701,7 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
         
     
     # Export a matrix element
-    def ML5export(self, nojpeg = False, main_file_name = ""):
+    def ML5export(self, nojpeg=False):
         """Export a generated amplitude to file"""
 
         # Always use a new writer: the one of a previous output caches calls
@@ -749,12 +803,12 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
                 logger.info("Wrote files for %d OPP calls" % \
                             (calls))
 
-        # Replace the amplitudes with the actual amplitudes from the
-        # matrix elements, which allows proper diagram drawing also of
-        # decay chain processes
-        self._curr_amps = diagram_generation.AmplitudeList(\
-               [me.get('base_amplitude') for me in \
-                matrix_elements])
+        # Keep self._curr_amps as generated: the 'base_amplitude' of a
+        # LoopHelasMatrixElement is rebuilt from its helas diagrams, without
+        # the loop tags and structure repository, so it cannot regenerate the
+        # matrix element of a later output (e.g. after 'set loop_color_flows').
+        # The tree-level replacement only serves decay chains, which loop
+        # processes do not support.
 
     def ML5finalize(self, nojpeg, online = False):
         """Copy necessary sources and output the ps representation of 
@@ -982,7 +1036,7 @@ class AskLoopInstaller(cmd.OneLinePathCompletion):
     
     local_installer = ['ninja', 'collier']
     required = ['cuttools', 'iregi']
-    order = ['cuttools', 'iregi', 'ninja', 'collier', 'golem']
+    order = ['cuttools', 'iregi', 'ninja', 'collier', 'golem', 'ninjars', 'tirust']
     bypassed = ['pjfry']
 
     @property
@@ -1002,9 +1056,15 @@ class AskLoopInstaller(cmd.OneLinePathCompletion):
         
         self.code = {'ninja': 'install',
                      'collier': 'install',
+                     'ninjars': 'off',
+                     'tirust': 'off',
                      'golem': 'off',
                      'cuttools': 'required',
                      'iregi': 'required'}
+        self.order = list(type(self).order)
+        if not sys.platform.startswith('linux'):
+            self.order.remove('ninjars')
+            del self.code['ninjars']
         if not self.online:
             self.code['ninja'] = 'local'
             self.code['collier'] = 'local'
@@ -1031,6 +1091,11 @@ class AskLoopInstaller(cmd.OneLinePathCompletion):
                 self.code['golem'] =  pjoin(install_dir2, 'golem95')
             if os.path.exists(pjoin(install_dir1, 'ninja')):
                 self.code['ninja'] =  pjoin(install_dir2, 'ninja','lib')
+            if 'ninjars' in self.code and os.path.isfile(pjoin(install_dir1, 'ninjars', 'lib', 'libninjars.a')):
+                self.code['ninjars'] = pjoin(install_dir1, 'ninjars', 'lib')
+            from madgraph.various import tirust_install
+            if tirust_install.is_available(pjoin(install_dir1, 'tirust', 'lib')):
+                self.code['tirust'] = pjoin(install_dir1, 'tirust', 'lib')
         
         # 1. create the question
         question, allowed_answer = self.create_question(first=True)
@@ -1052,6 +1117,8 @@ class AskLoopInstaller(cmd.OneLinePathCompletion):
         descript =  {'cuttools': ['cuttools','(OPP)','[0711.3596]'],
                      'iregi': ['iregi','(TIR)','[1405.0301]'],
                      'ninja': ['ninja','(OPP)','[1403.1229]'],
+                     'ninjars': ['ninjars','(OPP)','[NinjaRS]'],
+                     'tirust': ['tirust','(TIR)','[TIRust]'],
                      'golem': ['golem','(TIR)','[0807.0605]'],
                      'collier': ['collier','(TIR)','[1604.06792]']} 
 
@@ -1169,6 +1236,8 @@ class AskLoopInstaller(cmd.OneLinePathCompletion):
 
 
     do_ninja = lambda self,line : self.apply_name('ninja', line)
+    do_ninjars = lambda self,line : self.apply_name('ninjars', line)
+    do_tirust = lambda self,line : self.apply_name('tirust', line)
     do_collier = lambda self,line : self.apply_name('collier', line)
     do_golem = lambda self,line : self.apply_name('golem', line)
     do_cuttools = lambda self,line : self.apply_name('cuttools', line)
@@ -1189,6 +1258,8 @@ class AskLoopInstaller(cmd.OneLinePathCompletion):
             return self.list_completion(text, ['install', 'noinstall', 'local'], line)
     
     complete_ninja = complete_prog 
+    complete_ninjars = complete_prog
+    complete_tirust = complete_prog
     complete_collier = complete_prog
     complete_golem = complete_prog
     complete_cuttools = complete_prog

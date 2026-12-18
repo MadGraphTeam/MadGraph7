@@ -14,10 +14,38 @@ _local_install = os.environ.get(
 if os.path.isdir(os.path.join(_local_install, "madspace")):
     sys.path.insert(0, _local_install)
 
+# bin/event_stream.py of the gridpacks, for the API reference in event_stream.rst
+sys.path.insert(
+    0,
+    os.path.abspath(
+        os.path.join(
+            os.path.dirname(__file__),
+            "..", "..", "madgraph", "iolibs", "template_files", "mg7",
+        )
+    ),
+)
+
 # Configuration file for the Sphinx documentation builder.
 #
 # For the full list of built-in configuration values, see the documentation:
 # https://www.sphinx-doc.org/en/master/usage/configuration.html
+
+# pyamplicol/docs is copied (not symlinked: MyST resolves links from the real
+# path) into the gitignored source/pyamplicol and adapted from Jekyll/Kramdown
+# to Sphinx/MyST.
+def _copy_pyamplicol_docs():
+    here = os.path.dirname(os.path.abspath(__file__))
+    docs_dir = os.path.abspath(os.path.join(here, ".."))
+    if docs_dir not in sys.path:
+        sys.path.insert(0, docs_dir)
+    from prepare_pyamplicol_docs import prepare_pyamplicol_docs
+
+    source = os.path.join(here, "..", "..", "pyamplicol", "docs")
+    target = os.path.join(here, "pyamplicol")
+    prepare_pyamplicol_docs(source, target)
+
+
+_copy_pyamplicol_docs()
 
 # -- Project information -----------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#project-information
@@ -60,7 +88,15 @@ extensions = [
     # "sphinx.ext.linkcode",
     "sphinx_autodoc_typehints",
     "breathe",
+    "myst_parser",
 ]
+
+# The pyAmpliCol pages are Markdown.
+source_suffix = {".rst": "restructuredtext", ".md": "markdown"}
+myst_enable_extensions = ["dollarmath", "colon_fence", "deflist"]
+myst_heading_anchors = 3
+# pyAmpliCol pages put an HTML banner above their first (H2) heading.
+suppress_warnings = ["myst.header"]
 
 # The docstrings generated from the Doxygen comments use Google-style "Args:"
 # blocks (see madspace/generate_docstrings.py); napoleon turns them into proper
@@ -78,6 +114,7 @@ exclude_patterns = []
 
 html_theme = "furo"
 html_static_path = ["_static"]
+html_css_files = ["pyamplicol.css"]
 html_theme_options = {
     "sidebar_hide_name": True,
     "light_logo": "logo-light.png",

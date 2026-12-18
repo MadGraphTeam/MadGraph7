@@ -8,6 +8,10 @@ c
       logical         fixed_ren_scale,fixed_fac_scale1, fixed_fac_scale2,fixed_couplings,hmult
       logical         fixed_extra_scale
       integer         ickkw,nhmult,asrwgtflavor, dynamical_scale_choice
+c     floor on a dynamical renormalisation scale, so that alpha_s is not
+c     evaluated at or below its Landau pole (NLO: minscaleR in setscales.f)
+      double precision min_ren_scale
+      parameter (min_ren_scale=2d0)
 
 c     EVA      
       integer ievo_eva,evaorder,eva_xcut
@@ -67,6 +71,12 @@ c
       logical clusinfo
       double precision lhe_version
       COMMON/TO_LHEFORMAT/lhe_version,clusinfo
+c
+c     MLM: start the shower of the non-jet particles from the hardest scale
+c     of the event, not sqrt(s) (run_card mlm_shower_start = hardest_scale)
+c
+      logical mlm_hardest_shower
+      common/to_mlm_shower/mlm_hardest_shower
 
 c     
 C     Controls whether to perform Monte-Carlo sampling over grouped subprocesses

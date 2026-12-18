@@ -19,7 +19,8 @@ namespace madspace {
  * blocks (@ref TwoToThreeParticleScattering) laid out along a color-ordered
  * permutation of the particles, peeling one on-shell momentum off at a time
  * from each beam, with a @ref TwoToTwoParticleScattering or @ref DoubleT
- * central block joining the two sides [1]. It encodes no specific diagram
+ * central block joining the two sides [1] (no central block if all outgoing
+ * particles sit on one side). It encodes no specific diagram
  * topology. The `discrete_i` inputs select, per @f$2 \to 3@f$ peel, which of
  * the two branches to take. See Sec. 2.2.5 of [1], following [2].
  *
@@ -27,22 +28,22 @@ namespace madspace {
  * particles and `n = n_out + 2` the total.
  *
  * **Inputs**
- * - `random_i` – `float`, shape `(batch,)` – the continuous random numbers
+ * - `random_i` - `float`, shape `(batch,)` – the continuous random numbers
  *   (`random_dim()` of them).
- * - `discrete_i` – `int`, shape `(batch,)` – the two-solution choices
+ * - `discrete_i` - `int`, shape `(batch,)` – the two-solution choices
  *   (`discrete_dim()` of them).
  *
  * **Conditions**
- * - `com_energy` – `float`, shape `(batch,)` – total collision energy.
- * - `mass_i` – `float`, shape `(batch,)` – the `n_out` outgoing masses.
- * - `x1`, `x2` – `float`, shape `(batch,)` – beam momentum fractions. Present
+ * - `com_energy` - `float`, shape `(batch,)` – total collision energy.
+ * - `mass_i` - `float`, shape `(batch,)` – the `n_out` outgoing masses.
+ * - `x1`, `x2` - `float`, shape `(batch,)` – beam momentum fractions. Present
  *   only when a rapidity bound is used (see the constructor).
  *
  * **Outputs**
- * - `momentum_i` – `float`, shape `(batch, 4)` – the `n` momenta (incoming
+ * - `momentum_i` - `float`, shape `(batch, 4)` – the `n` momenta (incoming
  *   beams first, then outgoing).
  *
- * In addition every mapping returns a `weight` (`float`, shape `(batch,)`), the
+ * In addition every mapping returns a `det` (`float`, shape `(batch,)`), the
  * Jacobian of the transformation.
  *
  * **References**
@@ -59,8 +60,11 @@ public:
      * gen23 [2]: a side of exactly two particles (with the other side not
      * empty) is one 2->3 step with the opposite beam as the previous emission,
      * the composite and rest masses are sampled as `1/sqrt(s)` (flat in the
-     * mass), and the s23 random numbers of the 2->3 steps are remapped with the
-     * arcsine map of @ref TwoToThreeParticleScattering.
+     * mass) unless `mass_invariant_power` says otherwise, and the s23 random
+     * numbers of the 2->3 steps are remapped with the arcsine map of
+     * @ref TwoToThreeParticleScattering. The first peel of each side of three
+     * or more particles (or of a single chain) samples the colour-adjacent
+     * `(beam_own - p_peeled)^2`.
      */
     struct Options {
         /// 0-based permutation of `{0, ..., n-1}` (`n = n_out + 2`) giving the
@@ -79,6 +83,10 @@ public:
         /// choices: turn it off when they are sampled with a learned
         /// distribution.
         bool cut_aware_branch = true;
+        /// Exponent of the `1/s^p` sampling of the composite and rest masses
+        /// of the chain; see @ref Invariant. Unset: 0.5 (flat in the mass, as
+        /// AmpliCol). 1 flattens a `1/s` propagator.
+        std::optional<double> mass_invariant_power = std::nullopt;
     };
 
     /**
@@ -124,7 +132,8 @@ private:
     // Rapidity bounds of the blocks that scatter the two beams (negative:
     // none). central1/central2 are the two sides of the central 2->2, or the
     // single particle and the recoil of the double-t block; chain_* belong to
-    // the first peel of a single chain.
+    // the first peel of a single chain, whose first output is the peeled
+    // particle.
     struct RapidityBounds {
         double central1 = -1., central2 = -1.;
         double chain_rest = -1., chain_peeled = -1., chain_beam_sign = 1.;
@@ -187,9 +196,8 @@ private:
     std::vector<std::size_t> _set2;
     std::size_t _n_out;
     std::size_t _random_dim;
-    // Number of discrete two-solution choices (one per 2->3 peel). These are
-    // supplied/recovered as a separate batch_int channel, not through the
-    // continuous random_dim() block (opt-in r_disc).
+    // Number of discrete two-solution choices (one per 2->3 peel). They are
+    // separate batch_int inputs after the continuous randoms.
     std::size_t _discrete_dim;
     // True iff exactly one of (set1, set2) has size 1 (and the other >= 2).
     // In that case the central block is DoubleT instead of 2->2.

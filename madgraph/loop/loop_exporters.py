@@ -22,6 +22,7 @@ import os
 import stat
 import sys
 import re
+import shlex
 import shutil
 import subprocess
 import itertools
@@ -40,6 +41,8 @@ import madgraph.iolibs.files as files
 import madgraph.iolibs.group_subprocs as group_subprocs
 import madgraph.various.banner as banner_mod
 import madgraph.various.misc as misc
+import madgraph.various.ninjars_install as ninjars_install
+import madgraph.various.tirust_install as tirust_install
 import madgraph.various.q_polynomial as q_polynomial
 import madgraph.iolibs.file_writers as writers
 import madgraph.iolibs.gen_infohtml as gen_infohtml
@@ -65,6 +68,12 @@ pjoin = os.path.join
 _file_path = os.path.split(os.path.dirname(os.path.realpath(__file__)))[0] + '/'
 logger = logging.getLogger('madgraph.loop_exporter')
 
+_FACTORIZED_WL_VERTEX = r'(?:FFV1L1_2|FFV1L2_1)'
+_PRIVATE_MP_WL_ROUTINE = (r'(?:TERMINAL_WL_\d+_\d+'
+    r'(?:_FACTOR_'+_FACTORIZED_WL_VERTEX+r')?|'
+    r'UPDATE_WL_[2-4]_1_FACTOR_'+_FACTORIZED_WL_VERTEX+r')')
+_PRIVATE_MP_WL_CALL = r'\bCALL MP_\w*'+_PRIVATE_MP_WL_ROUTINE+r'\('
+
 #===============================================================================
 # LoopExporterFortran
 #===============================================================================
@@ -78,6 +87,13 @@ class LoopExporterFortran(object):
         ProcessExporterFortran but give access to arguments like dir_path and
         clean using options. This avoids method resolution object ambiguity"""
 
+    # The loop color bases (LoopColorBasis) are always trace ones, and the FKS
+    # exporters, which inherit this, read the color flow of their Born and real
+    # color bases directly (color_flow_decomposition): placed before the
+    # ProcessExporterFortran(SA, ME, ...) in the MRO, this keeps every loop
+    # output (MadLoop, loop-induced, NLO) on the trace basis.
+    ddm_color_basis = 'never'
+
     default_opt = dict(export_v4.ProcessExporterFortran.default_opt)
     default_opt.update({'clean': False, 'complex_mass':False,
                         'export_format':'madloop', 'mp':True,
@@ -86,10 +102,13 @@ class LoopExporterFortran(object):
                         'SubProc_prefix': 'P',
                         'output_dependencies': 'external',
                         'compute_color_flows': False,
+                        'loop_optimized_tensor_ops': True,
                         'mode':'',
                         'vector_size':0})
 
     include_names    = {'ninja' : 'mninja.mod',
+                        'ninjars' : 'mninjars.mod',
+                        'tirust' : 'mtirust.mod',
                         'golem' : 'generic_function_1p.mod',
                         'samurai':'msamurai.mod',
                         'collier': 'collier.mod'}
@@ -210,6 +229,28 @@ class LoopExporterFortran(object):
         
         return self.aloha_model
 
+    def write_global_specs(self, matrix_element_list, output_path=None):
+        """Write loop dimensions shared by optimized and default output."""
+
+        if isinstance(matrix_element_list, (group_subprocs.SubProcessGroupList,
+                                            loop_helas_objects.LoopHelasProcess)):
+            matrix_element_list = matrix_element_list.get_matrix_elements()
+        me_list = matrix_element_list if isinstance(matrix_element_list, list) \
+            else [matrix_element_list]
+        out_path = output_path or pjoin(
+            self.dir_path, 'SubProcesses', 'global_specs.inc')
+        with open(out_path, 'w') as stream:
+            stream.write(
+"""      integer MAXNEXTERNAL
+      parameter(MAXNEXTERNAL=%d)
+      integer OVERALLMAXRANK
+      parameter(OVERALLMAXRANK=%d)
+      integer NPROCS
+      parameter(NPROCS=%d)""" % (
+              max(me.get_nexternal_ninitial()[0] for me in me_list),
+              max(me.get_max_loop_rank() for me in me_list),
+              len(me_list)))
+
     #===========================================================================
     # write the multiple-precision header files
     #===========================================================================
@@ -264,6 +305,8 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
         
 
         MLCard = banner_mod.MadLoopParam(pjoin(self.dir_path, 'Cards', 'MadLoopParams.dat'))
+        if not self.has_loop_induced:
+            self.set_default_reduction_library(MLCard)
         # For loop-induced processes and *only* when summing over all helicity configurations
         # (which is the default for standalone usage), COLLIER is faster than Ninja.
         if self.has_loop_induced:
@@ -283,6 +326,21 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
         MLCard.write(pjoin(self.dir_path, 'Cards', 'MadLoopParams_default.dat'))
         MLCard.write(pjoin(self.dir_path, 'Cards', 'MadLoopParams.dat'))
             
+    def set_default_reduction_library(self, card):
+        """Prefer a usable NinjaRS installation for untouched ordinary defaults."""
+        if (getattr(self, 'has_loop_induced', False) or
+                not getattr(self, 'tir_available_dict', {}).get('ninjars', False) or
+                'mlreductionlib' in card.user_set or card['MLReductionLib'] != '6|7|1'):
+            return False
+        preferred = ninjars_install.default_reduction_library(
+            True, getattr(self, 'ninjars_dir', None))
+        if preferred != [8]:
+            return False
+        # An active value is required: Fortran ignores commented default lines.
+        card.set('MLReductionLib', '%s|%s' % (preferred[0], card['MLReductionLib']),
+                 user=True)
+        return True
+
     def write_f2py_makefile(self, model):
         return
     
@@ -517,6 +575,8 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
         replace_dict['tir_include'] = ' '.join(tir_include)
         replace_dict['rpaths_libs'] = ''
         for lib in tir_libs:
+            if lib.endswith(('libninjars.a', 'libtirust.a')):
+                continue
             replace_dict['rpaths_libs'] += '-Wl,-rpath,%s '%os.path.dirname(lib)    
 
         file = file % replace_dict
@@ -616,6 +676,9 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
         
         for i, helas_call in enumerate(helas_calls_list):
             new_helas_call=MP.sub(replaceWith,helas_call)
+            new_helas_call = new_helas_call.replace(
+                'GET_FLV_COUPLING_VALUE(',
+                'MP_GET_FLV_COUPLING_VALUE(')
             helas_calls_list[i]=DCMPLX.sub(r"CMPLX(\g<toSub>,KIND=16)",\
                                                                  new_helas_call)
 
@@ -867,12 +930,18 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
         # is useful when there is more than one squared split order config.
         TIRCaching = AmplitudeReduction or n_squared_split_orders>1
         MadEventOutput = False
+        # Every evaluated virtual flavour keeps its own MadLoop filters
+        # (FILTER_FLAV_IDX=-1). Set by set_virtual_flavor_replace_dict_entries,
+        # which runs before loop_matrix.f, the only file it changes, is written.
+        FilterPerFlavor = getattr(matrix_element, 'virtual_filter_flavor',
+                                  None) == -1
         return {'LoopInduced': LoopInduced,
                 'ComputeColorFlows': ComputeColorFlows,
                 'AmplitudeReduction': AmplitudeReduction,
                 'TIRCaching': TIRCaching,
                 'MadEventOutput': MadEventOutput,
-                'UseDensity': UseDensity}
+                'UseDensity': UseDensity,
+                'FilterPerFlavor': FilterPerFlavor}
 
 
     #===========================================================================
@@ -1118,7 +1187,24 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
               """INTEGER NBORNAMPS
                  PARAMETER (NBORNAMPS=%d)"""%nbornamps
             dict['nBornAmps'] = nbornamps
-                 
+            dict['clear_dp_born_amps'] = '\n'.join([
+                '! Clear flavor-masked Born amplitudes before selecting a row.',
+                'DO H=1,NCOMB',
+                '  DO I=1,NBORNAMPS',
+                '    AMP(I,H)=(0.0d0,0.0d0)',
+                '  ENDDO',
+                'ENDDO'])
+            dict['clear_mp_born_amps'] = '\n'.join([
+                "! Clear this helicity's flavor-masked MP amplitudes.",
+                'DO I=1,NBORNAMPS',
+                '  AMP(I,H)=(0.0e0_16,0.0e0_16)',
+                'ENDDO',
+                'DO I=1,NCTAMPS',
+                '  DO J=1,3',
+                '    AMPL(J,I)=(0.0e0_16,0.0e0_16)',
+                '  ENDDO',
+                'ENDDO'])
+
         else:
             dict['ncomb_helas_objs'] = ''  
             dict['dp_born_amps_decl'] = ''
@@ -1128,6 +1214,8 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
             dict['nbornamps_decl'] = ''
             dict['nbornamps'] = 0
             dict['nBornAmps'] = 0
+            dict['clear_dp_born_amps'] = ''
+            dict['clear_mp_born_amps'] = ''
         
         return dict
     
@@ -1477,6 +1565,11 @@ p= [[None,]*4]*%d"""%len(curr_proc.get('legs'))
 
         file = file % replace_dict
         files.append(file)
+
+        if optimized_output:
+            ninjars_template = os.path.join(self.template_dir, 'NINJARS_interface.inc')
+            with open(ninjars_template) as stream:
+                files.append(stream.read() % replace_dict)
         
         # Now collect the different kind of subroutines needed for the
         # loop HELAS-like calls.
@@ -1583,12 +1676,19 @@ p= [[None,]*4]*%d"""%len(curr_proc.get('legs'))
         in the replace_dict dictionary under the entry entry_name.
         The context specified will be forwarded to the fileWriter."""
         helascalls_replace_dict=copy.copy(replace_dict)
+        helascalls_replace_dict.setdefault('terminal_ieee_use', '')
+        helascalls_replace_dict.setdefault('terminal_ieee_declarations', '')
         helascalls_replace_dict['bunch_name']=bunch_name
         helascalls_files=[]
         for i, k in enumerate(range(0, len(helas_calls), n_helas)):
             helascalls_replace_dict['bunch_number']=i+1                
             helascalls_replace_dict['helas_calls']=\
                                            '\n'.join(helas_calls[k:k + n_helas])
+            if replace_dict.get('terminal_ieee_use'):
+                has_private = re.search(_PRIVATE_MP_WL_CALL,
+                    helascalls_replace_dict['helas_calls'])
+                for key in ('terminal_ieee_use', 'terminal_ieee_declarations'):
+                    helascalls_replace_dict[key] = replace_dict[key] if has_private else ''
             helascalls_replace_dict['required_so_broadcaster']=\
                                                          required_so_broadcaster
             helascalls_replace_dict['continue_label']=continue_label
@@ -1614,6 +1714,7 @@ p= [[None,]*4]*%d"""%len(curr_proc.get('legs'))
     def write_loopmatrix(self, writer, matrix_element, fortran_model,
                                                                  noSplit=False):
         """Create the loop_matrix.f file."""
+        # misc.sprint("WRITING FROM LINE 1565") # this is not the one that is used
         
         if not matrix_element.get('processes') or \
                not matrix_element.get('diagrams'):
@@ -1624,6 +1725,74 @@ p= [[None,]*4]*%d"""%len(curr_proc.get('legs'))
         writers.FortranWriter.downcase = False
 
         replace_dict = copy.copy(matrix_element.rep_dict)
+        self.set_virtual_flavor_replace_dict_entries(
+            replace_dict, matrix_element)
+
+        fks_default_abi = getattr(self, 'default_loop_fks_abi', False)
+        replace_dict['default_split_order_copy'] = ''
+        replace_dict['default_split_order_abi'] = ''
+        if fks_default_abi:
+            # Default MadLoop cannot separate distinct squared split orders.
+            # FKS can therefore use this path only when its virtual has one
+            # contribution, which is then exported explicitly in slot one.
+            squared_orders, unused_amp_orders = \
+                matrix_element.get_split_orders_mapping()
+            squared_order_contribs = [entry[0] for entry in squared_orders]
+            if len(squared_order_contribs) != 1:
+                raise MadGraph5Error(
+                    'Non-optimized FKS loop output requires exactly one '
+                    'squared split-order contribution; found %d' %
+                    len(squared_order_contribs))
+            split_orders = matrix_element.get(
+                'processes')[0].get('split_orders')
+            order_lines = '\n'.join(self.get_split_orders_lines(
+                squared_order_contribs, 'SQPLITORDERS'))
+            replace_dict['default_split_order_copy'] = """
+ANSRETURNED(0,1)=ANS(0)
+ANSRETURNED(1,1)=ANS(1)
+ANSRETURNED(2,1)=ANS(2)
+ANSRETURNED(3,1)=ANS(3)
+ACCURACY(1)=ACCURACY(0)"""
+            replace_dict['default_split_order_abi'] = """
+      INTEGER FUNCTION %(prefix)sGETORDPOWFROMINDEX_ML5(IORDER,
+     $ INDX)
+C
+C Return the order power associated with the single summed split-order
+C contribution exported by default MadLoop output for FKS.
+C %(split_orders)s
+C
+      INTEGER NSO,NSQSO
+      PARAMETER (NSO=%(nso)d,NSQSO=1)
+      INTEGER IORDER,INDX
+      INTEGER SQPLITORDERS(NSQSO,NSO)
+%(order_lines)s
+
+      IF (IORDER.LT.1.OR.IORDER.GT.NSO) THEN
+        WRITE(*,*) 'INVALID IORDER ML5',IORDER
+        STOP
+      ENDIF
+      IF (INDX.NE.1) THEN
+        WRITE(*,*) 'INVALID INDX ML5',INDX
+        STOP
+      ENDIF
+      %(prefix)sGETORDPOWFROMINDEX_ML5=SQPLITORDERS(INDX,IORDER)
+      END
+
+      SUBROUTINE %(prefix)sCOLLIER_COMPUTE_UV_POLES(ONOFF)
+C Default output uses CutTools; retain the optimized-output FKS ABI.
+      LOGICAL ONOFF
+      RETURN
+      END
+
+      SUBROUTINE %(prefix)sCOLLIER_COMPUTE_IR_POLES(ONOFF)
+C Default output uses CutTools; retain the optimized-output FKS ABI.
+      LOGICAL ONOFF
+      RETURN
+      END
+""" % {'prefix': replace_dict['proc_prefix'],
+       'split_orders': str(split_orders),
+       'nso': len(split_orders),
+       'order_lines': order_lines}
         
         # Extract overall denominator
         # Averaging initial state color, spin, and identical FS particles
@@ -1679,11 +1848,16 @@ C                ENDIF
         else:
             replace_dict['compute_born']=\
 """C Compute the born, for a specific helicity if asked so.
-call %(proc_prefix)ssmatrixhel(P_USER,USERHEL,FLAVOR,ANS(0))
+BORN_FLAV_IDX=%(proc_prefix)sGET_FLAVOR_INDEX(FLAVOR)
+if (BORN_FLAV_IDX.eq.0) then
+  write(*,*) 'MadLoop: no Born row for virtual flavor',FLAV_IDX
+  stop 1
+endif
+call %(proc_prefix)ssmatrixhel(P_USER,USERHEL,BORN_FLAV_IDX,ANS(0))
 """%matrix_element.rep_dict
             replace_dict['set_reference']=\
 """C We chose to use the born evaluation for the reference
-call %(proc_prefix)ssmatrix(p,FLAVOR,ref)"""%matrix_element.rep_dict
+call %(proc_prefix)ssmatrix(p,BORN_FLAV_IDX,ref)"""%matrix_element.rep_dict
             replace_dict['loop_induced_helas_calls'] = ""
             replace_dict['loop_induced_finalize'] = ""
             replace_dict['loop_induced_setup'] = ""
@@ -1693,12 +1867,12 @@ call %(proc_prefix)ssmatrix(p,FLAVOR,ref)"""%matrix_element.rep_dict
                    'ANS(K)=ANS(K)+2.0d0*DBLE(CFTOT*AMPL(K,I)*DCONJG(AMP(J,H)))',
                                                                        'ENDDO'])
 
-        # Write a dummy nsquaredSO.inc which is used in the default
-        # loop_matrix.f code (even though it does not support split orders evals)
-        # just to comply with the syntax expected from the external code using MadLoop.
+        # Ordinary default MadLoop output retains its historical slot-zero
+        # ABI.  Non-optimized FKS output additionally exposes that sum in slot
+        # one because BinothLHA iterates positive split-order slots.
         writers.FortranWriter('nsquaredSO.inc').writelines(
 """INTEGER NSQUAREDSO
-PARAMETER (NSQUAREDSO=0)""")
+PARAMETER (NSQUAREDSO=%d)""" % (1 if fks_default_abi else 0))
 
         # Actualize results from the loops computed. Only necessary for
         # processes with a born.
@@ -1745,6 +1919,8 @@ C               ENDIF""")%replace_dict
         HelConfigWriter.close()
         
         # Extract helas calls
+        self.set_virtual_flavor_writer_state(
+            fortran_model, replace_dict, matrix_element)
         loop_amp_helas_calls = fortran_model.get_loop_amp_helas_calls(\
                                                                  matrix_element)
         # The proc_prefix must be replaced
@@ -1776,6 +1952,7 @@ C               ENDIF""")%replace_dict
         else:
             replace_dict['born_ct_helas_calls']='\n'.join(born_ct_helas_calls)
             replace_dict[toBeRepaced]='\n'.join(loop_amp_helas_calls)
+        self.reset_virtual_flavor_writer_state(fortran_model)
 
         #In loop-induced, particles are put onshell to get a better precision on PS points. If we want to study processes with external off-shell particles we need
         #it to consider the offshell mass m^2 = p^2 to the on-shell mass.
@@ -1795,11 +1972,190 @@ C               ENDIF""")%replace_dict
         n_loop_calls = len([call for call in loop_amp_helas_calls if not loop_calls_finder.match(call) is None])
         if writer:
             # Write the file
-            writer.writelines(file)  
+            writer.writelines(file, context=self.get_context(matrix_element))
             return n_loop_calls
         else:
             # Return it to be written along with the others
             return n_loop_calls, file
+
+    def set_virtual_flavor_replace_dict_entries(self, replace_dict,
+                                                 matrix_element):
+        """Populate the loop-template entries for local virtual flavours.
+
+        A virtual matrix element owns its own flavour table.  In particular,
+        its row number need not match the local Born row used for the
+        interference.  The generated loop entry point therefore rebuilds the
+        external ``FLAVOR`` vector from the virtual row; the Born row is then
+        resolved independently by the Born matrix's ``GET_FLAVOR_INDEX``.
+        """
+
+        # The loop colour basis is already built when this routine runs.
+        # Calling _build_flav_table_flat here would call
+        # compute_flavor_masks(), whose lazy restricted-flavour trimming can
+        # rebuild that basis and invalidate MadLoop's amplitude numbering.
+        # NLO loop construction has already populated allowed_flavors, so read
+        # that authoritative local table without mutating the matrix element.
+        if not matrix_element._flavor_is_populated():
+            matrix_element.populate_flavor_validity()
+        allowed_flavors = list(matrix_element.get('allowed_flavors') or [])
+        nexternal = matrix_element.get_nexternal_ninitial()[0]
+        if allowed_flavors:
+            model = matrix_element.get('processes')[0].get('model')
+            pdg_to_group_pos, max_group_size = \
+                self._build_flavor_group_lookup(model)
+            flav_table_flat = [
+                self._map_flavor_to_group_pos(
+                    flavor, pdg_to_group_pos, max_group_size)
+                for row in allowed_flavors for flavor in row]
+            n_flavors = len(allowed_flavors)
+        else:
+            n_flavors = 1
+            flav_table_flat = [1] * nexternal
+        replace_dict['nvirtual_flavors'] = n_flavors
+        filter_flavor = self.get_virtual_filter_flavor(matrix_element,
+                                                       n_flavors)
+        replace_dict['filter_flav_idx'] = filter_flavor
+        # With FILTER_FLAV_IDX=-1, FILTER_SLOT maps every row to its own
+        # filter state, or to 0 for a row that is never evaluated.
+        filter_rows = []
+        if filter_flavor == -1:
+            filter_rows = self.get_virtual_filter_rows(matrix_element)
+        replace_dict['nfilter_slots'] = max(1, len(filter_rows))
+        replace_dict['filter_slots'] = ','.join(
+            '%d' % (filter_rows.index(row) + 1 if row in filter_rows else 0)
+            for row in range(1, n_flavors + 1))
+        # Read by get_context, since loop_matrix_standalone.inc only has the
+        # per-row filter code for -1, and by the FKS exporter, which tells
+        # BinothLHA which helicity filter file belongs to a row.
+        matrix_element.virtual_filter_flavor = filter_flavor
+        replace_dict['virtual_flavor_array_function'] = \
+            self._make_flavor_array_fortran_function(
+                replace_dict['proc_prefix'] + 'GET_VIRTUAL_FLAVOR',
+                n_flavors, flav_table_flat,
+                nexternal_decl=nexternal)
+
+        # Build call masks without triggering the late diagram-trimming pass:
+        # MadLoop has already fixed its color/amplitude numbering at this
+        # point.  Loop, counterterm and Born amplitude number spaces overlap,
+        # so loop guards test each object's flavour bitmask directly instead
+        # of using the number-indexed CURRENT_{WF,AMP}_MASK tree-ME tables.
+        allow_trimming = getattr(matrix_element, '_flavor_allow_trimming',
+                                 False)
+        matrix_element._flavor_allow_trimming = False
+        try:
+            masked_flavors = matrix_element.compute_flavor_masks()
+            non_trivial = (len(masked_flavors) > 0 and
+                           not matrix_element.flavor_mask_is_trivial())
+        finally:
+            matrix_element._flavor_allow_trimming = allow_trimming
+
+        n_mask = len(masked_flavors) if non_trivial else 0
+        active_mask = (1 << n_mask) - 1 if n_mask else 0
+        replace_dict['_virtual_n_mask'] = n_mask
+        replace_dict['_virtual_active_mask'] = active_mask
+        if n_mask:
+            mask_common = '\n'.join([
+                '      INTEGER ACTIVE_VIRTUAL_FLAVOR_INDEX',
+                '      COMMON/%sVIRTUAL_FLAVOR_MASK/' %
+                    replace_dict['proc_prefix'],
+                '     $ ACTIVE_VIRTUAL_FLAVOR_INDEX'])
+            mask_decl = mask_common
+            mask_setup = ('      ACTIVE_VIRTUAL_FLAVOR_INDEX=FLAV_IDX')
+        else:
+            mask_decl = ''
+            mask_setup = ''
+            mask_common = ''
+        replace_dict['virtual_flavor_mask_decl'] = mask_decl
+        replace_dict['virtual_flavor_mask_setup'] = mask_setup
+        replace_dict['virtual_flavor_mask_common'] = mask_common
+
+    @staticmethod
+    def get_virtual_filter_rows(matrix_element):
+        """Return the sorted virtual rows that the caller evaluates.
+
+        A caller restricted to some rows lists their signed physical PDGs in
+        the ``evaluated_flavor_pdgs`` attribute (an FKS P directory sets its
+        physical Born rows).  None means that the rows are unknown: no such
+        list, or a list entry that matches no row.
+        """
+
+        evaluated_pdgs = getattr(matrix_element, 'evaluated_flavor_pdgs', None)
+        if not evaluated_pdgs:
+            return None
+        # Same resolution as the FKS flavour map, but without the lazy
+        # diagram trimming: MadLoop's amplitude numbering is already fixed.
+        allow_trimming = getattr(matrix_element, '_flavor_allow_trimming',
+                                 False)
+        matrix_element._flavor_allow_trimming = False
+        try:
+            rows = set(matrix_element.get_external_flavor_index(
+                pdgs, from_pdgs=True) for pdgs in evaluated_pdgs)
+        finally:
+            matrix_element._flavor_allow_trimming = allow_trimming
+        if 0 in rows:
+            return None
+        return sorted(rows)
+
+    @classmethod
+    def get_virtual_filter_flavor(cls, matrix_element, n_flavors):
+        """Return the virtual flavour row described by the MadLoop filters.
+
+        MadLoop sets its helicity and loop filters up from the first points
+        it evaluates and stores them in HelFilter.dat and LoopFilter.dat,
+        which describe a single physical flavour.  With one evaluated row
+        (see get_virtual_filter_rows), this is that row.  With several, it is
+        -1: each row then keeps its own filters, set up from its own first
+        points and stored in HelFilter_<row>.dat and LoopFilter_<row>.dat.
+        Zero means that the evaluated rows are unknown and switches the
+        filters off.
+        """
+
+        if n_flavors == 1:
+            return 1
+        rows = cls.get_virtual_filter_rows(matrix_element)
+        if not rows:
+            return 0
+        if len(rows) == 1:
+            return rows[0]
+        return -1
+
+    @staticmethod
+    def set_virtual_flavor_writer_state(fortran_model, replace_dict,
+                                        matrix_element=None):
+        """Enable loop HELAS call guards for the current virtual ME."""
+
+        n_mask = replace_dict.get('_virtual_n_mask', 0)
+        if n_mask and matrix_element is not None:
+            allow_trimming = getattr(matrix_element,
+                                     '_flavor_allow_trimming', False)
+            matrix_element._flavor_allow_trimming = False
+            try:
+                matrix_element.compute_flavor_masks()
+            finally:
+                matrix_element._flavor_allow_trimming = allow_trimming
+        fortran_model.use_flavor_mask = n_mask > 0
+        fortran_model.me_n_flavors = n_mask
+        fortran_model.me_active_flavor_mask = replace_dict.get(
+            '_virtual_active_mask')
+        fortran_model.use_direct_flavor_mask = n_mask > 0
+        fortran_model.direct_flavor_index = 'ACTIVE_VIRTUAL_FLAVOR_INDEX'
+        fortran_model.forbidden_loop_flavors = {}
+        if matrix_element is not None:
+            process = matrix_element.get('processes')[0]
+            forbidden = set(abs(pdg) for pdg in process.get('forbidden_particles'))
+            for merged, flavors in process.get('model').get('merged_particles').items():
+                excluded = tuple(index for index, pdg in enumerate(flavors, 1)
+                                 if abs(pdg) in forbidden)
+                if excluded:
+                    fortran_model.forbidden_loop_flavors[abs(merged)] = excluded
+
+    @staticmethod
+    def reset_virtual_flavor_writer_state(fortran_model):
+        fortran_model.use_flavor_mask = False
+        fortran_model.me_n_flavors = 0
+        fortran_model.me_active_flavor_mask = None
+        fortran_model.use_direct_flavor_mask = False
+        fortran_model.forbidden_loop_flavors = {}
                   
     def write_bornmatrix(self, writer, matrix_element, fortran_model):
         """Create the born_matrix.f file for the born process as for a standard
@@ -1865,6 +2221,8 @@ C               ENDIF""")%replace_dict
             return 0
         
         replace_dict = copy.copy(matrix_element.rep_dict)
+        self.set_virtual_flavor_replace_dict_entries(
+            replace_dict, matrix_element)
 
         # For the wavefunction copy, check what suffix is needed for the W array
         if matrix_element.get('processes')[0].get('has_born'):
@@ -1873,8 +2231,11 @@ C               ENDIF""")%replace_dict
             replace_dict['h_w_suffix']=''            
 
         # Extract helas calls
+        self.set_virtual_flavor_writer_state(
+            fortran_model, replace_dict, matrix_element)
         born_amps_and_wfs_calls , uvct_amp_calls = \
           fortran_model.get_born_ct_helas_calls(matrix_element, include_CT=True)
+        self.reset_virtual_flavor_writer_state(fortran_model)
         # In the default output, these two kind of contributions do not need to
         # be differentiated
         born_amps_and_wfs_calls = born_amps_and_wfs_calls + uvct_amp_calls
@@ -1916,6 +2277,11 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
     # The option below controls whether one wants to group together in one single
     # CutTools/TIR call the loops with same denominator structure
     forbid_loop_grouping = False
+
+    # Whether finalize_dp_terminal_updates keeps the private DP terminal calls
+    # only after the rendered-source proof (madgraph/loop/dp_terminal_proof.py)
+    # accepts the completed export.
+    dp_terminal_rendered_proof = True
     
     # List of potential TIR library one wants to link to.
     # Golem and Samurai will typically get obtained from gosam_contrib
@@ -1923,7 +2289,7 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
     # make sure that ninja appears first in the list of -L because 
     # it is the tool for which the user is most susceptible of 
     # using a standalone version independent of gosam_contrib
-    all_tir=['pjfry','iregi','ninja','golem','samurai','collier']
+    all_tir=['pjfry','iregi','ninja','golem','samurai','collier','ninjars','tirust']
     
     def __init__(self, dir_path = "", opt=None):
         """Initiate the LoopProcessOptimizedExporterFortranSA with directory 
@@ -1933,15 +2299,16 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         super(LoopProcessOptimizedExporterFortranSA,self).__init__(dir_path, opt)
 
         # TIR available ones
-        self.tir_available_dict={'pjfry':True,'iregi':True,'golem':True,
-                                 'samurai':True,'ninja':True,'collier':True}
+        self.tir_available_dict={'pjfry':False,'iregi':True,'golem':True,
+                                 'samurai':True,'ninja':True,'collier':True,'ninjars':True,'tirust':True}
 
         for tir in self.all_tir:
             tir_dir="%s_dir"%tir
             if tir_dir in self.opt and not self.opt[tir_dir] is None:
                 # Make sure to defer the 'local path' to the current MadGraph7 root.
                 tir_path = self.opt[tir_dir].strip()
-                if tir_path.startswith('.'):
+                if tir_path.startswith('.') or (
+                        tir in ('ninjars', 'tirust') and not os.path.isabs(tir_path)):
                     tir_path = os.path.abspath(pjoin(MG5DIR,tir_path))
                 setattr(self,tir_dir,tir_path)
             else:
@@ -1969,10 +2336,23 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         except AttributeError:
             context['ninja_supports_quad_prec'] = False
 
+        context['ninjars_supports_quad_prec'] = (
+            self.tir_available_dict.get('ninjars', False) and
+            ninjars_install.supports_quad_precision(getattr(self, 'ninjars_dir', '')))
+
+        context['tirust_supports_quad_prec'] = (
+            self.tir_available_dict.get('tirust', False) and
+            tirust_install.supports_quad_precision(getattr(self, 'tirust_dir', '')))
+
+        context['tirust_dp_route_statistics_available'] = (
+            self.tir_available_dict.get('tirust', False) and
+            tirust_install.supports_dp_route_statistics(
+                getattr(self, 'tirust_dir', '')))
+
         for tir in self.all_tir:
             context['%s_available'%tir]=self.tir_available_dict[tir]
             # safety check
-            if tir not in ['golem','pjfry','iregi','samurai','ninja','collier']:
+            if tir not in ['golem','pjfry','iregi','samurai','ninja','collier','ninjars','tirust']:
                 raise MadGraph5Error("%s was not a TIR currently interfaced."%tir_name)
 
         return context
@@ -1993,11 +2373,35 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
             tir_name=tir
             libpath = self.link_TIR(os.path.join(self.dir_path, 'lib'),
                                               libpath,libname,tir_name=tir_name)
+            if tir in ('ninjars', 'tirust'):
+                setattr(self, tir + '_dir', libpath)
             if libpath != "":
-                if tir in ['ninja','pjfry','golem','samurai','collier']:
+                if tir in ['ninja','pjfry','golem','samurai','collier','ninjars','tirust']:
                     # It is cleaner to use the original location of the libraries
-                    link_tir_libs.append('-L%s/ -l%s'%(libpath,tir))
-                    tir_libs.append('%s/lib%s.$(libext)'%(libpath,tir))
+                    copied_ninjars = tir in ('ninjars', 'tirust') and self.dependencies == 'internal'
+                    if tir == 'ninjars':
+                        # Recorded flags are argv words; quote them for the makefile shell.
+                        link_tir_libs.extend(shlex.quote(flag) for flag in
+                            ninjars_install.pre_link_flags(
+                                libpath, self.fortran_compiler or 'gfortran'))
+                    if tir == 'tirust':
+                        link_tir_libs.extend(tirust_install.pre_link_flags(libpath))
+                    if copied_ninjars:
+                        link_tir_libs.append('-L$(LIBDIR) -l' + tir)
+                        tir_libs.append('$(LIBDIR)lib' + tir + '.a')
+                    else:
+                        link_tir_libs.append('-L%s/ -l%s'%(libpath,tir))
+                        tir_libs.append('%s/lib%s.%s' % (
+                            libpath, tir, 'a' if tir in ('ninjars', 'tirust') else '$(libext)'))
+                    if tir == 'ninjars':
+                        link_tir_libs.extend(shlex.quote(flag) for flag in
+                            ninjars_install.native_link_flags(libpath))
+                    if tir == 'tirust':
+                        link_tir_libs.extend(tirust_install.native_link_flags(libpath))
+                        # Executables live in SubProcesses or its process directories;
+                        # shared process libraries live in lib.
+                        link_tir_libs.extend(tirust_install.runtime_search_flags(
+                            libpath, copied_ninjars))
                     # For Ninja, we must also link against OneLoop.
                     if tir in ['ninja']:
                         if not any(os.path.isfile(pjoin(libpath,'libavh_olo.%s'%ext)) 
@@ -2006,13 +2410,16 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
 "The OneLOop library 'libavh_olo.(a|dylib|so)' could no be found in path '%s'. Please place a symlink to it there."%libpath)
                         link_tir_libs.append('-L%s/ -l%s'%(libpath,'avh_olo'))
                         tir_libs.append('%s/lib%s.$(libext)'%(libpath,'avh_olo'))
-                    if tir in ['ninja','golem', 'samurai','collier']:
+                    if tir in ['ninja','golem', 'samurai','collier','ninjars','tirust']:
                         trgt_path = pjoin(os.path.dirname(libpath),'include')
                         if os.path.isdir(trgt_path):
                             to_include = misc.find_includes_path(trgt_path,
                                                         self.include_names[tir])
                         else:
                             to_include = None
+                        if to_include is None and tir in ('ninjars', 'tirust'):
+                            to_include = misc.find_includes_path(
+                                libpath, self.include_names[tir])
                         # Special possible location for collier
                         if to_include is None and tir=='collier':
                             to_include = misc.find_includes_path(
@@ -2022,17 +2429,19 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
 'Could not find the include directory for %s, looking in %s.\n' % (tir, str(trgt_path))+
 'Generation carries on but you will need to edit the include path by hand in the makefiles.')
                             to_include = '<Not_found_define_it_yourself>'                
-                        tir_include.append('-I %s'%str(to_include))
+                        tir_include.append('-I %s' % (
+                            '$(LIBDIR)' if copied_ninjars else str(to_include)))
                         # To be able to easily compile a MadLoop library using
                         # makefiles built outside of the MadGraph7 framework
                         # (such as what is done with the Sherpa interface), we
                         # place here an easy handle on the golem includes
                         name_map = {'golem':'golem95','samurai':'samurai',
-                                    'ninja':'ninja','collier':'collier'}
-                        ln(to_include, starting_dir=pjoin(self.dir_path,'lib'),
-                                   name='%s_include'%name_map[tir],abspath=True)
-                        ln(libpath, starting_dir=pjoin(self.dir_path,'lib'),
-                                       name='%s_lib'%name_map[tir],abspath=True)
+                                    'ninja':'ninja','collier':'collier','ninjars':'ninjars','tirust':'tirust'}
+                        if not copied_ninjars:
+                            ln(to_include, starting_dir=pjoin(self.dir_path,'lib'),
+                                       name='%s_include'%name_map[tir],abspath=True)
+                            ln(libpath, starting_dir=pjoin(self.dir_path,'lib'),
+                                           name='%s_lib'%name_map[tir],abspath=True)
                 else :
                     link_tir_libs.append('-l%s'%tir)
                     tir_libs.append('$(LIBDIR)lib%s.$(libext)'%tir)
@@ -2074,7 +2483,12 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         """Link the TIR source directory inside the target path given
         in argument"""
         
-        if tir_name in ['pjfry','golem','samurai','ninja','collier']:
+        # PJFry's reduction ID is retired. Keep historical source helpers,
+        # but never link or advertise it in a newly generated process.
+        if tir_name == 'pjfry':
+            self.tir_available_dict['pjfry'] = False
+            return ""
+        if tir_name in ['golem','samurai','ninja','collier','ninjars','tirust']:
             # not self-contained libraries
             if (not isinstance(libpath,str)) or (not os.path.exists(libpath)) \
             or (not os.path.isfile(pjoin(libpath,libname))):
@@ -2085,6 +2499,17 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
                                    +" with PATH:%s specified in mg7_configuration.txt."%libpath\
                                    +" It will not be available.")
                 self.tir_available_dict[tir_name]=False
+                return ""
+            if tir_name == 'ninjars':
+                if not ninjars_install.is_available(libpath):
+                    logger.warning("NinjaRS installation at %s is unusable; "
+                                   "run 'install ninjars --update'. It will not be available.", libpath)
+                    self.tir_available_dict[tir_name] = False
+                    return ""
+            if tir_name == 'tirust' and not tirust_install.is_available(libpath):
+                logger.warning("TIRust installation at %s is unusable; run "
+                               "'install tirust --update'. It will not be available.", libpath)
+                self.tir_available_dict[tir_name] = False
                 return ""
             # Check the version of the tool, if the library was found
             if tir_name in ['ninja','samurai'] and self.tir_available_dict[tir_name]:
@@ -2112,6 +2537,18 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
                 return ""
        
         if self.dependencies=='internal':
+            if tir_name in ('ninjars', 'tirust'):
+                os.makedirs(targetPath, exist_ok=True)
+                installer = ninjars_install if tir_name == 'ninjars' else tirust_install
+                # Include the installed ABI, runtime and its complete dependency
+                # notices/provenance so internal output stays self-contained.
+                for artifact in installer.export_files(libpath):
+                    source = artifact if os.path.isabs(artifact) else pjoin(libpath, artifact)
+                    destination = pjoin(targetPath, os.path.basename(source))
+                    if os.path.abspath(source) != os.path.abspath(destination):
+                        shutil.copy2(source, destination)
+                self.tir_available_dict[tir_name] = True
+                return os.path.abspath(targetPath)
             if tir_name in ['pjfry','golem','samurai','ninja','collier']:
                 self.tir_available_dict[tir_name]=False
                 logger.info("When using the 'output_dependencies=internal' "+\
@@ -2173,7 +2610,7 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
                     self.tir_available_dict[tir_name]=False
                     return ""
             # We link the tools below directly to the lib directory of the output 
-            if not tir_name in ['pjfry','golem','samurai','ninja','collier']:
+            if not tir_name in ['pjfry','golem','samurai','ninja','collier','ninjars','tirust']:
                 ln(os.path.join(libpath,libname),targetPath,abspath=True)
 
         elif self.dependencies=='environment_paths':
@@ -2184,7 +2621,7 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
                 logger.info('MadGraph7 is using %s installation found at %s.'%\
                                                           (tir_name,newlibpath)) 
                 # We link the tools below directly to directly where the library is detected
-                if not tir_name in ['pjfry','golem','samurai','ninja','collier']:
+                if not tir_name in ['pjfry','golem','samurai','ninja','collier','ninjars','tirust']:
                     ln(newlibpath,targetPath,abspath=True)
                 self.tir_available_dict[tir_name]=True
                 return os.path.dirname(newlibpath)
@@ -2229,6 +2666,10 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         super(LoopProcessOptimizedExporterFortranSA,self).finalize(matrix_element,
                                              cmdhistory, MG5options, outputflag)
         self.write_global_specs(matrix_element)
+        # Model, ALOHA and shared include sources now exist. Until this final
+        # rendered proof succeeds, every DP batch retains the ordinary call.
+        if getattr(self, '_dp_terminal_pending', None):
+            self.finalize_dp_terminal_updates()
     
 
     
@@ -2317,6 +2758,10 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
             self.write_COLLIER_interface(writers.FortranWriter(filename),
                                        matrix_element)
 
+        if self.tir_available_dict.get('tirust', False):
+            self.write_TIRUST_interface(writers.FortranWriter('TIRUST_interface.f'),
+                                        matrix_element)
+
         filename = 'loop_num.f'
         self.write_loop_num(writers.FortranWriter(filename),\
                                            matrix_element,OptimizedFortranModel)
@@ -2345,7 +2790,209 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
             filename = 'tir_cache_size.inc'
             self.write_tir_cache_size_include(writers.FortranWriter(filename))
 
+        # The object graph is necessary but not sufficient: a custom template
+        # or writer may introduce another COMMON consumer. Fail closed by
+        # regenerating the ordinary MP batches if the rendered proof fails.
+        terminal = OptimizedFortranModel.get_terminal_wavefunctions(matrix_element)
+        if terminal and not self.validate_terminal_wavefunctions(
+                '.', matrix_element.rep_dict['proc_prefix'], terminal):
+            logger.debug("Keeping full MP updaters: generated terminal proof unavailable")
+            self.write_mp_compute_loop_coefs(writers.FortranWriter('mp_compute_loop_coefs.f'),
+                matrix_element, OptimizedFortranModel, _terminal=False)
+
+        dp_terminal = self.get_dp_terminal_wavefunctions(matrix_element)
+        if dp_terminal:
+            pending = getattr(self, '_dp_terminal_pending', {})
+            pending[os.path.abspath('.')] = (
+                matrix_element.rep_dict['proc_prefix'], dp_terminal)
+            self._dp_terminal_pending = pending
+
         return calls
+
+    def get_dp_terminal_wavefunctions(self, matrix_element):
+        """Select the qualified DP diagonal rank/shape pairs.
+
+        Only the layouts the rendered proof knows: standalone and MC@NLO
+        output of processes with a Born. Subclasses with other templates or
+        build recipes keep the dense updaters.
+        """
+        if not self.opt.get('loop_optimized_tensor_ops', True):
+            return {}
+        from madgraph.iolibs import export_fks
+        if (type(self) not in (LoopProcessOptimizedExporterFortranSA,
+                               export_fks.ProcessOptimizedExporterFortranFKS) or
+                self.opt.get('vector_size') or
+                self.get_context(matrix_element)['MadEventOutput'] or
+                not matrix_element.get('processes')[0].get('has_born') or
+                matrix_element.rep_dict.get('max_lwf_size') != 4 or
+                len(matrix_element.rep_dict['proc_prefix']+'DP_TERMINAL_WL_1_1') > 63):
+            return {}
+        terminal = helas_call_writers.FortranUFOHelasCallWriterOptimized.\
+            get_terminal_wavefunctions(matrix_element)
+        rank = matrix_element.get_max_loop_rank()
+        vertex_rank = matrix_element.get_max_loop_vertex_rank()
+        return {number: info for number, info in terminal.items()
+                if info['vertex_rank'] == 1 and
+                (info['loop_mother_rank'] == 1 or
+                 (info['loop_mother_rank'] in (2, 3) and vertex_rank == 1 and
+                  info['loop_mother_rank'] + 1 <= rank <= 6)) and
+                info['lcut_size'] == info['in_size'] == info['out_size'] == 4}
+
+    @staticmethod
+    def prepare_dp_terminal_batch(source, prefix, expected):
+        """Propose exact fixed-form call replacements, leaving other bytes intact.
+
+        This is only a proposal: the independent full-source validator must
+        accept all consumers and aliases before these private calls survive.
+        """
+        if (not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*|', prefix) or
+                'WL_ENTRY_INEXACT' in source.upper()):
+            raise ValueError('Unknown DP terminal batch declaration')
+        wanted = {}
+        for target, info in expected.items():
+            if (info['loop_mother_rank'] not in (1, 2, 3) or info['vertex_rank'] != 1 or
+                    any(info[key] != 4 for key in ('lcut_size', 'in_size', 'out_size'))):
+                raise ValueError('Unsupported DP terminal shape')
+            call = ('CALL '+prefix+'UPDATE_WL_{loop_mother_rank}_{vertex_rank}'
+                    '(WL(1,0,1,{loop_mother_number}),'
+                    '4,COEFS,4,4,WL(1,0,1,{out}))').format(**info)
+            wanted[re.sub(r'\s+', '', call).upper()] = target
+        physical = source.splitlines(True)
+        blocks = []
+        for index, raw in enumerate(physical):
+            if not raw.strip() or raw[0] in 'cC*!':
+                continue
+            if len(raw.rstrip('\n')) > 132 or len(raw) < 6 or '\t' in raw[:6]:
+                raise ValueError('Unknown DP fixed-form statement')
+            text = re.sub(r'\s+', '', raw[6:].strip()).upper()
+            if raw[5] not in ' 0':
+                if not blocks:
+                    raise ValueError('Orphan DP continuation')
+                blocks[-1][1] = index+1
+                blocks[-1][2] += text
+            else:
+                blocks.append([index, index+1, text])
+
+        def fixed(statement):
+            return '      '+statement[:66]+'\n'+''.join(
+                '     $'+statement[i:i+66]+'\n' for i in range(66, len(statement), 66))
+
+        replacements, found = [], set()
+        for start, end, text in blocks:
+            if text not in wanted:
+                continue
+            target = wanted[text]
+            if target in found or physical[start][:5].strip():
+                raise ValueError('Duplicate or labeled DP terminal producer')
+            if any(line[0] in 'cC*!' for line in physical[start:end]):
+                raise ValueError('Comment inside DP terminal call')
+            found.add(target)
+            private = text.replace('CALL', 'CALL ', 1).replace(
+                'UPDATE_WL_', 'DP_TERMINAL_WL_', 1)[:-1]+',WL_ENTRY_INEXACT)'
+            replacements.append((start, end,
+                fixed('CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)')+fixed(private)))
+        if not found:
+            return source, found
+        for start, end, replacement in reversed(replacements):
+            physical[start:end] = [replacement]
+        candidate = ''.join(physical)
+        pattern = r'(?mi)^ {6}IMPLICIT\s+NONE[ \t]*\n'
+        insertion = (fixed('USE, INTRINSIC :: IEEE_EXCEPTIONS, ONLY: IEEE_GET_FLAG,IEEE_INEXACT')+
+                     '      IMPLICIT NONE\n      LOGICAL WL_ENTRY_INEXACT\n')
+        candidate, count = re.subn(pattern, lambda _: insertion, candidate)
+        if count != 1:
+            raise ValueError('Unknown DP terminal batch scope')
+        return candidate, found
+
+    @staticmethod
+    def dp_terminal_selection_is_terminal(sources, prefix, expected):
+        """Whether every selected wavefunction is terminal in the rendered
+        coefficient batches: only its own producer call and the diagonal
+        consumer CREATE_LOOP_COEFS name it, and it reaches that consumer.
+
+        A cheap subset of the rendered proof (dp_terminal_proof.py), local to
+        one loop directory, for the exporters that skip the full proof. It
+        catches a disagreement between the HELAS graph selection and the
+        batches actually written.
+        """
+        statements = []
+        for source in sources:
+            for raw in source.splitlines():
+                if not raw.strip() or raw[0] in 'cC*!':
+                    continue
+                text = re.sub(r'\s+', '', raw[6:]).upper()
+                if len(raw) > 5 and raw[5] not in ' 0' and statements:
+                    statements[-1] += text
+                else:
+                    statements.append(text)
+        stem = re.escape(prefix.upper())
+        reference = re.compile(r'WL\(1,0,1,(-?\d+)\)')
+        updater = re.compile(r'CALL' + stem + r'(?:UPDATE_WL|DP_TERMINAL_WL)_\d+_\d+'
+                             r'\(WL\(1,0,1,(-?\d+)\),.*,WL\(1,0,1,(\d+)\)'
+                             r'(?:,WL_ENTRY_INEXACT)?\)')
+        create = re.compile(r'CALL' + stem + r'CREATE_LOOP_COEFS\(WL\(1,0,1,(\d+)\),')
+        selected, consumed = set(expected), set()
+        for text in statements:
+            numbers = [int(number) for number in reference.findall(text)]
+            if selected.isdisjoint(numbers):
+                continue
+            producer = updater.fullmatch(text)
+            if producer and len(numbers) == 2 and int(producer[1]) not in selected:
+                continue
+            consumer = create.match(text)
+            if consumer and len(numbers) == 1:
+                consumed.add(int(consumer[1]))
+                continue
+            return False
+        return consumed >= selected
+
+    def finalize_dp_terminal_updates(self):
+        """Promote the private calls once every producer is recognized and
+        the rendered proof (with dp_terminal_rendered_proof) or else the
+        terminal check of the batches accepts the export; otherwise restore
+        dense bytes."""
+        pending = getattr(self, '_dp_terminal_pending', {})
+        self._dp_terminal_pending = {}
+        fks_inventories = {}
+        for directory, (prefix, expected) in sorted(pending.items()):
+            original, proposals, selected, texts = {}, {}, set(), []
+            accepted = False
+            try:
+                if os.path.realpath(directory) != os.path.abspath(directory):
+                    raise ValueError('Aliased DP export directory')
+                for filename in sorted(glob.glob(pjoin(directory, 'coef_construction_*.f'))):
+                    if os.path.islink(filename) or not stat.S_ISREG(os.stat(filename).st_mode):
+                        raise ValueError('Aliased or nonregular DP batch')
+                    with open(filename, 'rb') as stream:
+                        source_bytes = stream.read()
+                    source = source_bytes.decode('utf-8')
+                    texts.append(source)
+                    candidate, found = self.prepare_dp_terminal_batch(source, prefix, expected)
+                    if selected.intersection(found):
+                        raise ValueError('Repeated DP terminal producer across batches')
+                    selected.update(found)
+                    if found:
+                        original[filename], proposals[filename] = source_bytes, candidate.encode('utf-8')
+                if selected != set(expected):
+                    raise ValueError('Not every DP terminal producer was recognized')
+                for filename, source in proposals.items():
+                    with open(filename, 'wb') as stream:
+                        stream.write(source)
+                if self.dp_terminal_rendered_proof:
+                    from madgraph.loop.dp_terminal_proof import validate_dp_terminal_wavefunctions
+                    accepted = validate_dp_terminal_wavefunctions(
+                        directory, prefix, expected, _fks_inventories=fks_inventories)
+                else:
+                    accepted = self.dp_terminal_selection_is_terminal(texts, prefix, expected)
+            except (ImportError, OSError, ValueError, KeyError, TypeError):
+                accepted = False
+            finally:
+                if not accepted:
+                    for filename, source in original.items():
+                        with open(filename, 'wb') as stream:
+                            stream.write(source)
+            if not accepted:
+                logger.debug('Keeping full DP updaters: generated terminal proof unavailable')
 
     def set_optimized_output_specific_replace_dict_entries(self, matrix_element):
         """ Specify the entries of the replacement dictionary which are specific
@@ -2451,6 +3098,33 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
             writer.writelines(file,context=self.get_context(matrix_element))
         else:
             return file
+
+    def write_TIRUST_interface(self, writer, matrix_element):
+        """Emit the DP/QP tensor adapters, static permutation and plan registry."""
+        replace_dict = copy.copy(matrix_element.rep_dict)
+        replace_dict['include_vector'] = (
+            "include '../../Source/vector.inc'" if self.opt['vector_size'] else '')
+        generator = q_polynomial.FortranPolynomialRoutines(replace_dict['maxrank'])
+        permutation = generator.get_TIRUST_mapping()
+        replace_dict['tirust_coefmap'] = '\n'.join(
+            'DATA (TIRUST_MAP(I),I=%d,%d)/%s/' %
+            (start, min(start + 9, len(permutation) - 1),
+             ','.join(str(value) for value in permutation[start:start + 10]))
+            for start in range(0, len(permutation), 10))
+        plans = sorted(set((amp.get_call_key()[1],
+                            amp.get_analytic_info('wavefunction_rank'))
+                           for diagram in matrix_element.get_loop_diagrams()
+                           for amp in diagram.get_loop_amplitudes()))
+        replace_dict['tirust_plan_registration'] = '\n'.join(
+            '      CALL TIRUST_REGISTER_PLAN(%d,%d,STATUS)\n'
+            '      IF(STATUS.NE.TIRUST_SUCCESS) RETURN' % pair
+            for pair in plans if 1 <= pair[0] <= 6 and 0 <= pair[1] <= 6)
+        with open(os.path.join(self.template_dir, 'TIRUST_interface.inc')) as stream:
+            source = stream.read() % replace_dict
+        if writer:
+            writer.writelines(source, context=self.get_context(matrix_element))
+        else:
+            return source
 
     def write_COLLIER_interface(self, writer, matrix_element):
         """ Create the file COLLIER_interface.f"""
@@ -2636,11 +3310,178 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
                   wl_update[0],wl_update[1],loop_over_vertex_coefs_first=False))
                 subroutines.append(mp_poly_writer.write_compact_wl_updater(\
                   wl_update[0],wl_update[1],loop_over_vertex_coefs_first=False))            
+            if wl_update[1] == 1 and 2 <= wl_update[0] <= 4:
+                for vertex in ('FFV1L1_2', 'FFV1L2_1'):
+                    name = (mp_poly_writer.sub_prefix+'UPDATE_WL_%d_1_FACTOR_%s' %
+                            (wl_update[0], vertex))
+                    if len(name) <= 63:
+                        subroutines.append(mp_poly_writer.write_factorized_wl_updater(
+                            wl_update[0], vertex))
                 
+        terminal = helas_call_writers.FortranUFOHelasCallWriterOptimized.\
+            get_terminal_wavefunctions(matrix_element)
+        dp_terminal = self.get_dp_terminal_wavefunctions(matrix_element)
+        for left, right in sorted(set((item['loop_mother_rank'], item['vertex_rank'])
+                                      for item in dp_terminal.values())):
+            subroutines.append(poly_writer.write_dp_terminal_wl_updater(left, right))
+        for left, right in sorted(set((item['loop_mother_rank'], item['vertex_rank'])
+                                      for item in terminal.values())):
+            if left == right == 1 or left == 0 or right == 0:
+                subroutines.append(mp_poly_writer.write_expanded_wl_updater(
+                    left, right, terminal=True))
+            else:
+                subroutines.append(mp_poly_writer.write_compact_wl_updater(
+                    left, right, terminal=True))
+            if right == 1 and 2 <= left <= 4:
+                for vertex in ('FFV1L1_2', 'FFV1L2_1'):
+                    name = (mp_poly_writer.sub_prefix+'TERMINAL_WL_%d_1_FACTOR_%s' %
+                            (left, vertex))
+                    if len(name) <= 63:
+                        subroutines.append(mp_poly_writer.write_factorized_wl_updater(
+                            left, vertex, terminal=True))
         writer.writelines('\n\n'.join(subroutines),
                                        context=self.get_context(matrix_element))
 
-    def write_mp_compute_loop_coefs(self, writer, matrix_element, fortran_model):
+    @staticmethod
+    def validate_terminal_wavefunctions(directory, prefix, expected):
+        """Check all rendered consumers before retaining private MP calls."""
+        def logical_source(filename):
+            statements = []
+            with open(filename) as stream:
+                for raw in stream:
+                    if not raw.strip() or raw[0] in 'cC*!':
+                        continue
+                    statement = raw[6:].strip().upper()
+                    if len(raw) > 5 and raw[5] not in ' 0':
+                        if not statements:
+                            raise ValueError("Orphan continuation")
+                        statements[-1] += statement
+                    else:
+                        statements.append(statement)
+            return '\n'.join(statements)
+        try:
+            sources = {os.path.basename(name): logical_source(name)
+                       for name in glob.glob(pjoin(directory, '*.f'))}
+            batches = sorted((name for name in sources
+                              if re.fullmatch(r'mp_coef_construction_\d+\.f', name)),
+                             key=lambda name: int(re.search(r'(\d+)\.f$', name)[1]))
+            if not batches:
+                return False
+            stem = re.escape('MP_'+prefix.upper())
+            update = re.compile(r'CALL '+stem+r'(UPDATE|TERMINAL)_WL_(\d+)_(\d+)'
+                r'(_FACTOR_'+_FACTORIZED_WL_VERTEX+r')?'
+                r'\(WL\(1,0,1,(-?\d+)\),(\d+),COEFS,(\d+),(\d+),'
+                r'WL\(1,0,1,(\d+)\)(,WL_ENTRY_INEXACT)?\)')
+            create = re.compile(r'CALL '+stem+r'CREATE_LOOP_COEFS\(WL\(1,0,1,(\d+)\),')
+            producers, consumers, roots, private = {}, set(), set(), {}
+            for name in batches:
+                for line in sources[name].splitlines():
+                    match = update.fullmatch(line)
+                    if match:
+                        mode, left, right, factor, origin, cut, ins, outs, target, flag = match.groups()
+                        left, right, origin, cut, ins, outs, target = map(
+                            int, (left, right, origin, cut, ins, outs, target))
+                        if (target in producers or target == origin or
+                                (origin not in producers and origin not in (-1, 0)) or
+                                (mode == 'TERMINAL' or bool(factor)) != bool(flag) or
+                                (factor and not (2 <= left <= 4 and right == 1 and
+                                                 ins == outs == 4 and 0 <= cut <= 4))):
+                            return False
+                        info = dict(loop_mother_rank=left, vertex_rank=right,
+                            loop_mother_number=origin, lcut_size=cut,
+                            in_size=ins, out_size=outs, out=target)
+                        producers[target] = info
+                        consumers.add(origin)
+                        if mode == 'TERMINAL':
+                            private[target] = info
+                    elif create.match(line):
+                        if len(re.findall(r'\bWL\b', line)) != 1:
+                            return False
+                        root = int(create.match(line)[1])
+                        if root not in producers:
+                            return False
+                        roots.add(root)
+                    elif re.search(r'\bWL\b', line) and not line.startswith(('COMPLEX', 'COMMON')):
+                        return False
+            if private != expected or not set(private).issubset(roots-consumers):
+                return False
+            block = '/'+prefix.upper()+'MP_WL/'
+            common = 'COMMON'+block+'WL,PL'
+            for name, text in sources.items():
+                declarations = [re.sub(r'\s+', '', line) for line in text.splitlines()
+                                if block in re.sub(r'\s+', '', line)]
+                if not declarations:
+                    continue
+                if any(declaration != common for declaration in declarations):
+                    return False
+                if name in batches:
+                    continue
+                for line in text.splitlines():
+                    if line.startswith(('COMPLEX', 'COMMON')):
+                        continue
+                    if re.search(r'\bCALL\b[^\n]*\bWL\b', line):
+                        return False
+                    if len(re.findall(r'\bWL\b', line)) != len(re.findall(r'\bWL\(', line)):
+                        return False
+                    for use in re.finditer(r'\bWL\(([^)\n]*)\)', line):
+                        indices = use[1].split(',')
+                        if len(indices) != 4 or indices[-1] not in ('-1', '0'):
+                            return False
+            polynomial = sources.get('polynomial.f', '')
+            merge = re.search(r'(?m)^SUBROUTINE '+stem+r'MERGE_WL\(.*?^END\s*$',
+                              polynomial, re.S | re.M)
+            create_body = re.search(r'(?m)^SUBROUTINE '+stem+r'CREATE_LOOP_COEFS\(.*?^END\s*$',
+                                    polynomial, re.S | re.M)
+            return bool(merge and create_body and
+                'OUT(J)=OUT(J)+WL(I,J,I)*CONST' in merge[0].replace(' ', '') and
+                len(re.findall(r'\bWL\(', merge[0])) == 2 and
+                len(re.findall(r'\bWL\b', merge[0])) == 3 and
+                len(re.findall(r'\bLOOP_WF\b', create_body[0])) == 3 and
+                re.search(r'(?m)^CALL '+stem+r'MERGE_WL\(LOOP_WF,', create_body[0]))
+        except (OSError, ValueError, KeyError):
+            return False
+
+    @staticmethod
+    def factorize_mp_coef_calls(calls, prefix):
+        """Select guarded private contractions after recognized vertex calls.
+
+        Selection is local to one generated wavefunction call block. The
+        Fortran helper verifies the actual stored derivative rows and falls
+        back to the original updater whenever its numerical contract fails.
+        """
+        vertex_call = re.compile(r'CALL MP_('+_FACTORIZED_WL_VERTEX+r')\(.*?,COEFS\)')
+        updater = re.compile(r'(CALL MP_'+re.escape(prefix)+
+            r'(UPDATE|TERMINAL)_WL_([2-4])_1)'
+            r'\(WL\(1,0,1,(-?\d+)\),([0-4]),COEFS,4,4,'
+            r'WL\(1,0,1,(\d+)\)(,WL_ENTRY_INEXACT)?\)')
+        result = []
+        for block in calls:
+            vertex = None
+            lines = block.splitlines(keepends=True)
+            for index, raw in enumerate(lines):
+                line = raw.rstrip('\r\n')
+                if not line.strip() or line.lstrip().startswith(('#', '!')):
+                    continue
+                producer = vertex_call.fullmatch(line)
+                if producer:
+                    vertex = producer[1]
+                    continue
+                match = updater.fullmatch(line)
+                if (vertex and match and int(match[4]) != int(match[6]) and
+                        int(match[6]) > 0 and
+                        (match[2] == 'TERMINAL') == bool(match[7])):
+                    name = match[1][5:]+'_FACTOR_'+vertex
+                    if len(name) <= 63:
+                        rewritten = line.replace(match[1], 'CALL '+name, 1)
+                        if match[2] == 'UPDATE':
+                            rewritten = rewritten[:-1]+',WL_ENTRY_INEXACT)'
+                        lines[index] = rewritten+raw[len(line):]
+                vertex = None
+            result.append(''.join(lines))
+        return result
+
+    def write_mp_compute_loop_coefs(self, writer, matrix_element, fortran_model,
+                                   _terminal=True):
         """Create the write_mp_compute_loop_coefs.f file."""
         
         if not matrix_element.get('processes') or \
@@ -2651,7 +3492,9 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         
         writers.FortranWriter.downcase = False
 
-        replace_dict = copy.copy(matrix_element.rep_dict)                 
+        replace_dict = copy.copy(matrix_element.rep_dict)
+        self.set_virtual_flavor_replace_dict_entries(
+            replace_dict, matrix_element)
 
         if self.opt['vector_size']:
             replace_dict['include_vector'] = "include '../../Source/vector.inc'"
@@ -2661,20 +3504,35 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         # Extract helas calls
         squared_orders = matrix_element.get_squared_order_contribs()
         split_orders = matrix_element.get('processes')[0].get('split_orders')
-        
+
+        self.set_virtual_flavor_writer_state(
+            fortran_model, replace_dict, matrix_element)
         born_ct_helas_calls , uvct_helas_calls = \
                            fortran_model.get_born_ct_helas_calls(matrix_element,
                        squared_orders=squared_orders, split_orders=split_orders)
         self.turn_to_mp_calls(born_ct_helas_calls)
         self.turn_to_mp_calls(uvct_helas_calls)
+        terminal = (fortran_model.get_terminal_wavefunctions(matrix_element)
+                    if _terminal else {})
         coef_construction, coef_merging = fortran_model.get_coef_construction_calls(\
                                     matrix_element,group_loops=self.group_loops,
-                        squared_orders=squared_orders,split_orders=split_orders)
+                        squared_orders=squared_orders,split_orders=split_orders,
+                        terminal_wavefunctions=terminal)
         # The proc_prefix must be replaced
         coef_construction = [c % matrix_element.rep_dict for c 
                                                            in coef_construction]
         self.turn_to_mp_calls(coef_construction)
         self.turn_to_mp_calls(coef_merging)        
+        self.reset_virtual_flavor_writer_state(fortran_model)
+        coef_construction = self.factorize_mp_coef_calls(
+            coef_construction, matrix_element.rep_dict['proc_prefix'])
+        # Add the intrinsic call after MP conversion, which prefixes all CALLs.
+        private_call = re.compile(r'(?m)^(CALL MP_'+re.escape(
+            matrix_element.rep_dict['proc_prefix'])+_PRIVATE_MP_WL_ROUTINE+r'\()')
+        has_private_updates = any(private_call.search(call) for call in coef_construction)
+        coef_construction = [private_call.sub(
+            r'CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)\n\1', call)
+            for call in coef_construction]
                                          
         file = open(os.path.join(self.template_dir,\
                                            'mp_compute_loop_coefs.inc')).read()
@@ -2696,6 +3554,9 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
                         continue_label = 3000,
                         momenta_array_name = 'MP_P',
                         context=context)
+        if has_private_updates:
+            replace_dict['terminal_ieee_use'] = '      USE, INTRINSIC :: IEEE_EXCEPTIONS\n'
+            replace_dict['terminal_ieee_declarations'] = '      LOGICAL WL_ENTRY_INEXACT\n'
         file=self.split_HELASCALLS(writer,replace_dict,\
                 'mp_helas_calls_split.inc',file,coef_construction,\
                 'mp_coef_construction','mp_coef_construction',
@@ -2857,36 +3718,6 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         if context['UseDensity']:
             self.density_prefixes.add(matrix_element.rep_dict['proc_prefix'])
     
-    def write_global_specs(self, matrix_element_list, output_path=None):
-        """ From the list of matrix element, or the single matrix element, derive
-        the global quantities to write in global_coef_specs.inc"""
-        
-        if isinstance(matrix_element_list, (group_subprocs.SubProcessGroupList,
-                                            loop_helas_objects.LoopHelasProcess)):
-            matrix_element_list = matrix_element_list.get_matrix_elements()
-        
-        if isinstance(matrix_element_list, list):
-            me_list = matrix_element_list
-        else:
-            me_list = [matrix_element_list]    
-
-        if output_path is None:
-            out_path = pjoin(self.dir_path,'SubProcesses','global_specs.inc')
-        else:
-            out_path = output_path
-
-        open(out_path,'w').write(
-"""      integer MAXNEXTERNAL
-      parameter(MAXNEXTERNAL=%d)
-      integer OVERALLMAXRANK
-      parameter(OVERALLMAXRANK=%d)
-      integer NPROCS
-      parameter(NPROCS=%d)"""%(
-         max(me.get_nexternal_ninitial()[0] for me in me_list),
-         max(me.get_max_loop_rank() for me in me_list),
-         len(me_list)))    
-
-    
     def fix_coef_specs(self, overall_max_lwf_spin, overall_max_loop_vert_rank):
         """ If processes with different maximum loop wavefunction size or
         different maximum loop vertex rank have to be output together, then
@@ -3004,7 +3835,8 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
     def write_loopmatrix(self, writer, matrix_element, fortran_model, \
                                                    write_auxiliary_files=True,):
         """Create the loop_matrix.f file."""
-        
+        # misc.sprint("WRITING FROM LINE 2887") # this is the one that's used
+
         if not matrix_element.get('processes') or \
                not matrix_element.get('diagrams'):
             return 0
@@ -3057,6 +3889,8 @@ PARAMETER (NSQUAREDSO=%d)"""%matrix_element.rep_dict['nSquaredSO'])
         files.cp('nsquaredSO.inc', '..')
         
         replace_dict = copy.copy(matrix_element.rep_dict)
+        self.set_virtual_flavor_replace_dict_entries(
+            replace_dict, matrix_element)
         # Build the general array mapping the split orders indices to their
         # definition
         replace_dict['ampsplitorders'] = '\n'.join(self.get_split_orders_lines(\
@@ -3089,7 +3923,7 @@ PARAMETER (NSQUAREDSO=%d)"""%matrix_element.rep_dict['nSquaredSO'])
         looplibs_av=['.TRUE.']
         # one should be careful about the order in the following as it must match
         # the ordering in MadLoopParamsCard.
-        for tir_lib in ['pjfry','iregi','golem','samurai','ninja','collier']:
+        for tir_lib in ['pjfry','iregi','golem','samurai','ninja','collier','ninjars','tirust']:
             looplibs_av.append('.TRUE.' if tir_lib in self.all_tir and \
                                 self.tir_available_dict[tir_lib] else '.FALSE.')
         replace_dict['data_looplibs_av']=','.join(looplibs_av)
@@ -3148,6 +3982,8 @@ PARAMETER (NSQUAREDSO=%d)"""%matrix_element.rep_dict['nSquaredSO'])
             HelConfigWriter.close()
         
         # Extract helas calls
+        self.set_virtual_flavor_writer_state(
+            fortran_model, replace_dict, matrix_element)
         born_ct_helas_calls, uvct_helas_calls = \
                            fortran_model.get_born_ct_helas_calls(matrix_element,
                         squared_orders=squared_orders,split_orders=split_orders)
@@ -3162,6 +3998,7 @@ PARAMETER (NSQUAREDSO=%d)"""%matrix_element.rep_dict['nSquaredSO'])
         coef_construction = [c % matrix_element.rep_dict for c 
                                                            in coef_construction]
         loop_CT_calls = [lc % matrix_element.rep_dict for lc in loop_CT_calls]
+        self.reset_virtual_flavor_writer_state(fortran_model)
         
         file = open(os.path.join(self.template_dir,\
                                            'loop_matrix_standalone.inc')).read()
@@ -3717,11 +4554,15 @@ class LoopInducedExporterMENoGroup(LoopInducedExporterME,
         # care of MadLoop virtuals initialization
         LoopInducedExporterME.finalize(self, *args, **opts)
 
-    def generate_subprocess_directory(self, matrix_element, fortran_model, me_number):
+    def generate_subprocess_directory(self, matrix_element, fortran_model, me_number,
+                                      second_exporter=None, second_helas=None):
         """Generate the Pn directory for a subprocess group in MadEvent,
         including the necessary matrix_N.f files, configs.inc and various
         other helper files"""
-        
+        # export_processes always forwards these; no second exporter is
+        # supported for the loop-induced output (same as the grouped case)
+        assert second_exporter is None
+
         self.unique_id += 1
         # Then generate the MadLoop files
         calls = self.generate_loop_subprocess(matrix_element,fortran_model,                           

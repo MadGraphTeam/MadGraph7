@@ -560,6 +560,41 @@ c***************************************************
       return
       end
 
+      subroutine mlm_set_core_scale(jfirst, jlast, jcentral)
+c************************************************************************
+c     The core-process scale of the clustered event, for the MLM shower
+c     start: madevent's central factorisation scale (setclscales) as it is
+c     for scalefact = 1 and dynamical scales, with the same fallbacks.
+c     Mirrors core_scale in madspace's MLM kernel (kernels/mlm.hpp).
+c************************************************************************
+      implicit none
+      include 'message.inc'
+      include 'genps.inc'
+      include 'nexternal.inc'
+      include 'maxamps.inc'
+      include 'cluster.inc'
+      integer jfirst(2), jlast(2), jcentral(2)
+      double precision q(2)
+      integer j
+
+      do j=1,2
+         q(j)=0d0
+         if(jlast(j).gt.0.and.jcentral(j).gt.0)
+     $        q(j)=sqrt(sqrt(pt2ijcl(jlast(j))*pt2ijcl(jcentral(j))))
+      enddo
+      if(jcentral(1).eq.0.and.jcentral(2).eq.0)then
+         if(q(1).le.0d0.and.q(2).le.0d0)
+     $        q(1)=sqrt(pt2ijcl(nexternal-2))
+      elseif(jcentral(1).eq.0)then
+         if(jfirst(1).gt.0) q(1)=sqrt(pt2ijcl(jfirst(1)))
+      elseif(jcentral(2).eq.0)then
+         if(jfirst(2).gt.0) q(2)=sqrt(pt2ijcl(jfirst(2)))
+      endif
+      mlm_core_scale=max(q(1),q(2))
+      if(mlm_core_scale.le.0d0) mlm_core_scale=sqrt(pt2ijcl(nexternal-2))
+      end
+
+
       logical function setclscales(p, keepq2bck, ivec, flavor)
 c**************************************************
 c     Calculate dynamic scales based on clustering
@@ -648,9 +683,9 @@ c111      logical set_goodjet(n_max_cl) ! variable for debugging unset call
       logical isqcd,isjet,isparton,cluster,isjetvx,is_octet
       logical flavor_allows_graph
       integer ifsno
-      double precision alphas
+      double precision alphas, fact_scale2_min
       external isqcd, isjet, isparton, cluster, isjetvx, alphas, ifsno
-      external is_octet, flavor_allows_graph
+      external is_octet, flavor_allows_graph, fact_scale2_min
       setclscales=.true.
 
 c    WARNING: goodjet() is sometimes accessed for variable which are not
@@ -1167,6 +1202,13 @@ c     Ensure that last scales are at least as big as first scales
       if(jlast(2).gt.0)
      $     pt2ijcl(jlast(2))=max(pt2ijcl(jlast(2)),pt2ijcl(jfirst(2)))
 
+c     MLM core-process scale: the factorisation scale below for scalefact = 1
+c     and dynamical scales, i.e. sqrt(sqrt(pt2(jlast) pt2(jcentral))) per beam,
+c     the larger of the two, with the same fallbacks. Taken before a fixed
+c     scale can overwrite pt2ijcl(jcentral). Starts the shower of the outgoing
+c     particles that are not light partons (unwgt.f, mlm_hardest_shower_scale).
+      call mlm_set_core_scale(jfirst, jlast, jcentral)
+
       if(ickkw.gt.0.and.q2fact(1).gt.0.and.q2fact(2).gt.0) then
 c     Use the fixed or previously set scale for central scale
          if(jcentral(1).gt.0) pt2ijcl(jcentral(1))=q2fact(1)
@@ -1225,6 +1267,8 @@ c           Use geom. average of central scales
             scale=sqrt(pt2ijcl(nexternal-2))
          endif
          scale=scalefact*scale
+c        keep alpha_s away from its Landau pole (as set_ren_scale does)
+         if(scale.gt.0) scale=max(scale,min_ren_scale)
          if(scale.gt.0)
      $        G = SQRT(4d0*PI*ALPHAS(scale))
       endif
@@ -1258,9 +1302,10 @@ c     Use the minimum scale found for fact scale in ME
      $        q2fact(2)=scalefact**2*min(pt2ijcl(jfirst(2)),q2fact(2))
       endif
 
-c     Check that factorization scale is >= 2 GeV
-      if(lpp(1).ne.0.and.(q2fact(1).lt.4d0.and..not.fixed_fac_scale1).or.
-     $   lpp(2).ne.0.and.(q2fact(2).lt.4d0.and..not.fixed_fac_scale2))then
+c     Check that each factorization scale is above the lowest scale its
+c     beam density is defined at (fact_scale2_min, 0 if it has none)
+      if(q2fact(1).lt.fact_scale2_min(1).and..not.fixed_fac_scale1.or.
+     $   q2fact(2).lt.fact_scale2_min(2).and..not.fixed_fac_scale2)then
          if(nwarning.le.10) then
              nwarning=nwarning+1
              write(*,*) 'Warning: Too low fact scales: ',
@@ -1335,6 +1380,38 @@ c
             n_pdfrw(i,ivec)=0
          enddo
          s_rwfact(ivec)=1d0
+      endif
+      return
+      end
+
+      double precision function fact_scale2_min(ibeam)
+c***********************************************************
+c     Lowest factorisation scale squared at which the density of beam
+c     ibeam is defined; setclscales rejects a phase-space point below it.
+c     - hadron PDFs (|lpp|=1, also nuclei): 2 GeV, below the starting
+c       scale of the PDF sets
+c     - tabulated dressed-lepton densities (|lpp|=3,4, pdlabel dressed):
+c       1 GeV, the lower edge of their grids (zlow in lep_densities/*/eepdf.f);
+c       the analytic isrbet* sets have no grid and no limit
+c     - everything else, 0: the gamma-UPC fluxes (|lpp|=2, ed*/ch*) do
+c       not depend on the scale, the EPA (iww/none) returns 0 by itself
+c       when q2max < q2min, and EVA has its own mu2min cut.
+c***********************************************************
+      implicit none
+      integer ibeam
+      include 'genps.inc'
+      include 'nexternal.inc'
+      include 'vector.inc' ! defines VECSIZE_MEMMAX, needed by run.inc
+      include 'run.inc'
+      include '../../Source/PDF/pdf.inc'
+
+      fact_scale2_min=0d0
+      if(abs(lpp(ibeam)).eq.1) then
+         fact_scale2_min=4d0
+      elseif((abs(lpp(ibeam)).eq.3.or.abs(lpp(ibeam)).eq.4).and.
+     $        pdlabel.eq.'dressed'.and.
+     $        pdsublabel(ibeam)(1:6).ne.'isrbet') then
+         fact_scale2_min=1d0
       endif
       return
       end

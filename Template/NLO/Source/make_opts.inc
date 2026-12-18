@@ -9,7 +9,7 @@ DEFAULT_CPP_COMPILER = g++
 # Rest of the makefile
 ifeq ($(origin FFLAGS),undefined)
   #FFLAGS= -O -w
-  FFLAGS = -O 
+  FFLAGS = -O
   #FFLAGS+= -g -fbounds-check -ffpe-trap=invalid,zero,overflow,underflow,denormal -Wall
 endif
 
@@ -53,8 +53,7 @@ endif
 
 # Increase the number of allowed characters in a Fortran line
 FFLAGS+= -ffixed-line-length-132
-# ensure that no-automatic is done
-FFLAGS+= -fno-automatic
+# Persistent local state must be declared with SAVE in the source.
 
 # Set FC unless it's defined by an environment variable
 ifeq ($(origin FC),default)
@@ -69,6 +68,21 @@ endif
 UNAME := $(shell uname -s)
 ifeq ($(origin LDFLAGS), undefined)
      LDFLAGS=$(STDLIB) $(MACFLAG)
+endif
+
+# Zenny NLO multi-event OpenMP proof of principle.  This is deliberately
+# opt-in: ordinary generated output remains serial, while
+# `Utilities/build_openmp_benchmark.sh` activates the lane-parallel
+# tree-amplitude loop for benchmark reconstruction and race/correctness
+# testing. This mode is not a claim that the complete production call graph
+# is thread-safe.
+ifeq ($(openmp),true)
+  FFLAGS += -fopenmp
+  LDFLAGS += -fopenmp
+  # Selected amplitude objects use this instead of the legacy
+  # -fno-automatic storage mode.  Applying -frecursive globally breaks serial
+  # routines that rely on historical SAVE-like local storage.
+  OMP_RECURSIVE_FFLAGS = $(filter-out -fno-automatic,$(FFLAGS)) -frecursive
 endif
 # Options: dynamic, lhapdf
 
@@ -116,7 +130,7 @@ else ifneq ($(epdf),)
 # option eMELA/ePDF
 EPDFLIBS=$(shell $(epdf) --ldflags)
 alfas_functions=alfas_functions
-CXX=$(DEFAULT_CPP_COMPILER) -std=c++11
+CXX=$(DEFAULT_CPP_COMPILER) -std=c++20
 llhapdf = $(shell $(epdf) --ldflags)
 # Add also LHAPDF to the libraries to be linked
 llhapdf+= -lLHAPDF
@@ -128,7 +142,7 @@ endif
 
 # Set CXX unless it's defined by an environment variable
 ifeq ($(origin CXX),default)
-   CXX=$(DEFAULT_CPP_COMPILER) -std=c++11
+   CXX=$(DEFAULT_CPP_COMPILER) -std=c++20
 endif
 
 

@@ -1,0 +1,950 @@
+// SPDX-License-Identifier: 0BSD
+
+use super::*;
+use crate::loop_v2::plan::KernelTerm;
+
+/// A kernel of `terms` monomials of degree up to 5 over `inputs` lanes,
+/// with constants and inputs from a fixed xorshift stream (signed,
+/// spread over a few binades).
+fn case(terms: usize, inputs: usize) -> (Vec<KernelTerm>, Vec<Complex<f64>>, Vec<f64>) {
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let value = |next: &mut dyn FnMut() -> u64| {
+        let r = next();
+        let mantissa = (r >> 11) as f64 / (1u64 << 53) as f64 - 0.5;
+        mantissa * f64::powi(2.0, (r % 7) as i32 - 3)
+    };
+    let constants = (0..terms)
+        .map(|_| Complex::new(value(&mut next), value(&mut next)))
+        .collect();
+    let kernel = (0..terms)
+        .map(|t| KernelTerm {
+            constant: t,
+            monomial: (0..1 + next() % 4)
+                .map(|_| ((next() % inputs as u64) as usize, 1 + (next() % 2) as u32))
+                .collect(),
+        })
+        .collect();
+    let x = (0..inputs * 16).map(|_| value(&mut next)).collect();
+    (kernel, constants, x)
+}
+
+#[test]
+fn wide_closure_kernels_are_bitwise_the_baseline() {
+    let (kernel, constants, x) = case(72, 24);
+    let baseline = kernel_lanes::<f64, 8>(&kernel, &constants, &x, &0.0);
+    let bits = |(re, im): ([f64; 8], [f64; 8])| (re.map(f64::to_bits), im.map(f64::to_bits));
+    #[cfg(target_arch = "x86_64")]
+    {
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: the CPU reports AVX2.
+            let wide = unsafe { kernel_lanes_avx2::<f64, 8>(&kernel, &constants, &x, &0.0) };
+            assert_eq!(bits(wide), bits(baseline));
+        }
+        if std::arch::is_x86_feature_detected!("avx512f") {
+            // SAFETY: the CPU reports AVX-512F.
+            let wide = unsafe { kernel_lanes_avx512::<f64, 8>(&kernel, &constants, &x, &0.0) };
+            assert_eq!(bits(wide), bits(baseline));
+        }
+    }
+    // Each lane is the scalar evaluation of `Complex<f64>`.
+    for lane in 0..8 {
+        let mut value = Complex::new(0.0, 0.0);
+        for term in &kernel {
+            let mut product = constants[term.constant];
+            for &(input, power) in &term.monomial {
+                for _ in 0..power {
+                    product *= Complex::new(x[input * 16 + lane], x[input * 16 + 8 + lane]);
+                }
+            }
+            value += product;
+        }
+        assert_eq!(baseline.0[lane].to_bits(), value.re.to_bits());
+        assert_eq!(baseline.1[lane].to_bits(), value.im.to_bits());
+    }
+}
+
+#[test]
+fn lane_runs_cover_the_batch_in_the_fewest_chunks() {
+    for points in 0..40 {
+        let runs = lane_runs(points);
+        let mut next = 0;
+        let mut chunks = 0;
+        for &(first, count, lanes) in &runs {
+            assert_eq!(first, next);
+            assert!(
+                count > 0 && lanes.is_power_of_two() && lanes <= 8,
+                "{runs:?}"
+            );
+            next += count;
+            chunks += count.div_ceil(lanes);
+        }
+        assert_eq!(next, points);
+        assert_eq!(chunks, points.div_ceil(8), "{points}: {runs:?}");
+    }
+    assert_eq!(lane_runs(9), vec![(0, 8, 8), (8, 1, 1)]);
+    assert_eq!(lane_runs(11), vec![(0, 8, 8), (8, 3, 4)]);
+    assert_eq!(lane_runs(7), vec![(0, 7, 8)]);
+    assert_eq!(lane_runs(16), vec![(0, 16, 8)]);
+}
+
+#[test]
+fn carrier_values_read_exactly() {
+    // A derived mass is bound to its carrier value's exact rational (its
+    // square is the legs' invariant): every carrier reads back exactly.
+    let third = parse_rational("1/3").unwrap();
+    let double = cast(&0.0_f64, &third);
+    assert_eq!(cast(&0.0_f64, &double.exact().unwrap()), double);
+    assert_ne!(double.exact().unwrap(), third);
+    let pair = cast(&DoubleFloat::from(0.0), &third);
+    let parts = pair.into_inner();
+    assert_ne!(parts.lo(), 0.0);
+    assert_ne!(pair.exact().unwrap(), parts.hi().exact().unwrap());
+    assert_eq!(cast(&DoubleFloat::from(0.0), &pair.exact().unwrap()), pair);
+    let zero = Float::with_val(200, 0);
+    let float = cast(&zero, &third);
+    assert_eq!(cast(&zero, &float.exact().unwrap()), float);
+    assert!(f64::NAN.exact().is_err());
+}
+
+#[test]
+fn plan_masses_read_inputs_or_outputs() {
+    // A plan mass is massless, an external parameter's index or
+    // `["output", o]`, a derived mass (`load_parameters` checks the tag, the
+    // output and that it is in `positive`).
+    let masses: Vec<Option<MassFile>> =
+        serde_json::from_str(r#"[null, 2, ["output", 5]]"#).unwrap();
+    assert!(masses[0].is_none());
+    assert!(matches!(masses[1], Some(MassFile::Input(2))));
+    assert!(matches!(&masses[2], Some(MassFile::Output(tag, 5)) if tag == "output"));
+}
+
+#[test]
+fn complex_mass_master_guard_refuses_widths_below_1e150_of_the_mass() {
+    // M^2 - i M Gamma at M = 91: a physical width and a zero width pass, 0 <
+    // |Im| / Re < 1e-150 refuses.
+    let re = Rational::from(8281);
+    let physical = Rational::from((-227, 1));
+    let tiny = Rational::from((-1, 1)) / Rational::from(10).pow(160);
+    assert!(require_complex_mass_master(0, &re, &physical).is_ok());
+    assert!(require_complex_mass_master(1, &re, &Rational::from(0)).is_ok());
+    let error = require_complex_mass_master(3, &re, &tiny).unwrap_err();
+    assert_eq!(error.kind(), crate::RusticolErrorKind::ModelParameter);
+    let text = error.to_string();
+    assert!(
+        text.starts_with(
+            "complex-mass-master: the complex pole mass m = 91.000000 (m^2 = 8.281e3 \
+             -1e-160 i; loop mass 3)"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_complex_mass_master_guard_is_double_double_only() {
+    assert!(<DoubleFloat as TreeCarrier>::COMPLEX_MASS_MASTER_GUARD);
+    assert!(!<f64 as TreeCarrier>::COMPLEX_MASS_MASTER_GUARD);
+    assert!(!<Float as TreeCarrier>::COMPLEX_MASS_MASTER_GUARD);
+}
+
+#[test]
+fn a_plane_takes_the_exact_side_of_a_cut() {
+    // sqrt(-x) through the plane: SymJIT negates a real into a -0
+    // imaginary part where Symbolica's evaluator (and exact arithmetic) has
+    // +0; the translation canonicalises a cut argument's zero
+    // (`symjit_plane::canonical_cut_row`), so on the cut (x > 0) and off it
+    // the plane equals the exact evaluator, at -O2 and level 0, with no
+    // run-time check (M-SM MS-MASTERS).
+    use symbolica::atom::AtomCore;
+    let _unlock = crate::licence::unlock();
+    let x = symbolica::parse!("pyamplicol_trees_tests::x");
+    let evaluator = symbolica::parse!("sqrt(-pyamplicol_trees_tests::x)")
+        .evaluator(&[x])
+        .build()
+        .expect("an evaluator");
+    let binary64 = evaluator.map_coeff(&|r| Complex::new(r.re.to_f64(), r.im.to_f64()));
+    let mut exact = Kernel::Exact(RowEvaluator::new(binary64.clone()));
+    for level in [2, 0] {
+        let (bytes, inputs, outputs) =
+            crate::engine::compile_symbolica_evaluator_to_plane_application_bytes(
+                &binary64, level, false,
+            )
+            .expect("a plane application");
+        let mut plane = Kernel::Plane(Box::new(
+            BinaryPlane::load(&bytes, (inputs, outputs)).expect("loads"),
+        ));
+        for x in [-4.0, 4.0] {
+            let input = [Complex::new(x, 0.0); 2];
+            let rows = |kernel: &mut Kernel<f64>| {
+                let mut rows = [Complex::new(0.0, 0.0); 2];
+                kernel.evaluate_batch(&input, &mut rows, 2).expect("runs");
+                rows
+            };
+            let (got, expected) = (rows(&mut plane), rows(&mut exact));
+            assert_eq!(got, expected, "x = {x}, level {level}");
+            assert!(x < 0.0 || got[0].im > 0.0, "x = {x}: +i sqrt(x)");
+        }
+    }
+}
+
+#[test]
+fn scale_dependent_shared_outputs_are_the_recorded_born_constant_and_mass_ones() {
+    // Generation records every output that reads the scale
+    // (`native_trees._scale_outputs`); the batch-shared ones among them are
+    // the Born couplings, kernel constants and derived (external and loop)
+    // masses. Counterterm couplings (the usual NLO models' MU_R) are not.
+    let parameters = |scale_outputs: Option<Vec<(usize, String)>>| Parameters {
+        names: vec!["MU_R".into(), "aS".into()],
+        defaults: vec![Rational::from(91), Rational::from(0)],
+        saved: Vec::new(),
+        plane: None,
+        outputs: 6,
+        model: Vec::new(),
+        counterterm_model: Vec::new(),
+        couplings: vec![0],
+        counterterm_couplings: vec![1],
+        finite: Vec::new(),
+        constants: vec![2],
+        positive: vec![3, 4],
+        masses: Vec::new(),
+        derived_masses: vec![(6, 3)],
+        plan_masses: vec![None, Some(MassSource::Output(4))],
+        scale: Some(0),
+        scale_outputs,
+        photons: None,
+        guards: None,
+    };
+    let named = |indices: &[usize]| -> Option<Vec<(usize, String)>> {
+        Some(
+            indices
+                .iter()
+                .map(|&o| (o, format!("output {o}")))
+                .collect(),
+        )
+    };
+    // An artifact written before the record: unknown.
+    assert_eq!(parameters(None).scale_dependent_shared(), None);
+    // NLOCT: only a counterterm coupling (and an unrelated output) reads it.
+    assert_eq!(
+        parameters(named(&[1, 5])).scale_dependent_shared(),
+        Some(Vec::<&str>::new())
+    );
+    // A running coupling and an MSbar mass: the Born coupling, a constant,
+    // the derived external mass and the loop mass are listed, in output order.
+    let running = parameters(named(&[0, 1, 2, 3, 4]));
+    assert_eq!(
+        running.scale_dependent_shared(),
+        Some(vec!["output 0", "output 2", "output 3", "output 4"])
+    );
+}
+
+#[test]
+fn slot_sets_without_a_finite_slot_are_pole_work() {
+    // Slot table (epsilon powers): two finite slots, a 1/eps and a 1/eps^2
+    // slot. masks[0] is every slot, then one set per slot, then a pole pair.
+    let powers = [0, -1, 0, -2];
+    let masks = vec![
+        vec![0, 1, 2, 3],
+        vec![0],
+        vec![1],
+        vec![2],
+        vec![3],
+        vec![1, 3],
+    ];
+    assert_eq!(
+        pole_slot_sets(&masks, &powers).unwrap(),
+        vec![false, false, true, false, true, true]
+    );
+    // A pole-only table skips every current; a finite-only one none.
+    assert_eq!(
+        pole_slot_sets(&[vec![0, 1]], &[-1, -2]).unwrap(),
+        vec![true]
+    );
+    assert_eq!(pole_slot_sets(&[vec![0, 1]], &[0, 0]).unwrap(), vec![false]);
+    // Malformed sets are refused: none, an empty set, slots out of order or
+    // repeated, a slot outside the table.
+    for bad in [
+        vec![],
+        vec![vec![]],
+        vec![vec![1, 0]],
+        vec![vec![0, 0]],
+        vec![vec![4]],
+    ] {
+        assert!(pole_slot_sets(&bad, &powers).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn plane_mismatch_names_the_output_row_and_part() {
+    // Two rows of three outputs; rounding-level differences agree.
+    let expected: Vec<Complex<f64>> = (0..6)
+        .map(|k| Complex::new(1.0 + k as f64, -0.5 * k as f64))
+        .collect();
+    let mut got = expected.clone();
+    got[4].re += 1e-14;
+    assert_eq!(first_mismatch(&expected, &got, 3), None);
+    // A sign on a branch cut: output 1 of row 1 (value 4), imaginary part.
+    got[4].im = -got[4].im;
+    let mismatch = first_mismatch(&expected, &got, 3).expect("a mismatch");
+    assert_eq!(
+        mismatch,
+        PlaneMismatch {
+            output: 1,
+            probe: PlaneProbe::Row {
+                row: 1,
+                real_axis: false,
+                imaginary: true,
+                plane: 2.0,
+                exact: -2.0
+            }
+        }
+    );
+    let text = mismatch.to_string();
+    assert!(
+        text.contains("output 1 (imaginary part, complex probe row 1"),
+        "{text}"
+    );
+    assert!(!text.contains("exact evaluator;"), "{text}");
+    // The rounding floor is the output's own scale: a small output's error
+    // is not hidden by a large output (row 0's output 2 at 1e12), while a
+    // part that cancels to rounding against its own size agrees.
+    let mut expected = vec![
+        Complex::new(1e-3, 0.0),
+        Complex::new(2.0, 0.0),
+        Complex::new(1e12, 0.0),
+    ];
+    let mut got = expected.clone();
+    got[0].re = 1.5e-3;
+    let mismatch = first_mismatch(&expected, &got, 3).expect("a mismatch");
+    assert_eq!(mismatch.output, 0);
+    got[0].re = 1e-3;
+    got[1].im = 1e-13;
+    assert_eq!(first_mismatch(&expected, &got, 3), None);
+    expected[1].im = 0.0;
+    got[1].im = 3e-12;
+    assert_eq!(
+        first_mismatch(&expected, &got, 3).map(|m| m.output),
+        Some(1)
+    );
+    let text = PlaneMismatch {
+        output: 3,
+        probe: PlaneProbe::NoRealPoint,
+    }
+    .to_string();
+    assert!(text.starts_with("output 3 reads a branch-cut"), "{text}");
+}
+
+#[test]
+fn off_axis_probes_are_distinct_and_off_the_real_axis() {
+    // Two rows of five inputs: every imaginary part at least 0.25 in
+    // magnitude, positive in the first row and negative in the second, every
+    // value distinct, real parts in (0.5, 1.5).
+    let probes = off_axis_probes(5, 2);
+    assert_eq!(probes.len(), 10);
+    for (k, z) in probes.iter().enumerate() {
+        assert!(z.re > 0.5 && z.re < 1.5, "{z:?}");
+        assert!(z.im.abs() >= 0.25 && z.im.abs() <= 0.75, "{z:?}");
+        assert_eq!(z.im > 0.0, k < 5, "{z:?}");
+    }
+    for (i, a) in probes.iter().enumerate() {
+        for b in &probes[i + 1..] {
+            assert!(a.re != b.re && a.im != b.im, "{a:?} {b:?}");
+        }
+    }
+}
+
+#[test]
+fn a_probe_row_mismatch_falls_back_to_level_zero() {
+    // `level_zero_fallback` (`compile_plane_application_checked`): SymJIT's
+    // optimised SIMD code gave NaN where level 0 is right (CM05, M-SM
+    // MS-MASTERS, DESIGN risk 13): a plane that fails the check at a probe
+    // row (here the optimised one, "O2") is compiled again at level 0 and
+    // kept if that one passes; refused with the first mismatch when both
+    // fail; never recompiled for a program without a real point, or when
+    // the first compilation was already at level 0.
+    let row = PlaneMismatch {
+        output: 7,
+        probe: PlaneProbe::Row {
+            row: 0,
+            real_axis: true,
+            imaginary: false,
+            // A wrong value (NaN in CM05; not NaN here: PartialEq compares).
+            plane: 0.5,
+            exact: 1.0,
+        },
+    };
+    let fails = |bad: &'static [&'static str], mismatch: PlaneMismatch| {
+        move |plane: &&str| -> RusticolResult<Option<PlaneMismatch>> {
+            Ok(bad.contains(plane).then(|| mismatch.clone()))
+        }
+    };
+    // The optimised plane fails, level 0 passes: level 0 is kept.
+    assert_eq!(
+        level_zero_fallback("O2", 2, || Ok("O0"), fails(&["O2"], row.clone())).unwrap(),
+        Ok("O0")
+    );
+    // Both fail: refused, with the optimised plane's mismatch.
+    let mut seen = Vec::new();
+    let verdict = level_zero_fallback(
+        "O2",
+        2,
+        || Ok("O0"),
+        |plane: &&str| {
+            seen.push(*plane);
+            Ok(Some(PlaneMismatch {
+                output: seen.len(),
+                ..row.clone()
+            }))
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        verdict,
+        Err(PlaneMismatch {
+            output: 1,
+            ..row.clone()
+        })
+    );
+    assert_eq!(seen, ["O2", "O0"]);
+    // A passing plane is kept without a recompilation.
+    assert_eq!(
+        level_zero_fallback(
+            "O2",
+            2,
+            || panic!("no recompilation"),
+            fails(&[], row.clone())
+        )
+        .unwrap(),
+        Ok("O2")
+    );
+    // No real point to certify a side: no level certifies it.
+    let no_point = PlaneMismatch {
+        output: 3,
+        probe: PlaneProbe::NoRealPoint,
+    };
+    assert_eq!(
+        level_zero_fallback(
+            "O2",
+            2,
+            || panic!("no recompilation"),
+            fails(&["O2"], no_point.clone())
+        )
+        .unwrap(),
+        Err(no_point)
+    );
+    // Already at level 0: refused as it is.
+    assert_eq!(
+        level_zero_fallback(
+            "O0",
+            0,
+            || panic!("no recompilation"),
+            fails(&["O0"], row.clone())
+        )
+        .unwrap(),
+        Err(row)
+    );
+}
+
+#[test]
+fn single_row_checks_measure_against_every_rows_scale() {
+    // The plane check's single-row SIMD calls (`verify_plane`) compare a row
+    // with the scales of all its rows: output 0 is O(1) in row 0 and cancels
+    // to rounding in row 1, where the plane's -6.6e-16 against the exact
+    // -1.67e-15 is rounding of an O(1) output, not a mistranslation.
+    let expected = [Complex::new(1.0, 0.0), Complex::new(-1.67e-15, 0.0)];
+    let got = [Complex::new(-6.6e-16, 0.0)];
+    let scales = output_scales(&expected, 1);
+    assert_eq!(first_mismatch_at(&expected[1..], &got, 1, &scales), None);
+    assert!(first_mismatch(&expected[1..], &got, 1).is_some());
+    // A wrong value is still one.
+    let wrong = [Complex::new(0.5, 0.0)];
+    assert!(first_mismatch_at(&expected[1..], &wrong, 1, &scales).is_some());
+}
+
+/// A two-step interaction program on random states: vertex kernel 0 (two
+/// two-component currents, both momenta and model parameter 0 in, two
+/// components out) and propagator kernel 1 (a two-component sum, a
+/// momentum and model parameter 1 in, two components out). Step 1 has
+/// interactions enough to run on several workers at one point, step 2 only
+/// from a few points on.
+fn parallel_program() -> (Interactions, StateLayout, Vec<Complex<f64>>) {
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    // 8 source currents (0..16), 12 momenta (16..64), step 1's 6 currents
+    // (64..76), step 2's 4 (76..84), 2 model parameters (84..86).
+    let layout = StateLayout {
+        size: 86,
+        model_offset: 84,
+        model_block: 2,
+    };
+    let edge = |next: &mut dyn FnMut() -> u64, left: u32, right: u32, accumulator: u32| Edge {
+        left,
+        left_dimension: 2,
+        right,
+        right_dimension: 2,
+        left_momentum: 16 + 4 * (next() % 12) as u32,
+        right_momentum: 16 + 4 * (next() % 12) as u32,
+        accumulator,
+        weight: (next() % 3) as u32,
+        pole: next().is_multiple_of(5),
+    };
+    let first: Vec<Edge> = (0..150)
+        .map(|k| {
+            let (left, right) = (2 * (next() % 8) as u32, 2 * (next() % 8) as u32);
+            edge(&mut next, left, right, 2 * (k % 6))
+        })
+        .collect();
+    let second: Vec<Edge> = (0..30)
+        .map(|k| {
+            let (left, right) = (64 + 2 * (next() % 6) as u32, 2 * (next() % 8) as u32);
+            edge(&mut next, left, right, 2 * (k % 4))
+        })
+        .collect();
+    let outputs = |count: usize, start: usize| {
+        (0..count)
+            .map(|j| {
+                let propagator = (j % 2 == 0).then_some(1);
+                (
+                    2 * j,
+                    propagator,
+                    16 + 4 * (j % 12),
+                    start + 2 * j,
+                    2,
+                    j == 3,
+                )
+            })
+            .collect()
+    };
+    let program = Interactions {
+        saved: Vec::new(),
+        models: vec![vec![0], vec![1]],
+        planes: None,
+        shapes: Vec::new(),
+        steps: vec![
+            Step {
+                groups: vec![(0, first)],
+                width: 12,
+                outputs: outputs(6, 64),
+                index: std::sync::OnceLock::new(),
+                own_reads: std::sync::OnceLock::new(),
+            },
+            Step {
+                groups: vec![(0, second)],
+                width: 8,
+                outputs: outputs(4, 76),
+                index: std::sync::OnceLock::new(),
+                own_reads: std::sync::OnceLock::new(),
+            },
+        ],
+        weights: vec![[Rational::from(1), Rational::from(0)]; 3],
+    };
+    let value = |next: &mut dyn FnMut() -> u64| {
+        let r = next();
+        ((r >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * f64::powi(2.0, (r % 5) as i32 - 2)
+    };
+    let states = (0..16 * layout.size)
+        .map(|_| Complex::new(value(&mut next), value(&mut next)))
+        .collect();
+    (program, layout, states)
+}
+
+/// The kernels of `parallel_program`, exact evaluators or plane applications.
+fn parallel_kernels(plane: bool) -> Vec<Kernel<f64>> {
+    parallel_evaluators()
+        .into_iter()
+        .map(|evaluator| {
+            let binary64 = evaluator.map_coeff(&|r| Complex::new(r.re.to_f64(), r.im.to_f64()));
+            if plane {
+                let (bytes, inputs, outputs) =
+                    crate::engine::compile_symbolica_evaluator_to_plane_application_bytes(
+                        &binary64, 2, false,
+                    )
+                    .expect("a plane application");
+                Kernel::Plane(Box::new(
+                    BinaryPlane::load(&bytes, (inputs, outputs)).expect("loads"),
+                ))
+            } else {
+                Kernel::Exact(RowEvaluator::new(binary64))
+            }
+        })
+        .collect()
+}
+
+/// The kernels of `parallel_program` as exact evaluators in carrier `T`
+/// (double-double, MPFR), as `exact_kernel` maps a saved evaluator.
+fn wide_kernels<T: Carrier + Real>(zero: &T) -> Vec<Kernel<T>>
+where
+    Complex<T>: Real + EvaluationDomain,
+{
+    parallel_evaluators()
+        .into_iter()
+        .map(|evaluator| {
+            Kernel::Exact(RowEvaluator::map_coeff_with_prec(
+                evaluator,
+                &|r: &Complex<Rational>| Complex::new(cast(zero, &r.re), cast(zero, &r.im)),
+                zero.get_precision(),
+            ))
+        })
+        .collect()
+}
+
+/// The exact evaluators of `parallel_program`'s kernels.
+fn parallel_evaluators() -> Vec<symbolica::evaluate::ExpressionEvaluator<Complex<Rational>>> {
+    use symbolica::atom::{Atom, AtomCore};
+    let _unlock = crate::licence::unlock();
+    let symbols = |names: &str| -> Vec<Atom> {
+        names
+            .split(' ')
+            .map(|name| symbolica::parse!(&format!("pyamplicol_trees_tests::{name}")))
+            .collect()
+    };
+    let kernel = |inputs: &str, outputs: [&str; 2]| {
+        let parameters = symbols(inputs);
+        let expressions: Vec<Atom> = outputs
+            .iter()
+            .map(|e| {
+                let mut text = (*e).to_owned();
+                for name in inputs.split(' ') {
+                    text = text.replace(
+                        &format!("{{{name}}}"),
+                        &format!("pyamplicol_trees_tests::{name}"),
+                    );
+                }
+                symbolica::parse!(&text)
+            })
+            .collect();
+        Atom::evaluator_multiple(&expressions, &parameters)
+            .build()
+            .expect("an evaluator")
+    };
+    vec![
+        kernel(
+            "l0 l1 r0 r1 p0 p1 p2 p3 q0 q1 q2 q3 m",
+            [
+                "{l0}*{r1} - {l1}*{r0} + ({p0}*{q1} - {p1}*{q0})*{m}",
+                "{l0}*{r0}*{m} + ({p2} + {q3})*{l1} + {r1}/3",
+            ],
+        ),
+        kernel(
+            "v0 v1 k0 k1 k2 k3 m",
+            [
+                "{v0}/({k0}^2 - {k1}^2 - {k2}^2 - {k3}^2 - {m} + 7)",
+                "{v1}*{m} + {v0}*{k0}",
+            ],
+        ),
+    ]
+}
+
+fn bits(states: &[Complex<f64>]) -> Vec<(u64, u64)> {
+    states
+        .iter()
+        .map(|z| (z.re.to_bits(), z.im.to_bits()))
+        .collect()
+}
+
+/// The interaction program on 1, 2, 4 and 8 workers (the workers' kernel
+/// copies, `parallel_step`) gives every state bitwise as on one thread, for
+/// exact and plane kernels, with and without the pole-only interactions,
+/// at 1, 3 and 16 points; a second fill reuses the copies.
+#[test]
+fn the_interaction_program_on_several_workers_is_bitwise_the_serial_one() {
+    let (program, layout, all) = parallel_program();
+    let weights = [
+        Complex::new(1.0, 0.0),
+        Complex::new(-0.5, 0.25),
+        Complex::new(0.0, 2.0),
+    ];
+    let czero = Complex::new(0.0, 0.0);
+    for plane in [false, true] {
+        let mut kernels = parallel_kernels(plane);
+        for points in [1, 3, 16] {
+            for poles in [true, false] {
+                let initial = all[..points * layout.size].to_vec();
+                let serial = rayon::ThreadPoolBuilder::new()
+                    .start_handler(|_| crate::licence::unlock_thread())
+                    .num_threads(1)
+                    .build()
+                    .unwrap();
+                let mut expected = initial.clone();
+                let mut forks = Forks::default();
+                serial
+                    .install(|| {
+                        run_interactions(
+                            &program,
+                            layout,
+                            &mut kernels,
+                            Some(&mut forks),
+                            &weights,
+                            &mut expected,
+                            points,
+                            poles,
+                            None,
+                            &czero,
+                        )
+                    })
+                    .unwrap();
+                assert!(forks.workers.is_empty(), "one thread forks no kernel");
+                assert_ne!(bits(&expected), bits(&initial));
+                for threads in [2, 4, 8] {
+                    let pool = rayon::ThreadPoolBuilder::new()
+                        .start_handler(|_| crate::licence::unlock_thread())
+                        .num_threads(threads)
+                        .build()
+                        .unwrap();
+                    let mut forks = Forks::default();
+                    for fill in 0..2 {
+                        let mut got = initial.clone();
+                        pool.install(|| {
+                            run_interactions(
+                                &program,
+                                layout,
+                                &mut kernels,
+                                Some(&mut forks),
+                                &weights,
+                                &mut got,
+                                points,
+                                poles,
+                                None,
+                                &czero,
+                            )
+                        })
+                        .unwrap();
+                        assert_eq!(
+                            bits(&got),
+                            bits(&expected),
+                            "plane {plane}, {points} points, poles {poles}, {threads} threads, fill {fill}"
+                        );
+                    }
+                    if plane {
+                        assert!(
+                            forks.workers.len() >= threads,
+                            "the steps ran on the workers"
+                        );
+                        assert!(
+                            program.steps[0].index.get().is_some_and(Option::is_some),
+                            "step 1 ran in parallel"
+                        );
+                    } else {
+                        assert_eq!(forks.copies(), 0, "an exact kernel is never copied");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A propagator reading a current its own step writes keeps the step serial
+/// (`propagators_read_outputs`).
+#[test]
+fn a_propagator_reading_its_steps_outputs_keeps_the_step_serial() {
+    let (mut program, layout, _) = parallel_program();
+    let step = &program.steps[0];
+    let written: Vec<usize> = (0..step.outputs.len()).collect();
+    assert!(!propagators_read_outputs(&program, layout, step, &written));
+    // Output 0's propagator reads the momentum at output 1's current.
+    program.steps[0].outputs[0].2 = 66;
+    let step = &program.steps[0];
+    assert!(propagators_read_outputs(&program, layout, step, &written));
+}
+
+/// The slot-major state (`c * points + p`): every point's components of a
+/// 16-point run are bitwise those of the point run alone (where the
+/// layouts coincide), for exact and plane kernels, on one thread and on
+/// several (the parallel step).
+#[test]
+fn each_point_of_a_slot_major_batch_is_the_point_alone() {
+    let (program, layout, all) = parallel_program();
+    let weights = [
+        Complex::new(1.0, 0.0),
+        Complex::new(-0.5, 0.25),
+        Complex::new(0.0, 2.0),
+    ];
+    let czero = Complex::new(0.0, 0.0);
+    let points = 16;
+    let size = layout.size;
+    // Point `p`'s state: its own random values, read point-major from `all`.
+    let point = |p: usize| all[p * size..(p + 1) * size].to_vec();
+    let mut batch = vec![czero; points * size];
+    for p in 0..points {
+        for (c, value) in point(p).into_iter().enumerate() {
+            batch[c * points + p] = value;
+        }
+    }
+    for plane in [false, true] {
+        let mut kernels = parallel_kernels(plane);
+        for threads in [1, 4] {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .start_handler(|_| crate::licence::unlock_thread())
+                .num_threads(threads)
+                .build()
+                .unwrap();
+            let mut forks = Forks::default();
+            let mut run = |states: &mut Vec<Complex<f64>>, points: usize| {
+                pool.install(|| {
+                    run_interactions(
+                        &program,
+                        layout,
+                        &mut kernels,
+                        Some(&mut forks),
+                        &weights,
+                        states,
+                        points,
+                        true,
+                        None,
+                        &czero,
+                    )
+                })
+                .unwrap();
+            };
+            let mut got = batch.clone();
+            run(&mut got, points);
+            for p in 0..points {
+                let mut alone = point(p);
+                run(&mut alone, 1);
+                let column: Vec<Complex<f64>> = (0..size).map(|c| got[c * points + p]).collect();
+                assert_eq!(
+                    bits(&column),
+                    bits(&alone),
+                    "plane {plane}, {threads} threads, point {p}"
+                );
+            }
+        }
+    }
+}
+
+/// Propagators batched per kernel (`propagate` on several outputs at once,
+/// rows request-major then point, in calls of at most `PLANE_ROWS` rows)
+/// give every output bitwise as its own call does, on exact and plane
+/// kernels, at 1, 3, 16 and 100 points (100: several calls).
+#[test]
+fn batched_propagators_are_bitwise_each_output_alone() {
+    let (program, layout, all) = parallel_program();
+    let czero = Complex::new(0.0, 0.0);
+    let models = &program.models[1];
+    for plane in [false, true] {
+        let mut kernels = parallel_kernels(plane);
+        for points in [1, 3, 16, 100] {
+            // Slot-major states and sums of `points` points from the random
+            // values (repeated past 16 points).
+            let states: Vec<Complex<f64>> = (0..points * layout.size)
+                .map(|k| all[k % all.len()])
+                .collect();
+            let sums: Vec<Complex<f64>> = (0..points * 12)
+                .map(|k| all[(7 * k + 3) % all.len()])
+                .collect();
+            let requests: Vec<Propagation<'_, f64>> = (0..37)
+                .map(|r| (sums.as_slice(), 2 * (r % 6), 16 + 4 * (r % 12), 1 + r % 2))
+                .collect();
+            let together = propagate(
+                &mut kernels[1],
+                models,
+                layout,
+                &requests,
+                &states,
+                points,
+                &czero,
+            )
+            .unwrap();
+            assert_eq!(
+                together.len(),
+                requests.iter().map(|r| r.3 * points).sum::<usize>()
+            );
+            let mut offset = 0;
+            for request in &requests {
+                let values = &together[offset..offset + points * request.3];
+                offset += points * request.3;
+                let alone = propagate(
+                    &mut kernels[1],
+                    models,
+                    layout,
+                    std::slice::from_ref(request),
+                    &states,
+                    points,
+                    &czero,
+                )
+                .unwrap();
+                assert_eq!(bits(values), bits(&alone), "plane {plane}, {points} points");
+            }
+        }
+    }
+}
+
+/// A fill on several workers in double-double and in MPFR (exact kernels,
+/// which own their instructions) copies no evaluator: no worker copy is
+/// made, even on the first fill, every step runs on the built evaluators,
+/// and every state is the one-thread state exactly.
+#[test]
+fn wide_carrier_fills_on_several_workers_copy_no_evaluator() {
+    fn check<T: TreeCarrier + Real + Send + Sync>(zero: T)
+    where
+        Complex<T>: Real + EvaluationDomain,
+    {
+        let (program, layout, all) = parallel_program();
+        let value = |x: f64| cast(&zero, &Rational::try_from(x).expect("finite"));
+        let complex = |z: &Complex<f64>| Complex::new(value(z.re), value(z.im));
+        let weights = [
+            complex(&Complex::new(1.0, 0.0)),
+            complex(&Complex::new(-0.5, 0.25)),
+            complex(&Complex::new(0.0, 2.0)),
+        ];
+        let czero = Complex::new(zero.clone(), zero.clone());
+        let exact = |states: &[Complex<T>]| -> Vec<(Rational, Rational)> {
+            states
+                .iter()
+                .map(|z| (z.re.exact().expect("finite"), z.im.exact().expect("finite")))
+                .collect()
+        };
+        let mut kernels = wide_kernels(&zero);
+        for points in [1, 16] {
+            let initial: Vec<Complex<T>> =
+                all[..points * layout.size].iter().map(complex).collect();
+            let run = |threads: usize, kernels: &mut Vec<Kernel<T>>| {
+                let pool = rayon::ThreadPoolBuilder::new()
+                    .start_handler(|_| crate::licence::unlock_thread())
+                    .num_threads(threads)
+                    .build()
+                    .unwrap();
+                let mut forks = Forks::default();
+                let mut states = Vec::new();
+                // Two fills: the first one forks nothing either.
+                for _ in 0..2 {
+                    states = initial.clone();
+                    pool.install(|| {
+                        run_interactions(
+                            &program,
+                            layout,
+                            kernels,
+                            Some(&mut forks),
+                            &weights,
+                            &mut states,
+                            points,
+                            true,
+                            None,
+                            &czero,
+                        )
+                    })
+                    .unwrap();
+                }
+                assert_eq!(forks.copies(), 0, "{threads} threads copied an evaluator");
+                states
+            };
+            let serial = run(1, &mut kernels);
+            assert_ne!(exact(&serial), exact(&initial));
+            for threads in [2, 4, 8] {
+                assert_eq!(exact(&run(threads, &mut kernels)), exact(&serial));
+            }
+        }
+    }
+    check(DoubleFloat::from(0.0));
+    check(Float::new(200));
+}

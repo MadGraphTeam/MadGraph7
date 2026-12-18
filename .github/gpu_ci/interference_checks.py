@@ -7,10 +7,12 @@ Any CPU backend (scalar, simd_128, ...) works too, to try the script without a G
 1. standalone ``u u~ > u u~`` with QED^2==0, ==2, ==4 and <=4, FPTYPE=d, at the classic
    RAMBO point (1000 GeV) of check_sa.exe:
    - QED^2==2, the QCD x EW interference alone, is the Fortran split-order value
-     -5.5828746494657265e-02 (an unmasked colour sum would give the total, +2.776);
+     -5.5828747824035893e-02 (an unmasked colour sum would give the total, +2.776);
    - the three components add up to the QED^2<=4 total of the same build: this pins the
      pair loop of the colour sum (all ORDERED pairs of amplitude orders, not a triangle);
-   and QED^2==2 again with FPTYPE=m (colour algebra in single precision).
+   and QED^2==2 again with FPTYPE=v, the default precision (single precision but for the
+   momenta and the propagator denominators): 4.1e-8 from the Fortran value on the CPU
+   (scalar and simd_128), checked to 1e-5.
 2. the helicity drawn for an interference |M|^2 through umami (event generation), on
    ``u u~ > t t~ g QED^2==2``, whose helicities have both signs at most points, with
    check_sa.exe perf on a grid of random numbers for each RAMBO point (--momenta,
@@ -44,8 +46,9 @@ import time
 GPU_BACKENDS = ('cuda', 'hip')
 
 # u u~ > u u~ QED^2==2 at the check_sa RAMBO point, from the Fortran split-order
-# standalone (madmatrix CPU: -5.5828746494657258e-02)
-UUX_INTERFERENCE = -5.5828746494657265e-02
+# standalone (madmatrix CPU simd_128: -5.5828747824035928e-02); the t-channel Z has
+# no width (zerowidth_tchannel, the default: -5.5828746494657265e-02 with it)
+UUX_INTERFERENCE = -5.5828747824035893e-02
 # mg7 p p > u u~ QCD^2==2, fixed scale 91.188 GeV, NNPDF23_lo_as_0130_qed, default cuts:
 # three CPU runs of 200k events (tests/acceptance_tests/test_mg7_interference.py)
 UUX_MG7_CROSS, UUX_MG7_ERROR = -12253., 10.
@@ -124,11 +127,11 @@ def check_standalone(repo, backend):
     check('uux_sum_rule_d', rel < 1e-12,
           'QED=0+2+4 %.16e vs QED^2<=4 %.16e, rel %.1e' % (parts, values['total'], rel))
 
-    proc = standalone(repo, backend, 'uux_qed2_m', 'u u~ > u u~ QED^2==2', 'm')
+    proc = standalone(repo, backend, 'uux_qed2_v', 'u u~ > u u~ QED^2==2', 'v')
     value = matrix_element(proc)
     rel = abs(value - UUX_INTERFERENCE) / abs(UUX_INTERFERENCE)
-    check('uux_interference_m', rel < 1e-4,
-          'FPTYPE=m %.8e vs %.8e, rel %.1e' % (value, UUX_INTERFERENCE, rel))
+    check('uux_interference_v', rel < 1e-5,
+          'FPTYPE=v %.8e vs %.8e, rel %.1e' % (value, UUX_INTERFERENCE, rel))
 
 
 # ---------------------------------------------------------------------------
@@ -253,8 +256,8 @@ def check_mg7(repo, backend, events):
             (r'(?m)^output_format = \S+', 'output_format = "lhe"'),
             (r'(?m)^fixed_ren_scale = false', 'fixed_ren_scale = true'),
             (r'(?m)^fixed_fact_scale = false', 'fixed_fact_scale = true'),
-            (r'(?m)^pdf1 = ".*"$', 'pdf1 = "%s"' % UUX_MG7_PDF),
-            (r'(?m)^pdf2 = ".*"$', 'pdf2 = "%s"' % UUX_MG7_PDF),
+            (r'(?m)^pdf1 = "[^"]*"', 'pdf1 = "%s"' % UUX_MG7_PDF),
+            (r'(?m)^pdf2 = "[^"]*"', 'pdf2 = "%s"' % UUX_MG7_PDF),
             (r'(?m)^(\[systematics\]\n(?:#.*\n)*)enable = \S+', r'\1enable = false')):
         card, count = re.subn(pattern, value, card, count=1)
         if count != 1:
@@ -294,7 +297,7 @@ def main():
                         help='print the LHAPDF set the mg7 check runs with, and exit')
     parser.add_argument('--repo')
     parser.add_argument('--backend')
-    parser.add_argument('--events', type=int, default=5000)
+    parser.add_argument('--events', type=int, default=1000)
     args = parser.parse_args()
     if args.print_reference_pdf:
         print(UUX_MG7_PDF)

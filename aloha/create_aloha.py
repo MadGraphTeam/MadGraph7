@@ -141,8 +141,9 @@ class AbstractRoutine(object):
 
         conjg = tuple(int(t[1:]) for t in self.tag if t.startswith('C'))
         # the model is part of the key: two models can define different
-        # structures under the same Lorentz name
-        key = (self.model, tuple(lor.name for lor in l_lorentz), conjg)
+        # structures under the same Lorentz name; so is the gauge
+        key = (self.model, tuple(lor.name for lor in l_lorentz), conjg,
+               aloha.unitary_gauge)
         if key in self.combined_builder:
             builder = self.combined_builder[key]
         else:
@@ -204,7 +205,7 @@ class AbstractRoutine(object):
             if len(lorentz.spins) != len(self.spins):
                 # not the same legs: nothing to assemble them into
                 return None
-            key = (self.model, name, conjg)
+            key = (self.model, name, conjg, aloha.unitary_gauge)
             if key in self.combined_builder:
                 builder = self.combined_builder[key]
             else:
@@ -468,6 +469,26 @@ in presence of majorana particle/flow violation"""
                 elif propa in [[],['1D']]:
                     massless = False
                     self.denominator = None
+                elif aloha.unitary_gauge == 3 and spin in [1, 3] and \
+                        any(p in aloha_writers.UNITARY_ONLY_PROPAGATORS for p in propa):
+                    # a piece of the unitary numerator: projecting it on the FD
+                    # gauge (the generic branch below) gives a wrong result
+                    raise ALOHAERROR('The polarised propagator %s is a piece of the '
+                                     'unitary-gauge numerator and has no FD-gauge '
+                                     'counterpart.' % ','.join(propa))
+                elif aloha.unitary_gauge == 3 and spin in [1, 3] and \
+                        aloha_writers.fd_polarized_propagator(propa) is not None:
+                    # FD gauge, polarised propagator of a massive vector (and
+                    # of its Goldstone boson, the fifth component of the same
+                    # line): the ordinary FD wavefunction is built here, and
+                    # the writer projects it on the requested piece instead of
+                    # applying the full FD projector
+                    # (aloha_writers.FD_POLARIZED_PROPAGATORS).
+                    if aloha.complex_mass:
+                        raise ALOHAERROR('Polarised propagators are not '
+                                 'supported in the complex-mass scheme.')
+                    massless = False
+                    self.denominator = None
                 else:
                     if '1D' in propa:
                         lorentz *= self.get_custom_propa('1D', spin, id)
@@ -671,9 +692,13 @@ in presence of majorana particle/flow violation"""
                 numerator =  "VFM(1,id)*VFMC(2,id)"
             denominator = "(2*Tnorm(id)*TnormZ(id))*(P(-1,id)*P(-1,id) - Mass(id) * Mass(id) + complex(0,1) * Mass(id) * Width(id))"
         elif propa == "1PS":
-            # This is for the photon/gluon phase-space gauge of Kentarou/Hagiwara
-            numerator = "(-1*(P(-1,id)*PBar(-1,id)) * Metric(1, 2) + P(1,id)*PBar(2,id) + PBar(1,id)*P(2,id))"
-            denominator = "(P(-3,id)*PBar(-3,id))*P(-2,id)**2"
+            # Parton-shower gauge of a massless photon/gluon (Hagiwara:2020tbx,
+            # `set gauge axial`):
+            #   [-g + (n q + q n)/(n.q)] / q^2,  n = (sgn(q0), -vec q/|vec q|),
+            # n light-like for any q (no n^2 q q term), the gauge direction of
+            # the FD gauge. PSN = n/(n.q) is computed by the writers.
+            numerator = "(-1*Metric(1, 2) + P(1,id)*PSN(2,id) + PSN(1,id)*P(2,id))"
+            denominator = "P(-1,id)*P(-1,id)"
         elif propa == "1N":
             if spin == 3:
                 numerator = '-1*IdentityL(1,2)'

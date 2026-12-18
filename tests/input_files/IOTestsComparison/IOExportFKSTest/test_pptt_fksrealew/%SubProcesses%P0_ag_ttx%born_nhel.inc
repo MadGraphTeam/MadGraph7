@@ -1,3 +1,1 @@
-      INTEGER    MAX_BHEL, MAX_BCOL
-      PARAMETER (MAX_BHEL=16)
-      PARAMETER(MAX_BCOL=1)
+../../_shared/IOExportEWSudTest%test_pptt_ewsudakovSA%%SubProcesses%P0_bbx_ttx%born_nhel.inc

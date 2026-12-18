@@ -24,17 +24,195 @@ import madgraph.core.diagram_generation as diagram_generation
 import madgraph.core.color_amp as color_amp
 import madgraph.core.color_algebra as color_algebra
 import madgraph.various.misc as misc
+import madgraph.various.banner as banner_mod
 from operator import itemgetter
 import copy
 import logging
 import array
 import fractions
+import itertools
+import multiprocessing
+import multiprocessing.connection
+import os
+import signal
+import traceback
 if madgraph.ordering:
     set = misc.OrderedSet    
+logger = logging.getLogger('madgraph.fks_common')
     
 class FKSProcessError(Exception):
     """Exception for MadFKS"""
     pass
+
+
+class FKSFlavorNotInTopology(FKSProcessError):
+    """A physical flavour row is not a member of a grouped FKS topology.
+
+    This is the one mapping failure callers may intentionally skip while
+    constructing the union of physical flavour classes.  Malformed FKS
+    metadata continues to raise :class:`FKSProcessError` and must not be
+    mistaken for ordinary non-membership.
+    """
+    pass
+
+
+# the processes of the ncores_for_proc_gen mode (low_mem_multicore_nlo_generation)
+
+class RemoteTraceback(Exception):
+    """The traceback of an error raised in a process of low_mem_map"""
+    def __str__(self):
+        return self.args[0]
+
+
+def run_low_mem_task(function, arg, connection):
+    """What a process of low_mem_map runs: function(arg), whose result, or
+    the error it raises, it sends to the parent process"""
+    try:
+        output = ('result', function(arg))
+    except Exception as error:
+        output = ('error', (error, traceback.format_exc()))
+    except BaseException:
+        # (e.g. SystemExit): an error in the parent process
+        output = ('error', (None, traceback.format_exc()))
+    try:
+        connection.send(output)
+    except Exception:
+        # the result or the error cannot be pickled
+        connection.send(('error', (None, output[1][1] if output[0] == 'error' \
+                         else 'Cannot pickle low-memory worker result:\n' +
+                              traceback.format_exc())))
+    connection.close()
+
+
+def low_mem_map(function, args, ncores):
+    """[function(arg) for arg in args], each computed by a process forked from
+    this one, which exits after it (freeing its memory), at most ncores (all
+    the cores if not positive) at a time.
+    The processes get the function and its argument through the fork (only
+    the results are pickled), from this thread (not while another thread of
+    the pool would fork them, possibly holding a lock which the process would
+    then wait for). They ignore ctrl+c: the KeyboardInterrupt here stops them.
+    An error raised in one of them, or its death (e.g. killed when out of
+    memory), stops the others and is raised here."""
+    context = multiprocessing.get_context('fork')
+    nprocesses = ncores if ncores > 0 else (os.cpu_count() or 1)
+    args = list(args)
+    results = [None] * len(args)
+    tasks = iter(enumerate(args))
+    running = {}
+    try:
+        while True:
+            for index, arg in itertools.islice(tasks, nprocesses - len(running)):
+                receiver, sender = context.Pipe(duplex=False)
+                process = context.Process(target=run_low_mem_task,
+                                          args=(function, arg, sender))
+                original_sigint_handler = signal.signal(signal.SIGINT,
+                                                        signal.SIG_IGN)
+                try:
+                    process.start()
+                except BaseException:
+                    receiver.close()
+                    raise
+                finally:
+                    signal.signal(signal.SIGINT, original_sigint_handler)
+                    # (the process has its own copy)
+                    sender.close()
+                running[receiver] = (index, process)
+            if not running:
+                return results
+
+            for receiver in multiprocessing.connection.wait(list(running)):
+                index, process = running.pop(receiver)
+                try:
+                    kind, value = receiver.recv()
+                except EOFError:
+                    # it died without sending anything
+                    process.join()
+                    raise FKSProcessError(
+                        'A process of the low_mem_multicore_nlo_generation ' + \
+                        'mode died (exit code %s)%s' % (process.exitcode,
+                            ': it may have been killed when out of memory' \
+                            if process.exitcode == -signal.SIGKILL else ''))
+                finally:
+                    receiver.close()
+                process.join()
+                if kind == 'error':
+                    error, remote_traceback = value
+                    if error is None:
+                        raise FKSProcessError(
+                            'Error in a process of the ' + \
+                            'low_mem_multicore_nlo_generation mode:\n' + \
+                            remote_traceback)
+                    raise error from RemoteTraceback(remote_traceback)
+                results[index] = value
+    finally:
+        # after an error or a KeyboardInterrupt
+        for receiver, (index, process) in running.items():
+            process.terminate()
+            process.join()
+            receiver.close()
+
+
+def external_leg_identity(leg):
+    """Identity for an allowed FKS relabelling, not an ME denominator.
+
+    In particular, tagged or differently polarised particles must not be
+    exchanged just because their PDGs agree. Ignore number and the i/j flag.
+    Statistical factors still come from the generated matrix elements.
+    """
+    return (leg['id'], leg['state'], MG.canonical_polarization(leg['polarization']),
+            dict.get(leg, 'is_tagged', False), leg['onshell'])
+
+
+def external_process_identity(process, particle_tags=None):
+    """Ordered real-state/cache identity, including amplitude restrictions.
+
+    HELAS can strip the FKSLeg tag; the exporter supplies its saved tag array.
+    Initial legs stay ordered. Resonance constraints must not be inferred from
+    a list of external PDGs.
+    """
+    def freeze(value):
+        if isinstance(value, dict):
+            return tuple((key, freeze(val)) for key, val in sorted(value.items()))
+        if isinstance(value, (list, tuple)):
+            return tuple(freeze(val) for val in value)
+        return value
+
+    legs = process.get_legs_with_decays()
+    if particle_tags is not None and len(particle_tags) != len(legs):
+        raise FKSProcessError('Inconsistent external particle tags')
+    states = []
+    for index, leg in enumerate(legs):
+        state = list(external_leg_identity(leg))
+        if particle_tags is not None:
+            state[3] = particle_tags[index]
+        states.append(tuple(state))
+    constraints = tuple(freeze(process[key]) for key in (
+        'id', 'orders', 'overall_orders', 'squared_orders', 'sqorders_types',
+        'constrained_orders', 'split_orders', 'required_s_channels',
+        'forbidden_onsh_s_channels', 'forbidden_s_channels',
+        'forbidden_particles', 'is_decay_chain'))
+    decays = tuple(external_process_identity(decay) for decay in process['decay_chains'])
+    return (constraints, decays), tuple(states)
+
+
+def physical_fks_processes(matrix_element, info, role='real'):
+    """Return the native PDF list for this physical FKS sector.
+
+    Physical-class exports select one flavour through NFKSPROCESS and expose
+    IPROC=1. Ungrouped exports retain their complete ordered process list.
+    Copying the representative preserves restrictions, tags and polarization.
+    """
+    if 'flavor_class' not in info:
+        return list(matrix_element['processes'])
+    process = copy.deepcopy(matrix_element['processes'][0])
+    pdgs = info['flavor_class'][role + '_pdgs']
+    legs = process.get_legs_with_decays()
+    if len(legs) != len(pdgs):
+        raise FKSProcessError('Physical FKS identity has an inconsistent leg count')
+    for leg, pdg in zip(legs, pdgs):
+        leg.set('id', pdg)
+    return [process]
 
 
 class FKSDiagramTag(diagram_generation.DiagramTag): #test written
@@ -48,6 +226,16 @@ class FKSDiagramTag(diagram_generation.DiagramTag): #test written
         but is used only to extract leg permutations.
         """
         return [((leg.get('id'), leg.get('number')), leg.get('number'))]
+
+
+class FKSTopologyTag(FKSDiagramTag):
+    """The diagram tags of link_rb_configs without the interactions (and
+    thus the internal particles): those of the topologies of the diagrams"""
+
+    @staticmethod
+    def vertex_id_from_vertex(vertex, last_vertex, model, ninitial):
+        """The same vertex id for all the vertices"""
+        return ((0, ()), (), {})
 
 
 def get_qed_qcd_orders_from_weighted(nexternal, hierarchy, weighted):
@@ -66,8 +254,10 @@ def get_qed_qcd_orders_from_weighted(nexternal, hierarchy, weighted):
 def link_rb_configs(born_amp, real_amp, i, j, ij):
     """finds the real configurations that match the born ones, i.e.  for
     each born configuration, the real configuration that has the ij ->
-    i j splitting.  i, j and ij are integers, and refer to the leg
-    position in the real process (i, j) and in the born process (ij).
+    i j splitting (or, when the real amplitude has no such diagram, see
+    below, another one with the splitting).  i, j and ij are integers, and
+    refer to the leg position in the real process (i, j) and in the born
+    process (ij).
     """
     # find diagrams with 3 point functions and use them as configurations
     id_ij = born_amp['process']['legs'][ij - 1]['id']
@@ -174,7 +364,7 @@ def link_rb_configs(born_amp, real_amp, i, j, ij):
                 counts.append([l['number'] for v in diag['diagram']['vertices'] for l in v['legs']].count(il+1))
             # normally all the occurrences should be odd (and !=0)
             # (each entry should be 1 for the external leg +2 for each internal one)
-            even_list = [c / 2 * 2 == c for c in counts]
+            even_list = [c % 2 == 0 for c in counts]
             if any(even_list):
                 if not even_list.count(True) == 2:
                     raise FKSProcessError('Linking: Don\'t know what to do in this case')
@@ -210,34 +400,57 @@ def link_rb_configs(born_amp, real_amp, i, j, ij):
             kept_diags.append(d)
     good_diags = kept_diags
 
-    # and compare them
-    if len(born_tags) != len(real_tags):
-        print('\n'.join([str(r) for r in real_tags]) + '\n')
-        raise FKSProcessError('Cannot map born/real configurations between \
-                %s and %s (i,j=%d,%d): not same number of configurations: %d %d' % \
-                (born_amp.get('process').nice_string().replace('Process:',''), 
-                 real_amp.get('process').nice_string().replace('Process:',''),
-                               i,j,
-                               len(born_tags),
-                               len(real_tags)))
-    
-    links = []
+    # and compare them: each born configuration gets the real one of its
+    # diagram with the ij -> i j splitting
+    all_good_diags = list(good_diags)
+    real_confs_of_borns = {}
     for ib, btag in enumerate(born_tags):
-        try:
+        if btag in real_tags:
             ir = real_tags.index(btag)
-            links.append({'real_conf': good_diags[ir]['number'],
-                          'born_conf': born_confs[ib]['number']})
-            real_tags.remove(btag)
+            real_confs_of_borns[ib] = good_diags[ir]['number']
+            real_tags.pop(ir)
             good_diags.pop(ir)
-        except ValueError:
-            print(real_tags, i, j, ij)
-            print('\n'.join( d['diagram'].nice_string() for d in good_diags))
-            raise FKSProcessError('Linking %s to %s: could not link born diagram %s' % \
+    
+    # The orders of the real amplitude can exclude this diagram, in an
+    # output with mixed QCD and QED orders: e.g. for the photon emission of
+    # u u~ > t t~ [QCD QED] (born QCD^2=4 QED^2=0, so that the amplitudes go
+    # up to QCD^2=6 QED^2=2), the real diagrams of the borns with an s-channel
+    # photon or Z (QED^2=4 in the interference with the gluon one) are beyond
+    # QED^2=2, those with a gluon emission are not. Such a born configuration
+    # gets the first real configuration of its topology (the same propagators
+    # and vertices, those of other particles), with the splitting, of the
+    # amplitude at these orders, else (a topology of the EW diagrams only,
+    # e.g. the t-channel W of b b~ > t t~) the first one with the splitting.
+    # (The H events take from it the s-channel propagators which they may
+    # write as resonances, when their momenta are close to the pole.)
+    unlinked = [ib for ib in range(len(born_tags)) if ib not in real_confs_of_borns]
+    if unlinked:
+        if not all_good_diags:
+            raise FKSProcessError('Linking %s to %s (i,j=%d,%d): no real configuration with the splitting' % \
                  (born_amp.get('process').nice_string().replace('Process:',''), 
                   real_amp.get('process').nice_string().replace('Process:',''),
-                                  born_confs[ib]['diagram'].nice_string()) )
+                  i, j))
+        real_topologies = [FKSTopologyTag(d['diagram'],
+                                          real_amp.get('process').get('model')) \
+                           for d in all_good_diags]
+        other_topologies = []
+        for ib in unlinked:
+            topology = FKSTopologyTag(born_confs[ib]['diagram'],
+                                      born_amp.get('process').get('model'))
+            if topology in real_topologies:
+                real_confs_of_borns[ib] = \
+                        all_good_diags[real_topologies.index(topology)]['number']
+            else:
+                real_confs_of_borns[ib] = all_good_diags[0]['number']
+                other_topologies.append(ib)
+        logger.debug('Linking %s to %s (i,j=%d,%d): born configuration(s) %s linked to a real one of another diagram (%s of another topology)' % \
+                     (born_amp.get('process').nice_string().replace('Process:',''),
+                      real_amp.get('process').nice_string().replace('Process:',''),
+                      i, j, ', '.join(str(born_confs[ib]['number'] + 1) for ib in unlinked),
+                      ', '.join(str(born_confs[ib]['number'] + 1) for ib in other_topologies) or 'none'))
 
-    return links
+    return [{'real_conf': real_confs_of_borns[ib],
+             'born_conf': born_confs[ib]['number']} for ib in range(len(born_tags))]
 
 
 
@@ -483,9 +696,11 @@ def insert_legs(leglist_orig, leg, split,pert='QCD'):
     for col in set([l[color] for l in leglist[firstfinal:] if l['massless']]):
         col_maxindex[col] = max([0] + [leglist.index(l) for l in leglist[firstfinal:]\
                                         if l[color] == col and l['massless']])
-    for col in set([abs(l[color]) for l in leglist[firstfinal:] if not l['massless']]):
+    for col in set([abs(l[color]) for l in leglist[firstfinal:]
+                    if not l['massless']]):
         mass_col_maxindex[col] = max([0] + [leglist.index(l) for l in leglist[firstfinal:]\
-                                             if abs(l[color]) == col and not l['massless']])
+                                             if not l['massless'] and
+                                             abs(l[color]) == col])
     #no need to keep info on particles with color > i
     if pert == 'QCD':
         for col in copy.copy(list(col_maxindex.keys())):
@@ -501,7 +716,12 @@ def insert_legs(leglist_orig, leg, split,pert='QCD'):
     # merge of the EW branch in aMC@NLO trunk.
     #if split[1][color] > 0:
         try:
-            del col_maxindex[-split[1][color]]
+            opposite_color = split[1][color]
+            if isinstance(opposite_color, tuple):
+                opposite_color = tuple(-value for value in opposite_color)
+            else:
+                opposite_color = -opposite_color
+            del col_maxindex[opposite_color]
         except KeyError:
             pass
     #so now the maximum of the max_col entries should be the position to insert leg i
@@ -579,6 +799,97 @@ def combine_ij( i, j, model, dict, pert='QCD'): #test written
     return to_fks_legs(ij, model)       
 
 
+def map_real_to_born_pdgs(real_pdgs, fks_info, model,
+                          underlying_index=0):
+    """Map one physical real-emission PDG row to its underlying Born row.
+
+    ``fks_info`` stores topology-level (and possibly merged) PDGs.  At runtime
+    the real matrix element instead selects one concrete physical row.  Remove
+    the FKS daughters ``i`` and ``j``, reconstruct their mother at position
+    ``ij``, and validate the result against the requested topology-level
+    ``underlying_born`` entry.
+
+    The mother of a merged quark is resolved from whichever daughter belongs to
+    that merged group; only its flavor is inherited, while the sign comes from
+    ``ij_id``.  An unmerged mother (for example a gluon from q q~) is already
+    fully specified by ``ij_id``.
+    """
+    real_pdgs = list(real_pdgs)
+    try:
+        i_fks = fks_info['i']
+        j_fks = fks_info['j']
+        ij_fks = fks_info['ij']
+        primary_mother_id = fks_info['ij_id']
+        underlying = list(
+            fks_info['underlying_born'][underlying_index])
+    except (KeyError, IndexError, TypeError):
+        raise FKSProcessError('Incomplete FKS information for physical flavor mapping')
+
+    if not all(isinstance(index, int)
+               for index in (i_fks, j_fks, ij_fks)) or \
+            i_fks == j_fks or \
+            min(i_fks, j_fks) < 1 or \
+            max(i_fks, j_fks) > len(real_pdgs) or \
+            ij_fks < 1 or ij_fks > len(real_pdgs) - 1:
+        raise FKSProcessError(
+            'Invalid FKS leg positions i=%s, j=%s, ij=%s for %d real legs'
+            % (i_fks, j_fks, ij_fks, len(real_pdgs)))
+
+    # The primary underlying Born has the original ij_id.  An extra
+    # counterterm can use a different mother (for example photon instead of
+    # gluon), recorded in its own underlying_born row at the same ij position.
+    mother_id = (primary_mother_id if underlying_index == 0
+                 else underlying[ij_fks - 1])
+    if underlying_index == 0 and underlying[ij_fks - 1] != mother_id:
+        raise FKSProcessError(
+            'Primary FKS mother %s does not match underlying Born topology %s'
+            % (mother_id, underlying))
+
+    merged = model.get('merged_particles')
+    members = merged.get(abs(mother_id))
+    if members:
+        abs_members = set(abs(member) for member in members)
+        daughter_flavors = set(
+            abs(real_pdgs[position - 1])
+            for position in (i_fks, j_fks)
+            if abs(real_pdgs[position - 1]) in abs_members)
+        if len(daughter_flavors) != 1:
+            raise FKSFlavorNotInTopology(
+                'Cannot resolve merged mother %s from physical daughters %s and %s'
+                % (mother_id, real_pdgs[i_fks - 1], real_pdgs[j_fks - 1]))
+        physical_member = daughter_flavors.pop()
+        mother_pdg = physical_member if mother_id > 0 else -physical_member
+    else:
+        mother_pdg = mother_id
+
+    born_pdgs = [pdg for position, pdg in enumerate(real_pdgs, start=1)
+                 if position not in (i_fks, j_fks)]
+    born_pdgs.insert(ij_fks - 1, mother_pdg)
+
+    if len(born_pdgs) != len(underlying):
+        raise FKSProcessError(
+            'Physical underlying Born has %d legs, expected %d'
+            % (len(born_pdgs), len(underlying)))
+
+    for physical_pdg, topology_pdg in zip(born_pdgs, underlying):
+        topology_members = merged.get(abs(topology_pdg))
+        if topology_members:
+            valid_member = abs(physical_pdg) in set(
+                abs(member) for member in topology_members)
+            same_orientation = ((topology_pdg > 0 and physical_pdg > 0) or
+                                (topology_pdg < 0 and physical_pdg < 0))
+            if not valid_member or not same_orientation:
+                raise FKSFlavorNotInTopology(
+                    'Physical underlying Born row %s does not match topology %s'
+                    % (born_pdgs, underlying))
+        elif physical_pdg != topology_pdg:
+            raise FKSFlavorNotInTopology(
+                'Physical underlying Born row %s does not match topology %s'
+                % (born_pdgs, underlying))
+
+    return born_pdgs
+
+
 def find_pert_particles_interactions(model, pert_order = 'QCD'): #test written
     """given a model and pert_order, returns a dictionary with as entries:
     --interactions : the interactions of order pert_order
@@ -632,6 +943,39 @@ def find_pert_particles_interactions(model, pert_order = 'QCD'): #test written
     return {'interactions': sorted(qcd_inter, key=misc.cmp_to_key(misc.dict_cmp)),
             'pert_particles': sorted(set(pert_parts)),
             'soft_particles': sorted(set(soft_parts))}    
+
+
+def born_color_insertion(col_basis, link, Nc=3):
+    """Contract a colour insertion directly between the Born basis vectors.
+
+    Keep the exact real and imaginary fractions, as in ColorMatrix. Dummy
+    indices of the conjugate must be renamed *after* inserting the link, which
+    introduces its own summed indices. No diagram amplitudes enter this matrix.
+    """
+    basis = sorted(col_basis)
+    matrix = {}
+    replacements = dict(link['replacements'])
+    for j, structure in enumerate(basis):
+        linked = color_algebra.ColorString()
+        linked.from_immutable(structure)
+        for tensor in linked:
+            for position, index in enumerate(tensor):
+                tensor[position] = replacements.get(index, index)
+        linked.product(link['string'].create_copy())
+        for i in range(j+1):
+            original = color_algebra.ColorString()
+            original.from_immutable(color_amp.ColorMatrix.fix_summed_indices(
+                linked.to_immutable(), basis[i]))
+            # Conjugate the Born vector, whose tensors are already reduced.
+            # Conjugating an unreduced f tensor would reverse its indices in
+            # ColorObject.complex_conjugate and introduce a spurious sign.
+            product = linked.create_copy()
+            product.product(original.complex_conjugate())
+            real, imaginary = color_algebra.ColorFactor([product]).full_simplify().set_Nc(Nc)
+            value = (real, -imaginary)
+            matrix[i, j] = value
+            matrix[j, i] = (value[0], -value[1])
+    return matrix
 
 
 def insert_color_links(col_basis, col_obj, links): #test written
@@ -869,6 +1213,121 @@ def get_user_leg_order(process, pert = 'QCD'):
     return [leg['number'] for leg in leglist]
 
 
+def me_frame_characteristics(processes, density=False,
+                             splitting_types=('QCD',)):
+    """What the run_card me_frame may mean for these NLO processes, in the
+    leg numbering of the process as the user wrote it (the numbering of
+    me_frame). Returns (cm_legs, unsafe_legs, default_legs), sorted lists.
+
+    default_legs: the default me_frame of the run_card. For a collision
+    with an initial-state QCD splitting, the massive final-state legs: e.g.
+    [3, 4] for p p > w+{0} w- [QCD], [3] for p p > w+{0} j [QCD] (the
+    Collins-Soper frame of the W). Infrared safe and the same in every FKS
+    sector, unlike the partonic c.m. (see cm_legs). Empty otherwise
+    (e+ e-, decays), meaning the partonic c.m., [1, 2], is kept. It does
+    not depend on whether real emission is computed, so that [LOonly=QCD]
+    and [QCD] samples of a merged set share one frame.
+
+    cm_legs: the legs whose rest frame stands for the partonic c.m., which
+    is how me_frame = [1, 2] is read.
+      - A decay: the decaying particle, [1].
+      - A collision with no initial-state QCD splitting (e+ e-): [1, 2].
+        Every FKS sector then hands the real emission its momenta in its
+        own c.m., so the partonic c.m. is one well defined frame.
+      - A collision with one: the Born final state. FKS hands the real of
+        an initial-state sector its momenta in the c.m. of that sector's
+        underlying Born, and that differs between sectors by a boost along
+        z, so 'the frame the momenta come in' depends on the subtraction
+        partition (+9.5% on p p > w+{0} j [QCD] when only fks_b changes).
+        The real's own c.m. is no way out: it moves by a finite boost when
+        an initial-state parton goes collinear, so it is not infrared safe.
+        The rest frame of the Born final state is the partonic c.m. for
+        the Born, the virtual and every counterterm, and for the real it
+        is a function of its physical momenta alone.
+
+    unsafe_legs: the legs whose momentum changes by a finite amount in an
+    infrared limit, so that a frame containing them is not infrared safe
+    once real emission is computed:
+      - massless final-state legs charged under the perturbation (a jet for
+        [QCD]): a collinear splitting shares their momentum;
+      - initial-state legs of a collision charged under it (the partons of
+        p p for [QCD]): the real emission and the reduced Born carry
+        different momentum fractions even in the collinear limit.
+    Never the decaying particle of a 1 -> n process, whatever its charge:
+    FKS does not split it (fks_base.find_reals), and its momentum is the
+    total momentum in every configuration. Nor a beam that is not charged
+    under the perturbation (e+ e- with [QCD]). When cm_legs contains an
+    unsafe leg, me_frame = [1, 2] has no infrared-safe NLO definition.
+
+    splitting_types: the kinds of splitting the real emission was
+    generated with (proc_characteristics), 'QCD' and/or 'QED'.
+
+    All three are empty when no massive particle is polarised and no
+    spin-density matrix is asked for (output --density, density=True): the
+    matrix elements are then Lorentz invariant, and the frame does not
+    matter.
+    Legs of a multiparticle label count as coloured or massless if any of
+    its particles is, and as massive if all of them are. If only some
+    processes have an initial-state QCD splitting (a photon in the
+    proton), the Born final state is used for all: it is the partonic c.m.
+    of every Born too.
+    """
+    # what splits is what FKS generated splittings for (the run's
+    # splitting_types), not perturbation_couplings: with the mixed expansion
+    # e+ e- > t t~ [QCD] carries ['QCD', 'QED'] there
+    def splits(p):
+        """the particle radiates or splits under the perturbation"""
+        return ('QCD' in splitting_types and p.get('color') != 1) or \
+               ('QED' in splitting_types and (p.get('charge') != 0 or
+                                              p.get('pdg_code') == 22))
+
+    # the run_card default: one rule for LO and NLO, so that they agree
+    default_legs = banner_mod.default_me_frame_for_process(
+                        processes, density=density, radiates=splits)
+    default_legs = default_legs if isinstance(default_legs, list) else []
+
+    cm_legs = set()
+    cm_legs_isr = set()
+    unsafe_legs = set()
+    for proc in processes:
+        model = proc.get('model')
+        legs = proc.get('legs')
+        particles = []
+        for leg in legs:
+            ids = leg.get('ids') if 'ids' in leg else [leg.get('id')]
+            particles.append([model.get_particle(i) for i in ids])
+
+        if not density and not any(
+                leg.get('polarization') and
+                any(p.get('mass').lower() != 'zero' for p in parts)
+                for leg, parts in zip(legs, particles)):
+            continue
+
+        initial = [n for n, leg in enumerate(legs, 1) if not leg.get('state')]
+        final = [n for n, leg in enumerate(legs, 1) if leg.get('state')]
+        # [LOonly=...]: no real emission, so nothing to be infrared safe for
+        has_real = proc.get('NLO_mode') != 'LOonly'
+        initial_radiates = any(splits(p) for n in initial
+                               for p in particles[n - 1])
+
+        if len(initial) == 2 and has_real and initial_radiates:
+            cm_legs_isr.update(final)
+        else:
+            cm_legs.update(initial)
+
+        if has_real:
+            unsafe_legs.update(
+                n for n in final if any(splits(p) and
+                                        p.get('mass').lower() == 'zero'
+                                        for p in particles[n - 1]))
+            if len(initial) == 2:
+                unsafe_legs.update(n for n in initial
+                                   if any(splits(p) for p in particles[n - 1]))
+
+    return (sorted(cm_legs_isr or cm_legs), sorted(unsafe_legs),
+            default_legs)
+
+
 def sort_proc(process,pert = 'QCD'):
     """Given a process, this function returns the same process 
     but with sorted FKSLegs.
@@ -1019,6 +1478,42 @@ class FKSLeg(MG.Leg):
         keys += ['fks', 'color','charge', 'massless', 'spin','is_tagged','is_part','self_antipart',]
         return keys
 
+    def get_charge_for_pdg(self, physical_pdg, model):
+        """Return the scalar charge for one physical member of this FKS leg.
+
+        Merged particles can carry several charges.  Their tuple is structural
+        metadata only and must never be flattened to a representative value for
+        a QED kernel or charge-linked Born.  Numerical users name the signed
+        physical PDG explicitly; this method validates that it belongs to the
+        merged leg and then delegates charge conjugation to the physical model
+        particle.
+        """
+        leg_pdg = self.get('id')
+        merged = model.get('merged_particles')
+        members = merged.get(abs(leg_pdg))
+        if members:
+            same_orientation = ((leg_pdg > 0 and physical_pdg > 0) or
+                                (leg_pdg < 0 and physical_pdg < 0))
+            if abs(physical_pdg) not in members or not same_orientation:
+                raise FKSProcessError(
+                    'Physical PDG %s is not a member of merged FKS leg %s'
+                    % (physical_pdg, leg_pdg))
+        elif physical_pdg != leg_pdg:
+            raise FKSProcessError(
+                'Physical PDG %s does not match FKS leg %s'
+                % (physical_pdg, leg_pdg))
+
+        particle = model.get_particle(physical_pdg)
+        if particle is None:
+            raise FKSProcessError(
+                'Physical PDG %s is not present in the model' % physical_pdg)
+        charge = particle.get_charge()
+        if isinstance(charge, tuple):
+            raise FKSProcessError(
+                'Physical PDG %s still resolves to a merged charge %s'
+                % (physical_pdg, charge))
+        return charge
+
     
     def filter(self, name, value):
         """Filter for valid leg property values."""
@@ -1037,7 +1532,10 @@ class FKSLeg(MG.Leg):
                 raise self.PhysicsObjectError("%s is not a valid boolean for leg flag %s" % \
                                                                     (str(value), name))
         if name == 'charge':
-            if not isinstance(value, float):
-                raise self.PhysicsObjectError("%s is not a valid float for leg flag charge" \
-                    % str(value))                                                           
+            if not isinstance(value, (float, tuple)) or \
+                    isinstance(value, tuple) and \
+                    not all(isinstance(charge, float) for charge in value):
+                raise self.PhysicsObjectError(
+                    "%s is not a valid float or tuple of floats for leg flag charge"
+                    % str(value))
         return super(FKSLeg,self).filter(name, value)

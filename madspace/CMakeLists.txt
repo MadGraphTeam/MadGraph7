@@ -18,6 +18,25 @@ else()
     option(ENABLE_OPENBLAS "Build OpenBLAS from source (default: OFF on Apple, ON elsewhere)" ON)
 endif()
 
+# The largest compile units, runtime.cpp of each CPU variant with all kernels,
+# the runtimes of the GPU backends and the Python bindings (madspace.cpp), need
+# 3 to 4 GB each with gcc -O3. Ninja compiles their targets in a pool of their
+# own, with one job per 4.5 GB of memory by default, so that a machine like the
+# macOS runners of GitHub (3 cores, 7 GB) does not run three of them at once
+# and swap. Other generators ignore the pool.
+cmake_host_system_information(RESULT MADSPACE_MEMORY_MB QUERY TOTAL_PHYSICAL_MEMORY)
+math(EXPR MADSPACE_HEAVY_JOBS_DEFAULT "${MADSPACE_MEMORY_MB} / 4608")
+if(MADSPACE_HEAVY_JOBS_DEFAULT LESS 1)
+    set(MADSPACE_HEAVY_JOBS_DEFAULT 1)
+endif()
+set(
+    MADSPACE_HEAVY_COMPILE_JOBS ${MADSPACE_HEAVY_JOBS_DEFAULT}
+    CACHE STRING "Parallel compile jobs of the targets with the largest compile units"
+)
+set_property(
+    GLOBAL APPEND PROPERTY JOB_POOLS madspace_heavy=${MADSPACE_HEAVY_COMPILE_JOBS}
+)
+
 if(ENABLE_CUDA)
     if (NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
         set(CMAKE_CUDA_ARCHITECTURES "75;80;86;87;89;90;100;120")
@@ -210,6 +229,8 @@ add_library(
     src/driver/context.cpp
     src/driver/event_generator.cpp
     src/driver/channel_generator.cpp
+    src/driver/event_utils.cpp
+    src/driver/event_stream.cpp
     src/driver/generator_data.cpp
     src/driver/status_file.cpp
     src/driver/thread_pool.cpp
@@ -223,6 +244,7 @@ add_library(
     src/driver/event_histograms.cpp
     src/driver/madnis_training.cpp
     src/driver/random.cpp
+    src/driver/weighting_pipeline.cpp
     src/compgraphs/type.cpp
     src/compgraphs/function.cpp
     src/compgraphs/instruction.cpp
@@ -234,6 +256,7 @@ add_library(
     src/phasespace/two_particle.cpp
     src/phasespace/three_particle.cpp
     src/phasespace/luminosity.cpp
+    src/phasespace/beamstrahlung.cpp
     src/phasespace/topology.cpp
     src/phasespace/t_propagator_mapping.cpp
     src/phasespace/color_ordered_mapping.cpp
@@ -251,6 +274,7 @@ add_library(
     src/phasespace/vegas.cpp
     src/phasespace/mlp.cpp
     src/phasespace/flow.cpp
+    src/phasespace/discrete_flavor_levels.cpp
     src/phasespace/discrete_flow.cpp
     src/phasespace/discrete_sampler.cpp
     src/phasespace/channel_weights.cpp
@@ -258,8 +282,10 @@ add_library(
     src/phasespace/pdf.cpp
     src/phasespace/matrix_element.cpp
     src/phasespace/mlm_clustering.cpp
+    src/phasespace/merging_scale.cpp
     src/phasespace/cross_section.cpp
     src/phasespace/scale.cpp
+    src/phasespace/weighting_step.cpp
     include/madspace/util.hpp
     include/madspace/driver.hpp
     include/madspace/driver/adam_optimizer.hpp
@@ -279,6 +305,7 @@ add_library(
     include/madspace/driver/logger.hpp
     include/madspace/driver/madnis_training.hpp
     include/madspace/driver/random.hpp
+    include/madspace/driver/weighting_pipeline.hpp
     include/madspace/compgraphs.hpp
     include/madspace/compgraphs/type.hpp
     include/madspace/compgraphs/function.hpp
@@ -309,6 +336,7 @@ add_library(
     include/madspace/phasespace/vegas.hpp
     include/madspace/phasespace/mlp.hpp
     include/madspace/phasespace/flow.hpp
+    include/madspace/phasespace/discrete_flavor_levels.hpp
     include/madspace/phasespace/discrete_flow.hpp
     include/madspace/phasespace/discrete_sampler.hpp
     include/madspace/phasespace/channel_weights.hpp
@@ -316,8 +344,10 @@ add_library(
     include/madspace/phasespace/pdf.hpp
     include/madspace/phasespace/matrix_element.hpp
     include/madspace/phasespace/mlm_clustering.hpp
+    include/madspace/phasespace/merging_scale.hpp
     include/madspace/phasespace/cross_section.hpp
     include/madspace/phasespace/scale.hpp
+    include/madspace/phasespace/weighting_step.hpp
     include/madspace/mixmax/mixmax.hpp
     include/madspace/mixmax/mixmax_skip_N17.c
 )
@@ -392,6 +422,7 @@ if(COMPILE_CUDA)
         SHARED
         src/gpu/runtime.cu
         src/gpu/device.cu
+        src/gpu/gzip.cu
         src/gpu/kernel_definitions.cuh
         src/gpu/runtime.hpp
         src/gpu/tensor.cuh
@@ -403,10 +434,31 @@ if(COMPILE_CUDA)
         ${KERNEL_SRC}
     )
     target_include_directories(madspace_cuda PUBLIC include)
+    set_property(TARGET madspace_cuda PROPERTY JOB_POOL_COMPILE madspace_heavy)
     target_include_directories(madspace_cuda PRIVATE ${MADSPACE_GENERATED_DIR}/gpu)
     set_property(TARGET madspace_cuda PROPERTY CUDA_STANDARD 20)
     target_link_libraries(madspace_cuda PRIVATE madspace)
     target_link_libraries(madspace_cuda PRIVATE CUDA::cublas)
+    # Optional GPU gzip of the LHE output (src/gpu/gpucomp.cuh), nvCOMP 5 or 6 found via
+    # nvcomp_ROOT. One call per major: nvCOMP's SameMajorVersion check rejects a range.
+    # Its config caches these dirs, stale once nvcomp_ROOT points at another install.
+    unset(nvcomp_INCLUDE_DIR CACHE)
+    unset(nvcomp_LIBRARY_DIR CACHE)
+    unset(nvcomp_BINARY_DIR CACHE)
+    foreach(nvcomp_major 6 5)
+        find_package(nvcomp ${nvcomp_major} CONFIG QUIET)
+        if(nvcomp_FOUND)
+            break()
+        endif()
+    endforeach()
+    if(nvcomp_FOUND)
+        message(STATUS "nvCOMP ${nvcomp_VERSION} found: GPU gzip of LHE output enabled")
+        target_compile_definitions(madspace_cuda PRIVATE MADSPACE_GPUCOMP)
+        target_link_libraries(madspace_cuda PRIVATE nvcomp::nvcomp)
+        set_property(TARGET madspace_cuda PROPERTY INSTALL_RPATH_USE_LINK_PATH TRUE)
+        # USE_LINK_PATH skips dirs inside the project, like madspace/install of --nvcomp.
+        set_property(TARGET madspace_cuda APPEND PROPERTY INSTALL_RPATH "${nvcomp_LIBRARY_DIR}")
+    endif()
     install(TARGETS madspace_cuda DESTINATION madspace/lib)
 endif()
 
@@ -416,6 +468,7 @@ if(COMPILE_HIP)
         SHARED
         src/gpu/runtime.hip
         src/gpu/device.hip
+        src/gpu/gzip.hip
         src/gpu/kernel_definitions.cuh
         src/gpu/runtime.hpp
         src/gpu/tensor.cuh
@@ -427,6 +480,7 @@ if(COMPILE_HIP)
         ${KERNEL_SRC}
     )
     target_include_directories(madspace_hip PUBLIC include)
+    set_property(TARGET madspace_hip PROPERTY JOB_POOL_COMPILE madspace_heavy)
     target_include_directories(madspace_hip PRIVATE ${MADSPACE_GENERATED_DIR}/gpu)
     set_property(TARGET madspace_hip PROPERTY HIP_STANDARD 20)
     set_property(TARGET madspace_hip PROPERTY HIP_EXTENSIONS OFF)
@@ -435,6 +489,8 @@ if(COMPILE_HIP)
     target_link_libraries(madspace_hip PRIVATE roc::rocblas)
     target_link_libraries(madspace_hip PRIVATE roc::rocthrust)
     target_link_libraries(madspace_hip PRIVATE hip::hipcub)
+    # No MADSPACE_GPUCOMP: hipCOMP only decompresses gzip, so LHE output is gzipped on
+    # the CPU. Once it compresses, map it in src/gpu/gpucomp.cuh and enable it like CUDA.
     install(TARGETS madspace_hip DESTINATION madspace/lib)
 endif()
 
@@ -493,6 +549,7 @@ foreach(
         ${KERNEL_SRC}
     )
     target_include_directories(${cpu_target} PUBLIC include)
+    set_property(TARGET ${cpu_target} PROPERTY JOB_POOL_COMPILE madspace_heavy)
     target_include_directories(${cpu_target} PRIVATE ${MADSPACE_GENERATED_DIR}/cpu)
     target_compile_features(${cpu_target} PUBLIC cxx_std_20)
     target_link_libraries(${cpu_target} PRIVATE madspace::blas)
@@ -564,6 +621,7 @@ python_add_library(
     WITH_SOABI
 )
 target_include_directories(_madspace_py PRIVATE ${MADSPACE_GENERATED_DIR}/python)
+set_property(TARGET _madspace_py PROPERTY JOB_POOL_COMPILE madspace_heavy)
 target_link_libraries(_madspace_py PRIVATE pybind11::headers)
 target_link_libraries(_madspace_py PUBLIC madspace)
 install(TARGETS _madspace_py DESTINATION madspace)
@@ -578,8 +636,8 @@ install(TARGETS _madspace_py DESTINATION madspace)
 if(ENABLE_DOCS)
     set(MADSPACE_PYI_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated_pyi)
 
-    # Runs whenever _madspace_py is relinked, i.e. whenever madspace.cpp or,
-    # transitively (via instruction_set.hpp), instruction_set.yaml change. Imports
+    # Runs whenever _madspace_py is relinked, e.g. when a binding source, the
+    # generated instruction_set.hpp or docstrings.hpp change. Imports
     # the freshly built extension from an isolated staging copy of the madspace
     # package (see generate_pyi.py) so pybind11-stubgen can introspect it.
     add_custom_command(

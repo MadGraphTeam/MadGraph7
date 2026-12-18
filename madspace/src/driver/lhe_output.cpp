@@ -1,10 +1,15 @@
 #include "madspace/driver/lhe_output.hpp"
+#include "madspace/driver/logger.hpp"
 
 #include "madspace/util.hpp"
 
 #include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <concepts>
 #include <cstdio>
 #include <span>
+#include <stdexcept>
 
 using namespace madspace;
 using json = nlohmann::json;
@@ -104,116 +109,289 @@ std::tuple<int, int> compute_decay_color(
     }
 }
 
+// to_chars through a stack buffer; each method writes the bytes of the std::format
+// spec it names. std::format re-parsed its specs per call, most of LHE writing.
+class LHEWriter {
+public:
+    explicit LHEWriter(std::string& out) : _out(out) {}
+    LHEWriter(const LHEWriter&) = delete;
+    LHEWriter& operator=(const LHEWriter&) = delete;
+
+    LHEWriter& text(std::string_view text) {
+        if (text.size() > free_space()) {
+            flush();
+        }
+        if (text.size() > free_space()) {
+            _out.append(text);
+            return *this;
+        }
+        _pos = std::copy(text.begin(), text.end(), _pos);
+        return *this;
+    }
+
+    /// `{:W}`
+    template <std::integral T>
+    LHEWriter& integer(T value, int width = 0) {
+        return field(width, [=](char* first, char* last) {
+            return std::to_chars(first, last, value);
+        });
+    }
+
+    /// `{:W.Pe}`
+    LHEWriter& scientific(double value, int precision, int width = 0) {
+        return floating(value, std::chars_format::scientific, precision, false, width);
+    }
+
+    /// `{:+W.Pe}`
+    LHEWriter& signed_scientific(double value, int precision, int width = 0) {
+        return floating(value, std::chars_format::scientific, precision, true, width);
+    }
+
+    /// `{:.Pg}`
+    LHEWriter& general(double value, int precision) {
+        return floating(value, std::chars_format::general, precision, false, 0);
+    }
+
+    /// `{:.Pf}`
+    LHEWriter& fixed(double value, int precision) {
+        return floating(value, std::chars_format::fixed, precision, false, 0);
+    }
+
+    void flush() {
+        _out.append(_buffer.data(), _pos);
+        _pos = _buffer.data();
+    }
+
+private:
+    // Longest field: {:.5f} of DBL_MAX, 316 chars.
+    static constexpr std::size_t max_field = 400;
+
+    std::size_t free_space() const {
+        return static_cast<std::size_t>(_buffer.data() + _buffer.size() - _pos);
+    }
+
+    LHEWriter& floating(
+        double value,
+        std::chars_format format,
+        int precision,
+        bool explicit_plus,
+        int width
+    ) {
+        return field(width, [=](char* first, char* last) -> std::to_chars_result {
+            // signbit, not >= 0: -0.0 and -nan keep their minus
+            if (std::signbit(value)) {
+                *first++ = '-';
+            } else if (explicit_plus) {
+                *first++ = '+';
+            }
+            // libc++ to_chars writes -nan(ind), std::format writes nan
+            if (!std::isfinite(value)) {
+                std::string_view word = std::isnan(value) ? "nan" : "inf";
+                return {std::copy(word.begin(), word.end(), first), std::errc{}};
+            }
+            return std::to_chars(first, last, std::abs(value), format, precision);
+        });
+    }
+
+    template <typename ToChars>
+    LHEWriter& field(int width, ToChars to_chars) {
+        if (free_space() < max_field) {
+            flush();
+        }
+        auto [end, error] = to_chars(_pos, _pos + max_field);
+        if (error != std::errc{}) {
+            throw std::logic_error("LHE field exceeds writer buffer");
+        }
+        // Numbers align right, sign included in the width, never truncated.
+        auto length = end - _pos;
+        if (length < width) {
+            std::copy_backward(_pos, end, _pos + width);
+            std::fill(_pos, _pos + (width - length), ' ');
+            end = _pos + width;
+        }
+        _pos = end;
+        return *this;
+    }
+
+    std::string& _out;
+    std::array<char, 4096> _buffer;
+    char* _pos = _buffer.data();
+};
+
 } // namespace
 
 void LHEEvent::format_to(std::string& buffer) const {
-    auto insert_iter = std::back_inserter(buffer);
-    std::format_to(
-        insert_iter,
-        "<event>\n{:4} {:4} {:+.10e} {:.10e} {:.10e} {:.10e}\n",
-        particles.size(),
-        process_id,
-        weight,
-        scale,
-        alpha_qed,
-        alpha_qcd
-    );
-    for (auto particle : particles) {
-        std::format_to(
-            insert_iter,
-            "{:4} {:4} {:4} {:4} {:4} {:4} {:+.16e} {:+.16e} {:+.16e} {:.16e} {:.16e} "
-            "{:.4e} {:+.4e}\n",
-            particle.pdg_id,
-            particle.status_code,
-            particle.mother1,
-            particle.mother2,
-            particle.color,
-            particle.anti_color,
-            particle.px,
-            particle.py,
-            particle.pz,
-            particle.energy,
-            particle.mass,
-            particle.lifetime,
-            particle.spin
-        );
+    LHEWriter out(buffer);
+    out.text("<event>\n")
+        .integer(particles.size(), 4)
+        .text(" ")
+        .integer(process_id, 4)
+        .text(" ")
+        .signed_scientific(weight, 10)
+        .text(" ")
+        .scientific(scale, 10)
+        .text(" ")
+        .scientific(alpha_qed, 10)
+        .text(" ")
+        .scientific(alpha_qcd, 10)
+        .text("\n");
+    for (auto& particle : particles) {
+        for (int value :
+             {particle.pdg_id,
+              particle.status_code,
+              particle.mother1,
+              particle.mother2,
+              particle.color,
+              particle.anti_color}) {
+            out.integer(value, 4).text(" ");
+        }
+        out.signed_scientific(particle.px, 16)
+            .text(" ")
+            .signed_scientific(particle.py, 16)
+            .text(" ")
+            .signed_scientific(particle.pz, 16)
+            .text(" ")
+            .scientific(particle.energy, 16)
+            .text(" ")
+            .scientific(particle.mass, 16)
+            .text(" ")
+            .scientific(particle.lifetime, 4)
+            .text(" ")
+            .signed_scientific(particle.spin, 4)
+            .text("\n");
     }
     if (has_cluster_scales || has_scales) {
-        std::format_to(insert_iter, "<scales");
+        out.text("<scales");
     }
     if (has_scales) {
-        std::format_to(
-            insert_iter,
-            " mur=\"{:.6g}\" muf=\"{:.6g}\" muf1=\"{:.6g}\" muf2=\"{:.6g}\"",
-            mu_r,
-            std::max(mu_f1, mu_f2),
-            mu_f1,
-            mu_f2
-        );
+        out.text(" mur=\"")
+            .general(mu_r, 6)
+            .text("\" muf=\"")
+            .general(std::max(mu_f1, mu_f2), 6)
+            .text("\" muf1=\"")
+            .general(mu_f1, 6)
+            .text("\" muf2=\"")
+            .general(mu_f2, 6)
+            .text("\"");
     }
     if (has_cluster_scales) {
         for (std::size_t i = 1; auto& particle : particles) {
             if (particle.status_code == 1) {
-                std::format_to(
-                    insert_iter, " pt_clust_{}=\"{:.5f}\"", i, particle.cluster_scale
-                );
+                out.text(" pt_clust_")
+                    .integer(i)
+                    .text("=\"")
+                    .fixed(particle.cluster_scale, 5)
+                    .text("\"");
             }
             ++i;
         }
     }
     if (has_cluster_scales || has_scales) {
-        std::format_to(insert_iter, "></scales>\n");
+        out.text("></scales>\n");
     }
     if (lo_info && lo_info->qcd_power >= 0 && lo_info->has_beam1 &&
         lo_info->has_beam2) {
-        // as madevent's unwgt.f writes it: the alpha_s power left at mu_R and
-        // the vertex scales, then per beam n, the n pdgs, x and scales
+        // madevent's unwgt.f layout: alpha_s power at mu_R, vertex scales, then
+        // per beam the n pdgs, x values and scales
         int n_vertices = static_cast<int>(lo_info->asrwt.size());
-        std::format_to(
-            insert_iter,
-            "<mgrwt>\n<rscale> {} {:.8e}</rscale>\n<asrwt> {}",
-            lo_info->qcd_power - n_vertices,
-            lo_info->ren_scale,
-            n_vertices
-        );
+        out.text("<mgrwt>\n<rscale> ")
+            .integer(lo_info->qcd_power - n_vertices)
+            .text(" ")
+            .scientific(lo_info->ren_scale, 8)
+            .text("</rscale>\n<asrwt> ")
+            .integer(n_vertices);
         for (double scale : lo_info->asrwt) {
-            std::format_to(insert_iter, " {:.8e}", scale);
+            out.text(" ").scientific(scale, 8);
         }
-        buffer += "</asrwt>\n";
+        out.text("</asrwt>\n");
         std::array<int, 2> pdg{lo_info->pdg1, lo_info->pdg2};
         std::array<double, 2> x{lo_info->x1, lo_info->x2};
         std::array<double, 2> q{lo_info->fact_scale1, lo_info->fact_scale2};
         for (std::size_t b = 0; b < 2; ++b) {
             bool ladder = !lo_info->ladder_pdgs[b].empty();
             std::size_t n = ladder ? lo_info->ladder_pdgs[b].size() : 1;
-            std::format_to(insert_iter, "<pdfrwt beam=\"{}\"> {}", b + 1, n);
+            out.text("<pdfrwt beam=\"").integer(b + 1).text("\"> ").integer(n);
             for (std::size_t e = 0; e < n; ++e) {
-                std::format_to(
-                    insert_iter, " {}", ladder ? lo_info->ladder_pdgs[b][e] : pdg[b]
-                );
+                out.text(" ").integer(ladder ? lo_info->ladder_pdgs[b][e] : pdg[b]);
             }
             for (std::size_t e = 0; e < n; ++e) {
-                std::format_to(
-                    insert_iter, " {:.8e}", ladder ? lo_info->ladder_x[b][e] : x[b]
-                );
+                out.text(" ").scientific(ladder ? lo_info->ladder_x[b][e] : x[b], 8);
             }
             for (std::size_t e = 0; e < n; ++e) {
-                std::format_to(
-                    insert_iter, " {:.8e}", ladder ? lo_info->ladder_q[b][e] : q[b]
-                );
+                out.text(" ").scientific(ladder ? lo_info->ladder_q[b][e] : q[b], 8);
             }
-            buffer += "</pdfrwt>\n";
+            out.text("</pdfrwt>\n");
         }
-        buffer += "<totfact> 1.0</totfact>\n</mgrwt>\n";
+        out.text("<totfact> 1.0</totfact>\n</mgrwt>\n");
     }
     if (!rwgt.empty()) {
-        buffer += "<rwgt>\n";
+        out.text("<rwgt>\n");
         for (auto [id, value] : zip(rwgt_ids, rwgt)) {
-            std::format_to(insert_iter, "<wgt id='{}'> {:+13.7e} </wgt>\n", id, value);
+            out.text("<wgt id='")
+                .integer(id)
+                .text("'> ")
+                .signed_scientific(value, 7, 13)
+                .text(" </wgt>\n");
         }
-        buffer += "</rwgt>\n";
+        out.text("</rwgt>\n");
     }
-    buffer += "</event>\n";
+    if (beamstrahlung) {
+        // Same element MadEvent writes (rw_events.f). The readers are
+        // format-tolerant -- lhe_parser splits on whitespace, mg5amc_bstrahl
+        // streams two doubles -- so this does not reproduce Fortran's E
+        // format exactly, only the element and its two values.
+        out.text("<beamstrahlung>")
+            .scientific(beamstrahlung->first, 14, 22)
+            .scientific(beamstrahlung->second, 14, 22)
+            .text(" </beamstrahlung>\n");
+    }
+    out.text("</event>\n");
+    out.flush();
+}
+
+void madspace::apply_mlm_hardest_shower_scale(
+    LHEEvent& event, double collider_energy, int max_jet_flavor
+) {
+    if (!event.has_cluster_scales) {
+        return;
+    }
+    auto is_light_parton = [&](int pdg_id) {
+        int id = std::abs(pdg_id);
+        return id == 21 || (id >= 1 && id <= max_jet_flavor);
+    };
+    // the clustering writes exactly the collider energy; leave room for rounding
+    double flag = 0.999 * collider_energy;
+    // the particles that are not light partons carry the core-process scale
+    // (or the collider energy, without a core scale), so it enters the maximum
+    // through them
+    double hardest = event.scale;
+    for (auto& particle : event.particles) {
+        if (particle.status_code == LHEParticle::status_outgoing &&
+            particle.cluster_scale < flag) {
+            hardest = std::max(hardest, particle.cluster_scale);
+        }
+    }
+    for (auto& particle : event.particles) {
+        if (particle.status_code == LHEParticle::status_outgoing &&
+            !is_light_parton(particle.pdg_id)) {
+            particle.cluster_scale = hardest;
+        }
+    }
+}
+
+void madspace::apply_mlm_collider_shower_scale(
+    LHEEvent& event, double collider_energy, int max_jet_flavor
+) {
+    if (!event.has_cluster_scales) {
+        return;
+    }
+    for (auto& particle : event.particles) {
+        int id = std::abs(particle.pdg_id);
+        bool light = id == 21 || (id >= 1 && id <= max_jet_flavor);
+        if (particle.status_code == LHEParticle::status_outgoing && !light) {
+            particle.cluster_scale = collider_energy;
+        }
+    }
 }
 
 std::size_t LHECompleter::append_helicities(const SubprocArgs& args) {
@@ -240,11 +418,46 @@ LHECompleter::append_colors(const SubprocArgs& args, std::size_t particle_count)
 }
 
 void LHECompleter::append_pdg_ids(const SubprocArgs& args, std::size_t particle_count) {
-    for (auto& pdg_id_options : args.pdg_ids) {
+    if (args.pdg_id_weights.size() != 0 &&
+        args.pdg_id_weights.size() != args.pdg_ids.size()) {
+        throw std::invalid_argument("Need PDG-id option weights for every flavor");
+    }
+    for (std::size_t flavor = 0; auto& pdg_id_options : args.pdg_ids) {
         if (pdg_id_options.size() == 0) {
             throw std::invalid_argument(
                 "Must provide at least one option per flavor index"
             );
+        }
+        std::span<const double> weights;
+        if (args.pdg_id_weights.size() != 0) {
+            weights = args.pdg_id_weights.at(flavor);
+        }
+        ++flavor;
+        if (weights.size() != 0) {
+            if (weights.size() != pdg_id_options.size()) {
+                throw std::invalid_argument("Need one weight per PDG-id option");
+            }
+            double total = 0.;
+            for (double weight : weights) {
+                if (!(weight > 0.) || !std::isfinite(weight)) {
+                    throw std::invalid_argument(
+                        "PDG-id option weights must be positive and finite"
+                    );
+                }
+                total += weight;
+            }
+            // equal weights keep the uniform draw
+            if (std::any_of(weights.begin(), weights.end(), [&](double weight) {
+                    return weight != weights[0];
+                })) {
+                _pdg_id_weight_offsets[_pdg_id_and_count.size()] =
+                    _pdg_id_cumulative.size();
+                double sum = 0.;
+                for (double weight : weights) {
+                    sum += weight;
+                    _pdg_id_cumulative.push_back(sum / total);
+                }
+            }
         }
         _pdg_id_and_count.push_back({_pdg_ids.size(), pdg_id_options.size()});
         for (auto& pdg_ids : pdg_id_options) {
@@ -289,16 +502,14 @@ void LHECompleter::init_propagator_data(
     resonant_prop_indices.clear();
     resonant_prop_indices.resize(decay_count, -1);
 
-    // permutation maps external leg -> topology slot; invert it here, since
-    // using it directly mismatches whenever it isn't self-inverse.
+    // permutation maps external leg -> topology slot, so invert it
     std::vector<std::size_t> inv_permutation(permutation.size());
     for (std::size_t leg = 0; leg < permutation.size(); ++leg) {
         inv_permutation.at(permutation.at(leg)) = leg;
     }
 
-    // The permutation runs over all external legs, incoming first, so the
-    // outgoing ones start at the incoming count -- 2 for a collision, 1 for a
-    // decay. Getting this wrong silently reads another particle's color flow.
+    // the permutation runs over all external legs, so outgoing ones start after
+    // the incoming ones
     for (auto [index, mass, perm_index] :
          zip(topo.outgoing_indices(),
              topo.outgoing_masses(),
@@ -327,12 +538,8 @@ void LHECompleter::find_resonant_propagators(
     std::vector<std::tuple<int, int>>& prop_colors,
     std::vector<int>& resonant_prop_indices
 ) {
-    // For each decay, the propagators hanging below it with no propagator in
-    // between. A decay that never becomes a propagator is not written to the
-    // LHE, so what sits under it belongs to the nearest ancestor that is: its
-    // mask passes straight through. Without this a resonance separated from
-    // its parent resonance by a plain internal line keeps mother (1,2) -- the
-    // W of a q q~ > Z > l l(-> l W) diagram, say.
+    // For each decay, the mask of propagators below it with none in between. A
+    // decay that is not a propagator passes its children's mask on to its parent.
     std::vector<int> subtree_prop_masks(topo.decays().size(), 0);
 
     // Pass 1: resonance status from mass/width alone, no color involved.
@@ -373,13 +580,11 @@ void LHECompleter::find_resonant_propagators(
     }
 
     if (_propagators.size() == prop_offset) {
-        // Nothing resonant: no color is needed, and skipping it sidesteps
-        // color flows that never get validated for non-resonant parts.
+        // nothing resonant, so no color is needed
         return;
     }
 
-    // Pass 2: a decay needs its color computed only if it (or something
-    // further down its own decay chain) is resonant.
+    // Pass 2: a decay needs its color only if it or a decay above it is resonant.
     std::vector<bool> needed(topo.decays().size(), false);
     for (auto& decay : topo.decays()) {
         if (decay.child_indices.size() == 0) {
@@ -401,8 +606,7 @@ void LHECompleter::find_resonant_propagators(
             continue;
         }
 
-        // Prefer this diagram's own pdg (merge_same_topologies can share a
-        // topology across diagrams with different particles per slot).
+        // prefer this diagram's own pdg, as topologies can be shared between diagrams
         int propagator_pdg = decay.pdg_id;
         if (decay.flat_propagator_index != Topology::no_propagator &&
             decay.flat_propagator_index < propagator_pdgs.size()) {
@@ -579,7 +783,10 @@ void LHECompleter::complete_event_data(
     if (event.particles.size() != subproc_data.particle_count) {
         throw std::runtime_error("Invalid particle number for subprocess");
     }
-    if (diagram_index < 0 || diagram_index >= subproc_data.diagram_count) {
+    // a subprocess without diagrams has no propagators to insert
+    bool has_diagrams = subproc_data.diagram_count > 0;
+    if (has_diagrams ? diagram_index < 0 || diagram_index >= subproc_data.diagram_count
+                     : diagram_index != -1) {
         throw std::runtime_error("Diagram index out of range");
     }
     if (color_index < 0 || color_index >= subproc_data.color_count) {
@@ -594,11 +801,7 @@ void LHECompleter::complete_event_data(
 
     event.process_id = subproc_data.process_id;
 
-    // Number of leading entries in the event record that are initial state:
-    // 2 for a collision, 1 for a decay. Everything that indexes past the
-    // initial state -- where resonances get inserted, what the outgoing
-    // particles' mothers are, how far the momentum masks are shifted -- is
-    // offset by this rather than by a hard-coded 2.
+    // number of initial-state entries: 2 for a collision, 1 for a decay
     const std::size_t n_in = subproc_data.incoming_count;
 
     std::size_t color_offset =
@@ -607,9 +810,20 @@ void LHECompleter::complete_event_data(
         subproc_data.helicity_offset + subproc_data.particle_count * helicity_index;
     std::size_t mass_offset = subproc_data.mass_offset;
 
-    auto [pdg_index, pdg_count] =
-        _pdg_id_and_count.at(subproc_data.pdg_id_offset + flavor_index);
-    std::size_t pdg_random = rand_gen.generate_int(pdg_count);
+    std::size_t flavor_slot = subproc_data.pdg_id_offset + flavor_index;
+    auto [pdg_index, pdg_count] = _pdg_id_and_count.at(flavor_slot);
+    std::size_t pdg_random;
+    if (auto weights = _pdg_id_weight_offsets.find(flavor_slot);
+        weights != _pdg_id_weight_offsets.end()) {
+        auto begin = _pdg_id_cumulative.begin() + weights->second;
+        pdg_random = std::min<std::size_t>(
+            std::upper_bound(begin, begin + pdg_count, rand_gen.generate_double()) -
+                begin,
+            pdg_count - 1
+        );
+    } else {
+        pdg_random = rand_gen.generate_int(pdg_count);
+    }
     std::size_t pdg_offset = pdg_index + subproc_data.particle_count * pdg_random;
 
     for (std::size_t particle_index = 0; auto& particle : event.particles) {
@@ -623,8 +837,7 @@ void LHECompleter::complete_event_data(
         } else {
             particle.status_code = 1;
             particle.mother1 = 1;
-            // A decay has a single mother, which LHE spells as
-            // mother1 == mother2 rather than a (1, 2) range.
+            // a decay has a single mother: mother1 == mother2
             particle.mother2 = static_cast<int>(n_in);
         }
         particle.mass = _masses.at(mass_offset + particle_index);
@@ -633,13 +846,14 @@ void LHECompleter::complete_event_data(
         ++particle_index;
     }
 
-    // The flavor tables list the incoming legs in leg order, and a mirrored
-    // event has them the other way round on the beams. LHE wants particle 1 to
-    // come from beam 1, moving along +z.
+    // LHE wants particle 1 to come from beam 1, moving along +z
     if (n_in == 2 && event.particles.at(0).pz < 0.) {
         std::swap(event.particles.at(0), event.particles.at(1));
     }
 
+    if (!has_diagrams) {
+        return;
+    }
     auto find_propagators = _propagator_index_and_count.find(
         cantor_pairing(subprocess_index, diagram_index, color_index)
     );
@@ -671,11 +885,7 @@ void LHECompleter::complete_event_data(
             momentum_mask >>= 1;
         }
         double m2 = e * e - px * px - py * py - pz * pz;
-        // Once bw_cutoff exceeds mass/width the window reaches below zero,
-        // where there is no invariant mass left to exclude. Squaring a
-        // negative m_min would instead turn it into a large positive floor and
-        // reject nearly everything, so a wider window would write *fewer*
-        // resonances than a narrow one.
+        // clamp m_min at zero so that a negative lower edge is not squared
         double m_min = std::max(0., propagator.mass - _bw_cutoff * propagator.width);
         double m_max = propagator.mass + _bw_cutoff * propagator.width;
         if (m2 > m_min * m_min && m2 < m_max * m_max) {
@@ -702,12 +912,8 @@ void LHECompleter::complete_event_data(
     event.particles.insert(
         event.particles.begin() + n_in, new_particles.rbegin(), new_particles.rend()
     );
-    // Where each propagator ended up among the ones this event actually wrote,
-    // which is the order they were just inserted in: outermost first. Only the
-    // propagators inside resonant_prop_mask have a row, and child_prop_mask
-    // names them by prop_index, so the two orders have to be related
-    // explicitly -- counting set mask bits instead lands on the wrong row as
-    // soon as a propagator in between is resonant without being a child.
+    // Row of each written resonance (outermost first), indexed by prop_index, as
+    // child_prop_mask refers to propagators by prop_index.
     std::vector<int> res_index_of_prop(prop_count, -1);
     for (std::size_t prop_index = prop_count, next_res_index = 0; prop_index-- > 0;) {
         if (resonant_prop_mask & (1 << prop_index)) {
@@ -724,8 +930,7 @@ void LHECompleter::complete_event_data(
          )) {
         --prop_index;
         if (resonant_prop_mask & (1 << prop_index)) {
-            // Descend through the propagators this event left off shell: they
-            // have no row of their own, so their children attach here.
+            // descend through propagators not written for this event
             int pending_prop_mask = propagator.child_prop_mask;
             while (pending_prop_mask != 0) {
                 int child_prop_index = 0;
@@ -788,6 +993,8 @@ void madspace::to_json(nlohmann::json& j, const LHECompleter& lhe_completer) {
         {"helicities", lhe_completer._helicities},
         {"pdg_id_and_count", lhe_completer._pdg_id_and_count},
         {"pdg_ids", lhe_completer._pdg_ids},
+        {"pdg_id_weight_offsets", lhe_completer._pdg_id_weight_offsets},
+        {"pdg_id_cumulative", lhe_completer._pdg_id_cumulative},
         {"propagator_index_and_count", propagator_index_and_count},
         {"propagators", lhe_completer._propagators},
         {"propagator_colors", lhe_completer._propagator_colors},
@@ -806,6 +1013,12 @@ void madspace::from_json(const nlohmann::json& j, LHECompleter& lhe_completer) {
     lhe_completer._pdg_id_and_count =
         j.at("pdg_id_and_count").get<std::vector<std::array<std::size_t, 2>>>();
     lhe_completer._pdg_ids = j.at("pdg_ids").get<std::vector<int>>();
+    // absent from completers saved before weighted options: all uniform
+    lhe_completer._pdg_id_weight_offsets = j.value(
+        "pdg_id_weight_offsets", std::unordered_map<std::size_t, std::size_t>{}
+    );
+    lhe_completer._pdg_id_cumulative =
+        j.value("pdg_id_cumulative", std::vector<double>{});
     lhe_completer._propagator_index_and_count = {};
     for (auto& item : j.at("propagator_index_and_count")) {
         lhe_completer._propagator_index_and_count[item.at(0).get<std::size_t>()] =
@@ -851,8 +1064,7 @@ void madspace::from_json(
         .flavor_count = j.at(7).get<std::size_t>(),
         .diagram_count = j.at(8).get<std::size_t>(),
         .helicity_count = j.at(9).get<std::size_t>(),
-        // Gridpacks written before decays were supported carry no entry here
-        // and are always collisions.
+        // older files have no entry here and are collisions
         .incoming_count = j.size() > 10 ? j.at(10).get<std::size_t>() : 2,
     };
 }
@@ -881,46 +1093,136 @@ void madspace::from_json(
     };
 }
 
-LHEFileWriter::LHEFileWriter(const std::string& file_name, const LHEMeta& meta) :
-    _file_stream(file_name) {
-    _file_stream << "<LesHouchesEvents version=\"3.0\">\n<header>\n";
-    for (auto [name, content, escape_content] : meta.headers) {
-        _file_stream
-            << (escape_content
-                    ? std::format("<{0}>\n<![CDATA[\n{1}\n]]>\n</{0}>\n", name, content)
-                    : std::format("<{0}>\n{1}\n</{0}>\n", name, content));
+LHEFileWriter::LHEFileWriter(
+    const std::string& file_name,
+    const LHEMeta& meta,
+    DevicePtr gzip_device,
+    int gzip_algorithm
+) {
+    if (gzip_device != nullptr) {
+        _compressor = gzip_device->gzip_compressor(gzip_algorithm);
+        if (!_compressor) {
+            throw std::invalid_argument(
+                "gzip_device has no gzip compressor (madspace built without GPU gzip?)"
+            );
+        }
     }
-    _file_stream << std::format(
-        "</header>\n<init>\n{} {} {:.10e} {:.10e} {} {} {} {} {} {}\n",
-        meta.beam1_pdg_id,
-        meta.beam2_pdg_id,
-        meta.beam1_energy,
-        meta.beam2_energy,
-        meta.beam1_pdf_authors,
-        meta.beam2_pdf_authors,
-        meta.beam1_pdf_id,
-        meta.beam2_pdf_id,
-        meta.weight_mode,
-        meta.processes.size()
-    );
-    for (auto process : meta.processes) {
-        _file_stream << std::format(
-            "{:.10e} {:.10e} {:.10e} {}\n",
-            process.cross_section,
-            process.cross_section_error,
-            process.max_weight,
-            process.process_id
+    _file_stream.open(file_name, std::ios::binary);
+    if (!_file_stream) {
+        throw std::runtime_error(
+            std::format("Could not open {} for writing", file_name)
         );
     }
-    _file_stream << "</init>\n";
+    emit("<LesHouchesEvents version=\"3.0\">\n<header>\n");
+    for (auto [name, content, escape_content] : meta.headers) {
+        emit(
+            escape_content
+                ? std::format("<{0}>\n<![CDATA[\n{1}\n]]>\n</{0}>\n", name, content)
+                : std::format("<{0}>\n{1}\n</{0}>\n", name, content)
+        );
+    }
+    emit(
+        std::format(
+            "</header>\n<init>\n{} {} {:.10e} {:.10e} {} {} {} {} {} {}\n",
+            meta.beam1_pdg_id,
+            meta.beam2_pdg_id,
+            meta.beam1_energy,
+            meta.beam2_energy,
+            meta.beam1_pdf_authors,
+            meta.beam2_pdf_authors,
+            meta.beam1_pdf_id,
+            meta.beam2_pdf_id,
+            meta.weight_mode,
+            meta.processes.size()
+        )
+    );
+    for (auto process : meta.processes) {
+        emit(
+            std::format(
+                "{:.10e} {:.10e} {:.10e} {}\n",
+                process.cross_section,
+                process.cross_section_error,
+                process.max_weight,
+                process.process_id
+            )
+        );
+    }
+    emit("</init>\n");
 }
 
 void LHEFileWriter::write(const LHEEvent& event) {
     std::string buffer;
     event.format_to(buffer);
-    _file_stream << buffer;
+    emit(buffer);
 }
 
-void LHEFileWriter::write_string(const std::string& str) { _file_stream << str; }
+void LHEFileWriter::write_string(const std::string& str) { emit(str); }
 
-LHEFileWriter::~LHEFileWriter() { _file_stream << "</LesHouchesEvents>\n"; }
+void LHEFileWriter::close() {
+    if (!_file_stream.is_open()) {
+        return;
+    }
+    emit("</LesHouchesEvents>\n");
+    if (_compressor) {
+        start_compression();
+        write_compressed();
+    }
+    _file_stream.close();
+    if (!_file_stream) {
+        throw std::runtime_error("Writing the LHE file failed");
+    }
+}
+
+LHEFileWriter::~LHEFileWriter() {
+    try {
+        close();
+    } catch (const std::exception& e) {
+        Logger::error(std::format("Closing the LHE file failed: {}", e.what()));
+    }
+}
+
+void LHEFileWriter::emit(std::string_view text) {
+    if (!_compressor) {
+        _file_stream << text;
+        return;
+    }
+    // Fixed-size blocks: compressor buffers are allocated once, whatever the batch.
+    while (!text.empty()) {
+        std::size_t take =
+            std::min(text.size(), compress_flush_bytes - _pending.size());
+        _pending.append(text.substr(0, take));
+        text.remove_prefix(take);
+        if (_pending.size() == compress_flush_bytes) {
+            start_compression();
+        }
+    }
+}
+
+void LHEFileWriter::start_compression() {
+    write_compressed();
+    std::swap(_pending, _in_flight);
+    _pending.clear();
+    try {
+        _compression = std::async(std::launch::async, [this] {
+            _compressed.clear();
+            _compressor->compress(_in_flight, _compressed);
+        });
+    } catch (...) {
+        _file_stream.close();
+        throw;
+    }
+}
+
+void LHEFileWriter::write_compressed() {
+    if (!_compression.valid()) {
+        return;
+    }
+    // Close so a lost batch is never followed by later ones.
+    try {
+        _compression.get();
+    } catch (...) {
+        _file_stream.close();
+        throw;
+    }
+    _file_stream.write(_compressed.data(), _compressed.size());
+}

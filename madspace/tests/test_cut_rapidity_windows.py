@@ -191,8 +191,7 @@ def test_dy_every_generated_point_passes():
 
 def test_dy_windows_are_reached():
     """The bounds sampled are the cuts themselves, not something stricter."""
-    # every sampled point, not only those with a weight: the weight already
-    # contains the cut mask
+    # all sampled points, as the weight already contains the cut mask
     _, p_ext, x1, x2, _ = sample(
         ms.PhaseSpaceMapping(s_channel_two_body(), CM_ENERGY, cuts=dy_cuts())
     )
@@ -290,7 +289,7 @@ def test_composite_rapidity_windows():
     c = eegg_cuts()
     topology = s_channel_four_body()
     _, p_ext, x1, x2, det = sample(ms.PhaseSpaceMapping(topology, CM_ENERGY, cuts=c))
-    # every sampled point: the weight already contains the cut mask
+    # all sampled points, as the weight already contains the cut mask
     keep = finite(p_ext)
     eta_max = max(ETA_LEPTON, ETA_JET)
     assert torch.abs(beam_rapidity(x1, x2)[keep]).max() <= eta_max + 1e-9
@@ -334,7 +333,7 @@ def test_no_rapidity_window_with_an_uncut_particle():
 
 
 def test_no_cuts_no_change():
-    """Without cuts the mapping is the one it always was."""
+    """Empty cuts give the same mapping as no cuts."""
     topology = s_channel_two_body()
     a = sample(ms.PhaseSpaceMapping(topology, CM_ENERGY))
     b = sample(ms.PhaseSpaceMapping(topology, CM_ENERGY, cuts=ms.Cuts(4)))
@@ -441,9 +440,9 @@ def photon_cuts(pids, eta=ETA_PHOTON):
 
 
 def test_t_channel_every_generated_point_passes():
-    """u u~ > a a through the t channel: with the pt cut (already used for |t|)
-    and now the photons' eta cuts in |t| and in Y, every sampled point
-    passes, while without the cuts handed over many do not."""
+    """u u~ > a a through the t channel: with the pt cut and the photons' eta
+    cuts bounding |t| and Y, every sampled point passes, while without the
+    cuts handed over many do not."""
     c = ms.Cuts(photon_cuts(AA_PIDS))
     topology = t_channel_two_body()
     _, p_free, _, _, _ = sample(ms.PhaseSpaceMapping(topology, CM_ENERGY))
@@ -626,6 +625,35 @@ def test_color_ordered_blocks_respect_the_bounds(name):
     for with_bound, without in zip(outside([ETA_JET] * 4), outside([])):
         assert with_bound < 0.03
         assert without > 0.1 or with_bound <= without
+
+
+def test_single_chain_tight_bound_on_the_peeled_particle():
+    """With unequal bounds (tight on the first peeled particle) the single
+    chain bounds the right momentum: its first block emits the peeled
+    particle first and the chain second."""
+    sqrt_s, y_boost, y_tight = 500.0, 0.8, 0.5
+    tau = (sqrt_s / CM_ENERGY) ** 2
+    x1, x2 = math.sqrt(tau) * math.exp(y_boost), math.sqrt(tau) * math.exp(-y_boost)
+    n = 100_000
+    g = generator(SEED)
+    options = ms.ColorOrderedMapping.Options([0, 2, 3, 4, 5, 1])
+
+    def outside(y_max):
+        mapping = ms.ColorOrderedMapping(options, [PT_JET] * 4, [], [], y_max)
+        r = rand((n, mapping.random_dim()), generator=g)
+        d = randint(0, 2, (n, mapping.discrete_dim()), generator=g, dtype=torch.int32)
+        inputs = [r[:, i].clone() for i in range(r.shape[1])]
+        inputs += [d[:, j].clone() for j in range(d.shape[1])]
+        conditions = [torch.full((n,), sqrt_s)] + [torch.zeros(n)] * 4
+        if y_max:
+            conditions += [torch.full((n,), x1), torch.full((n,), x2)]
+        out = mapping.map_forward(inputs, conditions)
+        p = torch.stack(list(out[:-1]), dim=1)
+        peeled = p[finite(p)][:, 2]
+        return fraction(torch.abs(rapidity(peeled) + y_boost) > y_tight + 1e-9)
+
+    assert outside([y_tight] + [ETA_JET] * 3) < 0.03
+    assert outside([]) > 0.5
 
 
 def test_double_t_window_alone():

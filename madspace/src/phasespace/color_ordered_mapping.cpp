@@ -375,8 +375,7 @@ ColorOrderedMapping::ColorOrderedMapping(
             for (std::size_t i = 0; i < total; ++i) {
                 input_types.push_back(std::format("random{}", i), batch_float);
             }
-            // Opt-in discrete channel: one int per 2->3 peel (the two-solution
-            // choice), appended after the continuous randoms.
+            // One int per 2->3 step (the two-solution choice), after the randoms.
             for (std::size_t j = 0; j < n_discrete; ++j) {
                 input_types.push_back(std::format("discrete{}", j), batch_int);
             }
@@ -409,7 +408,7 @@ ColorOrderedMapping::ColorOrderedMapping(
     _dr_min(dr_min),
     _has_cut(has_any_cut(pt_min, m_inv_min, dr_min)),
     _rapidity_window(bounds.active()),
-    _mass_invariant(0.5),
+    _mass_invariant(options.mass_invariant_power.value_or(0.5)),
     _com_scattering(
         true,
         chain_power(options, pt_min, m_inv_min, dr_min),
@@ -433,8 +432,8 @@ ColorOrderedMapping::ColorOrderedMapping(
         0.,
         0.,
         has_any_cut(pt_min, m_inv_min, dr_min),
-        bounds.chain_rest,
         bounds.chain_peeled,
+        bounds.chain_rest,
         bounds.chain_beam_sign
     ),
     _two_to_three(
@@ -673,13 +672,10 @@ Mapping::Result ColorOrderedMapping::build_forward_impl(
     Value R_b_for_set1 = fb.sub(pb, P_set2);
     Value R_b_for_set2 = fb.sub(pa, P_set1);
 
-    // Phase 1b: pre-sample intermediate rest masses for each walk.
-    // For each step j in 0..k-3 (last is the residual mass(s[k-1])):
-    //   m_min = sum masses [set[j+1]..set[k-1]]
-    //   m_max = m_rest_j - mass[set[j]],  m_rest_0 = m_set
-    // Sampling from [m_min, m_set - sum_peeled] independently would
-    // over-count by (k-2)! by ignoring the monotonic ordering.
-    // Sampled after the central block: DoubleT only fixes m_set then.
+    // Phase 1b: intermediate rest masses of each walk, for steps j in 0..k-3.
+    // Each is bounded by the previous one (rest_mass_range), which avoids
+    // (k-2)! over-counting. Sampled after the central block, since DoubleT
+    // only fixes m_set there.
     auto sample_intermediate_masses =
         [&](const std::vector<std::size_t>& s, Value m_set) -> ValueVec {
         std::size_t k = s.size();
@@ -768,35 +764,35 @@ Mapping::Result ColorOrderedMapping::build_forward_impl(
             Value im1, chain;
             bool first = true;
             for (std::size_t j = 0; j < k - 1; ++j) {
-                // New-rest mass: intermediate (rest_masses[j]) or final residual (j ==
-                // k-2).
+                // Rest mass after this peel: rest_masses[j], or the last particle's
+                // mass for j == k-2.
                 Value m_rest = (j < k - 2) ? rest_masses[j] : m_out.at(s.at(k - 1));
                 Value m_peel = m_out.at(s.at(j));
                 // Block convention: the first output is the chain (mass m_rest),
-                // the second the peeled particle (mass m_peel). Each block returns
-                // chain + peeled = its incoming system by construction, so the
-                // outgoing momenta add up to P_set, and the chain is handed on as
-                // the system of the next block.
+                // the second the peeled particle (mass m_peel), except in the first
+                // peel. Each block returns chain + peeled = its incoming system by
+                // construction, so the outgoing momenta add up to P_set, and the
+                // chain is handed on as the system of the next block.
                 if (first) {
                     // First peel is a 2->2 LAB block, projecting the own-side on-z
-                    // beam R_a (AmpliCol: gent_one_step beam i). Cut: ETmin of the
-                    // recoil chain (etmin_1) then the peeled particle (etmin_2).
+                    // beam R_a (AmpliCol: gent_one_step beam i). The peeled particle
+                    // is its first output, so it samples t = (R_a - peeled)^2.
                     ValueVec cond{R_a, R_b};
                     if (_has_cut) {
-                        cond.push_back(etmin_suffix.at(j + 1));
                         cond.push_back(etmin_particle(s.at(j)));
+                        cond.push_back(etmin_suffix.at(j + 1));
                     }
                     // in a single chain R_a, R_b are the beams themselves
                     const auto& first_peel =
                         _use_single_chain ? _chain_scattering : _lab_scattering;
                     append_beam_fractions(cond, first_peel, x1, x2);
                     auto ks = first_peel.build_forward(
-                        fb, {next_random(), next_random(), m_rest, m_peel}, cond
+                        fb, {next_random(), next_random(), m_peel, m_rest}, cond
                     );
-                    Value peeled = ks.at(1);
+                    Value peeled = ks.at(0);
                     p_out.at(s.at(j)) = peeled;
                     im1 = peeled;
-                    chain = ks.at(0);
+                    chain = ks.at(1);
                     dets.push_back(ks["det"]);
                     first = false;
                 } else {
@@ -1068,15 +1064,21 @@ Mapping::Result ColorOrderedMapping::build_inverse_impl(
     Value R_b_for_set1 = fb.sub(pb, P_set2);
     Value R_b_for_set2 = fb.sub(pa, P_set1);
 
-    // Phase 3 inverse: peel-off walks (mirror the forward restructure: first peel
-    // projects the own-side beam R_a, 2->3 peels project beam_other = 3-i side).
+    // Phase 3 inverse: peel-off walks, mirroring the forward (first peel projects
+    // the own-side beam R_a, 2->3 peels project beam_other).
+    // The blocks of the walks take the masses of their outgoing momenta as the
+    // forward map has them, those of the particles and, for a chain of several
+    // particles, the invariant mass that Phase 1b recovers. The squares of the
+    // momenta of single particles are off by about the machine epsilon times
+    // their squared energy, which moves the ranges of the invariants.
     auto walk_inverse =
         [&](const std::vector<std::size_t>& s,
             std::size_t k_other,
             Value P_set,
             Value R_b,
             Value beam_own,
-            Value beam_other) {
+            Value beam_other,
+            int idx_rest_start) {
             std::size_t k = s.size();
             if (k == 1) {
                 return;
@@ -1092,8 +1094,12 @@ Mapping::Result ColorOrderedMapping::build_inverse_impl(
                     cond.push_back(Value(0.));
                     cond.push_back(Value(0.));
                 }
-                auto rs = _two_to_three_beam.build_inverse(
-                    fb, {p_outgoing(s.at(0)), p_outgoing(s.at(1))}, cond
+                auto rs = _two_to_three_beam.build_inverse_with_masses(
+                    fb,
+                    {p_outgoing(s.at(0)), p_outgoing(s.at(1))},
+                    cond,
+                    m_out.at(s.at(0)),
+                    m_out.at(s.at(1))
                 );
                 discrete_out.push_back(rs.at(0));
                 random_out.push_back(rs.at(1));
@@ -1127,17 +1133,23 @@ Mapping::Result ColorOrderedMapping::build_inverse_impl(
                 Value peeled = p_outgoing(s.at(j));
                 // p1_out is the chain carrier (mass m_rest)
                 Value p1_out = chain_sums.at(j + 1);
+                Value m_rest = (j < k - 2)
+                    ? fb.sqrt(fb.max(invariants.at(idx_rest_start + j), Value(0.)))
+                    : m_out.at(s.at(k - 1));
+                Value m_peel = m_out.at(s.at(j));
                 if (first) {
-                    // Same projection as the forward 2->2 block: own-side beam R_a.
+                    // Same projection and output order as the forward 2->2 block.
                     ValueVec cond{R_a, R_b};
                     if (_has_cut) {
-                        cond.push_back(etmin_suffix.at(j + 1));
                         cond.push_back(etmin_particle(s.at(j)));
+                        cond.push_back(etmin_suffix.at(j + 1));
                     }
                     const auto& first_peel =
                         _use_single_chain ? _chain_scattering : _lab_scattering;
                     append_beam_fractions(cond, first_peel, x1, x2);
-                    auto rs = first_peel.build_inverse(fb, {p1_out, peeled}, cond);
+                    auto rs = first_peel.build_inverse_with_masses(
+                        fb, {peeled, p1_out}, cond, m_peel, m_rest
+                    );
                     random_out.push_back(rs.at(0));
                     random_out.push_back(rs.at(1));
                     dets.push_back(rs["det"]);
@@ -1152,7 +1164,9 @@ Mapping::Result ColorOrderedMapping::build_inverse_impl(
                         cond.push_back(Value(mat_at(_dr_min, s.at(j - 1), s.at(j))));
                         cond.push_back(Value(cut_floor({s.at(j - 1), s.at(j)})));
                     }
-                    auto rs = _two_to_three.build_inverse(fb, {p1_out, peeled}, cond);
+                    auto rs = _two_to_three.build_inverse_with_masses(
+                        fb, {p1_out, peeled}, cond, m_rest, m_peel
+                    );
                     // rs.at(0) is the discrete choice index (int) emitted by the
                     // 2->3 inverse; rs.at(1), rs.at(2) are the continuous r_s23, r_t1.
                     discrete_out.push_back(rs.at(0));
@@ -1165,10 +1179,14 @@ Mapping::Result ColorOrderedMapping::build_inverse_impl(
         };
 
     if (!_set1.empty()) {
-        walk_inverse(_set1, _set2.size(), P_set1, R_b_for_set1, pa, pb);
+        walk_inverse(
+            _set1, _set2.size(), P_set1, R_b_for_set1, pa, pb, idx_rest_set1_start
+        );
     }
     if (!_set2.empty()) {
-        walk_inverse(_set2, _set1.size(), P_set2, R_b_for_set2, pb, pa);
+        walk_inverse(
+            _set2, _set1.size(), P_set2, R_b_for_set2, pb, pa, idx_rest_set2_start
+        );
     }
 
     // input_types is [random0..random_{N-1}, discrete0..discrete_{M-1}], so the

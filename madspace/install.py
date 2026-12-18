@@ -13,12 +13,13 @@ Non-interactive examples:
   python install.py --source -j 8
   python install.py --source --cuda --hip --simd --debug
   python install.py --source --yes --cuda --cuda-arch 80
+  python install.py --source --cuda --nvcomp  # GPU gzip of LHE output
   python install.py --source --clean          # rebuild from scratch
 
 Source-build options (--cuda, --hip, --openblas, --simd, --debug, ...,
---cuda-arch, --hip-arch) are resolved per option: a flag given on the command
-line always wins; otherwise --yes reuses the value saved by the previous
-source build, else the platform default. Without --yes, compile flags describe
+--cuda-arch, --hip-arch, --nvcomp) are resolved per option: a flag given on
+the command line always wins; otherwise --yes reuses the value saved by the
+previous source build, else the platform default. Without --yes, compile flags describe
 the whole build: the options they leave out take the platform default.
 
 Rebuilds reuse the CMake tree in build/ and are therefore incremental. --clean
@@ -40,10 +41,9 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).parent.resolve()
 INSTALL_DIR = SCRIPT_DIR / "install"
 BUILD_DIR = SCRIPT_DIR / "build"
-# Deliberately outside both directories, so --clean resets the build without
-# also forgetting how the user wants madspace built. _LEGACY_SETTINGS_FILE is
-# where it used to live; still read so an existing installation keeps its
-# choices.
+# Outside both directories, so --clean resets the build without also forgetting
+# how the user wants madspace built. _LEGACY_SETTINGS_FILE is an older location,
+# still read so an existing installation keeps its choices.
 SETTINGS_FILE = SCRIPT_DIR / "install_settings.json"
 _LEGACY_SETTINGS_FILE = BUILD_DIR / "install_settings.json"
 
@@ -167,8 +167,8 @@ def ask_compile_options(
 
     *keys*, if given, restricts the menu to entries whose output_key is in
     it (used to split the compile-options prompt into a basic and an expert
-    stage). *show_expert_option* appends a pseudo entry ("_expert") used to
-    let the user opt into seeing the expert stage.
+    stage). *show_expert_option* appends a pseudo entry (output key "_expert")
+    that lets the user opt into the expert stage.
 
     *from_saved* controls the Enter hint wording.
     """
@@ -345,7 +345,7 @@ def resolve_gpu_arch(args: argparse.Namespace, saved: dict, backend: str) -> str
 # The source build (scikit-build-core) needs cmake >= 3.15 on PATH. When it is
 # missing (or too old) we fall back to a cmake installed through MadGraph's
 # HEPTools installer (`install cmake` in MG5), which lives next to this package
-# under <MG5>/HEPTools. An explicit MADGRAPH_CMAKE / CMAKE env var wins.
+# under <MG5>/HEPTools. A cmake on PATH that is recent enough is preferred.
 
 CMAKE_MIN_VERSION = (3, 15)
 
@@ -462,8 +462,7 @@ def set_build_parallelism(env: dict, jobs: int | None) -> dict:
     count comes entirely from the environment. With the Ninja generator that
     goes unnoticed (ninja parallelises on its own), but whenever ninja is
     missing scikit-build-core falls back to "Unix Makefiles", and make without
-    ``-j`` compiles one file at a time -- which is why a gcc/make build took
-    minutes while the ninja one did not.
+    ``-j`` compiles one file at a time.
 
     ``CMAKE_BUILD_PARALLEL_LEVEL`` is read by ``cmake --build`` itself, so it
     works for either generator, and being an environment variable it is also
@@ -483,6 +482,29 @@ def set_build_parallelism(env: dict, jobs: int | None) -> dict:
 # Command execution
 
 
+def ensure_pip() -> None:
+    """Stop with an explanation when this interpreter has no pip.
+
+    Both install modes drive ``python -m pip``, and without pip the only
+    trace would be ``No module named pip`` from deep inside the run -- easy to
+    miss, and it says nothing about the usual cause: a virtual environment
+    that was not activated, or one created without pip.
+    """
+    import importlib.util
+
+    if importlib.util.find_spec("pip") is not None:
+        return
+    print(
+        f"\nERROR: pip is not available for {sys.executable}.\n"
+        "madspace is installed with pip, both the pre-compiled package and the\n"
+        "source build. If you work in a virtual environment, activate it before\n"
+        "starting MadGraph; otherwise add pip to this Python, for instance with\n"
+        f"    {sys.executable} -m ensurepip --upgrade\n"
+        "and run the installation again."
+    )
+    sys.exit(1)
+
+
 def run(cmd: list, env: dict | None = None) -> None:
     display = " ".join(str(c) for c in cmd)
     print(f"\n$ {display}\n")
@@ -494,9 +516,9 @@ def run(cmd: list, env: dict | None = None) -> None:
 def install_build_deps(system: bool = False) -> dict:
     """Install build-system dependencies and return an updated env.
 
-    Reads the list from pyproject.toml's [build-system] requires, which now
-    also includes pyyaml and pybind11-stubgen for the CMake-driven code
-    generation (see CMakeLists.txt).
+    Reads the list from pyproject.toml's [build-system] requires, which includes
+    pyyaml and pybind11-stubgen for the CMake-driven code generation (see
+    CMakeLists.txt).
 
     When *system* is False (default) deps are installed into INSTALL_DIR and
     PYTHONPATH is set so the subsequent pip invocation picks them up.
@@ -525,6 +547,111 @@ def install_build_deps(system: bool = False) -> dict:
     # make sure the source build can find a recent-enough cmake
     env = add_cmake_to_path(env)
     return env
+
+
+# nvCOMP for GPU gzip of the LHE output
+#
+# NVIDIA publishes the nvCOMP C++ library on PyPI, with its CMake config, one
+# package per CUDA major. It goes where madspace goes, and CMake finds it via
+# nvcomp_ROOT; madspace_cuda links it with an absolute rpath.
+
+NVCOMP_PACKAGE = "nvidia-libnvcomp-cu{cuda_major}"
+NVCOMP_VERSIONS = ">=5,<7"  # what CMakeLists.txt and src/gpu/gpucomp.cuh support
+NVCOMP_CUDA_MAJORS = (12, 13)
+
+
+def find_nvcc(env: dict) -> str | None:
+    """The nvcc CMake would pick when nothing else selects one."""
+    for candidate in (
+        env.get("CUDACXX"),
+        shutil.which("nvcc", path=env.get("PATH")),
+        "/usr/local/cuda/bin/nvcc",
+    ):
+        if candidate and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def cuda_major(nvcc: str) -> int | None:
+    try:
+        out = subprocess.run(
+            [nvcc, "--version"], capture_output=True, text=True, timeout=30
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r"release (\d+)\.", out)
+    return int(m.group(1)) if m else None
+
+
+def _nvcomp_error(message: str) -> None:
+    print(
+        f"\nERROR: {message}\n"
+        "Install nvCOMP yourself and point to it with nvcomp_ROOT=/path/to/nvcomp,\n"
+        "or build without --nvcomp (the LHE output is then gzipped on the CPU)."
+    )
+    sys.exit(1)
+
+
+def _installed_nvcomp_root(system: bool) -> Path:
+    if not system:
+        return INSTALL_DIR / "nvidia" / "libnvcomp"
+    out = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import nvidia.libnvcomp as m; print(m.__path__[0])",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    return Path(out.strip())
+
+
+def setup_nvcomp(env: dict, system: bool) -> dict:
+    """Make nvCOMP findable by CMake: an nvcomp_ROOT the user already set wins,
+    else the PyPI package matching the CUDA toolkit is installed."""
+    if env.get("nvcomp_ROOT"):
+        print(f"Using nvCOMP from nvcomp_ROOT={env['nvcomp_ROOT']}")
+        return env
+    if platform.system() != "Linux":
+        _nvcomp_error("nvCOMP is only published for Linux.")
+    nvcc = find_nvcc(env)
+    if nvcc is None:
+        _nvcomp_error("no nvcc found to pick the nvCOMP build for (set CUDACXX).")
+    major = cuda_major(nvcc)
+    if major not in NVCOMP_CUDA_MAJORS:
+        _nvcomp_error(
+            f"{nvcc} is CUDA {major}, nvCOMP is published for CUDA "
+            + " and ".join(map(str, NVCOMP_CUDA_MAJORS))
+            + "."
+        )
+    package = NVCOMP_PACKAGE.format(cuda_major=major)
+    print()
+    print(f"Installing nvCOMP for CUDA {major} ({nvcc})...")
+    cmd = [
+        sys.executable,
+        "-m",
+        "pip",
+        "install",
+        "--upgrade",
+        f"{package}{NVCOMP_VERSIONS}",
+    ]
+    if not system:
+        cmd.append(f"--target={INSTALL_DIR}")
+    run(cmd)
+    env["nvcomp_ROOT"] = str(_installed_nvcomp_root(system))
+    return env
+
+
+def cmake_found_nvcomp() -> bool:
+    """Whether the last configure in build/ found nvCOMP."""
+    try:
+        cache = (BUILD_DIR / "CMakeCache.txt").read_text()
+    except OSError:
+        return False
+    m = re.search(r"^nvcomp_DIR:\w+=(.*)$", cache, re.MULTILINE)
+    return bool(m) and not m.group(1).endswith("NOTFOUND")
 
 
 def _madspace_version() -> str:
@@ -577,7 +704,9 @@ def _release_wheel_available() -> bool:
 
     python_tag = f"cp{sys.version_info.major}{sys.version_info.minor}"
     return any(
-        python_tag in name and all(tag in name for tag in platform_tags)
+        name.startswith(f"{PACKAGE_NAME}-")
+        and python_tag in name
+        and all(tag in name for tag in platform_tags)
         for name in wheels.split(",")
     )
 
@@ -632,7 +761,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--bin",
         action="store_true",
         default=False,
-        help="Install pre-compiled package (default when interactive).",
+        help="Install pre-compiled package (the interactive default in a release "
+        "tarball whose wheel matches this platform).",
     )
     mode.add_argument(
         "--source",
@@ -732,6 +862,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="Skip docstring and .pyi generation (default; no doxygen needed).",
     )
 
+    nvcomp_grp = parser.add_mutually_exclusive_group()
+    nvcomp_grp.add_argument(
+        "--nvcomp",
+        dest="nvcomp",
+        action="store_true",
+        help="GPU gzip of the LHE output with nvCOMP (CUDA, Linux). Uses the "
+        "nvCOMP in nvcomp_ROOT if set, else installs it from PyPI for the CUDA "
+        "version of nvcc.",
+    )
+    nvcomp_grp.add_argument(
+        "--no-nvcomp",
+        dest="nvcomp",
+        action="store_false",
+        help="Do not install nvCOMP (default).",
+    )
+
     debug_grp = parser.add_mutually_exclusive_group()
     debug_grp.add_argument(
         "--debug",
@@ -775,7 +921,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     # None = not provided by user; overridden by set_defaults below
     parser.set_defaults(
-        cuda=None, hip=None, openblas=None, simd=None, docs=None, build_type=None
+        cuda=None,
+        hip=None,
+        openblas=None,
+        simd=None,
+        docs=None,
+        nvcomp=None,
+        build_type=None,
     )
     return parser
 
@@ -783,6 +935,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
     _set_noninteractive(args.yes)
+    # before any question: every answer ends in a pip command
+    ensure_pip()
 
     # The saved settings describe how the user wants madspace built, so they
     # are read whether or not install/ holds a previous installation: it never
@@ -830,7 +984,7 @@ def main(argv: list[str] | None = None) -> None:
             from_source = True
 
     # PyPI installation, pinned to this checkout's madspace version so the
-    # wheel matches the bundled source (see SOURCE_HASH check in mg7/launch.py).
+    # wheel matches the bundled source (see SOURCE_HASH check in madgraph/mg7/common.py).
     if not from_source:
         pip_cmd = [
             sys.executable,
@@ -914,6 +1068,24 @@ def main(argv: list[str] | None = None) -> None:
             default=hip_arch,
         )
 
+    # nvCOMP: explicit flag wins, else reuse saved value under --yes, else ask
+    # in the interactive menu for a CUDA build on Linux, else off.
+    if args.nvcomp is not None:
+        enable_nvcomp = args.nvcomp
+    elif args.yes:
+        enable_nvcomp = saved.get("nvcomp", False)
+    elif options is None and enable_cuda and platform.system() == "Linux":
+        print()
+        enable_nvcomp = ask_yes_no(
+            "Install nvCOMP for GPU gzip of the LHE output?",
+            default=saved.get("nvcomp", False),
+        )
+    else:
+        enable_nvcomp = False
+    if enable_nvcomp and not enable_cuda:
+        print("WARNING: --nvcomp has no effect, the CUDA backend is not enabled.")
+        enable_nvcomp = False
+
     for backend, enabled in (("cuda", enable_cuda), ("hip", enable_hip)):
         if not enabled and getattr(args, f"{backend}_arch") is not None:
             print(
@@ -954,6 +1126,8 @@ def main(argv: list[str] | None = None) -> None:
 
     env = install_build_deps(system=args.system)
     env = set_build_parallelism(env, args.jobs)
+    if enable_nvcomp:
+        env = setup_nvcomp(env, system=args.system)
     run(cmd, env=env)
     save_settings(
         {
@@ -965,9 +1139,16 @@ def main(argv: list[str] | None = None) -> None:
             "openblas": enable_openblas,
             "simd": enable_simd,
             "docs": enable_docs,
+            "nvcomp": enable_nvcomp,
             "build_type": build_type,
         }
     )
+    if enable_nvcomp and not cmake_found_nvcomp():
+        print(
+            f"\nERROR: CMake did not find nvCOMP (nvcomp_ROOT={env.get('nvcomp_ROOT')}),"
+            "\nthe LHE output will be gzipped on the CPU. See the CMake output above."
+        )
+        sys.exit(1)
     if args.system:
         print("\nInstalled system-wide.")
     else:

@@ -470,13 +470,20 @@ def goldstone_mass_mismatches(model):
             return None
 
     def mass_of(particle):
+        # In the complex-mass scheme the couplings are built with the complex
+        # mass CMASS_<mass>, so the relations below hold for those (their
+        # moduli); the real mass would report every massive particle as a
+        # mismatch of order (width/mass)**2.
         name = particle.get('mass')
         if name.lower() == 'zero':
             return 0.
-        try:
-            return abs(complex(parameters[name]))
-        except Exception:
-            return None
+        for key in ('CMASS_' + name, name):
+            if key in parameters:
+                try:
+                    return abs(complex(parameters[key]))
+                except Exception:
+                    return None
+        return None
 
     def structure_of(name):
         try:
@@ -712,20 +719,9 @@ def import_model(model_name, decay=False, restrict=True, prefix='mdl_',
                 # It might be that the default of the model (i.e. 'CMSParam') is CMS.
                 model.change_mass_to_complex_scheme(toCMS=False, bypass_check=allow_qed)
 
-        # forbid NLO model to use flavor grouping
-        try:
-            perturb = model.get('perturbation_couplings')
-        except Exception:
-            support_flavor = True
-        else:
-            if perturb:
-                support_flavor = False  
-            else:
-                support_flavor = True
-
-        # forbid 4Fermion model to use flavor grouping
-        if any(lor.spins.count(2)>2 for lor in model.get('lorentz')):
-            support_flavor = False
+        unsupported_flavor_reason = \
+            model.get_flavor_grouping_unsupported_reason()
+        support_flavor = unsupported_flavor_reason is None
 
         if options.get('apply_flavor_grouping', True) and support_flavor:
             logger.info("Apply flavor grouping to the model")
@@ -758,6 +754,11 @@ def import_model(model_name, decay=False, restrict=True, prefix='mdl_',
                 model.merge_flavor([12,14,16])
             #misc.sprint('W merging')
             #model.merge_part_antipart(24)  # W+/W-
+        elif options.get('apply_flavor_grouping', True) and \
+                unsupported_flavor_reason:
+            logger.warning(
+                'Flavor grouping is disabled for model %s: %s',
+                model.get('name'), unsupported_flavor_reason)
 
         return model
     finally:
@@ -765,6 +766,38 @@ def import_model(model_name, decay=False, restrict=True, prefix='mdl_',
     
 
 _import_once = []
+
+
+def gauge_model_conflicts(base, twin):
+    """The coupling, parameter and Lorentz names the two models (one model in
+    two gauges) define differently: one output cannot hold both then, since
+    the Fortran/C++ model is written once.  Empty for the sm, heft, loop_sm."""
+
+    def couplings(model):
+        return dict((c.name, c.expr) for lst in model['couplings'].values()
+                    for c in lst)
+
+    def parameters(model):
+        # internal parameters by expression, external ones by value and
+        # position in the param_card
+        return dict((p.name, (getattr(p, 'expr', None), getattr(p, 'value', None),
+                              getattr(p, 'lhablock', None),
+                              tuple(getattr(p, 'lhacode', None) or ())))
+                    for lst in model['parameters'].values() for p in lst)
+
+    def lorentz(model):
+        return dict((l.get('name'), (str(l.get('structure')), tuple(l.get('spins'))))
+                    for l in model['lorentz'])
+
+    conflicts = []
+    for get in (couplings, parameters, lorentz):
+        one, two = get(base), get(twin)
+        conflicts.extend(sorted(n for n in one if n in two and one[n] != two[n]))
+    return conflicts
+
+# model['limitations'] tag of a model imported in FD gauge whose goldstone
+# content could not be checked (see UFOMG5Converter.flag_fd_gauge_unverified)
+FD_GAUGE_UNVERIFIED = 'fd_gauge_unverified'
 def import_full_model(model_path, decay=False, prefix='', options={}):
     """ a practical and efficient way to import one of those models 
         (no restriction file use)"""
@@ -1812,7 +1845,16 @@ class UFOMG5Converter(object):
 
         phases = {}
         unknown = []
-        for particle, vector_particle in self.get_goldstone_pairs():
+        pairs = self.get_goldstone_pairs()
+        if not pairs:
+            # a model declaring the Feynman gauge without a goldstone: the
+            # merge below has nothing to merge and the 5th component of the
+            # vectors couples to nothing, so the FD-gauge result is not the
+            # unitary-gauge one.
+            logger.warning('No goldstone boson found in the model: results in '
+                           'FD gauge are not reliable for it.')
+            self.flag_fd_gauge_unverified()
+        for particle, vector_particle in pairs:
             vector = [vector_particle]
             phase = self.measure_goldstone_phase(particle, vector[0])
             if phase is None:
@@ -1827,7 +1869,19 @@ class UFOMG5Converter(object):
                            'against FD gauge: no fermion vertex to read it off. Results '
                            'in FD gauge are only correct if they follow the convention of '
                            'the SM UFO.', ', '.join(unknown))
+            self.flag_fd_gauge_unverified()
         return phases
+
+    def flag_fd_gauge_unverified(self):
+        """Record on the model that its FD-gauge couplings could not be
+        checked (no goldstone, or a goldstone phase that nothing fixes).
+
+        The tag travels with the model (pickle included) in its 'limitations':
+        the interface never picks the FD gauge by itself for such a model, and
+        'set gauge FD' is left to the user, who got the warning above."""
+
+        if FD_GAUGE_UNVERIFIED not in self.model['limitations']:
+            self.model['limitations'].append(FD_GAUGE_UNVERIFIED)
 
     def apply_goldstone_phases(self, phases):
         """Rotate the merged couplings into the goldstone convention FD gauge
@@ -1879,8 +1933,8 @@ class UFOMG5Converter(object):
                         list(self.ufomodel.all_couplings) + self.additional_couplings)
             order = dict((c.name, c.order) for c in self.ufomodel.all_couplings)
             new_name = 'GC_FDPH_%d' % (len(self._rotated_couplings) + 1)
-            self.additional_couplings.append(self.add_coupling(
-                '(%s)*(%s)' % (literal, expr[base]), order.get(base, {}), new_name))
+            self.add_coupling('(%s)*(%s)' % (literal, expr[base]),
+                              order.get(base, {}), new_name)
             self._rotated_couplings[(base, literal)] = new_name
         return sign + self._rotated_couplings[(base, literal)]
 
@@ -2077,8 +2131,7 @@ class UFOMG5Converter(object):
             if c.value == value:
                 return c.name
         name = 'GC_SUM_%d' % (len(self.additional_couplings) + 1)
-        self.additional_couplings.append(
-            self.add_coupling(value, order.get(lname, order.get(rname, {})), name))
+        self.add_coupling(value, order.get(lname, order.get(rname, {})), name)
         return name
 
     def collapse_duplicate_lorentz(self, vertex):
@@ -3169,6 +3222,11 @@ class UFOMG5Converter(object):
             new = coup_class(name=name, value=expr, order=order)
         finally:
             coup_globals['all_couplings'] = old_all_couplings
+        # The UFO Coupling constructor registers itself in all_couplings, i.e.
+        # in additional_couplings here; do it for a constructor that does not,
+        # and never twice (a duplicated name breaks the generated code).
+        if not any(c is new for c in self.additional_couplings):
+            self.additional_couplings.append(new)
         return new
 
 
@@ -3318,7 +3376,10 @@ class OrganizeModelExpression:
     
     
     def __init__(self, model):
-    
+
+        # EW schemes and LOOP inputs extend this list while organizing a model.
+        # Keep those additions local to this import, including the first one.
+        self.track_dependant = list(self.track_dependant)
         self.model = model  # UFOMODEL
         # track_dependant is a class attribute, and analyze_parameters() extends
         # it in place ('Gf' for a model without an external aEWM1, then the

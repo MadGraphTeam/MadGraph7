@@ -21,6 +21,17 @@ The gridpack is written to ``Events/<run_name>_NN/gridpack``, or to ``gridpack``
 ``compress = true``, it is packed into ``gridpack.tar.gz`` instead, ready to be moved to
 another machine.
 
+Turning ``save_gridpack`` on adds the rest of the ``[gridpack]`` section to the card. With
+``set save_gridpack true`` (or ``set gridpack true``) at the launch prompt, it also raises
+``madnis.train_batches`` from its default of 1000 to 10000, since a gridpack is meant for
+large-scale event generation. For very large samples, consider training even longer. For
+guidance on the training time, see Sec. 4.2 and Figs. 5 and 6 of
+`arXiv:2610.17177 <https://arxiv.org/abs/2610.17177>`_. ``train_batches`` is left alone if
+you set it yourself in the same session, if it is not at its default or if
+``madnis.enable = false``, and ``set save_gridpack false`` changes it back. Editing
+``save_gridpack`` in the card file, or launching with ``-f``, leaves ``train_batches``
+unchanged.
+
 By default, the run stops once the gridpack is ready and does not generate events. See
 :ref:`gridpack-run-mode` for the other options.
 
@@ -70,6 +81,7 @@ ends:
     longer, especially for channels with a low unweighting efficiency, but the gridpack
     runs do not have to estimate the maximum weights first. This helps if each run only
     generates a few events.
+    The gridpack also gets ``bin/event_stream.py``, see :ref:`gridpack-event-stream`.
 
 ``regular``
     The events of the run are generated as usual, then the gridpack is stored.
@@ -95,6 +107,15 @@ instead.
 Make sure every job uses a different seed. The default seed ``-1`` draws a fresh random
 seed for each call, which is fine for independent jobs. The seed that was used is recorded
 in the output.
+
+.. _gridpack-event-stream:
+
+Streaming events from Python
+----------------------------
+
+A gridpack created with ``run_mode = "fix_max_weight"`` also contains
+``bin/event_stream.py``. Its ``EventStream`` class generates events in memory and returns
+them to a Python program, without writing any files. See :doc:`event_stream`.
 
 Run card settings
 -----------------
@@ -133,7 +154,8 @@ gridpack is created.
       - ``output_format``
       - ``--output_format``
     * -
-      - ``cpu_mode``, ``precision``, ``combine_thread_pool_size``
+      - ``cpu_mode``, ``precision``, ``combine_thread_pool_size``, ``use_pigz``,
+        ``lhe_compression``, ``lhe_gzip_algorithm``
       - Card only.
     * - ``[generation]``
       - ``events``
@@ -147,11 +169,14 @@ gridpack is created.
     * -
       - ``cut_efficiency_threshold``, ``max_cut_repetitions``
       - Card only.
+    * - ``[amplicol]``
+      - ``first_pass_max_overweight_truncation``, ``first_pass_freeze_max_weight_after``
+      - ``--first_pass_max_overweight_truncation``, ``--first_pass_freeze_max_weight_after``
     * - ``[gridpack]``
       - ``output_dir``, ``temp_output_dir``
       - ``--output_dir``, ``--temp_output_dir``
     * - ``[systematics]``
-      - ``enable``, ``mur``, ``muf``, ``together``, ``dynamical_scale``, ``pdf``,
+      - ``enable``, ``mur``, ``muf``, ``alps``, ``together``, ``dynamical_scale``, ``pdf``,
         ``write_inputs``
       - Card only.
 
@@ -159,6 +184,14 @@ An option on the command line overrides the card. The settings have the same mea
 the main run card, see :doc:`run_card`. ``./bin/generate_events --help`` lists all options.
 Relative ``output_dir`` and ``temp_output_dir`` paths in the card refer to the gridpack
 directory. Both are reset to ``""`` when the gridpack is created.
+
+With ``[amplicol]`` processes unweighted to full colour, ``max_overweight_truncation`` and
+``freeze_max_weight_after`` set the second pass, which gives the events, and the
+``first_pass_`` options the leading-colour unweighting of these processes, as in the main
+run. The other processes are unweighted once, as set by ``[generation]``. The colour
+accuracy and the mode are fixed when the gridpack is created. The pyamplicol artifacts
+the libraries read are copied to ``SubProcesses/``, and ``include_source = true`` is not
+supported for these processes.
 
 The card names the ``cpu_mode`` that the gridpack was built with, which can differ from the
 ``"auto"`` of the original run card. The matrix element libraries carry this name. If you
@@ -195,7 +228,7 @@ Matrix elements
     .. code-block:: bash
 
         cd SubProcesses
-        make -j8 BACKEND=simd_128 FPTYPE=m USEBUILDDIR=1
+        make -j8 BACKEND=simd_128 FPTYPE=v USEBUILDDIR=1
 
     ``BACKEND`` is the ``cpu_mode`` in ``Cards/grid_run_card.toml`` for a ``cpu`` device, and
     ``cuda`` or ``hip`` for a GPU. ``FPTYPE`` follows the ``precision`` of the card:

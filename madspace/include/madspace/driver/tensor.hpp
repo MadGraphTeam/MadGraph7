@@ -1,6 +1,7 @@
 #pragma once
 
 #include "madspace/compgraphs/type.hpp"
+#include "madspace/driver/gzip.hpp"
 #include "madspace/util.hpp"
 
 #include <algorithm>
@@ -9,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -230,7 +232,7 @@ using TensorVec = std::vector<Tensor>;
 enum class DeviceType { cpu, cuda, hip };
 
 /// Hint passed to @ref Device::allocate describing how a tensor will be used,
-/// so the allocator can reuse scratch buffers or skip a zero-fill.
+/// so the allocator can pool scratch buffers; gradient hints request zeroed storage.
 enum class AllocHint {
     normal,
     output,
@@ -242,7 +244,7 @@ enum class AllocHint {
     global_grad,
 };
 
-/// Whether newly allocated storage for `hint` must be zero-initialized.
+/// Whether newly allocated storage for `hint` is zero-initialized (gradients).
 inline bool needs_zero_init(AllocHint hint) {
     return hint == AllocHint::input_grad || hint == AllocHint::local_grad ||
         hint == AllocHint::global_grad;
@@ -307,6 +309,14 @@ public:
         double bias_corr2_sqrt,
         double weight_decay
     ) const = 0;
+    /// Gzip compressor running on this device with the given algorithm (see
+    /// @ref default_gzip_algorithm), or null if this build has none.
+    virtual std::unique_ptr<GzipCompressor> gzip_compressor(int) const {
+        return nullptr;
+    }
+    /// Whether @ref gzip_compressor returns a compressor. False, with a logged
+    /// warning, if creating one fails.
+    bool supports_gzip() const;
 };
 
 /// Non-owning handle to a @ref Device.
@@ -615,7 +625,7 @@ public:
             storage()->stream = stream;
         }
     }
-    /// The single integer value of a scalar `DataType::batch_sizes` tensor.
+    /// The value of a single-element integer tensor.
     std::size_t index_value() const {
         check_impl();
         if (impl->batch_sizes.size() > 0) {
@@ -680,16 +690,17 @@ public:
     Tensor unsqueeze(std::size_t axis) const;
     /// Broadcasts size-1 dimensions to `shape`, without copying.
     Tensor expand(const Sizes& shape) const;
-    /// A view with a different `shape` over the same elements.
+    /// A view with a different `shape` over the same elements; requires a
+    /// contiguous tensor.
     Tensor reshape(const Sizes& shape) const;
-    /// Splits dimension `axis` into two, the second of size `factor`.
+    /// Splits dimension `axis` into two, the first of size `factor`.
     Tensor factor_dim(std::size_t axis, std::size_t factor);
-    /// Splits along the batch dimension and reshapes each piece.
+    /// Splits a 1-dimensional contiguous tensor into pieces of `shapes`.
     std::vector<Tensor> split_and_reshape(const std::vector<Sizes>& shapes) const;
 
     template <typename D>
-    /// A copy of this tensor on the CPU, allocated through `device`, or
-    /// `*this` if it is already there.
+    /// A copy of this tensor on the CPU, made using `device`, or `*this` if it
+    /// is already there.
     Tensor cpu(const D& device) const {
         check_impl();
         if (impl->device == cpu_device()) {
@@ -723,7 +734,15 @@ public:
             device.tensor_copy(source, *this);
         } else if (is_contiguous()) {
             auto contig_source = source.contiguous();
-            device.memcpy(data(), contig_source.data(), byte_size());
+            // The CPU device copies with std::copy, which cannot read GPU memory:
+            // when copying from a GPU into a CPU tensor, the GPU device copies.
+            if (this->device() == cpu_device()) {
+                contig_source.device()->memcpy(
+                    data(), contig_source.data(), byte_size()
+                );
+            } else {
+                device.memcpy(data(), contig_source.data(), byte_size());
+            }
         } else {
             throw std::runtime_error(
                 "tensor must be contiguous for copy across devices"
@@ -855,7 +874,6 @@ private:
             }
             if (owns_data && data != nullptr) {
                 device.free(data);
-                --Tensor::tensor_count;
             } else if (data_owner != nullptr) {
                 data_owner->reset(device);
             } else if (external_reset) {
@@ -878,7 +896,6 @@ private:
                 } else {
                     device->free(data);
                 }
-                --Tensor::tensor_count;
             } else if (data_owner != nullptr) {
                 data_owner->reset_on_stream(stream);
             } else if (external_reset) {
@@ -942,7 +959,6 @@ private:
             impl->owns_data = false;
             impl->data_owner = parent.impl;
         } else if (data != nullptr) {
-            ++tensor_count;
             if constexpr (D::stream_ordered_alloc) {
                 impl->stream_ordered = true;
                 impl->stream = reinterpret_cast<std::uintptr_t>(device.stream());
@@ -951,10 +967,6 @@ private:
     }
 
     TensorImpl* impl;
-
-public:
-    /// Number of live tensors that currently own their storage.
-    static inline std::size_t tensor_count = 0;
 };
 
 } // namespace madspace

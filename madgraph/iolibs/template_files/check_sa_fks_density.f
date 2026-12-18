@@ -7,7 +7,7 @@ C     other leg. Prints and writes to density_born.dat:
 C       L I J Re Im   the Born (L=0) and the colour-linked Borns (L =
 C                     the link number of born_links.dat), I <= J
 C       T I J Re Im   the spin-correlated transition density T
-C       TP I J Re Im  and TP (docs/nlo_density_matrix_plan.md, 3.3)
+C       TP I J Re Im  and TP (dev/plans/nlo_density_matrix_plan.md, 3.3)
 C     and checks, for this point:
 C       - the traces against SBORN, SB_SF_LINK and BORNTILDE;
 C       - the projector W: with W set to each element of a hermitian

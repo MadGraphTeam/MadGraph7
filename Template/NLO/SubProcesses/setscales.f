@@ -46,11 +46,28 @@ c
 
 
       subroutine set_alphaS(xp)
+      implicit none
+      include 'nexternal.inc'
+      double precision xp(0:3,nexternal)
+      call set_alphaS_impl(xp,0)
+      end
+
+      subroutine set_alphaS_and_vec(xp,vecid)
+c Keep scalar and vector preparation under one coupling timer.
+      implicit none
+      include 'nexternal.inc'
+      double precision xp(0:3,nexternal)
+      integer vecid
+      call set_alphaS_impl(xp,vecid)
+      end
+
+      subroutine set_alphaS_impl(xp,vecid)
 c This subroutine sets the values of the renormalization, factorization,
 c and Ellis-Sexton scales, and computes the value of alpha_S through the
 c call to set_ren_scale (for backward compatibility).
 c The scale and coupling values are updated in the relevant common blocks
 c (mostly in run.inc, and one  in coupl.inc)
+      use couplings, only: G_vec
       implicit none
       include "genps.inc"
       include "nexternal.inc"
@@ -60,7 +77,7 @@ c (mostly in run.inc, and one  in coupl.inc)
       
       double precision xp(0:3,nexternal)
       double precision dummy,dummyQES,dummies(2)
-      integer i,j
+      integer i,j,vecid
 
       character*80 muR_id_str,muF1_id_str,muF2_id_str,QES_id_str
       common/cscales_id_string/muR_id_str,muF1_id_str,
@@ -73,8 +90,8 @@ c put momenta in common block for couplings.f
       logical firsttime
       data firsttime/.true./
 
-      call cpu_time(tBefore)
 c
+      if(timing_sampled)call timing_enter(timing_scales)
       if (firsttime) then
         firsttime=.false.
 c Set scales and check that everything is all right
@@ -151,6 +168,145 @@ c Pass momenta to couplings.f
 cc         call setpara('param_card.dat')
       endif
 
+c Preserve the old scalar-then-vector update order, including MOMENTA_PP.
+      if (vecid.gt.0) then
+         G_vec(vecid)=g
+         call update_as_param_vec(vecid)
+      endif
+      
+ 200  format(1x,a,2(1x,d12.6),2x,f4.2)
+
+      if(timing_sampled)call timing_leave(timing_scales)
+      return
+      end
+
+      
+      subroutine set_alphaS_vec_from_scalar(vecid)
+c The immediately preceding set_alphaS call has already computed the scales
+c and scalar couplings for the same momenta. Refresh only the vector-model
+c couplings for this slot; repeating the scale/PDF work is unnecessary.
+      use couplings, only: G_vec
+      implicit none
+      include 'coupl.inc'
+      include 'timing_variables.inc'
+      integer vecid
+
+      call cpu_time(tBefore)
+      G_vec(vecid)=g
+      call update_as_param_vec(vecid)
+      call cpu_time(tAfter)
+      t_coupl=t_coupl+(tAfter-tBefore)
+      return
+      end
+
+
+      subroutine set_alphaS_vec(xp,vecid)
+c This subroutine sets the values of the renormalization, factorization,
+c and Ellis-Sexton scales, and computes the value of alpha_S through the
+c call to set_ren_scale (for backward compatibility).
+c The scale and couplings values are updated in the relevant common blocks
+c (mostly in run.inc, and one  in coupl.inc)
+      implicit none
+      include "genps.inc"
+      include "nexternal.inc"
+      include "run.inc"
+      include "coupl.inc"
+      include "timing_variables.inc"
+      
+      double precision xp(0:3,nexternal)
+      double precision dummy,dummyQES,dummies(2)
+      integer i,j
+      integer vecid
+
+      character*80 muR_id_str,muF1_id_str,muF2_id_str,QES_id_str
+      common/cscales_id_string/muR_id_str,muF1_id_str,
+     #                         muF2_id_str,QES_id_str
+
+c put momenta in common block for couplings.f
+      double precision PP(0:3,max_particles)
+      COMMON /MOMENTA_PP/PP
+
+      logical firsttime
+      data firsttime/.true./
+
+      call cpu_time(tBefore)
+c
+      if (firsttime) then
+        firsttime=.false.
+c Set scales and check that everything is all right
+c Renormalization
+        call set_ren_scale(xp,dummy)
+        if(dummy.lt.0.2d0)then
+          write(*,*)'Error in set_alphaS: muR too soft',dummy
+          stop
+        endif
+c Factorization
+        call set_fac_scale(xp,dummies)
+        if(dummies(1).lt.0.2d0.or.dummies(2).lt.0.2d0)then
+          write(*,*)'Error in set_alphaS: muF too soft',
+     #              dummies(1),dummies(2)
+          stop
+        endif
+c Ellis-Sexton
+        call set_QES_scale(xp,dummyQES)
+        if(scale.lt.0.2d0)then
+          write(*,*)'Error in set_alphaS: QES too soft',dummyQES
+          stop
+        endif
+c
+        write(*,*)'Scale values (may change event by event):'
+        write(*,200)'muR,  muR_reference: ',dummy,
+     #              dummy/muR_over_ref,muR_over_ref
+        write(*,200)'muF1, muF1_reference:',dummies(1),
+     #              dummies(1)/muF1_over_ref,muF1_over_ref
+        write(*,200)'muF2, muF2_reference:',dummies(2),
+     #              dummies(2)/muF2_over_ref,muF2_over_ref
+        write(*,200)'QES,  QES_reference: ',dummyQES,
+     #              dummyQES/QES_over_ref,QES_over_ref
+        write(*,*)' '
+        write(*,*)'muR_reference [functional form]:'
+        write(*,*)'   ',muR_id_str(1:len_trim(muR_id_str))
+        write(*,*)'muF1_reference [functional form]:'
+        write(*,*)'   ',muF1_id_str(1:len_trim(muF1_id_str))
+        write(*,*)'muF2_reference [functional form]:'
+        write(*,*)'   ',muF2_id_str(1:len_trim(muF2_id_str))
+        write(*,*)'QES_reference [functional form]: '
+        write(*,*)'   ',QES_id_str(1:len_trim(QES_id_str))
+        write(*,*)' '
+        write(*,*) 'alpha_s=',g**2/(16d0*atan(1d0))
+c
+cc        if(fixed_ren_scale) then
+cc          call setpara('param_card.dat')
+cc        endif
+c Put momenta in the common block to zero to start
+        do i=0,3
+          do j=1,max_particles
+            pp(i,j) = 0d0
+          enddo
+        enddo
+      endif
+c
+c Recompute scales
+c
+      call set_QES_scale(xp,dummyQES)
+      call set_fac_scale(xp,dummies)
+      call set_ren_scale_vec(xp,dummy,vecid)
+c
+
+c Pass momenta to couplings.f
+      if ( .not.fixed_ren_scale.or.
+     &         .not.fixed_couplings.or.
+     &             .not.fixed_QES_scale) then
+        if (.not.fixed_couplings)then
+          do i=0,3
+            do j=1,nexternal
+              PP(i,j)=xp(i,j)
+            enddo
+          enddo
+        endif
+cc         call setpara('param_card.dat')
+      endif
+
       call cpu_time(tAfter)
       t_coupl=t_coupl+(tAfter-tBefore)
       
@@ -158,7 +314,6 @@ cc         call setpara('param_card.dat')
 
       return
       end
-
 
       subroutine set_ren_scale(pp,muR)
 c Sets the value of the renormalization scale, returned as muR.
@@ -181,18 +336,9 @@ c the value of variable scale in common block /to_scale/
 c this is to avoid too low dynamic scales      
       double precision minscaleR
       parameter (minscaleR=2d0)
-c scale passed to the model: the extra running scale (muprime of the
-c running Wilson coefficients) follows muR through it
+c Running Wilson coefficients use the same model scale as alphaS.
       double precision model_scale
       common /model_scale/model_scale
-c After recomputing alphaS, be sure to set 'calculatedBorn' to false
-      logical calculatedBorn
-      common/ccalculatedBorn/calculatedBorn
-c the flag asking the Born to check its cached amplitudes (couplings
-c and momenta) before reusing them, and whether the Born does such a
-c check (set by the Born; false for a Born that does not)
-      logical check_born_amps, born_checks_amps
-      common/c_born_amps_check/check_born_amps,born_checks_amps
 c
       temp_scale_id='  '
       if(fixed_ren_scale)then
@@ -210,24 +356,65 @@ c The following is for backward compatibility. DO NOT REMOVE
       g=sqrt(4d0*pi*alphas(scale))
       model_scale=muR
       call update_as_param()
-c Reset calculatedBorn, because the couplings might have been changed.
-c This is needed in particular for the MC events, because there the
-c coupling should be set according to the real-emission kinematics,
-c even when computing the Born matrix elements.
-c A Born that checks its cached amplitudes (born_checks_amps) does not
-c need this: the next time it is called it compares the couplings it
-c uses and the momenta with the ones of its cached amplitudes. If only
-c alpha_S changed it rescales them by the power of g of each amplitude
-c (gscale), otherwise it recomputes them if any differ.
-      if (born_checks_amps) then
-        check_born_amps=.true.
-      else
-        calculatedBorn=.false.
-      endif
 c
       return
       end
 
+      
+      subroutine set_ren_scale_vec(pp,muR,vecid)
+c Sets the value of the renormalization scale, returned as muR.
+c For backward compatibility, computes the value of alpha_S, and sets 
+c the value of variable scale in common block /to_scale/
+      use couplings, only: G_vec
+      implicit none
+      include 'genps.inc'
+      include 'nexternal.inc'
+      include 'run.inc'
+      include 'coupl.inc'
+      double precision pp(0:3,nexternal),muR
+      double precision mur_temp,mur_ref_dynamic,alphas
+      double precision model_scale
+      common /model_scale/model_scale
+      double precision pi
+      integer vecid
+      parameter (pi=3.14159265358979323846d0)
+      character*80 muR_id_str,muF1_id_str,muF2_id_str,QES_id_str
+      common/cscales_id_string/muR_id_str,muF1_id_str,
+     #                         muF2_id_str,QES_id_str
+      character*80 temp_scale_id
+      common/ctemp_scale_id/temp_scale_id
+c this is to avoid too low dynamic scales      
+      double precision minscaleR
+      parameter (minscaleR=2d0)
+c After recomputing alphaS, be sure to set 'calculatedBorn' to false
+      logical calculatedBorn
+      common/ccalculatedBorn/calculatedBorn
+c
+      temp_scale_id='  '
+      if(fixed_ren_scale)then
+        mur_temp=muR_ref_fixed
+        temp_scale_id='fixed'
+      else
+        mur_temp=max(minscaleR,muR_ref_dynamic(pp))
+      endif
+      muR=muR_over_ref*mur_temp
+      muR2_current=muR**2
+      muR_id_str=temp_scale_id
+      mu_r = muR
+c The following is for backward compatibility. DO NOT REMOVE
+      scale=muR
+      g=sqrt(4d0*pi*alphas(scale))
+      G_vec(vecid)=g
+      model_scale=muR
+      call update_as_param_vec(vecid)
+c Reset calculatedBorn, because the couplings might have been changed.
+c This is needed in particular for the MC events, because there the
+c coupling should be set according to the real-emission kinematics,
+c even when computing the Born matrix elements.
+      calculatedBorn=.false.
+c
+      return
+      end
 
       function muR_ref_dynamic(pp)
 c This is a function of the kinematic configuration pp, which returns
@@ -256,10 +443,11 @@ c for 'geometric mean'
       double precision rfj,sycut,palg,amcatnlo_fastjetdmergemax
      &     ,tmp1,tmp2,xm2
 c FxFx
+      double precision FxFx_ren_scales(0:nexternal),
+     $                 FxFx_fac_scale(2)
       integer nFxFx_ren_scales
-      double precision FxFx_ren_scales(0:nexternal),FxFx_fac_scale(2)
-      common/c_FxFx_scales/FxFx_ren_scales,nFxFx_ren_scales
-     $     ,FxFx_fac_scale
+      common/c_FxFx_scales/FxFx_fac_scale,FxFx_ren_scales
+     $                    ,nFxFx_ren_scales
       integer bpower
 c
       tmp=0
@@ -428,17 +616,18 @@ c a scale to be used as a reference for factorizations scales
       include 'nexternal.inc'
       include 'run.inc'
       double precision muF_ref_dynamic,pp(0:3,nexternal)
-      double precision tmp,scale_global_reference,pt,et,dot,xm2,sumdot
+      double precision tmp,scale_global_reference,pt,et,dot,sumdot
       external pt,et,dot,sumdot
       character*80 temp_scale_id
       common/ctemp_scale_id/temp_scale_id
       integer i,imuftype
       parameter (imuftype=1)
 c FxFx
+      double precision FxFx_ren_scales(0:nexternal),
+     $                 FxFx_fac_scale(2)
       integer nFxFx_ren_scales
-      double precision FxFx_ren_scales(0:nexternal),FxFx_fac_scale(2)
-      common/c_FxFx_scales/FxFx_ren_scales,nFxFx_ren_scales
-     $     ,FxFx_fac_scale
+      common/c_FxFx_scales/FxFx_fac_scale,FxFx_ren_scales
+     $                    ,nFxFx_ren_scales
 c
       tmp=0
       if(ickkw.eq.3)then
@@ -475,8 +664,6 @@ c (Ellis-Sexton scale squared) in common block /COUPL_ES/
       include 'q_es.inc'
       double precision pp(0:3,nexternal),QES
       double precision QES_temp,QES_ref_dynamic
-      double precision pi
-      parameter (pi=3.14159265358979323846d0)
       character*80 muR_id_str,muF1_id_str,muF2_id_str,QES_id_str
       common/cscales_id_string/muR_id_str,muF1_id_str,
      #                         muF2_id_str,QES_id_str
@@ -549,22 +736,17 @@ c a scale to be used as a reference for renormalization scale
       include 'genps.inc'
       include 'nexternal.inc'
       include 'run.inc'
-      include 'cuts.inc'
       double precision scale_global_reference,pp(0:3,nexternal)
-      double precision tmp,pt,et,dot,xm2,sumdot,xmt2,ptmp(0:3)
+      double precision tmp,pt,et,dot,sumdot
       external pt,et,dot,sumdot
-      integer i,j
+      integer i
       character*80 temp_scale_id
       common/ctemp_scale_id/temp_scale_id
       double precision user_dynamical_scale
       external user_dynamical_scale
 c
       tmp=0
-      if(ickkw.eq.-1)then
-c Special for analytic resummation in veto'ed cross sections:
-         tmp=ptj
-         temp_scale_id='NLO+NNLL veto scale: ptj_max'
-      elseif(dynamical_scale_choice.eq.1) then
+      if(dynamical_scale_choice.eq.1) then
 c         Total transverse energy of the event.         
           tmp=0d0
           do i=3,nexternal

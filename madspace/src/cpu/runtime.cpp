@@ -132,11 +132,8 @@ using namespace madspace::kernels;
 
 namespace {
 
-// External tensors (e.g. row-major numpy arrays, or expanded gradients from
-// torch) can have a batch stride other than one. The vectorized kernels only
-// handle batch stride one and leave everything else to the scalar kernels, which
-// round slightly differently, so copy them once to make the results independent
-// of the memory layout of the arguments.
+// Copy tensors with batch stride other than one (e.g. external numpy or torch
+// data), so that the results do not depend on the vectorized/scalar kernel choice.
 TensorVec batch_contiguous(const TensorVec& tensors) {
     TensorVec ret;
     ret.reserve(tensors.size());
@@ -164,9 +161,8 @@ void op_matrix_element(
     std::vector<UmamiInputKey> input_keys(input_count);
     std::vector<UmamiOutputKey> output_keys(output_count);
     std::vector<void*> input_ptrs(input_count), output_ptrs(output_count);
-    // Only prepare the inputs if the matrix element is actually called: making an
-    // input contiguous can start an asynchronous copy, whose target would be freed
-    // while the copy is still running if we returned early below.
+    // Prepare the inputs only if the matrix element is called: an asynchronous copy
+    // must not be abandoned by the early return below.
     bool call_matrix_element = me_index != 0xBADCAFE && batch_size > 0;
     for (std::size_t i = 0; i < input_count && call_matrix_element; ++i) {
         input_keys[i] = static_cast<UmamiInputKey>(
@@ -190,16 +186,22 @@ void op_matrix_element(
         std::copy(output_shape.begin(), output_shape.end(), shape.begin() + 1);
         output = Tensor(instruction.output_dtypes[i], shape, device);
         output_ptrs[i] = output.data();
+        if (me_index != 0xBADCAFE && output_keys[i] == UMAMI_OUT_SQUARED_ORDERS &&
+            (shape.size() != 2 || static_cast<std::size_t>(shape[1]) !=
+                instruction.runtime.context().matrix_element(me_index).squared_order_count())) {
+            throw std::invalid_argument("squared order output extent differs from the provider");
+        }
         if (me_index == 0xBADCAFE) {
-            // flat dummy matrix element for testing purposes
-            // implemented at LUMI hackathon where the coffee was indeed terrible
+            // flat dummy matrix element for testing
             switch (output_keys[i]) {
             case UMAMI_OUT_MATRIX_ELEMENT:
+            case UMAMI_OUT_MATRIX_ELEMENT_RATIO:
                 device.submit([=]() mutable {
                     double* ptr = static_cast<double*>(output_ptrs[i]);
                     std::fill(ptr, ptr + batch_size, 1.);
                 });
                 break;
+            case UMAMI_OUT_SQUARED_ORDERS:
             case UMAMI_OUT_DIAGRAM_AMP2:
                 device.submit([=]() mutable {
                     double* ptr = static_cast<double*>(output_ptrs[i]);
@@ -556,7 +558,8 @@ void backward_op_matmul_to_float64(
 }
 
 // matmul followed by the activation Act, with the outputs linear (before the
-// activation) and y. Everything runs in a single job, as in op_matmul_to_float64.
+// activation) and the activated output. Everything runs in a single job, as in
+// op_matmul_to_float64.
 template <typename Act, typename F, typename D>
 void op_matmul_activation(
     const CpuRuntime::Instruction& instruction, TensorVec& locals, const D& device
@@ -838,7 +841,9 @@ void op_batch_split_by_index(
     auto& indices = locals[instruction.input_indices[0]];
     std::size_t count = locals[instruction.input_indices[1]].index_value();
     auto indices_view_flat = indices.flat_view<me_int_t, 1>(0);
-    device.submit([indices_view_flat, count, &locals, &instruction, &device]() mutable {
+    // the job can run after the dispatch loop has dropped its device, so it
+    // allocates its outputs on the CPU device directly
+    device.submit([indices_view_flat, count, &locals, &instruction]() mutable {
         std::vector<std::size_t> sizes(count);
         TensorView<me_int_t, 1> indices_view(indices_view_flat);
         for (std::size_t i = 0; i < indices_view.size(); ++i) {
@@ -848,7 +853,7 @@ void op_batch_split_by_index(
         views.reserve(count);
         for (auto [size, output_index] : zip(sizes, instruction.output_indices)) {
             auto& output = locals[output_index];
-            output = Tensor(DataType::dt_int32, {size}, device);
+            output = Tensor(DataType::dt_int32, {size});
             views.push_back(output.view<me_int_t, 1>());
         }
         std::fill(sizes.begin(), sizes.end(), 0);
@@ -940,7 +945,6 @@ void batch_reduce_sum_mean_backward_impl(
     if (!input_grad) {
         input_grad =
             Tensor(DataType::dt_float64, input.shape(), device, AllocHint::local_grad);
-        // input_grad.zero(device);
     }
     device.sync_barrier();
 
@@ -1778,7 +1782,6 @@ std::pair<TensorVec, TensorVec> CpuRuntime::run_backward_single(
     Tensor all_global_grads(
         _grad_global_dtype, {_grad_global_total_size}, AllocHint::global_grad
     );
-    // all_global_grads.zero();
     TensorVec global_grads = all_global_grads.split_and_reshape(_grad_global_shapes);
     for (auto [index, grad] : zip(_grad_global_indices, global_grads)) {
         if (local_grads[index]) {
@@ -1802,7 +1805,6 @@ std::pair<TensorVec, TensorVec> CpuRuntime::run_backward_single(
                     device,
                     AllocHint::local_grad
                 );
-                // grad.zero(device);
             }
         }
         using DeviceType = CpuDevice;
@@ -1969,7 +1971,6 @@ std::pair<TensorVec, TensorVec> CpuRuntime::run_backward_concurrent(
     Tensor all_global_grads(
         _grad_global_dtype, {_grad_global_total_size}, AllocHint::global_grad
     );
-    // all_global_grads.zero();
     TensorVec global_grads = all_global_grads.split_and_reshape(_grad_global_shapes);
     for (auto [index, grad] : zip(_grad_global_indices, global_grads)) {
         if (local_grads[index]) {
@@ -2013,7 +2014,6 @@ std::pair<TensorVec, TensorVec> CpuRuntime::run_backward_concurrent(
                                 device,
                                 AllocHint::local_grad
                             );
-                            // grad.zero(device);
                         }
                     }
 

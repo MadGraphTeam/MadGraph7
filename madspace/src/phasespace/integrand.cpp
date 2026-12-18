@@ -4,6 +4,7 @@
 
 #include <format>
 #include <set>
+#include <utility>
 
 using namespace madspace;
 
@@ -16,12 +17,15 @@ std::size_t final_channel_count(
     const std::vector<me_int_t>& second_chan_weight_remap,
     std::size_t second_remapped_chan_count,
     const std::optional<PropagatorChannelWeights>& prop_chan_weights,
-    const std::optional<SubchannelWeights>& subchan_weights
+    const std::optional<SubchannelWeights>& subchan_weights,
+    const std::optional<MappingChannelWeights>& mapping_chan_weights
 ) {
     if (second_chan_weight_remap.size() > 0) {
         return second_remapped_chan_count;
     } else if (subchan_weights) {
         return subchan_weights->channel_count();
+    } else if (mapping_chan_weights && first_chan_weight_remap.size() == 0) {
+        return mapping_chan_weights->channel_count();
     } else if (first_chan_weight_remap.size() > 0 || prop_chan_weights) {
         // with the denominators sde_strategy, prop_chan_weights already
         // produces first_remapped_chan_count weights without needing a remap
@@ -31,18 +35,19 @@ std::size_t final_channel_count(
     }
 }
 
-// Whether the event carries the product of its beam densities for the
-// systematics to divide the PDF variations by. Not under MLM pdf reweighting:
-// there the densities are taken low on the clustering ladder (pdf_scale) and
-// walked back up to the factorisation scale by the ladder ratios, so the
-// variations, which are evaluated at (k times) the factorisation scale, would
-// be divided by densities at another scale, and even the central member would
-// differ from one. Without it the systematics take the nominal densities at
-// the factorisation scale themselves, and a variation becomes the ratio of
-// the leading densities there, the ladder ratios left at their nominal value.
+/// Position of `output` in the return values of a differential cross section
+/// built on `matrix_element`, or -1 if it is not returned.
+int me_output_index(
+    const MatrixElement& matrix_element, MatrixElement::MatrixElementOutput output
+) {
+    auto& outputs = matrix_element.outputs();
+    auto search = std::find(outputs.begin(), outputs.end(), output);
+    return search == outputs.end() ? -1 : static_cast<int>(search - outputs.begin());
+}
+
 // Whether the event carries the scales of its MLM alpha_s vertices, for the
-// systematics to vary them the way madevent's do: the same condition under
-// which mlm_weights applies them. A 2 -> 1 process has no vertex at all.
+// systematics to vary them; the condition under which mlm_weights applies them.
+// A 2 -> 1 process has no vertex.
 bool emits_alphas_scales(
     const std::optional<EnergyScale>& energy_scale,
     const std::optional<RunningCoupling>& running_coupling,
@@ -52,10 +57,8 @@ bool emits_alphas_scales(
         particle_count > 3;
 }
 
-// Whether the event carries the MLM pdf reweighting ladder, for the
-// systematics to vary it as madevent's do: every clustering scale with
-// alpsfact, mu_F with the factorisation scale, and the whole ladder with each
-// PDF member.
+// Whether the event carries the MLM pdf reweighting ladder, for the systematics
+// to vary it.
 bool emits_pdf_ladder(
     const std::optional<EnergyScale>& energy_scale, bool has_pdf, bool has_pid_options
 ) {
@@ -70,6 +73,10 @@ const std::array<const char*, 4> ladder_slot_names{
 };
 const std::array<const char*, 1> ladder_beam_names{"ladder_lead_q"};
 
+// Whether the event carries the product of its beam densities, for the
+// systematics to divide the PDF variations by. Not under MLM pdf reweighting,
+// where the densities are taken at the clustering ladder's scale, not at the
+// factorisation scale the variations refer to.
 bool emits_partial_weights(
     bool partial_weights, const std::optional<EnergyScale>& energy_scale
 ) {
@@ -111,7 +118,11 @@ Integrand::Integrand(
     std::size_t compressed_channel_weight_count,
     const std::optional<CustomFunction>& custom_bias,
     const std::optional<PdfGrid>& pdf_grid2,
-    int mlm_history_qcd_power
+    const std::optional<MappingChannelWeights>& mapping_chan_weights,
+    int mlm_history_qcd_power,
+    const std::optional<EELuminosity>& lepton_luminosity,
+    const std::optional<TabulatedLuminosity>& tabulated_luminosity,
+    bool parton_density_output
 ) :
     FunctionGenerator(
         "Integrand",
@@ -139,7 +150,8 @@ Integrand::Integrand(
                     second_chan_weight_remap,
                     second_remapped_chan_count,
                     prop_chan_weights,
-                    subchan_weights
+                    subchan_weights,
+                    mapping_chan_weights
                 );
                 if (madnis_channel_count > 1 &&
                     madnis_channel_count * 8 > compressed_channel_weight_count * 12) {
@@ -185,11 +197,7 @@ Integrand::Integrand(
                 }
                 ret_types.push_back("ren_scale", batch_float);
                 ret_types.push_back("alpha_qcd", batch_float);
-                // The per-beam factorisation scales ride along with x1/x2 in
-                // the event record. They are worth keeping for any hadronic
-                // run, not just a reweighted one: a dynamical scale choice can
-                // give the two beams different scales, and without them the
-                // LHE writer has nothing to report but mu_R.
+                // a dynamical scale choice can give the beams different scales
                 if (diff_xs_first.has_pdf(0)) {
                     ret_types.push_back("x1", batch_float);
                     ret_types.push_back("fact_scale1", batch_float);
@@ -197,6 +205,11 @@ Integrand::Integrand(
                 if (diff_xs_first.has_pdf(1)) {
                     ret_types.push_back("x2", batch_float);
                     ret_types.push_back("fact_scale2", batch_float);
+                }
+                if (parton_density_output) {
+                    ret_types.push_back(
+                        "parton_densities", {DataType::dt_float64, batch_size, {2, 13}}
+                    );
                 }
                 if (emits_partial_weights(partial_weights, energy_scale) &&
                     (diff_xs_first.has_pdf(0) || diff_xs_first.has_pdf(1))) {
@@ -229,8 +242,12 @@ Integrand::Integrand(
                         ret_types.push_back(name, batch_float_array(2));
                     }
                 }
-                if (diff_xs_first.matrix_element_output()) {
+                if (diff_xs_first.returns_matrix_element()) {
                     ret_types.push_back("matrix_element", batch_float);
+                    ret_types.push_back("matrix_element_flavor", batch_int);
+                    if (diff_xs.size() > 1) {
+                        ret_types.push_back("matrix_element_index", batch_int);
+                    }
                 }
                 // before "random": the outputs after it feed the discrete histograms
                 if (custom_bias) {
@@ -257,7 +274,10 @@ Integrand::Integrand(
     _pid_options(pid_options),
     _running_coupling(running_coupling),
     _energy_scale(energy_scale),
+    _lepton_luminosity(lepton_luminosity),
+    _tabulated_luminosity(tabulated_luminosity),
     _prop_chan_weights(prop_chan_weights),
+    _mapping_chan_weights(mapping_chan_weights),
     _subchan_weights(subchan_weights),
     _chan_weight_net(chan_weight_net),
     _first_chan_weight_remap(first_chan_weight_remap),
@@ -289,6 +309,14 @@ Integrand::Integrand(
     ),
     _custom_bias(custom_bias) {
     _mlm_history_qcd_power = mlm_history_qcd_power;
+    if (tabulated_luminosity &&
+        (!std::holds_alternative<std::monostate>(pdf_grid) || pdf_grid2 ||
+         lepton_luminosity)) {
+        throw std::invalid_argument(
+            "a tabulated luminosity replaces both parton densities: it cannot be "
+            "combined with a PDF or a dressed-lepton luminosity"
+        );
+    }
     if (energy_scale && energy_scale->mlm_flavor_dependent() &&
         pid_options.size() > 1) {
         for (auto& option : pid_options) {
@@ -345,6 +373,54 @@ Integrand::Integrand(
             }
         }
     }
+    if (parton_density_output) {
+        if (std::holds_alternative<std::monostate>(pdf_grid) || !energy_scale ||
+            !diff_xs.at(0).has_pdf(0) || !diff_xs.at(0).has_pdf(1)) {
+            throw std::invalid_argument(
+                "parton_density_output needs PDFs and a scale for both beams"
+            );
+        }
+        // the partons -6..6 that every grid of the beams has
+        std::vector<int> pids;
+        for (int pid = -6; pid <= 6; ++pid) {
+            int code = pid == 0 ? 21 : pid;
+            auto in_grid = [&](const PdfGrid& grid) {
+                return std::find(grid.pids.begin(), grid.pids.end(), code) !=
+                    grid.pids.end();
+            };
+            auto grid = std::get_if<PdfGrid>(&pdf_grid);
+            bool found =
+                !grid || (in_grid(*grid) && (!pdf_grid2 || in_grid(*pdf_grid2)));
+            _all_pdf_columns.push_back(found ? static_cast<int>(pids.size()) : -1);
+            if (found) {
+                pids.push_back(code);
+            }
+        }
+        for (std::size_t i = 0; i < 2; ++i) {
+            if (auto grid = std::get_if<PdfGrid>(&pdf_grid)) {
+                bool own_grid = i == 1 && pdf_grid2;
+                _all_pdfs.at(i) = PartonDensity(
+                    own_grid ? pdf_grid2.value() : *grid,
+                    pids,
+                    false,
+                    own_grid ? pdf2_prefix : ""
+                );
+                if (pdf_grid2) {
+                    _all_pdfs_swapped.at(i) = PartonDensity(
+                        own_grid ? *grid : pdf_grid2.value(),
+                        pids,
+                        false,
+                        own_grid ? "" : pdf2_prefix
+                    );
+                }
+            } else {
+                auto& custom_pdf = std::get<CustomPdf>(pdf_grid);
+                int beam = static_cast<int>(i);
+                _all_pdfs.at(i) = PartonDensity(custom_pdf, pids, beam);
+                _all_pdfs_swapped.at(i) = PartonDensity(custom_pdf, pids, 1 - beam);
+            }
+        }
+    }
     if (energy_scale && energy_scale->mlm_pdf_reweighting() &&
         !std::holds_alternative<std::monostate>(pdf_grid)) {
         // One density serves both beams: the ladder's ratios are taken with
@@ -355,11 +431,9 @@ Integrand::Integrand(
                 "MLM pdf reweighting needs the same PDF grid for both beams"
             );
         }
-        // Everything the reweighting can ask for: the gluon, whatever the
-        // beams can be, and the flavours the clustering pinned down along
-        // the way. The kernel names these by class, not by pdg, because
-        // one clustering serves every flavour channel; the table turns
-        // (class, sampled option) into an index into this one density.
+        // Covers the gluon, the beam flavours and those pinned by the clustering.
+        // The kernel names them by class; the table maps (class, option) to an
+        // index into this density.
         auto& absolute = energy_scale->mlm_pdf_absolute_pdgs();
         std::vector<int> rw_pids{21};
         auto index_of = [&](int pid) {
@@ -409,6 +483,14 @@ Integrand::Integrand(
                 "an MLM clustering history per diagram needs a single matrix element"
             );
         }
+        if (me_output_index(
+                diff_xs.at(0).matrix_element(), MatrixElement::diagram_amp2_out
+            ) == -1) {
+            throw std::invalid_argument(
+                "an MLM clustering history per diagram needs the diagram_amp2 "
+                "output of the matrix element"
+            );
+        }
         auto& starts = energy_scale->mlm_diagram_start_states();
         std::size_t diagram_count = diff_xs.at(0).matrix_element().diagram_count();
         std::vector<double> mask(diagram_count, 0.);
@@ -436,7 +518,9 @@ Integrand::Integrand(
             }
         }
         for (std::size_t i = 0; bool active : mask_all) {
-            _active_flavors.push_back(i);
+            if (active) {
+                _active_flavors.push_back(i);
+            }
             ++i;
         }
     }
@@ -446,6 +530,43 @@ Integrand::Integrand(
         _flavor_mirror_factors.push_back(mirror ? 2. : 1.);
         _has_mirror |= mirror;
     }
+    auto& me_first = diff_xs.at(0).matrix_element();
+    for (auto& dxs : diff_xs) {
+        if (dxs.matrix_element().outputs() != me_first.outputs() ||
+            dxs.matrix_element().external_inputs() != me_first.external_inputs() ||
+            dxs.returns_matrix_element() != diff_xs.at(0).returns_matrix_element()) {
+            throw std::invalid_argument(
+                "all matrix elements of an integrand need the same inputs and outputs"
+            );
+        }
+    }
+    for (auto input : me_first.external_inputs()) {
+        if (input != MatrixElement::momenta_in && input != MatrixElement::flavor_in &&
+            input != MatrixElement::alpha_s_in && input != MatrixElement::diagram_in) {
+            throw std::invalid_argument(
+                "the integrand only supplies momenta, flavor, alpha_s and diagram to "
+                "the "
+                "matrix element, the random inputs have to be sampled internally"
+            );
+        }
+    }
+    std::size_t channel_count = final_channel_count(
+        diff_xs,
+        first_chan_weight_remap,
+        first_remapped_chan_count,
+        second_chan_weight_remap,
+        second_remapped_chan_count,
+        prop_chan_weights,
+        subchan_weights,
+        mapping_chan_weights
+    );
+    if (channel_count > 1 && !prop_chan_weights && !mapping_chan_weights &&
+        me_output_index(me_first, MatrixElement::diagram_amp2_out) == -1) {
+        throw std::invalid_argument(
+            "diagram-based channel weights need the diagram_amp2 output of the "
+            "matrix element"
+        );
+    }
     // The orientation is drawn before the mapping, so that the boost, the cuts
     // and the PDFs all see the orientation the event is written with.
     if (_has_mirror && !mapping.mirror_beams()) {
@@ -453,9 +574,21 @@ Integrand::Integrand(
             "mirrored flavors need a PhaseSpaceMapping built with mirror_beams = true"
         );
     }
-    // evaluate_pdfs, which takes the densities again once the history is
-    // picked per diagram, knows nothing of the event's orientation, so it
-    // cannot pick a mirrored event's density from the other beam.
+    if (mapping_chan_weights) {
+        if (prop_chan_weights) {
+            throw std::invalid_argument(
+                "propagator and mapping channel weights cannot be combined"
+            );
+        }
+        if (mapping_chan_weights->mirror_beams() != mapping.mirror_beams()) {
+            throw std::invalid_argument(
+                "the channel weight mappings must have the beam orientation of the "
+                "integrand's mapping"
+            );
+        }
+    }
+    // evaluate_pdfs knows nothing of the event's orientation, so it cannot
+    // pick a mirrored event's density from the other beam.
     if (_has_mirror && (_pdfs_swapped.at(0) || _pdfs_swapped.at(1)) && energy_scale &&
         energy_scale->mlm_history_per_diagram()) {
         throw std::invalid_argument(
@@ -525,14 +658,27 @@ NamedVector<Type> Integrand::compute_channel_part_ret_types() const {
     ret.push_back("x1_acc", acc_float);
     ret.push_back("x2_acc", acc_float);
     ret.push_back("flavor_id", acc_int);
+    if (_mapping_chan_weights && _mapping.mirror_beams()) {
+        ret.push_back("mirror_index_acc", acc_int);
+    }
     ret.push_back("weight_after_cuts", acc_float);
     if (_madnis_training && !std::holds_alternative<std::monostate>(_discrete_flavor)) {
         ret.push_back("extra_weight_after_cuts", acc_float);
     }
     ret.push_back("ren_scale", acc_float);
-    if ((_pdfs.at(0) || _pdfs.at(1)) && _energy_scale) {
+    // a dressed-lepton run has no PartonDensity at all -- one luminosity
+    // replaces both PDFs -- but still returns pdf1/fact_scale1
+    if ((_pdfs.at(0) || _pdfs.at(1) || _lepton_luminosity || _tabulated_luminosity) &&
+        _energy_scale) {
         auto flav_count = static_cast<int>(_pid_options.size());
-        if (has_multi_flavor) {
+        // pdf_prior is built from the per-flavour PartonDensity values, which
+        // a dressed-lepton run does not have: build_channel_part only sets it
+        // inside its own `_pdfs` test, and build_common_part likewise. Adding
+        // _lepton_luminosity here alone would promise an output that is never
+        // pushed. Whether such a run should get a flavour prior from the
+        // luminosity instead is a separate question; until it does, the three
+        // conditions have to say the same thing.
+        if (has_multi_flavor && (_pdfs.at(0) || _pdfs.at(1))) {
             ret.push_back("pdf_prior", acc_float_array(flav_count));
         }
         for (std::size_t i = 0; i < 2; ++i) {
@@ -541,6 +687,11 @@ NamedVector<Type> Integrand::compute_channel_part_ret_types() const {
                 ret.push_back(std::format("fact_scale{}", i + 1), acc_float);
             }
         }
+    }
+    if (_all_pdfs.at(0)) {
+        ret.push_back(
+            "parton_densities", Type(DataType::dt_float64, acc_batch_size, {2, 13})
+        );
     }
 
     if (_energy_scale && _energy_scale->is_mlm()) {
@@ -635,7 +786,8 @@ NamedVector<Value> Integrand::build_channel_part(
                 [&](const auto& discrete_sym) {
                     ValueVec discrete_condition;
                     using TDiscrete = std::decay_t<decltype(discrete_sym)>;
-                    if constexpr (std::is_same_v<TDiscrete, DiscreteFlow>) {
+                    if constexpr (std::is_same_v<TDiscrete, DiscreteFlow> ||
+                                  std::is_same_v<TDiscrete, DiscreteFlavorLevels>) {
                         if (flow_conditions.size() == 1) {
                             discrete_condition.push_back(flow_conditions.at(0));
                         } else if (flow_conditions.size() > 1) {
@@ -683,14 +835,36 @@ NamedVector<Value> Integrand::build_channel_part(
         mapping_conditions.push_back("mirror_index", mirror_index);
     }
 
-    // Apply phase space mapping
+    // Apply phase space mapping, its discrete choices are sampled uniformly
+    ValueVec mapping_inputs{latent};
+    if (std::size_t discrete_dim = _mapping.discrete_dim(); discrete_dim > 0) {
+        ValueVec choices;
+        Value discrete_random =
+            fb.random(batch_size_val, static_cast<me_int_t>(discrete_dim));
+        for (auto& random : fb.unstack(discrete_random)) {
+            auto [choice, choice_det] =
+                fb.sample_discrete(random, static_cast<me_int_t>(2));
+            choices.push_back(choice);
+            weights_before_cuts.push_back(choice_det);
+        }
+        mapping_inputs.push_back(fb.stack(choices));
+    }
     auto mapping_result = _mapping.build_forward(
-        fb, {_mapping.input_types().keys(), {latent}}, mapping_conditions
+        fb, {_mapping.input_types().keys(), mapping_inputs}, mapping_conditions
     );
     weights_before_cuts.push_back(mapping_result["det"]);
     Value momenta = mapping_result["momenta"];
     Value x0 = mapping_result["x1"];
     Value x1 = mapping_result["x2"];
+    // A dressed-lepton mapping also hands back 1-x. It has to: it samples x
+    // close enough to 1 that recomputing 1-x from a double underflows to zero
+    // for about a quarter of the events, and the density's (1-x)^-kappa then
+    // has nothing to cancel the Jacobian's (1-x)^-p against.
+    Value omx0, omx1_val;
+    if (_lepton_luminosity) {
+        omx0 = mapping_result["omx1"];
+        omx1_val = mapping_result["omx2"];
+    }
 
     // Filter events that pass cuts
     Value weight_before_cuts = fb.product(weights_before_cuts);
@@ -703,6 +877,12 @@ NamedVector<Value> Integrand::build_channel_part(
     std::array<Value, 2> x_acc{
         {fb.batch_gather(indices_acc, x0), fb.batch_gather(indices_acc, x1)}
     };
+    std::array<Value, 2> omx_acc;
+    if (_lepton_luminosity) {
+        omx_acc = {
+            {fb.batch_gather(indices_acc, omx0), fb.batch_gather(indices_acc, omx1_val)}
+        };
+    }
     for (auto& cond : flow_conditions) {
         cond = fb.batch_gather(indices_acc, cond);
     }
@@ -712,13 +892,9 @@ NamedVector<Value> Integrand::build_channel_part(
     auto scales = _energy_scale.value().build_function(fb, {momenta_acc});
     std::array<Value, 2> pdf_results;
     bool has_pdf_prior = false;
-    // The densities of beam i, for every flavour option, at the scale the
-    // event is generated with. Under MLM pdf reweighting the density is asked
-    // for low on the clustering ladder rather than at the factorisation scale,
-    // and walked back up by the ratios mlm_weights applies. This is madevent
-    // setting q2fact below q2bck before calling DSIG, and it is what the
-    // flavour prior should see too, since that is the density the event is
-    // actually generated with.
+    // The densities of beam i for every flavour option. Under MLM pdf
+    // reweighting they are taken at the bottom of the clustering ladder, not at
+    // the factorisation scale (mlm_weights walks them back up).
     auto beam_pdf = [&](std::size_t i) {
         auto& pdf_scale = _energy_scale->mlm_pdf_reweighting()
             ? scales.at(std::format("pdf_scale{}", i + 1))
@@ -742,12 +918,6 @@ NamedVector<Value> Integrand::build_channel_part(
         ValueVec pdf_priors;
         for (std::size_t i = 0; i < 2; ++i) {
             if (_diff_xs.at(0).has_pdf(i)) {
-                // Under pdf reweighting the density is asked for low on the
-                // clustering ladder rather than at the factorisation scale,
-                // and walked back up by the ratios applied further down. This
-                // is madevent setting q2fact below q2bck before calling DSIG,
-                // and it is what the flavour prior should see too, since that
-                // is the density the event is actually generated with.
                 auto pdf = beam_pdf(i);
                 pdf_results.at(i) = pdf;
                 pdf_priors.push_back(fb.select(pdf, _pdf_indices.at(i)));
@@ -755,6 +925,29 @@ NamedVector<Value> Integrand::build_channel_part(
         }
         if (has_multi_flavor) {
             pdf_prior = fb.abs(fb.product(pdf_priors));
+            // the constant factors of the flavours' weights, so that the prior
+            // follows their contributions at a given phase-space point but for
+            // the matrix element
+            auto& prior_factors =
+                _flavor_prior_factors.empty() ? _flavor_factors : _flavor_prior_factors;
+            if (prior_factors.size() == _pid_options.size() || _has_mirror) {
+                std::vector<double> factors(_pid_options.size(), 1.);
+                for (std::size_t f = 0; f < factors.size(); ++f) {
+                    if (prior_factors.size() == factors.size()) {
+                        factors[f] *= prior_factors[f];
+                    }
+                    if (_has_mirror) {
+                        factors[f] *= _flavor_mirror_factors.at(f);
+                    }
+                }
+                pdf_prior = fb.mul(
+                    pdf_prior,
+                    fb.gather_vector(
+                        fb.full({static_cast<me_int_t>(0), fb.batch_size({pdf_prior})}),
+                        nested_vector2<double>{factors}
+                    )
+                );
+            }
             if (_active_flavors_mask.size() > 0) {
                 Value index = fb.batch_gather(indices_acc, chan_index_in_group);
                 Value mask = fb.gather_vector(index, _active_flavors_mask);
@@ -790,7 +983,8 @@ NamedVector<Value> Integrand::build_channel_part(
                 [&](const auto& discrete_flavor) {
                     ValueVec discrete_condition;
                     using TDiscrete = std::decay_t<decltype(discrete_flavor)>;
-                    if constexpr (std::is_same_v<TDiscrete, DiscreteFlow>) {
+                    if constexpr (std::is_same_v<TDiscrete, DiscreteFlow> ||
+                                  std::is_same_v<TDiscrete, DiscreteFlavorLevels>) {
                         if (flow_conditions.size() == 1) {
                             discrete_condition.push_back(flow_conditions.at(0));
                         } else if (flow_conditions.size() > 1) {
@@ -843,19 +1037,14 @@ NamedVector<Value> Integrand::build_channel_part(
         }
     }
 
-    // With a clustering history per diagram these scales only serve the pdf
-    // prior above: the history, and every weight read off it, is settled after
-    // the matrix element has given the diagram weights, in the common part.
+    // With a history per diagram these scales only serve the pdf prior; the
+    // history and its weights are settled in the common part.
     bool mlm_history_per_diagram =
         _energy_scale && _energy_scale->mlm_history_per_diagram();
 
-    // The history over every diagram above was clustered before the flavour
-    // was known, as the flavour prior needs its scales. Some of its
-    // clusterings only exist for some flavours of a merged subprocess (the
-    // q-q' t-channel gluon of q q~ > q q~ for a q q~ > q' q~' event), so the
-    // event is clustered again with its own flavours, and the densities are
-    // taken again at the scales that gives. The prior keeps the first ones:
-    // it only steers the sampling.
+    // The first clustering ran before the flavour was known; some clusterings
+    // only exist for some flavours of a merged subprocess, so cluster again
+    // with the event's flavours. The prior keeps the first scales.
     if (_energy_scale && _energy_scale->is_mlm() && !mlm_history_per_diagram &&
         !_mlm_leg_flavors.empty()) {
         scales = _energy_scale->build_mlm_with_flavors(
@@ -879,8 +1068,7 @@ NamedVector<Value> Integrand::build_channel_part(
         }
     }
     if (_energy_scale && _energy_scale->has_scale_veto() && !mlm_history_per_diagram) {
-        // Same for the floor on the scales themselves, which applies to every
-        // dynamical scale choice rather than only to the merging one.
+        // the floor on the scales applies to every dynamical scale choice
         weights_after_cuts.push_back(scales.at("scale_weight"));
     }
 
@@ -901,6 +1089,40 @@ NamedVector<Value> Integrand::build_channel_part(
     Value adaptive_prob = _drop_cuts_and_rescale
         ? fb.div(fb.accept_norm(indices_acc, adaptive_det), adaptive_det)
         : fb.div(fb.full({1., batch_size_val}), adaptive_det);
+
+    Value parton_densities;
+    if (_all_pdfs.at(0)) {
+        ValueVec legs;
+        for (std::size_t i = 0; i < 2; ++i) {
+            auto& pdf_scale = _energy_scale->mlm_pdf_reweighting()
+                ? scales.at(std::format("pdf_scale{}", i + 1))
+                : scales.at(i + 1);
+            auto pdf =
+                _all_pdfs.at(i)
+                    .value()
+                    .build_function(fb, {x_acc.at(i), pdf_scale})
+                    .at(0);
+            if (_has_mirror && _all_pdfs_swapped.at(i)) {
+                auto pdf_swapped =
+                    _all_pdfs_swapped.at(i)
+                        .value()
+                        .build_function(fb, {x_acc.at(i), pdf_scale})
+                        .at(0);
+                pdf = fb.gather_vector(
+                    fb.batch_gather(indices_acc, mirror_index),
+                    fb.stack({pdf, pdf_swapped})
+                );
+            }
+            ValueVec columns = fb.unstack(pdf), all_columns;
+            for (int column : _all_pdf_columns) {
+                all_columns.push_back(
+                    column == -1 ? fb.full({0., batch_size_acc}) : columns.at(column)
+                );
+            }
+            legs.push_back(fb.stack(all_columns));
+        }
+        parton_densities = fb.stack(legs);
+    }
 
     NamedVector<Value> out;
 
@@ -924,6 +1146,9 @@ NamedVector<Value> Integrand::build_channel_part(
     out.push_back("x1_acc", x_acc.at(0));
     out.push_back("x2_acc", x_acc.at(1));
     out.push_back("flavor_id", flavor_id);
+    if (_mapping_chan_weights && _mapping.mirror_beams()) {
+        out.push_back("mirror_index_acc", fb.batch_gather(indices_acc, mirror_index));
+    }
     out.push_back("weight_after_cuts", weight_after_cuts);
     if (_madnis_training && extra_weight_after_cuts) {
         out.push_back("extra_weight_after_cuts", extra_weight_after_cuts);
@@ -932,6 +1157,36 @@ NamedVector<Value> Integrand::build_channel_part(
     if (has_pdf_prior) {
         out.push_back("pdf_prior", pdf_prior);
     }
+    if (_lepton_luminosity) {
+        // A dressed-lepton density does not factorize into two independent
+        // PDFs: the beams pair term by term, so one luminosity replaces both.
+        // diff_cross_section expects the LHAPDF x*f convention while these
+        // densities are plain f(x), hence the x1*x2; it goes in on beam 1 with
+        // nothing on beam 2, giving L * ME / (2 s_hat).
+        auto batch = fb.batch_size({x_acc.at(0)});
+        auto lum = _lepton_luminosity.value().build_function(
+            fb,
+            ValueVec{
+                x_acc.at(0),
+                omx_acc.at(0),
+                x_acc.at(1),
+                omx_acc.at(1),
+                scales.at(1),
+                // the component choice does not enter the luminosity; the
+                // beamstrahlung split picks it again when events are written
+                fb.full({0.5, batch})
+            }
+        );
+        pdf_results.at(0) = fb.mul(lum.at(0), fb.mul(x_acc.at(0), x_acc.at(1)));
+    }
+    if (_tabulated_luminosity) {
+        // the same single slot as the dressed-lepton luminosity: the table
+        // already holds x1 x2 L, the x f convention diff_cross_section wants
+        pdf_results.at(0) =
+            _tabulated_luminosity.value()
+                .build_function(fb, ValueVec{x_acc.at(0), x_acc.at(1)})
+                .at(0);
+    }
     if (_diff_xs.at(0).has_pdf(0)) {
         out.push_back("pdf1", pdf_results.at(0));
         out.push_back("fact_scale1", scales.at(1));
@@ -939,6 +1194,9 @@ NamedVector<Value> Integrand::build_channel_part(
     if (_diff_xs.at(0).has_pdf(1)) {
         out.push_back("pdf2", pdf_results.at(1));
         out.push_back("fact_scale2", scales.at(2));
+    }
+    if (parton_densities) {
+        out.push_back("parton_densities", parton_densities);
     }
 
     if (_energy_scale && _energy_scale->is_mlm()) {
@@ -984,21 +1242,13 @@ ValueVec Integrand::mlm_weights(
 ) const {
     ValueVec weights;
     auto batch_size_acc = fb.batch_size({flavor_id});
-    // The merging cut comes out of the clustering, which only runs for
-    // events that already passed the phase-space cuts, so it enters as a
-    // factor on the weight rather than as one of the cuts themselves. An
-    // event below xqcut ends up with weight zero and is never unweighted.
+    // The merging cut comes out of the clustering, which runs after the
+    // phase-space cuts, so it is a weight factor (zero below xqcut).
     weights.push_back(scales.at("xqcut_weight"));
 
-    // alpha_s reweighting, the CKKW-style factor madevent applies in
-    // Template/LO/SubProcesses/reweight.f: every clustering vertex that
-    // produced a parton is evaluated at its own scale rather than at the
-    // event's, so the weight carries prod_i alphas(pt_i) instead of
-    // alphas(mu_R)^n. Without it a merged sample is short by one factor
-    // per emission, compounding with multiplicity.
-    //
-    // The kernel hands back 0 for any vertex it does not reweight; that
-    // vertex is evaluated at mu_R, so its ratio is exactly one.
+    // alpha_s reweighting as in madevent's reweight.f: each clustering vertex is
+    // evaluated at its own scale, so the weight carries prod_i alphas(pt_i) /
+    // alphas(mu_R). A scale of 0 marks a vertex that is not reweighted (ratio one).
     if (_energy_scale->mlm_alphas_reweighting() && _running_coupling) {
         auto vertex_scales = scales.at("alphas_scales");
         std::size_t vertex_count = vertex_scales.type.shape.at(0);
@@ -1023,15 +1273,9 @@ ValueVec Integrand::mlm_weights(
         }
     }
 
-    // pdf reweighting: the beam density, evaluated above at the bottom of
-    // the clustering ladder, walked back up one clustering at a time. Each
-    // slot the kernel marked active contributes f(x, Q_i) / f(x, Q_i-1)
-    // for the flavour its beam line carried at that point.
-    //
-    // The flavour is only knowable here, after the sampling: the kernel
-    // hands out a class - the gluon, one of the two beams' own flavours, or
-    // a flavour the diagram pinned down - and the table turns that plus the
-    // sampled option into an index into the reweighting density.
+    // pdf reweighting: walk the beam density back up the clustering ladder. Each
+    // active slot contributes f(x, Q_i) / f(x, Q_i-1) for its beam line's flavour,
+    // which _pdf_rw_table looks up from the kernel's flavour class and flavor_id.
     if (_pdf_rw && _pid_options.size() > 0) {
         auto flavor_classes = scales.at("pdf_rw_flavor");
         std::size_t slot_count = flavor_classes.type.shape.at(0);
@@ -1041,9 +1285,7 @@ ValueVec Integrand::mlm_weights(
         auto ones = fb.full({1., batch_size_acc});
         Value factor, veto;
         ValueVec ladder_x, ladder_pdg, ladder_q, ladder_info;
-        // Slot 0 is the first clustering of the history, which can only ever
-        // record where a beam line's density already sits, so it never
-        // carries a ratio.
+        // slot 0 only records where a beam line's density sits, never a ratio
         for (std::size_t i = 1; i < slot_count; ++i) {
             std::vector<me_int_t> column{static_cast<me_int_t>(i)};
             auto pick = [&](const char* name) {
@@ -1080,21 +1322,15 @@ ValueVec Integrand::mlm_weights(
             auto numerator = density("pdf_rw_q_num");
             auto denominator = density("pdf_rw_q_den");
             if (ladder) {
-                // what madevent books for its systematics at a step: the line's
-                // flavour, its momentum fraction before the step's z, and the
-                // scale the step takes the density to; info is active + 2 beam
+                // per step: flavour, x before the step's z, target scale;
+                // info is active + 2 * beam
                 ladder_x.push_back(fb.mul(x_beam, pick("pdf_rw_x_prev")));
                 ladder_pdg.push_back(fb.gather(index, _pdf_rw_pdgs));
                 ladder_q.push_back(scale_of("pdf_rw_q_num"));
                 ladder_info.push_back(fb.add(active, fb.mul(beam, 2.)));
             }
-            // madevent drops the event outright when the density it is
-            // dividing by falls under 1e-10, where the grid is no longer
-            // saying anything (reweight.f, rewgt=0 for pdfj2 < 1e-10). Same
-            // threshold, as a hard step: a ramp in the denominator would let
-            // 0 < den < 1e-10 through at num*den*1e20 instead of zero. The
-            // floor under the division keeps the term finite so that a
-            // vetoed slot multiplies to zero and not to a NaN.
+            // madevent vetoes the event when the denominator density is below
+            // 1e-10 (reweight.f); the floor keeps a vetoed term finite, not NaN
             auto floor = fb.full({1e-10, batch_size_acc});
             // max(den, 0) is 0 for a NaN density (the comparison max is built
             // on picks the second argument), which cut_one alone would pass
@@ -1102,8 +1338,7 @@ ValueVec Integrand::mlm_weights(
                 fb.max(denominator, fb.full({0., batch_size_acc})), 1e-10, 1e300
             );
             auto ratio = fb.div(numerator, fb.max(denominator, floor));
-            // An inert slot contributes exactly one, whatever its density
-            // came out as.
+            // an inactive slot contributes exactly one
             auto term = fb.add(ones, fb.mul(active, fb.sub(ratio, ones)));
             auto pass = fb.add(ones, fb.mul(active, fb.sub(usable, ones)));
             factor = factor ? fb.mul(factor, term) : term;
@@ -1119,7 +1354,6 @@ ValueVec Integrand::mlm_weights(
             ladder->push_back("ladder_q", fb.stack(ladder_q));
             ladder->push_back("ladder_info", fb.stack(ladder_info));
             // each beam's leading density, at the scale it was evaluated at
-            // (clamped by apply_scale_range)
             ladder->push_back(
                 "ladder_lead_q",
                 fb.stack({scales.at("pdf_scale1"), scales.at("pdf_scale2")})
@@ -1166,11 +1400,6 @@ NamedVector<Value> Integrand::build_common_part(
     auto flavor_id = args.at("flavor_id");
     auto batch_size_val = fb.batch_size({args.at("weight_before_cuts")});
 
-    // The matrix element sees the momenta the event is written with: the mirror
-    // is applied inside the mapping. This matters for polarised matrix elements,
-    // which are not invariant under the mirror (HELAS quantises along the frame
-    // z axis).
-
     // With a single flavor, flavor_id is always zero, so looking up per-flavor
     // tables does not need a gather on a constant tensor
     auto flavor_table_lookup = [&](const std::vector<me_int_t>& table) -> Value {
@@ -1204,12 +1433,33 @@ NamedVector<Value> Integrand::build_common_part(
         _second_chan_weight_remap,
         _second_remapped_chan_count,
         _prop_chan_weights,
-        _subchan_weights
+        _subchan_weights,
+        _mapping_chan_weights
     );
     bool use_compressed_channel_weights =
         channel_count > 1 && channel_count * 8 > _compressed_channel_weight_count * 12;
     Value chan_weights_acc;
-    if (channel_count > 1 && _prop_chan_weights) {
+    Value mapping_diagram_acc;
+    if (_mapping_chan_weights &&
+        (channel_count > 1 || _mapping_chan_weights->has_diagrams() ||
+         _mapping_chan_weights->has_partners())) {
+        ValueVec cw_args{momenta_acc, x1_acc, x2_acc, flavor_id};
+        if (_mapping_chan_weights->mirror_beams()) {
+            cw_args.push_back(args.at("mirror_index_acc"));
+        }
+        auto cw_result = _mapping_chan_weights->build_function(fb, cw_args);
+        chan_weights_acc = cw_result.at(0);
+        if (_mapping_chan_weights->has_diagrams()) {
+            mapping_diagram_acc = cw_result.at(1);
+        }
+        if (_first_chan_weight_remap.size() > 0) {
+            chan_weights_acc = fb.collect_channel_weights(
+                chan_weights_acc,
+                _first_chan_weight_remap.at(0),
+                _first_remapped_chan_count
+            );
+        }
+    } else if (channel_count > 1 && _prop_chan_weights) {
         chan_weights_acc = _prop_chan_weights->build_function(fb, {momenta_acc}).at(0);
         if (_first_chan_weight_remap.size() > 0) {
             chan_weights_acc = fb.collect_channel_weights(
@@ -1224,8 +1474,8 @@ NamedVector<Value> Integrand::build_common_part(
     Value alpha_qcd_acc =
         _running_coupling.value().build_function(fb, {args.at("ren_scale")}).at(0);
 
-    // The scales and densities the event is evaluated with. They come from the
-    // channel part, unless the MLM history is picked per diagram further down.
+    // scales and densities from the channel part, unless the MLM history is
+    // picked per diagram below
     Value ren_scale_acc = args.at("ren_scale");
     std::array<Value, 2> fact_scales_acc, pdfs_acc;
     for (std::size_t i = 0; i < 2; ++i) {
@@ -1257,11 +1507,29 @@ NamedVector<Value> Integrand::build_common_part(
     }
 
     // Evaluate differential cross section
+    auto& me_first = _diff_xs.at(0).matrix_element();
+    int amp2_index = me_output_index(me_first, MatrixElement::diagram_amp2_out);
+    Value me_flavor_id =
+        _flavor_remap.size() > 0 ? flavor_table_lookup(_flavor_remap) : flavor_id;
+    // Union clustering's terminal diagram is a uniform bookkeeping choice.
+    // Leave the amplitude-weighted diagram/color draw to the matrix element.
+    Value mlm_diagram =
+        fb.full({static_cast<me_int_t>(-1), fb.batch_size({momenta_acc})});
+    const auto& me_inputs = me_first.external_inputs();
+    const bool accepts_diagram =
+        std::find(me_inputs.begin(), me_inputs.end(), MatrixElement::diagram_in) !=
+        me_inputs.end();
     auto make_xs_args = [&](std::array<Value, 2>& pdfs, Value alpha) {
-        ValueVec xs_args{
-            momenta_acc,
-            _flavor_remap.size() > 0 ? flavor_table_lookup(_flavor_remap) : flavor_id,
-        };
+        ValueVec xs_args;
+        for (auto input : me_first.external_inputs()) {
+            if (input == MatrixElement::momenta_in) {
+                xs_args.push_back(momenta_acc);
+            } else if (input == MatrixElement::flavor_in) {
+                xs_args.push_back(me_flavor_id);
+            } else if (input == MatrixElement::diagram_in) {
+                xs_args.push_back(mlm_diagram);
+            }
+        }
         xs_args.push_back(x1_acc);
         xs_args.push_back(x2_acc);
         xs_args.push_back(flavor_id);
@@ -1277,11 +1545,12 @@ NamedVector<Value> Integrand::build_common_part(
     ValueVec dxs_vec;
     Value ps_flavor_id;
     Value subproc_id;
+    Value dxs_index;
     if (_diff_xs.size() == 1) {
         dxs_vec = _diff_xs.at(0).build_function(fb, xs_args).values();
         ps_flavor_id = flavor_id;
-        if (channel_count > 1 && !_prop_chan_weights) {
-            chan_weights_acc = dxs_vec.at(1);
+        if (channel_count > 1 && !_prop_chan_weights && !_mapping_chan_weights) {
+            chan_weights_acc = dxs_vec.at(amp2_index);
             if (_first_chan_weight_remap.size() > 0) {
                 chan_weights_acc = fb.collect_channel_weights(
                     chan_weights_acc,
@@ -1291,7 +1560,7 @@ NamedVector<Value> Integrand::build_common_part(
             }
         }
     } else {
-        Value dxs_index = flavor_table_lookup(_flavor_diff_xs_indices);
+        dxs_index = flavor_table_lookup(_flavor_diff_xs_indices);
         ps_flavor_id = flavor_table_lookup(_flavor_per_subproc_remap);
         subproc_id = flavor_table_lookup(_flavor_subproc_indices);
         ValueVec split_indices =
@@ -1309,8 +1578,8 @@ NamedVector<Value> Integrand::build_common_part(
                 split_out.push_back(out);
                 split_out.push_back(indices);
             }
-            if (channel_count > 1 && !_prop_chan_weights) {
-                Value split_cw = outputs.at(1);
+            if (channel_count > 1 && !_prop_chan_weights && !_mapping_chan_weights) {
+                Value split_cw = outputs.at(amp2_index);
                 if (_first_chan_weight_remap.size() > 0) {
                     split_cw = fb.collect_channel_weights(
                         split_cw,
@@ -1324,38 +1593,53 @@ NamedVector<Value> Integrand::build_common_part(
             ++i;
         }
         for (std::size_t i = 0; auto& split_out : split_outputs) {
-            if (i == 1) {
+            if (std::cmp_equal(i, amp2_index)) {
                 dxs_vec.push_back(Value());
             } else {
                 dxs_vec.push_back(fb.batch_merge_by_index(split_out));
             }
             ++i;
         }
-        if (channel_count > 1 && !_prop_chan_weights) {
+        if (channel_count > 1 && !_prop_chan_weights && !_mapping_chan_weights) {
             chan_weights_acc = fb.batch_merge_by_index(split_channel_weights);
         }
     }
 
-    // A clustering history per diagram. The evaluation above, at the scales of
-    // the history over every diagram, has supplied the diagram weights
-    // |A_i|^2 / sum_j |A_j|^2 (and the channel weights, which stay as they
-    // are). One diagram is picked from them - a choice between histories, not
-    // an importance sample, so it puts no factor on the weight - the event is
-    // clustered along it, and the cross section is taken at the scales that
-    // history gives: by rescaling the first evaluation when every diagram has
-    // the same power of alpha_s (mlm_history_qcd_power), by evaluating the
-    // matrix element again when coupling orders mix, as they do for gluon
-    // fusion and VBF in one process.
+    // Clustering history per diagram: reuse the matrix element's weighted draw
+    // if it has a clustering topology; otherwise sample on the eligible subset.
+    // This is a choice of history, so carries no weight factor. Then
+    // cluster along it and take the cross section at the resulting scales.
     ValueVec mlm_history_weights;
     if (_energy_scale && _energy_scale->mlm_history_per_diagram()) {
         auto batch_size_acc = fb.batch_size({momenta_acc});
         auto diagram_mask = fb.gather_vector(
             fb.full({static_cast<me_int_t>(0), batch_size_acc}), _mlm_diagram_mask
         );
-        auto [diagram, diagram_det] = fb.sample_discrete_probs(
-            fb.squeeze(fb.random(batch_size_acc, 1)),
-            fb.mul(dxs_vec.at(1), diagram_mask)
+        auto random = fb.squeeze(fb.random(batch_size_acc, 1));
+        auto probabilities = fb.mul(dxs_vec.at(amp2_index), diagram_mask);
+        // A zero-weight event still needs a valid topology/color index. Use
+        // the eligible mask as its prior rather than the sampler's index 0.
+        auto zero_norm = fb.cut_one(fb.reduce_sum(probabilities), 0., 0.);
+        probabilities = fb.mul(
+            diagram_mask,
+            fb.add(
+                dxs_vec.at(amp2_index),
+                fb.stack(ValueVec(me_first.diagram_count(), zero_norm))
+            )
         );
+        const int diagram_index =
+            me_output_index(me_first, MatrixElement::diagram_index_out);
+        Value diagram, replaced;
+        if (diagram_index >= 0) {
+            auto choice = fb.sample_discrete_probs_reuse(
+                random, probabilities, dxs_vec.at(diagram_index)
+            );
+            diagram = choice.at(0);
+            replaced = choice.at(1);
+        } else {
+            diagram = fb.sample_discrete_probs(random, probabilities).at(0);
+            replaced = fb.full({static_cast<me_int_t>(1), batch_size_acc});
+        }
         auto scales = _energy_scale->build_mlm_from_start_state(
             fb,
             momenta_acc,
@@ -1388,16 +1672,14 @@ NamedVector<Value> Integrand::build_common_part(
         }
         alpha_qcd_acc =
             _running_coupling.value().build_function(fb, {ren_scale_acc}).at(0);
+        // Even when the optional union fallback supplies the scales, color
+        // follows this amplitude-weighted starting diagram, not its uniform
+        // terminal bookkeeping draw.
+        mlm_diagram = diagram;
         if (_mlm_history_qcd_power >= 0) {
-            // Only the scales changed, and the matrix element sees them only
-            // through alpha_s: with one power n of alpha_s for every diagram
-            // |M|^2 = C alpha_s^n, and the cross section is linear in each
-            // beam density. So the first evaluation, rescaled by
-            // (alpha_s' / alpha_s)^n f1' f2' / (f1 f2), is the second one to
-            // rounding - and exactly it where the history did not change, as
-            // for most events under clustering_history = madevent. The colour,
-            // helicity and diagram weights of the first evaluation stay valid:
-            // their probabilities are ratios of terms of the same power.
+            // |M|^2 ~ alpha_s^n: rescale the first evaluation by
+            // (alpha_s' / alpha_s)^n f1' f2' / (f1 f2); colour, helicity and
+            // diagram weights stay valid (ratios of terms of the same power).
             auto batch_size_acc = fb.batch_size({momenta_acc});
             auto ones = fb.full({1., batch_size_acc});
             Value factor = ones;
@@ -1405,11 +1687,7 @@ NamedVector<Value> Integrand::build_common_part(
             for (int k = 0; k < _mlm_history_qcd_power; ++k) {
                 factor = fb.mul(factor, alpha_ratio);
             }
-            if (_diff_xs.at(0).matrix_element_output()) {
-                // the stored squared matrix element is at the event's alpha_s
-                // too, without the beam densities
-                dxs_vec.back() = fb.mul(dxs_vec.back(), factor);
-            }
+            Value alpha_factor = factor;
             for (std::size_t i = 0; i < 2; ++i) {
                 if (_diff_xs.at(0).has_pdf(i)) {
                     // a first density of exactly zero gave a zero weight, which
@@ -1420,9 +1698,33 @@ NamedVector<Value> Integrand::build_common_part(
                 }
             }
             dxs_vec.at(0) = fb.mul(dxs_vec.at(0), factor);
+            if (_diff_xs.at(0).returns_matrix_element()) {
+                // the raw |M|^2 has no densities, only the alpha_s rescaling
+                auto& raw_me = dxs_vec.at(me_first.outputs().size());
+                raw_me = fb.mul(raw_me, alpha_factor);
+            }
+            if (accepts_diagram) {
+                // Only rejected first draws need a new color selection. Split
+                // the batch so eligible events keep their first helicity sum.
+                auto indices =
+                    fb.batch_split_by_index(replaced, static_cast<me_int_t>(2));
+                ValueVec retry_args;
+                for (auto arg : make_xs_args(pdfs_acc, alpha_qcd_acc)) {
+                    retry_args.push_back(fb.batch_gather(indices.at(1), arg));
+                }
+                auto retry = _diff_xs.at(0).build_function(fb, retry_args).values();
+                for (std::size_t i = 0; i < dxs_vec.size(); ++i) {
+                    dxs_vec.at(i) = fb.batch_merge_by_index(
+                        {fb.batch_gather(indices.at(0), dxs_vec.at(i)),
+                         indices.at(0),
+                         retry.at(i),
+                         indices.at(1)}
+                    );
+                }
+            }
         } else {
-            // several powers of alpha_s mix (gluon fusion and VBF in one
-            // process, say): the matrix element has to be evaluated again
+            // Mixed alpha_s powers require the full matrix element at the
+            // final scales. Preserve the selected diagram for its color draw.
             dxs_vec =
                 _diff_xs.at(0)
                     .build_function(fb, make_xs_args(pdfs_acc, alpha_qcd_acc))
@@ -1436,8 +1738,7 @@ NamedVector<Value> Integrand::build_common_part(
             ? fb.mul(diff_xs_acc, fb.gather(flavor_id, _flavor_factors))
             : fb.mul(diff_xs_acc, _flavor_factors.at(0));
     }
-    // weight_after_cuts is one by construction unless the channel part put a
-    // weight into it
+    // weight_after_cuts is one unless the channel part put a weight into it
     ValueVec weights_after_cuts;
     if (has_channel_weight_after_cuts()) {
         weights_after_cuts.push_back(args.at("weight_after_cuts"));
@@ -1446,8 +1747,7 @@ NamedVector<Value> Integrand::build_common_part(
     for (auto& weight : mlm_history_weights) {
         weights_after_cuts.push_back(weight);
     }
-    // the bias enters the weight seen by the adaptation and the unweighting,
-    // the event generator divides it out again
+    // the bias is part of the weight; the event generator divides it out again
     Value bias_acc;
     if (_custom_bias) {
         ValueVec bias_args{momenta_acc};
@@ -1487,6 +1787,11 @@ NamedVector<Value> Integrand::build_common_part(
     if (channel_count > 1 && !_madnis_training) {
         Value chan_index_acc = fb.batch_gather(indices_acc, args.at("chan_index"));
         weights_after_cuts.push_back(fb.gather(chan_index_acc, chan_weights_acc));
+    } else if (channel_count == 1 && _mapping_chan_weights &&
+               _mapping_chan_weights->has_partners()) {
+        // the share of the contribution this integrand samples, the partners
+        // sampling the rest: part of the integrand, also in training
+        weights_after_cuts.push_back(fb.unstack(chan_weights_acc).at(0));
     }
     auto weight = fb.mul(
         args.at("weight_before_cuts"),
@@ -1599,9 +1904,34 @@ NamedVector<Value> Integrand::build_common_part(
         outputs.push_back("momenta", args.at("momenta"));
         auto zeros_int = fb.full({static_cast<me_int_t>(0), batch_size_val});
         auto zeros_float = fb.full({0., batch_size_val});
-        outputs.push_back("color_index", scatter_or_drop(zeros_int, dxs_vec.at(2)));
-        outputs.push_back("helicity_index", scatter_or_drop(zeros_int, dxs_vec.at(3)));
-        outputs.push_back("diagram_index", scatter_or_drop(zeros_int, dxs_vec.at(4)));
+        // indices the matrix element does not provide are -1, a later
+        // reweighting step can fill them in
+        for (auto [name, me_output] :
+             {std::pair{"color_index", MatrixElement::color_index_out},
+              std::pair{"helicity_index", MatrixElement::helicity_index_out},
+              std::pair{"diagram_index", MatrixElement::diagram_index_out}}) {
+            int index = me_output_index(me_first, me_output);
+            // only a per-event MLM history draws a diagram (all_diagrams leaves -1)
+            if (index == -1 && me_output == MatrixElement::diagram_index_out &&
+                _energy_scale && _energy_scale->is_mlm() &&
+                _energy_scale->mlm_history_per_diagram()) {
+                outputs.push_back(name, scatter_or_drop(zeros_int, mlm_diagram));
+                continue;
+            }
+            if (index == -1 && me_output == MatrixElement::diagram_index_out &&
+                mapping_diagram_acc) {
+                outputs.push_back(
+                    name, scatter_or_drop(zeros_int, mapping_diagram_acc)
+                );
+                continue;
+            }
+            outputs.push_back(
+                name,
+                index == -1
+                    ? optional_cut(fb.full({static_cast<me_int_t>(-1), batch_size_val}))
+                    : scatter_or_drop(zeros_int, dxs_vec.at(index))
+            );
+        }
         outputs.push_back("flavor_index", scatter_or_drop(zeros_int, ps_flavor_id));
         if (subproc_id) {
             outputs.push_back(
@@ -1625,6 +1955,14 @@ NamedVector<Value> Integrand::build_common_part(
                 "fact_scale2", scatter_or_drop(zeros_float, fact_scales_acc.at(1))
             );
             pdf_vals.push_back(pdfs_acc.at(1));
+        }
+        if (_all_pdfs.at(0)) {
+            outputs.push_back(
+                "parton_densities",
+                scatter_or_drop(
+                    fb.full({0., batch_size_val, 2, 13}), args.at("parton_densities")
+                )
+            );
         }
         if (_partial_weights &&
             (_diff_xs.at(0).has_pdf(0) || _diff_xs.at(0).has_pdf(1))) {
@@ -1651,6 +1989,20 @@ NamedVector<Value> Integrand::build_common_part(
                 );
             }
         }
+        if (_diff_xs.at(0).returns_matrix_element()) {
+            outputs.push_back(
+                "matrix_element",
+                scatter_or_drop(zeros_float, dxs_vec.at(me_first.outputs().size()))
+            );
+            outputs.push_back(
+                "matrix_element_flavor", scatter_or_drop(zeros_int, me_flavor_id)
+            );
+            if (dxs_index) {
+                outputs.push_back(
+                    "matrix_element_index", scatter_or_drop(zeros_int, dxs_index)
+                );
+            }
+        }
         if (has_alphas_scales) {
             auto vertex_count = static_cast<me_int_t>(_mapping.particle_count() - 3);
             outputs.push_back(
@@ -1658,11 +2010,6 @@ NamedVector<Value> Integrand::build_common_part(
                 scatter_or_drop(
                     fb.full({0., batch_size_val, vertex_count}), alphas_scales_acc
                 )
-            );
-        }
-        if (_diff_xs.at(0).matrix_element_output()) {
-            outputs.push_back(
-                "matrix_element", scatter_or_drop(zeros_float, dxs_vec.back())
             );
         }
         if (bias_acc) {
@@ -1686,6 +2033,13 @@ NamedVector<Value> Integrand::build_common_part(
     }
 
     return outputs;
+}
+
+void Integrand::set_flavor_prior_factors(const std::vector<double>& factors) {
+    if (factors.size() != _pid_options.size()) {
+        throw std::invalid_argument("set_flavor_prior_factors: one factor per flavour");
+    }
+    _flavor_prior_factors = factors;
 }
 
 IntegrandChannelPart::IntegrandChannelPart(const Integrand& integrand) :
@@ -1903,7 +2257,8 @@ NamedVector<Value> IntegrandProbability::build_function_impl(
                 [&](const auto& discrete_sym) {
                     ValueVec discrete_condition;
                     using TDiscrete = std::decay_t<decltype(discrete_sym)>;
-                    if constexpr (std::is_same_v<TDiscrete, DiscreteFlow>) {
+                    if constexpr (std::is_same_v<TDiscrete, DiscreteFlow> ||
+                                  std::is_same_v<TDiscrete, DiscreteFlavorLevels>) {
                         if (flow_conditions.size() == 1) {
                             discrete_condition.push_back(flow_conditions.at(0));
                         } else if (flow_conditions.size() > 1) {
@@ -1933,7 +2288,8 @@ NamedVector<Value> IntegrandProbability::build_function_impl(
                     ++arg_index;
                     ValueVec discrete_condition;
                     using TDiscrete = std::decay_t<decltype(discrete_flavor)>;
-                    if constexpr (std::is_same_v<TDiscrete, DiscreteFlow>) {
+                    if constexpr (std::is_same_v<TDiscrete, DiscreteFlow> ||
+                                  std::is_same_v<TDiscrete, DiscreteFlavorLevels>) {
                         if (flow_conditions.size() == 1) {
                             discrete_condition.push_back(flow_conditions.at(0));
                         } else if (flow_conditions.size() > 1) {

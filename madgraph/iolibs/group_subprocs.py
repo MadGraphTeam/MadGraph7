@@ -236,7 +236,9 @@ class SubProcessGroup(base_objects.PhysicsObject):
         fs = [(l.get('id'), l) for l in process.get('legs') if l.get('state')]
         name = ""
         for i, beam in enumerate(beam):
-            part = process.get('model').get_particle(beam)
+            model = process.get('model')
+            part = model.get_particle(beam)
+            merged_kind = model.get_merged_particle_kind(beam)
 
             if criteria == 'gpu':
                 name += part.get_name().replace('~', 'x').\
@@ -249,8 +251,9 @@ class SubProcessGroup(base_objects.PhysicsObject):
                             replace('+', 'p').replace('-', 'm')
             elif part.get('mass').lower() == 'zero' and part.is_fermion() and \
                    part.get('color') == 1 and \
-            (part.get('pdg_code') % 2 == 1 or abs(part.get('pdg_code')) == 82):
-                if abs(part.get('pdg_code')) == 82:
+            (merged_kind == 'lepton' or
+             (merged_kind is None and part.get('pdg_code') % 2 == 1)):
+                if merged_kind == 'lepton':
                     flavor =process.get('legs')[i].get('flavor')
                     if not flavor or len(flavor)>1:
                         name += "l"
@@ -264,7 +267,9 @@ class SubProcessGroup(base_objects.PhysicsObject):
                     name += "l"
 
             elif part.get('mass').lower() == 'zero' and part.is_fermion() and \
-                   part.get('color') == 1 and part.get('pdg_code') % 2 == 0:
+                   part.get('color') == 1 and \
+                   (merged_kind == 'neutrino' or
+                    (merged_kind is None and part.get('pdg_code') % 2 == 0)):
                 name += "vl"
             else:
                 name += part.get_name().replace('~', 'x').\
@@ -537,7 +542,8 @@ class SubProcessGroup(base_objects.PhysicsObject):
                              abs(p.get('color')),l.get('onshell'),l.get('onium').get('id')) for (p, l) \
                              in zip(is_parts + fs_parts, process.get('legs'))],
                            amplitude.get('process').get('id'),
-                           process.get('id'), pols, interference]
+                           process.get('id'), pols, interference,
+                           process.get_gauge()]
             if (criteria=="madweight"):
               proc_class = [ [(abs(p.get('pdg_code'))==5, abs(p.get('pdg_code'))==11, 
                            abs(p.get('pdg_code'))==13, abs(p.get('pdg_code'))==15) for p in \
@@ -552,7 +558,8 @@ class SubProcessGroup(base_objects.PhysicsObject):
                              abs(p.get('color')),l.get('onshell'),l.get('onium').get('id')) for (p, l) \
                              in zip(is_parts + fs_parts, process.get('legs'))],
                            amplitude.get('process').get('id'),
-                           process.get('id'), pols, interference]
+                           process.get('id'), pols, interference,
+                           process.get_gauge()]
 
             try:
                 amplitude_classes[iamp] = proc_classes.index(proc_class)
@@ -781,12 +788,16 @@ class DecayChainSubProcessGroup(SubProcessGroup):
 
         # Now calculate the corresponding properties for process
 
-        # Find core process group
+        # Find core process group; the groups are split by gauge as well (an
+        # output whose process lines are in two gauges, --gauge=FD): two lines
+        # with the same core process in two gauges have a group each
         ids = [(l.get('id'),l.get('onshell')) for l in process.get('legs')]
+        gauge = process.get_gauge()
         core_groups = [(i, group) for (i, group) in \
                       enumerate(self.get('core_groups')) \
-                      if ids in [[(l.get('id'),l.get('onshell')) for l in \
-                                  a.get('process').get('legs')] \
+                      if [ids, gauge] in [[[(l.get('id'),l.get('onshell')) for l in \
+                                  a.get('process').get('legs')],
+                                  a.get('process').get_gauge()] \
                                  for a in group.get('amplitudes')] \
                        and process.get('id') == group.get('number')]
 

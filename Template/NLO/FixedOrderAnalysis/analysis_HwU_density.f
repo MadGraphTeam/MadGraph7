@@ -1,6 +1,6 @@
 c
 c The default fixed-order analysis of an output made with --density=i,j
-c (docs/nlo_density_usage_plan.md). With density_weights = True in the
+c (dev/plans/nlo_density_usage_plan.md). With density_weights = True in the
 c run_card, each weight comes with the elements of the spin-density
 c matrix of the density legs (the weights labelled 'dens ...'), so that
 c each histogram below also gives, per bin, the density matrix averaged

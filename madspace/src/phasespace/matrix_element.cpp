@@ -1,5 +1,6 @@
 #include "madspace/phasespace/matrix_element.hpp"
 
+#include <climits>
 #include <format>
 #include <utility>
 
@@ -40,7 +41,9 @@ MatrixElement::MatrixElement(
     std::size_t diagram_count,
     bool sample_random_inputs,
     const std::vector<me_int_t>& me_frame,
-    std::size_t incoming_count
+    std::size_t incoming_count,
+    me_int_t channel,
+    std::size_t squared_order_count
 ) :
     FunctionGenerator(
         "MatrixElement",
@@ -55,6 +58,12 @@ MatrixElement::MatrixElement(
                     break;
                 case alpha_s_in:
                     arg_types.push_back("alpha_s", batch_float);
+                    break;
+                case g_strong_in:
+                    arg_types.push_back("g_strong", batch_float);
+                    break;
+                case g_ew_in:
+                    arg_types.push_back("g_ew", batch_float);
                     break;
                 case random_color_in:
                     if (!sample_random_inputs) {
@@ -81,7 +90,9 @@ MatrixElement::MatrixElement(
                     arg_types.push_back("diagram", batch_int);
                     break;
                 case channel_in:
-                    arg_types.push_back("channel", batch_int);
+                    if (channel < 0) {
+                        arg_types.push_back("channel", batch_int);
+                    }
                     break;
                 case particle_count_in:
                     arg_types.push_back("particle_count", batch_int);
@@ -101,6 +112,16 @@ MatrixElement::MatrixElement(
                 case beam_index_in:
                     arg_types.push_back("beam_index", batch_int);
                     break;
+                case random_flavor_in:
+                    if (!sample_random_inputs) {
+                        arg_types.push_back("random_flavor", batch_float);
+                    }
+                    break;
+                case parton_densities_in:
+                    arg_types.push_back(
+                        "parton_densities", {DataType::dt_float64, batch_size, {2, 13}}
+                    );
+                    break;
                 default:
                     throw std::invalid_argument("unknown input type");
                 }
@@ -116,6 +137,12 @@ MatrixElement::MatrixElement(
                 switch (output) {
                 case matrix_element_out:
                     ret_types.push_back("matrix_element", batch_float);
+                    break;
+                case squared_orders_out:
+                    if (squared_order_count == 0 || squared_order_count > INT_MAX) {
+                        throw std::invalid_argument("invalid squared order count");
+                    }
+                    ret_types.push_back("squared_orders", batch_float_array(squared_order_count));
                     break;
                 case diagram_amp2_out:
                     ret_types.push_back(
@@ -149,6 +176,12 @@ MatrixElement::MatrixElement(
                 case bias_out:
                     ret_types.push_back("bias", batch_float);
                     break;
+                case matrix_element_ratio_out:
+                    ret_types.push_back("matrix_element_ratio", batch_float);
+                    break;
+                case flavor_index_out:
+                    ret_types.push_back("flavor_index", batch_int);
+                    break;
                 default:
                     throw std::invalid_argument("unknown output type");
                 }
@@ -157,11 +190,13 @@ MatrixElement::MatrixElement(
         }()
     ),
     _matrix_element_index(matrix_element_index),
-    _inputs(inputs),
-    _outputs(outputs),
     _particle_count(particle_count),
     _diagram_count(diagram_count),
+    _squared_order_count(squared_order_count),
+    _inputs(inputs),
+    _outputs(outputs),
     _sample_random_inputs(sample_random_inputs),
+    _channel(channel),
     _frame_mask(
         me_frame.empty() ? std::vector<me_int_t>()
                          : particle_mask(particle_count, me_frame, "me_frame")
@@ -171,8 +206,7 @@ MatrixElement::MatrixElement(
             return std::vector<me_int_t>();
         }
         if (incoming_count == 0) {
-            // an empty list would build an all-zero mask, which the kernel
-            // reads as "no frame" and passes through
+            // an all-zero mask would be read by the kernel as "no frame"
             throw std::invalid_argument(
                 "a process needs at least one incoming particle to define the "
                 "frame me_frame is reached from"
@@ -184,12 +218,30 @@ MatrixElement::MatrixElement(
         }
         auto mask = particle_mask(particle_count, incoming, "incoming_count");
         // asking for the rest frame of the incoming system is the reference
-        // frame itself: one boost gets there
-        if (mask == _frame_mask) {
+        // frame itself: one boost gets there. A collision does not go through
+        // it at all, see _along_beam.
+        if (mask == _frame_mask || incoming_count == 2) {
             mask.clear();
         }
         return mask;
-    }()) {}
+    }()),
+    _along_beam([&] {
+        if (_frame_mask.empty() || incoming_count != 2) {
+            return false;
+        }
+        std::vector<me_int_t> incoming{1, 2};
+        return particle_mask(particle_count, incoming, "incoming_count") != _frame_mask;
+    }()) {
+    auto has_output = [&](MatrixElementOutput output) {
+        return std::find(outputs.begin(), outputs.end(), output) != outputs.end();
+    };
+    if (has_output(matrix_element_out) && has_output(matrix_element_ratio_out)) {
+        throw std::invalid_argument(
+            "a matrix element returns either matrix_element or matrix_element_ratio, "
+            "not both"
+        );
+    }
+}
 
 NamedVector<Value> MatrixElement::build_function_impl(
     FunctionBuilder& fb, const NamedVector<Value>& args
@@ -203,8 +255,7 @@ NamedVector<Value> MatrixElement::build_function_impl(
     if (_sample_random_inputs) {
         std::size_t random_count = 0;
         for (auto& input : _inputs) {
-            if (input == random_color_in || input == random_helicity_in ||
-                input == random_diagram_in) {
+            if (is_random_input(input)) {
                 ++random_count;
             }
         }
@@ -220,6 +271,12 @@ NamedVector<Value> MatrixElement::build_function_impl(
             break;
         case alpha_s_in:
             input_key = UMAMI_IN_ALPHA_S;
+            break;
+        case g_strong_in:
+            input_key = UMAMI_IN_G_STRONG;
+            break;
+        case g_ew_in:
+            input_key = UMAMI_IN_G_EW;
             break;
         case flavor_in:
             input_key = UMAMI_IN_FLAVOR_INDEX;
@@ -260,30 +317,30 @@ NamedVector<Value> MatrixElement::build_function_impl(
         case beam_index_in:
             input_key = UMAMI_IN_BEAM_INDEX;
             break;
+        case random_flavor_in:
+            input_key = UMAMI_IN_RANDOM_FLAVOR;
+            break;
+        case parton_densities_in:
+            input_key = UMAMI_IN_PARTON_DENSITIES;
+            break;
         }
         matrix_args.push_back(static_cast<me_int_t>(input_key));
-        if (_sample_random_inputs &&
-            (input == random_color_in || input == random_helicity_in ||
-             input == random_diagram_in)) {
+        if (_sample_random_inputs && is_random_input(input)) {
             matrix_args.push_back(random.at(random_index));
             ++random_index;
+        } else if (input == channel_in && _channel >= 0) {
+            matrix_args.push_back(fb.full({_channel, fb.batch_size(args.values())}));
         } else if (input == momenta_in && !_frame_mask.empty()) {
-            // Evaluate the matrix element in the frame the run card asked for
-            // (me_frame). Only the matrix element sees the boosted momenta:
-            // everything else -- cuts, scales, momentum fractions, the event
-            // that gets written out -- keeps using the momenta as generated.
-            //
-            // madevent defines that frame as a single boost away from the rest
-            // frame of the incoming system, because that is the frame its
-            // matrix element is handed the momenta in. madspace generates them
-            // in the lab frame instead, so it has to go through that rest frame
-            // rather than boost straight there: two boosts along different
-            // directions do not compose into the boost between the end frames,
-            // and the Wigner rotation left over would rotate the polarisation
-            // axes (it drops out only for a Lorentz invariant matrix element,
-            // which is exactly the case where none of this matters).
+            // Only the matrix element sees the me_frame-boosted momenta; cuts,
+            // scales and the written event use the generated ones.
+            // A collision first boosts along the beam to zero rapidity of the
+            // selection, then into its rest frame, so the result does not depend
+            // on the starting frame (no Wigner rotation). A decay starts from
+            // the rest frame of the decaying particle.
             Value momenta = args.at(arg_index);
-            if (!_reference_mask.empty()) {
+            if (_along_beam) {
+                momenta = fb.boost_to_zero_rapidity(momenta, _frame_mask);
+            } else if (!_reference_mask.empty()) {
                 momenta = fb.boost_to_frame(momenta, _reference_mask);
             }
             matrix_args.push_back(fb.boost_to_frame(momenta, _frame_mask));
@@ -300,6 +357,10 @@ NamedVector<Value> MatrixElement::build_function_impl(
         switch (output) {
         case matrix_element_out:
             output_key = UMAMI_OUT_MATRIX_ELEMENT;
+            break;
+        case squared_orders_out:
+            output_key = UMAMI_OUT_SQUARED_ORDERS;
+            size_arg = _squared_order_count;
             break;
         case diagram_amp2_out:
             output_key = UMAMI_OUT_DIAGRAM_AMP2;
@@ -332,6 +393,12 @@ NamedVector<Value> MatrixElement::build_function_impl(
         case bias_out:
             output_key = UMAMI_OUT_BIAS;
             break;
+        case matrix_element_ratio_out:
+            output_key = UMAMI_OUT_MATRIX_ELEMENT_RATIO;
+            break;
+        case flavor_index_out:
+            output_key = UMAMI_OUT_FLAVOR_INDEX;
+            break;
         }
         matrix_args.push_back(static_cast<me_int_t>(output_key));
         matrix_args.push_back(size_arg);
@@ -342,9 +409,10 @@ NamedVector<Value> MatrixElement::build_function_impl(
 std::vector<MatrixElement::MatrixElementInput> MatrixElement::external_inputs() const {
     std::vector<MatrixElement::MatrixElementInput> ret;
     for (auto input : _inputs) {
-        if (!_sample_random_inputs ||
-            (input != random_color_in && input != random_helicity_in &&
-             input != random_diagram_in)) {
+        if (input == channel_in && _channel >= 0) {
+            continue;
+        }
+        if (!_sample_random_inputs || !is_random_input(input)) {
             ret.push_back(input);
         }
     }

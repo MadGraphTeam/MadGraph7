@@ -34,7 +34,10 @@ tutorial = Tutorial(
     title='the MG5-compatible MadEvent path',
     description='output madevent: the classic directory, cards and tools',
     order='sequence',
-    see_also=('lo', 'mg7', 'run', 'decays', 'syntax'),
+    # AI-generated and not yet validated by the developers: kept out of the
+    # menu until it is (then set ai_generated=False and drop hidden)
+    hidden=True,
+    see_also=('lo', 'run', 'decays', 'syntax'),
     steps=[
 
 Step('tutorial', """

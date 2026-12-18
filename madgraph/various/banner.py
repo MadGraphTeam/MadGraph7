@@ -85,7 +85,8 @@ class Banner(dict):
             'mgpgscard': 'MGPGSCard',
             'mgdelphescard': 'MGDelphesCard',
             'mgdelphestrigger': 'MGDelphesTrigger',
-            'mgshowercard': 'MGShowerCard' }
+            'mgshowercard': 'MGShowerCard',
+            'mcatnlomatching': 'MCatNLOMatching' }
     
     forbid_cdata = ['initrwgt']
     
@@ -132,6 +133,7 @@ class Banner(dict):
       'mggenerationinfo':'',
       'scalesfunctionalform':'',
       'montecarlomasses':'',
+      'mcatnlomatching':'',
       'initrwgt':'',
       'MGDensity':'',
       'madspin':'madspin_card.dat',
@@ -238,7 +240,7 @@ class Banner(dict):
                 break
             pid = int(pid)
             
-            line = "   %+13.7e %+13.7e %+13.7e %i" % \
+            line = "   %+.10e %+.10e %+.10e %i" % \
                 (ratio*float(xsec), ratio* float(xerr), ratio*float(xmax), pid)
             new_data.append(line)
         self['init'] = '\n'.join(new_data)
@@ -386,7 +388,7 @@ class Banner(dict):
                 ratio = 0
             xerr = error[pid] if error is not None else ratio*float(xerr)
             xmax = xmaxup if xmaxup is not None else ratio*float(xmax)
-            line = "   %+13.7e %+13.7e %+13.7e %i" % \
+            line = "   %+.10e %+.10e %+.10e %i" % \
                 (float(cross[pid]), xerr, xmax, pid)
             new_data.append(line)
         self['init'] = '\n'.join(new_data)
@@ -523,6 +525,17 @@ class Banner(dict):
         self[tag.lower()] = text
     
     
+    def proc_card_in_one_gauge(self):
+        """Replace proc_card by its lines without '--gauge=' options (see
+        ProcCard.strip_gauge_options) and say whether a line had
+        --gauge=FD.  For MadSpin and the reweighting only."""
+
+        if 'mg5proccard' not in self:
+            return False
+        lines, fd = ProcCard.strip_gauge_options(self['mg5proccard'].split('\n'))
+        self.proc_card = ProcCard(lines)
+        return fd
+
     def charge_card(self, tag):
         """Build the python object associated to the card"""
         
@@ -785,6 +798,86 @@ def recover_banner(results_object, level, run=None, tag=None):
 class InvalidRunCard(InvalidCmd):
     pass
 
+# energy units understood in a card entry, as a multiple of the GeV in which
+# every energy is stored
+energy_units = {'ev': 1e-9, 'kev': 1e-6, 'mev': 1e-3,
+                'gev': 1.0, 'tev': 1e3, 'pev': 1e6}
+
+def parse_energy_unit(value):
+    """The energy in GeV of a string made of a number and an energy unit
+    (``"13 TeV"`` -> 13000.0, ``"500MeV"`` -> 0.5), or None when ``value`` is
+    anything else (no unit, a unit that is not an energy, not a string)."""
+    if not isinstance(value, str):
+        return None
+    m = re.match(r'^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eEdD][-+]?\d+)?)\s*([a-zA-Z]+)\s*$',
+                 value)
+    if not m or m.group(2).lower() not in energy_units:
+        return None
+    number = float(m.group(1).replace('d', 'e').replace('D', 'e'))
+    return number * energy_units[m.group(2).lower()]
+
+class UnknownPDFSet(InvalidRunCard):
+    """A PDF label or LHAPDF id that no PDF set of the installation matches."""
+
+# gamma-UPC photon-photon luminosities (arXiv:2207.03012) with forward neutron
+# tagging. A pdlabel is made of
+#   'ed' (EDFF) or 'ch' (ChFF),
+#   'f', 'p' or 'm': central, upper or lower neutron-emission cross section,
+#   'f' (no tagging) or '<y>n<z>n', the neutron tags of beam 1 and beam 2:
+#       i (inclusive, 0n+Xn), x (Xn, X>=1), 0, 1, 2, 3, 4 (exactly that many).
+# The 'ed' and 'ch' prefixes are reserved for gamma-UPC: the makefiles link
+# libgammaUPC on them, and the Fortran code tests PDLABEL(1:2).
+UPC_NEUTRON_TAGS = ['in', 'xn', '0n', '1n', '2n', '3n', '4n']
+UPC_LABELS = ['%s%s%s' % (ff, err, tag)
+              for ff in ('ed', 'ch')
+              for err in ('f', 'p', 'm')
+              for tag in ['f'] + [y + z for y in UPC_NEUTRON_TAGS for z in UPC_NEUTRON_TAGS]]
+_UPC_LABEL_SET = frozenset(UPC_LABELS)
+
+def is_upc_label(label):
+    """True if label is a gamma-UPC pdlabel (edff, chpf, edf1n2n, ...)."""
+    return label in _UPC_LABEL_SET
+
+# Nuclei (Z, N) with forward neutron tagging, and the highest exact neutron
+# multiplicity available for each (all of them have xn and 0n).
+#   O16: '2n' uses the >=2n cross section; 3n and 4n are not available.
+#   U238 is not enabled: photoabsorption fits exist, but there is no adequate
+#   U238 photon flux yet (a Woods-Saxon profile is not suited to it).
+# A neutron tag on a proton beam is ignored by gamma-UPC.
+UPC_NEUTRON_TAGGING_NUCLEI = {(82, 126): 4,   # Pb208
+                              (79, 118): 4,   # Au197
+                              (8, 8): 2}      # O16
+
+def check_upc_neutron_tagging(card, label, ions=None):
+    """Raise InvalidRunCard if the gamma-UPC pdlabel asks for a neutron tag
+    that gamma-UPC does not provide for the ion of that beam.
+
+    ions: ((Z1, N1), (Z2, N2)) of the beams (the mg7 card); read from the
+    madevent card, when both beams are |lpp| = 2, if not given."""
+
+    if not is_upc_label(label) or label[3] == 'f':
+        return
+    if ions is None:
+        if not abs(card['lpp1']) == 2 == abs(card['lpp2']):
+            return
+        ions = [(card['nb_proton%i' % beam], card['nb_neutron%i' % beam])
+                for beam in (1, 2)]
+    for beam, ((Z, N), tag) in enumerate(zip(ions, (label[3:5], label[5:7])), 1):
+        if tag == 'in':
+            continue
+        if (Z, N) == (1, 0):
+            continue
+        nmax = UPC_NEUTRON_TAGGING_NUCLEI.get((Z, N))
+        if nmax is None:
+            raise InvalidRunCard("pdlabel '%s': forward neutron tagging ('%s') is not available "
+                                 "for beam %i (Z=%s, N=%s). Only Pb208, Au197 and O16 are supported "
+                                 "(use pdlabel '%sf' for no tagging)."
+                                 % (label, tag, beam, Z, N, label[:3]))
+        if tag[0].isdigit() and int(tag[0]) > nmax:
+            raise InvalidRunCard("pdlabel '%s': neutron tag '%s' is not available for beam %i "
+                                 "(Z=%s, N=%s), which has at most %in."
+                                 % (label, tag, beam, Z, N, nmax))
+
 class ProcCard(list):
     """Basic Proccard object"""
     
@@ -858,6 +951,24 @@ class ProcCard(list):
                 self.remove(line)
                 list.append(self, line)
     
+    @staticmethod
+    def strip_gauge_options(lines):
+        """(lines, had_fd): the lines of a proc_card whose processes are in
+        two gauges ('--gauge=FD' on some process lines) without the option,
+        for the tools regenerating them in one library (MadSpin, the
+        reweighting), and whether a line had --gauge=FD."""
+
+        out = []
+        fd = False
+        for line in lines:
+            words = line.split()
+            if line.strip().startswith(('generate', 'add process')) and \
+                    any(w.startswith('--gauge=') for w in words):
+                fd = fd or '--gauge=FD' in words
+                line = ' '.join(w for w in words if not w.startswith('--gauge='))
+            out.append(line)
+        return out, fd
+
     def append(self, line):
         """"add a line in the proc_card perform automatically cleaning"""
         
@@ -1049,6 +1160,9 @@ class ConfigFile(dict):
         self.allowed_value = {}
         # allow nickname for some parameter to avoid integer mapping for some var
         self.shortcut_values = {}
+        # parameters carrying an energy dimension (stored in GeV): the only ones
+        # accepting a value with a unit, e.g. "13 TeV"
+        self.energy_parameter = set()
         
         self.default_setup()
 
@@ -1249,7 +1363,8 @@ class ConfigFile(dict):
                 return self.warn(text, 'critical', raiseerror)
 
             #format each entry    
-            values =[self.format_variable(v, targettype, name=name) 
+            values =[self.format_variable(self.apply_energy_unit(name, v, targettype),
+                                          targettype, name=name)
                                                                  for v in value]
             
             # ensure that each entry are in the allowed list
@@ -1302,7 +1417,9 @@ class ConfigFile(dict):
 
             if isinstance(value, dict):
                 for key in value:
-                    value[key] = self.format_variable(value[key], targettype, name=name)
+                    value[key] = self.format_variable(
+                        self.apply_energy_unit(name, value[key], targettype),
+                        targettype, name=name)
                 if full_reset:
                     dict.__setitem__(self, lower_name, value)
                 else:
@@ -1330,6 +1447,7 @@ class ConfigFile(dict):
                 self.user_set.add(lower_name)
             return self.post_set(lower_name, None, change_userdefine, raiseerror)
         
+        value = self.apply_energy_unit(name, value, targettype)
         value = self.format_variable(value, targettype, name=name)
         #check that the value is allowed:
         if lower_name in self.allowed_value and '*' not in self.allowed_value[lower_name]:
@@ -1364,8 +1482,11 @@ class ConfigFile(dict):
 
     def add_param(self, name, value, system=False, comment=False, typelist=None,
                   allowed=[],
-                  shortcut={}):
-        """add a default parameter to the class"""
+                  shortcut={}, energy=False):
+        """add a default parameter to the class.
+        energy: the parameter is an energy (stored in GeV), so it accepts a
+                value with a unit ("13 TeV"); any other numeric parameter
+                refuses one."""
 
         lower_name = name.lower()
         if __debug__:
@@ -1412,6 +1533,23 @@ class ConfigFile(dict):
             self.system_only.add(lower_name)
         if comment:
             self.comments[lower_name] = comment
+        if energy:
+            self.energy_parameter.add(lower_name)
+
+    def apply_energy_unit(self, name, value, targettype):
+        """Convert a value given with an energy unit ("13 TeV") to GeV for an
+        energy parameter, and refuse a unit on any other numeric parameter.
+        Any other value is returned unchanged (a string parameter may well
+        hold "13TeV")."""
+        if not isinstance(value, str) or targettype not in (int, float):
+            return value
+        energy = parse_energy_unit(value)
+        if energy is None:
+            return value
+        if name.lower() in getattr(self, 'energy_parameter', ()):
+            return energy
+        raise InvalidCardEdition("%s is not an energy: '%s' can not carry a unit"
+                                 % (name, value.strip()))
 
     def do_help(self, name):
         """return a minimal help for the parameter"""
@@ -1593,8 +1731,18 @@ class ConfigFile(dict):
         
         return dict.__getitem__(self, name.lower())
 
-    
-    get = __getitem__
+    _no_default = object()
+
+    def get(self, name, default=_no_default):
+        """card[name]. With a default, return it when the card has no such
+        parameter; without one, a missing name raises KeyError (unlike
+        dict.get, which would return None)."""
+        try:
+            return self[name]
+        except KeyError:
+            if default is ConfigFile._no_default:
+                raise
+            return default
 
     def set(self, name, value, changeifuserset=True, user=False, raiseerror=False):
         """convenient way to change attribute.
@@ -1958,6 +2106,9 @@ class ProcCharacteristic(ConfigFile):
         self.add_param('single_color', True)
         self.add_param('nlo_mixed_expansion', True)
         self.add_param('gauge', 'U')
+        # the P directories written in another gauge than 'gauge', as
+        # 'P1_uux_wpwm=FD' (an output whose processes are in two gauges)
+        self.add_param('gauge_of_dirs', [], typelist=str)
         # single power of alpha_s in |M|^2 when it is the same for every diagram
         # (a "single value of alpha_s" process); -1 when it is not uniform. Used
         # to reconstruct the LO reweighting info for systematics on outputs that
@@ -1965,7 +2116,22 @@ class ProcCharacteristic(ConfigFile):
         self.add_param('single_qcd_order', -1)
         # default of real_channels_x0 chosen from the real-emission diagrams
         self.add_param('real_channels_x0', -1.0)
-    
+        # NLO me_frame (polarisation), in the user's leg numbering: what
+        # [1, 2] (the partonic c.m.) means, and the legs that are not
+        # infrared safe in a frame. See fks_common.me_frame_characteristics.
+        self.add_param('me_frame_cm_legs', [], typelist=int)
+        self.add_param('me_frame_unsafe_legs', [], typelist=int)
+        # and the run_card default (empty: [1, 2])
+        self.add_param('me_frame_default_legs', [], typelist=int)
+        # output written with --density (spin-density matrix): like a
+        # polarisation, the matrix element is then not Lorentz invariant
+        self.add_param('density_matrix', False)
+        # the max_jet_flavor the MLM clustering needs for this output: the
+        # flavour scheme of the model, raised to the heaviest quark taken from
+        # a beam (default_max_jet_flavor). 0: no hadronic beam, or a model
+        # with no flavour scheme, and then nothing is enforced.
+        self.add_param('max_jet_flavor', 0)
+
     def read(self, finput):
         """Read the input file, this can be a path to a file, 
            a file object, a str with the content of the file."""
@@ -2111,6 +2277,11 @@ class PY8Card(ConfigFile):
         # (misc.patch_pythia8_main164_djrs); off, the plots show their sum.
         self.add_param("InternalAnalysis:jetSamples", False, hidden=True,
                                                  always_write_to_card=False)
+        # main164 (as patched by MadGraph7) fills those jet rates with the
+        # ones the MLM jet matching clustered, the event its veto looked at,
+        # rather than with every final hadron. On for an MLM sample.
+        self.add_param("InternalAnalysis:matchingDJR", False, hidden=True,
+                                                 always_write_to_card=False)
         # for MLM merging
         # -1.0 means that it will be set automatically by MadGraph7
         self.add_param("JetMatching:qCut", -1.0, always_write_to_card=False)
@@ -2179,7 +2350,7 @@ class PY8Card(ConfigFile):
               comment='Specify one must read inputs from the MadGraph banner.') 
         self.add_param("JetMatching:coneRadius", 1.0, hidden=True, always_write_to_card=False)
         self.add_param("JetMatching:nQmatch",4,hidden=True, always_write_to_card=False)
-        # for CKKWL merging (common with UMEPS, UNLOPS)
+        # for CKKWL merging (common with UMEPS)
         self.add_param("TimeShower:pTmaxMatch", 2, hidden=True, always_write_to_card=False)
         self.add_param("SpaceShower:pTmaxMatch", 1, hidden=True, always_write_to_card=False)
         self.add_param("SysCalc:tmsList", [10.0,20.0], hidden=True, always_write_to_card=False)
@@ -2233,6 +2404,8 @@ class PY8Card(ConfigFile):
         self.visible_params_to_always_write = set()
         # List of parameters that should never be written out given the current context.
         self.params_to_never_write = set()
+        # Plugins that MadGraph7 adds to the 'Init:plugins' of the card (see add_plugin).
+        self.init_plugins = []
         
         # Parameters which have been set by the system (i.e. MG5 itself during
         # the regular course of the shower interface)
@@ -2296,6 +2469,34 @@ class PY8Card(ConfigFile):
         "write" function will be invoked."""
         self.params_to_never_write.add(name.lower())
     
+    def card_plugins(self):
+        """The entries of 'Init:plugins' set in this card, by its 'Init:plugins ='
+        and then its 'Init:plugins +=' line."""
+
+        entries = []
+        for name in ('Init:plugins', 'Init:plugins +'):
+            if name in self:
+                value = str(self[name]).strip()
+                if value.startswith('{') and value.endswith('}'):
+                    value = value[1:-1]
+                entries += [entry.strip() for entry in value.split(',') if entry.strip()]
+        return entries
+
+    def add_plugin(self, plugin):
+        """Make Pythia8 also load the UserHooks plugin '<library>::<class>',
+        after the plugins of this card and with the key 'add', so that it does
+        not replace the UserHooks these set. All of them are written in a single
+        'Init:plugins = {...}' line: main164 reads the card twice before init(),
+        so that a '+=' line would load an 'add' plugin twice.
+        Nothing is done if the card already lists the class."""
+
+        name = plugin.split('::')[1]
+        if any(entry.split('::')[1:2] == [name] for entry in self.card_plugins()):
+            return
+        self.vetoParamWriteOut('Init:plugins')
+        self.vetoParamWriteOut('Init:plugins +')
+        self.init_plugins.append('%s::add' % plugin)
+
     def systemSet(self, name, value, **opts):
         """Set an attribute of this card, independently of a specific user
         request and only if not already user_set."""
@@ -2615,6 +2816,11 @@ class PY8Card(ConfigFile):
             elif param.lower() not in self.hidden_param:
                 logger.debug('Adding parameter %s (missing in the template) to current '+\
                                     'pythia8 card (with value %s)',param, value)
+
+        # The plugins of the card, followed by those MadGraph7 adds
+        if self.init_plugins and not read_subrun:
+            output.write('!\n! Pythia8 plugins, including those added by MadGraph7.\n!\n')
+            output.write('Init:plugins={%s}\n' % ','.join(self.card_plugins() + self.init_plugins))
 
         if len(hidden_output_param)>0 and not template is None:
             output.write(
@@ -3845,6 +4051,10 @@ class RunCard(ConfigFile):
         for incname in self.includepath:
             self.write_one_include_file(output_dir, incname, output_file)
  
+        # directory of the include files, for the fct_mod functions
+        # (keep their signature: plugins can overwrite them)
+        self.include_output_dir = output_dir
+        self.simd_reset_done = False
         for name,value in value_in_old_include.items():
             if value != self[name]:
                 self.fct_mod[name][0](value, self[name], name, *self.fct_mod[name][1],**self.fct_mod[name][2])
@@ -4082,14 +4292,17 @@ class RunCard(ConfigFile):
                 return lhaid[0]
             else:
                 return lhaid
-        else: 
+        elif is_upc_label(pdf):
+            return 0
+        else:
             try:
-                return {'none': 0, 'iww': 0, 'eva':0, 'edff':0, 'chff':0,
+                return {'none': 0, 'iww': 0, 'eva':0,
                     'cteq6_m':10000,'cteq6_l':10041,'cteq6l1':10042,
                     'nn23lo':246800,'nn23lo1':247000,'nn23nlo':244800
-                    }[pdf] 
+                    }[pdf]
             except:
-                return 0   
+                # any other label (lepton densities, mixed, ...) has no PDF id
+                return 0
     
     def get_lhapdf_id(self):
         return self.get_pdf_id(self['pdlabel'])
@@ -4211,9 +4424,31 @@ template_on = \
   %(me_frame)s  = me_frame     ! list of particles to sum-up to define the rest-frame
                                ! in which to evaluate the matrix-element
                                ! [1,2] means the partonic center of mass 
+                               ! default: the massive final-state particles
+                               ! (or their decay products) for p p, [1,2] for
+                               ! e+ e- -- the same as at NLO
+                               ! in a collision a single particle is held at
+                               ! rest, spin along the Collins-Soper axis
 """
 template_off = ""
 frame_block = RunBlock('frame', template_on=template_on, template_off=template_off)
+
+# the NLO meaning of [1,2]: see RunCardNLO.get_me_frame_legs
+template_on = \
+"""#*********************************************************************
+# Frame where to evaluate the matrix-element (not the cut!) for polarization
+#*********************************************************************
+  %(me_frame)s  = me_frame     ! list of particles to sum-up to define the rest-frame
+                               ! in which to evaluate the matrix-element
+                               ! default: the massive final-state particles
+                               ! (p p), or [1,2] = the partonic c.m. (e+ e-)
+                               ! [1,2] with initial-state QCD radiation is the
+                               ! rest frame of the Born final state (refused if
+                               ! that has a jet: it is not infrared safe)
+                               ! in a collision a single particle is held at
+                               ! rest, spin along the Collins-Soper axis
+"""
+frame_block_nlo = RunBlock('frame', template_on=template_on, template_off=template_off)
 
 
 
@@ -4320,11 +4555,18 @@ class PDLabelBlock(RunBlock):
         """check which template is active and fill the parameter in the inactive one. """
 
         if self.status(card):
-            if card['pdlabel1'] == 'lhapdf' or card['pdlabel2'] == 'lhapdf':
+            upc = is_upc_label(card['pdlabel1']) or is_upc_label(card['pdlabel2'])
+            # two elastic-photon beams never use lhapdf (the default pdlabel):
+            # a gamma-UPC label on one beam then wins over lhapdf on the other
+            photon_beams = isinstance(card['lpp1'],int) and isinstance(card['lpp2'],int) and \
+                           abs(card['lpp1']) == 2 == abs(card['lpp2'])
+            if (card['pdlabel1'] == 'lhapdf' or card['pdlabel2'] == 'lhapdf') and \
+               not (upc and photon_beams):
                 dict.__setitem__(card, 'pdlabel','lhapdf')
-            elif card['pdlabel1'] in ['edff','chff'] or card['pdlabel2'] in ['edff','chff']:
+            elif upc:
+                # gamma-UPC gives the photon-photon luminosity: one label for both beams
                 if card['pdlabel1'] != card['pdlabel2']:
-                    if card['pdlabel1'] in ['edff','chff']:
+                    if is_upc_label(card['pdlabel1']):
                         dict.__setitem__(card, 'pdlabel',card['pdlabel1'])
                         dict.__setitem__(card, 'pdlabel2',card['pdlabel1'])
                     else:
@@ -4356,6 +4598,9 @@ class PDLabelBlock(RunBlock):
             abs(card['lpp1']) == 1 == abs(card['lpp2']) and card['pdlabel1'] != card['pdlabel2']:
             raise InvalidRunCard("Asymmetric beam pdf not supported for proton-proton collision")
 
+        # pdlabel1 == pdlabel2 for gamma-UPC (see above)
+        check_upc_neutron_tagging(card, card['pdlabel1'])
+
     def status(self, card):
         """return False if template_off to be used, True if template_on to be used"""
 
@@ -4379,6 +4624,12 @@ class PDLabelBlock(RunBlock):
     def post_set(card, value, change_userdefine, raiseerror, name="unknown", **opt):
         """call when change to pdlabel1 or pdlabel2 --do not know which one """
 
+        # only a user-defined pdlabel1/2 supersedes pdlabel. Internal
+        # assignments (e.g. get_default filling a hidden pdlabel1/2 while
+        # writing run_card.inc) must not drop pdlabel from user_set, otherwise
+        # the next write takes pdlabel from run_card_default.dat (issue 481)
+        if name not in card.user_set:
+            return
         if 'pdlabel' in card.user_set:
             card.user_set.remove('pdlabel')
 
@@ -4478,6 +4729,103 @@ def get_model_flavour_scheme(proc_def):
     return None
 
 
+def default_max_jet_flavor(nflav, beam_ids):
+    """The heaviest quark flavour that is a jet, as madevent sets maxjetflavor:
+    the flavour scheme ``nflav`` of the model (4 when unknown), raised to the
+    heaviest quark that is taken from a beam (a b-initiated process in a
+    4-flavour model)."""
+    return max([nflav or 4] + [abs(i) for i in beam_ids if -7 < i < 7])
+
+
+def default_me_frame_for_process(proc_def, density=False, radiates=None):
+    """The default me_frame of the run_card for these processes: madevent,
+    mg7 and, through fks_common.me_frame_characteristics, aMC@NLO, so that
+    LO and NLO agree and a K-factor compares like with like.
+
+    None when the frame does not matter: no massive particle is polarised
+    (in the core process or in any of its decay chains) and no spin-density
+    matrix is asked for (output --density). The matrix element is then
+    Lorentz invariant and the card keeps its own default. Otherwise, over
+    the processes whose matrix element is not Lorentz invariant:
+      - a collision whose initial state radiates (p p): the rest frame of
+        the massive final-state particles of the core process, i.e. the
+        external legs coming from them (the particle itself, or all its
+        decay products: Process.get_massive_final_legs_with_decays). E.g.
+        [3, 4] for p p > w+{0} w-, [3] for p p > w+{0} j, [3, 4, 5, 6] for
+        p p > w+{0} z j, w+ > l+ vl, z > l+ l-. The partonic c.m. would have
+        no infrared-safe NLO counterpart once there is a jet.
+      - otherwise (e+ e-, decays, or no massive final-state particle): 'cm',
+        the partonic c.m. (or the rest frame of the decaying particle).
+    A leg number is only kept if it is massive in every process of the
+    output that has it (see below), so with p p > z{0} j and p p > z{0} z
+    together the default is [3].
+
+    radiates(particle): whether an initial-state particle radiates. By
+    default a coloured one; aMC@NLO passes the splittings it generated.
+
+    The processes are only read: neither their legs nor their decay chains
+    are copied, and get_legs_with_decays (which caches on the process) is
+    not called. Plain dicts are accepted for the legs, as the unit tests
+    hand them in.
+    """
+    if radiates is None:
+        radiates = lambda particle: particle.get('color') != 1
+
+    def flatten(items):
+        for item in items or []:
+            if isinstance(item, (list, tuple)):
+                for sub in flatten(item):
+                    yield sub
+            else:
+                yield item
+
+    def particles(proc, leg):
+        ids = leg.get('ids') if 'ids' in leg else [leg.get('id')]
+        return [proc.get('model').get_particle(i) for i in ids]
+
+    def legs_and_decays(proc):
+        legs = list(proc.get('legs'))
+        for chain in proc.get('decay_chains') or []:
+            legs += legs_and_decays(chain)
+        return legs
+
+    def not_lorentz_invariant(proc):
+        return density or any(
+            leg.get('polarization') and
+            any(p.get('mass').lower() != 'zero' for p in particles(proc, leg))
+            for leg in legs_and_decays(proc))
+
+    processes = list(flatten(proc_def))
+    relevant = [proc for proc in processes if not_lorentz_invariant(proc)]
+    if not relevant:
+        return None
+
+    legs = set()
+    for proc in relevant:
+        initial = [leg for leg in proc.get('legs') if not leg.get('state')]
+        if len(initial) == 2 and any(radiates(p) for leg in initial
+                                     for p in particles(proc, leg)):
+            legs.update(proc.get_massive_final_legs_with_decays())
+
+    # me_frame is one list for the whole output, applied to every
+    # subprocess: a leg number stays only if it is massive in every process
+    # that has it. Otherwise it would put a jet in the frame of another
+    # process (not infrared safe at NLO), or leave a single massless
+    # particle with no rest frame -- e.g. the photon of 'define v = z a',
+    # p p > v{T} j. This is also what a multiparticle label means at NLO,
+    # where it counts as massive only if all its particles are, so LO and NLO
+    # agree.
+    for proc in processes:
+        if not legs:
+            break
+        ninitial = len([leg for leg in proc.get('legs')
+                        if not leg.get('state')])
+        final = range(ninitial + 1,
+                      ninitial + proc.count_final_legs_with_decays() + 1)
+        legs -= set(final) - set(proc.get_massive_final_legs_with_decays())
+    return sorted(legs) if legs else 'cm'
+
+
 def mlm_matching_needed(proc_def):
     """Whether the generated processes call for MLM merging: they come in more
     than one multiplicity, and the highest one only adds jets (light quarks,
@@ -4563,8 +4911,8 @@ class RunCardLO(RunCard):
         self.add_param("lpp2", 1, fortran_name="lpp(2)", allowed=[-1,1,0,2,3,9,-2,-3,4,-4],
                        shortcut={'p':1,"p~":-1,'e-':3,'e+':-3,'mu-':4,'mu+':-4, 'no':0},
                        comment='second beam energy distribution:\n 0: fixed energy\n 1: PDF of proton\n -1: PDF of antiproton\n 2:elastic photon from proton, +/-3:PDF of electron/positron, +/-4:PDF of muon/antimuon, 9: PLUGIN MODE')
-        self.add_param("ebeam1", 6500.0, fortran_name="ebeam(1)")
-        self.add_param("ebeam2", 6500.0, fortran_name="ebeam(2)")
+        self.add_param("ebeam1", 6500.0, fortran_name="ebeam(1)", energy=True)
+        self.add_param("ebeam2", 6500.0, fortran_name="ebeam(2)", energy=True)
         self.add_param("polbeam1", 0.0, fortran_name="pb1", hidden=True,
                                               comment="Beam polarization from -100 (left-handed) to 100 (right-handed) --use lpp=0 for this parameter--")
         self.add_param("polbeam2", 0.0, fortran_name="pb2", hidden=True,
@@ -4584,13 +4932,13 @@ class RunCardLO(RunCard):
         self.add_param('mass_ion1', -1.0, hidden=True, fortran_name="mass_ion(1)",
                        allowed=[-1,0, 0.938, 207.9766521*0.938, 0.000511, 0.105, '*'],
                        shortcut={'proton':0.938,'lead':207.9766521*0.938,'electron':0.000511,'muon':0.105},
-                       comment='For heavy ion physics mass in GeV of the ion (of beam 1)')
+                       comment='For heavy ion physics mass in GeV of the ion (of beam 1)', energy=True)
         self.add_param('mass_ion2', -1.0, hidden=True, fortran_name="mass_ion(2)",
                        allowed=[-1,0, 0.938, 207.9766521*0.938, 0.000511, 0.105, '*'],
                        shortcut={'proton':0.938,'lead':207.9766521*0.938,'electron':0.000511,'muon':0.105},
-                       comment='For heavy ion physics mass in GeV of the ion (of beam 2)')
-        valid_pdf = ['lhapdf', 'cteq6_m','cteq6_l', 'cteq6l1','nn23lo', 'nn23lo1', 'nn23nlo','iww','eva','edff','chff','none','mixed']+\
-                       sum(self.allowed_lep_densities.values(),[])
+                       comment='For heavy ion physics mass in GeV of the ion (of beam 2)', energy=True)
+        valid_pdf = ['lhapdf', 'cteq6_m','cteq6_l', 'cteq6l1','nn23lo', 'nn23lo1', 'nn23nlo','iww','eva','none','mixed']+\
+                       sum(self.allowed_lep_densities.values(),[]) + UPC_LABELS
         self.add_param("pdlabel", "lhapdf", hidden=True, allowed=valid_pdf)
         self.add_param("pdlabel1", "lhapdf", hidden=True, allowed=valid_pdf, fortran_name="pdsublabel(1)")
         self.add_param("pdlabel2", "lhapdf", hidden=True, allowed=valid_pdf, fortran_name="pdsublabel(2)")
@@ -4602,10 +4950,10 @@ class RunCardLO(RunCard):
         self.add_param("fixed_fac_scale1", False, hidden=True)
         self.add_param("fixed_fac_scale2", False, hidden=True)
         self.add_param("fixed_extra_scale", False, hidden=True)
-        self.add_param("scale", 91.1880, shortcut={'mz':91.1880, 'mh':125.0, 'mt':173.0, 'mtau':1.77686})
-        self.add_param("dsqrt_q2fact1", 91.1880, fortran_name="sf1", shortcut={'mz':91.1880, 'mh':125.0, 'mt':173.0, 'mtau':1.77686})
-        self.add_param("dsqrt_q2fact2", 91.1880, fortran_name="sf2", shortcut={'mz':91.1880, 'mh':125.0, 'mt':173.0, 'mtau':1.77686})
-        self.add_param("mue_ref_fixed", 91.1880, hidden=True)
+        self.add_param("scale", 91.1880, shortcut={'mz':91.1880, 'mh':125.0, 'mt':173.0, 'mtau':1.77686}, energy=True)
+        self.add_param("dsqrt_q2fact1", 91.1880, fortran_name="sf1", shortcut={'mz':91.1880, 'mh':125.0, 'mt':173.0, 'mtau':1.77686}, energy=True)
+        self.add_param("dsqrt_q2fact2", 91.1880, fortran_name="sf2", shortcut={'mz':91.1880, 'mh':125.0, 'mt':173.0, 'mtau':1.77686}, energy=True)
+        self.add_param("mue_ref_fixed", 91.1880, hidden=True, energy=True)
         self.add_param("dynamical_scale_choice", -1, comment="\'-1\' is based on CKKW back clustering (following feynman diagram).\n \'1\' is the sum of transverse energy.\n '2' is HT (sum of the transverse mass)\n '3' is HT/2\n '4' is the center of mass energy\n'0' allows to use the user_hook definition (need to be defined via custom_fct entry) ",
                                                 allowed=[-1,0,1,2,3,4,10],
                                                 shortcut={'ckkw':-1,'ht':2,'ht/2':3,'et':1,'shat':4},
@@ -4633,6 +4981,16 @@ class RunCardLO(RunCard):
         self.add_param("pdfwgt", True, hidden=True)
         self.add_param("asrwgtflavor", 5, hidden=True,                          comment = 'highest quark flavor for a_s reweighting in MLM')
         self.add_param("clusinfo", True, hidden=True)
+        # Where Pythia8 starts the MLM shower for the outgoing particles that
+        # are not light jets (leptons, heavy quarks), which setclscales writes at
+        # sqrt(s): "hardest_scale" gives them the hardest scale of the event,
+        # max(SCALUP, the light jets' pt_clust), "collider_energy" keeps sqrt(s).
+        # Light partons of the core process keep sqrt(s) either way (Pythia8's
+        # do-not-match flag). Same switch as MadGraph7's beam.mlm_shower_start.
+        self.add_param("mlm_shower_start", "hardest_scale", hidden=True, include=False,
+                       allowed=['hardest_scale', 'collider_energy'],
+                       comment="MLM shower start for non-jet particles: hardest_scale or collider_energy")
+        self.add_param("mlm_hardest_shower", True, system=True)
         self.add_param("custom_fcts",[],typelist="str", include=False,           comment="list of files containing functions that overwrite dummy functions in the code (like adding cuts/...)")
         #format output / boost
         self.add_param("lhe_version", 3.0, hidden=True)
@@ -4650,32 +5008,32 @@ class RunCardLO(RunCard):
         self.add_param("auto_ptj_mjj", True, hidden=True)
         self.add_param("bwcutoff", 15.0)
         self.add_param("cut_decays", False, cut='d')
-        self.add_param('dsqrt_shat',0., cut=True)
-        self.add_param('dsqrt_shatmax', -1.0, cut=True) 
+        self.add_param('dsqrt_shat',0., cut=True, energy=True)
+        self.add_param('dsqrt_shatmax', -1.0, cut=True, energy=True) 
         self.add_param("nhel", 0, include=False)
         self.add_param("limhel", 1e-8, hidden=True, comment="threshold to determine if an helicity contributes when not MC over helicity.")
         #pt cut
-        self.add_param("ptj", 20.0, cut='j')
-        self.add_param("ptb", 0.0, cut='b')
-        self.add_param("pta", 10.0, cut='a')
-        self.add_param("ptl", 10.0, cut='l')
-        self.add_param("misset", 0.0, cut='n')
-        self.add_param("ptheavy", 0.0, cut='H',                                comment='this cut apply on particle heavier than 10 GeV')
-        self.add_param("ptonium", 1.0, legacy=True)
-        self.add_param("ptjmax", -1.0, cut='j')
-        self.add_param("ptbmax", -1.0, cut='b')
-        self.add_param("ptamax", -1.0, cut='a')
-        self.add_param("ptlmax", -1.0, cut='l')
-        self.add_param("missetmax", -1.0, cut='n')
+        self.add_param("ptj", 20.0, cut='j', energy=True)
+        self.add_param("ptb", 0.0, cut='b', energy=True)
+        self.add_param("pta", 10.0, cut='a', energy=True)
+        self.add_param("ptl", 10.0, cut='l', energy=True)
+        self.add_param("misset", 0.0, cut='n', energy=True)
+        self.add_param("ptheavy", 0.0, cut='H',                                comment='this cut apply on particle heavier than 10 GeV', energy=True)
+        self.add_param("ptonium", 1.0, legacy=True, energy=True)
+        self.add_param("ptjmax", -1.0, cut='j', energy=True)
+        self.add_param("ptbmax", -1.0, cut='b', energy=True)
+        self.add_param("ptamax", -1.0, cut='a', energy=True)
+        self.add_param("ptlmax", -1.0, cut='l', energy=True)
+        self.add_param("missetmax", -1.0, cut='n', energy=True)
         # E cut
-        self.add_param("ej", 0.0, cut='j', hidden=True)
-        self.add_param("eb", 0.0, cut='b', hidden=True)
-        self.add_param("ea", 0.0, cut='a', hidden=True)
-        self.add_param("el", 0.0, cut='l', hidden=True)
-        self.add_param("ejmax", -1.0, cut='j', hidden=True)
-        self.add_param("ebmax", -1.0, cut='b', hidden=True)
-        self.add_param("eamax", -1.0, cut='a', hidden=True)
-        self.add_param("elmax", -1.0, cut='l', hidden=True)
+        self.add_param("ej", 0.0, cut='j', hidden=True, energy=True)
+        self.add_param("eb", 0.0, cut='b', hidden=True, energy=True)
+        self.add_param("ea", 0.0, cut='a', hidden=True, energy=True)
+        self.add_param("el", 0.0, cut='l', hidden=True, energy=True)
+        self.add_param("ejmax", -1.0, cut='j', hidden=True, energy=True)
+        self.add_param("ebmax", -1.0, cut='b', hidden=True, energy=True)
+        self.add_param("eamax", -1.0, cut='a', hidden=True, energy=True)
+        self.add_param("elmax", -1.0, cut='l', hidden=True, energy=True)
         # Eta cut
         self.add_param("etaj", 5.0, cut='j')
         self.add_param("etab", -1.0, cut='b')
@@ -4708,67 +5066,67 @@ class RunCardLO(RunCard):
         self.add_param("drblmax", -1.0, cut='bl')
         self.add_param("dralmax", -1.0, cut='al')
         # invariant mass
-        self.add_param("mmjj", 0.0, cut='jj')
-        self.add_param("mmbb", 0.0, cut='bb')
-        self.add_param("mmaa", 0.0, cut='aa')
-        self.add_param("mmll", 0.0, cut='ll')
-        self.add_param("mmjjmax", -1.0, cut='jj')
-        self.add_param("mmbbmax", -1.0, cut='bb')                
-        self.add_param("mmaamax", -1.0, cut='aa')
-        self.add_param("mmllmax", -1.0, cut='ll')
-        self.add_param("mmnl", 0.0, cut='LL')
-        self.add_param("mmnlmax", -1.0, cut='LL')
+        self.add_param("mmjj", 0.0, cut='jj', energy=True)
+        self.add_param("mmbb", 0.0, cut='bb', energy=True)
+        self.add_param("mmaa", 0.0, cut='aa', energy=True)
+        self.add_param("mmll", 0.0, cut='ll', energy=True)
+        self.add_param("mmjjmax", -1.0, cut='jj', energy=True)
+        self.add_param("mmbbmax", -1.0, cut='bb', energy=True)                
+        self.add_param("mmaamax", -1.0, cut='aa', energy=True)
+        self.add_param("mmllmax", -1.0, cut='ll', energy=True)
+        self.add_param("mmnl", 0.0, cut='LL', energy=True)
+        self.add_param("mmnlmax", -1.0, cut='LL', energy=True)
         #minimum/max pt for sum of leptons
-        self.add_param("ptllmin", 0.0, cut='ll')
-        self.add_param("ptllmax", -1.0, cut='ll')
-        self.add_param("xptj", 0.0, cut='jj')
-        self.add_param("xptb", 0.0, cut='bb')
-        self.add_param("xpta", 0.0, cut='aa') 
-        self.add_param("xptl", 0.0, cut='ll')
+        self.add_param("ptllmin", 0.0, cut='ll', energy=True)
+        self.add_param("ptllmax", -1.0, cut='ll', energy=True)
+        self.add_param("xptj", 0.0, cut='jj', energy=True)
+        self.add_param("xptb", 0.0, cut='bb', energy=True)
+        self.add_param("xpta", 0.0, cut='aa', energy=True) 
+        self.add_param("xptl", 0.0, cut='ll', energy=True)
         # ordered pt jet 
-        self.add_param("ptj1min", 0.0, cut='jj')
-        self.add_param("ptj1max", -1.0, cut='jj')
-        self.add_param("ptj2min", 0.0, cut='jj')
-        self.add_param("ptj2max", -1.0, cut='jj')
-        self.add_param("ptj3min", 0.0, cut='jjj')
-        self.add_param("ptj3max", -1.0, cut='jjj')
-        self.add_param("ptj4min", 0.0, cut='j'*4)
-        self.add_param("ptj4max", -1.0, cut='j'*4)                
+        self.add_param("ptj1min", 0.0, cut='jj', energy=True)
+        self.add_param("ptj1max", -1.0, cut='jj', energy=True)
+        self.add_param("ptj2min", 0.0, cut='jj', energy=True)
+        self.add_param("ptj2max", -1.0, cut='jj', energy=True)
+        self.add_param("ptj3min", 0.0, cut='jjj', energy=True)
+        self.add_param("ptj3max", -1.0, cut='jjj', energy=True)
+        self.add_param("ptj4min", 0.0, cut='j'*4, energy=True)
+        self.add_param("ptj4max", -1.0, cut='j'*4, energy=True)                
         self.add_param("cutuse", 0, cut='jj')
         # ordered pt lepton
-        self.add_param("ptl1min", 0.0, cut='l'*2)
-        self.add_param("ptl1max", -1.0, cut='l'*2)
-        self.add_param("ptl2min", 0.0, cut='l'*2)
-        self.add_param("ptl2max", -1.0, cut='l'*2)
-        self.add_param("ptl3min", 0.0, cut='l'*3)
-        self.add_param("ptl3max", -1.0, cut='l'*3)        
-        self.add_param("ptl4min", 0.0, cut='l'*4)
-        self.add_param("ptl4max", -1.0, cut='l'*4)
+        self.add_param("ptl1min", 0.0, cut='l'*2, energy=True)
+        self.add_param("ptl1max", -1.0, cut='l'*2, energy=True)
+        self.add_param("ptl2min", 0.0, cut='l'*2, energy=True)
+        self.add_param("ptl2max", -1.0, cut='l'*2, energy=True)
+        self.add_param("ptl3min", 0.0, cut='l'*3, energy=True)
+        self.add_param("ptl3max", -1.0, cut='l'*3, energy=True)        
+        self.add_param("ptl4min", 0.0, cut='l'*4, energy=True)
+        self.add_param("ptl4max", -1.0, cut='l'*4, energy=True)
         # Ht sum of jets
-        self.add_param("htjmin", 0.0, cut='j'*2)
-        self.add_param("htjmax", -1.0, cut='j'*2)
-        self.add_param("ihtmin", 0.0, cut='J'*2)
-        self.add_param("ihtmax", -1.0, cut='J'*2)
-        self.add_param("ht2min", 0.0, cut='J'*3) 
-        self.add_param("ht3min", 0.0, cut='J'*3)
-        self.add_param("ht4min", 0.0, cut='J'*4)
-        self.add_param("ht2max", -1.0, cut='J'*3)
-        self.add_param("ht3max", -1.0, cut='J'*3)
-        self.add_param("ht4max", -1.0, cut='J'*4)
+        self.add_param("htjmin", 0.0, cut='j'*2, energy=True)
+        self.add_param("htjmax", -1.0, cut='j'*2, energy=True)
+        self.add_param("ihtmin", 0.0, cut='J'*2, energy=True)
+        self.add_param("ihtmax", -1.0, cut='J'*2, energy=True)
+        self.add_param("ht2min", 0.0, cut='J'*3, energy=True) 
+        self.add_param("ht3min", 0.0, cut='J'*3, energy=True)
+        self.add_param("ht4min", 0.0, cut='J'*4, energy=True)
+        self.add_param("ht2max", -1.0, cut='J'*3, energy=True)
+        self.add_param("ht3max", -1.0, cut='J'*3, energy=True)
+        self.add_param("ht4max", -1.0, cut='J'*4, energy=True)
         # photon isolation
-        self.add_param("ptgmin", 0.0, cut='aj')
+        self.add_param("ptgmin", 0.0, cut='aj', energy=True)
         self.add_param("r0gamma", 0.4, hidden=True)
         self.add_param("xn", 1.0, hidden=True)
         self.add_param("epsgamma", 1.0, hidden=True) 
         self.add_param("isoem", True, hidden=True)
         self.add_param("xetamin", 0.0, cut='jj')
         self.add_param("deltaeta", 0.0, cut='j'*2)
-        self.add_param("ktdurham", -1.0, fortran_name="kt_durham", cut='j')
+        self.add_param("ktdurham", -1.0, fortran_name="kt_durham", cut='j', energy=True)
         self.add_param("dparameter", 0.4, fortran_name="d_parameter", cut='j')
-        self.add_param("ptlund", -1.0, fortran_name="pt_lund", cut='j')
+        self.add_param("ptlund", -1.0, fortran_name="pt_lund", cut='j', energy=True)
         self.add_param("pdgs_for_merging_cut", [21, 1, 2, 3, 4, 5, 6], hidden=True)
         self.add_param("maxjetflavor", 4)
-        self.add_param("xqcut", 0.0, cut=True)
+        self.add_param("xqcut", 0.0, cut=True, energy=True)
         self.add_param("use_syst", True, comment='Add in the lhef file information needed for the computation of systematic uncertainty (scale variation and pdf)')
         self.add_param('systematics_program', 'systematics', include=False, hidden=True, comment='Choose which program to use for systematics computation: none, systematics, syscalc')
         self.add_param('systematics_arguments', ['--mur=0.5,1,2', '--muf=0.5,1,2', '--pdf=errorset'], include=False, hidden=True, comment='Choose the arguments to pass to the systematics command, like --mur=0.25,1,4. Look at the help of the systematics function for more details.')
@@ -4783,7 +5141,7 @@ class RunCardLO(RunCard):
         self.add_param('gridrun', False, hidden=True)
         self.add_param('fixed_couplings', True, hidden=True)
         self.add_param('mc_grouped_subproc', True, hidden=True)
-        self.add_param('xmtcentral', 0.0, hidden=True, fortran_name="xmtc")
+        self.add_param('xmtcentral', 0.0, hidden=True, fortran_name="xmtc", energy=True)
         self.add_param('d', 1.0, hidden=True)
         self.add_param('gseed', 0, hidden=True, include=False)
         self.add_param('issgridfile', '', hidden=True)
@@ -4797,6 +5155,10 @@ class RunCardLO(RunCard):
         self.add_param('refine_evt_by_job', -1, hidden=True, include=False, comment="control the maximal number of events for the first iteration of the refine (larger means less jobs)")
         self.add_param('disable_multichannel', False, hidden=True, include=False, comment='disable madevent suppressed-amplitude multichannel mode and ignore symfact multiplicative factors in gen_ximprove channel steering')
         self.add_param('max_overweight_truncation', -1.0, hidden=True, comment="refine: fraction of the cross-section carried by the events heavier than the maximum weight (they keep their weight), as [generation] max_overweight_truncation in mg7. Negative (default): the maximum weight is the 99% quantile of the event weights of the iteration that decides the last one.")
+        self.add_param('enforce_overweight_limit', False, hidden=True, include=False, comment="refine: enforce max_overweight_truncation on all the events of the channels (see overweight_limit_mode), adding refine jobs to the channels whose maximum weight had to rise (needs max_overweight_truncation > 0)")
+        self.add_param('overweight_limit_min_events', -1, hidden=True, include=False, comment="enforce_overweight_limit: a channel's overweight budget is max_overweight_truncation times max(its share of nevents, this value). Negative (default): the average share, nevents / number of channels")
+        self.add_param('overweight_limit_max_rounds', 4, hidden=True, include=False, comment="enforce_overweight_limit: rounds of additional refine jobs for the channels left below their share of events. 0: no additional job, the budget is met by raising the maximum weights only (unbiased for every observable, fewer events than requested when a maximum rose)")
+        self.add_param('overweight_limit_mode', 'channel', hidden=True, include=False, allowed=['channel', 'process'], comment="enforce_overweight_limit: 'channel' applies the budget to each channel (as mg7), 'process' shares max_overweight_truncation of the cross-section among all channels (fewer additional refine jobs, no bound per channel)")
         self.add_param('small_width_treatment', 1e-6, hidden=True, comment="generation where the width is below VALUE times mass will be replace by VALUE times mass for the computation. The cross-section will be corrected assuming NWA. Not used for loop-induced process")
         #hel recycling
         self.add_param('hel_recycling', True, hidden=True, include=False, comment='allowed to deactivate helicity optimization at run-time --code needed to be generated with such optimization--')
@@ -4809,7 +5171,10 @@ class RunCardLO(RunCard):
         self.add_param('aloha_flag', '', include=False, hidden=True, comment='global fortran compilation flag, suggestion: -ffast-math',
                        fct_mod=(self.make_clean, ('Source/DHELAS'),{}))
         self.add_param('matrix_flag', '', include=False, hidden=True, comment='fortran compilation flag	for the	matrix-element files, suggestion -O3',
-                       fct_mod=(self.make_Ptouch, ('matrix'),{}))        
+                       fct_mod=(self.make_Ptouch, ('matrix'),{}))
+        self.add_param('amp_flag', '', include=False, hidden=True, comment='fortran compilation flag for the amplitude (HELAS call) files split out of the matrix elements; it lands after matrix_flag. -O0 buys about 1.5x on their compile but costs 19%% of the run time at g g > t t~ 3g and 61%% at g g > 5g -- the helicity-recycled sequence is not the flat run of external calls the un-recycled one is -- so it is only worth setting when the compile itself is the problem',
+                       fct_mod=(self.make_Ptouch, ('matrix'),{}))
+        self.add_param('amp_chunk_size', 2000, include=False, hidden=True, comment='number of fortran statements per amplitude file when the helicity-recycled matrix element is split up; 0 keeps the unrolled call sequence inline in matrix<i>_optim.f')
         self.add_param('vector_size', 1, include='vector.inc', hidden=True, comment='lockstep size for parallel runs',
                        fortran_name='WARP_SIZE', fct_mod=(self.reset_simd,(),{}))
         self.add_param('nb_warp', 1, include='vector.inc', hidden=True, comment='number of warps for parallel runs',
@@ -4818,23 +5183,23 @@ class RunCardLO(RunCard):
 
         # parameter allowing to define simple cut via the pdg
         # Special syntax are related to those. (can not be edit directly)
-        self.add_param('pt_min_pdg',{'__type__':0.}, include=False, cut=True)
-        self.add_param('pt_max_pdg',{'__type__':0.}, include=False, cut=True)
-        self.add_param('E_min_pdg',{'__type__':0.}, include=False, hidden=True,cut=True)
-        self.add_param('E_max_pdg',{'__type__':0.}, include=False, hidden=True,cut=True)
+        self.add_param('pt_min_pdg',{'__type__':0.}, include=False, cut=True, energy=True)
+        self.add_param('pt_max_pdg',{'__type__':0.}, include=False, cut=True, energy=True)
+        self.add_param('E_min_pdg',{'__type__':0.}, include=False, hidden=True,cut=True, energy=True)
+        self.add_param('E_max_pdg',{'__type__':0.}, include=False, hidden=True,cut=True, energy=True)
         self.add_param('eta_min_pdg',{'__type__':0.}, include=False,cut=True)
         self.add_param('eta_max_pdg',{'__type__':0.}, include=False,cut=True)
-        self.add_param('mxx_min_pdg',{'__type__':0.}, include=False,cut=True)
+        self.add_param('mxx_min_pdg',{'__type__':0.}, include=False,cut=True, energy=True)
         self.add_param('mxx_only_part_antipart', {'default':False}, include=False)
         
         self.add_param('pdg_cut',[0],  system=True) # store which PDG are tracked
-        self.add_param('ptmin4pdg',[0.], system=True) # store pt min
-        self.add_param('ptmax4pdg',[-1.], system=True)
-        self.add_param('Emin4pdg',[0.], system=True) # store pt min
-        self.add_param('Emax4pdg',[-1.], system=True)  
+        self.add_param('ptmin4pdg',[0.], system=True, energy=True) # store pt min
+        self.add_param('ptmax4pdg',[-1.], system=True, energy=True)
+        self.add_param('Emin4pdg',[0.], system=True, energy=True) # store pt min
+        self.add_param('Emax4pdg',[-1.], system=True, energy=True)  
         self.add_param('etamin4pdg',[0.], system=True) # store pt min
         self.add_param('etamax4pdg',[-1.], system=True)   
-        self.add_param('mxxmin4pdg',[-1.], system=True)
+        self.add_param('mxxmin4pdg',[-1.], system=True, energy=True)
         self.add_param('mxxpart_antipart', [False], system=True)
                      
         
@@ -4944,7 +5309,7 @@ class RunCardLO(RunCard):
                     self.set(pdlabelX, 'none')
                     mod = True
             elif abs(self[lpp]) == 1: # PDF from PDF library
-                if self[pdlabelX] in ['eva','iww','edff','chff','none']:
+                if self[pdlabelX] in ['eva', 'iww', 'none'] or is_upc_label(self[pdlabelX]):
                     raise InvalidRunCard("%s \'%s\' not compatible with %s \'%s\'" % (lpp, self[lpp], pdlabelX, self[pdlabelX]))
             elif abs(self[lpp]) in [3,4]: # PDF from PDF library
                 if self[pdlabelX] not in ['none','eva','iww'] + sum(self.allowed_lep_densities.values(),[]):
@@ -4952,9 +5317,10 @@ class RunCardLO(RunCard):
                     self.set(pdlabelX, 'eva')
                     mod = True
             elif abs(self[lpp]) == 2:
-                if self[pdlabelX] not in ['none','chff','edff','iww']:
-                    logger.warning("%s \'%s\' not compatible with %s \'%s\'. Changing %s to edff" % (lpp, self[lpp], pdlabelX, self[pdlabelX], pdlabelX))
-                    self.set(pdlabelX, 'edff')
+                if self[pdlabelX] not in ['none','iww'] and not is_upc_label(self[pdlabelX]):
+                    # ChFF, as for 'set lpp 2' in mg7
+                    logger.warning("%s \'%s\' not compatible with %s \'%s\'. Changing %s to chff" % (lpp, self[lpp], pdlabelX, self[pdlabelX], pdlabelX))
+                    self.set(pdlabelX, 'chff')
                     mod = True
 
         if mod:
@@ -5018,7 +5384,7 @@ class RunCardLO(RunCard):
                     logger.warning("Weak boson from lepton PDF is using fixed scale value of muf [dsqrt_q2fact%s]. Looks like you kept the default value (Mz). Is this really the cut-off that you want to use?" % i)
         
                 if abs(self['lpp%s' % i ]) == 2 and self['fixed_fac_scale%s' % i] and self['dsqrt_q2fact%s'%i] == 91.188:
-                    if self['pdlabel'] in ['edff','chff']:
+                    if is_upc_label(self['pdlabel']):
                         logger.warning("Since 3.5.0 exclusive photon-photon processes in ultraperipheral proton and nuclear collisions from gamma-UPC (arXiv:2207.03012) will ignore the factorisation scale.")
                     else:
                         logger.warning("Since 2.7.1 elastic photon from proton is using fixed scale value of muf [dsqrt_q2fact%s] as the cut in the Equivalent Photon Approximation (Budnev, et al) formula. Please edit it accordingly." % i)
@@ -5071,11 +5437,38 @@ class RunCardLO(RunCard):
         except Exception:
             pass
 
+    def reset_simd(self, old_value, new_value, name, *args, **opts):
+        """vector_size/nb_warp changed: VECSIZE_MEMMAX (vector.inc) sets the
+        size of arrays/common blocks shared by the code of Source and of
+        SubProcesses, while the makefiles do not track that dependency.
+        Keeping old object files gives a code mixing both sizes (wrong or zero
+        cross-section) -> clean the compiled code of Source and of all P*."""
+
+        if getattr(self, 'simd_reset_done', False):
+            return
+        source_dir = getattr(self, 'include_output_dir', None)
+        if not source_dir or not os.path.exists(pjoin(source_dir, 'makefile')):
+            return
+        if 'MAKELEVEL' in os.environ:
+            # called by make (run_card.inc rule): cleaning would remove the
+            # object files of the running make
+            logger.warning('%s changed from %s to %s: run "make clean" in %s '
+                           'before compiling again', name, old_value, new_value,
+                           source_dir)
+            return
+        logger.info('%s changed from %s to %s: removing the compiled code',
+                    name, old_value, new_value)
+        misc.compile(['clean'], cwd=source_dir)
+        self.simd_reset_done = True
+
     def update_system_parameter_for_include(self):
         """system parameter need to be setupe"""
         
         # polarization
         self['frame_id'] = sum(2**(n) for n in self['me_frame'])
+
+        # MLM shower start (unwgt.f)
+        self['mlm_hardest_shower'] = self['mlm_shower_start'] == 'hardest_scale'
         
         # set the pdg_for_cut fortran parameter
         pdg_to_cut = set(list(self['pt_min_pdg'].keys()) +list(self['pt_max_pdg'].keys()) + 
@@ -5199,15 +5592,9 @@ class RunCardLO(RunCard):
                         self['lpp2'] = 0  
                         self['ebeam1'] = '6500'  
                         self['ebeam2'] = '1k'
+                # a a > X keeps lpp=1 (photons from the proton): gamma-UPC
+                # (lpp=2, pdlabel edff/chff) is opt-in through the run_card
 
-                # UPC for p p collision
-                elif beam_id == [[22],[22]]:
-                    self['lpp1'] = 2
-                    self['lpp2'] = 2
-                    self['ebeam1'] = '6500'
-                    self['ebeam2'] = '6500'
-                    self['pdlabel'] = 'edff'
-            
             elif any(id in beam_id for id in [11,-11,13,-13,82,-82]):
                 self['lpp1'] = 0
                 self['lpp2'] = 0
@@ -5353,7 +5740,9 @@ class RunCardLO(RunCard):
         # here pick strategy 2 if only one QCD color flow
         # and for pure multi-jet case
         jet_id = [21] + list(range(1, self['maxjetflavor']+1))
-        if proc_characteristic['gauge'] != 'FD' and proc_characteristic['single_color']:
+        fd_somewhere = proc_characteristic['gauge'] == 'FD' or any(
+            d.endswith('=FD') for d in proc_characteristic['gauge_of_dirs'])
+        if not fd_somewhere and proc_characteristic['single_color']:
             self['sde_strategy'] = 2
             #for pure lepton final state go back to sde_strategy=1
             pure_lepton=True
@@ -5385,23 +5774,16 @@ class RunCardLO(RunCard):
         #    if is_multijet:
         #        self['sde_strategy'] = 2
             
-        # if polarization is used, set the choice of the frame in the run_card
-        # But only if polarization is used for massive particles
-        for plist in proc_def:
-            for proc in plist:
-                for l in proc.get('legs') + proc.get('legs_with_decays'):
-                    if l.get('polarization'):
-                        model = proc.get('model')
-                        particle = model.get_particle(l.get('id'))
-                        if particle.get('mass').lower() != 'zero':
-                            self.display_block.append('frame') 
-                            break
-                else:
-                    continue
-                break
-            else:
-                continue
-            break
+        # A polarised massive particle (or a density matrix) makes the matrix
+        # element not Lorentz invariant: show the choice of the frame in the
+        # run_card, with its default -- the massive final state for p p,
+        # [1,2] otherwise (default_me_frame_for_process)
+        frame = default_me_frame_for_process(
+                    proc_def, density=proc_characteristic.get('density_matrix'))
+        if frame is not None:
+            self.display_block.append('frame')
+            if frame != 'cm' and 'me_frame' not in self.user_set:
+                self['me_frame'] = frame
 
         if proc_characteristic['ninitial'] == 1:
             self['SDE_strategy'] =1
@@ -5961,7 +6343,7 @@ class RunCardNLO(RunCard):
      
     LO = False
     
-    blocks = [heavy_ion_block, frame_block, running_block_nlo]
+    blocks = [heavy_ion_block, frame_block_nlo, running_block_nlo]
 
     dummy_fct_file = {"dummy_cuts": pjoin("SubProcesses","dummy_fct.f"),
                       "user_dynamical_scale": pjoin("SubProcesses","dummy_fct.f"),
@@ -5986,6 +6368,20 @@ class RunCardNLO(RunCard):
         self.add_param('nevents', 10000)
         self.add_param('req_acc', -1.0, include=False)
         self.add_param('nevt_job', -1, include=False)
+        self.add_param(
+            'vector_size', 1, include=False, hidden=True,
+            comment='maximum independent native MINT draws per integration batch')
+        self.add_param(
+            'nlo_gen_vector_size', 0, include=False, hidden=True,
+            comment='maximum generation candidates per batch, capped by vector_size. '
+                    '0 chooses up to 8 CPU candidates or the integration capacity on GPU')
+        self.add_param(
+            'nlo_real_backend', 'fortran', include=False, hidden=True,
+            allowed=['fortran', 'scalar', 'simd_128', 'simd_256',
+                     'avx512y', 'simd_512', 'cuda', 'hip'],
+            comment='real-emission matrix-element backend of an output '
+                    'made with --me_exporter=mg7 (fortran: retained '
+                    'Fortran, no MadMatrix)')
         self.add_param("time_of_flight", -1.0, include=False)
         self.add_param('event_norm', 'average')
         #FO parameter
@@ -6002,8 +6398,8 @@ class RunCardNLO(RunCard):
                        shortcut={'p':1, 'p~':-1,  'e-': 3, 'e+':-3, 'mu-':4, 'mu+':-4})        
         self.add_param('lpp2', 1, fortran_name='lpp(2)',
                        shortcut={'p':1, 'p~':-1,  'e-': 3, 'e+':-3, 'mu-':4, 'mu+':-4})                        
-        self.add_param('ebeam1', 6500.0, fortran_name='ebeam(1)')
-        self.add_param('ebeam2', 6500.0, fortran_name='ebeam(2)')        
+        self.add_param('ebeam1', 6500.0, fortran_name='ebeam(1)', energy=True)
+        self.add_param('ebeam2', 6500.0, fortran_name='ebeam(2)', energy=True)        
         self.add_param('nb_proton1', 1, hidden=True, allowed=[1,0, 82 , '*'],fortran_name="nb_proton(1)",
                        comment='For heavy ion physics nb of proton in the ion (for both beam but if group_subprocess was False)')
         self.add_param('nb_proton2', 1, hidden=True, allowed=[1,0, 82 , '*'],fortran_name="nb_proton(2)",
@@ -6014,12 +6410,13 @@ class RunCardNLO(RunCard):
                        comment='For heavy ion physics nb of neutron in the ion (of beam 2 if group_subprocess was False )')
         self.add_param('mass_ion1', -1.0, hidden=True, fortran_name="mass_ion(1)",
                        allowed=[-1,0, 0.938, 207.9766521*0.938, 0.000511, 0.105, '*'],
-                       comment='For heavy ion physics mass in GeV of the ion (of beam 1)')
+                       comment='For heavy ion physics mass in GeV of the ion (of beam 1)', energy=True)
         self.add_param('mass_ion2', -1.0, hidden=True, fortran_name="mass_ion(2)",
                        allowed=[-1,0, 0.938, 207.9766521*0.938, 0.000511, 0.105, '*'],
-                       comment='For heavy ion physics mass in GeV of the ion (of beam 2)')
-        self.add_param('pdlabel', 'lhapdf', allowed=['lhapdf', 'emela', 'cteq6_m','cteq6_d','cteq6_l','cteq6l1', 'nn23lo','nn23lo1','nn23nlo','ct14q00','ct14q07','ct14q14','ct14q21','edff','chff'] +\
-             sum(self.allowed_lep_densities.values(),[]) )                
+                       comment='For heavy ion physics mass in GeV of the ion (of beam 2)', energy=True)
+        valid_pdf = ['lhapdf', 'emela', 'cteq6_m','cteq6_d','cteq6_l','cteq6l1', 'nn23lo','nn23lo1','nn23nlo','ct14q00','ct14q07','ct14q14','ct14q21'] +\
+             sum(self.allowed_lep_densities.values(),[]) + UPC_LABELS
+        self.add_param('pdlabel', 'lhapdf', allowed=valid_pdf )
         # NNPDF40_nlo_as_01180; create_default_for_process swaps in the
         # 4-flavour set (334700) when the model has a massive b (was 244600).
         self.add_param('lhaid', [331700],fortran_name='lhaPDFid')
@@ -6046,17 +6443,17 @@ class RunCardNLO(RunCard):
         self.add_param('fixed_ren_scale', False)
         self.add_param('fixed_fac_scale', False)
         self.add_param('fixed_extra_scale', True, hidden=True) # False: the extra (EFT) running scale follows muR event by event
-        self.add_param('mur_ref_fixed', 91.118, shortcut={'mz':91.118, 'mw':80.419, 'mt':172.5, 'mh':125.0})                       
-        self.add_param('muf1_ref_fixed', -1.0, hidden=True)
-        self.add_param('muf_ref_fixed', 91.118, shortcut={'mz':91.118, 'mw':80.419, 'mt':172.5, 'mh':125.0})                       
-        self.add_param('muf2_ref_fixed', -1.0, hidden=True)
-        self.add_param('mue_ref_fixed', 91.118, hidden=True, shortcut={'mz':91.118, 'mw':80.419, 'mt':172.5, 'mh':125.0}) 
+        self.add_param('mur_ref_fixed', 91.118, shortcut={'mz':91.118, 'mw':80.419, 'mt':172.5, 'mh':125.0}, energy=True)                       
+        self.add_param('muf1_ref_fixed', -1.0, hidden=True, energy=True)
+        self.add_param('muf_ref_fixed', 91.118, shortcut={'mz':91.118, 'mw':80.419, 'mt':172.5, 'mh':125.0}, energy=True)                       
+        self.add_param('muf2_ref_fixed', -1.0, hidden=True, energy=True)
+        self.add_param('mue_ref_fixed', 91.118, hidden=True, shortcut={'mz':91.118, 'mw':80.419, 'mt':172.5, 'mh':125.0}, energy=True) 
         self.add_param("dynamical_scale_choice", [-1],fortran_name='dyn_scale', 
             allowed = [-2,-1,0,1,2,3,10],
             shortcut={  'ht/2':3,'ht':2,'et':1},
             comment="\'-1\' is based on CKKW back clustering (following feynman diagram).\n \'1\' is the sum of transverse energy.\n '2' is HT (sum of the transverse mass)\n '3' is HT/2, '0' allows to use the user_hook definition (need to be defined via custom_fct entry) ")
         self.add_param('fixed_qes_scale', False, hidden=True)
-        self.add_param('qes_ref_fixed', -1.0, hidden=True)
+        self.add_param('qes_ref_fixed', -1.0, hidden=True, energy=True)
         self.add_param('mur_over_ref', 1.0)
         self.add_param('muf_over_ref', 1.0)                       
         self.add_param('muf1_over_ref', -1.0, hidden=True)                       
@@ -6075,42 +6472,56 @@ class RunCardNLO(RunCard):
         self.add_param('pdf_set_max', 244700, hidden=True)
         self.add_param('store_rwgt_info', False)
         # spin-density matrix weights of the --density legs (output ... --density=i,j):
-        # docs/nlo_density_usage_plan.md. Without --density there is nothing to compute.
+        # dev/plans/nlo_density_usage_plan.md. Without --density there is nothing to compute.
         self.add_param('density_weights', False, hidden=True, comment='with an output made with --density=i,j: also compute, for each weight, the spin-density matrix of those legs (one weight per element)')
         self.add_param('density_nrk', False, hidden=True, comment='density weights: the density matrix in the helicity frame {n,r,k} of the first density leg (the frame of the matrix elements rotated so that this leg moves along +z, with the z axis in the (y,z) plane), as in the density mode of the reweight module')
         self.add_param('systematics_program', 'none', include=False, hidden=True, comment='Choose which program to use for systematics computation: none, systematics')
         self.add_param('systematics_arguments', [''], include=False, hidden=True, comment='Choose the arguments to pass to the systematics command, like --mur=0.25,1,4. Look at the help of the systematics function for more details.')
 
         #frame in which to evaluate the matrix-element (polarization)
-        self.add_param("me_frame", [1,2], hidden=True, include=False, comment="choose lorentz frame where to evaluate the matrix-element [for non lorentz invariant matrix-element/polarization]:\n  the entries are the leg numbers of the process as written by the user; the rest-frame of their momentum sum is used.\n  [1,2] (the initial state) and the full final state both mean the partonic center of mass, and are skipped rather than applied.\n  Define the frame from final-state particles only: a frame built from the initial state is not infrared safe at NLO.")
+        self.add_param("me_frame", [1,2], hidden=True, include=False, comment="choose lorentz frame where to evaluate the matrix-element [for non lorentz invariant matrix-element/polarization]:\n  the entries are the leg numbers of the process as written by the user; the rest-frame of their momentum sum is used.\n  The default depends on the process: with initial-state QCD radiation (p p collisions) the massive final-state particles, e.g. [3,4] for p p > w+{0} w- or [3] (the Collins-Soper frame) for p p > w+{0} j; otherwise (e+ e-, decays) [1,2].\n  [1,2] means the partonic center of mass. With initial-state QCD radiation it is evaluated as the rest frame of the Born final state, which is the partonic c.m. of the Born and, unlike the c.m. of the real emission, infrared safe. It is refused when that final state contains a massless coloured parton (a jet), since no infrared-safe NLO version of it exists then.\n  Define the frame from legs whose momentum no infrared limit changes: colourless or massive final-state particles, the decaying particle of a 1 -> n process, or a beam that does not radiate (e+ e- with [QCD]). A frame containing a radiating beam (a parton of p p) or a jet is not infrared safe at NLO and is refused.\n  The rest frame is reached by a boost along the beam and then a transverse one, so it does not depend on the frame the momenta come in; in a collision a single particle (e.g. [3] for a W or a Z) is held at rest with its spin quantised along the Collins-Soper axis.")
         self.add_param('frame_id', 6, system=True)
+        # Set by the run interface from the proc_characteristics, for the run
+        # being compiled (see get_me_frame_legs). Empty = no information,
+        # me_frame is then taken literally.
+        self.add_param('me_frame_cm_legs', [], typelist=int, hidden=True,
+                       system=True, include=False)
+        self.add_param('me_frame_unsafe_legs', [], typelist=int, hidden=True,
+                       system=True, include=False)
+        self.add_param('me_frame_default_legs', [], typelist=int, hidden=True,
+                       system=True, include=False)
+        self.add_param('me_frame_ninitial', 0, hidden=True, system=True,
+                       include=False)
 
         #technical
         self.add_param('folding', [1,1,1], include=False)
+        self.add_param('born_spreading', False, fortran_name='born_spreading',
+            comment="Redistribute the Born contribution across the FKS energy and angle bins. "
+                    "The normalized table is fitted during integration step 0.")
 
         #bias
         self.add_param('flavour_bias',[5,1], hidden=True, comment="Example: '5,100' means that the probability to generate an event with a bottom (or anti-bottom) quark is increased by a factor 100, but the weight of those events is reduced by a factor 100. Requires that the 'event_norm' is set to 'bias'.")
         
         #merging
-        self.add_param('ickkw', 0, allowed=[-1,0,3,4], comment=" - 0: No merging\n - 3:  FxFx Merging :  http://amcatnlo.cern.ch/FxFx_merging.htm\n - 4: UNLOPS merging (No interface within MadGraph7)\n - -1:  NNLL+NLO jet-veto computation. See arxiv:1412.8408 [hep-ph]")
+        self.add_param('ickkw', 0, allowed=[0,3], comment=" - 0: No merging\n - 3:  FxFx Merging :  http://amcatnlo.cern.ch/FxFx_merging.htm")
         self.add_param('bwcutoff', 15.0)
         #cuts        
         self.add_param('jetalgo', 1.0)
         self.add_param('jetradius', 0.7)         
-        self.add_param('ptj', 10.0 , cut=True)
+        self.add_param('ptj', 10.0 , cut=True, energy=True)
         self.add_param('etaj', -1.0, cut=True)        
         self.add_param('gamma_is_j', True)        
-        self.add_param('ptl', 0.0, cut=True)
+        self.add_param('ptl', 0.0, cut=True, energy=True)
         self.add_param('etal', -1.0, cut=True) 
         self.add_param('drll', 0.0, cut=True)
         self.add_param('drll_sf', 0.0, cut=True)        
-        self.add_param('mll', 0.0, cut=True)
-        self.add_param('mll_sf', 30.0, cut=True) 
+        self.add_param('mll', 0.0, cut=True, energy=True)
+        self.add_param('mll_sf', 30.0, cut=True, energy=True) 
         self.add_param('rphreco', 0.1) 
         self.add_param('etaphreco', -1.0) 
         self.add_param('lepphreco', True) 
         self.add_param('quarkphreco', True) 
-        self.add_param('ptgmin', 20.0, cut=True)
+        self.add_param('ptgmin', 20.0, cut=True, energy=True)
         self.add_param('etagamma', -1.0)        
         self.add_param('r0gamma', 0.4)
         self.add_param('xn', 1.0)                         
@@ -6129,56 +6540,48 @@ class RunCardNLO(RunCard):
                        hidden=True, system=True, include=False)
     
         # parameter allowing to define simple cut via the pdg
-        self.add_param('pt_min_pdg',{'__type__':0.}, include=False,cut=True)
-        self.add_param('pt_max_pdg',{'__type__':0.}, include=False,cut=True)
-        self.add_param('mxx_min_pdg',{'__type__':0.}, include=False,cut=True)
+        self.add_param('pt_min_pdg',{'__type__':0.}, include=False,cut=True, energy=True)
+        self.add_param('pt_max_pdg',{'__type__':0.}, include=False,cut=True, energy=True)
+        self.add_param('mxx_min_pdg',{'__type__':0.}, include=False,cut=True, energy=True)
         self.add_param('mxx_only_part_antipart', {'default':False}, include=False, hidden=True)
         
         #hidden parameter that are transfer to the fortran code
         self.add_param('pdg_cut',[0], hidden=True, system=True) # store which PDG are tracked
-        self.add_param('ptmin4pdg',[0.], hidden=True, system=True) # store pt min
-        self.add_param('ptmax4pdg',[-1.], hidden=True, system=True)
-        self.add_param('mxxmin4pdg',[0.], hidden=True, system=True)
+        self.add_param('ptmin4pdg',[0.], hidden=True, system=True, energy=True) # store pt min
+        self.add_param('ptmax4pdg',[-1.], hidden=True, system=True, energy=True)
+        self.add_param('mxxmin4pdg',[0.], hidden=True, system=True, energy=True)
         self.add_param('mxxpart_antipart', [False], hidden=True, system=True)
-        
+
+    def __setitem__(self, name, value, change_userdefine=False, raiseerror=False):
+        # A removed matching mode must not silently become an unmerged run
+        # when a legacy card is read or edited.
+        if name.strip().lower() == 'ickkw':
+            raiseerror = InvalidRunCard
+        return super(RunCardNLO, self).__setitem__(
+            name, value, change_userdefine, raiseerror)
+
+    def post_set_parton_shower(self, value, change_userdefine, raiseerror, **opt):
+        """Use the current shower name when reading or editing legacy cards."""
+        if value.upper() in ('HERWIGPP', 'HERWIG++'):
+            dict.__setitem__(self, 'parton_shower', 'HERWIG7')
+
     def check_validity(self):
         """check the validity of the various input"""
 
         super(RunCardNLO, self).check_validity()
 
-        # me_frame built out of initial-state legs is not infrared safe at NLO:
-        # the real emission and the reduced Born carry different momentum
-        # fractions, by a finite amount even in the singular limit, so the
-        # frame jumps across that limit and the subtraction stops cancelling.
-        # Selecting exactly the initial state (or, equivalently, exactly the
-        # whole final state) is the partonic c.m. and is simply skipped; any
-        # other use of an initial-state leg is a genuine mistake.
-        if 'me_frame' in self.user_set:
-            initial = [n for n in self['me_frame'] if n in (1, 2)]
-            # Exactly the initial state is the partonic c.m. and is skipped
-            # downstream; anything else that names an initial-state leg is
-            # the mistake this guard is for. Testing only for a *mix* let a
-            # bare me_frame=[1] through: for a massless beam that dies later
-            # in get_me_frame_boost with an opaque 'not timelike' stop, and
-            # for a massive one (a DIS-like e- b{+} > e- b [QCD]) m2 > 0, so
-            # the boost silently succeeds and builds exactly the frame this
-            # message says is refused.
-            if initial and len(initial) < 2:
-                raise InvalidRunCard(
-                    'me_frame %s selects part of the initial state. Use '
-                    'either both beams, which name the partonic c.m. and '
-                    'are skipped, or final-state particles only: a frame '
-                    'built from a single beam is not infrared safe at NLO.'
-                    % self['me_frame'])
-            if initial and len(self['me_frame']) > len(initial):
-                raise InvalidRunCard(
-                    'me_frame %s mixes initial-state legs with final-state '
-                    'ones. A frame defined using the initial state is not '
-                    'infrared safe at NLO: the real emission and the reduced '
-                    'Born have different momentum fractions even in the '
-                    'collinear limit, so the frame is discontinuous there. '
-                    'Define the frame from final-state particles only.'
-                    % self['me_frame'])
+        # Whether a leg of me_frame radiates depends on the process, known
+        # only when a run is compiled (set_me_frame_process, or the process
+        # directory in write_include_file). For a polarised process
+        # get_me_frame_legs then decides; for one whose frame does not matter
+        # the conservative rule applies. Without the process (a card read or
+        # edited outside a launch) nothing is decided here: RunCard.read
+        # would turn a refusal into a warning that the launch contradicts.
+        if self['me_frame_ninitial'] and not self['me_frame_cm_legs']:
+            self.check_me_frame_initial_legs()
+
+        # needs the process: raises if the frame contains a jet
+        self.get_me_frame_legs()
 
         # if heavy ion mode use for one beam, forbid lpp!=1
         if self['lpp1'] not in [1,2]:
@@ -6193,7 +6596,7 @@ class RunCardNLO(RunCard):
             if self['lpp1'] == 1 or self['lpp2']==1:
                 raise InvalidRunCard('Process like Deep Inelastic scattering not supported at NLO accuracy.')
 
-            if not self['lpp1'] == 2 == self['lpp2']:
+            if not abs(self['lpp1']) == 2 == abs(self['lpp2']):
 
                 if abs(self['lpp1']) == abs(self['lpp2']) in [3,4]:
                     # for dressed lepton collisions, check that the lhaid is a valid one
@@ -6210,6 +6613,8 @@ class RunCardNLO(RunCard):
                     self['pdlabel']='nn23nlo'
                     self['reweight_pdf']=[False]
                     logger.info('''Lepton-lepton collisions: ignoring PDF related parameters in the run_card.dat (pdlabel, lhaid, reweight_pdf, ...)''')
+
+        check_upc_neutron_tagging(self, self['pdlabel'])
 
         # For FxFx merging, make sure that the following parameters are set correctly:
         if self['ickkw'] == 3: 
@@ -6234,12 +6639,6 @@ class RunCardNLO(RunCard):
                     logger.info('''For consistency in the FxFx merging, \'%s\' has been set to 1.0'''
                                 % jetparam ,'$MG:BOLD')
                     self[jetparam] = 1.0
-        elif self['ickkw'] == -1 and (self["dynamical_scale_choice"][0] != -1 or
-                                      len(self["dynamical_scale_choice"]) > 1):
-                self["dynamical_scale_choice"] = [-1]
-                self["reweight_scale"]=[self["reweight_scale"][0]]
-                logger.warning('''For consistency with the jet veto, the scale which will be used is ptj. dynamical_scale_choice will be set at -1.'''
-                                ,'$MG:BOLD')            
                                 
         # For interface to PINEAPPL, need to use LHAPDF and reweighting to get scale uncertainties
         if self['pineappl'] and self['pdlabel'].lower() != 'lhapdf':
@@ -6306,7 +6705,7 @@ class RunCardNLO(RunCard):
                 raise InvalidRunCard("'dynamical_scale_choice' has two or more identical entries. They have to be all different for the code to work correctly.")
             
         # Check that length of lists are consistent
-        if self['lpp1'] == self['lpp2'] == 2:
+        if abs(self['lpp1']) == abs(self['lpp2']) == 2:
             if not self['rw_fscale'] == [1.0]:
                 self['rw_fscale'] = [1.0]
                 logger.warning("Factorisation scale cannot be varied for elastic photon collisions.")
@@ -6347,6 +6746,11 @@ class RunCardNLO(RunCard):
         for ifold in self['folding']:
             if ifold not in [1,2,4,8]: 
                 raise InvalidRunCard("The three 'folding' parameters should be equal to 1, 2, 4, or 8.")
+        if max(self['folding']) > 1 and any(
+                abs(lpp) in (3, 4) for lpp in (self['lpp1'], self['lpp2'])):
+            raise InvalidRunCard("Folding requires event projection, which is not "
+                                 "always available for dressed-lepton beams "
+                                 "(lpp=+/-3 or +/-4). Set folding to [1, 1, 1].")
     # Check MC@NLO-Delta
         if self['mcatnlo_delta'] and not self['parton_shower'].lower() == 'pythia8':
             raise InvalidRunCard("MC@NLO-DELTA only possible with matching to Pythia8")
@@ -6396,6 +6800,173 @@ class RunCardNLO(RunCard):
         except Exception:
             pass
 
+    def check_me_frame_initial_legs(self):
+        """The rule for initial-state legs in me_frame when it is not known
+        which of them radiate: a process whose frame does not matter, or no
+        process information at all.
+
+        A frame built from radiating initial-state legs is not infrared safe
+        at NLO: the real emission and the reduced Born carry different
+        momentum fractions, by a finite amount even in the singular limit,
+        so the frame jumps across that limit and the subtraction stops
+        cancelling. Exactly the initial state is the partonic c.m.; anything
+        else that names a beam is refused. Testing only for a *mix* let a
+        bare me_frame=[1] through: for a massless beam that dies later in
+        get_me_frame_boost with an opaque 'not timelike' stop, and for a
+        massive one (a DIS-like e- b{+} > e- b [QCD]) m2 > 0, so the boost
+        silently succeeds and builds exactly the frame this refuses.
+
+        The decaying particle of a 1 -> n process is never split by FKS, so
+        a decay (me_frame_ninitial = 1) may use it freely."""
+        if 'me_frame' not in self.user_set or self['me_frame_ninitial'] == 1:
+            return
+        initial = [n for n in self['me_frame'] if n in (1, 2)]
+        if initial and len(initial) < 2:
+            raise InvalidRunCard(
+                'me_frame %s selects part of the initial state. Use '
+                'either both beams, which name the partonic c.m., or '
+                'final-state particles only: a frame built from a single '
+                'beam is not infrared safe at NLO.' % self['me_frame'])
+        if initial and len(self['me_frame']) > len(initial):
+            raise InvalidRunCard(
+                'me_frame %s mixes initial-state legs with final-state '
+                'ones. A frame defined using the initial state is not '
+                'infrared safe at NLO: the real emission and the reduced '
+                'Born have different momentum fractions even in the '
+                'collinear limit, so the frame is discontinuous there. '
+                'Define the frame from final-state particles only.'
+                % self['me_frame'])
+
+    def load_me_frame_process(self, output_dir):
+        """set_me_frame_process from the proc_characteristics of the process
+        directory whose Source is output_dir, if there is one. Returns
+        whether it found it."""
+        path = pjoin(os.path.dirname(os.path.abspath(output_dir)),
+                     'SubProcesses', 'proc_characteristics')
+        if not os.path.isfile(path):
+            return False
+        self.set_me_frame_process(ProcCharacteristic(path))
+        return True
+
+    def write_include_file(self, output_dir, output_file=None):
+        """As RunCard.write_include_file, with me_frame resolved against the
+        process (get_me_frame_legs). The run interface hands the process over
+        when it compiles a run (set_me_frame_process). A bare 'treatcards
+        run' does not -- the reweighting compiles its rw_me Source that way,
+        and so does the FKS standalone check -- so it is read from the
+        process directory the include files are written for, with real
+        emission assumed. With no process at all the conservative rule
+        applies (check_me_frame_initial_legs)."""
+        if output_dir and not self['me_frame_ninitial']:
+            self.load_me_frame_process(output_dir)
+        if not self['me_frame_ninitial']:
+            self.check_me_frame_initial_legs()
+        return super(RunCardNLO, self).write_include_file(output_dir,
+                                                          output_file)
+
+    def set_me_frame_process(self, proc_characteristics, real_emission=True):
+        """Copy in what the process says about me_frame, from its
+        proc_characteristics (fks_common.me_frame_characteristics). A run
+        without real emission (the Born alone) has no infrared limit to be
+        safe in, so no leg is unsafe for it."""
+        self.set('me_frame_cm_legs', proc_characteristics['me_frame_cm_legs'],
+                 user=False)
+        self.set('me_frame_unsafe_legs',
+                 proc_characteristics['me_frame_unsafe_legs']
+                 if real_emission else [], user=False)
+        self.set('me_frame_default_legs',
+                 proc_characteristics['me_frame_default_legs'], user=False)
+        self.set('me_frame_ninitial', proc_characteristics['ninitial'],
+                 user=False)
+
+    def get_me_frame_legs(self):
+        """The legs, in the user's numbering, whose rest frame the matrix
+        elements are evaluated in: me_frame resolved against the process.
+
+        me_frame_cm_legs, me_frame_unsafe_legs and me_frame_default_legs come
+        from the process (set_me_frame_process, called by the run interface).
+        Without them -- no process information, or a process whose matrix
+        elements are Lorentz invariant -- me_frame is taken literally.
+
+        With them, an empty or unset me_frame is the default of the process
+        (the one create_default_for_process writes in the card): the rest
+        frame of the massive final-state particles when the initial state
+        radiates, the partonic c.m. otherwise.
+
+        me_frame = [1, 2] is the partonic c.m. and becomes me_frame_cm_legs.
+        For a collision with initial-state QCD radiation that is the Born
+        final state: the partonic c.m. for every Born-like configuration,
+        and infrared safe for the real emission. Leaving it to the frame the
+        FKS momenta come in made the result depend on the subtraction
+        partition: +9.5(4)% on p p > w+{0} j [QCD] and +11.3(4)% on
+        p p > z{0} j [QCD] when only fks_b changes
+        (dev/plans/nlo_polarisation_boost_plan.md, B13).
+
+        Raises InvalidRunCard when the frame contains a leg that an infrared
+        limit moves by a finite amount (me_frame_unsafe_legs): a massless
+        final-state leg that radiates (a jet), or a beam that radiates. The
+        decaying particle of a 1 -> n process and a beam not charged under
+        the perturbation are allowed. Also refused: a single beam of a
+        collision, which has no rest frame when it is massless.
+        """
+        me_frame = list(self['me_frame']) if 'me_frame' in self.user_set else []
+        cm_legs = list(self['me_frame_cm_legs'])
+        if not cm_legs:
+            return me_frame
+
+        if not me_frame:
+            me_frame = list(self['me_frame_default_legs'])
+        partonic_cm = not me_frame or sorted(me_frame) == [1, 2]
+        legs = cm_legs if partonic_cm else me_frame
+        ninitial = self['me_frame_ninitial'] or (1 if cm_legs == [1] else 2)
+        initial = [n for n in legs if n <= ninitial]
+        if initial and len(initial) == len(legs) and len(initial) < ninitial:
+            raise InvalidRunCard(
+                'me_frame %s selects one beam of a collision. Use both, '
+                'which name the partonic c.m., or final-state particles, '
+                'with a beam that does not radiate if wanted: a single beam '
+                'has no rest frame when it is massless.' % me_frame)
+        unsafe = [n for n in legs if n in self['me_frame_unsafe_legs']]
+        if not unsafe:
+            return legs
+        unsafe_initial = [n for n in unsafe if n <= ninitial]
+        if unsafe_initial:
+            raise InvalidRunCard(
+                'me_frame %s contains the initial-state leg(s) %s, which '
+                'radiate under the perturbation: the real emission and the '
+                'reduced Born carry different momentum fractions even in the '
+                'collinear limit, so the frame is not infrared safe at NLO. '
+                'Only the decaying particle of a 1 -> n process, or a beam '
+                'that does not radiate (e+ e- with [QCD]), may enter it.'
+                % (me_frame, unsafe_initial))
+
+        safe = list(self['me_frame_default_legs']) or \
+               [n for n in legs if n not in unsafe]
+        hint = (', e.g. me_frame = %s' % safe) if safe else ''
+        if partonic_cm:
+            raise InvalidRunCard(
+                'me_frame = [1, 2] (the partonic c.m.) has no infrared-safe '
+                'definition at NLO for this process. With initial-state QCD '
+                'radiation the c.m. of the real emission moves by a finite '
+                'boost in the collinear limit, and the frame that is the '
+                'partonic c.m. of the Born, the rest frame of its final state '
+                '%s, contains the massless leg(s) %s that radiate (a jet, for '
+                '[QCD]), which a collinear splitting changes by a finite '
+                'amount. Evaluating '
+                'in the frame the FKS momenta come in instead makes the '
+                'result depend on the subtraction partition (by about 10%% '
+                'for p p > w+{0} j [QCD]). Set me_frame to colourless or '
+                'massive final-state particles%s, the default: the rest '
+                'frame of the massive final state (for a single boson, its '
+                'Collins-Soper frame).' % (legs, unsafe, hint))
+        raise InvalidRunCard(
+            'me_frame = %s contains the massless leg(s) %s that radiate (a '
+            'jet, for [QCD]). A collinear splitting changes such a leg by a '
+            'finite amount, so the frame is not infrared safe at NLO. Define '
+            'it from massive final-state particles, or massless ones that '
+            'do not radiate%s.'
+            % (me_frame, unsafe, hint))
+
     def update_system_parameter_for_include(self):
 
         # polarization: rest-frame in which to evaluate the matrix-element.
@@ -6412,11 +6983,9 @@ class RunCardNLO(RunCard):
         # [1,2] literally would apply a longitudinal boost to every unpolarised
         # run. That is an identity for |M|^2 but not bit for bit, and it is
         # enough to send the adaptive grids down a different path. So the boost
-        # runs only when a frame was actually asked for.
-        if 'me_frame' in self.user_set:
-            self['frame_id'] = sum(2**(n) for n in self['me_frame'])
-        else:
-            self['frame_id'] = 0
+        # runs only when a frame was actually asked for, or when the process
+        # needs one (get_me_frame_legs).
+        self['frame_id'] = sum(2**(n) for n in self.get_me_frame_legs())
 
         # set the pdg_for_cut fortran parameter
         pdg_to_cut = set(list(self['pt_min_pdg'].keys()) +list(self['pt_max_pdg'].keys())+
@@ -6501,9 +7070,20 @@ class RunCardNLO(RunCard):
         # check for beam_id
         beam_id = set()
         for proc in proc_def:
+            try:
+                merged = proc.get('model').get('merged_particles') or {}
+            except Exception:
+                merged = {}
             for leg in proc['legs']:
                 if not leg['state']:
-                    beam_id.add(leg['id'])
+                    # A flavour-grouped (merged) particle stands for its
+                    # physical flavours, e.g. the quarks of q q~ > e+ e-.
+                    physical = merged.get(abs(leg['id']))
+                    if physical:
+                        sign = 1 if leg['id'] > 0 else -1
+                        beam_id.update(sign * abs(pdg) for pdg in physical)
+                    else:
+                        beam_id.add(leg['id'])
         if any(i in beam_id for i in [1,-1,2,-2,3,-3,4,-4,5,-5,21,22]):
             # the default follows the flavour scheme of the model, the same
             # number that defines the default 'p'/'j' multiparticles
@@ -6532,19 +7112,20 @@ class RunCardNLO(RunCard):
         if model['running_elements']:
             self.display_block.append('RUNNING')
 
-        # if polarization is used, expose the choice of the frame in the run_card.
-        # Only needed for massive particles: for massless ones the helicity is
-        # boost invariant along the momentum, so the frame does not matter.
-        for proc in proc_def:
-            for l in proc.get('legs'):
-                if l.get('polarization'):
-                    particle = proc.get('model').get_particle(l.get('id'))
-                    if particle.get('mass').lower() != 'zero':
-                        self.display_block.append('frame')
-                        break
-            else:
-                continue
-            break
+        # A polarised massive particle (or a density matrix) makes the matrix
+        # element not Lorentz invariant: show the choice of the frame in the
+        # run_card, with its default -- the massive final state when the
+        # initial state radiates, [1, 2] otherwise. The output worked both
+        # out (fks_common.me_frame_characteristics): a non-empty
+        # me_frame_cm_legs is exactly "the frame matters". For a massless
+        # polarised particle the helicity is boost invariant along the
+        # momentum, so the frame does not matter.
+        if proc_characteristic.get('me_frame_cm_legs') or \
+                proc_characteristic.get('density_matrix'):
+            self.display_block.append('frame')
+        default_legs = proc_characteristic.get('me_frame_default_legs')
+        if default_legs and 'me_frame' not in self.user_set:
+            self['me_frame'] = list(default_legs)
 
         # 4-flavour scheme: a massive b is not a parton of the proton, so the
         # default PDF has to be the nf_4 set rather than the 5-flavour one.
@@ -6676,6 +7257,46 @@ class TOMLSectionView(object):
         return repr(dict(self.items()))
 
 
+# madevent's pdgs_for_merging_cut default, for a process with no colored_pdgs
+DEFAULT_MERGING_PDGS = [21, 1, 2, 3, 4, 5, 6]
+
+
+# the FPTYPEs of [run] validation (madtrex_driver, madmatrix.mk SUPPORTED_FPTYPES)
+VALIDATION_FPTYPES = ('all64', 'all32', 'color32', 'denom64', 'doubledouble', 'd', 'f', 'm', 'v', 'dd')
+
+
+def split_validation(value):
+    """The FPTYPE and the number of events of a [run] validation value:
+    "d" checks every event (events 0), "d:1000" a thousand of them. "" or
+    "none" is off: ("", 0). Raises ValueError on a malformed value."""
+    text = str(value).strip().lower()
+    if text in ('', 'none'):
+        return '', 0
+    fptype, colon, events = text.partition(':')
+    fptype = fptype.strip()
+    if fptype not in VALIDATION_FPTYPES:
+        raise ValueError("FPTYPE %r is not one of %s" % (fptype, ', '.join(VALIDATION_FPTYPES)))
+    if not colon:
+        return fptype, 0
+    try:
+        count = int(events)
+    except ValueError:
+        count = -1
+    if count < 0:
+        raise ValueError("the number of events after the colon must be a positive "
+                         "integer, not %r" % events.strip())
+    return fptype, count
+
+
+def split_validation_value(value):
+    """The [run] validation value as it is stored: "" (off), "none", "FPTYPE"
+    or "FPTYPE:N". Raises ValueError on a malformed one."""
+    if str(value).strip().lower() == 'none':
+        return 'none'
+    fptype, count = split_validation(value)
+    return fptype if not count else '%s:%d' % (fptype, count)
+
+
 class RunCardMG7(RunCard):
     """Python representation of the TOML ``run_card.toml`` used by the default
     (mg7/madnis) generation mode.
@@ -6702,15 +7323,38 @@ class RunCardMG7(RunCard):
 
     # dynamic (free-form) sections, stored as nested dicts rather than as
     # fixed typed parameters
-    dynamic_section_names = ('multiparticles', 'cuts', 'histograms')
+    dynamic_section_names = ('multiparticles', 'cuts', 'histograms',
+                             'cluster_train', 'cluster_deploy')
+    # the [cluster_<pass>] sections of the run card: run card settings of the
+    # jobs of one pass of the cluster mode, which override the main ones
+    cluster_passes = ('train', 'deploy')
 
-    # energy units, expressed in GeV (the unit everything is stored in)
-    energy_units = {'ev': 1e-9, 'kev': 1e-6, 'mev': 1e-3,
-                    'gev': 1.0, 'tev': 1e3, 'pev': 1e6}
-    # typed parameters carrying an energy dimension (stored in GeV); a value
-    # like "13 TeV" is converted to 13000.0 when assigned to one of these.
-    energy_params = ('beam.ebeam1', 'beam.ebeam2', 'beam.e_cm', 'beam.ren_scale',
-                     'beam.fact_scale1', 'beam.fact_scale2')
+    # option groups: blocks of the template between "#@group <name>" and
+    # "#@end", left out of the card unless shown (see shown_groups())
+    GROUP_PATTERN = re.compile(r'^#@group (\w+)\n(.*?)^#@end\n', re.M | re.S)
+    # header lines of a card: its hidden groups, for the user, and the groups
+    # revealed with "update <group>", which read() keeps shown
+    HIDDEN_GROUPS_LINE = '# hidden option groups: '
+    REVEALED_GROUPS_LINE = '# revealed option groups: '
+    HIDDEN_GROUPS_HELP = ('# "update <group>" at the launch prompt adds one to the card, '
+                          '"update to_full" all of them')
+    # written in place of a hidden group that is part of a section
+    GROUP_HINTS = {'madnis': '# more options (networks, optimizer, buffer, channel '
+                             'dropping): "update madnis" at the launch prompt\n'}
+    # groups shown whole once a setting differs, instead of line by line
+    WHOLE_GROUPS = ('cluster', 'merging')
+    _option_groups_cache = {}
+
+    # energy units, expressed in GeV (the unit everything is stored in); the
+    # typed parameters carrying an energy dimension are declared energy=True
+    energy_units = energy_units
+    # the observables of a [cuts] entry (<group>[-<group>]-<observable>) that
+    # are energies, stored in GeV, and those without a dimension, which refuse
+    # a value with a unit
+    energy_observables = ('e', 'px', 'py', 'pz', 'mass', 'pt', 'p_mag',
+                          'pair_mass', 'sfos_pair_mass', 'sqrt_s')
+    dimensionless_observables = ('phi', 'theta', 'y', 'y_abs', 'eta', 'eta_abs',
+                                 'delta_eta', 'delta_phi', 'delta_r')
     # name -> pdg for masses that can be referenced in expressions (e.g. a scale
     # set to "mz/2"); resolved against the param_card by get_mass_shortcuts.
     mass_shortcuts = {'mz': 23, 'mw': 24, 'mh': 25, 'mt': 6, 'mb': 5,
@@ -6731,6 +7375,10 @@ class RunCardMG7(RunCard):
         self.section_of = {}
         # set of internal keys (section.key) relevant during gridpack execution
         self.gridpack_params = set()
+        # internal keys of the settings of how a run executes (devices, threads,
+        # batch sizes), which leave its result unchanged: a [cluster_<pass>]
+        # section may override them
+        self.execution_params = set()
         # declared default of each fixed parameter: a hidden one (no line in
         # the template) is only written out once it differs from it
         self.toml_defaults = {}
@@ -6747,11 +7395,16 @@ class RunCardMG7(RunCard):
     # ------------------------------------------------------------------
     # parameter declaration
     # ------------------------------------------------------------------
-    def add_toml_param(self, section, key, value, gridpack=False, auto=False, **opts):
+    def add_toml_param(self, section, key, value, gridpack=False, auto=False,
+                       execution=False, **opts):
         """Declare one fixed (typed) TOML parameter belonging to ``section``.
 
         ``gridpack=True`` marks the parameter as relevant during gridpack
         execution; such params are written to ``grid_run_card.toml``.
+
+        ``execution=True`` marks a setting of how the run executes (devices,
+        threads, batch sizes) that leaves its result unchanged; the passes of
+        the cluster mode may override it in [cluster_train] / [cluster_deploy].
 
         ``auto=True`` declares a numeric parameter whose default is
         determined automatically: ``value`` fixes the accepted type (int/
@@ -6766,23 +7419,97 @@ class RunCardMG7(RunCard):
         # not a fortran parameter: never goes to an include file
         opts.setdefault('include', False)
         self.add_param(internal, value, **opts)
-        self.toml_defaults[internal] = copy.deepcopy(value)
+        # an auto parameter reads back as "auto" until set
+        self.toml_defaults[internal] = 'auto' if auto else copy.deepcopy(value)
         self.section_of[internal] = section
         self.toml_sections.setdefault(section, [])
         if key not in self.toml_sections[section]:
             self.toml_sections[section].append(key)
         if gridpack:
             self.gridpack_params.add(internal)
+        if execution:
+            self.execution_params.add(internal)
         if auto:
             self.auto_set.add(internal)
+
+    def hide_toml_params(self, section, keys):
+        """Hide the fixed parameters ``keys`` of ``section``: they have no line
+        in the card, and are written out (at the end of their section) only
+        once they differ from their default, so that a rewrite keeps them."""
+        for key in keys:
+            internal = '%s.%s' % (section, key)
+            if internal not in self.toml_defaults:
+                raise KeyError(internal)
+            if internal not in self.hidden_param:
+                self.hidden_param.append(internal)
+
+    def bare_key_matches(self, key):
+        """The section.key names a bare `key` (as `set events 10` takes it)
+        stands for: one, several when it is ambiguous, none when unknown."""
+        key = key.lower()
+        return ['%s.%s' % (section, key)
+                for section, keys in self.toml_sections.items() if key in keys]
+
+    def do_help(self, name):
+        """Help on one parameter of the card: where it sits (its section, and
+        whether that part of the card is hidden), its current and default
+        values, the accepted values and what it does.  `name` is the
+        section.key name; RunCard.do_help answers for anything else."""
+
+        name = name.lower()
+        if name not in self.section_of:
+            return super(RunCardMG7, self).do_help(name)
+        section = self.section_of[name]
+        key = name[len(section) + 1:]
+        fmt = self.format_toml_value
+        value = self[name]
+        default = self.toml_defaults.get(name)
+        # the form `set` takes: the bare key unless another section has it
+        set_name = key if len(self.bare_key_matches(key)) == 1 else name
+
+        group = None
+        for group_name, (_sections, params) in self.option_groups.items():
+            if name in params:
+                group = group_name
+                break
+        # shown_groups: what the card writer itself shows (an enabled
+        # cluster mode, a merged sample, ...), not only `update` requests
+        if group and group not in self.shown_groups(self.option_groups):
+            where = ('hidden: `update %s` adds the [%s] options to the card'
+                     % (group, group))
+        elif name in self.hidden_param and \
+                not getattr(self, '_write_all_hidden', False):
+            where = ('hidden: written in the card only once changed, '
+                     '`update to_full` writes it')
+        else:
+            where = 'shown in the card'
+
+        out = ['%s  (section [%s], %s)' % (set_name, section, where),
+               '   current value: %s' % fmt(value)]
+        if default is not None:
+            changed = '' if value == default else '   <- changed'
+            out.append('   default value: %s%s' % (fmt(default), changed))
+        allowed = [str(v) for v in self.allowed_value.get(name, []) or []
+                   if v != '*']
+        if allowed:
+            kind = ('suggested' if '*' in self.allowed_value[name]
+                    else 'allowed')
+            out.append('   %s values: %s' % (kind, ', '.join(allowed)))
+        if self.comments.get(name):
+            out.append('   %s' % self.comments[name].replace('\n', '\n   '))
+        out.append('   to change it: set %s VALUE' % set_name)
+        text = '\n'.join(out)
+        logger.info(text)
+        return text
 
     def gzip_configuration(self):
         """The ``misc.configure_gzip`` settings given by the [run] section:
         'auto' lets misc pick pigz, and a positive thread pool size caps it."""
         run = self['run']
+        output = self['output']
         threads = run['cpu_thread_pool_size']
         return {
-            'use_pigz': None if run['use_pigz'] == 'auto' else run['use_pigz'],
+            'use_pigz': None if output['use_pigz'] == 'auto' else output['use_pigz'],
             'nb_core': threads if threads > 0 else None,
         }
 
@@ -6799,62 +7526,84 @@ class RunCardMG7(RunCard):
         self.add_param('run_tag', 'tag_1', include=False)
 
         # ----------------------------- [run] --------------------------
-        self.add_toml_param('run', 'run_name', "run", gridpack=True,
+        self.add_toml_param('output', 'run_name', "run", gridpack=True,
             comment="name of the run; events go to Events/<run_name>_NN")
         self.add_toml_param('run', 'seed', -1, gridpack=True,
             comment="random seed; -1 draws a fresh one, which is recorded in the output")
         self.add_toml_param('run', 'device', ["cpu"], typelist=str, gridpack=True,
             allowed=['cpu', 'cuda', 'hip', '*'],
+            execution=True,
             comment="list of devices, each cpu, cuda or hip with an optional index (e.g. \"cuda:1\")")
         self.add_toml_param('run', 'cpu_mode', "auto", gridpack=True,
             allowed=['auto', 'scalar', 'simd_128', 'simd_256', 'simd_512', 'avx512y'],
+            execution=True,
             comment="SIMD width of the matrix elements on cpu devices; auto picks the widest one the host supports")
         self.add_toml_param('run', 'madspace_cpu_mode', "auto", gridpack=True,
             allowed=['auto', 'scalar', 'simd_128', 'simd_256', 'avx512y', 'simd_512'],
+            execution=True,
             comment="SIMD width of the phase-space sampling on cpu devices; simd_128 is ARM only")
-        self.add_toml_param('run', 'precision', "color32", gridpack=True,
-            allowed=['all64', 'all32', 'color32', 'denom64'],
-            comment="matrix element precision: all64, all32, color32 (FP32 color sum) or denom64 (FP64 momenta and propagator denominators)")
+        self.add_toml_param('run', 'precision', "denom64", gridpack=True,
+            allowed=['all64', 'all32', 'color32', 'denom64', 'doubledouble'],
+            comment="matrix element precision: all64, all32, color32 (FP32 color sum), denom64 (FP64 momenta and propagator denominators) or doubledouble (double-double reference, cpu, cuda and hip)")
+        # The precision check (madgraph/mg7/precision_check.py): a fraction of
+        # the events evaluated again in all64, for a precision other than all64.
+        # Off by default: it builds every subprocess a second time (in all64);
+        # 'validation' below reweights the whole sample through MadtRex instead.
+        self.add_toml_param('run', 'precision_check', 0.0,
+            comment="fraction of the events evaluated again in all64 to check the precision (0: no check, the default); builds the matrix elements a second time, in all64")
+        self.add_toml_param('run', 'precision_check_max_events', 1000, hidden=True,
+            comment="the precision check evaluates at most this many events")
+        self.add_toml_param('run', 'precision_check_threshold', 1e-3, hidden=True,
+            comment="relative deviation from all64 above which the precision check warns")
+        # after the generation, MadtRex reweights the events to the matrix
+        # elements compiled at this FPTYPE and reports how many significant
+        # digits they share with the generated weights (madtrex_driver.
+        # run_precision_validation()); no weights are written. An FPTYPE the
+        # matrix element build accepts (madmatrix.mk SUPPORTED_FPTYPES), or a
+        # precision name; "" (or "none") is off. Not a gridpack parameter:
+        # gridpack runs do not validate.
+        # "FPTYPE" checks every event; "FPTYPE:N" checks N of them, evenly
+        # spaced through the sample (madtrex_driver._subsample_events())
+        self.add_toml_param('run', 'validation', "",
+            comment="FPTYPE to validate the generated weights against (d/all64 suggested), "
+                    "optionally with the number of events to check: \"d:1000\"; \"\" for none")
+        # --hel_recycling outputs (madmatrix, cpu only): the size of the recycled
+        # tables per SIMD page above which the build takes the plain matrix
+        # element (HRMAXMB of madmatrix.mk; -1: the build's default, 0: no
+        # limit), and a row-by-row color sum instead of BLAS (HRNOBLAS)
+        self.add_toml_param('run', 'hel_recycling_max_mb', -1, hidden=True,
+            comment="--hel_recycling: table size (MB per SIMD page) above which the cpu build uses the plain matrix element; -1 build default (10, tuned for one thread per core on every core), 0 no limit; lower it with two threads per core (SMT), raise it with few busy cores")
+        self.add_toml_param('run', 'hel_recycling_row_color_sum', False, hidden=True,
+            comment="--hel_recycling: make the color sum row by row even where BLAS would be used")
         self.add_toml_param('run', 'cpu_thread_pool_size', -1, gridpack=True,
+            execution=True,
             comment="threads for the cpu devices; -1 chooses automatically")
-        self.add_toml_param('run', 'use_pigz', False, gridpack=True, auto=True,
+        self.add_toml_param('output', 'use_pigz', False, gridpack=True, auto=True,
             allowed=['auto', True, False],
-            comment="compress large event files with pigz when available; auto detects it, false uses gzip")
+            execution=True,
+            comment="cpu gzip of the lhe output with pigz when available; auto detects it, false uses gzip")
+        self.add_toml_param('output', 'lhe_compression', 'auto', gridpack=True,
+            allowed=['auto', 'cpu'],
+            execution=True,
+            comment="where the lhe output is gzipped: auto uses a gpu device when madspace was built with nvCOMP, cpu always uses pigz/gzip")
+        self.add_toml_param('output', 'lhe_gzip_algorithm', 2, gridpack=True,
+            allowed=[0, 1, 2, 3, 4, 5],
+            execution=True,
+            comment="nvCOMP gzip algorithm for gpu compression of the lhe output: 0 fastest to 5 smallest output")
         self.add_toml_param('run', 'gpu_thread_pool_size', 1, gridpack=True,
+            execution=True,
             comment="threads per gpu device")
         self.add_toml_param('run', 'combine_thread_pool_size', -1, gridpack=True,
+            execution=True,
             comment="threads for combining the channel results; -1 chooses automatically")
-        self.add_toml_param('run', 'output_format', "lhe_npy", gridpack=True,
+        self.add_toml_param('output', 'output_format', "lhe_npy", gridpack=True,
             allowed=['compact_npy', 'lhe_npy', 'lhe'],
             comment="event file format; the npy formats also write header.lhe")
-        self.add_toml_param('run', 'weighted_histograms', False,
-            comment="fill the [histograms] with weighted events during integration")
-        self.add_toml_param('run', 'postprocessing_histograms', True,
-            comment="fill the [histograms] with the final events, including scale/PDF weights")
-        self.add_toml_param('run', 'make_plots', True,
-            comment="plot the [histograms] into Events/<run>/plots (needs matplotlib)")
-        self.add_toml_param('run', 'write_hwu', False,
-            comment="also write the [histograms] as MADatLO.HwU")
         self.add_toml_param('run', 'verbosity', "auto", gridpack=True,
             allowed=['silent', 'pretty', 'log', 'auto'],
             comment="amount of console output; auto is pretty in a terminal and log otherwise")
-        self.add_toml_param('run', 'dummy_matrix_element', False,
+        self.add_toml_param('run', 'dummy_matrix_element', False, hidden=True,
             comment="skip the matrix element evaluation, for testing")
-        # Lorentz frame the matrix element is evaluated in, as a list of the
-        # external particles whose momenta are summed up to define it (same
-        # convention as the legacy run_card me_frame). The default [] means no
-        # boost at all: the matrix element sees the momenta in the frame they
-        # are generated in, which for a collision is the lab frame. [1, 2] is
-        # the partonic centre of mass, i.e. the frame madevent evaluates in,
-        # and [1] its equivalent for a 1 -> n decay. Only matters for a matrix
-        # element that is not Lorentz invariant, i.e. a polarised one, so the
-        # default costs nothing and leaves every other run unchanged.
-        self.add_toml_param('run', 'me_frame', [], typelist=int,
-            comment="external particles whose momenta are summed up to define the "
-                    "rest frame in which to evaluate the matrix element; [] (the "
-                    "default) applies no boost, [1,2] is the partonic centre of "
-                    "mass (what madevent evaluates in). Only matters for a non "
-                    "Lorentz invariant (polarised) matrix element")
 
         # ---------------------------- [gridpack] ----------------------
         self.add_toml_param('gridpack', 'save_gridpack', False,
@@ -6866,11 +7615,13 @@ class RunCardMG7(RunCard):
         self.add_toml_param('gridpack', 'include_madspace_source', False,
             comment="include the madspace source code")
         self.add_toml_param('gridpack', 'include_madtrex', True,
-            comment="include the installed madtrex package (MadtRex reweighting), "
-                    "if madtrex is installed")
+            comment="include the installed madtrex package (MadtRex reweighting)")
         self.add_toml_param('gridpack', 'include_madtrex_source', False,
-            comment="include the madtrex source code (with its bundled Rex); "
-                    "bin/reweight builds it when the gridpack has no usable madtrex")
+            comment="include the madtrex source code, built by bin/reweight if needed")
+        self.add_toml_param('gridpack', 'include_madspin', False, auto=True,
+            comment="ship MadSpin, prepared to decay the gridpack's events "
+                    "(auto: when the madspin switch of the launch is on, "
+                    "with Cards/madspin_card.dat)")
         self.add_toml_param('gridpack', 'compress', False,
             comment="compress the gridpack into a tarball")
         self.add_toml_param('gridpack', 'run_mode', "minimal",
@@ -6883,44 +7634,120 @@ class RunCardMG7(RunCard):
         self.add_toml_param('gridpack', 'output_dir', "", gridpack=True,
             comment="directory for the output files; \"\" creates a new run folder in Events")
 
+        # ---------------------------- [cluster] -----------------------
+        # Cluster mode trains the subprocesses in parallel as batch jobs, then
+        # generates the events with the merged gridpacks, see cluster_run.py.
+        self.add_toml_param('cluster', 'enable', False,
+            comment="run on a batch system: train the subprocesses in parallel, "
+                    "merge the gridpacks and generate the events in parallel jobs")
+        self.add_toml_param('cluster', 'mode', "full",
+            allowed=['full', 'gridpack_only'],
+            comment="full: run both passes and combine the events; gridpack_only: "
+                    "only train, the merged gridpack is the result")
+        # not checked here: a plugin can add a batch system (new_cluster),
+        # which cluster_run.cluster_class finds when the run starts
+        self.add_toml_param('cluster', 'type', "auto",
+            comment="batch system; auto takes cluster_type of the MadGraph configuration, "
+                    "local_parallel runs the jobs on this machine, or the name of a "
+                    "plugin's batch system")
+        self.add_toml_param('cluster', 'parallel_jobs', -1,
+            comment="jobs run at once with type local_parallel; -1 uses every core")
+        self.add_toml_param('cluster', 'train_queue', "",
+            comment="queue of the training jobs; \"\" takes cluster_queue of the configuration")
+        self.add_toml_param('cluster', 'train_walltime', "",
+            comment="walltime of the training jobs in the format of the batch system")
+        self.add_toml_param('cluster', 'train_extra_args', "",
+            comment="further arguments for the submit command of the training jobs, "
+                    "e.g. \"--gres=gpu:1\" for slurm or \"request_gpus = 1\" for condor")
+        self.add_toml_param('cluster', 'subprocesses_per_job', 1,
+            comment="subprocesses (merge groups) trained together in one job")
+        self.add_toml_param('cluster', 'fix_max_weight', True,
+            comment="true: every channel gets the max weight of its training job, the "
+                    "statistically correct choice; false: the generation jobs each "
+                    "estimate it on the fly")
+        self.add_toml_param('cluster', 'deploy_queue', "",
+            comment="queue of the event generation jobs; \"\" takes cluster_queue of the configuration")
+        self.add_toml_param('cluster', 'deploy_walltime', "",
+            comment="walltime of the event generation jobs in the format of the batch system")
+        self.add_toml_param('cluster', 'deploy_extra_args', "",
+            comment="further arguments for the submit command of the event generation jobs")
+        self.add_toml_param('cluster', 'events_per_job', 100000,
+            comment="events of one generation job; there are [generation] events / events_per_job of them")
+        self.add_toml_param('cluster', 'nb_retry', 1, hidden=True,
+            comment="how often a failed job is submitted again")
+        self.add_toml_param('cluster', 'retry_wait', 300.0, hidden=True,
+            comment="seconds a job is given to deliver its output before it is resubmitted")
+        self.add_toml_param('cluster', 'status_update', [600, 30], typelist=int, hidden=True,
+            comment="seconds between status checks of the jobs, long and short")
+        self.add_toml_param('cluster', 'temp_path', "", hidden=True,
+            comment="cluster_temp_path: scratch directory of the nodes, for a cluster without shared disk")
+        self.add_toml_param('cluster', 'keep_job_files', False, hidden=True,
+            comment="keep the gridpacks of the training jobs once merged, and the event files of the generation jobs once combined")
+
         # ----------------------------- [beam] -------------------------
         self.add_toml_param('beam', 'ebeam1', 6500.0,
             comment="energy of beam 1 (moving along +z) in GeV; units are accepted. "
-                    "Events and eta cuts are in this lab frame; set e_cm X sets both beams to X/2")
+                    "Events and eta cuts are in this lab frame; set e_cm X sets both beams to X/2", energy=True)
         self.add_toml_param('beam', 'ebeam2', 6500.0,
-            comment="energy of beam 2 (moving along -z) in GeV; units are accepted")
+            comment="energy of beam 2 (moving along -z) in GeV; units are accepted", energy=True)
         self.add_toml_param('beam', 'leptonic', False,
             comment="lepton collider: no PDFs, beam energy fixed")
+        # 'leptonic' alone cannot express a dressed-lepton beam: it means "no
+        # parton luminosity at all", i.e. monochromatic beams, which is a
+        # legitimate setup and not the same as a lepton collider with ISR and,
+        # for the collider-specific sets, beamstrahlung.
+        self.add_toml_param('beam', 'lepton_density', "",
+            comment="dressed-lepton density (a directory of Source/PDF/lep_densities) "
+                    "or \"\" for none: ISR and, for the collider-specific sets, beamstrahlung")
+        # gamma-UPC (madevent: lpp = 2 on both beams with an 'ed*'/'ch*'
+        # pdlabel): the coherent photons of two protons or ions, with the
+        # probability that the beams do not break up. Like a dressed-lepton
+        # density it replaces the PDFs by one two-beam luminosity, tabulated by
+        # the gamma-UPC Fortran (Source/PDF/gammaUPC) the first time it is needed.
+        self.add_toml_param('beam', 'upc_flux', "",
+            comment="gamma-UPC photon flux of two protons/ions (edff, chff, or "
+                    "with neutron tagging, e.g. chf0n0n), \"\" for none; "
+                    "replaces the PDFs, photon-photon processes only",
+            hidden=True)
+        # the beam particles of a gamma-UPC run; ebeam1/ebeam2 are then the
+        # energies of the whole ions, as in madevent
+        for i in (1, 2):
+            self.add_toml_param('beam', 'nb_proton%d' % i, 1,
+                comment="protons in the beam-%d ion (with upc_flux)" % i,
+                hidden=True)
+            self.add_toml_param('beam', 'nb_neutron%d' % i, 0,
+                comment="neutrons in the beam-%d ion (with upc_flux)" % i,
+                hidden=True)
         self.add_toml_param('beam', 'pdf1', "NNPDF40_lo_as_01180",
             comment="LHAPDF set name of beam 1; set beam.pdf X sets both beams")
         self.add_toml_param('beam', 'pdf2', "NNPDF40_lo_as_01180",
             comment="LHAPDF set name of beam 2; PDF member variations need the same set on both beams")
-        self.add_toml_param('beam', 'fixed_ren_scale', False,
+        self.add_toml_param('scale', 'fixed_ren_scale', False,
             comment="use ren_scale instead of the dynamical scale")
-        self.add_toml_param('beam', 'fixed_fact_scale', False,
+        self.add_toml_param('scale', 'fixed_fact_scale', False,
             comment="use fact_scale1 and fact_scale2 instead of the dynamical scale")
-        self.add_toml_param('beam', 'ren_scale', 91.188,
-            comment="fixed renormalization scale in GeV")
-        self.add_toml_param('beam', 'fact_scale1', 91.188,
-            comment="fixed factorization scale of beam 1 in GeV")
-        self.add_toml_param('beam', 'fact_scale2', 91.188,
-            comment="fixed factorization scale of beam 2 in GeV")
-        self.add_toml_param('beam', 'scale_factor', 1.0,
+        self.add_toml_param('scale', 'ren_scale', 91.188,
+            comment="fixed renormalization scale in GeV", energy=True)
+        self.add_toml_param('scale', 'fact_scale1', 91.188,
+            comment="fixed factorization scale of beam 1 in GeV", energy=True)
+        self.add_toml_param('scale', 'fact_scale2', 91.188,
+            comment="fixed factorization scale of beam 2 in GeV", energy=True)
+        self.add_toml_param('scale', 'scale_factor', 1.0,
             comment="multiplies the dynamical scale; fixed scales are unaffected")
-        self.add_toml_param('beam', 'dynamical_scale_choice', "half_transverse_mass",
+        self.add_toml_param('scale', 'dynamical_scale_choice', "half_transverse_mass",
             allowed=['transverse_energy', 'transverse_mass',
-                     'half_transverse_mass', 'partonic_energy', 'mlm'],
+                     'half_transverse_mass', 'partonic_energy', 'mlm', 'ckkwl'],
             comment="dynamical scale used unless the scale is fixed")
         # Jet radius entering the kt clustering measure of the MLM back-clustering
         # (only used when dynamical_scale_choice = "mlm"). 1.0 is madevent's
         # hidden run_card d (common/to_dj/D) and FxFx's value, and Pythia's
         # JetMatching:coneRadius default.
-        self.add_toml_param('beam', 'jet_radius', 1.0,
+        self.add_toml_param('merging', 'jet_radius', 1.0,
             comment="jet radius of the MLM clustering measure (dynamical_scale_choice = mlm)",
             hidden=True)
         # Heaviest quark flavour treated as a jet by the MLM back-clustering
         # (the counterpart of maxjetflavor in the legacy run_card).
-        self.add_toml_param('beam', 'max_jet_flavor', 4,
+        self.add_toml_param('cuts', 'max_jet_flavor', 4,
             comment="heaviest quark flavour the MLM back-clustering treats as a jet")
         # How the MLM back-clustering assigns a clustering scale to each
         # outgoing jet (written to the LHE as pt_clust_i, and used by Pythia as
@@ -6934,14 +7761,38 @@ class RunCardMG7(RunCard):
             allowed=['production', 'emission'],
             comment="MLM clustering scale of each outgoing jet: production or emission",
             hidden=True)
+        # Where the MLM shower starts for what is not a light jet. The
+        # clustering gives a leg it books no scale onto the collider energy as
+        # pt_clust, and Pythia8 (Beams:setProductionScalesFromLHEF) starts the
+        # initial-state shower from the largest pt_clust and each particle's
+        # final-state shower from its own: from the kinematic limit.
+        #   "hardest_scale":   leptons, photons and heavy quarks get the hardest
+        #                      scale of the event, max(mu_F, light-jet pt_clust),
+        #                      so the shower starts there (with
+        #                      SpaceShower:pTmaxMatch = 1, also for a sample
+        #                      without light partons). Light partons of the core
+        #                      process keep the collider energy: it is Pythia8's
+        #                      do-not-match flag.
+        #   "collider_energy": the collider energy for all of them, as madevent.
+        self.add_toml_param('beam', 'mlm_shower_start', "hardest_scale",
+            allowed=['hardest_scale', 'collider_energy'],
+            comment="MLM shower start for non-jet particles: hardest_scale or collider_energy",
+            hidden=True)
         # How mu_R and mu_F are read off the clustering history:
         #   "clustering_mean": geometric mean of every clustering scale, with a
         #                      single factorisation scale.
         #   "madevent":        follow each beam's parton line and use
         #                      (s_jlast1 s_jcentral1 s_jlast2 s_jcentral2)^(1/4),
         #                      with a separate factorisation scale per beam.
-        # Left at "clustering_mean" by default because it moves the cross
-        # section, unlike jet_scale_scheme.
+        # The defaults are mg7's MLM clustering (set mlm mg7, _MLM_MG7): FxFx's
+        # scales (clustering_mean) and measure (fxfx), reclustered as madevent
+        # does (clustering_history "madevent") along a diagram drawn from its
+        # propagators (clustering_diagram_weight "propagator"), the same for
+        # madmatrix and [amplicol]. "set mlm madevent" switches to madevent's
+        # (_MLM_MADEVENT). Over all diagrams at once (clustering_history
+        # "all_diagrams"), the fxfx measure takes the q* > q W clustering for
+        # half of the q g > W q jets, which Pythia8 then leaves unmatched: the
+        # merged jet rates of W + jets dip by 15-20 % just above qCut.
         self.add_toml_param('beam', 'scale_scheme', "clustering_mean",
             allowed=['clustering_mean', 'madevent'],
             comment="how mu_R and mu_F are read off the MLM clustering history",
@@ -7005,7 +7856,7 @@ class RunCardMG7(RunCard):
         #   "madevent": DJ of Template/LO/Source/kin_functions.f, as madevent's
         #               LO clustering does: the massless one's transverse mass
         #               for a massless-massive pair, the kt measure otherwise
-        # Only read when dynamical_scale_choice = "mlm".
+        # Only read by madmatrix, when dynamical_scale_choice = "mlm" or "ckkwl".
         self.add_toml_param('beam', 'clustering_measure', "fxfx",
             allowed=['fxfx', 'madevent'],
             comment="measure scoring a candidate MLM final-state clustering",
@@ -7014,22 +7865,46 @@ class RunCardMG7(RunCard):
         #   "all_diagrams": the smallest-measure history over every diagram at
         #                   once, each line's flavour taken from the first
         #                   diagram that has it.
-        #   "diagram":      pick one diagram per event with probability
-        #                   proportional to its |A_i|^2 and cluster along it
-        #                   alone, with its own line flavours. Tells a VBF
-        #                   diagram's W/Z lines from gluon fusion's gluons.
+        #   "diagram":      pick one diagram per event (clustering_diagram_weight)
+        #                   and cluster along it alone, with its own line
+        #                   flavours. Tells a VBF diagram's W/Z lines from
+        #                   gluon fusion's gluons.
         #   "madevent":     keep the all_diagrams history unless it calls a
         #                   different number of legs merging jets than the
         #                   picked diagram does, as setclscales reclusters
         #                   along the integration channel.
-        # Anything but "all_diagrams" evaluates the matrix element twice per
-        # event: once for the diagram weights, once at the scales of the chosen
-        # history. Only read when dynamical_scale_choice = "mlm", which also
-        # turns phasespace.merge_subprocesses off: the clustering is built
-        # from one flavour assignment per subprocess.
-        self.add_toml_param('beam', 'clustering_history', "all_diagrams",
+        # Only read when dynamical_scale_choice = "mlm", which also turns
+        # phasespace.merge_subprocesses off: the clustering is built from one
+        # flavour assignment per subprocess.
+        self.add_toml_param('beam', 'clustering_history', "madevent",
             allowed=['all_diagrams', 'diagram', 'madevent'],
             comment="which diagrams the MLM clustering history may follow",
+            hidden=True)
+        # How "diagram" and "madevent" pick the diagram of an event, as
+        # madevent's integration channel is drawn by its single-diagram
+        # enhancement:
+        #   "amplitude":  with probability proportional to |A_i|^2 (madevent's
+        #                 sde_strategy 1). Only the matrix element knows it:
+        #                 the history is chosen after a first evaluation, whose
+        #                 result is then rescaled to the scales of that history
+        #                 (or evaluated again for mixed powers of alpha_s).
+        #                 Needs Feynman diagrams (madmatrix).
+        #   "propagator": with probability proportional to a product over the
+        #                 diagram's propagators at the event of
+        #                 (|p^2| + m^2) / ((p^2 - m^2)^2 + m^2 Gamma^2): the
+        #                 Breit-Wigner of sde_strategy = "denominators" near a
+        #                 pole, 1/|p^2| for a massless line, as such a line
+        #                 contributes to |A_i|^2. The clustering draws it from
+        #                 the momenta, before the matrix element, which then
+        #                 needs no diagram weights: it works for [amplicol]
+        #                 (the planar diagrams of the event's colour flow) and
+        #                 costs no extra evaluation.
+        #   "auto":       "amplitude" for madmatrix, "propagator" for [amplicol]
+        #                 (set mlm madevent).
+        # "propagator" by default (set mlm mg7).
+        self.add_toml_param('beam', 'clustering_diagram_weight', "propagator",
+            allowed=['auto', 'amplitude', 'propagator'],
+            comment="how clustering_history diagram / madevent picks an event's diagram",
             hidden=True)
         # Floor on mu_R and mu_F. Below the lowest Q of a PDF grid the
         # densities are undefined, so the scales are raised to it, which is
@@ -7037,8 +7912,32 @@ class RunCardMG7(RunCard):
         # dynamical_scale_choice = "mlm" an event whose scales fall under it is
         # dropped instead, as madevent's setclscales does at 2 GeV. Ignored
         # for a run without beam PDFs (lepton collider, decay). 0 disables it.
-        self.add_toml_param('beam', 'min_scale', 2.0,
-            comment="floor on mu_R and mu_F (0 disables it)")
+        self.add_toml_param('scale', 'min_scale', 2.0,
+            comment="floor on mu_R and mu_F (0 disables it)", energy=True)
+        # Lorentz frame the matrix element is evaluated in, as a list of the
+        # external particles whose momenta are summed up to define it (same
+        # convention as the legacy run_card me_frame). The default [] means no
+        # boost at all: the matrix element sees the momenta in the frame they
+        # are generated in, which for a collision is the lab frame. [1, 2] is
+        # the partonic centre of mass, i.e. the frame madevent evaluates in,
+        # and [1] its equivalent for a 1 -> n decay. Only matters for a matrix
+        # element that is not Lorentz invariant, i.e. a polarised one, so the
+        # default costs nothing and leaves every other run unchanged. A
+        # polarised (or density-matrix) process gets the madevent/aMC@NLO
+        # default instead (create_default_for_process). Hidden: the process
+        # definition sets it for a polarised process, and it is written out
+        # only once it differs from [].
+        self.add_toml_param('beam', 'me_frame', [], typelist=int, hidden=True,
+            comment="external particles whose momenta are summed up to define the "
+                    "rest frame in which to evaluate the matrix element; [] "
+                    "applies no boost, [1,2] is the partonic centre of mass. "
+                    "Only matters for a non Lorentz invariant (polarised or "
+                    "density-matrix) matrix element; for one, the default is "
+                    "the massive final-state particles (or their decay "
+                    "products) in p p, [1,2] in e+ e- and [1] for a decay, as "
+                    "in madevent and aMC@NLO. In a collision a single "
+                    "particle is held at rest with its spin along the "
+                    "Collins-Soper axis")
 
         # -------------------------- [generation] ----------------------
         self.add_toml_param('generation', 'events', 100000, gridpack=True,
@@ -7048,8 +7947,10 @@ class RunCardMG7(RunCard):
         self.add_toml_param('generation', 'freeze_max_weight_after', 100000, gridpack=True,
             comment="number of events after which the unweighting maximum is frozen")
         self.add_toml_param('generation', 'cpu_batch_size', 1000, gridpack=True,
+            execution=True,
             comment="events per batch on cpu devices")
         self.add_toml_param('generation', 'gpu_batch_size', 64000, gridpack=True,
+            execution=True,
             comment="events per batch on gpu devices")
         self.add_toml_param('generation', 'survey_min_iters', 3,
             comment="minimum number of survey iterations")
@@ -7084,25 +7985,15 @@ class RunCardMG7(RunCard):
         self.add_toml_param('systematics', 'together', True, gridpack=True,
             comment="true: all mur x muf combinations; false: vary one scale at a time")
         self.add_toml_param('systematics', 'dynamical_scale', [], typelist=str, gridpack=True,
-            comment="alternative dynamical scale choices, as for beam.dynamical_scale_choice")
+            comment="alternative dynamical scale choices, as for scale.dynamical_scale_choice")
         self.add_toml_param('systematics', 'pdf', ['errorset'], typelist=str, gridpack=True,
             comment="'errorset', 'central', LHAPDF set names or ids, or '<set>@<member>'")
         self.add_toml_param('systematics', 'write_inputs', False, gridpack=True,
             comment="store x1, x2 and the scales for each event")
 
-        # ------------------------- [postprocessing] -------------------
-        self.add_toml_param('postprocessing', 'time_of_flight', -1.0,
+        # --------------------- [output] time_of_flight ---------------
+        self.add_toml_param('output', 'time_of_flight', -1.0,
             comment="threshold in mm below which the lifetime is not written; -1 disables")
-        self.add_toml_param('postprocessing', 'systematics', False,
-            comment="legacy systematics.py run on the lhe file; use [systematics] instead")
-        self.add_toml_param('postprocessing', 'systematics_muf', [0.5, 1.0, 2.0], typelist=float,
-            comment="factorization scale factors for systematics.py")
-        self.add_toml_param('postprocessing', 'systematics_mur', [0.5, 1.0, 2.0], typelist=float,
-            comment="renormalization scale factors for systematics.py")
-        self.add_toml_param('postprocessing', 'systematics_pdf', ['errorset'], typelist=str,
-            comment="PDF variations for systematics.py")
-        self.add_toml_param('postprocessing', 'systematics_str_options', "",
-            comment="extra options passed to systematics.py, e.g. '--together=mur,muf'")
 
         # ----------------------------- [vegas] ------------------------
         self.add_toml_param('vegas', 'enable', True,
@@ -7111,6 +8002,8 @@ class RunCardMG7(RunCard):
             comment="number of grid bins per dimension")
         self.add_toml_param('vegas', 'damping', 0.4,
             comment="damping of the grid updates")
+        self.add_toml_param('vegas', 'adaptive_discrete', False,
+            comment="adapt the flavour and permutation choices with the grids")
         self.add_toml_param('vegas', 'optimization_patience', 5,
             comment="survey iterations without improvement before the optimization stops")
         self.add_toml_param('vegas', 'optimization_threshold', 0.9,
@@ -7123,12 +8016,20 @@ class RunCardMG7(RunCard):
         # -------------------------- [phasespace] ----------------------
         self.add_toml_param('phasespace', 'merge_subprocesses', False,
             comment="merge subprocesses with the same diagram topologies into shared channels")
-        self.add_toml_param('phasespace', 'mode', "multichannel",
-            allowed=['auto', 'multichannel', 'flat', 'both'],
-            comment="multichannel: channels from the diagrams; flat: a single channel; both: multichannel with the smallest channels replaced by a flat one; auto: both if MadNIS is enabled, else multichannel")
+        # Only these subprocesses (merge groups under merge_subprocesses) are
+        # surveyed and trained. They keep their global index, so that the
+        # gridpacks of several such runs can be merged; cluster mode sets it.
+        self.add_toml_param('phasespace', 'subprocess_selection', [], typelist=int,
+            comment="indices of the subprocesses (merge groups) to integrate; empty selects all",
+            hidden=True)
         self.add_toml_param('phasespace', 'sde_strategy', "diagrams",
             allowed=['diagrams', 'denominators'],
             comment="channel weights from the squared diagrams or from the propagator denominators")
+        # the technicalities of the channel setup: settable, but written out
+        # only once they differ from their defaults (hide_toml_params)
+        self.add_toml_param('phasespace', 'mode', "multichannel",
+            allowed=['auto', 'multichannel', 'flat', 'both'],
+            comment="multichannel: channels from the diagrams; flat: a single channel; both: multichannel with the smallest channels replaced by a flat one; auto: both if MadNIS is enabled, else multichannel")
         self.add_toml_param('phasespace', 't_channel', "propagator",
             allowed=['propagator', 'rambo', 'chili'],
             comment="t-channel phase-space parametrization")
@@ -7136,21 +8037,40 @@ class RunCardMG7(RunCard):
             allowed=['propagator', 'rambo', 'chili'],
             comment="phase-space parametrization of the flat channel")
         self.add_toml_param('phasespace', 'combine_channel_threshold', 0.01,
-            comment="in both mode, channels making up this fraction of the cross section are replaced by a flat channel")
+            comment="in both mode, channels below this fraction of the cross section go to the flat channel")
         self.add_toml_param('phasespace', 'drop_qcd_s_channel', 20,
             comment="channel count above which channels without a QCD s-channel resonance are dropped; -1 keeps all")
+        self.add_toml_param('phasespace', 'ew_channel_reduction', 20,
+            comment="channel count above which channels differing only in their off-shell electroweak bosons are merged and redundant ones dropped; -1 keeps all")
+        self.add_toml_param('phasespace', 'ew_channel_reduction_mode', "partial",
+            allowed=['full', 'partial', 't_channel'],
+            comment="full: merge off-shell boson variants and drop redundant s-channel structures; partial: merge t-channel variants, keep one more non-resonant s-channel; t_channel: only merge t-channel variants")
+        self.add_toml_param('phasespace', 'channel_reduction_with_vegas', False,
+            comment="also apply ew_channel_reduction when the run is certain to use VEGAS")
         self.add_toml_param('phasespace', 'invariant_power', 0.7,
             comment="exponent of the 1/s^p sampling of propagator invariants")
-        self.add_toml_param('phasespace', 'bw_cutoff', 15,
-            comment="number of widths around the mass sampled with a Breit-Wigner")
-        self.add_toml_param('phasespace', 'cut_decays', False,
-            comment="apply the [cuts] to the decay products of on-shell particles")
+        self.add_toml_param('phasespace', 'adaptive_symmetry_sampling', True,
+            comment="sample symmetric channels adaptively")
+        # colour-ordered mapping of the [amplicol] subprocesses, for tests
+        self.add_toml_param('phasespace', 'color_ordered_mass_invariant_power', 0.5,
+            comment="[amplicol] colour-ordered mapping: exponent of the 1/s^p sampling of the composite and rest masses (0.5: flat in the mass)")
+        self.hide_toml_params('phasespace', [
+            'subprocess_selection', 'mode', 't_channel', 'flat_mode',
+            'combine_channel_threshold', 'drop_qcd_s_channel',
+            'ew_channel_reduction', 'ew_channel_reduction_mode',
+            'channel_reduction_with_vegas', 'invariant_power',
+            'adaptive_symmetry_sampling', 'color_ordered_mass_invariant_power'])
+
+        # ---------------------------- [merging] -----------------------
+        # MLM and CKKW-L merging: a section of its own, shown once the sample
+        # is merged (see the #@group merging of the template). Only for a
+        # sample with several multiplicities or a CKKW-L shower.
         # Generation-level merging cut, the counterpart of xqcut in the legacy
         # run_card: a matrix-element jet emission below this scale is left to
         # the parton shower, so the event is dropped. Only used with
         # dynamical_scale_choice = "mlm"; 0 disables it.
-        self.add_toml_param('phasespace', 'xqcut', 0.0,
-            comment="MLM merging cut on the kt of matrix-element jets (0 disables it)")
+        self.add_toml_param('merging', 'xqcut', 0.0,
+            comment="MLM merging cut on the kt of matrix-element jets (0 disables it)", energy=True)
         # Counterpart of madevent's auto_ptj_mjj. With a merging cut in place
         # the matrix-element jets are already bounded from below by xqcut, so
         # the jet pt and pair-mass cuts are raised to it - free physically, and
@@ -7158,10 +8078,38 @@ class RunCardMG7(RunCard):
         # dropped, since xqcut supersedes them and a dR cut would otherwise
         # carve a hole out of the region the shower is meant to fill.
         # Only read when dynamical_scale_choice = "mlm" and xqcut > 0.
-        self.add_toml_param('phasespace', 'auto_ptj_mjj', True,
+        self.add_toml_param('merging', 'auto_ptj_mjj', True,
             comment="raise the jet pt and pair-mass cuts to xqcut, drop the jet dR cuts")
-        self.add_toml_param('phasespace', 'adaptive_symmetry_sampling', True,
-            comment="sample symmetric channels adaptively")
+        # CKKW-L generation cuts of Template/LO/SubProcesses/cuts.f; <= 0 disables
+        self.add_toml_param('merging', 'ktdurham', 0.0, energy=True,
+            comment="CKKW-L: min Durham kt of the merging partons (0 disables it)")
+        self.add_toml_param('merging', 'ptlund', 0.0, energy=True,
+            comment="CKKW-L: min Pythia8 evolution pT of the merging partons (0 disables it)")
+        self.add_toml_param('merging', 'dparameter', 0.4,
+            comment="D of the hadronic ktdurham measure (Merging:Dparameter)")
+        self.add_toml_param('merging', 'merging_pdgs', list(DEFAULT_MERGING_PDGS),
+            typelist=int, auto=True,
+            comment="pdg ids subject to the CKKW-L cut; auto: all coloured particles")
+
+        # ---------------------------- [histograms] --------------------
+        # the output settings of the plots, above the observables of the
+        # [histograms] section (fixed parameters and dynamic entries together)
+        self.add_toml_param('histograms', 'make_plots', True,
+            comment="plot the [histograms] into Events/<run>/plots (needs matplotlib)")
+        self.add_toml_param('histograms', 'weighted_histograms', False,
+            comment="fill the [histograms] with weighted events during integration")
+        self.add_toml_param('histograms', 'postprocessing_histograms', True,
+            comment="fill the [histograms] with the final events, including scale/PDF weights")
+        self.add_toml_param('histograms', 'write_hwu', False,
+            comment="also write the [histograms] as MADatLO.HwU")
+
+        # ------------------------------ [cuts] ------------------------
+        # the cuts of the final state are the dynamic entries; these two are
+        # not cuts on it but belong with them
+        self.add_toml_param('cuts', 'cut_decays', False,
+            comment="apply the [cuts] to the decay products of on-shell particles")
+        self.add_toml_param('cuts', 'bw_cutoff', 15,
+            comment="number of widths around the mass sampled with a Breit-Wigner")
 
         # ------------------------- [custom_functions] -----------------
         # user functions built with bin/init_custom_func; "" disables them
@@ -7174,9 +8122,43 @@ class RunCardMG7(RunCard):
         self.add_toml_param('custom_functions', 'bias', "",
             comment="custom event bias")
 
+        # ---------------------------- [surrogate] ---------------------
+        # a fast surrogate of the matrix element for the integrand, followed by
+        # a second pass with the full matrix element; "" disables it
+        self.add_toml_param('surrogate', 'function', "",
+            comment="surrogate matrix element, a .so library or a .py file")
+        self.add_toml_param('surrogate', 'mode', "unweight", allowed=["unweight", "reweight"],
+            comment="unweight or reweight the events with the full matrix element")
+        self.add_toml_param('surrogate', 'first_pass_max_overweight_truncation', 0.01,
+            comment="max_overweight_truncation of the unweighting with the surrogate")
+        self.add_toml_param('surrogate', 'first_pass_freeze_max_weight_after', 10000,
+            comment="freeze_max_weight_after of the unweighting with the surrogate")
+        self.add_toml_param('surrogate', 'param_card', "",
+            comment="param card for a .so surrogate; \"\" uses Cards/param_card.dat")
+        # ---------------------------- [amplicol] ----------------------
+        # the leading-colour [amplicol] subprocesses are re- or unweighted to
+        # the colour accuracy in a second pass
+        self.add_toml_param('amplicol', 'color_accuracy', "full", allowed=["full", "lc"],
+            comment="colour accuracy of the [amplicol] events, lc skips the second pass")
+        self.add_toml_param('amplicol', 'mode', "unweight", allowed=["unweight", "reweight"],
+            comment="unweight or reweight the events to the colour accuracy")
+        # as the second pass: its overweights are carried into the second unweighting
+        self.add_toml_param('amplicol', 'first_pass_max_overweight_truncation', 0.001,
+            gridpack=True, comment="max_overweight_truncation of the leading-colour unweighting")
+        self.add_toml_param('amplicol', 'first_pass_freeze_max_weight_after', 10000,
+            gridpack=True, comment="freeze_max_weight_after of the leading-colour unweighting")
+        self.add_toml_param('amplicol', 'prior_partner_share', True,
+            comment="divide each flavour's sampling prior by its number of phase-space channels")
+        self.add_toml_param('amplicol', 'lc_flavors', "all",
+            allowed=["all", "two_lines_resample", "two_lines"],
+            comment="flavours at leading colour: all; those with at most two quark "
+                    "lines, the full-colour pass switching events to the others "
+                    "(two_lines_resample, experimental and slow); or those alone "
+                    "(two_lines)")
+
         # ----------------------------- [madnis] -----------------------
         self.add_toml_param('madnis', 'enable', False, allowed=["auto", True, False], auto=True,
-            comment="train MadNIS networks to improve the sampling; auto decides by process")
+            comment="train MadNIS networks to improve the sampling; auto decides from the process, the survey and the event count")
         self.add_toml_param('madnis', 'flow_hidden_dim', 64, auto=True,
             comment="hidden units per layer of the flow subnetworks")
         self.add_toml_param('madnis', 'flow_layers', 3, auto=True,
@@ -7195,6 +8177,14 @@ class RunCardMG7(RunCard):
         self.add_toml_param('madnis', 'discrete_activation', "leaky_relu",
             allowed=['relu', 'leaky_relu', 'elu', 'gelu', 'sigmoid', 'softplus'],
             comment="activation function of the discrete-dimension network")
+        self.add_toml_param('madnis', 'flavor_levels', True,
+            comment="sample the flavours in levels: initial state, final-state content, flavour")
+        self.add_toml_param('madnis', 'flavor_prior_floor', 0.05,
+            comment="with flavor_levels, the fraction of the learned levels sampled "
+                    "from their prior")
+        self.add_toml_param('madnis', 'flavor_logit_bound', 2.5,
+            comment="with flavor_levels, bound c of the learned logits, c tanh(x / c); "
+                    "0: unbounded")
         self.add_toml_param('madnis', 'cwnet_hidden_dim', 64, auto=True,
             comment="hidden units per layer of the channel weight network")
         self.add_toml_param('madnis', 'cwnet_layers', 3,
@@ -7216,6 +8206,7 @@ class RunCardMG7(RunCard):
         self.add_toml_param('madnis', 'generator_target_size_factor', 32,
             comment="number of training batches buffered per channel by the sample generator")
         self.add_toml_param('madnis', 'gpu_generator_batch_granularity', 1000,
+            execution=True,
             comment="gpu sample generation batch sizes are rounded to a multiple of this")
         self.add_toml_param('madnis', 'lr', 3e-4, auto=True,
             comment="learning rate")
@@ -7230,14 +8221,14 @@ class RunCardMG7(RunCard):
             comment="Adam numerical stability constant")
         self.add_toml_param('madnis', 'adam_weight_decay', 1e-4,
             comment="Adam weight decay")
-        self.add_toml_param('madnis', 'grad_clip_threshold', 0.003,
+        self.add_toml_param('madnis', 'grad_clip_threshold', 0.03,
             comment="maximum gradient norm; 0 disables clipping")
         self.add_toml_param('madnis', 'buffer_capacity', 60000,
             comment="replay buffer size per channel; 0 disables buffering")
         self.add_toml_param('madnis', 'minimum_buffer_size', 10000,
             comment="buffered samples needed before training on the buffer starts")
-        self.add_toml_param('madnis', 'buffered_steps_fraction', 0.8,
-            comment="fraction of training steps done on buffered samples")
+        self.add_toml_param('madnis', 'buffered_steps_fraction', 0.8, auto=True,
+            comment="fraction of training steps on buffered samples; auto: 0 for [amplicol], else 0.8")
         self.add_toml_param('madnis', 'buffer_skip_batches', 1000,
             comment="initial batches that are not stored in the buffer")
         self.add_toml_param('madnis', 'buffer_unweighting_quantile', 0.95,
@@ -7250,6 +8241,8 @@ class RunCardMG7(RunCard):
             comment="channels below this fraction of the integral are dropped")
         self.add_toml_param('madnis', 'channel_dropping_interval', 100,
             comment="batches between two channel dropping checks")
+        self.add_toml_param('madnis', 'resonance_guard', True,
+            comment="never drop the last channel mapping a resonance of a flavor")
         self.add_toml_param('madnis', 'drop_zero_integrands', True,
             comment="ignore points with zero integrand in the training")
         self.add_toml_param('madnis', 'fixed_cwnet_fraction', 0.33, auto=True,
@@ -7278,6 +8271,39 @@ class RunCardMG7(RunCard):
             ('sqrt_s', {'min': 0.0}),
         ])
         self.dynamic_sections['histograms'] = collections.OrderedDict()
+        for name in self.cluster_passes:
+            self.dynamic_sections['cluster_%s' % name] = collections.OrderedDict()
+        self.apply_site_cluster_defaults()
+
+    @property
+    def cluster_section_names(self):
+        return ['cluster'] + ['cluster_%s' % name for name in self.cluster_passes]
+
+    def apply_site_cluster_defaults(self):
+        """Take the defaults of the cluster sections from the site default
+        card (input/default_run_card_mg7.toml), since the cluster setup is
+        site-specific. A card without these sections gets them at every load,
+        so that they hold when the cluster mode is enabled later."""
+        self.site_cluster_passes = {
+            name: collections.OrderedDict() for name in self.cluster_passes}
+        if not self.default_run_card or not os.path.exists(self.default_run_card):
+            return
+        import tomllib
+        try:
+            with open(self.default_run_card, 'rb') as fsock:
+                data = tomllib.load(fsock)
+            self.read_data({section: content for section, content in data.items()
+                            if section.lower() in self.cluster_section_names})
+        except Exception as error:
+            logger.warning("cluster settings of %s ignored: %s",
+                           self.default_run_card, error)
+            return
+        for key in self.toml_sections['cluster']:
+            internal = 'cluster.%s' % key
+            self.toml_defaults[internal] = copy.deepcopy(self[internal])
+        for name in self.cluster_passes:
+            self.site_cluster_passes[name] = copy.deepcopy(
+                self.dynamic_sections['cluster_%s' % name])
 
     # ------------------------------------------------------------------
     # access: nested section views
@@ -7308,8 +8334,6 @@ class RunCardMG7(RunCard):
                            "sets (%s, %s), read beam.pdf1 / beam.pdf2" % (pdf1, pdf2))
         return pdf1
 
-    get = __getitem__
-
     def __setitem__(self, name, value, *args, **opts):
         """Refuse an unsupported (madspace_)cpu_mode instead of silently falling back.
 
@@ -7329,6 +8353,18 @@ class RunCardMG7(RunCard):
         key = name.strip().lower() if isinstance(name, str) else None
         if key is not None and key.startswith('run.'):
             key = key[4:]
+        if key == 'validation':
+            # a bad FPTYPE is reported and the value kept, as an unknown
+            # allowed value is for the other entries
+            try:
+                value = split_validation_value(value)
+            except ValueError as error:
+                message = "validation: %s; kept %s" % (error, self['run.validation'])
+                if getattr(self, '_from_banner', False):
+                    logger.warning("%s (the run_card of the event file is read with it)", message)
+                else:
+                    logger.warning(message)
+                return
         if key in ('cpu_mode', 'madspace_cpu_mode'):
             allowed = self.allowed_value.get('run.' + key, [])
             if allowed and str(value).strip().lower() not in [str(v).lower() for v in allowed]:
@@ -7353,11 +8389,11 @@ class RunCardMG7(RunCard):
         'ievo_eva', 'evaorder', 'event_norm', 'dynamical_scale_choice',
         'nevents',
         # keys read by the reused madevent post-processing tools (shower, ...).
-        # mg7 does no CKKW merging, so those take their "no merging" value; an
-        # MLM run (dynamical_scale_choice = "mlm" with xqcut > 0) reports
-        # ickkw = 1 and its xqcut, so that the shower does the jet matching.
+        # An MLM run (dynamical_scale_choice = "mlm" with xqcut > 0) reports
+        # ickkw = 1 and its xqcut, a CKKW-L run its ktdurham / ptlund cut.
         'ktdurham', 'ptlund', 'xqcut', 'maxjetflavor', 'sys_matchscale',
-        'dparameter', 'lhaid', 'iseed', 'python_seed',
+        'd', 'dparameter', 'pdgs_for_merging_cut', 'lhaid', 'iseed',
+        'python_seed',
         # read by MadSpin (check_launch, do_import) and by Banner.write for
         # the <LesHouchesEvents version=...> of the files it rewrites
         'lhe_version', 'bwcutoff',
@@ -7383,13 +8419,82 @@ class RunCardMG7(RunCard):
         on hadronic beams. Such a sample needs MLM jet matching in the shower
         (ickkw = 1 for the madevent tools) or it double counts."""
         beam = self['beam']
-        return (beam['dynamical_scale_choice'] == 'mlm'
+        return (self['scale.dynamical_scale_choice'] == 'mlm'
                 and not bool(beam['leptonic'])
-                and float(self['phasespace']['xqcut']) > 0)
+                and float(self['merging']['xqcut']) > 0)
+
+    def is_ckkwl_merged(self):
+        """Whether the events are a CKKW-L merged sample, i.e. generated with a
+        ktdurham or ptlund cut for a merged Pythia8 shower."""
+        ps = self['merging']
+        return float(ps['ktdurham']) > 0 or float(ps['ptlund']) > 0
+
+    def check_mlm_max_jet_flavor(self, expected):
+        """With the MLM clustering (dynamical_scale_choice "mlm" or "ckkwl") or
+        a CKKW-L merging cut (ktdurham/ptlund, whose shower takes
+        Merging:nQuarksMerge from it) on hadronic beams, max_jet_flavor has to
+        be ``expected``, the flavour scheme of the
+        model (proc_characteristics max_jet_flavor): the clustering decides
+        from it which partons are jets, and the shower's jet matching
+        (JetMatching:nQmatch) uses the same number. A massless b that is not a
+        jet gets no clustering scale and is never matched, so the sample
+        double counts; a massive b that is a jet is matched as if it were
+        massless. Without merging, max_jet_flavor sets nothing but the
+        default jet list, so the user is free to set it.
+        ``expected`` 0 (unknown) checks nothing."""
+        beam = self['beam']
+        try:
+            expected = int(expected)
+        except (TypeError, ValueError):
+            return
+        choice = self['scale.dynamical_scale_choice']
+        merged = choice in ('mlm', 'ckkwl') or self.is_ckkwl_merged()
+        if not expected or not merged or bool(beam['leptonic']):
+            return
+        if int(self['cuts.max_jet_flavor']) != expected:
+            what = 'ktdurham/ptlund' if choice not in ('mlm', 'ckkwl') \
+                else 'dynamical_scale_choice = "%s"' % choice
+            raise InvalidRunCard(
+                "cuts.max_jet_flavor = %s is not supported with %s: the "
+                "clustering and the merged shower need the flavour scheme of "
+                "the model, "
+                "max_jet_flavor = %s (the quarks up to %s are massless jets). "
+                "Set cuts.max_jet_flavor = %s." % (
+                    self['cuts.max_jet_flavor'], what, expected, expected, expected))
+
+    def resolved_merging_pdgs(self, me_dir=None):
+        """The pdg ids of the CKKW-L cut. "auto" is, as in madevent, every
+        coloured particle of the model (proc_characteristics colored_pdgs of
+        ``me_dir``, by default the process directory of the card; madevent's
+        default list for a card without one)."""
+        pdgs = self['merging']['merging_pdgs']
+        if pdgs != 'auto':
+            return [int(pdg) for pdg in pdgs]
+        if me_dir is None and getattr(self, 'path', None):
+            me_dir = os.path.dirname(os.path.dirname(self.path))
+        path = pjoin(me_dir, 'SubProcesses', 'proc_characteristics') \
+            if me_dir is not None else None
+        colored = None
+        if path and os.path.exists(path):
+            try:
+                colored = ProcCharacteristic(path)['colored_pdgs']
+            except Exception as error:
+                logger.debug('could not read %s: %s', path, error)
+        return [int(pdg) for pdg in colored] if colored \
+            else list(DEFAULT_MERGING_PDGS)
 
     def _legacy_compat(self, key):
         beam = self['beam']
         leptonic = bool(beam['leptonic'])
+        upc_flux = str(beam['upc_flux'])
+        if upc_flux:
+            # gamma-UPC: madevent's lpp = 2 with the gamma-UPC pdlabel and ions
+            if key in ('pdlabel', 'pdlabel1', 'pdlabel2'):
+                return upc_flux
+            if key in ('lpp1', 'lpp2'):
+                return 2
+            if key in ('nb_proton1', 'nb_proton2', 'nb_neutron1', 'nb_neutron2'):
+                return int(beam[key])
         if key == 'nevents':
             return self['generation']['events']
         if key in ('pdlabel', 'pdlabel1', 'pdlabel2'):
@@ -7409,9 +8514,9 @@ class RunCardMG7(RunCard):
             return True
         if key == 'scalefact':
             # applies to the dynamical scale only
-            if beam['fixed_ren_scale'] and beam['fixed_fact_scale']:
+            if self['scale.fixed_ren_scale'] and self['scale.fixed_fact_scale']:
                 return 1.0
-            return float(beam['scale_factor'])
+            return float(self['scale.scale_factor'])
         if key in ('mur_over_ref', 'muf_over_ref'):
             return 1.0
         if key == 'ickkw':
@@ -7421,26 +8526,34 @@ class RunCardMG7(RunCard):
         if key == 'event_norm':
             return 'average'
         if key == 'dynamical_scale_choice':
-            if beam['fixed_ren_scale'] and beam['fixed_fact_scale']:
+            if self['scale.fixed_ren_scale'] and self['scale.fixed_fact_scale']:
                 return -1  # fixed scale: no dynamical-scale variation
-            return self._dyn_scale_legacy.get(beam['dynamical_scale_choice'], -1)
-        # --- merging / matching: MLM through ickkw / xqcut, no CKKW ---
+            return self._dyn_scale_legacy.get(self['scale.dynamical_scale_choice'], -1)
+        # --- merging / matching: MLM through ickkw / xqcut, CKKW-L through
+        # ktdurham / ptlund (with ickkw = 0, as in madevent) ---
         if key in ('ktdurham', 'ptlund'):
-            return -1.0          # <=0 => no CKKW-L merging
+            value = float(self['merging'][key])
+            return value if value > 0 else -1.0
         if key == 'xqcut':
             if self.is_mlm_merged():
-                return float(self['phasespace']['xqcut'])
+                return float(self['merging']['xqcut'])
             return 0.0
         if key == 'sys_matchscale':
-            return 0.0
+            # 'auto': the CKKW-L shower varies Merging:TMS around its value
+            return 'auto' if self.is_ckkwl_merged() else 0.0
         if key == 'maxjetflavor':
-            # JetMatching:nQmatch: the heaviest quark the matching treats as a
-            # jet, which must be the one the clustering treated as a jet
-            if self.is_mlm_merged():
-                return int(beam['max_jet_flavor'])
+            # JetMatching:nQmatch / Merging:nQuarksMerge: the heaviest quark
+            # the merging treats as a jet
+            if self.is_mlm_merged() or self.is_ckkwl_merged():
+                return int(self['cuts.max_jet_flavor'])
             return 5
+        if key == 'd':
+            # JetMatching:coneRadius: the D of the clustering's kt measure
+            return float(self['merging.jet_radius'])
         if key == 'dparameter':
-            return 0.4           # only used by the (unused) CKKW-L machinery
+            return float(self['merging']['dparameter'])
+        if key == 'pdgs_for_merging_cut':
+            return self.resolved_merging_pdgs()
         # --- run / seed bookkeeping ---
         if key == 'lhaid':
             return self.get_lhapdf_id()
@@ -7454,7 +8567,7 @@ class RunCardMG7(RunCard):
         if key == 'lhe_version':
             return 3.0           # madspace's lhe_output always writes LHEF 3.0
         if key == 'bwcutoff':
-            return float(self['phasespace']['bw_cutoff'])
+            return float(self['cuts.bw_cutoff'])
         raise KeyError(key)
 
     def get_lhapdf_id(self, beam=1):
@@ -7489,12 +8602,13 @@ class RunCardMG7(RunCard):
     # reading TOML
     # ------------------------------------------------------------------
     def read(self, finput, consistency=True, unknown_warning=True,
-             from_banner=False, **opt):
+             from_banner=False, option_groups=True, **opt):
         """Read a TOML run_card from a path, a file object or a string.
 
         ``from_banner=True`` is for the card embedded in an event file
         (<MG7RunCard>): a value that is refused for a run is then only
-        reported, see __setitem__."""
+        reported, see __setitem__. ``option_groups=False`` leaves the shown
+        option groups alone (for the site default card)."""
         import tomllib
 
         self.path = None
@@ -7520,6 +8634,8 @@ class RunCardMG7(RunCard):
             self.read_data(data, unknown_warning=unknown_warning)
         finally:
             self._from_banner = False
+        if option_groups:
+            self.display_block = self.groups_shown_in(text, data)
 
         if consistency:
             try:
@@ -7530,12 +8646,83 @@ class RunCardMG7(RunCard):
                 else:
                     raise
 
-    def read_data(self, data, unknown_warning=True):
-        """Fill the card from a parsed TOML mapping (section -> {key: value})."""
+    @classmethod
+    def option_groups_of(cls, text):
+        """{group: (sections, params)} of the option groups of a template:
+        the sections a group consists of ([] for a part of one), and the
+        internal keys of its parameters."""
+        groups = collections.OrderedDict()
+        for match in cls.GROUP_PATTERN.finditer(text):
+            body = match.group(2)
+            groups[match.group(1)] = (re.findall(r'^\[(\w+)\]', body, re.M),
+                                      set(re.findall(r'%\(([\w.]+)\)s', body)))
+        return groups
+
+    @property
+    def option_groups(self):
+        """The option groups of the shipped template, see option_groups_of()."""
+        path = self.template_run_card
+        if not path or not os.path.exists(path):
+            return collections.OrderedDict()
+        if path not in self._option_groups_cache:
+            with open(path) as fsock:
+                self._option_groups_cache[path] = self.option_groups_of(fsock.read())
+        return self._option_groups_cache[path]
+
+    def groups_shown_in(self, text, data):
+        """The option groups revealed in a card read from ``text``: those of
+        its revealed-groups line, or for a card without the group header lines
+        (written by hand or before the groups), those with an entry in it."""
+        groups = self.option_groups
+        lines = dict((prefix, re.search(r'^%s([\w, ]*)' % re.escape(prefix), text, re.M))
+                     for prefix in (self.HIDDEN_GROUPS_LINE, self.REVEALED_GROUPS_LINE))
+        if any(lines.values()):
+            match = lines[self.REVEALED_GROUPS_LINE]
+            revealed = set(name.strip() for name in match.group(1).split(',')) \
+                if match else set()
+            return [name for name in groups if name in revealed]
+        entries = set()
         for section, content in data.items():
+            entries.add(section.lower())
+            if isinstance(content, dict):
+                entries.update('%s.%s' % (section.lower(), key.lower()) for key in content)
+        return [name for name, (sections, params) in groups.items()
+                if entries & (set(sections) | params)]
+
+    def show_group(self, name):
+        """Show the option group ``name`` in the card from now on."""
+        if name not in self.display_block:
+            self.display_block.append(name)
+
+    def read_data(self, data, unknown_warning=True):
+        """Fill the card from a parsed TOML mapping (section -> {key: value}).
+
+        The free-form sections ([multiparticles], [cuts], ...) are read last:
+        setting cuts.max_jet_flavor updates a standard jet multiparticle
+        (_sync_jet_group), and the jet list the card writes has to win over
+        that."""
+        self._reading = True
+        try:
+            # [multiparticles] last: the jet list the card writes wins over the
+            # one a max_jet_flavor set in [cuts] makes (_sync_jet_group)
+            items = sorted(data.items(), key=lambda item:
+                           (item[0].lower() == 'multiparticles',
+                            item[0].lower() in self.dynamic_sections))
+            self._read_items(items, unknown_warning)
+        finally:
+            self._reading = False
+
+    def _read_items(self, items, unknown_warning):
+        for section, content in items:
             sl = section.lower()
             if sl in self.dynamic_sections:
-                self.dynamic_sections[sl] = collections.OrderedDict(content)
+                # a section of fixed parameters and dynamic entries together
+                # ([cuts], [histograms]): the fixed ones are set, the rest kept
+                fixed = [key for key in content if '%s.%s' % (sl, key.lower()) in self.section_of]
+                for key in fixed:
+                    self.set('%s.%s' % (sl, key.lower()), content[key], user=True)
+                self.dynamic_sections[sl] = collections.OrderedDict(
+                    (key, value) for key, value in content.items() if key not in fixed)
             elif sl in self.toml_sections:
                 for key, value in content.items():
                     internal = '%s.%s' % (sl, key.lower())
@@ -7569,16 +8756,8 @@ class RunCardMG7(RunCard):
         returned unchanged so that the normal numeric parsing (including the
         ``k``/``M`` suffixes handled by :func:`ConfigFile.format_variable`)
         still applies."""
-        if not isinstance(value, str):
-            return value
-        m = re.match(r'^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eEdD][-+]?\d+)?)\s*([a-zA-Z]+)\s*$',
-                     value)
-        if not m:
-            return value
-        if m.group(2).lower() not in cls.energy_units:
-            return value
-        number = float(m.group(1).replace('d', 'e').replace('D', 'e'))
-        return number * cls.energy_units[m.group(2).lower()]
+        energy = parse_energy_unit(value)
+        return value if energy is None else energy
 
     def set(self, name, value, *args, **opts):
         """Like :meth:`ConfigFile.set` but understands energy units for the
@@ -7586,12 +8765,13 @@ class RunCardMG7(RunCard):
         resolves bare key names (e.g. ``set events 1000``) when unambiguous
         across all sections."""
         if isinstance(name, str):
+            raiseerror = opts.get('raiseerror', args[2] if len(args) > 2 else False)
             lname = name.lower()
             if lname == 'e_cm':
                 lname = name = 'beam.e_cm'
             if lname == 'pdf':
-                logger.warning("Ambiguous key 'pdf' — use beam.pdf (both beams), "
-                               "beam.pdf1, beam.pdf2 or systematics.pdf")
+                self.warn("Ambiguous key 'pdf' — use beam.pdf (both beams), "
+                          "beam.pdf1, beam.pdf2 or systematics.pdf", 'warning', raiseerror)
                 return
             if lname == 'beam.e_cm':
                 value = self.parse_energy(value)
@@ -7616,18 +8796,63 @@ class RunCardMG7(RunCard):
                     name = matches[0]
                     lname = name
                 elif len(matches) > 1:
-                    logger.warning(
-                        "Ambiguous key %r — use the full section.key form, e.g.: %s",
-                        name, ' or '.join(matches))
+                    self.warn(
+                        "Ambiguous key %r — use the full section.key form, e.g.: %s"
+                        % (name, ' or '.join(matches)), 'warning', raiseerror)
                     return
-            if lname in self.energy_params:
-                value = self.parse_energy(value)
             parts = lname.split('.')
             if len(parts) == 3 and parts[0] == 'custom_functions':
-                # set custom_functions.cut_parameters.pt_min 30
-                self.set_custom_parameter(parts[1], parts[2], value)
+                # set custom_functions.cut_parameters.pt_min 30: the custom
+                # function matches the parameter name as written, case included
+                self.set_custom_parameter(parts[1], name.split('.')[2], value)
                 return
+            if lname == 'cuts.max_jet_flavor':
+                old = self['cuts.max_jet_flavor']
+                out = super(RunCardMG7, self).set(name, value, *args, **opts)
+                self._sync_jet_group(old, self['cuts.max_jet_flavor'],
+                                     verbose=not getattr(self, '_reading', False))
+                return out
         return super(RunCardMG7, self).set(name, value, *args, **opts)
+
+    def _sync_jet_group(self, old, new, verbose=False):
+        """Make the ``jet`` multiparticle follow a change of
+        ``cuts.max_jet_flavor`` from ``old`` to ``new``, as madevent's
+        maxjetflavor does: the jet cuts (pt, eta, delta_r) then apply to the
+        same quarks the MLM clustering treats as jets. In a 5-flavour model the
+        b is a jet; with the 4-flavour list a final-state b would get no cut
+        at all, and a massless one makes g b > X b collinear divergent.
+
+        Only a jet list that is the standard group of ``old`` (the quarks up
+        to that flavour, their antiquarks and the gluon) is replaced: a list
+        the user wrote is kept, with a warning. Returns whether the list was
+        changed."""
+        try:
+            old, new = int(old), int(new)
+        except (TypeError, ValueError):
+            return False
+        multiparticles = self.dynamic_sections['multiparticles']
+        current = multiparticles.get('jet')
+        if old == new or current is None:
+            return False
+        try:
+            current_set = set(int(p) for p in current)
+        except (TypeError, ValueError):
+            current_set = None
+        if current_set == set(self._lo_jet_group(new)):
+            return False
+        if current_set != set(self._lo_jet_group(old)):
+            if verbose:
+                logger.warning(
+                    "cuts.max_jet_flavor is now %s but the jet multiparticle %s "
+                    "is not the standard one of max_jet_flavor = %s: it is kept "
+                    "as it is. Edit [multiparticles] jet if the jet cuts should "
+                    "apply to other quark flavours.", new, list(current), old)
+            return False
+        multiparticles['jet'] = self._lo_jet_group(new)
+        if verbose:
+            logger.info("multiparticles.jet follows cuts.max_jet_flavor = %s: %s",
+                        new, multiparticles['jet'])
+        return True
 
     custom_function_kinds = ('cut', 'scale', 'pdf', 'bias')
 
@@ -7670,7 +8895,22 @@ class RunCardMG7(RunCard):
         base = name.rsplit('.', 1)[0] if '.' in name else name
         return base in self.dynamic_sections['cuts']
 
-    def set_cut(self, name, value):
+    def is_energy_observable(self, observable):
+        """True if the [cuts] observable is an energy (GeV), False if it has no
+        dimension, None if it is not a known observable."""
+        observable = observable.lower()
+        if observable in self.energy_observables:
+            return True
+        if observable in self.dimensionless_observables:
+            return False
+        return None
+
+    def is_energy_cut(self, cut):
+        """:meth:`is_energy_observable` of the observable of a [cuts] entry
+        (``jet-pt`` -> True, ``jet-lepton-delta_r`` -> False)."""
+        return self.is_energy_observable(cut.rsplit('-', 1)[-1])
+
+    def set_cut(self, name, value, masses=None):
         """Set a value in the ``[cuts]`` section. ``name`` is of the form
         ``<cut>.<bound>`` (bound = min/max/mode), optionally prefixed with
         ``cuts.``. Numeric bounds accept energy units and are stored in GeV.
@@ -7680,14 +8920,16 @@ class RunCardMG7(RunCard):
             name = name[len('cuts.'):]
         if '.' in name:
             cut, bound = name.rsplit('.', 1)
+            if bound not in ('min', 'max', 'mode'):
+                raise InvalidRunCard(
+                    "unknown bound %r of cut %s: use min, max or mode" % (bound, cut))
         else:
-            cut, bound = name, 'min'
-        if bound not in ('min', 'max', 'mode'):
             cut, bound = name, 'min'
         if bound == 'mode':
             value = str(value).strip()
         else:
-            value = self.parse_energy(value)
+            value = self.evaluate(value, masses, energy=self.is_energy_cut(cut),
+                                  name='cuts.%s.%s' % (cut, bound))
             if isinstance(value, str):
                 value = self.format_variable(value, float, name=name)
         self.dynamic_sections['cuts'].setdefault(cut, collections.OrderedDict())[bound] = value
@@ -7699,7 +8941,7 @@ class RunCardMG7(RunCard):
         positive, a maximum non-negative (-1 is madevent's "no cut")."""
         return (bound == 'min' and value > 0) or (bound == 'max' and value >= 0)
 
-    def set_lo_cut(self, name, value):
+    def set_lo_cut(self, name, value, masses=None):
         """Set a cut from its madevent run_card name (``ptj``, ``mmll``,
         ``etaj``, ``mmllmax``, ... see ``_LO_CUT_MAP``) in the ``[cuts]``
         section, with the same conventions as :meth:`from_LO`: a "no cut"
@@ -7710,7 +8952,7 @@ class RunCardMG7(RunCard):
         Returns ``(cut, bound, value)``, with value None when the bound was
         removed."""
         cut, bound = self._LO_CUT_MAP[name.lower()]
-        value = self.parse_energy(value)
+        value = self.evaluate(value, masses, energy=self.is_energy_cut(cut), name=name)
         if isinstance(value, str):
             value = self.format_variable(value, float, name=name)
         value = self._put_lo_cut(cut, bound, float(value))
@@ -7809,12 +9051,35 @@ class RunCardMG7(RunCard):
             items.append((key, val))
         return items
 
+    MLM_MODE_HELP = ("the mode is 'mg7' (FxFx's scales and measure, "
+                     "reclustered as madevent does along a diagram drawn from "
+                     "its propagators, the default) or 'madevent' (the MLM "
+                     "clustering as madevent does it)")
+
+    def set_mlm_mode(self, mode, user=False):
+        """MLM merging (dynamical_scale_choice "mlm") with the clustering
+        options of ``mode``: "mg7", the card's defaults (``_MLM_MG7``), with
+        FxFx's scales and measure, reclustered as madevent does along a
+        diagram drawn from its propagators; "madevent" as madevent does it
+        (``_MLM_MADEVENT``). The merging cut is left to the caller. Returns
+        the keys set, in order."""
+        if mode == 'madevent':
+            values = self._MLM_MADEVENT
+        elif mode == 'mg7':
+            values = self._MLM_MG7
+        else:
+            raise InvalidCmd('set mlm %s: %s' % (mode, self.MLM_MODE_HELP))
+        self.set('scale.dynamical_scale_choice', 'mlm', user=user)
+        for key, val in values.items():
+            self.set(key, val, user=user)
+        return ['scale.dynamical_scale_choice'] + list(values)
+
     def set_lo_param(self, name, value, masses=None):
         """Apply ``set <name> <value>`` for a madevent parameter that mg7 does
         not just rename (``_LO_SET_PARAMS``): its value needs translating
         (``dynamical_scale_choice 3``, ``maxjetflavor 4``, ...), or several
         madevent settings make one mg7 entry (fixed_fac_scale1 and
-        fixed_fac_scale2 give beam.fixed_fact_scale). The beam energies,
+        fixed_fac_scale2 give scale.fixed_fact_scale). The beam energies,
         types and PDFs go to :meth:`set_lo_beam_param` instead. A per-beam
         fixed_fac_scale is combined with the other beam's from earlier ``set``
         commands of the same launch question, and :meth:`lo_set_warnings`
@@ -7825,7 +9090,8 @@ class RunCardMG7(RunCard):
         for the caller to set as usual. Otherwise returns ``(changes,
         warnings)``: the {mg7 key: new value} written (None for a removed
         cut) and what of the request could not be followed. Raises
-        InvalidCmd for a value of the wrong type."""
+        InvalidCmd for a value of the wrong type or a code that does not
+        exist."""
         name = name.lower()
         text = str(value).split('#')[0].strip()
         beam = self['beam']
@@ -7835,8 +9101,8 @@ class RunCardMG7(RunCard):
             self.set(key, val, user=True)
             changes[key] = self[key]
 
-        def number(val):
-            val = self.evaluate(val, masses)
+        def number(val, energy=None):
+            val = self.evaluate(val, masses, energy=energy, name=name)
             if isinstance(val, str):
                 val = self.format_variable(val, float, name=name)
             return float(val)
@@ -7853,26 +9119,27 @@ class RunCardMG7(RunCard):
                     put('phasespace.sde_strategy',
                         'denominators' if code == 2 else 'diagrams')
                 else:
-                    warnings.append(
-                        'sde_strategy %d does not exist (1 = diagrams, '
-                        '2 = denominators): keeping %s'
-                        % (code, self['phasespace.sde_strategy']))
+                    raise InvalidCmd('sde_strategy %d does not exist '
+                                     '(1 = diagrams, 2 = denominators)' % code)
             elif code in self._LO_DYNSCALE_MAP:
-                put('beam.dynamical_scale_choice', self._LO_DYNSCALE_MAP[code])
-            else:
+                put('scale.dynamical_scale_choice', self._LO_DYNSCALE_MAP[code])
+            elif code in (-1, 0):
+                # madevent's own choices: a ported launch script keeps running
                 what = {-1: ' (CKKW back-clustering)',
-                        0: ' (user-defined scale)'}.get(code, '')
+                        0: ' (user-defined scale)'}[code]
                 warnings.append(
                     'dynamical_scale_choice %d%s has no mg7 equivalent: '
-                    'keeping %s' % (code, what, beam['dynamical_scale_choice']))
+                    'keeping %s' % (code, what, self['scale.dynamical_scale_choice']))
+            else:
+                raise InvalidCmd('dynamical_scale_choice %d does not exist' % code)
 
         elif name in ('fixed_fac_scale', 'fixed_fac_scale1', 'fixed_fac_scale2'):
             flag = self.format_variable(text, bool, name=name)
-            current = beam['fixed_fact_scale']
+            current = self['scale.fixed_fact_scale']
             flags = vars(self).setdefault('_lo_fixed_fac_scale', {1: current, 2: current})
             for i in ((1, 2) if name == 'fixed_fac_scale' else (int(name[-1]),)):
                 flags[i] = flag
-            put('beam.fixed_fact_scale', flag)
+            put('scale.fixed_fact_scale', flag)
 
         elif name == 'maxjetflavor':
             flavours = self.format_variable(text, int, name=name)
@@ -7883,7 +9150,20 @@ class RunCardMG7(RunCard):
             changes['multiparticles.jet'] = jet
             # the MLM clustering's jet flavours, which madevent's maxjetflavor
             # also sets
-            put('beam.max_jet_flavor', flavours)
+            put('cuts.max_jet_flavor', flavours)
+
+        elif name == 'mlm':
+            # "set mlm mg7": MLM merging with mg7's clustering (the
+            # defaults); "set mlm madevent": with every clustering option at
+            # madevent's choice
+            for key in self.set_mlm_mode(text.lower(), user=True):
+                changes[key] = self[key]
+            # no merging cut, no merged sample: take madevent's default
+            if float(self['merging']['xqcut']) <= 0:
+                put('merging.xqcut', self.default_mlm_xqcut)
+            if beam['leptonic']:
+                warnings.append('set mlm: the beams are not hadronic, so the '
+                                'events are clustered but not MLM merged')
 
         else:
             # per-pdg cuts, written {pdg: value, ...} as in the run_card.dat
@@ -7928,7 +9208,9 @@ class RunCardMG7(RunCard):
                     else:
                         observable, bound = self._LO_PDG_CUT_MAP[name]
                     cut = '%s-%s' % (group, observable)
-                    if self._put_lo_cut(cut, bound, number(val)) is not None:
+                    if self._put_lo_cut(cut, bound,
+                                        number(val, self.is_energy_observable(observable))) \
+                            is not None:
                         multiparticles[group] = pids
                     changes['cuts.' + cut] = cuts.get(cut)
         return changes, warnings
@@ -7943,8 +9225,8 @@ class RunCardMG7(RunCard):
         out = []
         if flags and flags[1] != flags[2]:
             out.append('fixed_fac_scale1 = %s and fixed_fac_scale2 = %s: mg7 has '
-                       'one beam.fixed_fact_scale for both beams (%s)'
-                       % (flags[1], flags[2], beam['fixed_fact_scale']))
+                       'one scale.fixed_fact_scale for both beams (%s)'
+                       % (flags[1], flags[2], self['scale.fixed_fact_scale']))
         return out
 
     # ------------------------------------------------------------------
@@ -7980,20 +9262,27 @@ class RunCardMG7(RunCard):
 
         return ev(ast.parse(expr, mode='eval'))
 
-    def evaluate(self, value, masses=None):
+    def evaluate(self, value, masses=None, energy=None, name=None):
         """Resolve a user-supplied value into a number when possible.
 
         Handles, in order: energy units (``13 TeV`` -> 13000), then arithmetic
         expressions possibly referencing masses (``mz/2``, ``2*mh``). If the
         value cannot be turned into a number it is returned unchanged, so plain
-        strings, ``k``/``M`` suffixes, ``default``/``auto`` etc. keep working."""
+        strings, ``k``/``M`` suffixes, ``default``/``auto`` etc. keep working.
+
+        ``energy`` says whether the target (``name``, for the message) is an
+        energy: False refuses a value with a unit (InvalidRunCard), None (not
+        known) converts it like True."""
         if not isinstance(value, str):
             return value
         v = value.strip()
         if not v:
             return value
-        converted = self.parse_energy(v)
-        if not isinstance(converted, str):
+        converted = parse_energy_unit(v)
+        if converted is not None:
+            if energy is False:
+                raise InvalidRunCard("%s is not an energy: '%s' can not carry a unit"
+                                     % (name or 'this value', v))
             return converted
         try:
             return float(self._safe_eval(v, masses or {}))
@@ -8035,7 +9324,9 @@ class RunCardMG7(RunCard):
 
     # madevent beam settings understood by set_lo_beam_param
     lo_beam_params = ('ebeam', 'ebeam1', 'ebeam2', 'lpp', 'lpp1', 'lpp2',
-                      'pdlabel', 'pdlabel1', 'pdlabel2', 'lhaid')
+                      'pdlabel', 'pdlabel1', 'pdlabel2', 'lhaid',
+                      'nb_proton', 'nb_proton1', 'nb_proton2',
+                      'nb_neutron', 'nb_neutron1', 'nb_neutron2')
 
     def set_lo_beam_param(self, name, value, masses=None, data_paths=()):
         """``set <name> <value>`` with a madevent beam setting (lo_beam_params);
@@ -8049,7 +9340,11 @@ class RunCardMG7(RunCard):
           'lhapdf' alone changes nothing, since the set comes from lhaid;
           'none' on both beams is a lepton collider.
         * lpp: mg7 has one switch for both beams, beam.leptonic, true for
-          0 (no PDF) and +-3/+-4 (e/mu), false for +-1.
+          0 (no PDF) and +-3/+-4 (e/mu), false for +-1 and +-2 (elastic
+          photons, only through a gamma-UPC pdlabel: beam.upc_flux).
+        * a gamma-UPC pdlabel (edff, chff, ...) sets beam.upc_flux, for both
+          beams; any other pdlabel clears it.
+        * nb_proton / nb_neutron: the ions of a gamma-UPC run.
 
         Raises InvalidRunCard for a value mg7 cannot represent."""
         name = name.lower()
@@ -8065,14 +9360,42 @@ class RunCardMG7(RunCard):
                 self.set('beam.ebeam' + beam, float(energy), user=True)
             return 'beam energy of %s: %s GeV' % (which, float(energy))
 
+        if name.startswith('nb_'):
+            try:
+                count = int(value)
+            except ValueError:
+                raise InvalidRunCard('%s = %s: not an integer' % (name, value))
+            key = 'nb_proton' if name.startswith('nb_proton') else 'nb_neutron'
+            for beam in beams:
+                self.set('beam.%s%s' % (key, beam), count, user=True)
+            return '%s of %s: %s' % (key, which, count)
+
         if name.startswith('lpp'):
             try:
                 lpp = int(value)
             except ValueError:
                 raise InvalidRunCard('%s = %s: not an integer' % (name, value))
+            if abs(lpp) == 2:
+                # an elastic photon: mg7 has it only from gamma-UPC (madevent
+                # also has the EPA, pdlabel iww). Without a gamma-UPC label
+                # yet, start from ChFF, madevent's fallback for lpp = 2 too
+                # (the pdlabel usually follows), never from the proton PDFs
+                # of beam.leptonic = False.
+                if not self['beam']['upc_flux']:
+                    self.set('beam.upc_flux', self.default_upc_flux, user=True)
+                    logger.info(
+                        '%s = %s: mg7 has elastic-photon beams only through '
+                        'gamma-UPC (no EPA/iww): beam.upc_flux = %s until a '
+                        'gamma-UPC pdlabel chooses another flux',
+                        name, lpp, self.default_upc_flux)
+                self.set('beam.leptonic', False, user=True)
+                return ('beam.leptonic = False, beam.upc_flux = %s (elastic '
+                        'photons from gamma-UPC)' % self['beam']['upc_flux'])
             if abs(lpp) not in (0, 1, 3, 4):
                 raise InvalidRunCard('%s = %s: beam type not representable in mg7'
                                      % (name, lpp))
+            if self['beam']['upc_flux']:
+                self.clear_upc(name, lpp)
             leptonic = abs(lpp) != 1
             beam_types = getattr(self, '_lo_beam_leptonic', {})
             beam_types.update((beam, leptonic) for beam in beams)
@@ -8095,6 +9418,20 @@ class RunCardMG7(RunCard):
                 raise InvalidRunCard('lhaid = %s: not an integer' % value)
         else:
             label, lhaid = value, None
+            if is_upc_label(label.lower()):
+                # one label for both beams (PDLabelBlock does the same)
+                self.set('beam.upc_flux', label.lower(), user=True)
+                return 'beam.upc_flux = %s (gamma-UPC, both beams)' % label.lower()
+        if self['beam']['upc_flux']:
+            # lpp = 2: madevent also has the EPA (iww) and replaces any other
+            # pdlabel by chff; mg7 refuses it rather than guess, and leaving
+            # gamma-UPC goes through lpp
+            raise InvalidRunCard(
+                "%s = %s with beam.upc_flux = %s (lpp = 2): mg7 has elastic "
+                "photons only from gamma-UPC, so this needs a gamma-UPC label "
+                "(e.g. chff); set lpp to 1, 0, 3 or 4 first to leave gamma-UPC"
+                % (name, value, self['beam']['upc_flux']))
+        if name != 'lhaid':
             if label.lower() == 'lhapdf':
                 return ('unchanged: mg7 always uses LHAPDF, the set is chosen '
                         'with lhaid or beam.pdf1/pdf2')
@@ -8106,7 +9443,7 @@ class RunCardMG7(RunCard):
                 return 'beam.leptonic = True'
         pdf = self._resolve_pdf_label(label, lhaid, [], data_paths)
         if pdf is None:
-            raise InvalidRunCard('%s = %s: unknown %s' % (
+            raise UnknownPDFSet('%s = %s: unknown %s' % (
                 name, value, 'LHAPDF id' if name == 'lhaid' else 'PDF label'))
         for beam in beams:
             self.set('beam.pdf' + beam, pdf, user=True)
@@ -8119,16 +9456,120 @@ class RunCardMG7(RunCard):
         if isinstance(val, str):
             val = self.format_variable(val, float, name='fixed_scale')
         val = float(val)
-        self.set('beam.fixed_ren_scale', True, user=True)
-        self.set('beam.fixed_fact_scale', True, user=True)
-        self.set('beam.ren_scale', val, user=True)
-        self.set('beam.fact_scale1', val, user=True)
-        self.set('beam.fact_scale2', val, user=True)
+        self.set('scale.fixed_ren_scale', True, user=True)
+        self.set('scale.fixed_fact_scale', True, user=True)
+        self.set('scale.ren_scale', val, user=True)
+        self.set('scale.fact_scale1', val, user=True)
+        self.set('scale.fact_scale2', val, user=True)
         return val
 
     # The device types accepted by the 'device' entry of [run]. Each entry may
     # carry an optional device index, e.g. "cuda:1".
     allowed_device_types = ['cpu', 'cuda', 'hip']
+
+    def check_devices(self, devices, where):
+        # 'device' is list-valued and accepts a "<type>:<index>" syntax, so the
+        # generic 'allowed' machinery cannot check it on its own.
+        if not devices:
+            raise InvalidRunCard("%s can not be an empty list" % where)
+        for entry in devices:
+            device_type, _, index = str(entry).partition(':')
+            if device_type not in self.allowed_device_types:
+                raise InvalidRunCard(
+                    "Invalid device '%s': each entry of %s must be one of %s, "
+                    "optionally followed by a device index (e.g. \"cuda:1\")"
+                    % (entry, where, ', '.join(self.allowed_device_types)))
+            if index and not index.isdigit():
+                raise InvalidRunCard(
+                    "Invalid device '%s': the device index must be a non-negative integer"
+                    % entry)
+
+    def cluster_overrides(self, name):
+        """The settings of [cluster_<name>] as [(internal key, value)]."""
+        overrides = []
+        section = 'cluster_%s' % name
+        for card_section, content in self.dynamic_sections[section].items():
+            if not isinstance(content, dict):
+                raise InvalidRunCard(
+                    "[%s] %s: give run card settings as <section>.<key>, "
+                    "e.g. run.cpu_thread_pool_size" % (section, card_section))
+            for key, value in content.items():
+                overrides.append(('%s.%s' % (card_section.lower(), key.lower()), value))
+        return overrides
+
+    def cluster_pass_card(self, name):
+        """A copy of the card with the [cluster_<name>] overrides of the pass
+        ``name`` (train or deploy) applied, after checking them."""
+        section = 'cluster_%s' % name
+        card = copy.deepcopy(self)
+        for internal, value in self.cluster_overrides(name):
+            if internal not in self.execution_params:
+                allowed = ', '.join(sorted(
+                    key for key in self.execution_params
+                    if name == 'train' or key in self.gridpack_params))
+                raise InvalidRunCard(
+                    "[%s] can not set %s: only these settings of how the jobs "
+                    "run can differ between the passes: %s" % (section, internal, allowed))
+            if name == 'deploy' and internal not in self.gridpack_params:
+                raise InvalidRunCard(
+                    "[%s] can not set %s: the event generation jobs run the "
+                    "gridpack, which does not use it" % (section, internal))
+            try:
+                card.set(internal, value, user=True)
+            except Exception as error:
+                raise InvalidRunCard("[%s] %s: %s" % (section, internal, error))
+        card.check_devices(card['run']['device'], '[%s] run.device' % section)
+        return card
+
+    # beam.upc_flux of 'set lpp 2' before any gamma-UPC pdlabel
+    default_upc_flux = 'chff'
+
+    def clear_upc(self, name, value):
+        """Leave gamma-UPC (``set <name> <value>``, an lpp of another beam
+        type): beam.upc_flux off and the ions back to protons, which without
+        upc_flux check_upc_validity refuses."""
+        self.set('beam.upc_flux', '', user=True)
+        for i in (1, 2):
+            self.set('beam.nb_proton%d' % i, 1, user=True)
+            self.set('beam.nb_neutron%d' % i, 0, user=True)
+        logger.info('%s = %s: beam.upc_flux (gamma-UPC) switched off, '
+                    'beams back to protons', name, value)
+
+    def upc_ions(self):
+        """((Z1, N1), (Z2, N2)) of the beams of a gamma-UPC run."""
+        beam = self['beam']
+        return tuple((int(beam['nb_proton%d' % i]), int(beam['nb_neutron%d' % i]))
+                     for i in (1, 2))
+
+    def check_upc_validity(self):
+        """beam.upc_flux: a gamma-UPC label, on charged beams, with a neutron
+        tag gamma-UPC provides for those ions (as check_upc_neutron_tagging
+        for the madevent card), and not together with a dressed-lepton
+        density, which is the other luminosity replacing the PDFs."""
+        beam = self['beam']
+        label = str(beam['upc_flux'])
+        ions = self.upc_ions()
+        if not label:
+            if any(ion != (1, 0) for ion in ions):
+                raise InvalidRunCard(
+                    "beam.nb_proton/nb_neutron describe the ions of a gamma-UPC "
+                    "run: set beam.upc_flux too (mg7 has no nuclear PDFs)")
+            return
+        if not is_upc_label(label):
+            raise InvalidRunCard(
+                "beam.upc_flux = '%s' is not a gamma-UPC label: 'ed' (EDFF) or "
+                "'ch' (ChFF), then 'f', 'p' or 'm', then 'f' or a neutron tag "
+                "'<y>n<z>n' (e.g. chff, edff, chf0n0n)" % label)
+        if beam['lepton_density']:
+            raise InvalidRunCard(
+                "beam.upc_flux and beam.lepton_density both replace the PDFs: "
+                "set only one of them")
+        for i, (Z, N) in enumerate(ions, 1):
+            if Z < 1 or N < 0:
+                raise InvalidRunCard(
+                    "beam %d of a gamma-UPC run must be charged (nb_proton%d >= 1, "
+                    "nb_neutron%d >= 0)" % (i, i, i))
+        check_upc_neutron_tagging(None, label, ions)
 
     def check_validity(self):
         """Minimal consistency checks for the TOML run_card."""
@@ -8140,35 +9581,42 @@ class RunCardMG7(RunCard):
                 raise InvalidRunCard("beam.ebeam%d must be positive (got %s)" % (beam, energy))
 
         beam = self['beam']
-        if float(beam['scale_factor']) <= 0.:
+        if float(self['scale.scale_factor']) <= 0.:
             raise InvalidRunCard("scale_factor must be strictly positive")
-        if (float(beam['scale_factor']) != 1. and beam['fixed_ren_scale']
-                and beam['fixed_fact_scale']):
+        self.check_upc_validity()
+        self.check_ckkwl_validity()
+        if (float(self['scale.scale_factor']) != 1. and self['scale.fixed_ren_scale']
+                and self['scale.fixed_fact_scale']):
             logger.warning(
                 "scale_factor = %s is ignored: both mu_R and mu_F are fixed.",
-                beam['scale_factor'])
+                self['scale.scale_factor'])
 
-        # 'device' is list-valued and accepts a "<type>:<index>" syntax, so the
-        # generic 'allowed' machinery cannot check it on its own.
-        devices = self['run']['device']
-        if not devices:
-            raise InvalidRunCard("device can not be an empty list")
-        for entry in devices:
-            device_type, _, index = str(entry).partition(':')
-            if device_type not in self.allowed_device_types:
+        self.check_devices(self['run']['device'], 'device')
+
+        cluster = self['cluster']
+        if cluster['enable']:
+            if self['phasespace']['subprocess_selection']:
                 raise InvalidRunCard(
-                    "Invalid device '%s': each entry of 'device' must be one of %s, "
-                    "optionally followed by a device index (e.g. \"cuda:1\")"
-                    % (entry, ', '.join(self.allowed_device_types)))
-            if index and not index.isdigit():
-                raise InvalidRunCard(
-                    "Invalid device '%s': the device index must be a non-negative integer"
-                    % entry)
+                    "subprocess_selection can not be set in cluster mode, which "
+                    "selects the subprocesses of each job itself")
+            for key in ('subprocesses_per_job', 'events_per_job'):
+                if cluster[key] < 1:
+                    raise InvalidRunCard("cluster.%s must be at least 1" % key)
+            if cluster['nb_retry'] < 0:
+                raise InvalidRunCard("cluster.nb_retry can not be negative")
+        for name in self.cluster_passes:
+            if self.dynamic_sections['cluster_%s' % name]:
+                self.cluster_pass_card(name)
+
+        selection = self['phasespace']['subprocess_selection']
+        if any(index < 0 for index in selection) or len(set(selection)) != len(selection):
+            raise InvalidRunCard(
+                "subprocess_selection must list distinct non-negative subprocess indices")
 
         # me_frame lists external particles by their (one based) position; the
         # number of external particles is only known to the run directory, so
         # all that can be checked here is that the entries could name one.
-        me_frame = self['run']['me_frame']
+        me_frame = self['beam']['me_frame']
         if len(set(me_frame)) != len(me_frame):
             raise InvalidRunCard(
                 "me_frame lists the same particle twice: %s" % (me_frame,))
@@ -8177,6 +9625,32 @@ class RunCardMG7(RunCard):
                 raise InvalidRunCard(
                     "Invalid me_frame entry %s: particles are numbered from 1 "
                     "(1 and 2 are the initial state)" % entry)
+
+    def check_ckkwl_validity(self):
+        """The CKKW-L cuts: at most one of them, and not together with MLM."""
+        ps = self['merging']
+        ktdurham, ptlund = float(ps['ktdurham']), float(ps['ptlund'])
+        if ktdurham > 0 and ptlund > 0:
+            raise InvalidRunCard(
+                "only one of ktdurham and ptlund can be set for CKKW-L merging")
+        if not self.is_ckkwl_merged():
+            if self['scale']['dynamical_scale_choice'] == 'ckkwl' \
+                    and float(ps['xqcut']) > 0:
+                raise InvalidRunCard(
+                    "dynamical_scale_choice = \"ckkwl\" does not apply the MLM "
+                    "cut xqcut: set ktdurham or ptlund for CKKW-L merging, and "
+                    "xqcut = 0")
+            return
+        if self['scale']['dynamical_scale_choice'] == 'mlm':
+            raise InvalidRunCard(
+                "CKKW-L merging (ktdurham/ptlund) can not be combined with "
+                "dynamical_scale_choice = \"mlm\"; use \"ckkwl\" instead")
+        if float(ps['xqcut']) > 0:
+            raise InvalidRunCard(
+                "CKKW-L merging (ktdurham/ptlund) can not be combined with the "
+                "MLM merging cut xqcut")
+        if ktdurham > 0 and float(ps['dparameter']) <= 0:
+            raise InvalidRunCard("dparameter must be strictly positive")
 
     # ------------------------------------------------------------------
     # writing TOML
@@ -8206,6 +9680,9 @@ class RunCardMG7(RunCard):
                 lines.append('%s = %s' % (key, self.format_toml_value(value)))
         return '\n'.join(lines)
 
+    # hidden parameters that are read from old cards but never written back
+    LEGACY_ALIASES = {'generation.systematics'}
+
     def write(self, output_file, template=None, python_template=True, **opt):
         """Write a valid ``run_card.toml``.
 
@@ -8227,6 +9704,13 @@ class RunCardMG7(RunCard):
             with open(self.template_run_card) as fsock:
                 text = fsock.read()
 
+        if opt.get('write_hidden'):
+            # "update to_full": every group and hidden parameter, from now on
+            self.display_block = list(self.option_groups_of(text))
+            self._write_all_hidden = True
+        text, single_lines, skipped = self.apply_option_groups(text)
+        text = self.add_template_comments(text)
+
         # fixed (typed) parameters: substitute %(section.key)s placeholders
         data = {}
         for section, keys in self.toml_sections.items():
@@ -8235,7 +9719,10 @@ class RunCardMG7(RunCard):
                 data[internal] = self.format_toml_value(self[internal])
         in_template = set(re.findall(r'%\(([\w.]+)\)s', text))
         text = text % data
-        text = self.add_hidden_parameters(text, in_template)
+        text = self.add_hidden_parameters(text, in_template, single_lines, skipped)
+        # the sections of hidden groups that got no line
+        text = re.sub(r'(?m)^\[\w+\]\n#@empty\n(?=\n|\[|\Z)', '', text)
+        text = re.sub(r'(?m)^#@empty\n', '', text)
 
         # free-form sections inserted at their markers
         for section in self.dynamic_section_names:
@@ -8245,6 +9732,7 @@ class RunCardMG7(RunCard):
         text = text.replace('$custom_function_parameters\n',
                             self.format_custom_parameters() + '\n'
                             if self.custom_function_parameters else '')
+        text = re.sub(r'\n{3,}', '\n\n', text).rstrip('\n') + '\n'
 
         # preserve any unknown section read from an existing card
         for section, content in self.extra_sections.items():
@@ -8259,23 +9747,108 @@ class RunCardMG7(RunCard):
         else:
             output_file.write(text)
 
-    def add_hidden_parameters(self, text, in_template):
+    def show_cluster_sections(self):
+        """Whether the card shows the cluster sections: with the cluster mode
+        enabled, or once one of their settings differs from the site default
+        (see apply_site_cluster_defaults()), so that a rewrite keeps it."""
+        if self['cluster.enable']:
+            return True
+        if any(self.dynamic_sections['cluster_%s' % name] != self.site_cluster_passes[name]
+               for name in self.cluster_passes):
+            return True
+        return any(self['cluster.%s' % key] != self.toml_defaults.get('cluster.%s' % key)
+                   for key in self.toml_sections['cluster'])
+
+    def show_merging_sections(self):
+        """Whether the card shows the [merging] section: for an MLM or CKKW-L
+        merged sample, or once one of its settings is set by the user (so a
+        rewrite keeps it). A sample without merging has none of it."""
+        if self.is_mlm_merged() or self.is_ckkwl_merged():
+            return True
+        return any('merging.%s' % key in self.user_set
+                   for key in self.toml_sections['merging'])
+
+    def shown_groups(self, groups):
+        """The option groups the card shows: those revealed ("update <group>",
+        or shown in the card read), the cluster sections once in use, the
+        gridpack section once save_gridpack is on and the custom functions
+        once they have parameters."""
+        shown = set(self.display_block) & set(groups)
+        if 'gridpack' in groups and self['gridpack.save_gridpack']:
+            shown.add('gridpack')
+        if 'cluster' in groups and self.show_cluster_sections():
+            shown.add('cluster')
+        if 'merging' in groups and self.show_merging_sections():
+            shown.add('merging')
+        if 'custom_functions' in groups and self.custom_function_parameters:
+            shown.add('custom_functions')
+        return shown
+
+    def apply_option_groups(self, text):
+        """Remove the hidden option groups from the template ``text`` and the
+        group markers of the shown ones. Returns the text, the parameters of
+        the hidden groups (written line by line once set) and the sections
+        whose hidden parameters are not written at all."""
+        groups = self.option_groups_of(text)
+        shown = self.shown_groups(groups)
+        single_lines, skipped = set(), set()
+
+        def replace(match):
+            name, body = match.group(1), match.group(2)
+            if name in shown:
+                return body
+            sections, params = groups[name]
+            if name in self.WHOLE_GROUPS:
+                skipped.update(sections)
+                return ''
+            single_lines.update(params)
+            if sections:
+                # kept for the lines of set parameters, removed if none
+                return ''.join('[%s]\n#@empty\n' % section for section in sections)
+            return self.GROUP_HINTS.get(name, '')
+
+        text = self.GROUP_PATTERN.sub(replace, text)
+        hidden = [name for name in groups if name not in shown]
+        line = '%s%s\n%s\n' % (self.HIDDEN_GROUPS_LINE, ', '.join(hidden),
+                              self.HIDDEN_GROUPS_HELP) if hidden else ''
+        # those shown only by their own rule (cluster, ...) are not revealed
+        revealed = [name for name in groups if name in self.display_block]
+        if revealed:
+            line += '%s%s\n' % (self.REVEALED_GROUPS_LINE, ', '.join(revealed))
+        return text.replace('$hidden_groups\n', line), single_lines, skipped
+
+    def add_template_comments(self, text):
+        """Give a template line without a comment the parameter's description."""
+        def comment(match):
+            description = self.comments.get(match.group(2), '').split('\n')[0].strip()
+            if not description:
+                return match.group(0)
+            return '%s # %s' % (match.group(0), description.replace('%', '%%'))
+        return re.sub(r'(?m)^(\w+) = %\(([\w.]+)\)s(?=[ \t]*$)', comment, text)
+
+    def add_hidden_parameters(self, text, in_template, single_lines=(), skipped=()):
         """Add to the rendered card the hidden parameters (those with no line
-        in the template) that the user set or that no longer hold their
+        in the template) and those of the hidden option groups
+        (``single_lines``) that the user set or that no longer hold their
         default, at the end of their section, so that they survive a rewrite
-        of the card."""
+        of the card. Nothing is added to the ``skipped`` sections."""
+        write_all = getattr(self, '_write_all_hidden', False)
         missing = collections.OrderedDict()
         for section, keys in self.toml_sections.items():
+            if section in skipped:
+                continue
             for key in keys:
                 internal = '%s.%s' % (section, key)
-                if internal in in_template or internal not in self.hidden_param:
+                if internal in in_template or internal in self.LEGACY_ALIASES:
                     continue
-                if internal not in self.user_set and \
+                if internal not in self.hidden_param and internal not in single_lines:
+                    continue
+                if not write_all and internal not in self.user_set and \
                         self[internal] == self.toml_defaults.get(internal):
                     continue
                 line = '%s = %s' % (key, self.format_toml_value(self[internal]))
                 if self.comments.get(internal):
-                    line += ' # %s' % self.comments[internal]
+                    line += ' # %s' % self.comments[internal].split('\n')[0]
                 missing.setdefault(section, []).append(line)
         for section, lines in missing.items():
             block = '\n'.join(lines) + '\n'
@@ -8352,17 +9925,24 @@ class RunCardMG7(RunCard):
             # the heaviest quark the MLM clustering treats as a jet follows the
             # flavour scheme of the model, as madevent's maxjetflavor does: 5
             # once the b is massless and in the proton
-            nflav = get_model_flavour_scheme(proc_def) or 4
-            self['beam']['max_jet_flavor'] = max(
-                [nflav] + [abs(i) for i in beam_id if -7 < i < 7])
+            old = self['cuts.max_jet_flavor']
+            self['cuts.max_jet_flavor'] = default_max_jet_flavor(
+                get_model_flavour_scheme(proc_def), beam_id)
+            # and so do the jet cuts: in a 5-flavour model a final-state b is
+            # a jet (madevent applies ptj/etaj/drjj to it), not an uncut
+            # particle
+            self._sync_jet_group(old, self['cuts.max_jet_flavor'])
 
         if beam_id and beam_id <= leptons:
-            # lepton collider: no PDF, lower default energy, no hadronic cuts
+            # lepton collider: no PDF, lower default energy. The jet cuts stay,
+            # as in madevent's run_card (ptj/etaj/drjj are not hadron-collider
+            # specific): without them e+ e- > j j j (j) is infrared divergent,
+            # the survey is orders of magnitude off and the integration ends
+            # on a non-finite weight at a soft/collinear point.
             self['beam']['leptonic'] = True
             self['beam']['ebeam1'] = 500.0
             self['beam']['ebeam2'] = 500.0
-            self['beam']['fixed_fact_scale'] = True
-            self.remove_jet_cuts()
+            self['scale']['fixed_fact_scale'] = True
         elif beam_id and not (beam_id & hadronic):
             # e.g. photon/neutrino initiated: also no proton PDF
             self['beam']['leptonic'] = True
@@ -8379,14 +9959,18 @@ class RunCardMG7(RunCard):
         # auto_ptj_mjj ties the jet cuts to xqcut.
         if beam_id & hadronic and not self['beam']['leptonic'] and \
                 mlm_matching_needed(proc_def):
-            self['beam']['dynamical_scale_choice'] = 'mlm'
-            self['phasespace']['xqcut'] = self.default_mlm_xqcut
+            self['scale']['dynamical_scale_choice'] = 'mlm'
+            self['merging']['xqcut'] = self.default_mlm_xqcut
             cuts = self.dynamic_sections['cuts']
             for key in ('jet-delta_r', 'jet-lepton-delta_r'):
                 if isinstance(cuts.get(key), dict):
                     cuts[key].pop('min', None)
                     if not cuts[key]:
                         del cuts[key]
+
+        # a cut on a particle group the final state does not have (a jet cut
+        # for e+ e- > mu+ mu-, a lepton cut for p p > j j) applies to nothing
+        self.drop_cuts_without_particles(proc_def)
 
         # 1 -> N decay: no cuts at all. A partial width is an inclusive
         # quantity, so any kinematic cut biases it low (the collider defaults
@@ -8396,13 +9980,27 @@ class RunCardMG7(RunCard):
         if proc_characteristic and proc_characteristic['ninitial'] == 1:
             self.remove_all_cut()
 
+        # A polarised (or density-matrix) matrix element is not Lorentz
+        # invariant: [] (no boost, the lab) is replaced by the same default as
+        # madevent and aMC@NLO, the massive final state for p p and the
+        # partonic c.m. otherwise ([1] for a decay, mg7's spelling of it).
+        # See default_me_frame_for_process.
+        frame = default_me_frame_for_process(proc_def, density=bool(
+            proc_characteristic and proc_characteristic.get('density_matrix')))
+        if frame is not None and 'beam.me_frame' not in self.user_set:
+            if frame == 'cm':
+                ninitial = proc_characteristic['ninitial'] \
+                           if proc_characteristic else 2
+                frame = [1] if ninitial == 1 else [1, 2]
+            self['beam']['me_frame'] = frame
+
         # the histograms are a list of observables of *this* final state, so
         # they can only be written once the process is known
         self.set_default_histograms(proc_characteristic, proc_def)
 
         # site/user defaults win (this has to be LAST, like the LO run_card)
         if self.default_run_card and os.path.exists(self.default_run_card):
-            self.read(self.default_run_card, consistency=False)
+            self.read(self.default_run_card, consistency=False, option_groups=False)
 
     # ------------------------------------------------------------------
     # [histograms]: a default set of plots for this final state
@@ -8510,7 +10108,7 @@ class RunCardMG7(RunCard):
 
     # MadGraph gives a leg whose flavours were merged one of these codes; the
     # mg7 runtime resolves them to the same representatives (clean_pids /
-    # _MERGED_PID_REPRESENTATIVE in template_files/mg7/launch.py), so the
+    # _MERGED_PID_REPRESENTATIVE in madgraph/mg7/launch.py), so the
     # observables have to be written in terms of those.
     merged_pid_representative = {81: 1, 82: 11, 83: 12}
 
@@ -8643,6 +10241,29 @@ class RunCardMG7(RunCard):
                 out.append((name, min(count, self.max_histogram_slots)))
         return out
 
+    def drop_cuts_without_particles(self, proc_def):
+        """Remove the [cuts] entries of the default card whose particle groups
+        the final state of the process(es) does not contain: "jet-pt" needs a
+        jet, "jet-lepton-delta_r" both a jet and a lepton. A group is present
+        when one of its particles is in some final state (a card of several
+        processes keeps a cut that one of them needs). Cuts on no group
+        (sqrt_s) and on a group that is not a multiparticle are kept. Nothing
+        is removed when the final states are not known."""
+        final_states, _ = self._final_states(proc_def)
+        if not final_states:
+            return
+        present = set(abs(pdg) for state in final_states for pdg in state)
+        multiparticles = self.dynamic_sections['multiparticles']
+        cuts = self.dynamic_sections['cuts']
+        for name in list(cuts):
+            groups = name.split('-')[:-1]
+            needed = [multiparticles[group] for group in groups if group in multiparticles]
+            if len(needed) != len(groups):
+                continue
+            if all(any(abs(pdg) in present for pdg in pdgs) for pdgs in needed):
+                continue
+            del cuts[name]
+
     def set_default_histograms(self, proc_characteristic, proc_def):
         """Fill [histograms] with a starting set of plots for this process:
         the pt and eta of every final-state particle, the invariant mass of
@@ -8744,12 +10365,6 @@ class RunCardMG7(RunCard):
                 name, copy.deepcopy(pids))
         return True
 
-    def remove_jet_cuts(self):
-        """Drop jet related cuts (used for lepton colliders)."""
-        for key in list(self.dynamic_sections['cuts']):
-            if key.startswith('jet'):
-                del self.dynamic_sections['cuts'][key]
-
     # ------------------------------------------------------------------
     # conversion from the legacy LO run_card (see
     # madgraph/various/RunCardLO_to_MG7_mapping.md for the full analysis)
@@ -8758,17 +10373,59 @@ class RunCardMG7(RunCard):
     _LO_SCALAR_MAP = {
         'nevents': 'generation.events',
         'gridpack': 'gridpack.save_gridpack',
-        'fixed_ren_scale': 'beam.fixed_ren_scale',
+        'fixed_ren_scale': 'scale.fixed_ren_scale',
         'ebeam1': 'beam.ebeam1',
         'ebeam2': 'beam.ebeam2',
-        'scalefact': 'beam.scale_factor',
-        'scale': 'beam.ren_scale',
-        'dsqrt_q2fact1': 'beam.fact_scale1',
-        'dsqrt_q2fact2': 'beam.fact_scale2',
-        'bwcutoff': 'phasespace.bw_cutoff',
-        'cut_decays': 'phasespace.cut_decays',
+        'scalefact': 'scale.scale_factor',
+        'scale': 'scale.ren_scale',
+        'dsqrt_q2fact1': 'scale.fact_scale1',
+        'dsqrt_q2fact2': 'scale.fact_scale2',
+        'bwcutoff': 'cuts.bw_cutoff',
+        'time_of_flight': 'output.time_of_flight',
+        'cut_decays': 'cuts.cut_decays',
         'use_syst': 'systematics.enable',
+        # D of the MLM clustering's kt measure (hidden in both cards)
+        'd': 'merging.jet_radius',
+        # for "set ktdurham ..." (cli.py); from_LO sets both again explicitly
+        'ktdurham': 'merging.ktdurham',
+        'ptlund': 'merging.ptlund',
+        'dparameter': 'merging.dparameter',
     }
+    # The MLM clustering as madevent does it (set_mlm_mode). min_scale is
+    # setclscales' hard-coded 2 GeV floor. jet_radius, max_jet_flavor and
+    # mlm_shower_start are not here: madevent has them as run_card
+    # parameters too (d, maxjetflavor, mlm_shower_start).
+    # The diagram madevent reclusters along is its integration channel's,
+    # drawn with |A_i|^2 (sde_strategy 1): "auto" draws it with |A_i|^2 for
+    # madmatrix, from the propagators for [amplicol], which has no
+    # single-diagram weights.
+    _MLM_MADEVENT = collections.OrderedDict([
+        ('beam.scale_scheme', 'madevent'),
+        ('beam.clustering_measure', 'madevent'),
+        ('beam.clustering_history', 'madevent'),
+        ('beam.clustering_diagram_weight', 'auto'),
+        ('beam.jet_scale_scheme', 'production'),
+        ('beam.parton_line_scheme', 'goodjet'),
+        ('beam.alphas_reweighting', 'per_vertex'),
+        ('beam.pdf_reweighting', True),
+        ('scale.min_scale', 2.0),
+    ])
+    # set_mlm_mode('mg7'), the card's defaults: FxFx's scales and measure,
+    # reclustered as madevent does along a diagram drawn from its propagators,
+    # with no matrix-element input (one evaluation per event, the same for
+    # madmatrix and [amplicol])
+    _MLM_MG7 = collections.OrderedDict([
+        ('beam.scale_scheme', 'clustering_mean'),
+        ('beam.clustering_measure', 'fxfx'),
+        ('beam.clustering_history', 'madevent'),
+        ('beam.clustering_diagram_weight', 'propagator'),
+        ('beam.jet_scale_scheme', 'production'),
+        ('beam.parton_line_scheme', 'goodjet'),
+        ('beam.alphas_reweighting', 'per_vertex'),
+        ('beam.pdf_reweighting', True),
+        ('beam.clustering_mean_pdf_ladder', True),
+        ('scale.min_scale', 2.0),
+    ])
     # LO dynamical_scale_choice (int) -> MG7 string
     _LO_DYNSCALE_MAP = {1: 'transverse_energy', 2: 'transverse_mass',
                         3: 'half_transverse_mass', 4: 'partonic_energy'}
@@ -8839,9 +10496,11 @@ class RunCardMG7(RunCard):
     }
     # LO parameters that "set" translates with set_lo_param: not a plain
     # rename (_LO_SCALAR_MAP) nor a cut (_LO_CUT_MAP) nor a beam setting
-    # (lo_beam_params). A set literal: set() is the method of this class here.
+    # (lo_beam_params), plus the mg7 shortcut "set mlm madevent|mg7".
+    # A set literal: set() is the method of this class here.
     _LO_SET_PARAMS = {'fixed_fac_scale', 'fixed_fac_scale1', 'fixed_fac_scale2',
                       'dynamical_scale_choice', 'sde_strategy', 'maxjetflavor',
+                      'mlm',
                       'mxx_min_pdg', 'mxx_only_part_antipart', *_LO_PDG_CUT_MAP}
     # built-in LO pdlabel -> LHAPDF set name
     _LO_PDF_LABEL_MAP = {
@@ -8867,10 +10526,11 @@ class RunCardMG7(RunCard):
         'iseed', 'nhel', 'limhel', 'hel_recycling', 'hel_filtering',
         'hel_splitamp', 'hel_zeroamp',
         # matching / merging
-        # (ickkw, xqcut and auto_ptj_mjj are translated: see MLM merging)
-        'ktdurham', 'dparameter', 'ptlund', 'highestmult',
+        # (ickkw, xqcut, auto_ptj_mjj, ktdurham, ptlund, dparameter and
+        # pdgs_for_merging_cut are translated: see MLM / CKKW-L merging)
+        'highestmult',
         'ktscheme', 'alpsfact', 'chcluster', 'pdfwgt', 'asrwgtflavor',
-        'clusinfo', 'pdgs_for_merging_cut',
+        'clusinfo',
         # bias
         'bias_module', 'bias_parameters',
         # unsupported cuts: needs the opposite-hemisphere condition on the two
@@ -8927,10 +10587,19 @@ class RunCardMG7(RunCard):
         return None
 
     @classmethod
-    def _resolve_pdf(cls, lo, dropped):
+    def _resolve_pdf(cls, lo, dropped, dressed=False):
         """Map the LO pdlabel/lhaid to an LHAPDF set name per beam, (pdf1,
         pdf2), None keeping the MG7 default of that beam. pdlabel1/pdlabel2
-        are only read when they differ: pdlabel holds the common value."""
+        are only read when they differ: pdlabel holds the common value.
+
+        ``dressed`` says the beams select a dressed-lepton density, in which
+        case the label is one of Source/PDF/lep_densities and there is nothing
+        to map: from_LO has already carried the density (or reported it gone),
+        and mg7 uses no PDF at all for such a run."""
+        if dressed:
+            # not "unknown label, keeping the mg7 default": the label is known,
+            # and no default is kept
+            return None, None
         lhaid = lo['lhaid'] if 'lhaid' in lo else None
         labels = [str(lo['pdlabel%d' % i]).lower() if 'pdlabel%d' % i in lo else ''
                   for i in (1, 2)]
@@ -8964,27 +10633,84 @@ class RunCardMG7(RunCard):
         # --- beams ---
         lpps = [lo['lpp1'], lo['lpp2']]
         is_lep = lambda l: isinstance(l, int) and abs(l) in (3, 4)
+        is_had = lambda l: isinstance(l, int) and abs(l) == 1
+        dressed = [i for i, l in ((1, lpps[0]), (2, lpps[1])) if is_lep(l)]
+        # carry the density across when the label names one we ship
+        density = ''
+        if dressed:
+            label = str(lo['pdlabel']) if 'pdlabel' in lo else ''
+            if label in sum(RunCardLO.allowed_lep_densities.values(), []):
+                density = label
+                mg7.set('beam.lepton_density', density)
         # lpp 0 = fixed-energy beam with no PDF, typically a lepton collider
         mg7.set('beam.leptonic',
                 all(l == 0 for l in lpps) or any(is_lep(l) for l in lpps))
+        # gamma-UPC: |lpp| = 2 on both beams with a gamma-UPC pdlabel (the
+        # PDLabelBlock makes it the same on both)
+        upc_keys = set()
+        # pdlabel1/2 only follow pdlabel once the LO card is checked
+        upc_label = ''
+        for name in ('pdlabel1', 'pdlabel'):
+            if name in lo and is_upc_label(str(lo[name])):
+                upc_label = str(lo[name])
+                break
+        if all(isinstance(l, int) and abs(l) == 2 for l in lpps) and \
+                is_upc_label(upc_label):
+            mg7.set('beam.upc_flux', upc_label)
+            for i in (1, 2):
+                for name in ('nb_proton%d' % i, 'nb_neutron%d' % i):
+                    if name in lo:
+                        mg7.set('beam.' + name, lo[name])
+                        upc_keys.add(name)
+            # the ion masses only enter madevent's LHE header
+            upc_keys.update(('mass_ion1', 'mass_ion2'))
         for i, lpp in ((1, lpps[0]), (2, lpps[1])):
+            if upc_keys:
+                continue
             if isinstance(lpp, int) and abs(lpp) not in (0, 1, 3, 4):
                 dropped.append('lpp%d=%s (beam type not representable in mg7)' % (i, lpp))
+            elif is_lep(lpp):
+                # Tested before the sign check below, which would otherwise
+                # call lpp=-3 an antiparticle-PDF question. It is not: mg7 has
+                # no dressed-lepton density at all, and beam.leptonic means
+                # "no parton luminosity", so the ISR -- and the beamstrahlung
+                # that the collider-specific sets fold in -- is simply absent
+                # from the generated events. Saying nothing here (the previous
+                # behaviour for lpp=+3) reports a clean conversion for a run
+                # whose physics has changed.
+                if density:
+                    # the density carries over; only the beam-type sign and
+                    # the flavour (electron vs muon) are not representable
+                    if abs(lpp) == 4:
+                        dropped.append(
+                            'lpp%d=%s (muon beam: the dressed-lepton densities '
+                            'are fitted for electrons)' % (i, lpp))
+                else:
+                    dropped.append(
+                        'lpp%d=%s (dressed-lepton beam: no density named %s in '
+                        'Source/PDF/lep_densities, so the beam becomes '
+                        'monochromatic)' % (i, lpp, lo['pdlabel']))
             elif isinstance(lpp, int) and lpp < 0:
                 dropped.append('lpp%d=%s (antiparticle beam: mg7 keeps the particle PDF)' % (i, lpp))
             elif lpp == 0:
                 dropped.append('lpp%d=0 (no-PDF fixed-energy beam: check beam.leptonic/beam.pdf1/beam.pdf2)' % i)
+        if dressed and any(is_had(l) for l in lpps):
+            # beam.leptonic is a single flag for both beams, so one dressed
+            # lepton beam also switches off the other beam's PDF.
+            dropped.append(
+                'lpp1=%s, lpp2=%s (lepton-hadron beams: beam.leptonic is a '
+                'single flag, so the hadron PDF is dropped too)' % tuple(lpps))
 
         # --- scales ---
         if 'fixed_fac_scale' in lo:
-            mg7.set('beam.fixed_fact_scale', lo['fixed_fac_scale'])
+            mg7.set('scale.fixed_fact_scale', lo['fixed_fac_scale'])
         if lo['fixed_fac_scale1'] != lo['fixed_fac_scale2']:
             dropped.append('fixed_fac_scale1/2 differ (mg7 has a single factorization flag)')
         dyn = lo['dynamical_scale_choice']
         if isinstance(dyn, list):
             dyn = dyn[0]
         if dyn in cls._LO_DYNSCALE_MAP:
-            mg7.set('beam.dynamical_scale_choice', cls._LO_DYNSCALE_MAP[dyn])
+            mg7.set('scale.dynamical_scale_choice', cls._LO_DYNSCALE_MAP[dyn])
         elif dyn not in (-1, 10) and nondefault('dynamical_scale_choice'):
             dropped.append('dynamical_scale_choice=%s (no mg7 equivalent)' % dyn)
 
@@ -8995,14 +10721,22 @@ class RunCardMG7(RunCard):
         # "madevent". mg7 has no MLM with a closed-form scale choice: the
         # clustering scales are used whatever dynamical_scale_choice said.
         ickkw = int(lo['ickkw']) if 'ickkw' in lo else 0
+        # unsupported LO names transferred all the same in this context
+        transferred = set(upc_keys)
         if ickkw == 1:
             xqcut = float(lo['xqcut']) if 'xqcut' in lo else 0.
             if xqcut > 0:
-                mg7.set('beam.dynamical_scale_choice', 'mlm')
-                mg7.set('beam.scale_scheme', 'madevent')
-                mg7.set('phasespace.xqcut', xqcut)
+                # the clustering as madevent does it, as "set mlm madevent",
+                # with madevent's switch for the pdf reweighting
+                mg7.set_mlm_mode('madevent')
+                if 'pdfwgt' in lo:
+                    mg7.set('beam.pdf_reweighting', bool(lo['pdfwgt']))
+                    transferred.add('pdfwgt')
+                mg7.set('merging.xqcut', xqcut)
+                if 'mlm_shower_start' in lo:
+                    mg7.set('beam.mlm_shower_start', lo['mlm_shower_start'])
                 if 'auto_ptj_mjj' in lo:
-                    mg7.set('phasespace.auto_ptj_mjj', bool(lo['auto_ptj_mjj']))
+                    mg7.set('merging.auto_ptj_mjj', bool(lo['auto_ptj_mjj']))
                 if dyn != -1:
                     dropped.append('dynamical_scale_choice=%s with ickkw=1 '
                                    '(mg7 uses the MLM clustering scales)' % dyn)
@@ -9012,6 +10746,34 @@ class RunCardMG7(RunCard):
         elif nondefault('xqcut'):
             dropped.append('xqcut=%s without ickkw=1 (no MLM merging)'
                            % lo['xqcut'])
+
+        # --- CKKW-L merging ---
+        # madevent's ickkw = 0 with a ktdurham or ptlund cut; its default
+        # dynamical_scale_choice -1 is then mg7's "ckkwl" clustering scale.
+        ktdurham = float(lo['ktdurham']) if 'ktdurham' in lo else -1.
+        ptlund = float(lo['ptlund']) if 'ptlund' in lo else -1.
+        # madevent disables them with -1, mg7 with 0
+        mg7.set('merging.ktdurham', max(ktdurham, 0.))
+        mg7.set('merging.ptlund', max(ptlund, 0.))
+        if (ktdurham > 0 or ptlund > 0) and ickkw == 1:
+            dropped.append('ktdurham/ptlund with ickkw=1 (CKKW-L and MLM '
+                           'merging can not be combined)')
+            mg7.set('merging.ktdurham', 0.)
+            mg7.set('merging.ptlund', 0.)
+        elif ktdurham > 0 or ptlund > 0:
+            if 'pdgs_for_merging_cut' in lo:
+                mg7.set('merging.merging_pdgs',
+                        [int(pdg) for pdg in lo['pdgs_for_merging_cut']])
+            # madevent does not cluster for fixed scales (reweight.f), mg7's
+            # "ckkwl" ignores them: keep a closed-form choice then
+            fixed = [bool(lo[key]) for key in ('fixed_ren_scale', 'fixed_fac_scale')
+                     if key in lo]
+            if dyn == -1 and not (fixed and all(fixed)):
+                mg7.set('scale.dynamical_scale_choice', 'ckkwl')
+                if any(fixed):
+                    dropped.append('fixed_ren_scale/fixed_fac_scale with a '
+                                   'CKKW-L cut (mg7 uses the ckkwl clustering '
+                                   'scale for both)')
 
         # --- SDE strategy ---
         sde = lo['SDE_strategy'] if 'SDE_strategy' in lo else 1
@@ -9030,10 +10792,14 @@ class RunCardMG7(RunCard):
         # particle's rest frame -- [1] in mg7 -- but nothing in the run_card
         # says whether the process is a decay.
         if 'me_frame' in lo:
-            mg7.set('run.me_frame', list(lo['me_frame']) or [1, 2])
+            mg7.set('beam.me_frame', list(lo['me_frame']) or [1, 2])
 
         # --- PDF ---
-        for beam, pdf_name in zip((1, 2), cls._resolve_pdf(lo, dropped)):
+        # a gamma-UPC label, like a dressed-lepton one, is no PDF set: it was
+        # carried as beam.upc_flux above
+        pdf_names = cls._resolve_pdf(lo, dropped,
+                                     dressed=bool(dressed) or bool(upc_keys))
+        for beam, pdf_name in zip((1, 2), pdf_names):
             if pdf_name:
                 mg7.set('beam.pdf%d' % beam, pdf_name)
 
@@ -9041,7 +10807,7 @@ class RunCardMG7(RunCard):
         if 'maxjetflavor' in lo:
             mg7.dynamic_sections['multiparticles']['jet'] = \
                 cls._lo_jet_group(int(lo['maxjetflavor']))
-            mg7.set('beam.max_jet_flavor', int(lo['maxjetflavor']))
+            mg7.set('cuts.max_jet_flavor', int(lo['maxjetflavor']))
 
         # --- cuts (rebuild from the LO card) ---
         cuts = collections.OrderedDict()
@@ -9089,7 +10855,7 @@ class RunCardMG7(RunCard):
 
         # --- report the non-default settings we could not transfer ---
         for name in sorted(cls._LO_UNSUPPORTED):
-            if not nondefault(name):
+            if name in transferred or not nondefault(name):
                 continue
             val = lo[name]
             # skip inactive cut sentinels (they impose no real constraint)
@@ -9113,17 +10879,46 @@ class MadLoopParam(ConfigFile):
     """
     
     _ID_reduction_tool_map = {1:'CutTools',
-                             2:'PJFry++',
+                             2:'PJFry++ (retired)',
                              3:'IREGI',
                              4:'Golem95',
                              5:'Samurai',
                              6:'Ninja',
-                             7:'COLLIER'}
+                             7:'COLLIER',
+                             8:'NinjaRS',
+                             9:'TIRust'}
+
+    @staticmethod
+    def _reject_retired_reduction(value):
+        """PJFry's retired backend ID must never silently select NinjaRS."""
+        if isinstance(value, (list, tuple)):
+            for backend in value:
+                MadLoopParam._reject_retired_reduction(backend)
+            return
+        retired = isinstance(value, numbers.Number) and value == 2
+        if isinstance(value, str):
+            # Check the same representation ConfigFile assigns: quoted values
+            # and an optional leading '=' are supported by the card editor.
+            value = ConfigFile.format_variable(value, str, name='MLReductionLib')
+            retired = any(re.fullmatch(r'\+?0*2', token.strip())
+                          for token in value.split('|'))
+        if retired:
+            raise MadGraph5Error(
+                "PJFry++ (MLReductionLib=2) has been retired. "
+                "Select NinjaRS with MLReductionLib=8 or Ninja with "
+                "MLReductionLib=6; reduction backend ID 2 is not an alias for 8.")
+
+    def __setitem__(self, name, value, change_userdefine=False, raiseerror=False):
+        if name.strip().lower() == 'mlreductionlib':
+            self._reject_retired_reduction(value)
+        return super(MadLoopParam, self).__setitem__(
+            name, value, change_userdefine=change_userdefine, raiseerror=raiseerror)
     
     def default_setup(self):
         """initialize the directory to the default value"""
         
         self.add_param("MLReductionLib", "6|7|1")
+        self.add_param("LoopPoleMode", -1, allowed=[-1, 0, 1, 2, 3])
         self.add_param("IREGIMODE", 2)
         self.add_param("IREGIRECY", True)
         self.add_param("CTModeRun", -1)
@@ -9145,6 +10940,11 @@ class MadLoopParam(ConfigFile):
         self.add_param("LoopInitStartOver", False)
         self.add_param("HelInitStartOver", False)
         self.add_param("UseQPIntegrandForNinja", True)        
+        self.add_param("UseQPIntegrandForNinjaRS", True)
+        self.add_param("UseQPIntegrandForTIRust", True)
+        self.add_param("TIRustComputeFinite", True)
+        self.add_param("TIRustGlobalCache", -1)
+        self.add_param("TIRustCacheMaxBytes", 268435456)
         self.add_param("UseQPIntegrandForCutTools", True)
         self.add_param("COLLIERMode", 1)
         self.add_param("COLLIERComputeUVpoles", True)
@@ -9154,6 +10954,23 @@ class MadLoopParam(ConfigFile):
         self.add_param("COLLIERGlobalCache",-1)
         self.add_param("COLLIERUseCacheForPoles",False)
         self.add_param("COLLIERUseInternalStabilityTest",True)
+
+    def validate_tirust(self, production=False):
+        """Reject incomplete amplitudes and invalid cache settings before writing."""
+        backends = [int(value) for value in str(self['MLReductionLib']).split('|') if value.strip()]
+        if 9 not in backends:
+            return
+        if self['TIRustGlobalCache'] < -1:
+            raise MadGraph5Error('TIRustGlobalCache must be -1, 0 or a positive integer.')
+        if not 0 <= self['TIRustCacheMaxBytes'] <= 9223372036854775807:
+            raise MadGraph5Error('TIRustCacheMaxBytes must be between 0 and 9223372036854775807 bytes.')
+        if not self['TIRustComputeFinite']:
+            if self['LoopPoleMode'] == 3:
+                raise MadGraph5Error('TIRust poles-only mode requires UV and/or IR poles.')
+            if backends != [9]:
+                raise MadGraph5Error('TIRust poles-only mode requires MLReductionLib=9 without fallback backends.')
+            if production:
+                raise MadGraph5Error('TIRust poles-only mode is for diagnostics; production requires the finite amplitude.')
 
     def read(self, finput):
         """Read the input file, this can be a path to a file, 
@@ -9178,7 +10995,11 @@ class MadLoopParam(ConfigFile):
         
     
     def write(self, outputpath, template=None,commentdefault=False):
-        
+        # dict.update/copy can bypass __setitem__; validate again before any
+        # output is written, so programmatic card construction cannot emit 2.
+        self._reject_retired_reduction(self['MLReductionLib'])
+        self.validate_tirust()
+
         if not template:
             if not MADEVENT:
                 template = pjoin(MG5DIR, 'Template', 'loop_material', 'StandAlone', 

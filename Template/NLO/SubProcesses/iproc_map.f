@@ -8,6 +8,7 @@ c absolute value).
       include 'nFKSconfigs.inc'
       include 'run.inc'
       include 'orders.inc'
+      include 'fks_info.inc'
       INTEGER              IPROC
       DOUBLE PRECISION PD(0:MAXPROC)
       COMMON /SUBPROC/ PD, IPROC
@@ -21,7 +22,8 @@ c absolute value).
       integer fks_j_from_i(nexternal,0:nexternal)
      &     ,particle_type(nexternal),pdg_type(nexternal)
       common /c_fks_inc/fks_j_from_i,particle_type,pdg_type
-      double precision dummy,dlum
+      double precision dummy,dlum,dlum_vec
+      external dlum,dlum_vec
       integer maxproc_found_first,i,j,ii,jj,k,kk
       integer id_current(nexternal,maxproc),id_first(nexternal,maxproc)
      $     ,nequal,equal_to(maxproc,fks_configs)
@@ -34,6 +36,38 @@ c     This is the common block that this subroutine fills
      $     ,etoi(maxproc,fks_configs),maxproc_found
       common/cproc_combination/iproc_save,eto,etoi,maxproc_found
 cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+
+c A grouped FKS directory is already one physical flavour class and owns
+c exactly one local IPROC. The event-generation process map combines only
+c directories with the same physical underlying-Born class, so its local
+c IPROC map is the identity. Keep the legacy all-directory comparison below
+c for ordinary output, where every directory carries all subprocess rows.
+      if (HAS_PHYSICAL_FKS_CLASSES) then
+         maxproc_found=1
+         do i=1,fks_configs
+            iproc_save(i)=0
+            do j=1,maxproc
+               eto(j,i)=0
+               etoi(j,i)=0
+            enddo
+         enddo
+         do nFKSprocess=1,fks_configs
+            call fks_inc_chooser()
+            call leshouche_inc_chooser()
+            xbk(1)=0.5d0
+            xbk(2)=0.5d0
+            dummy=dlum()
+            if (iproc.ne.1) then
+               write (*,*) 'Physical FKS class must own one IPROC',
+     $              nFKSprocess,iproc
+               stop 1
+            endif
+            iproc_save(nFKSprocess)=1
+            eto(1,nFKSprocess)=1
+            etoi(1,nFKSprocess)=1
+         enddo
+         return
+      endif
       
       !MZ safety stop
       if (split_type(QCD_pos).and.split_type(QED_pos)) then
@@ -47,10 +81,11 @@ cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
 c Set Bjorken x's to some random value before calling the dlum() function
          xbk(1)=0.5d0
          xbk(2)=0.5d0
-         dummy=dlum()
+         dummy=dlum_vec(nFKSprocess)
 c 1. First map the IPROC's for this nFKSprocess to the underlying Born
 c to get the unique IPROC's
          iproc_save(nFKSprocess)=iproc
+         if(nFKSprocess.gt.fks_integrated)cycle
          do j=1,iproc
             do i=1,nexternal-1
                if (i.eq.min(j_fks,i_fks)) then
@@ -82,6 +117,7 @@ c equal_to() that maps the IPROC to the set of unique IPROCs
                equal_to(j,nFKSprocess)=1
                equal_to_inverse(1,nFKSprocess)=j
             elseif (j.gt.1) then
+               nequal=0
                do jj=1,maxproc_found
                   nequal=0
                   do ii=1,nexternal-1
@@ -195,9 +231,12 @@ c Print the map to the screen
             write (*,'(i4)', advance="no") etoi(j,nFKSprocess)
          enddo
          write (*,'(a)') ''
-         if (nFKSprocess.eq.fks_configs) 
+         if (nFKSprocess.eq.fks_integrated)
      &        write (*,*) '================================'
       enddo
+      nFKSprocess=1
+      call fks_inc_chooser()
+      call leshouche_inc_chooser()
       return
       end
 
@@ -213,12 +252,11 @@ c Print the map to the screen
       include 'nFKSconfigs.inc'
       include 'nexternal.inc'
       include 'genps.inc'
-      include "leshouche_decl.inc"
       include "reweight_pineappl.inc"
       include "pineappl_common.inc"
 *
       character*200 buffer
-      integer procnum,i,l,j,ll,found_a,found_m
+      integer i,l,j,ll,found_a,found_m
       logical found_appl(mxpdflumi),found_mg(maxproc)
       integer  nmatch_total
 
@@ -347,7 +385,7 @@ c Print the map to the screen
          if(flav_map_debug) then
             write(6,*) " "
             write(6,*) " nFKSprocess  = ",nFKSprocess 
-            write(6,*) " maxproc_used = ",maxproc_used
+            write(6,*) " maxproc = ",maxproc
             write(6,*) " niprocs      = ",niprocs
             do l=1,niprocs
                write(6,*) l,IDUP(1,l),IDUP(2,l)

@@ -62,7 +62,74 @@ CF2PY intent(in) :: value
       implicit none
       call coup()
       call printout()
-      return 
+      return
+      end
+
+C     setup of the running of the model parameters (running.py), as in
+C     the tree-level f2py_splitter.py: the run_card the events were
+C     generated with, set by the reweighting
+      subroutine f77_set_fixed_extra_scale(new_value)
+      implicit none
+      logical new_value
+      logical fixed_extra_scale
+      integer maxjetflavor
+      double precision mue_over_ref, mue_ref_fixed
+      common/model_setup_running/maxjetflavor,fixed_extra_scale,mue_over_ref,mue_ref_fixed
+      fixed_extra_scale = new_value
+      return
+      end
+
+      subroutine f77_set_mue_over_ref(new_value)
+      implicit none
+      double precision new_value
+      logical fixed_extra_scale
+      integer maxjetflavor
+      double precision mue_over_ref, mue_ref_fixed
+      common/model_setup_running/maxjetflavor,fixed_extra_scale,mue_over_ref,mue_ref_fixed
+      mue_over_ref = new_value
+      return
+      end
+
+      subroutine f77_set_mue_ref_fixed(new_value)
+      implicit none
+      double precision new_value
+      logical fixed_extra_scale
+      integer maxjetflavor
+      double precision mue_over_ref, mue_ref_fixed
+      common/model_setup_running/maxjetflavor,fixed_extra_scale,mue_over_ref,mue_ref_fixed
+      mue_ref_fixed = new_value
+      return
+      end
+
+      subroutine f77_set_maxjetflavor(new_value)
+      implicit none
+      integer new_value
+      logical fixed_extra_scale
+      integer maxjetflavor
+      double precision mue_over_ref, mue_ref_fixed
+      common/model_setup_running/maxjetflavor,fixed_extra_scale,mue_over_ref,mue_ref_fixed
+      maxjetflavor = new_value
+      return
+      end
+
+      subroutine f77_set_asmz(new_value)
+      implicit none
+      double precision new_value
+      integer nloop
+      double precision asmz
+      common/a_block/asmz,nloop
+      asmz = new_value
+      return
+      end
+
+      subroutine f77_set_nloop(new_value)
+      implicit none
+      integer new_value
+      integer nloop
+      double precision asmz
+      common/a_block/asmz,nloop
+      nloop = new_value
+      return
       end
  
  
@@ -132,32 +199,35 @@ C
 C     CONSTANT
 C     
       DOUBLE PRECISION    EPSILON
-      PARAMETER (EPSILON=1D-10)
+      PARAMETER (EPSILON=1D-6)
 C     
 C     ARGUMENT
 C     
-      REAL*8 P(0:3, *)
-      REAL*8 PROT(0:3, *)
+      DOUBLE PRECISION P(0:3, *)
+      DOUBLE PRECISION PROT(0:3, *)
       DOUBLE PRECISION THETA, PHI
       INTEGER I, NEXTERNAL
+      DOUBLE PRECISION PNORM
 
       DO I= 1, NEXTERNAL
         PROT(0, I) = P(0, I)
+        PNORM = DSQRT(P(1, I)**2 + P(2, I)**2 + P(3, I)**2)
+        IF (PNORM.EQ.0D0) PNORM = 1D0
 
         PROT(1, I) = -DSIN(PHI)*P(1, I) + DCOS(PHI)*P(2, I)  !p_n
-        IF (ABS(PROT(1, I)/PROT(0, I)) < EPSILON) THEN
+        IF (ABS(PROT(1, I))/PNORM < EPSILON) THEN
           PROT(1, I) = 0D0
         ENDIF
 
         PROT(2, I) = -DCOS(PHI)*DCOS(THETA)*P(1, I) - DSIN(PHI)*  ! p_r
      & DCOS(THETA)*P(2, I) + DSIN(THETA)*P(3, I)
-        IF (ABS(PROT(2, I)/PROT(0, I)) < EPSILON) THEN
+        IF (ABS(PROT(2, I))/PNORM < EPSILON) THEN
           PROT(2, I) = 0D0
         ENDIF
 
         PROT(3, I) = DCOS(PHI)*DSIN(THETA)*P(1, I) + DSIN(PHI)*
      & DSIN(THETA)*P(2, I) + DCOS(THETA)*P(3, I) !p_k
-        IF (ABS(PROT(3, I)/PROT(0, I)) < EPSILON) THEN
+        IF (ABS(PROT(3, I))/PNORM < EPSILON) THEN
           PROT(3, I) = 0D0
         ENDIF
       ENDDO
@@ -178,11 +248,11 @@ C
 C     CONSTANT
 C     
       DOUBLE PRECISION    EPSILON
-      PARAMETER (EPSILON=1D-10)
+      PARAMETER (EPSILON=1D-6)
 C     
 C     ARGUMENT
 C     
-      REAL*8 PREF(0:3)
+      DOUBLE PRECISION PREF(0:3)
       DOUBLE PRECISION THETA, PHI
 
 C     The angles phi and theta are calculated such that after rotation, 

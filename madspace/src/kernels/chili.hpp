@@ -21,7 +21,7 @@ KERNELSPEC void kernel_chili_forward(
     FVal<T> det_tmp(1.);
     FVal<T> _e_cm(e_cm);
     auto e_cm2 = _e_cm * _e_cm;
-    auto pt_max = _e_cm / 2; // generally too large, that's why we get x1x2 > 1 and NaNs
+    auto pt_max = _e_cm / 2; // loose bound; points with x1 or x2 >= 1 get zero weight
     auto pt2_max = pt_max * pt_max;
     auto n_out = m_out.size();
     for (std::size_t i = 0; i < n_out - 1; ++i) {
@@ -185,7 +185,7 @@ KERNELSPEC void kernel_chili_inverse(
         auto det_pt = where(has_pt_cut, det_pt_withcut, det_pt_nocut);
 
         // ---- invert phi
-        // forward: phi = 2π r_phi + atan2(py_sum, px_sum)
+        // forward: phi = 2 pi r_phi + atan2(py_sum, px_sum)
         if (i == 0) {
             auto phi = atan2(py, px);
             phi = where(phi < 0, phi + 2. * PI, phi);
@@ -201,11 +201,13 @@ KERNELSPEC void kernel_chili_inverse(
             r[2 * n_out - 1 + i] = r_phi;
         }
 
-        // ---- compute y from momentum (same rapidity used forward)
-        // wrong if pt is wrong, so fix pt first
-        auto y = 0.5 * log((E + pz) / (E - pz));
+        // ---- compute y from momentum (same rapidity used forward), from
+        // E + |pz| = m_T e^|y| with the given mass, as E - |pz| cancels for a
+        // particle along the beam
         auto mt2 = pt2 + m_out_i * m_out_i;
         auto mt = sqrt(mt2);
+        auto y_abs = log((E + fabs(pz)) / mt);
+        auto y = where(pz < 0., -y_abs, y_abs);
         auto y_max_calc = log(sqrt(e_cm2 / 4. / mt2) + sqrt(e_cm2 / 4. / mt2 - 1.0));
         y_max_calc = min(y_max_i, y_max_calc);
 
@@ -243,8 +245,9 @@ KERNELSPEC void kernel_chili_inverse(
     auto dely = y_max_calc - y_min_calc;
     det_tmp = det_tmp * (e_cm2 / dely);
 
-    // invert yn from last momentum
-    auto yn = 0.5 * log((E_n + pz_n) / (E_n - pz_n));
+    // invert yn from last momentum, with its transverse mass qt as above
+    auto yn_abs = log((E_n + fabs(pz_n)) / qt);
+    auto yn = where(pz_n < 0., -yn_abs, yn_abs);
     auto r_y = (yn - y_min_calc) / dely;
     r[2 * n_out - 2] = r_y;
 

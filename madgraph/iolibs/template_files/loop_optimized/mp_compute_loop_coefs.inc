@@ -103,6 +103,12 @@ C
 	  include 'mp_coupl_same_name.inc'
 
 	  include 'MadLoopParams.inc'
+## if(UseDensity) {
+C Density mode: .TRUE. while a rotated copy of the PS point is evaluated
+C (set in SLOOPMATRIX); its amplitudes are not stored in JAMPL_ALL.
+      LOGICAL PS_ROTATED
+      COMMON/%(proc_prefix)sDENSITY_PS_ROTATED/PS_ROTATED
+## }
 
 	  LOGICAL CHECKPHASE, HELDOUBLECHECKED
       common/%(proc_prefix)sINIT/CHECKPHASE, HELDOUBLECHECKED
@@ -210,7 +216,7 @@ C BEGIN CODE
 C ----------
 
 C Decide whether to really compute the integrand in quadruple precision or to fake it and copy the double precision computation in the quadruple precision variables.
-COMPUTE_INTEGRAND_IN_QP = ((MLREDUCTIONLIB(LIBINDEX).eq.6.AND.UseQPIntegrandForNinja) .OR. (MLREDUCTIONLIB(LIBINDEX).eq.1.AND.UseQPIntegrandForCutTools))
+COMPUTE_INTEGRAND_IN_QP = ((MLREDUCTIONLIB(LIBINDEX).eq.6.AND.UseQPIntegrandForNinja) .OR. (MLREDUCTIONLIB(LIBINDEX).eq.1.AND.UseQPIntegrandForCutTools) .OR. (MLREDUCTIONLIB(LIBINDEX).eq.8.AND.UseQPIntegrandForNinjaRS) .OR. (MLREDUCTIONLIB(LIBINDEX).eq.9.AND.UseQPIntegrandForTIRust))
 
 C To be on the safe side, we always update the MP params here.
 C It can be redundant as this routine can be called a couple of times for the same PS point during the stability checks.
@@ -344,6 +350,21 @@ C  Handle the possible requirement of specific polarizations
   ELSE
     HEL_MULT=1
   ENDIF
+
+## if(not LoopInduced) {
+  DO I=1,NBORNAMPS
+    AMP(I)=(ZERO,ZERO)
+    DP_AMP(I)=(0.0d0,0.0d0)
+  ENDDO
+## }
+## if(not AmplitudeReduction) {
+  DO K=1,3
+    DO I=1,NCTAMPS
+      AMPL(K,I)=(ZERO,ZERO)
+      DP_AMPL(K,I)=(0.0d0,0.0d0)
+    ENDDO
+  ENDDO
+## }
 
 ## if(AmplitudeReduction){
   CTCALL_REQ_SO_DONE=.FALSE.
@@ -625,7 +646,12 @@ IF (((.NOT.DIRECT_ME_COMPUTATION).AND.ME_COMPUTATION_FROM_JAMP).OR.((H.EQ.USERHE
 C The cumulative quantities must only be computed if that helicity contributes according to user request (second argument of the subroutine below).
   CALL %(proc_prefix)sCOMPUTE_COLOR_FLOWS(HEL_MULT)  
 ## if(UseDensity) {
-  IF (STORE_DENSITY_JAMPS) CALL %(proc_prefix)sSTORE_JAMP(H)
+C Density mode: store the quadruple precision amplitudes, which replace the
+C double precision ones when MadLoop rescues an unstable PS point (reference
+C evaluation of the unrotated PS point only, see SLOOPMATRIX)
+  IF (((HelicityFilterLevel.eq.0).OR.(HelicityFilterLevel.eq.1)).AND.STORE_DENSITY_JAMPS.AND.(.NOT.PS_ROTATED)) THEN
+    CALL %(proc_prefix)sSTORE_JAMP(H)
+  ENDIF
 ## }
   IF(ME_COMPUTATION_FROM_JAMP) THEN
     CALL %(proc_prefix)sCOMPUTE_RES_FROM_JAMP(BUFFRES,HEL_MULT)

@@ -2086,6 +2086,33 @@ class TestFKSCommon(unittest.TestCase):
             
         for leg, split, res in zip(legs_qed, splittings_qed, res_leglists_qed):
             self.assertEqual(res, fks_common.insert_legs(leglist_orig_qed, leg, split,pert='QED'))
+
+    def test_insert_legs_ignores_massless_merged_charge_in_mass_sort(self):
+        """QED insertion must not take abs() of a merged charge tuple."""
+
+        quark = fks_common.FKSLeg({
+            'id': 81, 'number': 2, 'state': False, 'color': 3,
+            'spin': 2, 'massless': True,
+            'charge': (-1. / 3., 2. / 3.),
+            'is_part': True, 'self_antipart': False})
+        legs = fks_common.FKSLegList([
+            quark,
+            fks_common.FKSLeg({
+                'id': 24, 'number': 3, 'state': True, 'color': 1,
+                'spin': 3, 'massless': False, 'charge': 1.,
+                'is_part': True, 'self_antipart': False}),
+            fks_common.FKSLeg({
+                'id': 81, 'number': 4, 'state': True, 'color': 3,
+                'spin': 2, 'massless': True,
+                'charge': (-1. / 3., 2. / 3.),
+                'is_part': True, 'self_antipart': False})])
+        split = [copy.deepcopy(quark), fks_common.FKSLeg({
+            'id': 22, 'state': True, 'color': 1, 'spin': 3,
+            'massless': True, 'charge': 0., 'is_part': True,
+            'self_antipart': True})]
+
+        result = fks_common.insert_legs(legs, quark, split, pert='QED')
+        self.assertEqual([leg['id'] for leg in result], [81, 24, 81, 22])
     
     
     def test_combine_ij(self):
@@ -2386,6 +2413,131 @@ class TestFKSCommon(unittest.TestCase):
             
         for leg, res in zip(leg_list, res_list):
             self.assertEqual(fks_common.to_fks_leg(leg, self.model), res)                                                                                            
+
+    def test_merged_fks_leg_keeps_and_resolves_physical_charge(self):
+        """A merged FKS leg must not silently replace its charge tuple with
+        zero or with one representative member's charge.
+
+        Structural FKS generation can carry the tuple, while every numerical
+        QED use must name the physical PDG whose scalar charge is required.
+        """
+        model = import_ufo.import_model(
+            'sm', options={'apply_flavor_grouping': True})
+        q = model.get_particle(81)
+        self.assertIsNotNone(q)
+
+        leg = fks_common.to_fks_leg(
+            MG.Leg({'id': 81, 'number': 1, 'state': False}), model)
+        self.assertIsInstance(leg.get('charge'), tuple)
+        self.assertEqual(set(round(charge * 3)
+                             for charge in leg.get('charge')), {-1, 2})
+        self.assertAlmostEqual(leg.get_charge_for_pdg(1, model), -1. / 3.)
+        self.assertAlmostEqual(leg.get_charge_for_pdg(2, model), 2. / 3.)
+
+        antileg = fks_common.to_fks_leg(
+            MG.Leg({'id': -81, 'number': 2, 'state': False}), model)
+        self.assertEqual(set(round(charge * 3)
+                             for charge in antileg.get('charge')), {1, -2})
+        self.assertAlmostEqual(
+            antileg.get_charge_for_pdg(-1, model), 1. / 3.)
+        self.assertAlmostEqual(
+            antileg.get_charge_for_pdg(-2, model), -2. / 3.)
+
+        born_legs = fks_common.to_fks_legs(MG.LegList([
+            MG.Leg({'id': 81, 'number': 1, 'state': False}),
+            MG.Leg({'id': -81, 'number': 2, 'state': False}),
+            MG.Leg({'id': 24, 'number': 3, 'state': True}),
+            MG.Leg({'id': -24, 'number': 4, 'state': True}),
+        ]), model)
+        for born_leg in born_legs[:2]:
+            qed_splittings = fks_common.find_splittings(
+                born_leg, model, {}, pert='QED')
+            self.assertTrue(qed_splittings)
+            for splitting in qed_splittings:
+                real_legs = fks_common.insert_legs(
+                    born_legs, born_leg, splitting, pert='QED')
+                self.assertEqual(len(real_legs), len(born_legs) + 1)
+
+        self.assertRaises(fks_common.FKSProcessError,
+                          leg.get_charge_for_pdg, 5, model)
+        self.assertRaises(fks_common.FKSProcessError,
+                          antileg.get_charge_for_pdg, 2, model)
+
+    def test_map_physical_real_to_underlying_born_pdgs(self):
+        """Initial- and final-state FKS mappings are reconstructed from
+        physical real rows without leaking merged pseudo-PDGs.
+        """
+        model = import_ufo.import_model(
+            'sm', options={'apply_flavor_grouping': True})
+
+        initial_info = {
+            'i': 5, 'j': 1, 'ij': 1, 'ij_id': 81,
+            'underlying_born': [[81, -81, 24, -24]],
+        }
+        self.assertEqual(
+            fks_common.map_real_to_born_pdgs(
+                [21, -2, 24, -24, -2], initial_info, model),
+            [2, -2, 24, -24])
+        self.assertEqual(
+            fks_common.map_real_to_born_pdgs(
+                [2, -2, 24, -24, 21], initial_info, model),
+            [2, -2, 24, -24])
+
+        final_info = {
+            'i': 5, 'j': 3, 'ij': 3, 'ij_id': 81,
+            'underlying_born': [[2, -2, 81, -24]],
+        }
+        self.assertEqual(
+            fks_common.map_real_to_born_pdgs(
+                [2, -2, 4, -24, 21], final_info, model),
+            [2, -2, 4, -24])
+
+        gluon_mother_info = {
+            'i': 5, 'j': 4, 'ij': 4, 'ij_id': 21,
+            'underlying_born': [[2, -2, 24, 21]],
+        }
+        self.assertEqual(
+            fks_common.map_real_to_born_pdgs(
+                [2, -2, 24, 3, -3], gluon_mother_info, model),
+            [2, -2, 24, 21])
+
+        # Extra counterterms can replace the primary mother by another one
+        # while retaining the same real daughters (e.g. g/a -> q q~).
+        alternate_mother_info = copy.deepcopy(gluon_mother_info)
+        alternate_mother_info['underlying_born'].append(
+            [2, -2, 24, 22])
+        self.assertEqual(
+            fks_common.map_real_to_born_pdgs(
+                [2, -2, 24, 3, -3], alternate_mother_info, model,
+                underlying_index=1),
+            [2, -2, 24, 22])
+
+        self.assertRaises(
+            fks_common.FKSFlavorNotInTopology,
+            fks_common.map_real_to_born_pdgs,
+            [21, -5, 24, -24, -5], initial_info, model)
+
+        # Ordinary topology non-membership is distinguishable from malformed
+        # metadata so grouped-map construction cannot silently drop channels
+        # when its FKS indices or underlying-Born data are corrupt.
+        wrong_topology_info = copy.deepcopy(initial_info)
+        wrong_topology_info['underlying_born'] = [
+            [81, 81, 24, -24]]
+        self.assertRaises(
+            fks_common.FKSFlavorNotInTopology,
+            fks_common.map_real_to_born_pdgs,
+            [21, -2, 24, -24, -2], wrong_topology_info, model)
+
+        malformed_info = copy.deepcopy(initial_info)
+        del malformed_info['ij']
+        try:
+            fks_common.map_real_to_born_pdgs(
+                [21, -2, 24, -24, -2], malformed_info, model)
+        except fks_common.FKSProcessError as error:
+            self.assertNotIsInstance(
+                error, fks_common.FKSFlavorNotInTopology)
+        else:
+            self.fail('Malformed FKS metadata did not raise FKSProcessError')
 
     def test_find_color_links(self): 
         """tests if all the correct color links are found for a given born process"""
@@ -2694,6 +2846,44 @@ class TestFKSCommon(unittest.TestCase):
                       if a != b and m in (a, b))
             self.assertAlmostEqual(tot, -4. / 3. * born, delta=1e-12 * born)
 
+
+    def test_colour_density_insertions(self):
+        """Exact insertions agree with the independent linked-basis expansion.
+
+        Include gluon insertions, crossed quarks, and massive self links (with
+        their factor of one half), using a basis with off-diagonal entries.
+        """
+        for ids in ((2, -2, 21, 21), (21, 21, 2, -2)):
+            legs = MG.LegList([MG.Leg(dict(id=pdg, number=i, state=i > 2))
+                               for i, pdg in enumerate(ids, 1)])
+            process = MG.Process(dict(legs=legs, model=self.model,
+                                      orders={'QCD': 2, 'QED': 0}))
+            born = helas_objects.HelasMatrixElement(diagram_generation.Amplitude(process))
+            basis = born['color_basis']
+            fkslegs = fks_common.to_fks_legs(legs, self.model)
+            if ids[0] == 21:
+                for leg in fkslegs[2:]:
+                    leg['massless'] = False
+            insertions = fks_common.find_color_links(fkslegs, symm=True)
+            unit_diagrams = []
+            for structure in sorted(basis):
+                string = color.ColorString()
+                string.from_immutable(structure)
+                unit_diagrams.append({(): string})
+            expanded = fks_common.insert_color_links(basis, unit_diagrams, insertions)
+            for insertion, legacy in zip(insertions, expanded):
+                with self.subTest(ids=ids, legs=legacy['link']):
+                    matrix = fks_common.born_color_insertion(basis, insertion)
+                    expected = {(i, j): [fractions.Fraction(0), fractions.Fraction(0)]
+                                for i in range(len(basis)) for j in range(len(basis))}
+                    for k, structure in enumerate(sorted(legacy['link_basis'])):
+                        for j, _, coefficient, imaginary, power, _ in legacy['link_basis'][structure]:
+                            coefficient *= fractions.Fraction(3)**power
+                            for i in range(len(basis)):
+                                real, imag = legacy['link_matrix'].col_matrix_fixed_Nc[i, k]
+                                expected[i, j][0] += coefficient*(imag if imaginary else real)
+                                expected[i, j][1] += coefficient*(-real if imaginary else imag)
+                    self.assertEqual(matrix, {key: tuple(value) for key, value in expected.items()})
 
     def test_legs_to_color_link_string(self):
         """tests if, given two fks legs, the color link between them is correctly 
@@ -3698,3 +3888,238 @@ class TestFKSDiagramTag(unittest.TestCase):
 
 
 
+
+
+class TestMeFrameCharacteristics(unittest.TestCase):
+    """fks_common.me_frame_characteristics: the default me_frame of the
+    NLO run_card (the massive final state when the initial state radiates,
+    else [1, 2]), what me_frame = [1, 2] means at NLO for a process, and
+    which legs may not enter a frame once real emission is computed (a jet,
+    or a beam that radiates; never the decaying particle of a decay). The
+    run_card resolves me_frame against these (RunCardNLO.get_me_frame_legs).
+    Each result is (cm_legs, unsafe_legs, default_legs)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.model = import_ufo.import_model('loop_sm')
+
+    partons = [1, 2, 3, 4, -1, -2, -3, -4, 21]
+
+    def proc(self, initial, final, nlo_mode='all',
+             couplings=('QCD',)):
+        """legs are (ids, polarisation) pairs, in the user's order"""
+        legs = MG.MultiLegList(
+            [MG.MultiLeg({'ids': ids, 'state': False, 'polarization': pol})
+             for ids, pol in initial] +
+            [MG.MultiLeg({'ids': ids, 'state': True, 'polarization': pol})
+             for ids, pol in final])
+        return MG.ProcessDefinition({'legs': legs, 'model': self.model,
+                                     'NLO_mode': nlo_mode,
+                                     'perturbation_couplings': list(couplings)})
+
+    def charac(self, *procs, splitting_types=('QCD',)):
+        return fks_common.me_frame_characteristics(
+            list(procs), splitting_types=splitting_types)
+
+    def test_initial_state_radiation_and_a_jet(self):
+        # p p > w+{0} j [QCD]: the Born final state contains a jet, so the
+        # partonic c.m. has no infrared-safe NLO version; the default is the
+        # W alone, its Collins-Soper frame
+        p = (self.partons, [])
+        self.assertEqual(self.charac(self.proc([p, p], [([24], [0]),
+                                                        (self.partons, [])])),
+                         ([3, 4], [1, 2, 4], [3]))
+        # p p > t{+} t~ j [QCD]: both tops, never the jet
+        self.assertEqual(self.charac(self.proc([p, p], [([6], [1]),
+                                                        ([-6], []),
+                                                        (self.partons, [])])),
+                         ([3, 4, 5], [1, 2, 5], [3, 4]))
+
+    def test_initial_state_radiation_colourless_final_state(self):
+        # p p > w+{0} w- [QCD]: the W W rest frame, also with a photon in p
+        for ids in (self.partons, self.partons + [22]):
+            p = (ids, [])
+            self.assertEqual(self.charac(self.proc([p, p], [([24], [0]),
+                                                            ([-24], [])])),
+                             ([3, 4], [1, 2], [3, 4]))
+
+    def test_a_leg_massless_somewhere_is_not_in_the_default(self):
+        p = (self.partons, [])
+        # 'define v = z a', p p > v{T} j [QCD]: the label is not massive
+        # for every particle, so no default (the same at LO)
+        self.assertEqual(self.charac(self.proc([p, p], [([23, 22], [1, -1]),
+                                                        (self.partons, [])])),
+                         ([3, 4], [1, 2, 4], []))
+        # p p > z{0} j [QCD] with p p > z{0} z [QCD]: not the jet
+        zj = self.proc([p, p], [([23], [0]), (self.partons, [])])
+        zz = self.proc([p, p], [([23], [0]), ([23], [])])
+        self.assertEqual(self.charac(zj, zz)[2], [3])
+
+    def test_no_initial_state_radiation(self):
+        # e+ e- > t{-1} t~ [QCD]: a massive coloured final state is safe
+        self.assertEqual(self.charac(self.proc([([-11], []), ([11], [])],
+                                               [([6], [-1]), ([-6], [])])),
+                         ([1, 2], [], []))
+        # e+ e- > t{-1} t~ j [QCD]: the jet is not
+        self.assertEqual(self.charac(self.proc([([-11], []), ([11], [])],
+                                               [([6], [-1]), ([-6], []),
+                                                (self.partons, [])])),
+                         ([1, 2], [5], []))
+        # what radiates is decided by the splittings FKS generates, not by
+        # perturbation_couplings, which the mixed expansion fills with
+        # ['QCD', 'QED'] for e+ e- > t t~ [QCD]: the beams stay safe ...
+        ee_tt = self.proc([([-11], []), ([11], [])], [([6], [-1]), ([-6], [])],
+                          couplings=('QCD', 'QED'))
+        self.assertEqual(self.charac(ee_tt), ([1, 2], [], []))
+        # ... unless QED splittings are generated: then they radiate
+        self.assertEqual(self.charac(ee_tt, splitting_types=('QCD', 'QED')),
+                         ([3, 4], [1, 2], [3, 4]))
+        # a a > w+{0} w- [QCD]: no coloured initial parton
+        self.assertEqual(self.charac(self.proc([([22], []), ([22], [])],
+                                               [([24], [0]), ([-24], [])])),
+                         ([1, 2], [], []))
+
+    def test_decay(self):
+        # t > w+{0} d [QCD]: the decaying particle, never split, so it may
+        # enter a frame although it is coloured; the d may not
+        self.assertEqual(self.charac(self.proc([([6], [])],
+                                               [([24], [0]), ([1], [])])),
+                         ([1], [3], []))
+
+    def test_frame_irrelevant(self):
+        p = (self.partons, [])
+        # unpolarised: Lorentz-invariant matrix elements
+        self.assertEqual(self.charac(self.proc([p, p], [([24], []),
+                                                        (self.partons, [])])),
+                         ([], [], []))
+        # a polarised massless particle: helicity is boost invariant
+        self.assertEqual(self.charac(self.proc([p, p], [([-11], [-1]),
+                                                        ([12], [])])),
+                         ([], [], []))
+
+    def test_no_real_emission(self):
+        # [LOonly=QCD]: the Born alone, so [1, 2] is its partonic c.m.; the
+        # default is the same as for [QCD], so that the multiplicities of a
+        # merged sample share one frame
+        p = (self.partons, [])
+        self.assertEqual(self.charac(self.proc([p, p], [([24], [0]),
+                                                        (self.partons, [])],
+                                               nlo_mode='LOonly')),
+                         ([1, 2], [], [3]))
+
+
+def _low_mem_square(x):
+    return x * x, os.getpid()
+
+
+def _low_mem_fail(x):
+    if x == 3:
+        raise fks_common.FKSProcessError('no correction for %d' % x)
+    return x
+
+
+class TestLowMemMap(unittest.TestCase):
+    """fks_common.low_mem_map, the processes of the
+    low_mem_multicore_nlo_generation mode: one process forked for each task,
+    the results in the order of the tasks, and an error (or the death of a
+    process) raised here, without waiting for ever"""
+
+    def setUp(self):
+        # a test which would wait for ever fails instead
+        import signal
+        def timeout(signum, frame):
+            raise AssertionError('low_mem_map did not return')
+        self.previous_alarm = signal.signal(signal.SIGALRM, timeout)
+        signal.alarm(120)
+
+    def tearDown(self):
+        import signal
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, self.previous_alarm)
+
+    def raised(self, error_type, *args):
+        """The error of type error_type which low_mem_map(*args) raises"""
+        try:
+            fks_common.low_mem_map(*args)
+        except error_type as error:
+            return error
+        self.fail('no %s raised' % error_type.__name__)
+
+    def test_results_in_order(self):
+        results = fks_common.low_mem_map(_low_mem_square, range(10), 3)
+        self.assertEqual([r[0] for r in results], [x * x for x in range(10)])
+        # each task in a process of its own (which exits after it)
+        pids = [r[1] for r in results]
+        self.assertEqual(len(set(pids)), 10)
+        self.assertNotIn(os.getpid(), pids)
+        self.assertEqual(fks_common.low_mem_map(_low_mem_square, [], -1), [])
+
+    def test_arguments_not_pickled(self):
+        # the function and its argument come with the fork: a lambda and an
+        # object which cannot be pickled
+        import threading
+        lock = threading.Lock()
+        self.assertEqual(fks_common.low_mem_map(
+                lambda arg: arg[1] * 2, [(lock, 1), (lock, 2)], 2), [2, 4])
+
+    def test_error(self):
+        error = self.raised(fks_common.FKSProcessError, _low_mem_fail, range(6), 2)
+        self.assertIn('no correction for 3', str(error))
+        # with the traceback of the process
+        self.assertIsInstance(error.__cause__, fks_common.RemoteTraceback)
+        self.assertIn('_low_mem_fail', str(error.__cause__))
+
+    def test_errors_which_cannot_be_returned(self):
+        # a result which cannot be pickled, and a SystemExit (which must not
+        # stop this process)
+        self.assertIn('pickle', str(self.raised(fks_common.FKSProcessError,
+                                                lambda x: (lambda: x), [1], 1)))
+        def exit(x):
+            sys.exit(x)
+        self.assertIn('SystemExit', str(self.raised(fks_common.FKSProcessError,
+                                                    exit, [5], 1)))
+
+    def test_dead_process(self):
+        # e.g. killed when out of memory: an error, at once
+        import signal
+        def die(x):
+            if x == 2:
+                os.kill(os.getpid(), signal.SIGKILL)
+            return x
+        self.assertIn('out of memory', str(self.raised(fks_common.FKSProcessError,
+                                                       die, range(4), 2)))
+
+    def test_ctrl_c(self):
+        # the processes ignore it (the KeyboardInterrupt of this one stops
+        # them), and so does this one while it forks them, then not anymore,
+        # also when the fork fails
+        import signal
+        import multiprocessing.context
+        from unittest import mock
+        handler = signal.getsignal(signal.SIGINT)
+        self.assertEqual(fks_common.low_mem_map(
+                lambda x: signal.getsignal(signal.SIGINT) == signal.SIG_IGN,
+                [1, 2], 2), [True, True])
+        self.assertIs(signal.getsignal(signal.SIGINT), handler)
+        with mock.patch.object(multiprocessing.context.ForkProcess, 'start',
+                               side_effect=OSError(11, 'Resource temporarily unavailable')):
+            self.assertRaises(OSError, fks_common.low_mem_map, abs, [1], 1)
+        self.assertIs(signal.getsignal(signal.SIGINT), handler)
+
+    def test_failed_fork_closes_the_pipe(self):
+        """both ends of the pipe of a process which could not be forked are
+        closed"""
+        import multiprocessing.context
+        from unittest import mock
+        pipes = []
+        pipe = multiprocessing.context.BaseContext.Pipe
+        def recorded_pipe(context, *args, **opts):
+            pipes.append(pipe(context, *args, **opts))
+            return pipes[-1]
+        with mock.patch.object(multiprocessing.context.BaseContext, 'Pipe',
+                               recorded_pipe), \
+             mock.patch.object(multiprocessing.context.ForkProcess, 'start',
+                               side_effect=OSError(11, 'Resource temporarily unavailable')):
+            self.assertRaises(OSError, fks_common.low_mem_map, abs, [1, 2], 2)
+        self.assertEqual(len(pipes), 1)
+        self.assertTrue(all(end.closed for end in pipes[0]))

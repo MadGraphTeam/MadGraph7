@@ -303,7 +303,7 @@ class ProbeEnvironmentTest(unittest.TestCase):
 
     def test_mg7(self):
         with open(os.path.join(self.dir, 'Cards', 'run_card.toml'), 'w') as f:
-            f.write('[run]\noutput_format = "lhe" # options\n')
+            f.write('[output]\noutput_format = "lhe" # options\n')
         madtrex = os.path.join(self.dir, 'mtx')
         os.makedirs(os.path.join(madtrex, 'madtrex'))
         found = rb.probe_environment(self.dir, {'mg5_path': '/mg5'},
@@ -336,6 +336,16 @@ class ProbeEnvironmentTest(unittest.TestCase):
 
 class ClassicOptionsTest(unittest.TestCase):
     """The classic option names come from reweight_interface."""
+
+    def test_sudakov_xi_selects_classic_and_is_applied(self):
+        from madgraph.interface.reweight_interface import ReweightInterface
+        decision = select("change sudakov_xi 1 1.5 3.0\n" + LAUNCH)
+        self.assertEqual(decision.backend, 'classic')
+        cmd = ReweightInterface.__new__(ReweightInterface)
+        cmd.exitted = True
+        cmd.sudakov_xi_scan = None
+        cmd.do_change('sudakov_xi 1 1.5 3.0')
+        self.assertEqual(cmd.sudakov_xi_scan, [1.0, 1.5, 3.0])
 
     def test_every_classic_option_is_classified(self):
         from madgraph.interface.reweight_interface import (REWEIGHT_CHANGE_OPTIONS,

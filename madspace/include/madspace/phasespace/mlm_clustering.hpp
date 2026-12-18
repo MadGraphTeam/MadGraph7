@@ -1,7 +1,11 @@
 #pragma once
 
+#include <algorithm>
+#include <functional>
+#include <memory>
 #include <unordered_map>
 
+#include "madspace/driver/context.hpp"
 #include "madspace/phasespace/base.hpp"
 #include "madspace/phasespace/topology.hpp"
 
@@ -87,11 +91,10 @@ enum class ClusteringHistory {
     // The smallest-measure history over the union of every diagram, with the
     // properties of each line taken from the first diagram that has it.
     all_diagrams = 0,
-    // Pick one diagram per event, with probability proportional to its
-    // single-diagram weight |A_i|^2, and cluster along that diagram alone: its
-    // own line flavours, vertices and merging jets. What an integration
-    // channel is to madevent's reclustering, without its first-event
-    // bookkeeping.
+    // Pick one diagram per event (see ClusteringDiagramWeight) and cluster
+    // along that diagram alone: its own line flavours, vertices and merging
+    // jets. What an integration channel is to madevent's reclustering,
+    // without its first-event bookkeeping.
     diagram = 1,
     // setclscales of Template/LO/SubProcesses/reweight.f: keep the history
     // over every diagram unless it calls a different number of legs merging
@@ -99,8 +102,73 @@ enum class ClusteringHistory {
     madevent = 2,
 };
 
+// How the per-diagram histories (diagram, madevent) pick the diagram of an
+// event. madevent reclusters along the diagram of the event's integration
+// channel, which its single-diagram enhancement draws with the weight of
+// sde_strategy: |A_i|^2 (1) or the propagator denominators (2).
+enum class ClusteringDiagramWeight {
+    // The single-diagram weight |A_i|^2, which only the matrix element knows:
+    // the integrand draws the diagram after a first evaluation and rescales
+    // it to the scales of that history (build_from_start_state). Needs one
+    // matrix element with Feynman diagrams.
+    amplitude = 0,
+    // The product over the diagram's propagators at the momenta of the event
+    // of (|p^2| + m^2) / ((p^2 - m^2)^2 + m^2 Gamma^2): the Breit-Wigner of the
+    // channel weight of sde_strategy = "denominators"
+    // (PropagatorChannelWeights) near a pole, one power of 1/|p^2| for a
+    // massless line (see draw_diagram in kernels/mlm.hpp). The clustering
+    // draws the diagram itself, before the matrix element, which then needs no
+    // diagram weights of any kind: the only choice for the planar diagrams of
+    // an [amplicol] colour flow.
+    propagator = 1,
+};
+
+// An internal line of a clustering diagram: the external legs on one side of it
+// as a bit mask, beam 1 (bit 0) never among them for a final-state line. A
+// t-channel line is listed twice, once from each beam.
+struct ClusteringLine {
+    int mask;
+    int pdg_id;
+    double mass;
+    double width;
+};
+
+// The diagrams one assignment of external flavours (and colour flow) of a
+// subprocess can be clustered along, given line by line.
+struct ClusteringClass {
+    std::vector<int> external_pdg_ids;
+    nested_vector2<ClusteringLine> diagrams;
+};
+
 class MLMClustering : public FunctionGenerator {
 public:
+    // The history over the diagrams of the class of each event's flavour,
+    // flavor_classes[flavour index]. A clustering_history other than
+    // all_diagrams picks one diagram of the class per event by its propagator
+    // denominators (ClusteringDiagramWeight::propagator): a class carries no
+    // single-diagram weights. The diagram_index output numbers the diagrams
+    // within a class.
+    MLMClustering(
+        std::vector<ClusteringClass> classes,
+        std::vector<me_int_t> flavor_classes,
+        std::vector<double> external_masses,
+        double cm_energy,
+        JetScaleScheme jet_scale_scheme = JetScaleScheme::production,
+        ScaleScheme scale_scheme = ScaleScheme::clustering_mean,
+        std::unordered_map<int, int> pdg_color_types = {},
+        double xqcut = 0,
+        double bw_cutoff = 15,
+        double jet_radius = 1.0,
+        bool hadronic = true,
+        int max_jet_flavor = 4,
+        PartonLineScheme parton_line_scheme = PartonLineScheme::goodjet,
+        AlphasScheme alphas_scheme = AlphasScheme::per_vertex,
+        bool pdf_reweighting = true,
+        ClusteringMeasure clustering_measure = ClusteringMeasure::fxfx,
+        bool clustering_mean_pdf_ladder = true,
+        ClusteringHistory clustering_history = ClusteringHistory::all_diagrams
+    );
+
     MLMClustering(
         std::vector<Topology> topologies,
         nested_vector3<std::size_t> permutations,
@@ -110,8 +178,7 @@ public:
         // MLM veto can never trip on it.
         double cm_energy,
         JetScaleScheme jet_scale_scheme = JetScaleScheme::production,
-        // Left at the existing definition by default: unlike
-        // jet_scale_scheme, this one moves the cross section.
+        // Unlike jet_scale_scheme, this choice changes the cross section.
         ScaleScheme scale_scheme = ScaleScheme::clustering_mean,
         // Signed color representation per pdg id, as exported in the
         // subprocess metadata. Used to follow a parton line through the
@@ -119,8 +186,8 @@ public:
         // that is not listed.
         std::unordered_map<int, int> pdg_color_types = {},
         // Generation-level merging cut, the counterpart of madevent's xqcut.
-        // A clustering that emitted a jet below this scale drops the event.
-        // Zero disables it.
+        // A clustering that emitted a jet below this scale sets xqcut_weight
+        // to 0. Zero disables it.
         double xqcut = 0,
         double bw_cutoff = 15,
         // D of the final-state kt measure; 1 as madevent's run_card d and FxFx.
@@ -148,7 +215,10 @@ public:
         // without it clustering_mean takes both densities at the softest
         // clustering scale, which is what moves its merged rates near qcut
         // away from madevent's.
-        bool clustering_mean_pdf_ladder = true
+        bool clustering_mean_pdf_ladder = true,
+        // How a clustering_history other than all_diagrams picks the diagram
+        // of an event.
+        ClusteringDiagramWeight diagram_weight = ClusteringDiagramWeight::amplitude
     );
 
     // The same outputs as the function itself, for a history restricted to
@@ -179,14 +249,35 @@ public:
         const std::vector<me_int_t>& leg_flavors
     ) const;
     // Whether any clustering of the compiled state machines depends on the
-    // flavours of the event. Without one, the flavours change nothing.
-    bool has_flavor_dependent_clusterings() const { return _has_same_flavor; }
+    // flavours of the event. Without one, the flavours change nothing. Classes
+    // with one offset share the state machine and the leg flags.
+    bool has_flavor_dependent_clusterings() const {
+        return _has_same_flavor ||
+            std::adjacent_find(
+                _class_start_states.begin(),
+                _class_start_states.end(),
+                std::not_equal_to<>()
+            ) != _class_start_states.end();
+    }
+    // Per clustering class, its offset in cluster_state_machine; empty for a
+    // clustering built from topologies. Identical classes share one offset.
+    const std::vector<me_int_t>& class_start_states() const {
+        return _class_start_states;
+    }
+    const std::vector<me_int_t>& flavor_classes() const { return _flavor_classes; }
 
     // The compiled clustering state machine, in the flat encoding the kernel
-    // walks. Exposed so that its structure can be checked directly.
+    // walks. Exposed so that its structure can be checked directly. Copies of
+    // the clustering share it.
     const std::vector<me_int_t>& cluster_state_machine() const {
-        return _cluster_state_machine;
+        return *_cluster_state_machine;
     }
+    // With a global name, the functions read the state machine from that context
+    // global (see initialize_globals) instead of holding a copy each.
+    const std::string& global_name() const { return _global_name; }
+    void set_global_name(const std::string& name) { _global_name = name; }
+    // Define the global named global_name() in the context, holding the state machine.
+    void initialize_globals(ContextPtr context) const;
     const std::vector<double>& external_masses() const { return _external_masses; }
     const std::vector<double>& bw_masses() const { return _bw_masses; }
     const std::vector<double>& bw_widths() const { return _bw_widths; }
@@ -196,6 +287,24 @@ public:
     ScaleScheme scale_scheme() const { return _scale_scheme; }
     ClusteringMeasure clustering_measure() const { return _clustering_measure; }
     ClusteringHistory clustering_history() const { return _clustering_history; }
+    ClusteringDiagramWeight diagram_weight() const { return _diagram_weight; }
+    // Whether the function draws the diagram of a per-diagram history itself
+    // (ClusteringDiagramWeight::propagator). The scales are then a function of
+    // the momenta alone, as for the history over every diagram; otherwise the
+    // diagram comes from the matrix element, through build_from_start_state.
+    bool picks_diagram() const {
+        return _clustering_history != ClusteringHistory::all_diagrams &&
+            _diagram_weight == ClusteringDiagramWeight::propagator;
+    }
+    // The masses and widths of the propagators the diagram draw weighs, in
+    // the parameters after the Breit-Wigner lines; empty unless picks_diagram.
+    const std::vector<double>& propagator_masses() const { return _prop_masses; }
+    const std::vector<double>& propagator_widths() const { return _prop_widths; }
+    // Offset of the diagram-draw table of each clustering class (of the
+    // single union for a clustering built from topologies) in
+    // cluster_state_machine; empty unless picks_diagram. Its layout is
+    // described at kernel_mlm_clustering in kernels/mlm.hpp.
+    const std::vector<me_int_t>& pick_tables() const { return _pick_tables; }
     // Offset of each diagram's own state machine in cluster_state_machine,
     // indexed by diagram index, or 0 for a diagram that has none. Empty under
     // ClusteringHistory::all_diagrams.
@@ -213,16 +322,21 @@ private:
     NamedVector<Value> build_function_impl(
         FunctionBuilder& fb, const NamedVector<Value>& args
     ) const override;
+    // draw_diagram: start at the class's draw table instead of start_state,
+    // with the run's clustering_history (picks_diagram).
     NamedVector<Value> build_kernel(
         FunctionBuilder& fb,
         Value momenta,
         Value start_state,
         me_int_t history_mode,
         Value flavor_index,
-        const std::vector<me_int_t>& leg_flavors
+        const std::vector<me_int_t>& leg_flavors,
+        bool draw_diagram
     ) const;
 
-    std::vector<me_int_t> _cluster_state_machine;
+    std::shared_ptr<std::vector<me_int_t>> _cluster_state_machine =
+        std::make_shared<std::vector<me_int_t>>();
+    std::string _global_name;
     std::vector<me_int_t> _diagram_start_states;
     std::vector<double> _external_masses;
     std::vector<double> _bw_masses;
@@ -236,10 +350,18 @@ private:
     bool _clustering_mean_pdf_ladder;
     ClusteringMeasure _clustering_measure;
     ClusteringHistory _clustering_history;
+    ClusteringDiagramWeight _diagram_weight = ClusteringDiagramWeight::amplitude;
+    std::vector<double> _prop_masses;
+    std::vector<double> _prop_widths;
+    std::vector<me_int_t> _pick_tables;
     std::vector<int> _pdf_absolute_pdgs;
     bool _has_same_flavor = false;
     int _beam_flags;
     int _jet_leg_mask;
+    std::vector<me_int_t> _class_start_states;
+    std::vector<me_int_t> _class_beam_flags;
+    std::vector<me_int_t> _class_jet_leg_masks;
+    std::vector<me_int_t> _flavor_classes;
     double _xqcut;
     double _bw_cutoff;
     double _jet_radius;
@@ -247,8 +369,8 @@ private:
 };
 
 // The clustering along one diagram as a function of its own, taking the
-// diagram index as a second argument. The integrand calls build_along_diagram
-// directly; this is how that path is reached from Python.
+// diagram index as a second argument. The integrand calls
+// build_from_start_state directly; this is how that path is reached from Python.
 class MLMClusteringAlongDiagram : public FunctionGenerator {
 public:
     MLMClusteringAlongDiagram(const MLMClustering& clustering);
