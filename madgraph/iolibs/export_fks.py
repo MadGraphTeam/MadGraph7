@@ -951,15 +951,6 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
         user_legs = self.opt.get('fks_density') or []
         if not user_legs:
             return []
-        # The Born-level density (GET_DENSITY_BORN, SB_SF_LINK and the
-        # projector of SBORN/BORNTILDE) lived in the combined colour-link
-        # Born template, which main no longer uses for FKS outputs. It has
-        # to be ported to born.f/b_sf_*.f (and to the native Born providers
-        # for production runs) before an output with --density can build.
-        raise InvalidCmd('--density is not available yet: the Born-level '
-            'spin-density matrix still has to be ported to the split-order '
-            'Born (born.f, b_sf_*.f) and to the Born providers. See '
-            'dev/plans/nlo_density_matrix_plan.md.')
         born_proc = matrix_element.born_me.get('processes')[0]
         born_legs = born_proc.get('legs')
         model = born_proc.get('model')
@@ -3170,6 +3161,14 @@ As a result, the default card will not be tailored to the process generated.""")
         else:
             born_dict['skip_amp_cnt'] = ''
 
+        # the colour links of the spin-density routines of born.f (only
+        # written with --density): link l is B_SF_<l>_DENS of b_sf_<l>.f
+        nlinks = len(matrix_element.color_links)
+        born_dict['nlinks'] = nlinks
+        born_dict['link_dens_calls'] = '\n'.join(
+            'IF (L.EQ.%d) CALL B_SF_%3.3d_DENS(AMPA,AMPB,RES)' % (l, l)
+            for l in range(1, nlinks + 1))
+
         if self.born_color_links_in_born:
             born_dict.update(self.get_born_color_link_dict(matrix_element))
             born_type = 'born_links'
@@ -4840,9 +4839,11 @@ Parameters              %(params)s\n\
         file = open(os.path.join(_file_path, \
                           'iolibs/template_files/b_sf_xxx_splitorders_fks.inc')).read()
         file = file % replace_dict
-        
-        # Write the file
-        writer.writelines(file)
+
+        # Write the file. 'density': the projected colour-linked Born and
+        # the bilinear of the spin-density matrix (--density)
+        writer.writelines(file,
+                          context={'density': bool(self.opt.get('fks_density'))})
     
         return 0 , ncolor1
     
@@ -7406,7 +7407,7 @@ class _ProcessExporterFortranFKSSAMixin(object):
             shutil.copy(os.path.join(_file_path,
                             'iolibs/template_files/check_sa_fks_density.f'),
                         os.path.join(born_path, 'check_sa_fks_density.f'))
-            call.write('      CALL CHECK_BORN_DENSITY(PF)\n')
+            call.write('      CALL CHECK_BORN_DENSITY(PF,NLINKS,MBASE,NBASE)\n')
         else:
             call.write('C     no --density\n')
         call.close()

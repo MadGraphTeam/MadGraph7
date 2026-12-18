@@ -1,4 +1,4 @@
-      SUBROUTINE CHECK_BORN_DENSITY(P)
+      SUBROUTINE CHECK_BORN_DENSITY(P,NLINKS_SA,MBASE,NBASE)
 C     ******************************************************************
 C     Spin-density matrix of the Born building blocks at the point P
 C     (already in the frame of the helicities), for the legs of
@@ -9,9 +9,11 @@ C                     the link number of born_links.dat), I <= J
 C       T I J Re Im   the spin-correlated transition density T
 C       TP I J Re Im  and TP (dev/plans/nlo_density_matrix_plan.md, 3.3)
 C     and checks, for this point:
-C       - the traces against SBORN, SB_SF_LINK and BORNTILDE;
+C       - the traces against SBORN, the colour-linked Borns (SBORN_SF,
+C         for the legs (MBASE(L),NBASE(L)) of link L of born_links.dat)
+C         and BORNTILDE;
 C       - the projector W: with W set to each element of a hermitian
-C         basis, SBORN, SB_SF_LINK and BORNTILDE return Tr(W rho).
+C         basis, SBORN, SBORN_SF and BORNTILDE return Tr(W rho).
 C     ******************************************************************
       IMPLICIT NONE
       INCLUDE 'nexternal.inc'
@@ -20,6 +22,7 @@ C     ******************************************************************
       INTEGER NPACK
       PARAMETER (NPACK=N_COMB_B*(N_COMB_B+1)/2)
       REAL*8 P(0:3,NEXTERNAL-1)
+      INTEGER NLINKS_SA, MBASE(*), NBASE(*)
       COMPLEX*16, ALLOCATABLE :: RHOD(:,:)
       COMPLEX*16 T(N_COMB_B,N_COMB_B), TP(N_COMB_B,N_COMB_B)
       COMPLEX*16 ANS_CNT(2,NSPLITORDERS)
@@ -32,6 +35,11 @@ C     ******************************************************************
       DATA WHAT /'Born        ','colour links','spin-corr.  '/
 
       CALL GET_DENSITY_BORN_NLINKS(NLINKS)
+      IF (NLINKS.NE.NLINKS_SA) THEN
+        WRITE(*,*) 'WARNING: born_links.dat has', NLINKS_SA,
+     &    'links, the density', NLINKS, ': links not checked'
+        NLINKS=0
+      ENDIF
       ALLOCATE(RHOD(NPACK,0:NLINKS))
       SOL=0
       DO I=1,N_COMB_B
@@ -100,8 +108,8 @@ C     traces
         DO I=1,N_COMB_B
           GOT=GOT+RHOD(PACKIDX(I,I),L)
         ENDDO
-        CALL SB_SF_LINK(P,L,X)
-        WRITE(*,*) 'Tr RHO_link', L, '=', DBLE(GOT), '  SB_SF_LINK =', X
+        CALL DENSITY_SA_SF(P,MBASE(L),NBASE(L),X)
+        WRITE(*,*) 'Tr RHO_link', L, '=', DBLE(GOT), '  SBORN_SF   =', X
       ENDDO
       GOT=(0D0,0D0)
       DO I=1,N_COMB_B
@@ -128,11 +136,16 @@ C     KIND=0: E_II, KIND=1: E_IJ+E_JI, KIND=2: i(E_IJ-E_JI), I<J
             ENDIF
             DENS_W_ON=.TRUE.
             CALL SBORN(P,BW)
+C           the projected spin-correlated Born, before SBORN_SF
+            BTILDE=(0D0,0D0)
+            DO K=1,NSPLITORDERS
+              BTILDE=BTILDE+ANS_CNT(2,K)
+            ENDDO
             DO L=0,NLINKS
               IF (L.EQ.0) THEN
                 X=BW
               ELSE
-                CALL SB_SF_LINK(P,L,X)
+                CALL DENSITY_SA_SF(P,MBASE(L),NBASE(L),X)
               ENDIF
               EXPECT=(0D0,0D0)
               SCALE=0D0
@@ -153,10 +166,7 @@ C     KIND=0: E_II, KIND=1: E_IJ+E_JI, KIND=2: i(E_IJ-E_JI), I<J
                 MAXDEV(IB)=MAX(MAXDEV(IB),DEV)
               ENDIF
             ENDDO
-            GOT=(0D0,0D0)
-            DO K=1,NSPLITORDERS
-              GOT=GOT+ANS_CNT(2,K)
-            ENDDO
+            GOT=BTILDE
             EXPECT=(0D0,0D0)
             SCALE=0D0
             DO C1=1,N_COMB_B
@@ -178,4 +188,31 @@ C     KIND=0: E_II, KIND=1: E_IJ+E_JI, KIND=2: i(E_IJ-E_JI), I<J
      &    ': max|Tr(W rho) - projected| / max|rho| =', MAXDEV(IB)
       ENDDO
       DEALLOCATE(RHOD)
+      END
+
+
+      SUBROUTINE DENSITY_SA_SF(P,M,N,WGT)
+C     The colour-linked Born of the legs (M,N), as check_sa_fks.f gets it
+C     (the call below is the one of check_sa_fks.f, which born_support.py
+C     rewrites in both files for an output with Born providers), without
+C     the factor g**2 of SBORN_SF, as the density matrices of the links
+      IMPLICIT NONE
+      INCLUDE 'nexternal.inc'
+      INCLUDE 'orders.inc'
+      INCLUDE 'genps.inc'
+      INCLUDE 'born_nhel.inc'
+      INCLUDE 'coupl.inc'
+      REAL*8 P(0:3,NEXTERNAL-1), WGT
+      INTEGER M, N, ILINK, MBASE(1), NBASE(1)
+      COMPLEX*16 ANS_CNT(2,NSPLITORDERS)
+      COMMON /C_BORN_CNT/ ANS_CNT
+      DOUBLE COMPLEX GLOBAL_SAVEAMP(NGRAPHS,MAX_BHEL)
+      COMMON /TO_SAVEAMP/GLOBAL_SAVEAMP
+      DOUBLE PRECISION AMP_SPLIT_SOFT(AMP_SPLIT_SIZE)
+      ILINK=1
+      MBASE(1)=M
+      NBASE(1)=N
+      CALL SBORN_SF(P,MBASE(ILINK),NBASE(ILINK),WGT,ANS_CNT,
+     &  AMP_SPLIT_CNT,GLOBAL_SAVEAMP,AMP_SPLIT_SOFT)
+      WGT=WGT/G**2
       END

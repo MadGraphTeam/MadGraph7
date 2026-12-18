@@ -309,7 +309,7 @@ C Extra counterterms always evaluate their own HELAS amplitudes.
         if (ihel.eq.-1.or.nhel(glu_ij).ne.0) then
           if (nhel(glu_ij).ne.0) nhel(glu_ij) = ihel
           iflip = 2-(1-ihel)/2
-          CALL GET_AMP_BORN_CNT%(proc_prefix)s(P,NHEL,AMP)
+          CALL GET_AMP_BORN_CNT%(proc_prefix)s(P,NHEL,FLAV_IDX,AMP)
           CALL GET_JAMP_BORN_CNT%(proc_prefix)s(AMP,JAMP)
           CALL GET_MATRIX_BORN_CNT%(proc_prefix)s(JAMP,RES)
           DO I = 1, NSQAMPSO
@@ -327,11 +327,11 @@ C Extra counterterms always evaluate their own HELAS amplitudes.
       END
 
 
-      SUBROUTINE GET_AMP_BORN_CNT%(proc_prefix)s(P,NHEL,AMP)
+      SUBROUTINE GET_AMP_BORN_CNT%(proc_prefix)s(P,NHEL,FLAV_IDX,AMP)
 C
 %(info_lines)s
 C Returns the amplitudes AMP(NGRAPHS) for the helicity configuration NHEL
-C (the HELAS calls)
+C and the flavour FLAV_IDX (the HELAS calls)
 %(process_lines)s
 C
       USE ALOHA_OBJECT
@@ -353,7 +353,7 @@ C
 C ARGUMENTS
 C
       REAL*8 P(0:3,NEXTERNAL-1)
-      INTEGER NHEL(NEXTERNAL-1)
+      INTEGER NHEL(NEXTERNAL-1), FLAV_IDX
       COMPLEX*16 AMP(NGRAPHS)
 C
 C LOCAL VARIABLES

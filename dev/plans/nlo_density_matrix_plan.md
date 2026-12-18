@@ -835,3 +835,59 @@ The failing run before fix 3 doubles as the sensitivity check of the
 per-element MC test. It caught a phase error in the off-diagonal elements
 that the sum and the diagonal elements do not see.
 
+
+### Port onto main's split Born (after the merge of main, 2026-12)
+
+Main no longer writes the FKS `born.f` from `bornmatrix_colorlinks_fks.inc`.
+The Born is split across `born.f` (`bornmatrix_splitorders_fks.inc`),
+`b_sf_xxx.f` and `sborn_sf.f`, and outputs with `--limits` evaluate it
+through the native Born providers (`Source/BornSupport`). The M1 Born
+family now lives here:
+
+- **`bornmatrix_splitorders_fks.inc`** (`## if(density)` blocks):
+  - `BORN_DENS_TABLES`/`BORN_DENS_FLIP`;
+  - the amplitude kernels `BORN_DENS_AMP`/`BORN_DENS_JAMP`/`BORN_DENS_AMPS`;
+  - `BORN_DENS_CONTRACT`, on the packed colour matrix;
+  - `BORN_PROJECTED`, the projected `SBORN_SPLITORDERS` branch that fills
+    `ANS(1)`, `ANS(2)`, `AMP2` and `JAMP2`;
+  - `GET_DENSITY_BORN(TILDE)`, `DENSITY_W_INIT` and the BLOCK DATA.
+
+  The Born cache also checks W.
+- **`b_sf_xxx_splitorders_fks.inc`:** `SB_SF_xxx_PROJ` and the bilinear
+  `B_SF_xxx_DENS` of two helicity configurations. With W on,
+  `SB_SF_xxx_SPLITORDERS` returns Tr(W rho^l). There is no `SB_SF_LINK`
+  any more: `GET_DENSITY_BORN` calls the `B_SF_xxx_DENS` of each link.
+- **Born providers (`born_support.py`):**
+  - The provider copy keeps the projected branch:
+    `scalar_provider_lines` stops its cache strip at `IF (DENS_W_ON)`.
+  - The `sborn`/`sborn_sf` facades read `density_w.dat` and send W as
+    `BornRequest%density_w`.
+  - The adapter loads that W into the provider's COMMON, and keys its
+    point cache on it.
+  - Density providers take the colour-linked Borns from `b_sf_*.f`, not
+    from the colour density.
+- **`check_sa_fks_density.f`** compares the link traces with `SBORN_SF`
+  divided by g², because `SBORN_SF` returns the link times g².
+
+Without `--density`, `born.f`, `b_sf_*.f` and the providers come out as on
+main, and the IOTest references still match. `born_cnt_*.f` keeps the
+split of M1, which now passes `FLAV_IDX` to `GET_AMP_BORN_CNT` for main's
+flavour masks. The checks below are the PR head (before the merge) against
+the merged branch.
+
+| process | PR head | merged |
+|---|---|---|
+| `p p > w+ j [QCD] --density=3`: ME / MC limits, poles (sum + elements) | all pass, 60/60, 60/60 | all pass, 60/60, 60/60 |
+| `p p > w+ z [QCD] --density=3,4` | all pass, 164/164, 164/164 | all pass, 164/164, 164/164 |
+| `p p > t t~ [QCD] --density=3,4` | all pass, 51/51, 51/51 | all pass, 51/51, 51/51 |
+| Born identities: traces and the projector on the hermitian basis | <= 7.3e-16 | <= 4.4e-15 |
+
+The `density_born.dat` files of the two sides compare as follows.
+
+- **`w+ z`, `t t~`:** every element agrees to <= 7e-15, in every P
+  directory.
+- **`w+ j`:** the elements differ (up to 0.38 relative), but the
+  eigenvalues of the Born and of every link agree to <= 2.4e-14. This is
+  main's ME frame for a single leg (commit `0f0b3d95e6`): the W rest frame
+  is now reached along the beam (Collins-Soper), so its spin axis is
+  rotated. With two density legs the rotation does not change the matrix.
