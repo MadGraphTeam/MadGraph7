@@ -2119,7 +2119,8 @@ c summed explicitly and which by MC-ing.
       integer proc_map(0:fks_configs,0:fks_configs)
      $     ,j_fks_proc(fks_configs),i_fks_pdg_proc(fks_configs)
      $     ,j_fks_pdg_proc(fks_configs),i,sum,j,ini_fin_fks
-      integer all_fks(fks_configs),n_all
+      integer explicit_map(0:fks_configs,0:fks_configs),n_all,
+     $     n_lists,ilist,k
       integer              nFKSprocess
       common/c_nFKSprocess/nFKSprocess
       INTEGER              IPROC
@@ -2272,21 +2273,38 @@ c gluons splitting
          stop
       endif
  20   continue
-      if (FKSExplicitSum.and.HAS_PHYSICAL_FKS_CLASSES.and.
-     $     NBORN_FLAVOR_CONFIGS.gt.1) then
-         write(*,*) 'FKSExplicitSum requires one physical Born class'
-         stop 1
-      endif
       if (FKSExplicitSum) then
-c Collapse the sampled groups into one explicit list. Retain the first
+c Collapse the sampled groups into explicit lists. Retain the first
 c soft sector as the Born/event owner and respect ini_fin_fks filtering.
-c With one group get_MC_integer returns unit volume: Born normalization
-c 1/(proc_map(0,0)*vol1) is one and each real sector also has unit weight.
+c S events may only be combined within one underlying Born flavour
+c class, so with physical FKS classes there is one list per Born class,
+c in the order of the classes' first groups; MINT samples the list. The
+c Born weight 1/(born_group_count*group_probability) with
+c born_group_count=1, and the real weight 1/group_probability, keep each
+c class unbiased. Otherwise there is a single list: get_MC_integer then
+c returns unit volume, and the Born and every real sector have unit
+c weight.
+         n_lists=0
          n_all=0
          do i=1,proc_map(0,0)
+            ilist=0
+            if (HAS_PHYSICAL_FKS_CLASSES) then
+               do k=1,n_lists
+                  if (BORN_FLAVOR_INDEX_D(explicit_map(k,1)).eq.
+     $                BORN_FLAVOR_INDEX_D(proc_map(i,1))) ilist=k
+               enddo
+            elseif (n_lists.gt.0) then
+               ilist=1
+            endif
+            if (ilist.eq.0) then
+               n_lists=n_lists+1
+               ilist=n_lists
+               explicit_map(ilist,0)=0
+            endif
             do j=1,proc_map(i,0)
                n_all=n_all+1
-               all_fks(n_all)=proc_map(i,j)
+               explicit_map(ilist,0)=explicit_map(ilist,0)+1
+               explicit_map(ilist,explicit_map(ilist,0))=proc_map(i,j)
             enddo
          enddo
          if (n_all.eq.0) then
@@ -2294,9 +2312,11 @@ c 1/(proc_map(0,0)*vol1) is one and each real sector also has unit weight.
             stop 1
          endif
          proc_map=0
-         proc_map(0,0)=1
-         proc_map(1,0)=n_all
-         proc_map(1,1:n_all)=all_fks(1:n_all)
+         proc_map(0,0)=n_lists
+         do i=1,n_lists
+            proc_map(i,0:explicit_map(i,0))=
+     $           explicit_map(i,0:explicit_map(i,0))
+         enddo
          sum=1
       endif
       write (*,*) 'FKS process map (sum=',sum,') :'

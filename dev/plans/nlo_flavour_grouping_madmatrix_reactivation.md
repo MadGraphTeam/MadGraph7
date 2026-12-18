@@ -1,0 +1,371 @@
+# Reactivating NLO flavour grouping with the MadMatrix real offload
+
+Dec 18, 2026 · draft for discussion · line numbers refer to main at `744a4a8858`
+
+## Summary
+
+PR #512 (merged 2026-11-29) brought two NLO features to main:
+
+- **NLO flavour grouping.** Merged particles (the `apply_flavor_grouping` pseudo-PDGs) are used at NLO. One FKS P directory then serves several physical flavours, and the Born, real and MadLoop virtual each carry their own flavour table.
+- **Real-emission offload.** The FKS real matrix elements are batched and evaluated by MadMatrix (scalar C++, SIMD, CUDA, HIP) through a Fortran–C++ bridge.
+
+Grouping was switched off for users in `07406899a1` (2026-11-19, "Keep NLO flavor grouping behind a developer-only switch"). Since then every NLO `generate` reloads the model with physical flavours. The machinery is still on main and is still exercised by tests that set the switch by hand. The 39 unit tests that do so pass on main today (2026-12-18, 67 s).
+
+The offload is on main as an opt-in (`output --me_exporter=mg7`, plus the hidden run-card keys `nlo_real_backend` and `vector_size`). **Every performance and agreement number published on #512 was taken with grouping off.** The two features together have only been tested pointwise, through `output standalone_fortran --fks`. No FO or MC@NLO run has ever been made with grouping and the offload together.
+
+This plan has three parts:
+
+- an implementation map: [what is where, and what runs today](#implementation-map)
+- the [known issues](#known-issues-to-fix-first) to fix before switching grouping back on
+- a phased [reactivation plan](#reactivation-plan) and the [validation campaign](#validation-plan) that gates the default flip
+
+## Why reactivate
+
+Measured on 2026-12-18 at `744a4a8858`, macOS arm64, Python 3.14, `loop_sm` with its default `p` and `j`.
+
+At `generate` (the switch set on the class for the grouped column):
+
+| Process | Born amplitudes (physical → grouped) | FKS real amplitudes (physical → grouped) | `generate` wall time |
+|---|---|---|---|
+| `p p > e+ e- [QCD]` | 8 → 2 | 24 → 6 | 2 s → <1 s |
+| `p p > w+ j [QCD]` | 12 → 6 | 108 → 24 | 3 s → 1 s |
+| `p p > e+ e- j [QCD]` | 24 → 6 | 216 → 24 | 25 s → 6 s |
+| `p p > t t~ j [QCD]` | 25 → 7 | 237 → 30 | 34 s → 9 s |
+| `p p > e+ e- j j [QCD]` | 116 → 11 | 612 → 45 | 629 s → 104 s |
+
+At `output --me_exporter=mg7`, the ungrouped exporter already merges subprocesses with identical matrix elements (u/c, d/s, and u/d for tt̄ in QCD), so the directory gain is smaller:
+
+| Process | Born P dirs (physical → grouped) | MadMatrix real libraries `PMM_*` (physical → grouped) |
+|---|---|---|
+| `p p > e+ e- [QCD]` | 4 → 2 | 12 → 6 |
+| `p p > t t~ [QCD]` | 3 → 3 | 11 → 11 |
+
+Grouping therefore saves generation time in every case, and directories, libraries and compile time where flavours have different matrix elements (electroweak couplings, CKM, several quark lines). For pure-QCD processes with one quark line it saves little at output. L1 measures the output-level gain for the whole process set, and L9 measures the runtime.
+
+## Where things stand
+
+| | NLO flavour grouping | MadMatrix real offload |
+|---|---|---|
+| Switch | class attribute `CommonLoopInterface._experimental_nlo_flavor_grouping = False` (`madgraph/interface/loop_interface.py:170`), outside options, saved config and cards | `output <dir> --me_exporter=mg7` (`madgraph/interface/amcatnlo_interface.py:1005`), then `nlo_real_backend` and `vector_size` in the run card (both hidden, `madgraph/various/banner.py:6371-6383`) |
+| Default | off: `validate_model` reloads the model with physical flavours (`loop_interface.py:316-360`). This covers `[QCD]`/`[real=]`, `[virt=]` and loop-induced `[noborn=]` (`master_interface.py:248`) | `nlo_real_backend=fortran`, `vector_size=1`: no MadMatrix, no batching |
+| Effect of flipping the switch alone | `apply_flavor_grouping` defaults to `True` (`madgraph_interface.py:4406`), so **every** NLO generation would become grouped | — |
+| Last end-to-end validation | Oct 2026 on `feat-nlo-acceleration`: EE4B, DY and TTJ FO/MC@NLO against MG5aMC (PRs #286–#289), before 8 weeks of main merges | #512 thread, 2026-11-21, ungrouped only: 4 processes × CPU backends, 686,632 pointwise checks (12 above 1e-7), 3 cross sections against Fortran, H100 timings |
+| Validation in CI | structural on every PR; numeric pointwise oracles mostly on push to main only | contract and probe tests on every PR; one CPU process (`u u~ > t t~`) numeric on non-draft PRs; CUDA tests not in CI; no HIP test; no cross section |
+
+The commit and PR give no reason for the switch beyond "experimental". The known open items are in [Known issues](#known-issues-to-fix-first).
+
+## Implementation map
+
+"In use today" reads:
+
+- **Default**: runs in every NLO output.
+- **Trivial when off**: always compiled, with one-row tables when grouping is off.
+- **Dev switch**: reached only with `_experimental_nlo_flavor_grouping`.
+- **Opt-in**: reached only with `--me_exporter=mg7`, plus `vector_size>1` for batching.
+- **Dead**: not linked or not called.
+
+CI keys:
+
+- **U**: `unittest.yml`, every PR.
+- **IO**: `IOtest.yml`.
+- **A-PR**: acceptance job on non-draft PRs.
+- **A-push**: push to main and fork PRs only.
+- **A-main**: push to main and manual dispatch only.
+
+### Generation (Python)
+
+| Piece | How it works | Where | In use today | Tests / CI |
+|---|---|---|---|---|
+| Switch and physical-flavour reload | Unless the switch is set, a model with `merged_particles` is reimported with `apply_flavor_grouping` False. Multiparticles are mapped back to their physical members, and the generate line is kept. | `loop_interface.py:170`, `:316-360` | Default (the reload) | `test_nlo_model_reload` (U), `test_nlo_grouping_is_disabled_for_generation` (U) |
+| Model capability check | Refuses grouping for models with Lorentz structures of more than two fermions | `core/base_objects.py:1464`, used at `loop_interface.py:382` | Dev switch | `TestNLOFlavorGrouping` (U) |
+| Grouped loop generation | Closed fermion rings of merged particles are expanded into physical flavour cycles. Virtual flavour validity is set without tree-level trimming. | `loop/loop_diagram_generation.py:980` (`expand_merged_fermion_loops`), `loop/loop_helas_objects.py:599` | Dev switch | `GroupedPhysicalLoopTest`, `GroupedLoopCounterTermTest` (U) |
+| Physical FKS flavour map | Each physical real row is mapped to its local real and underlying-Born rows, per FKS configuration. Pseudo-PDGs leaking into a physical row are an error. | `fks/fks_helas_objects.py:824` (`get_fks_flavor_map`), `:852`; `fks/fks_common.py:199` (`physical_fks_processes`) | Dev switch (no `flavor_class` when off) | `testFKSHelasObjects` (U); `:1051` compares grouped and ungrouped sector coverage |
+
+### Export (Fortran writers and templates)
+
+| Piece | How it works | Where | In use today | Tests / CI |
+|---|---|---|---|---|
+| `fks_info.inc` flavour tables | `REAL/BORN/VIRTUAL_FLAVOR_INDEX_D`, `HAS_PHYSICAL_FKS_CLASSES`, `BORN_FKS_MAP_D`, `NBORN_FLAVOR_CONFIGS`, `HELFILTER_PER_VIRTUAL_FLAVOR` | `iolibs/export_fks.py:4473` (filled at `:4525-4596`); `template_files/fks_info.inc:4-52` | Trivial when off (indices 1, virtual 0, `HAS_PHYSICAL_FKS_CLASSES=.false.`) | `TestGroupedFKSMetadata` (U), `IOExportFKSTest` goldens (IO, grouped layout) |
+| Writer paths used only with grouping | per-flavour `IDEN` (`flavor_den_factor_setup`), per-class helicity configs, grouped PDF lines with mirror, extra-counterterm metadata, per-flavour real channels | `export_fks.py:2570`, `:2497`, `:5670`/`:5834`, `:2357`, `:2228` | Dev switch | IO goldens; `test_cmd_fks_standalone` grouped cases (A-PR/A-push) |
+| Flavour-indexed Born, real and counterterm MEs | `FLAV_IDX` argument; Born cache keyed by `CALCULATED_BORN_FLAVOR` | `template_files/bornmatrix_splitorders_fks.inc:529,630-668`, `realmatrix_splitorders_fks.inc:307`, `born_cnt_splitorders_fks.inc:180` | Trivial when off | IO goldens; FKS standalone Born values (A-PR) |
+| Grouped MadLoop virtual | `NVIRTUAL_FLAVORS` rows. `FILTER_FLAV_IDX` is a row k, -1 (per-row `HelFilter_<row>.dat`, PR #289) or 0 (filters off). Each P dir passes the rows it evaluates. | `loop/loop_exporters.py:1964`, `:2083`; `export_fks.py:3023`; `template_files/loop_optimized/loop_matrix_standalone.inc:138-151,610-639,848-899` | Trivial when off (one row, `FILTER_FLAV_IDX=1`) | `test_cmd_madloop` grouped-virtual oracles (A-push) |
+
+### Runtime (Fortran, `Template/NLO/SubProcesses`)
+
+| Piece | How it works | Where | In use today | Tests / CI |
+|---|---|---|---|---|
+| FO sum over Born classes | Born flavours are summed (stratified) over `NBORN_FLAVOR_CONFIGS`. Physical FKS groups come from `setup_physical_fks_map`. This runs through the `*_buffered` kernels. | `driver_mintFO.f:476-512`, `:1168`; `fks_buffered.f` | Dev switch | none numeric end to end |
+| MC@NLO Born classes | Born group count and `proc_map` per class. Link searches are limited to the class. S-events from different classes stop the run. | `driver_mintMC.f:975-980`, `:2495-2521`; `fks_singular.f:3749-3754`, `:6966`, `:7768`; `iproc_map.f:40-48` | Dev switch | none end to end |
+| Virtual flavour selection | `virtual_flavor = VIRTUAL_FLAVOR_INDEX_D`. Helicities are summed explicitly only when there are several rows and no per-row filters. | `BinothLHA.f:120-124`, `:426-432`, `:1042`; `driver_mintFO.f:1411`; `driver_mintMC.f:612` | Dev switch | grouped-virtual oracles (A-push) |
+| Pole check and standalone driver | `check_poles` cycles over Born classes. `check_sa_fks` takes `SELECTED_FLAVOR`. | `check_poles.f:166-176`, `:291-294`; `template_files/check_sa_fks.f:123-198` | Trivial when off | FKS standalone tests |
+| Flavour-aware caches and weights | luminosity cache; `fks_flavor_class` and `born_flavor_class` per contribution | `fks_singular.f:2599-2730`, `:2484`; `weight_lines.f:17-18` | Default | indirectly, every NLO xsec test |
+
+### MadMatrix real offload
+
+| Piece | How it works | Where | In use today | Tests / CI |
+|---|---|---|---|---|
+| Output option | `--me_exporter=mg7` builds the `nlo_real` MadMatrix exporter next to the FKS exporter, with an isolated tree-only model pass | `interface/amcatnlo_interface.py:1005-1120` | Opt-in | `TestNLORealFortranOracle` (A-PR/A-push) |
+| NLO real exporter | One `SubProcesses/PMM_B<born>_R<real>` per distinct real ME. `nlo_real_manifest.json` in the Born P dir, with rows from `get_fks_flavor_map(resolve_virtual=False)` and local→global order mapping. | `madmatrix/output.py:451`, `:584` (`generate_real_processes`), `:641-661` | Opt-in | unit `test_nlo_real_offload_contract` (U) |
+| Flavour-indexed library | Every physical row is its own runtime flavour group, so there is **one flavour-indexed library per real ME**, not one per flavour. The fingerprint includes the flavours and the `nlo-real-all-local-umami15-v2` contract. | `madmatrix/model_handling.py:2262-2280`, `:3230`, `:3250-3264` | Opt-in | contract tests |
+| Capabilities and fallbacks | A real ME that depends on μ_R beyond α_s stays in Fortran for every backend. CUDA/HIP need one squared order (`nampso<=1`). A failure on the first call means Fortran from then on; a failure later is `stop 1`. Required diagram weights force Fortran. | `madmatrix/output.py:612-635`, `:825-842`, `:935-953`, `:1275-1281` | Opt-in | `test_grouped_qcd_ttx_production_scalar_and_fallback` (A-PR) |
+| Build | `nlo_real.mk` (strict `-fno-fast-math`), `nlo_real_offload.mk`, `libnlo_real_bridge`, commonlib built once. Darwin/ELF rpaths. | `madmatrix/output.py:683`, `:723-782`, `:1344-1413`; `amcatnlo_run_interface.py:173`, `:6272-6282`; `Template/NLO/SubProcesses/makefile_fks_dir:374-380` | Opt-in | `test_madmatrix_build`, `test_nlo_real_commonlib_once` (U) |
+| Bridge | `dlopen` per real ME. Checks UMAMI ≥1.5, the fingerprint and the orders. Unit `G_STRONG`/`G_EW`, with the powers restored per event. **One flavour per batch.** | `template_files/madmatrix/nlo_real_bridge.{h,cc}`; `.cc:149-182`, `:255-258`, `:263-291` | Opt-in | contract tests (U) |
+| Fortran routing | `nlo_real_offload.f90` (`resolve_real_row`, `mg7_nlo_real_try`, `_try_batch`, `mc_provider_can_batch`). `real_me_chooser.f` is rewritten to route to the bridge, with `*_FORTRAN` as fallback. | `madmatrix/output.py:800-1340` | Opt-in | `test_nlo_provider_packing`, `test_nlo_real_diagram_weights` (U) |
+| Run-time backend and widths | The backend is compiled in through `make_opts`/`nlo_real_backend.inc`. MC widths come from the job header. Restarts are tied to backend, widths and hashes. **Backend and `--nocompile` are checked on the MC path only.** | `amcatnlo_run_interface.py:6008-6062`, `:2194`, `:2206` | Opt-in | contract tests (U) |
+| MC@NLO cohort batching | Independent MINT draws are grouped into cohorts, paused at real requests, packed into waves and scattered back. The memory cap is `MG7_NLO_BATCH_MEMORY_MIB`. | `driver_mintMC.f:227-278`, `:740-754`; `mc_native_cohort.f90:86-130`; `template_files/mc_native_provider_methods.inc:109-192`; `mc_native_provider_worker.f:26-82` | Default code path in `madevent_mintMC`; batches only when opted in with `vector_size>1` | `test_mc_batch_trace`, native MINT probes (U) |
+| FO path | `madevent_mintFO` calls scalar `mint(sigint)`, giving one point per bridge call. The offload is linked in but **never batches** in FO. | `driver_mintFO.f:230`; `boost_to_frame.f:626-658` | Opt-in (width 1) | `TestNLOFrameRouting` (A-push) |
+| Diagnostics | `MG7_MC_BATCH_TRACE` with `tests/acceptance_tests/mc_batch_trace.py`, `MG7_MC_REAL_ORACLE_PERIOD`, `MG7_MC_DECISIONS` record/replay, `MG7_MC_BATCH_PROFILE` | `dev/notes/native_mc_real_validation.md` | Opt-in, manual | manual only |
+
+### Where grouping and the offload meet
+
+| Piece | How it works | Where | In use today | Tests / CI |
+|---|---|---|---|---|
+| Flavour index | The request carries `real_flavor_index_d(row)`, and the bridge gets index−1 | `template_files/mc_native_provider_worker.f:56`; `madmatrix/output.py:1282-1283` | Both (trivial when ungrouped) | `grouped_qcd_ttx`, `grouped_mixed_wj` (standalone `--fks` only) |
+| Batch compatibility | Packing requires the same row, evaluator, flavour, context, history and model epoch. `mc_provider_can_batch` refuses `flav /= row_flavour`. | `mc_native_provider_methods.inc:109-114`; `madmatrix/output.py:1150`, `:1193` | Both | `test_nlo_provider_packing` (U) |
+| Scalar path | `mg7_nlo_real_try` trusts `REAL_FLAVOR_INDEX_D` and does not cross-check the manifest row flavour, unlike the batch path | `madmatrix/output.py:1031-1068` | Both | none |
+| Manifest against local flavours | PDGs are compared only inside tests, not at output time | `tests/acceptance_tests/test_nlo_real_offload_contract.py:228`, `:1331` | — | A-PR/A-push |
+
+### Dead or legacy code
+
+- `driver_vec.f` is copied into every output but is not linked into `madevent_mintFO` or `madevent_mintMC`. It appears only in the compile-flag list at `makefile_fks_dir:154`.
+- `BinothLHA_vec` (`BinothLHA.f:639`) has no callers.
+
+### Which combinations have been run, and where
+
+| | Fortran reals | CPU offload (scalar / SIMD) | GPU offload (CUDA / HIP) |
+|---|---|---|---|
+| Ungrouped FO | main default; DY against MG5 3.8.0 (A-PR) | width 1 only, no batching; no cross-section test | not tested |
+| Ungrouped MC@NLO | main default | #512 thread: DY, tt̄, DYJ, tt̄j timings; 3 cross sections against Fortran; 686,632 pointwise checks. Manual, not in CI. | H100 timings only; pointwise "pending"; not in CI; HIP none |
+| Grouped FO | Oct 2026 on the feature branch (DY, TTJ, EE4B against MG5aMC); not rerun since the switch | **never run** | **never run** |
+| Grouped MC@NLO | Oct 2026 as above; not rerun | **never run** (standalone ME only: `grouped_qcd_ttx`, A-PR) | CUDA tests exist, not in CI; HIP none |
+
+## Known issues to fix first
+
+| # | Issue | Where | Notes |
+|---|---|---|---|
+| K1 | A grouped virtual builds a loop-wavefunction chain twice when the cut has a flavour seed. The first copy is dead work, and the repeated terminal `UPDATE_WL` is a duplicate DP-terminal producer. | `iolibs/helas_call_writers.py:2449` | #512 review nit. Since #594, MC@NLO skips the rendered DP-terminal proof, so check that `prepare_dp_terminal_batch` handles a duplicate producer, or fix the writer so it emits once (example `p p > w+ QED^2=2 QCD^2=0 [QCD]`, `V0_QxQ_wp`). Phase 0, on `p p > w+ [QCD]`: the duplicate makes the export keep the dense updaters ("generated terminal proof unavailable"). That is safe but loses the DP fast path; it costs speed, not correctness. |
+| K2 | The scalar offload path does not cross-check the row flavour, and manifest rows are not checked at output time | `madmatrix/output.py:1031-1068`, `:584-661` | Add both checks; they cost nothing. |
+| K3 | One flavour per batch, and batching per FKS row. A grouped P dir splits its real requests by flavour, so batches may be smaller than in the ungrouped output. | `nlo_real_bridge.cc:251-259`; `mc_native_provider_methods.inc:109-114` | Measure occupancy first (L9). The bridge already sends UMAMI a per-event flavour array, and only the guard at `:257` and the packing key enforce one flavour. Lifting them needs MadMatrix kernels that accept mixed flavours within one SIMD vector or GPU page; check that first. Phase 0: grouped DY batches have mean width 2.56 against 7.34 physical (V=16, `FKSExplicitSum` off); tt̄ is unchanged. |
+| K4 | Fallbacks are per real ME: GPU with several squared orders, and μ_R dependence. Under grouping a fallback covers every flavour of that ME. | `madmatrix/output.py:612-635`, `:825-842` | Document. Mixed QCD–QED reals stay CPU-only on GPU runs. |
+| K5 | **Fixed on this branch (2026-12-18).** `FKSExplicitSum` is `.true.` by default since #397 (2026-11-10), and on main it stops with more than one Born class, so every grouped MC@NLO run fails at grid setup. | `driver_mintMC.f` `setup_proc_map`; `Template/NLO/Cards/FKS_params.dat` | The fix collapses `proc_map` per Born class instead of into one list: one explicit list per `BORN_FLAVOR_INDEX_D` value, the first soft sector of each class as owner, the `ini_fin_fks` split kept. MINT samples the class with `get_MC_integer`, and the existing Born and real normalisations apply. Validated on DY and tt̄ (grouped against physical within 1.7σ, physical runs byte-identical, oracle and trace pass) with the unit test `test_grouped_explicit_sum_stays_within_born_class`. It lifts grouped tt̄ batches from width 4.3 to 11.1 but grouped DY only from 2.6 to 4.1, so K3 is still needed. |
+| K6 | Backend and `--nocompile` consistency is checked only for `madevent_mintMC` | `amcatnlo_run_interface.py:6041-6062` | Extend to FO. Independent of grouping. |
+| K7 | Cluster staging of `reweight_xsec_events` copies `libmc_born_support` but not `libnlo_real_bridge` | `amcatnlo_run_interface.py:5719-5724` | Unverified; check whether the reweight executable links the bridge. Independent of grouping. |
+| K8 | Main changes since 2026-11-19 that were tested only with physical flavours | #594/#595 (DP-terminal updates), #596 (`-fno-automatic` reals), #581/#602 (lepton cuts on FKS and hardest Born leptons), #613 (reweighting info labels), #658 (soft-eikonal NLO reweighting keyed by flavour), `FPTYPE=dd` | Cover in Phase 0 and in L8. |
+| K9 | Models with four-fermion operators are refused when grouping is on | `core/base_objects.py:1464`, `loop_interface.py:382` | Today this is an error. Once reactivated, fall back to the physical reload with an info message. |
+| K10 | No user documentation or UpdateNotes for #512, the offload or the switch | `madmatrix/README.md:5-53` only | Needed before the default flip. |
+| K11 | Flavour masks above 64 groups need several words | `madmatrix/model_handling.py:4924` | Cover with a large-group process in L10. |
+| K12 | Stale docstring: `test_calculate_xsect_nlo_dy_vs_mg5` says grouping is the default | `tests/acceptance_tests/test_cmd_amcatnlo.py:779` | Trivial. |
+| K13 | A grouped P dir makes each physical real flavour its own FKS configuration. The physical exporter instead evaluates one real ME per FKS pair and sums the flavours with identical MEs through the PDF luminosity (`IPROC`). Grouped `gg_ttx` has 44 FKS configurations against 12, and grouped tt̄ sends about twice the real requests of physical. | grouped FKS export (`REAL_FLAVOR_INDEX_D`, `FKS_FLAVOR_CLASS_D` in `fks_info.inc`) | Not a correctness issue. Measure in Phase 4 (cost at fixed precision). Investigate merging real flavour classes whose real ME, FKS pair and couplings are identical, keeping them apart where masses or charges differ. |
+| K14 | The grouped CPU SIMD oracle tests skip on macOS and on arm64: `_host_simd_backends` reads only `/proc/cpuinfo` and knows only x86 flags, although `simd_128` (NEON) works there | `tests/acceptance_tests/test_nlo_real_offload_contract.py:833-850` | Detect arm64 (`simd_128`, width 2) and macOS x86 (`sysctl machdep.cpu`). Needed for the SIMD-first validation. |
+
+## Reactivation plan
+
+Grouping and the offload are independent. Grouping works with Fortran reals, and the offload works ungrouped. Reactivation therefore validates grouping with Fortran reals first, then the combination.
+
+### Phase 0: baseline on current main (2–3 days)
+
+Status 2026-12-18: done on macOS arm64. Results are in `dev/notes/nlo_flavour_grouping_validation.md`. Grouped FO works with Fortran and with the SIMD offload. Grouped MC@NLO was blocked by K5 on main; with the K5 fix it runs with the default `FKSExplicitSum` on, and it also works with the sum off, on every backend. Batch integrity holds, and the agreement with Fortran is as good as ungrouped. Phase 0 also found K13 and K14. The Linux AVX-512 run is still to do.
+
+
+1. Already done: the 39 unit tests that set the switch (`TestGroupedFKSMetadata`, `testFKSHelasObjects`, `TestLoopInducedExternalFlavors`) pass on `744a4a8858`.
+2. Run the numeric grouped tests that CI runs only on push to main:
+   - `test_grouped_nlo_virtual_values_*` and `test_grouped_nlo_qed_virtual_values_all_physical_rows`
+   - `test_grouped_qed_forbidden_internal_flavor_matches_oracle` and `test_grouped_loop_induced_ggzz_matches_physical_oracle`
+   - the `test_fks_standalone_grouped_*` tests
+   - `test_grouped_mixed_wj_*` and `test_fks_standalone_limits_pp_wpj_mixed`
+
+   Run them on macOS, and on a Linux node with AVX-512.
+3. End-to-end smoke, never done so far. Use `p p > e+ e- [QCD]` and `p p > t t~ [QCD]`, grouped, `output --me_exporter=mg7`, FO and MC@NLO. Backends `fortran`, `scalar` and `simd_256`/`avx512y` at `vector_size` 1 and 16. Set `MG7_MC_REAL_ORACLE_PERIOD=1` and `MG7_MC_BATCH_TRACE=1`. Every failure becomes an issue.
+4. Check K1 on `p p > w+ [QCD]` grouped: dump the DP-terminal decisions and compare the virtual against the ungrouped output pointwise.
+
+Exit: a list of what breaks on main with the switch on, and a decision on whether any K item blocks Phase 1.
+
+### Phase 1: make the switch a real option (2–3 days, needs a decision)
+
+- Replace the class attribute with an interface option, for example `set nlo_flavor_grouping False|True` (later `auto`).
+  - `apply_flavor_grouping False` always wins.
+  - Record the mode in `proc_characteristics` and the banner, so an output says how it was generated.
+  - An unsupported model (K9) reloads physically with an info line.
+- Keep the default **False** in this phase. Tests move from the class attribute to the option.
+- Keep `test_nlo_model_reload` for the default path, and turn `test_nlo_grouping_is_disabled_for_generation` into a test of the option's default.
+- Decision for the team: `07406899a1` deliberately kept the switch out of saved configuration. Decide whether the option is saved in `mg7_configuration.txt` or only per session. Agree with the #512 author before changing it.
+
+### Phase 2: fix the blockers (1 week)
+
+- K1: emit the flavour-seeded loop chain once, or prove the DP-terminal batch rewriter is correct with the duplicate.
+- K2: add the scalar row-flavour check and the output-time manifest check.
+- K5: done (per-Born-class explicit sum).
+- K14: detect arm64 and macOS SIMD in the acceptance tests.
+- K6: check the backend and `--nocompile` for FO too.
+- K7: verify, and stage the bridge library if it is needed.
+- K12: fix the docstring.
+- Port whatever Phase 0 found.
+
+### Phase 3: harden grouping × offload, mixed-flavour batches (2–3 weeks)
+
+- Measure batch occupancy per backend, grouped against ungrouped, with `MG7_MC_BATCH_PROFILE` (L9). This gives the baseline for the next item.
+- Mixed-flavour batches (decided 2026-12-18; K3). Check that the generated SIMD kernels accept a different flavour in each lane of one vector. Then relax the one-flavour-per-batch guard in the bridge and change the packing key from "same row and flavour" to "same real ME".
+- Remove the dead `driver_vec.f` and `BinothLHA_vec`, or document why they stay.
+
+### Phase 3b: fixed-order batching (decided 2026-12-18; 2–4 weeks)
+
+Today `madevent_mintFO` calls scalar `mint(sigint)`, so the offload only adds width-1 calls in FO. Give FO the same independent-draw cohorts as `madevent_mintMC`, which already has `evaluate_native_cohort`, `sigintF_advance` and `mc_dispatch_provider_wave`. Reuse the MC provider layer, not the dead `driver_vec.f`.
+
+Constraints:
+
+- FO keeps its separate grid and job-splitting logic (`split_jobs_fixed_order`).
+- At width 1, FO must stay bit-identical to today.
+- The FO `*_buffered` kernels of `fks_buffered.f` must be routed through the cohort.
+- Validation reuses L3, L4 and L6 for FO with `vector_size` > 1. Add an FO consumer to `mc_batch_trace.py`.
+
+### Phase 4: validation campaign (2–4 weeks of mostly machine time)
+
+See the [Validation plan](#validation-plan). Results go to `dev/notes/nlo_flavour_grouping_validation.md`.
+
+### Phase 5: default flip, CI and docs (3–5 days)
+
+Flip `nlo_flavor_grouping` to `auto` (follow `apply_flavor_grouping`) only when gates G1–G6 pass. Ungrouped stays available as an option.
+
+CI:
+
+- Move the grouped-virtual oracles and the `mixed_wj` offload tests to PR jobs, or to a nightly job.
+- Add two small grouped-against-ungrouped cross-section tests (FO and MC@NLO, DY), and one grouped offload MC@NLO run at `vector_size` 16, scalar backend.
+- Give `tests/input_files/nlo_mc_batch_reference` a consumer.
+- Add one CUDA NLO test to `gpu_manneback_cuda.yml` and one HIP test to `gpu_lemaitre4_hip.yml`.
+
+Docs:
+
+- A Sphinx page under `docs/source/` on NLO flavour grouping and on `--me_exporter=mg7` for NLO, with the hidden keys and the GPU restrictions.
+- An UpdateNotes entry.
+- Update `madmatrix/README.md` and `dev/notes/native_mc_real_validation.md`.
+
+### Gates for the default flip
+
+| Gate | Criterion |
+|---|---|
+| G1 structure | For every process in the set, the physical subprocesses covered by the grouped output equal the ungrouped ones, symmetry factors included (L1) |
+| G2 pointwise | Born, colour/charge links, spin-correlated Born and real agree per physical row to 1e-12 (relative), and the virtual finite part and poles to 1e-9 (L2). The offload agrees with Fortran within the conditioning of the point. The physical NEON baseline already has requests up to 3e-5 near soft and collinear limits (Phase 0), so compare both evaluators against a higher-precision reference at the flagged points. Grouped may not be worse than physical. The counts above 1e-7 and 1e-6 are reported (L3). |
+| G3 limits | Soft and collinear limits converge for every physical row of every grouped P dir (L5) |
+| G4 cross sections | Grouped against ungrouped, FO and MC@NLO, 3 seeds: every pull below 3, and over all processes and configurations a pull mean within ±0.5 and a width below 1.5 (L6) |
+| G5 events | Flavour composition and kinematic distributions agree (χ²/ndf against a second-seed control), the negative-weight fraction agrees, and the Pythia8 shower runs (L7) |
+| G6 features and robustness | L8 and L10 pass, or each failure is a documented refusal with a clear message |
+
+Performance (L9) is reported but is not a gate. Grouping only needs to avoid making runs slower than the physical output.
+
+## Validation plan
+
+### Process set
+
+| ID | Process | Model | What it probes | Existing reference |
+|---|---|---|---|---|
+| E1 | `e+ e- > j j [QCD]` | loop_sm | simplest grouped final state | K-factor 1 + α_s/π |
+| E2 | `e+ e- > t t~ [QCD]` and `mu+ mu- > t t~ [QCD]` | loop_sm | grouped initial leptons; a single virtual row other than 1 (#288) | ungrouped |
+| E3 | `e+ e- > b b~ b b~ [QCD]` | loop_sm | identical quarks, `nbody` symmetry (#287) | MG5aMC 2.485e-3 ± 4.4e-5 pb (Oct, lemaitre4 settings) |
+| P1 | `p p > e+ e- [QCD]` | loop_sm | several virtual rows, per-row HelFilter (#289), PDF flavour sums | MG5 3.8.0 2093.77 ± 1.91 pb (CI test settings) |
+| P2 | `p p > e+ e- j [QCD]` | loop_sm | q q̄ and q g channels, lane leaks at V>1 (#287), offload gain | #512 ungrouped 160.70 ± 0.83 pb |
+| P3 | `p p > t t~ [QCD]` | loop_sm | massive, gg and q q̄ | #512 ungrouped 658.45 ± 1.90 pb |
+| P4 | `p p > t t~ j [QCD]` | loop_sm | colour-heavy reals, the largest offload gain | Oct MG5aMC FO 661.6 ± 28, MC 657.5 ± 14 pb (other settings) |
+| P5 | `p p > w+ j [QCD]` | loop_sm with full CKM | flavour mixing tables (#559), W-charge rows | ungrouped |
+| P6 | `p p > w+ w- [QCD]` and `[QED]` | loop_sm, LoopSMEWTest | EW virtual rows, lepton-initiated channels | pre-grouping oracles in tests |
+| P7 | `p p > w+ j QED^2=4 QCD^2=4 [QCD QED]` (`nlo_mixed_expansion`) | loop_qcd_qed_sm | mixed orders, multi-order reals (GPU fallback), 152 sectors | test oracle |
+| P8 | `p p > e+ e- j j [QCD]` | loop_sm | high multiplicity: output and compile time, where grouping gains most | ungrouped |
+| P9 | `g g > z z [noborn=QCD]` | loop_sm | loop-induced, grouped light-quark loops | physical oracle |
+| P10 | a polarised NLO process (`p p > w+{0} j [QCD]`) | loop_sm | polarisation frame before the backend (`boost_to_frame.f`) | ungrouped |
+
+Common settings: 13 TeV, PDF 303400 member 0 and classic Ninja, as in the #512 benchmarks, so that the ungrouped #512 numbers can be reused. Seeds 42, 43 and 44.
+
+### Configurations
+
+The matrix is tiered rather than a full cartesian product.
+
+| Tier | Processes | Grouping | Real backend | `vector_size` | Mode | Machine |
+|---|---|---|---|---|---|---|
+| A | all | off, on | fortran (default exporter) | 1 | FO, MC@NLO | local Mac and Linux |
+| B | P1–P4, P7, E3 | on (off for control) | `--me_exporter=mg7`: fortran, scalar, simd_256/avx512y (NEON simd_128 on the Mac) | 1, 16 | MC@NLO; FO at width 1 until Phase 3b, then 16 | lemaitre4 / nic6 with pinned cores |
+| C (deferred: SIMD first) | P1–P4 | on and off | cuda (manneback H100) and hip (lemaitre4) | 64, 256 | MC@NLO, FO after Phase 3b | GPU nodes |
+| D | P2, P3 | on | best CPU backend | 16 | MC@NLO + Pythia8, MadSpin, reweighting | Linux |
+
+### Levels
+
+**L1 Generation and structure.** Count the P dirs, Born and real amplitudes, and virtual rows, grouped and ungrouped. Expand every grouped P dir into its physical rows from `fks_info.inc` and `nlo_real_manifest.json`. The resulting set must equal the ungrouped subprocess set, with identical-particle and symmetry factors. Record output time, compile time and output size. A small script over the two output trees is enough, and it becomes the G1 CI test.
+
+**L2 Pointwise matrix elements per physical row.**
+
+- `output standalone_fortran --fks` multi-point evaluation for B, B_ij and BORNTILDE.
+- The FKS standalone real evaluation over all sectors, extending `test_fks_standalone_wj_all_ordered_real_sectors` to the process set.
+- `check_poles` and the grouped-virtual oracle for the virtual finite part and poles of every row.
+- Compare grouped against ungrouped at the same momenta (G2).
+
+**L3 Offload against Fortran under grouping.** Run with `MG7_MC_REAL_ORACLE_PERIOD=1` in dedicated validation runs (never in timing runs), for every Tier B and C backend. Tabulate the exceedances in the same format as the #512 "Pointwise agreement" table (counts above 1e-7 … 1e-3), so grouped and ungrouped are comparable. The H100 pointwise sample is still pending from #512, so do it here for both.
+
+**L4 Batch integrity.** Use `MG7_MC_BATCH_TRACE=1` and `tests/acceptance_tests/mc_batch_trace.py`. Every lane's flavour, momenta and couplings must equal its request, multi-owner calls must occur in MINT modes 0, 1 and 2, and every accepted candidate must be written once. Record and replay one channel with `MG7_MC_DECISIONS` to check determinism. For a per-lane state bug, the lane-recheck harness used for #287 applies: re-evaluate each lane alone with `#MinVirtualFraction 1d0`.
+
+**L5 Soft and collinear limits.** Run `output standalone_fortran --fks --limits` on the grouped outputs, for every physical row of every FKS configuration. All sequences must converge, as for the ungrouped output.
+
+**L6 Integrated cross sections.**
+
+- FO and MC@NLO, grouped against ungrouped, with the same code and settings, for every Tier A process and 3 seeds.
+- Compare per channel as well as in total. Map each grouped P dir to the sum of its ungrouped P dirs through `res_1.dat`. FO job splitting depends on timing, so channel-level differences at the statistical level are expected.
+- Compare against MG5aMC wherever a reference with matching settings exists.
+- Gate G4.
+
+**L7 Events and distributions.** For P1–P4 and E3, compare 100k events, grouped against ungrouped:
+
+- the flavour composition of initial and final states. Flavour fractions from unweighted events fluctuate beyond binomial errors because events are allocated per channel, so compare against a second ungrouped seed and not against the binomial error.
+- lepton and jet pT and η, and m_ll / m_tt̄ (HwU, χ²/ndf)
+- the negative-weight fraction, `AQCDUP`, `SCALUP` and the `#aMCatNLO` line contents
+- the validity of the colour flow in `ICOLUP`
+- a Pythia8 shower of the grouped sample, with DJR and pT spectra against the ungrouped shower
+
+**L8 Interplay with other features**, each with grouping on, against the ungrouped output:
+
+- MadSpin on NLO events
+- NLO reweighting, including #658 soft-eikonal configurations keyed by flavour and the `apply_flavor_grouping` handling in `reweight_interface`
+- systematics
+- polarised NLO (P10)
+- EW Sudakov (grouped-only writer paths in `export_fks.py:6694`)
+- `nlo_mixed_expansion` (P7)
+- `low_mem_multicore_nlo_generation`
+- lepton cuts (#581/#602) with grouped leptons
+- `FKSExplicitSum` per Born class (K5 fix), on more processes than DY and tt̄
+- restart with `--nocompile` and a changed backend (it must refuse)
+- cluster mode (K7)
+
+**L9 Performance**, reported and not gated:
+
+- Wall time to 10k MC@NLO events and FO wall time, grouped against ungrouped, per backend. Use the #512 protocol: pinned cores, same tree, alternating order, ≥3 seeds.
+- Output and compile time.
+- Batch occupancy and real fraction from `MG7_MC_BATCH_PROFILE` (this decides K3).
+- MadLoop time per call with per-row filters.
+- Peak memory against `MG7_NLO_BATCH_MEMORY_MIB`.
+
+Lessons from the #512 timing work apply:
+
+- Only in-job ratios are meaningful on shared nodes.
+- Check `Source/BornSupport/helicity_signature.json` (`homogeneous_G`) in every timed output.
+- Never reuse a run name.
+- `launch -f` repeats the last mode, so always name the mode.
+
+**L10 Robustness and refusals.**
+
+- A four-fermion model must take the physical fallback (K9).
+- Forbidden particles in loops (`/` and `$`), with grouping.
+- Restricted models: `sm-no_b_mass`, the 4-flavour scheme, and `sm-ckm`.
+- `--mask=False`.
+- A group large enough to need more than 64 mask bits (K11).
+- A model edited after import (must refuse).
+- Mixed flavour classes that should stop the run (`fks_singular.f:3751`): show they cannot happen in valid runs.
+
+### Deliverables
+
+- `dev/notes/nlo_flavour_grouping_validation.md`: the tables of L1–L10 with tree hashes, cards and machine details.
+- Reference fixtures for the new CI tests (G1 structure script, DY grouped against ungrouped FO and MC@NLO).
+- The Phase 5 CI jobs.
+
+## Decisions (2026-12-18)
+
+1. **Option design: a user option.** Grouping becomes the interface option `nlo_flavor_grouping`, replacing the class attribute (Phase 1).
+2. **Default after validation: yes.** Once G1–G6 pass, NLO is grouped whenever `apply_flavor_grouping` is True (Phase 5).
+3. **Mixed-flavour batches: yes.** Scheduled in Phase 3, no longer conditional on L9.
+4. **GPU scope: CUDA and HIP both in the gate eventually, SIMD first.** Tier C (GPU) is deferred. Phases 0–4 run on CPU SIMD (NEON `simd_128` on macOS arm64; `simd_256`/`avx512y` on x86 clusters).
+5. **Fixed order: add batching.** This is Phase 3b.
