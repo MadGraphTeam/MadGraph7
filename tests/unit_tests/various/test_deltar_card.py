@@ -199,6 +199,34 @@ class ProcCharac(dict):
 
 class TestDeltarRunCard(unittest.TestCase):
 
+    def test_delta_scalar_h(self):
+        card = enabled_card(0)
+        self.assertIs(card['delta_scalar_h'], False)
+        for scalar in (False, True):
+            card['delta_scalar_h'] = scalar
+            card.check_validity()
+            text = io.StringIO()
+            card.write(text)
+            restored = bannermod.RunCardNLO(text.getvalue(), consistency=False)
+            self.assertIs(restored['delta_scalar_h'], scalar)
+            self.assertIs(fortran_value('logical', include_lines(restored)['delta_scalar_h']), scalar)
+        old = '\n'.join(line for line in text.getvalue().splitlines()
+                        if '= delta_scalar_h' not in line)
+        self.assertIs(bannermod.RunCardNLO(old, consistency=False)['delta_scalar_h'], False)
+        for name, value in [('mcatnlo_delta', False), ('ickkw', 3),
+                            ('deltar_mode', 1), ('deltar_mode', 2), ('deltar_mode', 3)]:
+            with self.subTest(name=name, value=value):
+                card = enabled_card(0)
+                card['delta_scalar_h'] = True
+                card[name] = value
+                with self.assertRaisesRegex(bannermod.InvalidRunCard, 'delta_scalar_h'):
+                    card.check_validity()
+        card = enabled_card(0)
+        card['delta_scalar_h'] = True
+        card['parton_shower'] = 'HERWIG7'
+        with self.assertRaisesRegex(bannermod.InvalidRunCard, 'Pythia8'):
+            card.check_validity()
+
     def test_defaults_are_vanilla(self):
         card = bannermod.RunCardNLO()
         for name, (_, default) in SETTINGS.items():

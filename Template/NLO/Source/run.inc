@@ -72,6 +72,9 @@ c
 
       logical                 mcatnlo_delta
       common /cMCatNLO_Delta/ mcatnlo_delta
+c Optional ordinary H shower start with unmodified Delta weights.
+      logical                  delta_scalar_h
+      common /c_delta_scalar_h/ delta_scalar_h
 
 c Optional forward-trial transfer. See dev/notes/amcatnlo_deltar.
 c deltar_mode 0 = off, 1 = Delta with DR1 diagnostics, 2 = transfer,

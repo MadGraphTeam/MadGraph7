@@ -37,6 +37,8 @@ c
 c jet-rate distance. To be set to 1 for FxFx
       double precision D
       common/to_dj/D
+c Older includes retain the native Delta dipole starts.
+      delta_scalar_h=.false.
 c A run_card.inc written before the DeltaR options were added can omit
 c any of them. In particular a missing guard must not opt out of it.
       deltar_mode=0

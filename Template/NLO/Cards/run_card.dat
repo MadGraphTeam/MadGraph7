@@ -107,6 +107,9 @@ $ion_pdf
                             ! scale by this factor
   %(mcatnlo_delta)s = MCatNLO_DELTA ! use MC@NLO-Delta matching, arXiv:2002.12716
                         ! (only with Pythia8309 or later)
+  %(delta_scalar_h)s = delta_scalar_h ! unmerged Delta only, keep the Delta weights
+                        ! False uses directed H starts, True uses the ordinary
+                        ! MC@NLO scalar H start. S starts are unchanged.
  %(deltar_mode)s = deltar_mode ! MC@NLO-Delta-r on top of the above: 0 off
                     ! (reference), 1 closure (live trials, weights kept),
                     ! 2 controlled H/S transfer, 3 first emission made by

@@ -6444,6 +6444,10 @@ class RunCardNLO(RunCard):
         self.add_param('parton_shower', 'PYTHIA8', fortran_name='shower_mc')        
         self.add_param('shower_scale_factor',1.0)
         self.add_param('mcatnlo_delta', False)
+        self.add_param('delta_scalar_h', False,
+                       comment='Unmerged MC@NLO-Delta only. True uses the ordinary '
+                               'MC@NLO scalar H-event shower start. False keeps the '
+                               'directed starts. Both use the same Delta weights.')
         # Optional MC@NLO-Delta-r. Modes 1 and 2 are the forward-trial
         # transfer at a common sampled Born (dev/notes/amcatnlo_deltar).
         # Mode 3 is a different prescription: MG7 generates the first
@@ -6947,6 +6951,10 @@ class RunCardNLO(RunCard):
     # Check MC@NLO-Delta
         if self['mcatnlo_delta'] and not self['parton_shower'].lower() == 'pythia8':
             raise InvalidRunCard("MC@NLO-DELTA only possible with matching to Pythia8")
+        if self['delta_scalar_h'] and (not self['mcatnlo_delta'] or
+                                       self['deltar_mode'] or self['ickkw']):
+            raise InvalidRunCard('delta_scalar_h requires unmerged MC@NLO-Delta '
+                                 '(mcatnlo_delta = True, deltar_mode = 0, ickkw = 0)')
         self.check_deltar()
 
     # check that the flavour_bias is consistent

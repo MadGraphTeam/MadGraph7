@@ -53,6 +53,22 @@ the beginning of every event file produced by the integration channels.
 
 ## Pythia8 settings
 
+### Optional scalar start on H events
+
+For unmerged MC@NLO–Δ with Pythia8 (`mcatnlo_delta = True`,
+`deltar_mode = 0`, `ickkw = 0`), the NLO run card accepts
+`True = delta_scalar_h`. The default `False` keeps the directed H starts.
+Both choices use the same Δ matching probability and S-event scales.
+
+With this option, the selected H sector and fold supply the ordinary
+MC@NLO start, the maximum of the real and underlying Born dipole scales.
+If no Born flow exists, only the real scale enters. MG7 writes the value
+to SCALUP and to every directed H entry. Pythia8 therefore uses its usual
+Δ reader for the whole file. No extra shower setting or contract field
+is needed. Regenerate the hard events to change the prescription.
+
+### Settings enforced at shower time
+
 `Pythia8Settings` holds three tiers:
 
 * `INTERNAL`: run control and event input, never changed by the user;

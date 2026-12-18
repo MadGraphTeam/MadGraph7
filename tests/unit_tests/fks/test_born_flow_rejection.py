@@ -26,10 +26,13 @@ class NativeIntegrandFixture(unittest.TestCase):
                           'parameter(amp_split_size=1,nsplitorders=1)',
             'run.inc': 'integer ickkw\nlogical mcatnlo_delta\n'
                        'common/test_run/ickkw,mcatnlo_delta\n'
+                       'integer,parameter :: deltar_mode=0\n'
+                       'logical delta_scalar_h\ncommon/c_delta_scalar_h/delta_scalar_h\n'
                        'double precision q2fact(2),xbk(2),scale\n'
                        'common/test_scales/q2fact,xbk,scale',
             'q_es.inc': 'double precision QES2\ncommon/coupl_es/QES2',
             'fks_info.inc': 'logical has_physical_fks_classes\n'
+                            'integer fks_i_d(8),fks_j_d(8)\n'
                             'integer born_flavor_index_d(8)\n'
                             'common/test_fks_classes/born_flavor_index_d,has_physical_fks_classes',
             'mc_histories.inc': 'integer MC_HIST_COUNT\nparameter(MC_HIST_COUNT=1)',
@@ -47,7 +50,7 @@ class NativeIntegrandFixture(unittest.TestCase):
                  'init_process_module_nbody_wrapper', 'select_native_recoil',
                  'set_FxFx_scale', 'set_cms_stuff', 'set_born_spread_point',
                  'set_alphaS', 'include_multichannel_enhance', 'compute_ewsudakov',
-                 'compute_shower_scale_nbody', 'save_shower_scale_nbody',
+                 'copy_scale', 'reset_copy_scales', 'save_shower_scale_nbody',
                  'Bornonly_shower_scale', 'compute_shower_scale_n1body',
                  'compute_prefactors_nbody', 'compute_prefactors_n1body',
                  'special_check_SoftSing', 'mc_set_history',
@@ -61,6 +64,7 @@ class NativeIntegrandFixture(unittest.TestCase):
             shutil.which('gfortran'), '-O2', '-std=legacy', '-fcheck=all',
             '-ffixed-line-length-none', '-I', str(work),
             str(TEMPLATE / 'FKSParams.f90'),
+            str(TEMPLATE / 'mc_decision_ledger.f90'),
             str(TEMPLATE / 'mc_context_memory.f90'), str(TEMPLATE / 'weight_lines.f'),
             str(ROOT / 'tests/input_files/born_flow_rejection_context.f90'),
             str(TEMPLATE / 'mc_point_state.f'), str(TEMPLATE / 'native_mc_point.f'), str(work / 'routines.f'), str(work / 'noops.f90'),
@@ -129,6 +133,11 @@ class TestBornFlowRejection(NativeIntegrandFixture):
 
     def test_fxfx_clustering_record_per_sector_and_fold(self):
         self.check_mode('fxfx_records')
+
+    def test_delta_h_start_stays_with_the_selected_fold(self):
+        for case in ('directed_h', 'scalar_h', 'scalar_h_cut'):
+            with self.subTest(case=case):
+                self.check_mode(case)
 
     def test_outer_rejection_with_native_sector_matching(self):
         self.check_mode('legacy')

@@ -140,6 +140,8 @@ c get info on beam and PDFs
       integer first_kind
       logical deltar_dipoles
       common /c_deltar_dipoles/ deltar_dipoles
+      logical delta_scalar_h
+      common /c_delta_scalar_h/ delta_scalar_h
       INTEGER MAXNUP,i
       PARAMETER (MAXNUP=500)
       INTEGER NUP,IDPRUP,IDUP(MAXNUP),ISTUP(MAXNUP),
@@ -181,6 +183,9 @@ c limits; Delta additionally records the effective directed scales.
          ! use array of scale for MC@NLO-Delta
          SCALUP=-1d0
          scalup_a(1:npart,1:npart)=shower_scale_a(1:npart,1:npart)
+c Pythia reads the directed entries for Delta. They all hold the
+c selected scalar H start in this variation. Also set SCALUP.
+         if (delta_scalar_h.and.iSorH_lhe.eq.2) SCALUP=showerscaleH(1,1)
       endif
 c
 ! Mode 3 has already generated the hardest emission (or integrated

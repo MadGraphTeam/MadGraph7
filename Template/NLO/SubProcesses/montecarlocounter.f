@@ -1386,10 +1386,12 @@ c
 ccccccccccccccccccccc
 c
 
-!     overwrite the emsca_H() (for this iFKS and ifold_counter) with the
-!     actual stopping-scales defined here.
-      emsca_H(nFKSprocess,ifold_counter,1:ndelH,1:ndelH)=
-     &     Hevent_starting_scales(1:nexternal,1:nexternal)
+!     The scalar variation keeps the ordinary H start saved by the
+!     driver for this sector and fold. Always evaluate Delta below.
+      if (.not.delta_scalar_h) then
+         emsca_H(nFKSprocess,ifold_counter,1:ndelH,1:ndelH)=
+     &        Hevent_starting_scales(1:nexternal,1:nexternal)
+      endif
 
 
 c     Computation of Delta = wgt_sudakov as the product of Sudakovs between

@@ -153,6 +153,9 @@ c
       TIRUST_QP_USAGE=0
 
       call setrun                !Sets up run parameters
+      if (delta_scalar_h.and.(.not.mcatnlo_delta.or.deltar_mode.ne.0.or.
+     $     ickkw.ne.0.or.shower_mc.ne.'PYTHIA8'))
+     $     error stop 'delta_scalar_h requires unmerged MC@NLO-Delta with PYTHIA8 and deltar_mode=0'
       call configure_fxfx_sudakov(ickkw,nlo_ps,shower_mc,.true.)
       call print_fks_isr_mapping(nlo_ps,shower_mc)
       call setpara('param_card.dat')   !Sets up couplings and masses
@@ -1312,7 +1315,7 @@ c Check the sampled Born before native H histories change active data.
 ! scale related to the underlying S-event.
             if (born_flow_picked.gt.0) then
                ! TODO: maybe we should also go here when the n-body does not pass the cuts. CHECK.
-               if (.not.mcatnlo_delta) then
+               if (.not.mcatnlo_delta.or.delta_scalar_h) then
                   emsca_H(iFKS,ifold_counter,1:ndelH,1:ndelH)
      $                 =max(shower_scale_n1body(i_fks,j_fks),
      $                 shower_scale_nbody(fks_father
@@ -1326,7 +1329,7 @@ c Check the sampled Born before native H histories change active data.
                endif
             else ! we have no Born, so take the n+1-body dipole(s) as
                  ! starting scale.
-               if (.not.mcatnlo_delta) then
+               if (.not.mcatnlo_delta.or.delta_scalar_h) then
                   emsca_H(iFKS,ifold_counter,1:ndelH,1:ndelH)
      $                 =shower_scale_n1body(i_fks,j_fks)
                else

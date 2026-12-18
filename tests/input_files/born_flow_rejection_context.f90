@@ -90,6 +90,7 @@ end module
 module mc_native_context
   use flow_fixture, only: real_point_active
   implicit none
+  integer :: history_flavours(1,1)=1
   logical :: native_mapping=.false.,shared_real_active=.false.
   type native_provider_request
     integer :: slot
@@ -139,15 +140,39 @@ module mint_module
   use FKSParams
   implicit none
   integer,parameter :: ndimmax=5,nintegrals=6,max_fold=8
-  integer :: iconfig=1,ndim=5,ifold(5)=[1,1,3,1,1]
+  integer :: iconfig=1,ndim=5,ifold(5)=[1,1,3,1,1],imode=1
   integer :: ifold_energy=3,ifold_yij=4,ifold_phi=5
   integer :: born_spread_current_bin=1,born_spread_bin_fold(8),born_spread_sector_fold(8)
   integer :: born_spread_phase=0
+  double precision :: envelope_padding=0d0
   logical :: new_point=.true.,pass_cuts_check=.false.
   double precision :: virt_wgt_mint(0:1)=0d0,born_wgt_mint(0:1)=0d0
 contains
   subroutine born_spread_set_point(x,y)
     double precision :: x,y
+  end subroutine
+end module
+
+! The real driver imports these interfaces even for an ordinary fold.
+! No extra emission sites, transfer or S copies are enabled in this fixture.
+module deltar_local
+  implicit none
+  logical,parameter :: enabled=.false.
+  integer :: naux=0,nfold=0,local_emitter(8)=0
+  double precision :: sites(3,8)=0d0
+  external local_site,local_born,local_reset,local_draw,local_combine
+end module
+
+module deltar_mint
+  external deltar_apply
+end module
+
+module s_fold_copies
+  external copy_scale,reset_copy_scales
+contains
+  subroutine project_s_copies(absolute)
+    double precision :: absolute
+    error stop 'unexpected S projection in single-copy fixture'
   end subroutine
 end module
 
