@@ -209,6 +209,13 @@ pf=p
 if(move_momenta)pf(0,1)=p(0,1)+1d0
 end subroutine
 
+subroutine density_frame_rephase(p,n)
+! spin-density helicity phases (density_weights_dummy.f): no-op here
+implicit none
+integer n
+real(8) p(0:3,n)
+end subroutine
+
 subroutine check_active_key()
 use mc_born_types,only:born_active_helicity_frame
 use bridge_state

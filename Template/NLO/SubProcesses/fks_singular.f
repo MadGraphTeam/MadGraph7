@@ -2563,6 +2563,187 @@ c and MC subtraction terms.
       end
 
 
+      subroutine add_wgt_density(type,orders,wgt1,wgt2,wgt3)
+c The weight of a contribution re-evaluated with the projector W of the
+c density-matrix element idens (see density_rerun_start): it is that
+c element of the contribution created by the unprojected evaluation, the
+c one with the same type, split order and FKS configuration (and, if
+c several, the next one not yet used in this pass). As add_wgt, it is
+c rescaled for tagged photons.
+      use weight_lines
+      use extra_weights
+      implicit none
+      include 'nexternal.inc'
+      include 'orders.inc'
+      integer type,orders(nsplitorders),ic,ntagph
+      double precision wgt1,wgt2,wgt3,resc
+      integer              nFKSprocess
+      common/c_nFKSprocess/nFKSprocess
+      integer get_n_tagged_photons
+      double precision get_rescale_alpha_factor
+      external get_n_tagged_photons get_rescale_alpha_factor
+      if (wgt1.eq.0d0 .and. wgt2.eq.0d0 .and. wgt3.eq.0d0) return
+      if (wgt1.ne.wgt1 .or. wgt2.ne.wgt2 .or. wgt3.ne.wgt3) return
+      do ic=dens_first,icontr
+         if (dens_used(ic)) cycle
+         if (itype(ic).ne.type) cycle
+         if (amppos(ic).ne.amp_pos) cycle
+         if (nFKS(ic).ne.nFKSprocess) cycle
+         if (orderstag(ic).ne.orders_tag) cycle
+         resc=1d0
+         ntagph=get_n_tagged_photons()
+         if (ntagph.gt.0)
+     &        resc=get_rescale_alpha_factor(ntagph,orders(qed_pos))
+         wgt_dens(1,idens,ic)=wgt_dens(1,idens,ic)+wgt1*resc
+         wgt_dens(2,idens,ic)=wgt_dens(2,idens,ic)+wgt2*resc
+         wgt_dens(3,idens,ic)=wgt_dens(3,idens,ic)+wgt3*resc
+         dens_used(ic)=.true.
+         return
+      enddo
+c No unprojected contribution to attach it to (it was zero, or filtered)
+      n_dens_dropped=n_dens_dropped+1
+      if (n_dens_dropped.le.10) write (*,*) 'WARNING: density-matrix'/
+     $     /' weight without its contribution, dropped: type',type
+      return
+      end
+
+
+      integer function density_n_active()
+c The number of density-matrix elements each weight carries: those of
+c the output's --density legs when density_weights is set in the
+c run_card, 0 otherwise. Set up (and checked) on the first call.
+      use weight_lines
+      use FKSParams, only: separate_flavour_configs
+      implicit none
+      include 'run.inc'
+      double precision volh
+      integer mc_hel,ihel
+      logical fillh
+      common/mc_int2/volh,mc_hel,ihel,fillh
+      integer k,i,j,kind
+      if (n_dens.lt.0) then
+         n_dens=0
+         if (density_weights) then
+c Not yet wired to the buffered fixed-order driver (fks_buffered.f): the
+c projected re-evaluations of add_wgt_density hook the compute_* routines
+c that driver no longer calls. Refuse rather than write empty columns.
+            write (*,*) 'ERROR: density_weights is not available yet'/
+     $           /' with the buffered fixed-order driver'
+            stop 1
+            call density_n_elements(n_dens)
+            if (n_dens.eq.0) then
+               write (*,*) 'ERROR: density_weights needs an output '/
+     $              /'made with --density'
+               stop 1
+            endif
+            if (separate_flavour_configs) then
+               write (*,*) 'ERROR: density_weights is not available'/
+     $              /' with separate_flavour_configs'
+               stop 1
+            endif
+c The projected virtual needs the sum over all helicities
+            if (mc_hel.ne.0) write (*,*) 'Density weights: '/
+     $           /'explicitly summing over helicities in the virtuals'
+            mc_hel=0
+            write (*,*) 'Density weights: ',n_dens,' elements'
+            allocate(dens_diag(n_dens))
+            do k=1,n_dens
+               call density_element(k,i,j,kind)
+               dens_diag(k)=kind.eq.0
+            enddo
+         endif
+      endif
+      density_n_active=n_dens
+      return
+      end
+
+
+      subroutine density_begin()
+c Called before the unprojected evaluation of a group of contributions
+c (a compute_* routine): they will be icontr+1, icontr+2, ...
+      use weight_lines
+      implicit none
+      dens_first=icontr+1
+      end
+
+
+      subroutine density_rerun_start(k)
+c Before re-evaluating the same group of contributions with the
+c projector of density-matrix element k (density_weights.f)
+      use weight_lines
+      implicit none
+      integer k
+      if (icontr.ge.dens_first) then
+         call density_lines_ensure(icontr)
+         dens_used(dens_first:icontr)=.false.
+      endif
+      idens=k
+      dens_rerun=.true.
+      call density_set_element(k)
+      end
+
+
+      subroutine density_rerun_end()
+      use weight_lines
+      implicit none
+      dens_rerun=.false.
+      call density_unset()
+      end
+
+
+      subroutine include_density_weights
+c Appends to wgts(:,icontr) one column per density-matrix element: the
+c element of the central weight, built from the projected pieces exactly
+c as include_PDF_and_alphas builds wgts(1,:) (same luminosity, couplings
+c and logs) and include_bias_wgt rescales it. Checks that the diagonal
+c elements sum to the central weight: to rounding, or to the accuracy of
+c MadLoop for the virtual (whose density uses the colour flows of the
+c reference evaluation of the stability test).
+      use weight_lines
+      implicit none
+      include 'nexternal.inc'
+      integer i,k,iwgt0
+      double precision diag,tol
+      double precision mu2_q,mu2_r,mu2_f,rwgt_muR_dep_fac
+      external rwgt_muR_dep_fac
+      integer density_n_active
+      external density_n_active
+      if (density_n_active().eq.0) return
+      if (icontr.eq.0) return
+      call density_lines_ensure(icontr)
+      iwgt0=iwgt
+      iwgt=iwgt+n_dens
+      call weight_lines_allocated(nexternal,max_contr,iwgt,max_iproc)
+      do i=1,icontr
+         mu2_q=scales2(1,i)
+         mu2_r=scales2(2,i)
+         mu2_f=scales2(3,i)
+         do k=1,n_dens
+            wgts(iwgt0+k,i)=dens_lum(i)*bias_wgt(i)*(wgt_dens(1,k,i)
+     $           +wgt_dens(2,k,i)*log(mu2_r/mu2_q)+wgt_dens(3,k,i)
+     $           *log(mu2_f/mu2_q))*g_strong(i)**QCDpower(i)
+     $           *rwgt_muR_dep_fac(sqrt(mu2_r),sqrt(mu2_r),cpower(i))
+         enddo
+         diag=0d0
+         do k=1,n_dens
+            if (dens_diag(k)) diag=diag+wgts(iwgt0+k,i)
+         enddo
+         if (itype(i).eq.14) then
+            tol=1d-4
+         else
+            tol=1d-7
+         endif
+         if (abs(diag-wgts(1,i)).gt.tol*abs(wgts(1,i))) then
+            n_dens_trace_bad=n_dens_trace_bad+1
+            if (n_dens_trace_bad.le.10) write (*,*) 'WARNING: density'/
+     $           /' weights: the diagonal elements do not sum to the'/
+     $           /' weight (itype, nFKS, weight, sum):',itype(i),nFKS(i)
+     $           ,wgts(1,i),diag
+         endif
+      enddo
+      end
+
+
       subroutine include_PDF_and_alphas
 c Multiply the saved wgt() info by the PDFs, alpha_S and the scale
 c dependence and saves the weights in the wgts() array. The weights in

@@ -3,6 +3,7 @@
       implicit none
       integer ilim,nsofttests,ncolltests,fks_loop_min
      $     ,fks_loop_max,fks_loop,bs_min,bs_max,nstep,ntests
+     $     ,idens,idens_min,idens_max
       double precision xi_i_fks_fix_input,y_ij_fks_fix_input,mass_jfks
       logical        softtest,colltest
       common/sctests/softtest,colltest
@@ -11,9 +12,13 @@
      $     ,fks_loop_max,xi_i_fks_fix_input,y_ij_fks_fix_input)
 
       call init_test_limits(ilim,nstep)
+      call init_density_test(idens_min,idens_max)
       
+      do idens=idens_min,idens_max
+      call set_density_test(idens)
       do fks_loop=fks_loop_min,fks_loop_max
-         call init_new_loop(fks_loop,bs_min,bs_max,mass_jfks)
+         call init_new_loop(fks_loop,bs_min,bs_max,mass_jfks
+     $        ,idens.eq.idens_min)
          do iconfig=bs_min,bs_max
             call init_iconfig_loop(ilim)
             softtest=.true.
@@ -32,6 +37,65 @@
      $           ,y_ij_fks_fix_input,nstep)
          enddo
       enddo
+      enddo                     ! Loop over density projectors
+      if (idens_max.gt.0) call density_unset()
+      end
+
+
+      subroutine init_density_test(idens_min,idens_max)
+c With density_weights (an output made with --density), the limits can
+c be tested on Tr(W R) for the projector W of each element of the
+c density matrix: 0 is the helicity sum, k>0 element k, -1 the helicity
+c sum and then every element. Without it only the helicity sum is
+c tested, and nothing is read.
+      implicit none
+      integer idens_min,idens_max,idens_in,n_dens_test
+      integer density_n_active
+      external density_n_active
+      n_dens_test=density_n_active()
+      idens_min=0
+      idens_max=0
+      if (n_dens_test.gt.0) then
+         write (*,*) 'Density-matrix element to project on (0: '/
+     $        /'helicity sum, 1..',n_dens_test,': element, -1: all)'
+         read (*,*) idens_in
+         if (idens_in.lt.0) then
+            idens_max=n_dens_test
+         elseif (idens_in.le.n_dens_test) then
+            idens_min=idens_in
+            idens_max=idens_in
+         else
+            write (*,*) 'ERROR: no density-matrix element',idens_in
+            stop 1
+         endif
+      endif
+      end
+
+
+      subroutine set_density_test(idens)
+c Set the projector of element idens (0: none, the helicity sum) for
+c the tests that follow; check_limits reads it from /c_dens_test/
+      implicit none
+      include 'orders.inc'
+      integer idens
+      character*40 dens_label
+      integer idens_test,nvan(0:amp_split_size)
+      common /c_dens_test/idens_test,nvan
+      integer density_n_active
+      external density_n_active
+      idens_test=idens
+      if (density_n_active().eq.0) return
+      if (idens.gt.0) then
+         call density_set_element(idens)
+         call density_element_label(idens,dens_label)
+      else
+         call density_unset()
+         dens_label='helicity sum'
+      endif
+      write (*,*) ''
+      write (*,*) '#################################################'
+      write (*,*) 'DENSITY PROJECTOR: ',idens,' ',trim(dens_label)
+      write (*,*) '#################################################'
       end
 
       subroutine test_limits(ilim,ntests,xi_i_fks_fix_input
@@ -52,8 +116,11 @@
       common/sctests/softtest,colltest
       integer nerr(0:amp_split_size)
       common /c_nerr/nerr
+      integer idens_test,nvan(0:amp_split_size)
+      common /c_dens_test/idens_test,nvan
 c Each soft/collinear sample has its own failure count.
       nerr=0
+      nvan=0
       do jtest=1,ntests
          if (colltest) then
             xi_i_fks_fix=xi_i_fks_fix_input
@@ -109,6 +176,8 @@ c endpoint; changing cxiyfix alone does not fix that variable in all maps.
       common/sctests/softtest,colltest
       integer nerr(0:amp_split_size)
       common /c_nerr/nerr
+      integer idens_test,nvan(0:amp_split_size)
+      common /c_dens_test/idens_test,nvan
       integer              nFKSprocess
       common/c_nFKSprocess/nFKSprocess
       if (softtest) then
@@ -118,6 +187,8 @@ c endpoint; changing cxiyfix alone does not fix that variable in all maps.
       endif
       write(*,*)print_string//' tests done for (Born) config',iconfig
       write(*,*)'Failures:',nerr
+      if (idens_test.gt.0) write(*,*)'Passed as vanishing at '/
+     $     /'Born level (projector',idens_test,'):',nvan
       do iamp = 0, amp_split_size
          if (iamp.gt.0.and.iamp.le.amp_split_size_born) cycle
          fail_frac= nerr(iamp)/dble(ntests)
@@ -180,6 +251,21 @@ c endpoint; changing cxiyfix alone does not fix that variable in all maps.
       common/fks_indices/i_fks,j_fks
       integer nerr(0:amp_split_size)
       common /c_nerr/nerr
+c With a density projector W (idens_test>0), an element of the density
+c matrix can vanish at Born level (symmetry, or a T-odd element at tree
+c level). Its soft or collinear limit is then zero, and checkres, which
+c follows the ratio of the real to the limit, fails although the
+c subtraction is right. Such a point passes when the limit is
+c negligible against the real at the first step (1d-8) and the real
+c itself vanishes along the sequence (by 1d3 at least): Tr(W R) is then
+c less singular than the counterterm, and integrable. nvan counts the
+c points passed this way.
+      integer idens_test,nvan(0:amp_split_size)
+      common /c_dens_test/idens_test,nvan
+      logical vanishing
+      double precision a1,an,al
+      vanishing(a1,an,al)=a1.ne.0d0 .and. abs(al).le.1d-8*abs(a1)
+     $     .and. abs(an).le.1d-3*abs(a1)
       if (softtest) then
          iflag=0
       endif
@@ -195,6 +281,12 @@ c endpoint; changing cxiyfix alone does not fix that variable in all maps.
       call checkres(amp(1:nstep) ,limit,towards_wgt_PS(1:nstep)
      $     ,limit_wgt_PS,towards_p,limit_p,iflag,nstep,jtest,nexternal
      $     ,i_fks,j_fks,iret)
+      if (idens_test.gt.0 .and. iret.ne.0) then
+         if (vanishing(amp(1),amp(nstep),limit)) then
+            iret=0
+            nvan(0)=nvan(0)+1
+         endif
+      endif
       nerr(0)=nerr(0)+iret
 ! check limit order-by-order
       do iamp=1, amp_split_size
@@ -204,6 +296,14 @@ c endpoint; changing cxiyfix alone does not fix that variable in all maps.
      $           ,limit_amp_split(iamp),towards_wgt_PS(1:nstep)
      $           ,limit_wgt_PS,towards_p,limit_p,iflag,nstep,jtest
      $           ,nexternal,i_fks,j_fks,iret)
+            if (idens_test.gt.0 .and. iret.ne.0) then
+               if (vanishing(towards_amp_split(iamp,1)
+     $              ,towards_amp_split(iamp,nstep)
+     $              ,limit_amp_split(iamp))) then
+                  iret=0
+                  nvan(iamp)=nvan(iamp)+1
+               endif
+            endif
             nerr(iamp)=nerr(iamp)+iret
          endif
       enddo
@@ -550,7 +650,8 @@ c sum without a randomly selected flow or a stale Born-flow probability.
       write (*,*) ''
       end
 
-      subroutine init_new_loop(fks_loop,bs_min,bs_max,mass_jfks)
+      subroutine init_new_loop(fks_loop,bs_min,bs_max,mass_jfks
+     $     ,ask_iconfig)
       use process_module
       use mint_module
       implicit none
@@ -567,6 +668,11 @@ c sum without a randomly selected flow or a stale Born-flow probability.
       parameter       (ZERO=0d0,one=1d0)
       integer iconfig_in,bs_min,bs_max,fks_loop,ifks
       double precision mass_jfks
+c asked once per FKS configuration, also when looping over the density
+c projectors
+      logical ask_iconfig
+      integer iconfig_in_save(fks_configs)
+      save iconfig_in_save
       double precision pmass(nexternal)
       integer         nndim
       common/tosigint/nndim
@@ -606,11 +712,16 @@ c
      $     ,maxflow_used,ickkw)
       call init_process_module_nbody_wrapper()
       
-      write(*,*)'  '
-      write(*,*)'  '
-      write(*,*)"Enter graph number (iconfig), "
-     &     //"'0' loops over all graphs, '-1' takes the first non-zero"
-      read(*,*) iconfig_in
+      if (ask_iconfig) then
+         write(*,*)'  '
+         write(*,*)'  '
+         write(*,*)"Enter graph number (iconfig), "
+     &        //"'0' loops over all graphs, '-1' takes the first non-zero"
+         read(*,*) iconfig_in
+         iconfig_in_save(fks_loop)=iconfig_in
+      else
+         iconfig_in=iconfig_in_save(fks_loop)
+      endif
       
       if (iconfig_in.eq.0) then
          bs_min=1

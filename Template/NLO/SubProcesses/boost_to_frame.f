@@ -12,6 +12,12 @@ c     be recomputed from the momenta of *each* kinematic configuration (Born,
 c     real, and every counter-event separately). Computing it once from the
 c     real and reusing it for the reduced Born breaks the cancellation of the
 c     collinear pole.
+c
+c     Each scalar wrapper calls density_frame_rephase (density_weights.f)
+c     with the momenta the matrix element gets: with density_nrk, the
+c     projector of the density-matrix weights is turned into that of the
+c     {n,r,k} frame of these momenta (a no-op otherwise, and without
+c     --density).
 c**************************************************************************
 
 
@@ -357,6 +363,7 @@ c**************************************************************************
 
       call get_frame_mask_born(ids)
       call boost_to_me_frame(p_in, nexternal-1, ids, p_f)
+      call density_frame_rephase(p_f, nexternal-1)
       call sborn(p_f, ans_summed)
 
       return
@@ -384,6 +391,7 @@ c**************************************************************************
 
       call get_frame_mask_born(ids)
       call boost_to_me_frame(p_in,nexternal-1,ids,p_f)
+      call density_frame_rephase(p_f, nexternal-1)
       call sborn_amp(p_f,amp2,jamp2,ret_amp_split,
      $     ret_amp_split_cnt,ans_summed,ans_cnt,ret_saveamp)
 
@@ -415,6 +423,7 @@ c**************************************************************************
 
       call get_frame_mask_born(ids)
       call boost_to_me_frame(p_in,nexternal-1,ids,p_f)
+      call density_frame_rephase(p_f, nexternal-1)
       call sborn_amp(p_f,amp2,jamp2,ret_amp_split,
      $     ret_amp_split_cnt,ans_summed,ans_cnt,ret_saveamp)
 
@@ -465,6 +474,7 @@ c**************************************************************************
 
       call get_frame_mask_born(ids)
       call boost_to_me_frame(p_in, nexternal-1, ids, p_f)
+      call density_frame_rephase(p_f, nexternal-1)
       call sborn_onehel(p_f, hel1, chosen_hel, ans)
 
       return
@@ -519,6 +529,7 @@ c bornsoftvirtual reads the per-order finite part from this common.
 
       call get_frame_mask_born(ids)
       call boost_to_me_frame(p_in, nexternal-1, ids, p_f)
+      call density_frame_rephase(p_f, nexternal-1)
       call sborn_amp(p_f,amp2,jamp2,ret_amp_split,
      $     ret_amp_split_cnt,local_born,ans_cnt,ret_saveamp)
       call BinothLHA(p_f,born_wgt,virt_wgt,ret_amp_split,
@@ -549,6 +560,7 @@ c**************************************************************************
 
       call get_frame_mask_born(ids)
       call boost_to_me_frame(p_in,nexternal-1,ids,p_f)
+      call density_frame_rephase(p_f, nexternal-1)
       call BinothLHA(p_f,born_wgt,virt_wgt,ret_amp_split,
      $     ret_saveamp,amp_split_finite_ML,ret_amp_split_cnt)
 
@@ -574,6 +586,7 @@ c**************************************************************************
 
       call get_frame_mask_born(ids)
       call boost_to_me_frame(p_in, nexternal-1, ids, p_f)
+      call density_frame_rephase(p_f, nexternal-1)
       call sborn_sf(p_f, m, n, wgt)
 
       return
@@ -596,6 +609,7 @@ C The supplied amplitudes are already framed, including the checked Born cache.
       integer m,n,ids(nexternal-1)
       call get_frame_mask_born(ids)
       call boost_to_me_frame(p_in,nexternal-1,ids,p_f)
+      call density_frame_rephase(p_f, nexternal-1)
       call sborn_sf_amp(p_f,m,n,wgt,ans_cnt,ret_amp_split_cnt,
      $     ret_saveamp,amp_split_soft)
       end
@@ -617,6 +631,7 @@ c**************************************************************************
 
       call get_frame_mask_born(ids)
       call boost_to_me_frame(p_in, nexternal-1, ids, p_f)
+      call density_frame_rephase(p_f, nexternal-1)
       call extra_cnt(p_f, icnt, cnts)
 
       return
@@ -655,6 +670,7 @@ C Returned split orders in the selected frame, for FO and scalar limit callers.
 
       call get_frame_mask_real(nFKSprocess, ids)
       call boost_to_me_frame(p_in, nexternal, ids, p_f)
+      call density_frame_rephase(p_f, nexternal)
       call smatrix_real(p_f,ret_amp_split,wgt)
 
       return
@@ -1111,6 +1127,7 @@ c**************************************************************************
 
       call get_frame_mask_born(ids)
       call boost_to_me_frame(p_in, nexternal-1, ids, p_f)
+      call density_frame_rephase(p_f, nexternal-1)
       call sborn_onehel_amp(p_f,hel1,chosen_hel,ans,ret_saveamp)
 
       return
