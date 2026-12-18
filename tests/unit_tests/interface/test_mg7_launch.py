@@ -391,7 +391,10 @@ class MG7BootstrapTest(unittest.TestCase):
             mg7_bootstrap.ensure_madspace(interactive=False)
         self.assertEqual(len(calls), 1)
         cmd, opts = calls[0]
-        self.assertIn('--source', cmd)
+        # --yes alone: the installer picks the release wheel when one
+        # matches, a source build otherwise
+        self.assertNotIn('--source', cmd)
+        self.assertNotIn('--bin', cmd)
         self.assertIn('--yes', cmd)
         # must not eat the caller's stdin, which carries the run's script
         self.assertEqual(opts['stdin'], subprocess.DEVNULL)

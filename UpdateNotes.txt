@@ -5,6 +5,12 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: The first launch of a scripted run (./bin/madgraph FILE) in a release tarball compiled
+       madspace (and pyamplicol) from source even when the release has a pre-compiled wheel
+       for this platform and Python. It now installs that wheel, as the interactive installer
+       does by default, and still builds from source in a git checkout. install.py --yes
+       also builds from source, instead of trying a wheel, when a saved "bin" mode has no
+       matching wheel.
    TH: pyamplicol: the pre-compiled wheels of a release were refused by the [amplicol] output
        ("source hash mismatch"), since they recorded the hash of the sdist they are built
        from, where maturin rewrites Cargo.toml files. The sdist now carries the hash of the
