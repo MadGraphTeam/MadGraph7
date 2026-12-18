@@ -22,7 +22,7 @@ __global__ void kg_handwritten_kernel(
     std::size_t begin,
     std::size_t end
 ) {
-    std::size_t b = begin + blockIdx.x * blockDim.x + threadIdx.x;
+    std::size_t b = begin + std::size_t(blockIdx.x) * blockDim.x + threadIdx.x;
     if (b >= end) {
         return;
     }

@@ -114,7 +114,7 @@ def main():
         runtime_no_backward(commands, device, out_dir, generated_backward)
 
 
-# C++ element type and kernel policy suffix for each float precision
+# C++ element type and name suffix for each float precision
 PRECISIONS = {"float32": ("float", "32"), "float64": ("double", "")}
 
 
@@ -122,7 +122,7 @@ def expand_precisions(commands):
     """Split each instruction with a `precision` list into one instruction per
     precision, named `<name>_<precision>`. In these, `float` in a type means the
     instruction's precision. The expanded entries keep the original name in
-    `base_name` and the kernel policy suffix in `types_suffix`."""
+    `base_name` and the precision suffix in `types_suffix`."""
     expanded = {}
     for name, cmd in commands.items():
         precisions = cmd.get("precision")
@@ -474,7 +474,7 @@ def runtime_mixin(commands, device, out_dir, generated, handwritten):
 def runtime_no_backward(commands, device, out_dir, generated_backward):
     """Case labels of the instructions without a backward kernel on `device`:
     those with only a generated one, where it is not built (builds without the
-    extra generated backward kernels, GPU builds without kernelgen)."""
+    extra generated backward kernels)."""
     with open_generated(out_dir / device / "runtime_no_backward.inc") as f:
         write_autogen(f)
         for name, cmd in commands.items():

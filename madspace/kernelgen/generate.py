@@ -81,7 +81,8 @@ def with_int_grads(bw, kdef, n_stored):
 
 
 def backward_args(cmd):
-    """Stored input and output indices, as in generate_headers.py."""
+    """Stored input and output indices (backward_arg in the yaml; all inputs and
+    outputs if none is marked)."""
     in_stored = [i for i, a in enumerate(cmd["inputs"]) if a.get("backward_arg")]
     out_stored = [i for i, a in enumerate(cmd["outputs"]) if a.get("backward_arg")]
     if not in_stored and not out_stored:
@@ -113,7 +114,7 @@ def _ints(name, values, lines):
 
 
 # CPU levels: the scalar baseline and the vector targets of the SIMD builds
-LEVELS = {"scalar": None} | {t.name: t for _, t in backend_c.VECTOR_TARGETS}
+LEVELS = {"scalar": None} | {t.name: t for t in backend_c.VECTOR_TARGETS}
 
 
 def level_fma(level, scalar_fma=False):
@@ -219,9 +220,8 @@ def cpu_file_names(level):
 
 def builds_backward(cmd, extra_backward):
     """Whether the backward kernel of an instruction is generated: always for the
-    instructions that are differentiable on all devices (they also have a
-    hand-written backward kernel, for now), and for those that are only
-    differentiable through their generated backward (differentiable: generated)
+    instructions that are differentiable (differentiable: true), and for those
+    that are only differentiable through kernelgen (differentiable: generated)
     with extra_backward."""
     differentiable = cmd.get("differentiable", False)
     if differentiable == "generated":

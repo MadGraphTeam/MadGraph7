@@ -26,9 +26,8 @@ _INFIX = {
 
 
 class Target:
-    """Type names and memory access for one kind of generated function. With
-    `intrinsics` the vector code is written with those directly instead of the
-    FVec wrappers; `lanes` is then the vector length."""
+    """Type names and memory access for one kind of generated function. Vector
+    code is written with the `intrinsics` directly; `lanes` is the vector length."""
 
     def __init__(
         self, name, ftype, btype, itype, vector=False, cuda=False, intrinsics=None,
@@ -70,7 +69,7 @@ NEON_OPS = {
     "or": "vorrq_u64({0}, {1})",
     "not": _NOT_U64,
     "isnan": _NOT_U64.format("vceqq_f64({0}, {0})"),
-    # C++ semantics a > b ? a : b, as the FVec max and min
+    # C++ semantics a > b ? a : b, as the scalar max and min
     "max": "vbslq_f64(vcgtq_f64({0}, {1}), {0}, {1})",
     "min": "vbslq_f64(vcltq_f64({0}, {1}), {0}, {1})",
     "fabs": "vabsq_f64({0})",
@@ -315,13 +314,8 @@ for _t, _stype, _btype, _ops in (
         _t.name + "_f32", None, _btype, None, vector=True, intrinsics=_ops,
         lanes=2 * _t.lanes, stype=_stype,
     )  # fmt: skip
-# vector targets of the generated kernels, with the define of their build
-VECTOR_TARGETS = [
-    ("USE_SIMD_NEON", NEON),
-    ("USE_SIMD_AVX512", AVX512),
-    ("USE_SIMD_AVX512Y", AVX512Y),
-    ("USE_SIMD_AVX2", AVX2),
-]
+# vector targets of the generated kernels
+VECTOR_TARGETS = [NEON, AVX512, AVX512Y, AVX2]
 CUDA = Target("cuda", "double", "bool", "me_int_t", cuda=True)
 
 # transcendental functions of the vector code (kg_math::f), one or two arguments
@@ -353,7 +347,7 @@ def vector_math_prelude(target, policy):
       libm  libm on each lane, the same results as the scalar code
       apple Apple's <simd/math.h> (NEON only; asinh stays on libm, which is
             faster), up to a few ulp from libm
-      sleef sleef, like the hand-written SIMD kernels"""
+      sleef sleef"""
     if policy not in VECTOR_MATH:
         raise ValueError(f"vector math {policy!r}: one of {VECTOR_MATH}")
     if policy == "apple" and target.name != "neon":
@@ -1115,7 +1109,8 @@ class _Emitter:
 
         if t.cuda:
             lines.append(
-                f"{ind}std::size_t b = begin + blockIdx.x * blockDim.x + threadIdx.x;"
+                f"{ind}std::size_t b = begin + std::size_t(blockIdx.x) * blockDim.x"
+                " + threadIdx.x;"
             )
             lines.append(f"{ind}if (b >= end) return;")
             if not self.extra_dims:
@@ -1123,8 +1118,7 @@ class _Emitter:
                 lines.append("}")
                 return "\n".join(lines)
             # the extra dimensions run over the y index of the grid (see
-            # kg_launch_kernel), as the hand-written kernels spread them over
-            # threads: a loop inside the thread leaves too few threads
+            # kg_launch_kernel): a loop inside the thread leaves too few threads
             n = " * ".join(f"n_e{j}" for j in range(self.extra_dims))
             lines.append(f"{ind}const unsigned kg_ne = static_cast<unsigned>({n});")
             lines.append(
