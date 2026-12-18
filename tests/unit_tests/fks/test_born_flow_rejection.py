@@ -26,7 +26,8 @@ class NativeIntegrandFixture(unittest.TestCase):
                           'parameter(amp_split_size=1,nsplitorders=1)',
             'run.inc': 'integer ickkw\nlogical mcatnlo_delta\n'
                        'common/test_run/ickkw,mcatnlo_delta\n'
-                       'integer,parameter :: deltar_mode=0\n'
+                       'integer,parameter :: deltar_mode=0,deltar_ordering=0\n'
+                       'double precision,parameter :: deltar_qcut=1d0\n'
                        'logical delta_scalar_h\ncommon/c_delta_scalar_h/delta_scalar_h\n'
                        'double precision q2fact(2),xbk(2),scale\n'
                        'common/test_scales/q2fact,xbk,scale',
@@ -64,6 +65,7 @@ class NativeIntegrandFixture(unittest.TestCase):
             shutil.which('gfortran'), '-O2', '-std=legacy', '-fcheck=all',
             '-ffixed-line-length-none', '-I', str(work),
             str(TEMPLATE / 'FKSParams.f90'),
+            str(TEMPLATE / 'deltar_first.f90'),
             str(TEMPLATE / 'mc_decision_ledger.f90'),
             str(TEMPLATE / 'mc_context_memory.f90'), str(TEMPLATE / 'weight_lines.f'),
             str(ROOT / 'tests/input_files/born_flow_rejection_context.f90'),
