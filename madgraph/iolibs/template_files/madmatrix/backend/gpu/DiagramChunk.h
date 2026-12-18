@@ -21,6 +21,14 @@
 // As in calculate_jamps
 #define NUM_ATOMIC_ADD( DST, VAL ) atomicAdd( &( DST ), VAL )
 #define MG_HR_PROBE_AMP( NAMP )
+// A cut subprocess is far above HR_GPU_MAX_CALLS: no zero table, every guard true.
+#if __has_include( "HelZeroAmps.inc" )
+#error "HelZeroAmps.inc with --gpu_chunk: the chunks do not read the zero masks"
+#endif
+#define MG_HR_WF( K ) true
+#define MG_HR_AMP( N ) true
+// Only a hint that keeps shared-memory wavefunctions out of registers.
+#define SHWF_RELOAD( mask )
 #define MADMATRIX_DIAGRAM_ACCESS_TYPES                                   \
   using M_ACCESS [[maybe_unused]] = DeviceAccessMomenta;                 \
   using W_ACCESS [[maybe_unused]] = DeviceAccessWavefunctions;           \
