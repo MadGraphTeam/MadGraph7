@@ -165,10 +165,6 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
     """ An additional layer between MadGraphInterface and LoopInterface as well
     as aMCatNLO interface, to put the common feature of these two here."""
 
-    # Developer opt-in for experiments with grouped FKS and MadLoop amplitudes.
-    # Deliberately outside the command options, saved configuration and run cards.
-    _experimental_nlo_flavor_grouping = False
-
     def rate_proc_difficulty(self, proc, mode):
         """ Gives an integer more or less representing the difficulty of the process.
         For now it is very basic and such that "difficult" processes start at 
@@ -313,9 +309,29 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
 
 
 
+    def nlo_flavor_grouping_kept(self):
+        """Whether NLO, [virt=] and [noborn=] processes keep the merged
+        flavours of the current model (set nlo_flavor_grouping True)."""
+        if not (self.options.get('nlo_flavor_grouping', False) and
+                self.options.get('apply_flavor_grouping', True)):
+            return False
+        if not self._curr_model:
+            # _validate_loop_model imports sm, which keeps its grouping
+            return True
+        if not self._curr_model.merged_particles:
+            return False
+        reason = self._curr_model.get_flavor_grouping_unsupported_reason()
+        if reason:
+            logger.info('Flavor grouping is not supported at NLO for model '
+                        '%s (%s): using physical flavours.' %
+                        (self._curr_model.get('name'), reason))
+            return False
+        return True
+
     def validate_model(self, loop_type='virtual', coupling_type='QCD', stop=True):
-        """Use physical flavours for NLO, including any automatic model upgrade."""
-        if self._experimental_nlo_flavor_grouping:
+        """Use physical flavours for NLO, including any automatic model upgrade,
+        unless nlo_flavor_grouping keeps the merged flavours."""
+        if self.nlo_flavor_grouping_kept():
             return self._validate_loop_model(loop_type, coupling_type, stop)
 
         with misc.TMP_variable(self.options, 'apply_flavor_grouping', False):

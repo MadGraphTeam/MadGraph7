@@ -166,3 +166,12 @@ Three batches with the switch on. The first batch ran almost entirely before the
 - The `lhapdf` entries of `~/.mg7/mg7_configuration.txt` point to `lhapdf6_py31x` installs that do not exist; only `lhapdf6_py3` does. That is why these runs use the built-in `nn23nlo`.
 - `launch` deletes the previous run's `GF*` job directories. Archive the oracle and trace output after each run, as `run.sh` now does.
 - Hidden run-card keys (`vector_size`) are written only when set with `RunCard.set(..., user=True)`.
+
+## Phase 1: the `nlo_flavor_grouping` option (2026-12-18)
+
+Tree: this branch after the K5 and K14 commits, plus the Phase 1 change. The option replaces the class attribute; see the plan's Phase 1 status for the design.
+
+- Unit tests: `TestGroupedFKSMetadata`, `testFKSHelasObjects`, `TestLoopInducedExternalFlavors` (with the two new option tests) and `TestNLOModelReload`: 42 tests, OK, 55 s, run with `python3 -m unittest`. Through `tests/test_manager.py` the same four classes run only 36 tests: `test_manager` leaves six of them out.
+- `test_banner.TestRunCard.test_fixed_fac_scale_block` fails when it runs after `test_cmd`, `test_amcatnlo` and the other interface modules, and passes alone. The committed tree fails the same way, so this is an existing order dependence, not Phase 1.
+- Outputs of `e+ e- > u u~ [real=QCD]`: with `set nlo_flavor_grouping True`, `proc_characteristics` has `nlo_flavor_grouping = True` and the `proc_card` ends with the set line; without it, `False`.
+- Acceptance, one test per migrated file (`test_grouped_nlo_virtual_values_zj_open_cuts`, `test_restricted_orders_scalar_and_batch`, `test_fks_standalone_grouped_mixed_wj_tree_values`): 3 tests, OK, none skipped, 1009 s. The MadLoop test ran through the rewritten generation script, which now sets the option in its command file.

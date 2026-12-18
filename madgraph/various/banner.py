@@ -2105,6 +2105,8 @@ class ProcCharacteristic(ConfigFile):
         self.add_param('hel_recycling', False)  
         self.add_param('single_color', True)
         self.add_param('nlo_mixed_expansion', True)
+        # NLO output generated with merged flavours (set nlo_flavor_grouping)
+        self.add_param('nlo_flavor_grouping', False)
         self.add_param('gauge', 'U')
         # the P directories written in another gauge than 'gauge', as
         # 'P1_uux_wpwm=FD' (an output whose processes are in two gauges)

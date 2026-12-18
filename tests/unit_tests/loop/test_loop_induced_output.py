@@ -104,7 +104,7 @@ def get_interface(process=LOOP_INDUCED_PROCESS, model='loop_sm', grouped=False):
     """
 
     interface = MGCmd.MasterCmd()
-    interface._experimental_nlo_flavor_grouping = grouped
+    interface.options['nlo_flavor_grouping'] = grouped
     interface.no_notification()
     if model:
         interface.exec_cmd('import model %s' % model, printcmd=False,
@@ -204,22 +204,52 @@ class TestLoopInducedExternalFlavors(unittest.TestCase):
         cmd.exec_cmd('import model loop_sm')
         cmd.exec_cmd('generate u u~ > z [QCD]')
         self.assertFalse(cmd._curr_model.merged_particles)
-        self.assertNotIn('_experimental_nlo_flavor_grouping', cmd.options)
-        self.assertRaises(InvalidCmd, lambda: cmd.exec_cmd(
-            'set _experimental_nlo_flavor_grouping True --no_save',
-            errorhandling=False))
+        # nlo_flavor_grouping is opt-in.
+        self.assertIs(cmd.options['nlo_flavor_grouping'], False)
         cmd.exec_cmd('import model sm')
         cmd.exec_cmd('generate u u~ > z')
         self.assertTrue(cmd._curr_model.merged_particles)
 
-    def test_developer_validation_preserves_supported_flavor_grouping(self):
-        """A developer can retain supported grouped models for regression studies."""
+    def test_nlo_flavor_grouping_option(self):
+        """set nlo_flavor_grouping True keeps the merged flavours at NLO, unless
+        apply_flavor_grouping is False."""
+        cmd = MGCmd.MasterCmd()
+        cmd.no_notification()
+        self.assertRaises(InvalidCmd, lambda: cmd.exec_cmd(
+            'set nlo_flavor_grouping maybe --no_save', errorhandling=False))
+        cmd.exec_cmd('set nlo_flavor_grouping True --no_save')
+        self.assertIs(cmd.options['nlo_flavor_grouping'], True)
+        cmd.exec_cmd('import model sm')
+        # sm and loop_sm number some groups differently: compare the members.
+        groups = lambda: sorted(
+            sorted(members) for members in
+            cmd._curr_model.merged_particles.values())
+        merged = groups()
+        self.assertIn([1, 2, 3, 4], merged)
+        cmd.exec_cmd('generate u u~ > z [virt=QCD]')
+        # sm -> loop_sm keeps the grouping, and so do FKS processes.
+        self.assertEqual(cmd._curr_model['name'], 'loop_sm')
+        self.assertEqual(groups(), merged)
+        cmd.exec_cmd('generate p p > z [QCD]')
+        self.assertEqual(groups(), merged)
+
+        # apply_flavor_grouping False wins, even for a model imported grouped.
+        cmd.exec_cmd('set apply_flavor_grouping False --no_save')
+        cmd.exec_cmd('generate p p > z [QCD]')
+        self.assertFalse(cmd._curr_model.merged_particles)
+
+        cmd.exec_cmd('set nlo_flavor_grouping default --no_save')
+        self.assertIs(cmd.options['nlo_flavor_grouping'], False)
+
+    def test_nlo_flavor_grouping_keeps_supported_grouped_models(self):
+        """nlo_flavor_grouping keeps a supported grouped model as it is, and
+        reloads an unsupported one with physical flavours."""
         model = import_ufo.import_model(
             'loop_sm', options={'apply_flavor_grouping': False})
         model.merge_flavor([1, 2, 3, 4])
 
         interface = loop_interface.LoopInterface()
-        interface._experimental_nlo_flavor_grouping = True
+        interface.options['nlo_flavor_grouping'] = True
         interface._curr_model = model
         interface.options['apply_flavor_grouping'] = True
         interface.validate_model(loop_type='virtual', coupling_type=['QCD'])
@@ -233,10 +263,11 @@ class TestLoopInducedExternalFlavors(unittest.TestCase):
         unsupported['lorentz'].append(type(
             'FourFermionLorentz', (object,), {'spins': [2, 2, 2, 2]})())
         interface._curr_model = unsupported
-        self.assertRaises(
-            InvalidCmd,
-            lambda: interface.validate_model(
-                loop_type='virtual', coupling_type=['QCD']))
+        interface.validate_model(loop_type='virtual', coupling_type=['QCD'])
+        self.assertIsNot(interface._curr_model, unsupported)
+        self.assertEqual(interface._curr_model['name'], 'loop_sm')
+        self.assertFalse(interface._curr_model.merged_particles)
+        self.assertTrue(interface.options['apply_flavor_grouping'])
 
 
 #===============================================================================

@@ -2694,7 +2694,7 @@ This will take effect only in a NEW terminal
             if not args[1].isdigit():
                 raise self.InvalidCmd('%s values should be an integer' % args[0])
             
-        if args[0] in ['loop_optimized_output', 'loop_optimized_tensor_ops', 'loop_color_flows', 'low_mem_multicore_nlo_generation', 'nlo_mixed_expansion', 'auto_gauge']:
+        if args[0] in ['loop_optimized_output', 'loop_optimized_tensor_ops', 'loop_color_flows', 'low_mem_multicore_nlo_generation', 'nlo_mixed_expansion', 'nlo_flavor_grouping', 'auto_gauge']:
             try:
                 args[1] = banner_module.ConfigFile.format_variable(args[1], bool, args[0])
             except Exception:
@@ -3902,7 +3902,8 @@ class CompleteForCmd(cmd.CompleteCmd):
             if args[1] in ['complex_mass_scheme',\
                            'loop_optimized_output', 'loop_optimized_tensor_ops', 'loop_color_flows',\
                            'include_lepton_initiated_processes',\
-                           'low_mem_multicore_nlo_generation', 'nlo_mixed_expansion']:
+                           'low_mem_multicore_nlo_generation', 'nlo_mixed_expansion',
+                           'nlo_flavor_grouping']:
                 return self.list_completion(text, ['False', 'True', 'default'])
             elif args[1] in ['group_subprocesses']:
                 return self.list_completion(text, ['False', 'True', 'Auto', 'gpu', 'nlo'])
@@ -4312,6 +4313,7 @@ class MadGraphCmd(HelpToCmd, CheckValidForCmd, CompleteForCmd, CmdExtended):
                     'zerowidth_external',
                     'default_unset_couplings',
                     'nlo_mixed_expansion',
+                    'nlo_flavor_grouping',
                     'color_basis',
                     'merge_same_topologies',
                     'merge_quartic_vertices'
@@ -4404,6 +4406,10 @@ class MadGraphCmd(HelpToCmd, CheckValidForCmd, CompleteForCmd, CmdExtended):
                           'zerowidth_external': True,
                           'nlo_mixed_expansion':True,
                           'apply_flavor_grouping': True,
+                          # NLO, [virt=] and [noborn=] processes keep the
+                          # merged flavours of the model (opt-in, see
+                          # dev/plans/nlo_flavour_grouping_madmatrix_reactivation.md)
+                          'nlo_flavor_grouping': False,
                           'color_basis': 'auto',
                           'merge_same_topologies': True,
                           'merge_quartic_vertices': False
@@ -13142,6 +13148,25 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         self.check_set(args)
         self.options[args[0]] = banner_module.ConfigFile.format_variable(args[1],bool,args[0])
         
+    def help_set2_nlo_flavor_grouping(self):
+        logger.info("nlo_flavor_grouping True|False",'$MG:color:GREEN')
+        logger.info(" > (default: False) keep the merged flavours of the model")
+        logger.info("   (apply_flavor_grouping) for NLO, [virt=] and [noborn=]")
+        logger.info("   processes, instead of reloading it with physical flavours.")
+        logger.info(" > No effect when apply_flavor_grouping is False, or for a model")
+        logger.info("   whose flavour grouping NLO does not support (reloaded with")
+        logger.info("   physical flavours). Set it before the first NLO generate:")
+        logger.info("   that generate reloads a grouped model with physical flavours.")
+
+    def set2_nlo_flavor_grouping(self, args, log=True):
+        """Set whether NLO, [virt=] and [noborn=] processes keep the merged
+        flavours of the model. Default: False.
+        Example: set nlo_flavor_grouping True
+        """
+        args = ['nlo_flavor_grouping'] + args
+        self.check_set(args)
+        self.options[args[0]] = banner_module.ConfigFile.format_variable(args[1],bool,args[0])
+
     def help_set2_loop_color_flows(self):
         """Help for set loop_color_flows command"""
         logger.info("loop_color_flows True|False",'$MG:color:GREEN')

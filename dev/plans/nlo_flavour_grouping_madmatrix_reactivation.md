@@ -54,13 +54,15 @@ Grouping therefore saves generation time in every case, and directories, librari
 
 The commit and PR give no reason for the switch beyond "experimental". The known open items are in [Known issues](#known-issues-to-fix-first).
 
+On this branch, Phase 1 replaces the class attribute with the session option `set nlo_flavor_grouping True|False` (default False). The table above describes main.
+
 ## Implementation map
 
 "In use today" reads:
 
 - **Default**: runs in every NLO output.
 - **Trivial when off**: always compiled, with one-row tables when grouping is off.
-- **Dev switch**: reached only with `_experimental_nlo_flavor_grouping`.
+- **Dev switch**: reached only with `_experimental_nlo_flavor_grouping` on main, or `set nlo_flavor_grouping True` on this branch.
 - **Opt-in**: reached only with `--me_exporter=mg7`, plus `vector_size>1` for batching.
 - **Dead**: not linked or not called.
 
@@ -151,7 +153,7 @@ CI keys:
 | K6 | Backend and `--nocompile` consistency is checked only for `madevent_mintMC` | `amcatnlo_run_interface.py:6041-6062` | Extend to FO. Independent of grouping. |
 | K7 | Cluster staging of `reweight_xsec_events` copies `libmc_born_support` but not `libnlo_real_bridge` | `amcatnlo_run_interface.py:5719-5724` | Unverified; check whether the reweight executable links the bridge. Independent of grouping. |
 | K8 | Main changes since 2026-11-19 that were tested only with physical flavours | #594/#595 (DP-terminal updates), #596 (`-fno-automatic` reals), #581/#602 (lepton cuts on FKS and hardest Born leptons), #613 (reweighting info labels), #658 (soft-eikonal NLO reweighting keyed by flavour), `FPTYPE=dd` | Cover in Phase 0 and in L8. |
-| K9 | Models with four-fermion operators are refused when grouping is on | `core/base_objects.py:1464`, `loop_interface.py:382` | Today this is an error. Once reactivated, fall back to the physical reload with an info message. |
+| K9 | **Fixed in Phase 1 on this branch:** an unsupported model is reloaded with physical flavours, with an info line. Models with four-fermion operators are refused when grouping is on | `core/base_objects.py:1464`, `loop_interface.py:382` | Today this is an error. Once reactivated, fall back to the physical reload with an info message. |
 | K10 | No user documentation or UpdateNotes for #512, the offload or the switch | `madmatrix/README.md:5-53` only | Needed before the default flip. |
 | K11 | Flavour masks above 64 groups need several words | `madmatrix/model_handling.py:4924` | Cover with a large-group process in L10. |
 | K12 | Stale docstring: `test_calculate_xsect_nlo_dy_vs_mg5` says grouping is the default | `tests/acceptance_tests/test_cmd_amcatnlo.py:779` | Trivial. |
@@ -189,6 +191,17 @@ Exit: a list of what breaks on main with the switch on, and a decision on whethe
 - Keep the default **False** in this phase. Tests move from the class attribute to the option.
 - Keep `test_nlo_model_reload` for the default path, and turn `test_nlo_grouping_is_disabled_for_generation` into a test of the option's default.
 - Decision for the team: `07406899a1` deliberately kept the switch out of saved configuration. Decide whether the option is saved in `mg7_configuration.txt` or only per session. Agree with the #512 author before changing it.
+
+Status 2026-12-18: done on this branch, default False.
+
+- `nlo_flavor_grouping` is a session option (`options_madgraph`), like `nlo_mixed_expansion`. Only `save options --all` writes it to `mg7_configuration.txt`, as for every session option. That answers the saving question provisionally; confirm it with the #512 author.
+- `CommonLoopInterface.nlo_flavor_grouping_kept` decides (`loop_interface.py`). It keeps the merged flavours only when the option is True, `apply_flavor_grouping` is True and the model's grouping is supported. With no model loaded, the automatic `sm` import keeps its grouping.
+- `apply_flavor_grouping False` wins, also for a model imported grouped before it was set.
+- K9: an unsupported model is reloaded with physical flavours, with an info line, instead of an error.
+- FKS outputs record whether they really are grouped as `nlo_flavor_grouping` in `proc_characteristics`, from the model's merged particles. Every output's `proc_card` carries the `set nlo_flavor_grouping` line, as for every session option.
+- The class attribute is gone. 18 test sites set the option instead, and the MadLoop oracles' generation script sets it in its command file.
+- New tests: `test_nlo_flavor_grouping_option` and `test_nlo_flavor_grouping_keeps_supported_grouped_models`. `test_nlo_grouping_is_disabled_for_generation` now checks the default.
+- Replaying a `proc_card` with `set nlo_flavor_grouping True` (MadSpin, NLO reweighting) generates grouped. Those paths are on the Phase 4 list, untested with grouping.
 
 ### Phase 2: fix the blockers (1 week)
 

@@ -5,6 +5,13 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: NLO flavour grouping is now an opt-in session option: "set nlo_flavor_grouping True"
+       keeps the merged flavours of the model (apply_flavor_grouping) for NLO, [virt=] and
+       [noborn=] processes, instead of reloading the model with physical flavours (default
+       False, experimental). A model whose grouping NLO does not support is reloaded with
+       physical flavours. proc_characteristics records whether an NLO output is grouped.
+       MC@NLO runs of a grouped output no longer stop with "FKSExplicitSum requires one
+       physical Born class": the explicit FKS sum runs within each Born flavour class.
    TH: pyamplicol: the pre-compiled wheels of a release were refused by the [amplicol] output
        ("source hash mismatch"), since they recorded the hash of the sdist they are built
        from, where maturin rewrites Cargo.toml files. The sdist now carries the hash of the

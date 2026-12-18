@@ -185,13 +185,11 @@ class TestCmdLoop(unittest.TestCase):
         return values
 
     def _run_grouped_generation(self, command_file, env):
-        """Run the grouped oracle in a fresh developer-enabled interpreter."""
-        script = ('import runpy, sys\n'
-                  'from madgraph.interface.loop_interface import CommonLoopInterface\n'
-                  'CommonLoopInterface._experimental_nlo_flavor_grouping = True\n'
-                  'runpy.run_path("bin/madgraph", run_name="__main__")')
-        return self._run_checked([sys.executable, '-O', '-c', script, command_file],
-                                 MG5DIR, env)
+        """Run the grouped oracle in a fresh interpreter (the command file sets
+        nlo_flavor_grouping)."""
+        return self._run_checked(
+            [sys.executable, '-O', pjoin(MG5DIR, 'bin', 'madgraph'), command_file],
+            MG5DIR, env)
 
     def _check_grouped_virtual_oracle(self, process, oracle_name, expected,
                                       extra_checks=None, model='loop_sm',
@@ -237,6 +235,7 @@ class TestCmdLoop(unittest.TestCase):
                     stream.write('\n'.join([
                         'set automatic_html_opening False --no_save',
                         'set apply_flavor_grouping True --no_save',
+                        'set nlo_flavor_grouping True --no_save',
                         'set loop_optimized_output %s --no_save' % optimized,
                         *setup,
                         'import model %s' % model,
@@ -499,6 +498,7 @@ class TestCmdLoop(unittest.TestCase):
                     stream.write('\n'.join([
                         'set automatic_html_opening False --no_save',
                         'set apply_flavor_grouping True --no_save',
+                        'set nlo_flavor_grouping True --no_save',
                         'set loop_optimized_output %s --no_save' % optimized,
                         'import model loop_sm',
                         'generate g g > z z [sqrvirt=QCD]',
