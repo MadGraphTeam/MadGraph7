@@ -5,6 +5,39 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   FS: MadMatrix GPU backend (cuda): a subprocess of more than 2500 amplitudes has its diagrams
+       compiled as device functions in translation units of their own, built in parallel and
+       linked into the one kernel as relocatable device code (new output options --gpu_chunk=<n>,
+       0 to turn it off, and --gpu_chunk_size=<m>, default 16000). The device compiler did not
+       finish one inlined kernel of that size, so p p > 5j and p p > t t~ 4j did not build for
+       CUDA. g g > g g g g g now builds in 3 min and runs at 1.7e4 ME/s, g g > t t~ g g g g in
+       10 min (make -j8, H100, 3 GB at most). Such a subprocess has its color flows written one
+       amplitude at a time (as --jamp_optim=False), on the CPU too. hip builds keep one kernel.
+   TH: pyamplicol: the pre-compiled wheels of a release were refused by the [amplicol] output
+       ("source hash mismatch"), since they recorded the hash of the sdist they are built
+       from, where maturin rewrites Cargo.toml files. The sdist now carries the hash of the
+       original sources; the release checks it. A system-wide pyamplicol built from other
+       sources no longer suppresses the installation in pyamplicol/install.
+   OM: MadtRex reweighting of events.npy: a weight name with a "." (launch --rwgt_name=muR0.5_muF1)
+       failed with a FileNotFoundError when the weights were merged into events.npy (the
+       weight file was written with a "_" for the "."). Names that differed only by such a
+       character (mur.2 / mur_2), or only by case on macOS, were written to the same file,
+       one weight over the other. The weight-file name is now a one-to-one encoding of the
+       weight name, from MadtRex itself (madtrex.weight_file_path()), and the weight keeps
+       its name in events.npy and in the header. Needs 'install madtrex' again.
+   OM: beamstrahlung split of dressed-lepton beams (<beamstrahlung> in the LHE): madevent
+       drew it from the unseeded, single-precision ran1, which biased x_BS (6.57% instead
+       of 6.81% of the beams radiate at FCC-ee 240 GeV). It now has its own double-precision
+       generator, seeded per job from the run seed. The element is written with 15
+       significant digits by madevent, mg7 and MadSpin (was 7 for madevent, 8 for the others).
+   OM: NLO reweighting: the FKS soft counterterms are rescaled with the ratio of their
+       eikonal sums of colour-linked Borns, sum_l E_l B_l, computed from the colour-linked
+       Borns of the new hypothesis (MadGraph7 paper, sect. 7.1), instead of the real emission
+       at an artificial soft point with a silent fallback to the ratio of the Borns. The
+       tree library of the reweighting gets the colour-linked Borns of its Born matrix
+       elements (new output option --color_links of standalone/standalone_rw). The remaining
+       fallbacks to the ratio of the Borns (decays, a user 'change boost', a library without
+       colour-linked Borns) are now logged and counted.
    VH: loop_sm: the seven R2 couplings R2_GGGpGm_* of the g g G+ G- vertex were four times
        too large (their Vector_/Axial_ parameters are twice the q q' G+ couplings) and are
        divided by 4, the G G G0 G0 normalisation. Only Feynman-gauge processes with two

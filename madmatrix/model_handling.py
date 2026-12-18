@@ -25,6 +25,7 @@ from madgraph import MadGraph5Error
 from madgraph.iolibs import export_cpp, export_mg7
 from madgraph.iolibs import file_writers as writers
 from madgraph.iolibs import jamp_optimiser
+from . import gpu_diagram_chunks
 
 import aloha
 from aloha import aloha_writers
@@ -757,18 +758,19 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
         out.write('    const cxtype_sv FDNW = %s;\n' % ' - '.join(
             'FDN[%d] * %s[%d]' % (i, w, i) for i in range(4)))
         if pol in (4, 5, 6):
-            out.write('    const fptype_sv FDQ2 = %s;\n' % ' - '.join(
-                'FDQ[%d].real() * FDQ[%d].real()' % (i, i) for i in range(4)))
+            # M^2-q^2 in denominator precision: FP32 q0^2-|q|^2 loses eps*q0^2, {A} -> 0 on shell
+            out.write('    const fptype_sv FDM2Q2 = fpamp_of_mom( d%s * d%s - ( %s ) );\n' % (m, m, ' - '.join(
+                'dP%d[%d] * dP%d[%d]' % (self.outgoing, i, self.outgoing, i) for i in range(4))))
         terms = []
         if pol in (0, 6):
             out.write('    const cxtype_sv FDC = FDNW * ( %s / FDNQ ) - FDI * %s[4];\n' % (m, w))
             terms.append('( FDN[%%(i)d] * ( -%s / FDNQ ) ) * FDC' % m)
         if pol == 4:
-            out.write('    const fptype_sv FDA = ( %s * %s - FDQ2 ) / ( FDNQ * FDNQ );\n' % (m, m))
+            out.write('    const fptype_sv FDA = FDM2Q2 / ( FDNQ * FDNQ );\n')
             terms.append('( FDN[%(i)d] * FDA ) * FDNW')
         if pol in (5, 6):
-            out.write('    const cxtype_sv FDS = cxmake( ( %s * %s - FDQ2 ) / ( FDNQ * FDNQ ), '
-                      '-%s * %s / ( FDNQ * FDNQ ) );\n' % (m, m, m, width))
+            out.write('    const cxtype_sv FDS = cxmake( FDM2Q2 / ( FDNQ * FDNQ ), '
+                      '-%s * %s / ( FDNQ * FDNQ ) );\n' % (m, width))
             terms.append('( FDN[%(i)d] * FDNW ) * FDS')
         for i in range(4):
             out.write('    %s[%d] = %s;\n' % (w, i, ' + '.join(t % {'i': i} for t in terms)))
@@ -1015,6 +1017,17 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
         dexpr = self._momentum_ref.sub(lambda m: 'dP%s[%s]' % m.groups(), expr)
         return self._fp_constant.sub(r'\1d', dexpr)
 
+    def polarised_momentum_tmps(self):
+        """The momenta-only TMPs of a polarised propagator routine (P1A, P1L,
+        ...), computed in denominator precision: its numerator takes q^2-M^2
+        or |q|^2, which FP32 q0^2-|q|^2 loses to cancellation at high energy."""
+        if not self.offshell or 'L' in self.tag or aloha.complex_mass or \
+                not self.routine.contracted or \
+                not any(t.startswith('P1') for t in self.tag):
+            return set()
+        return set(name for name, obj in self.routine.contracted.items()
+                   if self._momenta_only(self.write_obj(obj)))
+
     def denominator_momentum_tmps(self):
         """The TMPs of this routine's custom propagator denominator (e.g.
         the q^2 of the axial gauge) when that denominator is made only of
@@ -1144,7 +1157,8 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
         # after this method)
         self.pure_momentum_tmps = set()
         self.dp_needed = set()
-        denominator_tmps = self.denominator_momentum_tmps() if self.nodeclare else set()
+        denominator_tmps = self.denominator_momentum_tmps() | self.polarised_momentum_tmps() \
+            if self.nodeclare else set()
         if self.routine.contracted:
             keys = sorted(self.routine.contracted.keys())
             for name in keys:
@@ -2945,6 +2959,30 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         return self.write_recycled_recipe(self.path, self.write_hr_recipe(),
                                           good_hels, zero_perhel)
 
+    # 1/n of the helicity rows, evenly spread, with nothing vanishing: what the
+    # recycled block is sized at before the probe. Rows set its size, vanishing
+    # pairs barely (g g > t t~ g g g g, 128 rows: 1.64M statements without, 1.58M
+    # with). At 1/16 g g > t t~ g g g g is already past the default cap, while
+    # g g > t t~ g g g stays under it with all of its rows (107k).
+    HR_PREPROBE_ROW_FRACTION = 16
+
+    @classmethod
+    def hr_statements_before_probe(cls, recipe):
+        """(statements, rows): the recycled block of `recipe` at
+        1/HR_PREPROBE_ROW_FRACTION of its helicity rows, below what a filter of
+        an ordinary process builds, so that one over the cap here skips the probe."""
+        import tempfile
+        import shutil
+        ncomb = len(recipe['helicities'])
+        nrows = max(1, ncomb // cls.HR_PREPROBE_ROW_FRACTION)
+        rows = [1 + i * ncomb // nrows for i in range(nrows)]
+        scratch = tempfile.mkdtemp()
+        try:
+            _header, calls = cls.recycled_block(scratch, recipe, rows, [])
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        return cls.hr_count_statements(calls), nrows
+
     @classmethod
     def write_recycled_recipe(cls, path, recipe, good_hels, zero_perhel):
         """Run the recycler over the hr_orig calls of `recipe` (see hr_recipe)
@@ -2953,6 +2991,45 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         into the P* directory `path`. Returns the number of rows built, or None
         when the recycled block is declined for its size (hel_recycling_max_stmts):
         then nothing is written."""
+        kept = sorted(int(hel) for hel in good_hels)
+        post = recipe.get('post') or MadMatrixUFOHelasCallWriter.HR_POST_EMPTY
+        header, calls = cls.recycled_block(path, recipe, good_hels, zero_perhel)
+        nstmt = cls.hr_count_statements(calls)
+        limit = recipe['max_stmts']
+        if limit > 0 and nstmt > limit:
+            (logger.warning if recipe.get('explicit', True) else
+             logger.info)('hel_recycling: %s is written WITHOUT recycling: its '
+                'recycled block would be %d statements (%d helicity rows), more '
+                'than --hel_recycling_max=%d. Code that size no longer runs from the '
+                'caches and is slower than the plain build (2x at 22 MB of code). '
+                'Pass --hel_recycling_max=0 to build it anyway.',
+                os.path.basename(path), nstmt, len(kept), limit)
+            return None
+        decls, units, calls = cls.hr_chunk_calls_sized(
+            cls, calls.lstrip('\n'), lambda n: cls.hr_chunk_size(recipe.get('chunk'), n),
+            cls.HR_CHUNK_STATE + (cls.HR_CHUNK_STATE_CROSSING
+                                  if recipe.get('crossing_preamble') else []))
+        if recipe.get('crossing_preamble'):
+            # after the cut, so that it stays in calculate_all_jamps and the
+            # chunks get its arrays as arguments
+            calls = recipe['crossing_preamble'] + calls
+        for stale in glob.glob(pjoin(path, cls.HR_CHUNK_FILE.replace('%d', '*'))):
+            os.remove(stale)
+        for k, unit in enumerate(units):
+            with open(pjoin(path, cls.HR_CHUNK_FILE % k), 'w') as fsock:
+                fsock.write(unit)
+        with open(pjoin(path, 'HelRecycling.inc'), 'w') as fsock:
+            fsock.write(header + '\n' + decls)
+        with open(pjoin(path, 'HelRecyclingCalls.inc'), 'w') as fsock:
+            fsock.write(calls)
+        with open(pjoin(path, 'HelRecyclingJamps.inc'), 'w') as fsock:
+            fsock.write(cls.hr_jamps_inc(post))
+        return len(kept)
+
+    @classmethod
+    def recycled_block(cls, path, recipe, good_hels, zero_perhel):
+        """(header, calls) of the recycled block of `recipe` for the filter
+        (good_hels, zero_perhel), with the recycler's scratch files in `path`."""
         import madgraph.madevent.hel_recycle as hel_recycle
         all_hel = [tuple(hel) for hel in recipe['helicities']]
         ncomb = len(all_hel)
@@ -3016,38 +3093,18 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
                     os.remove(scratch)
                 except OSError:
                     pass
-        header, calls = text.split(cls.HR_CALLS_MARK, 1)
-        nstmt = cls.hr_count_statements(calls)
-        limit = recipe['max_stmts']
-        if limit > 0 and nstmt > limit:
-            (logger.warning if recipe.get('explicit', True) else
-             logger.info)('hel_recycling: %s is written WITHOUT recycling: its '
-                'recycled block would be %d statements (%d helicity rows), more '
-                'than --hel_recycling_max=%d. Code that size no longer runs from the '
-                'caches and is slower than the plain build (2x at 22 MB of code). '
-                'Pass --hel_recycling_max=0 to build it anyway.',
-                os.path.basename(path), nstmt, len(kept), limit)
-            return None
-        decls, units, calls = cls.hr_chunk_calls_sized(
-            cls, calls.lstrip('\n'), lambda n: cls.hr_chunk_size(recipe.get('chunk'), n),
-            cls.HR_CHUNK_STATE + (cls.HR_CHUNK_STATE_CROSSING
-                                  if recipe.get('crossing_preamble') else []))
-        if recipe.get('crossing_preamble'):
-            # after the cut, so that it stays in calculate_all_jamps and the
-            # chunks get its arrays as arguments
-            calls = recipe['crossing_preamble'] + calls
-        for stale in glob.glob(pjoin(path, cls.HR_CHUNK_FILE.replace('%d', '*'))):
-            os.remove(stale)
-        for k, unit in enumerate(units):
-            with open(pjoin(path, cls.HR_CHUNK_FILE % k), 'w') as fsock:
-                fsock.write(unit)
-        with open(pjoin(path, 'HelRecycling.inc'), 'w') as fsock:
-            fsock.write(header + '\n' + decls)
-        with open(pjoin(path, 'HelRecyclingCalls.inc'), 'w') as fsock:
-            fsock.write(calls)
-        with open(pjoin(path, 'HelRecyclingJamps.inc'), 'w') as fsock:
-            fsock.write(cls.hr_jamps_inc(post))
-        return len(kept)
+        return text.split(cls.HR_CALLS_MARK, 1)
+
+    def gpu_chunk_size(self):
+        """The size of code per GPU diagram function (--gpu_chunk_size), or 0 when
+        calculate_jamps keeps the diagrams inline (--gpu_chunk)."""
+        options = getattr(self.helas_call_writer, 'cmd_options', None) or {}
+        try:
+            threshold, size = gpu_diagram_chunks.options(options)
+        except ValueError as error:
+            raise MadGraph5Error(str(error))
+        namp = self.matrix_elements[0].get_number_of_amplitudes()
+        return size if gpu_diagram_chunks.wanted(namp, threshold) else 0
 
     HR_GPU_FILE = 'HelZeroAmps.inc'
     # Guarded calls above which no zero table is written: one inlined kernel per
@@ -3073,6 +3130,13 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
                     alive[mother] = True
         return set(node for node, keep in enumerate(alive) if not keep)
 
+    def hr_gpu_table_fits(self):
+        """Whether write_gpu_zero_amps can write a table: a guarded call graph
+        within HR_GPU_MAX_CALLS."""
+        graph = getattr(self, '_hr_gpu_graph', None)
+        return bool(graph and graph['amp']) and \
+            len(graph['wf']) + len(graph['amp']) <= self.HR_GPU_MAX_CALLS
+
     def write_gpu_zero_amps(self, good_hels, zero_perhel):
         """--hel_recycling, GPU: write HelZeroAmps.inc, from which the GPU backend
         skips at each helicity the amplitudes that vanish there and the
@@ -3091,10 +3155,10 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         graph = getattr(self, '_hr_gpu_graph', None)
         if not graph or not graph['amp']:
             return None
-        ncalls = len(graph['wf']) + len(graph['amp'])
-        if ncalls > self.HR_GPU_MAX_CALLS:
+        if not self.hr_gpu_table_fits():
             logger.info('hel_recycling: %s has %d guarded GPU calls, above %d: plain GPU build',
-                        os.path.basename(self.path), ncalls, self.HR_GPU_MAX_CALLS)
+                        os.path.basename(self.path), len(graph['wf']) + len(graph['amp']),
+                        self.HR_GPU_MAX_CALLS)
             return None
         ncomb = self.matrix_elements[0].get_helicity_combinations()
         namp = max(graph['amp']) + 1
@@ -3208,7 +3272,9 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
     # EvaluateDiagrams.inc, which SigmaKin.cc #includes (as it does the color
     # flows of ColorFlows.inc, see edit_colorflows).
     def get_all_sigmaKin_lines(self, color_amplitudes, class_name):
-        """Write EvaluateDiagrams.inc, the diagram calls backend/<variant>/SigmaKin.cc #includes"""
+        """Write EvaluateDiagrams.inc, the diagram calls backend/<variant>/SigmaKin.cc
+        #includes, and for a large subprocess its GPU diagram chunks (--gpu_chunk)"""
+        chunk_size = self.gpu_chunk_size()
         recycle = False
         if self.hel_recycling:
             refusal = self.hel_recycling_refusal()
@@ -3234,10 +3300,12 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         self.helas_call_writer.use_crossing_ic = getattr(self, 'use_crossing', False)
         self.helas_call_writer.hr_probe = recycle
         self.helas_call_writer.hr_gpu_graph = None
+        self.helas_call_writer.jamp_direct = chunk_size > 0
         try:
             if recycle:
                 self._hr_calls = self.hr_orig_calls(color_amplitudes[0])
-            direct = self.direct_jamp_calls(color_amplitudes[0])
+            # chunked: the ordinary calls are already direct (jamp_direct)
+            direct = None if chunk_size else self.direct_jamp_calls(color_amplitudes[0])
             helas_calls = self.helas_call_writer.get_matrix_element_calls(\
                                                 self.matrix_elements[0],
                                                 color_amplitudes[0],
@@ -3248,18 +3316,30 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
             self.helas_call_writer.use_crossing_ic = False
             self.helas_call_writer.hr_probe = False
             self.helas_call_writer.hr_gpu_graph = None
+            self.helas_call_writer.jamp_direct = False
         self.couplings2order = self.helas_call_writer.couplings2order
         self.couporderflv = self.helas_call_writer.couporderflv
         self.couporderflv_dep = self.helas_call_writer.couporderflv_dep
         self.params2order = self.helas_call_writer.params2order
-        ff = open(pjoin(self.path, 'EvaluateDiagrams.inc'), 'w')
-        ff.write('\n'.join(helas_calls))
-        ff.close()
+        text = '\n'.join(helas_calls)
+        with open(pjoin(self.path, 'EvaluateDiagrams.inc'), 'w') as fsock:
+            fsock.write(text)
         self.edit_sharedwavefunctions(helas_calls, self.helas_call_writer.shared_wf_order(), 'SharedWavefunctions.inc')
         if direct and direct[0] != helas_calls:
             with open(pjoin(self.path, 'EvaluateDiagramsDirect.inc'), 'w') as ff:
                 ff.write('\n'.join(direct[0]))
             self.edit_sharedwavefunctions(*direct, 'SharedWavefunctionsDirect.inc')
+        gpu_diagram_chunks.remove(self.path)
+        if chunk_size:
+            try:
+                nchunk = gpu_diagram_chunks.write(self.path, text, chunk_size)
+            except ValueError as error:
+                gpu_diagram_chunks.remove(self.path)
+                raise MadGraph5Error('%s: cannot cut the GPU diagrams (--gpu_chunk): %s'
+                                     % (os.path.basename(self.path), error))
+            logger.info('%s: %d amplitudes, GPU diagrams in %d device functions (--gpu_chunk)',
+                        os.path.basename(self.path),
+                        self.matrix_elements[0].get_number_of_amplitudes(), nchunk)
         return ''
 
     # Subprocesses with more amplitudes than this also get EvaluateDiagramsDirect.inc, which
@@ -4287,6 +4367,10 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
     # optimisation finds, instead of one line per (color flow, amplitude) pair
     # (see build_jamp_plan). Toggled by --jamp_optim=True|False.
     jamp_optim = True
+    # Set by the exporter for a subprocess whose GPU diagrams are cut into device
+    # functions (--gpu_chunk): the shared sub-expressions span all the diagrams,
+    # so its color flows are written one amplitude at a time
+    jamp_direct = False
     # Look for those sub-expressions by whole orbits of the permutations
     # leaving the color basis invariant (see JampOptimiser). Toggled by
     # --jamp_orbit=True|False.
@@ -5182,6 +5266,10 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
             return list(lines)
         return [self.flavour_guard(flavour_mask)] + \
             ['  ' + line for line in lines] + ['}']
+
+    def jamp_optim_enabled(self):
+        """JampOptimiser.jamp_optim_enabled, but never with jamp_direct."""
+        return not self.jamp_direct and super().jamp_optim_enabled()
 
     def cached_jamp_plan(self, matrix_element, color_amplitudes):
         """build_jamp_plan, once per matrix element: the hr_orig pass and the

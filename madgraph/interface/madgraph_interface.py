@@ -246,18 +246,42 @@ def fd_gauge_criterion(amplitudes):
     return any(_fd_gauge_criterion_node(amp, decay=False) for amp in amplitudes)
 
 
-def amplitudes_prefer_fd_gauge(amplitudes):
-    """Whether the amplitudes of one process line want the FD gauge:
-    fd_gauge_criterion, and no polarised leg (the split of a cross section
-    into polarisations is defined in the unitary gauge)."""
+def amplitudes_prefer_fd_gauge(amplitudes, procdef):
+    """Whether the amplitudes of the process line `procdef` want the FD
+    gauge: fd_gauge_criterion, or a polarised massive vector propagator
+    (FPTYPE=v 1e-2 off in the unitary gauge, 3e-5 in FD, for u d~ > w+{0} g,
+    w+ > e+ ve, whose criterion is False; issue #603).  A brace without FD
+    form keeps the unitary gauge (helas_objects.unitary_brace)."""
 
     if not amplitudes:
         return False    # [amplicol]: no diagram
-    for amp in iter_tree_amplitudes(amplitudes):
-        for leg in amp.get('process').get('legs'):
-            if leg.get('polarization'):
-                return False
+    if _fd_gauge_excluded(amplitudes):
+        return False
+    propagators = list(helas_objects.polarised_vector_propagators(procdef))
+    if any(helas_objects.unitary_brace(particle, tag)
+           for particle, tag in propagators):
+        return False
+    if any(particle.get('mass').lower() != 'zero' for particle, _ in propagators):
+        return True
     return fd_gauge_criterion(amplitudes)
+
+
+def _amplitudes_keep_unitary_gauge(amplitudes, decayed=()):
+    """helas_objects.keeps_unitary_gauge for amplitudes: the decays
+    of a DecayChainAmplitude are amplitudes of their own."""
+
+    for amp in amplitudes:
+        if not isinstance(amp, diagram_generation.DecayChainAmplitude):
+            if helas_objects.keeps_unitary_gauge(amp.get('process'), decayed):
+                return True
+            continue
+        chains = amp.get('decay_chains')
+        inner = set(one.get('process').get('legs')[0].get('id')
+                    for chain in chains for one in chain.get('amplitudes'))
+        if _amplitudes_keep_unitary_gauge(amp.get('amplitudes'), inner) \
+                or _amplitudes_keep_unitary_gauge(chains):
+            return True
+    return False
 
 
 def _fd_gauge_excluded(amplitudes):
@@ -852,8 +876,8 @@ class HelpToCmd(cmd.HelpCmd):
         logger.info("   Install pyAmpliCol, the matrix-element generator of the [amplicol] backend.")
         logger.info("   Without options an interactive installer is launched. Available options:")
         logger.info("     -y/--yes       Re-install non-interactively using saved settings.")
-        logger.info("     --bin          Install pre-compiled package from PyPI (non-interactive;")
-        logger.info("                    only guaranteed to match this checkout in a release tarball).")
+        logger.info("     --bin          Install the pre-compiled package of this MadGraph release")
+        logger.info("                    (non-interactive; only available in a release tarball).")
         logger.info("     --source       Build from source (non-interactive; needs a Rust toolchain,")
         logger.info("                    which is installed locally if rustup is not available).")
         logger.info("     -j N/--jobs=N  Parallel compilation jobs (source build;")
@@ -1027,6 +1051,8 @@ class HelpToCmd(cmd.HelpCmd):
         logger.info("      --jamp_optim=[True|False]: [madevent(default:True)|standalone_fortran(default:False)] allows a more efficient code computing the color-factor.")
         logger.info("      --jamp_orbit=[True|False]: [madevent|standalone_fortran|mg7] look for the shared color-factor sub-expressions by whole orbits of the color basis symmetry.")
         logger.info("      --t_strategy: [madevent] allows to change ordering strategy for t-channel.")
+        logger.info("      --gpu_chunk=<n>: [standalone|mg7] for a subprocess of more than n amplitudes, compile the GPU (cuda) diagrams as device functions in translation units of their own, built in parallel and linked into the one kernel with relocatable device code (-rdc): one inlined kernel takes the device compiler hours and tens of GB above a few thousand amplitudes (default 2500; 0: never). Its color flows are written one amplitude at a time (as --jamp_optim=False), on the CPU backends too.")
+        logger.info("      --gpu_chunk_size=<m>: [standalone|mg7] with --gpu_chunk, the size of code per device function, a color-flow update counting 1 and a HELAS call 10 (default 16000).")
         logger.info("      --hel_recycling=False: [madevent|standalone|mg7] forbids helicity recycling optimization (the plain matrix element)")
         logger.info("      --hel_recycling=True: [standalone_fortran|standalone|mg7] build each wavefunction once per helicity copy instead of once per helicity row, and skip the amplitudes that vanish at a helicity (on by default for standalone|mg7, off by default for standalone_fortran). C++: CPU/SIMD backends only: a cuda/hip build of the same output is the plain matrix element (the recycled build keeps every amplitude of every helicity of an event, MB per event, where a GPU thread holds one helicity). A CPU build also takes the plain matrix element when the recycled tables exceed HRMAXMB MB per SIMD page (make or environment variable, default 10, 0 for no limit): the recycled build moves a fixed amount of memory per event, which wider SIMD does not make cheaper. The default is tuned for every core of a node busy with one thread each: with two threads per core (SMT) a smaller limit (a few MB) can be faster, with few busy cores a larger one. An mg7 output keeps the plain matrix element until its first launch; the launch measures the good helicities and the vanishing amplitudes at its param_card (each scan point, and the cards of a MadtRex reweighting) and rebuilds only when they change. Anywhere else (a standalone output whose param_card is edited, a parameter set through UMAMI) the build checks at run time that the amplitudes it skips still vanish, and uses the plain matrix element, with a warning, when one does not.")
         logger.info("      --hel_recycling_chunk=<n>: [standalone_fortran|standalone|mg7] statements per function when the recycled block is cut up (default 1500 Fortran, 200 C++; 0 keeps it in one piece).")
@@ -1043,6 +1069,7 @@ class HelpToCmd(cmd.HelpCmd):
         logger.info("      --zerowidth_tchannel=[True|False]: [standalone_fortran|standalone_rw/msP/msF] drop the width of the spacelike (t-channel) propagators as madevent, for this output (default: the option zerowidth_tchannel)")
         logger.info("      --zerowidth_decay=True|False|<pdg>,<pdg>: [standalone_fortran] write the propagators of the final-state particles (of the decaying particle in a 1>N decay) with a zero width; a pdg list restricts to those.")
         logger.info("      --density=<i>[,<j>...]: [standalone_fortran, also for loop processes] keep the helicities of the external legs i, j, ... open and write their spin-density matrix (the other legs are summed over helicity). In the madevent, mg7 and NLO outputs it only selects the default me_frame of the run_card, as a polarized particle does.")
+        logger.info("      --color_links=<n>[,<m>...]|True: [standalone_fortran|standalone_rw with --prefix] give the matrix elements with n, m, ... external legs (True: all) the eikonal sum of their colour-linked Borns, switched on with the f2py entry set_eikonal(k, 1) (used by the NLO reweighting for the FKS soft counterterms).")
         logger.info("   Examples:",'$MG:color:GREEN')
         logger.info("       output",'$MG:color:GREEN')
         logger.info("       output standalone_fortran MYRUN -f",'$MG:color:GREEN')
@@ -3772,7 +3799,7 @@ class CompleteForCmd(cmd.CompleteCmd):
     def complete_output(self, text, line, begidx, endidx,
                         possible_options = ['f', 'noclean', 'nojpeg'],
                         possible_options_full = ['-f', '-noclean', '-nojpeg', '--noeps=True','--hel_recycling=False', '--hel_recycling=True', '--hel_recycling_chunk=', '--hel_recycling_max=', '--hel_recycling_jamp=', '--hel_recycling_tables=False',
-                                                 '--jamp_optim=', '--jamp_orbit=', '--t_strategy=', '--vector_size=4', '--nb_warp=1',
+                                                 '--jamp_optim=', '--jamp_orbit=', '--gpu_chunk=', '--gpu_chunk_size=', '--t_strategy=', '--vector_size=4', '--nb_warp=1',
                                                  '--mask=False', '--prefix=', '--use_crossing=True', '--use_crossing=False',
                                                  '--crossing_table=all', '--axial_gauge=True', '--fermion_reference=False']):
         "Complete the output command"
@@ -3797,7 +3824,7 @@ class CompleteForCmd(cmd.CompleteCmd):
                 except Exception as error:
                     print(error)
             if 'standalone_fortran' in args:
-                possible_options_full = list(possible_options_full) + ['--prefix=int', '--prefix=proc', '--density=', '--f2py_per_process=False', '--zerowidth_decay=']
+                possible_options_full = list(possible_options_full) + ['--prefix=int', '--prefix=proc', '--density=', '--f2py_per_process=False', '--zerowidth_decay=', '--color_links=']
 
             # Directory continuation
             if args[-1].endswith(os.path.sep):
@@ -4832,11 +4859,10 @@ This implies that with decay chains:
                     and not standalone_only:
                 raise self.InvalidCmd("Can not mix processes with different number of initial states.")
 
-            # A polarised line next to an FD gauge chosen automatically: the
-            # automatic choice keeps it in the unitary gauge (amplitudes_
-            # prefer_fd_gauge), so the session leaves the FD gauge now, before
-            # the diagrams of the line are generated, and the line is run
-            # again there (its braces then validated in that gauge)
+            # A line with a brace kept in the unitary gauge, next to an FD
+            # gauge chosen automatically: the session leaves the FD gauge now,
+            # before the diagrams of the line are generated, and the line is
+            # run again in the unitary gauge (its braces validated there)
             if self.polarised_line_leaves_automatic_fd(myprocdef):
                 self.leave_automatic_fd_gauge(raw_line.split(None, 1)[-1])
                 return MadGraphCmd.do_add(self, raw_line, counter=counter)
@@ -4944,7 +4970,8 @@ This implies that with decay chains:
                    self._crossing_summary(self._curr_amps)))
 
             self._line_ranges.append((first_amp, len(self._curr_amps),
-                    amplitudes_prefer_fd_gauge(self._curr_amps[first_amp:])))
+                    amplitudes_prefer_fd_gauge(self._curr_amps[first_amp:],
+                                               myprocdef)))
             if not self._auto_gauge_replay:
                 self._process_lines.append((raw_line, nb_proc))
                 self.apply_automatic_gauge()
@@ -5080,15 +5107,14 @@ This implies that with decay chains:
 
     def line_can_be_fd(self, k):
         """Whether the processes of the k-th process line can be generated
-        in the FD gauge (diagrams, no exclusion, no polarised leg)."""
+        in the FD gauge (diagrams, no exclusion, no polarised propagator
+        keeping the unitary gauge)."""
 
         start, end, wants = self._line_ranges[k]
         amps = self._curr_amps[start:end]
         if not amps or _fd_gauge_excluded(amps):
             return False
-        return not any(leg.get('polarization')
-                       for amp in iter_tree_amplitudes(amps)
-                       for leg in amp.get('process').get('legs'))
+        return not _amplitudes_keep_unitary_gauge(amps)
 
     def refuse_unsupported_mixed_gauge(self, args):
         """Refuse an output of processes in two gauges in a format that
@@ -5215,8 +5241,8 @@ This implies that with decay chains:
                 return
         if gauge == 'FD':
             logger.info('The processes have a massive vector propagator ending on '
-                        'a current that is not conserved: generating them in the '
-                        'FD gauge (Feynman-diagram gauge, arXiv:2203.10440, '
+                        'a current that is not conserved, or polarised: '
+                        'generating them in the FD gauge (Feynman-diagram gauge, arXiv:2203.10440, '
                         '2405.01256), whose precision does not degrade with the '
                         'energy as the unitary gauge does. Type "set gauge '
                         'unitary" (before "generate") to keep the unitary gauge.',
@@ -5225,8 +5251,8 @@ This implies that with decay chains:
             names = [self._process_lines[k][0].split(None, 1)[-1]
                      for k in sorted(tags - self._auto_fd_lines)]
             logger.info('%s: a massive vector propagator ends on a current that '
-                        'is not conserved, generated in the FD gauge '
-                        '(arXiv:2203.10440, 2405.01256), the other processes in '
+                        'is not conserved, or is polarised, generated in the '
+                        'FD gauge (arXiv:2203.10440, 2405.01256), the other processes in '
                         'the unitary gauge. Add "--gauge=unitary" to the line, or '
                         'type "set gauge unitary", to keep the unitary gauge.'
                         % '; '.join(names), '$MG:BOLD')
@@ -5258,30 +5284,28 @@ This implies that with decay chains:
 
     def polarised_line_leaves_automatic_fd(self, procdef):
         """Whether the session leaves an FD gauge chosen automatically for
-        the process definition of a new line: it has a polarised leg (its
-        decays included), which automatic_gauge_target never puts in the FD
-        gauge, and nothing else holds the FD gauge (the user's '--gauge=FD'
-        on the line, an output waiting for its model)."""
-
-        def polarised(one):
-            return any(leg.get('polarization') for leg in one.get('legs')) or \
-                   any(polarised(decay) for decay in one.get('decay_chains'))
+        the process definition of a new line: it has a polarised propagator
+        kept in the unitary gauge (helas_objects.unitary_brace), and nothing else
+        holds the FD gauge (the user's '--gauge=FD' on the line, an output
+        waiting for its model)."""
 
         return not self._auto_gauge_replay and not self._line_gauge and \
                self.options['gauge'] == 'FD' and \
                self.automatic_gauge_in_charge() and \
-               not self.postponed_export_pending() and polarised(procdef)
+               not self.postponed_export_pending() and \
+               helas_objects.keeps_unitary_gauge(procdef)
 
     def leave_automatic_fd_gauge(self, line):
         """Back to the unitary gauge from an FD gauge chosen automatically
         for the lines of the session, which keep it with '--gauge=FD' (as
         apply_automatic_gauge does once a line not wanting it is added),
-        before the polarised process `line` is generated."""
+        before `line`, with a brace kept in the unitary gauge, is generated."""
 
         lines = self._process_lines
         tags = set(k for k, (_, _, wants) in enumerate(self._line_ranges)
                    if wants) if len(self._line_ranges) == len(lines) else set()
-        logger.info('%s: polarised, generated in the unitary gauge%s.'
+        logger.info('%s: a polarised propagator without FD form, '
+                    'generated in the unitary gauge%s.'
                     % (line, ', the other processes in the FD gauge chosen '
                        'automatically for them (--gauge=FD)' if tags else ''),
                     '$MG:BOLD')
@@ -7680,9 +7704,7 @@ This implies that with decay chains:
                 if aloha_gauge in self.UNITARY_PROPAGATOR_GAUGES:
                     continue
                 if fd_gauge:
-                    supported = aloha_writers.FD_MASSLESS_POLARIZED_PROPAGATORS \
-                        if massless else aloha_writers.FD_POLARIZED_PROPAGATORS
-                    if tag in supported:
+                    if helas_objects.fd_gauge_has_propagator(particle, tag):
                         if tag in ('1A', '1S', '1LS'):
                             logger.warning(
                                 "In the FD gauge '%(name)s{%(pol)s}' uses the "
@@ -12848,9 +12870,12 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         logger.info("   (t-b). Two massless fermions or SM leptons are conserved, external W/Z")
         logger.info("   looked at. In the unitary gauge the diagrams of such a process grow")
         logger.info("   with the energy and digits are lost in their sum; the FD gauge")
-        logger.info("   cancels that diagram by diagram. When every line needs it the whole")
-        logger.info("   output is FD ('set gauge FD' in the proc_card), else only those")
-        logger.info("   lines ('--gauge=FD' on them). 'set gauge X' and '--gauge=X' win.")
+        logger.info("   cancels that diagram by diagram. A polarised W/Z propagator (w+{0},")
+        logger.info("   decayed) is FD too, unless its brace has no FD form ({G}, {H}, {Q},")
+        logger.info("   {W}: unitary gauge, color32 precision).")
+        logger.info("   When every line needs it the whole output is FD ('set gauge FD' in")
+        logger.info("   the proc_card), else only those lines ('--gauge=FD' on them).")
+        logger.info("   'set gauge X' and '--gauge=X' win.")
 
     def set2_auto_gauge(self, args, log=True):
         """Set whether the gauge is chosen automatically, see

@@ -174,7 +174,9 @@ jobs:
 
   source-contracts:
     name: Python 3.11 source and release contracts
-    needs: changes
+    # The packs come from the prepared-models job (an artifact), not from a
+    # regeneration of its own: three jobs used to regenerate them in parallel.
+    needs: [changes, prepared-models]
     if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     steps:
@@ -191,8 +193,12 @@ jobs:
           python-version: "3.11"
       - name: Install source-contract test dependency
         run: python -m pip install "pytest>=8.3,<9"
-      - name: Prepared models
-        uses: ./.github/actions/pyamplicol_prepared_models
+      - uses: actions/download-artifact@v5
+        with:
+          name: pyamplicol-prepared-models
+          path: pyamplicol/.artifacts/prepared-models
+      - name: Unpack the prepared models
+        run: python tools/release/prepared_models_archive.py unpack .artifacts/prepared-models/pyamplicol-prepared-models.tar.gz
       - name: Check the version is <MadGraph VERSION>.<N>
         run: python tools/release/sync_version.py --check
       - name: Check public source, repository, and release contracts
@@ -880,6 +886,14 @@ jobs:
           command -v make
           cxx="$(command -v c++)"
           fc="$(command -v gfortran || true)"
+          # The macOS images ship versioned Homebrew compilers (gfortran-13..15)
+          # but no plain gfortran. Use the newest of those: Homebrew has no
+          # Intel bottles any more, so on macos-15-intel `brew install gcc`
+          # builds gcc and its dependencies from source, ~3 h, which pushed
+          # the x86_64 job past GitHub's 6-hour limit (v0.9.9's main run).
+          if [[ -z "$fc" ]]; then
+            fc="$(ls "$(brew --prefix)"/bin/gfortran-[0-9]* 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
           if [[ -z "$fc" ]]; then
             brew install gcc
             prefix="$(brew --prefix gcc)"
@@ -1047,6 +1061,16 @@ jobs:
           --no-build
           --require-all-targets
           --skip-clean-install
+      # MadGraph7 refuses a pyamplicol whose hash is not that of its sources.
+      - name: Check the source hash of the wheels against the checkout
+        run: |
+          expected="SOURCE_HASH = \"$(python source_hash.py)\""
+          find .artifacts/validated -name 'pyamplicol-*.whl' | grep -q .
+          for wheel in $(find .artifacts/validated -name 'pyamplicol-*.whl'); do
+            found=$(unzip -p "$wheel" pyamplicol/_source_hash.py)
+            echo "$wheel: $found"
+            [ "$found" = "$expected" ] || { echo "::error::expected $expected"; exit 1; }
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: pyamplicol-validated-release

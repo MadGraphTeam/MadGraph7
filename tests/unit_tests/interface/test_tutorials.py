@@ -242,17 +242,20 @@ class TestLoTutorial(_TutorialTestCase):
         self.assertNotIn('generate, output and run a process', text)
 
     def test_no_tutorial_names_one_that_does_not_exist(self):
-        """Whatever a step mentions inline still has to be real."""
+        """Whatever a step mentions inline still has to be real -- and, in
+        a tutorial of the menu, startable: `tutorial NAME` refuses a hidden
+        one, so a shown tutorial must not send the reader to it."""
 
         class _Empty(object):
             _curr_amps = []
             options = {}
 
-        registered = set(tutorials.names(include_aliases=True))
         # sub-commands, not tutorials
-        registered |= {'stop', 'list', 'status', 'help', 'hint', 'solution',
+        subcommands = {'stop', 'list', 'status', 'help', 'hint', 'solution',
                        'next', 'repeat', 'back', 'skip'}
         for tutorial in tutorials.all_tutorials(include_hidden=True):
+            registered = subcommands | set(tutorials.names(
+                include_aliases=True, include_hidden=tutorial.hidden))
             for step in tutorial.steps:
                 for name in re.findall(r'`tutorial ([a-z0-9_]+)`',
                                        step.render(_Empty())):
@@ -1731,18 +1734,41 @@ class TestMenuSections(unittest.TestCase):
     """The menu is grouped, and the AI-generated notice has to be true of
     every tutorial it covers."""
 
-    def sections(self):
-        return list(tutorials.by_section())
+    def sections(self, include_hidden=False):
+        return list(tutorials.by_section(include_hidden=include_hidden))
 
-    def named(self, key):
-        for section_key, _title, group, notice in self.sections():
+    def named(self, key, include_hidden=False):
+        for section_key, _title, group, notice in self.sections(include_hidden):
             if section_key == key:
                 return [t.name for t in group], notice
         self.fail('no %s section' % key)
 
     def test_the_order_is_basic_advanced_more_exercises(self):
-        keys = [key for key, _title, _group, _notice in self.sections()]
+        keys = [key for key, _title, _group, _notice
+                in self.sections(include_hidden=True)]
         self.assertEqual(keys, ['basic', 'advanced', 'more', 'exercises'])
+
+    def test_the_menu_shows_only_the_validated_sections(self):
+        """Every tutorial of 'more' and 'exercises' is AI-generated, and
+        those are hidden until the developers validate them."""
+
+        keys = [key for key, _title, _group, _notice in self.sections()]
+        self.assertEqual(keys, ['basic', 'advanced'])
+
+    def test_no_ai_generated_tutorial_is_shown(self):
+        for tutorial in tutorials.all_tutorials():
+            self.assertFalse(tutorial.ai_generated,
+                             '%s is AI-generated but in the menu'
+                             % tutorial.name)
+        shown = set(tutorials.names(include_aliases=True))
+        for name in ('checks', 'exercises', 'madevent', 'standalone'):
+            self.assertTrue(tutorials.get(name).ai_generated)
+            self.assertNotIn(name, shown)
+
+    def test_a_hidden_tutorial_cannot_be_started(self):
+        interface = _BareMadGraphCmd()
+        self.assertRaises(interface.InvalidCmd, interface.check_tutorial,
+                          ['madevent'])
 
     def test_basic_is_lo_and_nlo(self):
         self.assertEqual(self.named('basic')[0], ['lo', 'nlo'])
@@ -1756,7 +1782,8 @@ class TestMenuSections(unittest.TestCase):
                           'model', 'syntax'])
 
     def test_exercises_is_its_own_section(self):
-        self.assertIn('exercises', self.named('exercises')[0])
+        self.assertIn('exercises',
+                      self.named('exercises', include_hidden=True)[0])
 
     def test_basic_and_advanced_say_they_are_validated(self):
         for key in ('basic', 'advanced'):
@@ -1766,7 +1793,7 @@ class TestMenuSections(unittest.TestCase):
 
     def test_more_and_exercises_carry_the_ai_notice(self):
         for key in ('more', 'exercises'):
-            notice = self.named(key)[1]
+            notice = self.named(key, include_hidden=True)[1]
             self.assertIn('not yet validated', notice,
                           '%s is not flagged' % key)
 

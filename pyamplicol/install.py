@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Install pyamplicol either using pre-compiled binaries or built from source.
 
-The pre-compiled PyPI wheel (--bin) is only offered/defaulted-to in an
-official MadGraph release tarball, where it is guaranteed to match the
-bundled source; a plain git checkout always builds from source.
+The pre-compiled wheel (--bin) is an asset of the MadGraph release on GitHub,
+installed with the sha256 recorded in the release tarball, where it is
+guaranteed to match the bundled source; a plain git checkout always builds
+from source. The dependencies of the wheel come from PyPI.
 
 Interactive usage (no arguments):  python install.py
 Non-interactive examples:
@@ -49,6 +50,7 @@ RELEASE_TOOLS = SCRIPT_DIR / "tools" / "release"
 
 PACKAGE_NAME = "pyamplicol"
 RUSTUP_INIT_URL = "https://sh.rustup.rs"
+RELEASES_URL = "https://github.com/MadGraphTeam/MadGraph7/releases/download"
 
 
 # Interactive helpers (same behaviour as madspace/install.py: prompts go
@@ -143,15 +145,18 @@ def _release_info() -> dict[str, str]:
     return info
 
 
-def _release_wheel_available() -> bool:
-    """Whether input/.release lists a pyamplicol wheel for this platform.
+def _release_wheel() -> str | None:
+    """The requirement that installs this platform's wheel of the release.
 
-    The wheels are abi3 (cp311 and newer), so only the platform matters.
+    The wheel is an asset of the GitHub release; input/.release lists its name
+    and sha256, which pip enforces. None when it lists no such wheel. The
+    wheels are abi3 (cp311 and newer), so only the platform matters.
     """
+    info = _release_info()
     wheels = [
         name
-        for name in _release_info().get("wheels", "").split(",")
-        if name.startswith(f"{PACKAGE_NAME}-")
+        for name in info.get("wheels", "").split(",")
+        if name.startswith(f"{PACKAGE_NAME}-") and info.get(name)
     ]
     system, machine = platform.system(), platform.machine()
     if system == "Linux" and machine in ("x86_64", "AMD64"):
@@ -161,8 +166,36 @@ def _release_wheel_available() -> bool:
     elif system == "Darwin" and machine == "x86_64":
         platform_tags = ("macosx", "x86_64")
     else:
-        return False
-    return any(all(tag in name for tag in platform_tags) for name in wheels)
+        return None
+    for name in wheels:
+        if all(tag in name for tag in platform_tags):
+            url = f"{RELEASES_URL}/v{info['version']}/{name}"
+            return f"{PACKAGE_NAME} @ {url}#sha256={info[name]}"
+    return None
+
+
+def install_release_wheel(wheel: str | None, target: Path | None) -> None:
+    """Install the wheel of the release; pip checks the recorded sha256."""
+    if wheel is None:
+        sys.exit(
+            "ERROR: there is no pre-compiled pyamplicol for this MadGraph and this "
+            "platform:\na MadGraph release tarball provides one for Linux x86_64 and "
+            "macOS.\nBuild from source instead (--source)."
+        )
+    cmd = [sys.executable, "-m", "pip", "install", wheel]
+    if target is not None:
+        cmd.append(f"--target={target}")
+    try:
+        run(cmd)
+    except SystemExit:
+        print(
+            "\nERROR: the pre-compiled pyamplicol could not be installed (see pip's "
+            "message above):\nthe MadGraph release does not provide the wheel, the "
+            "download does not match the\nsha256 recorded in input/.release, or a "
+            "dependency could not be installed.\nTo build from source instead, use "
+            "--source."
+        )
+        raise
 
 
 def load_settings() -> dict:
@@ -431,18 +464,14 @@ def main(argv: list[str] | None = None) -> None:
         clean_install_dirs()
 
     release_version = _release_info().get("version")
-    # A MadGraph release ships the pyamplicol published with it, <version>.1.
+    # A MadGraph release ships the pyamplicol attached to it, <version>.1.
     is_release = release_version is not None and (
         _pyamplicol_version() == f"{release_version}.1"
     )
-    bin_available = is_release and _release_wheel_available()
+    wheel = _release_wheel() if is_release else None
+    bin_available = wheel is not None
 
     if args.bin:
-        if not bin_available:
-            print(
-                "WARNING: no pyamplicol wheel was published for this platform; "
-                "--bin will likely fail."
-            )
         from_source = False
     elif args.source:
         from_source = True
@@ -462,16 +491,7 @@ def main(argv: list[str] | None = None) -> None:
 
     target = None if args.system else INSTALL_DIR
     if not from_source:
-        cmd = [
-            sys.executable,
-            "-m",
-            "pip",
-            "install",
-            f"{PACKAGE_NAME}=={_pyamplicol_version()}",
-        ]
-        if target is not None:
-            cmd.append(f"--target={target}")
-        run(cmd)
+        install_release_wheel(wheel, target)
         save_settings({"mode": "bin"})
     else:
         env = build_environment(args.jobs)

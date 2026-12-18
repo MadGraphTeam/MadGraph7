@@ -58,7 +58,7 @@ class TestEvent(unittest.TestCase):
          13    1    1    2    0    0  0.14853818370E+02  0.17995227830E+02 -0.17330067716E+03  0.17475253998E+03  0.00000000000E+00 0. -1.
 <clustering>
 </clustering>
-<beamstrahlung>  0.9814200E+00  0.9993100E+00 </beamstrahlung>
+<beamstrahlung>  9.99999987654321E-01  9.99310000000000E-01 </beamstrahlung>
 </event>"""
 
     def test_parse_beamstrahlung(self):
@@ -66,12 +66,20 @@ class TestEvent(unittest.TestCase):
         parse/write round trip: the shower interface reads them from the
         file after MadSpin/reweight have passed the events along."""
 
+        # rw_events.f writes the fractions as 1P,E22.14: 1-x_BS = 1.2e-8 here,
+        # which the former E15.7 stored as exactly 1
         event = lhe_parser.Event(self.bstrahl_event)
         self.assertEqual(event.parse_beamstrahlung(),
-                         [0.98142, 0.99931])
+                         [0.999999987654321, 0.99931])
         # reading them must not consume the block
         self.assertIn('<beamstrahlung>', str(event))
         self.assertEqual(lhe_parser.Event(str(event)).parse_beamstrahlung(),
+                         [0.999999987654321, 0.99931])
+        # files written with the former E15.7 still read back
+        old = self.bstrahl_event.replace(
+            '9.99999987654321E-01  9.99310000000000E-01',
+            '0.9814200E+00  0.9993100E+00')
+        self.assertEqual(lhe_parser.Event(old).parse_beamstrahlung(),
                          [0.98142, 0.99931])
 
     def test_parse_beamstrahlung_absent(self):

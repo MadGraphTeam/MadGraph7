@@ -926,6 +926,18 @@ ifeq ($(DENSITY)$(GPUCC),1)
   objects_lib += $(BUILDDIR)/Density.o
 endif
 
+# --gpu_chunk: the diagrams of a large subprocess as device functions in
+# translation units of their own (DiagramChunks.h, see madmatrix/gpu_diagram_chunks.py),
+# which build in parallel and are linked into calculate_jamps as relocatable device
+# code. CUDA only: hipcc and the CPU backends compile EvaluateDiagrams.inc.
+ifeq ($(findstring nvcc,$(GPUCC)),nvcc)
+ifneq ($(wildcard DiagramChunks.h),)
+objects_lib += $(patsubst %%.cc,$(BUILDDIR)/%%.o,$(wildcard DiagramChunk_*.cc))
+GPUFLAGS += -rdc=true -DMADMATRIX_DIAGRAM_CHUNKS
+GPULINKFLAGSRDC = $(GPUARCHFLAGS)
+endif
+endif
+
 # --hel_recycling: the chunks of a big recycled block, in translation units of
 # their own so that they build in parallel (see HelRecyclingChunks.h). CPU only:
 # the GPU backend ignores the recycled build, and so does the warm-up probe.
@@ -1158,7 +1170,7 @@ $(LIBDIR)/lib$(MADMATRIX_LIB).so: $(LIBDIR)/lib$(MADMATRIX_COMMONLIB).so $(objec
 	$(CXX) -shared -o $@ $(objects_lib) $(CXXLIBFLAGSNAME) $(CXXLIBFLAGSRPATH2) -L$(LIBDIR) -l$(MADMATRIX_COMMONLIB) $(CPPBLASLIBFLAGS)
 else
 $(LIBDIR)/lib$(MADMATRIX_LIB).so: $(LIBDIR)/lib$(MADMATRIX_COMMONLIB).so $(objects_lib)
-	$(GPUCC) --shared -o $@ $(objects_lib) $(GPULIBFLAGSNAME) $(GPULIBFLAGSRPATH2) -L$(LIBDIR) -l$(MADMATRIX_COMMONLIB) $(BLASLIBFLAGS)
+	$(GPUCC) --shared $(GPULINKFLAGSRDC) -o $@ $(objects_lib) $(GPULIBFLAGSNAME) $(GPULIBFLAGSRPATH2) -L$(LIBDIR) -l$(MADMATRIX_COMMONLIB) $(BLASLIBFLAGS)
 endif
 
 #-------------------------------------------------------------------------------

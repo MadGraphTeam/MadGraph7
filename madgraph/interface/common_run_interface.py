@@ -136,6 +136,14 @@ def fxfx_sudakov_reweight_options(run_card, reweight_card_path):
     return {}
 
 
+def is_density_reweight_card(text):
+    """True if the reweight card text runs 'change particle_in_density_matrix'.
+    Comments and ';' are treated as in Cmd.precmd."""
+    return any(command.split()[:2] == ['change', 'particle_in_density_matrix']
+               for line in text.splitlines()
+               for command in line.split('#')[0].split(';'))
+
+
 #===============================================================================
 # HelpToCmd
 #===============================================================================
@@ -2261,11 +2269,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
         reweight_card_present = True
         try:
             with open(pjoin(self.me_dir,"Cards", "reweight_card.dat"), 'r') as reweight_card_data:
-                text =reweight_card_data.readlines()
-                for elem in text:
-                    if 'change particle_in_density_matrix' in elem:
-                        density_card_flag = True
-                        break
+                density_card_flag = is_density_reweight_card(reweight_card_data.read())
         except:
             reweight_card_present = False
 

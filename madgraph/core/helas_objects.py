@@ -594,6 +594,56 @@ def vector_propagator_tag(polarization):
     return VECTOR_PROPAGATOR_TAGS.get(tuple(sorted(polarization)))
 
 
+def fd_gauge_has_propagator(particle, tag):
+    """Whether the FD gauge has the polarised propagator `tag` of the vector
+    `particle`: the FD helicity pieces and remainder, transverse only when
+    massless (aloha_writers.FD_POLARIZED_PROPAGATORS)."""
+    import aloha.aloha_writers as aloha_writers
+    if particle.get('mass').lower() == 'zero':
+        return tag in aloha_writers.FD_MASSLESS_POLARIZED_PROPAGATORS
+    return tag in aloha_writers.FD_POLARIZED_PROPAGATORS
+
+
+def polarised_vector_propagators(process, decayed=()):
+    """(particle, propagator tag) of each polarised vector decayed further in
+    a process or process definition, its decay chains included.  `decayed`:
+    pdg codes decayed further besides those of its decay chains (the core
+    process of a DecayChainAmplitude has none)."""
+
+    def ids(leg):
+        return leg.get('ids') if 'ids' in leg else [leg.get('id')]
+
+    model = process.get('model')
+    decayed = set(decayed)
+    for chain in process.get('decay_chains'):
+        decayed.update(ids(chain.get('legs')[0]))
+    for leg in process.get('legs'):
+        if not leg.get('polarization'):
+            continue
+        tag = vector_propagator_tag(leg.get('polarization'))
+        for pdg in decayed.intersection(ids(leg)):
+            particle = model.get_particle(pdg)
+            if particle and particle.get('spin') == 3:
+                yield particle, tag
+    for chain in process.get('decay_chains'):
+        for one in polarised_vector_propagators(chain):
+            yield one
+
+
+def unitary_brace(particle, tag):
+    """Whether the automatic gauge choice keeps the polarised propagator `tag`
+    in the unitary gauge: it has no FD form ({G}, {H}, {Q}, {W}, {0} of a
+    massless vector)."""
+    return not fd_gauge_has_propagator(particle, tag)
+
+
+def keeps_unitary_gauge(process, decayed=()):
+    """Whether a process has a polarised vector propagator that keeps the
+    unitary gauge (unitary_brace)."""
+    return any(unitary_brace(particle, tag)
+               for particle, tag in polarised_vector_propagators(process, decayed))
+
+
 #===============================================================================
 # HelasWavefunction
 #===============================================================================

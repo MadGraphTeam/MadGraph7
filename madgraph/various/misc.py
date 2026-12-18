@@ -3085,7 +3085,7 @@ class EasterEgg(object):
             return ""
         
         text= """
-*                CONTRIBUTOR OF THE DAY:                    *
+*                CONTRIBUTOR OF THE DAY:                   *
 """
         for author, year in to_add:
             one = "*  - %s (first contribution in %s)" % (author, year) 
