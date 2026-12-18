@@ -28,6 +28,9 @@
 #include "MemoryAccessWavefunctions.h"
 #include "color_sum.h" // for DeviceAccessJamp
 #include "ColorData.h" // for madmatrix::nchannels/channel2iconfig/icolamp/nconfigSDE
+#ifdef MADMATRIX_DIAGRAM_CHUNKS
+#include "DiagramChunks.h"
+#endif
 
 #include <cfloat>
 #include <cmath>
@@ -302,18 +305,6 @@ namespace madmatrix
     return 0;
   }
 
-  // Multichannel numerators of the current event (CUDA thread), see numeratorsIndex.
-  template<typename Fp>
-  class DeviceNumerators
-  {
-  public:
-    __device__ explicit DeviceNumerators( Fp* buffer )
-      : m_event( buffer + numeratorsIndex( blockDim.x * blockIdx.x + threadIdx.x, 0 ) ) {}
-    __device__ Fp& operator[]( const int idiag ) const { return m_event[idiag * neppN]; }
-  private:
-    Fp* m_event;
-  };
-
   //--------------------------------------------------------------------------
 
   // SCALAR channelId for the current event (CUDA)
@@ -341,26 +332,6 @@ namespace madmatrix
     using G_ACCESS = DeviceAccessGs;
     using C_ACCESS = DeviceAccessCouplings;
     G2COUP<G_ACCESS, C_ACCESS>( allgs, allcouplings, deref( params ).bsmIndepParam );
-  }
-
-  //--------------------------------------------------------------------------
-
-  // The mass an external leg marked off-shell ('*': MadSpin's decaying particles)
-  // is evaluated with: the invariant mass of its momentum, as in the Fortran
-  // standalone output (SQRT(P(0,i)**2-...)) and the C++ backends; one event per
-  // thread. The pole mass comes first only for the code generator, which maps
-  // it to its parameter.
-  template<class M_ACCESS>
-  __device__ inline fptype_amp
-  offshell_mass( const fptype_amp poleMass, const fptype_momenta* momenta, const int ipar )
-  {
-    (void)poleMass;
-    const fptype_momenta e = M_ACCESS::kernelAccessIp4IparConst( momenta, 0, ipar );
-    const fptype_momenta px = M_ACCESS::kernelAccessIp4IparConst( momenta, 1, ipar );
-    const fptype_momenta py = M_ACCESS::kernelAccessIp4IparConst( momenta, 2, ipar );
-    const fptype_momenta pz = M_ACCESS::kernelAccessIp4IparConst( momenta, 3, ipar );
-    const fptype_momenta m2 = e * e - px * px - py * py - pz * pz;
-    return static_cast<fptype_amp>( m2 > 0 ? sqrt( m2 ) : 0 );
   }
 
   //--------------------------------------------------------------------------
@@ -537,7 +508,11 @@ namespace madmatrix
     const unsigned int iflavor_ext = F_ACCESS::kernelAccessConst( iflavorVec );
     const unsigned int iflavor = use_crossing ? iflavor_ext % (unsigned int)nmaxflavor
                                               : ( iflavor_ext < (unsigned int)nmaxflavor ? iflavor_ext : 0 );
+#ifdef MADMATRIX_DIAGRAM_CHUNKS
+#include "EvaluateDiagramChunks.inc" // a large subprocess, see DiagramChunks.h
+#else
 #include "EvaluateDiagrams.inc"
+#endif
 #include "ColorFlows.inc" // defines jampflow_sv[ncolor_flow], which is not jamp_sv on the DDM basis
 
     // *** COLOR CHOICE BELOW ***

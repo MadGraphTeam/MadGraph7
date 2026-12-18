@@ -5,6 +5,14 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   FS: MadMatrix GPU backend (cuda): a subprocess of more than 2500 amplitudes has its diagrams
+       compiled as device functions in translation units of their own, built in parallel and
+       linked into the one kernel as relocatable device code (new output options --gpu_chunk=<n>,
+       0 to turn it off, and --gpu_chunk_size=<m>, default 16000). The device compiler did not
+       finish one inlined kernel of that size, so p p > 5j and p p > t t~ 4j did not build for
+       CUDA. g g > g g g g g now builds in 3 min and runs at 1.7e4 ME/s, g g > t t~ g g g g in
+       10 min (make -j8, H100, 3 GB at most). Such a subprocess has its color flows written one
+       amplitude at a time (as --jamp_optim=False), on the CPU too. hip builds keep one kernel.
    TH: pyamplicol: the pre-compiled wheels of a release were refused by the [amplicol] output
        ("source hash mismatch"), since they recorded the hash of the sdist they are built
        from, where maturin rewrites Cargo.toml files. The sdist now carries the hash of the

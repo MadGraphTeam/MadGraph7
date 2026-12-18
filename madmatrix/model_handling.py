@@ -24,6 +24,7 @@ from madgraph import MadGraph5Error
 from madgraph.iolibs import export_cpp, export_mg7
 from madgraph.iolibs import file_writers as writers
 from madgraph.iolibs import jamp_optimiser
+from . import gpu_diagram_chunks
 
 import aloha
 from aloha import aloha_writers
@@ -2969,6 +2970,17 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
             fsock.write(cls.hr_jamps_inc(post))
         return len(kept)
 
+    def gpu_chunk_size(self):
+        """The size of code per GPU diagram function (--gpu_chunk_size), or 0 when
+        calculate_jamps keeps the diagrams inline (--gpu_chunk)."""
+        options = getattr(self.helas_call_writer, 'cmd_options', None) or {}
+        try:
+            threshold, size = gpu_diagram_chunks.options(options)
+        except ValueError as error:
+            raise MadGraph5Error(str(error))
+        namp = self.matrix_elements[0].get_number_of_amplitudes()
+        return size if gpu_diagram_chunks.wanted(namp, threshold) else 0
+
     # AV - modify export_cpp.OneProcessExporterCPP method (fix CPPProcess.cc)
     # backend_separation: calculate_jamps' prologue (signature, memory-access
     # typedefs) and epilogue (color-choice bookkeeping, jamp output copy) are
@@ -2978,7 +2990,9 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
     # EvaluateDiagrams.inc, which SigmaKin.cc #includes (as it does the color
     # flows of ColorFlows.inc, see edit_colorflows).
     def get_all_sigmaKin_lines(self, color_amplitudes, class_name):
-        """Write EvaluateDiagrams.inc, the diagram calls backend/<variant>/SigmaKin.cc #includes"""
+        """Write EvaluateDiagrams.inc, the diagram calls backend/<variant>/SigmaKin.cc
+        #includes, and for a large subprocess its GPU diagram chunks (--gpu_chunk)"""
+        chunk_size = self.gpu_chunk_size()
         recycle = False
         if self.hel_recycling:
             refusal = self.hel_recycling_refusal()
@@ -3003,6 +3017,7 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         # every crossed lane of the recycled build would be the base process.
         self.helas_call_writer.use_crossing_ic = getattr(self, 'use_crossing', False)
         self.helas_call_writer.hr_probe = recycle
+        self.helas_call_writer.jamp_direct = chunk_size > 0
         try:
             if recycle:
                 self._hr_calls = self.hr_orig_calls(color_amplitudes[0])
@@ -3014,13 +3029,25 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         finally:
             self.helas_call_writer.use_crossing_ic = False
             self.helas_call_writer.hr_probe = False
+            self.helas_call_writer.jamp_direct = False
         self.couplings2order = self.helas_call_writer.couplings2order
         self.couporderflv = self.helas_call_writer.couporderflv
         self.couporderflv_dep = self.helas_call_writer.couporderflv_dep
         self.params2order = self.helas_call_writer.params2order
-        ff = open(pjoin(self.path, 'EvaluateDiagrams.inc'), 'w')
-        ff.write('\n'.join(helas_calls))
-        ff.close()
+        text = '\n'.join(helas_calls)
+        with open(pjoin(self.path, 'EvaluateDiagrams.inc'), 'w') as fsock:
+            fsock.write(text)
+        gpu_diagram_chunks.remove(self.path)
+        if chunk_size:
+            try:
+                nchunk = gpu_diagram_chunks.write(self.path, text, chunk_size)
+            except ValueError as error:
+                gpu_diagram_chunks.remove(self.path)
+                raise MadGraph5Error('%s: cannot cut the GPU diagrams (--gpu_chunk): %s'
+                                     % (os.path.basename(self.path), error))
+            logger.info('%s: %d amplitudes, GPU diagrams in %d device functions (--gpu_chunk)',
+                        os.path.basename(self.path),
+                        self.matrix_elements[0].get_number_of_amplitudes(), nchunk)
         return ''
 
     # AV - modify export_cpp.OneProcessExporterCPP method (replace '# Process' by '// Process')
@@ -4007,6 +4034,10 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
     # optimisation finds, instead of one line per (color flow, amplitude) pair
     # (see build_jamp_plan). Toggled by --jamp_optim=True|False.
     jamp_optim = True
+    # Set by the exporter for a subprocess whose GPU diagrams are cut into device
+    # functions (--gpu_chunk): the shared sub-expressions span all the diagrams,
+    # so its color flows are written one amplitude at a time
+    jamp_direct = False
     # Look for those sub-expressions by whole orbits of the permutations
     # leaving the color basis invariant (see JampOptimiser). Toggled by
     # --jamp_orbit=True|False.
@@ -4819,6 +4850,10 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
             return list(lines)
         return [self.flavour_guard(flavour_mask)] + \
             ['  ' + line for line in lines] + ['}']
+
+    def jamp_optim_enabled(self):
+        """JampOptimiser.jamp_optim_enabled, but never with jamp_direct."""
+        return not self.jamp_direct and super().jamp_optim_enabled()
 
     def cached_jamp_plan(self, matrix_element, color_amplitudes):
         """build_jamp_plan, once per matrix element: the hr_orig pass and the
