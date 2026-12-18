@@ -206,6 +206,10 @@ void kernelgen_backward(
         }
     }
     int first_grad = arg_index;
+    // gradients that are never used, written per event instead of added atomically
+    // to a broadcast gradient; local to this launch, so that they are freed on its
+    // stream after the kernel
+    std::array<Tensor, kg_max_args> scratch;
     for (int i = 0; i < spec.n_in; ++i) {
         auto input_index = instruction.input_indices[i];
         auto& input_grad = local_grads[input_index];
@@ -215,12 +219,13 @@ void kernelgen_backward(
         }
         auto& input = locals[input_index];
         if (discard_grad) {
-            if (!input_grad || input_grad.size(0) != batch_size) {
-                Sizes shape = input.shape();
-                shape[0] = batch_size;
-                input_grad = Tensor(input.dtype(), shape, device, AllocHint::temporary);
-            }
-        } else if (!input_grad) {
+            Sizes shape = input.shape();
+            shape[0] = batch_size;
+            scratch[i] = Tensor(input.dtype(), shape, device, AllocHint::temporary);
+            tensors[arg_index++] = &scratch[i];
+            continue;
+        }
+        if (!input_grad) {
             input_grad = Tensor(
                 input.dtype(),
                 input.shape(),

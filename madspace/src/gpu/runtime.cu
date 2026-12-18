@@ -2120,6 +2120,16 @@ GpuRuntime::GpuRuntime(const Function& function_arg, ContextPtr context) :
             bw_wait_events,
             bw_record_event,
         });
+        for (auto& in : instr.inputs) {
+            auto& local = function.locals().at(in.local_index);
+            bool is_literal =
+                !std::holds_alternative<std::monostate>(local.literal_value);
+            bool is_int_intermediate = local.type.dtype == DataType::dt_int32 &&
+                !is_input.at(in.local_index) && !is_global.at(in.local_index);
+            _instructions.back().discard_input_grad.push_back(
+                is_literal || is_int_intermediate
+            );
+        }
 
         SizeVec locals_to_free = last_use.local_indices(instr_index);
         free_queue.insert(
