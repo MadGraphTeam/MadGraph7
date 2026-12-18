@@ -59,7 +59,7 @@ _PLATFORM_SOURCE_DEFAULTS: dict = {
     "cuda": False,
     "hip": False,
     "openblas": not _IS_APPLE,
-    "simd": False,
+    "simd": True,
     "build_type": "Release",
 }
 
@@ -196,7 +196,7 @@ def ask_compile_options(
         blas_entry,
         (
             "simd",
-            "Build SIMD backend (experimental — not required to run SIMD matrix elements)",
+            "Build SIMD backend (vectorized phase-space kernels; not required to run SIMD matrix elements)",
             "simd",
             False,
         ),
@@ -842,10 +842,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--simd",
         dest="simd",
         action="store_true",
-        help="Enable SIMD backend (experimental).",
+        help="Enable SIMD backend (default).",
     )
     simd_grp.add_argument(
-        "--no-simd", dest="simd", action="store_false", help="Disable SIMD backend."
+        "--no-simd",
+        dest="simd",
+        action="store_false",
+        help="Disable SIMD backend (only the scalar CPU kernels).",
     )
 
     docs_grp = parser.add_mutually_exclusive_group()
@@ -860,6 +863,24 @@ def build_parser() -> argparse.ArgumentParser:
         dest="docs",
         action="store_false",
         help="Skip docstring and .pyi generation (default; no doxygen needed).",
+    )
+
+    kg_grp = parser.add_mutually_exclusive_group()
+    kg_grp.add_argument(
+        "--kernelgen-extra-backward",
+        dest="kernelgen_extra_backward",
+        action="store_true",
+        help="Build the generated backward kernels of the instructions that are "
+        "only differentiable through kernelgen/ (differentiable: generated), "
+        "which makes them differentiable on the CPU (default with --system: "
+        "madspace as a library, tests).",
+    )
+    kg_grp.add_argument(
+        "--no-kernelgen-extra-backward",
+        dest="kernelgen_extra_backward",
+        action="store_false",
+        help="Leave them out (default without --system: MadGraph does not need "
+        "them); those instructions then stop the gradient.",
     )
 
     nvcomp_grp = parser.add_mutually_exclusive_group()
@@ -926,6 +947,7 @@ def build_parser() -> argparse.ArgumentParser:
         openblas=None,
         simd=None,
         docs=None,
+        kernelgen_extra_backward=None,
         nvcomp=None,
         build_type=None,
     )
@@ -1037,7 +1059,7 @@ def main(argv: list[str] | None = None) -> None:
             enable_openblas = menu_defaults.get(
                 "openblas", _PLATFORM_SOURCE_DEFAULTS["openblas"]
             )
-            enable_simd = menu_defaults.get("simd", False)
+            enable_simd = menu_defaults.get("simd", True)
             build_type = _saved_build_type(menu_defaults)
 
     # Docs/.pyi generation: explicit flag wins, else reuse saved value under
@@ -1048,6 +1070,16 @@ def main(argv: list[str] | None = None) -> None:
         enable_docs = saved.get("docs", False)
     else:
         enable_docs = False
+
+    # Extra generated backward kernels: explicit flag wins, else the saved value
+    # under --yes, else on for --system (madspace as a library) and off for the
+    # installation for MadGraph, which does not need them.
+    if args.kernelgen_extra_backward is not None:
+        enable_extra_backward = args.kernelgen_extra_backward
+    elif args.yes and "kernelgen_extra_backward" in saved:
+        enable_extra_backward = saved["kernelgen_extra_backward"]
+    else:
+        enable_extra_backward = bool(args.system)
 
     # Compute capabilities (see resolve_gpu_arch); prompt only for an enabled
     # backend whose architectures were neither given nor fixed by --yes
@@ -1122,6 +1154,10 @@ def main(argv: list[str] | None = None) -> None:
         cmd.append("-Ccmake.define.ENABLE_SIMD=ON")
     if enable_docs:
         cmd.append("-Ccmake.define.ENABLE_DOCS=ON")
+    cmd.append(
+        "-Ccmake.define.KERNELGEN_EXTRA_BACKWARD="
+        + ("ON" if enable_extra_backward else "OFF")
+    )
     cmd.append(f"-Ccmake.build-type={build_type}")
 
     env = install_build_deps(system=args.system)
@@ -1139,6 +1175,7 @@ def main(argv: list[str] | None = None) -> None:
             "openblas": enable_openblas,
             "simd": enable_simd,
             "docs": enable_docs,
+            "kernelgen_extra_backward": enable_extra_backward,
             "nvcomp": enable_nvcomp,
             "build_type": build_type,
         }

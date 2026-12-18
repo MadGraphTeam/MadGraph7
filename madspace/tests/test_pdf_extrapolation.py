@@ -189,8 +189,14 @@ def madspace_values(path):
 
 def lhapdf_values(directory):
     """The densities and alpha_s of LHAPDF for the set in directory."""
+    # restored afterwards: the directory is deleted, and later tests that look
+    # their sets up in lhapdf.paths() would find it first
+    paths = lhapdf.paths()
     lhapdf.pathsPrepend(directory)
-    pdf = lhapdf.mkPDF(SET_NAME, 0)
+    try:
+        pdf = lhapdf.mkPDF(SET_NAME, 0)
+    finally:
+        lhapdf.setPaths(paths)
     x, q = points()
     densities = [[pdf.xfxQ(pid, xi, qi) for pid in PIDS] for xi, qi in zip(x, q)]
     alpha_s = [pdf.alphasQ(qi) for qi in ALPHA_S_QS]

@@ -69,8 +69,8 @@ settings differs from its default, and ``[custom_functions]`` once a function ha
 ``madspace_cpu_mode`` (``"auto"``)
     SIMD width of the phase-space sampling on ``cpu`` devices. Choose from ``auto``,
     ``scalar``, ``simd_128`` (ARM only), ``simd_256``, ``avx512y`` and ``simd_512``.
-    ``auto`` picks ``simd_512``, then ``simd_256`` on x86. On ARM it picks ``scalar``,
-    because the vectorized mode is currently slower there.
+    ``auto`` picks ``simd_512``, then ``simd_256`` on x86, and ``simd_128`` on ARM. Without
+    a SIMD build of madspace it picks ``scalar``.
 
 ``precision`` (``"denom64"``)
     Floating-point precision of the matrix elements. ``all64`` and ``all32`` use double and

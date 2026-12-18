@@ -1,20 +1,10 @@
 #pragma once
 
-#include "chili.hpp"
-#include "cuts.hpp"
-#include "discrete.hpp"
-#include "invariants.hpp"
-#include "kinematics.hpp"
-#include "math.hpp"
+// The hand-written kernels: those that kernelgen/ does not generate, called
+// through a KgSpec like the generated ones (kg_view.hpp), and the activations
+// of the fused matmuls.
+
 #include "merging.hpp"
 #include "mlm.hpp"
-#include "multichannel.hpp"
 #include "nn.hpp"
-#include "observables.hpp"
-#include "pdf.hpp"
-#include "rambo.hpp"
-#include "scale.hpp"
-#include "threeparticle.hpp"
-#include "twoparticle.hpp"
 #include "util.hpp"
-#include "vegas.hpp"

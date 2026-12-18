@@ -10,8 +10,10 @@
 #include "../kernels/kernels.hpp"
 #include "../kernels/operations.hpp"
 #include "device.hpp"
+#include "kernelgen.hpp"
 #include "madspace/compgraphs/optimizer.hpp"
 #include "madspace/util.hpp"
+#include "tensor.hpp"
 
 extern "C" void dgemm_(
     char* transa,
@@ -125,10 +127,30 @@ using namespace madspace;
 using namespace madspace::cpu;
 using namespace madspace::kernels;
 
-#ifdef USE_SIMD
-// the single kernel parameters match the single inputs of instruction_set.yaml
-#include "kernel_checks.inc"
-#endif
+// dispatch tables of the kernels generated from kernelgen/, defined in the
+// generated sources of the level of this build (see kernelgen.hpp)
+#include "kernelgen_kernels.hpp"
+
+// the kernels that only exist hand-written, called as the generated ones
+#include "kernelgen_handwritten.hpp"
+namespace madspace::cpu::handwritten_kernels {
+#include "handwritten_kernels.inc"
+}
+
+namespace {
+
+// Kernels whose backward is only generated, in builds without these extra
+// backward kernels (KERNELGEN_EXTRA_BACKWARD=OFF), stop the gradient
+bool has_backward_kernel(int opcode) {
+    switch (opcode) {
+#include "runtime_no_backward.inc"
+        return false;
+    default:
+        return true;
+    }
+}
+
+} // namespace
 
 namespace {
 
@@ -187,9 +209,14 @@ void op_matrix_element(
         output = Tensor(instruction.output_dtypes[i], shape, device);
         output_ptrs[i] = output.data();
         if (me_index != 0xBADCAFE && output_keys[i] == UMAMI_OUT_SQUARED_ORDERS &&
-            (shape.size() != 2 || static_cast<std::size_t>(shape[1]) !=
-                instruction.runtime.context().matrix_element(me_index).squared_order_count())) {
-            throw std::invalid_argument("squared order output extent differs from the provider");
+            (shape.size() != 2 ||
+             static_cast<std::size_t>(shape[1]) !=
+                 instruction.runtime.context()
+                     .matrix_element(me_index)
+                     .squared_order_count())) {
+            throw std::invalid_argument(
+                "squared order output extent differs from the provider"
+            );
         }
         if (me_index == 0xBADCAFE) {
             // flat dummy matrix element for testing
@@ -564,7 +591,7 @@ template <typename Act, typename F, typename D>
 void op_matmul_activation(
     const CpuRuntime::Instruction& instruction, TensorVec& locals, const D& device
 ) {
-    using T = CpuTypesT<F>;
+    using T = ValueTypes<F>;
     auto input = locals[instruction.input_indices[0]].contiguous(device);
     auto weight = locals[instruction.input_indices[1]].contiguous(device);
     auto bias = locals[instruction.input_indices[2]].contiguous(device);
@@ -612,7 +639,7 @@ void backward_op_matmul_activation(
     TensorVec& local_grads,
     const D& device
 ) {
-    using T = CpuTypesT<F>;
+    using T = ValueTypes<F>;
     auto input = locals[instruction.input_indices[0]].contiguous(device);
     auto weight = locals[instruction.input_indices[1]].contiguous(device);
     auto linear = locals[instruction.output_indices[0]].contiguous(device);
@@ -695,6 +722,12 @@ void op_nonzero(
     );
 }
 
+// the element operation of batch_gather and batch_scatter
+template <typename T>
+void copy_element(const TensorView<T, 0> in, TensorView<T, 0> out) {
+    out = in;
+}
+
 template <auto kernel, int dim, typename T, typename D>
 void batch_gather_impl_body(
     Tensor& indices, Tensor& values, Tensor& selection, const D& device
@@ -723,12 +756,12 @@ void batch_gather_impl(
     out_shape[0] = indices.size(0);
     if (values.dtype() == DataType::dt_float64) {
         selection = Tensor(DataType::dt_float64, out_shape, device);
-        batch_gather_impl_body<kernel_copy<CpuTypes>, dim, double>(
+        batch_gather_impl_body<copy_element<double>, dim, double>(
             indices, values, selection, device
         );
     } else if (values.dtype() == DataType::dt_int32) {
         selection = Tensor(DataType::dt_int32, out_shape, device);
-        batch_gather_impl_body<kernel_copy_int<CpuTypes>, dim, me_int_t>(
+        batch_gather_impl_body<copy_element<me_int_t>, dim, me_int_t>(
             indices, values, selection, device
         );
     } else {
@@ -786,11 +819,11 @@ void batch_scatter_impl(
     Tensor& indices, Tensor& source, Tensor& output, const D& device
 ) {
     if (source.dtype() == DataType::dt_float64) {
-        batch_scatter_impl_body<kernel_copy<CpuTypes>, dim, double>(
+        batch_scatter_impl_body<copy_element<double>, dim, double>(
             indices, source, output, device
         );
     } else if (source.dtype() == DataType::dt_int32) {
-        batch_scatter_impl_body<kernel_copy_int<CpuTypes>, dim, me_int_t>(
+        batch_scatter_impl_body<copy_element<me_int_t>, dim, me_int_t>(
             indices, source, output, device
         );
     } else {
@@ -1514,7 +1547,8 @@ CpuRuntime::CpuRuntime(const Function& function, ContextPtr context, bool concur
              output_shapes,
              batch_size_index,
              *this,
-             instr.instruction->differentiable(),
+             instr.instruction->differentiable() &&
+                 has_backward_kernel(instr.instruction->opcode()),
              {},
              dependency_count,
              dep_instrs_bw,

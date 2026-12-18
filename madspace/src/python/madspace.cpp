@@ -225,9 +225,33 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::init<std::string>(), py::arg("name"), pydoc::doc("BatchSize::BatchSize")
         )
         .def_readonly_static("one", &BatchSize::one, pydoc::doc("BatchSize::one"))
+        // is_operator: NotImplemented for other types instead of a TypeError
+        .def(
+            "__eq__",
+            [](const BatchSize& self, const BatchSize& other) { return self == other; },
+            py::is_operator()
+        )
+        .def(
+            "__ne__",
+            [](const BatchSize& self, const BatchSize& other) { return self != other; },
+            py::is_operator()
+        )
+        // equal batch sizes print the same
+        .def(
+            "__hash__",
+            [](const BatchSize& self) { return py::hash(py::str(self.to_string())); }
+        )
         .def("__str__", &to_string<BatchSize>)
         .def("__repr__", &to_string<BatchSize>);
     m.attr("batch_size") = py::cast(batch_size);
+#ifdef MADSPACE_KERNELGEN_EXTRA_BACKWARD
+    // whether the generated backward kernels of the instructions marked
+    // differentiable: generated are built; without them these instructions stop
+    // the gradient (KERNELGEN_EXTRA_BACKWARD in CMakeLists.txt)
+    m.attr("kernelgen_extra_backward") = true;
+#else
+    m.attr("kernelgen_extra_backward") = false;
+#endif
 
     py::classh<Type>(m, "Type", pydoc::doc("Type"))
         .def(

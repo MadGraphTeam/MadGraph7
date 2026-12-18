@@ -3,7 +3,7 @@ from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent
 
-_SOURCE_DIRS = ("src", "include", "madspace")
+_SOURCE_DIRS = ("src", "include", "madspace", "kernelgen")
 _SOURCE_FILES = ("CMakeLists.txt", "instruction_set.yaml", "pyproject.toml")
 
 # Artifacts that can appear on disk (e.g. compiled bytecode) but are not

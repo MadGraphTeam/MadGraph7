@@ -1,10 +1,9 @@
-#include "../kernels/kernels.hpp"
 #include "device.hpp"
+#include "elementwise.cuh"
 #include "tensor.cuh"
 
 using namespace madspace;
 using namespace madspace::gpu;
-using namespace madspace::kernels;
 
 namespace {
 // Wait for work still queued on the stream a tensor is ordered on.
@@ -14,20 +13,66 @@ void wait_for_tensor(const Tensor& tensor) {
     }
 }
 
-// calls func with the kernel policy of a float dtype
+// calls func with the element type of a float dtype
 template <typename Func>
 void dispatch_float(DataType dtype, const char* op, Func&& func) {
     switch (dtype) {
     case DataType::dt_float64:
-        func.template operator()<GpuTypes>();
+        func.template operator()<double>();
         break;
     case DataType::dt_float32:
-        func.template operator()<GpuTypes32>();
+        func.template operator()<float>();
         break;
     default:
         throw std::runtime_error(std::string("invalid dtype in ") + op);
     }
 }
+
+// calls func with the element type of an int or float dtype
+template <typename Func>
+void dispatch_value(DataType dtype, const char* op, Func&& func) {
+    if (dtype == DataType::dt_int32) {
+        func.template operator()<me_int_t>();
+    } else {
+        dispatch_float(dtype, op, func);
+    }
+}
+
+// the operations of the element-wise kernels
+struct CopyOp {
+    template <typename T>
+    __device__ void operator()(const T& in, T& out) const {
+        out = in;
+    }
+};
+
+struct ZeroOp {
+    template <typename T>
+    __device__ void operator()(T& out) const {
+        out = T(0);
+    }
+};
+
+struct AddOp {
+    template <typename T>
+    __device__ void operator()(const T& in, T& out) const {
+        out += in;
+    }
+};
+
+template <typename F>
+struct AdamOp {
+    F step_size, beta1, beta2, eps, bias_corr2_sqrt, weight_decay;
+
+    __device__ void
+    operator()(const F& gradient, F& parameter, F& exp_avg, F& exp_avg_sq) const {
+        F gradient2 = gradient * gradient;
+        exp_avg = fma(beta1, exp_avg, fma(-beta1, gradient, gradient));
+        exp_avg_sq = fma(beta2, exp_avg_sq, fma(-beta2, gradient2, gradient2));
+        F denom = sqrt(exp_avg_sq) / bias_corr2_sqrt + eps;
+        parameter = parameter - step_size * exp_avg / denom - weight_decay * parameter;
+    }
+};
 
 // sums a contiguous (batch_size, n) source over the batch dimension
 template <typename F>
@@ -151,19 +196,20 @@ void GpuDevice::adam_step(
     wait_for_tensor(exp_avg);
     wait_for_tensor(exp_avg_sq);
     AsyncGpuDevice device(*this, gpuStreamPerThread, 0);
-    dispatch_float(parameter.dtype(), "adam_step", [&]<typename T>() {
-        using F = typename T::FVal;
-        tensor_foreach_dynamic<kernel_adam_step<T>, 1, 3>(
-            {&gradient},
-            {&parameter, &exp_avg, &exp_avg_sq},
-            gradient.size(0),
-            device,
+    dispatch_float(parameter.dtype(), "adam_step", [&]<typename F>() {
+        AdamOp<F> op{
             static_cast<F>(step_size),
             static_cast<F>(beta1),
             static_cast<F>(beta2),
             static_cast<F>(eps),
             static_cast<F>(bias_corr2_sqrt),
             static_cast<F>(weight_decay)
+        };
+        elementwise_foreach<F, F, F, F>(
+            {&gradient, &parameter, &exp_avg, &exp_avg_sq},
+            gradient.size(0),
+            device.stream(),
+            op
         );
     });
     check_error(gpuStreamSynchronize(gpuStreamPerThread));
@@ -357,15 +403,9 @@ void AsyncGpuDevice::tensor_copy(const Tensor& source, Tensor& target) const {
     if (source.dtype() != target.dtype()) {
         throw std::runtime_error("invalid dtype in copy");
     }
-    if (source.dtype() == DataType::dt_int32) {
-        tensor_foreach_dynamic<kernel_copy_int<GpuTypes>, 1, 1>(
-            {&source}, {&target}, target.size(0), *this
-        );
-        return;
-    }
-    dispatch_float(source.dtype(), "copy", [&]<typename T>() {
-        tensor_foreach_dynamic<kernel_copy<T>, 1, 1>(
-            {&source}, {&target}, target.size(0), *this
+    dispatch_value(source.dtype(), "copy", [&]<typename T>() {
+        elementwise_foreach<T, T>(
+            {&source, &target}, target.size(0), _stream, CopyOp{}
         );
     });
 }
@@ -378,16 +418,8 @@ void AsyncGpuDevice::tensor_zero(Tensor& tensor) const {
         check_error(gpuMemsetAsync(tensor.data(), 0, tensor.byte_size(), _stream));
         return;
     }
-    if (tensor.dtype() == DataType::dt_int32) {
-        tensor_foreach_dynamic<kernel_zero_int<GpuTypes>, 1, 1>(
-            {&tensor}, {&tensor}, tensor.size(0), *this
-        );
-        return;
-    }
-    dispatch_float(tensor.dtype(), "zero", [&]<typename T>() {
-        tensor_foreach_dynamic<kernel_zero<T>, 1, 1>(
-            {&tensor}, {&tensor}, tensor.size(0), *this
-        );
+    dispatch_value(tensor.dtype(), "zero", [&]<typename T>() {
+        elementwise_foreach<T>({&tensor}, tensor.size(0), _stream, ZeroOp{});
     });
 }
 
@@ -401,7 +433,7 @@ void AsyncGpuDevice::tensor_add(const Tensor& source, Tensor& target) const {
         auto source_contig = source.contiguous(*this, AllocHint::temporary);
         Tensor sum(target.dtype(), target.shape(), *this, AllocHint::temporary);
         dispatch_float(source.dtype(), "add", [&]<typename T>() {
-            launch_batch_sum<typename T::FVal>(source_contig, sum, _stream);
+            launch_batch_sum<T>(source_contig, sum, _stream);
         });
         tensor_add(sum, target);
         sum.reset(*this);
@@ -409,9 +441,7 @@ void AsyncGpuDevice::tensor_add(const Tensor& source, Tensor& target) const {
         return;
     }
     dispatch_float(source.dtype(), "add", [&]<typename T>() {
-        tensor_foreach_dynamic<kernel_add_inplace<T>, 1, 1>(
-            {&source}, {&target}, target.size(0), *this
-        );
+        elementwise_foreach<T, T>({&source, &target}, target.size(0), _stream, AddOp{});
     });
 }
 

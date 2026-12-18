@@ -32,6 +32,10 @@ public:
         int record_event;
         SizeVec backward_wait_events;
         int backward_record_event;
+        // inputs whose gradient is never used (literals, integer intermediates); the
+        // backward kernels write it to batch-sized scratch memory instead of adding
+        // atomically to a broadcast gradient, see kernelgen_backward
+        std::vector<bool> discard_input_grad = {};
     };
 
     GpuRuntime(const Function& function, ContextPtr context);

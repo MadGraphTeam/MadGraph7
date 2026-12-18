@@ -1,6 +1,8 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
+#include <new>
 #include <random>
 
 #include "madspace/driver/random.hpp"
@@ -14,18 +16,38 @@ namespace cpu {
 class CpuRuntime;
 
 class CpuDevice : public Device {
+    static constexpr std::size_t cache_line = 64;
+    static constexpr std::size_t stagger_lines = 64;
+    static constexpr std::size_t stagger_min_size = 16384;
+    static inline std::atomic<std::size_t> stagger_count = 0;
+
 public:
     static constexpr bool is_concurrent = false;
 
     std::pair<void*, Tensor> allocate(std::size_t size, AllocHint hint) const override {
-        std::pair<void*, Tensor> ret{new std::byte[size], Tensor()};
-        if (needs_zero_init(hint)) {
-            std::memset(ret.first, 0, size);
+        // Large blocks come page-aligned, which puts entry b of every tensor into
+        // the same L1 cache set: kernels reading many tensors then thrash it (up
+        // to 2x slower). A rotating offset of a few cache lines spreads them out.
+        std::size_t offset = cache_line;
+        if (size >= stagger_min_size) {
+            offset += cache_line * (stagger_count++ % stagger_lines);
         }
-        return ret;
+        auto base = static_cast<std::byte*>(
+            ::operator new(size + offset, std::align_val_t(cache_line))
+        );
+        auto data = base + offset;
+        // the start of the block, for free
+        reinterpret_cast<std::byte**>(data)[-1] = base;
+        if (needs_zero_init(hint)) {
+            std::memset(data, 0, size);
+        }
+        return {data, Tensor()};
     }
 
-    void free(void* ptr) const override { delete[] static_cast<std::byte*>(ptr); }
+    void free(void* ptr) const override {
+        auto base = reinterpret_cast<std::byte**>(ptr)[-1];
+        ::operator delete(base, std::align_val_t(cache_line));
+    }
 
     void memcpy(void* to, void* from, std::size_t size) const override {
         auto to_u8 = static_cast<std::byte*>(to);
