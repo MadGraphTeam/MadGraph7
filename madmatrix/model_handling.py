@@ -2866,6 +2866,30 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         return self.write_recycled_recipe(self.path, self.write_hr_recipe(),
                                           good_hels, zero_perhel)
 
+    # 1/n of the helicity rows, evenly spread, with nothing vanishing: what the
+    # recycled block is sized at before the probe. Rows set its size, vanishing
+    # pairs barely (g g > t t~ g g g g, 128 rows: 1.64M statements without, 1.58M
+    # with). At 1/16 g g > t t~ g g g g is already past the default cap, while
+    # g g > t t~ g g g stays under it with all of its rows (107k).
+    HR_PREPROBE_ROW_FRACTION = 16
+
+    @classmethod
+    def hr_statements_before_probe(cls, recipe):
+        """(statements, rows): the recycled block of `recipe` at
+        1/HR_PREPROBE_ROW_FRACTION of its helicity rows, below what a filter of
+        an ordinary process builds, so that one over the cap here skips the probe."""
+        import tempfile
+        import shutil
+        ncomb = len(recipe['helicities'])
+        nrows = max(1, ncomb // cls.HR_PREPROBE_ROW_FRACTION)
+        rows = [1 + i * ncomb // nrows for i in range(nrows)]
+        scratch = tempfile.mkdtemp()
+        try:
+            _header, calls = cls.recycled_block(scratch, recipe, rows, [])
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        return cls.hr_count_statements(calls), nrows
+
     @classmethod
     def write_recycled_recipe(cls, path, recipe, good_hels, zero_perhel):
         """Run the recycler over the hr_orig calls of `recipe` (see hr_recipe)
@@ -2874,6 +2898,45 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         into the P* directory `path`. Returns the number of rows built, or None
         when the recycled block is declined for its size (hel_recycling_max_stmts):
         then nothing is written."""
+        kept = sorted(int(hel) for hel in good_hels)
+        post = recipe.get('post') or MadMatrixUFOHelasCallWriter.HR_POST_EMPTY
+        header, calls = cls.recycled_block(path, recipe, good_hels, zero_perhel)
+        nstmt = cls.hr_count_statements(calls)
+        limit = recipe['max_stmts']
+        if limit > 0 and nstmt > limit:
+            (logger.warning if recipe.get('explicit', True) else
+             logger.info)('hel_recycling: %s is written WITHOUT recycling: its '
+                'recycled block would be %d statements (%d helicity rows), more '
+                'than --hel_recycling_max=%d. Code that size no longer runs from the '
+                'caches and is slower than the plain build (2x at 22 MB of code). '
+                'Pass --hel_recycling_max=0 to build it anyway.',
+                os.path.basename(path), nstmt, len(kept), limit)
+            return None
+        decls, units, calls = cls.hr_chunk_calls_sized(
+            cls, calls.lstrip('\n'), lambda n: cls.hr_chunk_size(recipe.get('chunk'), n),
+            cls.HR_CHUNK_STATE + (cls.HR_CHUNK_STATE_CROSSING
+                                  if recipe.get('crossing_preamble') else []))
+        if recipe.get('crossing_preamble'):
+            # after the cut, so that it stays in calculate_all_jamps and the
+            # chunks get its arrays as arguments
+            calls = recipe['crossing_preamble'] + calls
+        for stale in glob.glob(pjoin(path, cls.HR_CHUNK_FILE.replace('%d', '*'))):
+            os.remove(stale)
+        for k, unit in enumerate(units):
+            with open(pjoin(path, cls.HR_CHUNK_FILE % k), 'w') as fsock:
+                fsock.write(unit)
+        with open(pjoin(path, 'HelRecycling.inc'), 'w') as fsock:
+            fsock.write(header + '\n' + decls)
+        with open(pjoin(path, 'HelRecyclingCalls.inc'), 'w') as fsock:
+            fsock.write(calls)
+        with open(pjoin(path, 'HelRecyclingJamps.inc'), 'w') as fsock:
+            fsock.write(cls.hr_jamps_inc(post))
+        return len(kept)
+
+    @classmethod
+    def recycled_block(cls, path, recipe, good_hels, zero_perhel):
+        """(header, calls) of the recycled block of `recipe` for the filter
+        (good_hels, zero_perhel), with the recycler's scratch files in `path`."""
         import madgraph.madevent.hel_recycle as hel_recycle
         all_hel = [tuple(hel) for hel in recipe['helicities']]
         ncomb = len(all_hel)
@@ -2937,38 +3000,7 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
                     os.remove(scratch)
                 except OSError:
                     pass
-        header, calls = text.split(cls.HR_CALLS_MARK, 1)
-        nstmt = cls.hr_count_statements(calls)
-        limit = recipe['max_stmts']
-        if limit > 0 and nstmt > limit:
-            (logger.warning if recipe.get('explicit', True) else
-             logger.info)('hel_recycling: %s is written WITHOUT recycling: its '
-                'recycled block would be %d statements (%d helicity rows), more '
-                'than --hel_recycling_max=%d. Code that size no longer runs from the '
-                'caches and is slower than the plain build (2x at 22 MB of code). '
-                'Pass --hel_recycling_max=0 to build it anyway.',
-                os.path.basename(path), nstmt, len(kept), limit)
-            return None
-        decls, units, calls = cls.hr_chunk_calls_sized(
-            cls, calls.lstrip('\n'), lambda n: cls.hr_chunk_size(recipe.get('chunk'), n),
-            cls.HR_CHUNK_STATE + (cls.HR_CHUNK_STATE_CROSSING
-                                  if recipe.get('crossing_preamble') else []))
-        if recipe.get('crossing_preamble'):
-            # after the cut, so that it stays in calculate_all_jamps and the
-            # chunks get its arrays as arguments
-            calls = recipe['crossing_preamble'] + calls
-        for stale in glob.glob(pjoin(path, cls.HR_CHUNK_FILE.replace('%d', '*'))):
-            os.remove(stale)
-        for k, unit in enumerate(units):
-            with open(pjoin(path, cls.HR_CHUNK_FILE % k), 'w') as fsock:
-                fsock.write(unit)
-        with open(pjoin(path, 'HelRecycling.inc'), 'w') as fsock:
-            fsock.write(header + '\n' + decls)
-        with open(pjoin(path, 'HelRecyclingCalls.inc'), 'w') as fsock:
-            fsock.write(calls)
-        with open(pjoin(path, 'HelRecyclingJamps.inc'), 'w') as fsock:
-            fsock.write(cls.hr_jamps_inc(post))
-        return len(kept)
+        return text.split(cls.HR_CALLS_MARK, 1)
 
     def gpu_chunk_size(self):
         """The size of code per GPU diagram function (--gpu_chunk_size), or 0 when
