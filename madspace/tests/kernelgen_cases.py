@@ -890,15 +890,19 @@ def to_numpy(tensor):
     return torch.from_dlpack(tensor).cpu().numpy().copy()
 
 
-def run_madspace_backward(name, args, output_grads, context=None, device="cpu"):
+def run_madspace_backward(
+    name, args, output_grads, context=None, device="cpu", call_args=None
+):
     """Input grads of the instruction `name` from the madspace backward pass,
-    for the float inputs (float64 and float32) with a batch dimension."""
+    for the float inputs (float64 and float32) with a batch dimension.
+    call_args: the inputs passed to the call, if not args (which give the types)."""
     import torch
 
     kdef = REGISTRY[name]
     if context is None:
         context = device_context(device)
     runtime = ms_runtime(name, args, context)
+    args = args if call_args is None else call_args
     inputs = tensor_inputs(kdef)
     grad_inputs = [not t.single and t.dtype in FLOATS for _, t in inputs]
     _, local_grads, eval_grad = runtime.call_with_grad(

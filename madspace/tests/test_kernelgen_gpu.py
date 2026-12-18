@@ -36,3 +36,11 @@ def test_runtime_backward_matches_numpy(kernel):
     """The generated GPU backward against the numpy one."""
     assert ON_GPU
     check_runtime_backward(kernel, device="cuda")
+
+
+@pytest.mark.parametrize("kernel", runtime_backward_kernels())
+def test_runtime_backward_broadcast_input(kernel):
+    """As above, with one float input of batch size one: its gradient is summed
+    over the batch with atomic adds."""
+    assert ON_GPU
+    check_runtime_backward(kernel, device="cuda", broadcast=True)

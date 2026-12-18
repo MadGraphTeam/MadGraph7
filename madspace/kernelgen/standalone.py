@@ -211,26 +211,41 @@ int main() {
 }
 """
 
-# compiler flags and define of each vector target, as in CMakeLists.txt. The
+# compiler flags of each vector target, as in CMakeLists.txt. The
 # x86 targets are cross-compiled with -arch x86_64 on Macs (run through Rosetta
 # on Apple ARM); gcc does not know -arch, and elsewhere the native compiler
 # targets the machine itself.
 _X86 = ["-arch", "x86_64"] if platform.system() == "Darwin" else []
 VECTOR_FLAGS = {
-    "neon": ["-DUSE_SIMD_NEON=1"],
-    "avx2": [*_X86, "-mavx2", "-mfma", "-DUSE_SIMD_AVX2=1"],
+    "neon": [],
+    "avx2": [*_X86, "-mavx2", "-mfma"],
     "avx512y": [
         *_X86, "-mavx2", "-mfma", "-mavx512f", "-mavx512vl",
-        "-mavx512dq", "-DUSE_SIMD_AVX512Y=1",
+        "-mavx512dq",
     ],
-    "avx512": [*_X86, "-mavx512f", "-mfma", "-DUSE_SIMD_AVX512=1"],
+    "avx512": [*_X86, "-mavx512f", "-mfma"],
 }  # fmt: skip
+
+
+def _is_gcc():
+    try:
+        version = subprocess.run(
+            ["c++", "--version"], capture_output=True, text=True
+        ).stdout
+    except OSError:
+        return False
+    return "clang" not in version.lower()
+
+
 # as the generated sources in CMakeLists.txt: the generator decides where
 # products are fused into FMA, the compiler must not contract the others. And
 # for the comparison of the vector functions (libm on each lane) with the scalar
 # ones bit for bit: gcc merges sin(x) and cos(x) of the scalar code into one
-# sincos(x), which glibc can round differently from cos(x) by an ulp.
-NO_CONTRACT = ["-ffp-contract=off", "-fno-builtin-sin", "-fno-builtin-cos"]
+# sincos(x), which glibc can round differently from cos(x) by an ulp. Only for
+# gcc: with Apple clang for x86_64 these flags make the two differ instead.
+NO_CONTRACT = ["-ffp-contract=off"]
+if _is_gcc():
+    NO_CONTRACT += ["-fno-builtin-sin", "-fno-builtin-cos"]
 
 
 class VectorExecutable:
@@ -244,7 +259,7 @@ class VectorExecutable:
     def __init__(
         self, traces, target, flags=("-O2",), cache_dir=None, fma=False, extra_dims=0
     ):
-        vec = {t.name: t for _, t in backend_c.VECTOR_TARGETS}[target]
+        vec = {t.name: t for t in backend_c.VECTOR_TARGETS}[target]
         src = [_PRELUDE, "#include <cstdlib>", _ENTRY]
         src.append(backend_c.vector_math_prelude(vec, "libm"))
         src.append("using namespace madspace::cpu;")

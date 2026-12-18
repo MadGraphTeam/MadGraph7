@@ -89,8 +89,8 @@ def assert_close(ref, ours, kernel, rtol=1e-10):
             # a few ulp: float32 math functions of numpy and libm differ
             tol = builtins.max(tol, 4 * float(np.finfo(np.float32).eps))
         if kernel.startswith("fast_rambo"):
-            # a chain of n - 1 boosts: the hand-written scalar and NEON kernels
-            # already differ by ~7e-13 of the largest momentum
+            # a chain of n - 1 boosts amplifies the rounding differences of
+            # FMA and the vector math library
             tol = rtol * 10
             if name.endswith("_grad"):
                 # the det term of r_grad scales like e_cm^(2n-4) ~ 1e23 and
@@ -164,9 +164,17 @@ def test_runtime_backward_matches_numpy(kernel):
     check_runtime_backward(kernel)
 
 
-def check_runtime_backward(kernel, device="cpu"):
+@pytest.mark.parametrize("kernel", runtime_backward_kernels())
+def test_runtime_backward_broadcast_input(kernel):
+    """As above, with one float input of batch size one, whose gradient the
+    backward kernels sum over the batch (atomically on GPUs)."""
+    check_runtime_backward(kernel, broadcast=True)
+
+
+def check_runtime_backward(kernel, device="cpu", broadcast=False):
     """The generated backward in the madspace runtime on device against the
-    numpy one (also run by test_kernelgen_gpu.py)."""
+    numpy one (also run by test_kernelgen_gpu.py). broadcast: the first batched
+    float input gets batch size one, its gradient is the sum over the batch."""
     kdef = REGISTRY[kernel]
     # instructions over the batch and fixed extra dimensions (dims: 2, e.g. the
     # rational quadratic splines) need them in the inputs
@@ -174,6 +182,22 @@ def check_runtime_backward(kernel, device="cpu"):
     extra = EXTRA[: dims - 1] if dims > 1 else ()
     args = make_inputs(kernel, 500, massless=0.0, extra=extra)
     args = GRAD_INPUTS.get(kernel, lambda a: a)(args)
+    bname = None
+    if broadcast:
+        # the runtime takes the batch size from the last batched input
+        batched = [n for n, t in kdef.inputs if not t.single]
+        floats = [
+            n for n, t in kdef.inputs[:-1] if not t.single and t.dtype in ("f", "s")
+        ]
+        # not one on a kink, whose terms cannot be compared one by one
+        floats = [
+            n for n in floats if n != batched[-1] and n not in SINGULAR.get(kernel, ())
+        ]
+        if not floats:
+            pytest.skip("no batched float input before the last batched input")
+        bname = floats[0]
+        first = np.asarray(args[bname])[:1]
+        args = {**args, bname: np.repeat(first, len(args[bname]), axis=0)}
     trace = kdef.trace()
     out = backend_numpy.run(trace, args)
     rng = np.random.default_rng(5)
@@ -187,9 +211,28 @@ def check_runtime_backward(kernel, device="cpu"):
         ref = backend_numpy.run(autodiff.backward(trace), {**args, **grad_args})
     else:
         ref = backend_numpy.run(_manual_backward(kdef), {**args, **out, **grad_args})
-    ours = run_madspace_backward(kernel, args, out_grads, device=device)
-    n = len(next(iter(ours.values())))
-    expected = {k: ref.get(f"{k}_grad", np.zeros_like(g)) for k, g in ours.items()}
+    call_args = None if bname is None else {**args, bname: args[bname][:1]}
+    ours = run_madspace_backward(
+        kernel, args, out_grads, device=device, call_args=call_args
+    )
+    expected = {k: ref.get(f"{k}_grad", np.zeros_like(args[k])) for k in ours}
+    n = len(args[next(n for n, t in kdef.inputs if not t.single)])
+    if bname is not None:
+        # the sum over the batch, against the sum of the events' gradient scales;
+        # NaN where the gradient of any event is
+        flat = [np.abs(np.nan_to_num(e)).reshape(n, -1) for e in expected.values()]
+        scale = np.max(np.concatenate(flat, axis=1), axis=1).sum()
+        terms = expected.pop(bname)
+        total, got = terms.sum(axis=0), ours.pop(bname)[0]
+        rtol = RUNTIME_BACKWARD_RTOL.get(kernel, 1e-6)
+        if terms.dtype == np.float32:
+            rtol = max(rtol, 1e-4)
+        bad = ~(np.abs(got - total) <= rtol * scale) & ~(
+            np.isnan(got) & np.isnan(total)
+        )
+        assert not bad.any(), (kernel, bname, np.argwhere(bad)[:5])
+    if not ours:
+        return
     for name in SINGULAR.get(kernel, ()):
         if np.shape(args[name])[-1:] == (4,):
             # massless momenta on a kink: rounding picks the side, the
