@@ -44,10 +44,20 @@ def _to_tf(tensor) -> tf.Tensor:
 class TensorFlowFunction:
     """A madspace Function as a differentiable TensorFlow function. Called with
     one tensor per function input, it returns one tensor, or a tuple of tensors
-    if the function has several outputs."""
+    if the function has several outputs.
 
-    def __init__(self, function: me.Function, context: me.Context | None = None):
+    TensorFlow does not tell a function whether a gradient tape records it, so
+    every call keeps the state of the backward pass. With differentiable=False
+    the calls skip that (for inference), and taking a gradient raises."""
+
+    def __init__(
+        self,
+        function: me.Function,
+        context: me.Context | None = None,
+        differentiable: bool = True,
+    ):
         self.function = function
+        self.differentiable = differentiable
         self.runtime = (
             me.FunctionRuntime(function)
             if context is None
@@ -74,6 +84,8 @@ class TensorFlowFunction:
     def _apply(self, *args):
         @tf.custom_gradient
         def apply(*args):
+            if not self.differentiable:
+                return self._forward_only(args), self._no_grad
             outputs, residuals = self._forward(args)
 
             def grad(*output_grads):
@@ -82,6 +94,34 @@ class TensorFlowFunction:
             return outputs, grad
 
         return apply(*args)
+
+    @staticmethod
+    def _no_grad(*output_grads):
+        raise RuntimeError(
+            "TensorFlowFunction created with differentiable=False has no gradients"
+        )
+
+    def _forward_only(self, args):
+        """Outputs, without the state of a backward pass."""
+
+        def host(*host_args):
+            outputs = _bridge.forward(
+                self.runtime, [_DLPackTensor(arg) for arg in host_args]
+            )
+            return [_to_tf(out) for out in outputs]
+
+        dtypes = [
+            tf.as_dtype(_bridge.numpy_dtype(value.type.dtype))
+            for value in self.function.outputs
+        ]
+        results = tf.py_function(host, list(args), dtypes)
+        if all(arg.shape.is_fully_defined() for arg in args):
+            shapes = [tuple(arg.shape) for arg in args]
+            for result, (shape, _) in zip(
+                results, _bridge.output_specs(self.function, shapes)
+            ):
+                result.set_shape(shape)
+        return results
 
     def _forward(self, args):
         """Outputs and the residuals of the backward pass."""

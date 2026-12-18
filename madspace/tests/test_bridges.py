@@ -91,6 +91,22 @@ def _tensorflow_check(r, ref_outputs, ref_grad):
     assert_close(grad(tf.constant(r)).numpy(), ref_grad)
     assert_close(tf.function(grad)(tf.constant(r)).numpy(), ref_grad)
 
+    # inference only: the same outputs, no state for a backward pass
+    plain = TensorFlowFunction(mapping.forward_function(), differentiable=False)
+    for call in (plain, tf.function(plain)):
+        for ours, ref in zip(call(tf.constant(r)), ref_outputs):
+            assert_close(ours.numpy(), ref)
+    r_tf = tf.constant(r)
+    with tf.GradientTape() as tape:
+        tape.watch(r_tf)
+        det = plain(r_tf)[3]
+    try:
+        tape.gradient(det, r_tf)
+    except RuntimeError as error:
+        assert "differentiable=False" in str(error)
+    else:
+        raise AssertionError("no error for a gradient with differentiable=False")
+
 
 @pytest.mark.skipif(
     importlib.util.find_spec("tensorflow") is None, reason="tensorflow not installed"

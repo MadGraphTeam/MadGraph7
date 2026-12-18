@@ -208,5 +208,8 @@ draw random numbers internally get the gradients of the events they returned. Tr
 the weights of a :py:class:`Flow <madspace.Flow>`, get gradients only through
 :py:class:`FunctionModule <madspace.torch.FunctionModule>`. The JAX interface runs the
 function through ``jax.pure_callback``, which copies arrays on an accelerator to the host;
-the TensorFlow interface runs on the CPU only. With the versions tested (PyTorch 2.14,
+the TensorFlow interface runs on the CPU only. TensorFlow does not tell a function whether a
+gradient tape records it, so ``TensorFlowFunction`` keeps the state for the backward pass on every
+call; for calls without gradients, ``TensorFlowFunction(function, differentiable=False)`` skips it
+and is about twice as fast. With the versions tested (PyTorch 2.14,
 TensorFlow 2.22), importing both into one Python process crashes on macOS.
