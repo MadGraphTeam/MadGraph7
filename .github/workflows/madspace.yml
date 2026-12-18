@@ -100,13 +100,13 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: Build wheels
-        uses: pypa/cibuildwheel@v3.2.1
+        uses: pypa/cibuildwheel@v4.4.0
         with:
           package-dir: madspace
         env:
             # Full matrix only on request: release.yml (full_matrix: true)
             # builds and publishes every wheel at release time, so building
-            # all five Pythons on each push to main was duplicate work
+            # every Python on each push to main was duplicate work
             # (~5 runner-hours per push). main and PRs build the smoke subset.
             CIBW_BUILD: ${{ inputs.full_matrix && matrix.build_full || matrix.build_small }}
             CIBW_BEFORE_ALL: ${{ matrix.CIBW_BEFORE_ALL }}
@@ -196,13 +196,13 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: Build wheels
-        uses: pypa/cibuildwheel@v3.2.1
+        uses: pypa/cibuildwheel@v4.4.0
         with:
           package-dir: madspace
         env:
             # Full matrix only on request: release.yml (full_matrix: true)
             # builds and publishes every wheel at release time, so building
-            # all five Pythons on each push to main was duplicate work
+            # every Python on each push to main was duplicate work
             # (~5 runner-hours per push). main and PRs build the smoke subset.
             CIBW_BUILD: ${{ inputs.full_matrix && matrix.build_full || matrix.build_small }}
             CIBW_BEFORE_ALL: ${{ matrix.CIBW_BEFORE_ALL }}
