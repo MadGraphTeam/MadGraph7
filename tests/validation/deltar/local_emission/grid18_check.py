@@ -9,7 +9,7 @@ The helper checks the channel's mint_grids row against them, then runs
 channel files are never modified: each run uses a temporary sibling
 directory, removed afterwards (check_deltar_grid.scratch_copy).
 
-For deltar_mode=3 every row alteration, a missing row, the version 1 to 7
+For deltar_mode=3 every row alteration, a missing row, the version 1 to 8
 rows of the same settings (as older builds wrote them) and changed
 fold counts must stop generation with the matching message, and the unchanged
 grid must generate. For other modes a valid foreign IDE 18 row must stop
@@ -51,6 +51,7 @@ def run_card_settings(text):
             'isr_cover': logical('isr_cover', '.FALSE.'),
             'evolution': int(found.get('evolution', '0')),
             'isr_shape': int(found.get('isr_shape', '0')),
+            'lattice': logical('lattice', '.FALSE.'),
             **{k: logical(k, '.FALSE.') for k in g.ADDED[6]}}
 
 
@@ -66,6 +67,11 @@ def request_folds(request):
 
 def expected_marker(card, folds):
     return g.encode({**g.SETTINGS, **{k: card[k] for k in CARD_KEYS}, 'folds': folds})
+
+
+def lattice_other_folds(folds):
+    """Folds other than the lattice's (4 4 2), close to the request's."""
+    return folds if folds != g.LATTICE_FOLDS else (2, 4, 2)
 
 
 def cases(grid, request, mode):
@@ -137,6 +143,11 @@ def cases(grid, request, mode):
                ('negative fsr_ptmin', row(saved[:28] + g.words(-1.0) + saved[30:]), request, g.INVALID),
                ('fsr_ptmin without evolution ordering', row(saved[:24] + [0] + saved[25:28] + g.words(1.0) + saved[30:]),
                 request, g.INVALID),
+               ('lattice 2', row(saved[:36] + [2]), request, g.INVALID),
+               # Folds 4 4 2 are the lattice's own; a lattice row with any
+               # other folds is invalid.
+               ('lattice without its folds', row(g.encode({**g.decode(saved), 'lattice': True,
+                     'folds': lattice_other_folds(folds)})), request, g.INVALID),
                ('unchanged', grid, request, None)]
     return result
 

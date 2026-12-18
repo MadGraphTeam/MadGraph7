@@ -5,7 +5,11 @@ stub harness (grid18_tools.build_harness) and drive write_grids_to_file and
 read_grids_from_file. The split-grid combination uses the real
 amcatnlo_run_interface.combine_split_order_grids.
 
-Schema 8 adds deltar_isr_shape for the restored ISR complement. Schema 7
+Schema 9 adds deltar_lattice, the shifted rank-one lattice of the 32
+radiation folds, valid with folds 4 4 2 only (lattice section below: shifted
+coordinates, measure, legacy bits with the flag off and the guards, on the
+real get_random_x). Schema 8 added deltar_isr_shape for the restored ISR
+complement. Schema 7
 added deltar_evolution for shower inputs. Schema 6 added ISR restoration,
 heavy-flavour support and Born scales.
 Schema 5 added deltar_isr_cover. Version 2 appended deltar_kernel,
@@ -15,9 +19,9 @@ and deltar_ordering, version 4 appended deltar_shared, deltar_ordered and
 deltar_fsr_ptmin (all off by default; deltar_ordered needs
 deltar_sudakov_remnant, deltar_fsr_ptmin > 0 needs deltar_ordering=1 or 2). Grids
 of different versions cannot be used together. This reader refuses versions
-1 to 7, and the corresponding readers (built from COMMITS when the git
-history is available) refuse version 8. The Python helpers still read
-versions 1 to 7 for offline analysis (signs.py).
+1 to 8, and the corresponding readers (built from COMMITS when the git
+history is available) refuse version 9. The Python helpers still read
+versions 1 to 8 for offline analysis (signs.py).
 
 The split-grid tests run the real combiner of this checkout (madgraph is
 imported from it), so a row length the combiner mishandles fails them rather
@@ -41,6 +45,7 @@ import pytest
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import grid18_tools as g
+import grid18_lattice as lat
 
 # Every setting away from its default but deltar_ordered, which needs the
 # remnant ODD turns off (ODD_ORDERED); pt0 and shared have a negative low word.
@@ -52,9 +57,11 @@ ODD = {**g.SETTINGS, 'qcut': math.nextafter(0.1, 1.0), 'ratio': 1 + 2.0**-52,
        'fsr_ptmin': math.nextafter(7.25, 10.0), 'isr_cover': True,
        'hf_guard': True, 'born_scales': True}
 ODD_ORDERED = {**ODD, 'sudakov_remnant': True, 'ordered': True}
+# The lattice needs its own folds (ODD keeps the Cartesian folds 4 2 1).
+LATTICE = {'lattice': True, 'folds': g.LATTICE_FOLDS}
 # Commits whose mint_module.f90 writes and reads the rows of each older version.
 COMMITS = {1: '9709044fd8', 2: '09e7045f0d', 3: 'c83353e304', 4: '13463185c0',
-           5: '6b99a80a85', 6: '3de909a9da', 7: '1862b14c31'}
+           5: '6b99a80a85', 6: '3de909a9da', 7: '1862b14c31', 8: 'fcec216e04'}
 V4_NOTE = ' grids do not record deltar_shared, deltar_ordered and deltar_fsr_ptmin'
 # What this reader says about a row of each older version.
 NOTES = {1: ['Version 1 grids do not record deltar_kernel',
@@ -65,7 +72,8 @@ NOTES = {1: ['Version 1 grids do not record deltar_kernel',
          4: ['Version 4 grids do not record deltar_isr_cover'],
          5: ['Version 5 grids do not record deltar_isr_restore'],
          6: ['Version 6 grids do not record deltar_evolution'],
-         7: ['Version 7 grids do not record deltar_isr_shape']}
+         7: ['Version 7 grids do not record deltar_isr_shape'],
+         8: ['Version 8 grids do not record deltar_lattice']}
 OLD = tuple(range(1, g.VERSION))
 V1_NOTE = NOTES[1][0]
 PT0 = 1.75
@@ -87,6 +95,7 @@ def consistent(s):
     return ((not s['ordered'] or s['sudakov_remnant'])
             and (s['fsr_ptmin'] == 0 or s['ordering'] in (1, 2))
             and (not s.get('isr_shape') or s.get('isr_restore'))
+            and (not s.get('lattice') or s.get('folds') == g.LATTICE_FOLDS)
             and (not s.get('isr_restore') or
                  (s['pt0'] > 0 and not s['project'] and s['sudakov_remnant'])))
 
@@ -108,8 +117,9 @@ V7_SETTINGS = [dict(evolution=e, running=True, pdf=True, ordering=o)
 V8_SETTINGS = [dict(pt0=PT0, project=False, sudakov_remnant=True,
                     isr_restore=True, isr_shape=shape)
                for shape in g.CHOICES['isr_shape']]
+V9_SETTINGS = [dict(folds=g.LATTICE_FOLDS, lattice=on) for on in (False, True)]
 ALL_NEW = (NEW_SETTINGS + V3_SETTINGS + V4_SETTINGS + V5_SETTINGS + V6_SETTINGS
-           + V7_SETTINGS + V8_SETTINGS)
+           + V7_SETTINGS + V8_SETTINGS + V9_SETTINGS)
 
 
 @pytest.fixture(scope='module')
@@ -171,7 +181,7 @@ def rejected_with(result, message):
 # --------------------------------------------------------------- format ---
 
 def test_python_encoding_round_trip_is_exact():
-    assert (g.VERSION, g.LENGTH) == (8, 36)
+    assert (g.VERSION, g.LENGTH) == (9, 37)
     assert all(consistent(s) for s in (g.SETTINGS, ODD, ODD_ORDERED))
     assert len(V4_SETTINGS) == 30
     for s in (g.SETTINGS, ODD, ODD_ORDERED):
@@ -209,6 +219,16 @@ def test_python_encoding_round_trip_is_exact():
     for n in itertools.product((False, True), (False, True), (0.0, FSR), g.ORDERINGS):
         s = {**g.SETTINGS, **dict(zip(('ordered', 'sudakov_remnant', 'fsr_ptmin', 'ordering'), n))}
         assert (g.problem(g.encode(s), current=True) == '') is consistent(s)
+    # The lattice is valid with folds 4 4 2 alone, and the last word.
+    assert g.encode({**g.SETTINGS, **LATTICE})[36] == 1 and g.encode(g.SETTINGS)[36] == 0
+    for folds in itertools.product((1, 2, 4, 8), repeat=3):
+        for on in (False, True):
+            s = {**g.SETTINGS, 'folds': folds, 'lattice': on}
+            assert (g.problem(g.encode(s), current=True) == '') is consistent(s)
+            assert consistent(s) is (not on or folds == (4, 4, 2))
+    assert g.problem(g.encode({**g.SETTINGS, 'lattice': True})) == 'lattice requires folds 4 4 2'
+    assert g.problem(g.encode({**g.SETTINGS, **LATTICE, 'copies': 2})) == \
+        'deltar_mode=3 requires copies=1'
 
 
 def test_field_positions_cover_the_row():
@@ -246,13 +266,15 @@ def test_each_version_appends_to_the_previous_layout():
         assert v6 == [6, *v5[1:], *(int(s[k]) for k in g.ADDED[6])]
         v7 = g.encode(s, version=7)
         assert v7 == [7, *v6[1:], s['evolution']]
-        assert g.encode(s) == [8, *v7[1:], s['isr_shape']]
+        v8 = g.encode(s, version=8)
+        assert v8 == [8, *v7[1:], s['isr_shape']]
+        assert g.encode(s) == [9, *v8[1:], int(s['lattice'])]
     # Run card defaults from version 4 onwards are all off.
-    assert g.encode(g.SETTINGS)[15:] == [1, 1, 0, 1, 0, 0, 0, 1, 1, 0] + [0] * 11
+    assert g.encode(g.SETTINGS)[15:] == [1, 1, 0, 1, 0, 0, 0, 1, 1, 0] + [0] * 12
     assert {k: g.SETTINGS[k] for k in g.ADDED[4]} == {'shared': 0.0, 'ordered': False,
                                                        'fsr_ptmin': 0.0}
     for new in (NEW_SETTINGS, V3_SETTINGS, V4_SETTINGS, V5_SETTINGS, V6_SETTINGS,
-                V7_SETTINGS, V8_SETTINGS):
+                V7_SETTINGS, V8_SETTINGS, V9_SETTINGS):
         assert len({tuple(g.encode({**g.SETTINGS, **n})) for n in new}) == len(new)
 
 
@@ -270,7 +292,7 @@ def written_old_row_cases():
 
 def test_older_rows_remain_readable_offline(tmp_path):
     """Historical grids keep their analysis: read_marker, decode and problem
-    accept version 1 to 7 rows. The current-build mirror refuses them.
+    accept version 1 to 8 rows. The current-build mirror refuses them.
     A version 3 row stands for the version 4 settings off (implied)."""
     base = written_grid_text()
     for version, s in written_old_row_cases():
@@ -294,6 +316,16 @@ def test_older_rows_remain_readable_offline(tmp_path):
     assert g.problem(v7) == '' and 'isr_shape' not in g.decode(v7)
     assert g.implied(v7) == {**g.SETTINGS, **restored, 'version': 7, 'isr_shape': 0}
     for wrong in (v7 + [0], [8, *v7[1:]]):
+        with pytest.raises(ValueError):
+            g.read_marker(g.with_row(base, wrong))
+        assert g.problem(wrong)
+    # A version 8 row stands for the Cartesian folds (lattice off), even
+    # with folds 4 4 2, and a version 9 row of version 8 length is refused.
+    v8 = g.encode({**ODD, **LATTICE}, version=8)
+    assert g.problem(v8) == '' and 'lattice' not in g.decode(v8)
+    assert g.implied(v8) == {**g.SETTINGS, **ODD, 'folds': g.LATTICE_FOLDS, 'version': 8}
+    assert g.problem(v8, current=True) == 'unsupported schema version'
+    for wrong in (v8 + [0, 0], [9, *v8[1:]], [8, *g.encode(g.SETTINGS)[1:]]):
         with pytest.raises(ValueError):
             g.read_marker(g.with_row(base, wrong))
         assert g.problem(wrong)
@@ -424,7 +456,11 @@ def test_fixed_order_writes_no_row(harness, tmp_path):
                                     {**V8_SETTINGS[0], 'isr_shape': 3},
                                     {'isr_shape': 1}, {'isr_shape': 2, 'qcut': 10.0},
                                     {'isr_restore': True, 'pt0': PT0, 'project': True},
-                                    {'isr_restore': True, 'pt0': PT0, 'sudakov_remnant': False}])
+                                    {'isr_restore': True, 'pt0': PT0, 'sudakov_remnant': False},
+                                    {'lattice': True}, {'lattice': True, 'folds': (4, 2, 1)},
+                                    {'lattice': True, 'folds': (2, 4, 2)},
+                                    {'lattice': True, 'folds': (4, 4, 1)},
+                                    {**LATTICE, 'copies': 2}])
 def test_writer_refuses_invalid_settings_and_keeps_old_grid(harness, tmp_path, change):
     (tmp_path / 'mint_grids').write_text('previous grid\n')
     result = g.run_harness(harness, tmp_path, 'write', 1, 3, {**g.SETTINGS, **change})
@@ -437,7 +473,8 @@ def test_invalid_settings_ignored_outside_mode3(harness, tmp_path):
                                                          'screen': 3, 'pt0': -1.0, 'ordering': 3,
                                                          'shared': -1.0, 'fsr_ptmin': FSR,
                                                          'ordered': True,
-                                                         'sudakov_remnant': False})
+                                                         'sudakov_remnant': False,
+                                                         'lattice': True})
     assert g.read_marker(grid) is None
 
 
@@ -515,6 +552,7 @@ def away(field):
     odd = {'ordered': ODD_ORDERED, 'ordering': {**ODD, 'fsr_ptmin': 0.0},
            'evolution': {**ODD, 'running': True, 'pdf': True, 'evolution': 3},
            'isr_shape': {**ODD, **V8_SETTINGS[-1]},
+           'lattice': {**ODD, **LATTICE},
            'isr_restore': {**ODD, 'sudakov_remnant': True, 'project': False,
                            'isr_restore': True}}.get(field, ODD)
     default = {**odd, field: g.SETTINGS[field]}
@@ -524,7 +562,7 @@ def away(field):
 
 def test_split_combination_of_every_new_setting(harness, tmp_path):
     """Fortran writer -> combiner -> Fortran reader for every combination of
-    settings introduced in versions 2 to 8."""
+    settings introduced in versions 2 to 9."""
     failures = []
     for k, new in enumerate(ALL_NEW):
         s = {**ODD, **new}
@@ -537,7 +575,7 @@ def test_split_combination_of_every_new_setting(harness, tmp_path):
 
 
 def test_combiner_refuses_splits_of_different_versions(harness, old_harness, tmp_path):
-    """An older split cannot be combined with a version 8 grid, even at the defaults."""
+    """An older split cannot be combined with a version 9 grid, even at the defaults."""
     g.combiner()
     from madgraph.interface.amcatnlo_run_interface import aMCatNLOError
     version, old = old_harness
@@ -618,7 +656,8 @@ def guard_cases(grid):
                          ('screen', 0), ('screen', 2), ('pt0', 5e-324), ('pt0', PT0),
                          ('project', True), ('dipoles', False), ('pdf', False),
                          ('ordering', 1), ('shared', 5e-324), ('shared', SHARED),
-                         ('ordered', True), ('fsr_ptmin', FSR), ('isr_cover', True)):
+                         ('ordered', True), ('fsr_ptmin', FSR), ('isr_cover', True),
+                         ('folds', g.LATTICE_FOLDS)):
         cases.append((f'current {field}={value}', grid, 3, {**s, field: value}, g.DIFFERENT))
     # Reject older schemas even at the current length, and truncated current
     # rows even if they have the correct length for an older version.
@@ -652,8 +691,8 @@ def guard_cases(grid):
         ('repeat count', row([1, '2*0'] + v[3:]), 3, s, g.MALFORMED),
         ('real field', row(v[:-1] + ['1.0']), 3, s, g.MALFORMED),
         ('overflow', row(v[:-1] + ['99999999999']), 3, s, g.MALFORMED),
-        ('version 9', row([9] + v[1:]), 3, s, g.VERSIONED),
-        ('version 9 short', row([9]), 3, s, g.VERSIONED),
+        ('version 10', row([10] + v[1:]), 3, s, g.VERSIONED),
+        ('version 10 short', row([10]), 3, s, g.VERSIONED),
         ('version 0', row([0] + v[1:]), 3, s, g.VERSIONED),
         ('NaN qcut', row(v[:1] + g.words(math.nan) + v[3:]), 3, s, g.INVALID),
         ('Inf density', row(v[:5] + g.words(math.inf) + v[7:]), 3, s, g.INVALID),
@@ -689,6 +728,12 @@ def guard_cases(grid):
         ('isr_restore 2', row(v[:31] + [2] + v[32:]), 3, s, g.INVALID),
         ('hf_guard 2', row(v[:32] + [2] + v[33:]), 3, s, g.INVALID),
         ('born_scales 2', row(v[:33] + [2] + v[34:]), 3, s, g.INVALID),
+        ('lattice 2', row(v[:36] + [2]), 3, s, g.INVALID),
+        ('lattice -1', row(v[:36] + [-1]), 3, s, g.INVALID),
+        ('lattice without its folds', row(v[:36] + [1]), 3, s, g.INVALID),
+        ('lattice with folds 4 4 1', row(v[:12] + [4, 4, 1] + v[15:36] + [1]), 3, s, g.INVALID),
+        ('lattice with its folds', row(v[:12] + [4, 4, 2] + v[15:36] + [1]), 3, s, g.DIFFERENT),
+        ('current lattice', grid, 3, {**s, 'lattice': True}, g.DIFFERENT),
         ('isr_shape -1', row(g.encode(dict(V8_SETTINGS[0], isr_shape=-1))), 3, s, g.INVALID),
         ('isr_shape 3', row(g.encode(dict(V8_SETTINGS[0], isr_shape=3))), 3, s, g.INVALID),
         ('isr_shape without restoration', row(g.encode(dict(s, isr_shape=2))), 3, s, g.INVALID),
@@ -757,12 +802,14 @@ def test_python_validator_matches_fortran(harness, tmp_path):
         assert bool(g.problem(g.read_marker(trial), current=True)) is (expected == g.INVALID), name
 
 
-@pytest.mark.parametrize('name', ['duplicate row', 'trailing token', 'version 9', 'copies 2',
+@pytest.mark.parametrize('name', ['duplicate row', 'trailing token', 'version 10', 'copies 2',
                                   'version 1 row', 'version 2 row', 'version 3 row', 'kernel 3',
                                   'screen 3', 'NaN pt0', 'ordering 3', 'NaN shared', 'ordered 2',
                                   'ordered without remnant', 'fsr_ptmin without evolution ordering',
-                                  'version 3 row with version 8', 'version 4 row', 'version 5 row',
-                                  'version 6 row', 'version 7 row', 'version 7 row with version 8',
+                                  'version 3 row with version 9', 'version 4 row', 'version 5 row',
+                                  'version 6 row', 'version 7 row', 'version 7 row with version 9',
+                                  'version 8 row', 'version 8 row with version 9', 'lattice 2',
+                                  'lattice without its folds', 'lattice with folds 4 4 1',
                                   'isr_shape -1', 'isr_shape 3', 'isr_shape without restoration',
                                   'isr_cover 2', 'isr_restore 2', 'hf_guard 2', 'born_scales 2'])
 def test_rows_are_validated_at_step1_too(harness, tmp_path, name):
@@ -1034,7 +1081,8 @@ settings.update(shared=real('shared') if 'shared' in card else 0.0,
                 isr_cover=logical('isr_cover') if 'isr_cover' in card else False)
 settings.update({{k: logical(k) for k in g.ADDED[6] if k in card}})
 settings.update(evolution=int(card.get('evolution', '0')),
-                isr_shape=int(card.get('isr_shape', '0')))
+                isr_shape=int(card.get('isr_shape', '0')),
+                lattice=logical('lattice') if 'lattice' in card else False)
 result = g.run_harness({binary!r}, '.', 'read', imode, int(card['mode']), settings)
 print(result.stdout + result.stderr)
 sys.exit(result.returncode)
@@ -1050,9 +1098,9 @@ def card_value(x):
     return str(x)
 
 
-def fake_channel(root, binary, mode=3, grid=None, new=None):
+def fake_channel(root, binary, mode=3, grid=None, new=None, folds=(4, 2, 1)):
     """A step-2 channel of a fake export; new overrides run card settings
-    (doubles as rounded by run_card.inc)."""
+    (doubles as rounded by run_card.inc), folds those of the request."""
     card = {k: g.SETTINGS[k] for k in g.CARD}
     card.update({k: float(card_value(v).replace('D', 'E')) if isinstance(v, float) else v
                  for k, v in (new or {}).items()})
@@ -1067,10 +1115,10 @@ def fake_channel(root, binary, mode=3, grid=None, new=None):
     stand_in = process / 'madevent_mintMC'
     stand_in.write_text(STAND_IN.format(tools=str(HERE), binary=str(binary)))
     stand_in.chmod(0o755)
-    (channel / 'input_app.txt').write_text(REQUEST)
+    (channel / 'input_app.txt').write_text(REQUEST.replace('\n4 2 1 ', '\n%d %d %d ' % folds))
     if grid is None:
         grid = written(binary, root / 'step1', mode=mode,
-                       settings={**g.SETTINGS, **card, 'folds': (4, 2, 1)})
+                       settings={**g.SETTINGS, **card, 'folds': folds})
     (channel / 'mint_grids').write_text(grid)
     return channel
 
@@ -1087,21 +1135,24 @@ CARD_ODD = {k: ODD[k] for k in g.CARD}
 CARD_ORDERED = {k: ODD_ORDERED[k] for k in g.CARD}
 
 
-@pytest.mark.parametrize('mode,new', [(3, {}), (3, NEW_SETTINGS[-1]), (3, V3_SETTINGS[-1]),
-                                      (3, V4_SETTINGS[-1]), (3, CARD_ODD), (3, CARD_ORDERED),
-                                      (3, V8_SETTINGS[1]), (3, V8_SETTINGS[2]), (0, {})],
-                         ids=['mode3', 'mode3-v2-settings', 'mode3-v3-settings',
-                              'mode3-v4-settings', 'mode3-odd', 'mode3-ordered',
-                              'mode3-shape1', 'mode3-shape2', 'mode0'])
-def test_check_driver_accepts_the_real_reader(harness, tmp_path, capsys, mode, new):
+@pytest.mark.parametrize('mode,new,folds', [
+    (3, {}, (4, 2, 1)), (3, NEW_SETTINGS[-1], (4, 2, 1)), (3, V3_SETTINGS[-1], (4, 2, 1)),
+    (3, V4_SETTINGS[-1], (4, 2, 1)), (3, CARD_ODD, (4, 2, 1)), (3, CARD_ORDERED, (4, 2, 1)),
+    (3, V8_SETTINGS[1], (4, 2, 1)), (3, V8_SETTINGS[2], (4, 2, 1)), (3, {}, g.LATTICE_FOLDS),
+    (3, {'lattice': True}, g.LATTICE_FOLDS), (3, {**CARD_ODD, 'lattice': True}, g.LATTICE_FOLDS),
+    (0, {}, (4, 2, 1))],
+    ids=['mode3', 'mode3-v2-settings', 'mode3-v3-settings', 'mode3-v4-settings', 'mode3-odd',
+         'mode3-ordered', 'mode3-shape1', 'mode3-shape2', 'mode3-442', 'mode3-lattice',
+         'mode3-odd-lattice', 'mode0'])
+def test_check_driver_accepts_the_real_reader(harness, tmp_path, capsys, mode, new, folds):
     import grid18_check
-    channel = fake_channel(tmp_path, harness, mode, new=new)
+    channel = fake_channel(tmp_path, harness, mode, new=new, folds=folds)
     before = snapshot(tmp_path / 'export')
     grid18_check.verify(channel, timeout=60)
     assert snapshot(tmp_path / 'export') == before
     out = capsys.readouterr().out
     assert 'unchanged: generated' in out
-    assert out.count(': rejected') == (len(g.FIELDS) + 40 if mode == 3 else 1)
+    assert out.count(': rejected') == (len(g.FIELDS) + 43 if mode == 3 else 1)
     if mode == 3:
         for version in OLD:
             assert f'version {version} row: rejected ({g.VERSIONED})' in out
@@ -1109,7 +1160,8 @@ def test_check_driver_accepts_the_real_reader(harness, tmp_path, capsys, mode, n
                      'ordering 3', 'NaN shared', 'negative shared', 'ordered 2', 'isr_cover 2',
                      'ordered without remnant', 'Inf fsr_ptmin', 'negative fsr_ptmin',
                      'fsr_ptmin without evolution ordering', 'evolution 4', 'isr_shape -1',
-                     'isr_shape 3', 'isr_shape without restoration'):
+                     'isr_shape 3', 'isr_shape without restoration', 'lattice 2',
+                     'lattice without its folds'):
             assert f'{name}: rejected ({g.INVALID})' in out
         for field in g.FIELDS[1:]:
             assert f'grid {field}: rejected' in out
@@ -1121,7 +1173,8 @@ def test_card_parser_reads_every_setting():
     cross-setting rules), and its defaults for a card written before the
     version 3 to 8 settings existed."""
     import grid18_check
-    every = {**CARD_ODD, 'ordered': True, 'isr_restore': True, 'evolution': 3, 'isr_shape': 2}
+    every = {**CARD_ODD, 'ordered': True, 'isr_restore': True, 'evolution': 3, 'isr_shape': 2,
+             'lattice': True}
     card = ''.join(f'      DELTAR_{k.upper()} = {card_value(v)}\n' for k, v in every.items())
     parsed = grid18_check.run_card_settings('      DELTAR_MODE = 3\n' + card)
     expected = {k: float(card_value(v).replace('D', 'E')) if isinstance(v, float) else v
@@ -1185,6 +1238,13 @@ def test_card_parser_reads_every_setting():
      "    if (saved.and.any(values(1:35)/=saved_values(1:35))) then\n       write(*,*) 'ERROR: deltar_mode=3"),
     ("    elseif (values(36)<0.or.values(36)>2) then\n       problem='deltar_isr_shape is not 0, 1 or 2'\n", ''),
     ("    elseif (values(36)/=0.and.values(32)/=1) then\n       problem='deltar_isr_shape requires deltar_isr_restore'\n", ''),
+    ('    values(37)=merge(1,0,deltar_lattice)\n', '    values(37)=0\n'),
+    ("    if (saved.and.any(values/=saved_values)) then\n       write(*,*) 'ERROR: deltar_mode=3",
+     "    if (saved.and.any(values(1:36)/=saved_values(1:36))) then\n       write(*,*) 'ERROR: deltar_mode=3"),
+    ('.or. &\n         values(37)<0.or.values(37)>1) then', ') then'),
+    ("    elseif (values(37)==1.and.any(values(13:15)/=deltar_lattice_folds)) then\n       problem='deltar_lattice requires folding 4 4 2'\n", ''),
+    ('    if (version/=deltar3_schema_version) then\n',
+     '    if (version/=deltar3_schema_version.and.version/=8) then\n'),
 ], ids=['no stage-2 check', 'no trailing check', 'no duplicate check', 'phi fold ignored',
         'only doubles compared', 'version 2 fields not compared', 'kernel range unchecked',
         'version 1 let through', 'version 3 fields not compared', 'screen range unchecked',
@@ -1194,7 +1254,9 @@ def test_card_parser_reads_every_setting():
         'fsr_ptmin ordering rule unchecked', 'ordered not written', 'fsr_ptmin not written',
         'ordered range unchecked', 'isr_cover unchecked', 'isr_cover ignored',
         'version 4 let through', 'version 7 let through', 'isr_shape not written',
-        'isr_shape not compared', 'isr_shape range unchecked', 'isr_shape restoration unchecked'])
+        'isr_shape not compared', 'isr_shape range unchecked', 'isr_shape restoration unchecked',
+        'lattice not written', 'lattice not compared', 'lattice range unchecked',
+        'lattice folds unchecked', 'version 8 let through'])
 def test_check_driver_catches_a_broken_reader(tmp_path, mutation, request):
     import grid18_check
     source = g.MINT.read_text()
@@ -1208,12 +1270,15 @@ def test_check_driver_catches_a_broken_reader(tmp_path, mutation, request):
     # remnant ODD turns off).
     # fsr_ptmin needs ordering 1, so a writer that drops the ordering refuses
     # CARD_ODD before the driver runs: drop fsr_ptmin there.
+    case = request.node.callspec.id
     card = {'ordered not written': CARD_ORDERED,
             'isr_shape not written': V8_SETTINGS[2],
             'isr_shape not compared': V8_SETTINGS[1],
-            'ordering not written': {**CARD_ODD, 'fsr_ptmin': 0.0}}.get(
-                request.node.callspec.id, CARD_ODD)
-    channel = fake_channel(tmp_path, binary, new=card)
+            'ordering not written': {**CARD_ODD, 'fsr_ptmin': 0.0}}.get(case, CARD_ODD)
+    folds = (4, 2, 1)
+    if case.startswith('lattice not'):
+        card, folds = {**CARD_ODD, 'lattice': True}, g.LATTICE_FOLDS
+    channel = fake_channel(tmp_path, binary, new=card, folds=folds)
     # AssertionError: a case went wrong; ValueError: the row the mutated
     # writer stored differs from the card.
     with pytest.raises((AssertionError, ValueError)):
@@ -1246,6 +1311,167 @@ def test_check_driver_needs_a_consistent_channel(harness, tmp_path):
         with pytest.raises(ValueError, match='differs from the channel settings'):
             grid18_check.verify(fake_channel(tmp_path / f'e{k}', harness, grid=good, new=change),
                                 timeout=60)
+
+
+# ------------------------------------------------ radiation lattice ---
+
+@pytest.fixture(scope='module')
+def sampler(tmp_path_factory):
+    try:
+        return lat.build_sampler(tmp_path_factory.mktemp('lattice_build'))
+    except FileNotFoundError:
+        pytest.skip('gfortran not found (source env.sh)')
+
+
+@pytest.fixture(scope='module')
+def legacy_sampler(sampler, tmp_path_factory):
+    """The same sampler around the version 8 mint_module.f90 (no lattice)."""
+    source = lat.committed_source(COMMITS[8])
+    if source is None:
+        pytest.skip(f'version 8 mint_module.f90 ({COMMITS[8]}) not in the git history')
+    assert 'deltar_lattice' not in source
+    return lat.build_sampler(tmp_path_factory.mktemp('lattice_legacy_build'), source)
+
+
+def by_draw(folds):
+    draws = {}
+    for fold in folds:
+        draws.setdefault(fold['draw'], []).append(fold)
+    return list(draws.values())
+
+
+RADIATION = range(lat.NDIM - 3, lat.NDIM)
+
+
+@pytest.mark.parametrize('kind', ['power', 'uniform'])
+@pytest.mark.parametrize('imode', [1, 2])
+def test_lattice_shifts_the_whole_grid_coordinate(sampler, kind, imode):
+    """Each draw gives 32 folds (nextlexi order, j all once). Fold j adds j (1, 7, 9)/32
+    modulo one to the coordinate s = (ncell - 1 + rand) ifold / 32 of each
+    radiation variable: the point lies in the cell it reports, every cell
+    is visited once per variable, the offset in the cell is kept and the
+    Born variables are those of the base cell. x and the Jacobian are
+    those of the visited cell, bit for bit."""
+    grid = lat.grids(kind)
+    ifold = [1] * (lat.NDIM - 3) + list(lat.FOLDS)
+    draws = by_draw(lat.parse(lat.run_sampler(sampler, imode=imode, draws=300, seed=4242,
+                                              grid=grid)))
+    assert len(draws) == 300
+    for folds in draws:
+        assert len(folds) == lat.POINTS
+        assert sorted(lat.lattice_index(f['kfold']) for f in folds) == list(range(lat.POINTS))
+        base = folds[0]
+        for fold in folds:
+            assert fold['ncell'] == base['ncell'] and fold['rand'] == base['rand']
+            icell, x, vol = lat.expected_fold(fold, grid, ifold)
+            assert (fold['icell'], fold['x'], fold['vol']) == (icell, x, vol)
+            j = lat.lattice_index(fold['kfold'])
+            for kdim in range(lat.NDIM - 3):
+                assert fold['icell'][kdim] == base['ncell'][kdim]
+                assert fold['x'][kdim] == base['x'][kdim]
+            for kdim in RADIATION:
+                assert 1 <= base['ncell'][kdim] <= lat.POINTS // ifold[kdim]
+                s = (base['ncell'][kdim] - 1 + base['rand'][kdim]) * ifold[kdim] / lat.POINTS
+                shifted = (s + j * lat.GENERATOR[kdim - lat.NDIM + 3] / lat.POINTS) % 1.0
+                cell = fold['icell'][kdim]
+                assert (cell - 1) / lat.POINTS - 1e-12 <= shifted <= cell / lat.POINTS + 1e-12
+                lo, hi = grid[kdim][cell - 1], grid[kdim][cell]
+                assert lo <= fold['x'][kdim] <= hi
+                # the offset within the cell is that of s on the whole grid
+                assert math.isclose((fold['x'][kdim] - lo) / (hi - lo),
+                                    (s * lat.POINTS) % 1.0, abs_tol=1e-9)
+        for kdim in RADIATION:
+            assert sorted(f['icell'][kdim] for f in folds) == list(range(1, lat.POINTS + 1))
+
+
+def test_lattice_generator_has_full_projections():
+    """(1, 7, 9) is odd in every direction: each marginal is a permutation of
+    the 32 cells (each two-dimensional projection has 32 distinct points too,
+    unlike the 4 x 4 x 2 product, whose y-phi projection has 8)."""
+    points = [tuple(j * gen % lat.POINTS for gen in lat.GENERATOR) for j in range(lat.POINTS)]
+    for k in range(3):
+        assert len({p[k] for p in points}) == lat.POINTS
+    for a, b in itertools.combinations(range(3), 2):
+        assert len({(p[a], p[b]) for p in points}) == lat.POINTS
+    cartesian = list(itertools.product(range(4), range(4), range(2)))
+    assert len({(y, phi) for _, y, phi in cartesian}) == 8
+    assert all(len({p[k] for p in cartesian}) == n for k, n in enumerate(lat.FOLDS))
+
+
+@pytest.mark.parametrize('nonuniform', list(RADIATION))
+def test_lattice_measure_sums_to_one(sampler, nonuniform):
+    """With uniform grids but in one radiation variable, the 32 Jacobians of
+    a draw add up to the sum of all widths in that variable, i.e. one: the
+    1/32 per fold and the visited widths make an exact stratified measure.
+    The Cartesian folds visit only ifold of the intervals."""
+    grid = lat.grids('uniform')
+    grid[nonuniform] = lat.grids('power')[nonuniform]
+    for lattice, exact in ((True, True), (False, False)):
+        draws = by_draw(lat.parse(lat.run_sampler(sampler, lattice=lattice, draws=200,
+                                                  grid=grid, seed=99)))
+        sums = [math.fsum(f['vol'] for f in folds) for folds in draws]
+        assert all(math.isclose(v, 1.0, rel_tol=1e-13) for v in sums) is exact, sums[:3]
+
+
+def test_lattice_is_unbiased(sampler):
+    """The folded estimator sum_j f(x_j) vol_j of a smooth function on
+    non-uniform importance grids averages to its exact integral with and
+    without the lattice."""
+    coeff = [(0.3, -0.2), (-0.5, 0.9), (1.2, -0.4), (-0.7, 1.5), (2.0, -1.1)]
+    exact = math.prod(1 + c / 2 + d / 3 for c, d in coeff)
+    f = lambda x: math.prod(1 + c * v + d * v * v for (c, d), v in zip(coeff, x))
+    stats = {}
+    for lattice in (True, False):
+        draws = by_draw(lat.parse(lat.run_sampler(sampler, lattice=lattice, draws=4000,
+                                                  seed=2026)))
+        values = [math.fsum(f(fold['x']) * fold['vol'] for fold in folds) for folds in draws]
+        mean = math.fsum(values) / len(values)
+        sigma = math.sqrt(math.fsum((v - mean) ** 2 for v in values) / (len(values) - 1))
+        stats[lattice] = sigma
+        assert abs(mean - exact) < 5 * sigma / math.sqrt(len(values)), (lattice, mean, exact)
+    # Here the lattice also reduces the spread of the radiation average.
+    assert stats[True] < stats[False], stats
+
+
+LEGACY_RUNS = [dict(mode=3, lattice=False, imode=1), dict(mode=3, lattice=False, imode=2),
+               dict(mode=3, lattice=False, imode=2, folds=(4, 2, 1)),
+               dict(mode=3, lattice=False, imode=2, copies=2),
+               dict(mode=0, lattice=True, imode=2), dict(mode=1, lattice=True, imode=1),
+               dict(mode=2, lattice=True, imode=2), dict(mode=3, lattice=True, imode=0),
+               dict(mode=0, lattice=True, imode=0, folds=(1, 1, 1)),
+               dict(mode=3, lattice=True, imode=2, fixed_order=True),
+               dict(mode=0, lattice=True, imode=1, folds=(4, 2, 1))]
+
+
+@pytest.mark.parametrize('run', LEGACY_RUNS, ids=lambda r: '-'.join(f'{k}{v}' for k, v in r.items()))
+def test_lattice_off_is_the_legacy_sampler_bit_for_bit(sampler, legacy_sampler, run):
+    """With deltar_lattice off, outside mode 3, at step 0 or at fixed order
+    the sampler prints exactly what the version 8 code prints."""
+    for kind in ('power', 'uniform'):
+        new = lat.run_sampler(sampler, draws=150, grid=lat.grids(kind), seed=31337, **run)
+        old = lat.run_sampler(legacy_sampler, draws=150, grid=lat.grids(kind), seed=31337, **run)
+        assert new.returncode == 0 and old.returncode == 0, new.stdout[-500:] + new.stderr[-500:]
+        assert new.stdout == old.stdout
+        assert lat.parse(new)
+
+
+@pytest.mark.parametrize('bad', [dict(folds=(4, 2, 1)), dict(folds=(2, 4, 2)),
+                                 dict(folds=(4, 4, 1)), dict(folds=(8, 4, 1)),
+                                 dict(folds=(1, 1, 1)), dict(copies=2),
+                                 dict(nint=16), dict(nint=16, folds=(2, 4, 2))],
+                         ids=lambda b: '-'.join(f'{k}{v}' for k, v in b.items()))
+@pytest.mark.parametrize('imode', [1, 2])
+def test_lattice_refuses_other_geometries(sampler, bad, imode):
+    """Steps 1 and 2 stop before the first point unless the folds are 4 4 2,
+    MCSFoldCopies is 1 and the grids have 32 intervals. The same settings
+    run with the lattice off, at step 0 and outside mode 3."""
+    nint = bad.get('nint', lat.POINTS)
+    run = {**bad, 'grid': lat.grids(nint=nint)}
+    result = lat.run_sampler(sampler, imode=imode, draws=3, **run)
+    assert result.returncode != 0 and lat.STOP in result.stdout + result.stderr
+    assert 'F 1 ' not in result.stdout
+    for fine in (dict(lattice=False, imode=imode), dict(imode=0), dict(mode=0, imode=imode)):
+        assert lat.parse(lat.run_sampler(sampler, draws=3, **{**run, **fine}))
 
 
 # ------------------------------------------------ real generation ---

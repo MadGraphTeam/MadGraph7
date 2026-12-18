@@ -114,7 +114,7 @@ $ion_pdf
                     ! (reference), 1 closure (live trials, weights kept),
                     ! 2 controlled H/S transfer, 3 first emission made by
                     ! MG7 from two independent lists (another prescription:
-                    ! reads only the deltar_qcut to deltar_isr_shape lines
+                    ! reads only the deltar_qcut to deltar_lattice lines
                     ! below and needs the lines up to deltar_guard at their
                     ! defaults and born_spreading off). Needs Pythia8, no
                     ! merging, two protons, pure [QCD], nominal weight only
@@ -223,6 +223,11 @@ $ion_pdf
                     ! require deltar_isr_restore True and equal one at and
                     ! above deltar_pt0. They have no effect if the Born
                     ! floor is at or above deltar_pt0.
+ %(deltar_lattice)s = deltar_lattice ! mode 3 only. True takes the 32
+                    ! radiation folds as a shifted rank-one lattice, which
+                    ! visits all 32 grid intervals of each radiation
+                    ! variable. Needs folding 4, 4, 2.
+                    ! False keeps the Cartesian folds (default).
 #***********************************************************************
 # Renormalization and factorization scales                             *
 # (Default functional form for the non-fixed scales is the sum of      *

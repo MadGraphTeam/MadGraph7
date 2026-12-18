@@ -441,3 +441,33 @@ def test_lhe_keys_ignore_number_formatting(tmp_path):
                                     + '#aMCatNLO 2 0 DR3 1 1.5\n</event>\n'])
     x, y = signs.read_lhe(tmp_path / 'x.lhe'), signs.read_lhe(tmp_path / 'y.lhe')
     assert x.keys == y.keys and x.kind[0] == 1 and x.sign[0] == -1 and x.isorh[0] == 2
+
+
+def test_lattice_grids_are_analysed(tmp_path):
+    """deltar_lattice is a reference setting and part of the IDE 18 summary.
+    Version 9 rows with and without the lattice and version 8 rows (which
+    imply it off) analyse; a lattice row without folds 4 4 2 is invalid."""
+    from types import SimpleNamespace
+    assert 'deltar_lattice' in signs.RUN_KEYS and 'deltar_lattice' in signs.EXPECTED_DIFFERENCES
+    base = 'SUM 1.0 0.9 0 0 0\nQSM 0.1 0.1 0 0 0\n'
+    lattice = {**grid18_tools.SETTINGS, 'lattice': True, 'folds': (4, 4, 2)}
+    rows = [(grid18_tools.encode(lattice), 'ok', 'lattice=True'),
+            (grid18_tools.encode({**lattice, 'lattice': False}), 'ok', 'lattice=False'),
+            (grid18_tools.encode(lattice, version=8), 'ok', 'folds=(4, 4, 2)'),
+            (grid18_tools.encode({**lattice, 'folds': (4, 2, 1)}), 'fail', 'lattice=True')]
+    for k, (values, state, shown) in enumerate(rows):
+        path = tmp_path / f'grid{k}'
+        path.write_text(base + 'IDE 18 ' + ' '.join(map(str, values)) + '\n')
+        grid = signs.read_grid(path)
+        assert grid['marker'] == values
+        checks = []
+        ex = SimpleNamespace(jobs=[SimpleNamespace(rel='P0/GF1.0', channel='P0/GF1.0')],
+                             grids={'P0/GF1.0': grid}, mode=3,
+                             check=lambda scope, name, st, value='', detail='':
+                                 checks.append((name, st, value, detail)))
+        signs.grid_checks(ex)
+        valid = [c for c in checks if c[0] == 'ide18_valid']
+        assert [c[1] for c in valid] == [state], checks
+        assert shown in valid[0][2]
+        if state == 'fail':
+            assert valid[0][3] == 'lattice requires folds 4 4 2'

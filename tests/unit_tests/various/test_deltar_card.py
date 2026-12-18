@@ -60,7 +60,8 @@ SETTINGS = {'deltar_mode': ('integer', 0),
             'deltar_hf_guard': ('logical', False),
             'deltar_born_scales': ('logical', False),
             'deltar_evolution': ('integer', 0),
-            'deltar_isr_shape': ('integer', 0)}
+            'deltar_isr_shape': ('integer', 0),
+            'deltar_lattice': ('logical', False)}
 
 # read by the forward-trial modes 1 and 2 only, with a non-default value
 FORWARD = {'deltar_strength': 0.5, 'deltar_cap': 0.25,
@@ -78,7 +79,8 @@ MODE3 = {'deltar_qcut': 2.5, 'deltar_ratio': 1.0, 'deltar_density': 4.0,
          'deltar_ordered': True, 'deltar_fsr_ptmin': 5.0,
          'deltar_isr_cover': True, 'deltar_isr_restore': True,
          'deltar_hf_guard': True, 'deltar_born_scales': True, 'deltar_evolution': 3,
-         'deltar_isr_shape': 2}
+         'deltar_isr_shape': 2, 'deltar_lattice': True}
+MODE3_V9 = ('deltar_lattice',)
 MODE3_V8 = ('deltar_isr_shape',)
 MODE3_V7 = ('deltar_evolution',)
 MODE3_V6 = ('deltar_isr_restore', 'deltar_hf_guard', 'deltar_born_scales')
@@ -121,7 +123,12 @@ V4_VALUES = {'deltar_shared': (0.0, 1e-9, 0.5, 1.0, 40.0),
 # required setting, required value)
 MODE3_NEEDS = {'deltar_ordered': (False, 'deltar_sudakov_remnant', (True,)),
                'deltar_fsr_ptmin': (0.0, 'deltar_ordering', (1, 2)),
-               'deltar_isr_shape': (0, 'deltar_isr_restore', (True,))}
+               'deltar_isr_shape': (0, 'deltar_isr_restore', (True,)),
+               'deltar_lattice': (False, 'folding', ([4, 4, 2],))}
+# the only folding of the radiation lattice, and others it refuses
+LATTICE_FOLDING = [4, 4, 2]
+OTHER_FOLDINGS = ([1, 1, 1], [4, 2, 1], [2, 4, 2], [4, 4, 1], [8, 4, 2],
+                  [2, 4, 4], [4, 4, 4], [8, 8, 8])
 # substrings that the banner readers of the Fortran code react to
 BANNER_KEYS = ('mcatnlo_delta', 'MCatNLO_DELTA', 'parton_shower',
                'event_norm', '= nevents', '</header>', 'montecarlomasses',
@@ -154,6 +161,7 @@ def mode3_card(**changes):
     card['deltar_isr_restore'] = False
     card['deltar_evolution'] = 0
     card['deltar_isr_shape'] = 0
+    card['deltar_lattice'] = False
     card.update(changes)
     return card
 
@@ -587,7 +595,7 @@ class TestDeltarRunCard(unittest.TestCase):
         are kept."""
         card = enabled_card(3)
         card.update(dict((name, MODE3[name]) for name in MODE3
-                         if name not in MODE3_NEXT + MODE3_V6 + MODE3_V7 + MODE3_V8))
+                         if name not in MODE3_NEXT + MODE3_V6 + MODE3_V7 + MODE3_V8 + MODE3_V9))
         output = io.StringIO()
         card.write(output)
         text = '\n'.join(l for l in output.getvalue().split('\n')
@@ -600,7 +608,7 @@ class TestDeltarRunCard(unittest.TestCase):
             self.assertEqual(card2[name], value, name)
             self.assertIs(type(card2[name]), type(value), name)
         for name in MODE3:
-            if name not in MODE3_NEXT + MODE3_V6 + MODE3_V7 + MODE3_V8:
+            if name not in MODE3_NEXT + MODE3_V6 + MODE3_V7 + MODE3_V8 + MODE3_V9:
                 self.assertEqual(card2[name], MODE3[name], name)
         self.assertEqual(card2['deltar_mode'], 3)
         card2.check_validity()
@@ -788,7 +796,7 @@ class TestDeltarRunCard(unittest.TestCase):
         mass-aware Durham ordering) and keeps its other mode 3 settings,
         those of the previous variant included."""
         # such a card predates the MODE3_V4 settings as well
-        missing = MODE3_EQ49 + MODE3_V4 + MODE3_V6 + MODE3_V7 + MODE3_V8
+        missing = MODE3_EQ49 + MODE3_V4 + MODE3_V6 + MODE3_V7 + MODE3_V8 + MODE3_V9
         card = enabled_card(3)
         card.update(dict((name, MODE3[name]) for name in MODE3
                          if name not in missing))
@@ -982,7 +990,7 @@ class TestDeltarRunCard(unittest.TestCase):
         and name each changed one in their warning, and an invalid value
         is refused in every mode like the other mode 3 settings."""
         logger = bannermod.logger
-        for name in MODE3_NEXT + MODE3_EQ49 + MODE3_V4 + MODE3_V6 + MODE3_V7 + MODE3_V8:
+        for name in MODE3_NEXT + MODE3_EQ49 + MODE3_V4 + MODE3_V6 + MODE3_V7 + MODE3_V8 + MODE3_V9:
             for mode in (1, 2):
                 with self.subTest(name=name, mode=mode):
                     card = enabled_card(mode)
@@ -1086,6 +1094,8 @@ class TestDeltarRunCard(unittest.TestCase):
                           ('deltar_isr_shape', 1.0), ('deltar_isr_shape', '1'),
                           ('deltar_isr_shape', None),
                           ('deltar_hf_guard', 0), ('deltar_hf_guard', 'T'),
+                          ('deltar_lattice', 1), ('deltar_lattice', 0),
+                          ('deltar_lattice', 'T'), ('deltar_lattice', None),
                           ('deltar_fsr_ptmin', -0.1),
                           ('deltar_fsr_ptmin', -1e-12),
                           ('deltar_fsr_ptmin', float('inf')),
@@ -1445,6 +1455,75 @@ class TestDeltarRunCard(unittest.TestCase):
                         else:
                             card.check_validity()
 
+    def test_lattice_default_off(self):
+        """deltar_lattice is off in the card, the include file and setrun.f,
+        and a card written before it reads as off (the Cartesian folds)."""
+        self.assertIn(('deltar_lattice', False),
+                      bannermod.RunCardNLO.DELTAR_MODE3_SETTINGS)
+        for mode in (0, 1, 2, 3):
+            card = enabled_card(mode)
+            self.assertIs(card['deltar_lattice'], False)
+            self.assertEqual(include_lines(card)['deltar_lattice'].lower(), '.false.')
+            card.check_validity()
+        card = enabled_card(3)
+        card.update(deltar_lattice=True, folding=LATTICE_FOLDING)
+        output = io.StringIO()
+        card.write(output)
+        current = output.getvalue()
+        old = '\n'.join(l for l in current.splitlines() if '= deltar_lattice' not in l)
+        self.assertNotEqual(old, current)
+        for source, expected in ((current, True), (old, False)):
+            for consistency in (False, True):
+                parsed = bannermod.RunCardNLO(source, consistency=consistency)
+                self.assertIs(parsed['deltar_lattice'], expected)
+                self.assertEqual(parsed['folding'], LATTICE_FOLDING)
+                self.assertIs(fortran_value('logical', include_lines(parsed)['deltar_lattice']),
+                              expected)
+                parsed.check_validity()
+                parsed.check_deltar_run('aMC@NLO', ProcCharac())
+
+    def test_lattice_needs_its_folding(self):
+        """In mode 3, deltar_lattice = True needs folding = 4, 4, 2: any other
+        folding is refused by check_validity and at run time, naming both.
+        The lattice keeps every other requirement of mode 3, and modes 0, 1
+        and 2 ignore it (1 and 2 with a warning naming it)."""
+        message = r'deltar_mode = 3.*deltar_lattice.*folding'
+        for folding in OTHER_FOLDINGS:
+            with self.subTest(folding=folding):
+                card = enabled_card(3)
+                card.update(deltar_lattice=True, folding=folding)
+                with self.assertRaisesRegex(bannermod.InvalidRunCard, message):
+                    card.check_validity()
+                with self.assertRaisesRegex(bannermod.InvalidRunCard, 'folding'):
+                    card.check_deltar_run('aMC@NLO', ProcCharac())
+                card['deltar_lattice'] = False
+                card.check_validity()
+                for mode in (0, 1, 2):
+                    card = enabled_card(mode)
+                    card.update(deltar_lattice=True, folding=folding)
+                    if mode == 0:
+                        card.check_validity()
+                        continue
+                    with self.assertLogs(bannermod.logger, level='WARNING') as logs:
+                        card.check_validity()
+                    self.assertIn('deltar_lattice', '\n'.join(logs.output))
+        card = mode3_card(deltar_lattice=True, folding=LATTICE_FOLDING)
+        card.check_validity()
+        card.check_deltar_run('aMC@NLO', ProcCharac())
+        card.check_deltar_run('noshower')
+        self.assertEqual(include_lines(card)['deltar_lattice'].lower(), '.true.')
+        for name, bad, message in (('born_spreading', True, 'born_spreading'),
+                                   ('deltar_trials', 3, 'deltar_trials'),
+                                   ('mcatnlo_delta', False, 'mcatnlo_delta')):
+            with self.subTest(name=name):
+                card = mode3_card(deltar_lattice=True, folding=LATTICE_FOLDING)
+                dict.__setitem__(card, name, bad)
+                with self.assertRaisesRegex(bannermod.InvalidRunCard, message):
+                    card.check_validity()
+        with self.assertRaisesRegex(bannermod.InvalidRunCard, 'NLO\\+PS'):
+            mode3_card(deltar_lattice=True, folding=LATTICE_FOLDING).check_deltar_run(
+                'NLO', ProcCharac())
+
     def test_v4_defaults_off(self):
         """deltar_shared, deltar_ordered and deltar_fsr_ptmin are mode 3
         settings, off by default in the card, the include file and
@@ -1469,7 +1548,8 @@ class TestDeltarRunCard(unittest.TestCase):
         # No dependency in MODE3_NEEDS is active at the defaults.
         for needed, value in ((n, v[0]) for _, n, v in MODE3_NEEDS.values()):
             card = enabled_card(3)
-            card[needed] = (not value) if isinstance(value, bool) else 0
+            card[needed] = ((not value) if isinstance(value, bool) else
+                            OTHER_FOLDINGS[1] if isinstance(value, list) else 0)
             card.check_validity()
             card.check_deltar_run('aMC@NLO', ProcCharac())
 
@@ -1592,7 +1672,8 @@ class TestDeltarRunCard(unittest.TestCase):
         include file and writing again, and keeps the other requirements
         of mode 3."""
         setting = dict(MODE3, deltar_sudakov_remnant=True, deltar_isr_restore=False,
-                       deltar_isr_shape=0, deltar_running=True, deltar_pdf=True)
+                       deltar_isr_shape=0, deltar_running=True, deltar_pdf=True,
+                       folding=LATTICE_FOLDING)
         card = enabled_card(3)
         card.update(setting)
         card.check_validity()
@@ -1643,7 +1724,7 @@ class TestDeltarRunCard(unittest.TestCase):
         MODE3_NEEDS if the new settings were on (no survival, beam pT
         ordering), and for mode 0 and 2 cards, which stay silent."""
         v3 = dict((name, MODE3[name]) for name in MODE3
-                  if name not in MODE3_V4 + MODE3_V6 + MODE3_V7 + MODE3_V8)
+                  if name not in MODE3_V4 + MODE3_V6 + MODE3_V7 + MODE3_V8 + MODE3_V9)
         cases = [('default', 3, {}), ('mode3', 3, v3),
                  ('mode3 beam pT', 3, dict(v3, deltar_ordering=0)),
                  ('mode3 survival', 3, dict(v3, deltar_sudakov_remnant=True)),

@@ -292,7 +292,7 @@ module mint_module
        &,print_gen_counters,deltar_grid_marker,check_deltar_grid_marker &
        &,print_deltar_marker,deltar3_grid_marker,deltar3_marker_problem &
        &,require_valid_deltar3_settings,read_deltar3_grid_marker &
-       &,check_deltar3_grid_marker,print_deltar3_marker
+       &,check_deltar3_grid_marker,print_deltar3_marker,deltar_lattice_on
   ! IDE 16 marker: strength, cap and qfactor as two 32-bit words each
   ! (exact, integer-only for the split-grid combiner), then trials,
   ! damping, guard and profile.
@@ -310,8 +310,19 @@ module mint_module
   ! (28) deltar_ordered, (29:30) deltar_fsr_ptmin as two words,
   ! (31) deltar_isr_cover, (32) deltar_isr_restore, (33) deltar_hf_guard,
   ! (34) deltar_born_scales, (35) deltar_evolution (two input selection bits),
-  ! (36) deltar_isr_shape.
-  integer, parameter, public :: deltar3_marker_len=36, deltar3_schema_version=8
+  ! (36) deltar_isr_shape, (37) deltar_lattice.
+  integer, parameter, public :: deltar3_marker_len=37, deltar3_schema_version=9
+  ! deltar_lattice: at MINT steps 1 and 2 of deltar_mode=3, the 32 folds
+  ! of the radiation variables (xi, y, phi) at fixed Born form a shifted
+  ! rank-one lattice instead of the Cartesian 4 x 4 x 2 product. Fold j
+  ! (0 to 31) adds j*generator/32 modulo one to the uniform coordinate
+  ! that the base cell and offset define on the whole grid, so that every
+  ! fold sees one of the 32 intervals in each direction. Defined for these
+  ! folds, MCSFoldCopies=1 and 32 grid intervals only.
+  integer, parameter, private :: deltar_lattice_points=32
+  integer, parameter, private :: deltar_lattice_folds(3)=[4,4,2]
+  integer, parameter, private :: deltar_lattice_stride(3)=[1,4,16]
+  integer, parameter, private :: deltar_lattice_generator(3)=[1,7,9]
 contains
 
   subroutine read_mc_job_header(unit,mode,capacity,label,events)
@@ -2209,10 +2220,11 @@ contains
   
   subroutine get_random_x(x,vol,kfold)
     implicit none
-    integer :: kdim,k_ord_virt,nintcurr
+    integer :: kdim,k_ord_virt,nintcurr,jlattice
     integer, dimension(ndimmax) :: kfold
-    double precision :: vol,dx
+    double precision :: vol,dx,u,t
     double precision, dimension(ndimmax) :: x
+    logical :: lattice
 !    call get_channel
 ! find random x, and its random cell
     do kdim=1,ndim
@@ -2229,13 +2241,29 @@ contains
     kfold(1:ndim)=1
     entry get_random_x_next_fold(x,vol,kfold)
     vol=1d0/vol_chan * wgt_mult
+    lattice=deltar_lattice_on()
+    jlattice=0
+    if (lattice) jlattice=dot_product(kfold(ndim-2:ndim)-1,deltar_lattice_stride)
 ! convert 'flat x' ('rand') to 'vegas x' ('x') and include jacobian ('vol')
     do kdim=1,ndim
        nintcurr=nint_used/ifold(kdim)
-       icell(kdim)=ncell(kdim)+(kfold(kdim)-1)*nintcurr
+       if (lattice.and.kdim>ndim-3) then
+! deltar_lattice: the base cell ncell (still the argument of the
+! upper-bounding envelope) and offset give t, uniform on [0,32). Fold
+! jlattice shifts it by generator*jlattice cells modulo 32 and keeps the
+! offset within the cell. The Jacobian below uses the width of the cell
+! visited; with 32 folds it carries the usual 1/32.
+          t=(ncell(kdim)-1+rand(kdim))*ifold(kdim)
+          icell(kdim)=1+modulo(int(t)+deltar_lattice_generator(kdim+3-ndim)*jlattice, &
+               deltar_lattice_points)
+          u=t-int(t)
+       else
+          icell(kdim)=ncell(kdim)+(kfold(kdim)-1)*nintcurr
+          u=rand(kdim)
+       endif
        dx=xgrid(icell(kdim),kdim,ichan)-xgrid(icell(kdim)-1,kdim,ichan)
        vol=vol*dx*nintcurr
-       x(kdim)=xgrid(icell(kdim)-1,kdim,ichan)+rand(kdim)*dx
+       x(kdim)=xgrid(icell(kdim)-1,kdim,ichan)+u*dx
        if(imode.eq.0.and..not.born_spread_calibrating) &
             nhits(icell(kdim),kdim,ichan)= &
             nhits(icell(kdim),kdim,ichan)+1
@@ -2248,6 +2276,29 @@ contains
        endif
     enddo
   end subroutine get_random_x
+
+  logical function deltar_lattice_on()
+! True when deltar_lattice replaces the Cartesian radiation folds: MINT
+! steps 1 and 2 (imode>=1) of a deltar_mode=3 NLO+PS run. Step 0 and every
+! other mode keep the ordinary folds. Stops unless the folds are 4 4 2
+! for (xi, y, phi) and 1 elsewhere, MCSFoldCopies=1 and the grids have 32
+! intervals.
+    implicit none
+    integer :: deltar_mode
+    logical :: deltar_lattice
+    common /c_deltar_mode/ deltar_mode
+    common /c_deltar_lattice/ deltar_lattice
+    deltar_lattice_on=deltar_mode==3.and.deltar_lattice.and.imode>=1.and..not.fixed_order
+    if (.not.deltar_lattice_on) return
+    if (ndim<3) error stop 'DeltaR lattice: needs the three radiation variables'
+    if (MCSFoldCopies/=1.or.nint_used/=deltar_lattice_points.or.even_rn.or. &
+         any(ifold(ndim-2:ndim)/=deltar_lattice_folds).or.any(ifold(1:ndim-3)/=1)) then
+       write(*,*) 'ERROR: deltar_lattice needs folding 4 4 2, MCSFoldCopies=1 and', &
+            deltar_lattice_points,' grid intervals; found folds',ifold(ndim-2:ndim), &
+            ' MCSFoldCopies',MCSFoldCopies,' intervals',nint_used
+       error stop 'DeltaR lattice: unsupported folds, MCSFoldCopies or grid'
+    endif
+  end function deltar_lattice_on
   
 
   subroutine start_iteration
@@ -2818,6 +2869,7 @@ contains
     logical :: deltar_project,deltar_dipoles,deltar_pdf,deltar_ordered,deltar_isr_cover
     logical :: deltar_isr_restore,deltar_hf_guard,deltar_born_scales
     integer :: deltar_evolution,deltar_isr_shape
+    logical :: deltar_lattice
     integer(int32) :: words(2)
     common /c_deltar_mode/ deltar_mode
     common /c_deltar_qcut/ deltar_qcut
@@ -2842,6 +2894,7 @@ contains
     common /c_deltar_born_scales/ deltar_born_scales
     common /c_deltar_evolution/ deltar_evolution
     common /c_deltar_isr_shape/ deltar_isr_shape
+    common /c_deltar_lattice/ deltar_lattice
     active=deltar_mode==3
     values(1)=deltar3_schema_version
     ! One encoding for zero: a signed zero would otherwise compare unequal.
@@ -2875,6 +2928,7 @@ contains
     values(34)=merge(1,0,deltar_born_scales)
     values(35)=deltar_evolution
     values(36)=deltar_isr_shape
+    values(37)=merge(1,0,deltar_lattice)
   end subroutine deltar3_grid_marker
 
   function deltar3_marker_problem(values) result(problem)
@@ -2920,7 +2974,8 @@ contains
     elseif (any(values(8:11)<0).or.any(values(8:11)>1).or. &
          any(values(17:18)<0).or.any(values(17:18)>1).or. &
          any(values(22:24)<0).or.any(values(22:24)>1).or. &
-         values(28)<0.or.values(28)>1.or.any(values(31:34)<0).or.any(values(31:34)>1)) then
+         values(28)<0.or.values(28)>1.or.any(values(31:34)<0).or.any(values(31:34)>1).or. &
+         values(37)<0.or.values(37)>1) then
        problem='a logical field is not 0 or 1'
     elseif (values(16)<0.or.values(16)>2) then
        problem='deltar_kernel is not 0, 1 or 2'
@@ -2954,6 +3009,8 @@ contains
        problem='deltar_mode=3 requires MCSFoldCopies=1'
     elseif (any(values(13:15)<1)) then
        problem='a fold count is below 1'
+    elseif (values(37)==1.and.any(values(13:15)/=deltar_lattice_folds)) then
+       problem='deltar_lattice requires folding 4 4 2'
     endif
   end function deltar3_marker_problem
 
@@ -3010,6 +3067,8 @@ contains
             ' grids do not record deltar_evolution.'
        if (version>=1.and.version<=7) write(*,'(1x,a,i0,a)') 'Version ',version, &
             ' grids do not record deltar_isr_shape.'
+       if (version>=1.and.version<=8) write(*,'(1x,a,i0,a)') 'Version ',version, &
+            ' grids do not record deltar_lattice.'
        error stop 'Unsupported DeltaR mode 3 (IDE 18) schema version in mint_grids, rerun integration'
     endif
     read(text,*,iostat=ios) values
@@ -3076,9 +3135,9 @@ contains
     write(*,'(a,es24.16)',advance='no') '   shared=',transfer(int(values(26:27),int32),x)
     write(*,'(a,i0)',advance='no') ' ordered=',values(28)
     write(*,'(a,es24.16)') ' fsr_ptmin=',transfer(int(values(29:30),int32),x)
-    write(*,'(6(a,i0))') ' isr_cover=',values(31),' isr_restore=',values(32), &
+    write(*,'(7(a,i0))') ' isr_cover=',values(31),' isr_restore=',values(32), &
          ' hf_guard=',values(33),' born_scales=',values(34),' evolution=',values(35), &
-         ' isr_shape=',values(36)
+         ' isr_shape=',values(36),' lattice=',values(37)
   end subroutine print_deltar3_marker
 
   subroutine double_grid(kdim,kchan)
