@@ -471,3 +471,44 @@ def test_lattice_grids_are_analysed(tmp_path):
         assert shown in valid[0][2]
         if state == 'fail':
             assert valid[0][3] == 'lattice requires folds 4 4 2'
+
+
+def test_label_average_grids_are_analysed(tmp_path):
+    """deltar_label_average is a reference setting and part of the IDE 18
+    summary. Version 10 rows with and without it (including with the
+    lattice, sharing and ISR restoration) and version 9 rows (which imply it
+    off) analyse; a label average row without screen 1, the remnant or with
+    the ordered debit is invalid."""
+    from types import SimpleNamespace
+    assert 'deltar_label_average' in signs.RUN_KEYS
+    assert 'deltar_label_average' in signs.EXPECTED_DIFFERENCES
+    base = 'SUM 1.0 0.9 0 0 0\nQSM 0.1 0.1 0 0 0\n'
+    average = {**grid18_tools.SETTINGS, 'label_average': True}
+    combined = {**average, 'lattice': True, 'folds': (4, 4, 2), 'shared': 0.25, 'pt0': 1.75,
+                'isr_restore': True, 'isr_shape': 1}
+    rule = 'label_average requires screen=1, sudakov_remnant, not ordered'
+    rows = [(grid18_tools.encode(average), 'ok', 'label_average=True', ''),
+            (grid18_tools.encode(combined), 'ok', 'label_average=True', ''),
+            (grid18_tools.encode({**average, 'label_average': False}), 'ok',
+             'label_average=False', ''),
+            (grid18_tools.encode(average, version=9), 'ok', 'lattice=False', ''),
+            (grid18_tools.encode({**average, 'screen': 2}), 'fail', 'label_average=True', rule),
+            (grid18_tools.encode({**average, 'sudakov_remnant': False}), 'fail',
+             'label_average=True', rule),
+            (grid18_tools.encode({**average, 'ordered': True}), 'fail', 'label_average=True',
+             rule)]
+    for k, (values, state, shown, detail) in enumerate(rows):
+        path = tmp_path / f'grid{k}'
+        path.write_text(base + 'IDE 18 ' + ' '.join(map(str, values)) + '\n')
+        grid = signs.read_grid(path)
+        assert grid['marker'] == values
+        checks = []
+        ex = SimpleNamespace(jobs=[SimpleNamespace(rel='P0/GF1.0', channel='P0/GF1.0')],
+                             grids={'P0/GF1.0': grid}, mode=3,
+                             check=lambda scope, name, st, value='', detail='':
+                                 checks.append((name, st, value, detail)))
+        signs.grid_checks(ex)
+        valid = [c for c in checks if c[0] == 'ide18_valid']
+        assert [c[1] for c in valid] == [state], checks
+        assert shown in valid[0][2] and valid[0][3] == detail
+        assert ('label_average=' in valid[0][2]) is (values[0] >= 10)

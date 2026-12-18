@@ -114,7 +114,8 @@ $ion_pdf
                     ! (reference), 1 closure (live trials, weights kept),
                     ! 2 controlled H/S transfer, 3 first emission made by
                     ! MG7 from two independent lists (another prescription:
-                    ! reads only the deltar_qcut to deltar_lattice lines
+                    ! reads only the deltar_qcut to deltar_label_average
+                    ! lines
                     ! below and needs the lines up to deltar_guard at their
                     ! defaults and born_spreading off). Needs Pythia8, no
                     ! merging, two protons, pure [QCD], nominal weight only
@@ -228,6 +229,13 @@ $ion_pdf
                     ! visits all 32 grid intervals of each radiation
                     ! variable. Needs folding 4, 4, 2.
                     ! False keeps the Cartesian folds (default).
+ %(deltar_label_average)s = deltar_label_average ! mode 3 only. True averages
+                    ! the event weights analytically over independent fair
+                    ! assignments of the pooled Poisson sites to the two
+                    ! lists, which keeps their mean and reduces label
+                    ! fluctuations. Needs deltar_screen 1,
+                    ! deltar_sudakov_remnant True and deltar_ordered False.
+                    ! False keeps the drawn assignment (default).
 #***********************************************************************
 # Renormalization and factorization scales                             *
 # (Default functional form for the non-fixed scales is the sum of      *

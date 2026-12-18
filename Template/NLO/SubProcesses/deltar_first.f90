@@ -542,3 +542,296 @@ contains
         abs(w0+sum(w)-base) > 1.e-10_dp*norm) error stop 'DeltaR: first-emission sum rule'
   end subroutine
 end module
+
+! Rao-Blackwellised (label-averaged) first emission for the D2 path of
+! deltar_local: screen=1, ordered=.false., sudakov_remnant=.true.,
+! isr_restore on or off, shared folding arbitrary (sigma may be zero).
+!
+! The two iid Poisson lists of one Born are re-expressed as their union U
+! (per leg a Poisson process of intensity 2g) plus independent fair-coin
+! labels per WHOLE site. Every event weight of local_combine is replaced
+! by its exact conditional expectation over the 2^n labelings given U and
+! X. The conditioning forgets both the labels and the site draw order.
+! Only weights change. Different sites tie with probability zero in the
+! continuous law. The same fold order breaks ties for all labelings. Since E[E[w|U]] = E[w] the estimator is unbiased, and
+! |E[w|U]| <= E[|w| |U] event by event.
+!
+! Notation (union sites s=1..n in fold order; marks (a,s) with scale q,
+! hazard k = K/(b g), strength y). Key order: (a,s) is harder than (b,r),
+! r /= s, iff q(a,s) > q(b,r) or (q equal and s < r). This is the compete
+! tie rule; a labeling keeps the global order on each list.
+!   H_s(a,p)   = sum of k(j,s) over marks of s harder than (a,p)
+!   alpha_s(ap)= max(0, 1-H_s(a,p))        (compete, screen 1)
+!   beta_s(c)  = 1-min(1, sum_{q(j,s)>c} k) (survival_above, screen 1)
+!   eps_s      = max(0, 1-sum_j k(j,s))     (empty)
+! Conditional on p in list 1 (the other case is its mirror image):
+!   E[S]           = prod_{s/=p} (1+alpha_s)/2
+!   E[S v_2(c)]    = prod_{s/=p} (alpha_s+beta_s(c))/2
+!   E[S sh_2]      = E[S] sum_{s/=p} sigma_s/(1+alpha_s)
+!   E[S S2(b,r)]   = 1/2 prod_{s/=p,r} (alpha_s(ap)+alpha_s(rb))/2
+!   E[e1 e2]       = prod_s beta_s(c)  (label invariant)
+! Per draw, sum(w)+w0+sum(fin) = base0 + sum(sigma)/2 exactly as before.
+module deltar_label
+  use iso_fortran_env, only: dp => real64
+  use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+  implicit none
+  private
+  public :: label_average
+
+  ! Product of nonnegative factors with a count of exact zeros, so that
+  ! one factor can be removed exactly; the binary exponent is kept apart
+  ! to avoid underflow in long products of small survival factors.
+  type :: zprod
+     real(dp) :: v = 1
+     integer :: z = 0, e = 0
+  end type
+  integer, parameter :: shift = 400
+contains
+  pure subroutine zmul(p, f)
+    type(zprod), intent(inout) :: p
+    real(dp), intent(in) :: f
+    if (f == 0) then
+       p%z = p%z+1
+    else
+       p%v = p%v*f
+       if (p%v < scale(1._dp,-shift)) then
+          p%v = scale(p%v,shift)
+          p%e = p%e-shift
+       end if
+    end if
+  end subroutine
+
+  pure subroutine zdiv(p, f)
+    type(zprod), intent(inout) :: p
+    real(dp), intent(in) :: f
+    if (f == 0) then
+       p%z = p%z-1
+    else
+       p%v = p%v/f
+       if (p%v > scale(1._dp,shift)) then
+          p%v = scale(p%v,-shift)
+          p%e = p%e+shift
+       end if
+    end if
+  end subroutine
+
+  ! Product with one present factor f removed.
+  pure function zexcl(p, f) result(x)
+    type(zprod), intent(in) :: p
+    real(dp), intent(in) :: f
+    real(dp) :: x
+    x = 0
+    if (f == 0) then
+       if (p%z == 1) x = scale(p%v,p%e)
+    else if (p%z == 0) then
+       x = scale(p%v/f,p%e)
+    end if
+  end function
+
+  ! born  : Born of this projected flavour (b in K/(b g))
+  ! base0 : nlo(ib)+shift (X part of the anchor, before any F, C, debit)
+  ! q,k,y : (na, n) union site marks in fold order (y = strength)
+  ! sigma : (n) shared estimate deposit*a*u/g of each site (0 without sharing)
+  ! cut,fraw,craw : (nc) X rows: resolution, raw complement F, projected C
+  ! w(na,n), w0, fin(nc) : label-averaged radiative, empty and X weights.
+  ! Optional mean_empty = E[empty_l], mean_h = E[h] (diagnostics).
+  subroutine label_average(born, base0, q, k, y, sigma, cut, fraw, craw, w, w0, fin, mean_empty, mean_h, empty_debit)
+    real(dp), intent(in) :: born, base0, q(:,:), k(:,:), y(:,:), sigma(:), cut(:), fraw(:), craw(:)
+    real(dp), intent(out) :: w(:,:), w0, fin(:)
+    real(dp), intent(out), optional :: mean_empty, mean_h(:,:), empty_debit
+    real(dp) :: corr
+    integer :: na, n, nc, nm, i, ii, a, p, s, c
+    integer, allocatable :: ma(:), ms(:), order(:)
+    real(dp), allocatable :: h(:), al(:), be(:,:), ep(:), pf(:), fix(:)
+    type(zprod), allocatable :: pc(:)
+    type(zprod) :: p1
+    real(dp) :: e0, tsig, t, pi1, x, norm
+    na = size(k,1)
+    n = size(k,2)
+    nc = size(cut)
+    if (any(shape(q) /= shape(k)).or.any(shape(y) /= shape(k)).or.any(shape(w) /= shape(k)).or. &
+        size(sigma) /= n.or.size(fraw) /= nc.or.size(craw) /= nc.or.size(fin) /= nc) &
+        error stop 'DeltaR label: inconsistent sizes'
+    if (present(mean_h)) then
+       if (any(shape(mean_h) /= shape(k))) error stop 'DeltaR label: incorrect hard remainder shape'
+    end if
+    if (any(k < 0).or..not.all(ieee_is_finite(k)).or.any(sum(k,dim=1) > 1+1.e-12_dp)) &
+        error stop 'DeltaR label: invalid proposal probability'
+    w = 0
+    if (present(mean_h)) mean_h = 0
+    ! Active marks, hardest first. compete gives survival 0, hence h = 0,
+    ! to a mark with k = 0: it carries no event and no debit.
+    nm = count(k /= 0)
+    allocate(ma(nm), ms(nm), order(nm))
+    i = 0
+    do s = 1,n
+       do a = 1,na
+          if (k(a,s) == 0) cycle
+          i = i+1
+          ma(i) = a
+          ms(i) = s
+       end do
+    end do
+    call sort_marks(q, ma, ms, order)
+    ! Opposite-list survival above each X cut, and the empty factors.
+    allocate(be(n,nc), ep(n))
+    do c = 1,nc
+       do s = 1,n
+          be(s,c) = 1-min(1._dp, sum(k(:,s), mask=q(:,s) > cut(c)))
+       end do
+    end do
+    do s = 1,n
+       ep(s) = max(0._dp, 1-sum(k(:,s)))
+    end do
+    ! X events: 1/2 F (v1+v2) + C e1 e2.
+    do c = 1,nc
+       fin(c) = fraw(c)*product(0.5_dp*(1+be(:,c))) + craw(c)*product(be(:,c))
+    end do
+    ! Empty (S0) event: E[empty_1 A_1(-inf)], both halves together.
+    e0 = product(0.5_dp*(1+ep))
+    corr = 0
+    w0 = base0*e0 + e0*sum(sigma/(1+ep))
+    do c = 1,nc
+       t = product(0.5_dp*(ep+be(:,c)))
+       w0 = w0 - (fraw(c)+craw(c))*t
+       ! The empty-event audit also averages E[empty * no_emission].
+       ! eps_1*v_1 uses the same list twice, eps_1*v_2 opposite lists.
+       if (craw(c) /= 0) corr = corr+craw(c)*(e0*product(be(:,c)) &
+            -0.5_dp*(product(0.5_dp*(1+ep*be(:,c)))+t))
+    end do
+    if (present(empty_debit)) empty_debit = corr
+    allocate(h(n), al(n), fix(n))
+    w0 = w0 - opposite_debit(0, ep)
+    if (present(mean_empty)) mean_empty = e0
+    ! Radiative events. Sweep marks hardest first: h holds, for every
+    ! site, the hazard of its marks strictly harder than the current one.
+    allocate(pc(nc), pf(nc))
+    h = 0
+    al = 1
+    p1 = zprod()
+    do s = 1,n
+       call zmul(p1, 1._dp)
+    end do
+    tsig = sum(sigma*0.5_dp)
+    do c = 1,nc
+       pc(c) = zprod()
+       do s = 1,n
+          call zmul(pc(c), 0.5_dp*(1+be(s,c)))
+       end do
+    end do
+    do ii = 1,nm
+       i = order(ii)
+       a = ma(i)
+       p = ms(i)
+       pi1 = zexcl(p1, 0.5_dp*(1+al(p)))
+       t = born*(y(a,p)-k(a,p))*pi1
+       if (present(mean_h)) mean_h(a,p) = t
+       if (k(a,p) /= 0) then
+          x = base0*pi1 + pi1*(tsig-sigma(p)/(1+al(p)))
+          do c = 1,nc
+             pf(c) = zexcl(pc(c), 0.5_dp*(al(p)+be(p,c)))
+             x = x - (fraw(c)+merge(craw(c),0._dp,q(a,p) <= cut(c)))*pf(c)
+          end do
+          fix = al
+          x = x - opposite_debit(p, fix)
+          t = t + k(a,p)*x
+       end if
+       w(a,p) = 0.5_dp*t
+       ! Mark (a,p) now vetoes everything softer at other sites.
+       if (k(a,p) /= 0) then
+          call zdiv(p1, 0.5_dp*(1+al(p)))
+          do c = 1,nc
+             call zdiv(pc(c), 0.5_dp*(al(p)+be(p,c)))
+          end do
+          tsig = tsig - sigma(p)/(1+al(p))
+          h(p) = h(p)+k(a,p)
+          al(p) = max(0._dp, 1-h(p))
+          call zmul(p1, 0.5_dp*(1+al(p)))
+          do c = 1,nc
+             call zmul(pc(c), 0.5_dp*(al(p)+be(p,c)))
+          end do
+          tsig = tsig + sigma(p)/(1+al(p))
+       end if
+    end do
+    norm = max(abs(base0),abs(w0),sum(abs(w)),sum(abs(fin)),sum(abs(sigma)), &
+               sum(abs(fraw)),sum(abs(craw)),tiny(1._dp))
+    if (.not.ieee_is_finite(w0).or..not.all(ieee_is_finite(w)).or..not.all(ieee_is_finite(fin))) &
+         error stop 'DeltaR label: non-finite weight'
+    if (abs(w0+sum(w)+sum(fin)-base0-0.5_dp*sum(sigma)) > 1.e-10_dp*norm) &
+         error stop 'DeltaR label: sum rule'
+  contains
+    ! E[S_1(event) * debit_2] for an event of site p (p=0: empty event)
+    ! whose own-list survival factor at site s is fixed(s). The debit of
+    ! list 2 is born * sum over its marks of S_2 (y-k). Sweep the marks
+    ! (b,r) hardest first with a zero-safe product over s /= p, r.
+    function opposite_debit(p, fixed) result(total)
+      integer, intent(in) :: p
+      real(dp), intent(in) :: fixed(:)
+      real(dp) :: total, hin(size(fixed)), ain(size(fixed)), f
+      type(zprod) :: z
+      integer :: jj, j, bb, rr
+      total = 0
+      hin = 0
+      ain = 1
+      z = zprod()
+      do rr = 1,n
+         if (rr /= p) call zmul(z, 0.5_dp*(fixed(rr)+1))
+      end do
+      do jj = 1,nm
+         j = order(jj)
+         bb = ma(j)
+         rr = ms(j)
+         if (rr == p) cycle
+         f = 0.5_dp*(fixed(rr)+ain(rr))
+         if (y(bb,rr) /= k(bb,rr)) total = total + 0.5_dp*born*(y(bb,rr)-k(bb,rr))*zexcl(z, f)
+         if (k(bb,rr) /= 0) then
+            call zdiv(z, f)
+            hin(rr) = hin(rr)+k(bb,rr)
+            ain(rr) = max(0._dp, 1-hin(rr))
+            call zmul(z, 0.5_dp*(fixed(rr)+ain(rr)))
+         end if
+      end do
+    end function
+  end subroutine
+
+  ! Hardest first: larger q, then smaller site. Insertion into a merge
+  ! sort keeps it O(m log m) and stable.
+  subroutine sort_marks(q, ma, ms, order)
+    real(dp), intent(in) :: q(:,:)
+    integer, intent(in) :: ma(:), ms(:)
+    integer, intent(out) :: order(:)
+    integer :: tmp(size(order)), i
+    order = [(i, i=1,size(order))]
+    call msort(1, size(order))
+  contains
+    logical function harder(i, j)
+      integer, intent(in) :: i, j
+      harder = q(ma(i),ms(i)) > q(ma(j),ms(j)) .or. &
+           (q(ma(i),ms(i)) == q(ma(j),ms(j)) .and. ms(i) < ms(j))
+    end function
+    recursive subroutine msort(lo, hi)
+      integer, intent(in) :: lo, hi
+      integer :: mid, i, j, o
+      if (hi <= lo) return
+      mid = (lo+hi)/2
+      call msort(lo, mid)
+      call msort(mid+1, hi)
+      i = lo
+      j = mid+1
+      o = lo
+      do while (i <= mid .or. j <= hi)
+         if (j > hi) then
+            tmp(o) = order(i); i = i+1
+         else if (i > mid) then
+            tmp(o) = order(j); j = j+1
+         else if (harder(order(j), order(i))) then
+            tmp(o) = order(j); j = j+1
+         else
+            tmp(o) = order(i); i = i+1
+         end if
+         o = o+1
+      end do
+      order(lo:hi) = tmp(lo:hi)
+    end subroutine
+  end subroutine
+end module

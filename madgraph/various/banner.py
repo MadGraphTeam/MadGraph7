@@ -6461,8 +6461,8 @@ class RunCardNLO(RunCard):
         # deltar_dipoles, deltar_pdf, deltar_ordering, deltar_shared,
         # deltar_ordered, deltar_fsr_ptmin, deltar_isr_cover, deltar_isr_restore,
         # deltar_hf_guard, deltar_born_scales, deltar_evolution,
-        # deltar_isr_shape and deltar_lattice, which modes 0, 1 and 2 ignore
-        # in turn.
+        # deltar_isr_shape, deltar_lattice and deltar_label_average, which
+        # modes 0, 1 and 2 ignore in turn.
         # See check_deltar_mode3 for dependencies between settings.
         # The defaults of deltar_kernel (1),
         # deltar_sudakov_remnant (True) and deltar_run_hard (False) are the
@@ -6482,7 +6482,8 @@ class RunCardNLO(RunCard):
                                'deltar_ordering, deltar_shared, '
                                'deltar_ordered, deltar_fsr_ptmin, deltar_isr_cover, '
                                'deltar_isr_restore, deltar_hf_guard, deltar_born_scales, '
-                               'deltar_evolution, deltar_isr_shape, deltar_lattice)')
+                               'deltar_evolution, deltar_isr_shape, deltar_lattice, '
+                               'deltar_label_average)')
         self.add_param('deltar_strength', 1.0,
                        comment='MC@NLO-Delta-r: fraction r in [0,1] of the '
                                'marked opposite-sign H/S overlap transferred')
@@ -6645,6 +6646,16 @@ class RunCardNLO(RunCard):
                                'Requires folding = 4, 4, 2 (MCSFoldCopies = 1 and '
                                '32 grid intervals are checked by MINT). False keeps '
                                'the Cartesian folds.')
+        self.add_param('deltar_label_average', False,
+                       comment='MC@NLO-Delta-r mode 3: average the event weights '
+                               'analytically over independent fair assignments of '
+                               'the pooled Poisson sites to the two lists, which '
+                               'keeps their mean and reduces label fluctuations. '
+                               'Requires deltar_screen = 1, deltar_sudakov_remnant '
+                               '= True and deltar_ordered = False; any folding '
+                               '(including deltar_lattice), deltar_shared and '
+                               'deltar_isr_restore. False keeps the drawn '
+                               'assignment.')
         self.add_param('fixed_ren_scale', False)
         self.add_param('fixed_fac_scale', False)
         self.add_param('fixed_extra_scale', True, hidden=True) # False: the extra (EFT) running scale follows muR event by event
@@ -7031,7 +7042,8 @@ class RunCardNLO(RunCard):
                              ('deltar_born_scales', False),
                              ('deltar_evolution', 0),
                              ('deltar_isr_shape', 0),
-                             ('deltar_lattice', False))
+                             ('deltar_lattice', False),
+                             ('deltar_label_average', False))
     # Entries (setting, its inactive value, required setting, required
     # value):
     # in mode 3, a setting away from its inactive value needs the required
@@ -7041,12 +7053,19 @@ class RunCardNLO(RunCard):
     # shower mass-corrected pTorig of the virtuality ordering
     # (deltar_ordering = 1 or 2). Only a restored ISR weight can
     # be shaped. The radiation lattice is defined for the 4 x 4 x 2 folds
-    # only. Modes 0, 1 and 2 ignore these dependencies.
+    # only. The label average is defined for the bounded positive screen
+    # with the survival on the explicit real complement and without the
+    # ordered debit. Modes 0, 1 and 2 ignore these dependencies.
+    # A setting may appear in several entries; all are required.
     DELTAR_MODE3_NEEDS = (('deltar_ordered', False,
                            'deltar_sudakov_remnant', (True,)),
                           ('deltar_fsr_ptmin', 0.0, 'deltar_ordering', (1, 2)),
                           ('deltar_isr_shape', 0, 'deltar_isr_restore', (True,)),
-                          ('deltar_lattice', False, 'folding', ([4, 4, 2],)))
+                          ('deltar_lattice', False, 'folding', ([4, 4, 2],)),
+                          ('deltar_label_average', False, 'deltar_screen', (1,)),
+                          ('deltar_label_average', False,
+                           'deltar_sudakov_remnant', (True,)),
+                          ('deltar_label_average', False, 'deltar_ordered', (False,)))
     # The earlier experimental mode 3: guided kernel, no survival on the
     # explicit real complement, running coupling and PDF factor on the
     # whole radiative weight.
@@ -7203,7 +7222,7 @@ class RunCardNLO(RunCard):
                      'deltar_run_hard', 'deltar_project', 'deltar_dipoles',
                      'deltar_pdf', 'deltar_ordered', 'deltar_isr_cover',
                      'deltar_isr_restore', 'deltar_hf_guard', 'deltar_born_scales',
-                     'deltar_lattice'):
+                     'deltar_lattice', 'deltar_label_average'):
             if not isinstance(self[name], bool):
                 raise InvalidRunCard("'%s' must be True or False" % name)
 
@@ -7240,8 +7259,9 @@ class RunCardNLO(RunCard):
         for now, with born_spreading. deltar_ordered and a positive
         deltar_fsr_ptmin need deltar_sudakov_remnant and deltar_ordering =
         1 or 2 respectively. A nonzero deltar_isr_shape requires
-        deltar_isr_restore, and deltar_lattice folding = 4, 4, 2
-        (DELTAR_MODE3_NEEDS)."""
+        deltar_isr_restore, deltar_lattice folding = 4, 4, 2, and
+        deltar_label_average deltar_screen = 1, deltar_sudakov_remnant =
+        True and deltar_ordered = False (DELTAR_MODE3_NEEDS)."""
         changed = [name for name, inactive in self.DELTAR_FORWARD_SETTINGS
                    if self[name] != inactive]
         if changed:

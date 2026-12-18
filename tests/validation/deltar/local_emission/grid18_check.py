@@ -9,7 +9,7 @@ The helper checks the channel's mint_grids row against them, then runs
 channel files are never modified: each run uses a temporary sibling
 directory, removed afterwards (check_deltar_grid.scratch_copy).
 
-For deltar_mode=3 every row alteration, a missing row, the version 1 to 8
+For deltar_mode=3 every row alteration, a missing row, the version 1 to 9
 rows of the same settings (as older builds wrote them) and changed
 fold counts must stop generation with the matching message, and the unchanged
 grid must generate. For other modes a valid foreign IDE 18 row must stop
@@ -52,6 +52,7 @@ def run_card_settings(text):
             'evolution': int(found.get('evolution', '0')),
             'isr_shape': int(found.get('isr_shape', '0')),
             'lattice': logical('lattice', '.FALSE.'),
+            'label_average': logical('label_average', '.FALSE.'),
             **{k: logical(k, '.FALSE.') for k in g.ADDED[6]}}
 
 
@@ -101,6 +102,10 @@ def cases(grid, request, mode):
                        base.set_input(request, fold=' '.join(map(str, changed))), g.DIFFERENT))
     # Use a valid restoration setup to isolate the shape range check.
     restored = dict(g.decode(saved), isr_restore=True, pt0=2., project=False, sudakov_remnant=True)
+    # A valid label average without ISR restoration, which also needs the
+    # remnant, to isolate the label average rules.
+    averaged = dict(g.decode(saved), label_average=True, screen=1, sudakov_remnant=True,
+                    ordered=False, isr_restore=False, isr_shape=0)
     result += [('duplicate row', grid + 'IDE 18 ' + ' '.join(map(str, saved)) + '\n',
                 request, g.DUPLICATE),
                ('trailing token', row(saved + [0]), request, g.MALFORMED),
@@ -143,11 +148,20 @@ def cases(grid, request, mode):
                ('negative fsr_ptmin', row(saved[:28] + g.words(-1.0) + saved[30:]), request, g.INVALID),
                ('fsr_ptmin without evolution ordering', row(saved[:24] + [0] + saved[25:28] + g.words(1.0) + saved[30:]),
                 request, g.INVALID),
-               ('lattice 2', row(saved[:36] + [2]), request, g.INVALID),
+               ('lattice 2', row(saved[:36] + [2] + saved[37:]), request, g.INVALID),
                # Folds 4 4 2 are the lattice's own; a lattice row with any
                # other folds is invalid.
                ('lattice without its folds', row(g.encode({**g.decode(saved), 'lattice': True,
                      'folds': lattice_other_folds(folds)})), request, g.INVALID),
+               ('label_average 2', row(saved[:37] + [2]), request, g.INVALID),
+               # The label average needs screen 1, the remnant and no
+               # ordered debit; each row breaks one of them alone.
+               ('label_average with screen 2', row(g.encode({**averaged, 'screen': 2})),
+                request, g.INVALID),
+               ('label_average without remnant', row(g.encode({**averaged,
+                     'sudakov_remnant': False})), request, g.INVALID),
+               ('label_average and ordered', row(g.encode({**averaged, 'ordered': True})),
+                request, g.INVALID),
                ('unchanged', grid, request, None)]
     return result
 

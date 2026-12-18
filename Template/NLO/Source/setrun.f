@@ -75,6 +75,7 @@ c only selected explicitly, never by a missing line.
       deltar_evolution=0
       deltar_isr_shape=0
       deltar_lattice=.false.
+      deltar_label_average=.false.
 c Include all the parameters set in the run_card.dat
       include 'run_card.inc'
 c Set UPC parameter

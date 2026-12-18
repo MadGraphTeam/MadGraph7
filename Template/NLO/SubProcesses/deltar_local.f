@@ -7,6 +7,7 @@
       use mint_module, only: max_fold,ndim,ifold,imode,first_norms
       use deltar_first, only: proposal,split_real,combine_first,resolution,survival_above,
      $     ordered_debit,shower_ptorig,continuation_pt,restoration_profile
+      use deltar_label, only: label_average
       implicit none
       private
       public local_setup,local_reset,local_site,local_born,local_draw,local_combine,
@@ -116,6 +117,10 @@
       if (deltar_isr_shape.lt.0.or.deltar_isr_shape.gt.2.or.
      $    (deltar_isr_shape.ne.0.and..not.deltar_isr_restore))
      $    error stop 'DeltaR mode 3: invalid ISR restoration profile'
+! Label averaging replaces every weight by its exact expectation over the
+! site labels of the two lists given their union (deltar_label.f90).
+      if (deltar_label_average.and.(deltar_screen.ne.1.or.deltar_ordered.or..not.deltar_sudakov_remnant))
+     $    error stop 'DeltaR mode 3: label averaging needs screen 1, no ordered debit and remnant survival'
       if (deltar_evolution.ne.0) call initialize_inputs()
       enabled=imode.ge.1
       call set_isr_resolution(merge(deltar_qcut,0d0,enabled.and.deltar_isr_cover))
@@ -130,6 +135,7 @@
      $           deltar_screen,deltar_pt0,deltar_project,deltar_dipoles,deltar_pdf,deltar_ordering
       write(*,*) 'MG7_DR3 shared ordered fsr_ptmin:',deltar_shared,deltar_ordered,deltar_fsr_ptmin
       write(*,*) 'MG7_DR3 isr_cover:',deltar_isr_cover
+      if (deltar_label_average) write(*,*) 'MG7_DR3 label_average:',deltar_label_average
       if (deltar_isr_shape.ne.0) write(*,*) 'MG7_DR3 isr_shape:',deltar_isr_shape
       write(*,*) 'MG7_DR3 isr_restore hf_guard born_scales:',deltar_isr_restore,deltar_hf_guard,deltar_born_scales
       end subroutine
@@ -347,12 +353,20 @@
       integer lg,lst
       double precision shared(2),shift,moved,gl,balance,u
       double precision,allocatable :: rmc(:,:,:),fsite(:,:,:)
+! Label averaging: X rows (cut, raw F, restored C, row, fold) and the
+! shared estimate of each Poisson site.
+      logical average_labels
+      integer nx
+      integer,allocatable :: xa(:),xf(:)
+      double precision e0,empty_debit
+      double precision,allocatable :: xcut(:),xraw(:),xres(:),xfin(:),sig(:)
 
       if (icontr.eq.0) return
       pi=4d0*atan(1d0)
       nr=maxproc_found
       ny=nfold-naux
       share=deltar_shared.gt.0d0
+      average_labels=deltar_label_average
       moved=0d0
       if (share) then
          allocate(rmc(nr,nexternal-1,nfold),fsite(nr,nexternal-1,nfold))
@@ -480,6 +494,11 @@
          enddo
          allocate(sec(na),row(na),r(na),m(na),res(na),fac(na),k(na),y(na),fin(na))
          allocate(unavailable(na),projected(na))
+         if (average_labels) then
+            allocate(xa(na*naux),xf(na*naux),xcut(na*naux),xraw(na*naux),xres(na*naux),xfin(na*naux),sig(ny))
+            nx=0
+            sig=0d0
+         endif
          allocate(radiative(na,ny),hazard(na,ny),strength(na,ny),t(na,ny),h(na,ny))
          a=0
          edge(0)=0
@@ -505,7 +524,7 @@
          endif
          base=nlo(ib)
          half_diff=0d0
-         if (deltar_ordered.or.deltar_isr_restore) call ordered%reset(na,ny)
+         if (.not.average_labels.and.(deltar_ordered.or.deltar_isr_restore)) call ordered%reset(na,ny)
          do idx=1,nfold
 ! For a damped complement, prepare both independent Y lists before
 ! processing the ordinary X folds. All physical records stay in place.
@@ -596,16 +615,28 @@
                if (deltar_sudakov_remnant) then
                   do a=1,na
                      if (fin(a).eq.0d0.and.(.not.deltar_isr_restore.or.projected(a).eq.0d0)) cycle
-                     v1=survival_above(res(a),t(:,:ends(1)),hazard(:,:ends(1)),deltar_screen)
-                     v2=survival_above(res(a),t(:,ends(1)+1:),hazard(:,ends(1)+1:),deltar_screen)
-                     fx1=fin(a)*v1
-                     fx2=fin(a)*v2
-                     if (deltar_ordered) then
-                        call ordered%add(t,res(a),fin(a),0.5d0*(fx1+fx2))
+                     if (average_labels) then
+                        nx=nx+1
+                        xa(nx)=a
+                        xf(nx)=f
+                        xcut(nx)=res(a)
+                        xraw(nx)=fin(a)
+                        xres(nx)=0d0
+                        fin(a)=0d0
+! Only the ISR profile below is still needed for this row.
+                        if (.not.(deltar_isr_restore.and.projected(a).ne.0d0)) cycle
                      else
-                        half_diff=half_diff+0.5d0*(fx1-fx2)
+                        v1=survival_above(res(a),t(:,:ends(1)),hazard(:,:ends(1)),deltar_screen)
+                        v2=survival_above(res(a),t(:,ends(1)+1:),hazard(:,ends(1)+1:),deltar_screen)
+                        fx1=fin(a)*v1
+                        fx2=fin(a)*v2
+                        if (deltar_ordered) then
+                           call ordered%add(t,res(a),fin(a),0.5d0*(fx1+fx2))
+                        else
+                           half_diff=half_diff+0.5d0*(fx1-fx2)
+                        endif
+                        fin(a)=0.5d0*(fx1+fx2)
                      endif
-                     fin(a)=0.5d0*(fx1+fx2)
                      if (deltar_isr_restore.and.projected(a).ne.0d0) then
 ! Shape C on X only. Freeze the profile coupling at the upper
 ! endpoint to avoid introducing flavour thresholds in the window.
@@ -623,11 +654,17 @@
                            projected(a)=projected(a)*restoration_profile(res(a),q0,deltar_pt0,alpha,
      $                          parton_pdg_uborn(1:2,jb,is),2d0*sqrt(momenta(0,1,is)*momenta(0,2,is)),deltar_isr_shape)
                         endif
-                        call ordered%restore(t,ends(1),res(a),projected(a),v1,v2,credit,half_diff)
-                        fin(a)=fin(a)+credit
+                        if (average_labels) then
+                           xres(nx)=projected(a)
+                        else
+                           call ordered%restore(t,ends(1),res(a),projected(a),v1,v2,credit,half_diff)
+                           fin(a)=fin(a)+credit
+                        endif
                      endif
                   enddo
                endif
+! With label averaging every recorded row has fin = 0 here: its X
+! weight is deferred to label_average below.
                base=base-sum(fin)
                do a=1,na
                   if (fin(a).eq.0d0) cycle
@@ -649,7 +686,7 @@
 ! If only real lines exist, the failed Born has no empty event.
 ! F already contains those lines. A different summation order in
 ! N_X - F_X can leave a rounding residual with no physical carrier.
-         if (is.eq.0.and.all(itype(1:icontr).eq.1)) base=0d0
+         if (.not.average_labels.and.is.eq.0.and.all(itype(1:icontr).eq.1)) base=0d0
 ! Shared folding, rho = deltar_shared. For each coloured leg l split the
 ! S part u = R - C - F of N_X - F_X with a = g_l/(g_l+rho). In the
 ! projected Born A_L of list L, replace the X estimate of int a u by
@@ -676,21 +713,46 @@
                   else
                      lst=merge(1,2,f-naux.le.ends(1))
                      shared(lst)=shared(lst)+deposit*balance*u/gl
+                     if (average_labels) sig(f-naux)=sig(f-naux)+deposit*balance*u/gl
                   endif
                enddo
             enddo
             if (.not.(ieee_is_finite(shift).and.all(ieee_is_finite(shared))))
      $         error stop 'DeltaR: invalid shared folding'
 ! List 1 sees shift + shared(2) and list 2 shift + shared(1).
-            base=base+shift+0.5d0*(shared(1)+shared(2))
-            half_diff=half_diff+0.5d0*(shared(2)-shared(1))
+! Label averaging adds sum(sig)/2 itself, through w0 and radiative.
+            if (average_labels) then
+               base=base+shift
+            else
+               base=base+shift+0.5d0*(shared(1)+shared(2))
+               half_diff=half_diff+0.5d0*(shared(2)-shared(1))
+            endif
             moved=moved+shift+0.5d0*(shared(1)+shared(2))
             first_norms(19)=first_norms(19)+0.5d0*sum(abs(shift+shared))
          endif
-         call combine_first(born(ib),base,ends,t,hazard,strength,radiative,w0,h,empty,debit,
-     $                      half_diff,deltar_screen,neg_survival,ordered)
-         if (deltar_ordered.or.deltar_isr_restore)
-     $      first_norms(21)=first_norms(21)+0.5d0*sum(empty)*ordered%no_emission
+         if (average_labels) then
+! Here base = nlo(ib) + shift (X rows deferred). Ends are irrelevant:
+! the union in fold order fixes the compete tie rule.
+            call label_average(born(ib),base,t,hazard,strength,sig,xcut(:nx),xraw(:nx),xres(:nx),
+     $           radiative,w0,xfin(:nx),e0,h,empty_debit)
+            first_norms(21)=first_norms(21)+empty_debit
+            empty=e0
+            neg_survival=0d0
+            if (is.eq.0.and.all(itype(1:icontr).eq.1)) w0=0d0
+            do idx=1,nx
+               if (xfin(idx).eq.0d0) cycle
+               i=leader(sec(xa(idx)),xf(idx))
+               if (i.eq.0) error stop 'DeltaR: missing real carrier in complement'
+               unwgt(row(xa(idx)),i)=xfin(idx)
+            enddo
+            first_norms(5)=first_norms(5)+sum(xfin(:nx))
+            first_norms(6)=first_norms(6)+sum(abs(xfin(:nx)))
+         else
+            call combine_first(born(ib),base,ends,t,hazard,strength,radiative,w0,h,empty,debit,
+     $                         half_diff,deltar_screen,neg_survival,ordered)
+            if (deltar_ordered.or.deltar_isr_restore)
+     $         first_norms(21)=first_norms(21)+0.5d0*sum(empty)*ordered%no_emission
+         endif
          first_norms(16)=first_norms(16)+neg_survival
          first_norms(17)=first_norms(17)+0.5d0*sum(abs(empty))*abs(born(ib))
          if (w0.ne.0d0) then
@@ -714,6 +776,7 @@
          first_norms(13)=first_norms(13)+0.5d0*sum(empty)*born(ib)
          first_norms(14)=first_norms(14)+0.5d0*sum(h)
          deallocate(unavailable,projected)
+         if (average_labels) deallocate(xa,xf,xcut,xraw,xres,xfin,sig)
          deallocate(sec,row,r,m,res,fac,k,y,fin,radiative,hazard,strength,t,h)
       enddo
       do i=1,icontr

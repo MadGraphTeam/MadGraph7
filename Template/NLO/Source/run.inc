@@ -219,6 +219,12 @@ c a shifted rank-one lattice instead of the 4 x 4 x 2 product.
 c Needs folding 4 4 2, MCSFoldCopies=1 and 32 grid intervals.
       logical                   deltar_lattice
       common /c_deltar_lattice/ deltar_lattice
+c Average the event weights analytically over independent fair
+c assignments of the pooled Poisson sites to the two lists. Keeps the
+c mean, reduces label fluctuations. Needs deltar_screen=1,
+c deltar_sudakov_remnant and not deltar_ordered.
+      logical                   deltar_label_average
+      common /c_deltar_label_average/ deltar_label_average
 
 c Born spreading of the Born contribution in S events
       logical                 born_spreading
