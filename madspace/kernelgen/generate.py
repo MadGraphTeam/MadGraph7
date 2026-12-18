@@ -380,6 +380,13 @@ def _gpu_functions(trace, fname, accumulate, lines):
     return "{" + ", ".join(launches) + "}"
 
 
+# clang's HIP device pass also emits constant-initialized namespace-scope const
+# variables; the launch tables point to host-only launch functions, which the device
+# link cannot resolve. They are only read on the host.
+_HOST_ONLY_BEGIN = "#ifndef __HIP_DEVICE_COMPILE__\n"
+_HOST_ONLY_END = "\n#endif"
+
+
 def write_gpu(commands, out_dir, extra_backward=True, ext="cu"):
     """The GPU kernels with their launch tables: the forward kernels in
     kernelgen_gpu.<ext> and the backward kernels in kernelgen_gpu_backward.<ext>
@@ -412,8 +419,9 @@ def write_gpu(commands, out_dir, extra_backward=True, ext="cu"):
         types = [t for _, t in kdef.inputs + kdef.outputs]
         ranks = _ranks(f"{name}_ranks", types, lines)
         lines.append(
-            f"const KgSpec {name}_spec{{{len(kdef.inputs)}, "
+            _HOST_ONLY_BEGIN + f"const KgSpec {name}_spec{{{len(kdef.inputs)}, "
             f"{len(kdef.outputs)}, {name}_single, {ranks}, {launch}}};"
+            + _HOST_ONLY_END
         )
         lines.append("")
         if not builds_backward(commands[name], extra_backward):
@@ -432,9 +440,10 @@ def write_gpu(commands, out_dir, extra_backward=True, ext="cu"):
         )
         ranks = _ranks(f"{fn}_ranks", types, lines)
         lines.append(
-            f"const KgBackwardSpec {fn}_spec{{{len(kdef.inputs)}, "
+            _HOST_ONLY_BEGIN
+            + f"const KgBackwardSpec {fn}_spec{{{len(kdef.inputs)}, "
             f"{len(kdef.outputs)}, {len(in_stored)}, {len(out_stored)}, {ins}, "
-            f"{outs}, {name}_single, {ranks}, {launch}}};"
+            f"{outs}, {name}_single, {ranks}, {launch}}};" + _HOST_ONLY_END
         )
         lines.append("")
     out_dir = Path(out_dir)
