@@ -22,7 +22,9 @@ What is kept in the output:
   - P*/HelRecyclingFilter.json: the filter the build in that directory is
     for, and the cards it was measured at (so that a launch at the same cards
     measures nothing, and one whose filter comes out the same rewrites and
-    recompiles nothing);
+    recompiles nothing), or `oversize` when the recycled block is over
+    --hel_recycling_max whatever the filter (oversize()), so that no launch
+    builds a probe for it;
   - P*/HelRecyclingTag.mk: the tag a build for another filter than the
     output's own carries in its library name (see below);
   - SubProcesses/hrprobe/: the probe driver (check_sa) an mg7 output does
@@ -332,6 +334,27 @@ def remove_recycled(pdir):
         os.remove(path)
 
 
+def oversize(pdir, recipe, log=None):
+    """Whether the recycled block of `recipe` is over --hel_recycling_max at
+    any filter a probe would find (hr_statements_before_probe): then the probe,
+    a build as long as the plain one, is not made."""
+    limit = recipe['max_stmts']
+    if limit <= 0:
+        return False
+    from madmatrix.model_handling import OneProcessExporterMadMatrix
+    nstmt, nrows = OneProcessExporterMadMatrix.hr_statements_before_probe(recipe)
+    if nstmt <= limit:
+        return False
+    log = log or logger
+    (log.warning if recipe.get('explicit', True) else log.info)(
+        'hel_recycling: %s is written WITHOUT recycling, no probe built: its '
+        'recycled block is %d statements at %d of its %d helicity rows already, '
+        'more than --hel_recycling_max=%d. Pass --hel_recycling_max=0 to build it anyway.',
+        os.path.basename(os.path.normpath(pdir)), nstmt, nrows,
+        len(recipe['helicities']), limit)
+    return True
+
+
 def write_build(pdir, recipe, good, zeros):
     """Write the recycled build of `pdir` for the filter (good, zeros), or the
     plain code when good is None or the build is declined for its size.
@@ -396,7 +419,8 @@ def measure_at_output(root, exporters, card):
         recipe = exporter.write_hr_recipe()
         state = {'cards': key, 'recycled': False}
         try:
-            good, zeros = tree.measure(pdir, [card])
+            good, zeros = (None, None) if oversize(pdir, recipe) else \
+                tree.measure(pdir, [card])
             nrows = write_build(pdir, recipe, good, zeros)
             if nrows is not None:
                 state.update(recycled=True, good_hels=good, zero_perhel=zeros)
@@ -423,10 +447,13 @@ def defer_at_output(root, exporters):
     ProbeTree(root).reset()
     for exporter in exporters:
         pdir = exporter.path
-        exporter.write_hr_recipe()
+        recipe = exporter.write_hr_recipe()
         remove_recycled(pdir)
-        write_state(pdir, {'cards': None, 'recycled': False,
-                           'output': {'recycled': False}})
+        state = {'cards': None, 'recycled': False, 'output': {'recycled': False}}
+        # the cap is fixed at output: no launch needs a probe to be told so
+        if oversize(pdir, recipe):
+            state['oversize'] = True
+        write_state(pdir, state)
 
 
 def carry_gpu_libraries(root, old_me_path, new_me_path):
@@ -484,7 +511,7 @@ def update(root, cards, pdirs, nb_core=None, subprocesses_json=None, log=None):
             continue
         name = os.path.basename(os.path.normpath(pdir))
         good, zeros = None, None
-        if cards is None:
+        if cards is None or state.get('oversize'):
             pass
         elif not tree.available():
             log.warning('hel_recycling: %s cannot be measured at these parameters '
