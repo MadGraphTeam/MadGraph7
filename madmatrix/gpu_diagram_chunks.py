@@ -15,6 +15,15 @@ one translation unit each (DiagramChunk_<k>.cc), which build in parallel and
 are linked into the one kernel with -rdc. The kernel passes its locals to them
 by pointer (DiagramState, DiagramChunks.h), so nothing is computed twice.
 
+Through those pointers every color-flow update would be a load and a store, and
+every wavefunction read a load of its pointer first, none of which the compiler
+keeps in registers across the calls: 3x slower than inlined on g g > t t~ g g g.
+A chunk instead adds into locals of its own the jamps it updates, once into the
+kernel's at its end, and takes the wavefunction slots it touches from the
+kernel's arrays (chunkWf, DiagramChunk.h), handing back the flavour index of
+those it writes. Only what the chunk touches: all of the jamps and slots in
+each chunk spill.
+
 What cicc takes for a function grows with its longest run of code with no
 branch in between more than with its size, hence the two limits (STRAIGHT).
 Measured with CUDA 12.8 on an H100 (sm_90, FPTYPE=v, make -j8): g g > g g g g g
@@ -58,6 +67,8 @@ BRANCH = re.compile(r'\bif\s*\(')
 # --hel_recycling GPU zero guards: true unless HelZeroAmps.inc, written only
 # under HR_GPU_MAX_CALLS calls, far below any cut subprocess: never a branch here
 HR_GUARD = re.compile(r'\bif\s*\(\s*MG_HR_(?:WF|AMP)\s*\(\s*\d+\s*\)\s*\)\s*')
+SLOT = re.compile(r'\baloha_obj\[(\d+)\]')
+COLOR = re.compile(r'\bjamp_sv\[(\d+)\]')
 
 # Every local of calculate_jamps that diagram calls may read: the member of
 # DiagramState that carries it ('{}' the name), and whether the kernel passes
@@ -196,7 +207,24 @@ def state_names(chunks):
     for chunk in chunks:
         for line in chunk:
             used.update(IDENTIFIER.findall(line.split('//')[0]))
+    if 'aloha_obj' in used:
+        used.update(('pvec_sv', 'w_sv'))  # chunkWf
     return [name for name in STATE if name in used]
+
+
+def chunk_locals(chunk):
+    """(slots, written, colors) of a chunk: the wavefunction slots it reads or
+    writes, those a call writes (the last slot of a call that makes no
+    amplitude), and the jamps it updates."""
+    code = [line.split('//')[0] for line in chunk]
+    for pattern, name in ((SLOT, 'aloha_obj'), (COLOR, 'jamp_sv')):
+        every = sum(len(re.findall(r'\b%s\b' % name, line)) for line in code)
+        if every != sum(len(pattern.findall(line)) for line in code):
+            raise ValueError('%s not indexed by a constant in EvaluateDiagrams.inc' % name)
+    slots = sorted({int(slot) for line in code for slot in SLOT.findall(line)})
+    written = sorted({int(SLOT.findall(line)[-1]) for line in code if SLOT.search(line) and 'amp_fp' not in line})
+    colors = sorted({int(color) for line in code for color in COLOR.findall(line)})
+    return slots, written, colors
 
 
 def header_text(names, nchunk):
@@ -222,17 +250,29 @@ def calls_text(preamble, names, nchunk):
 
 
 def unit_text(k, names, chunk):
-    binds = '\n'.join('    [[maybe_unused]] %s = %sstate.%s;'
-                      % ('auto& ' + name if STATE[name][1] else 'const auto ' + name,
-                         '*' if STATE[name][1] else '', name)
-                      for name in names)
+    slots, written, colors = chunk_locals(chunk)
+    slot_of = {slot: i for i, slot in enumerate(slots)}
+    color_of = {color: i for i, color in enumerate(colors)}
+    body = [COLOR.sub(lambda m: 'jamp_sv[%d]' % color_of[int(m.group(1))],
+                      SLOT.sub(lambda m: 'aloha_obj[%d]' % slot_of[int(m.group(1))], line))
+            for line in chunk]
+    binds = ['    [[maybe_unused]] %s = %sstate.%s;'
+             % ('auto& ' + name if STATE[name][1] else 'const auto ' + name, '*' if STATE[name][1] else '', name)
+             for name in names if name not in ('aloha_obj', 'jamp_sv')]
+    if slots:
+        binds.append('    ALOHAOBJ aloha_obj[%d];' % len(slots))
+        binds += ['    aloha_obj[%d] = chunkWf( state, %d );' % (i, slot) for i, slot in enumerate(slots)]
+    if colors:
+        binds.append('    cxtype_amp_sv jamp_sv[%d] = {};' % len(colors))
+    ends = ['    state.jamp_sv[%d] += jamp_sv[%d];' % (color, i) for i, color in enumerate(colors)]
+    ends += ['    state.aloha_obj[%d].flv_index = aloha_obj[%d].flv_index;' % (slot, slot_of[slot]) for slot in written]
     return ('// Diagram chunk %d of calculate_jamps (see DiagramChunks.h)\n\n'
             '#include "DiagramChunk.h"\n\n'
             'namespace madmatrix\n{\n'
             '  __device__ __noinline__ void\n'
             '  evaluate_diagrams_%d( const DiagramState& state )\n  {\n'
-            '    MADMATRIX_DIAGRAM_ACCESS_TYPES\n%s\n%s\n  }\n}\n'
-            % (k, k, binds, '\n'.join(chunk)))
+            '    MADMATRIX_DIAGRAM_ACCESS_TYPES\n%s\n%s\n%s\n  }\n}\n'
+            % (k, k, '\n'.join(binds), '\n'.join(body), '\n'.join(ends)))
 
 
 def remove(path):

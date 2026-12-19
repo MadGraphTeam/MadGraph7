@@ -42,6 +42,18 @@ namespace madmatrix
 {
   using Parameters_dependentCouplings::ndcoup;
   using Parameters_independentCouplings::nicoup;
+
+  // Wavefunction slot s from the kernel's arrays, not its aloha_obj: the compiler then knows where it lives.
+  template<typename State>
+  __device__ __forceinline__ ALOHAOBJ
+  chunkWf( const State& state, int s )
+  {
+    auto pvec = state.pvec_sv;
+    auto w = state.w_sv;
+    __builtin_assume( __isLocal( pvec ) );
+    __builtin_assume( __isLocal( w ) );
+    return ALOHAOBJ{ pvec[s], w[s], state.aloha_obj[s].flv_index };
+  }
 }
 
 #endif // DIAGRAMCHUNK_H
