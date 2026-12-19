@@ -381,9 +381,10 @@ class ShowerCard(banner.RunCard):
                 newlines.append('%s%s%s=%s%s %s' % (s1,key,s2,s3,value,comment))
             else:
                 newlines.append(line)
-                
-            for key in to_write:
-                newlines.append(' %s = %s #%s' % (key,self[key],self.comments[key]))
+
+        # parameters set by the user but absent from the card: append once
+        for key in to_write:
+            newlines.append(' %s = %s #%s' % (key,self[key],self.comments[key]))
 
         self.text = '\n'.join(newlines) + '\n'
         if isinstance(output_file, str):

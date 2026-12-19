@@ -46,7 +46,7 @@ struct UmamiFunctions {
  * Loaded UMAMI shared library for one matrix element.
  *
  * UMAMI (Unified MAtrix eleMent Interface) is madspace's uniform way of
- * calling matrix-element code, currently the cudacpp plugin [1]; see @ref
+ * calling matrix-element code, currently the madmatrix backend [1]; see @ref
  * MatrixElement for the compute-graph function built on top of it. A
  * `MatrixElementApi` dynamically loads the library, resolves its exported
  * UMAMI entry points, and exposes the metadata queries and the raw @ref call.
@@ -89,6 +89,15 @@ public:
     std::size_t diagram_count() const {
         int count;
         check_umami_status(_functions.get_meta(UMAMI_META_DIAGRAM_COUNT, &count));
+        return count;
+    }
+    /// Number of local squared coupling orders.
+    std::size_t squared_order_count() const {
+        int count;
+        check_umami_status(_functions.get_meta(UMAMI_META_SQUARED_ORDER_COUNT, &count));
+        if (count <= 0) {
+            throw_error("matrix element reported an invalid squared order count");
+        }
         return count;
     }
     /// Number of helicity configurations.

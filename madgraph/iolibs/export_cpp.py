@@ -199,8 +199,8 @@ class UFOModelConverterCPP(object):
             # these are the only ones settable by name at runtime (e.g. via
             # the UMAMI set_parameter interface). NB: this list is consumed
             # only by write_set_parameters() below, not by param.expr itself,
-            # since other UFOModelConverterCPP subclasses (e.g. the MadMatrix/
-            # cudacpp backend) read param.expr directly for purposes (like
+            # since other UFOModelConverterCPP subclasses (e.g. the MadMatrix
+            # backend) read param.expr directly for purposes (like
             # generating hardcoded/constexpr parameter mirrors) that require
             # it to remain a single plain assignment.
             self.params_ext_names.append(param.name)
@@ -490,8 +490,6 @@ class UFOModelConverterCPP(object):
           * a coupling whose table cannot hold its keys (several keys
             needing one slot, see FLV_Coupling.get_shared_partner_slot). The
             Fortran output refuses it too.
-
-        See docs/mg7_merged_flavor_mssm_design.md.
         """
         for coupl in params:
             for key in coupl.flavors:
@@ -502,8 +500,7 @@ class UFOModelConverterCPP(object):
                     "merged-flavor C++ output (mg7/standalone) does not yet "
                     "support this process: flavor coupling %s connects %d "
                     "merged-flavor legs; only one or two are supported. Use "
-                    "'output madevent' or 'output standalone_fortran' for this process. "
-                    "See docs/mg7_merged_flavor_mssm_design.md for details."
+                    "'output madevent' or 'output standalone_fortran' for this process."
                     % (coupl.name, nb_merged))
             coupl.assert_table_representable()
 
@@ -713,7 +710,7 @@ class UFOModelConverterGPU(UFOModelConverterCPP):
     def write_process_h_file(self, writer):
         
         replace_dict = UFOModelConverterCPP.write_process_h_file(self, None)
-        replace_dict['include_for_complex'] = '#include "mgOnGpuTypes.h"'
+        replace_dict['include_for_complex'] = '#include "MadMatrixCxtypes.h"'
         if writer:
             file = self.read_template_file(self.process_template_h) % replace_dict
             # Write the file
@@ -3277,6 +3274,8 @@ class ProcessExporterMG7(ProcessExporterCPP):
         # The dressed-lepton densities beam.lepton_density selects from. Also
         # reads self.proc_characteristic, so it comes after the call above.
         self.copy_lepton_densities()
+        # and the gamma-UPC sources beam.upc_flux tabulates its luminosity with
+        self.copy_gamma_upc()
 
         self.write_me5_configuration()
 
@@ -3458,6 +3457,38 @@ class ProcessExporterMG7(ProcessExporterCPP):
             logger.warning('could not ship the dressed-lepton densities: %s',
                            error)
 
+    def copy_gamma_upc(self):
+        """Ship Source/PDF/gammaUPC (and the pdf.inc it includes), but only
+        when both beams can give a photon.
+
+        A run with beam.upc_flux compiles it the first time it is needed and
+        tabulates the two-photon luminosity with
+        gammaUPC/upc_luminosity_table.f (template_files/mg7 has no Fortran
+        otherwise); the table is cached next to the sources for the next run,
+        and a gridpack carries it in its saved globals, without Source/.
+        """
+        pc = self.proc_characteristic
+        try:
+            if pc['ninitial'] != 2:
+                return
+            if 22 not in pc['pdg_initial1'] or 22 not in pc['pdg_initial2']:
+                return
+        except (KeyError, TypeError):
+            return
+        pdf_dir = pjoin(MG5DIR, 'Template', 'Common', 'Source', 'PDF')
+        source = pjoin(pdf_dir, 'gammaUPC')
+        target = pjoin(self.dir_path, 'Source', 'PDF', 'gammaUPC')
+        if not os.path.isdir(source) or os.path.exists(target):
+            return
+        try:
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            shutil.copytree(source, target, ignore=shutil.ignore_patterns(
+                '*.o', '*.mod', '*.a', 'test', 'upc_luminosity_table',
+                'upc_luminosity_table.compiler', 'tables'))
+            shutil.copy(pjoin(pdf_dir, 'pdf.inc'), pjoin(self.dir_path, 'Source', 'PDF'))
+        except Exception as error:
+            logger.warning('could not ship the gamma-UPC sources: %s', error)
+
     def create_run_card(self, matrix_elements, history):
         """Write Cards/run_card.toml from the run_card.toml template via
         banner.RunCardMG7, applying process-dependent defaults."""
@@ -3489,8 +3520,12 @@ class ProcessExporterMG7(ProcessExporterCPP):
             processes = [list(procs) + (self.folded_crossed_processes(mes[i])
                                         if i < len(mes) else [])
                          for i, procs in enumerate(processes)]
+            # before the site/user defaults, read last there
+            self.default_precision_for_unitary_braces(run_card, processes)
             run_card.create_default_for_process(self.proc_characteristic,
                                                 history, processes)
+            if amplicol_procs:
+                run_card.show_group('amplicol')
             # persist the model so the runtime can reload it: to compute the
             # widths set to 'auto' in the param_card (and recompute them at
             # each scan point) and to reset the parameters the model derives
@@ -3507,6 +3542,33 @@ class ProcessExporterMG7(ProcessExporterCPP):
         # can offer "set <param> default" (mirrors run_card_default.dat at LO).
         run_card.write(pjoin(self.dir_path, 'Cards', 'run_card_default.toml'),
                        template=template)
+
+    @staticmethod
+    def default_precision_for_unitary_braces(run_card, processes):
+        """color32 instead of denom64 for a polarised propagator kept in the
+        unitary gauge (helas_objects.unitary_brace), where FPTYPE=v is 1e-2
+        off for w+{0} (issue #603), or for any polarised massive vector
+        propagator of a process not generated in the FD gauge ('set gauge
+        unitary', '--gauge=unitary', 'set auto_gauge False', a model without
+        Goldstones)."""
+
+        session = 'FD' if aloha.unitary_gauge == 3 else 'unitary'
+
+        def unitary_polarised(proc):
+            if helas_objects.keeps_unitary_gauge(proc):
+                return True
+            return proc.get_gauge(session) != 'FD' and any(
+                particle.get('mass').lower() != 'zero' for particle, _ in
+                helas_objects.polarised_vector_propagators(proc))
+
+        if not any(unitary_polarised(proc)
+                   for procs in processes for proc in procs):
+            return
+        run_card['run']['precision'] = 'color32'
+        logger.info('A polarised massive vector propagator outside the FD gauge '
+                    '(or a brace without FD form: {G}, {H}, {Q}, {W}) is in the '
+                    'unitary gauge, where denom64 is not precise enough: the '
+                    'run_card precision defaults to color32.')
 
     @staticmethod
     def me_list(matrix_elements):

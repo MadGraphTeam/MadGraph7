@@ -78,6 +78,27 @@ class TestRunningHelasParameters(unittest.TestCase):
         self.assertEqual(MadMatrixALOHAWriter.dependent_params, ())
         self.assertEqual(MadMatrixALOHAWriter.propagator_parameters, {})
 
+    def test_squared_pole_custom_denominator(self):
+        """A width-corrected propagator (SMEFTsim T1, W1, Z1) has the squared
+        pole (P^2 - M^2 + i M W)^2, an FCT, as denominator. It is expanded at
+        denominator precision and cast down: coupling and division at vertex
+        precision, as in madmatrix::denom."""
+        from aloha.create_aloha import AbstractALOHAModel
+        from madmatrix.model_handling import MadMatrixALOHAWriter
+        aloha_model = AbstractALOHAModel.from_model(self.model, explicit_combine=True)
+        aloha_model.compute_subset([(('FFV2',), ['PZsq'], 3)])
+        text = '\n'.join(routine.write(output_dir=None, mode='no_include',
+                        language=MadMatrixALOHAWriter)[1]
+                         for routine in aloha_model.values())
+        found = re.search(
+            r'const cxtype_amp_sv denom = static_cast<fptype_amp>\( Ccoeff \) \* COUP'
+            r' / static_cast<cxtype_amp_sv>\( (.*) \);', text)
+        self.assertTrue(found)
+        denominator = found.group(1)
+        for piece in ('cxpow(', 'dP3[0] * dP3[0]', 'dM3', 'dW3'):
+            self.assertIn(piece, denominator)
+        self.assertIsNone(re.search(r'\b(?:FCT\d+|TMP\d+|cI|M3|W3)\b', denominator))
+
     def test_fixed_vertex_coupling_with_running_propagator(self):
         import copy
         from madgraph.core import base_objects, diagram_generation, helas_objects
@@ -339,7 +360,8 @@ class TestMomentaInDenomPrecision(unittest.TestCase):
         self.assertEqual(select('(TMP9 * TMP10)', tag=['L']), set())
 
     def test_custom_denominator(self):
-        """The axial gauge denominator (P.PBar) P^2 uses the double TMPs; a
+        """A custom denominator made of momenta only TMPs (the q^2 of the axial
+        gauge propagator, or a product of such TMPs) uses the double TMPs; a
         denominator with anything else keeps the amplitude precision ones."""
         writer = self.writer
         writer.pure_momentum_tmps = set(['TMP9', 'TMP10'])
@@ -481,7 +503,7 @@ class TestPropagatorDenominators(unittest.TestCase):
         for name in ('FFV2_3', 'FFV1P0_3'):
             body = routines[name]
             self.assertIn('const cxtype_amp_sv denom = '
-                          'madmatrix::denom( Ccoeff, COUP, dP3, M3, W3 );', body, name)
+                          'madmatrix::denom( Ccoeff, COUP, dP3, dM3, dW3 );', body, name)
             self.assertIn('wV3[0] = denom * ', body, name)
             for old in ('cxtype_denom_sv denom', 'cId',
                         'static_cast<cxtype_amp_sv>(denom)'):
@@ -494,9 +516,9 @@ class TestPropagatorDenominators(unittest.TestCase):
         routines = self.routines([(('FFV2',), [], 3), (('FFV2', 'FFV4'), [], 3)],
                                  t_channel_width=False)
         self.assertIn('const cxtype_amp_sv denom = madmatrix::denom_timelike'
-                      '( Ccoeff, COUP, dP3, M3, W3 );', routines['FFV2_3'])
+                      '( Ccoeff, COUP, dP3, dM3, dW3 );', routines['FFV2_3'])
         self.assertIn('const cxtype_amp_sv denom = madmatrix::denom_timelike'
-                      '( dP3, M3, W3 );', routines['FFV2_4_3'])
+                      '( dP3, dM3, dW3 );', routines['FFV2_4_3'])
         for body in routines.values():
             self.assertNotIn('madmatrix::denom(', body)
 
@@ -507,13 +529,13 @@ class TestPropagatorDenominators(unittest.TestCase):
         routines = self.routines([(('FFV2', 'FFV4'), [], 3),
                                   (('FFV2', 'FFV4'), [], 1)])
         body = routines['FFV2_4_3']
-        self.assertIn('const cxtype_amp_sv denom = madmatrix::denom( dP3, M3, W3 );', body)
+        self.assertIn('const cxtype_amp_sv denom = madmatrix::denom( dP3, dM3, dW3 );', body)
         self.assertIn('Ccoeff1 * static_cast<cxtype_amp_sv>( COUP1 )', body)
         self.assertIn('Ccoeff2 * static_cast<cxtype_amp_sv>( COUP2 )', body)
-        self.assertIn('const cxtype_amp_sv denom = madmatrix::denom( dP1, M1, W1 );',
+        self.assertIn('const cxtype_amp_sv denom = madmatrix::denom( dP1, dM1, dW1 );',
                       routines['FFV2_4_1'])
         # the two structures alone keep their coupling in the propagator
-        self.assertIn('madmatrix::denom( Ccoeff, COUP, dP3, M3, W3 )', routines['FFV2_3'])
+        self.assertIn('madmatrix::denom( Ccoeff, COUP, dP3, dM3, dW3 )', routines['FFV2_3'])
 
     def test_complex_mass_scheme(self):
         """The mass is a cxtype that carries the width: madmatrix::denom gets it
@@ -536,22 +558,29 @@ class TestPropagatorDenominators(unittest.TestCase):
         self.assertNotIn('fptype_amp OM3', body)
 
     def test_axial_gauge_custom_denominator(self):
-        """In axial gauge a massless vector has the custom denominator
-        (P.PBar) P^2: it does not go through madmatrix::denom, and it is
-        divided in denominator precision, on TMPs built from the double
-        momenta."""
+        """In axial gauge a massless vector has the custom propagator
+        [-g + q n' + n' q] / q^2, n' = n/(n.q) (1PS): its denominator q^2 does
+        not go through madmatrix::denom. It is a TMP built from the double
+        momenta, cast down: coupling and division at vertex precision. n' is built lane by
+        lane from the momentum, before any use."""
         routines = self.routines([(('VVV1',), ['P0'], 1), (('FFV1',), ['P0'], 3)],
                                  gauge=2)
-        for name in ('VVV1P0_1', 'FFV1P0_3'):
+        for name, leg in (('VVV1P0_1', 1), ('FFV1P0_3', 3)):
             body = routines[name]
             self.assertNotIn('madmatrix::denom', body, name)
             found = re.search(
-                r'const cxtype_amp_sv denom = static_cast<cxtype_amp_sv>\( '
-                r'static_cast<fptype_denom>\(Ccoeff\) \* static_cast<cxtype_denom_sv>\(COUP\)'
-                r' / \( (dTMP\d+) \* (dTMP\d+) \) \);', body)
+                r'const cxtype_amp_sv denom = static_cast<fptype_amp>\( Ccoeff \) \* COUP'
+                r' / fpamp_of_mom\( (dTMP\d+) \);', body)
             self.assertTrue(found, name)
             for tmp in found.groups():
                 self.assertIn('const fptype_denom_sv %s = ' % tmp, body, name)
+            # the reference vector: declared, built with fpternary (no branch
+            # on a SIMD vector), then used
+            declared = body.index('fptype_amp_sv PSN%d[4];' % leg)
+            self.assertIn('PSN%d[3] = fpternary( psnQ > 0.f, -P%d[3] / psnQsafe, -PSN%d[0] );'
+                          % (leg, leg, leg), body, name)
+            self.assertLess(declared, body.index('* PSN%d[' % leg), name)
+            self.assertNotIn('PBar', body, name)
 
     def test_polarised_propagator_denominator(self):
         """The polarised propagators of a massive vector ('w+{0}', 'w+{T}',
@@ -559,8 +588,9 @@ class TestPropagatorDenominators(unittest.TestCase):
         carry a custom denominator with the pole q^2 - M^2 + i M Gamma. It is
         written by write_obj like every other expression (cI, one), not by
         str(), which printed the Python literal '(-0+1j)' and did not
-        compile; with the mass and the width in it, it is not moved to
-        denominator precision."""
+        compile. Like the standard pole, it is evaluated in denominator
+        precision, from the momenta, dM and dW, and cast down before the
+        division."""
         routines = self.routines([(('FFV2',), ['P1L'], 3),
                                   (('FFV2',), ['P1T'], 3),
                                   (('FFV2',), ['P1A'], 3)])
@@ -569,14 +599,21 @@ class TestPropagatorDenominators(unittest.TestCase):
             self.assertNotIn('1j', body, name)
             self.assertNotIn('madmatrix::denom', body, name)
             found = re.search(
-                r'const cxtype_amp_sv denom = static_cast<cxtype_amp_sv>\( '
-                r'static_cast<fptype_denom>\(Ccoeff\) \* static_cast<cxtype_denom_sv>\(COUP\)'
-                r' / \( (.*) \) \);', body)
+                r'const cxtype_amp_sv denom = static_cast<fptype_amp>\( Ccoeff \) \* COUP'
+                r' / static_cast<cxtype_amp_sv>\( (.*) \);', body)
             self.assertTrue(found, name)
             denominator = found.group(1)
-            for piece in ('cI', 'M3', 'W3'):
+            for piece in ('cxsmpl<fptype_denom>(0., 1.)', 'dP3[0]', 'dM3', 'dW3'):
                 self.assertIn(piece, denominator, name)
-            self.assertNotIn('dTMP', denominator, name)
+            self.assertIsNone(re.search(r'\b(?:TMP\d+|M3|W3)\b', denominator), name)
+
+    def test_unitary_polarised_momentum_tmps(self):
+        """Unitary gauge: the momenta-only temporaries of a polarised
+        propagator ({A} reads q^2-M^2) come from the FP64 momenta."""
+        body = self.routines([(('FFV2',), ['P1A'], 3)])['FFV2P1A_3']
+        found = re.search(r'const fptype_denom_sv (dTMP\d+) = \( dP3\[0\] \* dP3\[0\]', body)
+        self.assertTrue(found)
+        self.assertIn('= fpamp_of_mom( %s );' % found.group(1), body)
 
     def test_fd_polarised_propagator(self):
         """FD gauge: a polarised propagator ('w+{0}' decayed further) is the
@@ -618,6 +655,10 @@ class TestPropagatorDenominators(unittest.TestCase):
         # only the temporaries a piece reads are written
         for name in ('FFV2P1T_3', 'FFV2P1TR_3', 'FFV2P1TL_3'):
             self.assertNotIn('FDNW', routines[name], name)
+        # M^2-q^2 from the FP64 momenta and mass: FP32 cancels near the pole
+        for name in ('FFV2P1A_3', 'FFV2P1S_3', 'FFV2P1LS_3'):
+            self.assertIn('FDM2Q2 = fpamp_of_mom( dM3 * dM3 - ( dP3[0] * dP3[0]', routines[name], name)
+            self.assertNotIn('FDQ2', routines[name], name)
         for name in ('FFV2P1T_3', 'FFV2P1A_3', 'FFV2P1S_3'):
             self.assertNotIn('FDI', routines[name], name)
         # the unpolarised routine keeps its axis as it is
@@ -664,7 +705,7 @@ class TestNoHardcodedParameters(unittest.TestCase):
     def test_templates(self):
         import os
         from madgraph import MG5DIR
-        removed = ('MGONGPU_HARDCODE_PARAM', 'HRDCOD', 'Parameters::current', '%(hardcoded')
+        removed = ('MADMATRIX_HARDCODE_PARAM', 'HRDCOD', 'Parameters::current', '%(hardcoded')
         for root in ('madgraph/iolibs/template_files/madmatrix', 'aloha/template_files/madmatrix'):
             for dirpath, _, filenames in os.walk(os.path.join(MG5DIR, root)):
                 for filename in filenames:

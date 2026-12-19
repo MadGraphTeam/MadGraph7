@@ -3255,7 +3255,12 @@ class HwUList(histograms_PhysicsObjectList):
                     continue
                 start = re.match(r'<histogram\s+name="([^"]*)"(?:\s+unit="([^"]*)")?', line)
                 if start:
-                    current = '%s %s' % (start.group(1), start.group(2) or '')
+                    djr = re.match(r'log10d(\d)(\d)$', start.group(1))
+                    if djr:
+                        # the jet rate d_{n -> n+1} in GeV
+                        current = 'log10(d%s%s/GeV)' % djr.groups()
+                    else:
+                        current = '%s %s' % (start.group(1), start.group(2) or '')
                     rows = []
                 elif line.startswith('</histogram'):
                     close()
@@ -3266,6 +3271,31 @@ class HwUList(histograms_PhysicsObjectList):
                         rows.append([float(c) for c in columns[:3]])
         histos = samples if len(samples) else totals
         return histos if len(histos) else None
+
+    def add_matching(self, other):
+        """Add the histograms of `other`, one more job of a split shower, to
+        the ones of this list with the same title and jet sample, in place.
+
+        main164 writes the histograms of a jet sample only once it has kept an
+        event of it, so a job with few events can lack the last sample, or one
+        in the middle: the lists need not hold the same histograms, and adding
+        them by position runs past the end of the shorter one or adds up two
+        different samples.  A histogram this list lacks is taken as it is, and
+        the result stays ordered by jet sample, then title."""
+
+        def key(histo):
+            return (getattr(histo, 'jetsample', -1), histo.title)
+
+        position = dict((key(histo), i) for i, histo in enumerate(self))
+        for histo in other:
+            i = position.get(key(histo))
+            if i is None:
+                position[key(histo)] = len(self)
+                self.append(histo)
+            else:
+                self[i] = self[i] + histo
+        self.sort(key=key)
+        return self
 
     def parse_histos_from_PY8_XML_stream(self, stream, run_id=None, 
             merging_scale=None, accepted_types_order=[], 
@@ -4232,6 +4262,11 @@ set key invert
                                                 if histo.type == 'AUX']
         main_curves = []
         available_uncertainties = []
+        # no statistical error bars (nor a panel for them) when the
+        # histograms carry none, as main164's differential jet rates
+        statistical = 'statistical' in uncertainties and any(
+            bin.wgts.get('stat_error', 0.0) for histo in histo_group
+            for bin in histo.bins)
         for index, histo in enumerate(main_histograms):
             show_uncertainties = not (
                 index != 0 and hasattr(histo, 'jetsample') and
@@ -4249,7 +4284,7 @@ set key invert
                 'block': first_block+index,
                 'label': cls._get_matplotlib_curve_label(histo, index),
                 'color': colours[index%len(colours)],
-                'statistical': 'statistical' in uncertainties,
+                'statistical': statistical,
                 'uncertainties': curve_uncertainties})
 
         if use_band is None:
@@ -4273,7 +4308,7 @@ set key invert
                 'block': first_block+len(main_histograms)+index,
                 'label': ratio_label,
                 'color': colours[(len(main_histograms)+index)%len(colours)],
-                'statistical': 'statistical' in uncertainties,
+                'statistical': statistical,
                 'uncertainties': cls._get_matplotlib_uncertainties(
                                                     histo, uncertainties)})
 
@@ -4281,15 +4316,17 @@ set key invert
             for uncertainty in curve['uncertainties']:
                 uncertainty['band'] = uncertainty['type'] in selected_bands
 
+        title = histo_group[0].get_HwU_histogram_name(format='human-no_type')
         return {
-            'title': histo_group[0].get_HwU_histogram_name(
-                                                    format='human-no_type'),
+            'title': title,
+            # the observable the bins are in
+            'x_label': title.strip() or 'bin',
             'x_axis_mode': histo_group[0].x_axis_mode,
             'y_axis_mode': histo_group[0].y_axis_mode,
             'main': main_curves,
             'ratios': ratio_curves,
             'relative_uncertainties': bool(available_uncertainties or
-                                           'statistical' in uncertainties)}
+                                           statistical)}
 
     @staticmethod
     def _get_matplotlib_script(output_base_name, plot_specs, auto_open,
@@ -6434,7 +6471,7 @@ def main(pdf_path=None):
                 axis_index += 1
             if plot['ratios']:
                 _draw_ratios(axes[axis_index], plot, blocks)
-            axes[-1].set_xlabel('bin')
+            axes[-1].set_xlabel(plot.get('x_label') or 'bin')
             figure.suptitle(plot['title'])
             figure.tight_layout(rect=(0.0, 0.0, 1.0, 0.96))
             pdf.savefig(figure)

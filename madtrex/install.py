@@ -17,7 +17,10 @@ Steps:
      current environment with --system);
   2. pip install ./Rex (the `pyrex` package) into install/;
   3. pip install this directory (the `madtrex` package) into install/,
-     built against that madspace.
+     built against that madspace;
+  4. pip install the runtime dependencies of pyproject.toml that are not
+     importable yet (numpy) into the current Python environment -- the one
+     MadGraph runs with -- or, when pip may not install there, into install/.
 
 Rebuilds reuse the CMake tree in build/ and are therefore incremental. --clean
 deletes build/ and install/ first.
@@ -74,6 +77,28 @@ def set_build_parallelism(env: dict, jobs: int | None) -> dict:
     env["CMAKE_BUILD_PARALLEL_LEVEL"] = str(jobs)
     print(f"Compiling with {jobs} parallel job(s) (-j to change).")
     return env
+
+
+def ensure_pip() -> None:
+    """Stop with an explanation when this interpreter has no pip.
+
+    Every install mode drives ``python -m pip``, and without pip the only
+    trace would be ``No module named pip`` from deep inside the run (issue
+    #198; madspace/install.py has the same check).
+    """
+    import importlib.util
+
+    if importlib.util.find_spec("pip") is not None:
+        return
+    print(
+        f"\nERROR: pip is not available for {sys.executable}.\n"
+        "MadtRex is installed with pip. If you work in a virtual environment,\n"
+        "activate it before starting MadGraph; otherwise add pip to this\n"
+        "Python, for instance with\n"
+        f"    {sys.executable} -m ensurepip --upgrade\n"
+        "and run the installation again."
+    )
+    sys.exit(1)
 
 
 def run(cmd: list, env: dict | None = None, cwd: Path = SCRIPT_DIR) -> None:
@@ -155,6 +180,64 @@ def install_build_deps(env: dict, system: bool) -> None:
     run(cmd, env=env)
 
 
+# [project] dependencies built from this checkout (steps 1 and 2), never
+# installed from PyPI
+LOCAL_DEPENDENCIES = {"madspace", "pyrex"}
+
+
+def runtime_requirements() -> list[str]:
+    """The [project] dependencies of pyproject.toml other than
+    LOCAL_DEPENDENCIES: what MadtRex needs at run time from PyPI."""
+    import re
+    with open(SCRIPT_DIR / "pyproject.toml", "rb") as f:
+        dependencies = tomllib.load(f).get("project", {}).get("dependencies", [])
+    return [d for d in dependencies
+            if re.split(r"[\s<>=!~;\[]", d, maxsplit=1)[0].lower() not in LOCAL_DEPENDENCIES]
+
+
+def is_importable(module: str, env: dict) -> bool:
+    """Whether module imports with sys.executable and env."""
+    result = subprocess.run([sys.executable, "-c", f"import {module}"], env=env,
+                            capture_output=True)
+    return result.returncode == 0
+
+
+def install_runtime_deps(env: dict, system: bool) -> None:
+    """Installs the runtime_requirements() not importable yet (with env,
+    so one in install/ counts too) into the current Python environment,
+    where MadGraph and everything else it runs see it. When pip refuses to
+    install there (an externally managed system Python, PEP 668) and this is
+    no --system install, into install/ instead, which MadGraph puts on
+    sys.path before it imports madtrex.
+
+    A failed install only warns: madtrex itself is built by then, and only
+    its npy paths (npy events, the run_card [run] validation) need numpy --
+    a gridpack worker without network, say, still gets a working madtrex
+    for LHE events."""
+    import re
+    missing = [requirement for requirement in runtime_requirements()
+               if not is_importable(re.split(r"[\s<>=!~;\[]", requirement, maxsplit=1)[0],
+                                    env)]
+    if not missing:
+        return
+    print(f"\nInstalling the runtime dependencies MadtRex needs: {', '.join(missing)}")
+    cmd = [sys.executable, "-m", "pip", "install", *missing]
+    display = " ".join(cmd)
+    print(f"\n$ {display}\n", flush=True)
+    if subprocess.run(cmd, cwd=SCRIPT_DIR, env=env).returncode == 0:
+        return
+    if not system:
+        print(f"Installing into the Python environment failed; installing into "
+              f"{INSTALL_DIR} instead.")
+        target = cmd + [f"--target={INSTALL_DIR}"]
+        print(f"\n$ {' '.join(target)}\n", flush=True)
+        if subprocess.run(target, cwd=SCRIPT_DIR, env=env).returncode == 0:
+            return
+    print(f"\nWARNING: installing {', '.join(missing)} failed. MadtRex is installed, but "
+          "reading npy events and the run_card [run] validation need it: install it "
+          "into this Python environment yourself.", flush=True)
+
+
 def clean_install_dirs() -> None:
     for target in (BUILD_DIR, INSTALL_DIR, REX_DIR / "build"):
         if target.is_dir():
@@ -201,6 +284,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
+    # before --clean and any question: every step is a pip command
+    ensure_pip()
 
     if args.clean:
         clean_install_dirs()
@@ -279,6 +364,9 @@ def main(argv: list[str] | None = None) -> None:
     if not args.system:
         cmd.append(f"--target={INSTALL_DIR}")
     run(cmd, env=env)
+
+    # 4. what madtrex needs at run time besides madspace and pyrex (numpy)
+    install_runtime_deps(env, args.system)
 
     if args.system:
         print("\nInstalled system-wide.")

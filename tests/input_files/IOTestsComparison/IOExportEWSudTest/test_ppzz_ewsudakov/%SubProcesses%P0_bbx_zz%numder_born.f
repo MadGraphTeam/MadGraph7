@@ -7,7 +7,9 @@ C     compute the contribution due to the parameter renormalisation
       DOUBLE PRECISION INVARIANTS(NEXTERNAL-1, NEXTERNAL-1)
       INCLUDE 'coupl.inc'
       INCLUDE '../../Source/MODEL/input.inc'
-
+      INCLUDE 'genps.inc'
+      INCLUDE 'born_nhel.inc'
+      DOUBLE COMPLEX SAVED_AMPLITUDES(NGRAPHS,MAX_BHEL)
 C     ipara = 1->Gmu; 2->MZ; 3->MW; 4->MT/YMT; 5->MH; 6->tadpole
       INTEGER IMAXPARA, IPARA
       PARAMETER (IMAXPARA=6)
@@ -69,7 +71,7 @@ C     check that mdl_mt and mdl_ymt are equal
         XUP = XSAVE * (1D0 + XDELTA)
         XDN = XSAVE * (1D0 - XDELTA)
 
-C       call SBORN_ONEHEL(P,NHEL,hell, matxcen)
+C       call sborn_onehel_amp(P,NHEL,hell, matxcen,SAVED_AMPLITUDES)
 C       amp_split_cen(:) = amp_split_ewsud(:)
 
 C       vary the parameter up
@@ -89,7 +91,7 @@ C       vary the parameter up
         ENDIF
 
         CALL COUP()
-        CALL SBORN_ONEHEL(P,NHEL,HELL, MATXUP)
+        call sborn_onehel_amp(P,NHEL,HELL, MATXUP,SAVED_AMPLITUDES)
         AMP_SPLIT_UP(:) = AMP_SPLIT_EWSUD(:)
         AMP_SPLIT_UP2(:) = AMP_SPLIT_EWSUD_LO2(:)
 
@@ -110,7 +112,7 @@ C       vary the parameter down
         ENDIF
 
         CALL COUP()
-        CALL SBORN_ONEHEL(P,NHEL,HELL, MATXDN)
+        call sborn_onehel_amp(P,NHEL,HELL, MATXDN,SAVED_AMPLITUDES)
         AMP_SPLIT_DN(:) = AMP_SPLIT_EWSUD(:)
         AMP_SPLIT_DN2(:) = AMP_SPLIT_EWSUD_LO2(:)
 

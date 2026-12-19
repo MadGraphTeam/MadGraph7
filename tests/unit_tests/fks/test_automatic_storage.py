@@ -33,6 +33,15 @@ class TestAutomaticStorage(unittest.TestCase):
             path.write_text(''.join('      ' + line + '\n'
                                     for line in source.splitlines()))
 
+    def genps(self, work, ngraphs=1):
+        """genps.inc as an NLO output writes it (export_fks.write_genps)"""
+        self.includes(work, {
+            'maxparticles.inc': 'integer max_particles\nparameter(max_particles=8)',
+            'maxconfigs.inc': 'integer lmaxconfigs\nparameter(lmaxconfigs=1)',
+            'genps.inc': "include 'maxparticles.inc'\ninclude 'maxconfigs.inc'\n"
+                         'integer maxproc,ngraphs,ncolor,maxflow\n'
+                         'parameter (maxproc=1,ngraphs=%d,ncolor=1,maxflow=1)' % ngraphs})
+
     def test_cteq3_reuses_coefficients_when_only_x_changes(self):
         with tempfile.TemporaryDirectory(prefix='mg5_pdf_storage_') as tmp:
             work = Path(tmp)
@@ -66,6 +75,16 @@ end program
                 'coupl.inc': 'double precision g,mu_r\ncommon/test_couplings/g,mu_r',
                 '../../Source/MODEL/input.inc': '',
                 'born_nhel.inc': 'integer max_bhel\nparameter(max_bhel=1)',
+                'nFKSconfigs.inc': 'integer fks_configs\nparameter(fks_configs=1)',
+                # the virtual-flavour part of fks_info.inc: one virtual row
+                'fks_info.inc': 'integer virtual_flavor_index_d(1)\n'
+                                'integer max_virtual_flavor_index\n'
+                                'parameter(max_virtual_flavor_index=1)\n'
+                                'logical helfilter_per_virtual_flavor\n'
+                                'parameter(helfilter_per_virtual_flavor=.false.)\n'
+                                'logical has_physical_fks_classes\n'
+                                'parameter(has_physical_fks_classes=.false.)\n'
+                                'data virtual_flavor_index_d /1/',
                 'a0Gmuconv.inc': '',
                 'pmass.inc': 'pmass=0d0',
                 'orders.inc': 'integer nsplitorders,amp_split_size,amp_split_size_born,qed_pos\n'
@@ -80,10 +99,13 @@ double precision :: IRPoleCheckThreshold=1d-5,PrecisionVirtualAtRunTime=1d-3
 integer :: NHelForMCoverHels=-1
 end module
 ''')
+            self.genps(work)
             (work / 'virtual.f').write_text(fortran_routine(TEMPLATE / 'BinothLHA.f', 'BinothLHA'))
             (work / 'driver.f90').write_text('''program check
 implicit none
 double precision p(0:3,3),born,virt,g,mu_r,qes2
+double precision amp_split_born(2),finite(2)
+complex(8) saveamp(1,1),cnts(2,2,1)
 common/test_couplings/g,mu_r
 common/coupl_es/qes2
 logical cs_run,force_polecheck,polecheck_passed,fillh
@@ -100,7 +122,8 @@ mc_hel=0
 born=1d0
 do i=1,5
   p=dble(i)
-  call BinothLHA(p,born,virt)
+  amp_split_born=born
+  call BinothLHA(p,born,virt,amp_split_born,saveamp,finite,cnts)
   if(virt.ne.3d0*i)error stop 'Lost virtual buffers or dimensions'
 enddo
 end program
@@ -112,9 +135,11 @@ subroutine get_answer_dimension(n)
 integer n
 n=2
 end subroutine
-subroutine sloopmatrix_thres(p,answer,tolerance,accuracy,code)
+subroutine sloopmatrixhel_thres_flavor(p,hel,flavor,answer,tolerance,accuracy,code)
 double precision p(0:3,3),answer(0:3,0:2),tolerance,accuracy(0:2)
-integer code
+integer hel,flavor,code
+if(hel.ne.-1)error stop 'unexpected helicity evaluation'
+if(flavor.ne.1)error stop 'unexpected virtual flavour'
 answer=0d0
 answer(1,1)=p(0,1)
 answer(1,2)=2d0*p(0,1)
@@ -147,9 +172,6 @@ end subroutine
 subroutine pickhelicitymc(p,goodhel,hel,ihel,volh)
 error stop 'unexpected helicity sampling'
 end subroutine
-subroutine sloopmatrixhel_thres(p,hel,answer,tolerance,accuracy,code)
-error stop 'unexpected helicity evaluation'
-end subroutine
 subroutine getpoles(p,qes2,double,single,prefactor)
 error stop 'unexpected pole check'
 end subroutine
@@ -161,6 +183,9 @@ get_n_tagged_photons=0
 end function
 double precision function get_virtual_a0Gmu_conv(i,j,k,born)
 error stop 'unexpected conversion'
+end function
+integer function ml_get_ret_code_library()
+ml_get_ret_code_library=0
 end function
 ''')
             self.compile_and_run(work, work / 'params.f90', work / 'virtual.f',
@@ -229,12 +254,14 @@ end function
             work = Path(tmp)
             self.includes(work, {
                 'nexternal.inc': 'integer nexternal\nparameter(nexternal=4)',
-                'born_nhel.inc': '',
+                'born_nhel.inc': 'integer max_bhel,max_bcol\nparameter(max_bhel=2)\n'
+                                 'parameter(max_bcol=1)',
                 'orders.inc': 'integer amp_split_size\nparameter(amp_split_size=1)',
                 'ewsudakov_haslo.inc': 'logical has_lo1,has_lo2\n'
                                       'parameter(has_lo1=.true.,has_lo2=.false.)\n'
                                       'integer lo1_pos,lo2_pos\nparameter(lo1_pos=1,lo2_pos=1)',
             })
+            self.genps(work)
             template = (ROOT / 'madgraph/iolibs/template_files/ewsudakov_wrapper.inc').read_text()
             template = template.split('integer function sdk_get_ncomb()')[0]
             source = template % dict(

@@ -11,6 +11,8 @@ import glob
 import math
 import contextlib
 import re
+import hashlib
+import json
 
 # AV - create a plugin-specific logger
 import logging
@@ -93,9 +95,6 @@ def running_propagator_parameters(model):
     return result
 
 
-# Emit the MADARITH_DOUBLEEXPANSION (FPTYPE=e) code paths only when explicitly requested
-arith_doubleexpansion = os.environ.get('MADMATRIX_DOUBLEEXPANSION', '').lower() in ('1', 'true', 'yes', 'on')
-
 def custom_propagator_parameters(ufo_model):
     """The model parameters each custom propagator of a UFO model reads, by
     propagator name, in the order the HelAmps routine takes them as arguments
@@ -128,7 +127,7 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
 
     # AV - modify C++ code from aloha_writers.ALOHAWriterForGPU
     ###ci_definition = 'cxtype cI = cxtype(0., 1.);\n'
-    ci_definition = 'const cxtype_amp_sv cI = cxmake( 0., 1. );\n'
+    ci_definition = 'const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );\n'
     ###realoperator = '.real()'
     ###imagoperator = '.imag()'
     realoperator = 'cxreal' # NB now a function
@@ -165,6 +164,12 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
         self.momentum_size = 0 # for ALOHAOBJ implementation the momentum is separated from the wavefunctions
 
     propagator_parameters = {}
+
+    @staticmethod
+    def is_denom_mass(format, name):
+        """Real mass/width argument: d<name> at denominator precision, <name> in the body."""
+        # FP32 M in P^2 - M^2 shifts a zero-width pole (v: vbs_wwjj_fd 1.5e-2).
+        return format == 'double' and re.fullmatch(r'[MW]\d+', name) is not None
 
     def define_argument_list(self, couplings=None):
         args = super().define_argument_list(couplings)
@@ -250,6 +255,9 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
             else:
                 type = self.type2def[format] + ' ' + self.type2def['aloha_ref']
                 list_arg = ''
+                if self.is_denom_mass(format, argname):
+                    type = 'fptype_denom ' + self.type2def['aloha_ref']
+                    argname = 'd' + argname
             if argname.startswith('COUP'):
                 type = self.type2def['double'] # AV from cxtype_sv to fptype array (running alphas #373)
                 if 'M' in self.tag:
@@ -338,6 +346,8 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
                     out.write('    cxtype_sv %s;\n' % name )
                 else:
                     out.write('    const cxtype_sv %s = C_ACCESS::kernelAccessConst( all%s );\n' % ( name, name ) )
+            if self.is_denom_mass(type, name):
+                out.write('    [[maybe_unused]] const fptype %s = static_cast<fptype>( d%s );\n' % ( name, name ) )
         if not self.offshell:
             vname = 'vertex'
             access = 'A_ACCESS'
@@ -510,6 +520,8 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
                 out.write( '    %s%s.pvec[%s] = %s;\n' % ( type, self.outgoing, i, ''.join(p) % dict_energy ) )
             if self.declaration.is_used( 'P%s' % self.outgoing ):
                 self.get_one_momenta_def( self.outgoing, out )
+            if self.declaration.is_used( 'PSN%s' % self.outgoing ):
+                out.write( self.get_ps_gauge_txt( self.outgoing ) )
         if self.offshell and fd_gauge:
             type = self.particles[self.outgoing-1]
             if type in ['S','V']:
@@ -521,6 +533,33 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
         # Returning result
         ###print('."' + out.getvalue() + '"') # AV - FOR DEBUGGING
         return out.getvalue()
+
+    # OM - parton-shower gauge (`set gauge axial`): the reference vector of the
+    # massless vector propagator (1PS) is built from the momentum.
+    def get_ps_gauge_txt(self, i):
+        """Parton-shower gauge: PSN<i> = n/(n.P<i>), n the light-like reference
+        vector (sgn(P0), -vec P/|vec P|), or (sgn(P0), 0, 0, -sgn(P0)) when
+        vec P = 0, so that n.P = |P0| + |vec P| (see
+        aloha_writers.ALOHAWriterForFortran.get_ps_gauge_txt). Lane by lane
+        with fpternary; the divisions use a non-zero |vec P| in every lane. The
+        helpers live in their own block, so that they shadow nothing."""
+
+        return ('    fptype_amp_sv PSN{0}[4];\n'
+                '    {{\n'
+                '      const fptype_amp_sv psnOne = 1. + fptype_amp_sv{{ 0 }};\n'
+                '      const fptype_amp_sv psnZero = fptype_amp_sv{{ 0 }};\n'
+                '      const fptype_amp_sv psnQ = fpsqrt( P{0}[1] * P{0}[1] + P{0}[2] * P{0}[2] + P{0}[3] * P{0}[3] );\n'
+                '      const fptype_amp_sv psnQsafe = fpternary( psnQ > 0.f, psnQ, psnOne );\n'
+                '      PSN{0}[0] = fpternary( P{0}[0] >= 0.f, psnOne, -psnOne );\n'
+                '      PSN{0}[1] = fpternary( psnQ > 0.f, -P{0}[1] / psnQsafe, psnZero );\n'
+                '      PSN{0}[2] = fpternary( psnQ > 0.f, -P{0}[2] / psnQsafe, psnZero );\n'
+                '      PSN{0}[3] = fpternary( psnQ > 0.f, -P{0}[3] / psnQsafe, -PSN{0}[0] );\n'
+                '      const fptype_amp_sv psnNQ = PSN{0}[0] * P{0}[0] + psnQ;\n'
+                '      PSN{0}[0] = PSN{0}[0] / psnNQ;\n'
+                '      PSN{0}[1] = PSN{0}[1] / psnNQ;\n'
+                '      PSN{0}[2] = PSN{0}[2] / psnNQ;\n'
+                '      PSN{0}[3] = PSN{0}[3] / psnNQ;\n'
+                '    }}\n').format(i)
 
     # OM - FD gauge: the propagator factor is written in the routine (it used to
     # be a call to multiply_propagator_factor), split in a part that only
@@ -625,18 +664,19 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
         out.write('    const cxtype_sv FDNW = %s;\n' % ' - '.join(
             'FDN[%d] * %s[%d]' % (i, w, i) for i in range(4)))
         if pol in (4, 5, 6):
-            out.write('    const fptype_sv FDQ2 = %s;\n' % ' - '.join(
-                'FDQ[%d].real() * FDQ[%d].real()' % (i, i) for i in range(4)))
+            # M^2-q^2 in denominator precision: FP32 q0^2-|q|^2 loses eps*q0^2, {A} -> 0 on shell
+            out.write('    const fptype_sv FDM2Q2 = fpamp_of_mom( d%s * d%s - ( %s ) );\n' % (m, m, ' - '.join(
+                'dP%d[%d] * dP%d[%d]' % (self.outgoing, i, self.outgoing, i) for i in range(4))))
         terms = []
         if pol in (0, 6):
             out.write('    const cxtype_sv FDC = FDNW * ( %s / FDNQ ) - FDI * %s[4];\n' % (m, w))
             terms.append('( FDN[%%(i)d] * ( -%s / FDNQ ) ) * FDC' % m)
         if pol == 4:
-            out.write('    const fptype_sv FDA = ( %s * %s - FDQ2 ) / ( FDNQ * FDNQ );\n' % (m, m))
+            out.write('    const fptype_sv FDA = FDM2Q2 / ( FDNQ * FDNQ );\n')
             terms.append('( FDN[%(i)d] * FDA ) * FDNW')
         if pol in (5, 6):
-            out.write('    const cxtype_sv FDS = cxmake( ( %s * %s - FDQ2 ) / ( FDNQ * FDNQ ), '
-                      '-%s * %s / ( FDNQ * FDNQ ) );\n' % (m, m, m, width))
+            out.write('    const cxtype_sv FDS = cxmake( FDM2Q2 / ( FDNQ * FDNQ ), '
+                      '-%s * %s / ( FDNQ * FDNQ ) );\n' % (m, width))
             terms.append('( FDN[%(i)d] * FDNW ) * FDS')
         for i in range(4):
             out.write('    %s[%d] = %s;\n' % (w, i, ' + '.join(t % {'i': i} for t in terms)))
@@ -688,7 +728,7 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
 
     def get_coupling_def(self):
         """Define the coupling constant"""
-        # This is the same as the parent class method, but adapted for CUDACPP types
+        # This is the same as the parent class method, but adapted for madmatrix types
 
         nb_coupling = 0 
         for ftype, name in self.declaration:
@@ -883,9 +923,20 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
         dexpr = self._momentum_ref.sub(lambda m: 'dP%s[%s]' % m.groups(), expr)
         return self._fp_constant.sub(r'\1d', dexpr)
 
+    def polarised_momentum_tmps(self):
+        """The momenta-only TMPs of a polarised propagator routine (P1A, P1L,
+        ...), computed in denominator precision: its numerator takes q^2-M^2
+        or |q|^2, which FP32 q0^2-|q|^2 loses to cancellation at high energy."""
+        if not self.offshell or 'L' in self.tag or aloha.complex_mass or \
+                not self.routine.contracted or \
+                not any(t.startswith('P1') for t in self.tag):
+            return set()
+        return set(name for name, obj in self.routine.contracted.items()
+                   if self._momenta_only(self.write_obj(obj)))
+
     def denominator_momentum_tmps(self):
         """The TMPs of this routine's custom propagator denominator (e.g.
-        (P.PBar) P^2 in axial gauge) when that denominator is made only of
+        the q^2 of the axial gauge) when that denominator is made only of
         momenta-only TMPs: those, and only those, are computed in denominator
         precision. An empty set when there is no such denominator."""
         denominator = getattr(self.routine, 'denominator', None)
@@ -916,7 +967,7 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
         return legs
 
     def denominator_in_denom_precision(self, denominator):
-        """A custom propagator denominator (e.g. (P.PBar) P^2 in axial gauge)
+        """A custom propagator denominator (e.g. the q^2 of the axial gauge)
         made only of momenta-only TMPs is evaluated in denominator precision,
         from their dTMP versions. Anything else is returned unchanged."""
         tmps = self._tmp_ref.findall(denominator)
@@ -970,8 +1021,9 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
             if name in running:
                 return 'static_cast<cxtype_denom_sv>(static_cast<cxtype_sv>(%s))' % name
             if re.fullmatch(r'[MW]\d+', name):
-                dtype = 'cxtype_denom_sv' if aloha.complex_mass and name.startswith('M') else 'fptype_denom'
-                return 'static_cast<%s>(%s)' % (dtype, name)
+                if aloha.complex_mass and name.startswith('M'):
+                    return 'static_cast<cxtype_denom_sv>(%s)' % name
+                return 'd' + name
             parameter_type = self.model_parameter_types.get(model_parameter_name(name))
             if parameter_type:
                 return 'static_cast<%s>(%s)' % (
@@ -982,6 +1034,20 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
 
     # AV - modify aloha_writers.ALOHAWriterForCPP method (improve formatting)
     # This is called once per FFV function, i.e. once per WriteALOHA instance?
+    def stable_vector_denominator(self):
+        """Standard real-mass three-vector virtuality from its signed parents.
+
+        The common denominator helper preserves the backend's amplitude-precision
+        division and keeps the usual expression outside cancelling binary64 lanes.
+        """
+        parents = [i for i in range(1, 4) if i != self.outgoing]
+        signs = self.get_momentum_conservation_sign()
+        arguments = ['%s%d.pvec' % (self.particles[i-1], i) for i in parents]
+        arguments += ['dM%d' % self.outgoing, 'dW%d' % self.outgoing]
+        arguments += ['-1.' if signs[i-1] == '-' else '1.' for i in parents]
+        return 'madmatrix::virtuality_sum2( dP%d, %s )' % (
+            self.outgoing, ', '.join(arguments))
+
     # It is called by WriteALOHA.write, after get_header_txt, get_declaration_txt, get_momenta_txt, before get_foot_txt
     # This affects 'denom = COUP' in HelAmps_sm.cc
     # This affects 'V1[2] = ' and 'F1[2] = ' in HelAmps_sm.cc
@@ -997,7 +1063,8 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
         # after this method)
         self.pure_momentum_tmps = set()
         self.dp_needed = set()
-        denominator_tmps = self.denominator_momentum_tmps() if self.nodeclare else set()
+        denominator_tmps = self.denominator_momentum_tmps() | self.polarised_momentum_tmps() \
+            if self.nodeclare else set()
         if self.routine.contracted:
             keys = sorted(self.routine.contracted.keys())
             for name in keys:
@@ -1121,43 +1188,12 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
                 else:
                     mydict['pre_coup'] = 'static_cast<fptype_denom>(%s' % mydict['pre_coup']
                     mydict['post_coup'] = '%s)' % mydict['post_coup']
-                # Custom denominators: divided at denom precision.
-                prop = lambda den: 'static_cast<cxtype_amp_sv>( %s%s%s / %s )' % (mydict['pre_coup'], coup_name, mydict['post_coup'], den)
+                # Custom denominator: evaluated at denom precision, divided at vertex precision (as madmatrix::denom).
+                prop_coup = 'static_cast<fptype_amp>( %s ) * %s' % (ccoeff, coup_vertex) if has_coup else 'fptype_amp( 1 )'
                 # Standard propagator: madmatrix::denom keeps only P^2 - Re(m^2) at denom precision.
                 # Qualified: the local variable is also called denom. Without coupling (one): 1 / ( P^2 - m^2 ).
                 coup_args = '%s, %s, ' % (ccoeff, coup_vertex) if has_coup else ''
                 propagator = lambda mass, fn='denom': 'madmatrix::%s( %sdP%s, %s )' % (fn, coup_args, self.outgoing, mass)
-                def write_doubleexpansion():
-                    # MADARITH_DOUBLEEXPANSION (FPTYPE=e): P^2 - Re(m^2) in
-                    # double-word arithmetic, the width as the imaginary part.
-                    # With a complex mass (complex-mass scheme) m^2 = M*M is
-                    # complex and carries the width: P^2 - m^2 =
-                    # ( P^2 - Re(m^2) ) - i Im(m^2).
-                    out.write('#endif\n')
-                    out.write('#ifdef MADARITH_DOUBLEEXPANSION\n')
-                    wtype = self.particles[self.outgoing - 1]
-                    coeff_vertex = ('%(pre_coup)s%(coup)s%(post_coup)s' % mydict).replace('fptype_denom', 'fptype_amp')
-                    fmt = {'i': self.outgoing, 'w': wtype, 's': denomsuffix}
-                    out.write('    const MG_ARITHM::Double<fptype_amp> P{i}d{s}[4] = {{ static_cast<MG_ARITHM::Double<fptype_amp>>(-{w}{i}.pvec[0]), static_cast<MG_ARITHM::Double<fptype_amp>>(-{w}{i}.pvec[1]), static_cast<MG_ARITHM::Double<fptype_amp>>(-{w}{i}.pvec[2]), static_cast<MG_ARITHM::Double<fptype_amp>>(-{w}{i}.pvec[3]) }};\n'.format(**fmt))
-                    if aloha.complex_mass:
-                        out.write('    const cxtype M2c{i}{s} = M{i} * M{i};\n'.format(**fmt))
-                        out.write('    const MG_ARITHM::Double<fptype_amp> M2d{i}{s} = static_cast<MG_ARITHM::Double<fptype_amp>>(M2c{i}{s}.real());\n'.format(**fmt))
-                        m2 = 'M2d{i}{s}'.format(**fmt)
-                        width = '-M2c{i}{s}.imag()'.format(**fmt)
-                    else:
-                        out.write('    const MG_ARITHM::Double<fptype_amp> Md{i}{s} = static_cast<MG_ARITHM::Double<fptype_amp>>(M{i});\n'.format(**fmt))
-                        m2 = '( Md{i}{s} * Md{i}{s} )'.format(**fmt)
-                        if aloha.t_channel_width:
-                            width = 'M{i} * W{i}'.format(**fmt)
-                        else:
-                            # no width for a spacelike propagator
-                            width = 'fpternary( PmM2{s} + M{i} * M{i} > 0, fptype_amp( M{i} * W{i} ), fptype_amp( 0 ) )'.format(**fmt)
-                    out.write('    const fptype_amp_sv PmM2{s} = static_cast<fptype_amp_sv>(( P{i}d{s}[0] * P{i}d{s}[0] ) - ( P{i}d{s}[1] * P{i}d{s}[1] ) - ( P{i}d{s}[2] * P{i}d{s}[2] ) - ( P{i}d{s}[3] * P{i}d{s}[3] ) - {m2} );\n'.format(m2=m2, **fmt))
-                    out.write('    const fptype_amp_sv iMW{s} = {width};\n'.format(width=width, **fmt))
-                    out.write('    const cxtype_amp_sv denden{s} = cxmake( PmM2{s}, iMW{s} );\n'.format(**fmt))
-                    out.write('    const cxtype_amp_sv %s = %s / denden%s;\n' % (denomname, coeff_vertex, denomsuffix))
-                    out.write('#endif\n')
-
                 # a propagator is the same with a complex mass, as long as it
                 # does not use the width
                 if aloha.complex_mass:
@@ -1173,17 +1209,25 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
                         # str() prints a complex coefficient as a Python
                         # literal ('(-0+1j)'), which does not compile
                         denominator = self.write_obj(self.routine.denominator)
-                        if any(self.propagator_parameters.get(tag) for tag in self.tag):
-                            denominator = self.running_denominator_in_denom_precision()
-                        mydict['denom'] = self.denominator_in_denom_precision(
-                                               denominator)
-                        out.write('    %s = %s;\n' % (mydict['declnamedenom'], prop('( %s )' % mydict['denom'])))
+                        promoted = self.denominator_in_denom_precision(denominator)
+                        # Not momenta only (M, W, FCTs: polarised, SMEFTsim top): expand all in denom precision.
+                        if (promoted == denominator
+                                or any(self.propagator_parameters.get(tag) for tag in self.tag)):
+                            narrowed = 'static_cast<cxtype_amp_sv>( %s )' % self.running_denominator_in_denom_precision()
+                        else:
+                            narrowed = 'fpamp_of_mom( %s )' % promoted
+                        out.write('    %s = %s / %s;\n' % (mydict['declnamedenom'], prop_coup, narrowed))
                 else:
-                    if arith_doubleexpansion:
-                        out.write('\n#ifndef MADARITH_DOUBLEEXPANSION\n')
                     # complex-mass scheme: M is complex and carries the width
-                    mass = 'M%(i)s' % mydict if aloha.complex_mass else 'M%(i)s, W%(i)s' % mydict
-                    if aloha.complex_mass or aloha.t_channel_width:
+                    mass = 'M%(i)s' % mydict if aloha.complex_mass else 'dM%(i)s, dW%(i)s' % mydict
+                    if (not aloha.loop_mode and not fd_gauge and not aloha.complex_mass
+                            and tuple(self.routine.spins) == (3, 3, 3)):
+                        expression = self.stable_vector_denominator()
+                        expression = expression.replace('virtuality_sum2( ', 'denom_sum2( ' + coup_args, 1)
+                        if not aloha.t_channel_width:
+                            expression = expression[:-2] + ', true )'
+                        out.write('    %s = %s;\n' % (mydict['declnamedenom'], expression))
+                    elif aloha.complex_mass or aloha.t_channel_width:
                         out.write('    %s = %s;\n' % (mydict['declnamedenom'], propagator(mass)))
                     else:
                         # spacelike (t-channel) propagator: no pole to
@@ -1191,8 +1235,6 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
                         # lane, as in the Fortran ALOHA routines
                         # (aloha.t_channel_width False)
                         out.write('    %s = %s;\n' % (mydict['declnamedenom'], propagator(mass, 'denom_timelike')))
-                    if arith_doubleexpansion:
-                        write_doubleexpansion()
                 ###self.declaration.add(('complex','denom')) # AV moved earlier (or simply removed)
                 if aloha.loop_mode: ptype = 'list_complex'
                 else: ptype = 'list_double'
@@ -1391,7 +1433,8 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
         data['addon'] = ''.join(self.tag) + '_%s' % self.offshell
 
         # how to call the routine
-        argument = [name for format, name in self.define_argument_list(new_couplings)]
+        argument = ['d' + name if self.is_denom_mass(format, name) else name
+                    for format, name in self.define_argument_list(new_couplings)]
         index = argument.index('COUP1')
         data['before_coup'] = ','.join(' ' + arg for arg in argument[:index])
         data['after_coup'] = ','.join(argument[index + len(lor_names) + 1:])
@@ -1620,7 +1663,7 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
         # correctly (single-merged-leg vertices, e.g. MSSM
         # gluino/chargino-squark-quark; event-by-event flavored couplings) with
         # a clear message rather than crashing or emitting wrong/uncompilable
-        # code. See docs/mg7_merged_flavor_mssm_design.md.
+        # code.
         self._assert_flv_couplings_supported(params)
 
         from madgraph.core import base_objects
@@ -1839,6 +1882,17 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
                                    complex_map_name='m_complex_model_params') + \
                                '\n' + \
                                self.write_register_parameters(self.coups_indep, [])
+        # Normalize only the explicit QED power. The card's masses, widths
+        # and mixing parameters remain in the amplitudes at their card values.
+        # Use the same positive charge convention as Fortran's GAL(1).
+        names = {p.name.lower(): p.name for p in self.params_indep}
+        if 'aewm1' in names:
+            reference = 'sqrt(4. * M_PI / std::abs(%s))' % names['aewm1']
+        elif 'mdl_ee' in names:
+            reference = 'std::abs(%s)' % names['mdl_ee']
+        else:
+            reference = '0.'   # No defined electric charge in this model.
+        replace_dict['ew_reference'] = reference
         replace_dict['register_slha_keys'] = \
                                self.write_register_slha_keys(
                                    [e for e in self.params_ext_slha if e[0] != 'aS'])
@@ -1862,7 +1916,7 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
             dcoupdecl = [ '      cxtype_sv %s;' % name for name in self.coups_dep ]
             replace_dict['dcoupdecl'] = '\n'.join( dcoupdecl )
             dcoupsetdpar = []
-            # Special handling of G and aS parameters (cudacpp starts from G, while UFO starts from aS)
+            # Special handling of G and aS parameters (madmatrix starts from G, while UFO starts from aS)
             # For simplicity, compute these parameters directly from G, rather than from another such parameter
             # (e.g. do not compute mdl_sqrt__aS as sqrt of aS, which would require defining aS first)
             gparameters = { 'aS' : 'G * G / 4. / M_PI',
@@ -1948,7 +2002,7 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
         # Special handling in EFT for fptype=float using SIMD
         nbsmparam_indep_all_used = len( bsmparam_indep_real_used ) + 2 * len( bsmparam_indep_complex_used )
         replace_dict['max_flavor'] = max((len(ids) for ids in self.model['merged_particles'].values()), default=1)
-        replace_dict['bsmdefine'] = '#define MGONGPUCPP_NBSMINDEPPARAM_GT_0 1' if nbsmparam_indep_all_used > 0 else '#undef MGONGPUCPP_NBSMINDEPPARAM_GT_0'
+        replace_dict['bsmdefine'] = '#define MADMATRIX_NBSMINDEPPARAM_GT_0 1' if nbsmparam_indep_all_used > 0 else '#undef MADMATRIX_NBSMINDEPPARAM_GT_0'
         replace_dict['nbsmip'] = nbsmparam_indep_all_used # NB this is now done also for 'sm' processes (no check on model name, see PR #824)
         replace_dict['hasbsmip'] = '' if nbsmparam_indep_all_used > 0 else '//'
         # BSM params for aS-dependent couplings as fptype/cxtype
@@ -2082,12 +2136,6 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
         file_h = '\n'.join( file_h_lines[:-3]) # skip the trailing '//---'
         file_h += file_cc # append the contents of HelAmps_sm.cc directly to HelAmps_sm.h!
         file_h = file_h[:-1] # skip the trailing empty line
-        # Add Arithmetics include guarded by MADARITH_DOUBLEEXPANSION (only when that path is generated)
-        if arith_doubleexpansion:
-            file_h = file_h.replace(
-                '#include "mgOnGpuConfig.h"',
-                '#include "mgOnGpuConfig.h"\n#ifdef MADARITH_DOUBLEEXPANSION\n#include "Arithmetics/Double.h"\n#endif'
-            )
         if suffix:
             # its own include guard, and its own namespace inside madmatrix:
             # the routines and ALOHAOBJ differ from those of the session
@@ -2136,6 +2184,38 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
             self.coups_dep[buffer_name] = base_objects.ModelVariable(
                 buffer_name, '%s = %s;' % (buffer_name, name), 'complex', ('aS',))
 
+        # Loop-capable UFO models place every alpha_s-dependent UV/R2 helper in
+        # the same dependency bucket as ordinary tree couplings. The generic
+        # converter historically emitted every parameter in that bucket even
+        # when ``wanted_couplings`` selected only (say) GC_5 = i*G. Apart from
+        # bloating a tree library, loop-only helpers use functions such as COND
+        # and reglog which are intentionally absent from MadMatrix device code.
+        # Retain the transitive parameter closure of the selected couplings.
+        # Always keep the parameters up to and including G (mdl_sqrt__aS, G):
+        # super_generate_parameters_class_files writes those as comments and
+        # only writes the later parameters for real once it has reached G.
+        # Without G, every running parameter (e.g. one read only by a running
+        # propagator, b b~ > h > ta+ ta-) would be commented out.
+        if wanted_couplings:
+            expressions = [coupling.expr
+                           for coupling in self.coups_dep.values()]
+            names = [parameter.name for parameter in self.params_dep]
+            selected = set(names[:names.index('G') + 1]) if 'G' in names else set()
+            changed = True
+            while changed:
+                changed = False
+                text = '\n'.join(expressions)
+                for parameter in self.params_dep:
+                    if parameter.name in selected:
+                        continue
+                    if re.search(r'(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])' %
+                                 re.escape(parameter.name), text):
+                        selected.add(parameter.name)
+                        expressions.append(parameter.expr)
+                        changed = True
+            self.params_dep = [parameter for parameter in self.params_dep
+                               if parameter.name in selected]
+
     def get_mg5_info_lines(self):
         return super().get_mg5_info_lines().replace('# ', '//')
 
@@ -2181,12 +2261,27 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
     # AV - overload export_cpp.OneProcessExporterCPP constructor (rename gCPPProcess to CPPProcess)
     def __init__(self, *args, **kwargs):
         ###misc.sprint('Entering OneProcessExporterMadMatrix.__init__')
-        ###for kwarg in kwargs: misc.sprint( 'kwargs[%s] = %s' %( kwarg, kwargs[kwarg] ) )
+        physical_flavor_indices = kwargs.pop('physical_flavor_indices', False)
+        self.nlo_real_order_blocks = kwargs.pop('nlo_real_order_blocks', False)
         super().__init__(*args, **kwargs)
+        self.physical_flavor_indices = physical_flavor_indices
+        if physical_flavor_indices:
+            # Ordinary MG7 groups physically distinct rows which have the same
+            # generated coupling class behind one runtime flavour index. FKS
+            # already owns a one-based physical local index and its adapter ABI
+            # requires the exact 1 -> 0 conversion, so expose every physical row
+            # as one singleton runtime group for NLO real libraries.
+            physical_flavors, physical_pdgs = \
+                self.matrix_element.get_external_flavors(return_pdgs=True)
+            self.all_flavors = [[flavor] for flavor in physical_flavors]
+            self.all_flavors_pdgs = [[pdgs] for pdgs in physical_pdgs]
+            self.set_flavor_indices()
+            self.set_active_flavors()
+            self.set_channels_colors_map()
         self.process_class = 'CPPProcess'
-        ###if self.in_madevent_mode: proc_id = kwargs['prefix']+1 # madevent+cudacpp (NB: HERE SELF.IN_MADEVENT_MODE DOES NOT WORK!)
-        if 'prefix' in kwargs: proc_id = kwargs['prefix']+1 # madevent+cudacpp (ime+1 from ProcessExporterFortranMEGroup.generate_subprocess_directory)
-        else: proc_id = 0 # standalone_cudacpp
+        ###if self.in_madevent_mode: proc_id = kwargs['prefix']+1 # madevent+madmatrix (NB: HERE SELF.IN_MADEVENT_MODE DOES NOT WORK!)
+        if 'prefix' in kwargs: proc_id = kwargs['prefix']+1 # madevent+madmatrix (ime+1 from ProcessExporterFortranMEGroup.generate_subprocess_directory)
+        else: proc_id = 0 # standalone
         ###misc.sprint(proc_id)
         self.proc_id = proc_id
 
@@ -2205,7 +2300,7 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         replace_dict['noutcoming'] = nexternal - nincoming
         replace_dict['nbhel'] = self.matrix_elements[0].get_helicity_combinations() # number of helicity combinations
         replace_dict['ndiagrams'] = len(self.matrix_elements[0].get('diagrams')) # AV FIXME #910: elsewhere matrix_element.get('diagrams') and max(config[0]...
-        replace_dict['nmaxflavor'] = len(self.matrix_elements[0].get_external_flavors_with_iden()) # number of flavor combinations
+        replace_dict['nmaxflavor'] = len(self.runtime_flavor_groups()) # number of flavor combinations
         # Only written when the jamps are actually split, so that a process
         # without squared split orders keeps the header it always had
         replace_dict['split_order_constants'] = '' if not self.split_orders_active() else (
@@ -2295,17 +2390,17 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
             # members cannot express
             def slot(param, prefix):
                 if param.endswith(IMAG_SLOT):
-                    return '(fptype)%s%s.imag()' % (prefix, param[:-len(IMAG_SLOT)])
+                    return '(fptype_denom)%s%s.imag()' % (prefix, param[:-len(IMAG_SLOT)])
                 if param + IMAG_SLOT in params:
-                    return '(fptype)%s%s.real()' % (prefix, param)
-                return '(fptype)%s%s' % (prefix, param)
-            replace_dict['cipdassign'] = 'const fptype tIPD[nIPD] = { %s };\n    setIndependentParams( tIPD );' \
+                    return '(fptype_denom)%s%s.real()' % (prefix, param)
+                return '(fptype_denom)%s%s' % (prefix, param)
+            replace_dict['cipdassign'] = 'const fptype_denom tIPD[nIPD] = { %s };\n    setIndependentParams( tIPD );' \
                                          % ', '.join(slot(p, 'm_pars->') for p in params)
         elif len(params) > 0:
             replace_dict['cipdassign'] = ('static constexpr double Parameters::* const cIPD_members[nIPD] = {\n'
                                            '      &Parameters::' + ',\n      &Parameters::'.join(params) + '\n'
                                            '    };\n'
-                                           '    fptype tIPD[nIPD];\n'
+                                           '    fptype_denom tIPD[nIPD];\n'
                                            '    gatherFptype( m_pars.get(), cIPD_members, tIPD );\n'
                                            '    setIndependentParams( tIPD );')
         else:
@@ -2332,10 +2427,10 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
             replace_dict['cipfassign'] = ''
 
         # mdl_bsmIndepParam only exists as a symbol at all when the model has
-        # BSM params (see MGONGPUCPP_NBSMINDEPPARAM_GT_0, PR #625) - this is a
+        # BSM params (see MADMATRIX_NBSMINDEPPARAM_GT_0, PR #625) - this is a
         # pre-existing macro, not new, and must stay a #ifdef (not a runtime
         # check) since the symbol itself may not exist to name-lookup.
-        replace_dict['bsmassign'] = '''#ifdef MGONGPUCPP_NBSMINDEPPARAM_GT_0
+        replace_dict['bsmassign'] = '''#ifdef MADMATRIX_NBSMINDEPPARAM_GT_0
     if( Parameters::nBsmIndepParam > 0 ) setBsmIndepParam( m_pars->mdl_bsmIndepParam, Parameters::nBsmIndepParam );
 #endif'''
 
@@ -2428,7 +2523,7 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         # (CDPF_ACCESS is HostAccessCouplings on the CPU, see calculate_jamps)
         ('const FLV_COUPLING_ARRAY<nDPF, nMF, HostAccessCouplings::flv_stride>&'
          ' flvCOUPs_dep', 'flvCOUPs_dep'),
-        ('const fptype* cIPD', 'cIPD'),
+        ('const fptype_denom* cIPD', 'cIPD'),
         ('const short ( *cFlavors )[npar]', 'cFlavors'),
         ('const fptype cBWCUTOFF', 'cBWCUTOFF'),
     ]
@@ -2629,12 +2724,13 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         if so and so['nampso'] > 1:
             return 'split amplitude orders'
         # A crossing that moves a massive leg into a slot of another mass is
-        # scanned by the warm-up on points of its own masses. One with no
-        # phase space there (a crossed decay lighter than its products) is
-        # never evaluated on shell and is not scanned, as in the fortran
-        # warm-up. When RAMBO finds no point for one that has phase space,
-        # the warm-up says so and the directory is written without recycling
-        # (hel_recycling_filter.ProbeTree.run).
+        # scanned by the filter's probe (at launch for an mg7 output, at
+        # generation for a standalone one) on points of its own masses. One
+        # with no phase space there (a crossed decay lighter than its
+        # products) is never evaluated on shell and is not scanned, as in the
+        # fortran warm-up. When RAMBO finds no point for one that has phase
+        # space, the probe says so and the directory is built without
+        # recycling (hel_recycling_filter.ProbeTree.run).
         return None
 
     @staticmethod
@@ -2811,7 +2907,7 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
                 % (ntmp, namp, ', '.join(str(row) for row in row_of_hel),
                    len(dropped), max(len(dropped), 1),
                    ', '.join('{ %d, %d }' % pair for pair in dropped) or '{ 0, 0 }',
-                   '#define MGONGPU_HR_ROWS 1 // the color flows are made row by row in hr_row\n'
+                   '#define MADMATRIX_HR_ROWS 1 // the color flows are made row by row in hr_row\n'
                    if post['mode'] == 'rows' else '',
                    cls.HR_CALLS_MARK))
         dialect = hel_recycle.CppDialect()
@@ -2937,7 +3033,7 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
 
     # AV - replace the export_cpp.OneProcessExporterCPP method (invert .cc/.cu, add debug printouts)
     def generate_process_files(self):
-        """Generate mgOnGpuConfig.h, CPPProcess.cc, CPPProcess.h, check_sa.cc, gXXX.cu links"""
+        """Generate CPPProcess.cc, CPPProcess.h, check_sa.cc, gXXX.cu links"""
         ###misc.sprint('Entering OneProcessExporterMadMatrix.generate_process_files')
         self.edit_colordata() # AV new file (NB this is Sigma-specific, should not be a symlink to Subprocesses)
         self.edit_colorflows()
@@ -2945,11 +3041,12 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         # needs to be after get_matrix_element_calls to have nwf ready
         self.edit_processdata()
         self.edit_processtables()
+        self.edit_process_fingerprint()
         self.edit_crossing_demo() # per-process folded-crossing flavor ids for check_sa
         # The build rules live in SubProcesses/<p_makefile>; SubProcesses/makefile
         # itself is the dispatcher that fans out over all the P* directories.
         # NB: this symlink is overwritten by the madevent makefile if this exists (#480)
-        # NB: this relies on the assumption that cudacpp code is generated before madevent code
+        # NB: this relies on the assumption that madmatrix code is generated before madevent code
         files.ln(pjoin(self.path, "..", self.p_makefile), self.path, "makefile")
 
     def edit_colorflows(self):
@@ -2985,7 +3082,7 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         replace_dict['noutcoming'] = nexternal - nincoming
         replace_dict['nbhel'] = me.get_helicity_combinations()
         replace_dict['ndiagrams'] = len(me.get('diagrams'))
-        replace_dict['nmaxflavor'] = len(me.get_external_flavors_with_iden())
+        replace_dict['nmaxflavor'] = len(self.runtime_flavor_groups(me))
         replace_dict['nwave'] = 4 + (1 if fd_gauge else 0)
         replace_dict['ncolor'] = len(me.get_color_amplitudes())
         so = self.split_orders_info() if self.split_orders_active() else None
@@ -3130,22 +3227,73 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         with open(pjoin(self.path, 'crossing_demo.dat'), 'w') as fsock:
             fsock.write(' '.join(str(i) for i in ids) + '\n')
 
-    # AV - replace the export_cpp.OneProcessExporterCPP method (add debug printouts and multichannel handling #473) 
-    def edit_mgonGPU(self):
-        """Generate mgOnGpuConfig.h"""
-        ###misc.sprint('Entering OneProcessExporterMadMatrix.edit_mgonGPU')
-        template = open(pjoin(self.template_path,'madmatrix','mgOnGpuConfig.h'),'r').read()
-        replace_dict = {}
-        nexternal, nincoming = self.matrix_elements[0].get_nexternal_ninitial()
-        replace_dict['nincoming'] = nincoming
-        replace_dict['noutcoming'] = nexternal - nincoming
-        replace_dict['nbhel'] = self.matrix_elements[0].get_helicity_combinations() # number of helicity combinations
-        ###replace_dict['nwavefunc'] = self.matrix_elements[0].get_number_of_wavefunctions() # this is the correct P1-specific nwf, now in CPPProcess.h (#644)
-        replace_dict['wavefuncsize'] = 6
-        ff = open(pjoin(self.path, '..','..','src','mgOnGpuConfig.h'),'w')
-        ff.write(template % replace_dict)
-        ff.close()
+    def process_fingerprint(self):
+        """Stable identity of the generated numerical process contract."""
+        me = self.matrix_elements[0]
+        process = me.get('processes')[0]
+        squared_orders, unused = me.get_split_orders_mapping()
+        payload = {
+            'process': process.nice_string().strip(),
+            'nexternal': me.get_nexternal_ninitial()[0],
+            'umami_minor': 5,
+            'flavours': [[list(row) for row in group]
+                         for group in self.runtime_flavor_groups(me)],
+            'split_orders': list(process.get('split_orders') or []),
+            'squared_orders': [list(order) for order in squared_orders],
+        }
+        if self.nlo_real_order_blocks:
+            payload['order_block_contract'] = 'nlo-real-all-local-umami15-v2'
+        encoded = json.dumps(payload, sort_keys=True,
+                             separators=(',', ':')).encode('utf-8')
+        return hashlib.sha256(encoded).hexdigest()
 
+    def edit_process_fingerprint(self):
+        """Write the per-library identity and the UMAMI order and external-leg tables."""
+        me = self.matrix_elements[0]
+        process = me.get('processes')[0]
+        model = process.get('model')
+        orders, _ = me.get_split_orders_mapping()
+        names = list(process.get('split_orders'))
+        selected = self.split_orders_info()
+        powers = [order[i] for i in range(len(names)) for order in orders]
+        qed = [order[names.index('QED')] for order in orders] if 'QED' in names else []
+        legs = process.get('legs_with_decays')
+        particles = [model.get_particle(leg.get('id')) for leg in legs]
+        charges = [particle.get_charge() for particle in particles]
+        # get_meta has no flavour argument. Only expose unambiguous leg data.
+        physical_legs = (len(self.physical_flavor_rows()) == 1
+                         and not getattr(self, 'use_crossing', False)
+                         and not any(isinstance(charge, tuple) for charge in charges))
+        ew_resolved = orders and ('QED' in names or 'QED' not in model.get('coupling_orders'))
+        tagged = sum(leg.get('id') == 22 and dict.get(leg, 'is_tagged', False) for leg in legs)
+        scheme = ''
+        if model.get('startfromalpha0'):
+            scheme = 'alpha(0)'
+        elif model.get('name').lower().startswith('loop_qcd_qed_sm_gmu'):
+            scheme = 'G_mu'
+        arrays = {
+            'int powers': powers or [0],
+            'int qed': qed or [0] * max(1, len(orders)),
+            'bool selected': ['true' if keep else 'false' for keep in
+                              (selected['chosen'] if selected else [True])],
+            'int colors': [particle.get_color() for particle in particles],
+            'double charges': [0 if isinstance(q, tuple) else float(q) for q in charges],
+        }
+        lines = ['#pragma once', '#define MADMATRIX_PROCESS_FINGERPRINT "%s"' %
+                 self.process_fingerprint(), 'namespace UmamiOrders {',
+                 'constexpr char names[] = %s;' % json.dumps(','.join(names)),
+                 'constexpr char alphaScheme[] = %s;' % json.dumps(scheme),
+                 'constexpr bool resolved = %s;' % ('true' if orders else 'false'),
+                 'constexpr bool hasQED = %s;' % ('true' if any(qed) else 'false'),
+                 'constexpr bool ewResolved = %s;' % ('true' if ew_resolved else 'false'),
+                 'constexpr bool physicalLegs = %s;' % ('true' if physical_legs else 'false'),
+                 'constexpr int taggedPhotons = %d;' % tagged]
+        for decl, values in arrays.items():
+            lines.append('constexpr %s[] = { %s };' %
+                         (decl, ', '.join(map(str, values))))
+        lines.append('}')
+        with open(pjoin(self.path, 'process_fingerprint.h'), 'w') as stream:
+            stream.write('\n'.join(lines) + '\n')
     _blas_available = None
     _blas_flags = ''
 
@@ -3206,6 +3354,11 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         if not hasattr(self, '_split_orders_info'):
             from madgraph.iolibs.export_v4 import split_order_tables
             self._split_orders_info = split_order_tables(self.matrix_elements[0])
+            if self.nlo_real_order_blocks and self._split_orders_info:
+                # NLO libraries supply every local order. Only the FKS caller
+                # selects physical NLO contributions; ordinary LO keeps its mask.
+                self._split_orders_info = dict(self._split_orders_info,
+                    chosen=[True] * len(self._split_orders_info['chosen']))
         return self._split_orders_info
 
     def split_orders_active(self):
@@ -3251,7 +3404,7 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         lines.append('  // The squared order each pair of amplitude orders'
                      ' contributes to (symmetric)')
         # __device__: the GPU color sum reads them in a kernel (an empty macro
-        # on the CPU backends), as for mgOnGpu::icolamp
+        # on the CPU backends), as for madmatrix::icolamp
         lines.append('  __device__ constexpr int sqSoIndex[nampso][nampso] = {')
         lines.append(',\n'.join('    { %s }' % ', '.join(str(i) for i in row)
                                 for row in so['sqsoindex']))
@@ -3550,7 +3703,7 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         """Return the Helicity matrix definition lines for this matrix element"""
         helicity_line = '  static constexpr short helicities[ncomb][npar] = {\n    '; # AV (this is tHel)
         helicity_line_list = []
-        for helicities in matrix_element.get_helicity_matrix(allow_reverse=True): # AV was False: different order in Fortran and cudacpp! #569
+        for helicities in matrix_element.get_helicity_matrix(allow_reverse=True): # AV was False: different order in Fortran and madmatrix! #569
             helicity_line_list.append( '{ ' + ', '.join(['%d'] * len(helicities)) % tuple(helicities) + ' }' ) # AV
         return helicity_line + ',\n    '.join(helicity_line_list) + ' };' # AV
 
@@ -3565,7 +3718,7 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
 
         flavor_line = '  static constexpr short flavors[nmaxflavor][npar] = {\n    '; # (this is tFlavors)
         flavor_line_list = []
-        for flavors in matrix_element.get_external_flavors_with_iden():
+        for flavors in self.runtime_flavor_groups(matrix_element):
             # get only the index 0 one because the other ones have same matrix element.
             # These values are used at runtime as 0-based indices into the per-flavor
             # FLV_COUPLING arrays (partner1/partner2/value, size max_flavor).  A
@@ -3586,19 +3739,42 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         # Companion table with the true signed PDG ids of each flavor
         # combination (same convention as the PDG lines printed by the
         # Fortran/C++ standalone 'check' drivers); used by CPPProcess::flavorPDG.
-        pdg_line_list = []
-        for flavors in matrix_element.get_external_flavors_with_iden():
-            row = []
-            for j, flv in enumerate(flavors[0]):
-                raw = all_pdgs[j]
-                if abs(raw) in merged:
-                    row.append(flv if raw >= 0 else -flv)
-                else:
-                    row.append(raw)
-            pdg_line_list.append( '{ ' + ', '.join('%d' % v for v in row) + ' }' )
+        pdg_line_list = [
+            '{ ' + ', '.join('%d' % value for value in row) + ' }'
+            for row in self.physical_flavor_rows()]
         out += ('\n  static constexpr int flavorPDGs[nmaxflavor][npar] = {\n    ' +
                 ',\n    '.join(pdg_line_list) + ' };')
         return out
+
+    def physical_flavor_rows(self):
+        """Signed PDG rows in exactly the order of UMAMI flavour indices."""
+        matrix_element = self.matrix_elements[0]
+        model = matrix_element.get('processes')[0].get('model')
+        merged = model.get('merged_particles') or {}
+        all_pdgs = [leg.get('id') for leg in
+                    matrix_element.get('processes')[0].get(
+                        'legs_with_decays')]
+        rows = []
+        for flavors in self.runtime_flavor_groups(matrix_element):
+            row = []
+            for index, flavor in enumerate(flavors[0]):
+                raw = all_pdgs[index]
+                if abs(raw) in merged:
+                    row.append(flavor if raw >= 0 else -flavor)
+                else:
+                    row.append(raw)
+            rows.append(row)
+        return rows
+
+    def runtime_flavor_groups(self, matrix_element=None):
+        """Flavour groups represented by generated zero-based ABI indices."""
+        matrix_element = matrix_element or self.matrix_elements[0]
+        if getattr(self, 'physical_flavor_indices', False):
+            return [[flavor] for flavor in
+                    matrix_element.get_external_flavors()]
+        groups = [list(group) for group in
+                  matrix_element.get_external_flavors_with_iden()]
+        return groups
 
     def get_reset_jamp_lines(self, color_amplitudes):
         """Get lines to reset jamps"""
@@ -3606,7 +3782,7 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         return ret_lines
 
     # ------------------------------------------------------------------
-    # Crossing symmetry (extended flavor id) for the madmatrix / cudacpp
+    # Crossing symmetry (extended flavor id) for the madmatrix
     # CPU-SIMD backend. Mirrors export_cpp.get_crossing_replace_dict and the
     # fortran path but adapted to the SIMD structure of this backend: the
     # per-event momentum permutation lives in calculate_jamps (emitted into
@@ -3877,6 +4053,27 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
 
         super().__init__(*args,**opts)
 
+    def get_wavefunction_call(self, wavefunction):
+        """Apply FKS's stable-external-particle width convention when asked.
+
+        NLO output materialises external-particle widths as zero in its
+        generated ``param_card.inc``. Internal propagators of the same species
+        therefore also use zero (for example a radiating top in ``tt~g``).
+        MadMatrix normally reads the physical width from the user card; the
+        NLO-real lifecycle sets ``zero_width_parameters`` so its generated
+        HELAS calls reproduce the authoritative FKS convention without
+        changing ordinary LO output.
+        """
+        width = wavefunction.get('width')
+        if width not in getattr(self, 'zero_width_parameters', set()):
+            return super().get_wavefunction_call(wavefunction)
+        particle = wavefunction.get('particle')
+        particle.set('width', 'ZERO')
+        try:
+            return super().get_wavefunction_call(wavefunction)
+        finally:
+            particle.set('width', width)
+
 
     @contextlib.contextmanager
     def gauge_cache(self, gauge, model):
@@ -3892,10 +4089,10 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
                     self.flv_couplings_map[coupling.name] = coupling
         with super().gauge_cache(gauge, model):
             yield self
-        if hasattr(model, 'cudacpp_wanted_ordered_couplings'):
-            session.cudacpp_wanted_ordered_couplings = \
-                                        model.cudacpp_wanted_ordered_couplings
-            del model.cudacpp_wanted_ordered_couplings
+        if hasattr(model, 'madmatrix_wanted_ordered_couplings'):
+            session.madmatrix_wanted_ordered_couplings = \
+                                        model.madmatrix_wanted_ordered_couplings
+            del model.madmatrix_wanted_ordered_couplings
 
     # AV - replace helas_call_writers.GPUFOHelasCallWriter method (improve formatting of CPPProcess.cc)
     # [GPUFOHelasCallWriter.format_coupling is called by GPUFOHelasCallWriter.get_external_line/generate_helas_call]
@@ -3993,8 +4190,8 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
                 if imag not in alias:
                     alias[imag] = len(alias)
                 call = call.replace('m_pars->%s%s' % (sign, coup),
-                                    '%scxmake( %s[%s], %s[%s] )' % (sign, name, alias[coup],
-                                                                   name, alias[imag]))
+                                    '%scxmake( (fptype)%s[%s], (fptype)%s[%s] )' % (sign, name, alias[coup],
+                                                                                   name, alias[imag]))
             elif name == 'cIPD':
                 call = call.replace('m_pars->%s%s' % (sign, coup),
                                     '%s%s[%s]' % (sign, name, alias[coup]))                        
@@ -4033,7 +4230,7 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
             # one access type per vertex routine: CDPF_ACCESS cannot also read the
             # all-events buffer of an ordinary running coupling (on the GPU)
             raise Exception('a vertex mixing a running flavored coupling with another running coupling is not supported: %s' % call)
-        model.cudacpp_wanted_ordered_couplings = self.wanted_ordered_dep_couplings + self.wanted_ordered_indep_couplings + self.wanted_ordered_flv_couplings
+        model.madmatrix_wanted_ordered_couplings = self.wanted_ordered_dep_couplings + self.wanted_ordered_indep_couplings + self.wanted_ordered_flv_couplings
         return call
 
     # AV - new method for formatting wavefunction/amplitude calls
@@ -4341,11 +4538,11 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
         # rows mode the color flows of hr_row read the amplitude under the
         # same guard (its table is not cleared between pages: once an
         # amplitude is skipped, its stale entry must not be read). The
-        # wavefunction guards are left out of the hr_orig calls (a
-        # wavefunction reaches the color flows only through the amplitudes).
+        # wavefunction masks go on a //HRWF tag after the call, and the recycler
+        # puts all the copies of the wavefunction under one guard with it
+        # (hel_recycle.CppDialect.internal_guard): without them the recycled
+        # block computed every wavefunction of the union at every flavour.
         diag_group_mask, wf_group_mask = self._compute_group_masks(matrix_element)
-        if self.hr_orig:
-            wf_group_mask = {}
 
         def _guard_open(group_mask):
             # Emit the opening of an `if` guard for a non-full grouped mask.
@@ -4378,7 +4575,12 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
                 call = self.get_wavefunction_call(wf)
                 if call and call[-1] == '\n': call = call[:-1]
                 gmask = wf_group_mask.get(id(wf))
-                if gmask is not None:
+                if gmask is not None and self.hr_orig:
+                    import madgraph.madevent.hel_recycle as hel_recycle
+                    res.append('%s //HRWF flv=%s' % (
+                        call, hel_recycle.CppDialect.flavour_mask_text(
+                            gmask, self.flavour_mask_nwords)))
+                elif gmask is not None:
                     res.append(_guard_open(gmask))
                     res.append(call)
                     res.append('}')
@@ -4719,7 +4921,12 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
             return {}, {}
         if not allowed or matrix_element.flavor_mask_is_trivial():
             return {}, {}
-        groups = [list(g) for g in matrix_element.get_external_flavors_with_iden()]
+        if getattr(self, 'physical_flavor_indices', False):
+            groups = [[flavor] for flavor in
+                      matrix_element.get_external_flavors()]
+        else:
+            groups = [list(g) for g in
+                      matrix_element.get_external_flavors_with_iden()]
         n_groups = len(groups)
         if n_groups == 0:
             return {}, {}
@@ -4802,7 +5009,7 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
         GPU: one event per thread, so the row is read once, and each external
         call reads its momentum straight from the input slot xperm[s] with the
         NSF sign times xic[s] -- no gather buffer, no blend."""
-        return """#ifdef MGONGPUCPP_GPUIMPL
+        return """#ifdef MADMATRIX_GPUIMPL
       // === CROSSING SYMMETRY (GPU): this event's crossing-table row ===
       // (cross_gather, the base-slot view): base slot s reads the momentum of
       // input slot xperm[s], NSF sign times xic[s]. A row out of range gathers
@@ -4826,7 +5033,7 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
       // base slot s takes the momentum of input slot xperm[s], NSF sign xic[s].
       // A row out of range gathers the identity; its denominator is 0.
       // (momenta precision: double for FPTYPE=v, see xblend)
-      alignas( mgOnGpu::cppAlign ) fptype_momenta xmom[npar * np4 * neppV];
+      alignas( madmatrix::cppAlign ) fptype_momenta xmom[npar * np4 * neppV];
       fptype_sv icsign[npar];
 """
     CROSSING_GATHER_LOOP = """      for( int ieppV = 0; ieppV < neppV; ++ieppV )
@@ -4920,7 +5127,7 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
             return self._crossing_external_orig(one_call, spin, s, me, nsf)
 
         hel = None if spin == 1 else 'hel_sv[%d]' % s
-        lines = ['#ifndef MGONGPUCPP_GPUIMPL']
+        lines = ['#ifndef MADMATRIX_GPUIMPL']
         lines.append('      ' + one_call(nsf, 'aloha_x[0]', hel))
         lines.append('      ' + one_call(-nsf, 'aloha_x[1]', hel and '-' + hel))
         lines.append('      { const fptype_sv _sp = ( icsign[%d] + (fptype)1. ) * (fptype)0.5;' % s)
@@ -4979,7 +5186,7 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
     # [GPUFOHelasCallWriter.get_external_line is called by GPUFOHelasCallWriter.get_external]
     # [=> GPUFOHelasCallWriter.get_external is called by GPUFOHelasCallWriter.generate_helas_call]
     # [GPUFOHelasCallWriter.generate_helas_call is called by UFOHelasCallWriter.get_wavefunction_call/get_amplitude_call]
-    # (cudacpp's MGONGPU_TEST_DIVERGENCE variant of the first ipzxxx/imzxxx/
+    # (the MADMATRIX_TEST_DIVERGENCE variant of the first ipzxxx/imzxxx/
     # ixzxxx call is gone with them: get_external_line never emits those)
     def get_external(self, wf, argument):
         if getattr(self, 'use_crossing_ic', False):

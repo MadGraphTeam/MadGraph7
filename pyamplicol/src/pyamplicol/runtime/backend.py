@@ -19,10 +19,12 @@ from typing import TYPE_CHECKING, Any, Literal, TypeAlias, cast
 from pyamplicol._internal.versions import (
     COMPILED_RUNTIME_SELECTORS_CAPABILITY,
     EAGER_RUNTIME_LAYOUT_F64_CAPABILITY,
+    LINE_TRACE_SECTORS_CAPABILITY,
     LOOP_V2_RUNTIME_CAPABILITIES,
     ON_THE_FLY_CONTRACTED_COLOR_RUNTIME_CAPABILITY,
     ON_THE_FLY_LC_COLOR_RUNTIME_CAPABILITY,
     ON_THE_FLY_RUNTIME_CAPABILITY,
+    QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY,
     RECURRENCE_DIRECT_ARENA_RUNTIME_CAPABILITY,
     RECURRENCE_HELICITY_SELECTOR_COMPANION_RUNTIME_CAPABILITY,
     SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY,
@@ -52,6 +54,7 @@ from pyamplicol.api.virtual_results import VirtualRescuePolicy
 from pyamplicol.artifacts import MANIFEST_NAME, ArtifactManifest, load_manifest
 from pyamplicol.artifacts.manifest import ArtifactPayloads
 from pyamplicol.config import R2Strategy
+from pyamplicol.config.errors import SymbolTableError
 from pyamplicol.loops.orders import canonical_order
 from pyamplicol.loops.physical_orders import BornSquaredSector
 from pyamplicol.reporting import (
@@ -135,6 +138,8 @@ def _translated_error(module: Any, error: Exception) -> Exception | None:
 def _invoke(module: Any, operation: Any, *args: Any, **kwargs: Any) -> Any:
     try:
         return operation(*args, **kwargs)
+    except SymbolTableError:
+        raise
     except Exception as exc:
         translated = _translated_error(module, exc)
         if translated is None:
@@ -1112,6 +1117,14 @@ class RusticolRuntimeBackend:
                     expected_capabilities.add(
                         SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY
                     )
+                # A QED-order-weighted normalization, authenticated against
+                # the execution's normalization by the native loader.
+                if QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY in capability_values:
+                    expected_capabilities.add(QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY)
+                # Lines-and-traces colour flows, authenticated against the
+                # selector policy's groupings by the native loader.
+                if LINE_TRACE_SECTORS_CAPABILITY in capability_values:
+                    expected_capabilities.add(LINE_TRACE_SECTORS_CAPABILITY)
             # The native loader has already authenticated the OTF color payload.
             # Keep this adapter check exact: only contracted color may add FFT.
             if (
@@ -1317,15 +1330,18 @@ class RusticolRuntimeBackend:
         kinematics_improvement: str | None = None,
         kinematics_improvement_binary64: bool | None = None,
     ) -> TreeOrderEvaluation:
-        """Split tree values by squared coupling order in one recurrence pass.
+        """Split tree values by squared coupling order.
 
         Totals are exactly those of :meth:`evaluate` with the same selectors.
+        Recurrence, compiled and on-the-fly artifacts serve the split; eager
+        artifacts raise :class:`CompatibilityError`.
         """
 
-        if self._execution_mode != "recurrence":
+        if self._execution_mode not in {"recurrence", "compiled", "on-the-fly"}:
             raise CompatibilityError(
-                "squared coupling-order partials require a recurrence artifact; "
-                "regenerate with evaluator.execution_mode='recurrence'"
+                "squared coupling-order partials are not available for "
+                f"{self._execution_mode} artifacts; regenerate with "
+                "evaluator.execution_mode 'recurrence', 'compiled' or 'on-the-fly'"
             )
         self._require_supported_precision(precision)
         momenta = self._improved(
@@ -1343,6 +1359,11 @@ class RusticolRuntimeBackend:
             exact = cast(
                 "RecurrenceExactExecutor | _ProcessGroupExactExecutor", self._exact()
             )
+            if not callable(getattr(exact, "evaluate_orders", None)):
+                raise CompatibilityError(
+                    "squared coupling-order partials above binary64 are not "
+                    f"available for {self._execution_mode} artifacts"
+                )
             resolved, partials = exact.evaluate_orders(
                 momenta,
                 helicities=helicities,
@@ -1796,12 +1817,66 @@ class RusticolRuntimeBackend:
             include_values=include_values,
         )
 
+    def _released_color_flow_aliases(
+        self, color_flows: Sequence[str]
+    ) -> tuple[str, ...]:
+        """The listed ID of each requested flow named by the spelling earlier
+        releases listed for it: a permuted selection lists each LC flow under
+        its canonical ID, while its word keeps the stored block order, which
+        is what releases before the canonical naming published (and still
+        select); an ID that is listed, or names no flow word, is unchanged.
+        Every selection path (global and per point, every carrier) passes its
+        flow IDs through here (``_resolve_color_flows``). Nothing is read for
+        an on-the-fly handle (its native selector accepts both spellings,
+        and its catalogue stays unbuilt) or a handle in its stored leg order
+        (its IDs never changed): neither builds the physics catalogue."""
+
+        if self._execution_mode == "on-the-fly":
+            return tuple(color_flows)
+        try:
+            permutation = self.external_permutation
+        except CompatibilityError:
+            return tuple(color_flows)
+        if all(index == image for index, image in enumerate(permutation)):
+            return tuple(color_flows)
+        listed = {flow.id for flow in self.physics.color_flows}
+        if all(requested in listed for requested in color_flows):
+            return tuple(color_flows)
+        published: dict[str, str] = {}
+        for flow in self.physics.color_flows:
+            spelling = (
+                "flow:" + ",".join(str(label) for label in flow.word)
+                if flow.word
+                else "flow:singlet"
+            )
+            open_line, *traces = flow.id.removeprefix("flow:").split("|")
+            if traces:
+                # A lines-and-traces flow: its word lists the open-line labels
+                # in the stored block order, then the closed traces, which
+                # its ID already writes canonically.
+                count = len(open_line.split(",")) if open_line else 0
+                spelling = "|".join(
+                    (
+                        "flow:" + ",".join(str(label) for label in flow.word[:count]),
+                        *traces,
+                    )
+                )
+            if spelling != flow.id:
+                published.setdefault(spelling, flow.id)
+        return tuple(
+            requested
+            if requested in listed
+            else published.get(requested.strip(), requested)
+            for requested in color_flows
+        )
+
     def _resolve_color_flows(
         self,
         color_flows: Sequence[str] | None,
     ) -> tuple[str, ...] | None:
         if color_flows is None or not color_flows:
             return None
+        color_flows = self._released_color_flow_aliases(color_flows)
         if self._execution_mode == "on-the-fly":
 
             def is_ordinal(value: str) -> bool:
@@ -2144,6 +2219,8 @@ def load_runtime_backend(
     reduction_unchecked: bool | None = None,
     kinematics_improvement: str | None = None,
     kinematics_improvement_binary64: bool | None = None,
+    lane_rescue: bool | None = None,
+    threads: int | None = None,
 ) -> RuntimeBackend:
     """Load a schema-v3 artifact without importing the extension during discovery.
 
@@ -2172,6 +2249,10 @@ def load_runtime_backend(
         options["reduction_target"] = reduction_target
     if reduction_unchecked is not None:
         options["reduction_unchecked"] = reduction_unchecked
+    if lane_rescue is not None:
+        options["lane_rescue"] = lane_rescue
+    if threads is not None:
+        options["threads"] = threads
     # The kinematics improvement's load-time defaults (m-lit lit-psimprove):
     # tree and virtual runtimes.
     kinematics: dict[str, object] = {}
@@ -2218,14 +2299,30 @@ def load_runtime_backend(
             "select precision when evaluating a tree artifact"
         )
     module = _load_native_module()
-    runtime = _invoke(
-        module,
-        module.Runtime.load,
-        path,
-        process=process,
-        model_parameters=parameters,
-        mute_warnings=mute_warnings,
-    )
+    try:
+        runtime = _invoke(
+            module,
+            module.Runtime.load,
+            path,
+            process=process,
+            model_parameters=parameters,
+            mute_warnings=mute_warnings,
+        )
+    except EvaluationError as error:
+        # The artifact selector's refusal of the process selector (rusticol
+        # ``Selector`` errors at load): typed, with the loop runtime's keys.
+        native = getattr(module, "SelectorError", None)
+        if isinstance(native, type) and isinstance(error.__cause__, native):
+            from pyamplicol.api.errors import ProcessSelectionError
+
+            message = str(error)
+            raise ProcessSelectionError(
+                message,
+                key="process-ambiguous"
+                if "ambiguous" in message
+                else "process-not-served",
+            ) from error
+        raise
     backend = RusticolRuntimeBackend(
         runtime,
         module,

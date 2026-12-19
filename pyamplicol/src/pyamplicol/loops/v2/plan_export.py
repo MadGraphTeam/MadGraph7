@@ -94,6 +94,21 @@ def _fraction_text(value: Any) -> str:
     return f"{value.numerator}/{value.denominator}"
 
 
+def _distinct_labels(exported: Any) -> bool:
+    """Whether every native lane (family, order, column) has its own label
+    (``NativeExecutor.reduce``'s ``label``): distinct family, loop-order and
+    column labels; formed once per exported plan."""
+
+    found = exported.__dict__.get("_distinct_labels")
+    if found is None:
+        found = all(
+            len(set(labels)) == len(labels)
+            for labels in (exported.families, exported.orders, exported.columns)
+        )
+        exported.__dict__["_distinct_labels"] = found
+    return found
+
+
 def _double_pairs(values: Iterable[Sequence[Any]]) -> list[complex]:
     """A native lane's [re, im] pairs as binary64 complex numbers."""
 
@@ -1914,7 +1929,13 @@ def point_estimate(
     cross-backend check's budget (``stability.cross_check``), the term
     scale of the floor and the per-family deviations."""
 
-    from .stability import ROTATION, StabilityEstimate, cross_check, native_estimate
+    from .stability import (
+        ROTATION,
+        StabilityEstimate,
+        cross_check,
+        native_estimate,
+        resolved_floor_weight,
+    )
 
     # Binary64 Born-interfered points: the Rust implementation the native
     # SDKs share (bitwise this assembly, the oracle).
@@ -1928,11 +1949,14 @@ def point_estimate(
         budgets[stability.reduction] = reference.retest_budget
     not_run = cross_check(reference, budgets) if stability.cross_backend else {}
     components = reference.result.components
+    weight = resolved_floor_weight(stability, reference.largest_loop)
     return StabilityEstimate.from_checks(
         components["virtual"] if "virtual" in components else components["bare"],
         budgets,
         scale=reference.stability_scale(),
         roundoff=roundoff,
+        floor=reference.stability_floor(weight),
+        floor_weight=weight,
         families=reference.family_deviations,
         not_run=not_run,
     )
@@ -2036,6 +2060,172 @@ def point_measures(
     return tuple(found)
 
 
+def rescue_options(slice_: Any) -> dict[str, object]:
+    """The native ``evaluate`` option of the lane rescue: the process's
+    initial states (first in leg order, ``kinematics.initial_count``), so
+    that a refused lane's kinematic inputs are rebuilt from the point
+    improved in the rescue carrier; empty when the legs do not say (the
+    lane rescue then takes the point's exact inputs)."""
+
+    from pyamplicol.kinematics import call_setting, initial_count
+
+    setting = call_setting()
+    # The call's kinematics improvement, which the rescues' points follow
+    # (none: the executor's default variant).
+    variant = {} if setting is None else {"kinematics_improvement": setting}
+    try:
+        return {"initial_states": initial_count(slice_.blocks.process.legs), **variant}
+    except (AttributeError, ValueError):
+        return variant
+
+
+def point_rescued(
+    output: Mapping[str, Any], extra: Mapping[str, Any] | None, index: int
+) -> tuple[tuple[str, int], ...]:
+    """The lane rescue of point ``index`` of a native executor output
+    (``"rescued"``: its rescued lanes and their carriers;
+    ``"rescued_moments"``: its rescued term-scale moments, counted apart,
+    their carrier prefixed ``virtual_results.MOMENTS``; ``"local_rescued"``:
+    the lanes the reduction backend rescued within its own reduction,
+    NinjaRS's cancellation rescue, prefixed ``virtual_results.LOCAL``) and of its
+    companion's (``extra``): per carrier the lanes (and moments) it served."""
+
+    from pyamplicol.api.virtual_results import (
+        LOCAL,
+        LOCAL_ESTIMATE,
+        MOMENTS,
+        UNCERTIFIED,
+    )
+
+    counts: dict[str, Any] = {}
+    for part in (output, extra):
+        for name, prefix in (("rescued", ""), ("rescued_moments", MOMENTS)):
+            rescued = None if part is None else part.get(name)
+            if rescued is not None:
+                for _lane, carrier in rescued[index]:
+                    key = prefix + carrier
+                    counts[key] = counts.get(key, 0) + 1
+        # The reduction's own rescue: its lanes per precision and their
+        # largest estimate.
+        local = None if part is None else part.get("local_rescued")
+        if local is not None:
+            for _lane, carrier, estimate in local[index]:
+                key = LOCAL + carrier
+                counts[key] = counts.get(key, 0) + 1
+                counts[LOCAL_ESTIMATE] = max(
+                    counts.get(LOCAL_ESTIMATE, 0.0), float(estimate)
+                )
+        # Lanes served without accuracy evidence: the point's accuracy is
+        # not established (``virtual_results.uncertified_reasons``).
+        uncertified = None if part is None else part.get("uncertified")
+        if uncertified is not None:
+            for _lane, reason in uncertified[index]:
+                key = UNCERTIFIED + reason
+                counts[key] = counts.get(key, 0) + 1
+    return tuple(sorted(counts.items()))
+
+
+def uncertified_bound(
+    output: Mapping[str, Any],
+    extra: Mapping[str, Any] | None,
+    index: int,
+    columns: Sequence[Any],
+    average: Any,
+    amplitude: bool,
+) -> dict[Any, tuple[float, float, float]]:
+    """The absolute bound that the reduction lanes of point ``index`` served
+    without accuracy evidence (``"uncertified"``) put on the bare component
+    of their column (``PointResult.uncertified_bound``): per column label
+    (``columns``: the plan's, a squared-order sector on the summed route) and
+    Laurent coefficient, the sum over those lanes of the reducer's absolute
+    bound of the lane (``"uncertified_bounds"``) times the lane's contraction
+    weight into the bare component, 2 / (16 pi^2 average) (the bare virtual is
+    2 Re(i / (16 pi^2 average) sum of the column's lanes), so a lane off by
+    at most b moves it by at most that weight times b). ``math.inf`` where
+    such a lane has no finite bound, for the companion's lanes (the split
+    pole selections, not propagated) and for an amplitude-mode plan
+    (loop-induced: |A|^2 is quadratic in the lanes, the bound of the product
+    is not formed here). Empty when no lane is uncertified."""
+
+    import math
+    import sys
+
+    from .conventions import LOOP_FACTOR_DENOMINATOR
+
+    lanes = output.get("uncertified")
+    found = [] if lanes is None else list(lanes[index])
+    twin = None if extra is None else extra.get("uncertified")
+    if not found and not (twin is not None and twin[index]):
+        return {}
+    unbounded = (math.inf, math.inf, math.inf)
+    if amplitude or (twin is not None and twin[index]):
+        return {column: unbounded for column in columns}
+    bounds = {
+        tuple(lane): tuple(bound)
+        for lane, bound in (output.get("uncertified_bounds") or [[]] * (index + 1))[
+            index
+        ]
+    }
+    weight = 2 / (LOOP_FACTOR_DENOMINATOR * math.pi**2 * float(average))
+    out: dict[Any, tuple[float, float, float]] = {}
+    for lane, _reason in found:
+        family, order, column = lane
+        bound = bounds.get((family, order, column))
+        label = columns[column]
+        before = out.get(label, (0.0, 0.0, 0.0))
+        # A bound is credible as a budget only finite, normal and positive
+        # (the reducer exports no other; checked again here): an exact or
+        # underflowed zero cannot be told from one whose terms are nonzero.
+        if bound is None or not all(
+            math.isfinite(float(b)) and float(b) >= sys.float_info.min for b in bound
+        ):
+            out[label] = unbounded
+        else:
+            out[label] = tuple(
+                a + weight * abs(float(b)) for a, b in zip(before, bound, strict=True)
+            )
+    return out
+
+
+class RescuedOutputs(dict):  # type: ignore[type-arg]
+    """The outputs of one point of a mapping route (resolved, correlated and
+    selected evaluations: output key -> ``PointResult``) with the point's
+    lane rescue (``lane_rescue``: ``merged_rescue`` over its reference and
+    rotated evaluations; review B1), read by the lane diagnostics and the
+    estimate extension (``reduction._rescued_estimates``)."""
+
+    __slots__ = ("lane_rescue",)
+
+    def __init__(
+        self, items: Any = (), lane_rescue: tuple[tuple[str, int], ...] = ()
+    ) -> None:
+        super().__init__(items)
+        self.lane_rescue = tuple(lane_rescue)
+
+    def __reduce__(self) -> Any:
+        return (RescuedOutputs, (dict(self), self.lane_rescue))
+
+
+def merged_rescue(
+    evaluations: Iterable[Any],
+) -> tuple[tuple[str, int], ...]:
+    """The lane rescue of one point over its native evaluations (the
+    reference and its rotated evaluations, ``point_rescued``)."""
+
+    from pyamplicol.api.virtual_results import LOCAL_ESTIMATE
+
+    counts: dict[str, Any] = {}
+    for evaluation in evaluations:
+        for carrier, count in getattr(evaluation, "lane_rescue", ()):
+            # The reduction's own estimate is a maximum, the others counts.
+            counts[carrier] = (
+                max(counts.get(carrier, 0.0), count)
+                if carrier == LOCAL_ESTIMATE
+                else counts.get(carrier, 0) + count
+            )
+    return tuple(sorted(counts.items()))
+
+
 class FailedPoints(ArithmeticError):
     """Some points of a native batch failed (a reduction lane's status, an
     ``ImpreciseResult`` master or a non-finite numerator, also in a rotation
@@ -2128,6 +2318,11 @@ class NativeExecutor:
     Born-interfered slice refuses a route.
     """
 
+    # The always-on report of the last native call; None before the first
+    # one (present from the start, so that a reader attached before the
+    # first call, ``runtime.virtual.collected_stage_seconds``, sees it).
+    last_report: Any = None
+
     def __init__(
         self,
         slice_: Any,
@@ -2146,6 +2341,7 @@ class NativeExecutor:
         contraction: Literal["auto", "direct", "fft"] | None = None,
         catani: bool = False,
         route: Literal["R1", "R2"] | None = None,
+        program: Callable[[], Any] | None = None,
     ):
         if inputs not in ("python", "native"):
             raise ValueError(f"unknown input path {inputs!r}")
@@ -2195,6 +2391,14 @@ class NativeExecutor:
         # process's compressed stored member of either (``StoredMember``,
         # inflated by the native executor itself: M-FINAL MF-8G-2 item 2).
         self._plan_json = self.exported.stored() if plan_json is None else plan_json
+        # ``program``: the getter of the native program of ``plan_json`` as
+        # an artifact's admission loaded it (``native_process.AdmittedPlan.
+        # get``: a ``V2AdmittedPlan``, the rule kernel forms, or None once
+        # released): the first native executor takes it instead of loading
+        # the plan again.
+        if program is not None and plan_json is None:
+            raise ValueError("an admitted program needs its stored plan")
+        self._program = program
         self._native: dict[tuple[str, int | None, int], Any] = {}
         self._scaleless: list[NativeExecutor | None] = []
         # (exported plan, its JSON) of the companion when the caller holds it
@@ -2268,8 +2472,16 @@ class NativeExecutor:
                     )
                     return found
             trees = self.exported.trees.executor_argument() if native_trees else None
+            admitted = (
+                self._program()
+                if self._program is not None and self.forms == "rule"
+                else None
+            )
+            plan = (
+                admitted if admitted is not None else executor_program(self._plan_json)
+            )
             found = self._native[key] = self.slice.native.V2Executor(
-                executor_program(self._plan_json),
+                plan,
                 arithmetic,
                 digits,
                 lanes=lanes,
@@ -2282,7 +2494,20 @@ class NativeExecutor:
                 if exact or self.contraction == "direct"
                 else self.exported.fourier,
             )
+        if not hasattr(self.slice, "families"):
+            # A native process's view: its plan's highest-point loop (the
+            # floor weight's default, ``stability.default_floor_weight``).
+            self.slice.largest_loop = found.largest_loop
         return found
+
+    def tree_executor(self) -> Any:
+        """A native executor built already that has a tree program (native
+        inputs), of any carrier, else None (nothing is built)."""
+
+        for found in tuple(self._native.values()):
+            if found.has_trees:
+                return found
+        return None
 
     @property
     def scaleless(self) -> NativeExecutor | None:
@@ -2323,6 +2548,34 @@ class NativeExecutor:
                 )
             self._scaleless.append(built)
         return self._scaleless[0]
+
+    def prepare(
+        self,
+        precision: Any,
+        reduction: str,
+        *,
+        unchecked: bool = False,
+        scaleless: bool = False,
+    ) -> None:
+        """Build most of what this executor's first call in ``precision``'s
+        carrier with ``reduction`` ("ninjars" or "tirust") would build
+        lazily, without evaluating a point (``V2Executor.warm``): its native
+        executor of the carrier, the carrier's tree runtime, the families' walk
+        data, the backend and, through one synthetic lane per (propagators,
+        rank) class its lanes reach, what the backend's first reductions
+        build, in the ``unchecked`` mode; with ``scaleless`` also the
+        certified-scaleless companion's (which the "uv" and "ir" pole
+        selections run). Left lazy: NinjaRS's lower class of a lane whose top
+        coefficients vanish at its point, and the binary64 fast engine's exact
+        fallback (lanes at its absolute thresholds). Kept for the executor's
+        lifetime; later values are unchanged."""
+
+        arithmetic, digits = self._arithmetic(precision, False)
+        executors = [self]
+        if scaleless and self.scaleless is not None:
+            executors.append(self.scaleless)
+        for executor in executors:
+            executor.native(arithmetic, digits).warm(reduction, unchecked=unchecked)
 
     def lanes_for(self, arithmetic: Arithmetic, points: int | None) -> int:
         """Lanes per chunk: the configured count in every carrier and for
@@ -2640,16 +2893,21 @@ class NativeExecutor:
             if index in failures:
                 out.append(None)
                 continue
+            turned = [runs[index] for runs in rotated]
+            rescue = merged_rescue([reference, *turned])
+            result = reference.result
+            if rescue:
+                result = replace(result, lane_rescue=rescue)
+            bound = getattr(reference, "uncertified_bound", None)
+            if bound:
+                result = replace(result, uncertified_bound=bound)
             if not stability.enabled:
-                out.append(reference.result)
+                out.append(result)
                 continue
             estimate = point_estimate(
-                reference,
-                [runs[index] for runs in rotated],
-                stability,
-                precision.unit_roundoff,
+                reference, turned, stability, precision.estimate_roundoff
             )
-            out.append(replace(reference.result, stability=estimate))
+            out.append(replace(result, stability=estimate))
         if failures:
             raise FailedPoints(out, failures)
         return out
@@ -3105,6 +3363,7 @@ class NativeExecutor:
         # for NinjaRS, the executor's default), its TIRust plans built before
         # the first point (``reduction.prepare``).
         options.update(executor_options())
+        options.update(rescue_options(self.slice))
         prepare(native)
         catani = self.inputs == "native" and any(
             getattr(evaluation, "catani", False) for evaluation in evaluations
@@ -3146,6 +3405,16 @@ class NativeExecutor:
             )
         failed: dict[int, list[str]] = {}
         scope = _Numbers(precision)
+        # binary64 in the "all" and "none" modes: the lanes are formed on
+        # first read and the bare sums are the executor's own lane sums
+        # (``_PointEvaluation.set_native_lanes``), when every lane has its
+        # own label (distinct family, order and column labels).
+        pending = (
+            twin is None
+            and not splits(mode)
+            and output.get("lane_sums") is not None
+            and _distinct_labels(exported)
+        )
         for index, (evaluation, lanes, checks, failures) in enumerate(
             zip(
                 evaluations,
@@ -3163,6 +3432,15 @@ class NativeExecutor:
                     point_measures(output, extra, index),
                 )
                 continue
+            evaluation.lane_rescue = point_rescued(output, extra, index)
+            evaluation.uncertified_bound = uncertified_bound(
+                output,
+                extra,
+                index,
+                exported.columns,
+                evaluation.average,
+                exported.amplitude is not None,
+            )
             numbers = evaluation.numbers
 
             carrier = _double_pairs if numbers.double else _carrier_pairs(numbers)
@@ -3245,9 +3523,28 @@ class NativeExecutor:
                         exported.trees.born_orders,
                         lambda x, numbers=numbers: numbers.real(Decimal(str(x))),
                     )
-                evaluation.set_lanes(
-                    read(lanes), read(checks), scaleless, scaleless_check
-                )
+                if pending and numbers.double:
+                    evaluation.set_native_lanes(
+                        lanes,
+                        checks,
+                        label,
+                        {
+                            exported.columns[column]: [
+                                complex(re, im) for re, im in sums
+                            ]
+                            for column, _count, sums in output["lane_sums"][index]
+                        },
+                        exported,
+                    )
+                else:
+                    evaluation.set_lanes(
+                        read(lanes), read(checks), scaleless, scaleless_check
+                    )
+        if exported.amplitude is not None:
+            # binary64 loop-induced points: |A|^2 in one native call.
+            induced.native_squares(
+                [e for i, e in enumerate(evaluations) if i not in failed], exported
+            )
         return failed
 
     def _wants_catani(self, evaluation: Any) -> bool:

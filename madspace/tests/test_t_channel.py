@@ -254,6 +254,43 @@ def test_t_channel_chain_inverse_precision():
 
 
 @pytest.mark.parametrize(
+    "masses",
+    [[0.0, 0.0, 0.0, 0.0], [173.0, 173.0, 0.0, 0.0]],
+    ids=["massless", "t tbar g g"],
+)
+def test_chili_inverse_precision(masses):
+    """The inverse of Chili gives back its random numbers to near their
+    rounding. The rapidities come from E + |p_z| = m_T e^|y| with the given
+    masses, since E - |p_z| cancels for a particle along the beam (with
+    (E + p_z) / (E - p_z) the random numbers of the rapidities of massless
+    particles were off by up to 2e-5).
+
+    The random number of the rapidity of the last particle is
+    (y_n - y_min) / (y_max - y_min), with a range that closes at the edges of
+    phase space, x1 or x2 -> 1. Its limits come from the sums of the momenta,
+    and these can differ in their last bits between the forward and the
+    inverse map, for example where the compiler fuses products and sums into
+    FMAs, as the HIP and CUDA compilers do by default. Divided by a range of
+    1e-4, this gives up to 1e-12 on the CPU and 3e-11 on an AMD GPU, so this
+    random number is checked to 1e-9 only."""
+    n = 20000
+    mapping = ms.ChiliMapping(4, [math.inf] * 4, [0.0] * 4)
+    r = rand((n, 10), generator=generator(3))
+    conditions = [torch.full((n,), 1000.0)] + [torch.full((n,), m) for m in masses]
+    *momenta, det = mapping.map_forward(
+        [r[:, i].contiguous() for i in range(10)], conditions
+    )
+    out = mapping.map_inverse(momenta, conditions)
+    r_inv = torch.stack(out[:10], dim=1)
+    ok = det > 0
+    dr = torch.max(torch.abs(r_inv - r)[ok], dim=0).values
+    last = 6  # the rapidity of the last particle, at 2 n_out - 2
+    others = torch.cat([dr[:last], dr[last + 1 :]])
+    assert torch.max(others) < 1e-12, dr.tolist()
+    assert dr[last] < 1e-9, dr.tolist()
+
+
+@pytest.mark.parametrize(
     "particle_count",
     [2, 3, 4, 5],
     ids=["2 particles", "3 particles", "4 particles", "5 particles"],

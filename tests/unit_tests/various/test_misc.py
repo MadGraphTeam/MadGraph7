@@ -339,6 +339,7 @@ class TEST_pythia8_main164(unittest.TestCase):
         '  pythia.settings.addWord("InternalAnalysis:output", "analysis.dat");\n'
         '  vector<Hist> d01Hists, d12Hists, d23Hists, d34Hists;\n'
         '      d34Hists.push_back(Hist("d34", 100., 0., 3.));\n'
+        '        for (int i=int(result.size())-1; i>=0; --i) dij.push_back(result[i]);\n'
         '        if (dij.size() > 3) d34Hists.back().fill(log10(dij[3]), w);\n'
         '      output << "<run id=\\"" << i << "\\"" << "\\">\\n";\n'
         '      d34Hists[i].table(output, false, false);\n'
@@ -514,6 +515,25 @@ class TEST_pythia8_main164(unittest.TestCase):
         self.assertFalse(misc.pythia8_main164_writes_jet_sample_djrs(
                                                     self.main164_djr_anchors))
         self.assertIsNone(misc.patch_pythia8_main164_djrs('int main() {}\n'))
+        # the DJRs of the event the MLM veto clustered, set before they are
+        # histogrammed
+        self.assertIn('pythia.settings.addFlag("InternalAnalysis:matchingDJR", false);',
+                      patched)
+        self.assertTrue(misc.pythia8_main164_writes_matching_djrs(patched))
+        getdjr = patched.index('dij = jetMatchingPtr->getDJR();')
+        self.assertLess(patched.index('bool doMatchingDJR'), getdjr)
+        self.assertLess(getdjr, patched.index('d34Hists.back().fill'))
+        # nothing left to patch
+        self.assertIsNone(misc.patch_pythia8_main164_djrs(patched))
+        # a main164.cc with jetSamples only (the upstream proposal) gets the
+        # matchingDJR part alone
+        upstream = patched.replace('if (doMatchingDJR && jetMatchingPtr) dij = jetMatchingPtr->getDJR();\n', '') \
+            .replace('  bool doMatchingDJR = pythia.flag("InternalAnalysis:matchingDJR");\n', '') \
+            .replace('  pythia.settings.addFlag("InternalAnalysis:matchingDJR", false);\n', '')
+        self.assertFalse(misc.pythia8_main164_writes_matching_djrs(upstream))
+        again = misc.patch_pythia8_main164_djrs(upstream)
+        self.assertEqual(again.count('<jetsample njet='), 1)
+        self.assertEqual(again.count('dij = jetMatchingPtr->getDJR();'), 1)
 
     def test_jet_sample_djrs_build_a_patched_main164(self):
         self.write_sources(source=self.main164_djr_anchors)

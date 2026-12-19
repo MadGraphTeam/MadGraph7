@@ -3,7 +3,6 @@ c     Numerical grid: sudakov_r515_PDFmode1.f.gz, unchanged.
 c     Raw FF probabilities cover two radiators. Other types cover one.
 c     Each gluon radiator has two colour lines. Convert the raw return
 c     to one emitter and one directed colour line in pysudakov below.
-c     See docs/audits/delta_noemission/investigation_report.md.
       function pysudakov(st,xm,id,itype,xmpart)
       implicit none
       real*8 pysudakov,st,xm,xmpart(21)

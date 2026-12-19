@@ -307,7 +307,7 @@
   ],
   "provider": {
     "alpha_s_parameter": null,
-    "artifact_id": "1df7647b7a4ba3cdac14a773ebb4d9b4f054e478160fc3604e5cba3183976b1b",
+    "artifact_id": "a84b24287ec057c3b42f02a39e28745b553ec8f42a5415cc60c53f7cdf0463d2",
     "color_accuracy": "lc",
     "color_count": 1,
     "helicity_count": 12,
@@ -330,6 +330,7 @@
   "runtime_processes": [
     {
       "alpha_s_parameter": null,
+      "alpha_s_power": null,
       "color_accuracy": "lc",
       "coverage": {
         "color": "complete",

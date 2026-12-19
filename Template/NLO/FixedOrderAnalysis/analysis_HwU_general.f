@@ -320,9 +320,9 @@ c First of list must be the photon: check this, and drop it
                isolated=.True.
                do i=1,nin
 c                  alliso=alliso .and.
-c     $               Etsum(i).le.chi_gamma_iso(dble(drlist(isorted(i))),
+c     $               Etsum(i).le.chi_gamma_iso(dble(drlist(isorted(i+1))),
 c     $               R0gamma,xn,epsgamma,ptg)
-                if(Etsum(i).gt.chi_gamma_iso(dble(drlist(isorted(i))),
+                if(Etsum(i).gt.chi_gamma_iso(dble(drlist(isorted(i+1))),
      $               R0gamma,xn,epsgamma,ptg)) then
                     isolated=isolated.and..False.
                 endif

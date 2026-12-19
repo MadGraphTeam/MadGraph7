@@ -119,18 +119,22 @@ def _model_source(config: RunConfig) -> ModelSource:
 
 def _process_set(config: RunConfig) -> ProcessSet:
     from pyamplicol.api import ProcessRequest, ProcessSet
+    from pyamplicol.api.requests import parse_process_requests
 
-    requests: list[ProcessRequest] = []
     errors: list[str] = []
     for index, entry in enumerate(config.process.entries):
         try:
-            requests.append(ProcessRequest.parse(entry.expression, name=entry.name))
+            ProcessRequest.parse(entry.expression, name=entry.name)
         except (TypeError, ValueError) as exc:
             errors.append(f"process.entries[{index}]: {exc}")
     if errors:
         raise ConfigurationError(errors)
     try:
-        return ProcessSet(tuple(requests))
+        return ProcessSet(
+            parse_process_requests(
+                (entry.expression, entry.name) for entry in config.process.entries
+            )
+        )
     except (TypeError, ValueError) as exc:
         raise ConfigurationError(str(exc)) from exc
 
@@ -226,9 +230,11 @@ def _setting_text(value: object) -> str:
     return str(value)
 
 
-def _flat_points(config: RunConfig):
+def _flat_points(config: RunConfig, binding=None):
     """The flat phase-space points of ``[evaluation.phase_space]`` for the
-    configured artifact (``cli.flat_points``)."""
+    configured artifact (``cli.flat_points``), on ``binding``'s masses (a
+    loaded runtime's, ``flat_points.runtime_binding``; None: the validation
+    record's)."""
 
     from .flat_points import draw_flat_points
 
@@ -240,6 +246,8 @@ def _flat_points(config: RunConfig):
         points=space.points,
         seed=space.seed,
         sqrt_s=space.sqrt_s,
+        cuts=space.cuts,
+        binding=binding,
     )
 
 
@@ -525,6 +533,8 @@ class DefaultCliServices:
     def evaluate(self, config: RunConfig, progress: ProgressSink) -> object:
         from pyamplicol.api import Runtime
 
+        from .flat_points import runtime_binding
+
         if config.evaluation.artifact is None:
             raise ConfigurationError("evaluate requires evaluation.artifact")
         artifact = config.evaluation.artifact
@@ -557,11 +567,14 @@ class DefaultCliServices:
             or evaluation.reduction is not None
             or evaluation.reduction_target is not None
             or evaluation.reduction_unchecked
+            or not evaluation.lane_rescue
+            or evaluation.threads is not None
             or v2_options
         ):
             raise ConfigurationError(
                 "arithmetic, mu_r2, r2_strategy, poles, stability checks, "
-                "reduction and on_failure options require a virtual artifact; "
+                "reduction, --no-lane-rescue, threads and on_failure options "
+                "require a virtual artifact; "
                 "tree precision is selected with --precision"
             )
         parameters: ModelParameters | None = None
@@ -572,28 +585,6 @@ class DefaultCliServices:
             if not isinstance(raw_parameters, Mapping):
                 raise ConfigurationError("model parameter JSON must be an object")
             parameters = cast("ModelParameters", raw_parameters)
-        flat = None
-        if config.evaluation.momenta is None:
-            # Flat phase-space points ([evaluation.phase_space]).
-            flat = _flat_points(config)
-            momenta: object = flat.as_inputs(exact=exact_inputs)
-        else:
-            momenta = _read_json(config.evaluation.momenta, exact=exact_inputs)
-        if not isinstance(momenta, list):
-            raise ConfigurationError("momenta JSON must be a point list")
-        scales: ScalarInput | list[ScalarInput] | None = evaluation.mu_r2
-        if flat is not None and scales is None and evaluation.mu_r2_file is None:
-            # The flat points' default scale: s of each point.
-            scales = cast("list[ScalarInput]", flat.mu_r2())
-        if evaluation.mu_r2_file is not None:
-            raw_scales = _read_json(evaluation.mu_r2_file, exact=True)
-            if not isinstance(raw_scales, list):
-                raise ConfigurationError("mu_r2 JSON must be a per-point scale list")
-            scales = cast("list[ScalarInput]", raw_scales)
-        if virtual and scales is None:
-            raise ConfigurationError(
-                "virtual evaluation requires --mu-r2 or --mu-r2-file"
-            )
 
         # The kinematics improvement (m-lit lit-psimprove): load-time
         # defaults of the runtime, set only when given.
@@ -627,6 +618,12 @@ class DefaultCliServices:
                         if evaluation.reduction_unchecked
                         else {}
                     ),
+                    **({} if evaluation.lane_rescue else {"lane_rescue": False}),
+                    **(
+                        {}
+                        if evaluation.threads is None
+                        else {"threads": evaluation.threads}
+                    ),
                     **kinematics,
                 )
             return Runtime.load(
@@ -636,7 +633,43 @@ class DefaultCliServices:
                 **kinematics,
             )
 
+        def point_inputs(runtime: Runtime | None) -> tuple[object, object]:
+            """The momenta and scales of the call: the momenta file's, read
+            and checked before the load, else flat phase-space points
+            ([evaluation.phase_space]) on the masses the loaded runtime
+            binds (its model parameters applied;
+            ``flat_points.runtime_binding``)."""
+
+            flat = None
+            if config.evaluation.momenta is None:
+                flat = _flat_points(config, binding=runtime_binding(runtime))
+                momenta: object = flat.as_inputs(exact=exact_inputs)
+            else:
+                momenta = _read_json(config.evaluation.momenta, exact=exact_inputs)
+            if not isinstance(momenta, list):
+                raise ConfigurationError("momenta JSON must be a point list")
+            scales: ScalarInput | list[ScalarInput] | None = evaluation.mu_r2
+            if flat is not None and scales is None and evaluation.mu_r2_file is None:
+                # The flat points' default scale: s of each point.
+                scales = cast("list[ScalarInput]", flat.mu_r2())
+            if evaluation.mu_r2_file is not None:
+                raw_scales = _read_json(evaluation.mu_r2_file, exact=True)
+                if not isinstance(raw_scales, list):
+                    raise ConfigurationError(
+                        "mu_r2 JSON must be a per-point scale list"
+                    )
+                scales = cast("list[ScalarInput]", raw_scales)
+            if virtual and scales is None:
+                raise ConfigurationError(
+                    "virtual evaluation requires --mu-r2 or --mu-r2-file"
+                )
+            return momenta, scales
+
+        if config.evaluation.momenta is not None:
+            momenta, scales = point_inputs(None)
         runtime = _load_process_output(artifact, progress, load_runtime)
+        if config.evaluation.momenta is None:
+            momenta, scales = point_inputs(runtime)
         if requests is not None:
             if virtual:
                 return runtime.evaluate_correlated_many(
@@ -718,6 +751,10 @@ class DefaultCliServices:
         # Every time a profile prints is that of one core (a Monte Carlo
         # worker's): the pools this process starts run one thread each.
         one_core()
+        from pyamplicol.benchmarking import require_artifact_parameters
+
+        # (Before the flat points: their masses would be the artifact's.)
+        require_artifact_parameters(config)
         points = None
         if config.evaluation.momenta is not None:
             raw_points = _read_json(config.evaluation.momenta)
@@ -765,6 +802,15 @@ class DefaultCliServices:
                 Literal["auto", "double", "double-double"], str(config.check.precision)
             ),
             model=config.check.model,
+            sqrt_s=config.check.sqrt_s,
+            arbitrary_digits=config.check.arbitrary_digits,
+            tolerance=config.check.tolerance,
+            cuts=config.evaluation.phase_space.cuts,
+            kinematics_improvement=config.evaluation.kinematics_improvement,
+            kinematics_improvement_binary64=(
+                config.evaluation.kinematics_improvement_binary64
+            ),
+            reduction_target=config.evaluation.reduction_target,
             source=None if self._card is None else str(self._card),
             progress=progress,
         )
@@ -851,7 +897,9 @@ class DefaultCliServices:
             "capabilities": dict(compiled.capabilities),
         }
         if not prepared_output:
-            output = compiled.write(requested_output)
+            from pyamplicol.api.models import _write_compiled_model
+
+            output = _write_compiled_model(compiled.write, requested_output)
             result["output"] = str(output)
             return result
 
@@ -935,59 +983,13 @@ class DefaultCliServices:
         if not config.process.entries:
             raise ConfigurationError("model processes requires a process request")
 
-        from pyamplicol.processes.conservation import conserved_charges
-        from pyamplicol.processes.model import (
-            ModelParticleCatalog,
-            build_model_process_ir,
-            expand_model_processes,
-        )
+        from pyamplicol.generation.process_listing import list_request_processes
 
-        compiled = _compile_configured_model(config, require_supported=True)
-        charges = conserved_charges(compiled.ir)
-        catalog = ModelParticleCatalog(
-            compiled.ir.name,
-            compiled.ir.particles,
-            compiled.ir.parameters,
+        # The processes a generation of the request stores, from the
+        # generator's own expansion and filters (tree or one loop).
+        return list_request_processes(
+            self._generation_config(config), _process_set(config)
         )
-        multiparticles = {
-            **catalog.default_multiparticles(),
-            **config.process.multiparticles,
-        }
-        entries: dict[str, dict[str, object]] = {}
-        for entry in config.process.entries:
-            request = entry.expression
-            for process in expand_model_processes(
-                request,
-                catalog,
-                multiparticles=multiparticles,
-                charges=charges,
-            ):
-                process_ir = build_model_process_ir(
-                    process,
-                    compiled.ir,
-                    color_accuracy=config.color.accuracy,
-                )
-                entries.setdefault(
-                    process_ir.key,
-                    {
-                        "key": process_ir.key,
-                        "process": process_ir.process,
-                        "ir": process_ir.to_json_dict(),
-                    },
-                )
-        concrete = list(entries.values())
-        return {
-            "available": True,
-            "model": compiled.name,
-            "model_source": dict(compiled.source),
-            "requests": [entry.expression for entry in config.process.entries],
-            "default_key": concrete[0]["key"] if concrete else None,
-            "n_entries": len(concrete),
-            "multiparticles": {
-                name: list(values) for name, values in sorted(multiparticles.items())
-            },
-            "entries": concrete,
-        }
 
     def group_processes(self, config: RunConfig, progress: ProgressSink) -> object:
         if config.evaluation.artifact is None:

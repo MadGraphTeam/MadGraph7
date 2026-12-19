@@ -12,7 +12,11 @@ from madgraph.various.q_polynomial import (
 
 @unittest.skipUnless(shutil.which('gfortran'), 'gfortran is required')
 class CompactWavefunctionUpdateTest(unittest.TestCase):
-    """Compare optimized kernels with the legacy accumulation order in DP/QP."""
+    """Compare optimized kernels with the legacy accumulation order in DP/QP.
+
+    Bit for bit: every build here is -ffp-contract=off, since a compiler that
+    fuses multiply-adds (arm64, or the x86-64-v3 default of RHEL/Alma 10)
+    fuses the two orders differently."""
 
     def test_exact_legacy_results_across_ranks_shapes_and_sparsity(self):
         with tempfile.TemporaryDirectory(prefix='madloop-polynomial-') as tmp:
@@ -118,7 +122,7 @@ end subroutine
 end program
 """.format(kind=kind, calls=''.join(calls)))
         result = subprocess.run(
-            ['gfortran', '-O3', '-fcheck=all', '-ffixed-line-length-132',
+            ['gfortran', '-O3', '-ffp-contract=off', '-fcheck=all', '-ffixed-line-length-132',
              'constants.f', 'generated.f', 'driver.f90', '-o', 'check'],
             cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -255,7 +259,7 @@ end subroutine
 end program
 """.format(kind=kind, nbits=2*kind//8*4*210*4, calls=''.join(calls)))
         compiled = subprocess.run(
-            ['gfortran', '-O3', '-fcheck=all', '-ffixed-line-length-132',
+            ['gfortran', '-O3', '-ffp-contract=off', '-fcheck=all', '-ffixed-line-length-132',
              'constants.f', 'generated.f', 'driver.f90', '-o', 'check'],
             cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.assertEqual(compiled.returncode, 0, compiled.stdout)
@@ -476,7 +480,7 @@ class SparseQPWavefunctionUpdateTest(unittest.TestCase):
             (work / 'driver.f90').write_text(
                 _SPARSE_DRIVER.replace('OLD_ROUTINE', 'MP_OLD_'+suffix)
                               .replace('NEW_ROUTINE', 'MP_NEW_'+suffix))
-            flags = ['-O3', '-fcheck=all', '-ffixed-line-length-132']
+            flags = ['-O3', '-ffp-contract=off', '-fcheck=all', '-ffixed-line-length-132']
             if rounding_math:
                 flags.append('-frounding-math')
             if no_automatic:
@@ -592,7 +596,7 @@ class TerminalQPWavefunctionUpdateTest(unittest.TestCase):
                 writer.writelines(method(left, right)+'\n'+private)
             (work/'old.f').write_text(_SPARSE_DENSE_REFERENCES[mode])
             (work/'driver.f90').write_text(_terminal_driver(left, right))
-            command = ['gfortran', '-O3', '-fcheck=all', '-ffixed-line-length-132',
+            command = ['gfortran', '-O3', '-ffp-contract=off', '-fcheck=all', '-ffixed-line-length-132',
                        *flags, 'constants.f', 'old.f', 'generated.f', 'driver.f90', '-o', 'check']
             built = subprocess.run(command, cwd=work, capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stdout+built.stderr)

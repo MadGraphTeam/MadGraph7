@@ -33,7 +33,9 @@ void define_gauge_dir(const complex<double> q[5], double n[5]) {
     n[0] = Sgn(1., real(q[0]));
     n[1] = 0.;
     n[2] = 0.;
-    n[3] = Sgn(-1., real(q[0]));
+    // q at rest: n = +-(1,0,0,-1), as for the external vector at rest in
+    // vxxxxx (Sgn(-1., q0) would be +sign(q0), i.e. n = +-(1,0,0,1))
+    n[3] = -Sgn(1., real(q[0]));
     n[4] = 0.;
   }
 }

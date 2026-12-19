@@ -37,9 +37,9 @@ _IDENTICAL_DATA = ("custom_functions", "me_parameters", "source_hash")
 _CARD_SECTIONS_IGNORED = ("gridpack", "cluster", "cluster_train", "cluster_deploy")
 _CARD_KEYS_IGNORED = {
     "phasespace": ("subprocess_selection",),
-    "run": ("run_name", "seed", "device", "cpu_mode", "madspace_cpu_mode",
-            "cpu_thread_pool_size", "gpu_thread_pool_size", "combine_thread_pool_size",
-            "use_pigz", "lhe_compression", "lhe_gzip_algorithm", "verbosity"),
+    "run": ("seed", "device", "cpu_mode", "madspace_cpu_mode", "cpu_thread_pool_size",
+            "gpu_thread_pool_size", "combine_thread_pool_size", "verbosity"),
+    "output": ("run_name", "use_pigz", "lhe_compression", "lhe_gzip_algorithm"),
     "generation": ("cpu_batch_size", "gpu_batch_size"),
     "madnis": ("gpu_generator_batch_granularity",),
 }
@@ -112,6 +112,14 @@ def split_channels(path: str) -> dict:
         while text[position] in " \t\r\n":
             position += 1
         value, end = decoder.raw_decode(text, position)
+        if name in channels:
+            # a json parser would keep the last entry only, and lose the
+            # cross section of the others
+            raise MergeError(
+                f"{path} lists the channel {name} more than once: make that "
+                "gridpack again, with a version of MG7 that gives the "
+                "sub-channels of a multi-topology channel names of their own"
+            )
         channels[name] = (text[position:end], value)
         position = end
 

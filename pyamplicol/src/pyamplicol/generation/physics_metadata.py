@@ -8,9 +8,13 @@ from collections.abc import Mapping, Sequence
 from itertools import product
 from typing import Any
 
+from .._internal.versions import RUNTIME_PHYSICS_SCHEMA_VERSION
 from ..color.nc_expansion import nc_degree_color_id
 from ..models.base import Model
-from .born_orders import RuntimeNormalizationRequest
+from .born_orders import (
+    RuntimeNormalizationRequest,
+    runtime_normalization_payload,
+)
 from .contracts import runtime_coupling_parameter_names
 from .dag_types import GenericDAG
 from .helicity_replay import (
@@ -18,7 +22,10 @@ from .helicity_replay import (
     HELICITY_RECURRENCE_PROOF_ALGORITHM,
     RUNTIME_SELECTOR_PROVENANCE,
 )
-from .runtime_amplitudes import build_runtime_amplitude_metadata
+from .runtime_amplitudes import (
+    build_runtime_amplitude_metadata,
+    sector_public_color_word,
+)
 
 _HELICITY_WEIGHT_TOLERANCE = 1.0e-12
 NATIVE_REDUCTION_GROUPS_EXTENSION_KEY = "native_reduction_groups"
@@ -134,7 +141,7 @@ def build_resolved_physics_payload(
     )
     is_lc = dag.process.color_accuracy == "lc"
     return {
-        "schema_version": 1,
+        "schema_version": RUNTIME_PHYSICS_SCHEMA_VERSION,
         "kind": "pyamplicol-resolved-physics",
         "process_id": process_id,
         "process": dag.process.process,
@@ -340,8 +347,8 @@ def build_runtime_normalization(
     """Build the shared runtime normalization payload for one DAG."""
 
     return dict(
-        model.runtime_normalization_payload(
-            RuntimeNormalizationRequest.of_dag(dag, model)
+        runtime_normalization_payload(
+            model, RuntimeNormalizationRequest.of_dag(dag, model)
         )
     )
 
@@ -778,7 +785,15 @@ def _color_metadata(
     for group in groups:
         group_id = _integer(group["group_id"])
         word = tuple(_integer(value) for value in _sequence(group["color_word"]))
-        identifier = _color_id(word)
+        group_sector = (
+            dag.color_plan.sector(_integer(group["color_sector_id"]))
+            if group.get("color_sector_id") is not None
+            else None
+        )
+        identifier = _sector_color_id(
+            group_sector,
+            sector_open_word(group_sector) if group_sector is not None else word,
+        )
         members = [identifier]
         records.setdefault(
             identifier,
@@ -793,7 +808,11 @@ def _color_metadata(
         )
         helicity_weight = _number(group.get("helicity_weight", 1.0))
         all_sector_weight = _number(group.get("all_sector_weight", helicity_weight))
-        if word and all_sector_weight > helicity_weight + _HELICITY_WEIGHT_TOLERANCE:
+        if (
+            word
+            and all_sector_weight > helicity_weight + _HELICITY_WEIGHT_TOLERANCE
+            and getattr(group_sector, "kind", None) != "lines-and-traces"
+        ):
             reflected = (word[0], *reversed(word[1:]))
             reflected_id = _color_id(reflected)
             if reflected_id != identifier:
@@ -829,17 +848,16 @@ def _add_replayed_lc_color_components(
         return
     materialized = set(replay.materialized_sector_ids)
     for sector in dag.color_plan.sectors:
-        word = tuple(sector.word_labels or sector.color_words[0])
-        identifier = _color_id(word)
+        word = sector_public_color_word(sector)
+        identifier = _sector_color_id(sector, sector_open_word(sector))
         representative = dag.color_plan.sector(replay.representative_for(sector.id))
         if representative is None:
             raise ValueError(
                 f"LC replay representative for sector {sector.id} is missing"
             )
-        representative_word = tuple(
-            representative.word_labels or representative.color_words[0]
+        representative_id = _sector_color_id(
+            representative, sector_open_word(representative)
         )
-        representative_id = _color_id(representative_word)
         records.setdefault(
             identifier,
             {
@@ -887,8 +905,8 @@ def _add_rootless_lc_color_components(
     """
 
     for sector in dag.color_plan.sectors:
-        word = tuple(sector.word_labels or sector.color_words[0])
-        identifier = _color_id(word)
+        word = sector_public_color_word(sector)
+        identifier = _sector_color_id(sector, sector_open_word(sector))
         records.setdefault(
             identifier,
             {
@@ -1042,6 +1060,32 @@ def _color_id(word: Sequence[int]) -> str:
     if word:
         return "flow:" + ",".join(str(int(label)) for label in word)
     return "flow:singlet"
+
+
+def sector_open_word(sector: object) -> tuple[int, ...]:
+    """The open-line word of an LC sector (empty for closed traces alone)."""
+
+    words = getattr(sector, "color_words", ())
+    return tuple(int(label) for label in getattr(sector, "word_labels", ())) or (
+        tuple(int(label) for label in words[0]) if words else ()
+    )
+
+
+def _sector_color_id(sector: object, word: Sequence[int]) -> str:
+    """The public flow ID of a sector: its open-line word, then ``|`` and
+    each closed gluon trace of a ``"lines-and-traces"`` sector."""
+
+    traces = getattr(sector, "closed_traces", ())
+    if not traces:
+        return _color_id(word)
+    # Without an open line the open-line word is empty: ``flow:|1,2|3,4``.
+    return (
+        "flow:"
+        + ",".join(str(int(label)) for label in word)
+        + "".join(
+            "|" + ",".join(str(int(label)) for label in trace) for trace in traces
+        )
+    )
 
 
 def _complex_pair(value: object, name: str) -> tuple[float, float]:

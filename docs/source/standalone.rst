@@ -21,7 +21,7 @@ In a ``P1_*`` directory, ``make`` builds the process library and ``check_sa.exe`
 Two variables select the build; they are part of the library name, so several
 builds coexist::
 
-    make BACKEND=auto FPTYPE=m          # the defaults
+    make BACKEND=auto FPTYPE=v          # the defaults
     make BACKEND=simd_256 FPTYPE=d -j8
 
 ``BACKEND``
@@ -30,13 +30,20 @@ builds coexist::
     on Apple silicon). The resolved choice is written to ``.resolved-backend``.
 
 ``FPTYPE``
-    ``d`` (double precision everywhere), ``f`` (single), ``m`` (the default:
-    amplitudes in double precision, colour algebra in single precision), ``v``
-    (single-precision amplitudes with double-precision momenta and denominators),
-    ``e`` (double-word expansion). Compare them with ``check precision``.
+    ``d`` (double precision everywhere), ``f`` (single), ``m`` (amplitudes in
+    double precision, colour algebra in single precision), ``v`` (the default:
+    single-precision amplitudes with double-precision momenta and denominators),
+    ``dd`` (double-double reference, CPU, CUDA and HIP backends). Compare
+    ``m``, ``f`` and ``v`` with ``d``, and ``d`` with ``dd``, by
+    ``check precision m f v d | <process>``.
 
 The flags are ``-O3 -std=c++20 -ffast-math`` (``OPTFLAGS`` for the optimisation
-level); the compiler is ``CXX`` (``c++`` by default).
+level); the compiler is ``CXX`` (``c++`` by default). ``dd`` builds use
+``-fno-fast-math -ffp-contract=off`` instead of ``-ffast-math``, and are not
+supported with ``nvc++``. On x86-64, ``dd`` builds for ``scalar`` and
+``simd_128`` add ``-mfma`` if the build host has FMA3 (``scalar`` also gets
+``-fno-tree-vectorize``), otherwise they call the exact but slower libm ``fma``.
+Such a binary needs FMA3 on the machine that runs it too.
 
 Helicity recycling
 ------------------
@@ -45,8 +52,9 @@ The plain code evaluates every wavefunction once per helicity configuration.
 ``--hel_recycling=True`` at output time builds each wavefunction once per copy
 (a wavefunction depends only on the helicities of the external legs it descends
 from), skips the amplitudes that vanish at a helicity and folds the others into
-per-helicity tables, as the helicity recycling of madevent does. It is off by
-default in the standalone and ``mg7`` outputs, on in ``madevent``::
+per-helicity tables, as the helicity recycling of madevent does. It is on by
+default in the ``standalone``, ``mg7`` and ``madevent`` outputs (``--hel_recycling=False``
+keeps the plain code) and off in ``standalone_fortran``::
 
     output standalone my_ttxg --hel_recycling=True
 
@@ -58,7 +66,7 @@ for those. The log says what it built::
     INFO: hel_recycling: P1_gg_ttxg builds 32 helicity rows of 32, dropping 64 (helicity, amplitude) pairs that vanish
 
 The good helicities are chosen as madevent does: a helicity is kept if its
-|M|^2 exceeds ``limhel``/ncomb of the sum over helicities at one of the points,
+:math:`|M|^2` exceeds ``limhel``/ncomb of the sum over helicities at one of the points,
 with ``limhel`` = 1e-14 for the warm-up and 1e-8 at run time. With a massive
 external leg, every helicity that is not exactly 0 is kept instead, and the list
 is closed over the legs whose helicity states mix under a boost (massive legs
@@ -66,7 +74,14 @@ with spin), so that it holds in every frame. With crossing, one list serves the
 base process and every crossing it folds: each row of the crossing table is
 evaluated too, a crossing that moves a mass on points of its own masses. Where the
 process has no phase space at all (a decay below threshold, whose momenta are off
-shell), every helicity is kept. At run time they
+shell), every helicity is kept. A flavor-merged matrix element is scanned for every
+flavor it serves: it keeps the union of their good helicities and, as the
+Fortran output does (``GOODHEL(NCOMB,NFLAV)``), the list of each flavor, every
+crossing of it together. The CPU builds skip, for a SIMD page of one flavor, the
+rows of the union that flavor does not have (UMAMI sorts the events of a call so
+that a page holds one flavor): in ``p p > w+ j j``, ``d d~ > w+ s c~`` has 6 good
+helicities of the 15 that ``q q~ > w+ q q~`` keeps. A GPU build evaluates the
+union for every flavor, the lanes of a warp carrying different flavors. At run time they
 are chosen as in the Fortran standalone output, on the events the library is
 called with: every helicity is evaluated on the first 16 events, and the ones that
 contribute to one of them are kept for the rest of the run (or until a parameter
@@ -82,7 +97,8 @@ it, and every instance of the run, on every thread and device, is given that
 choice (``madmatrix_choose_good_helicities``, ``madmatrix_get_helicity_choice``,
 ``madmatrix_set_helicity_choice``; the choice also carries whether the C-parity
 dedup of the CPU builds holds, which an instance that is given a choice cannot
-test itself). It then depends on the cards only, and a run on a GPU evaluates the
+test itself, and the good helicities of each flavor of a flavor-merged matrix
+element). It then depends on the cards only, and a run on a GPU evaluates the
 helicities of a run on a CPU. A helicity that is a power of m/sqrt(s) below the
 others matters near threshold only: the all-plus helicities of g g > h g in the
 ``heft`` model are (m_H^2/s)^4 of the rest, 1e-14 at 13 TeV, 1e-9 at 1.5 TeV and
@@ -129,7 +145,7 @@ massless fermion before a vector boson; the reference particle takes the next
 candidate), and quantises the spin of the massive final-state fermions along the
 reference shared by at least two of the massless vectors they couple to, instead
 of along their momentum. Whole diagrams and helicity configurations then vanish
-and are removed by the helicity recycling; the helicity-summed |M|^2 is unchanged
+and are removed by the helicity recycling; the helicity-summed :math:`|M|^2` is unchanged
 (exactly for the spin axis; to the gauge dependence of a fixed width for the
 reference momenta). The two spin states of such a fermion are not helicity
 states: its helicity is written as 9 (unknown) in event files, and a density
@@ -166,4 +182,16 @@ includes the good-helicity scan. The RAMBO seed is fixed, so two builds of the s
 process see the same points. Per-event files (``--dump-me``, ``--dump-momenta``,
 ``--momenta``, ``-e <file.lhe>``, ``--alphas``, ``--flavors``, ``--rnd-hel``) read
 or write one raw ``double`` (or ``int``) per event; ``./check_sa.exe --help``
-lists them. ``MG_DUMP_GOODHEL=1`` in the environment prints the good helicities.
+lists them. ``MG_DUMP_GOODHEL=1`` in the environment prints the good helicities of the warm-up probe build (``HRPROBE=1``).
+
+Calling ``standalone_fortran`` from Python
+------------------------------------------
+
+The Fortran standalone output can be built as an ``f2py`` module and called
+from Python, with a flavour selector for merged particles; see
+:doc:`standalone_python`.
+
+.. toctree::
+   :hidden:
+
+   standalone_python

@@ -17,7 +17,8 @@ class TestParallelPythiaSeeds(unittest.TestCase):
         self.directory = Path(self.work.name)
         template = (ROOT / 'Template/NLO/MCatNLO/shower_template.sh').read_text()
         (self.directory / 'shower.sh').write_text(template % {
-            'ld_library_path': 'LD_LIBRARY_PATH', 'extralibs': ''})
+            'ld_library_path': 'LD_LIBRARY_PATH', 'extralibs': '',
+            'lhapdf_data_path': ''})
         executable = self.directory / 'Pythia8.exe'
         executable.write_text('#!/usr/bin/env bash\n'
                               'cp "$1" captured.cmd\n'

@@ -3,7 +3,7 @@ Neural importance sampling with MadNIS
 
 The integrator in the previous example samples uniformly and reweights, which is why its
 Monte Carlo error only shrinks as the square root of the sample count. `MadNIS
-<https://docs.madnis.ai>`_ is a separate package that trains a normalizing flow to sample
+<https://madnis.madgraph.org/stable/>`_ is a separate package that trains a normalizing flow to sample
 close to the integrand itself, cutting that error down for the same number of evaluations.
 This example wraps the :doc:`previous integrator's <integrator>` mapping and cross section as
 a MadNIS integrand.
@@ -38,7 +38,7 @@ random numbers are now PyTorch tensors, since MadNIS trains with PyTorch:
     mapping = ms.PhaseSpaceMapping(masses, E_CM, mode="propagator", cuts=cuts)
 
     proc_dir = "PROC_ggttg"
-    me_path = os.path.join(proc_dir, "lib", "libmadmatrix_sm_P0_gg_ttxg_scalar_m.so")
+    me_path = os.path.join(proc_dir, "lib", "libmadmatrix_sm_P0_gg_ttxg_scalar_v.so")
     param_card = os.path.join(proc_dir, "Cards", "param_card.dat")
 
     ctx = ms.default_context()

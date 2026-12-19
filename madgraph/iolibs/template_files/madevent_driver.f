@@ -23,7 +23,7 @@ C
       integer npoints,lunsud
       double precision x,y,jac,s1,s2,xmin
       external dsig
-      character*130 buf
+      character*512 buf
       integer NextUnopen
       external NextUnopen
       double precision t_before
@@ -63,6 +63,7 @@ c     c
       double precision twgt, maxwgt,swgt(maxevents)
       integer                             lun, nw
       common/to_unwgt/twgt, maxwgt, swgt, lun, nw, itmin
+      logical ow_topup
 
 c--masses
       double precision pmass(nexternal)
@@ -94,7 +95,7 @@ c
          goto 11
       endif
 c      open (unit=lun+1,file='../dname.mg',status='unknown',err=11)
-      read (lun+1,'(a130)',err=11,end=11) buf
+      read (lun+1,'(a)',err=11,end=11) buf
       l1=index(buf,'P')
       l2=index(buf,'_')
       if(l1.ne.0.and.l2.ne.0.and.l1.lt.l2-1)
@@ -109,9 +110,9 @@ c     in first iteration for gridpacks
          goto 13
       endif
 c      open (unit=lun+1,file='results.dat',status='unknown',err=13)
-      read (lun+1,'(a130)',err=12,end=12) buf
+      read (lun+1,'(a)',err=12,end=12) buf
       close (lun+1)
-      read(buf,'(3e12.5,2i9,i5,i9,e10.3,e12.5)',err=13) xdum,xdum,xdum,
+      read(buf,*,err=13,end=13) xdum,xdum,xdum,
      $     idum,idum,idum,idum,xdum,twgt
       goto 14
  12   close (lun+1)
@@ -202,7 +203,10 @@ c         (e.g. the Z at rest of q q~ > z).
          endif
       enddo
 c      ncall =  ncall * max(1., min(3., (nb_tchannel+1.)/2.))
-      if (nb_tchannel.gt.1) then
+c     (an overweight-limit top-up job, marked by ow_threshold.dat, runs
+c     a single iteration on a fixed grid: nothing to adapt)
+      inquire(file='ow_threshold.dat', exist=ow_topup)
+      if (nb_tchannel.gt.1 .and. .not.ow_topup) then
 c         itmin = itmin + 1
          itmax = itmax + 2
       endif

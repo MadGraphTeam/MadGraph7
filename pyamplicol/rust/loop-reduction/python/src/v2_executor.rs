@@ -46,10 +46,38 @@ enum Values {
     Text(Vec<[String; 2]>),
 }
 
+/// Real magnitudes (re-test budgets, term scales) handed back to Python:
+/// binary64, or decimal texts for the arbitrary-precision carrier, whose
+/// magnitudes lie beyond binary64's exponent range at high precision (500
+/// digits: ~1e-500; Python reads them as `loops.v2.wide.Wide`).
+#[derive(IntoPyObject)]
+enum Reals {
+    Float(Vec<f64>),
+    Text(Vec<String>),
+}
+
 /// A native carrier with its Python value conversions.
 trait Exchanged: V2Carrier {
     fn import(values: &Bound<'_, PyAny>, zero: &Self) -> PyResult<Vec<Complex<Self>>>;
     fn export(values: &[Complex<Self>], bits: u32) -> Values;
+    /// Magnitudes as decimal texts (the arbitrary-precision carrier); None:
+    /// binary64 reals (`reals`).
+    fn magnitude_texts(_values: &[Self]) -> Option<Vec<String>> {
+        None
+    }
+}
+
+/// A real's binary64 value (`Real::to_f64`).
+fn binary64<T: Exchanged + Real>(x: &T) -> f64 {
+    x.to_f64()
+}
+
+/// `values` as `Reals`: decimal texts where the carrier gives them, else
+/// binary64 (`to_f64`, as before).
+fn reals<T: Exchanged + Real>(values: &[T]) -> Reals {
+    T::magnitude_texts(values)
+        .map(Reals::Text)
+        .unwrap_or_else(|| Reals::Float(values.iter().map(|x| x.to_f64()).collect()))
 }
 
 fn exact_pairs<T: V2Carrier>(values: &Bound<'_, PyAny>, zero: &T) -> PyResult<Vec<Complex<T>>> {
@@ -103,6 +131,25 @@ impl Exchanged for Float {
                 .iter()
                 .cloned()
                 .map(|z| decimal_complex(z, bits))
+                .collect(),
+        )
+    }
+    fn magnitude_texts(values: &[Self]) -> Option<Vec<String>> {
+        // Inside binary64's range the shortest round-trip text of `to_f64()`,
+        // so that Python reads exactly that float (as before, no second
+        // rounding); outside it (zero, subnormal, overflow) 21 significant
+        // digits: a magnitude's size at any exponent.
+        Some(
+            values
+                .iter()
+                .map(|x| {
+                    let f = binary64(x);
+                    if f.is_normal() {
+                        format!("{f:e}")
+                    } else {
+                        format!("{x:.20e}")
+                    }
+                })
                 .collect(),
         )
     }
@@ -274,6 +321,36 @@ struct Bounds {
     fill_points: Option<usize>,
 }
 
+/// Build the carrier's tree runtime of `trees` now unless it is built
+/// (`V2Executor.warm`; what [`Trees::bind`] builds on first use).
+fn warm_trees<T: Exchanged + Real + TreeCarrier + Send + Sync>(
+    py: Python<'_>,
+    executor: &Executor,
+    trees: &Trees,
+    zero: &T,
+) -> PyResult<()>
+where
+    Complex<T>: Real + symbolica::evaluate::EvaluationDomain,
+    TreeRuntime<T>: Send,
+{
+    let mut guard = trees
+        .runtime
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !guard
+        .as_ref()
+        .is_some_and(|runtime| runtime.is::<TreeRuntime<T>>())
+    {
+        // On the executor's pool, as an evaluation builds it.
+        let program = &trees.program;
+        let built = py
+            .detach(|| executor.install(|| program.runtime(zero)))
+            .map_err(error)?;
+        *guard = Some(Box::new(built));
+    }
+    Ok(())
+}
+
 impl Trees {
     /// The batch's bound parameters (`TreeProgram::bind`) and the carrier's
     /// tree runtime, built on first use.
@@ -303,6 +380,8 @@ impl Trees {
             .map_err(|failure| {
                 if rusticol_core::loop_v2::trees::is_nonfinite_counterterm(&failure) {
                     NonFiniteCountertermError::new_err(failure.to_string())
+                } else if rusticol_core::loop_v2::trees::is_counterterm_branch(&failure) {
+                    CountertermBranchError::new_err(failure.to_string())
                 } else {
                     error(failure)
                 }
@@ -592,21 +671,26 @@ struct Evaluation {
     dipoles: Option<Vec<Values>>,
     families: Vec<Lanes>,
     check: Option<Vec<Lanes>>,
+    /// Per point and numerator column that has lanes, `(column, lanes,
+    /// sums)`: the column's lane integrals summed per Laurent coefficient in
+    /// lane order (`families`' order, from zero), the sums the Python
+    /// assembly forms from `families` (`lane_sums`).
+    lane_sums: Vec<Vec<(usize, usize, Values)>>,
     bare: Vec<Vec<Values>>,
-    budget: Vec<Option<Vec<Vec<f64>>>>,
+    budget: Vec<Option<Vec<Reals>>>,
     /// Amplitude-mode plans (loop-induced): per point and (loop order,
     /// column) slot `order * columns + column` the bare loop amplitude per
     /// Laurent coefficient (`PointResult::amplitudes`), else None.
     amplitudes: Option<Vec<Vec<Values>>>,
     /// Their re-test, when a check ran.
     amplitude_check: Option<Vec<Vec<Values>>>,
-    /// Per point and slot `Σ_f |ΔΩ_f| / (16π²)` per coefficient (binary64
-    /// reals), when a check ran.
-    amplitude_budget: Option<Vec<Vec<Vec<f64>>>>,
+    /// Per point and slot `Σ_f |ΔΩ_f| / (16π²)` per coefficient (`Reals`),
+    /// when a check ran.
+    amplitude_budget: Option<Vec<Vec<Reals>>>,
     /// With `term_scale`, per point and slot the term scale
-    /// `Σ_f Σ_α |N_α| |I_α| / (16π²)` per coefficient (binary64 reals;
+    /// `Σ_f Σ_α |N_α| |I_α| / (16π²)` per coefficient (`Reals`;
     /// `PointResult::amplitude_scale`), else None.
-    amplitude_scale: Option<Vec<Vec<Vec<f64>>>>,
+    amplitude_scale: Option<Vec<Vec<Reals>>>,
     /// Amplitude-mode plans with native trees and counterterms: per point
     /// the counterterm kets (`TreeInputs::kets`: rows × ket components in
     /// the counterterm program's layout), else None.
@@ -621,6 +705,26 @@ struct Evaluation {
     /// Per point the backend's measures of its refused lanes, `(kind,
     /// value)` (`PointResult::measures`; m-lit ux-polish item 4).
     refusal_measures: Vec<Vec<(&'static str, f64)>>,
+    /// Per point the lanes the lane rescue served, `((family, order,
+    /// column), carrier)` (`PointResult::rescued`; USER 2026-11-18).
+    rescued: Vec<Vec<((usize, usize, usize), &'static str)>>,
+    /// Per point the term-scale moments the lane rescue served, `((family,
+    /// monomial), carrier)` (`PointResult::rescued_moments`, apart from the
+    /// lanes).
+    rescued_moments: Vec<Vec<((usize, usize), &'static str)>>,
+    /// Per point the lanes the reduction backend rescued within its own
+    /// reduction, `((family, order, column), carrier, estimate)`
+    /// (`PointResult::local_rescued`: NinjaRS's cancellation rescue, with
+    /// the re-reduction's relative error estimate).
+    local_rescued: Vec<Vec<((usize, usize, usize), &'static str, f64)>>,
+    /// Per point the lanes served without accuracy evidence, `((family,
+    /// order, column), reason)` (`PointResult::uncertified`).
+    uncertified: Vec<Vec<((usize, usize, usize), &'static str)>>,
+    /// Per point the absolute bounds `((family, order, column), [finite,
+    /// 1/eps, 1/eps^2])` of its uncertified lanes that have one, in the
+    /// lane's own units (`PointResult::uncertified_bounds`); an uncertified
+    /// lane absent here has no finite bound.
+    uncertified_bounds: Vec<Vec<((usize, usize, usize), [f64; 3])>>,
     report: ReportObject,
 }
 
@@ -642,6 +746,36 @@ fn real_values<T: Exchanged + Real>(values: &[T], zero: &T, bits: u32) -> Values
             .collect::<Vec<_>>(),
         bits,
     )
+}
+
+/// Per numerator column that has lanes, `(column, lanes, sums)`: the
+/// column's lane integrals summed per Laurent coefficient in the lanes'
+/// order, each sum starting from zero, so that the sums are exactly those of
+/// adding the exported lanes one after another (`Evaluation::lane_sums`);
+/// columns in ascending order. A lane whose coefficient count differs from
+/// its column's first lane adds its common coefficients only.
+fn lane_sums<T: Exchanged + Real>(
+    lanes: &[(rusticol_core::loop_execution::v2::LaneKey, Vec<Complex<T>>)],
+    bits: u32,
+) -> Vec<(usize, usize, Values)> {
+    let mut columns: BTreeMap<usize, (usize, Vec<Complex<T>>)> = BTreeMap::new();
+    for (key, value) in lanes {
+        let (count, sums) = columns.entry(key.column).or_insert_with(|| {
+            let sums = value
+                .iter()
+                .map(|z| Complex::new(z.re.zero(), z.re.zero()))
+                .collect();
+            (0, sums)
+        });
+        *count += 1;
+        for (s, z) in sums.iter_mut().zip(value) {
+            *s += z;
+        }
+    }
+    columns
+        .into_iter()
+        .map(|(column, (count, sums))| (column, count, T::export(&sums, bits)))
+        .collect()
 }
 
 fn export_evaluation<T: Exchanged + Real>(
@@ -681,12 +815,7 @@ fn export_evaluation<T: Exchanged + Real>(
             .map(|r| {
                 r.amplitude_budget
                     .as_ref()
-                    .map(|budget| {
-                        budget
-                            .iter()
-                            .map(|slot| slot.iter().map(|x| x.to_f64()).collect())
-                            .collect()
-                    })
+                    .map(|budget| budget.iter().map(|slot| reals(slot)).collect())
                     .unwrap_or_default()
             })
             .collect()
@@ -695,12 +824,7 @@ fn export_evaluation<T: Exchanged + Real>(
     let amplitude_scale = scaled.then(|| {
         results
             .iter()
-            .map(|r| {
-                r.amplitude_scale
-                    .iter()
-                    .map(|slot| slot.iter().map(|x| x.to_f64()).collect())
-                    .collect()
-            })
+            .map(|r| r.amplitude_scale.iter().map(|slot| reals(slot)).collect())
             .collect()
     });
     Evaluation {
@@ -716,6 +840,10 @@ fn export_evaluation<T: Exchanged + Real>(
         columns,
         dipoles: None,
         families: results.iter().map(|r| lanes(&r.families)).collect(),
+        lane_sums: results
+            .iter()
+            .map(|r| lane_sums(&r.families, bits))
+            .collect(),
         check: checked.then(|| {
             results
                 .iter()
@@ -743,12 +871,9 @@ fn export_evaluation<T: Exchanged + Real>(
         budget: results
             .iter()
             .map(|r| {
-                r.budget.as_ref().map(|columns| {
-                    columns
-                        .iter()
-                        .map(|column| column.iter().map(|x| x.to_f64()).collect())
-                        .collect()
-                })
+                r.budget
+                    .as_ref()
+                    .map(|columns| columns.iter().map(|column| reals(column)).collect())
             })
             .collect(),
         refusal_measures: results
@@ -757,6 +882,57 @@ fn export_evaluation<T: Exchanged + Real>(
                 r.measures
                     .iter()
                     .map(|m| (m.kind.name(), m.value))
+                    .collect()
+            })
+            .collect(),
+        rescued: results
+            .iter()
+            .map(|r| {
+                r.rescued
+                    .iter()
+                    .map(|(key, carrier)| ((key.family, key.order, key.column), carrier.name()))
+                    .collect()
+            })
+            .collect(),
+        rescued_moments: results
+            .iter()
+            .map(|r| {
+                r.rescued_moments
+                    .iter()
+                    .map(|(family, monomial, carrier)| ((*family, *monomial), carrier.name()))
+                    .collect()
+            })
+            .collect(),
+        local_rescued: results
+            .iter()
+            .map(|r| {
+                r.local_rescued
+                    .iter()
+                    .map(|(key, carrier, estimate)| {
+                        (
+                            (key.family, key.order, key.column),
+                            carrier.name(),
+                            *estimate,
+                        )
+                    })
+                    .collect()
+            })
+            .collect(),
+        uncertified: results
+            .iter()
+            .map(|r| {
+                r.uncertified
+                    .iter()
+                    .map(|(key, reason)| ((key.family, key.order, key.column), *reason))
+                    .collect()
+            })
+            .collect(),
+        uncertified_bounds: results
+            .iter()
+            .map(|r| {
+                r.uncertified_bounds
+                    .iter()
+                    .map(|(key, bound)| ((key.family, key.order, key.column), *bound))
                     .collect()
             })
             .collect(),
@@ -885,10 +1061,10 @@ fn backend_of<'a>(
                     Carriers::Exact | Carriers::Prime => unreachable!("refused above"),
                 }
                 .map_err(error)?;
-                V2Backends::NinjaRs(V2ReductionBackend {
+                V2Backends::NinjaRs(V2ReductionBackend::new(
                     reducer,
-                    masters: v2::master_selection("both")?,
-                })
+                    v2::master_selection("both")?,
+                ))
             }
             Reduction::TiRust => V2Backends::tirust(
                 runtime::plan_histogram(plan),
@@ -1035,12 +1211,14 @@ where
                 "selection masks need the executor's tree program (native inputs)",
             ));
         }
-        let (results, report) = py
-            .detach(|| executor.evaluate(&batch, &zero, backend, options))
-            .map_err(error)?;
-        return Ok(export_evaluation(
-            results, report, bits, None, None, None, None,
-        ));
+        return py.detach(|| {
+            let (results, report) = executor
+                .evaluate(&batch, &zero, backend, options)
+                .map_err(error)?;
+            Ok(export_evaluation(
+                results, report, bits, None, None, None, None,
+            ))
+        });
     }
     let trees = trees.ok_or_else(|| error("the executor has no tree program"))?;
     // The counterterm pole outputs are formed unless finite-only (the
@@ -1128,15 +1306,18 @@ where
             born: Vec::new(),
         };
         let started = std::time::Instant::now();
-        let native = trees.fill_part(
-            executor,
-            &filling,
-            range,
-            &mut sub,
-            poles,
-            bounds.fill_points,
-            &zero,
-        )?;
+        let fill_points = bounds.fill_points;
+        let native = py.detach(|| {
+            trees.fill_part(
+                executor,
+                &filling,
+                range,
+                &mut sub,
+                poles,
+                fill_points,
+                &zero,
+            )
+        })?;
         tree_seconds += started.elapsed().as_secs_f64();
         for (stage, seconds) in &native.seconds {
             match tree_parts.iter_mut().find(|(name, _)| name == stage) {
@@ -1226,15 +1407,17 @@ where
             kept.restrict(result);
         }
     }
-    let mut evaluation = export_evaluation(
-        results,
-        report,
-        bits,
-        born,
-        loop_born,
-        counterterms,
-        columns,
-    );
+    let mut evaluation = py.detach(|| {
+        export_evaluation(
+            results,
+            report,
+            bits,
+            born,
+            loop_born,
+            counterterms,
+            columns,
+        )
+    });
     evaluation.dipoles = correlations;
     evaluation.counterterm_kets = kets;
     evaluation.amplitude_rows = kept.map(|kept| kept.rows);
@@ -1366,7 +1549,22 @@ where
         .lock()
         .map_err(|_| error("a poisoned tree runtime"))?;
     let values = Trees::values(inputs)?;
-    let (_runtime, bound) = Trees::bind(&trees.program, &mut guard, &values, scales, zero)?;
+    // The masses alone: no branch guard of the counterterms decides them
+    // (`TreeProgram::bind_masses`; the evaluation checks the guards).
+    if !guard
+        .as_ref()
+        .is_some_and(|runtime| runtime.is::<TreeRuntime<T>>())
+    {
+        *guard = Some(Box::new(trees.program.runtime(zero).map_err(error)?));
+    }
+    let runtime = guard
+        .as_mut()
+        .and_then(|runtime| runtime.downcast_mut::<TreeRuntime<T>>())
+        .expect("a runtime of this carrier");
+    let bound = trees
+        .program
+        .bind_masses(runtime, &values, scales, zero)
+        .map_err(error)?;
     Ok((
         bound.masses.iter().map(ToString::to_string).collect(),
         bound
@@ -1444,7 +1642,9 @@ fn stored_tree_program_section<'py>(
 #[pymethods]
 impl V2Executor {
     /// `plan` is the plan v4: its binary member (bytes, M-FINAL MF-8G-1 item
-    /// 5), its JSON (text) or a stored member of either (`program_bytes`).
+    /// 5), its JSON (text), a stored member of either (`program_bytes`) or
+    /// the program an artifact's admission loaded (`V2AdmittedPlan`, with
+    /// `forms="rule"` and no `overlay`: shared, not loaded again).
     /// `trees` is a tree program (`loops/v2/native_trees.py`): its JSON, its
     /// binary container or a stored member (`program_bytes`),
     /// the saved exact evaluator of each kernel and of the parameter program
@@ -1497,15 +1697,27 @@ impl V2Executor {
         // (`program_bytes`); `load_with` reads either form. With `overlay`
         // (a column set's seed records, `native_observables.with_overlay`)
         // the plan with them, without forming the merged plan JSON.
-        let plan = {
+        // An admitted plan (`V2AdmittedPlan`) is the program itself, loaded
+        // with the default kernel forms and no overlay.
+        let plan = if let Ok(admitted) = plan.cast::<V2AdmittedPlan>() {
+            if policy != FormPolicy::Rule || overlay.is_some() {
+                return Err(error(
+                    "an admitted plan is loaded with the rule kernel forms and no \
+                     overlay; pass the stored plan for other forms or an overlay",
+                ));
+            }
+            admitted.get().program.clone()
+        } else {
             let data = program_bytes(&plan)?;
+            // Within the executor's thread bound, the threads started as the
+            // load's work uses them (`loop_artifact::on_load_threads`).
             Arc::new(
-                match &overlay {
+                rusticol_core::loop_artifact::on_load_threads(threads, || match &overlay {
                     Some(overlay) => {
                         LoopProgramV4::load_overlaid(&data, overlay.as_bytes(), policy)
                     }
                     None => LoopProgramV4::load_with(&data, policy),
-                }
+                })
                 .map_err(error)?,
             )
         };
@@ -1779,10 +1991,150 @@ impl V2Executor {
         Ok(backend.plans())
     }
 
+    /// Build now most of what this executor's first evaluation in its carrier
+    /// would build lazily, without evaluating a point of the process (the warm
+    /// entry: `plan_export.NativeExecutor.prepare`): the carrier's tree
+    /// runtime (its kernels' evaluators, or their plane applications in
+    /// binary64), the families' walk data (and dependent columns), the
+    /// `reduction` backend as an evaluation builds it
+    /// (TIRust: its plans at the default target, unless
+    /// `prepare_reduction` set another) and, through one synthetic lane per
+    /// (propagators, rank) class its lanes reach (`runtime::warm_classes`), what
+    /// its first reductions build (NinjaRS: each class's engine, whose
+    /// generic engine builds its cut expansions on its first evaluation in
+    /// double-double and arbitrary precision; TIRust: its workspaces), in
+    /// the `unchecked` mode (None: off; `evaluate` sets the mode per call)
+    /// with every master pole kept, as `evaluate` reduces by default
+    /// (`runtime::warm_backend`). What it builds is shared with the
+    /// executors derived with the same carrier and engine
+    /// (`SharedBackends`, the tree runtime) and kept for their lifetime.
+    /// The values of every later evaluation are unchanged. Left to the first
+    /// call that needs it: NinjaRS's lower class of a lane whose top
+    /// coefficients vanish at its point, and the binary64 fast engine's exact
+    /// fallback engine (lanes at its absolute thresholds).
+    #[pyo3(signature = (reduction="ninjars", *, unchecked=None))]
+    fn warm(&mut self, py: Python<'_>, reduction: &str, unchecked: Option<bool>) -> PyResult<()> {
+        let _unlock = pyamplicol::unlock();
+        let reduction = Reduction::parse(reduction).map_err(error)?;
+        if matches!(self.carrier, Carriers::Exact | Carriers::Prime) {
+            return Err(error("the exact carrier dresses numerators only"));
+        }
+        let unchecked =
+            unchecked.unwrap_or(rusticol_loop_reduction::reduction_policy::DEFAULT_UNCHECKED);
+        let bits = self.bits()?;
+        if let Some(trees) = &self.trees {
+            match self.carrier {
+                Carriers::Double => warm_trees(py, &self.executor, trees, &0.0)?,
+                Carriers::DoubleDouble => {
+                    warm_trees(py, &self.executor, trees, &DoubleFloat::from(0.0))?
+                }
+                Carriers::Arbitrary(_) => {
+                    warm_trees(py, &self.executor, trees, &Float::with_val(bits, 0))?
+                }
+                Carriers::Exact | Carriers::Prime => unreachable!("refused above"),
+            }
+        }
+        // The families' walk data and (dressed rows) dependent columns, which
+        // the first walk and reduction of each family derive (carrier-free:
+        // shared by every executor of the plan).
+        {
+            let executor = &self.executor;
+            let plan = executor.plan();
+            py.detach(|| {
+                executor.install(|| {
+                    for family in &plan.families {
+                        family.walk.get_or_init(|| plan.walk_of(family));
+                        if plan.dressed {
+                            family.dependents.get_or_init(|| plan.dependents_of(family));
+                        }
+                    }
+                })
+            });
+        }
+        let classes: Vec<(usize, usize)> = runtime::warm_classes(self.executor.plan(), reduction)
+            .into_iter()
+            .collect();
+        let mut taken = self.backends.take();
+        let backend = backend_of(
+            &mut taken.slots,
+            self.carrier,
+            &self.engine,
+            reduction,
+            self.executor.plan(),
+        )?;
+        backend
+            .set_masters(v2::master_selection("both")?)
+            .map_err(error)?;
+        backend.set_unchecked(unchecked);
+        let carrier = self.carrier;
+        let executor = &self.executor;
+        py.detach(|| {
+            executor.install(|| match carrier {
+                Carriers::Double => runtime::warm_backend(backend, &classes, &0.0),
+                Carriers::DoubleDouble => {
+                    runtime::warm_backend(backend, &classes, &DoubleFloat::from(0.0))
+                }
+                Carriers::Arbitrary(_) => {
+                    runtime::warm_backend(backend, &classes, &Float::with_val(bits, 0))
+                }
+                Carriers::Exact | Carriers::Prime => unreachable!("refused above"),
+            })
+        })
+        .map_err(error)
+    }
+
     /// Whether the executor has a tree program (native inputs).
     #[getter]
     fn has_trees(&self) -> bool {
         self.trees.is_some()
+    }
+
+    /// Refuse a binding (`parameters`: the exact external values in the tree
+    /// program's order, as an evaluation's ``inputs["parameters"]``) at
+    /// which a branch guard of the lowered counterterms that does not read
+    /// the scale breaks (`TreeProgram::check_counterterm_binding`, refusal
+    /// `counterterm-parameter-branch`): `CountertermBranchError` with the
+    /// refusal's text; nothing without a tree program or guards.
+    fn check_counterterm_binding(&self, parameters: Vec<String>) -> PyResult<()> {
+        let _unlock = pyamplicol::unlock();
+        let Some(trees) = &self.trees else {
+            return Ok(());
+        };
+        let values = rationals(parameters)?;
+        trees
+            .program
+            .check_counterterm_binding(&values)
+            .map_err(|failure| {
+                if rusticol_core::loop_v2::trees::is_counterterm_branch(&failure) {
+                    CountertermBranchError::new_err(failure.to_string())
+                } else {
+                    error(failure)
+                }
+            })
+    }
+
+    /// Whether a branch guard of the lowered counterterms reads the
+    /// renormalisation scale (decided per point: a batch of mixed scales
+    /// then runs per scale, `runtime.virtual.isolate_scale_failures`).
+    #[getter]
+    fn counterterm_guards_read_scale(&self) -> bool {
+        self.trees
+            .as_ref()
+            .is_some_and(|trees| trees.program.counterterm_guards_read_scale())
+    }
+
+    /// The number of legs of the plan's highest-point loop (its families'
+    /// largest propagator count; the floor weight's default,
+    /// `v2_stability::default_floor_weight`).
+    #[getter]
+    fn largest_loop(&self) -> usize {
+        self.executor
+            .plan()
+            .families
+            .iter()
+            .map(|family| family.propagators())
+            .max()
+            .unwrap_or(0)
     }
 
     /// The native tree inputs of a batch (needs a tree program): per point
@@ -2066,7 +2418,17 @@ impl V2Executor {
     /// `unchecked` is the call's unchecked setting (m-lit lit-unchecked,
     /// default off): the backend reduces without its own acceptance and
     /// refusal checks (`V2Backends::set_unchecked`), fixed for the call.
-    #[pyo3(signature = (inputs, *, poles=None, check=false, reverse=true, rotation=1, shift=false, rescale=false, chunk_families=None, schedule="B", part_chunks=None, master_poles="both", contraction="auto", part_points=None, fill_points=None, input_budget=None, rows=None, basis=None, components=None, families=None, dipoles=None, raw_lanes=false, term_scale=false, reduction="ninjars", unchecked=false))]
+    /// `best_effort`: the failure policy's best-effort pass
+    /// (`V2Backends::set_best_effort_pass`: NinjaRS keeps its cancellation
+    /// rescue and serves a lane whose rescue misses its target from its best
+    /// value; default off). `kinematics_improvement`: the call's setting
+    /// ("z-shift", "rescaling", "projection" or "off"; None: the
+    /// default), which the rescues' improved points follow. `initial_states` (the process's initial states, first in leg order)
+    /// lets the lane rescue rebuild a refused lane's kinematic inputs from
+    /// the point improved in the rescue carrier (`RescueInputs::Improved`);
+    /// without it they are the given point's exact inputs. `lane_rescue`
+    /// false turns the lane rescue off (`evaluation.lane_rescue`).
+    #[pyo3(signature = (inputs, *, poles=None, check=false, reverse=true, rotation=1, shift=false, rescale=false, chunk_families=None, schedule="B", part_chunks=None, master_poles="both", contraction="auto", part_points=None, fill_points=None, input_budget=None, rows=None, basis=None, components=None, families=None, dipoles=None, raw_lanes=false, term_scale=false, reduction="ninjars", unchecked=false, initial_states=None, lane_rescue=true, target=None, best_effort=false, kinematics_improvement=None))]
     #[allow(clippy::too_many_arguments)]
     fn evaluate(
         &mut self,
@@ -2095,8 +2457,14 @@ impl V2Executor {
         term_scale: bool,
         reduction: &str,
         unchecked: bool,
+        initial_states: Option<usize>,
+        lane_rescue: bool,
+        target: Option<f64>,
+        best_effort: bool,
+        kinematics_improvement: Option<&str>,
     ) -> PyResult<Evaluation> {
         let _unlock = pyamplicol::unlock();
+        let target = super::v2::reduction_target(target)?;
         let reduction = Reduction::parse(reduction).map_err(error)?;
         let poles = match poles {
             Some(value) => v2::poles_option(&value)?,
@@ -2126,6 +2494,34 @@ impl V2Executor {
             term_scale,
             ..V2Options::default()
         };
+        // The lane rescue's inputs (`V2Options::rescue`): the point improved
+        // in the rescue carrier, its `initial_states` initial states first;
+        // its exact inputs without them.
+        // The call's kinematics improvement (`kinematics_improvement`, its
+        // setting's text; None: the default variant), as an evaluation in the
+        // rescue carrier improves its points; "off": the given point.
+        let variant = match kinematics_improvement {
+            None => Some(rusticol_core::kinematics_improvement::DEFAULT_VARIANT),
+            Some(text) => rusticol_core::kinematics_improvement::setting(text).map_err(error)?,
+        };
+        if let (Some(n_initial), Some(variant)) = (initial_states, variant) {
+            options.rescue =
+                rusticol_core::loop_execution::v2::RescueInputs::Improved { n_initial, variant };
+        }
+        // The refinement's inputs (`V2Options::refinement`): the same
+        // improved point, read by NinjaRS's own cancellation rescue in the
+        // checked mode (the backend names its carrier); unchecked: none, and
+        // nothing is computed.
+        if let (Some(n_initial), Some(variant), true) =
+            (initial_states, variant, !unchecked || best_effort)
+        {
+            options.refinement =
+                rusticol_core::loop_execution::v2::RescueInputs::Improved { n_initial, variant };
+        }
+        // `evaluation.lane_rescue` off: a refused lane fails its point.
+        if !lane_rescue {
+            options.rescue = rusticol_core::loop_execution::v2::RescueInputs::Off;
+        }
         if let Some(chunk) = chunk_families {
             options.chunk_families = chunk;
         }
@@ -2206,6 +2602,15 @@ impl V2Executor {
         )?;
         backend.set_masters(masters).map_err(error)?;
         backend.set_unchecked(unchecked);
+        // The best-effort pass (`best_effort`, the failure policy's
+        // re-evaluation): NinjaRS keeps its cancellation rescue and serves a
+        // lane whose rescue misses the target from its best value.
+        backend.set_best_effort_pass(best_effort);
+        // The call's target drives NinjaRS's cancellation rescue (its
+        // per-lane threshold); TIRust's acceptance is `prepare_reduction`'s.
+        if reduction == Reduction::NinjaRs {
+            backend.set_target(target);
+        }
         let executor = &self.executor;
         let trees = self.trees.as_mut();
         let dipoles = dipoles.as_ref().map(|d| &*d.correlator);
@@ -2253,14 +2658,99 @@ impl V2Executor {
 /// the declared metadata, the generation request and the companion plan of
 /// certified-scaleless families (digest and families, or null).
 #[pyfunction]
-#[pyo3(signature = (path, process=None))]
-fn admit_v2_artifact(py: Python<'_>, path: &str, process: Option<&str>) -> PyResult<String> {
+#[pyo3(signature = (path, process=None, threads=None))]
+fn admit_v2_artifact(
+    py: Python<'_>,
+    path: &str,
+    process: Option<&str>,
+    threads: Option<usize>,
+) -> PyResult<String> {
     let _unlock = pyamplicol::unlock();
-    use rusticol_core::loop_artifact::{loop_v2_capability, open_loop_v2_artifact};
-
+    // `threads` bounds the load's threads (None: rayon's default rule,
+    // `loop_artifact::on_load_threads`).
     let loaded = py
-        .detach(|| open_loop_v2_artifact(path, process))
+        .detach(|| {
+            let artifact = rusticol_core::VerifiedArtifact::open(path)?;
+            rusticol_core::loop_artifact::load_loop_v2_artifact_threads(&artifact, process, threads)
+        })
         .map_err(error)?;
+    describe_admitted(&loaded)
+}
+
+/// A plan v4 program the native loader admitted and validated
+/// ([`admit_v2_artifact_program`]): the loaded program, with its derived
+/// tables (kernel forms by the default rule), that an executor takes as its
+/// `plan` instead of loading the plan member again (`V2Executor(plan=...)`).
+/// Immutable; executors built from it share it.
+#[pyclass(frozen)]
+struct V2AdmittedPlan {
+    program: Arc<LoopProgramV4>,
+    /// The stored plan's SHA-256 (the admission checked it).
+    sha256: String,
+}
+
+#[pymethods]
+impl V2AdmittedPlan {
+    /// The SHA-256 of the stored plan member this program was loaded from.
+    #[getter]
+    fn sha256(&self) -> &str {
+        &self.sha256
+    }
+
+    /// The plan's families.
+    #[getter]
+    fn families(&self) -> usize {
+        self.program.families.len()
+    }
+}
+
+/// [`admit_v2_artifact`], also returning the admitted programs (the plan's
+/// and its certified-scaleless companion's, or None) as [`V2AdmittedPlan`]s:
+/// the artifact runtime hands them to its executors, so a loaded process's
+/// plan is read and derived once (`loops/v2/artifact.py`). `threads` bounds
+/// the load's threads (None: rayon's default, `RAYON_NUM_THREADS` or the
+/// cores of the affinity mask, as the runtime's executors), started only as
+/// its work uses them (`loop_artifact::on_load_threads`): the programs are
+/// the same for any count.
+#[pyfunction]
+#[pyo3(signature = (path, process=None, threads=None))]
+fn admit_v2_artifact_program(
+    py: Python<'_>,
+    path: &str,
+    process: Option<&str>,
+    threads: Option<usize>,
+) -> PyResult<(String, V2AdmittedPlan, Option<V2AdmittedPlan>)> {
+    let _unlock = pyamplicol::unlock();
+    let loaded = py
+        .detach(|| {
+            let artifact = rusticol_core::VerifiedArtifact::open(path)?;
+            rusticol_core::loop_artifact::load_loop_v2_artifact_threads(&artifact, process, threads)
+        })
+        .map_err(error)?;
+    let described = describe_admitted(&loaded)?;
+    let scaleless = match (&loaded.scaleless_program, &loaded.scaleless_plan_sha256) {
+        (Some(program), Some(sha256)) => Some(V2AdmittedPlan {
+            program: program.clone(),
+            sha256: sha256.clone(),
+        }),
+        _ => None,
+    };
+    Ok((
+        described,
+        V2AdmittedPlan {
+            program: loaded.program.clone(),
+            sha256: loaded.plan_sha256.clone(),
+        },
+        scaleless,
+    ))
+}
+
+/// The JSON description of an admitted process ([`admit_v2_artifact`]).
+fn describe_admitted(
+    loaded: &rusticol_core::loop_artifact::LoadedLoopV2Artifact,
+) -> PyResult<String> {
+    use rusticol_core::loop_artifact::loop_v2_capability;
+
     // The admitted process's own runtime (v4 Born-interfered, v5
     // loop-induced): the loader checked it against its contribution.
     let runtime_capability = loop_v2_capability(&loaded.metadata.contribution_kind)
@@ -2301,6 +2791,64 @@ pyo3::create_exception!(
      disagrees (None without a real point) and whether the row is one of the \
      caller's real points."
 );
+
+pyo3::create_exception!(
+    _loop_reduction,
+    CountertermBranchError,
+    pyo3::exceptions::PyValueError,
+    "A binding or a batch refused because a branch guard of the lowered \
+     counterterms vanishes, is singular or cannot be decided there \
+     (`rusticol_core::loop_v2::trees::guards`, refusal \
+     `counterterm-parameter-branch`): the counterterms were lowered on the \
+     other side of a UFO cond or reglog. A guard that reads the scale is \
+     decided per point, so the Python runtimes re-run a refused batch per \
+     scale (`runtime.virtual.isolate_scale_failures`). A `ValueError`; its \
+     argument is the refusal's text."
+);
+
+/// The refusal message of `place` (a binding, an evaluation, the card in
+/// use) against the broken branch guards `broken` of the counterterms of
+/// `model` (`rusticol_core::loop_v2::trees::guards::message`: its key, rule
+/// and remedy are the listed refusal's): per guard its expression, the
+/// external parameter it is (or None), the values it reads (name, text) and
+/// its decision ("zero", "singular" or "undecided"). One text for the
+/// generation's refusal and the runtimes'.
+#[pyfunction]
+fn counterterm_branch_message(
+    model: &str,
+    place: &str,
+    broken: Vec<(String, Option<String>, Vec<(String, String)>, String)>,
+) -> PyResult<String> {
+    let _unlock = pyamplicol::unlock();
+    use rusticol_core::loop_v2::trees::guards::{Decision, Violation, message};
+    let broken = broken
+        .into_iter()
+        .map(|(expression, parameter, values, decision)| {
+            let decision = match decision.as_str() {
+                "zero" => Decision::Zero,
+                "singular" => Decision::Singular,
+                "undecided" => Decision::Undecided,
+                other => return Err(error(format!("unknown guard decision {other:?}"))),
+            };
+            Ok(Violation {
+                expression,
+                parameter,
+                values,
+                decision,
+            })
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    Ok(message(model, place, &broken))
+}
+
+/// The listed refusal's rule and remedy as the runtimes write them
+/// (`rusticol_core::loop_v2::trees::guards::{RULE, REMEDY}`).
+#[pyfunction]
+fn counterterm_branch_rule() -> (&'static str, &'static str) {
+    let _unlock = pyamplicol::unlock();
+    use rusticol_core::loop_v2::trees::guards::{REMEDY, RULE};
+    (RULE, REMEDY)
+}
 
 pyo3::create_exception!(
     _loop_reduction,
@@ -2387,7 +2935,8 @@ type V2ArtifactPoint = (Option<(Vec<f64>, Vec<Vec<f64>>)>, Vec<String>);
 /// runtime the SDKs use (`rusticol_loop_reduction::v2_runtime::V2Runtime`):
 /// no Python generation or assembly, binary64. `momenta` are per point the
 /// physical momenta of every leg (`4 × legs` exact decimal or fraction
-/// strings), `scales` mu_R² per point, `parameters` the caller's model
+/// strings, in the order of the selected `process`: a mapped process's
+/// stored process is evaluated at the permuted momenta), `scales` mu_R² per point, `parameters` the caller's model
 /// parameter values (exact strings), `poles` the pole selection ("all",
 /// "none", "uv" or "ir"; True and False are "all" and "none"; a
 /// loop-induced process serves "all" and "none"), `reduction` the backend
@@ -2454,6 +3003,19 @@ fn evaluate_v2_artifact(
             if let Some(values) = &parameters {
                 runtime.set_parameters(values.iter().map(|(k, v)| (k.as_str(), v.as_str())))?;
             }
+            // The caller's momenta are in the selected process's leg order;
+            // a mapped process's stored process takes them permuted.
+            let momenta: Vec<Vec<_>> = momenta
+                .iter()
+                .map(|point| {
+                    let legs: Vec<&[_]> = point.chunks(4).collect();
+                    runtime
+                        .to_stored(&legs)
+                        .into_iter()
+                        .flat_map(|leg| leg.iter().cloned())
+                        .collect()
+                })
+                .collect();
             runtime.evaluate(&momenta, &scales, poles)
         })
         .map_err(error)?;
@@ -2510,6 +3072,203 @@ fn square_amplitudes(
         )
     })
     .map_err(error)
+}
+
+/// The counterterm kets of [`induced_squares`]: the loop orders of the
+/// amplitude vectors (the executor's slots first), the ket components per
+/// row and, per kept component in layout order, `(component, basis element,
+/// Laurent index, loop order, 3^(N_c power))`.
+type KetLayout = (usize, usize, Vec<(usize, usize, usize, usize, f64)>);
+
+/// One loop-induced point of [`induced_squares`]: `(slots, kets, average)`:
+/// its slot values, its counterterm kets (or None) and its average.
+type InducedPoint = (Vec<Vec<[f64; 2]>>, Option<Vec<[f64; 2]>>, f64);
+
+/// |A|^2 of every binary64 point of a loop-induced batch from the
+/// executor's own outputs (`V2Executor.evaluate`'s `amplitudes` and
+/// `counterterm_kets`), in one call: per point `(slots, kets, average)`.
+/// Per (loop order, row) the amplitude vector is `0 + a_bare`, plus the
+/// counterterm ket `sum_j value_j * 3^nc_j` where the point has kets, each
+/// product `(re p - im 0, re 0 + im p)` and every sum in the order and with
+/// the zeros of the Python assembly (`loops.v2.induced`: `read_native`,
+/// `native_kets`, `add_amplitudes`), then squared on the colour metric by
+/// [`square_amplitudes`]'s routine over the squared loop orders `square`
+/// (each the vector order it reads, or None: zero). Bitwise the Python
+/// assembly's squares.
+#[pyfunction]
+#[pyo3(signature = (points, rows, basis, width, slots, kets, square, metric, sectors))]
+#[allow(clippy::too_many_arguments)]
+fn induced_squares(
+    py: Python<'_>,
+    points: Vec<InducedPoint>,
+    rows: usize,
+    basis: usize,
+    width: usize,
+    slots: usize,
+    kets: KetLayout,
+    square: Vec<Option<usize>>,
+    metric: Vec<[f64; 2]>,
+    sectors: Vec<Vec<(usize, usize)>>,
+) -> PyResult<Vec<Vec<Vec<f64>>>> {
+    let _unlock = pyamplicol::unlock();
+    let (orders, components, entries) = kets;
+    let metric: Vec<Complex<f64>> = metric
+        .iter()
+        .map(|[re, im]| Complex::new(*re, *im))
+        .collect();
+    py.detach(|| {
+        let zero = Complex::new(0.0, 0.0);
+        points
+            .iter()
+            .map(|(cells, values, average)| {
+                if cells.len() != slots * rows * basis {
+                    return Err(error(
+                        "amplitude slots per (loop order, row, basis element)",
+                    ));
+                }
+                // Per (loop order, row): the vector `0 + a_bare` (the executor's
+                // slots), then plus its counterterm ket.
+                let mut total: Vec<Option<Vec<Vec<Complex<f64>>>>> = vec![None; orders * rows];
+                for o in 0..slots {
+                    for r in 0..rows {
+                        let base = (o * rows + r) * basis;
+                        total[o * rows + r] = Some(
+                            cells[base..base + basis]
+                                .iter()
+                                .map(|cell| {
+                                    let n = if width == 1 { 1 } else { width.min(cell.len()) };
+                                    cell[..n]
+                                        .iter()
+                                        .map(|[re, im]| zero + Complex::new(*re, *im))
+                                        .collect()
+                                })
+                                .collect(),
+                        );
+                    }
+                }
+                if let Some(values) = values {
+                    if values.len() != rows * components {
+                        return Err(error("counterterm kets per (row, ket component)"));
+                    }
+                    let mut ket: Vec<Option<Vec<Vec<Complex<f64>>>>> = vec![None; orders * rows];
+                    for r in 0..rows {
+                        for &(j, t, k, o, power) in &entries {
+                            let [re, im] = values[r * components + j];
+                            let vector = ket[o * rows + r]
+                                .get_or_insert_with(|| vec![vec![zero; width]; basis]);
+                            let product =
+                                Complex::new(re * power - im * 0.0, re * 0.0 + im * power);
+                            vector[t][k] += product;
+                        }
+                    }
+                    for (slot, vector) in ket.into_iter().enumerate() {
+                        let Some(vector) = vector else { continue };
+                        let out = total[slot].get_or_insert_with(|| vec![vec![zero; width]; basis]);
+                        for (entries, cell) in out.iter_mut().zip(&vector) {
+                            let n = if width == 1 {
+                                1
+                            } else {
+                                entries.len().min(cell.len())
+                            };
+                            entries.truncate(n);
+                            for (a, b) in entries.iter_mut().zip(cell) {
+                                *a += *b;
+                            }
+                        }
+                    }
+                }
+                let mut amplitudes = Vec::with_capacity(square.len() * rows * basis);
+                for &order in &square {
+                    for r in 0..rows {
+                        match order.and_then(|o| total[o * rows + r].as_ref()) {
+                            Some(vector) => amplitudes.extend(
+                                vector[..basis]
+                                    .iter()
+                                    .map(|cell| cell[..width.min(cell.len())].to_vec()),
+                            ),
+                            None => amplitudes.extend((0..basis).map(|_| vec![zero; width])),
+                        }
+                    }
+                }
+                rusticol_core::loop_v2::interference::square_amplitudes(
+                    &amplitudes,
+                    square.len(),
+                    rows,
+                    basis,
+                    width,
+                    &metric,
+                    &sectors,
+                    average,
+                )
+                .map_err(error)
+            })
+            .collect()
+    })
+}
+
+/// The squares of one point's binary64 amplitude vectors on several
+/// (rows, metric) forms in one call (`loops.v2.induced_observables`'s
+/// resolved outputs): `amplitudes` per (squared loop order, row, basis
+/// element) over every row of the point, and per job the rows it reads
+/// (ascending indices) and its metric; each job is [`square_amplitudes`] of
+/// the same vectors restricted to its rows, bitwise.
+#[pyfunction]
+#[pyo3(signature = (amplitudes, orders, rows, basis, width, metrics, jobs, sectors, average))]
+#[allow(clippy::too_many_arguments)]
+fn square_row_forms(
+    py: Python<'_>,
+    amplitudes: Vec<Vec<[f64; 2]>>,
+    orders: usize,
+    rows: usize,
+    basis: usize,
+    width: usize,
+    metrics: Vec<Vec<[f64; 2]>>,
+    jobs: Vec<(Vec<usize>, usize)>,
+    sectors: Vec<Vec<(usize, usize)>>,
+    average: f64,
+) -> PyResult<Vec<Vec<Vec<f64>>>> {
+    let _unlock = pyamplicol::unlock();
+    let complex = |values: &[[f64; 2]]| {
+        values
+            .iter()
+            .map(|[re, im]| Complex::new(*re, *im))
+            .collect::<Vec<_>>()
+    };
+    if amplitudes.len() != orders * rows * basis {
+        return Err(error("amplitudes per (loop order, row, basis element)"));
+    }
+    let amplitudes: Vec<Vec<Complex<f64>>> = amplitudes.iter().map(|cell| complex(cell)).collect();
+    let metrics: Vec<Vec<Complex<f64>>> = metrics.iter().map(|m| complex(m)).collect();
+    py.detach(|| {
+        jobs.iter()
+            .map(|(kept, metric)| {
+                let metric = metrics
+                    .get(*metric)
+                    .ok_or_else(|| error("a job's metric outside the metrics"))?;
+                let mut restricted = Vec::with_capacity(orders * kept.len() * basis);
+                for o in 0..orders {
+                    for &r in kept {
+                        if r >= rows {
+                            return Err(error("a job's row outside the rows"));
+                        }
+                        let base = (o * rows + r) * basis;
+                        restricted.extend(amplitudes[base..base + basis].iter().cloned());
+                    }
+                }
+                rusticol_core::loop_v2::interference::square_amplitudes(
+                    &restricted,
+                    orders,
+                    kept.len(),
+                    basis,
+                    width,
+                    metric,
+                    &sectors,
+                    &average,
+                )
+                .map_err(error)
+            })
+            .collect()
+    })
 }
 
 /// The stored records of a Born-interfered process's resolved set
@@ -2710,6 +3469,8 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(selection_template, module)?)?;
     module.add_function(wrap_pyfunction!(resolved_subset, module)?)?;
     module.add_function(wrap_pyfunction!(square_amplitudes, module)?)?;
+    module.add_function(wrap_pyfunction!(induced_squares, module)?)?;
+    module.add_function(wrap_pyfunction!(square_row_forms, module)?)?;
     module.add_function(wrap_pyfunction!(compile_v2_plane, module)?)?;
     module.add(
         "PlaneMismatchError",
@@ -2719,8 +3480,16 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
         "NonFiniteCountertermError",
         module.py().get_type::<NonFiniteCountertermError>(),
     )?;
+    module.add(
+        "CountertermBranchError",
+        module.py().get_type::<CountertermBranchError>(),
+    )?;
+    module.add_function(wrap_pyfunction!(counterterm_branch_message, module)?)?;
+    module.add_function(wrap_pyfunction!(counterterm_branch_rule, module)?)?;
     module.add_function(wrap_pyfunction!(native_library_key_active, module)?)?;
     module.add_function(wrap_pyfunction!(admit_v2_artifact, module)?)?;
+    module.add_function(wrap_pyfunction!(admit_v2_artifact_program, module)?)?;
+    module.add_class::<V2AdmittedPlan>()?;
     module.add_function(wrap_pyfunction!(stored_tree_program_section, module)?)?;
     module.add_function(wrap_pyfunction!(evaluate_v2_artifact, module)?)
 }

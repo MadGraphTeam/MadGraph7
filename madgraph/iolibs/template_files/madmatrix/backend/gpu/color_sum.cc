@@ -6,11 +6,11 @@
 
 #include "color_sum.h"
 
-#include "mgOnGpuConfig.h"
+#include "MadMatrixConfig.h"
 
 #include "ColorData.h" // P1-generated: colorMatrix/colorDenom
 #include "MemoryAccessMatrixElements.h"
-#include "mgOnGpuCxtypes.h"
+#include "MadMatrixCxtypes.h"
 
 namespace madmatrix
 {
@@ -33,7 +33,35 @@ namespace madmatrix
   };
   // The fptype_colour version is the default used by kernels (supporting mixed floating point mode).
   // Statically initialized: every device has it as soon as the module is loaded.
+#ifdef MADMATRIX_DOUBLEDOUBLE
+  // DW division is not constexpr (FPTYPE=dd): keep the exact entries on the device, divide on use.
+  struct ColorMatrixEntries
+  {
+    constexpr __host__ __device__ ColorMatrixEntries()
+      : num(), den()
+    {
+      for( int icol = 0; icol < ncolor; icol++ )
+      {
+        den[icol] = static_cast<double>( colorDenom[icol] );
+        for( int jcol = 0; jcol < ncolor; jcol++ )
+          num[icol * ncolor + jcol] = static_cast<double>( colorMatrix[icol][jcol] );
+      }
+    }
+    double num[ncolor * ncolor];
+    double den[ncolor];
+  };
+  static __device__ const ColorMatrixEntries s_colorMatrixEntries{};
+  struct NormalizedColorMatrixOnUse
+  {
+    struct Values
+    {
+      __device__ fptype_colour operator[]( int k ) const { return fptype_colour( s_colorMatrixEntries.num[k] ) / s_colorMatrixEntries.den[k / ncolor]; }
+    } value;
+  };
+  static __device__ const NormalizedColorMatrixOnUse s_normalizedColorMatrix2{};
+#else
   static __device__ const NormalizedColorMatrix<fptype_colour> s_normalizedColorMatrix2{};
+#endif
 
   //--------------------------------------------------------------------------
 
@@ -147,7 +175,7 @@ namespace madmatrix
 
   //--------------------------------------------------------------------------
 
-#ifndef MGONGPU_HAS_NO_BLAS
+#ifndef MADMATRIX_HAS_NO_BLAS
   // Convert the jamps from fptype to fptype2, which is only ever double to float in mixed
   // floating point mode: the color sum reads them where compute_jamps wrote them otherwise.
   __global__ void
@@ -159,7 +187,7 @@ namespace madmatrix
     const size_t ievt = blockDim.x * blockIdx.x + threadIdx.x;
     constexpr int ihel = 0; // the input buffer allJamps already points to a specific helicity
     // NB! The same striding as in compute_jamps and cuBLAS is used here
-    for( int ix2 = 0; ix2 < mgOnGpu::nx2; ix2++ )
+    for( int ix2 = 0; ix2 < madmatrix::nx2; ix2++ )
       for( int icol = 0; icol < ncolor; icol++ )
         allJamps2[ix2 * ncolor * nhel * nevt + icol * nhel * nevt + ihel * nevt + ievt] =
           allJamps[ix2 * ncolor * nhel * nevt + icol * nhel * nevt + ihel * nevt + ievt];
@@ -187,8 +215,8 @@ namespace madmatrix
 
   //--------------------------------------------------------------------------
 
-#ifndef MGONGPU_HAS_NO_BLAS
-#if defined MGONGPU_FPTYPE_DOUBLE and defined MGONGPU_FPTYPE2_FLOAT
+#ifndef MADMATRIX_HAS_NO_BLAS
+#if defined MADMATRIX_FPTYPE_DOUBLE and defined MADMATRIX_FPTYPE2_FLOAT
   __global__ void
   convertF2D_MEs( fptype* allMEs,             // output: allMEs[nevt] for one specific helicity
                   const fptype_colour* allMEsFpt2 ) // input: allMEs[nevt] for one specific helicity
@@ -201,7 +229,7 @@ namespace madmatrix
 
   //--------------------------------------------------------------------------
 
-#ifndef MGONGPU_HAS_NO_BLAS
+#ifndef MADMATRIX_HAS_NO_BLAS
   void
   color_sum_blas( fptype* ghelAllMEs,           // output: allMEs super-buffer[nhel][nevt], add |M|^2 separately for each helicity
                   const fptype_amp* ghelAllJamps,   // input: allJamps super-buffer[2][ncol][nhel][nevt] for nhel good helicities
@@ -221,14 +249,14 @@ namespace madmatrix
 
     // The scratch buffer holds the BLAS intermediate results and, in mixed precision mode,
     // the converted jamps and the fptype2 MEs: see the layout in blasColorSumTmpSize, which
-    // is what MatrixElementKernels.cc allocates.
+    // is what the caller allocates.
     const size_t planeSize = static_cast<size_t>( ncolor ) * nhel * nevt; // one real or imag plane
     fptype2* ghelAllZtempBoth = ghelAllBlasTmp;                                        // start of the fptype2[ncolor*2*nhel*nevt] buffer
-#if defined MGONGPU_FPTYPE_DOUBLE and defined MGONGPU_FPTYPE2_FLOAT
+#if defined MADMATRIX_FPTYPE_DOUBLE and defined MADMATRIX_FPTYPE2_FLOAT
     // Mixed precision mode: the jamps go through a buffer of their own, as they must be
     // converted from double to float on the way
-    fptype_colour* ghelAllJampsBuf = ghelAllBlasTmp + mgOnGpu::nx2 * planeSize;    // start of the second one
-    fptype_colour* ghelAllMEsFpt2 = ghelAllBlasTmp + 2 * mgOnGpu::nx2 * planeSize; // start of the fptype_colour[nhel*nevt] buffer
+    fptype_colour* ghelAllJampsBuf = ghelAllBlasTmp + madmatrix::nx2 * planeSize;    // start of the second one
+    fptype_colour* ghelAllMEsFpt2 = ghelAllBlasTmp + 2 * madmatrix::nx2 * planeSize; // start of the fptype_colour[nhel*nevt] buffer
     const fptype_colour* ghelAllJamps2 = convertD2F_AllJamps( ghelAllJampsBuf, ghelAllJamps, ghelStreams, nhel, gpublocks, gputhreads );
 #else
     static_assert( std::is_same<fptype_colour, fptype>::value );
@@ -299,7 +327,7 @@ namespace madmatrix
                                               ghelAllMEsFpt2, 1, 1,                     // output is a 1x1 result for each "batch" (i.e. for each ievt)
                                               nevtN ) );                                // there are nevt (nhel*nevt) "batches"
 
-#if defined MGONGPU_FPTYPE_DOUBLE and defined MGONGPU_FPTYPE2_FLOAT
+#if defined MADMATRIX_FPTYPE_DOUBLE and defined MADMATRIX_FPTYPE2_FLOAT
     // Convert MEs from float to double
     for( int ighel = 0; ighel < nhel; ighel++ )
     {
@@ -328,7 +356,7 @@ namespace madmatrix
     // CASE 1: KERNEL
     if( !pBlasHandle )
     {
-      assert( ghelAllBlasTmp == nullptr );  // sanity check for HASBLAS=hasNoBlas or CUDACPP_RUNTIME_BLASCOLORSUM not set
+      assert( ghelAllBlasTmp == nullptr );  // sanity check for HASBLAS=hasNoBlas or no BLAS handle
       if (processAllHelicities) {
         gpuLaunchKernel2D( color_sum_kernel, gpublocks, nGoodHel, gputhreads, ghelStreams[0], ghelAllMEs, ghelAllJamps, nGoodHel, nevt );
       } else {
@@ -345,17 +373,17 @@ namespace madmatrix
     // CASE 2: BLAS
     else
     {
-#ifdef MGONGPU_HAS_NO_BLAS
+#ifdef MADMATRIX_HAS_NO_BLAS
       assert( false ); // sanity check: no path to this statement for HASBLAS=hasNoBlas
 #else
-      // sanity check: MatrixElementKernelDevice never enables BLAS for split amplitude
-      // orders, whose jamps the BLAS color sum cannot pair
+      // sanity check: BLAS is never enabled for split amplitude orders, whose jamps
+      // the BLAS color sum cannot pair
       assert( nampso == 1 );
       if (processAllHelicities) {
         assert( false ); // BLAS in async mode not supported for now
       } else {
         checkGpu( gpuDeviceSynchronize() ); // do not start the BLAS color sum for all helicities until the loop over helicities has completed
-        // Reset the tmp buffer (same size as the one MatrixElementKernelDevice allocated)
+        // Reset the tmp buffer (same size as the one the caller allocated)
         gpuMemset( ghelAllBlasTmp, 0, blasColorSumTmpSize( nGoodHel, nevt ) * sizeof( fptype_colour ) );
         // Delegate the color sum to BLAS for 
         color_sum_blas( ghelAllMEs, ghelAllJamps, ghelAllBlasTmp, pBlasHandle, ghelStreams, nGoodHel, gpublocks, gputhreads );

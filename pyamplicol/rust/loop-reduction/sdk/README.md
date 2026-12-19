@@ -1,22 +1,22 @@
 # Standalone virtual SDK
 
-> **Plan v4 only.** The per-diagram legacy one-loop engine was removed
-> (2026-10-29, user ruling M-QCD Q3): the SDK opens plan v4 artifacts of the
-> v2 engine; a plan v1-v3 artifact (`rusticol.loop-runtime.v3`) is refused
+> The SDK opens the artifacts of the one-loop engine: plan v4 (Born-interfered)
+> and plan v5 (loop-induced). A plan v1-v3 artifact (`rusticol.loop-runtime.v3`) is refused
 > with a compatibility error ("the legacy one-loop engine was removed ...;
 > regenerate the artifact"). A plan v4 process serves the ordinary,
 > helicity-resolved, colour-correlated and spin-correlated virtuals in
-> binary64, double-double and arbitrary precision (M-FINAL MF-SDK, below);
-> the verification policy was removed (ABI version 2) and the stability
-> rescue is the Python API's alone (user ruling Q9).
+> binary64, double-double and arbitrary precision (below). There is no
+> verification policy (ABI version 2), and the stability rescue is the Python
+> API's alone.
 
 These additive Rust/C/C++/Fortran interfaces call the same `VirtualRuntime` used by the Python
 facade. It reads ordinary verified process artifacts and needs no Python process,
 model importer, graph generator or alternate reducer. The existing tree SDK is
-unchanged. All interfaces return physical Born–loop interference, all generated
-squared coupling orders, and finite/single/double poles.
+unchanged. All interfaces return physical Born–loop interference (|A_loop|² for a
+loop-induced process), all generated squared coupling orders, and finite/single/double
+poles (per the handle's pole selection).
 
-**Loop-induced processes** (|A_loop|², no Born; m-lit LIT-SDK) are opened by the
+**Loop-induced processes** (|A_loop|², no Born) are opened by the
 same `rusticol_virtual_open`, with no opt-in, in artifacts of their own or mixed
 with Born-interfered processes: `metadata_json` names `"contribution_kind":
 "loop-induced"` and `"interference": "conj(loop)*loop"`; the shape has zero Born
@@ -43,7 +43,30 @@ vectors. Binary64 values are bitwise the Python API's (the same Rust code:
 binary64 outputs call), double-double and arbitrary precision equal `Decimal`
 values.
 
-**Selections (loop-induced, F1; Born-interfered, lit-fc-hel).** `rusticol_virtual_evaluate_selected(handle,
+**Higher-accuracy input kinematics.** `rusticol_virtual_evaluate_refined(handle, request, corrections,
+words, &result)` (C++ `evaluate_refined(momenta, corrections, point_count, mu_r2, ...)`, Fortran `evaluate(...,
+corrections=c)` with `c(4, leg, point, word)`, the packaged Rust wrapper's `Runtime::evaluate_refined`, the Rust
+crate's `Runtime::evaluate_refined` and `evaluate_decimal`) evaluates at `momenta[i] + sum_w corrections[w *
+momentum_count + i]`, exactly; the momenta must be the binary64 roundings of the refined point (an invalid
+argument otherwise, naming the point, leg and component). Examples: `examples/refined_v4.{cpp,f90}`.
+
+**Process selection.** `rusticol_virtual_open(path, process, ...)` takes a
+stable process ID, an alias ID or expression, a stored expression in another
+order within each side, or a process-group member (an exact species
+substitution of a `--flavor-blind` one-loop artifact, basis
+`exact-loop-flavor`), with the artifact selector's precedence
+(`rusticol_core::ArtifactSelection`), as the Python runtime does. A mapped
+process is evaluated by its stored process at the permuted momenta: momenta,
+helicity IDs and rows, spin-source legs and resolved rows are in the caller's
+leg order, the helicity rows in the Python runtime's order, the correlated
+outputs the histories and spin classes it serves (`V2Runtime::
+mapped_correlations`), values bitwise the Python runtime's. Another
+process-group relation is refused (typed `Selector`), as an unmatched
+selector is. `capabilities_json` names the selected process (`process_id`,
+`process`), the stored one (`representative_process_id`) and
+`external_permutation`.
+
+**Selections (loop-induced and Born-interfered).** `rusticol_virtual_evaluate_selected(handle,
 request, selection, &result)` (C++ `evaluate_selected` with a
 `VirtualSelection`, Fortran `evaluate_selected`, the packaged Rust wrapper's
 `evaluate_selected` with a `Selection`, the safe Rust `Runtime::
@@ -73,7 +96,7 @@ exclusive per axis, validated before evaluation, output only on success):
   colour resolution or helicity ID, in the Python API's words.
 
 A Born-interfered process selects its Born helicity rows at every colour
-accuracy (lit-fc-hel; the Python API's `evaluate(helicities=...)` and
+accuracy (the Python API's `evaluate(helicities=...)` and
 `evaluate_resolved(helicities=...)`): an ordinary call returns per point the
 selected rows' value (`helicity_by_point`: each point's own row, points
 sharing a row in one batch), a resolved call the selected rows in the
@@ -123,7 +146,7 @@ enabled binary64 monitoring's own evaluations, is evaluated again on NinjaRS
 from its original exact inputs, in the call's own arithmetic, after the TIRust
 call (the per-point fallback; none on a TIR-only artifact); a point NinjaRS
 fails too fails with both reasons. In double-double and arbitrary precision
-every point the fallback serves is guarded (m-lit lit-fallback-guard): a
+every point the fallback serves is guarded: a
 rotation re-test (the point and its spin sources rotated exactly by the
 recommended checks' rotation and evaluated again on the fallback;
 `reduction_policy::FALLBACK_CHECK`) of the outputs the call returns (the
@@ -143,8 +166,8 @@ explicit `"ninjars"` call's or the `"auto"` fallback's) and every explicit
 double-double or arbitrary-precision NinjaRS call (which the SDKs do not
 monitor) were exposed until NinjaRS's conditioning bound (71eddb15) refuses
 such lanes typed (windows, records and
-the estimates of each check: `docs/user/python-api.md`, "Near-planar NinjaRS
-hazard"). An explicit backend the library is built without (TIRust needs
+the estimates of each check: the section "Near-planar NinjaRS
+hazard" of `docs/development/one-loop-internals.md`; the pinned NinjaRS includes 71eddb15). An explicit backend the library is built without (TIRust needs
 the default cargo feature `tir`; without it `"auto"` takes NinjaRS) is refused
 by the setter, one that cannot serve a call's carrier (TIRust serves every
 carrier) by that call, never switched silently. Every result's
@@ -179,7 +202,33 @@ mu-expansion's conditioning bound active); `"auto"`
 keeps its backend and per-point fallback; each result records `"unchecked"`
 in its `"reduction"` diagnostics; any other value is an invalid argument. It
 is a timing and benchmark mode with no accuracy certificate (measured
-accuracy per process: `docs/user/python-api.md`, "Unchecked reductions").
+accuracy per process: the section "Measured accuracy of the unchecked
+mode" of `docs/development/one-loop-internals.md`).
+`rusticol_virtual_set_lane_rescue(handle, on)` (C++ / Fortran / Rust
+`set_lane_rescue`; 1 by default, 0 off) is the lane rescue, as the Python
+API's `lane_rescue=`: a reduction lane a backend refuses is reduced again in
+double-double, then arbitrary precision, from its binary64 coefficients
+(checked and unchecked mode); 0 leaves it to fail its point; each result
+records `"lane_rescue"` in its `"reduction"` diagnostics.
+`rusticol_virtual_set_threads(handle, threads)` (C++ / Fortran / Rust
+`set_threads`; 0 by default: `RAYON_NUM_THREADS`, else every core) bounds
+the handle's later evaluations to that many native threads, clamped to the
+threads the process may use (`loop_artifact::effective_threads`; values
+independent of the count).
+
+Runtime options from a TOML (`Runtime::set_options`, C
+`rusticol_virtual_set_options(handle, toml_text)`, C++ `set_options` and
+`set_options_file`, Fortran `set_options`; at open, the load bounded
+by its `threads`: `Runtime::open_with_options`, C
+`rusticol_virtual_open_with_options`, C++ `VirtualRuntime::with_options`, Fortran
+`load(..., options_toml=)`): the run card's `[evaluation]` table
+(a full run card is accepted; only its runtime options are read), read by
+`rusticol_loop_reduction::runtime_options` with the run card's values and
+refusal texts, every key checked first and then applied through the same
+settings as the setters above (nothing changes on an error; a setter called
+afterwards overrides its key). `Runtime::options_json` (C
+`rusticol_virtual_options_json`) reads the settings back. The keys and their
+setters: `docs/user/configuration.md`, "Runtime options".
 
 The ordinary package builds the tree and virtual APIs into one
 `librusticol_capi.a`. Its existing `_sdk` bundle carries the virtual C/C++ headers,
@@ -197,8 +246,7 @@ cargo build --locked -p rusticol-capi
 
 C declarations are in `include/rusticol_virtual.h`. The packaged single-file Rust
 wrapper exposes `rusticol::virtual_amplitudes::Runtime` and owned `Evaluation`
-values without a Cargo or Python dependency. Its native mixed-order control is
-`examples/client.rs`. Direct source Cargo consumers can instead depend on
+values without a Cargo or Python dependency. Direct source Cargo consumers can instead depend on
 `rusticol-loop-sdk`, which provides the same shared runtime in its safe Rust API;
 its standalone archive remains available for loop-only developer clients.
 Do not link both archives into one client.
@@ -206,30 +254,20 @@ Do not link both archives into one client.
 For example, on the tested Linux host:
 
 ```sh
-cc -std=c11 examples/client.c -Iinclude /path/to/librusticol_capi.a \
-  -ldl -lpthread -lm -o client
-./client /path/to/resolved-gg-source-artifact
+cc -std=c11 examples/client_v4.c -Iinclude /path/to/librusticol_capi.a \
+  -ldl -lpthread -lm -o client_v4
+./client_v4 /path/to/loop-artifact PROCESS points.txt
 ```
 
 Those system libraries describe this tested host; use the installed SDK link
-metadata on another platform. The Rust clients use the single-file wrapper, so
-their Cargo example targets link the same combined archive:
-
-```sh
-cargo build --locked -p rusticol-capi
-cargo rustc --locked -p rusticol-loop-sdk --example client --features c-abi-examples -- \
-  -L native=target/debug -l static=rusticol_capi
-```
-
-The example sits behind the `c-abi-examples` feature: a plain `cargo build
---examples` or `cargo test --workspace` cannot resolve the C ABI, because the
-wrapper deliberately has no Cargo dependency on this crate, so it skips it.
+metadata on another platform. The examples named `client.c`, `client.cpp`,
+`client.f90` and `client.rs` are controls of the removed legacy engine: they expect
+its point status and stop on a plan v4 artifact.
 
 The archive includes the required GMP/MPFR code and the existing
 Symbolica/NinjaRS/master providers. It does not link PyO3 or require a Python
 interpreter. Saved full-colour directed histories are available through the
-additive grouped complex interface below; mapped-process calls remain
-unavailable. A prepared, explicitly continued source-colour plan can be loaded
+additive grouped complex interface below. A prepared, explicitly continued source-colour plan can be loaded
 with LC/NLC metadata; generation requires its declared model continuation.
 
 Plan v4 artifacts (the v2 loop engine, `point_inputs = "native-v2"`) open
@@ -301,12 +339,13 @@ version 1's `rusticol_virtual_open_with_policy` and the batch request's
 `verification_json`, which plan v4 refused); the precision rescue is the
 Python API's.
 
-**Stability monitoring** (m-lit LIT-SDK, binary64): `Runtime::set_stability_checks`
+**Stability monitoring** (binary64): `Runtime::set_stability_checks`
 (C `rusticol_virtual_set_stability_checks`, C++ `set_stability_checks`,
 Fortran `set_stability_checks`) takes every field of the Python API's
 `VirtualStabilityChecks`: a count of default rotations (or rotation
 specifications), the reduction-direction check, its rescaled variant and the
-cross-backend check. The default runs none: no estimate and no extra cost. With
+cross-backend check; `set_stability_floor_weight` (C
+`rusticol_virtual_set_stability_floor_weight`) sets its `floor_weight`. The default runs none: no estimate and no extra cost. With
 checks, a binary64 ordinary evaluation (of a Born-interfered process with poles
 "all" or "none", of a loop-induced process) returns each successful point's
 estimate in the result's diagnostics (`"stability": {"estimates": [...]}`, one
@@ -319,7 +358,7 @@ outputs) return `"estimates": null` with the reason.
 Point statuses keep their meaning; comparing an estimate with a target is the
 caller's.
 
-**Failure policy** (m-lit ux-besteffort; the Python API's `on_failure=`):
+**Failure policy** (the Python API's `on_failure=`):
 `Runtime::set_on_failure` (C `rusticol_virtual_set_on_failure`, C++ / Fortran /
 packaged Rust `set_on_failure`). The default, `"best-effort"`, never turns a
 per-point refusal into an error, so a Monte-Carlo run is never interrupted: a
@@ -382,9 +421,9 @@ vectors retain the C axis order, and result ownership survives runtime moves,
 For example, from this directory:
 
 ```sh
-c++ -std=c++17 examples/client.cpp -Iinclude /path/to/librusticol_capi.a \
-  -ldl -lpthread -lm -o client-cpp
-./client-cpp /path/to/resolved-gg-source-artifact gg
+c++ -std=c++17 examples/extras_v4.cpp -Iinclude /path/to/librusticol_capi.a \
+  -ldl -lpthread -lm -o extras-cpp
+./extras-cpp /path/to/loop-artifact PROCESS points.txt
 ```
 
 Fortran callers compile `fortran/rusticol_virtual.f90` and `use rusticol_virtual`.
@@ -420,17 +459,14 @@ nonnegative Fortran IDs have the same numeric interpretation in both languages.
 
 ```sh
 gfortran -std=f2018 -c fortran/rusticol_virtual.f90
-gfortran -std=f2018 examples/client.f90 rusticol_virtual.o \
-  /path/to/librusticol_capi.a -ldl -lpthread -lm -o client-fortran
-./client-fortran /path/to/resolved-gg-source-artifact gg
+gfortran -std=f2018 examples/extras_v4.f90 rusticol_virtual.o \
+  /path/to/librusticol_capi.a -ldl -lpthread -lm -o extras-fortran
+./extras-fortran /path/to/loop-artifact PROCESS points.txt
 ```
 
-Both wrapper clients additionally accept the retained full-CKM source fixture
-with process `uudd`. Their three-order inclusive values check the committed
-MadLoop control, and each order's resolved helicity sum reconstructs all poles.
-Both exercise sparse IDs, real numerical failures with compact rows, empty
-batches, exact parameter JSON and result
-lifetimes. They call no Python interpreter. The ordinary SDK bundle includes
+Both run the ordinary, correlated and resolved calls of an artifact with declared
+correlations (the points file also holds spin vectors, in the format the programs
+read). They call no Python interpreter. The ordinary SDK bundle includes
 these wrappers alongside the same combined archive.
 
 The [versioned pyAmpliCol UMAMI virtual extension](umami/README.md) transports
@@ -540,7 +576,7 @@ build's floor, not that of an SDK built from source on an older host: omit it
 for such a build.
 
 ```sh
-cc -std=c11 -DRUSTICOL_VIRTUAL_SHARED examples/client.c -Iinclude \
+cc -std=c11 -DRUSTICOL_VIRTUAL_SHARED examples/client_v4.c -Iinclude \
   -L/path/to/build -lrusticol_loop_sdk -Wl,-rpath,/path/to/build -lm -o client
 ```
 

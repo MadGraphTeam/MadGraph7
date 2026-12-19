@@ -430,7 +430,7 @@ R2_dxcGmA = Coupling(name = 'R2_dxcGmA',
                 value = '-AxialGmDx1U2*(2.0*R2MixedFactor)',
                 order = {'QCD':2,'QED':1})
 
-R2_sxcGm = Coupling(name = 'R2_cxsGm',
+R2_sxcGm = Coupling(name = 'R2_sxcGm',
                 value = 'VectorGmDx2U2*(2.0*R2MixedFactor)',
                 order = {'QCD':2,'QED':1})
 
@@ -1239,7 +1239,7 @@ R2_QQCptb = Coupling(name = 'R2_QQCptb',
                      value = '(1./(32.*sw**2)*(SCKM33)*(complex(0,1)*R2VV*lhv))',
                      order = {'QED':2})
 
-R2_LLCplv = Coupling(name = 'R2_QQCplv',
+R2_QQCplv = Coupling(name = 'R2_QQCplv',
                      value = '(1./(32.0*sw**2)*(complex(0,1)*R2VV*lhv))',
                      order = {'QED':2})
 
@@ -4994,7 +4994,7 @@ R2_GBB2Cpu = Coupling(name = 'R2_GBB2Cpu',
                      value = '1./16.*((1+lhv)/(2*sw**2)*SCKM13+1/(4*MW**2*sw**2)*SCKM13*MU**2)*(complex(0,1)*R2GQQ2)',
                      order = {'QED':2,'QCD':1})
 
-R2_GBB2Cmu = Coupling(name = 'R2_GBB2Cu',
+R2_GBB2Cmu = Coupling(name = 'R2_GBB2Cmu',
                      value = '1./16.*(MB**2/(4*sw**2*MW**2)*SCKM13)*(complex(0,1)*R2GQQ2)',
                      order = {'QED':2,'QCD':1})
 
@@ -5050,7 +5050,7 @@ UV_4Gb = Coupling(name = 'UV_4Gb',
                  value = '2.0*complex(0,1)*G_UVb*(G**2)',
                  order = {'QCD':4})
 
-UV_4Gt = Coupling(name = 'UV_4Ggt',
+UV_4Ggt = Coupling(name = 'UV_4Ggt',
                  value = '2.0*complex(0,1)*G_UVt*(G**2)',
                  order = {'QCD':4})
 
@@ -6986,7 +6986,7 @@ c_UVtxdGp1EW = Coupling(name = 'c_UVtxdGp1EW',
 
 
 c_UVtxdGp2EW = Coupling(name = 'c_UVtxdGp2EW',
-                        value = '-(ee*MT*complexconjugate(CKM31)*(-2*SWCoup_UV_EW*MW**2 + MW**2*sw*dWcft_BAR_UV_EW_L + sw*(-WMass2_UV_EW + MW**2*(2*eCoup_UV_EW + GpWcft_UV_EW + tWcft_UV_EW_R))))/(2.*cmath.sqrt(2)*MW**3*sw**2)',
+                        value = '-(ee*complexconjugate(CKM31)*(-2*SWCoup_UV_EW*MT*MW**2 + MT*MW**2*sw*dWcft_BAR_UV_EW_L + sw*(-(WMass2_UV_EW*MT) + MW**2*(2*eCoup_UV_EW*MT + GpWcft_UV_EW*MT + 2*tMass_UV_EW + MT*tWcft_UV_EW_R))))/(2.*cmath.sqrt(2)*MW**3*sw**2)',
                         order = {'QED' : 3})
 
 
@@ -7016,7 +7016,7 @@ c_UVtxsGp1EW = Coupling(name = 'c_UVtxsGp1EW',
 
 
 c_UVtxsGp2EW = Coupling(name = 'c_UVtxsGp2EW',
-                        value = '-(ee*MT*complexconjugate(CKM32)*(-2*SWCoup_UV_EW*MW**2 + MW**2*sw*sWcft_BAR_UV_EW_L + sw*(-WMass2_UV_EW + MW**2*(2*eCoup_UV_EW + GpWcft_UV_EW + tWcft_UV_EW_R))))/(2.*cmath.sqrt(2)*MW**3*sw**2)',
+                        value = '-(ee*complexconjugate(CKM32)*(-2*SWCoup_UV_EW*MT*MW**2 + MT*MW**2*sw*sWcft_BAR_UV_EW_L + sw*(-(WMass2_UV_EW*MT) + MW**2*(2*eCoup_UV_EW*MT + GpWcft_UV_EW*MT + 2*tMass_UV_EW + MT*tWcft_UV_EW_R))))/(2.*cmath.sqrt(2)*MW**3*sw**2)',
                         order = {'QED' : 3})
 
 
@@ -7026,7 +7026,7 @@ c_UVuxbGp1EW = Coupling(name = 'c_UVuxbGp1EW',
 
 
 c_UVuxbGp2EW = Coupling(name = 'c_UVuxbGp2EW',
-                        value = '-(ee*MU*complexconjugate(CKM13)*(-2*SWCoup_UV_EW*MT*MW**2 + MT*MW**2*sw*bWcft_BAR_UV_EW_L + sw*(-(WMass2_UV_EW*MT) + MW**2*(2*eCoup_UV_EW*MT + GpWcft_UV_EW*MT + 2*tMass_UV_EW + MT*uWcft_UV_EW_R))))/(2.*cmath.sqrt(2)*MT*MW**3*sw**2)',
+                        value = '-(ee*MU*complexconjugate(CKM13)*(-2*SWCoup_UV_EW*MW**2 + MW**2*sw*bWcft_BAR_UV_EW_L + sw*(-WMass2_UV_EW + MW**2*(2*eCoup_UV_EW + GpWcft_UV_EW + uWcft_UV_EW_R))))/(2.*cmath.sqrt(2)*MW**3*sw**2)',
                         order = {'QED' : 3})
 
 
@@ -7036,7 +7036,7 @@ c_UVcxbGp1EW = Coupling(name = 'c_UVcxbGp1EW',
 
 
 c_UVcxbGp2EW = Coupling(name = 'c_UVcxbGp2EW',
-                        value = '-(ee*MC*complexconjugate(CKM23)*(-2*SWCoup_UV_EW*MT*MW**2 + MT*MW**2*sw*bWcft_BAR_UV_EW_L + sw*(-(WMass2_UV_EW*MT) + MW**2*(2*eCoup_UV_EW*MT + GpWcft_UV_EW*MT + 2*tMass_UV_EW + MT*cWcft_UV_EW_R))))/(2.*cmath.sqrt(2)*MT*MW**3*sw**2)',
+                        value = '-(ee*MC*complexconjugate(CKM23)*(-2*SWCoup_UV_EW*MW**2 + MW**2*sw*bWcft_BAR_UV_EW_L + sw*(-WMass2_UV_EW + MW**2*(2*eCoup_UV_EW + GpWcft_UV_EW + cWcft_UV_EW_R))))/(2.*cmath.sqrt(2)*MW**3*sw**2)',
                         order = {'QED' : 3})
 
 
@@ -7223,3 +7223,16 @@ UV_GTTREW = Coupling(name = 'UV_GTTREW',
 
 
 
+# QCD UV counterterms of c~ d G+, t~ d G+ (as of c~ s G+, t~ s G+) and c~ c H (as of t~ t H)
+
+GC_UV_1016 = Coupling(name = 'GC_UV_1016',
+                      value = '(-I212)*(UV_yuk_c)',
+                      order = {'QED':1,'QCD':2})
+
+GC_UV_1017 = Coupling(name = 'GC_UV_1017',
+                      value = '(-I213)*(UV_yuk_t)',
+                      order = {'QED':1,'QCD':2})
+
+UV_Hcc = Coupling(name = 'UV_Hcc',
+                 value = '-((complex(0,1)*yc)/cmath.sqrt(2))*UV_yuk_c',
+                 order = {'QED':1,'QCD':2})

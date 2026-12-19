@@ -1,9 +1,13 @@
 # SPDX-License-Identifier: 0BSD
 """Write the shipped N_c data of MG5_aMC 3.7.0 ``models/loop_sm`` (MQ-NC).
 
-``python tools/developer/build_loop_colour_data.py <loop_sm directory>
+``python tools/developer/build_loop_colour_data.py <MG5_aMC loop_sm directory>
+src/pyamplicol/assets/models/ufo/loop_sm
 [--output src/pyamplicol/models/loop_color_declarations/loop_sm.json]``
-compiles the source, computes the structural digest of each of its
+compiles each source (MG5_aMC's directory and the shipped copy, whose
+R2_GGGpGm couplings are divided by 4 and so have another vertex digest, and
+which has the R2 and UV vertices of c~ d G+ and t~ d G+ that MG5_aMC's lacks),
+computes the structural digest of each of its
 counterterm vertices and external-field factors
 (``pyamplicol.models.loop_color_declarations``) and writes one data entry per
 vertex and factor with the colour factors below. The table is the authoring
@@ -30,8 +34,10 @@ factor from the literature, independently of how the source writes it:
   gluons (g g V, g g S, g g V V, g g S S, g g g V) carries T_F.
 
 The script refuses a source vertex or field factor the table does not
-state, and a table entry the source does not have, so the data covers the
-source exactly.
+state, and a table entry no source has, so the data covers each source
+exactly. The sources' entries are merged by digest: an entry of the
+same digest must carry the same data, and a vertex whose digest only a later
+source has follows the entries of the same vertex name.
 """
 
 from __future__ import annotations
@@ -223,6 +229,8 @@ _GOLDSTONE = {
     "1077": ("1082",),
     "1138": ("1085",),
     "1139": ("1095",),
+    "1082": ("1016",),
+    "1083": ("1017",),
     "1084": ("1018",),
     "1085": ("1019",),
     "1086": ("1013",),
@@ -258,10 +266,14 @@ IDENTITIES = {
 }
 
 
-def build(source: Path) -> dict:
+def _source_entries(
+    source: Path,
+) -> tuple[list[tuple[str, dict]], list[dict], set[str]]:
+    """One source's vertex entries (with their vertex names), field entries,
+    in source order, and the table vertices it has."""
+
     from pyamplicol.models.loading import compile_model_source
     from pyamplicol.models.loop_color_declarations import (
-        DATA_SCHEMA,
         field_factors,
         vertex_digest,
     )
@@ -317,11 +329,7 @@ def build(source: Path) -> dict:
             first["label"] += f"; {entry['label']}"
             continue
         by_digest[digest] = entry
-        vertices.append(entry)
-    if set(TABLE) - seen:
-        raise SystemExit(
-            f"table vertices absent from the source: {sorted(set(TABLE) - seen)}"
-        )
+        vertices.append((name, entry))
     fields, seen_fields = [], set()
     for factor in field_factors(raw):
         particle = str(raw.collections["particles"][factor.key[0]]["name"])
@@ -341,9 +349,54 @@ def build(source: Path) -> dict:
     expected = {(p, g) for p, groups in FIELDS.items() for g in groups}
     if expected != seen_fields:
         raise SystemExit(f"field table mismatch: {sorted(expected ^ seen_fields)}")
+    return vertices, fields, seen
+
+
+def build(sources: list[Path]) -> dict:
+    from pyamplicol.models.loop_color_declarations import DATA_SCHEMA
+
+    vertices: list[dict] = []
+    names: list[str] = []
+    fields = None
+    seen: set[str] = set()
+    for source in sources:
+        source_vertices, source_fields, source_seen = _source_entries(source)
+        seen |= source_seen
+        if fields is None:
+            fields = source_fields
+        elif source_fields != fields:
+            raise SystemExit(f"{source}: other field factors than {sources[0]}")
+        for name, entry in source_vertices:
+            known = [
+                i for i, v in enumerate(vertices) if v["digest"] == entry["digest"]
+            ]
+            if known:
+                first = vertices[known[0]]
+                if {k: v for k, v in first.items() if k != "label"} != {
+                    k: v for k, v in entry.items() if k != "label"
+                }:
+                    raise SystemExit(
+                        f"{name}: same digest as {first['label']}, other data"
+                    )
+                labels = first["label"].split("; ")
+                for label in entry["label"].split("; "):
+                    if label not in labels:
+                        labels.append(label)
+                first["label"] = "; ".join(labels)
+                continue
+            same_name = [i for i, n in enumerate(names) if n == name]
+            position = same_name[-1] + 1 if same_name else len(vertices)
+            vertices.insert(position, entry)
+            names.insert(position, name)
+    if set(TABLE) - seen:
+        raise SystemExit(
+            f"table vertices absent from every source: {sorted(set(TABLE) - seen)}"
+        )
     return {
         "schema": DATA_SCHEMA,
-        "source": "MG5_aMC 3.7.0 models/loop_sm (all restrictions)",
+        "source": (
+            "MG5_aMC 3.7.0 models/loop_sm and the shipped copy (all restrictions)"
+        ),
         "scheme": SCHEME,
         "formal_symbol": "Nc",
         "parameter_identities": IDENTITIES,
@@ -355,10 +408,15 @@ def build(source: Path) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("source", type=Path, help="the MG5_aMC loop_sm directory")
+    parser.add_argument("mg5_source", type=Path, help="the MG5_aMC loop_sm directory")
+    parser.add_argument(
+        "shipped_source",
+        type=Path,
+        help="the shipped copy (src/pyamplicol/assets/models/ufo/loop_sm)",
+    )
     parser.add_argument("--output", type=Path, default=OUTPUT)
     args = parser.parse_args(argv)
-    payload = build(args.source)
+    payload = build([args.mg5_source, args.shipped_source])
     args.output.write_text(json.dumps(payload, indent=1, sort_keys=False) + "\n")
     print(
         f"{args.output}: {len(payload['vertices'])} vertices, "

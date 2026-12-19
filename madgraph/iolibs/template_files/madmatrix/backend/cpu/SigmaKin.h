@@ -4,14 +4,15 @@
 //
 // Backend-owned driver: sigmaKin and everything it calls (calculate_jamps,
 // good-helicity filtering, color/channel selection). Declared here so that
-// umami.cc/MatrixElementKernels.cc/Density.cc can call them. They all take the
-// parameters of the process they evaluate (ProcessParameters.h) as an argument.
+// umami.cc/Density.cc can call them. They all take the parameters of the process
+// they evaluate (ProcessParameters.h) as an argument.
 
 #ifndef SIGMAKIN_H
 #define SIGMAKIN_H 1
 
-#include "mgOnGpuConfig.h"
-#include "mgOnGpuCxtypes.h" // for cxtype, fptype_amp_sv
+#include <cstddef>
+#include "MadMatrixConfig.h"
+#include "MadMatrixCxtypes.h" // for cxtype, fptype_amp_sv
 
 namespace madmatrix
 {
@@ -43,11 +44,13 @@ namespace madmatrix
                        fptype_amp* allNumerators,         // output: multichannel numerators[nevt], running_sum_over_helicities
                        fptype_amp* allDenominators,       // output: multichannel denominators[nevt], running_sum_over_helicities
                        bool* isGoodHel,                  // output: isGoodHel[ncomb] - host array (C++ implementation)
-                       const int nevt );                 // input: #events (for cuda: nevt == ndim == gpublocks*gputhreads)
+                       const int nevt,                   // input: #events (for cuda: nevt == ndim == gpublocks*gputhreads)
+                       bool* isGoodHelFlavor = nullptr ); // output: isGoodHelFlavor[nmaxflavor*ncomb], the good helicities of each flavor (if not nullptr)
 
   int                                          // output: nGoodHel (the number of good helicity combinations out of ncomb)
   sigmaKin_setGoodHel( ProcessParameters& params, // output: the good helicities of the process
-                       const bool* isGoodHel );  // input: isGoodHel[ncomb] - host array
+                       const bool* isGoodHel,    // input: isGoodHel[ncomb] - host array
+                       const bool* isGoodHelFlavor = nullptr ); // input: isGoodHelFlavor[nmaxflavor*ncomb], each a subset of isGoodHel; nullptr: isGoodHel for every flavor
 
   // A crossing-table row with no phase space at its own masses (a crossed
   // decay lighter than its products, see scan_points in umami.cc): set before
@@ -86,7 +89,9 @@ namespace madmatrix
             // input: the helicity index [0,ncomb) of each event, which is then evaluated for that
             // helicity alone (and returns its contribution to the helicity-summed |M|^2, see
             // umami_matrix_element); nullptr, the default, sums over the good helicities
-            const int* allihel = nullptr );
+            const int* allihel = nullptr,
+            fptype* allSquaredOrderMEs = nullptr,
+            const std::size_t squaredOrderStride = 0 );
 
   // What the spin-density matrix (Density.cc) needs on top of sigmaKin: the
   // jamps of one event page for any helicity combination hel[npar], the

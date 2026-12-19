@@ -719,20 +719,9 @@ def import_model(model_name, decay=False, restrict=True, prefix='mdl_',
                 # It might be that the default of the model (i.e. 'CMSParam') is CMS.
                 model.change_mass_to_complex_scheme(toCMS=False, bypass_check=allow_qed)
 
-        # forbid NLO model to use flavor grouping
-        try:
-            perturb = model.get('perturbation_couplings')
-        except Exception:
-            support_flavor = True
-        else:
-            if perturb:
-                support_flavor = False  
-            else:
-                support_flavor = True
-
-        # forbid 4Fermion model to use flavor grouping
-        if any(lor.spins.count(2)>2 for lor in model.get('lorentz')):
-            support_flavor = False
+        unsupported_flavor_reason = \
+            model.get_flavor_grouping_unsupported_reason()
+        support_flavor = unsupported_flavor_reason is None
 
         if options.get('apply_flavor_grouping', True) and support_flavor:
             logger.info("Apply flavor grouping to the model")
@@ -765,6 +754,11 @@ def import_model(model_name, decay=False, restrict=True, prefix='mdl_',
                 model.merge_flavor([12,14,16])
             #misc.sprint('W merging')
             #model.merge_part_antipart(24)  # W+/W-
+        elif options.get('apply_flavor_grouping', True) and \
+                unsupported_flavor_reason:
+            logger.warning(
+                'Flavor grouping is disabled for model %s: %s',
+                model.get('name'), unsupported_flavor_reason)
 
         return model
     finally:
@@ -1934,8 +1928,8 @@ class UFOMG5Converter(object):
                         list(self.ufomodel.all_couplings) + self.additional_couplings)
             order = dict((c.name, c.order) for c in self.ufomodel.all_couplings)
             new_name = 'GC_FDPH_%d' % (len(self._rotated_couplings) + 1)
-            self.additional_couplings.append(self.add_coupling(
-                '(%s)*(%s)' % (literal, expr[base]), order.get(base, {}), new_name))
+            self.add_coupling('(%s)*(%s)' % (literal, expr[base]),
+                              order.get(base, {}), new_name)
             self._rotated_couplings[(base, literal)] = new_name
         return sign + self._rotated_couplings[(base, literal)]
 
@@ -2132,8 +2126,7 @@ class UFOMG5Converter(object):
             if c.value == value:
                 return c.name
         name = 'GC_SUM_%d' % (len(self.additional_couplings) + 1)
-        self.additional_couplings.append(
-            self.add_coupling(value, order.get(lname, order.get(rname, {})), name))
+        self.add_coupling(value, order.get(lname, order.get(rname, {})), name)
         return name
 
     def collapse_duplicate_lorentz(self, vertex):
@@ -3224,6 +3217,11 @@ class UFOMG5Converter(object):
             new = coup_class(name=name, value=expr, order=order)
         finally:
             coup_globals['all_couplings'] = old_all_couplings
+        # The UFO Coupling constructor registers itself in all_couplings, i.e.
+        # in additional_couplings here; do it for a constructor that does not,
+        # and never twice (a duplicated name breaks the generated code).
+        if not any(c is new for c in self.additional_couplings):
+            self.additional_couplings.append(new)
         return new
 
 

@@ -91,6 +91,7 @@ from pathlib import Path
 from threading import RLock
 from typing import Any, Literal, cast
 
+from pyamplicol._internal.physics.reservation import reserving
 from pyamplicol.api.errors import (
     ArtifactError,
     CompatibilityError,
@@ -114,16 +115,24 @@ from pyamplicol.api.virtual_results import (
     VirtualEvaluation,
     VirtualFailureDiagnostic,
     VirtualLaneDiagnostic,
+    VirtualLaneRescue,
     VirtualPoleParts,
     VirtualReduction,
+    VirtualReductionRescue,
     VirtualRescuePolicy,
     VirtualStabilityChecks,
     VirtualStabilityEstimate,
     best_effort_detail,
     computes_poles,
+    reduction_rescue_text,
+    rescue_text,
+    served_by_lane_rescue,
     splits_poles,
+    uncertified_detail,
+    uncertified_reasons,
 )
 from pyamplicol.config import PoleSelection, R2Strategy
+from pyamplicol.config.models import lane_rescue as lane_rescue_value
 from pyamplicol.config.models import reduction_request
 from pyamplicol.config.models import reduction_target as reduction_target_value
 from pyamplicol.config.models import reduction_unchecked as reduction_unchecked_value
@@ -238,6 +247,8 @@ OPTIONAL_REQUEST_FIELD = "selection"
 # bytes, and records written before a field existed keep their meaning.
 OPTIONAL_REQUEST_DEFAULTS: dict[str, object] = {
     OPTIONAL_REQUEST_FIELD: None,
+    # The card's leading-colour selectors, named only when the card sets one.
+    "colour_selectors": None,
     "external_photons": "final",
     "alpha0_conversion": "eCoup_DGmua0_UV_EW",
     "alpha0_inverse": None,
@@ -1071,6 +1082,7 @@ def _order_text(order: Orders) -> str:
     return " ".join(f"{name}^{power}" for name, power in canonical_order(order))
 
 
+@reserving
 def generate_process(
     compiled: Any,
     request: Any,
@@ -1329,7 +1341,9 @@ def _not_storable(request: Any, what: str, error: Exception) -> Exception:
 # --------------------------------------------------------------------- runtime
 
 
-def admit(native: Any, root: Path, process_id: str) -> dict[str, Any]:
+def admit(
+    native: Any, root: Path, process_id: str, threads: int | None = None
+) -> dict[str, Any]:
     """Admit one plan v4 process through the native artifact loader.
 
     ``rusticol_core::loop_artifact::load_loop_v2_artifact`` checks the
@@ -1337,18 +1351,46 @@ def admit(native: Any, root: Path, process_id: str) -> dict[str, Any]:
     digest, and validates the program, whose families, reduction buckets,
     legs, helicity rows and sectors must equal the declarations. Returns its
     description (identity, plan digest and size, buckets, program shape,
-    metadata and request).
+    metadata and request). ``threads`` bounds the load's threads (None:
+    rayon's rule).
     """
 
     try:
         return cast(
-            dict[str, Any], json.loads(native.admit_v2_artifact(str(root), process_id))
+            dict[str, Any],
+            json.loads(
+                native.admit_v2_artifact(str(root), process_id, threads=threads)
+            ),
         )
     except ValueError as error:
         raise ArtifactError(f"plan v4 admission failed: {error}") from error
 
 
-def _select(manifest: Any, process: str | None) -> tuple[Mapping[str, Any], Any]:
+def admit_programs(
+    native: Any, root: Path, process_id: str, threads: int | None = None
+) -> tuple[dict[str, Any], Any, Any]:
+    """``admit``, also returning the programs the admission loaded (the
+    plan's and its certified-scaleless companion's, or None): native
+    ``V2AdmittedPlan``s an executor takes instead of loading the plan member
+    again (``native_process.AdmittedPlan``), so a loaded process reads and
+    derives its plan once."""
+
+    try:
+        described, plan, scaleless = native.admit_v2_artifact_program(
+            str(root), process_id, threads=threads
+        )
+    except ValueError as error:
+        raise ArtifactError(f"plan v4 admission failed: {error}") from error
+    return cast(dict[str, Any], json.loads(described)), plan, scaleless
+
+
+def _select(
+    manifest: Any,
+    process: str | None,
+    *,
+    groups: Any = None,
+    any_basis: bool = False,
+) -> tuple[Mapping[str, Any], Any]:
     """The selected stored process record and, for a process it serves
     through a leg mapping (``mapping``: a permutation alias or a process-group
     member), that process as a ``GroupMember`` (its id, expression, PDGs and
@@ -1361,10 +1403,16 @@ def _select(manifest: Any, process: str | None) -> tuple[Mapping[str, Any], Any]
     several), then a process-group member (basis ``exact-loop-flavor``, a
     relation proved exactly at generation): its id, its expression, the
     unique permutation of it within each side. Expressions compare
-    whitespace-normalised, exactly and then letter-case-insensitively."""
+    whitespace-normalised, exactly and then letter-case-insensitively.
+
+    ``groups`` (a process-group map) replaces the artifact's stored one and
+    ``any_basis`` admits a member of any basis: the resolution of a
+    hypothetical artifact, as the append check builds it
+    (``generation.artifact_writer._validate_append_invariant``)."""
 
     from dataclasses import replace
 
+    from pyamplicol.api.errors import ProcessSelectionError
     from pyamplicol.artifacts.process_groups import read_process_groups
 
     from .mapping import permuted_expression, side_permutation
@@ -1376,8 +1424,9 @@ def _select(manifest: Any, process: str | None) -> tuple[Mapping[str, Any], Any]
         elif len(records) == 1:
             return records[0], None
         else:
-            raise EvaluationError(
-                "this artifact holds several processes; select one with process="
+            raise ProcessSelectionError(
+                "this artifact holds several processes; select one with process=",
+                key="process-ambiguous",
             )
     for record in records:
         if record["id"] == process:
@@ -1398,11 +1447,14 @@ def _select(manifest: Any, process: str | None) -> tuple[Mapping[str, Any], Any]
             for record in records
             if _selector_text(str(record["expression"]), fold=fold) == wanted
         ]
-        if fold and len(matches) > 1:
+        # Two stored processes of one expression (overlapping requests) are
+        # ambiguous in every spelling, as in the tree artifacts' selector.
+        if len(matches) > 1:
             choices = ", ".join(sorted(str(record["id"]) for record in matches))
-            raise EvaluationError(
+            raise ProcessSelectionError(
                 f"process expression {process!r} is ambiguous; select one of "
-                f"these stable ids: {choices}"
+                f"these stable ids: {choices}",
+                key="process-ambiguous",
             )
         if matches:
             return matches[0], None
@@ -1414,9 +1466,10 @@ def _select(manifest: Any, process: str | None) -> tuple[Mapping[str, Any], Any]
         ]
         if len(aliases) > 1:
             choices = ", ".join(sorted(str(alias["id"]) for _r, alias in aliases))
-            raise EvaluationError(
+            raise ProcessSelectionError(
                 f"process expression {process!r} is ambiguous; select one of "
-                f"these alias ids: {choices}"
+                f"these alias ids: {choices}",
+                key="process-ambiguous",
             )
         if aliases:
             return aliases[0][0], _alias_member(*aliases[0])
@@ -1433,56 +1486,93 @@ def _select(manifest: Any, process: str | None) -> tuple[Mapping[str, Any], Any]
         permuted = [item for item in permuted if _displacement(item[1]) == least]
     if len(permuted) > 1:
         choices = ", ".join(sorted(str(record["id"]) for record, _p in permuted))
-        raise EvaluationError(
+        raise ProcessSelectionError(
             f"process expression {process!r} is permutation-ambiguous; select "
-            f"one of these stable ids: {choices}"
+            f"one of these stable ids: {choices}",
+            key="process-ambiguous",
         )
     if permuted:
         return permuted[0][0], _permuted_member(*permuted[0])
-    groups = read_process_groups(manifest.root)
+    if groups is None:
+        groups = read_process_groups(manifest.root)
     members = [
         (representative, member)
         for representative, group in (groups.groups if groups else {}).items()
         for member in group.members
         if member.process_id != representative and not member.generated
     ]
-    for fold in (None, False, True):
-        for representative, member in members:
-            if (
-                member.process_id == process
-                if fold is None
-                else _selector_text(member.expression, fold=fold)
-                == _selector_text(process, fold=fold)
-            ):
-                return _group_record(records, representative, member, process)
     for representative, member in members:
-        permutation = side_permutation(member.expression, process)
-        if permutation is not None:
-            # Representative leg r -> member leg -> public leg.
-            composed = replace(
-                member,
-                expression=permuted_expression(member.expression, permutation),
-                pdgs=_permuted(member.pdgs, permutation),
-                permutation=tuple(permutation[m] for m in member.permutation),
+        if member.process_id == process:
+            return _group_record(records, representative, member, process, any_basis)
+    # As the native selector: one member of an expression, else the ids of
+    # every member it names (a process stored twice is ambiguous in every
+    # spelling); then the least displaced side permutation, likewise.
+    for fold in (False, True):
+        found = [
+            (representative, member)
+            for representative, member in members
+            if _selector_text(member.expression, fold=fold)
+            == _selector_text(process, fold=fold)
+        ]
+        if len(found) > 1:
+            choices = ", ".join(sorted(member.process_id for _r, member in found))
+            raise ProcessSelectionError(
+                f"process expression {process!r} is ambiguous; select one of "
+                f"these process-group member ids: {choices}",
+                key="process-ambiguous",
             )
-            return _group_record(records, representative, composed, process)
-    raise EvaluationError(f"artifact has no process {process!r}")
+        if found:
+            return _group_record(records, *found[0], process, any_basis)
+    permuted_members = [
+        (representative, member, permutation)
+        for representative, member in members
+        if (permutation := side_permutation(member.expression, process)) is not None
+    ]
+    if len(permuted_members) > 1:
+        least = min(_displacement(item[2]) for item in permuted_members)
+        permuted_members = [
+            item for item in permuted_members if _displacement(item[2]) == least
+        ]
+    if len(permuted_members) > 1:
+        choices = ", ".join(sorted(item[1].process_id for item in permuted_members))
+        raise ProcessSelectionError(
+            f"process expression {process!r} is permutation-ambiguous; select "
+            f"one of these process-group member ids: {choices}",
+            key="process-ambiguous",
+        )
+    if permuted_members:
+        representative, member, permutation = permuted_members[0]
+        # Representative leg r -> member leg -> public leg.
+        composed = replace(
+            member,
+            expression=permuted_expression(member.expression, permutation),
+            pdgs=_permuted(member.pdgs, permutation),
+            permutation=tuple(permutation[m] for m in member.permutation),
+        )
+        return _group_record(records, representative, composed, process, any_basis)
+    raise ProcessSelectionError(f"artifact has no process {process!r}")
 
 
 def _group_record(
-    records: Sequence[Mapping[str, Any]], representative: str, member: Any, process: str
+    records: Sequence[Mapping[str, Any]],
+    representative: str,
+    member: Any,
+    process: str,
+    any_basis: bool = False,
 ) -> tuple[Mapping[str, Any], Any]:
     """The stored representative of a process-group member a loop artifact
     serves: a relation proved exactly at generation (basis
     ``exact-loop-flavor``, factor 1, no charge conjugation). A relation of
     any other basis (a numerical process-group analysis) is refused."""
 
-    if (
+    if not any_basis and (
         str(member.basis) != "exact-loop-flavor"
         or member.factor != 1
         or (member.conjugated)
     ):
-        raise EvaluationError(
+        from pyamplicol.api.errors import ProcessSelectionError
+
+        raise ProcessSelectionError(
             f"process {process!r} is a process-group member of basis "
             f"{str(member.basis)!r} (factor {member.factor}"
             + (", charge-conjugated" if member.conjugated else "")
@@ -1570,6 +1660,65 @@ def _json_payload(manifest: Any, path: str) -> dict[str, Any]:
         ) from error
 
 
+def _require_bound_validation_point(
+    manifest: Any, process_id: str, runtime: V2VirtualRuntime
+) -> None:
+    """Refuse a stored process whose validation point is off the mass shells
+    its amplitude binds at the artifact's own parameters (the fixed ones, no
+    caller's): an artifact generated before the kinematics took the bound
+    masses (pyAmpliCol 1.0.3 and older drew the validation point, and so the
+    flat phase-space points of ``evaluate`` and ``profile``, on the model's
+    masses although ``[loop.preparation] fixed_parameters`` changed an
+    external mass). Its records contradict its binding (the point,
+    ``model/parameters.json``, an API bundle's validation points), and every
+    reader of them would evaluate off shell: it is refused, to be
+    regenerated, rather than re-derived here, which would mend this
+    runtime's readers only. The stored record is the representative's, in
+    its leg order: it is measured against the representative's bound masses
+    (``_bound_leg_masses(caller=False)``, no executor built) by the
+    shell-consistency screen at the default target (``kinematics.
+    shell_check``). A process without a readable, available point, or with
+    an external mass that runs with the scale, is not checked."""
+
+    from pyamplicol.kinematics import input_roundoff, shell_check
+
+    from .assemble import Precision, RunningExternalMass
+    from .reduction import default_target
+
+    try:
+        record = _json_payload(
+            manifest, f"processes/{process_id}/validation-momenta.json"
+        )
+    except ArtifactError:
+        return
+    if not record.get("available") or not record.get("points"):
+        return
+    point = [entry["momentum"] for entry in record["points"][0]]
+    if len(point) != runtime.external_count:
+        return
+    try:
+        masses = runtime._bound_leg_masses(Precision.double(), {}, None, caller=False)
+    except RunningExternalMass:
+        return
+    shell = shell_check(
+        [point],
+        ["1"],
+        Precision.double(),
+        lambda *_: masses,
+        default_target(),
+        input_roundoff([point]),
+    )
+    if 0 not in shell.reasons:
+        return
+    raise ArtifactError(
+        f"{process_id}: the stored validation point is off the mass shells the "
+        f"amplitude binds ({shell.reasons[0]}): the artifact was generated "
+        "before the kinematics took the parameters it fixes "
+        "([loop.preparation] fixed_parameters) and its validation records and "
+        "flat phase-space points are on other masses; regenerate the artifact"
+    )
+
+
 def _real_parameters(mapping: ModelParameters | None) -> dict[str, str]:
     from pyamplicol.runtime.virtual import _parameters
 
@@ -1592,6 +1741,22 @@ def _precision_bits(carrier: str, digits: int | None) -> int:
     if carrier == "double-double":
         return 106
     return math.ceil(cast(int, digits) * math.log2(10))
+
+
+def _readable(values: Mapping[str, Any] | None, name: str) -> dict[str, Any]:
+    """``values``' entry ``name`` when it is a decimal number the parameter
+    reader takes (``runtime.virtual._number``), else nothing (the reader
+    refuses it in its own words)."""
+
+    from pyamplicol.runtime.virtual import _number
+
+    if not values or name not in values:
+        return {}
+    try:
+        _number(values[name], f"parameter {name!r} real part")
+    except (TypeError, ValueError):
+        return {}
+    return {name: values[name]}
 
 
 class V2VirtualRuntime:
@@ -1639,6 +1804,8 @@ class V2VirtualRuntime:
         reduction_unchecked: bool | None = None,
         kinematics_improvement: str | None = None,
         kinematics_improvement_binary64: bool | None = None,
+        lane_rescue: bool | None = None,
+        threads: int | None = None,
     ) -> None:
         from pyamplicol.artifacts import MANIFEST_NAME, load_manifest
         from pyamplicol.generation.loop_artifact import LOOP_V2_NATIVE_POINT_INPUTS
@@ -1646,13 +1813,27 @@ class V2VirtualRuntime:
         from pyamplicol.models.loading import CompiledModel
         from pyamplicol.runtime.virtual import v2_r2_strategy
 
+        from .native_process import AdmittedPlan
         from .rescue import rescue_policy
+        from .selection import outgoing_colours
 
         # A default policy owns the carriers: refused with load-time ones.
         self._rescue = rescue_policy(
             stability, arithmetic=arithmetic, precision=precision
         )
         self._default_r2 = v2_r2_strategy(r2_strategy)
+        # The load's own request (a process member is loaded with it) and the
+        # digits that select the load-time arithmetic for a call naming none:
+        # the load's digits, else binary64's 16 (the convention before the
+        # default arbitrary digits; ``_carrier``).
+        self._load_request = (_arithmetic(arithmetic), precision)
+        self._carrier_digits = 16 if precision is None else _digits(precision)
+        if precision is None and _arithmetic(arithmetic) == "arbitrary":
+            # Arbitrary precision without digits: the default arbitrary-
+            # precision digits (500, USER 2026-11-18); binary64's 16 else.
+            from .reduction import default_arbitrary_digits
+
+            precision = default_arbitrary_digits()
         self.default_precision = 16 if precision is None else _digits(precision)
         self.default_arithmetic = _arithmetic(arithmetic) or (
             "double" if self.default_precision == 16 else "arbitrary"
@@ -1669,11 +1850,36 @@ class V2VirtualRuntime:
         selected, group_member = _select(manifest, process)
         process_id = str(selected["id"])
         native = load_loop_native()
-        admission = admit(native, root, process_id)
+        # The native threads of the load and of every evaluation (None:
+        # rayon's rule, RAYON_NUM_THREADS else every core): the admission's
+        # decode and every executor's pool (``evaluation.threads``).
+        # A requested count is clamped to the threads the process may use
+        # (the native rule, ``effective_threads``: the affinity mask and the
+        # cgroup quota); ``_threads`` is the effective count.
+        self._threads_requested = None if threads is None else _threads(threads)
+        self._threads = (
+            None
+            if self._threads_requested is None
+            # (a count beyond the native integer is clamped anyway)
+            else int(native.effective_threads(min(self._threads_requested, 2**64 - 1)))
+        )
+        # The admitted plan program is kept for the executors, which take it
+        # instead of loading the plan member again (one load per process).
+        # The certified-scaleless companion's is not: only the "uv" and "ir"
+        # pole selections run it, and its executor loads it on their first
+        # call, as before (it would stay resident otherwise: 7 gluons
+        # +0.18 GiB after a poles="all" point).
+        admission, plan, _companion = admit_programs(
+            native, root, process_id, self._threads
+        )
+        del _companion
         execution = _json_payload(manifest, f"processes/{process_id}/execution.json")
         physics = _json_payload(manifest, str(selected["physics_path"]))
         model_payload = _json_payload(manifest, "model/compiled-model.json")
         self._lock = RLock()
+        # The legs' bound squared masses by carrier digits and parameters
+        # (``_bound_leg_masses``).
+        self._bound_masses: dict[tuple[Any, ...], list[Any]] = {}
         self._native = native
         self._plan_sha256 = str(admission["plan_sha256"])
         self._scaleless_plan_sha256 = admission["scaleless_plan_sha256"]
@@ -1690,9 +1896,11 @@ class V2VirtualRuntime:
             for record in compiled.ir.parameters
             if record.nature == "external"
         }
-        # The compiled model's payload is read here only: not kept (~60 k
-        # tracked objects that every full pass of the cyclic collector walks).
-        del compiled, model_payload
+        # The model's specialisation guards: a binding under which what its
+        # compile specialised (a coupling restriction simplification removed)
+        # no longer holds is refused (``_checked_parameters``).
+        self._specialization_guards = compiled.specialization_guards
+        del model_payload
         if execution["point_inputs"] != LOOP_V2_NATIVE_POINT_INPUTS:
             # The native admission refuses every other declaration first.
             raise ArtifactError(
@@ -1709,7 +1917,10 @@ class V2VirtualRuntime:
         runtime = root / "processes" / process_id / str(execution["runtime_path"])
         # File-backed (M-FINAL MF-8G-2 item 2): the plans and binary tree
         # programs stay in the PACBIN, read by the native executors.
-        self._native_process = load_native_process(runtime)
+        self._native_process = replace(
+            load_native_process(runtime), admitted=AdmittedPlan(plan)
+        )
+        del plan
         # A loop-induced process stores no observable columns: its
         # observables are quadratic forms on the amplitude vector
         # (``induced_observables``).
@@ -1752,14 +1963,102 @@ class V2VirtualRuntime:
             )
         if group_member is not None:
             self._member = _stored_member(group_member, str(selected["expression"]))
+        # The stored legs' outgoing colour representations: a mapped
+        # process's leading-colour flows are read on its own labels in the
+        # tree engine's spelling and plan order (``selection.member_flows``).
+        self._colours = outgoing_colours(
+            [(int(leg["pdg"]), bool(leg["incoming"])) for leg in physics["state_legs"]],
+            {
+                int(record.pdg_code): int(record.color)
+                for record in compiled.ir.particles
+            },
+        )
+        # A mapped process of a request whose colour selectors shape the flow
+        # list (``reference_color_order``, ``max_color_sectors``,
+        # ``selected_color_sector_ids``): a fresh artifact of the mapped
+        # spelling generated with the same card applies them to the plan of
+        # ITS legs (the reference names the legs of the spelling it is written
+        # for; a cap and a sector id count positions in that plan). The card's
+        # selectors are the artifact's effective configuration's (the stored
+        # request keeps a cap only where it removed a stored flow); the fresh
+        # flow list is rebuilt as generation builds it
+        # (``loop_service._slice_selection``: ``selection.leading_colour_plan``
+        # with the reference and the cap, ``plan_flows``, kept by sector id).
+        # ``_public_flows`` lists the mapped flows in that order when the two
+        # lists hold the same flows; otherwise ordinals are refused.
+        self._fresh_flow_order: tuple[str, ...] | None = None
+        card = self._card_selectors = _card_colour_selectors(
+            manifest, execution["request"]
+        )
+        if (
+            group_member is not None
+            and self._member is not None
+            and self._member.alias
+            and physics["metadata"]["color_accuracy"] == "lc"
+            and card
+        ):
+            from .selection import leading_colour_plan, plan_flows
+
+            try:
+                plan = leading_colour_plan(
+                    compiled,
+                    str(group_member.expression),
+                    max_sectors=card.get("max_color_sectors"),
+                    reference_color_order=card.get("reference_color_order"),
+                )
+                wanted = card.get("selected_color_sector_ids")
+                self._fresh_flow_order = tuple(
+                    flow.id
+                    for flow in plan_flows(plan, ())
+                    if wanted is None or flow.sector in wanted
+                )
+            except (ValueError, KeyError, TypeError):
+                self._fresh_flow_order = None
         record = self._native_process.record
         self._fixed = dict(record["fixed_parameters"])
         self._prepared_fixed = frozenset(record.get("preparation_fixed_parameters", ()))
-        self._scale_parameter = record["scale_parameter"]
-        self._executor = self._native_process.executor(
-            native, externals=self._externals
+        # The branch guards of the lowered counterterms (``ct_assumptions``),
+        # stored with the parameter program: the native core decides them at
+        # every binding (``_check_counterterm_binding``) and every evaluation.
+        self._guarded = (
+            "counterterm_guards" in self._native_process.trees.program["parameters"]
         )
-        self._parameters = self._checked_parameters(model_parameters)
+        self._parameter_refusals = dict(record.get("parameter_refusals", {}))
+        self._scale_parameter = record["scale_parameter"]
+        if self._specialization_guards:
+            from pyamplicol.models.specialization_guards import (
+                admit_loop_specialization_guards,
+            )
+
+            admit_loop_specialization_guards(
+                self._specialization_guards, self._fixed, self._scale_parameter
+            )
+        # The mass-shell guard's mass evaluator (``_bound_leg_masses``): the
+        # model's parameter records and each leg's mass parameter (the
+        # representative's legs); the rest of the compiled model is read
+        # here only, not kept (~60 k tracked objects that every full pass of
+        # the cyclic collector walks).
+        from types import SimpleNamespace
+
+        self._mass_model = SimpleNamespace(
+            name=compiled.name,
+            parameter_defaults=dict(compiled.parameter_defaults),
+            ir=SimpleNamespace(
+                parameters=tuple(compiled.ir.parameters),
+                particles=tuple(compiled.ir.particles),
+            ),
+        )
+        del compiled
+        self._executor = self._native_process.executor(
+            native, externals=self._externals, **self._thread_options()
+        )
+        with self._lock:
+            parameters = self._checked_parameters(model_parameters)
+            if parameters:
+                # The card's defaults passed at generation: only a binding
+                # given here is decided.
+                self._check_counterterm_binding(parameters)
+            self._parameters = parameters
         self._load_seconds = time.perf_counter() - started
         self._admission = admission
         self._manifest = manifest
@@ -1798,6 +2097,11 @@ class V2VirtualRuntime:
             None
             if reduction_target is None
             else reduction_target_value(reduction_target)
+        )
+        # The lane rescue of a call that sets none (USER 2026-11-18; None:
+        # the native policy's default, on).
+        self._lane_rescue = (
+            None if lane_rescue is None else lane_rescue_value(lane_rescue)
         )
         # The unchecked setting of a call that sets none (m-lit lit-unchecked;
         # None: the native policy's default, off).
@@ -1838,6 +2142,52 @@ class V2VirtualRuntime:
             )
             for item in self._metadata["sectors"]
         )
+        # An artifact whose stored kinematics are off the shells it binds
+        # (generated before the bound masses) is refused.
+        _require_bound_validation_point(manifest, process_id, self)
+
+    def _runtime_options(self) -> dict[str, object]:
+        """The load-time runtime options in effect (``inspect``)."""
+
+        from pyamplicol import kinematics
+
+        from .reduction import default_lane_rescue, default_target, default_unchecked
+
+        def given(value: object, default: object) -> object:
+            return default if value is None else value
+
+        return {
+            "arithmetic": self.default_arithmetic,
+            "precision": (
+                self.default_precision
+                if self.default_arithmetic == "arbitrary"
+                else None
+            ),
+            "reduction": self._reduction_request,
+            "reduction_target": given(self._reduction_target, default_target()),
+            "reduction_unchecked": given(
+                self._reduction_unchecked, default_unchecked()
+            ),
+            "lane_rescue": given(self._lane_rescue, default_lane_rescue()),
+            "kinematics_improvement": given(
+                self._kinematics_setting, kinematics.default_setting()
+            ),
+            "kinematics_improvement_binary64": given(
+                self._kinematics_binary64, kinematics.default_binary64()
+            ),
+            "threads": self._threads,
+            # The requested count when it was clamped (None otherwise).
+            "threads_requested": (
+                None
+                if self._threads_requested == self._threads
+                else self._threads_requested
+            ),
+        }
+
+    def _thread_options(self) -> dict[str, int]:
+        """The executors' thread bound (``threads=``; none: rayon's rule)."""
+
+        return {} if self._threads is None else {"threads": self._threads}
 
     def _kinematics(self, setting: str | None, binary64: bool | None) -> Any:
         """A call's kinematics improvement settings (``pyamplicol.
@@ -1853,23 +2203,179 @@ class V2VirtualRuntime:
         )
 
     def _kinematics_masses(
-        self, precision: Any, point: Any, scale: Any, count: int
+        self,
+        precision: Any,
+        point: Any,
+        scale: Any,
+        count: int,
+        parameters: Mapping[str, str] | None = None,
     ) -> list[Any]:
         """The squared masses the evaluation binds for each leg of a
         caller-order ``point`` (``NativeExecutor.leg_masses`` of the
         representative's executor, on the caller's legs): the improvement's
         targets."""
 
+        from .native_trees import scale_dependent_shared
+
         member = self._member
         representative = point if member is None else member.point(point)
         with self._lock:
-            parameters = dict(self._parameters)
-            masses = self._executor.leg_masses(
-                representative, scale, parameters, precision, count
+            # The caller's snapshot of the call (``parameters``), else the
+            # runtime's current parameters.
+            own = dict(self._parameters if parameters is None else parameters)
+            # The binding depends on the carrier and the parameters only
+            # (never on the point; on the scale too for a program whose
+            # masses run with it, which is bound per call): bound once. A
+            # program written before its record of scale-dependent outputs
+            # (no "scale_outputs") does not state that independence: bound
+            # per call.
+            key = (
+                "native",
+                precision.arithmetic,
+                precision.working_digits,
+                tuple(sorted(own.items())),
             )
+            masses = self._bound_masses.get(key)
+            if masses is None:
+                masses = self._executor.leg_masses(
+                    representative, scale, own, precision, count
+                )
+                trees = self._native_process.trees
+                if "scale_outputs" in trees.program[
+                    "parameters"
+                ] and not scale_dependent_shared(trees):
+                    self._bound_masses[key] = masses
+            masses = list(masses)
         if member is None:
             return masses
         return [masses[leg] for leg in member.legs]
+
+    def _shell(
+        self,
+        momenta: Any,
+        points: list[Any],
+        scales: list[str],
+        precision: Any,
+        choice: VirtualReduction,
+        parameters: Mapping[str, str] | None = None,
+    ) -> Any:
+        """The shell-consistency screen (``kinematics.shell_check``) of one
+        carrier's points (``points``, the caller's legs after the
+        improvement; ``momenta`` as supplied) at the call's point target, or
+        None in the unchecked mode (which measures nothing)."""
+
+        from functools import partial
+
+        from pyamplicol.kinematics import input_roundoff, shell_check
+
+        from .reduction import default_target
+
+        if choice.unchecked:
+            return None
+        target = default_target() if choice.target is None else choice.target
+        return shell_check(
+            points,
+            scales,
+            precision,
+            partial(self._shell_masses, parameters=parameters),
+            float(target),
+            input_roundoff(momenta),
+        )
+
+    def _shell_masses(
+        self,
+        precision: Any,
+        point: Any,
+        scale: Any,
+        count: int,
+        parameters: Mapping[str, str] | None = None,
+    ) -> list[Any]:
+        """The squared masses the shell-consistency screen measures each
+        caller leg against (``kinematics.shell_check``'s provider): those the
+        evaluation's own executor binds in its carrier (``_kinematics_masses``:
+        ``NativeExecutor.leg_masses``, the native tree program's binding),
+        at the call's parameters (``parameters``, its snapshot) and scale."""
+
+        return self._kinematics_masses(precision, point, scale, count, parameters)
+
+    def _native_leg_masses(
+        self, precision: Any, parameters: Mapping[str, str] | None = None
+    ) -> list[Fraction | None]:
+        """The squared mass each leg binds in the process's own executor at
+        ``precision`` (``NativeExecutor.leg_masses``: the native binding the
+        amplitude takes), in the representative's leg order, at the
+        runtime's parameters (or ``parameters``) and at no particular scale:
+        refused (``assemble.RunningExternalMass``) when an external mass runs
+        with the scale. The flat points' masses (``flat_points.
+        runtime_binding``)."""
+
+        from .assemble import RunningExternalMass, scale_dependent_legs
+
+        legs = sorted(
+            self._executor.slice.blocks.process.legs, key=lambda leg: int(leg.label)
+        )
+        pdgs = [int(leg.pdg) for leg in legs]
+        if scale_dependent_legs(self._mass_model, pdgs, self._scale_parameter):
+            raise RunningExternalMass(
+                "an external mass runs with the renormalisation scale: give "
+                "the points' momenta (a scale-dependent shell is not drawn "
+                "automatically)"
+            )
+        with self._lock:
+            own = dict(self._parameters if parameters is None else parameters)
+        zero = [[0, 0, 0, 0] for _ in legs]
+        return list(self._executor.leg_masses(zero, "1", own, precision, 1))
+
+    def _bound_leg_masses(
+        self,
+        precision: Any,
+        parameters: Mapping[str, str],
+        scale: Any,
+        *,
+        caller: bool = True,
+    ) -> list[Fraction | None]:
+        """Each leg's bound squared mass at ``parameters`` (the caller's)
+        over the fixed parameters: THE shared evaluator
+        (``assemble.bound_leg_masses``, which generation and the flat points
+        use too) on the stored model's records, from the exact texts at
+        ``validation.BOUND_MASS_DIGITS`` (or the carrier's working digits
+        when more), with no executor built; a mass that runs with the scale
+        at ``scale`` (mu_R^2). In the caller's leg order (``caller``), else
+        the representative's (its stored records'). Cached per digits and
+        parameters (and scale, for a running mass)."""
+
+        from pyamplicol.generation.validation import BOUND_MASS_DIGITS
+
+        from .assemble import bound_leg_masses, scale_dependent_legs
+
+        digits = max(BOUND_MASS_DIGITS, int(precision.working_digits))
+        values = {**dict(parameters), **self._fixed}
+        legs = sorted(
+            self._executor.slice.blocks.process.legs, key=lambda leg: int(leg.label)
+        )
+        pdgs = [int(leg.pdg) for leg in legs]
+        key = (digits, tuple(sorted(values.items())))
+        with self._lock:
+            found = self._bound_masses.get(key)
+        if found is None:
+            running = scale_dependent_legs(
+                self._mass_model, pdgs, self._scale_parameter
+            )
+            found = bound_leg_masses(
+                self._mass_model,
+                pdgs,
+                values,
+                digits,
+                scale_parameter=self._scale_parameter,
+                scale=scale,
+            )
+            if not running:
+                with self._lock:
+                    self._bound_masses[key] = found
+        member = self._member
+        if member is None or not caller:
+            return list(found)
+        return [found[leg] for leg in member.legs]
 
     def improved_points(
         self,
@@ -1906,8 +2412,11 @@ class V2VirtualRuntime:
         n_initial = initial_count(self._executor.slice.blocks.process.legs)
         out: list[Any] = list(points)
         records: list[Any] = [None] * len(points)
+        # One parameter snapshot for the call.
+        with self._lock:
+            parameters = dict(self._parameters)
         for index, (point, scale) in enumerate(zip(points, scales, strict=True)):
-            masses = self._kinematics_masses(setting, point, scale, 1)
+            masses = self._kinematics_masses(setting, point, scale, 1, parameters)
             digits = setting.working_digits if carrier == "arbitrary" else None
             (improved,), (record,) = improve(
                 [point], n_initial, masses, carrier, digits, chosen, fallback=fallback
@@ -1916,16 +2425,21 @@ class V2VirtualRuntime:
             records[index] = VirtualKinematics.from_record(record)
         return out, records
 
-    def _improver(self, settings: Any) -> Any:
+    def _improver(
+        self, settings: Any, parameters: Mapping[str, str] | None = None
+    ) -> Any:
         """A call's level-by-level improvement (``kinematics.LevelImprover``)
-        of its caller-order points."""
+        of its caller-order points, at the call's parameter snapshot
+        (``parameters``; None: the runtime's current ones)."""
+
+        from functools import partial
 
         from pyamplicol.kinematics import LevelImprover, initial_count
 
         return LevelImprover(
             settings,
             initial_count(self._executor.slice.blocks.process.legs),
-            self._kinematics_masses,
+            partial(self._kinematics_masses, parameters=parameters),
         )
 
     def _executor_for(self, poles: PoleSelection) -> Any:
@@ -1955,6 +2469,7 @@ class V2VirtualRuntime:
         from .induced_observables import InducedObservables
         from .native_observables import StoredObservableSlice
         from .observables import FORCED_FFT_OBSERVABLES
+        from .selection import member_colours
 
         if self._induced:
             kind: Any = V2InducedObservablesRuntime
@@ -1990,13 +2505,23 @@ class V2VirtualRuntime:
                     found,
                     member=self._member,
                     mapping=self._mapping,
-                    arithmetic=self.default_arithmetic,
-                    precision=self.default_precision,
+                    flows=None if self._induced else self._public_flows(),
+                    flow_reference=self._ordinals_refused(),
+                    flow_colours=(
+                        None
+                        if self._member is None or not self._member.alias
+                        else member_colours(self._member.legs, self._colours)
+                    ),
+                    arithmetic=self._load_request[0] or self.default_arithmetic,
+                    precision=self._load_request[1],
+                    **self._thread_options(),
                 )
                 runtime.set_model_parameters(self._parameters)
                 # The kinematics improvement's targets: the masses this
                 # runtime's executor binds (m-lit lit-psimprove).
                 runtime.kinematics_masses = self._kinematics_masses
+                # The mass-shell guard's (no executor built).
+                runtime.shell_masses = self._shell_masses
                 self._observables = runtime
             return self._observables
 
@@ -2059,9 +2584,16 @@ class V2VirtualRuntime:
             if member is None
             else list(member.pdgs)
         )
+        expression = self._expression if member is None else str(member.expression)
+        # The model's particle names, as tree runtimes give them: the tokens
+        # of the served expression, in leg order (artifacts store no names).
+        initial, _, final = expression.partition(">")
+        names = [*initial.split(), *final.split()]
+        if len(names) != len(pdgs):
+            names = [str(pdg) for pdg in pdgs]
         return ProcessPhysics(
             process_id=self._public_id,
-            process=self._expression if member is None else str(member.expression),
+            process=expression,
             color_accuracy=accuracy,
             helicity_coverage=helicity_coverage,
             color_coverage=color_coverage,
@@ -2071,13 +2603,13 @@ class V2VirtualRuntime:
                 ExternalParticle(
                     index=i,
                     label=i + 1,
-                    name=str(pdg),
+                    name=name,
                     pdg_id=pdg,
                     state="incoming" if leg["incoming"] else "outgoing",
                     momentum_slot=i,
                 )
-                for i, (leg, pdg) in enumerate(
-                    zip(self._physics["state_legs"], pdgs, strict=True)
+                for i, (leg, pdg, name) in enumerate(
+                    zip(self._physics["state_legs"], pdgs, names, strict=True)
                 )
             ),
             helicities=tuple(
@@ -2099,11 +2631,9 @@ class V2VirtualRuntime:
             contribution_kind=self.contribution_kind,
             reduction=PhysicsReduction(kind, ()),
             model_parameters=(),
-            # Selection of a mapped process is refused (``_refuse_member_
-            # selection``).
-            selector_capabilities=("helicity", "color_flow")
-            if anchors and member is None
-            else (),
+            # A mapped process selects its own helicity rows and flows
+            # (``V2ObservablesRuntime.selection_catalogue``).
+            selector_capabilities=("helicity", "color_flow") if anchors else (),
         )
 
     def _helicity_rows(self) -> list[tuple[int, ...]]:
@@ -2127,21 +2657,70 @@ class V2VirtualRuntime:
     def _public_flows(self) -> tuple[Any, ...]:
         """The stored leading-colour flows on the selected process's legs: a
         permuted mapped process reads each word through its member legs
-        (representative label ``legs[i] + 1`` is its label ``i + 1``)."""
+        (representative label ``legs[i] + 1`` is its label ``i + 1``), in
+        the spelling and order a single-process artifact of its own
+        expression gives them (``selection.member_flows``)."""
 
-        from dataclasses import replace
-
-        from .selection import flow_id
+        from .selection import member_flows
 
         flows = self._flows()
         if self._member is None or not self._member.alias:
             return flows
-        public = {rep + 1: leg + 1 for leg, rep in enumerate(self._member.legs)}
-        out = []
-        for flow in flows:
-            word = tuple(public.get(label, label) for label in flow.word)
-            out.append(replace(flow, id=flow_id(word), word=word))
-        return tuple(out)
+        if not self._color_reference():
+            return member_flows(flows, self._member.legs, self._colours)
+        # Colour selectors that shape the flow list: the order of the
+        # spelling's own plan with the card's selectors (``_fresh_flow_order``),
+        # when it lists exactly these flows; else the stored order, selected by
+        # ID only (``_ordinals_refused``).
+        found = member_flows(flows, self._member.legs, self._colours, keep_order=True)
+        order = self._fresh_flow_order
+        if order is None or sorted(order) != sorted(flow.id for flow in found):
+            return found
+        position = {identifier: k for k, identifier in enumerate(order)}
+        return tuple(sorted(found, key=lambda flow: position[flow.id]))
+
+    def _color_reference(self) -> bool:
+        """Whether the card's colour selectors may shape the flow list (a
+        reference colour order, a sector cap or fixed sector ids, from the
+        artifact's verified effective configuration), or cannot be
+        established (no verified configuration): the mapped process's flows
+        then keep the stored order and are selected by ID
+        (``_ordinals_refused``)."""
+
+        if self._card_selectors is None:
+            return True
+        return bool(self._card_selectors)
+
+    def _ordinals_refused(self) -> bool:
+        """Whether a mapped process's flow ordinals are refused: its
+        request's colour selectors shape the flow list and the plan of its
+        own spelling with those selectors does not list exactly the stored
+        flows (they keep other flows on its legs), so no listing reproduces
+        a fresh artifact's ordinals; flows are then selected by ID
+        (``selection.Catalogue.ordinals``)."""
+
+        if self._member is None or not self._member.alias:
+            return False
+        if not self._color_reference():
+            return False
+        order = self._fresh_flow_order
+        return order is None or sorted(order) != sorted(
+            flow.id for flow in self._public_flows()
+        )
+
+    @cached_property
+    def _notices(self) -> tuple[str, ...]:
+        """The process's notices (``qcd_subset``), from its stored request
+        and model on the first ``inspect``."""
+
+        from .qcd_subset import stored_model, stored_notice
+
+        notice = stored_notice(
+            self._execution["request"],
+            self._expression,
+            lambda: stored_model(self._manifest.root),
+        )
+        return () if notice is None else (notice,)
 
     def inspect(self) -> Mapping[str, object]:
         with self._lock:
@@ -2185,6 +2764,10 @@ class V2VirtualRuntime:
                     # default, the per-type default of "auto" and what the
                     # native extension serves (backend -> carriers).
                     "reduction": self._reduction_summary(),
+                    # The load-time runtime options in effect (their
+                    # defaults where none was given; ``threads`` None:
+                    # rayon's rule); ``Runtime.inspect`` adds the call options.
+                    "runtime_options": self._runtime_options(),
                     **({} if self._colour_zero is None else self._colour_zero),
                     "parameter_overrides": dict(self._parameters),
                     "scale_input": "explicit positive mu_r2, scalar or per point",
@@ -2205,6 +2788,10 @@ class V2VirtualRuntime:
                         if self._conventions is not None
                         else {}
                     ),
+                    # What a QCD-only request leaves out (absent otherwise).
+                    **(
+                        {"notices": list(notices)} if (notices := self._notices) else {}
+                    ),
                 }
             )
 
@@ -2214,14 +2801,15 @@ class V2VirtualRuntime:
         self, arithmetic: str | None, precision: int | None
     ) -> tuple[str, Any]:
         """(public arithmetic, v2 ``Precision``) of one call: an explicit
-        arithmetic, else the load-time default at the default precision, else
+        arithmetic, else the load-time default at the digits that select it
+        (the load's, 16 when it named none: ``_carrier_digits``), else
         binary64 at 16 digits and arbitrary precision otherwise."""
 
         from .assemble import Precision
 
         digits = self.default_precision if precision is None else _digits(precision)
         carrier = _arithmetic(arithmetic) or (
-            self.default_arithmetic if digits == self.default_precision else None
+            self.default_arithmetic if digits == self._carrier_digits else None
         )
         carrier = carrier or ("double" if digits == 16 else "arbitrary")
         if carrier == "double":
@@ -2230,7 +2818,30 @@ class V2VirtualRuntime:
             return carrier, Precision.double_double()
         return carrier, Precision.arbitrary(digits)
 
-    def evaluate(
+    def _lane_rescue_of(self, chosen: object) -> bool:
+        """A call's lane rescue: its own (``lane_rescue=``), else the
+        runtime's (``Runtime.load``), else the native policy's default
+        (``reduction.default_lane_rescue``: on)."""
+
+        from .reduction import default_lane_rescue
+
+        if chosen is not None:
+            return lane_rescue_value(chosen)
+        return default_lane_rescue() if self._lane_rescue is None else self._lane_rescue
+
+    def evaluate(self, momenta: Momenta, **options: Any) -> VirtualEvaluation:
+        """``_evaluate`` (the virtual of every point) with the call's lane
+        rescue (``lane_rescue``: the call's, else the runtime's, else on;
+        ``reduction.lane_rescue``)."""
+
+        from .reduction import lane_rescue
+
+        chosen = options.pop("lane_rescue", None)
+        on = self._lane_rescue_of(chosen)
+        with lane_rescue(on):
+            return self._evaluate(momenta, **options)
+
+    def _evaluate(
         self,
         momenta: Momenta,
         *,
@@ -2249,10 +2860,14 @@ class V2VirtualRuntime:
         reduction_unchecked: bool | None = None,
         kinematics_improvement: str | None = None,
         kinematics_improvement_binary64: bool | None = None,
+        inherited_floor_weight: float | None = None,
     ) -> VirtualEvaluation:
         """The virtual of every point in one carrier, or under a rescue
         policy (``stability``, else the load-time default; ``loops.v2.
         rescue``) level by level from the original exact inputs.
+        ``inherited_floor_weight``: the runtime options' floor weight for
+        empty per-call checks, which still select a plain call (applied
+        after the policy is decided, ``Runtime._v2_options``).
         ``reduction`` overrides the runtime's reduction-backend request for
         the call (resolved once per carrier, before any point is
         evaluated), ``reduction_target`` its target accuracy (a rescue
@@ -2276,6 +2891,12 @@ class V2VirtualRuntime:
         kinematics = self._kinematics(
             kinematics_improvement, kinematics_improvement_binary64
         )
+        # ONE immutable parameter snapshot for the whole call, taken at its
+        # entry: every route (the selected one passes it down) and every
+        # rescue level, the improvement, the screen and the evaluation take
+        # it (a concurrent set_model_parameters acts on later calls only).
+        with self._lock:
+            entry_parameters = dict(self._parameters)
 
         policy = rescue_policy(
             stability,
@@ -2285,6 +2906,15 @@ class V2VirtualRuntime:
             default_precision=self.default_precision,
             stability_checks=stability_checks,
         )
+        if (
+            policy is None
+            and inherited_floor_weight is not None
+            and stability_checks is not None
+            and stability_checks.floor_weight is None
+        ):
+            stability_checks = replace(
+                stability_checks, floor_weight=inherited_floor_weight
+            )
         selected = bool(helicities or color_flows)
         if policy is not None:
             requested = self._requested(reduction)
@@ -2331,6 +2961,7 @@ class V2VirtualRuntime:
                     reductions=choices,
                     kinematics_improvement=kinematics.setting,
                     kinematics_improvement_binary64=kinematics.binary64,
+                    _parameters=entry_parameters,
                     **carrier_options,
                 ),
             )
@@ -2357,7 +2988,7 @@ class V2VirtualRuntime:
         # improves them (m-lit lit-psimprove) before the member's map to the
         # representative's legs.
         caller, scales = _inputs(momenta, mu_r2, self.external_count)
-        improver = self._improver(kinematics)
+        improver = self._improver(kinematics, entry_parameters)
 
         def mapped(points: list[Any]) -> list[Any]:
             if self._member is None:
@@ -2365,9 +2996,15 @@ class V2VirtualRuntime:
             return [self._member.point(point) for point in points]
 
         with self._lock:
-            parameters = dict(self._parameters)
+            parameters = entry_parameters
             if policy is None:
                 points, records = improver.level(caller, scales, setting)
+                # The shell-consistency screen on the points this carrier
+                # evaluates (``kinematics``), in the caller's legs.
+                choice = choices[cast(str, carrier)]
+                shell = self._shell(
+                    momenta, points, scales, setting, choice, parameters
+                )
                 return with_kinematics(
                     self._evaluate_level(
                         mapped(points),
@@ -2379,7 +3016,8 @@ class V2VirtualRuntime:
                         selection,
                         checks,
                         on_failure,
-                        choices[cast(str, carrier)],
+                        choice,
+                        shell=shell,
                     ),
                     records,
                 )
@@ -2393,10 +3031,19 @@ class V2VirtualRuntime:
                 points, records = improver.level(
                     [caller[i] for i in indices], [scales[i] for i in indices], setting
                 )
+                level_scales = [scales[i] for i in indices]
+                shell = self._shell(
+                    [momenta[i] for i in indices],
+                    points,
+                    level_scales,
+                    setting,
+                    choices[rung],
+                    parameters,
+                )
                 return with_kinematics(
                     self._evaluate_level(
                         mapped(points),
-                        [scales[i] for i in indices],
+                        level_scales,
                         parameters,
                         carrier,
                         setting,
@@ -2412,6 +3059,7 @@ class V2VirtualRuntime:
                             else "return"
                         ),
                         choices[rung],
+                        shell=shell,
                     ),
                     records,
                 )
@@ -2596,6 +3244,7 @@ class V2VirtualRuntime:
         checks: VirtualStabilityChecks,
         on_failure: str,
         reduction: VirtualReduction,
+        shell: Any = None,
     ) -> VirtualEvaluation:
         """One batch of exact points in one carrier with one set of checks
         (the whole ``evaluate`` without a rescue policy, and each level of
@@ -2605,7 +3254,9 @@ class V2VirtualRuntime:
         refuses or fails again on NinjaRS at ``carrier``, each served one
         guarded by its reduction-direction check against the target,
         recorded per point; a fallback point's cross-backend check is not
-        run, m-lit R6)."""
+        run, m-lit R6). ``shell``: the call's shell-consistency screen in
+        this carrier (``kinematics.ShellCheck``; None in the unchecked mode),
+        which every lane records and whose marks the served lanes carry."""
 
         from .reduction import with_fallback
 
@@ -2647,6 +3298,7 @@ class V2VirtualRuntime:
             checks,
             reduction,
             served,
+            shell,
         )
 
     def _run(
@@ -2759,15 +3411,23 @@ class V2VirtualRuntime:
         checks: VirtualStabilityChecks,
         reduction: VirtualReduction | None = None,
         served: Mapping[int, VirtualReduction] | None = None,
+        shell: Any = None,
     ) -> VirtualEvaluation:
         """The public result of a batch; ``served`` maps the points the
-        per-point fallback evaluated again to their own reduction record."""
+        per-point fallback evaluated again to their own reduction record;
+        ``shell`` the mass-shell measure every lane records."""
 
         from pyamplicol.runtime.virtual import v2_public_estimate
 
+        from .reduction import rescued_checks
+
         with_poles = computes_poles(poles)
         bits = _precision_bits(carrier, setting.digits)
-        detail = "accuracy is estimated only by the requested stability checks"
+        detail = (
+            "accuracy is estimated only by the requested stability checks"
+            if checks.enabled
+            else "no stability check was requested, so the accuracy is not estimated"
+        )
         if self._colour_zero is not None and self._colour_zero["exact_colour_zero"]:
             # The colour-zero record (m-lit Q13): exactly 0, not a numerical
             # zero.
@@ -2827,6 +3487,7 @@ class V2VirtualRuntime:
                         ),
                         primary_color_contraction=contraction,
                         reduction=(served or {}).get(index, reduction),
+                        mass_shell=None if shell is None else shell.defects[index],
                     )
                 )
                 continue
@@ -2863,13 +3524,42 @@ class V2VirtualRuntime:
             estimates.append(estimate)
             parts.append(self._pole_parts(result) if splits_poles(poles) else None)
             best = None if own is None else own.best_effort
+            rescue = (
+                VirtualLaneRescue.of(result.lane_rescue)
+                if served_by_lane_rescue(result.lane_rescue)
+                else None
+            )
+            own_rescue = VirtualReductionRescue.of(result.lane_rescue)
+            # A rescued point names its lane rescue (review B2), as the
+            # observables runtime's diagnostics do.
+            text = (
+                detail
+                if rescue is None
+                # The clause on the estimate only when the rescaled check was
+                # added (review m-a: not with a reduction check of the call's).
+                else detail
+                + "; "
+                + rescue_text(rescue, rescued_checks(checks) is not None)
+            )
+            if own_rescue is not None:
+                text += "; " + reduction_rescue_text(own_rescue)
+            # Lanes served without accuracy evidence (below the resolution of
+            # their own terms; outside NinjaRS's rescue domain without refined
+            # kinematics): the value is returned, its accuracy is not
+            # established.
+            uncertified = uncertified_reasons(result.lane_rescue)
+            if shell is not None and index in shell.reasons:
+                # The shell-consistency screen's mark (``kinematics``), with
+                # every other reason.
+                uncertified = (*uncertified, shell.reasons[index])
+            text += uncertified_detail(uncertified)
             diagnostics.append(
                 VirtualLaneDiagnostic(
                     "success" if best is None else "best-effort",
                     arithmetic,
                     bits,
                     False,
-                    detail if best is None else best_effort_detail(best),
+                    text if best is None else best_effort_detail(best),
                     failures=(
                         ()
                         if best is None
@@ -2882,6 +3572,10 @@ class V2VirtualRuntime:
                     primary_color_contraction=contraction,
                     reduction=(served or {}).get(index, reduction),
                     finiteness=result.finiteness,
+                    lane_rescue=rescue,
+                    reduction_rescue=own_rescue,
+                    uncertified=uncertified,
+                    mass_shell=None if shell is None else shell.defects[index],
                 )
             )
         return VirtualEvaluation(
@@ -2985,6 +3679,8 @@ class V2VirtualRuntime:
 
         target = options.pop("reduction_target", None)
         unchecked = options.pop("reduction_unchecked", None)
+        chosen = options.pop("lane_rescue", None)
+        rescue = self._lane_rescue_of(chosen)
         kinematics = self._kinematics(
             options.pop("kinematics_improvement", None),
             options.pop("kinematics_improvement_binary64", None),
@@ -3002,11 +3698,14 @@ class V2VirtualRuntime:
             unchecked,
         )
         operation = getattr(self._observable_runtime(), name)
-        return operation(
-            *args,
-            reductions=choices,
-            **self._observable_options(precision, arithmetic, options),
-        )
+        from .reduction import lane_rescue
+
+        with lane_rescue(rescue):
+            return operation(
+                *args,
+                reductions=choices,
+                **self._observable_options(precision, arithmetic, options),
+            )
 
     def evaluate_resolved(
         self,
@@ -3094,26 +3793,150 @@ class V2VirtualRuntime:
 
         if isinstance(mapping, Mapping) and all(isinstance(n, str) for n in mapping):
             mapping = {name: mapping[name] for name in sorted(mapping)}
-        return check_model_parameters(
+        checked = check_model_parameters(
             _real_parameters(mapping),
             self._externals,
             self._scale_parameter,
             self._fixed,
             self._prepared_fixed,
+            self._parameter_refusals,
         )
 
+        if self._specialization_guards:
+            from pyamplicol.models.specialization_guards import (
+                exact_decimal_binding_refusal,
+            )
+
+            # Exact: the decimal value as bound against the exact value of
+            # the recorded binary64 (no narrowing of the binding).
+            # A float binding is compared as a binary64 (the value it is),
+            # any other as the exact decimal the checks read.
+            raw = mapping if isinstance(mapping, Mapping) else {}
+            refusal = exact_decimal_binding_refusal(
+                self._specialization_guards,
+                {
+                    name: raw[name] if isinstance(raw.get(name), float) else value
+                    for name, value in checked.items()
+                },
+            )
+            if refusal is not None:
+                raise ValueError(refusal)
+        return checked
+
+    def _check_counterterm_binding(self, binding: Mapping[str, str]) -> None:
+        """Refuse a binding (``binding``: the merged caller's values) at
+        which a branch guard of the lowered counterterms that does not read
+        the scale breaks, as the native core decides it at every binding of
+        every runtime (``V2Executor.check_counterterm_binding``, refusal
+        ``counterterm-parameter-branch``): the exact values an evaluation's
+        batch binds (``native_trees.batch_parameters``: the fixed values,
+        then the caller's, else the defaults). Decided by an executor the
+        process holds already, else by one made for the check
+        (``NativeProcess.counterterm_checker``): a binding builds no executor
+        that stays, so it leaves the admitted plan program untaken."""
+
+        if not self._guarded:
+            return
+        from types import SimpleNamespace
+
+        from pyamplicol.loops.native import load_loop_native
+
+        from .ct_assumptions import from_native
+        from .native_trees import batch_parameters
+
+        values = batch_parameters(
+            self._native_process.trees,
+            [SimpleNamespace(parameters={**binding, **self._fixed})],
+        )
+        executor = self._executor.tree_executor()
+        if executor is None:
+            executor = self._native_process.counterterm_checker(self._native)
+        try:
+            executor.check_counterterm_binding(values)
+        except load_loop_native().CountertermBranchError as error:
+            raise from_native(str(error)) from None
+
     def set_model_parameters(self, mapping: ModelParameters) -> None:
-        parameters = self._checked_parameters(mapping)
+        # Validated and committed under one lock, on the merged binding: two
+        # concurrent updates cannot each pass a guard their union breaks.
         with self._lock:
+            parameters = self._checked_parameters(mapping)
+            self._check_counterterm_binding({**self._parameters, **parameters})
             self._parameters.update(parameters)
             if self._observables is not None:
                 self._observables.set_model_parameters(parameters)
 
+    def prepare(
+        self,
+        *,
+        arithmetic: str | None = None,
+        precision: int | None = None,
+        reduction: str = "auto",
+        unchecked: bool = False,
+        poles: str | bool = "all",
+    ) -> None:
+        """Build most of what the first evaluation in a carrier
+        (``arithmetic`` and ``precision`` as for ``evaluate``) with
+        ``reduction`` builds lazily, without evaluating a point (the warm
+        entry, ``V2Executor.warm``): the carrier's native executor and tree
+        runtime, the families' walk data, the reduction backend and, through
+        one synthetic lane per (propagators, rank) class, what its first
+        reductions build (TIRust: its plans and workspaces; NinjaRS: its engine
+        of each class its lanes reach by the plan, ``runtime::warm_classes``,
+        in double-double and arbitrary precision the generic engine with the
+        cut expansions its first evaluation builds), in the ``unchecked``
+        mode of the calls to come (the binary64 engine keeps one per mode).
+
+        Left to the first call that needs it: a NinjaRS lane whose top
+        coefficients vanish at its point falls into a lower class, built then;
+        in binary64 the fast engine's exact fallback (the generic engine of
+        the lanes at its absolute thresholds) is built on its first such lane.
+        ``reduction`` is "ninjars" or "tirust", or "auto": every backend that
+        both the artifact admits and the native module serves in the carrier
+        (an "auto" call may run either). ``poles`` "uv" or "ir" also prepares
+        the certified-scaleless companion those selections run. Values are
+        unchanged; ``clear`` drops what it built. A backend the native module
+        does not serve in the carrier is ``ReductionUnavailable``."""
+
+        from .reduction import BACKENDS, native_backends
+
+        carrier, setting = self._carrier(arithmetic, precision)
+        served = native_backends(self._native)
+        if reduction == "auto":
+            admitted = BACKENDS if self._admitted is None else self._admitted
+            backends = [
+                name for name in sorted(admitted) if carrier in served.get(name, ())
+            ]
+        elif reduction in BACKENDS:
+            if carrier not in served.get(reduction, ()):
+                raise ReductionUnavailable(
+                    f"reduction {reduction!r} is not built into this native "
+                    f"module for the {carrier} carrier"
+                )
+            backends = [reduction]
+        else:
+            raise ValueError(
+                f"reduction must be 'auto' or one of {sorted(BACKENDS)}; "
+                f"got {reduction!r}"
+            )
+        with self._lock:
+            for backend in backends:
+                self._executor.prepare(
+                    setting,
+                    backend,
+                    unchecked=bool(unchecked),
+                    scaleless=poles in ("uv", "ir"),
+                )
+
     def clear(self) -> None:
         """Drop the native executors (and their master caches)."""
         with self._lock:
+            # The admitted plan program is released: the next executor loads
+            # the plan member (``AdmittedPlan.release``).
+            if self._native_process.admitted is not None:
+                self._native_process.admitted.release()
             self._executor = self._native_process.executor(
-                self._native, externals=self._externals
+                self._native, externals=self._externals, **self._thread_options()
             )
             if self._observables is not None:
                 self._observables.clear()
@@ -3123,6 +3946,66 @@ class V2VirtualRuntime:
 
     def unmute_warnings(self) -> None:
         """No effect: v2 runtimes emit no runtime warnings."""
+
+
+def _card_colour_selectors(
+    manifest: Any, request: Mapping[str, Any]
+) -> dict[str, Any] | None:
+    """The card's leading-colour selectors (``reference_color_order``,
+    ``max_color_sectors``, ``selected_color_sector_ids``, those that are
+    set): the request record's ``colour_selectors`` (written by this build
+    whenever the card sets one; the record is covered by the artifact's
+    identity); for a record without it, the artifact's effective
+    configuration as the manifest declares it (the ``configuration-
+    effective`` payload at the manifest's ``configuration.effective_path``,
+    read only after its size and digest match the manifest's record,
+    ``artifacts.manifest.verify_payload``). None when that payload is not
+    declared, cannot be read, differs from
+    its record or does not parse: the card's selectors cannot be
+    established then (a mapped process's ordinals are refused)."""
+
+    import tomllib
+
+    from pyamplicol.artifacts.manifest import verify_payload
+
+    recorded = request.get("colour_selectors")
+    if isinstance(recorded, Mapping):
+        return _colour_selectors(recorded)
+    # The manifest names its effective configuration's path; the payload
+    # declared there must be the configuration-effective record.
+    path_name = (manifest.configuration or {}).get("effective_path")
+    records = [
+        item
+        for item in manifest.payloads
+        if item.role == "configuration-effective" and item.path == path_name
+    ]
+    if not isinstance(path_name, str) or len(records) != 1:
+        return None
+    record = records[0]
+    try:
+        path = verify_payload(manifest, record)
+        process = tomllib.loads(path.read_text()).get("process", {})
+    except (OSError, ArtifactError, tomllib.TOMLDecodeError, UnicodeDecodeError):
+        return None
+    if not isinstance(process, dict):
+        return None
+    return _colour_selectors(process)
+
+
+def _colour_selectors(process: Mapping[str, Any]) -> dict[str, Any]:
+    """The set leading-colour selectors of a ``[process]`` table or of a
+    request record's ``colour_selectors``."""
+
+    out: dict[str, Any] = {}
+    order = process.get("reference_color_order")
+    if order:
+        out["reference_color_order"] = tuple(int(x) for x in order)
+    if process.get("max_color_sectors") is not None:
+        out["max_color_sectors"] = int(process["max_color_sectors"])
+    wanted = process.get("selected_color_sector_ids")
+    if wanted:
+        out["selected_color_sector_ids"] = frozenset(int(x) for x in wanted)
+    return out
 
 
 def _mapping_kind(record: Mapping[str, Any], group_member: Any) -> str:
@@ -3160,6 +4043,12 @@ def _stored_member(group_member: Any, representative: str) -> Any:
 
 def _zero(carrier: str) -> Any:
     return 0.0 if carrier == "double" else Decimal(0)
+
+
+def _threads(value: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError("threads must be a positive integer")
+    return value
 
 
 def _digits(value: int) -> int:

@@ -2,18 +2,90 @@
 
 from __future__ import annotations
 
+import collections
+import math
 import os
 import re
 from dataclasses import dataclass, field
 from typing import Literal, NamedTuple, TYPE_CHECKING
 
 from madgraph.mg7 import lepton_density as lepton_density_module
-from madgraph.mg7.common import logger, me_parameters, mlm_clustering_history, ms
+from madgraph.mg7.common import (
+    logger, me_parameters, mlm_clustering_history, mlm_diagram_weight, ms
+)
 from madgraph.iolibs.template_files.mg7.custom_function_loader import load_surrogate
 from madgraph.mg7.observables import _flavor_options, build_observable, clean_pids, decay_products, observable_pids, pid_is_qcd
 
+# madnis.enable = "auto" weighs the cost of training against the generation
+# time it saves (see madnis_cost_estimate). The constants were calibrated on an
+# Apple M-series CPU with p p > t t~ j j: 353 s of training (estimate 368 s),
+# and VEGAS needs 138 samples per event at 1M events, 13.7 after training.
+# On that CPU it breaks even around 4M events, as estimated. The training
+# estimate is then divided by MADNIS_AUTO_TRAINING_DISCOUNT, so that auto
+# trains earlier (from ~1M events for p p > t t~ j j): a GPU trains much
+# faster than this CPU.
+# VEGAS samples per unweighted event, over the weight spread of the survey
+# (sum of mean |w| * (1 + rsd^2) over the channels, divided by sum of mean
+# |w|; 73 for p p > t t~ j j). Measured at 1M events, where training can pay
+# off: at 10k, the warm-up of the unweighting makes it 4-7.
+MADNIS_AUTO_VEGAS_SAMPLES_PER_SPREAD = 2.
+# Factor by which training cuts the samples per unweighted event, on the low
+# side of the measured ones (10 for p p > t t~ j j, 22 for p p > t t~ t t~).
+MADNIS_AUTO_SAMPLE_GAIN = 10.
+# CPU time per training sample, matrix element excluded: the networks'
+# forward and backward passes, divided by the CPU threads of the run (p p >
+# t t~ j j trains in 353 s, estimate 368 s; p p > t t~ t t~ in ~50 s, estimate
+# 46 s; both with MADNIS_AUTO_CALIBRATION_THREADS threads, i.e. 18 us of wall
+# time per sample).
+MADNIS_AUTO_CALIBRATION_THREADS = 18
+MADNIS_AUTO_TRAIN_CPU_SECONDS_PER_SAMPLE = 18e-6 * MADNIS_AUTO_CALIBRATION_THREADS
+# On a GPU, where the threads say nothing, the training time per sample is
+# taken as this multiple of the survey time per point: the ratio of the CPU
+# calibration (18 us against 0.72 us for p p > t t~ j j). Not calibrated on a
+# GPU.
+MADNIS_AUTO_GPU_TRAIN_SAMPLE_OVER_SURVEY_POINT = 25.
+# Divides the estimated training time, so that auto trains earlier than the
+# calibration says it pays off.
+MADNIS_AUTO_TRAINING_DISCOUNT = 3.
+
+
+@dataclass
+class SurveyEstimate:
+    """What the multichannel survey says about one subprocess, for the
+    madnis.enable = "auto" decision (see madnis_cost_estimate)."""
+    # sum over channels of mean |w| * (1 + rsd^2), over the sum of mean |w|:
+    # VEGAS needs about MADNIS_AUTO_VEGAS_SAMPLES_PER_SPREAD times this many
+    # samples per unweighted event. Unlike the survey max weight, it does not
+    # depend on the truncation budget, i.e. on the number of events.
+    weight_spread: float
+    # wall time per sampled point of the survey, matrix element included
+    sample_seconds: float
+    # events this subprocess will generate: its share of the total |sigma|
+    events: float
+    # channels MadNIS would train (after simplify_phasespace in "both" mode)
+    train_channels: int
+    # CPU threads MadNIS trains with, or 0 when it trains on a GPU
+    train_threads: int = MADNIS_AUTO_CALIBRATION_THREADS
+
+
 if TYPE_CHECKING:
     from madgraph.mg7.madgraph_process import MadgraphProcess
+
+
+def check_unique_channel_names(names, where: str) -> None:
+    """Refuse channel names that occur more than once in ``names``: a channel's
+    name gives its event files and its entry in the channels.json of a
+    gridpack, so two channels with one name would overwrite each other."""
+    counts = collections.Counter(names)
+    shared = [name for name, count in counts.items() if count > 1]
+    if shared:
+        raise ValueError(
+            f"several channels {where} have the name "
+            + ", ".join(repr(name) for name in shared)
+            + ": they would write the same event files and overwrite each "
+            "other in a gridpack"
+        )
+
 
 @dataclass
 class Channel:
@@ -22,6 +94,8 @@ class Channel:
     discrete_sym: ms.DiscreteSampler | ms.DiscreteFlow | None
     discrete_flavor: ms.DiscreteSampler | ms.DiscreteFlow | None
     channel_weight_indices: list[int] | None
+    # unique within the subprocess: it names the channel's event files and its
+    # entry in the channels.json of a gridpack
     name: str
     active_flavors: list[int]
     event_generator: ms.ChannelEventGenerator | None = None
@@ -43,6 +117,11 @@ class PhaseSpace:
     subchan_weights: ms.SubchannelWeights | None = None
     cwnet: ms.ChannelWeightNetwork | None = None
     mapping_chan_weights: ms.MappingChannelWeights | None = None
+
+    def __post_init__(self):
+        check_unique_channel_names(
+            (channel.name for channel in self.channels), "of one subprocess"
+        )
 
 
 class MultiChannelData(NamedTuple):
@@ -135,7 +214,7 @@ def build_topologies(
     )):
         mass = process.get_mass(pid)
         width = process.get_width(pid)
-        bw_cutoff = process.run_card["phasespace"]["bw_cutoff"]
+        bw_cutoff = process.run_card['cuts.bw_cutoff']
         if i in channel["on_shell_propagators"]:
             e_min = mass - bw_cutoff * width
             e_max = mass + bw_cutoff * width
@@ -332,14 +411,16 @@ class MadgraphSubprocess:
         # MadEvent's cut_decays = F: the decay products of on-shell propagators
         # are left out of every cut selection (a pair cut then needs both
         # members to be cut), while the histograms still see them
-        if self.process.run_card["phasespace"]["cut_decays"]:
+        if self.process.run_card['cuts.cut_decays']:
             uncut = set()
         else:
             uncut = decay_products(self.meta, self.unmerged_meta)
         n_in = len(self.incoming_masses)
 
         def cut_pids(observable_kwargs):
-            pids = observable_pids(self.meta, observable_kwargs, self.unmerged_meta)
+            pids = observable_pids(
+                self.meta, observable_kwargs, self.unmerged_meta, strict=True
+            )
             # pdg id 0 is in no group, so the particle is never selected
             return [0 if i - n_in in uncut else pid for i, pid in enumerate(pids)]
 
@@ -375,10 +456,10 @@ class MadgraphSubprocess:
         # filled by MadgraphProcess.build_event_histograms at combine time
         # They cost an observable evaluation per integration point, and the
         # plots/HwU are drawn from the post-processing ones instead, so they
-        # are only filled on request ([run] weighted_histograms).
+        # are only filled on request ([histograms] weighted_histograms).
         momentum_hists = [item for item in self.process.hist_data
                           if not item.from_weight] \
-            if self.process.run_card["run"]["weighted_histograms"] else []
+            if self.process.run_card['histograms.weighted_histograms'] else []
         self.histograms = (
             ms.ObservableHistograms([
                 ms.HistItem(
@@ -405,7 +486,7 @@ class MadgraphSubprocess:
         if self.process.leptonic:
             min_scale = max_scale = 0.0
         else:
-            min_scale = self.process.run_card["beam"]["min_scale"]
+            min_scale = self.process.run_card["scale"]["min_scale"]
             max_scale = self.process.max_scale
         if self.process.mlm_clustering:
             self.scale = self.build_mlm_scale(min_scale, max_scale)
@@ -437,11 +518,11 @@ class MadgraphSubprocess:
             scale_scheme=getattr(
                 ms.MLMClustering.ScaleScheme,
                 "madevent" if ckkwl else beam["scale_scheme"]),
-            xqcut=0.0 if ckkwl else self.process.run_card["phasespace"]["xqcut"],
-            bw_cutoff=self.process.run_card["phasespace"]["bw_cutoff"],
-            jet_radius=beam["jet_radius"],
+            xqcut=0.0 if ckkwl else self.process.run_card["merging"]["xqcut"],
+            bw_cutoff=self.process.run_card['cuts.bw_cutoff'],
+            jet_radius=self.process.run_card["merging.jet_radius"],
             hadronic=not self.process.leptonic,
-            max_jet_flavor=beam["max_jet_flavor"],
+            max_jet_flavor=self.process.run_card["cuts.max_jet_flavor"],
             parton_line_scheme=getattr(
                 ms.MLMClustering.PartonLineScheme, beam["parton_line_scheme"]),
             alphas_scheme=getattr(
@@ -477,7 +558,22 @@ class MadgraphSubprocess:
             clustering_history=getattr(
                 ms.MLMClustering.ClusteringHistory,
                 mlm_clustering_history(self.process.run_card)),
+            diagram_weight=getattr(
+                ms.MLMClustering.ClusteringDiagramWeight,
+                mlm_diagram_weight(self.process.run_card)),
             **options,
+        )
+
+    def mlm_amplitude_history(self) -> bool:
+        """Whether the MLM history is picked per event from the matrix
+        element's single-diagram weights |A_i|^2, which puts the clustering
+        after a first matrix-element evaluation (clustering_history diagram or
+        madevent with clustering_diagram_weight amplitude)."""
+        run_card = self.process.run_card
+        return bool(
+            self.process.mlm_clustering
+            and mlm_clustering_history(run_card) != "all_diagrams"
+            and mlm_diagram_weight(run_card) == "amplitude"
         )
 
     def load_matrix_elements(self, api_path_formats, member_metas):
@@ -576,10 +672,10 @@ class MadgraphSubprocess:
             measure,
             list(pids),
             mask,
-            d_parameter=float(self.process.run_card["phasespace"]["dparameter"]),
+            d_parameter=float(self.process.run_card["merging"]["dparameter"]),
             hadronic1=hadronic,
             hadronic2=hadronic,
-            max_jet_flavor=int(self.process.run_card["beam"]["max_jet_flavor"]),
+            max_jet_flavor=int(self.process.run_card['cuts.max_jet_flavor']),
         )
         return ms.MergingCut(scale, value) if scale.active() else None
 
@@ -656,8 +752,10 @@ class MadgraphSubprocess:
                     mirror_beams=self.mirror_beams,
                 )
                 prefix = f"subproc{self.subproc_id}.channel{channel_id}"
+                name = f"{channel_id}"
                 if topo_count > 1:
                     prefix += f".subchan{topo_index}"
+                    name += f".{topo_index}"
                 discrete_sym, discrete_flavor = self.build_discrete(
                     len(chan_permutations), len(self.meta["flavors"]), prefix
                 )
@@ -667,7 +765,7 @@ class MadgraphSubprocess:
                     discrete_sym = discrete_sym,
                     discrete_flavor = discrete_flavor,
                     channel_weight_indices = indices,
-                    name = f"{channel_id}",
+                    name = name,
                     active_flavors = active_flavors,
                     resonances = tuple(sorted(resonances, key=repr)),
                 ))
@@ -758,13 +856,13 @@ class MadgraphSubprocess:
             symfact=[None],
         )
 
-    def simplify_phasespace(
-        self,
-        multi_phasespace: PhaseSpace,
-        cross_sections: list[float]
-    ) -> PhaseSpace | None:
-        assert multi_phasespace.mode == "multichannel"
-
+    def kept_channels(
+        self, multi_phasespace: PhaseSpace, cross_sections: list[float]
+    ) -> list[int] | None:
+        """Channels simplify_phasespace keeps (the others are folded into one
+        flat channel): the largest ones, up to 1 - combine_channel_threshold
+        of the cross-section, and any mapping a flavor the larger ones do not.
+        None when there is nothing to fold, i.e. at most one channel would go."""
         threshold = 1 - self.process.run_card["phasespace"]["combine_channel_threshold"]
         kept_channels = []
         tot_cs = sum(cross_sections)
@@ -792,6 +890,18 @@ class MadgraphSubprocess:
                     or cum_cs / tot_cs < threshold:
                 kept_channels.append(index)
         if len(kept_channels) >= len(cross_sections) - 1:
+            return None
+        return kept_channels
+
+    def simplify_phasespace(
+        self,
+        multi_phasespace: PhaseSpace,
+        cross_sections: list[float]
+    ) -> PhaseSpace | None:
+        assert multi_phasespace.mode == "multichannel"
+
+        kept_channels = self.kept_channels(multi_phasespace, cross_sections)
+        if kept_channels is None:
             return multi_phasespace
 
         channels = []
@@ -903,12 +1013,20 @@ class MadgraphSubprocess:
         return self.keep_channel_groups(mcdata, sorted(kept_groups))
 
     def vegas_guaranteed(self) -> bool:
-        """Whether this subprocess is integrated with VEGAS whatever the survey
-        finds: MadNIS switched off, or left to "auto" for a 2 -> 2 process
-        (see set_madnis_auto_settings)."""
+        """Whether this subprocess is taken to be integrated with VEGAS when
+        its channels are built, i.e. before the survey: MadNIS switched off,
+        or left to "auto" unless a gridpack with three or more outgoing
+        particles is built, the only case where auto is sure to train (see
+        set_madnis_auto_settings). Auto mostly keeps VEGAS otherwise: a run
+        it decides to train after the survey keeps the channels without
+        ew_channel_reduction (simplify_phasespace still folds the small
+        ones into a flat channel)."""
         enable = self.process.run_card["madnis"]["enable"]
         if enable == "auto":
-            return len(self.meta["outgoing"]) <= 2
+            return (
+                len(self.meta["outgoing"]) <= 2
+                or not self.process.run_card["gridpack"]["save_gridpack"]
+            )
         return not enable
 
     def reduce_ew_channels(self, mcdata: MultiChannelData) -> MultiChannelData:
@@ -1055,7 +1173,7 @@ class MadgraphSubprocess:
             raise ValueError(
                 f"subprocess {self.meta['incoming']} > {self.meta['outgoing']}: "
                 "the pair mass cuts exclude the whole on-shell window "
-                f"(bw_cutoff = {self.process.run_card['phasespace']['bw_cutoff']}) "
+                f"(bw_cutoff = {self.process.run_card['cuts.bw_cutoff']}) "
                 f"of every channel of flavour(s) {uncovered}, so their cross "
                 "section is zero; loosen the cut or remove that decay"
             )
@@ -1168,30 +1286,80 @@ class MadgraphSubprocess:
             qcd_s_channel_count,
         )
 
-    def set_madnis_auto_settings(self, rsd: float, random_dim: int):
+    def auto_buffered_steps_fraction(self) -> float:
+        """The auto buffered_steps_fraction: buffered training saves matrix
+        element evaluations."""
+        return 0.8
+
+    def madnis_cost_estimate(
+        self, survey: SurveyEstimate, settings: dict
+    ) -> tuple[float, float]:
+        """(training seconds, generation seconds saved) of MadNIS for this
+        subprocess, estimated from its survey and the MadNIS settings.
+
+        Without MadNIS, each unweighted event takes about
+        MADNIS_AUTO_VEGAS_SAMPLES_PER_SPREAD * weight_spread samples, and
+        training cuts that by MADNIS_AUTO_SAMPLE_GAIN. Training runs
+        train_batches batches of batch_size_offset + batch_size_per_channel *
+        channels samples, each costing the networks' passes (CPU time over
+        the threads, or on a GPU a multiple of the survey time per point)
+        plus, for the unbuffered steps, a matrix element; the total is
+        divided by MADNIS_AUTO_TRAINING_DISCOUNT to favour training."""
+        if survey.weight_spread <= 0 or survey.events <= 0:
+            return 0., 0.
+        if survey.train_threads > 0:
+            network_seconds = (
+                MADNIS_AUTO_TRAIN_CPU_SECONDS_PER_SAMPLE / survey.train_threads)
+        else:
+            network_seconds = (
+                MADNIS_AUTO_GPU_TRAIN_SAMPLE_OVER_SURVEY_POINT
+                * survey.sample_seconds)
+        vegas_seconds = (
+            survey.events * MADNIS_AUTO_VEGAS_SAMPLES_PER_SPREAD
+            * survey.weight_spread * survey.sample_seconds
+        )
+        saved = vegas_seconds * (1. - 1. / MADNIS_AUTO_SAMPLE_GAIN)
+        batch_size = (
+            self.process.run_card["madnis"]["batch_size_offset"]
+            + settings["batch_size_per_channel"] * survey.train_channels
+        )
+        sample_seconds = (
+            network_seconds
+            + (1. - settings["buffered_steps_fraction"]) * survey.sample_seconds
+        )
+        training = (
+            settings["train_batches"] * batch_size * sample_seconds
+            / MADNIS_AUTO_TRAINING_DISCOUNT
+        )
+        return training, saved
+
+    def set_madnis_auto_settings(
+        self, rsd: float, random_dim: int, survey: SurveyEstimate | None = None
+    ):
         """Choose the MadNIS settings of this subprocess from the relative
         spread rsd of the survey. random_dim is the smallest number of random
         numbers of its channels: a normalizing flow needs at least two, so a
-        one-dimensional phase space (a 2 -> 1 process) never uses MadNIS."""
+        one-dimensional phase space (a 2 -> 1 process) never uses MadNIS.
+
+        With enable = "auto", a subprocess with two outgoing particles never
+        trains, a gridpack always does (its events are not known yet), and
+        any other trains when the training time estimated from survey is
+        below the generation time it saves (madnis_cost_estimate): training
+        is a fixed cost of tens of seconds to minutes per subprocess, worth
+        it only for many events or a poor unweighting efficiency. Without a
+        survey estimate, it does not train."""
         madnis_args = self.process.run_card["madnis"]
         n_out = len(self.meta["outgoing"])
-        n_events = self.process.run_card["generation"]["events"]
         is_gridpack = self.process.run_card["gridpack"]["save_gridpack"]
         train_batches = madnis_args["train_batches"]
         hidden_dim = min(max(int((7 * rsd) / 32) * 32 + 64, 64), 256)
         flow_layers = 3 if rsd < 32 else 4
         lr = min(max((10000 - train_batches) / 8000 * 7e-4 + 3e-4, 3e-4), 1e-3)
-        if n_out <= 2:
-            enable = False
-        elif n_out == 3:
-            enable = rsd > 10. or n_events > 1000000 or is_gridpack
-        else:
-            enable = True
         fixed_cwnet_fraction = max(0.33, 1.0 - 10000. / train_batches)
         batch_size_per_channel = min(max(int((7 * rsd) / 32) * 32 + 64, 128), 512)
 
         self.madnis_settings = {
-            "enable": enable,
+            "enable": "auto",
             "flow_layers": flow_layers,
             "flow_hidden_dim": hidden_dim,
             "discrete_hidden_dim": hidden_dim,
@@ -1200,12 +1368,35 @@ class MadgraphSubprocess:
             "lr": lr,
             "fixed_cwnet_fraction": fixed_cwnet_fraction,
             "batch_size_per_channel": batch_size_per_channel,
+            "buffered_steps_fraction": self.auto_buffered_steps_fraction(),
         }
         for key, value in self.madnis_settings.items():
             run_card_value = madnis_args[key]
             if run_card_value != "auto":
                 self.madnis_settings[key] = run_card_value
         self.madnis_supported = random_dim >= 2
+        # (training, saved) seconds, reported by MadgraphProcess.survey
+        self.madnis_estimate = None
+        if self.madnis_settings["enable"] == "auto":
+            if n_out <= 2 or not self.madnis_supported:
+                enable = False
+            elif is_gridpack:
+                enable = True
+            elif survey is None:
+                enable = False
+            else:
+                self.madnis_estimate = self.madnis_cost_estimate(
+                    survey, self.madnis_settings)
+                training, saved = self.madnis_estimate
+                enable = saved > training
+                logger.debug(
+                    "subprocess %s: survey weight spread %.3g, %.0f events, "
+                    "%d channels, %d CPU threads (0: GPU): MadNIS training "
+                    "~%.3g s for ~%.3g s of generation saved",
+                    self.subproc_id, survey.weight_spread, survey.events,
+                    survey.train_channels, survey.train_threads, training, saved,
+                )
+            self.madnis_settings["enable"] = enable
         if not self.madnis_supported and self.madnis_settings["enable"]:
             logger.warning(
                 "MadNIS disabled for subprocess %s: its phase space has %d "
@@ -1263,7 +1454,24 @@ class MadgraphSubprocess:
                 cond_dim += perm_count
 
             discrete_flavor = channel.discrete_flavor
-            if discrete_flavor is not None:
+            if (discrete_flavor is not None and madnis_args["flavor_levels"]
+                    and not self.process.leptonic):
+                initials, contents, weights = self.flavor_levels()
+                discrete_flavor = ms.DiscreteFlavorLevels(
+                    flavor_initials=initials,
+                    flavor_contents=contents,
+                    flavor_weights=weights,
+                    prefix=f"{prefix}.discrete_flavor_levels",
+                    condition_dim=cond_dim,
+                    prior_floor=madnis_args["flavor_prior_floor"],
+                    logit_bound=madnis_args["flavor_logit_bound"],
+                    subnet_hidden_dim=self.madnis_settings["discrete_hidden_dim"],
+                    subnet_layers=madnis_args["discrete_layers"],
+                    subnet_activation=self.activation(madnis_args["discrete_activation"]),
+                    subnet_precision=self.nn_precision(),
+                )
+                discrete_flavor.initialize_globals(self.process.contexts[0], seed)
+            elif discrete_flavor is not None:
                 discrete_flavor = ms.DiscreteFlow(
                     option_counts=[len(self.meta["flavors"])],
                     prefix=f"{prefix}.discrete_flow_flavor",
@@ -1370,7 +1578,27 @@ class MadgraphSubprocess:
         hadronic PDF -- but its beams do *not* keep their full energy, so the
         mapping still has to sample x. The two senses of the word part here.
         """
-        return self.process.leptonic and self.process.lepton_density is None
+        return (self.process.leptonic and self.process.lepton_density is None
+                and not self.process.upc_flux)
+
+    def upc_tau_min(self) -> float:
+        """A lower bound on s_hat / s of this subprocess, which the table of a
+        gamma-UPC luminosity has to reach: from the outgoing masses and the pt
+        and sqrt(s) cuts (each particle carries at least its transverse mass)."""
+        pt_min = list(self.cuts.pt_min()) if self.cuts is not None else []
+        pt_min += [0.] * (len(self.outgoing_masses) - len(pt_min))
+        sqrt_s = sum(math.hypot(mass, pt)
+                     for mass, pt in zip(self.outgoing_masses, pt_min))
+        if self.cuts is not None:
+            sqrt_s = max(sqrt_s, self.cuts.sqrt_s_min())
+        return sqrt_s ** 2 / self.process.e_cm ** 2
+
+    def non_photon_incoming(self) -> list[int]:
+        """The incoming partons of this subprocess, over all its flavours, that
+        are not photons (which a gamma-UPC luminosity gives no flux)."""
+        n_in = len(clean_pids(self.meta["incoming"]))
+        return sorted({pid for option in _flavor_options(self.meta, self.unmerged_meta)
+                       for pid in option[:n_in] if pid != 22})
 
     @property
     def lepton_sampling_power(self) -> float:
@@ -1419,8 +1647,7 @@ class MadgraphSubprocess:
         the step_matrix_elements of the second pass of a [surrogate]."""
         matrix_elements = []
         self.step_matrix_elements = []
-        per_diagram_mlm = (self.process.mlm_clustering and
-                           self.process.run_card["beam"]["clustering_history"] != "all_diagrams")
+        per_diagram_mlm = self.mlm_amplitude_history()
         for me_index, matrix_element in enumerate(self.matrix_elements):
             if self.surrogates:
                 # the surrogate in the integrand, the full matrix element in
@@ -1478,6 +1705,38 @@ class MadgraphSubprocess:
             matrix_elements.append(mat)
         return matrix_elements
 
+    def resolved_flavors(self) -> list[dict]:
+        """The flavours of the integrand, those of the merged subprocesses
+        resolved, in the order of build_integrands."""
+        flavors = []
+        for flav in self.meta["flavors"]:
+            if self.unmerged_meta is not None:
+                subproc_index = self.meta["subprocesses"][flav["subprocess"]]
+                flav = self.unmerged_meta[subproc_index]["flavors"][flav["flavor"]]
+            flavors.append(flav)
+        return flavors
+
+    def flavor_levels(self) -> tuple[list[int], list[int], list[float]]:
+        """For ms.DiscreteFlavorLevels, per flavour its initial state, its
+        final-state content (given the initial state) and its weight, the factor
+        of its prior that the parton densities do not give."""
+        initials, contents, weights = {}, {}, []
+        flavor_initials, flavor_contents = [], []
+        for flav in self.resolved_flavors():
+            pdgs = flav["options"][0]
+            initial = tuple(pdgs[:2])
+            content = (initial, tuple(sorted(pdgs[2:])))
+            flavor_initials.append(initials.setdefault(initial, len(initials)))
+            flavor_contents.append(contents.setdefault(content, len(contents)))
+            factor = flav.get("prior_factor", flav.get("factor", len(flav["options"])))
+            weights.append(factor * (2. if flav["mirror"] else 1.))
+        return flavor_initials, flavor_contents, weights
+
+    def parton_density_output(self) -> bool:
+        """Whether the events carry the parton densities of all partons, for a
+        weighting step that switches their flavour."""
+        return False
+
     def build_integrands(
         self,
         phasespace: PhaseSpace,
@@ -1492,15 +1751,12 @@ class MadgraphSubprocess:
         flavor_subproc_indices = []
         flavor_per_subproc_remap = []
 
-        for flav in self.meta["flavors"]:
+        for merged, flav in zip(self.meta["flavors"], self.resolved_flavors()):
             if self.unmerged_meta is not None:
-                diff_xs_index = flav["subprocess"]
-                subproc_index = self.meta["subprocesses"][diff_xs_index]
-                ps_flavor = flav["flavor"]
+                diff_xs_index = merged["subprocess"]
                 flavor_diff_xs_indices.append(diff_xs_index)
-                flavor_subproc_indices.append(subproc_index)
-                flavor_per_subproc_remap.append(ps_flavor)
-                flav = self.unmerged_meta[subproc_index]["flavors"][ps_flavor]
+                flavor_subproc_indices.append(self.meta["subprocesses"][diff_xs_index])
+                flavor_per_subproc_remap.append(merged["flavor"])
             flavors.append(flav["options"][0])
             flavor_remap.append(flav["index"])
             flavor_factors.append(flav.get("factor", len(flav["options"])))
@@ -1508,11 +1764,12 @@ class MadgraphSubprocess:
 
         cross_sections = []
         dressed = self.process.lepton_density
+        upc = self.process.upc_luminosity()
         for mat in self.integrand_matrix_elements():
             pdf_grid = None if self.process.leptonic else self.process.pdf_grid
             pdf_arg = None if self.process.leptonic else ms.CachedPdf()
             pdf_arg2 = pdf_arg
-            if dressed is not None:
+            if dressed is not None or upc is not None:
                 # one luminosity for both beams, on beam 1; see
                 # lepton_density.pdf_factor for why beam 2 stays empty
                 pdf_arg = ms.CachedPdf()
@@ -1581,6 +1838,8 @@ class MadgraphSubprocess:
                 phasespace.mapping_chan_weights,
                 mlm_history_qcd_power,
                 None if dressed is None else dressed.luminosity,
+                None if upc is None else upc.luminosity,
+                parton_density_output=self.parton_density_output() and not madnis_training,
             ))
         #print(integrands[1].function())
         #for i in integrands: print(i.function())

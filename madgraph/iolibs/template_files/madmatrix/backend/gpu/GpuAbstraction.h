@@ -7,7 +7,7 @@
 #ifndef MG5AMC_GPUABSTRACTION_H
 #define MG5AMC_GPUABSTRACTION_H 1
 
-#include "mgOnGpuConfig.h"
+#include "MadMatrixConfig.h"
 
 #include <cassert>
 
@@ -15,7 +15,7 @@
 
 #ifdef __CUDACC__ // this must be __CUDACC__
 
-#ifndef MGONGPU_HAS_NO_BLAS
+#ifndef MADMATRIX_HAS_NO_BLAS
 #include "cublas_v2.h"
 #endif
 
@@ -29,7 +29,8 @@
 
 #define gpuMemcpy( dstData, srcData, srcBytes, func ) checkGpu( cudaMemcpy( dstData, srcData, srcBytes, func ) )
 #define gpuMemset( data, value, bytes ) checkGpu( cudaMemset( data, value, bytes ) )
-#define gpuMemcpyAsync( dstData, srcData, srcBytes, func, stream ) checkGpu( cudaMemcpyAsync( dstData, srcData, srcBytes, func, stream ) )
+#define gpuMemcpyAsync( dst, src, bytes, kind, stream ) checkGpu( cudaMemcpyAsync( dst, src, bytes, kind, stream ) )
+#define gpuMemcpyDefault cudaMemcpyDefault
 #define gpuMemsetAsync( data, value, bytes, stream ) checkGpu( cudaMemsetAsync( data, value, bytes, stream ) )
 #define gpuMemcpyHostToDevice cudaMemcpyHostToDevice
 #define gpuMemcpyDeviceToHost cudaMemcpyDeviceToHost
@@ -62,7 +63,7 @@
 
 #define gpuBlasStatus_t cublasStatus_t
 #define GPUBLAS_STATUS_SUCCESS CUBLAS_STATUS_SUCCESS
-#ifndef MGONGPU_HAS_NO_BLAS
+#ifndef MADMATRIX_HAS_NO_BLAS
 #define gpuBlasHandle_t cublasHandle_t
 #else
 #define gpuBlasHandle_t void // hack to keep the same API also in noBLAS builds
@@ -88,7 +89,7 @@
 
 #elif defined __HIPCC__
 
-#ifndef MGONGPU_HAS_NO_BLAS
+#ifndef MADMATRIX_HAS_NO_BLAS
 #include "hipblas/hipblas.h"
 #endif
 
@@ -102,7 +103,8 @@
 
 #define gpuMemcpy( dstData, srcData, srcBytes, func ) checkGpu( hipMemcpy( dstData, srcData, srcBytes, func ) )
 #define gpuMemset( data, value, bytes ) checkGpu( hipMemset( data, value, bytes ) )
-#define gpuMemcpyAsync( dstData, srcData, srcBytes, func, stream ) checkGpu( hipMemcpyAsync( dstData, srcData, srcBytes, func, stream ) )
+#define gpuMemcpyAsync( dst, src, bytes, kind, stream ) checkGpu( hipMemcpyAsync( dst, src, bytes, kind, stream ) )
+#define gpuMemcpyDefault hipMemcpyDefault
 #define gpuMemsetAsync( data, value, bytes, stream ) checkGpu( hipMemsetAsync( data, value, bytes, stream ) )
 #define gpuMemcpyHostToDevice hipMemcpyHostToDevice
 #define gpuMemcpyDeviceToHost hipMemcpyDeviceToHost
@@ -135,7 +137,7 @@
 
 #define gpuBlasStatus_t hipblasStatus_t
 #define GPUBLAS_STATUS_SUCCESS HIPBLAS_STATUS_SUCCESS
-#ifndef MGONGPU_HAS_NO_BLAS
+#ifndef MADMATRIX_HAS_NO_BLAS
 #define gpuBlasHandle_t hipblasHandle_t
 #else
 #define gpuBlasHandle_t void // hack to keep the same API also in noBLAS builds
@@ -161,7 +163,7 @@
 
 //--------------------------------------------------------------------------
 
-#ifdef MGONGPU_FPTYPE2_FLOAT
+#ifdef MADMATRIX_FPTYPE2_FLOAT
 #define gpuBlasTaxpy gpuBlasSaxpy
 #define gpuBlasTdot gpuBlasSdot
 #define gpuBlasTgemv gpuBlasSgemv

@@ -171,11 +171,15 @@ public:
     const std::vector<int>& mlm_pdf_absolute_pdgs() const {
         return _clustering.value().pdf_absolute_pdgs();
     }
-    // Whether the MLM history is picked per event from the diagram weights,
-    // which moves the clustering after a first matrix element evaluation.
+    // Whether the MLM history is picked per event from the matrix element's
+    // diagram weights, which moves the clustering after a first matrix
+    // element evaluation. A history whose diagram the clustering draws itself
+    // from the propagators (MLMClustering::picks_diagram) is a function of the
+    // momenta and keeps the scales ahead of the matrix element.
     bool mlm_history_per_diagram() const {
         return _clustering &&
-            _clustering->clustering_history() != ClusteringHistory::all_diagrams;
+            _clustering->clustering_history() != ClusteringHistory::all_diagrams &&
+            !_clustering->picks_diagram();
     }
     const std::vector<me_int_t>& mlm_diagram_start_states() const {
         return _clustering.value().diagram_start_states();

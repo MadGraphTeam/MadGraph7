@@ -31,7 +31,16 @@ Dependencies use ordinary pinned Git revisions and Cargo's lockfile. No ignored
 reference directory or `upstream` symlink is needed. The standalone workspace
 aligns Symbolica with the application's shared core and uses:
 
-- NinjaRS `ac66cf6c551465f6c63490e112bb41596c2fd821` (branch
+- NinjaRS `41e21234740802cf367bca9b0eb1cd36f88edc4a` (main after PR #25: its oneloopmaster pin moved to
+  `a4b16f70`, the revision TIRust pins; on `1f3d9d0e` = PR #24, oneloopmaster
+  `cdbc912`, on `e1d94412` = main after PR #23:
+  the local cancellation rescue the checked reduction drives, and PR #22,
+  on top of `a2546170`, main after PR #20:
+  `f7f5e165` + `ninjars_symbolica::reserve`, the history-independent exact
+  evaluators, called by `rusticol_core::symbol_order`; `f7f5e165` = PR #19:
+  main `3116e5e6` = `ac66cf6c` + PR #16, the box-Gram
+  conditioning bound of the generic engine, + the records of why a lane is
+  refused, shown in the lane status texts; `ac66cf6c` = branch
   `symbolica-community-2`: main `b51b7465`'s crate sources, i.e. per-row evaluation
   without the batch evaluator on main `cf28d8e0` (its scoped Symbolica library
   licence, the box mu-expansion's conditioning bound, UV/IR pole selection
@@ -42,7 +51,22 @@ aligns Symbolica with the application's shared core and uses:
   symbolica-dev/symbolica `community` (main `238dc613`, the author's
   state-omitting evaluator saves, plus his community-only commits; see
   `dependencies/README.md`).
-- TIRust `2b9ba961f640a6f0ee3b7f376cd23c5b869f41c1` (branch `symbolica-community-2`: main
+- TIRust main after PR #83 (its oneloopmaster pin moved to `a4b16f70`), on
+  `c20d0be2` (main after PRs #76, a relation's constant denominator
+  identity held to the inputs' rounding, and #77, exactly dependent triangles
+  kept on their relation at a stability threshold of 0; on `6ba4b531` = PR #70,
+  refusal texts that name the failed
+  estimate, on `100e18b4` = PR #72: a triangle refused by its PV
+  estimate or its fixed-precision floor goes to a higher precision instead of
+  the affine-relation variants; on `8543f604` = PR #63, optional
+  lane-independent direct workspaces, merged with main `177e1f0e`: PRs #44 to
+  #59, #61 and #64, degenerate kinematics decided at the inputs' rounding,
+  P-wave and flat onia, dependent triangles and boxes, rank-0 triangles at
+  degenerate invariants left to MPFR, triangles near a vanishing Källén
+  function gated by their PV error growth with a fixed-precision floor; on
+  main `1c130a81` = main `a8dba684` + PR #43, MPFR rounded at the
+  working precision in the direct engine; `a8dba684` = `2b9ba961` + PRs #41 and #42;
+  `2b9ba961` = branch `symbolica-community-2`: main
   `a5d4afbf`, PR #35 and the move to Symbolica community, re-pinned; with per-row evaluation instead of the batch
   evaluator, on 49dc836e's direct-engine fix for plan variants at exactly
   degenerate kinematics and TIRust's scoped Symbolica library key), behind
@@ -51,8 +75,11 @@ aligns Symbolica with the application's shared core and uses:
   `pyamplicol-community`: alphal00p/gammaloop `d1904bf2`, the owner's coherent
   dependency revision recorded by NinjaRS, plus Spenso's `conj` in Numerica
   3.1's numeric trait).
-- oneloopmaster `07fc754f656c4744c9464f7c0f47d00b708b37e6` (branch `symbolica-community-2`:
-  `3b6f229f`'s sources, per-evaluator
+- oneloopmaster `a4b16f70f113202b491761a7c3da0b8f1e09ac60` (main after #25, a soft three-mass box at a
+  vanishing channel that keeps its labelling, and #23, the small-momentum C0
+  series at extreme mass ratios, on `cdbc912` = `07fc754f` + #21, a cancellation-free
+  series of the native binary64 / double-double C0 at small external momenta;
+  `07fc754f` = branch `symbolica-community-2`: `3b6f229f`'s sources, per-evaluator
   `PoleSelection`, TIRust's oneloop patches incl. #17/#18, the 0BSD relicence,
   #19's order-independent massless triangle (trif0) with a hand-written
   binary64/double-double kernel, and #20's exact bubble reduction of a C0 at a

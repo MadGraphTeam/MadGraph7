@@ -14,6 +14,8 @@
 ################################################################################
 """Unit tests for madgraph.various.cluster"""
 
+import os
+import tempfile
 import threading
 from pathlib import Path
 import subprocess
@@ -51,6 +53,73 @@ class TestMultiCore(unittest.TestCase):
         self.assertFalse(thread.is_alive())
         self.assertEqual(len(raised), 1)
         self.assertIn('non zero status', str(raised[0]))
+
+    def test_gpu_environment_not_passed_to_python_job(self):
+        """GPU subprocess settings must not become Python function kwargs."""
+        calls = []
+
+        def python_job(value):
+            calls.append(value)
+            return 0
+
+        with mock.patch.dict(os.environ,
+                             {'NVIDIA_VISIBLE_DEVICES': 'GPU-test'},
+                             clear=True):
+            multicore = cluster.MultiCore(nb_core=1,
+                                          cluster_temp_path=None)
+            multicore.submit(python_job, argument=['done'])
+            multicore.wait('.', lambda *args: None)
+
+        self.assertEqual(calls, ['done'])
+
+    def test_gpu_environment_is_passed_to_executable(self):
+        """GPU selection remains part of a submitted process environment."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            output = os.path.join(tmpdir, 'gpu.txt')
+            code = ('import os; open(%r, "w").write('
+                    'os.environ["CUDA_VISIBLE_DEVICES"])' % output)
+            with mock.patch.dict(os.environ,
+                                 {'NVIDIA_VISIBLE_DEVICES': 'GPU-test'},
+                                 clear=True):
+                multicore = cluster.MultiCore(nb_core=1,
+                                              cluster_temp_path=None)
+                multicore.submit(sys.executable, argument=['-c', code])
+                multicore.wait('.', lambda *args: None)
+
+            with open(output) as stream:
+                self.assertEqual(stream.read(), 'GPU-test')
+
+    def test_gpu_env_python_function_job(self):
+        """with visible GPUs, a python function job gets no 'env' argument,
+        while an executable job still runs on one of the GPUs"""
+
+        tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmpdir.cleanup)
+        out = Path(tmpdir.name) / 'gpu.txt'
+        called = []
+        def fct(*args, **opts):
+            called.append(opts)
+            return 0
+
+        env = {'NVIDIA_VISIBLE_DEVICES': '3,5'}
+        with mock.patch.dict(os.environ, env):
+            for var in ['MG5_GPU_VISIBLE_DEVICES', 'CUDA_VISIBLE_DEVICES',
+                        'ROCR_VISIBLE_DEVICES', 'HIP_VISIBLE_DEVICES']:
+                os.environ.pop(var, None)
+            mycluster = cluster.MultiCore(nb_core=1)
+            self.assertEqual(mycluster.gpus_list, ['3', '5'])
+            mycluster.submit(fct, ['x'])
+            mycluster.submit('/bin/sh',
+                             ['-c', 'echo $CUDA_VISIBLE_DEVICES > %s' % out])
+            mycluster.submit(fct, ['y'])
+            mycluster.wait('.', lambda idle, run, done: None)
+
+        # compare keyword names only: the values would print the environment
+        self.assertEqual([sorted(opts) for opts in called], [[], []])
+        self.assertEqual(out.read_text().strip(), '3')
+        # the shared default python_opts must stay empty
+        self.assertEqual(
+            sorted(cluster.MultiCore.submit.__defaults__[-1]), [])
 
 
 class TestExtraSubmitArgs(unittest.TestCase):

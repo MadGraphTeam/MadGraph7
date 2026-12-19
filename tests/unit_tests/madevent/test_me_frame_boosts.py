@@ -137,7 +137,10 @@ def boostx_source():
     that the test does not need the ALOHA module that file opens with."""
     text = open(pjoin(MG5DIR, 'aloha', 'template_files',
                       'aloha_functions.f')).read()
-    start = text.index('      subroutine boostx(')
+    # the template may declare it 'recursive subroutine boostx('
+    match = re.search(r'^      (?:recursive +)?subroutine boostx\(', text,
+                      re.M | re.I)
+    start = match.start()
     return text[start:text.index('\n      end\n', start) + len('\n      end\n')]
 
 

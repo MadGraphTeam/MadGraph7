@@ -21,6 +21,17 @@ The gridpack is written to ``Events/<run_name>_NN/gridpack``, or to ``gridpack``
 ``compress = true``, it is packed into ``gridpack.tar.gz`` instead, ready to be moved to
 another machine.
 
+Turning ``save_gridpack`` on adds the rest of the ``[gridpack]`` section to the card. With
+``set save_gridpack true`` (or ``set gridpack true``) at the launch prompt, it also raises
+``madnis.train_batches`` from its default of 1000 to 10000, since a gridpack is meant for
+large-scale event generation. For very large samples, consider training even longer. For
+guidance on the training time, see Sec. 4.2 and Figs. 5 and 6 of
+`arXiv:2610.17177 <https://arxiv.org/abs/2610.17177>`_. ``train_batches`` is left alone if
+you set it yourself in the same session, if it is not at its default or if
+``madnis.enable = false``, and ``set save_gridpack false`` changes it back. Editing
+``save_gridpack`` in the card file, or launching with ``-f``, leaves ``train_batches``
+unchanged.
+
 By default, the run stops once the gridpack is ready and does not generate events. See
 :ref:`gridpack-run-mode` for the other options.
 
@@ -143,7 +154,8 @@ gridpack is created.
       - ``output_format``
       - ``--output_format``
     * -
-      - ``cpu_mode``, ``precision``, ``combine_thread_pool_size``
+      - ``cpu_mode``, ``precision``, ``combine_thread_pool_size``, ``use_pigz``,
+        ``lhe_compression``, ``lhe_gzip_algorithm``
       - Card only.
     * - ``[generation]``
       - ``events``
@@ -164,7 +176,7 @@ gridpack is created.
       - ``output_dir``, ``temp_output_dir``
       - ``--output_dir``, ``--temp_output_dir``
     * - ``[systematics]``
-      - ``enable``, ``mur``, ``muf``, ``together``, ``dynamical_scale``, ``pdf``,
+      - ``enable``, ``mur``, ``muf``, ``alps``, ``together``, ``dynamical_scale``, ``pdf``,
         ``write_inputs``
       - Card only.
 
@@ -216,7 +228,7 @@ Matrix elements
     .. code-block:: bash
 
         cd SubProcesses
-        make -j8 BACKEND=simd_128 FPTYPE=m USEBUILDDIR=1
+        make -j8 BACKEND=simd_128 FPTYPE=v USEBUILDDIR=1
 
     ``BACKEND`` is the ``cpu_mode`` in ``Cards/grid_run_card.toml`` for a ``cpu`` device, and
     ``cuda`` or ``hip`` for a GPU. ``FPTYPE`` follows the ``precision`` of the card:
