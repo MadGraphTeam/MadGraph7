@@ -4,6 +4,7 @@ These fixtures are source text only: no compiler, native executable, reference
 checkout or benchmark artifact is needed.
 """
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from unittest import mock
@@ -845,6 +846,31 @@ class DPTerminalConsumerProofTest(unittest.TestCase):
 
     # MC@NLO output: the loop directory SubProcesses/P*/V* of an FKS export.
 
+    def test_shared_fks_inventory_keeps_process_local_include_checks(self):
+        from madgraph.loop import dp_terminal_proof as proof
+
+        first, prefix, expected = self.fks_fixture()
+        other_process = first.parent.with_name('P1_test')
+        shutil.copytree(first.parent, other_process, symlinks=True)
+        second = other_process / first.name
+        source = first.parents[2] / 'Source'
+        (source / 'consumer.f').write_text("      INCLUDE 'local.dat'\n")
+        (first.parent / 'local.dat').write_text('      INTEGER I\n')
+        (other_process / 'local.dat').write_text('      COMMON /WL/ X\n')
+
+        inventories = {}
+        with mock.patch.object(proof, '_fks_files', wraps=proof._fks_files) as inventory:
+            self.assertTrue(validate_dp_terminal_wavefunctions(
+                first, prefix, expected, _fks_inventories=inventories))
+            self.assertFalse(validate_dp_terminal_wavefunctions(
+                second, prefix, expected, _fks_inventories=inventories))
+            # The proof resolves the export (/var is /private/var on macOS).
+            inventory.assert_called_once_with(first.parents[2].resolve())
+
+        # A subsequent export to the same path must discover new sources.
+        (source / 'another.f').write_text('      COMMON /WL/ X\n')
+        self.assertFalse(validate_dp_terminal_wavefunctions(first, prefix, expected))
+
     def fks_fixture(self):
         """A minimal MC@NLO export, its recipes rendered as the exporter does."""
         self.counter += 1
@@ -1049,7 +1075,7 @@ class DPTerminalConsumerProofTest(unittest.TestCase):
 
     def test_mcatnlo_c_units_must_be_generator_templates(self):
         template = (Path(__file__).resolve().parents[3] /
-                    'Template/NLO/SubProcesses/fastjetfortran_madfks_core.cc')
+                    'Template/NLO/Source/FJCORE/fastjetfortran_madfks_core.cc')
         fixture = self.fks_fixture()
         (fixture[0].parent / template.name).write_bytes(template.read_bytes())
         self.assertTrue(self.validate(fixture))

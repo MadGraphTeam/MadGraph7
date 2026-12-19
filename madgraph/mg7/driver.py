@@ -207,9 +207,10 @@ _SWITCH_BACKENDS = {"classic": "classic", "density": "classic", "madtrex": "madt
 def prepare_reweighting(switch, cli_backend=None, options=None):
     """The reweight_backend.Decision for this run, or None when it does not
     reweight: the reweight switch is off, or Cards/reweight_card.dat is
-    missing or has no "launch". Chosen before the generation, so that a card
-    that cannot run fails before the events are generated, and the event
-    format the backend needs is known (force_lhe_output_if_needed).
+    missing or has no "launch" (which a density card does not need). Chosen
+    before the generation, so that a card that cannot run fails before the
+    events are generated, and the event format the backend needs is known
+    (force_lhe_output_if_needed).
 
     Precedence: cli_backend (--reweight-backend), then a switch value naming
     a backend (classic/density/madtrex; ON is auto), then the card's
@@ -221,7 +222,8 @@ def prepare_reweighting(switch, cli_backend=None, options=None):
         return None
     with open(REWEIGHT_CARD) as f:
         traits = rb.classify_card(f.read())
-    if not traits.launches:
+    # the density mode launches by itself at the end of its card
+    if not traits.launches and not traits.density and value != "density":
         logger.info("reweighting is on but %s has no 'launch': nothing to reweight",
                     REWEIGHT_CARD)
         return None

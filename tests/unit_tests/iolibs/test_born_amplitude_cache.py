@@ -194,13 +194,24 @@ if(hit)stop 12
 a%complex_values(1)=a%complex_values(1)*(1d0,0.1d0)
 call probe1(2,p,a,request,hit,epoch)
 if(hit)stop 13
-! Common G rescaling rebuilds results from scaled amplitudes, retaining masks.
+! Common G rescaling in the same context and sector rescales the stored
+! results directly (no rebuild), retaining masks.
 epoch=-1
 a%real_values(1)=2d0*a%real_values(1)
 a%complex_values(1)=2d0*a%complex_values(1)
 a%complex_values(2)=4d0*a%complex_values(2)
 call probe1(2,p,a,request,hit,epoch)
-if(hit.or.epoch.ne.4)stop 14
+if(.not.hit.or.epoch.ne.4)stop 14
+call probe1(2,p,a,request,hit,epoch)
+if(.not.hit.or.epoch.ne.4)stop 22
+! With a sector change it rebuilds from the scaled amplitudes instead.
+a%real_values(1)=2d0*a%real_values(1)
+a%complex_values(1)=2d0*a%complex_values(1)
+a%complex_values(2)=4d0*a%complex_values(2)
+request%sector=1
+call probe1(2,p,a,request,hit,epoch)
+if(hit.or.epoch.ne.4)stop 23
+request%sector=2
 ! The fixed configuration can change while every dynamic entry is identical.
 a%configuration_epoch=11
 call probe1(2,p,a,request,hit,epoch)

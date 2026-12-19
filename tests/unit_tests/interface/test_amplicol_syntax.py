@@ -516,3 +516,26 @@ class AmplicolLeadingColourFlavoursTest(unittest.TestCase):
                                       subprocess_data=[three, two, other])
             MadgraphProcess.drop_amplicol_without_lc_flavors(process)
             self.assertEqual(len(process.subprocess_data), kept)
+
+    def test_all_is_the_default_and_warns_about_three_quark_lines(self):
+        from types import SimpleNamespace
+        from madgraph.mg7.madgraph_process import MadgraphProcess
+        import madgraph.various.banner as bannermod
+        self.assertEqual(bannermod.RunCardMG7()['amplicol']['lc_flavors'], 'all')
+        three = {'backend': 'amplicol', 'flavors': [{'options': [[2, -2, 1, -1, 3, -3]]}]}
+        two = {'backend': 'amplicol', 'flavors': self.meta['flavors']}
+        other = {'flavors': [{'options': [[2, -2, 1, -1, 3, -3]]}]}
+        process = SimpleNamespace(run_card={'amplicol': {'lc_flavors': 'all'}},
+                                  subprocess_data=[three, two, other])
+        with self.assertLogs('madgraph7', 'WARNING') as logs:
+            MadgraphProcess.warn_amplicol_many_quark_lines(process)
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn('1 [amplicol] subprocesses', logs.output[0])
+        self.assertIn('lc_flavors = two_lines', logs.output[0])
+        # no warning without such flavours or under the other modes
+        for run_card, data in [({'lc_flavors': 'all'}, [two, other]),
+                               ({'lc_flavors': 'two_lines'}, [three, two])]:
+            process = SimpleNamespace(run_card={'amplicol': run_card},
+                                      subprocess_data=data)
+            with self.assertNoLogs('madgraph7', 'WARNING'):
+                MadgraphProcess.warn_amplicol_many_quark_lines(process)

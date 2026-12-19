@@ -7,6 +7,8 @@ import math
 from threading import RLock
 from typing import Any
 
+from pyamplicol._internal.physics import reservation
+
 E: Any = None
 S: Any = None
 Expression: Any = None
@@ -25,6 +27,9 @@ def _ensure_symbolica() -> None:
     global E, S, Expression, Replacement, Tensor, Representation
     global TensorLibrary, TensorName, TensorNetwork, as_tensor, _SYMBOLICA_READY
 
+    # In Symbolica's restricted mode, a second thread is refused before it
+    # touches Symbolica (importing Spenso does), also once set up.
+    reservation.refuse_other_thread("pyAmpliCol's Symbolica model compiler")
     if _SYMBOLICA_READY:
         return
     with _SYMBOLICA_LOCK:

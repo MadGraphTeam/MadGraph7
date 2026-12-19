@@ -30,7 +30,7 @@ namespace madmatrix
     static constexpr int nIPF = ProcessTables::nMF * ProcessData::nIPF > 0 ? ProcessTables::nMF * ProcessData::nIPF : 1;
     static constexpr int nBsm = Parameters::nBsmIndepParam > 0 ? Parameters::nBsmIndepParam : 1;
 
-    fptype IPD[nIPD];          // independent parameters (cIPD in EvaluateDiagrams.inc)
+    fptype_denom IPD[nIPD];    // independent parameters (cIPD in EvaluateDiagrams.inc); FP64 in v, masses enter P^2 - M^2
     fptype IPC[nIPC * 2];      // independent couplings, real and imaginary parts (cIPC)
     int IPF_partner1[nIPF];    // flavor couplings (cIPF)
     int IPF_partner2[nIPF];

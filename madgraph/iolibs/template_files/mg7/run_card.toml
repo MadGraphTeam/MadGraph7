@@ -160,7 +160,7 @@ mode = %(amplicol.mode)s
 first_pass_max_overweight_truncation = %(amplicol.first_pass_max_overweight_truncation)s
 first_pass_freeze_max_weight_after = %(amplicol.first_pass_freeze_max_weight_after)s
 prior_partner_share = %(amplicol.prior_partner_share)s
-lc_flavors = %(amplicol.lc_flavors)s # options: all, two_lines_resample (others switched in the full-colour pass), two_lines (others dropped)
+lc_flavors = %(amplicol.lc_flavors)s # options: all, two_lines_resample (others switched in the full-colour pass; experimental, slow), two_lines (others dropped)
 #@end
 
 #@group gridpack

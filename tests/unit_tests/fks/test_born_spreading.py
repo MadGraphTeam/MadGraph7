@@ -183,7 +183,8 @@ class TestBornSpreading(unittest.TestCase):
             (work / 'grouping.f').write_text(''.join(
                 routine(TEMPLATE / 'fks_singular.f', name) for name in
                 ('sum_identical_contributions', 'apply_born_spread_weight',
-                 'born_spread_sv_type', 'pdg_equal', 'momenta_equal')))
+                 'born_spread_sv_type', 'pdg_equal', 'momenta_equal',
+                 'momentum_component_equal')))
             executable = self.compile(work, support + [
                 work / 'group_context.f90', TEMPLATE / 'mc_context_memory.f90',
                 TEMPLATE / 'weight_lines.f', work / 'grouping.f',

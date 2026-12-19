@@ -22,8 +22,13 @@ def build_umami_on_the_fly_physics(
     public_metadata: Mapping[str, Any],
     process: CanonicalProcessIR,
     seed: OnTheFlyProcessSeedProjectionV1,
+    line_trace_partitions: tuple[tuple[tuple[int, ...], ...], ...] = (),
 ) -> tuple[dict[str, Any], tuple[Mapping[str, Any], ...]]:
-    """Enumerate available axes, conservatively without additional proofs."""
+    """Enumerate available axes, conservatively without additional proofs.
+
+    ``line_trace_partitions``: the closed-trace groupings the projection gave
+    the native selector (its appended "lines-and-traces" flows), listed by
+    their native IDs."""
     from ..color import build_color_plan
 
     sources = {source.public_label: source for source in seed.external_sources}
@@ -49,7 +54,16 @@ def build_umami_on_the_fly_physics(
         )
     sectors: tuple[Mapping[str, Any], ...] = ()
     if process.color_accuracy == "lc":
-        plan = build_color_plan(process, color_accuracy="lc")
+        plan = (
+            build_color_plan(
+                process,
+                basis="trace",
+                color_accuracy="lc",
+                line_trace_partitions=line_trace_partitions,
+            )
+            if line_trace_partitions
+            else build_color_plan(process, color_accuracy="lc")
+        )
         sectors = tuple(sector.to_json_dict() for sector in plan.sectors)
         colors = []
         for index, sector in enumerate(plan.sectors):
@@ -57,6 +71,12 @@ def build_umami_on_the_fly_physics(
             identifier = "flow:" + (
                 ",".join(str(label) for label in word) if word else "singlet"
             )
+            if sector.closed_traces:
+                identifier = "flow:" + ",".join(str(label) for label in word)
+                identifier += "".join(
+                    "|" + ",".join(str(label) for label in trace)
+                    for trace in sector.closed_traces
+                )
             colors.append(
                 {
                     "kind": "lc-flow",
@@ -134,6 +154,7 @@ def restore_umami_on_the_fly_input(
     ]
     colors = []
     flows = {}
+    sectors = []
     for channel in document["channels"]:
         for entry in channel["processes"]:
             for member in entry["members"]:
@@ -154,9 +175,24 @@ def restore_umami_on_the_fly_input(
                 ):
                     raise ValueError("previous UMAMI OTF colour selector is invalid")
                 suffix = identifier.removeprefix("flow:")
+                # A lines-and-traces flow: the open-line word, then "|" and
+                # each closed trace (``flow:3,4|1,2``; ``flow:|1,2|3,4`` with
+                # no open line).
+                open_part, *trace_parts = suffix.split("|")
                 word = (
-                    [] if suffix == "singlet" else [int(v) for v in suffix.split(",")]
+                    []
+                    if open_part in ("singlet", "")
+                    else [int(v) for v in open_part.split(",")]
                 )
+                traces = [[int(v) for v in part.split(",")] for part in trace_parts]
+                if traces:
+                    sectors.append(
+                        {
+                            "kind": "lines-and-traces",
+                            "word_labels": list(word),
+                            "closed_traces": traces,
+                        }
+                    )
                 tags = document["color_flows"][member["color_flows"]]
                 if len(tags) != len(process.external_pdgs) or any(
                     len(pair) != 2 or any(not isinstance(v, int) or v < 0 for v in pair)
@@ -188,4 +224,5 @@ def restore_umami_on_the_fly_input(
             "extensions": {},
         },
         color_flows=flows,
+        color_sectors=(*process.color_sectors, *sectors),
     )

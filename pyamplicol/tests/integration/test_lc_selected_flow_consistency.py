@@ -1017,7 +1017,8 @@ def test_external_sm_fixed_width_multigluon_current_matches_builtin(
     tmp_path: Path,
     ufo_sm_recurrence_jit_o2_model: CompiledModel,
 ) -> None:
-    """Keep the proven AmpliCol transverse Yang--Mills convention."""
+    """The UFO sm and the built-in model give the same fixed-width
+    multi-gluon current (both lower the complete Yang--Mills vertex)."""
 
     if importlib.util.find_spec("pyamplicol._rusticol") is None:
         pytest.skip("the Rusticol extension has not been built")

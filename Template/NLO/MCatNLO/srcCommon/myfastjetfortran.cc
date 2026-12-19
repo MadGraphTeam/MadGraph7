@@ -34,7 +34,7 @@
 namespace fj = fastjet;//NAMESPACE_FJ
 using namespace std;
 bool _first_time = true;
-auto_ptr<fj::ClusterSequence> cs;
+unique_ptr<fj::ClusterSequence> cs;
 
 extern "C" {   
 

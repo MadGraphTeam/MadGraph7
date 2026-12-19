@@ -25,6 +25,7 @@ from pyamplicol.loops.v2.stability import (
     RESCUE_ROTATION,
     Rotation,
     StabilityChecks,
+    checked_floor_weight,
     default_rescue,
     relative_text,
 )
@@ -186,6 +187,19 @@ class VirtualStabilityChecks:
     ``VirtualStabilityChecks(1, True, rescaled=True)`` is the recommended
     configuration (``loops.v2.stability.RECOMMENDED_CHECKS``).
 
+    ``floor_weight`` weighs the first-order term of a loop-induced
+    estimate's rounding floor, w x 2^14 u (N S' + S N') (N the amplitude's
+    size, S the size of what cancelled, per side): w = 1 is the calibrated
+    coverage (every point the previous floor covered within ten times E,
+    fewer than 1 in 10^4 above E), w = 0 leaves the checks and the
+    second-order term (16 u)^2 S S'. None (the default) takes the process's
+    default by the highest-point loop it reduces
+    (``loops.v2.stability.default_floor_weight``): 2^14 floor units (w = 1)
+    up to pentagons, 2^8 for hexagons, 4 for heptagons and above, a typical
+    one-digit overestimate on strongly cancelling processes such as
+    g g > z z g g g. It changes no value and no other estimate; each
+    estimate reports the weight it used.
+
     ``cross_backend`` evaluates every point a
     second time on the other reduction backend (NinjaRS for a call reduced
     by TIRust, TIRust for one reduced by NinjaRS) and adds the deviation of
@@ -204,8 +218,13 @@ class VirtualStabilityChecks:
     reduction_direction: bool = False
     rescaled: bool = False
     cross_backend: bool = False
+    floor_weight: float | None = None
 
     def __post_init__(self) -> None:
+        if self.floor_weight is not None:
+            object.__setattr__(
+                self, "floor_weight", checked_floor_weight(self.floor_weight)
+            )
         given = self.rotations
         if isinstance(given, bool):
             raise TypeError("rotations take a count or rotation records")
@@ -246,6 +265,7 @@ class VirtualStabilityChecks:
             self.reduction_direction,
             self.rescaled,
             self.cross_backend,
+            self.floor_weight,
         )
 
 
@@ -312,6 +332,10 @@ class VirtualStabilityEstimate:
     with its reason (``cross-backend``: the other reduction backend failed
     or refused the point, ``VirtualStabilityChecks.cross_backend``); the
     estimate is then the other checks'.
+
+    ``floor_weight`` is the weight of the loop-induced floor's first-order
+    term this estimate was formed with (``VirtualStabilityChecks.
+    floor_weight``; None for an estimate without that floor).
     """
 
     relative: float
@@ -323,8 +347,13 @@ class VirtualStabilityEstimate:
     absolute: tuple[LaurentCoefficients, ...] | None = None
     magnitude: tuple[LaurentCoefficients, ...] | None = None
     not_run: tuple[tuple[str, str], ...] = ()
+    floor_weight: float | None = None
 
     def __post_init__(self) -> None:
+        if self.floor_weight is not None:
+            object.__setattr__(
+                self, "floor_weight", checked_floor_weight(self.floor_weight)
+            )
         for name in ("relative", "finite", "single_pole", "double_pole", "scale"):
             value = getattr(self, name)
             if value is None and name in ("single_pole", "double_pole", "scale"):
@@ -643,6 +672,8 @@ class VirtualRescueLevel:
     rotation_axis``), ``target`` with ``metric`` its
     ``required_precision_for_re`` / ``_im`` (one relative target here),
     and ``reduction`` the backend gammaloop has no counterpart for.
+    ``floor_weight`` is the level's weight of the loop-induced floor's
+    first-order term (``VirtualStabilityChecks.floor_weight``).
     """
 
     arithmetic: Literal["double", "double-double", "arbitrary"]
@@ -652,8 +683,13 @@ class VirtualRescueLevel:
     target: float = field(default_factory=_default_target)
     metric: Literal["relative", "finite", "scale"] = "relative"
     reduction: Literal["auto", "ninjars", "tirust"] = "auto"
+    floor_weight: float | None = None
 
     def __post_init__(self) -> None:
+        if self.floor_weight is not None:
+            object.__setattr__(
+                self, "floor_weight", checked_floor_weight(self.floor_weight)
+            )
         spec = VirtualArithmeticSpec(self.arithmetic, self.precision)
         # Arbitrary precision without digits: the default (500).
         object.__setattr__(self, "precision", spec.precision)
@@ -672,6 +708,7 @@ class VirtualRescueLevel:
             self.rotations,
             self.reduction_check != "none",
             rescaled=self.reduction_check == "rescaled",
+            floor_weight=self.floor_weight,
         )
         object.__setattr__(self, "rotations", checks.rotations)
         object.__setattr__(self, "target", float(target))
@@ -684,6 +721,7 @@ class VirtualRescueLevel:
             self.rotations,
             self.reduction_check != "none",
             rescaled=self.reduction_check == "rescaled",
+            floor_weight=self.floor_weight,
         )
 
     @property
@@ -767,6 +805,30 @@ class VirtualRescuePolicy:
                 "only the last rescue level may run without a stability check"
             )
         object.__setattr__(self, "levels", levels)
+
+    def without_floor_weight(self) -> VirtualRescuePolicy:
+        """This policy with no level naming a floor weight: what it is
+        apart from its weights (``rescue.default_stack`` chooses the ladder
+        on it)."""
+
+        return VirtualRescuePolicy(
+            tuple(replace(level, floor_weight=None) for level in self.levels)
+        )
+
+    def with_floor_weight(self, weight: float | None) -> VirtualRescuePolicy:
+        """This policy with the floor weight ``weight`` on every level that
+        sets none (``VirtualRescueLevel.floor_weight``; None: unchanged)."""
+
+        if weight is None:
+            return self
+        return VirtualRescuePolicy(
+            tuple(
+                level
+                if level.floor_weight is not None
+                else replace(level, floor_weight=weight)
+                for level in self.levels
+            )
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -997,6 +1059,43 @@ def rescue_text(rescue: VirtualLaneRescue, added: bool) -> str:
     )
 
 
+# The prefix of the precision of a lane the reduction backend rescued within
+# its own reduction (NinjaRS's cancellation rescue) in the merged per-carrier
+# counts of a point (``plan_export.point_rescued``), and the key of the
+# largest relative error estimate of those re-reductions (merged by maximum,
+# ``plan_export.merged_rescue``); ``VirtualReductionRescue.of`` reads both,
+# ``VirtualLaneRescue.of`` neither.
+LOCAL = "reduction:"
+LOCAL_ESTIMATE = "reduction-estimate"
+# The prefix of the reason a point's lane was served without accuracy
+# evidence (``PointResult::uncertified``: a lane below the resolution of its
+# own terms, a lane outside NinjaRS's rescue domain without refined
+# kinematics) in the same merged counts: the point's accuracy is not
+# established (``uncertified_reasons``); neither rescue record reads it.
+UNCERTIFIED = "uncertified:"
+
+
+def uncertified_detail(reasons: Sequence[str]) -> str:
+    """The detail clause of a point served with lanes without accuracy
+    evidence (``uncertified_reasons``); empty without one. Every route that
+    builds a lane diagnostic from the native records appends it."""
+
+    return "; accuracy not established: " + "; ".join(reasons) if reasons else ""
+
+
+def uncertified_reasons(counts: Iterable[tuple[str, object]] | None) -> tuple[str, ...]:
+    """The reasons, sorted, why lanes of a point were served without
+    accuracy evidence (its merged counts, ``plan_export.point_rescued``)."""
+
+    return tuple(
+        sorted(
+            str(key)[len(UNCERTIFIED) :]
+            for key, _count in counts or ()
+            if str(key).startswith(UNCERTIFIED)
+        )
+    )
+
+
 # The prefix of a term-scale moment's carrier in the merged per-carrier
 # counts of a point (``plan_export.point_rescued``; ``VirtualLaneRescue.of``).
 MOMENTS = "moments:"
@@ -1004,8 +1103,8 @@ MOMENTS = "moments:"
 
 @dataclass(frozen=True, slots=True)
 class VirtualLaneRescue:
-    """The lane rescue of one point (docs/user/python-api.md, "Lane
-    rescue of refused reduction lanes"): reduction lanes (one family's
+    """The lane rescue of one point (docs/user/one-loop-stability.md,
+    "Lane rescue"): reduction lanes (one family's
     integrals in one Laurent column) that the backend refused in the
     evaluation's carrier and whose REDUCTION alone was redone in a higher
     carrier, from the same coefficients lifted exactly, the result rounded
@@ -1050,8 +1149,9 @@ class VirtualLaneRescue:
         (``plan_export.point_rescued``: a moment's carrier prefixed
         ``"moments:"``)."""
 
-        lanes = [(c, n) for c, n in counts if not c.startswith(MOMENTS)]
-        moments = [(c[len(MOMENTS) :], n) for c, n in counts if c.startswith(MOMENTS)]
+        kept = [(c, n) for c, n in counts if not _reduction_entry(c)]
+        lanes = [(c, n) for c, n in kept if not c.startswith(MOMENTS)]
+        moments = [(c[len(MOMENTS) :], n) for c, n in kept if c.startswith(MOMENTS)]
         return cls(tuple(lanes), tuple(moments))
 
     @property
@@ -1069,6 +1169,103 @@ class VirtualLaneRescue:
             if any(c == "arbitrary" for c, _ in (*self.lanes, *self.moments))
             else ("double-double")
         )
+
+
+def _reduction_entry(key: str) -> bool:
+    """Whether a merged count's key is the reduction's own rescue's
+    (``LOCAL``, ``LOCAL_ESTIMATE``), not pyAmpliCol's lane rescue's."""
+
+    return key.startswith((LOCAL, UNCERTIFIED)) or key == LOCAL_ESTIMATE
+
+
+def served_by_lane_rescue(counts: Iterable[tuple[str, object]] | None) -> bool:
+    """Whether a point's merged counts (``plan_export.point_rescued``)
+    include a lane or moment pyAmpliCol's lane rescue served (the reduction
+    backend's own rescue does not count: its lanes were never refused)."""
+
+    return any(not _reduction_entry(str(key)) for key, _count in counts or ())
+
+
+@dataclass(frozen=True, slots=True)
+class VirtualReductionRescue:
+    """The reduction backend's own rescue of one point (docs/development/
+    one-loop-internals.md, "NinjaRS's cancellation rescue"): reduction lanes whose
+    binary64 reduction cancelled beyond the call's lane target and that
+    NinjaRS re-reduced in a higher precision within its own reduction, in
+    the checked mode, and served. ``lanes`` gives per precision
+    (``"double-double"``) the lanes it served, counted over the point's
+    evaluations (the reference and its rotated evaluations); ``estimate`` the
+    largest relative error estimate of those re-reductions (NinjaRS's own,
+    each at most the lane target), None when not recorded. These lanes were
+    never refused: pyAmpliCol's lane rescue (``VirtualLaneRescue``) is
+    another record."""
+
+    lanes: tuple[tuple[str, int], ...]
+    estimate: float | None = None
+
+    def __post_init__(self) -> None:
+        found = tuple(
+            (str(precision), int(count))
+            for precision, count in cast(Iterable[tuple[str, int]], self.lanes)
+        )
+        if not found or any(
+            precision not in {"double-double", "arbitrary"} or count < 1
+            for precision, count in found
+        ):
+            raise ValueError(
+                "a reduction rescue names double-double or arbitrary with at "
+                "least one lane each"
+            )
+        object.__setattr__(self, "lanes", found)
+        if self.estimate is not None:
+            _nonnegative(self.estimate, "estimate")
+
+    @classmethod
+    def of(
+        cls, counts: Iterable[tuple[str, object]] | None
+    ) -> VirtualReductionRescue | None:
+        """The record of a point's merged counts (``LOCAL`` entries and
+        the ``LOCAL_ESTIMATE``), None without a lane."""
+
+        entries = tuple(counts or ())
+        lanes = tuple(
+            (str(key)[len(LOCAL) :], int(cast(int, count)))
+            for key, count in entries
+            if str(key).startswith(LOCAL)
+        )
+        if not lanes:
+            return None
+        estimates = [
+            float(cast(float, count)) for key, count in entries if key == LOCAL_ESTIMATE
+        ]
+        return cls(lanes, max(estimates) if estimates else None)
+
+    @property
+    def count(self) -> int:
+        """The re-reduced lanes over every precision."""
+
+        return sum(count for _precision, count in self.lanes)
+
+    @property
+    def precision(self) -> str:
+        """The highest precision of a re-reduction."""
+
+        return (
+            "arbitrary"
+            if any(p == "arbitrary" for p, _ in self.lanes)
+            else "double-double"
+        )
+
+
+def reduction_rescue_text(rescue: VirtualReductionRescue) -> str:
+    """A lane diagnostic's text of the reduction's own rescue (the
+    "detail" column): "reduction's own rescue: N lanes in <precision>"."""
+
+    parts = [
+        f"{count} lane{'' if count == 1 else 's'} in {precision}"
+        for precision, count in rescue.lanes
+    ]
+    return "reduction's own rescue: " + ", ".join(parts)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1121,6 +1318,26 @@ class VirtualLaneDiagnostic:
     # lanes the backend refused in this carrier and a higher carrier served;
     # None when no lane was rescued.
     lane_rescue: VirtualLaneRescue | None = None
+    # The reduction backend's own rescue of the point
+    # (``VirtualReductionRescue``: NinjaRS's cancellation rescue in the
+    # checked mode); None when it re-reduced no lane.
+    reduction_rescue: VirtualReductionRescue | None = None
+    # Why lanes of the point were served without accuracy evidence
+    # (``uncertified_reasons``: a lane below the resolution of its own terms,
+    # no symmetry proof; a lane outside NinjaRS's rescue domain without
+    # refined kinematics): the value is returned, its accuracy is not
+    # established (``accuracy_established`` False, the reasons in ``detail``)
+    # whatever the point's stability estimate says. Empty otherwise.
+    uncertified: tuple[str, ...] = ()
+    # The shell-consistency screen's measure of the point (``pyamplicol.
+    # kinematics``, "the shell screen"; checked mode only): per external leg,
+    # in the caller's leg order, the relative shell defect of the evaluated
+    # momenta (after the kinematics improvement) against the squared mass
+    # the call's executor binds, |p^2 - m^2| / m^2 (massless |p^2| /
+    # (E^2 + |p|^2)); a leg beyond the screen's allowance marks the point
+    # (its value served, an ``uncertified`` reason; never a failure). None
+    # in the unchecked mode and from a runtime that records none.
+    mass_shell: tuple[float, ...] | None = None
 
     def __post_init__(self) -> None:
         if self.status not in {
@@ -1166,6 +1383,22 @@ class VirtualLaneDiagnostic:
             _nonnegative(self.finiteness, "finiteness")
             if not self.has_value:
                 raise ValueError("failed lanes carry no finiteness ratio")
+        if self.reduction_rescue is not None and not isinstance(
+            self.reduction_rescue, VirtualReductionRescue
+        ):
+            raise TypeError(
+                "a lane's reduction rescue is a VirtualReductionRescue record"
+            )
+        object.__setattr__(self, "uncertified", tuple(str(r) for r in self.uncertified))
+        if self.mass_shell is not None:
+            shell = tuple(float(value) for value in self.mass_shell)
+            if any(value < 0.0 for value in shell):
+                raise ValueError("mass-shell defects are nonnegative")
+            object.__setattr__(self, "mass_shell", shell)
+        if self.uncertified and self.accuracy_established:
+            raise ValueError(
+                "a lane served without accuracy evidence cannot establish accuracy"
+            )
 
     @property
     def valid(self) -> bool:

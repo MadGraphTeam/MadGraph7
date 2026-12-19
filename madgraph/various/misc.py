@@ -734,8 +734,7 @@ def compile(arg=[], cwd=None, mode='fortran', job_specs = True, nb_core=1 ,**opt
         error_text += 'The compilation fails with the following output message:\n'
         error_text += '    '+out.replace('\n','\n    ')+'\n'
         error_text += 'Please try to fix this compilations issue and retry.\n'
-        error_text += 'Help might be found at https://answers.launchpad.net/mg5amcnlo.\n'
-        error_text += 'If you think that this is a bug, you can report this at https://bugs.launchpad.net/mg5amcnlo'
+        error_text += 'For help, or if you think that this is a bug, open an issue at https://github.com/MadGraphTeam/MadGraph7/issues'
         raise MadGraph5Error(error_text)
     return p.returncode
 
@@ -1785,10 +1784,9 @@ class open_file(object):
                     cls.eps_viewer = configuration[key]
                 if sys.platform == 'darwin':
                     import platform
-                    ver, _, _ =  platform.mac_ver()
-                    # open does not support eps anymore since 13.0
-                    # pass by a converter first
-                    if int(ver.split('.')[0]) > 12: 
+                    # open does not support eps since macOS 13 (Darwin 22), convert first.
+                    # mac_ver() can be empty, uname release always set.
+                    if int(platform.release().split('.')[0]) >= 22:
                         if which('pstopdf'):
                             cls.eps_viewer = 'pstopdf'
                         elif  which('ps2pdf'):
@@ -3087,7 +3085,7 @@ class EasterEgg(object):
             return ""
         
         text= """
-*                CONTRIBUTOR OF THE DAY:                    *
+*                CONTRIBUTOR OF THE DAY:                   *
 """
         for author, year in to_add:
             one = "*  - %s (first contribution in %s)" % (author, year) 

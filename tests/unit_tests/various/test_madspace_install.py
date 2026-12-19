@@ -152,8 +152,8 @@ class TestResolveGpuArch(unittest.TestCase):
                          install.DEFAULT_HIP_ARCH)
 
 
-class TestMainSourceBuildCommand(unittest.TestCase):
-    """main() must pass the resolved options on to the pip/CMake command."""
+class StubbedMainTestCase(unittest.TestCase):
+    """main() with pip, cmake and the prompts stubbed out."""
 
     def setUp(self):
         self.tmpdir = tempfile.mkdtemp(prefix='mg7_madspace_install_')
@@ -162,6 +162,7 @@ class TestMainSourceBuildCommand(unittest.TestCase):
         (self.install_dir / 'madspace').mkdir(parents=True)  # "previous install"
         self.build_dir.mkdir()
         self.commands = []
+        self.envs = []
         # the settings are read and written for real: whether they survive a
         # --clean is part of what is under test
         patches = [
@@ -176,12 +177,12 @@ class TestMainSourceBuildCommand(unittest.TestCase):
                               side_effect=lambda system=False: {}),
             mock.patch.object(install, 'set_build_parallelism',
                               side_effect=lambda env, jobs: env),
-            mock.patch.object(install, 'run',
-                              side_effect=lambda cmd, env=None:
-                              self.commands.append(cmd)),
+            mock.patch.object(install, 'run', side_effect=self.record_run),
             mock.patch.object(install, 'ask_string',
                               side_effect=AssertionError('prompted')),
             mock.patch.object(install, 'ask_compile_options',
+                              side_effect=AssertionError('prompted')),
+            mock.patch.object(install, 'ask_yes_no',
                               side_effect=AssertionError('prompted')),
             mock.patch.object(install, '_NONINTERACTIVE', False),
             mock.patch.object(install, 'ensure_pip'),
@@ -193,6 +194,10 @@ class TestMainSourceBuildCommand(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
+    def record_run(self, cmd, env=None):
+        self.commands.append(cmd)
+        self.envs.append(env)
+
     def main(self, saved, *argv):
         if saved:
             install.save_settings(saved)
@@ -201,6 +206,10 @@ class TestMainSourceBuildCommand(unittest.TestCase):
             install.main(list(argv))
         self.assertEqual(len(self.commands), 1)
         return self.commands[0], install.load_settings(), out.getvalue()
+
+
+class TestMainSourceBuildCommand(StubbedMainTestCase):
+    """main() must pass the resolved options on to the pip/CMake command."""
 
     def test_yes_cuda_flags_reach_cmake(self):
         cmd, written, _ = self.main(CPU_SAVED, '--source', '--yes', '--cuda',
@@ -286,6 +295,99 @@ class TestMainSourceBuildCommand(unittest.TestCase):
                                 '--cuda-arch', '80')
         self.assertNotIn('-Ccmake.define.ENABLE_CUDA=ON', cmd)
         self.assertIn('--cuda-arch has no effect', out)
+
+
+
+class TestNvcomp(StubbedMainTestCase):
+    """--nvcomp installs nvCOMP from PyPI unless nvcomp_ROOT is set, and fails
+    when CMake does not pick it up instead of silently gzipping on the CPU."""
+
+    def setUp(self):
+        super().setUp()
+        self.cmake_finds_nvcomp(True)
+        self.set_env({})
+        for patch in (
+            mock.patch.object(install.platform, 'system', return_value='Linux'),
+            mock.patch.object(install, 'find_nvcc', return_value='/cuda/bin/nvcc'),
+            mock.patch.object(install, 'cuda_major', return_value=13),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def set_env(self, env):
+        patch = mock.patch.object(install, 'install_build_deps',
+                                  side_effect=lambda system=False: dict(env))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def cmake_finds_nvcomp(self, found):
+        nvcomp_dir = '/x/lib64/cmake/nvcomp' if found else 'nvcomp_DIR-NOTFOUND'
+        (self.build_dir / 'CMakeCache.txt').write_text(
+            'CMAKE_BUILD_TYPE:STRING=Release\nnvcomp_DIR:PATH=%s\n' % nvcomp_dir)
+
+    def run_main(self, saved, *argv):
+        if saved:
+            install.save_settings(saved)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            install.main(list(argv))
+        return install.load_settings(), out.getvalue()
+
+    def test_installs_the_package_of_the_nvcc_cuda_major(self):
+        written, _ = self.run_main({}, '--source', '--yes', '--cuda', '--nvcomp')
+        pip_cmd, build_cmd = self.commands
+        self.assertIn('nvidia-libnvcomp-cu13>=5,<7', pip_cmd)
+        self.assertIn('--target=%s' % self.install_dir, pip_cmd)
+        self.assertEqual(self.envs[1]['nvcomp_ROOT'],
+                         str(self.install_dir / 'nvidia' / 'libnvcomp'))
+        self.assertIn('-Ccmake.define.ENABLE_CUDA=ON', build_cmd)
+        self.assertTrue(written['nvcomp'])
+
+    def test_nvcomp_root_set_by_the_user_is_used_as_is(self):
+        self.set_env({'nvcomp_ROOT': '/opt/nvcomp'})
+        self.run_main({}, '--source', '--yes', '--cuda', '--nvcomp')
+        self.assertEqual(len(self.commands), 1)
+        self.assertEqual(self.envs[0]['nvcomp_ROOT'], '/opt/nvcomp')
+
+    def test_yes_reuses_the_saved_choice(self):
+        self.run_main(dict(GPU_SAVED, nvcomp=True), '--source', '--yes')
+        self.assertIn('nvidia-libnvcomp-cu13>=5,<7', self.commands[0])
+        self.commands.clear()
+        self.run_main(None, '--source', '--yes', '--no-nvcomp')
+        self.assertEqual(len(self.commands), 1)
+        self.assertFalse(install.load_settings()['nvcomp'])
+
+    def test_without_cuda_warns_and_skips(self):
+        written, out = self.run_main({}, '--source', '--yes', '--nvcomp')
+        self.assertEqual(len(self.commands), 1)
+        self.assertIn('--nvcomp has no effect', out)
+        self.assertFalse(written['nvcomp'])
+
+    def test_unsupported_cuda_major_stops(self):
+        with mock.patch.object(install, 'cuda_major', return_value=11), \
+                self.assertRaises(SystemExit):
+            self.run_main({}, '--source', '--yes', '--cuda', '--nvcomp')
+        self.assertEqual(self.commands, [])
+
+    def test_cmake_not_finding_nvcomp_fails_but_keeps_the_settings(self):
+        self.cmake_finds_nvcomp(False)
+        with self.assertRaises(SystemExit):
+            self.run_main({}, '--source', '--yes', '--cuda', '--nvcomp')
+        self.assertTrue(install.load_settings()['nvcomp'])
+
+    def test_menu_cuda_build_asks(self):
+        with mock.patch.object(install, 'ask_compile_options',
+                               return_value={'cuda': True, 'hip': False}), \
+                mock.patch.object(install, 'ask_string', return_value='80'), \
+                mock.patch.object(install, 'ask_yes_no', return_value=True) as ask:
+            self.run_main({}, '--source')
+        ask.assert_called_once()
+        self.assertIn('nvidia-libnvcomp-cu13>=5,<7', self.commands[0])
+
+    def test_flag_driven_cuda_build_does_not_ask(self):
+        # flags describe the whole build: an omitted --nvcomp means off
+        written, _ = self.run_main({}, '--source', '--cuda', '--cuda-arch', '80')
+        self.assertEqual(len(self.commands), 1)
+        self.assertFalse(written['nvcomp'])
 
 
 class TestEnsurePip(unittest.TestCase):

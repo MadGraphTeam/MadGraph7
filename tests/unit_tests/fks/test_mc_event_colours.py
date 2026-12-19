@@ -68,7 +68,8 @@ class TestMCEventColours(unittest.TestCase):
                         ('fks_singular.f', 'sum_identical_contributions'),
                         ('fks_singular.f', 'born_spread_sv_type'),
                         ('fks_singular.f', 'pdg_equal'),
-                        ('fks_singular.f', 'momenta_equal')]
+                        ('fks_singular.f', 'momenta_equal'),
+                        ('fks_singular.f', 'momentum_component_equal')]
             (work / 'colours.f').write_text('\n'.join(
                 fortran_routine(TEMPLATE / filename, name) for filename, name in routines))
             executable = work / 'check_colours'
