@@ -148,8 +148,8 @@ $ion_pdf
                     ! 1 anchored to the positive native MC and at most
                     ! deltar_ratio times the real emission (default),
                     ! 0 guided by the real emission (earlier mode 3),
-                    ! 2 the anchor of 1 without that upper bound
-                    ! (diagnostics only)
+                    ! 2 the anchor of 1 without that upper bound.
+                    ! The Delta-r benchmark uses 2 with deltar_screen = 1.
  %(deltar_sudakov_remnant)s = deltar_sudakov_remnant ! mode 3 only: True
                     ! (default) also multiplies the explicit real
                     ! complement by the first-emission survival above

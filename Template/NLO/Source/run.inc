@@ -131,7 +131,8 @@ c Running alpha_s(q) in the first-emission law.
 c First-emission kernel: 1 (default) anchored to the positive native
 c MC and bounded above by deltar_ratio times the real emission, 0
 c guided by the real emission within deltar_ratio (earlier mode 3),
-c 2 the anchor of 1 without the upper bound (diagnostics only).
+c 2 the anchor of 1 without the upper bound.
+c The Delta-r benchmark uses 2 with deltar_screen = 1.
       integer                 deltar_kernel
       common /c_deltar_kernel/ deltar_kernel
 c .true. (default): also multiply the explicit real complement by the

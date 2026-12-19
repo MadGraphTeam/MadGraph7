@@ -6536,8 +6536,9 @@ class RunCardNLO(RunCard):
                                'deltar_ratio times the real emission, 0 '
                                'guided by the real emission within '
                                'deltar_ratio (the earlier mode 3), 2 the '
-                               'anchor of 1 without the upper bound '
-                               '(diagnostics only)')
+                               'anchor of 1 without the upper bound. '
+                               'The Delta-r benchmark uses 2 with '
+                               'deltar_screen = 1.')
         self.add_param('deltar_sudakov_remnant', True,
                        comment='MC@NLO-Delta-r mode 3: True (default) also '
                                'multiplies the explicit real-emission '
