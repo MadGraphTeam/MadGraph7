@@ -397,10 +397,10 @@ c PineAPPL needs the coupling orders before the analysis books its grids.
          endif
          call initplot
 c A fixed-order cohort batches the real matrix elements of vector_size
-c draws (fo_real_prefetch_hook); runs without offloaded reals keep the
-c one-draw loop.
+c draws (fo_real_prefetch_hook), in the real-channel jobs too; runs
+c without offloaded reals keep the one-draw loop.
          fo_mode=0
-         if (fo_vector_size.gt.1.and.real_channel_type.eq.0.and.
+         if (fo_vector_size.gt.1.and.
      $        abrv(1:4).ne.'born'.and.abrv(1:4).ne.'bovi'.and.
      $        abrv(1:4).ne.'bosk'.and.abrv(1:2).ne.'vi')
      $        fo_mode=mg7_fo_real_prefetch_mode()
@@ -647,7 +647,8 @@ c      wgt_me_real=0d0
 c The finite hard remainder has its own real-diagram phase space and
 c sums only the FKS sectors owned by this subprocess and real ME.
          nbody=.false.
-         call compute_hard_real_channels(nndim,iconfig,x,p,vegas_wgt)
+         call compute_hard_real_channels(nndim,iconfig,x,p,vegas_wgt,
+     $        .false.)
          goto 12
       endif
       nFKS_sector=ini_fin_fks(ichan)
@@ -1450,7 +1451,9 @@ c of evaluating them. This repeats the selection of sigint (sum is always
 c false there): a request it misses is evaluated by sigint as before, one
 c it adds is wasted. The MadMatrix bridge counts both. The Born phase
 c space of sigint is not repeated: the real phase space builds the same
-c Born point when it has none.
+c Born point when it has none. A real-channel job (real_channel_type 1)
+c has no FKS-sector pick: its prefetch pass is compute_hard_real_channels
+c in record mode.
       use fks_phase_space, only: fks_phase_space_point
       use mint_module
       implicit none
@@ -1476,6 +1479,17 @@ c Born point when it has none.
      $     physical_fks_members
       integer ini_fin_fks(maxchannels)
       common/fks_channels/ini_fin_fks
+      integer nndim
+      common/tosigint/nndim
+      integer real_channel_type
+      common /c_real_channel_type/ real_channel_type
+      if (real_channel_type.eq.1) then
+         if (.not.collect) return
+         call update_vegas_x(xx,x)
+         call compute_hard_real_channels(nndim,iconfig,x,p,vegas_wgt,
+     $        .true.)
+         return
+      endif
       call fo_setup_fks_maps()
       nFKS_sector=ini_fin_fks(ichan)
       grouped=HAS_PHYSICAL_FKS_CLASSES
@@ -2010,10 +2024,17 @@ c Keep the calling convention of the MC wrapper, which selects a Born flow.
      $     ,maxflow,valid_dipole)
       end
 
-      subroutine compute_hard_real_channels(ndim,id,x,p,vegas_wgt)
+      subroutine compute_hard_real_channels(ndim,id,x,p,vegas_wgt,
+     $     record)
 c Finite real remainder of MadFKS (6.28). The full real phase space is
 c partitioned by real diagram squares. The FKS sum is local to this
 c Born subprocess: the same real process can belong to several Borns.
+c With record, this is the prefetch pass of a fixed-order cohort
+c (fo_prefetch_draw): the MadMatrix bridge records the real requests
+c and returns zero, the partition is then uniform, and nothing is
+c added. It makes every request sigint makes, at the same momenta and
+c couplings; the sector requests of a draw whose fraction is zero in
+c sigint stay unused.
       use fks_phase_space, only: generate_momenta_real_channels
       use fks_phase_space_data, only: xi_i_fks_ev,y_ij_fks_ev,
      $     p_i_fks_ev,p_i_fks_cnt,sqrtshat,shat
@@ -2035,7 +2056,7 @@ c Born subprocess: the same real process can belong to several Borns.
       double precision rwgt,real_channel_invariant,fks_Sij,raw_split(amp_split_size)
       double precision vi,vj
       integer ids(nexternal),ids_me(nexternal)
-      logical passcuts
+      logical passcuts,record
       external real_channel_invariant,fks_Sij,passcuts
       integer i_fks,j_fks
       common /fks_indices/ i_fks,j_fks
@@ -2048,7 +2069,7 @@ c Born subprocess: the same real process can belong to several Borns.
       common /numberofparticles/ fkssymmetryfactor,fkssymmetryfactorBorn,
      $                 fkssymmetryfactorDeg,ngluons,nquarks,nphotons
 
-      call initialize_weight_analysis
+      if (.not.record) call initialize_weight_analysis
       ime=real_channel_me(id)
       iflav=REAL_FLAVOR_INDEX_D(real_channel_fks(id))
       call update_fks_dir_FO(real_channel_fks(id))
@@ -2057,7 +2078,7 @@ c Born subprocess: the same real process can belong to several Borns.
       if (jac.le.0d0.or.p(0,1).le.0d0) return
       call set_cms_stuff(-100)
       if (.not.passcuts(p,rwgt)) return
-      pass_cuts_check=.true.
+      if (.not.record) pass_cuts_check=.true.
 c Exact soft/collinear endpoints have zero measure. Avoid evaluating
 c a divergent raw matrix element there, including singular pairs owned
 c by a different Born subprocess.
@@ -2097,6 +2118,15 @@ c partition also covers nonzero interference with vanishing weights.
       do sector=1,FKS_INTEGRATED
          if (real_sector_me(sector).ne.ime) cycle
          if (REAL_FLAVOR_INDEX_D(sector).ne.iflav) cycle
+c In the prefetch pass only a sector whose me_frame differs from the
+c last evaluated one can make a request: skip the others before their
+c setup, which costs more than the batched matrix element. The mask
+c depends on the sector alone, and ids_me changes only with a request,
+c as in sigint.
+         if (record) then
+            call get_frame_mask_real(sector,ids)
+            if (all(ids.eq.ids_me)) cycle
+         endif
          call update_fks_dir_FO(sector)
          xi_i_fks_ev=2d0*p(0,i_fks)/sqrtshat
          vi=sqrt(sum(p(1:3,i_fks)**2))
@@ -2121,6 +2151,7 @@ c Born channels. Without me_frame all the masks agree: no extra call.
             raw_split(1:amp_split_size)=amp_split(1:amp_split_size)
             ids_me=ids
          endif
+         if (record) cycle
          do iamp=1,amp_split_size
             if (raw_split(iamp).eq.0d0) cycle
             call amp_split_pos_to_orders(iamp,orders)

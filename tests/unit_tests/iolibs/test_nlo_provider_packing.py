@@ -69,6 +69,21 @@ int mg7_nlo_real_evaluate_ew(void *ctx, int row, size_t n, const double *p,
     }
     return 0;
 }
+/* Real ME 1 has three diagrams; weight d of an event is 1000*lane + d. */
+static int diagram_calls = 0;
+int diagram_call_count(void) { return diagram_calls; }
+int mg7_nlo_real_diagram_count(void *ctx, int id) { return id == 1 ? 3 : 0; }
+int mg7_nlo_real_evaluate_ew_diagrams(void *ctx, int row, size_t n, const double *p,
+    const double *g, double e, const int32_t *f, double *res, double *w) {
+    if (!w) abort();
+    ++diagram_calls;
+    --calls;
+    if (mg7_nlo_real_evaluate_ew(ctx, row, n, p, g, e, f, res)) abort();
+    for (size_t i = 0; i < n; ++i)
+        for (int d = 0; d < 3; ++d)
+            w[d*n+i] = 1000*g[i] + d;
+    return 0;
+}
 """)
             (root/'probe.f90').write_text(probe + """
 subroutine amp_split_pos_to_orders(position, orders)
@@ -248,3 +263,139 @@ end program
 """, scalar_me2=False)
         self.assertIn('MG7 FO real prefetch: mode=2, requests=4, batches=2, hits=3, '
                       'misses=1, unused=1, failed=0', out)
+
+    def test_fixed_order_prefetch_diagram_weights(self):
+        """Real-channel requests also return the diagram weights: they are
+        batched apart from the plain requests, each lane gets the bits of its
+        width-1 result, and a caller with too few slots keeps Fortran."""
+        out = self.run_probe("""
+program probe
+  use iso_c_binding
+  implicit none
+  integer :: i,j,k
+  real(8) :: p(0:3,2,3), g(3), amp(4), wgt, w(4), single(3), single_amp(4,3)
+  real(8) :: single_w(4,3), plain
+  logical :: ok
+  complex(8) :: gal(2)
+  common /weak/ gal
+  integer, external :: mg7_fo_real_prefetch_mode
+  interface
+    integer(c_int) function calls() bind(C,name='call_count')
+      import c_int
+    end function
+    integer(c_int) function diagram_calls() bind(C,name='diagram_call_count')
+      import c_int
+    end function
+  end interface
+  gal=(2d0,0d0)
+  do i=1,3
+    g(i)=i
+    do j=0,3
+      do k=1,2
+        p(j,k,i)=100*i+10*j+k-1
+      enddo
+    enddo
+  enddo
+  if (mg7_fo_real_prefetch_mode()/=2) stop 1
+  ! Width 1: rows 7 and 8 (two flavours of real ME 1).
+  do i=1,2
+    w=-1d0
+    call mg7_nlo_real_try_diagrams(p(:,:,i),single_amp(:,i),single(i),6+i,1+i,g(i),w,4,ok)
+    if (.not.ok) stop 2
+    if (any(w/=[1000d0*i,1000d0*i+1,1000d0*i+2,0d0])) stop 3
+    single_w(:,i)=w
+  enddo
+  call mg7_nlo_real_try(p(:,:,1),amp,plain,7,2,g(1),ok)
+  if (diagram_calls()/=2.or.calls()/=1) stop 4
+  ! Real ME 2 (row 9) has no library: Fortran, even for diagram weights.
+  call mg7_nlo_real_try_diagrams(p(:,:,3),amp,wgt,9,1,g(3),w,4,ok)
+  if (ok.or.any(w/=0d0)) stop 5
+  ! A cohort: lane 1 asks for the plain and the diagram result of one
+  ! point, lane 2 for a diagram result.
+  call mg7_fo_real_prefetch_begin()
+  call mg7_fo_real_prefetch_record(1)
+  w=-1d0
+  call mg7_nlo_real_try_diagrams(p(:,:,1),amp,wgt,7,2,g(1),w,4,ok)
+  if (.not.ok.or.wgt/=0d0.or.any(w/=0d0)) stop 6
+  call mg7_nlo_real_try(p(:,:,1),amp,wgt,7,2,g(1),ok)
+  call mg7_fo_real_prefetch_record(2)
+  call mg7_nlo_real_try_diagrams(p(:,:,2),amp,wgt,8,3,g(2),w,4,ok)
+  call mg7_fo_real_prefetch_record(0)
+  ! One call for the two diagram requests, one for the plain one.
+  call mg7_fo_real_prefetch_dispatch()
+  if (diagram_calls()/=3.or.calls()/=2) stop 7
+  call mg7_fo_real_prefetch_consume(2)
+  w=-1d0
+  call mg7_nlo_real_try_diagrams(p(:,:,2),amp,wgt,8,3,g(2),w,4,ok)
+  if (.not.ok.or.wgt/=single(2).or.any(amp/=single_amp(:,2))) stop 8
+  if (any(w/=single_w(:,2))) stop 9
+  call mg7_fo_real_prefetch_consume(1)
+  call mg7_nlo_real_try(p(:,:,1),amp,wgt,7,2,g(1),ok)
+  if (.not.ok.or.wgt/=plain) stop 10
+  w=-1d0
+  call mg7_nlo_real_try_diagrams(p(:,:,1),amp,wgt,7,2,g(1),w,4,ok)
+  if (.not.ok.or.wgt/=single(1).or.any(w/=single_w(:,1))) stop 11
+  if (diagram_calls()/=3.or.calls()/=2) stop 12
+  call mg7_fo_real_prefetch_consume(0)
+  call mg7_fo_real_prefetch_report()
+end program
+""", scalar_me2=False)
+        self.assertIn('MG7 FO real prefetch: mode=2, requests=3, batches=2, hits=3, '
+                      'misses=0, unused=0, failed=0', out)
+
+    def test_diagram_refusal_keeps_fortran_for_diagram_requests(self):
+        """A real ME whose weights do not fit (or that the library cannot
+        give) keeps Fortran for its diagram requests from its first one on,
+        in and out of a cohort; its plain requests stay offloaded."""
+        out = self.run_probe("""
+program probe
+  use iso_c_binding
+  implicit none
+  integer :: j,k
+  real(8) :: p(0:3,2), amp(4), wgt, w(2)
+  logical :: ok
+  complex(8) :: gal(2)
+  common /weak/ gal
+  integer, external :: mg7_fo_real_prefetch_mode
+  interface
+    integer(c_int) function calls() bind(C,name='call_count')
+      import c_int
+    end function
+    integer(c_int) function diagram_calls() bind(C,name='diagram_call_count')
+      import c_int
+    end function
+  end interface
+  gal=(2d0,0d0)
+  do j=0,3
+    do k=1,2
+      p(j,k)=100+10*j+k-1
+    enddo
+  enddo
+  if (mg7_fo_real_prefetch_mode()/=2) stop 1
+  ! Real ME 1 has three diagrams, the caller two slots.
+  call mg7_nlo_real_try_diagrams(p,amp,wgt,7,2,1d0,w,2,ok)
+  if (ok.or.any(w/=0d0)) stop 2
+  call mg7_nlo_real_try_diagrams(p,amp,wgt,7,2,1d0,w,2,ok)
+  if (ok) stop 3
+  call mg7_nlo_real_try(p,amp,wgt,7,2,1d0,ok)
+  if (.not.ok) stop 4
+  ! In a cohort the diagram request is not recorded: zero in the prefetch
+  ! pass, Fortran in the integrand.
+  call mg7_fo_real_prefetch_begin()
+  call mg7_fo_real_prefetch_record(1)
+  call mg7_nlo_real_try_diagrams(p,amp,wgt,7,2,1d0,w,2,ok)
+  if (.not.ok.or.wgt/=0d0) stop 5
+  call mg7_fo_real_prefetch_record(0)
+  call mg7_fo_real_prefetch_dispatch()
+  call mg7_fo_real_prefetch_consume(1)
+  call mg7_nlo_real_try_diagrams(p,amp,wgt,7,2,1d0,w,2,ok)
+  if (ok) stop 6
+  call mg7_fo_real_prefetch_consume(0)
+  if (diagram_calls()/=0.or.calls()/=1) stop 7
+  call mg7_fo_real_prefetch_report()
+end program
+""")
+        self.assertEqual(out.count('diagram weights from the Fortran matrix element'), 1, out)
+        self.assertIn('MG7 FO real prefetch: mode=2, requests=0, batches=0, hits=0, '
+                      'misses=0, unused=0, failed=0', out)
+

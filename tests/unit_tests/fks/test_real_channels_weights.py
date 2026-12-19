@@ -82,8 +82,8 @@ common /c_get_real_diagram_weights/ get_real_diagram_weights''',
         rows = [line.split() for line in result.stdout.splitlines() if line.strip()]
         return rows
 
-    def weights(self, channel, sample='normal', theta=1.e-12):
-        rows = self.run_case('weights', channel, sample, theta)
+    def weights(self, channel, sample='normal', theta=1.e-12, action='weights'):
+        rows = self.run_case(action, channel, sample, theta)
         summary = next(row for row in rows if row[0] == 'summary')
         records = [([int(value) for value in row[1:7]],
                     [float(value) for value in row[7:]])
@@ -104,6 +104,20 @@ common /c_get_real_diagram_weights/ get_real_diagram_weights''',
         summary, records, _ = self.weights(2)
         self.assertEqual(summary[0:2], [1, 2])
         self.assertEqual([record[0][1] for record in records], [2, 2])
+
+    def test_record_mode_makes_every_request_and_adds_nothing(self):
+        # The prefetch pass of a fixed-order cohort: the same real ME calls
+        # as sigint (frame changes included), no weight record, and the cut
+        # bookkeeping of the point left to sigint.
+        for channel, sample in ((1, 'normal'), (1, 'frames'), (2, 'normal'),
+                                (1, 'zero_diagrams')):
+            summary, _, _ = self.weights(channel, sample)
+            recorded, records, _ = self.weights(channel, sample, action='record')
+            self.assertEqual(recorded, [summary[0], 0, 0, 0], (channel, sample))
+            self.assertEqual(records, [])
+        for sample in ('endpoint', 'cut', 'invalid_map'):
+            recorded, _, _ = self.weights(1, sample, action='record')
+            self.assertEqual(recorded[0:2], [0, 0])
 
     def test_sector_with_another_me_frame_reevaluates_the_real(self):
         # As sreal does through smatrix_real_frame: a sector whose me_frame
@@ -416,13 +430,13 @@ get_real_diagram_weights=.false.
 shat=100d0
 sqrtshat=10d0
 x=.5d0
-if(action=='weights') then
+if(action=='weights'.or.action=='record') then
  call get_command_argument(2,arg)
  read(arg,*) id
  call get_command_argument(3,sample)
  call get_command_argument(4,arg)
  read(arg,*) theta
- call compute_hard_real_channels(5,id,x,p,11d0)
+ call compute_hard_real_channels(5,id,x,p,11d0,action=='record')
  write(*,*) 'summary',me_calls,nrecords,merge(1,0,get_real_diagram_weights), &
                        merge(1,0,pass_cuts_check)
  do i=1,nrecords

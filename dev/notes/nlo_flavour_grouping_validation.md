@@ -376,7 +376,7 @@ Modes (`mg7_fo_real_prefetch_mode`):
 | 1 | `MG7_FO_REAL_PREFETCH=0` (or `off`) | cohorts and picks, nothing prefetched: every real is evaluated alone by `sigint` |
 | 2 | default with offloaded reals | prefetch |
 
-- Cohorts also need `real_channel_type` 0 and a run that evaluates reals (`abrv` not `born`, `bovi`, `bosk` or `vi*`).
+- Cohorts also need a run that evaluates reals (`abrv` not `born`, `bovi`, `bosk` or `vi*`). Real-channel jobs are batched too (see "Real-channel jobs" below).
 - `VECTOR_SIZE` reaches `input_app.txt` from the run card's `vector_size` (`write_input_file`).
 - At width 1 the code path is the old one.
 - At width > 1, MINT's channels and x (`ran3`) come in the same sequence as at width 1. The FKS-sector picks and the virtual fraction share `ran2`, and a cohort uses its numbers in a different order: the picks of all its lanes first, then the virtual fractions. So the picks and virtual fractions differ from width 1, and so do the results, which stay statistically equivalent but not bitwise equal.
@@ -438,6 +438,53 @@ Cost, on the tt̄ `gg` job above (100k points), on a machine at load average 3 t
 - The net gain is about 0.1 s of 3.2 s, about 3 %. Whole-job user CPU is 3.12–3.20 s with reuse and 3.19–3.37 s without, over the 3 quieter repeats, which is within the noise of whole-job times here.
 - Storing the points adds about 0.01 s to the prefetch pass (0.204–0.212 s becomes 0.216–0.221 s).
 
+### Real-channel jobs
+
+A real-channel job (`CHANNEL_TYPE = 1`) integrates the hard real remainder with one channel per real diagram (`compute_hard_real_channels`). The output turns these jobs on by default (`real_channels_x0` > 0) when some real diagrams have propagators the Born channels do not follow. Each draw evaluates its real ME once, together with the per-diagram weights `real_amp2` of the partition. Until now that request always went to Fortran, because the bridge returned no diagram weights.
+
+What changed:
+
+- **Bridge.** `mg7_nlo_real_evaluate_ew_diagrams` also returns `UMAMI_OUT_DIAGRAM_AMP2`, and `mg7_nlo_real_diagram_count` gives the number of diagrams of a real ME.
+  - The kernels compute the per-diagram numerators on every UMAMI call (the diagram random number is always passed), so asking for them changes no squared order.
+  - MadMatrix numbers the diagrams as the Fortran real ME: same matrix element, no crossing (`ncross = 1`), and the diagrams with a 4-vertex left out by both (15 of 16 for gg → tt̄g).
+  - UMAMI normalises the weights to their sum. The partition only uses ratios.
+  - With unit coupling blocks and several amplitude orders, UMAMI refuses the weights. The bridge then returns 2, not 1.
+- **Offload module.**
+  - The `SMATRIX_REAL` wrapper sends a diagram request to `mg7_nlo_real_try_diagrams` first, and keeps Fortran only when that refuses.
+  - A real ME that cannot return its weights keeps Fortran for those requests, decided at its first one (`refuse_diagrams`). A refusal after weights were returned stops the run: a partition must not change backend mid-run.
+  - The FO queue marks diagram requests (`fo_diagrams`, `fo_weights`). The dispatch batches them apart from plain requests, and a lookup matches the kind too.
+- **Driver.**
+  - Real-channel jobs run in cohorts.
+  - Their prefetch draw makes no FKS pick (`sigint` makes none there). It runs `compute_hard_real_channels` in record mode, which skips `initialize_weight_analysis`, `pass_cuts_check` and the weight records.
+  - Record mode makes the same real ME calls as `sigint`, frame changes included. It sets up only the sectors whose `me_frame` mask differs from the last evaluated one. Skipping the setup of the others cut the prefetch passes from 2.9 s to 0.63 s per 100k draws.
+
+Validation: a fresh grouped tt̄ output of this tree (`TT_rc`, script `p3b_rc.sh`), with the same settings as above:
+
+| Check | Result |
+|---|---|
+| Real channels off (`real_channels_x0 = -1`), widths 1 and 16, against the `TT_fo` runs of the previous commit | byte-identical |
+| `real_channels_x0 = 0.05`: σ with the Fortran backend, width 1 | 661.1 ± 8.1 pb |
+| Same, MadMatrix `simd_128`, width 1 | 661.1 ± 8.1 pb |
+| The 11 real-channel jobs, MadMatrix against Fortran at width 1 (same points) | totals agree to 2e-15 relative or better |
+| The 3 ordinary jobs, same comparison | 3e-6 (gg), 6e-9 (qq̄): the Fortran and MadMatrix reals, as before |
+| Width 16, prefetch on against off | byte-identical; σ = 682.9 ± 7.7 pb |
+| Prefetch counters, real-channel jobs | 13,122 requests per job, all hits; 0 misses, 0 unused, 0 failed |
+| Runs refusing the weights (`diagram weights from the Fortran matrix element`) | none |
+
+The 2e-15 agreement of the real-channel jobs is the pointwise check of the weights. Each job sums 13,122 points of the same draws, so a different diagram numbering or helicity sum in the partition would show at the per-mille level.
+
+Cost, on the gg real-channel job `all_G2` (100k points, one iteration, load average about 4):
+
+| Width | Prefetch | User CPU | Prefetch passes | Real batches |
+|---|---|---|---|---|
+| 1 | | 4.07–4.19 s | | |
+| 16 | off | 4.13–4.25 s | | |
+| 16 | on | 4.34–4.56 s | 0.62–0.65 s | 0.36–0.38 s |
+
+Prefetch costs about 5 % on this job. The gg → tt̄g real ME is cheap: batching saves about 0.8 s in `sigint`, and the remaining record pass costs 0.63 s. A real ME with more legs gains.
+
+Profile (unstripped copy, width 16): `update_fks_dir_FO` takes about half of the job. Almost all of it is `fks_inc_chooser` → `activate_native_context` → `mc_sync_native_tables`. On every change of the active sector within a context, that routine zeroes and re-copies all the Born configuration tables and recomputes the propagator masses. A real-channel draw changes sector several times: its channel, then every sector of its ME in `sigint`. This cost was there before this change and at every width. It is also what the record pass mostly pays, once per draw.
+
 ### Tests
 
 - `test_nlo_provider_packing.test_fixed_order_prefetch_matches_single_events` builds the generated module against a fake provider. It checks the following:
@@ -461,7 +508,15 @@ Cost, on the tt̄ `gg` job above (100k points), on a machine at load average 3 t
     - the counters and the environment switch work;
     - `fo_real_kinematics` reactivates the configuration and the channel before the point.
   - The Phase 3b commit broke `test_folding_virtual.test_delayed_endpoint_resets_previous_virtual_and_draws_once`. The test cut its fixture at the `if (firsttime) then` that followed `call vs_begin_point` in `sigint`, and `fo_setup_fks_maps` replaced that block. The anchor is now `call fo_setup_fks_maps()`.
-  - The unit tests that read `driver_mintFO.f`, together with the Phase 3b tests, are 53 tests with 2 failures, both not from this change:
+- Real-channel jobs:
+  - `test_nlo_provider_packing.test_fixed_order_prefetch_diagram_weights`:
+    - diagram requests are batched apart from plain requests;
+    - each lane gets the bits of its width-1 result, weights included;
+    - a request of the other kind is not served.
+  - `test_diagram_refusal_keeps_fortran_for_diagram_requests`: a real ME whose weights do not fit keeps Fortran for its diagram requests, in and out of a cohort, and its plain requests stay offloaded.
+  - `test_nlo_real_diagram_weights`: the wrapper asks the bridge first and fills `real_amp2` from it, and falls back to Fortran.
+  - `test_real_channels_weights.test_record_mode_makes_every_request_and_adds_nothing`: record mode makes the same ME calls as `sigint`, frame changes included, and adds no weight record.
+- After the real-channel change, the unit tests that read `driver_mintFO.f` or the generated offload module (`test_real_channels_weights`, `test_real_channels_phase_space`, `test_fo_kinematics_reuse`, `test_folding_virtual`, `test_nlo_provider_packing`, `test_nlo_real_diagram_weights`, `test_nlo_real_offload_contract`, `test_fxfx_fixed_order`, `test_nlo_fo_born_reuse`) are 50 tests with 2 failures, both not from these changes:
     - the bridge-rebuild flake;
     - `test_fxfx_fixed_order.test_counterevent_and_real_scales`, which also fails on `main` (`726db6a861`): its fixture cannot find `genps.inc`.
 
@@ -499,6 +554,7 @@ Decisions (2026-12-19):
 ### Not done in Phase 3b
 
 - Born and virtual: they run in the cohort, per draw, in Fortran (above). Batching the Born is Phase 3c, and batching the virtual numerator is Phase 3d.
-- Real-channel jobs (`CHANNEL_TYPE = 1`, `compute_hard_real_channels`) keep the one-draw loop. The prefetch pass does not mirror their phase space.
+- `mc_sync_native_tables` re-copies every per-context table on each sector change. It is about half of a real-channel job (above) and part of every FO job. Within a context only the Born ids and the identical-particle factor depend on the sector.
+- The real-channel prefetch does not reuse its kinematics: `generate_momenta_real_channels` is cheap next to the sector setup.
 - GPU widths are not tested (SIMD first).
 - No FO consumer was added to `mc_batch_trace.py`. The mode 1 against mode 2 byte comparison and the hit, miss and unused counters are a stronger check of the same ownership.

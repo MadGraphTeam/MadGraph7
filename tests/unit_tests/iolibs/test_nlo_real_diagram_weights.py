@@ -11,6 +11,7 @@ import unittest
 @unittest.skipUnless(shutil.which('gfortran'), 'requires gfortran')
 class TestNLORealDiagramRouting(unittest.TestCase):
     def test_diagram_requests_refresh_weights_without_disabling_offload(self):
+        """Diagram-weight requests try the bridge, then Fortran."""
         source = Path(__file__).resolve().parents[3]/'madmatrix/output.py'
         tree = ast.parse(source.read_text())
         routine = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
@@ -52,8 +53,8 @@ class TestNLORealDiagramRouting(unittest.TestCase):
 
 
 DRIVER = '''module route_state
-integer :: native_calls=0, offload_calls=0
-logical :: allow_offload=.true.
+integer :: native_calls=0, offload_calls=0, diagram_calls=0
+logical :: allow_offload=.true., allow_diagrams=.true.
 end module
 
 program check_diagrams
@@ -70,15 +71,23 @@ nfksprocess=1
 get_real_diagram_weights=.false.
 real_amp2=-999d0
 call smatrix_real(p,ret,wgt)
-if(offload_calls/=1.or.native_calls/=0.or.wgt/=99d0) stop 1
+if(offload_calls/=1.or.native_calls/=0.or.diagram_calls/=0.or.wgt/=99d0) stop 1
 if(any(real_amp2/=-999d0)) stop 2
+! A request for the diagram weights goes to the bridge first, which
+! fills real_amp2 itself.
 get_real_diagram_weights=.true.
+real_amp2=-999d0
+call smatrix_real(p,ret,wgt)
+if(diagram_calls/=1.or.native_calls/=0.or.offload_calls/=1) stop 9
+if(any(real_amp2/=[11d0,13d0]).or.wgt/=77d0.or.ret(1)/=77d0) stop 10
+! A real ME that cannot give them keeps the Fortran matrix element.
+allow_diagrams=.false.
 do row=1,2
  nfksprocess=row
  p(0,1)=2*row+1
  real_amp2=-999d0
  call smatrix_real(p,ret,wgt)
- if(native_calls/=row.or.offload_calls/=1) stop 3
+ if(native_calls/=row.or.offload_calls/=1.or.diagram_calls/=row+1) stop 3
  if(any(real_amp2/=[row*p(0,1),(7-2*row)*p(0,1)])) stop 4
  if(wgt/=sum(real_amp2).or.ret(1)/=wgt) stop 5
 enddo
@@ -86,12 +95,28 @@ get_real_diagram_weights=.false.
 allow_offload=.false.
 real_amp2=-999d0
 call smatrix_real(p,ret,wgt)
-if(native_calls/=3.or.offload_calls/=2) stop 6
+if(native_calls/=3.or.offload_calls/=2.or.diagram_calls/=3) stop 6
 if(any(real_amp2/=-999d0)) stop 7
 allow_offload=.true.
 call smatrix_real(p,ret,wgt)
 if(native_calls/=3.or.offload_calls/=3.or.wgt/=99d0) stop 8
 end program
+
+subroutine mg7_nlo_real_try_diagrams(p,ret,wgt,nfks,flavour,g,weights,nweights,success)
+use route_state
+implicit none
+integer nfks,flavour,nweights
+real(8) p(0:3,3),ret(1),wgt,g,weights(nweights)
+logical success
+diagram_calls=diagram_calls+1
+if(nweights/=2) stop 11
+success=allow_diagrams
+if(success) then
+ weights=[11d0*nfks,13d0]
+ ret=77d0
+ wgt=77d0
+endif
+end subroutine
 
 subroutine mg7_nlo_real_try(p,ret,wgt,nfks,flavour,g,success)
 use route_state

@@ -20,6 +20,18 @@ int mg7_nlo_real_evaluate(void *context, int real_me_id, size_t event_count,
 int mg7_nlo_real_evaluate_ew(void *context, int real_me_id, size_t event_count,
                              const double *momenta, const double *g_strong,
                              double g_ew, const int32_t *flavour, double *squared_orders);
+/* Number of diagrams of a real ME (0 when its library does not say). */
+int mg7_nlo_real_diagram_count(const void *context, int real_me_id);
+/* mg7_nlo_real_evaluate_ew, also returning the per-diagram channel weights
+ * of each event (UMAMI_OUT_DIAGRAM_AMP2, diagram-major: weight d of event e
+ * at diagram_weights[d*event_count + e], diagrams numbered as the real ME's).
+ * Returns 2, not 1, when this real ME cannot give them (for example several
+ * amplitude orders with unit coupling blocks): the caller keeps Fortran for
+ * the requests that need them. */
+int mg7_nlo_real_evaluate_ew_diagrams(void *context, int real_me_id, size_t event_count,
+                                      const double *momenta, const double *g_strong,
+                                      double g_ew, const int32_t *flavour,
+                                      double *squared_orders, double *diagram_weights);
 /* Optional validation callbacks observe the actual packed inputs at dispatch
  * and the physical components before they are mapped back into FKS slots. */
 typedef void (*mg7_trace_input_fn)(size_t, int, int, const double *, const double *, double, const int32_t *);

@@ -35,6 +35,7 @@ namespace
     int squared_order_count = 0;
     int particle_count = 0;
     int flavour_count = 0;
+    int diagram_count = 0;
     std::vector<int> qcd_power, qed_power;
     std::string error;
   };
@@ -181,6 +182,10 @@ extern "C"
             if( name == "QED" ) real.qed_power.assign( first, first + real.squared_order_count );
           }
           real.flavour_count = config.flavour_count;
+          // Optional: without it, requests for diagram weights stay in Fortran.
+          if( real.get_meta( UMAMI_META_DIAGRAM_COUNT, &real.diagram_count ) != UMAMI_SUCCESS ||
+              real.diagram_count < 0 )
+            real.diagram_count = 0;
           if( initialize( &real.handle, selected_param_card.c_str() ) != UMAMI_SUCCESS ||
               !real.handle )
             throw std::runtime_error( "UMAMI initialization failed for " + path );
@@ -197,6 +202,7 @@ extern "C"
           real.evaluate = nullptr;
           real.free_handle = nullptr;
           real.flavour_count = config.flavour_count;
+          real.diagram_count = 0;
         }
       }
       if( loaded == 0 )
@@ -229,10 +235,19 @@ extern "C"
     return real.handle && real.evaluate;
   }
 
+  int mg7_nlo_real_diagram_count( const void* opaque, int real_me_id )
+  {
+    const auto* context = static_cast<const BridgeContext*>( opaque );
+    if( !context || real_me_id < 1 || static_cast<size_t>( real_me_id ) > context->reals.size() )
+      return 0;
+    const RealLibrary& real = context->reals[real_me_id - 1];
+    return real.handle && real.evaluate ? real.diagram_count : 0;
+  }
+
   static int evaluate_real( void* opaque, int real_me_id,
                              size_t event_count, const double* momenta,
                              const double* g_strong, const double* g_ew, const int32_t* flavour,
-                             double* squared_orders )
+                             double* squared_orders, double* diagram_weights )
   {
     BridgeContext* context = static_cast<BridgeContext*>( opaque );
     try
@@ -268,13 +283,32 @@ extern "C"
       const UmamiInputKey input_keys[] = {
         UMAMI_IN_MOMENTA, UMAMI_IN_G_STRONG, UMAMI_IN_FLAVOR_INDEX, UMAMI_IN_G_EW };
       const void* inputs[] = { momenta, g_ew ? unit.data() : g_strong, local_flavour.data(), unit.data() };
-      const UmamiOutputKey output_keys[] = { UMAMI_OUT_SQUARED_ORDERS };
-      void* outputs[] = { squared_orders };
+      // The diagram weights are the kernels' multichannel numerators over
+      // their sum, which every call computes: asking for them changes no
+      // squared order. Only their ratios are meaningful.
+      if( diagram_weights && real.diagram_count <= 0 )
+      {
+        const std::string message = "real ME " + std::to_string( real_me_id ) +
+          " publishes no diagram count";
+        context->error = message;
+        g_last_error = message;
+        return 2;
+      }
+      const UmamiOutputKey output_keys[] = { UMAMI_OUT_SQUARED_ORDERS, UMAMI_OUT_DIAGRAM_AMP2 };
+      void* outputs[] = { squared_orders, diagram_weights };
       if( context->trace_input && g_ew )
         context->trace_input( event_count, real.particle_count, real_me_id, momenta, g_strong, *g_ew, flavour );
       const UmamiStatus status = real.evaluate(
         real.handle, event_count, event_count, 0, g_ew ? 4 : 3, input_keys, inputs,
-        1, output_keys, outputs );
+        diagram_weights ? 2 : 1, output_keys, outputs );
+      if( status == UMAMI_ERROR_UNSUPPORTED_OUTPUT && diagram_weights )
+      {
+        const std::string message = "real ME " + std::to_string( real_me_id ) +
+          " cannot return diagram weights with these inputs";
+        context->error = message;
+        g_last_error = message;
+        return 2;
+      }
       if( status != UMAMI_SUCCESS )
       {
         std::ostringstream message;
@@ -317,7 +351,7 @@ extern "C"
                              const int32_t* flavour, double* squared_orders )
   {
     return evaluate_real( context, real_me_id, count, momenta, g_strong,
-                          nullptr, flavour, squared_orders );
+                          nullptr, flavour, squared_orders, nullptr );
   }
 
   int mg7_nlo_real_evaluate_ew( void* context, int real_me_id, size_t count,
@@ -325,7 +359,18 @@ extern "C"
                                 double g_ew, const int32_t* flavour, double* squared_orders )
   {
     return evaluate_real( context, real_me_id, count, momenta, g_strong,
-                          &g_ew, flavour, squared_orders );
+                          &g_ew, flavour, squared_orders, nullptr );
+  }
+
+  int mg7_nlo_real_evaluate_ew_diagrams( void* context, int real_me_id, size_t count,
+                                         const double* momenta, const double* g_strong,
+                                         double g_ew, const int32_t* flavour,
+                                         double* squared_orders, double* diagram_weights )
+  {
+    if( !diagram_weights )
+      return fail( static_cast<BridgeContext*>( context ), "null diagram-weight buffer" );
+    return evaluate_real( context, real_me_id, count, momenta, g_strong,
+                          &g_ew, flavour, squared_orders, diagram_weights );
   }
 
   void mg7_nlo_real_set_trace( void* opaque, mg7_trace_input_fn input, mg7_trace_output_fn output )
