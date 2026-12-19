@@ -185,7 +185,7 @@ c A real topology is a separate map and needs a fresh ordering.
       endif
       if(nt_channel.ne.0) then
          call generate_t_channel_branchings(ns_channel,nbranch,
-     &        itree,m,s,x,pb,xjac,xpswgt,pass)
+     &        itree,m,s,x,pb,xjac,xpswgt,pass,qmass)
          if(.not.pass.or.xjac.le.0d0) return
       endif
       call fill_born_momenta(nbranch,nt_channel,.false.,0,
@@ -283,7 +283,7 @@ c     Next do the T-channel branchings
 c
       if (nt_channel.ne.0) then
          call generate_t_channel_branchings(ns_channel,nbranch,born_tree
-     $        ,m,s,x,pb,xjac0,xpswgt0,pass)
+     $        ,m,s,x,pb,xjac0,xpswgt0,pass,qmass)
         if (.not.pass) then
            xjac0=-140
            return
@@ -491,10 +491,20 @@ c     s_mass(i)
 
 
       subroutine generate_t_channel_branchings(ns_channel,nbranch,itree
-     $     ,m,s,x,pb,xjac0,xpswgt0,pass)
+     $     ,m,s,x,pb,xjac0,xpswgt0,pass,tmass)
 c First we need to determine the energy of the remaining particles this
 c is essentially in place of the cos(theta) degree of freedom we have
 c with the s channel decay sequence
+c
+c TMASS holds the masses of the tree's propagators. Each t-channel
+c invariant is then sampled as 1/(tmass**2-t) between its phase-space
+c limits; without TMASS it is sampled flat. Only external masses and
+c kinematic limits enter, never cuts: a generated point need not pass the
+c cuts. A t-channel invariant of a massless propagator can reach t=0 when,
+c on one side of the line, the beam and everything attached on that side
+c have zero threshold (sum of external masses), a collinear limit; it then
+c keeps the flat map, since 1/(-t) has no positive lower end. The masses
+c of the remaining systems are no propagators and stay flat.
       implicit none
       real*8 pi
       parameter (pi=3.1415926535897932d0)
@@ -505,7 +515,12 @@ c with the s channel decay sequence
       integer itree(2,-max_branch:-1)
       integer ns_channel,nbranch
       logical pass
+      double precision, optional, intent(in) :: tmass(-nexternal:0)
 c
+      logical propagator_map,forward
+      double precision m2,tlo,thi,thr(-max_branch:max_particles),
+     $     thr_left,thr_right
+      integer k
       double precision totalmass,smin,smax,s1,ma2,mbq,m12,mnq,tmin,tmax,t,phi,dum,dum3(-1:1),s_m,tm,tiny
       parameter (tiny=1d-8)
       integer i,ibranch,idim
@@ -515,6 +530,13 @@ c
       common/to_phase_space_s_channel/s_mass
 c
       pass=.true.
+      propagator_map=present(tmass)
+      if (propagator_map) then
+         thr(1:nexternal)=m(1:nexternal)
+         do i=-1,-ns_channel,-1
+            thr(i)=thr(itree(1,i))+thr(itree(2,i))
+         enddo
+      endif
       totalmass=0d0
       s_m=0d0
       do ibranch = -ns_channel-1,-nbranch,-1
@@ -586,8 +608,30 @@ c
          m12 = m(itree(2,ibranch))**2
          mnq = m(ibranch-1)**2
          call yminmax(s1,m12,ma2,mbq,mnq,tmin,tmax)
-         call trans_x(1,-ibranch,x(-ibranch),-tmax,-tmin,s_mass(ibranch)
-     $        ,dum,dum,dum3(-1),dum3(-1),xjac0,tm)
+         forward=.true.
+         m2=0d0
+         if (propagator_map) then
+            m2=tmass(ibranch)**2
+            thr_left=thr(itree(1,-ns_channel-1))
+            do k=-ns_channel-1,ibranch,-1
+               thr_left=thr_left+thr(itree(2,k))
+            enddo
+            thr_right=m(2)
+            do k=ibranch-1,-nbranch,-1
+               thr_right=thr_right+thr(itree(2,k))
+            enddo
+            forward=m2.eq.0d0.and.(thr_left.eq.0d0.or.thr_right.eq.0d0)
+         endif
+         tlo=m2-tmax
+         thi=m2-tmin
+         if (.not.forward.and.tlo.gt.0d0.and.thi.gt.tlo) then
+            tm=tlo*(thi/tlo)**x(-ibranch)-m2
+            tm=min(max(tm,-tmax),-tmin)
+            xjac0=xjac0*(tm+m2)*log(thi/tlo)
+         else
+            call trans_x(1,-ibranch,x(-ibranch),-tmax,-tmin
+     $           ,s_mass(ibranch),dum,dum,dum3(-1),dum3(-1),xjac0,tm)
+         endif
          if (xjac0.le.0d0) then
             if ((xjac0.gt.-400d0 .or. xjac0.le.-500d0) .and.
      $           xjac0.ne.0d0)then

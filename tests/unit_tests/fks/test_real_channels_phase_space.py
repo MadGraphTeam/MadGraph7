@@ -238,6 +238,40 @@ end program
             self.assert_volume(self.integrate(5, 2, tree,
                                               [0., 0., m1, m2, m3]), expected)
 
+    def test_t_channel_propagator_maps(self):
+        # A massless 2->2 branching can reach t=0 (collinear) and keeps the
+        # flat map: its two-body weight is constant.
+        mean, error = self.integrate(4, 2, [(1, 3), (-1, 4)])
+        self.assertLess(error, 1.e-6 * mean)
+        # Massive legs bound |t| away from zero: the invariant follows the
+        # propagator, 1/(m^2-t), so the weight varies, and the volume is kept.
+        result = self.integrate(4, 2, [(1, 3), (-1, 4)], [0., 0., 10., 10.],
+                                propagators={-1: (80., 0.)})
+        self.assertGreater(result[1], 1.e-6 * result[0])
+        self.assert_volume(result, math.sqrt(.96) / (16 * math.pi * 10000))
+        # A massive propagator bounds 1/(m^2-t) even where t=0 is reachable.
+        result = self.integrate(4, 2, [(1, 3), (-1, 4)],
+                                propagators={-1: (80., 0.)})
+        self.assertGreater(result[1], 1.e-6 * result[0])
+        self.assert_volume(result, 1. / (16 * math.pi * 10000))
+        # Chain of two mapped t-channel invariants; the remaining-system
+        # mass between them stays flat.
+        shat, m1, m2, m3 = 10000., 10., 15., 20.
+        low, high = (m2 + m3)**2, (math.sqrt(shat) - m1)**2
+        nsteps = 20000
+        step = (high - low) / nsteps
+
+        def kallen(a, b, c):
+            return a*a + b*b + c*c - 2*(a*b + a*c + b*c)
+
+        integral = sum(math.sqrt(kallen(shat, low + (i + .5)*step, m1*m1)
+                                  * kallen(low + (i + .5)*step, m2*m2, m3*m3))
+                       / (low + (i + .5)*step) for i in range(nsteps)) * step
+        self.assert_volume(self.integrate(5, 2, [(1, 3), (-1, 4), (-2, 5)],
+                                          [0., 0., m1, m2, m3],
+                                          propagators={-1: (5., 0.), -2: (80., 0.)}),
+                           integral / (256 * math.pi**3 * shat**2))
+
     def test_decay_normalization(self):
         self.assert_volume(self.integrate(4, 1, [(2, 3), (-1, 4)],
                                           [100., 0., 0., 0.]),

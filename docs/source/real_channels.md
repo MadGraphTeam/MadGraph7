@@ -77,6 +77,18 @@ subtraction. The full real matrix element, including interference, enters
 the weight; diagram information determines the channel partition and
 phase-space mapping.
 
+Each real-emission channel samples its diagram's t-channel invariants
+following the propagator, as `1/(m^2 - t)` between the kinematic limits
+of `t`, where `m` is the propagator mass. The Born-diagram channels do the
+same for the Born diagrams. A massless propagator keeps a flat map when
+its invariant can reach `t = 0`. That happens when one side of the line,
+a beam with everything attached on that side, has zero total external
+mass. Then `t = 0` is a collinear limit and `1/(-t)` has no positive
+lower end. These maps use only external masses and kinematic limits, not
+cuts. They matter when masses leave a long range of small `|t|` open,
+for example for a t-channel W or top, or for a quasi-collinear `g > b b~`
+splitting from an incoming gluon in four-flavour processes.
+
 Changing `real_channels_x0` changes the allocation and sampling of the two
 contributions. Their sum should agree with the ordinary fixed-order result
 within integration uncertainties. Born-only and virtual-only contribution
