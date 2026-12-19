@@ -130,7 +130,7 @@ CI keys:
 ### Dead or legacy code
 
 - `driver_vec.f` is copied into every output but is not linked into `madevent_mintFO` or `madevent_mintMC`. It appears only in the compile-flag list at `makefile_fks_dir:154`. It stays for now: three tests compile or extract its routines (a header comment says so).
-- `BinothLHA_vec` (`BinothLHA.f`, `BinothLHA_OLP.f`, `BinothLHA_user.f`, `BinothLHADummy.f`) has no callers. It stays until Phase 3b (a comment says so).
+- `BinothLHA_vec` (`BinothLHA.f`, `BinothLHA_OLP.f`, `BinothLHA_user.f`, `BinothLHADummy.f`) has no callers. A comment says it stays until Phase 3b decides how batched virtuals are evaluated. The batched virtual of Phase 3d (decision 10) will have its own entry point, so this scalar copy has no planned use.
 
 ### Which combinations have been run, and where
 
@@ -273,12 +273,127 @@ Checks so far:
 
 Details are in the notes, "Phase 3b".
 
+The `*_buffered` kernels already run inside the cohort: each lane's `sigint` calls them once per draw. This meets the constraint above.
+
+Neither the Born nor the virtual has a batched evaluator, so neither is batched in this phase (decisions 9 and 10):
+- Batching the Born needs MadMatrix to return helicity amplitudes, which is Phase 3c. The Born is now the largest matrix-element cost in FO, about 26 % of that job.
+- Batching the virtual needs MadMatrix to compute the loop numerator, which is Phase 3d. MadLoop has no batched entry. With the virtual trick the virtual is about 4 % of a tt̄ job, but it dominates more complex processes.
+
+`sigint` reuses the real phase-space points of the prefetch pass (2026-12-19). This halves the integrand's phase-space time, about 3 % of a tt̄ job. Output stays byte-identical, and every point is reused. Details are in the notes, "Kinematics reuse".
+
 Remaining work in this phase:
-- route the Born and virtual (`*_buffered`) kernels through the cohort;
-- let `sigint` reuse the prefetch pass's kinematics;
-- cover the real-channel jobs (`CHANNEL_TYPE = 1`).
+- cover the real-channel jobs (`CHANNEL_TYPE = 1`, only made when the run card sets `real_channels_x0` > 0).
 
 The FO consumer of `mc_batch_trace.py` is replaced by the mode 1 against mode 2 byte comparison and the bridge counters.
+
+### Phase 3c: MadMatrix Born (decided 2026-12-19; 3–5 weeks)
+
+Why: with the reals batched, the Fortran Born provider is the largest matrix-element cost in FO. In a tt̄ `gg` job at width 16 it takes 26 % of the time (17 % in its HELAS routines), against 10 % for the batched reals and about 4 % for the virtual. MC@NLO uses the same provider. Measurements are in the notes, "Born and virtual in fixed order".
+
+Principle: MadMatrix computes the helicity amplitudes, the costly HELAS part, in batches. The Fortran provider (`madgraph/iolibs/born_support.py`) keeps the colour and spin algebra it does today. That algebra is cheap, and it already depends on the FKS sector.
+
+Today the provider works as follows:
+- `born_evaluate` → `mcb_provider_<n>` computes `SAVEAMP`, the per-diagram amplitudes of every helicity, once per point.
+- From them, `BORN` builds:
+  - the Born of each squared order;
+  - the spin-correlated term (`ANS(2)`, from the two helicities of the sector's gluon `glu_ij`);
+  - the colour density behind the colour links (`sb_sf_density`);
+  - the flows and the diagram weights.
+- An LRU cache reuses the amplitudes across the FKS configurations of a point.
+
+Design:
+
+1. **UMAMI output.** Add an output key `UMAMI_OUT_COLOR_AMPLITUDES` (name to agree), a minor ABI bump (1.5 → 1.6), as `UMAMI_OUT_SQUARED_ORDERS` was for the real contract.
+   - It returns the colour-flow amplitudes of every helicity and amplitude order: complex, shape (helicity count, amplitude-order count, colour count). Helicities removed by the filter are zero.
+   - Together with the existing `UMAMI_OUT_DIAGRAM_AMP2`, which gives the multichannel weights, it covers everything the FKS Born needs.
+   - Write it in the helicity loop of `sigmaKin`, before the colour sum, and only when it is requested.
+   - CPU and SIMD first; GPU after (decision 4).
+   - Agree the key with the #512 author.
+
+   JAMPs are returned rather than per-diagram amplitudes. There are fewer of them (colours against diagrams), they do not depend on MadMatrix's diagram-level optimisations, and the mixing of amplitudes into JAMPs runs in SIMD.
+2. **Output.**
+   - `--me_exporter=mg7` also builds one MadMatrix library per Born provider (`PMM_B<born>_B`), from the same Born matrix element as `born.f`.
+   - A Born manifest records:
+     - the provider and its contexts;
+     - each sector's Born flavour row;
+     - the map from the Fortran Born helicity index (`born_nhel.inc`, with its `SKIP` pairs) to the MadMatrix helicity index;
+     - the squared orders and the capabilities.
+   - Output refuses a library whose colour basis or colour matrix differs from `born.f`'s.
+   - As for the reals, a Born that depends on μ_R beyond α_s keeps the Fortran provider.
+3. **Provider.**
+   - `born_support.py` generates, per provider, a routine that builds every result of today's reuse path from JAMP and the diagram weights: the colour half of `BORN`, with the per-order g rescaling.
+   - In `mcb_provider_<n>`, a miss in the LRU first looks up a prefetched result, matching the momenta in the ME frame, the flavour, g and the model epoch. A hit fills the provider from it; anything else runs today's Fortran `sborn`.
+   - Requests that JAMP does not cover stay on Fortran: the single-helicity Born of EW Sudakov and the extra counterterm MEs (`extra_cnt`).
+   - In record mode the provider must not cache.
+4. **Bridge.** Generalise the FO queue of Phase 3b to Born requests:
+   - record;
+   - one dispatch per Born library and cohort;
+   - exact lookup;
+   - counters per kind (requests, batches, hits, misses, unused, failed).
+5. **FO prefetch.**
+   - The prefetch pass records the Born requests through the same call chain (`sborn_amp_frame` → provider in record mode).
+   - It records them at the Born points `sigint` evaluates: `p_born` (n-body and counterterms), `p_born_coll`, `p_born_ev` and `p_born_norad`.
+   - A request it misses is evaluated alone, which costs time only.
+6. **MC@NLO.** Once FO works, Born requests join the provider waves of `mc_native_cohort`.
+
+Step 0, before the design work: measure. Time the HELAS part of the Fortran provider against a standalone MadMatrix SIMD Born (|M|² only) for the tt̄, tt̄j and W+jj Borns, at `simd_128` and `simd_256`/`avx512y`. Continue only if the saving at the cluster widths clearly exceeds the added provider and bridge work.
+
+Validation:
+
+- **Pointwise, per physical Born row,** against the Fortran provider, to 1e-12 relative (L2, G2):
+  - the Born, its squared orders and the per-helicity weights;
+  - the colour- and charge-linked Borns;
+  - the multichannel weights;
+  - the spin-correlated term. It depends on the relative phase of the two gluon helicity states, so it also tests that the MadMatrix `vxxxxx` and ME-frame conventions match the Fortran ones.
+- **FO.** At the same width, the MadMatrix Born prefetched and evaluated alone must give byte-identical output, with 0 misses. Against the Fortran Born, results must agree within statistics. Run DY, tt̄, W+j and tt̄j, grouped and physical.
+- **Cost (L9).** Born share before and after, on pinned cores, at `simd_128` and `simd_256`/`avx512y`.
+
+### Phase 3d: virtual numerator in MadMatrix (requested 2026-12-19; size set by step 0)
+
+Why: for p p > t t~ the virtual is small, about 4 % of an FO job with the virtual trick. For more complex processes the MadLoop numerator dominates, and it is the tree-like, SIMD-friendly part of the virtual. The numerator is:
+- the loop-wavefunction recursion that builds the coefficients of each loop numerator (`coef_construction_*.f`, `UPDATE_WL`, the `DP_TERMINAL_WL` path of K1);
+- the Born amplitudes of the interference (`helas_calls_ampb_*.f`);
+- the UV and R2 counterterm amplitudes (`helas_calls_uvct_*.f`);
+- the colour contraction in `loop_matrix.f`.
+
+The reduction calls (`loop_CT_calls_*.f`) are not part of the numerator. They give each loop's propagators and masses, and the reduction step needs them with the coefficients.
+
+Principle, as for the Born:
+- MadMatrix computes the numerator in batches, in C++ behind a UMAMI interface.
+- The reduction stays a per-lane step fed with the coefficients. NinjaRS, TIRust, COLLIER and CutTools are already behind MadLoop's interfaces.
+- MadLoop's stability checks stay unchanged: the rotation test, the second reduction and the quadruple-precision rerun with the `mp_*` routines. An unstable point is redone in Fortran.
+
+Design points:
+
+1. **Interface.** A UMAMI extension for one-loop numerators.
+   - Inputs:
+     - the momenta;
+     - α_s;
+     - the flavour (`VIRTUAL_FLAVOR_INDEX_D`);
+     - the helicity, which FO samples once per point with `PickHelicityMC`.
+   - Outputs:
+     - the coefficients of each loop family, in MadLoop's monomial order (`polynomial.f`), colour-contracted with the Born;
+     - the counterterm part.
+   - Define it with the Born output of Phase 3c: same library and same helicity map.
+2. **Generation.** MadMatrix writes the loop-wavefunction recursion in C++, from the same loop matrix element as MadLoop.
+3. **Reduction.** It runs lane by lane through the existing reduction interfaces. Batching the reduction itself is a later question.
+4. **Prefetch.** The virtual-trick decision draws `ran2` inside `sigint` (`fks_buffered.f:1658`). The prefetch pass draws it per lane and keeps it, as `fo_MC_integer` keeps the FKS pick. It then records a virtual request only for the lanes that will evaluate the virtual.
+5. **Grouping.** Per-lane flavour, as in Phase 3.
+6. **Precision.** Double precision first. Later, decide whether MadMatrix's double-double (`FPTYPE=dd`) can rescue unstable points instead of the Fortran `mp_*` path.
+7. **MC@NLO.** Virtual requests join the provider waves, after FO.
+
+Prior art: pyAmpliCol (`pyamplicol/`) already evaluates one-loop virtuals lane by lane. It has numerator coefficients per loop family, NinjaRS and TIRust reduction, stability checks and a C API (`rusticol_virtual_*`). Step 0 compares its coefficient layout and costs with MadLoop's and decides what MadMatrix reuses.
+
+Step 0: profile the virtual of more complex processes, for example `p p > t t~ j [QCD]` and `p p > e+ e- j j [QCD]`. Split the time into numerator construction, reduction and stability reruns. The result sets the gain and the size of the phase.
+
+Validation:
+- coefficients per loop family against MadLoop, 1e-12 relative;
+- finite part and poles per point against MadLoop, 1e-9 (L2, G2);
+- the fraction of unstable points and of quadruple-precision reruns unchanged;
+- FO with the virtual prefetched against evaluated alone, byte-identical, 0 misses;
+- cross sections against the Fortran virtual.
+
+Order: after Phase 3c, whose output, helicity map and bridge it reuses.
 
 ### Phase 4: validation campaign (2–4 weeks of mostly machine time)
 
@@ -436,3 +551,6 @@ Lessons from the #512 timing work apply:
 
 6. **K3 by per-lane flavour in the SIMD kernels**, with the bridge guard and the packing key (Phase 3).
 7. **`driver_vec.f` and `BinothLHA_vec` are documented, not removed.**
+8. **Fixed-order batching by prefetch**, not pause and resume, chosen for long-term efficiency (Phase 3b).
+9. **Born helicity amplitudes by MadMatrix.** The Born gets a new phase, Phase 3c, after Phase 3b. MadMatrix returns colour-flow amplitudes, and the Fortran provider keeps the colour and spin algebra.
+10. **Virtual numerator by MadMatrix.** The virtual is not batched in Phase 3b. Its numerator moves to C++ in MadMatrix behind UMAMI in Phase 3d, after Phase 3c. The reduction and MadLoop's stability checks stay as they are.

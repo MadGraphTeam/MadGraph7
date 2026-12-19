@@ -358,7 +358,7 @@ Tree: this branch after `578b2360b0`. Machine: macOS arm64, `simd_128`. The mach
 
 `madevent_mintFO` called `mint(sigint)` one draw at a time, so the offload only made width-1 calls. MC@NLO batches by pausing each draw at its real request and resuming it later (`evaluate_native_cohort`). Its event selection and shower scales depend on matrix element values, so it has to. Fixed order does not: `sigint` is straight-line code, and no real value changes which reals it asks for next. Every real request of a draw follows from its random numbers and its phase space alone, so fixed order prefetches.
 
-Pause and resume would also work for fixed order, but it was rejected on long-term grounds. It keeps a full saved state per draw, which caps the width (memory, poor cache use, worse at GPU widths). A state the save misses gives silently wrong weights, and its validation can only be statistical. Prefetch costs one extra real phase space per request. It extends to Born and virtual batching, and its validation is exact (below).
+Pause and resume would also work for fixed order, but it was rejected on long-term grounds. It keeps a full saved state per draw, which caps the width (memory, poor cache use, worse at GPU widths). A state the save misses gives silently wrong weights, and its validation can only be statistical. Prefetch builds the real phase space of each request in its pass, and `sigint` reuses it (see "Kinematics reuse" below). It extends to Born and virtual batching, and its validation is exact (below).
 
 How it runs (`vector_size` > 1):
 
@@ -412,6 +412,32 @@ One tt̄ job (`P0_gg_ttx`, channel G1, saved grids, 100k points, one iteration, 
 - The prefetch pass may take shortcuts like this safely. A request it gets wrong becomes a miss or an unused entry, which costs time but never changes a result.
 - tt̄ is Born and virtual dominated, so the net gain is a few per cent. Processes dominated by the reals, and wider SIMD (`simd_256`, `simd_512`), gain more. That is for L9.
 
+### Kinematics reuse
+
+In mode 2, `sigint` now reuses the real phase-space points of the prefetch pass instead of generating them a second time.
+
+- The prefetch pass keeps the point it generates for each lane and FKS configuration. These are kept in the module `fo_kinematics_reuse`, at the top of `driver_mintFO.f`.
+- In `sigint`, `fo_real_kinematics` restores that point instead of calling `generate_real_phase_space`. It first reactivates the configuration and the channel (`update_fks_dir_FO`, `initialize_fks_phase_space`), then the point (`restore_fks_phase_space`). This is the sequence MC@NLO uses for its outer point after the native histories (`driver_mintMC.f`).
+- The point is the existing `fks_phase_space_point`. Its capture (`capture_fks_phase_space`) covers every variable of `fks_phase_space_data`.
+- An entry serves only the lane, FKS configuration, channel, `ndim`, and exact bits of x and of the input Jacobian it was generated from. Any other request generates its point as before, which costs time and never changes a result. Each cohort starts empty.
+- Everything else in `fo_real_kinematics` still runs in `sigint`: `update_fks_dir_FO`, the prefactors, the frames and the cuts. So does the scale and α_s of `fo_real_event_scale`. `passcuts` may leave state behind, and the rest is cheap. In the profile above, the phase space was 60 % of the prefetch pass, `update_fks_dir_FO` 16 % and `passcuts` 9 %.
+- `MG7_FO_KINEMATICS_REUSE=0` (or `off`) switches the reuse off. The job log reports `Fixed-order kinematics reuse: stored=, reused=, regenerated=, unused=`.
+
+Validation (`p3b_kin.sh`, the same settings as above) compares against the runs of the committed Phase 3b driver (`cbafb304c9`):
+
+| Process | Width 1 | Width 16, reuse on | Width 16, reuse off | Points stored and reused per job | Regenerated | Unused |
+|---|---|---|---|---|---|---|
+| DY grouped | byte-identical | byte-identical | byte-identical | 52,488 and 52,488 | 0 | 0 |
+| tt̄ grouped | byte-identical | byte-identical | byte-identical | 16,935; 52,488; 52,488 | 0 | 0 |
+
+DY stores more points (52,488) than it makes real requests (52,104): points that fail the cuts are stored and reused too.
+
+Cost, on the tt̄ `gg` job above (100k points), on a machine at load average 3 to 8:
+
+- The phase-space time that MINT samples inside the integrand halves, from 0.21–0.27 s to 0.10–0.13 s, over 6 alternating pairs.
+- The net gain is about 0.1 s of 3.2 s, about 3 %. Whole-job user CPU is 3.12–3.20 s with reuse and 3.19–3.37 s without, over the 3 quieter repeats, which is within the noise of whole-job times here.
+- Storing the points adds about 0.01 s to the prefetch pass (0.204–0.212 s becomes 0.216–0.221 s).
+
 ### Tests
 
 - `test_nlo_provider_packing.test_fixed_order_prefetch_matches_single_events` builds the generated module against a fake provider. It checks the following:
@@ -426,15 +452,53 @@ One tt̄ job (`P0_gg_ttx`, channel G1, saved grids, 100k points, one iteration, 
   - The six `IOExportFKSTest` IOTests fail on the golden drift below.
   - `test_bridge_rebuild_binds_model_precision_and_library_tag` fails on the known flake (macOS make 3.81 one-second mtimes, fixed on its own branch in `f1c1af3fc2`).
   - `TestFKSOutput.test_w_nlo_gen_gosam` errors at `578b2360b0` too: `set OLP GoSam` is refused with `low_mem_multicore_nlo_generation` under Python 3.
+- Kinematics reuse:
+  - `tests/unit_tests/fks/test_fo_kinematics_reuse.py` compiles the module from the template against a stub point type. Its three tests check the following:
+    - an entry serves only its own lane, FKS configuration, channel, `ndim`, and exact bits of x and of the Jacobian. A miss leaves the point and the Jacobian alone.
+    - an entry of another lane with the same key is never served, even inside the lane's range;
+    - a new cohort drops the entries;
+    - the storage grows past its initial sizes;
+    - the counters and the environment switch work;
+    - `fo_real_kinematics` reactivates the configuration and the channel before the point.
+  - The Phase 3b commit broke `test_folding_virtual.test_delayed_endpoint_resets_previous_virtual_and_draws_once`. The test cut its fixture at the `if (firsttime) then` that followed `call vs_begin_point` in `sigint`, and `fo_setup_fks_maps` replaced that block. The anchor is now `call fo_setup_fks_maps()`.
+  - The unit tests that read `driver_mintFO.f`, together with the Phase 3b tests, are 53 tests with 2 failures, both not from this change:
+    - the bridge-rebuild flake;
+    - `test_fxfx_fixed_order.test_counterevent_and_real_scales`, which also fails on `main` (`726db6a861`): its fixture cannot find `genps.inc`.
 
 ### IOTest drift (goldens not updated)
 
 The same files as in Phase 3: 26 `real_me_chooser.f` and 26 `mc_native_context.f90` in `IOExportFKSTest` and `IOExportEWSudTest/test_ppzz_ewsudakov`, plus the 8 K1 coefficient files. The chooser files now also contain the six `mg7_fo_real_prefetch_*` stubs. No IOTest records `driver_mintFO.f` or `mint_module.f90`.
 
+### Born and virtual in fixed order
+
+The Born and the virtual already run inside the cohort. Each lane's `sigint` calls them once per draw, in Fortran, through the `*_buffered` kernels of `fks_buffered.f`. Neither has a batched evaluator:
+
+- The virtual is MadLoop, called by `BinothLHA` for one point. `BinothLHA_vec` is a scalar copy of it and has no caller. Nothing in the code base evaluates loop amplitudes in batches.
+- The Born is the Fortran Born provider: `libmc_born_support`, generated by `madgraph/iolibs/born_support.py` and also used by MC@NLO.
+  - It computes per-diagram, per-helicity amplitudes (`SAVEAMP`) once per point.
+  - From them it builds the Born per squared order, the spin-correlated term for the sector's `glu_ij`, the colour density behind the colour links, the flows and the diagram weights.
+  - An LRU cache reuses the amplitudes across the FKS configurations of a point.
+  - The mg7 output builds MadMatrix libraries for the reals only. UMAMI returns |M|², squared orders and diagram weights, but none of the colour or spin correlations the counterterms need.
+
+Shares from the profile above (tt̄ `P0_gg_ttx`, width 16, 12,187 samples, top of stack):
+
+| Part | Share |
+|---|---|
+| Born provider (`libmc_born_support`) | 26.0 %; its HELAS routines are about 17 %, and the rest is the provider, colour sums and copies |
+| PDFs (`lh_polint`, `lh_polin2`, `nnevolvepdf`, `pdg2pdf`) | 23.9 % |
+| Batched reals (MadMatrix `PMM_*` libraries) | 10.2 % |
+| Virtual (`sloopmatrixhel_thres_flavor` subtree) | about 4 % |
+| Timers (`getrusage`) | 1.6 % |
+
+The sampled timings of the width-1 job logs agree on the Born. `Born_matrix_elements` is 21 % (tt̄ `gg`) to 48 % (DY `q q~`) of the sampled time. These logs time only 131 points per job, and the virtual trick evaluates the virtual on a fraction of them, so their virtual times are too noisy to use. The PDFs cost about as much as the Born; they are outside this plan.
+
+Decisions (2026-12-19):
+- The Born helicity amplitudes are to be evaluated in batches by MadMatrix, with the colour and spin algebra kept in the Fortran provider. This is Phase 3c of the plan.
+- The virtual numerator moves to C++ in MadMatrix, behind UMAMI, with the reduction kept per lane. This is Phase 3d. The virtual is small for tt̄ but dominates more complex processes.
+
 ### Not done in Phase 3b
 
-- Born and virtual batching. The FO `*_buffered` kernels of `fks_buffered.f` are not yet called through the cohort. The cohort and prefetch structure is built for them.
-- `sigint` does not yet reuse the kinematics of the prefetch pass. Reusing them would remove the 0.20 s above.
+- Born and virtual: they run in the cohort, per draw, in Fortran (above). Batching the Born is Phase 3c, and batching the virtual numerator is Phase 3d.
 - Real-channel jobs (`CHANNEL_TYPE = 1`, `compute_hard_real_channels`) keep the one-draw loop. The prefetch pass does not mirror their phase space.
 - GPU widths are not tested (SIMD first).
 - No FO consumer was added to `mc_batch_trace.py`. The mode 1 against mode 2 byte comparison and the hit, miss and unused counters are a stronger check of the same ownership.

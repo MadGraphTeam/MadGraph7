@@ -1,3 +1,164 @@
+      module fo_kinematics_reuse
+c The real-emission phase-space points of a fixed-order cohort. The
+c prefetch pass (fo_prefetch_draw) generates them in record mode, and
+c sigint, in replay mode, restores the point of its lane and FKS
+c configuration instead of generating it again (fo_real_kinematics).
+c An entry serves only the configuration, integration channel and bits
+c of x and of the input Jacobian it was generated from; any other
+c request generates its point as before, so a mismatch costs time and
+c never changes a result. Set MG7_FO_KINEMATICS_REUSE=0 (or off) to
+c generate every point in sigint. See Phase 3b in
+c dev/notes/nlo_flavour_grouping_validation.md.
+      use fks_phase_space, only: fks_phase_space_point
+      implicit none
+      private
+      integer, parameter, public :: kin_off=0,kin_record=1,kin_replay=2
+      integer, public :: kin_mode=kin_off,kin_lane=0
+      public :: fo_kin_enabled,fo_kin_begin,fo_kin_store,fo_kin_fetch,
+     $     fo_kin_report
+      type kin_entry
+         type(fks_phase_space_point) :: point
+         double precision :: x(99),jac_in,jac_out
+         integer :: lane,iFKS,config,ndim
+         logical :: used
+      end type kin_entry
+      type(kin_entry), allocatable, save :: entries(:)
+      integer, allocatable, save :: first(:),last(:)
+      integer, save :: nentries=0
+      integer, parameter :: i8=selected_int_kind(18)
+      integer(i8), save :: n_stored=0,n_reused=0,n_generated=0,
+     $     n_unused=0
+      contains
+
+      logical function fo_kin_enabled()
+      integer, save :: state=-1
+      character(len=16) :: value
+      integer :: length,status
+      if (state.lt.0) then
+         state=1
+         call get_environment_variable('MG7_FO_KINEMATICS_REUSE',value,
+     $        length,status)
+         if (status.eq.0.and.(trim(value).eq.'0'.or.
+     $        trim(value).eq.'off')) state=0
+      endif
+      fo_kin_enabled=state.eq.1
+      end function fo_kin_enabled
+
+      subroutine fo_kin_begin()
+c A new cohort: the entries of the previous one are dropped.
+      call count_unused()
+      nentries=0
+      if (allocated(first)) then
+         first=0
+         last=-1
+      endif
+      end subroutine fo_kin_begin
+
+      subroutine count_unused()
+      integer :: k
+      do k=1,nentries
+         if (.not.entries(k)%used) n_unused=n_unused+1
+      enddo
+      end subroutine count_unused
+
+      subroutine fo_kin_store(iFKS,config,ndim,x,jac_in,jac_out,point)
+c Keep the point generated for lane kin_lane. first and last bound the
+c entries of a lane, which the prefetch pass makes one lane after the
+c other; each entry also keeps its lane, so no order is assumed.
+      integer, intent(in) :: iFKS,config,ndim
+      double precision, intent(in) :: x(99),jac_in,jac_out
+      type(fks_phase_space_point), intent(in) :: point
+      type(kin_entry), allocatable :: grown(:)
+      integer, allocatable :: grown_first(:),grown_last(:)
+      integer :: n
+      if (kin_lane.le.0) return
+      if (.not.allocated(entries)) allocate(entries(64))
+      if (nentries.eq.size(entries)) then
+         allocate(grown(2*size(entries)))
+         grown(1:nentries)=entries(1:nentries)
+         call move_alloc(grown,entries)
+      endif
+      if (.not.allocated(first)) then
+         allocate(first(16),last(16))
+         first=0
+         last=-1
+      endif
+      if (kin_lane.gt.size(first)) then
+         n=max(kin_lane,2*size(first))
+         allocate(grown_first(n),grown_last(n))
+         grown_first=0
+         grown_last=-1
+         grown_first(1:size(first))=first
+         grown_last(1:size(last))=last
+         call move_alloc(grown_first,first)
+         call move_alloc(grown_last,last)
+      endif
+      nentries=nentries+1
+      entries(nentries)%point=point
+      entries(nentries)%x=x
+      entries(nentries)%jac_in=jac_in
+      entries(nentries)%jac_out=jac_out
+      entries(nentries)%lane=kin_lane
+      entries(nentries)%iFKS=iFKS
+      entries(nentries)%config=config
+      entries(nentries)%ndim=ndim
+      entries(nentries)%used=.false.
+      if (first(kin_lane).eq.0) first(kin_lane)=nentries
+      last(kin_lane)=nentries
+      n_stored=n_stored+1
+      end subroutine fo_kin_store
+
+      logical function fo_kin_fetch(iFKS,config,ndim,x,jac,point)
+c The point of lane kin_lane generated from exactly these inputs, and its
+c Jacobian. Returns false, leaving jac and point unchanged, if none is.
+      integer, intent(in) :: iFKS,config,ndim
+      double precision, intent(in) :: x(99)
+      double precision, intent(inout) :: jac
+      type(fks_phase_space_point), intent(inout) :: point
+      integer :: k,i
+      fo_kin_fetch=.false.
+      if (kin_lane.gt.0.and.allocated(first)) then
+         if (kin_lane.le.size(first)) then
+            do k=first(kin_lane),last(kin_lane)
+               if (entries(k)%lane.ne.kin_lane.or.
+     $              entries(k)%iFKS.ne.iFKS.or.
+     $              entries(k)%config.ne.config.or.
+     $              entries(k)%ndim.ne.ndim) cycle
+               if (.not.same_bits(entries(k)%jac_in,jac)) cycle
+               do i=1,ndim
+                  if (.not.same_bits(entries(k)%x(i),x(i))) exit
+               enddo
+               if (i.le.ndim) cycle
+               point=entries(k)%point
+               jac=entries(k)%jac_out
+               entries(k)%used=.true.
+               n_reused=n_reused+1
+               fo_kin_fetch=.true.
+               return
+            enddo
+         endif
+      endif
+      n_generated=n_generated+1
+      end function fo_kin_fetch
+
+      logical function same_bits(a,b)
+      double precision, intent(in) :: a,b
+      same_bits=transfer(a,0_i8).eq.transfer(b,0_i8)
+      end function same_bits
+
+      subroutine fo_kin_report()
+c Points stored by the prefetch passes; reused by sigint; generated by
+c sigint in replay mode because no entry matched; stored and never used.
+      call count_unused()
+      nentries=0
+      if (n_stored.eq.0.and.n_generated.eq.0) return
+      write (*,'(a,4(a,i0))') 'Fixed-order kinematics reuse: ',
+     $     'stored=',n_stored,', reused=',n_reused,
+     $     ', regenerated=',n_generated,', unused=',n_unused
+      end subroutine fo_kin_report
+      end module fo_kinematics_reuse
+
+
       Program DRIVER
 c**************************************************************************
 c     This is the driver for the whole calculation
@@ -6,6 +167,7 @@ c**************************************************************************
       use mint_module
       use FKSParams
       use process_module
+      use fo_kinematics_reuse, only: fo_kin_report
       implicit none
 C
 C     CONSTANTS
@@ -249,6 +411,7 @@ c one-draw loop.
             call mint(sigint,capacity=fo_vector_size,
      $           fo_hook=fo_real_prefetch_hook)
             call mg7_fo_real_prefetch_report()
+            call fo_kin_report()
             write (*,'(a,f12.3,a,f12.3,a)') 'Fixed-order cohort time: '/
      $           /'prefetch passes',fo_cohort_time(1),' s, real batches',
      $           fo_cohort_time(2),' s'
@@ -1142,11 +1305,18 @@ c The FKS-sector maps sampled by sigint and by its prefetch pass.
      $     passcuts_n1body)
 c The real-emission kinematics and cuts of FKS configuration iFKS, used
 c by sigint and by its prefetch pass (fo_prefetch_draw), so that both
-c reach the real matrix element with the same momenta.
+c reach the real matrix element with the same momenta. In a cohort, sigint
+c restores the phase-space point its prefetch pass generated
+c (fo_kinematics_reuse) in the way MC@NLO restores its outer point after
+c the native histories (driver_mintMC.f): channel, then point. The cuts,
+c prefactors and frames are computed again.
       use fks_phase_space_data, only: p1_cnt,p_born
       use fks_phase_space, only: fks_phase_space_point,
-     $     generate_real_phase_space
+     $     generate_real_phase_space,initialize_fks_phase_space,
+     $     restore_fks_phase_space
       use mint_module, only: iconfig
+      use fo_kinematics_reuse, only: kin_mode,kin_record,kin_replay,
+     $     fo_kin_fetch,fo_kin_store
       implicit none
       include 'nexternal.inc'
       include 'run.inc'
@@ -1156,6 +1326,8 @@ c reach the real matrix element with the same momenta.
      $     passcuts_n1body
       double precision jac,x(99),vegas_wgt,p(0:3,nexternal),rwgt
       type(fks_phase_space_point) phase_space
+      double precision jac_in,x_in(99)
+      logical reused
       logical passcuts
       external passcuts
       integer nndim
@@ -1163,7 +1335,19 @@ c reach the real matrix element with the same momenta.
       logical use_evpr
       common /to_use_evpr/use_evpr
       call update_fks_dir_FO(iFKS)
-      call generate_real_phase_space(nndim,iconfig,jac,x,phase_space)
+      reused=.false.
+      if (kin_mode.eq.kin_replay) reused=fo_kin_fetch(iFKS,iconfig,
+     $     nndim,x,jac,phase_space)
+      if (reused) then
+         call initialize_fks_phase_space(iconfig)
+         call restore_fks_phase_space(phase_space)
+      else
+         jac_in=jac
+         x_in=x
+         call generate_real_phase_space(nndim,iconfig,jac,x,phase_space)
+         if (kin_mode.eq.kin_record) call fo_kin_store(iFKS,iconfig,
+     $        nndim,x_in,jac_in,jac,phase_space)
+      endif
       p=phase_space%p
       valid=p_born(0,1).ge.0d0
       passcuts_nbody=.false.
@@ -1206,24 +1390,36 @@ c The stages of a fixed-order cohort (mint_module evaluate_fo_cohorts)
 c and the real prefetch of the MadMatrix bridge, mode 2 of
 c mg7_fo_real_prefetch_mode (dev/notes/nlo_flavour_grouping_validation.md,
 c Phase 3b). In mode 1 the draws are batched but only their FKS-sector
-c picks are made in advance.
+c picks are made in advance. In mode 2 sigint also reuses the real
+c phase-space points of the prefetch pass (fo_kinematics_reuse).
       use mint_module
+      use fo_kinematics_reuse, only: kin_mode,kin_lane,kin_off,
+     $     kin_record,kin_replay,fo_kin_enabled,fo_kin_begin
       implicit none
       integer, intent(in) :: stage,lane
       double precision, intent(in) :: x(ndimmax),vol
       integer mode,mg7_fo_real_prefetch_mode
       external mg7_fo_real_prefetch_mode
+      logical reuse
       integer*8 t0,t1,rate
 c Time of the prefetch passes and of the batched real evaluations
       double precision fo_cohort_time(2)
       common /c_fo_cohort_time/fo_cohort_time
       mode=mg7_fo_real_prefetch_mode()
+      reuse=mode.eq.2.and.fo_kin_enabled()
       if (stage.eq.fo_hook_begin) then
          call mg7_fo_real_prefetch_begin()
+         call fo_kin_begin()
       elseif (stage.eq.fo_hook_draw) then
          call system_clock(t0,rate)
          if (mode.eq.2) call mg7_fo_real_prefetch_record(lane)
+         if (reuse) then
+            kin_mode=kin_record
+            kin_lane=lane
+         endif
          call fo_prefetch_draw(x,vol,mode.eq.2)
+         kin_mode=kin_off
+         kin_lane=0
          call mg7_fo_real_prefetch_record(0)
          call system_clock(t1)
          fo_cohort_time(1)=fo_cohort_time(1)+dble(t1-t0)/dble(rate)
@@ -1234,8 +1430,14 @@ c Time of the prefetch passes and of the batched real evaluations
          fo_cohort_time(2)=fo_cohort_time(2)+dble(t1-t0)/dble(rate)
       elseif (stage.eq.fo_hook_point) then
          call mg7_fo_real_prefetch_consume(lane)
+         if (reuse) then
+            kin_mode=kin_replay
+            kin_lane=lane
+         endif
       elseif (stage.eq.fo_hook_end) then
          call mg7_fo_real_prefetch_consume(0)
+         kin_mode=kin_off
+         kin_lane=0
       endif
       end
 

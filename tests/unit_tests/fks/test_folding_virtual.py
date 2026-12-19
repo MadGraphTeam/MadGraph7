@@ -22,7 +22,7 @@ def production_fixture():
     start = source.index('c The scalar fit is valid only for one virtual Born order normalized by')
     block = source[start:source.index('c eq.(MadFKS.C.13)', start)]
     driver = fortran_routine(TEMPLATE / 'driver_mintFO.f', 'sigint')
-    begin_point = driver[driver.index('      call vs_begin_point'):driver.index('      if (firsttime) then')]
+    begin_point = driver[driver.index('      call vs_begin_point'):driver.index('      call fo_setup_fks_maps()')]
     return '''      subroutine evaluate_fold
       use point_fixture
       implicit none
