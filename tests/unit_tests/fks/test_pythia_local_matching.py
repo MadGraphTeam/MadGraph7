@@ -12,10 +12,12 @@ from tests.unit_tests.fks.test_momentum_maps import (
 )
 from tests.unit_tests.fks import test_pythia_local_recoil as recoil_tests
 
-np, boost, dot = recoil_tests.np, recoil_tests.boost, recoil_tests.dot
+# plain Python vectors: no numpy needed
+Vector, numbers, assert_close = recoil_tests.Vector, recoil_tests.numbers, recoil_tests.assert_close
+boost, dot, dot3, norm, cross, det3 = (recoil_tests.boost, recoil_tests.dot, recoil_tests.dot3,
+                                       recoil_tests.norm, recoil_tests.cross, recoil_tests.det3)
 
 
-@unittest.skipIf(np is None, "requires numpy")
 @unittest.skipUnless(shutil.which("gfortran"), "requires gfortran")
 class TestPythiaLocalMatching(unittest.TestCase):
     run_map = recoil_tests.TestPythiaLocalRecoil.run_map
@@ -80,7 +82,7 @@ class TestPythiaLocalMatching(unittest.TestCase):
                                  "1" if common_profile else "0"],
                                 input=data, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        values = np.fromstring(result.stdout, sep=" ")
+        values = numbers(result.stdout)
         self.assertEqual(len(values), 14 if factors else 12, result.stdout)
         return values
 
@@ -96,8 +98,8 @@ class TestPythiaLocalMatching(unittest.TestCase):
                     d = 2*dot(born[beam-1], born[partner-1])
                     p = self.branch(born, beam, partner, .995, .2*d)
                 for end in (beam, partner):
-                    y = np.dot(p[end-1, 1:], p[4, 1:])/(
-                        np.linalg.norm(p[end-1, 1:])*np.linalg.norm(p[4, 1:]))
+                    y = dot3(p[end-1][1:], p[4][1:])/(
+                        norm(p[end-1][1:])*norm(p[4][1:]))
                     for patched, soft in ((False, False), (True, False), (True, True)):
                         opts = dict(mass=mass, patched=patched, soft_patched=soft)
                         raw = self.run_kernel(p, beam, partner, end, **opts)
@@ -159,7 +161,7 @@ class TestPythiaLocalMatching(unittest.TestCase):
                         input=f'{mass} 0.0001 {angle[0]} {angle[1]}\n',
                         capture_output=True, text=True)
                     self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
-                    values = np.fromstring(result.stdout, sep=' ')
+                    values = numbers(result.stdout)
                     self.assertEqual(len(values), 4)
                     self.assertLess(abs(values[2]), 2e-6)
 
@@ -178,7 +180,7 @@ class TestPythiaLocalMatching(unittest.TestCase):
                     matched = self.run_kernel(p, beam, 3, end, mass=173.,
                                               soft_patched=True, matched=True,
                                               width=width)
-                    np.testing.assert_allclose(raw, matched, rtol=1e-14)
+                    assert_close(raw, matched, rtol=1e-14)
                     self.assertEqual(matched[-1], 1.)
 
     def test_soft_patch_is_bounded_and_matches_invariant_ratio(self):
@@ -204,7 +206,7 @@ class TestPythiaLocalMatching(unittest.TestCase):
         _, _, p = self.run_map(1, 4)
         one = self.run_kernel(p, 1, 4, 4, patched=True)
         two = self.run_kernel(p, 1, 4, 4, soft_patched=True)
-        np.testing.assert_allclose(one, two, rtol=1e-14)
+        assert_close(one, two, rtol=1e-14)
         for kind in (1, 2):
             _, born, _ = self.run_map(1, 3)
             d = 2*dot(born[0], born[2])
@@ -220,16 +222,16 @@ class TestPythiaLocalMatching(unittest.TestCase):
                     input=f'{mass} 0.0001 {angle[0]} {angle[1]}\n',
                     capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
-                values = np.fromstring(result.stdout, sep=' ')
+                values = numbers(result.stdout)
                 self.assertEqual(len(values), 4)
                 self.assertLess(abs(values[2]), 2e-6)
 
     def test_soft_ratio_is_Lorentz_invariant(self):
         _, _, p = self.run_map(1, 3, rad=(.2, .4, .3))
-        shifted = np.array([boost(q, np.array([.1, .2, -.1])) for q in p])
+        shifted = [boost(q, (.1, .2, -.1)) for q in p]
         a = self.run_kernel(p, 1, 3, 3, mass=173., soft_patched=True)
         b = self.run_kernel(shifted, 1, 3, 3, mass=173., soft_patched=True)
-        np.testing.assert_allclose(a[:8], b[:8], rtol=2e-12)
+        assert_close(a[:8], b[:8], rtol=2e-12)
 
     def test_patched_density_matches_corrected_IF_probability(self):
         for beam in (1, 2):
@@ -260,7 +262,7 @@ class TestPythiaLocalMatching(unittest.TestCase):
                 ap = (4/3)*(1+fraction*fraction)/(1-fraction)
                 self.assertAlmostEqual(raw[0]*invariant/(2*ap), 1., delta=1e-6)
                 self.assertEqual(matched[-1], 1.)  # No G completion.
-                np.testing.assert_allclose(raw, matched, rtol=1e-14)
+                assert_close(raw, matched, rtol=1e-14)
 
     def test_patch_preserves_initial_collinear_and_gluon_conversion(self):
         _, born, _ = self.run_map(1, 4, mass=0.)
@@ -273,7 +275,7 @@ class TestPythiaLocalMatching(unittest.TestCase):
             stock = self.run_kernel(p, 1, 4, 1, kind=2, matched=matched)
             patched = self.run_kernel(p, 1, 4, 1, kind=2, matched=matched,
                                       patched=True)
-            np.testing.assert_allclose(stock, patched, rtol=1e-14)
+            assert_close(stock, patched, rtol=1e-14)
 
     def test_patch_keeps_only_soft_energy_G_profile(self):
         _, _, p = self.run_map(1, 3, rad=(1e-3, .4, .3))
@@ -323,14 +325,14 @@ class TestPythiaLocalMatching(unittest.TestCase):
             raw = self.run_kernel(p, 1, 4, 1, kind=kind)
             matched = self.run_kernel(p, 1, 4, 1, kind=kind, matched=True)
             self.assertGreater(raw[5], .01)
-            np.testing.assert_allclose(raw, matched, rtol=1e-14)
+            assert_close(raw, matched, rtol=1e-14)
         # g -> q qbar has no soft or outgoing collinear mismatch, even w -> 0.
         _, born, _ = self.run_map(1, 4)
         d = 2*dot(born[0], born[3])
         p = self.branch(born, 1, 4, 1-1e-6, 1e-6*d)
         raw = self.run_kernel(p, 1, 4, 1, kind=2)
         matched = self.run_kernel(p, 1, 4, 1, kind=2, matched=True)
-        np.testing.assert_allclose(raw, matched, rtol=1e-14)
+        assert_close(raw, matched, rtol=1e-14)
 
     def test_G_replacement_shares_starting_scale_damping(self):
         _, born, _ = self.run_map(1, 4)
@@ -356,15 +358,15 @@ class TestPythiaLocalMatching(unittest.TestCase):
         mass2 = max(0., dot(bf, bf))
         d = 2*dot(ba, bf)
         axis = boost(ba, -pair[1:]/pair[0])[1:]
-        axis /= np.linalg.norm(axis)
-        transverse = np.cross(axis, [1., 0., 0.])
-        transverse /= np.linalg.norm(transverse)
+        axis /= norm(axis)
+        transverse = cross(axis, (1., 0., 0.))
+        transverse /= norm(transverse)
         energy = (1-z)*d/(2*z*md)+(z-.5)*q2/md
         kz = (1-z)*d/(2*z*md)-q2/(2*md)-z*q2*mass2/(md*d)
         pt2 = (1-z)*q2*(1-z*q2/d)-mass2*(z*q2/d)**2
-        transverse = math.cos(phi)*transverse + math.sin(phi)*np.cross(axis, transverse)
-        k = boost(np.r_[energy, kz*axis+math.sqrt(pt2)*transverse], pair[1:]/pair[0])
-        p = born.copy()
+        transverse = math.cos(phi)*transverse + math.sin(phi)*cross(axis, transverse)
+        k = boost((energy,) + tuple(kz*axis+math.sqrt(pt2)*transverse), pair[1:]/pair[0])
+        p = list(born)
         p[4] = k
         p[beam-1] = ba/z
         p[partner-1] = bf+(1/z-1)*ba-k
@@ -384,7 +386,7 @@ class TestPythiaLocalMatching(unittest.TestCase):
                 self.assertAlmostEqual(q2, 2*dot(p[beam-1], p[4]), delta=1e-8)
                 self.assertAlmostEqual(d, 2*dot(born[beam-1], born[partner-1]), delta=1e-8)
                 self.assertAlmostEqual(incoming[8+beam-1], (.12, .20)[beam-1]/z)
-                np.testing.assert_allclose(incoming[8:10], outgoing[8:10], rtol=1e-13)
+                assert_close(incoming[8:10], outgoing[8:10], rtol=1e-13)
                 self.assertEqual(incoming[10], 1.)  # No additional PDF Jacobian.
                 self.assertEqual(incoming[11], 1.)  # No G replacement.
 
@@ -408,18 +410,18 @@ class TestPythiaLocalMatching(unittest.TestCase):
                 _, born, _ = self.run_map(beam, partner)
                 mass = 173. if partner == 3 else 0.
                 d = 2*dot(born[beam-1], born[partner-1])
-                variables = np.array([.72, .18*d, .43])
+                variables = [.72, .18*d, .43]
                 p = self.branch(born, beam, partner, *variables)
                 derivatives = []
                 for axis, step in enumerate((1e-6, .18*d*1e-6, 1e-6)):
-                    up, down = variables.copy(), variables.copy()
+                    up, down = list(variables), list(variables)
                     up[axis] += step
                     down[axis] -= step
-                    derivatives.append((self.branch(born, beam, partner, *up)[4, 1:]-
-                                        self.branch(born, beam, partner, *down)[4, 1:])/(2*step))
+                    derivatives.append((self.branch(born, beam, partner, *up)[4][1:]-
+                                        self.branch(born, beam, partner, *down)[4][1:])/(2*step))
                 z, q2, _ = variables
                 # Emission measure, the IF on-shell constraint and flux ratio.
-                measure = abs(np.linalg.det(derivatives))/(2*p[4, 0]*(2*math.pi)**3)
+                measure = abs(det3(derivatives))/(2*p[4][0]*(2*math.pi)**3)
                 measure *= d/(d-z*q2)*z
                 density = sum(self.run_kernel(p, beam, partner, end, mass)[0]
                               for end in (beam, partner))
@@ -457,8 +459,8 @@ class TestPythiaLocalMatching(unittest.TestCase):
         for angle in ((.3, .7), (.7, .2)):
             r, phi = angle
             st = 2*r*math.sqrt(1-r*r)
-            n = np.array([1., st*math.cos(2*math.pi*phi),
-                          st*math.sin(2*math.pi*phi), 1-2*r*r])
+            n = Vector([1., st*math.cos(2*math.pi*phi),
+                        st*math.sin(2*math.pi*phi), 1-2*r*r])
             for mass in (0., 173.):
                 _, born, _ = self.run_map(1, 3, mass=mass)
                 self_term = mass**2/(2*dot(born[2], n)**2)
@@ -470,7 +472,7 @@ class TestPythiaLocalMatching(unittest.TestCase):
                     result = subprocess.run([str(self.kernel_executable), "soft"], input=data,
                                             capture_output=True, text=True)
                     self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
-                    values = np.fromstring(result.stdout, sep=" ")
+                    values = numbers(result.stdout)
                     self.assertEqual(len(values), 4, result.stdout)
                     self.assertAlmostEqual(values[2], expected, delta=2e-5)
                     if mass:

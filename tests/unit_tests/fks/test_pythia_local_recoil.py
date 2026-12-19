@@ -8,29 +8,186 @@ import sys
 import tempfile
 import unittest
 
-try:
-    import numpy as np
-except ImportError:  # test discovery must not require numpy
-    np = None
-
 from tests.unit_tests.fks.test_momentum_maps import (
     ROOT, TEMPLATE, fks_test_module, fortran_routine,
 )
 
 
+# The little linear algebra these tests need, in plain Python: they have to
+# run where numpy is not installed.
+
+class Vector(tuple):
+    """A real vector with elementwise arithmetic. A slice is a Vector."""
+
+    def __new__(cls, values):
+        return super().__new__(cls, (float(value) for value in values))
+
+    def __getitem__(self, index):
+        item = super().__getitem__(index)
+        return Vector(item) if isinstance(index, slice) else item
+
+    def __add__(self, other):
+        return Vector(a+b for a, b in zip(self, other, strict=True))
+
+    __radd__ = __add__
+
+    def __sub__(self, other):
+        return Vector(a-b for a, b in zip(self, other, strict=True))
+
+    def __rsub__(self, other):
+        return Vector(b-a for a, b in zip(self, other, strict=True))
+
+    def __mul__(self, factor):
+        return Vector(a*factor for a in self)
+
+    __rmul__ = __mul__
+
+    def __truediv__(self, divisor):
+        return Vector(a/divisor for a in self)
+
+    def __neg__(self):
+        return Vector(-a for a in self)
+
+
+def numbers(text):
+    """The whitespace-separated numbers of a program output."""
+    return Vector(text.split())
+
+
+def rows(values, length):
+    """Consecutive vectors of the given length."""
+    if len(values) % length:
+        raise ValueError("%d values do not fill rows of %d" % (len(values), length))
+    return [values[i:i+length] for i in range(0, len(values), length)]
+
+
+def dot3(a, b):
+    """Euclidean scalar product."""
+    return sum(x*y for x, y in zip(a, b, strict=True))
+
+
+def norm(a):
+    return math.sqrt(dot3(a, a))
+
+
+def cross(a, b):
+    return Vector((a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]))
+
+
+def det3(m):
+    """Determinant of three vectors of three components."""
+    if len(m) != 3 or any(len(row) != 3 for row in m):
+        raise ValueError("det3 needs a 3x3 matrix")
+    return dot3(m[0], cross(m[1], m[2]))
+
+
+def assert_close(actual, desired, rtol=1e-7, atol=0.):
+    """Componentwise |actual-desired| <= atol+rtol*|desired|, the criterion
+    of numpy.testing.assert_allclose."""
+    actual, desired = tuple(actual), tuple(desired)
+    if len(actual) != len(desired):
+        raise AssertionError("lengths differ: %d and %d" % (len(actual), len(desired)))
+    wrong = ["%d: %.17g instead of %.17g" % (i, a, d)
+             for i, (a, d) in enumerate(zip(actual, desired))
+             if not abs(a-d) <= atol+rtol*abs(d)]
+    if wrong:
+        raise AssertionError("not equal within rtol=%g, atol=%g, at component %s"
+                             % (rtol, atol, "; ".join(wrong)))
+
+
+def gauss_legendre(n):
+    """Nodes and weights of the n-point Gauss-Legendre rule on [-1,1], in
+    increasing order of the nodes: the roots of the Legendre polynomial P_n
+    by Newton's method, starting from their asymptotic positions."""
+    def legendre(x):
+        """P_n(x) and its derivative, from the three-term recurrence."""
+        previous, value = 1., x
+        for k in range(2, n+1):
+            previous, value = value, ((2*k-1)*x*value-(k-1)*previous)/k
+        return value, n*(x*value-previous)/(x*x-1)
+
+    nodes, weights = [], []
+    for i in range(n, 0, -1):
+        x = math.cos(math.pi*(i-.25)/(n+.5))
+        for _ in range(100):
+            value, slope = legendre(x)
+            x -= value/slope
+            if abs(value/slope) <= 4e-16:
+                break
+        else:
+            raise ArithmeticError("no convergence for a Gauss-Legendre node")
+        slope = legendre(x)[1]
+        nodes.append(x)
+        weights.append(2/((1-x*x)*slope*slope))
+    return nodes, weights
+
+
 def dot(a, b):
-    return a[0]*b[0] - np.dot(a[1:], b[1:])
+    """Minkowski scalar product."""
+    return a[0]*b[0] - dot3(a[1:], b[1:])
 
 
 def boost(p, velocity):
-    b2 = np.dot(velocity, velocity)
+    p, velocity = Vector(p), Vector(velocity)
+    b2 = dot3(velocity, velocity)
     gamma = 1/math.sqrt(1-b2)
-    bp = np.dot(velocity, p[1:])
-    return np.r_[gamma*(p[0]+bp), p[1:] + (
-        (gamma-1)*bp/b2 + gamma*p[0])*velocity]
+    bp = dot3(velocity, p[1:])
+    return Vector((gamma*(p[0]+bp),) + tuple(
+        p[1:] + ((gamma-1)*bp/b2 + gamma*p[0])*velocity))
 
 
-@unittest.skipIf(np is None, "requires numpy")
+class TestVectorHelpers(unittest.TestCase):
+    """The plain Python linear algebra used below and in the matching tests."""
+
+    def test_vector_arithmetic(self):
+        a, b = Vector([1, 2, 3, 4]), Vector([.5, -1, 2, 0])
+        self.assertEqual(a+b, (1.5, 1., 5., 4.))
+        self.assertEqual(a-b, (.5, 3., 1., 4.))
+        self.assertEqual(2*a, a*2)
+        self.assertEqual(-a/2, (-.5, -1., -1.5, -2.))
+        self.assertIsInstance(a[1:], Vector)
+        self.assertEqual(a[1:]+b[1:], (1., 5., 4.))
+        self.assertEqual(rows(numbers("1 2 3\n4 5 6"), 3), [(1., 2., 3.), (4., 5., 6.)])
+        with self.assertRaises(ValueError):
+            a+b[1:]
+        self.assertEqual(dot(a, b), .5-(-2+6+0))
+        self.assertEqual(cross((1, 0, 0), (0, 1, 0)), (0., 0., 1.))
+        self.assertEqual(det3([(2, 0, 0), (1, 3, 0), (4, 5, -1)]), -6.)
+
+    def test_boost_keeps_the_invariant_mass_and_is_inverted_by_the_opposite_boost(self):
+        p, velocity = Vector([5., 1., -2., 3.]), Vector([.3, -.2, .5])
+        moved = boost(p, velocity)
+        self.assertAlmostEqual(dot(moved, moved), dot(p, p), delta=1e-13)
+        assert_close(boost(moved, -velocity), p, rtol=1e-14)
+        # at rest: energy gamma*m, momentum gamma*m*velocity
+        gamma = 1/math.sqrt(1-dot3(velocity, velocity))
+        assert_close(boost((2., 0., 0., 0.), velocity), (2*gamma,)+tuple(2*gamma*velocity),
+                     rtol=1e-15)
+
+    def test_assert_close_fails_outside_the_tolerance(self):
+        assert_close((1., 2.), (1.+1e-9, 2.), rtol=1e-8)
+        assert_close((0.,), (1e-10,), atol=1e-9)
+        for actual, desired, options in (((1., 2.), (1.+1e-7, 2.), dict(rtol=1e-8)),
+                                         ((0.,), (1e-8,), dict(atol=1e-9)),
+                                         ((1.,), (1., 1.), {}),
+                                         ((float("nan"),), (1.,), {})):
+            with self.assertRaises(AssertionError):
+                assert_close(actual, desired, **options)
+
+    def test_gauss_legendre_rule_is_exact_for_polynomials(self):
+        for n in (1, 2, 5, 56):
+            nodes, weights = gauss_legendre(n)
+            self.assertEqual(len(nodes), n)
+            self.assertEqual(nodes, sorted(nodes))
+            self.assertTrue(all(-1 < x < 1 for x in nodes))
+            self.assertTrue(all(w > 0 for w in weights))
+            # exact up to degree 2n-1: the monomials integrate to 2/(k+1) or 0
+            for power in range(2*n):
+                exact = 0. if power % 2 else 2/(power+1)
+                value = math.fsum(w*x**power for x, w in zip(nodes, weights))
+                self.assertAlmostEqual(value, exact, delta=5e-15)
+
+
 @unittest.skipUnless(shutil.which("gfortran"), "requires gfortran")
 class TestPythiaLocalRecoil(unittest.TestCase):
     @classmethod
@@ -117,9 +274,9 @@ class TestPythiaLocalRecoil(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         if mode != "map":
             return result.stdout
-        values = np.fromstring(result.stdout, sep=" ")
+        values = numbers(result.stdout)
         self.assertEqual(len(values), 48, result.stdout)
-        return values[:8], values[8:28].reshape(5, 4), values[28:].reshape(5, 4)
+        return values[:8], rows(values[8:28], 4), rows(values[28:], 4)
 
     def test_pythia8318_branch_kinematics_and_projection(self):
         # Literal IF branch relations from SimpleSpaceShower::branch,
@@ -135,21 +292,21 @@ class TestPythiaLocalRecoil(unittest.TestCase):
                             ba, bf = born[beam-1], born[partner-1]
                             z = 1-h[2]
                             self.assertAlmostEqual(1-dot(f, k)/dot(a, f+k), z, delta=1e-12)
-                            np.testing.assert_allclose(z*a, ba, rtol=1e-12, atol=1e-9)
-                            np.testing.assert_allclose(f+k-(1-z)*a, bf, rtol=1e-12, atol=1e-9)
+                            assert_close(z*a, ba, rtol=1e-12, atol=1e-9)
+                            assert_close(f+k-(1-z)*a, bf, rtol=1e-12, atol=1e-9)
                             for leg in range(4):
                                 if leg not in (beam-1, partner-1):
-                                    np.testing.assert_array_equal(p[leg], born[leg])
-                            np.testing.assert_allclose(p[0]+p[1], p[2]+p[3]+p[4], atol=1e-9)
+                                    self.assertEqual(p[leg], born[leg])
+                            assert_close(p[0]+p[1], p[2]+p[3]+p[4], atol=1e-9)
                             q = ba+bf
                             md2 = dot(q, q)
                             md = math.sqrt(md2)
                             mf2 = max(0., dot(bf, bf))
                             red = md2-mf2
                             baxis = boost(ba, -q[1:]/q[0])[1:]
-                            baxis /= np.linalg.norm(baxis)
+                            baxis /= norm(baxis)
                             kc = boost(k, -q[1:]/q[0])
-                            kz = np.dot(kc[1:], baxis)
+                            kz = dot3(kc[1:], baxis)
                             q2 = 2*dot(a, k)
                             energy = (1-z)*red/(2*z*md) + (z-.5)*q2/md
                             longitudinal = ((1-z)*red/(2*z*md)-q2/(2*md)
@@ -157,7 +314,7 @@ class TestPythiaLocalRecoil(unittest.TestCase):
                             pt2 = (1-z)*q2*(1-z*q2/red)-mf2*(z*q2/red)**2
                             self.assertAlmostEqual(kc[0], energy, delta=2e-8)
                             self.assertAlmostEqual(kz, longitudinal, delta=2e-8)
-                            self.assertAlmostEqual(np.dot(kc[1:], kc[1:])-kz*kz, pt2, delta=2e-5)
+                            self.assertAlmostEqual(dot3(kc[1:], kc[1:])-kz*kz, pt2, delta=2e-5)
 
     def test_independent_hadronic_determinant(self):
         for beam in (1, 2):
@@ -166,25 +323,25 @@ class TestPythiaLocalRecoil(unittest.TestCase):
                 # Compute d^3k/(2E) directly in the sampled random coordinates.
                 derivatives = []
                 for axis in range(3):
-                    up, down = np.array([.6, .4, .3]), np.array([.6, .4, .3])
+                    up, down = [.6, .4, .3], [.6, .4, .3]
                     up[axis] += 1e-5
                     down[axis] -= 1e-5
-                    kp = self.run_map(beam, partner, rad=up)[2][4, 1:]
-                    km = self.run_map(beam, partner, rad=down)[2][4, 1:]
+                    kp = self.run_map(beam, partner, rad=up)[2][4][1:]
+                    km = self.run_map(beam, partner, rad=down)[2][4][1:]
                     derivatives.append((kp-km)/2e-5)
-                measure = abs(np.linalg.det(derivatives))/(2*p[4, 0]*(2*math.pi)**3)
+                measure = abs(det3(derivatives))/(2*p[4][0]*(2*math.pi)**3)
                 measure *= dot(born[beam-1], born[partner-1])/dot(born[beam-1], p[partner-1])
                 expected = h[4]*h[1]*h[5]*(1-(.12 if beam == 1 else .20))*2*math.pi
                 self.assertAlmostEqual(measure/expected, 1., delta=1e-6)
 
     def test_phase_space_volume(self):
-        nodes, weights = np.polynomial.legendre.leggauss(56)
+        nodes, weights = gauss_legendre(56)
         extra = "56\n" + "".join(f"{(x+1)/2:.17g} {w/2:.17g}\n"
                                     for x, w in zip(nodes, weights))
         for beam in (1, 2):
             for partner in (3, 4):
                 out = self.run_map(beam, partner, mode="volume", extra=extra)
-                value, reference = np.fromstring(out, sep=" ")
+                value, reference = numbers(out)
                 self.assertAlmostEqual(value/reference, 1., delta=5e-4)
 
     def test_production_counterevents_native_inverse_and_state(self):
@@ -203,7 +360,7 @@ class TestPythiaLocalRecoil(unittest.TestCase):
         for beam in (1, 2):
             for partner in (3, 4):
                 output = self.run_map(beam, partner, mode="endpoints")
-                observed, scale = np.fromstring(output, sep=" ")
+                observed, scale = numbers(output)
                 a = 1/scale
                 epsilon = 1e-8
                 # Finite difference between the two regulated soft integrals
@@ -234,7 +391,7 @@ class TestPythiaLocalRecoil(unittest.TestCase):
         for trial in (w-.02, w+.02):
             header = self.run_map(rad=(math.sqrt(trial/.88), x2, x3))[0]
             self.assertLess(header[1], centre[1])
-        self.assertTrue(np.isfinite(centre[4]))
+        self.assertTrue(math.isfinite(centre[4]))
 
     def test_native_colour_pair_selection_and_scope(self):
         # nexternal=5: b q > t q'; nexternal=6: q q' > h q q'
