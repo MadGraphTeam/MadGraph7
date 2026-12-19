@@ -159,6 +159,12 @@ C     Initialize the event if it is the first time collier is called on this PS 
         MUST_INIT_EVENT = .False.
         IF (COLLIERGlobalCache.eq.0) THEN
           CALL InitEvent_cll()
+        ELSEIF (COLLIER_CACHE_ACTIVE.ne.1) THEN
+C         The global cache is off (initialisation points,
+C         or a stability rescue of this PS point) and these
+C         calls are not counted: keep the counts of the last
+C         cached event for the check at the next PS point.
+          CALL InitEvent_cll((UNIQUE_ID-1)*N_CACHES+1)
         ELSE
           DO I=1,N_CACHES
 C           Record how many events where put in the cache. On the first PS point.
