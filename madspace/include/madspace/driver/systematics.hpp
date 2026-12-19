@@ -319,6 +319,13 @@ private:
         const std::string& name,
         std::size_t alpha_s_index
     );
+    // `reduced` holds exactly the evaluator PIDs, `host` is its host_tensors()
+    PdfEvaluator make_pdf_evaluator(
+        const PdfGrid& reduced,
+        const std::array<Tensor, 3>& host,
+        const std::string& name,
+        std::size_t alpha_s_index
+    );
     // batched x f(x, q) of `evaluator` for the given points; `slots` index
     // evaluator.pids
     std::vector<double> evaluate_pdf(
