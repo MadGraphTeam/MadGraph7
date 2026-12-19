@@ -1358,14 +1358,20 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
         # the MadGraph launch, as a session that did not generate an NLO
         # process does. Decide this before parsing the line, since that check
         # takes options (--points, --energy, ...) unknown to the aMC@NLO launch.
-        path = mg_interface.find_launch_dir(argss)
+        path = mg_interface.find_launch_dir(argss, [_launch_parser])
         if not path and self._done_export and \
                                      all(a.startswith('-') for a in argss):
             path = self._done_export[0]
             line = ('%s %s' % (path, line)).strip()
         if path and self.is_fks_standalone(path):
+            # the generated NLO process stays with this interface (for a
+            # later 'output' of it) once the check is done
+            previous = self.current_interface
             self.do_switch('MadGraph')
-            return mg_interface.MadGraphCmd.do_launch(self, line)
+            try:
+                return mg_interface.MadGraphCmd.do_launch(self, line)
+            finally:
+                self.do_switch(previous)
         # check argument validity and normalise argument
         (options, argss) = _launch_parser.parse_args(argss)
         options = options.__dict__

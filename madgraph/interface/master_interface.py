@@ -527,7 +527,7 @@ class Switcher(object):
         # generation in charge, so that 'launch -f DIR' after a [QCD]
         # generation ran a full aMC@NLO job on an 'output standalone_fortran
         # --fks --limits' directory instead of its FKS standalone check
-        path = MGcmd.find_launch_dir(args)
+        path = MGcmd.find_launch_dir(args, [amcatnloCmd._launch_parser])
         if not path and not any(not a.startswith('-') for a in args) \
                                             and getattr(self, '_done_export', None):
             # no directory on the line: reuse the directory of the last output
@@ -541,12 +541,18 @@ class Switcher(object):
             path = self._done_export[0]
             line = ('%s %s' % (path, line)).strip()
         # if there is a path, find what output has been done
+        restore = None
         if path:
             type = self.cmd.find_output_type(self, path)
             if type == 'pythia8':
                 # refused before any change of interface (the aMC@NLO launch
                 # would otherwise switch to MadLoop before MadGraph refuses it)
                 raise self.InvalidCmd(MGcmd.PYTHIA8_LAUNCH_DROPPED % path)
+            if type == 'amcatnlo_fks_sa':
+                # the FKS standalone check is not a run of the generated
+                # process: give that process back to its interface afterwards,
+                # so that a later 'output' of it still works
+                restore = self.current_interface
             if type in ['standalone_fortran', 'standalone_cpp_family',
                         'madevent', 'amcatnlo_fks_sa']:
                 self.change_principal_cmd('MadGraph')
@@ -555,7 +561,11 @@ class Switcher(object):
             elif type == 'MadLoop':
                 self.change_principal_cmd('MadLoop')
 
-        return self.cmd.do_launch(self, line, *argss, **opts)
+        try:
+            return self.cmd.do_launch(self, line, *argss, **opts)
+        finally:
+            if restore:
+                self.change_principal_cmd(restore)
         
     def do_load(self, *args, **opts):
         return self.cmd.do_load(self, *args, **opts)

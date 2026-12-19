@@ -27,11 +27,14 @@ import tempfile
 import unittest
 from unittest import mock
 
+from madgraph import MadGraph5Error
 import madgraph.interface.amcatnlo_interface as amcatnlo_interface
 import madgraph.interface.common_run_interface as common_run_interface
 import madgraph.interface.launch_ext_program as launch_ext
+import madgraph.interface.madgraph_interface as madgraph_interface
 import madgraph.interface.master_interface as master_interface
 import madgraph.various.banner as banner_mod
+import madgraph.models.check_param_card as param_card_mod
 
 pjoin = os.path.join
 root_path = os.path.dirname(os.path.dirname(os.path.dirname(
@@ -65,6 +68,8 @@ class RecordingLauncher(object):
 
     def run(self):
         self.calls.append((self.name, 'run'))
+        if getattr(self, 'fail', False):
+            raise MadGraph5Error('check_fks failed')
 
 
 class TestFKSStandaloneLaunchRouting(unittest.TestCase):
@@ -118,7 +123,29 @@ class TestFKSStandaloneLaunchRouting(unittest.TestCase):
         """'launch -f DIR': the option no longer hides the directory."""
         options = self.assert_fks_check('-f %s' % self.me_dir)
         self.assertTrue(options['force'])
-        self.assertEqual(self.cmd.current_interface, 'MadGraph')
+
+    def test_interface_is_given_back(self):
+        """The generated NLO process stays with the aMC@NLO interface after
+        the check, so that a later 'output' of it still works."""
+        self.assert_fks_check('-f %s' % self.me_dir)
+        self.assertEqual(self.cmd.current_interface, 'aMC@NLO')
+
+    def test_interface_is_given_back_when_the_check_fails(self):
+        launch_ext.FKSSALauncher.fail = True # the stand-in of this test
+        self.assertRaises(MadGraph5Error, self.cmd.do_launch,
+                          '-f %s' % self.me_dir)
+        self.assertEqual(self.cmd.current_interface, 'aMC@NLO')
+
+    def test_option_value_is_not_the_directory(self):
+        """A run name that is also a directory (here in the working
+        directory) is the value of -n, not the directory to launch."""
+        os.mkdir(pjoin(self.tmpdir, 'run_01'))
+        for line in ('-n run_01 -f %s', '--name run_01 -f %s',
+                     '-fn run_01 %s'):
+            with self.subTest(line=line):
+                del self.calls[:]
+                options = self.assert_fks_check(line % self.me_dir)
+                self.assertEqual(options['name'], 'run_01')
 
     def test_force_after_the_directory(self):
         options = self.assert_fks_check('%s -f' % self.me_dir)
@@ -146,6 +173,7 @@ class TestFKSStandaloneLaunchRouting(unittest.TestCase):
         self.assertEqual(name, 'fks_sa')
         self.assertEqual(os.path.realpath(args[1]),
                          os.path.realpath(self.me_dir))
+        self.assertEqual(self.cmd.current_interface, 'aMC@NLO')
 
     def test_amcatnlo_interface_bare_launch(self):
         self.cmd._done_export = [self.me_dir, 'standalone_fortran']
@@ -165,6 +193,37 @@ class TestFKSStandaloneLaunchRouting(unittest.TestCase):
         self.assertEqual(self.cmd.current_interface, 'aMC@NLO')
 
 
+class TestFindLaunchDir(unittest.TestCase):
+    """madgraph_interface.find_launch_dir: the directory of a launch line."""
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp(prefix='fks_sa_find_')
+        self.addCleanup(shutil.rmtree, self.tmpdir, True)
+        self.cwd = os.getcwd()
+        os.chdir(self.tmpdir)
+        self.addCleanup(os.chdir, self.cwd)
+        for name in ('PROC', 'run_01'):
+            os.mkdir(name)
+        self.proc = os.path.realpath('PROC')
+
+    def find(self, line):
+        return madgraph_interface.find_launch_dir(
+            line.split(), [amcatnlo_interface._launch_parser])
+
+    def test_directory_after_options(self):
+        for line in ('PROC', 'PROC -f', '-f PROC', '-f -i PROC NLO',
+                     '--points=3 PROC', '--points 3 PROC', '-n run_01 PROC',
+                     '--name run_01 PROC', '-fn run_01 PROC',
+                     '--name=run_01 PROC', '-nrun_01 PROC'):
+            with self.subTest(line=line):
+                self.assertEqual(self.find(line), self.proc)
+
+    def test_no_directory(self):
+        for line in ('', '-f', 'NLO', '-n run_01', '-f -n run_01 NLO'):
+            with self.subTest(line=line):
+                self.assertIsNone(self.find(line))
+
+
 class TestFKSStandaloneCardQuestion(unittest.TestCase):
     """The card question of FKSSALauncher (param_card and, for --limits, the
     run_card) has no aMC@NLO run switches."""
@@ -176,7 +235,10 @@ class TestFKSStandaloneCardQuestion(unittest.TestCase):
         for name in ('param_card.dat', 'param_card_default.dat'):
             shutil.copy(pjoin(root_path, 'input_files', 'restrict_sm.dat'),
                         pjoin(cards, name))
+        # as the FKS standalone output writes it: a built-in PDF, whose
+        # alpha_s (0.119) is not the one of the param_card (0.118)
         run_card = banner_mod.RunCardNLO()
+        run_card['pdlabel'] = 'nn23nlo'
         run_card.write(pjoin(cards, 'run_card.dat'))
         run_card.write(pjoin(cards, 'run_card_default.dat'))
         self.cwd = os.getcwd()
@@ -195,22 +257,49 @@ class TestFKSStandaloneCardQuestion(unittest.TestCase):
                                             options=self.cmd.options)
         self.assertEqual(launcher.cards, ['param_card.dat', 'run_card.dat'])
 
+    def alpha_s(self):
+        card = param_card_mod.ParamCard(
+            pjoin(self.me_dir, 'Cards', 'param_card.dat'))
+        return card['sminputs'].get((3,)).value
+
     def test_question_closes_without_switch(self):
-        """Answering the question (here: 'done' from the script) runs
-        check_card_consistency, which used to fail with KeyError 'switch'."""
+        """Answering the question of 'launch DIR' (here: 'done' from the
+        script) runs check_card_consistency, which used to fail with
+        KeyError 'switch', and then the check."""
+        launcher = launch_ext.FKSSALauncher(self.cmd, self.me_dir,
+                                            options=self.cmd.options)
         self.cmd.inputfile = iter(['done'])
         with mock.patch.object(
                 common_run_interface.AskforEditCard, 'check_card_consistency',
                 autospec=True,
                 side_effect=common_run_interface.AskforEditCard.
-                check_card_consistency) as check:
-            common_run_interface.CommonRunCmd.ask_edit_card_static(
-                ['param_card.dat', 'run_card.dat'], mode='fixed', timeout=0,
-                ask=self.cmd.ask, force=False)
+                check_card_consistency) as check, \
+                mock.patch.object(launcher, 'launch_program') as program:
+            launcher.run()
         self.assertTrue(check.called)
         question = check.call_args[0][0]
         self.assertNotIn('switch', question.opt)
         self.assertIsInstance(question.run_card, banner_mod.RunCardNLO)
+        self.assertTrue(program.called)
+
+    def test_question_keeps_the_alpha_s_of_launch_f(self):
+        """'launch DIR' + 'done' leaves the cards as 'launch -f DIR' does:
+        the param_card keeps its alpha_s, so both give the same check."""
+        launcher = launch_ext.FKSSALauncher(self.cmd, self.me_dir,
+                                            options=self.cmd.options)
+        self.cmd.inputfile = iter(['done'])
+        with mock.patch.object(launcher, 'launch_program'):
+            launcher.run()
+        self.assertEqual(self.alpha_s(), 0.118)
+
+    def test_other_questions_take_the_alpha_s_of_the_pdf(self):
+        """Control: without that option the question sets the alpha_s of
+        the PDF, which is what the FKS check must not get."""
+        self.cmd.inputfile = iter(['done'])
+        common_run_interface.CommonRunCmd.ask_edit_card_static(
+            ['param_card.dat', 'run_card.dat'], mode='fixed', timeout=0,
+            ask=self.cmd.ask, force=False)
+        self.assertEqual(self.alpha_s(), 0.119)
 
 
 if __name__ == '__main__':

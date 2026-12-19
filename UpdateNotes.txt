@@ -11,7 +11,10 @@ ANNOUNCEMENT:
        check; options written before the directory hid it from the choice of interface, and
        the aMC@NLO launch did not know this output type. 'launch DIR' without -f failed with
        KeyError: 'switch' when the run_card question of a --limits output was closed. Options
-       before the directory now choose the interface as after it, for every output type.
+       before the directory (but not the value of an option, as in '-n NAME') now choose the
+       interface as after it, for every output type. The check gives the generated process
+       back to the aMC@NLO interface, for a later 'output' of it, and closing its question
+       leaves the alpha_s of the param_card as 'launch -f' does (not the one of the PDF).
    TH: pyamplicol: the pre-compiled wheels of a release were refused by the [amplicol] output
        ("source hash mismatch"), since they recorded the hash of the sdist they are built
        from, where maturin rewrites Cargo.toml files. The sdist now carries the hash of the
