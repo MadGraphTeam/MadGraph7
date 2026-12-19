@@ -28,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -481,6 +482,65 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
                 subprocess.run(command, cwd=directory, check=True,
                                capture_output=True)
                 self.assertEqual(os.stat(bridge_path).st_mtime_ns, previous)
+
+    @unittest.skipUnless(shutil.which('make'), 'requires make')
+    def test_identity_change_relinks_bridge_not_older_than_header(self):
+        """A new build identity relinks the bridge whatever the timestamps.
+
+        make 3.81 (/usr/bin/make on macOS) compares mtimes to the whole
+        second, so an identity header written in the second the bridge was
+        linked is not newer than the bridge. Bridge and stamps moved into
+        the future reproduce that tie every time."""
+        exporter = object.__new__(madmatrix_output.ProcessExporterMadMatrixNLOReal)
+        manifest = {'library_model': 'fixture_plus_model', 'nexternal': 4,
+                    'split_order_names': ['QCD', 'QED'],
+                    'real_matrix_elements': [{
+                        'library_process_id': 'PMM_B1_R1',
+                        'process_fingerprint': 'fixture',
+                        'local_squared_orders': [[4, 2]],
+                        'local_flavours': [[1, -1, 21, 21]],
+                        'backend_capabilities': {'cuda': True}}]}
+        with tempfile.TemporaryDirectory() as root:
+            directory = os.path.join(root, 'SubProcesses', 'P0_fixture')
+            os.makedirs(directory)
+            exporter._write_bridge_config(manifest, directory)
+            exporter._write_nlo_build_fragment(manifest, directory)
+            process = os.path.join(root, 'SubProcesses', 'PMM_B1_R1')
+            os.makedirs(process)
+            with open(os.path.join(process, 'makefile'), 'w') as stream:
+                stream.write('.PHONY: all\nall:\n\t@:\n')
+            bridge = os.path.join(directory, 'libnlo_real_bridge.so')
+            # This "compiler" links the identity it was built with.
+            link = 'CXX=cp nlo_real_build_identity.h libnlo_real_bridge.so; true'
+
+            def build(command):
+                built = subprocess.run(command + [link], cwd=directory,
+                                       text=True, capture_output=True)
+                self.assertEqual(built.returncode, 0, built.stdout+built.stderr)
+                with open(bridge) as stream:
+                    return stream.read()
+
+            def not_older_than_header():
+                future = time.time() + 30
+                for name in os.listdir(directory):
+                    if name == 'libnlo_real_bridge.so' or \
+                            name.startswith('.nlo_real_'):
+                        os.utime(os.path.join(directory, name),
+                                 (future, future))
+
+            for fptype, tag in (('d', '_a'), ('m', '_b'), ('d', '_a')):
+                identity = build([
+                    'make', '-f', 'nlo_real_offload.mk',
+                    '.nlo_real_scalar_%s%s_cpp.stamp' % (fptype, tag),
+                    'NLO_REAL_FPTYPE='+fptype, 'NLO_REAL_LIBTAG='+tag])
+                self.assertIn('MG7_NLO_REAL_FPTYPE "%s"' % fptype, identity)
+                self.assertIn('MG7_NLO_REAL_LIBTAG "%s"' % tag, identity)
+                not_older_than_header()
+            # A serial build of the bridge alone, through nlo_real.mk.
+            identity = build(['make', '-j1', '-f', 'nlo_real.mk', 'FPTYPE=f',
+                              'LIBTAG=_c', 'bridge'])
+            self.assertIn('MG7_NLO_REAL_FPTYPE "f"', identity)
+            self.assertIn('MG7_NLO_REAL_LIBTAG "_c"', identity)
 
     def test_run_card_selects_nlo_real_backend(self):
         """The real-ME backend is a run-card setting (design section 4.1)
