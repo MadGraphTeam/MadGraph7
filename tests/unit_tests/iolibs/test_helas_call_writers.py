@@ -241,6 +241,23 @@ class LoopCutFlavorTest(unittest.TestCase):
                          ['STEP3', 'STEP4', 'STEP6', 'STEP7'])
         self.assertIn('CREATE_LOOP_COEFS', calls[first_seed + 4])
         self.assertIn('CREATE_LOOP_COEFS', calls[second_seed + 5])
+        # Each seeded chain covers its diagram's own wavefunctions, so they
+        # are built once, by the rebuild: a repeated terminal producer
+        # would disable the MP and DP terminal updaters.
+        self.assertEqual([call for call in calls if call.startswith('STEP')],
+                         ['STEP3', 'STEP4', 'STEP5',
+                          'STEP3', 'STEP4', 'STEP6', 'STEP7'])
+
+        # An amplitude without a seed keeps the diagram's own construction.
+        with patch.object(optimized, '_flavor_mask_prefix', return_value=''), \
+             patch.object(optimized, '_open_loop_flavor_seed',
+                          side_effect=lambda lamp, *args: None
+                          if lamp is lamps[1] else 'W(2)%%FLV_INDEX'), \
+             patch.object(optimized, 'get_wavefunction_call',
+                          side_effect=lambda w: 'STEP%d' % w.get('number')):
+            calls, unused = optimized.get_coef_construction_calls(matrix)
+        self.assertEqual([call for call in calls if call.startswith('STEP')],
+                         ['STEP3', 'STEP4', 'STEP5', 'STEP6', 'STEP7'])
 
 
 class HelasModelTestSetup(unittest.TestCase):

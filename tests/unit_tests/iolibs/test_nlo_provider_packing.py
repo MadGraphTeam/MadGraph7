@@ -81,6 +81,12 @@ program probe
       enddo
     enddo
   enddo
+  ! A caller flavour that is not the row's keeps the Fortran matrix element.
+  mask=.true.
+  call mg7_nlo_real_try_batch(p,g,2d0,amplitudes,weights,mask,9,7,1,ok)
+  if (ok.or.calls()/=0) stop 9
+  call mg7_nlo_real_try(p(:,:,1),amplitudes(:,1),weights(1),7,1,g(1),ok)
+  if (ok.or.calls()/=0) stop 10
   mask=.false.
   call mg7_nlo_real_try_batch(p,g,2d0,amplitudes,weights,mask,9,7,2,ok)
   if (.not.ok.or.calls()/=0.or.any(weights/=0).or.any(amplitudes/=0)) stop 3

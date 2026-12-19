@@ -530,8 +530,21 @@ class TestFKSStandalone(unittest.TestCase):
                     expected_momenta = dict(
                         (leg, tuple(momentum)) for leg, momentum in enumerate(
                             pre_grouping['born']['momenta'][index], 1))
-                    self.assertEqual(actual_point['momenta'],
-                                     expected_momenta)
+                    # The oracle was written on x86-64. Where gfortran fuses
+                    # multiply-adds (arm64, x86-64-v3) the last bits differ.
+                    self.assertEqual(sorted(actual_point['momenta']),
+                                     sorted(expected_momenta))
+                    scale = max(abs(component) for momentum in
+                                expected_momenta.values()
+                                for component in momentum)
+                    for leg, momentum in expected_momenta.items():
+                        for actual_component, expected_component in zip(
+                                actual_point['momenta'][leg], momentum):
+                            self.assertAlmostEqual(
+                                actual_component, expected_component,
+                                delta=1e-12 * scale,
+                                msg='%s point %d leg %d' %
+                                    (channel_key, index + 1, leg))
                     self.assertEqual(len(actual_point['configurations']), 1)
                     actual = actual_point['configurations'][0]
                     self.assertEqual(actual['pdgs'], pdgs)

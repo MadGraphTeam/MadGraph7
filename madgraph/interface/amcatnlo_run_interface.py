@@ -2164,6 +2164,29 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
             job['channel_type'] = kind
             job['real_channels_x0'] = saved
 
+    def check_real_backend(self, p_dirs, exe, nocompile):
+        """The run-card real-ME backend needs an output made with
+        --me_exporter=mg7, and an executable reused with --nocompile must have
+        been compiled for it. Both madevent_mintFO and madevent_mintMC call the
+        real matrix elements through the same bridge."""
+        backend = self.run_card['nlo_real_backend']
+        for p_dir in p_dirs:
+            directory = pjoin(self.me_dir, 'SubProcesses', p_dir)
+            offload = os.path.isfile(pjoin(directory, 'nlo_real_offload.mk'))
+            if backend != 'fortran' and not offload:
+                raise aMCatNLOError('The selected real backend requires an output '
+                                    'generated with --me_exporter=mg7.')
+            if offload and nocompile and os.path.isfile(pjoin(directory, exe)):
+                marker = pjoin(directory, 'nlo_real_backend.inc')
+                try:
+                    with open(marker) as stream:
+                        compiled = re.search(r'default_backend\s*=\s*"([^"]+)"', stream.read())
+                except OSError:
+                    compiled = None
+                if compiled is None or compiled.group(1) != backend:
+                    raise aMCatNLOError('The compiled real backend in %s differs from the '
+                                        'run card. Rerun without --nocompile.' % p_dir)
+
     def check_real_channels_nocompile(self,p_dirs,exe='madevent_mintFO'):
         """Keep job construction consistent with the setting in existing binaries."""
         requested_x0 = self.run_card['real_channels_x0'] if 'real_channels_x0' in self.run_card else -1.0
@@ -5722,6 +5745,10 @@ RESTART = %(mint_mode)s
             input_files.append(args[0])
             input_files.extend(sorted(glob.glob(pjoin(self.me_dir, 'lib',
                                                       'libmc_born_support.*'))))
+            # An output made with --me_exporter=mg7 links the real-ME bridge
+            # of its P directory; the executable finds it next to itself.
+            input_files.extend(sorted(glob.glob(pjoin(cwd, os.path.pardir,
+                                                      'libnlo_real_bridge.*'))))
             # Cluster paths are relative to cwd; truncate stale outputs.
             rwgt_files = ['%s.rwgt' % os.path.basename(args[0]),
                           'reweight_xsec_events.output',
@@ -5827,6 +5854,9 @@ RESTART = %(mint_mode)s
 
         input_files.extend(sorted(glob.glob(pjoin(self.me_dir, 'lib',
                                                   'libmc_born_support.*'))))
+        # An output made with --me_exporter=mg7 links the real-ME bridge of
+        # the P directory; the executable finds it next to itself.
+        input_files.extend(sorted(glob.glob(pjoin(cwd, 'libnlo_real_bridge.*'))))
 
         # For GoSam interface, we must copy the SLHA card as well
         if os.path.exists(pjoin(self.me_dir,'OLP_virtuals','gosam.rc')):
@@ -6040,26 +6070,12 @@ RESTART = %(mint_mode)s
 
         if exe == 'madevent_mintMC':
             integration, _ = self.native_mint_widths()
-            backend = self.run_card['nlo_real_backend']
             for p_dir in p_dirs:
                 directory = pjoin(self.me_dir, 'SubProcesses', p_dir)
                 if integration > 1 and not os.path.isfile(pjoin(directory, 'mc_native_cohort.f90')):
                     raise aMCatNLOError('This output predates native multi-point MINT. '
                                         'Regenerate the process or use vector_size=1.')
-                offload = os.path.isfile(pjoin(directory, 'nlo_real_offload.mk'))
-                if backend != 'fortran' and not offload:
-                    raise aMCatNLOError('The selected real backend requires an output '
-                                        'generated with --me_exporter=mg7.')
-                if offload and options['nocompile'] and os.path.isfile(pjoin(directory, exe)):
-                    marker = pjoin(directory, 'nlo_real_backend.inc')
-                    try:
-                        with open(marker) as stream:
-                            compiled = re.search(r'default_backend\s*=\s*"([^"]+)"', stream.read())
-                    except OSError:
-                        compiled = None
-                    if compiled is None or compiled.group(1) != backend:
-                        raise aMCatNLOError('The compiled real backend in %s differs from the '
-                                            'run card. Rerun without --nocompile.' % p_dir)
+        self.check_real_backend(p_dirs, exe, options['nocompile'])
 
         # if --nocompile option is specified, check here that all exes exists. 
         # If they exists, return

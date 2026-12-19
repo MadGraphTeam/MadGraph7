@@ -243,6 +243,31 @@ int main() {
             set(madmatrix_output.NLO_REAL_MANIFEST_FKS_ROW_KEYS),
             MANIFEST_FKS_ROW_KEYS)
 
+    def test_nlo_real_manifest_rows_match_library_flavours(self):
+        """Output refuses a physical row whose flavour row in the real library
+        has other PDGs, an index out of range or no real at all."""
+
+        def manifest(**row_changes):
+            row = {'fks_row': 3, 'real_me_id': 1, 'fortran_flavour_index': 2,
+                   'madmatrix_flavour_index': 1, 'pdgs': [2, -2, 11, -11, 21]}
+            row.update(row_changes)
+            return {'process_id': 'P0_QQx_emep', 'fks_rows': [row],
+                    'real_matrix_elements': [{
+                        'id': 1, 'library_process_id': 'PMM_B1_R1',
+                        'local_flavours': [[1, -1, 11, -11, 21],
+                                           [2, -2, 11, -11, 21]]}]}
+
+        check = madmatrix_output.ProcessExporterMadMatrixNLOReal.\
+            check_manifest_rows
+        check(manifest())
+        for changes in ({'pdgs': [1, -1, 11, -11, 21]},
+                        {'madmatrix_flavour_index': 2,
+                         'fortran_flavour_index': 3},
+                        {'fortran_flavour_index': 1},
+                        {'real_me_id': 2}):
+            with self.subTest(**changes):
+                self.assertRaises(RuntimeError, check, manifest(**changes))
+
     def test_umami_declares_direct_g_and_squared_order_output(self):
         """The ABI extension appends all keys required by the NLO adapter."""
 

@@ -671,6 +671,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             'real_matrix_elements': reals,
             'fks_rows': rows,
         }
+        self.check_manifest_rows(manifest)
         manifest_path = pjoin(self.dir_path, 'SubProcesses', process_id,
                               'nlo_real_manifest.json')
         with open(manifest_path, 'w') as stream:
@@ -679,6 +680,31 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         self._write_bridge_config(manifest, os.path.dirname(manifest_path))
         self._write_fortran_routing(manifest, os.path.dirname(manifest_path))
         return manifest
+
+    @staticmethod
+    def check_manifest_rows(manifest):
+        """Every physical FKS row must name a flavour row of its real library
+        with the same PDGs, since the bridge evaluates that row for it."""
+        reals = dict((real['id'], real)
+                     for real in manifest['real_matrix_elements'])
+        for row in manifest['fks_rows']:
+            real = reals.get(row['real_me_id'])
+            index = row['madmatrix_flavour_index']
+            if real is None:
+                raise RuntimeError(
+                    'NLO real row %d of %s names no real matrix element (%s)'
+                    % (row['fks_row'], manifest['process_id'],
+                       row['real_me_id']))
+            flavours = real['local_flavours']
+            if (row['fortran_flavour_index'] != index + 1 or
+                    not 0 <= index < len(flavours) or
+                    list(flavours[index]) != list(row['pdgs'])):
+                raise RuntimeError(
+                    'NLO real row %d of %s (PDGs %s, flavour %d) does not '
+                    'match flavour row %d of %s' % (
+                        row['fks_row'], manifest['process_id'], row['pdgs'],
+                        row['fortran_flavour_index'], index,
+                        real['library_process_id']))
 
     def _write_bridge_config(self, manifest, process_path):
         """Materialize checked compile-time identities for the generic bridge."""
@@ -1055,7 +1081,9 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '  ret_amp_split(:) = 0d0',
             '  wgt = 0d0',
             '  call resolve_real_row(nfksprocess, real_me_id, row_flavour, nlocal, local_to_global)',
-            '  if (real_me_id == 0) return',
+            '  ! As mc_provider_can_batch: a row whose flavour is not the',
+            '  ! caller\'s keeps the Fortran matrix element.',
+            '  if (real_me_id == 0 .or. real_flav_idx /= row_flavour) return',
             '  call initialize_bridge()',
             '  if (.not. bridge_available) return',
             '  if (real_unavailable(real_me_id)) return',
@@ -1119,7 +1147,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '  ret_amp_split(:,:) = 0d0',
             '  wgt(:) = 0d0',
             '  call resolve_real_row(nfksprocess, real_me_id, row_flavour, nlocal, local_to_global)',
-            '  if (real_me_id == 0) return',
+            '  if (real_me_id == 0 .or. real_flav_idx /= row_flavour) return',
             '  call initialize_bridge()',
             '  if (.not. bridge_available) return',
             '  if (real_unavailable(real_me_id)) return',

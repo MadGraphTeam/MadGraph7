@@ -787,8 +787,8 @@ class MECmdShell(IOTests.IOTestManager):
 
         Reference: MG5 v3.8.0 with its default run card for this process,
         changed only as below (pdlabel nn23nlo, iseed 42, no reweighting)
-        with req_acc_FO 0.001: 2093.77 +/- 1.91 pb.  Grouped flavours are the
-        MG7 default.
+        with req_acc_FO 0.001: 2093.77 +/- 1.91 pb.  The process is generated
+        with physical flavours: nlo_flavor_grouping is off by default.
         """
         self.generate('p p > e+ e- [QCD]', 'loop_sm')
 

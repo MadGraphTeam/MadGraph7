@@ -2435,33 +2435,64 @@ class FortranUFOHelasCallWriterOptimized(FortranUFOHelasCallWriter):
             res.append("# Coefficient construction for loop diagram with ID %d"\
                        %ldiag.get('number'))
             flavor_guard = self._flavor_mask_prefix(ldiag, 'amp')
-            # Do not guard the wavefunction construction as a whole: optimized
-            # loop wavefunctions are reused by later diagrams which can have a
-            # different physical-flavour mask.  Only suppress the final
-            # CREATE_LOOP_COEFS contribution for an invalid diagram.
-            for lwf in ldiag.get('loop_wavefunctions'):
-                    call = self.get_wavefunction_call(lwf)
-                    if lwf.get('number') in terminal_calls:
-                        before, after = terminal_calls[lwf.get('number')]
-                        call = call.replace(before, after, 1)
-                    res.append(call)
+
+            def wavefunction_call(lwf):
+                call = self.get_wavefunction_call(lwf)
+                if lwf.get('number') in terminal_calls:
+                    before, after = terminal_calls[lwf.get('number')]
+                    call = call.replace(before, after, 1)
+                return call
+
+            # A shared polynomial prefix can belong to open lines closing on
+            # different physical fermions.  An amplitude whose cut is a merged
+            # fermion therefore rebuilds its complete chain with its own cut
+            # flavour before use; changing the shared cut slot alone leaves
+            # stale prefixes.
+            seeded = []
             for lamp in ldiag.get_loop_amplitudes():
                 cut_seed = self._open_loop_flavor_seed(lamp, True)
+                chain = []
                 if cut_seed is not None:
-                    # A shared polynomial prefix can belong to open lines
-                    # closing on different physical fermions.  Rebuild this
-                    # complete chain with its own cut flavour before use;
-                    # changing the shared cut slot alone leaves stale prefixes.
-                    cut = lamp.get_starting_loop_wavefunction()
-                    res.append('LOOP_FLAVOR(%d)=%s' % (
-                        cut.get('number'), cut_seed))
-                    chain = []
                     current = lamp.get_final_loop_wavefunction()
                     while current.get('mothers'):
                         chain.append(current)
                         current = current.get_loop_mother()
-                    res.extend(self.get_wavefunction_call(wavefunction)
-                               for wavefunction in reversed(chain))
+                    chain.reverse()
+                seeded.append((lamp, cut_seed, chain))
+            rebuilt = set(lwf.get('number') for _, _, chain in seeded
+                          for lwf in chain)
+            own = [(lwf, wavefunction_call(lwf))
+                   for lwf in ldiag.get('loop_wavefunctions')]
+            # When every amplitude rebuilds its chain and the chains cover
+            # this diagram's own wavefunctions (the others write nothing),
+            # building those first computes values that the rebuild
+            # overwrites before any use.  Building them once also keeps a
+            # terminal producer unique, as the MP and DP terminal rewrites
+            # require.
+            rebuild_only = bool(seeded) and all(
+                cut_seed is not None for _, cut_seed, _ in seeded) and all(
+                lwf.get('number') in rebuilt or not call.strip()
+                for lwf, call in own)
+            # Do not guard the wavefunction construction as a whole: optimized
+            # loop wavefunctions are reused by later diagrams which can have a
+            # different physical-flavour mask.  Only suppress the final
+            # CREATE_LOOP_COEFS contribution for an invalid diagram.
+            if not rebuild_only:
+                res.extend(call for _, call in own)
+            last_build = None
+            for lamp, cut_seed, chain in seeded:
+                if cut_seed is not None:
+                    cut = lamp.get_starting_loop_wavefunction()
+                    build = (cut.get('number'), cut_seed,
+                             tuple(lwf.get('number') for lwf in chain))
+                    # Amplitudes closing the same chain with the same cut
+                    # flavour share it; nothing in between changes WL.
+                    if build != last_build:
+                        res.append('LOOP_FLAVOR(%d)=%s' % build[:2])
+                        res.extend((wavefunction_call if rebuild_only else
+                                    self.get_wavefunction_call)(lwf)
+                                   for lwf in chain)
+                        last_build = build
                 # If the loop grouping is not desired, then make sure it is 
                 # turned off here. It is of course not to be included for 
                 # loop-induced processes
