@@ -141,6 +141,21 @@ class TestSplit(unittest.TestCase):
         self.assertNotIn('aloha_obj_tmp', names)
         self.assertEqual(names, [name for name in chunks.STATE if name in names])
 
+    def test_state_chunkwf(self):
+        _, runs = chunks.split(evaluate_diagrams(4), 26)
+        names = chunks.state_names(runs)
+        self.assertIn('pvec_sv', names)
+        self.assertIn('w_sv', names)
+
+    def test_locals(self):
+        _, runs = chunks.split(evaluate_diagrams(4), 26)
+        self.assertEqual(chunks.chunk_locals(runs[0]), ([0, 1, 2], [0, 1, 2], [0, 1, 2]))
+        self.assertEqual(chunks.chunk_locals(runs[1]), ([0, 1, 2], [], [0, 1, 2]))
+
+    def test_locals_refuse_runtime_index(self):
+        self.assertRaises(ValueError, chunks.chunk_locals, ['      jamp_sv[icol] += amp_sv[0];'])
+        self.assertRaises(ValueError, chunks.chunk_locals, ['      f( aloha_obj, 1 );'])
+
     def test_state_ignores_comments(self):
         self.assertNotIn('xperm', chunks.state_names([['      // xperm[s] reads ...']]))
 
@@ -171,6 +186,22 @@ class TestWrite(unittest.TestCase):
         self.assertIn('&numerators_sv', calls)
         self.assertIn('cross_gather', calls)
         self.assertIn('auto& numerators_sv = *state.numerators_sv;', self.read(chunks.UNIT % 0))
+
+    def test_unit_locals(self):
+        text = evaluate_diagrams(4).replace('aloha_obj[2], COUPs[0]', 'aloha_obj[7], COUPs[0]').replace(
+            'jamp_sv[2] +=', 'jamp_sv[9] +=')
+        chunks.write(self.path, text, 26)
+        unit = self.read(chunks.UNIT % 1)
+        self.assertIn('ALOHAOBJ aloha_obj[3];', unit)
+        self.assertIn('aloha_obj[2] = chunkWf( state, 7 );', unit)
+        self.assertIn('cxtype_amp_sv jamp_sv[3] = {};', unit)
+        self.assertIn('aloha_obj[0], aloha_obj[1], aloha_obj[2], COUPs[0]', unit)
+        self.assertIn('jamp_sv[2] += amp_sv[0];', unit)
+        self.assertIn('state.jamp_sv[9] += jamp_sv[2];', unit)
+        self.assertNotIn('flv_index', unit)
+        self.assertIn('state.aloha_obj[2].flv_index = aloha_obj[2].flv_index;', self.read(chunks.UNIT % 0))
+        self.assertNotIn('state.aloha_obj;', unit)
+        self.assertNotIn('state.jamp_sv;', unit)
 
     def test_remove(self):
         chunks.write(self.path, evaluate_diagrams(10), 26)
