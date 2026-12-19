@@ -2592,7 +2592,11 @@ RESTART = %(mint_mode)s
                     for block in iter(lambda: f.read(1 << 20), b''):
                         digest.update(block)
                 inputs[name] = digest.hexdigest()
-        card = {k: v for k, v in self.run_card.items() if k.lower() not in ('iseed', 'run_tag')}
+        # System entries are derived from the user entries while the cards
+        # are treated, which --nocompile skips; compare only what users set.
+        system = getattr(self.run_card, 'system_only', ())
+        card = {k: v for k, v in self.run_card.items()
+                if k.lower() not in ('iseed', 'run_tag') and k.lower() not in system}
         return (mode, self.get_randinit_seed(), self.fixed_order_capacity(), card, inputs)
 
     def start_fo_batch(self, mode, step, jobs, collect):

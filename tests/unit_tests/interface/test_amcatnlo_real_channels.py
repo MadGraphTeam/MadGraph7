@@ -476,6 +476,9 @@ class TestRealChannelJobs(unittest.TestCase):
         self.command.start_fo_batch('NLO', 0, jobs, jobs.copy())
         with open(os.path.join(self.directory.name, 'Cards/param_card.dat'), 'a') as f:
             f.write('   # reformatted comment')
+        # Treating the cards fills system entries; --nocompile skips that.
+        dict.__setitem__(self.command.run_card, 'lhapdfsetname', ['derived'])
+        dict.__setitem__(self.command.run_card, 'frame_id', 0)
         for job in jobs:
             self.assertFalse(os.path.exists(os.path.join(job['dirname'], 'res_0.dat')))
         for name in ('log_MINT0.txt', 'results.dat', 'mint_grids', 'grid.MC_integer'):
@@ -493,6 +496,11 @@ class TestRealChannelJobs(unittest.TestCase):
             self.assertEqual(collect[0]['fo_effective'], 170)
             self.command.options['nb_core'] = 2
             with self.assertRaisesRegex(amcatnlo.aMCatNLOError, 'seed 77'):
+                self.command.resume_fo_batch('NLO')
+            self.command.options['nb_core'] = 4
+            self.command.resume_fo_batch('NLO')
+            self.command.run_card['req_acc_fo'] = 0.5
+            with self.assertRaisesRegex(amcatnlo.aMCatNLOError, 'same cards'):
                 self.command.resume_fo_batch('NLO')
         with mock.patch.object(pickle, 'dump', side_effect=OSError('interrupted')):
             with self.assertRaises(OSError):
