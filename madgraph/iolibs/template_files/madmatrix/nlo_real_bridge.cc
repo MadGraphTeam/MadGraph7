@@ -248,14 +248,17 @@ extern "C"
         return fail( context, "real ME " + std::to_string( real_me_id ) +
           " is unavailable: " + ( real.error.empty() ?
           std::string( "unknown loader error" ) : real.error ) );
+      // A batch may mix the local flavours of this real ME: the SIMD kernels
+      // read the flavour of each lane, the scalar and GPU ones of each event
+      // (dev/notes/nlo_flavour_grouping_validation.md, Phase 3). The caller
+      // maps the squared orders of the whole batch with one order map, so it
+      // packs together only rows that share it.
       auto& local_flavour = context->flavours;
       local_flavour.resize( event_count );
       for( size_t event = 0; event < event_count; ++event )
       {
         if( flavour[event] < 0 || flavour[event] >= real.flavour_count )
           return fail( context, "NLO real flavour index is out of range" );
-        if( event && flavour[event] != flavour[0] )
-          return fail( context, "one NLO real batch must have one local flavour" );
         local_flavour[event] = static_cast<unsigned int>( flavour[event] );
       }
       // Legacy callers provide physical G and take e from the parameter card.

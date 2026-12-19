@@ -107,8 +107,12 @@ subroutine mc_prepare_provider_request(req,p,owner,sequence,fold)
 end subroutine
 
 logical function mc_compatible_real(a,b) result(ok)
+  ! One batch is one real matrix element (evaluator): its FKS rows and their
+  ! flavours may differ, as each event carries its own row and flavour to
+  ! the provider, and every row of a real matrix element has the same order
+  ! map (dev/notes/nlo_flavour_grouping_validation.md, Phase 3).
   type(native_provider_request),intent(in) :: a,b
-  ok=a%row==b%row.and.a%evaluator==b%evaluator.and.a%flavour==b%flavour.and.a%alias==b%alias.and. &
+  ok=a%evaluator==b%evaluator.and. &
      a%context==b%context.and.a%history==b%history.and.transfer(a%e,0_8)==transfer(b%e,0_8).and. &
      a%model%configuration_epoch==b%model%configuration_epoch
 end function
@@ -121,10 +125,11 @@ subroutine mc_dispatch_provider_wave(requests)
   n=size(requests)
   if(n==0) return
   if(allocated(wave_index)) then
-     if(size(wave_index)<n) deallocate(wave_index,wave_requests,wave_p,wave_g,wave_total,wave_components)
+     if(size(wave_index)<n) deallocate(wave_index,wave_rows,wave_flavours,wave_requests,wave_p,wave_g, &
+        wave_total,wave_components)
   endif
-  if(.not.allocated(wave_index)) allocate(wave_index(n),wave_requests(n),wave_p(0:3,provider_legs,n), &
-     wave_g(n),wave_total(n),wave_components(provider_orders,n))
+  if(.not.allocated(wave_index)) allocate(wave_index(n),wave_rows(n),wave_flavours(n),wave_requests(n), &
+     wave_p(0:3,provider_legs,n),wave_g(n),wave_total(n),wave_components(provider_orders,n))
   do i=1,n
      if(requests(i)%ready) cycle
      if(real_profile_active) call mc_real_profile_step(1,.true.)
@@ -133,6 +138,8 @@ subroutine mc_dispatch_provider_wave(requests)
         if(requests(j)%ready.or..not.mc_compatible_real(requests(i),requests(j))) cycle
         count=count+1
         wave_index(count)=j
+        wave_rows(count)=requests(j)%row
+        wave_flavours(count)=requests(j)%flavour
         wave_requests(count)=requests(j)%trace_id
         wave_p(:,:,count)=requests(j)%momenta
         wave_g(count)=requests(j)%g
@@ -140,7 +147,7 @@ subroutine mc_dispatch_provider_wave(requests)
      if(real_profile_active) call mc_real_profile_step(1,.false.)
      if(count==0) error stop 'Cannot dispatch a non-reflexive native real bucket'
      if(wave_requests(1)/=0) call trace_bind(wave_requests(:count))
-     call mc_evaluate_provider_batch(wave_p,wave_g,requests(i)%e,requests(i)%row,requests(i)%flavour, &
+     call mc_evaluate_provider_batch(wave_p,wave_g,requests(i)%e,wave_rows,wave_flavours, &
           count,wave_total,wave_components,ok)
      if(.not.ok) then
         ! The bridge aborts internally after any previous successful dispatch.

@@ -80,7 +80,7 @@ def read_job(lines):
                 bound.update(ids)
                 require(len({requests[req][0] for req in ids}) == len(ids), "repeated MINT owner")
                 last_call = call
-                calls[call] = dict(ids=ids, inputs={}, outputs={}, scatter={}, mapping={})
+                calls[call] = dict(ids=ids, inputs={}, outputs={}, scatter={}, mapping={}, flavours=set())
             elif tag == "CANCEL":
                 call = int(args[0])
                 state = calls.pop(call)
@@ -114,6 +114,7 @@ def read_job(lines):
                     require(slot not in state["inputs"] and (flavour, sample) == requests[req][1:],
                             "provider momentum, couplings or flavour differ from the request")
                     state["inputs"][slot] = sample[2:]
+                    state["flavours"].add(flavour)
                 elif tag == "OUTPUT":
                     require(slot in state["inputs"] and slot not in state["outputs"], "unmatched physical output")
                     state["outputs"][slot] = tuple(args[2:])
@@ -147,6 +148,10 @@ def read_job(lines):
                     if len(state["scatter"]) == len(state["ids"]):
                         if state["backend"] == "umami" and len(set(state["inputs"].values())) > 1:
                             counts["distinct_point_calls"] += 1
+                        # one real matrix element, several of its flavours
+                        # (dev/notes/nlo_flavour_grouping_validation.md, Phase 3)
+                        if state["backend"] == "umami" and len(state["flavours"]) > 1:
+                            counts["mixed_flavour_calls"] += 1
                         del calls[call]
             elif tag == "CONSUME":
                 owner, req = map(int,args[:2])

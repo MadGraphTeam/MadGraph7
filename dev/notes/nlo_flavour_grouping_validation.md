@@ -195,3 +195,157 @@ Tree: this branch after the Phase 1 commit, plus the Phase 2 changes. Each new u
   - Unit test: `test_shared_open_cut_uses_each_closing_fermion` now checks that seeded chains are built once and that a seedless amplitude keeps its diagram's construction; it fails on the old writer. Unit tests of the writer, terminal and factorised updaters (80) and of the grouping classes (47) pass.
 - Offload oracles with the K2 guard (`test_restricted_orders_scalar_and_batch`, `test_grouped_mixed_wj_madmatrix_cpu_simd_components`, `test_grouped_qcd_ttx_madmatrix_cpu_simd_batches`, `simd_128`): 3 tests, OK, 2394 s.
 - CI: `unittest.yml` already runs `TestFKSExplicitSum`, including the K5 test. The selector `test_fks_explicit_sum` (line 855) matches the module, and `test_manager.py test_fks_explicit_sum` runs its 5 tests.
+
+## Phase 3: batch occupancy and mixed-flavour batches (2026-12-19)
+
+Tree: this branch at `8997cdaf52`. Machine: macOS arm64, `simd_128` (NEON, two double lanes per page).
+
+### How a mixed-flavour batch was evaluated at `8997cdaf52`
+
+- The generated SIMD kernels read the reduced flavour once per vector, so every lane of a vector must carry the same flavour.
+- The SIMD UMAMI entry point (`backend/simd/umami.cc`, the `sort_flavors` block) already accepts a batch with several flavours. It sorts the events into pages of one reduced flavour each and pads every flavour's last page with copies.
+- The only thing that stops a mixed batch is the bridge guard "one NLO real batch must have one local flavour" (`nlo_real_bridge.cc`). The Fortran packing key (`mc_compatible_real`) also separates row, flavour, alias, context and history, although the bridge result depends only on the real ME, the flavour, the momenta, g, e and the model.
+- In the 12 Phase 0 P dirs the order map (`local_to_global`) depends only on the real ME, so rows of one real ME could share one call and one map.
+
+### Occupancy from the Phase 0 traces
+
+The Phase 0 MC@NLO traces (2000 events, `FKSExplicitSum` on, `simd_128`, `vector_size` 16) were re-read with a script that merges, within each dispatch wave, the UMAMI calls of the same real ME. Lanes count the SIMD lanes evaluated when each flavour of a call fills its own pages of 2, 4 or 8 lanes (`simd_128`, `simd_256` and `simd_512` in double precision).
+
+| run | events | mean width now | merged by real ME | flavours per merged call | lanes/event, page 2 | page 4 | page 8 |
+|---|---|---|---|---|---|---|---|
+| DY grouped | 610,146 | 4.23 | 14.62 | 3.46 | 1.131 | 1.427 | 2.159 |
+| DY physical | 1,189,294 | 15.04 | 15.04 | 1.00 | 1.017 | 1.036 | 1.044 |
+| tt̄ grouped | 1,982,881 | 11.46 | 14.85 | 1.30 | 1.018 | 1.056 | 1.133 |
+| tt̄ physical | 976,281 | 15.05 | 15.05 | 1.00 | 1.000 | 1.001 | 1.001 |
+
+The lanes per event are the same before and after merging, in every run and at every page size. Within one wave each (real ME, flavour) pair already has a single call: the shared real cache absorbs the other FKS sectors of the same real point. Merging by real ME therefore only reduces the number of calls (3.5 times in grouped DY). The grouped cost is padding: each flavour fills its own pages. At 8 lanes, grouped DY would evaluate twice the lanes of physical DY; at 2 lanes (this machine) 11 % more.
+
+### Cost of a call against a page
+
+`bench.c` (scratch) calls the DY grouped bridge directly with RAMBO points, at widths 1 to 64, with one flavour or with four flavours cycled through the batch. The mixed calls used a scratch copy of the bridge without the guard.
+
+| width | one flavour, µs/call | four flavours, µs/call |
+|---|---|---|
+| 1 | 1.69 | |
+| 2 | 1.65 | 2.93 |
+| 4 | 2.98 | 5.65 |
+| 8 | 5.68 | 5.61 |
+| 16 | 11.43 | 11.17 |
+| 64 | 45.53 | 45.54 |
+
+These numbers are for real ME 1 (`q q~ > e+ e- g`); real ME 2 gives the same picture. A page of two lanes costs about 1.4 µs and a call adds less than 0.3 µs. A mixed call costs the sum of its per-flavour pages. Packing by real ME would save about 100,000 of the 144,000 UMAMI calls of the grouped DY run, roughly 0.03 s: nothing measurable on CPU.
+
+The `MG7_PROFILE_CLOCK` provider totals of the Phase 0 job logs, as read here (ticks divided by the reported rate), give 178 µs per event for grouped DY and disagree with this by two orders of magnitude, and a fit of them gives a negative per-call cost for tt̄. They were taken on a machine loaded by other jobs and are not used here.
+
+### Consequence for K3
+
+On CPU, relaxing the bridge guard and packing by real ME does not reduce work. Only two things do: kernels that accept a different flavour in each lane of a vector, or waves wide enough that each flavour fills its pages (`vector_size`). On GPU the call count matters more (launches and transfers), so the packing change keeps its value there.
+
+Decision (2026-12-19): per-lane flavour in the SIMD kernels, together with the bridge guard and the packing key.
+
+### Per-lane flavour prototype
+
+`make_proto.py` (scratch) rewrote a copy of the generated grouped DY real ME 1 (`q q~ > e+ e- g`, `PMM_B1_R1`, `simd_128`, `FPTYPE=d`):
+
+- `ALOHAOBJ` gains a per-lane flavour array, used when `flv_index` is -2.
+- The five routines without flavour matrix couplings apply a 0/1 lane mask to their output on a mixed page. The six amplitudes with matrix couplings build their couplings lane by lane.
+- The five external wavefunctions take per-lane flavours. `JampsPreamble.h` reads the flavour of each lane, the normalisation runs per lane, and UMAMI no longer sorts.
+
+`check.c` (scratch) evaluated 64 RAMBO events, four flavours cycled, once in one-flavour batches and once in mixed batches of width 2, 4, 8 and 16. The original library and the prototype gave the same |M|² for every event and every width, within 2.3e-16 relative. That last ulp comes from the per-lane normalisation, which divides in another order.
+
+Timing of the same bench as above, µs per call (two runs agree within 5 %):
+
+| width | original, one flavour | original, four flavours | prototype, one flavour | prototype, four flavours |
+|---|---|---|---|---|
+| 2 | 1.62 | 2.90 | 1.63 | 1.69 |
+| 4 | 2.96 | 5.69 | 3.13 | 3.07 |
+| 8 | 5.94 | 5.88 | 5.63 | 5.79 |
+| 16 | 10.90 | 10.86 | 11.20 | 11.18 |
+| 64 | 42.86 | 42.83 | 43.34 | 45.51 |
+
+The lane-by-lane coupling gather costs nothing measurable here. The prototype covers only what this real ME uses: no flavour-changing current (a W), no crossing, no `--hel_recycling`.
+
+### Per-lane flavour in the generator
+
+What the generated code does now. The SIMD backend changes behaviour; the scalar backend (one event per page) and the GPU (one event per thread) only gain the names the shared code uses.
+
+- `ALOHAOBJ` gains `flv_lane[neppV]`. `flv_index == flv_mixed_id` (-2) marks a page whose lanes carry different flavours (`cpp_hel_amps_h.inc`). A page of one flavour never sets it and runs the code it ran before.
+- External wavefunctions: each external call is followed by `MADMATRIX_FLV_LANES( aloha_obj[N], leg )`, which sets the lanes from `cFlavors` of each lane's flavour. On a page of one flavour it returns at once (`flv_external`, `JampsPreamble.h`). The crossing blend does the same with the base slot of the leg.
+- Vertices (`MadMatrixALOHAWriter.get_coupling_def`, `madmatrix/model_handling.py`) keep the old scalar code for a page of one flavour. On a mixed page:
+  - a diagonal vertex without matrix couplings multiplies its output by a 0/1 lane mask (`flv_diag_keep`);
+  - an amplitude with matrix couplings builds each coupling lane by lane (`flv_lane_coupling`);
+  - a fermion current with matrix couplings takes its output flavour and coupling lane by lane (`flv_lane_current`, through `partner1`/`partner2`);
+  - a propagated flavour copies the lanes (`flv_copy`, also in `SUMW_1`/`SUBW_1`).
+- Flavour guards of the plain calls test the flavours of the page, not of its first lane: `if( ( 0x…ULL & page_flv_bits[0] ) || … ) {` (`page_flavour_guard`). `page_flv_bits` is the OR of the lanes' flavour bits (`JampsPreamble.h`); the GPU `SigmaKin.cc` sets the bit of its event. A lane of another flavour computes the guarded calls and gets 0 from their flavour checks, as with `--mask=False`. The recycled calls (`--hel_recycling`) keep the `>> iflavor` test, and UMAMI keeps sorting their pages into one flavour each.
+- The normalisation (`broken_symmetry_factor`) is applied per lane (`backend/simd/SigmaKin.cc`). UMAMI sorts by flavour only under `--hel_recycling` (`backend/simd/umami.cc`). The bridge accepts several flavours in one batch (`nlo_real_bridge.cc`).
+- Fortran MC packing: `mc_compatible_real` keys a batch on the real ME (`evaluator`), the context, the history, `e` and the model epoch. Rows, flavours and aliases may differ within a batch. `mc_evaluate_provider_batch` and `mg7_nlo_real_try_batch` take a row and a flavour per event. The batch entry checks that every active row belongs to one real ME and falls back to Fortran otherwise. Every row of a real ME has the same order map, since the manifest builds it from the real ME's squared orders only (`madmatrix/output.py`).
+- `mc_batch_trace.py` counts `mixed_flavour_calls`. It already compared each lane's flavour with its own request.
+
+The first W+j check found one bug: the flavour guards read the first lane only. W+j reals 2 and 3 (24 flavours) gave |M|² off by a relative 1 on mixed pages, until the guards tested the page's bits.
+
+### Kernel checks
+
+`check.c` (scratch) evaluates 96 RAMBO events with flavour `e % nflav`, in one-flavour batches and in mixed batches of each width, and compares both with the scalar backend.
+
+| Output | Real MEs | Flavours | Widths | SIMD against scalar | Mixed against one-flavour |
+|---|---|---|---|---|---|
+| DY grouped, `p p > e+ e- [QCD]` | 3 | 4 | 2, 3, 4, 8, 16 | ≤ 2e-15 | bitwise, every event |
+| W+ grouped, `p p > e+ ve [QCD]` | 3 | 2 | 2, 3, 4, 8, 16 | ≤ 2e-15 | bitwise |
+| W+j grouped, `p p > e+ ve j [QCD]`, `P0_gQ_Qveep` | 4 | 2, 24, 24, 2 | 2, 3, 4, 8, 16, 32 | ≤ 5e-15 | bitwise |
+| same, `hip` on the host emulator | 4 | 2, 24, 24, 2 | 1, 2, 8, 32 | ≤ 4e-16 | bitwise |
+
+- DY real 1 is also bitwise identical to the Phase 0 library.
+- W+j uses the flavour-changing currents (`FFV2M_1`, `FFV2M_2`) and the flavour guards.
+- The W+j real libraries also build in `FPTYPE` `f`, `m` and `v`, without warnings.
+
+Crossing, at LO: standalone `p p > e+ e- j` (`P1_gQ_epemQ`, 2 flavours and 5 crossing rows, ids 0 to 9). `check_sa.exe perf --flavors` ran 96 RAMBO points with the ids cycled, so every page mixes flavours and crossings, and again with the ids sorted. The plain build and the `--hel_recycling` build, both `simd_128`, give the same |M|² bitwise on mixed and sorted pages. Both are 7.9e-14 from the scalar backend, mixed or sorted alike.
+
+### MC@NLO end to end
+
+Same settings as the K5 runs: 2000 events, `FKSExplicitSum` on, `simd_128`, V=16, `iseed=4242`. The outputs were regenerated with this tree (`DY_g3`, `TT_g3` in `~/Documents/mg7_nlo_grouping_phase0/`, script `k3.sh`). Calls and widths come from the traces of all jobs.
+
+| Run | σ (pb) | Oracle requests | > 1e-6 | Max relative | Trace check | Calls | Mean width | Width 1 | Width 16 | Mixed calls |
+|---|---|---|---|---|---|---|---|---|---|---|
+| DY grouped, K5 | 2099 ± 7.1 | 637,530 | 0 | 6.6e-7 | pass | 144,168 | 4.23 | 22.2 % | 0 % | 0 |
+| DY grouped, per-lane flavour | 2099 ± 7.1 | 637,530 | 0 | 6.6e-7 | pass | 41,722 | 14.62 | 0 % | 55.5 % | 41,604 |
+| tt̄ grouped, K5 | 688.0 ± 3.5 | 2,134,045 | 0 | 5.8e-7 | pass | 172,965 | 11.46 | 7.8 % | 54.9 % | 0 |
+| tt̄ grouped, per-lane flavour | 688.0 ± 3.5 | 2,134,045 | 0 | 5.8e-7 | pass | 133,513 | 14.85 | 0 % | 85.4 % | 19,602 |
+
+- The LHE event blocks are byte-identical to those of the K5 runs, for DY and for tt̄. A DY run with the generated `mc_compatible_real` set back to the old key is byte-identical too. The oracle counts agree to the request. Mixing flavours changes which events share a call, not any result.
+- The widths are those the Phase 0 traces predicted (14.62 and 14.85, see "Occupancy" above).
+- Wall times (DY 112 s against 1473 s) are not comparable: the K5 runs shared the machine with other builds.
+
+### Tests
+
+- Unit (`python -m unittest`): the MadMatrix writer, components, build, invariants, density, export_cpp, `test_hel_recycle`, `test_fd_gauge_direction`, offload contract, provider packing, HELAS call writers, `test_mc_batch_trace`, `test_native_provider_wave`, `test_born_support`, diagram weights, single-lane preparation, commonlib, and `tests/unit_tests/fks`: 319 tests, OK.
+- Updated tests:
+  - `test_nlo_provider_packing`: two flavours of one real ME in one batch, and two real MEs in one batch (Fortran fallback).
+  - `test_native_provider_wave`: a batch of two rows and flavours of one real ME. It also linked with `-Wl,--gc-sections`, which the macOS linker refuses; it now uses `-dead_strip` on Darwin.
+  - `AxialGaugeReferenceTest` (HELAS call writers): its madmatrix assertions strip and check the `MADMATRIX_FLV_LANES` suffix.
+  - `test_cmd.py`: the plain-build guard assertions look for `page_flv_bits`.
+- Acceptance (`test_manager.py -pA`):
+  - The guard and crossing tests passed: `test_madmatrix_hel_recycling_flavour_masks_vs_fortran`, `test_madmatrix_mask_false_vs_fortran`, `test_madmatrix_hel_recycling_flavour_masks_crossed`, `test_gpu_backend_host_emulation` and `test_per_event_different_cross`.
+  - The grouped tt̄ SIMD batch oracle (`test_grouped_qcd_ttx_madmatrix_cpu_simd_batches`) passed.
+  - `test_grouped_mixed_wj_madmatrix_cpu_simd_components` and `test_restricted_orders_scalar_and_batch` crashed (SIGSEGV) in their batch probe. `SMATRIX_REAL_VEC_BATCH`, the generated wrapper of `real_me_chooser.f`, still passed one row and one flavour to the batch entry, which now takes arrays. The fixed-form implicit interface let it compile. The wrapper keeps its one-row interface and now fills a row and a flavour per event. Its only other caller is `smatrix_real_vec_batch_frame` (`boost_to_frame.f`), called from the unlinked `driver_vec.f`; that is why the MC@NLO runs never reached it.
+  - With the fix, both pass (2 tests, OK, 313 s, `simd_128`).
+- `test_bridge_rebuild_binds_model_precision_and_library_tag` is flaky here: 2 failures in 20 runs at `8997cdaf52`, 6 in 20 with this change. The second of three rebuilt bridges returns the first library's value. It fails at `8997cdaf52` too and was not chased. It failed once more in the last offload-contract run (19 tests, 1 failure, this test).
+
+### IOTest drift (goldens not updated)
+
+`test_manager.py -R` on every IOTest that records a file this change writes. The goldens are left for the maintainer.
+
+| IOTest | Files that differ | Cause |
+|---|---|---|
+| `IOTestFDGauge/FDgauge_madmatrix` | `src/HelAmps_sm.h` | per-lane flavour helpers and the mixed-page branches of the routines |
+| `IOExportEWSudTest/test_ppzz_ewsudakov` | 10 `mc_native_context.f90`, 10 `real_me_chooser.f` | packing key and wave buffers; the stub's per-event rows and flavours |
+| `IOExportFKSTest/test_pptt_fks_loonly`, `test_pptt_fksreal`, `test_pptt_fksrealew`, `test_tdecay_fksreal` | 3 + 3 + 5 + 1 of each of the two files | same |
+| `IOExportFKSTest/test_ppw_fksall`, `test_wprod_fksew` | 2 of each of the two files, and 4 `coef_construction_1.f` / `mp_coef_construction_1.f` each | same; the coefficient files are the K1 drift of Phase 2 |
+
+- `IOExportEWSudTest/test_pptt_ewsudakovSA` and the `TestAlohaWriter` goldens do not drift.
+- The coefficient files drift at `8997cdaf52` and not at `55765b86d7`. Their goldens record the duplicated loop chain that K1 removed. With one chain, the last update becomes the terminal one (`DP_TERMINAL_WL_1_1` with its inexact flag).
+
+### `driver_vec.f` and `BinothLHA_vec`
+
+- `driver_vec.f` is copied into every output but never linked. It defines `update_fks_dir` and `get_born_nFKSprocess`, which `fks_singular.f` also defines. The `driver_vec` module that `mint_module.f90` uses is in `driver.f90`. The file's only build mention is the flag list `OPENMP_RECURSIVE_OBJS` in `makefile_fks_dir`.
+- Three test files compile or extract routines of it: `test_nlo_single_lane_preparation.py` (`prepare_single_lane_cache`), `test_nlo_mc_mapping_cache.py` (the Born cache of `amplitudes_ivec`) and the acceptance test `test_nlo_frame_routing.py` (compiles it as `frame_vec.o`). `test_export_fks.py` checks its name in the makefile.
+- `BinothLHA_vec` has no callers in any of its four variants (`BinothLHA.f`, `BinothLHA_OLP.f`, `BinothLHA_user.f`, `BinothLHADummy.f`).

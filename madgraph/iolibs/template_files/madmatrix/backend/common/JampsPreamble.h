@@ -29,9 +29,10 @@ FLV_COUPLING_ARRAY<nIPF, nMF> flvCOUPs{ cIPF_partner1, cIPF_partner2, cIPF_value
 // values are NOT baked in (they run per event). Gather the current values of the
 // underlying dependent couplings for this event page into an AOSOA buffer dpf_value
 // (one nx2*neppC SIMD record per (coupling,flavor) slot, matching CD_ACCESS), then build
-// an ordinary value-based view over it. The flavor index is constant across a SIMD lane
-// (guaranteed by the phase-space integrator), so each lane gets its own running value
-// while sharing the same flavor selection. This is the direct analogue of Fortran's
+// an ordinary value-based view over it. Every (coupling,flavor) slot holds the running
+// value of every lane, so each lane gets its own running value: at the page's flavor
+// selection on a page of one flavor, at its own flavor's slot on a page of several
+// (flv_lane_coupling, cpp_hel_amps_h.inc). This is the direct analogue of Fortran's
 // FLV_xx%VAL(k)%P => GC_yyy(J). The vertex routines are instantiated with CDPF_ACCESS
 // (= CD_ACCESS here) so get_coupling_def reads dpf_value with the right per-flavor stride.
 constexpr int ndpfbuf = ( nDPF > 0 ? nDPF * nMF * CDPF_ACCESS::flv_stride : 1 );
@@ -47,10 +48,11 @@ for( int idpf = 0; idpf < nDPF; idpf++ )
   }
 FLV_COUPLING_ARRAY<nDPF, nMF, CDPF_ACCESS::flv_stride> flvCOUPs_dep{ cDPF_partner1, cDPF_partner2, dpf_value };
 
-// Scalar iflavor for the current event page (constant across the SIMD vector).
-// With crossing the per-event id is cross*nmaxflavor + flavor: only the
-// flavor is constant across the page, and it is what indexes cFlavors and
-// the flavor masks; the crossing is applied per lane by EvaluateDiagrams.inc.
+// Scalar iflavor for the current event page: the flavour of its first lane,
+// that of every lane on a page of one flavour (see below for the others).
+// With crossing the per-event id is cross*nmaxflavor + flavor: the flavor
+// indexes cFlavors and the flavor masks; the crossing is applied per lane by
+// EvaluateDiagrams.inc.
 // Without crossing an id past cFlavors names no flavor (a NaN |M|^2 in
 // sigmaKin): reduced as well, it is the flavor umami grouped its page by, so
 // the valid lanes sharing the page keep theirs and nothing reads out of bounds.
@@ -58,3 +60,34 @@ const unsigned int* iflavor_rec = F_ACCESS::ieventAccessRecordConst( iflavorVec,
 const uint_sv iflavor_sv = F_ACCESS::kernelAccessConst( iflavor_rec );
 const unsigned int iflavor_ext = reinterpret_cast<const unsigned int*>( &iflavor_sv )[0];
 const unsigned int iflavor = iflavor_ext % (unsigned int)nmaxflavor;
+// The grouped flavours of the page as bits, 64 a word, for the flavour guards
+// of EvaluateDiagrams.inc (page_flavour_guard in madmatrix/model_handling.py)
+constexpr int nflvwords = ( nmaxflavor + 63 ) / 64;
+[[maybe_unused]] unsigned long long page_flv_bits[nflvwords] = {};
+#ifndef MADMATRIX_SIMD
+page_flv_bits[iflavor / 64] |= 1ULL << ( iflavor % 64 );
+#endif
+#ifdef MADMATRIX_SIMD
+// The flavour of each lane (dev/notes/nlo_flavour_grouping_validation.md,
+// Phase 3). umami.cc no longer sorts the events of a batch into pages of one
+// flavour, except for --hel_recycling: a page may hold several. Then the
+// external wavefunctions take the flavour of each lane (MADMATRIX_FLV_LANES
+// after each call of EvaluateDiagrams.inc) and the HELAS routines read each
+// lane. A page of one flavour (all of them under --hel_recycling) keeps
+// iflavor, the flavour its wavefunctions were given, and runs as before.
+unsigned int lane_flv[neppV];
+bool page_flv_uniform = true;
+for( int l = 0; l < neppV; l++ )
+{
+  lane_flv[l] = reinterpret_cast<const unsigned int*>( &iflavor_sv )[l] % (unsigned int)nmaxflavor;
+  page_flv_uniform = page_flv_uniform && lane_flv[l] == iflavor;
+  page_flv_bits[lane_flv[l] / 64] |= 1ULL << ( lane_flv[l] % 64 );
+}
+[[maybe_unused]] auto flv_external = [&]( ALOHAOBJ& obj, const int leg )
+{
+  if( page_flv_uniform ) return;
+  int lanes[neppV];
+  for( int l = 0; l < neppV; l++ ) lanes[l] = cFlavors[lane_flv[l]][leg];
+  flv_set_lanes( obj, lanes );
+};
+#endif

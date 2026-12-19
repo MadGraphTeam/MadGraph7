@@ -2218,8 +2218,12 @@ namespace madmatrix
       {
         fptype* values = E_ACCESS::ieventAccessRecord( output, ievt0 );
         fptype_sv& output_sv = E_ACCESS::kernelAccess( values );
-      if constexpr( !use_crossing ) // the flavor the page was evaluated with (JampsPreamble.h)
-        output_sv = output_sv * static_cast<fptype>( broken_symmetry_factor( iflavorVec[ievt0] % nmaxflavor ) ) / static_cast<fptype>( helcolDenominators[0] );
+      if constexpr( !use_crossing ) // the flavor of each lane (JampsPreamble.h: a page may hold several)
+        for( int ieppV = 0; ieppV < neppV; ++ieppV )
+        {
+          fptype& me = reinterpret_cast<fptype*>( &output_sv )[ieppV];
+          me = me * static_cast<fptype>( broken_symmetry_factor( iflavorVec[ievt0 + ieppV] % nmaxflavor ) ) / static_cast<fptype>( helcolDenominators[0] );
+        }
       else
       {
         // Per-event crossing-aware denominator: the crossing may differ per

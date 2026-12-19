@@ -1118,6 +1118,10 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         ])
         source.extend([
             '',
+            '! One batch is one real matrix element: the FKS row and its flavour',
+            '! come per event (nfksprocess, real_flav_idx), and the kernels read',
+            '! the flavour of each event (dev/notes/nlo_flavour_grouping_validation.md,',
+            '! Phase 3). Every row of a real matrix element has its order map.',
             'subroutine mg7_nlo_real_try_batch(p, g_values, ew, &',
             '    ret_amp_split, wgt, active, vector_size, nfksprocess, &',
             '    real_flav_idx, success)',
@@ -1127,8 +1131,8 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '  implicit none',
             "  include 'nexternal.inc'",
             "  include 'orders.inc'",
-            '  integer, intent(in) :: vector_size, nfksprocess',
-            '  integer, intent(in) :: real_flav_idx',
+            '  integer, intent(in) :: vector_size',
+            '  integer, intent(in) :: nfksprocess(vector_size), real_flav_idx(vector_size)',
             '  real(c_double), intent(in) :: p(0:3,nexternal,vector_size)',
             '  real(c_double), intent(in) :: g_values(vector_size), ew',
             '  real(c_double), intent(out) :: &',
@@ -1138,7 +1142,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '  logical, intent(out) :: success',
             '  real(c_double), pointer, contiguous :: local(:,:)',
             '  integer :: local_to_global(%d)' % max_local,
-            '  integer :: real_me_id, row_flavour, nlocal, event_count',
+            '  integer :: real_me_id, lane_real_me_id, row_flavour, nlocal, event_count',
             '  integer :: lane, event, ipart, imu, index',
             '  integer :: component_orders(nsplitorders)',
             '  real(c_double) :: ans_max',
@@ -1146,16 +1150,25 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '  success = .false.',
             '  ret_amp_split(:,:) = 0d0',
             '  wgt(:) = 0d0',
-            '  call resolve_real_row(nfksprocess, real_me_id, row_flavour, nlocal, local_to_global)',
-            '  if (real_me_id == 0 .or. real_flav_idx /= row_flavour) return',
-            '  call initialize_bridge()',
-            '  if (.not. bridge_available) return',
-            '  if (real_unavailable(real_me_id)) return',
             '  event_count = count(active)',
             '  if (event_count == 0) then',
             '    success = .true.',
             '    return',
             '  end if',
+            '  real_me_id = 0',
+            '  do lane = 1, vector_size',
+            '    if (.not. active(lane)) cycle',
+            '    call resolve_real_row(nfksprocess(lane), lane_real_me_id, row_flavour, &',
+            '      nlocal, local_to_global)',
+            '    ! As mc_provider_can_batch: a row whose flavour is not the',
+            '    ! caller\'s keeps the Fortran matrix element.',
+            '    if (lane_real_me_id == 0 .or. real_flav_idx(lane) /= row_flavour) return',
+            '    if (real_me_id /= 0 .and. lane_real_me_id /= real_me_id) return',
+            '    real_me_id = lane_real_me_id',
+            '  end do',
+            '  call initialize_bridge()',
+            '  if (.not. bridge_available) return',
+            '  if (real_unavailable(real_me_id)) return',
             '  if (trace_batches) write(*,\'(A,A,A,I0,A,I0,A,I0)\') &',
             '    "MG7 NLO real batch: backend=", trim(backend_name), &',
             '    ", real_me_id=", real_me_id, ", vector_size=", &',
@@ -1175,7 +1188,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '    event = event + 1',
             '    packed_lanes(event) = lane',
             '    packed_g(event) = g_values(lane)',
-            '    packed_flavour(event) = int(real_flav_idx - 1, c_int32_t)',
+            '    packed_flavour(event) = int(real_flav_idx(lane) - 1, c_int32_t)',
             '    do imu = 0, 3',
             '      do ipart = 1, nexternal',
             '        packed_momenta(event_count*(imu*nexternal+ipart-1)+event) = &',
@@ -1225,17 +1238,17 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '  mc_provider_can_batch = mg7_nlo_real_available(context, int(real_me_id,c_int)) /= 0_c_int',
             'end function',
             '',
-            'subroutine mc_evaluate_provider_batch(p, g, ew, row, flav, n, wgt, amps, ok)',
+            'subroutine mc_evaluate_provider_batch(p, g, ew, rows, flavs, n, wgt, amps, ok)',
             '  implicit none',
             "  include 'nexternal.inc'",
             "  include 'orders.inc'",
-            '  integer, intent(in) :: row, flav, n',
+            '  integer, intent(in) :: n, rows(n), flavs(n)',
             '  real(8), intent(in) :: p(0:3,nexternal,n), g(n), ew',
             '  real(8), intent(out) :: wgt(n), amps(amp_split_size,n)',
             '  logical, intent(out) :: ok',
             '  logical :: active(n)',
             '  active = .true.',
-            '  call mg7_nlo_real_try_batch(p, g, ew, amps, wgt, active, n, row, flav, ok)',
+            '  call mg7_nlo_real_try_batch(p, g, ew, amps, wgt, active, n, rows, flavs, ok)',
             'end subroutine',
             '',
             'logical function mg7_nlo_real_is_fortran()',
@@ -1348,6 +1361,7 @@ C     component result does not carry this native scalar side effect.
       INCLUDE 'orders.inc'
       INTEGER VECTOR_SIZE,NFKSPROCESS,REAL_FLAV_IDX
       INTEGER COUP_INDEX(VECTOR_SIZE)
+      INTEGER ROWS(VECTOR_SIZE),FLAVS(VECTOR_SIZE)
       LOGICAL ACTIVE(VECTOR_SIZE),SUCCESS
       DOUBLE PRECISION P(0:3,NEXTERNAL,VECTOR_SIZE)
       DOUBLE PRECISION G_STRONG(VECTOR_SIZE)
@@ -1355,9 +1369,13 @@ C     component result does not carry this native scalar side effect.
       DOUBLE PRECISION WGT(VECTOR_SIZE)
       DOUBLE COMPLEX GAL(2)
       COMMON/WEAK/GAL
+C     One FKS row and flavour for the batch; MG7_NLO_REAL_TRY_BATCH takes
+C     them per event
+      ROWS(:)=NFKSPROCESS
+      FLAVS(:)=REAL_FLAV_IDX
       CALL MG7_NLO_REAL_TRY_BATCH(P,G_STRONG,DBLE(GAL(1)),
-     $ RET_AMP_SPLIT,WGT,ACTIVE,VECTOR_SIZE,NFKSPROCESS,
-     $ REAL_FLAV_IDX,SUCCESS)
+     $ RET_AMP_SPLIT,WGT,ACTIVE,VECTOR_SIZE,ROWS,
+     $ FLAVS,SUCCESS)
       IF (.NOT.SUCCESS) CALL SMATRIX_REAL_VEC_BATCH_FORTRAN(P,
      $ G_STRONG,RET_AMP_SPLIT,WGT,ACTIVE,COUP_INDEX,VECTOR_SIZE,
      $ NFKSPROCESS,REAL_FLAV_IDX)

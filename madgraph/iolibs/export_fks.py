@@ -2131,12 +2131,12 @@ As a result, the default card will not be tailored to the process generated.""")
               mc_provider_can_batch=.false.
               end
 
-              subroutine mc_evaluate_provider_batch(p,g,ew,row,flav,n,
+              subroutine mc_evaluate_provider_batch(p,g,ew,rows,flavs,n,
      $             wgt,amps,ok)
               implicit none
               include 'nexternal.inc'
               include 'orders.inc'
-              integer row,flav,n
+              integer n,rows(n),flavs(n)
               double precision p(0:3,nexternal,n),g(n),ew
               double precision wgt(n),amps(amp_split_size,n)
               logical ok

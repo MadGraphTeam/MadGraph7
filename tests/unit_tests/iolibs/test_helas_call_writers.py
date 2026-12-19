@@ -1526,6 +1526,16 @@ class AxialGaugeReferenceTest(unittest.TestCase):
         self.cmd.exec_cmd('generate %s' % process)
         return helas_objects.HelasMatrixElement(self.cmd._curr_amps[0])
 
+    def madmatrix_external(self, writer, wf):
+        """The call of a madmatrix external, without what follows it on a
+        SIMD page with several flavours: MADMATRIX_FLV_LANES of the same
+        object and leg (cpp_hel_amps_h.inc), checked here."""
+        line = writer.get_external(wf, wf).strip()
+        call, lanes = line.split(' MADMATRIX_FLV_LANES', 1)
+        number = wf.get('number_external') - 1
+        self.assertEqual(lanes, '( aloha_obj[%d], %d );' % (number, number))
+        return call
+
     def test_reference_initial_gluon(self):
         """g g > g g g: one beam gluon for all, the other one for it"""
 
@@ -1574,11 +1584,11 @@ class AxialGaugeReferenceTest(unittest.TestCase):
                             if not wf.get('mothers')],
                            key=lambda wf: wf.get('number_external'))
         self.assertEqual(
-            writer.get_external(externals[0], externals[0]).strip(),
+            self.madmatrix_external(writer, externals[0]),
             'vxxxxxr<M_ACCESS, W_ACCESS>( momenta, 0., hel_sv[0], -1, '
             'cFlavors[iflavor][0], aloha_obj[0], 0, 1 );')
         self.assertEqual(
-            writer.get_external(externals[2], externals[2]).strip(),
+            self.madmatrix_external(writer, externals[2]),
             'vxxxxxr<M_ACCESS, W_ACCESS>( momenta, 0., hel_sv[2], +1, '
             'cFlavors[iflavor][2], aloha_obj[2], 2, 0 );')
 
@@ -1611,7 +1621,7 @@ class AxialGaugeReferenceTest(unittest.TestCase):
         externals = sorted([wf for wf in me.get_all_wavefunctions()
                             if not wf.get('mothers')],
                            key=lambda wf: wf.get('number_external'))
-        lines = [writer.get_external(wf, wf).strip() for wf in externals[2:]]
+        lines = [self.madmatrix_external(writer, wf) for wf in externals[2:]]
         self.assertTrue(lines[0].startswith('vxxxxx<'), lines[0])
         self.assertTrue(lines[1].startswith('vxxxxx<'), lines[1])
         self.assertTrue(lines[2].startswith('vxxxxxr<'), lines[2])
@@ -1823,7 +1833,7 @@ class AxialGaugeReferenceTest(unittest.TestCase):
         externals = sorted([wf for wf in me.get_all_wavefunctions()
                             if not wf.get('mothers')],
                            key=lambda wf: wf.get('number_external'))
-        lines = [writer.get_external(wf, wf).strip() for wf in externals]
+        lines = [self.madmatrix_external(writer, wf) for wf in externals]
         self.assertEqual(lines[0],
             'ixxxxx<M_ACCESS, W_ACCESS>( momenta, 0., hel_sv[0], +1, '
             'cFlavors[iflavor][0], aloha_obj[0], 0 );')

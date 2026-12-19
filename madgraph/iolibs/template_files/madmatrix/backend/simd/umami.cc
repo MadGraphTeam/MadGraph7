@@ -710,16 +710,25 @@ extern "C"
 
     // The SIMD grouping key is the REDUCED flavor (id % nmaxflavor), not the
     // full extended flavorID. The extended id encodes both a reduced flavor and
-    // a crossing (id = cross*nmaxflavor + flavor). calculate_jamps only requires
-    // the reduced flavor to be constant across a SIMD vector (the wavefunction
-    // flavor is read once per vector); the crossing is applied per event by the
-    // momentum gather, so one vector may legitimately mix crossings. Indexing
+    // a crossing (id = cross*nmaxflavor + flavor). Under --hel_recycling,
+    // calculate_jamps requires the reduced flavor to be constant across a SIMD
+    // vector (the recycled amplitude calls test the flavor bits of the page);
+    // the crossing is applied per event by the momentum gather, so one vector
+    // may legitimately mix crossings. Indexing
     // the grouping arrays by the full id (as an earlier version did) overflowed
     // them whenever a crossing was present (id >= nmaxflavor), corrupting the
     // stack and crashing (SIGABRT/SIGSEGV).
     constexpr std::size_t flavor_count = ProcessData::nmaxflavor;
     HostBufferBase<unsigned int, false> flavor_indices( ((count + page_size2 - 1) / page_size2 + flavor_count) * page_size2 );
+    // The kernels take a flavour per lane (JampsPreamble.h), so the events need
+    // no sorting, and no flavour pads a page of its own: a batch of several
+    // flavours costs the pages of its events. --hel_recycling keeps the sorted
+    // pages: its amplitude calls test the flavour bits of the page.
+#if __has_include( "HelRecycling.inc" ) and !defined MG_HR_PROBE and !defined MADMATRIX_DOUBLEDOUBLE
     bool sort_flavors = vector_size > 1 && flavor_count > 1 && flavor_indices_in;
+#else
+    bool sort_flavors = false;
+#endif
     if ( sort_flavors )
     {
       permutation.resize(count);

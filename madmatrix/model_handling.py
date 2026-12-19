@@ -322,7 +322,14 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
     # This affects HelAmps_sm.cc
     def get_foot_txt(self, combined=False):
         """Prototype for language specific footer"""
-        text = ' '
+        text = ''
+        # the lane mask of a page of several flavours (get_coupling_def): set
+        # by this routine's own coupling definition only, so the wrapper form,
+        # whose sub-routines apply their own, never applies one
+        mask = self.__dict__.pop('flv_mask_apply', None)
+        if mask:
+            text += '    if( flv_mix ) { %s }\n' % mask
+        text += ' '
         text +='   mgDebug( 1, __FUNCTION__ );\n'
         text +='    return;\n'
         text += '  }\n\n  //--------------------------------------------------------------------------' # AV
@@ -727,7 +734,70 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
                 strfile.write(template % {'j':j,'type': type, 'i': i, 'sign': sign})
 
     def get_coupling_def(self):
-        """Define the coupling constant"""
+        """Define the coupling constant, with the flavour checks of the
+        fermions: the scalar checks of _scalar_coupling_def for a SIMD page
+        whose lanes share one flavour (and on the GPU and the scalar backend),
+        and a branch that reads each lane for a page of several flavours
+        (flv_mixed, cpp_hel_amps_h.inc). That branch leaves a 0/1 lane mask
+        for get_foot_txt to apply where the scalar code would have zeroed the
+        output and returned, unless the output is linear in couplings that
+        are already 0 on those lanes (an amplitude or current through flavour
+        matrix couplings)."""
+        scalar = self._scalar_coupling_def()
+        if not scalar:
+            return scalar
+        fermion_out = self.outgoing and self.particles[self.outgoing-1] == 'F'
+        if 'M' not in self.tag and fermion_out:
+            # the flavour passes through (gluon, photon, Z of an unmerged line)
+            return scalar
+        inner = ''.join('  ' + line if line.strip() else line
+                        for line in scalar.splitlines(True))
+        out = StringIO()
+        if 'M' not in self.tag:
+            if not self.outgoing:
+                self.flv_mask_apply = '( *vertex ) = ( *vertex ) * flv_keep;'
+            else:
+                wf = '%s%d' % (self.particles[self.outgoing-1], self.outgoing)
+                self.flv_mask_apply = ('for( int i = 0; i < %s.np4; i++ ) w%s[i] = w%s[i] * flv_keep;'
+                                       % (wf, wf, wf))
+            out.write('    const bool flv_mix = flv_mixed( F1, F2 );\n')
+            out.write('    const fptype_amp_sv flv_keep = flv_mix ? flv_diag_keep( F1, F2 ) : fptype_amp_sv{};\n')
+            out.write('    if( !flv_mix )\n    {\n')
+            out.write(inner)
+            out.write('    }\n')
+            return out.getvalue()
+        couplings = sorted(name for ftype, name in self.declaration
+                           if name.startswith('COUP'))
+        if not fermion_out:
+            out.write('    if( flv_mixed( F1, F2 ) )\n    {\n')
+            for name in couplings:
+                out.write('      %s = flv_lane_coupling<C_ACCESS>( M%s, F1, F2 );\n' % (name, name))
+            out.write('    }\n    else\n    {\n')
+            out.write(inner)
+            out.write('    }\n')
+            return out.getvalue()
+        incoming = [i+1 for i in range(len(self.particles)) if i+1 != self.outgoing][0]
+        check = 'true' if len(couplings) > 1 and incoming in (1, 2) else 'false'
+        self.flv_mask_apply = ('for( int i = 0; i < F%d.nw6; i++ ) wF%d[i] = wF%d[i] * flv_keep;'
+                               % (self.outgoing, self.outgoing, self.outgoing))
+        out.write('    const bool flv_mix = flv_mixed( F%d, F%d );\n' % (incoming, incoming))
+        out.write('    fptype_amp_sv flv_keep{};\n')
+        out.write('    if( flv_mix )\n    {\n')
+        out.write('      const FLV_COUPLING_VIEW* const flv_m[] = { %s };\n'
+                  % ', '.join('&M%s' % name for name in couplings))
+        out.write('      cxtype_sv* const flv_c[] = { %s };\n'
+                  % ', '.join('&%s' % name for name in couplings))
+        out.write('      flv_keep = flv_lane_current<C_ACCESS, %d>( flv_m, flv_c, %s, F%d, %s, F%d );\n'
+                  % (len(couplings), check, incoming,
+                     'true' if incoming % 2 == 1 else 'false', self.outgoing))
+        out.write('    }\n    else\n    {\n')
+        out.write(inner)
+        out.write('    }\n')
+        return out.getvalue()
+
+    def _scalar_coupling_def(self):
+        """The coupling constant and the flavour checks of a page whose lanes
+        share one flavour"""
         # This is the same as the parent class method, but adapted for madmatrix types
 
         nb_coupling = 0 
@@ -756,7 +826,7 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
             else:
                 incoming = [i+1 for i in range(len(self.particles)) if i+1 != self.outgoing and self.particles[self.outgoing-1] == 'F'][0]
                 outgoing = self.outgoing
-                out.write('    F%i.flv_index = F%i.flv_index;\n' % (outgoing, incoming))
+                out.write('    flv_copy( F%i, F%i );\n' % (outgoing, incoming))
 
             return out.getvalue()
 
@@ -4545,8 +4615,12 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
         diag_group_mask, wf_group_mask = self._compute_group_masks(matrix_element)
 
         def _guard_open(group_mask):
-            # Emit the opening of an `if` guard for a non-full grouped mask.
-            return self.flavour_guard(group_mask)
+            # Emit the opening of an `if` guard for a non-full grouped mask:
+            # the flavours of the page (several on a SIMD page, see
+            # page_flavour_guard), the recycler's own test in its calls.
+            if self.hr_orig:
+                return self.flavour_guard(group_mask)
+            return self.page_flavour_guard(group_mask)
 
         # OM - the four gluon optimisation (set merge_quartic_vertices). A quartic
         # current and the cubic current carrying the same colour factor are
@@ -4812,6 +4886,22 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
         import madgraph.madevent.hel_recycle as hel_recycle
         return hel_recycle.CppDialect.flavour_guard(flavour_mask,
                                                     self.flavour_mask_nwords)
+
+    def page_flavour_guard(self, flavour_mask):
+        """The opening of the runtime test of a grouped flavour mask in the
+        plain calls: whether the page has a flavour of the mask. page_flv_bits
+        holds the grouped flavours of the page as bits, 64 a word (its lanes'
+        on a SIMD page, which may hold several since the kernels read the
+        flavour of each lane; see JampsPreamble.h, and the GPU SigmaKin.cc
+        for its one event). A lane whose flavour is not in the mask computes
+        the calls too, and their flavour checks give it 0, as with
+        --mask=False. The recycled calls keep the test of iflavor
+        (flavour_guard): their pages have one flavour."""
+        words = [(flavour_mask >> (64 * i)) & 0xFFFFFFFFFFFFFFFF
+                 for i in range(self.flavour_mask_nwords)]
+        tests = ['( 0x%xULL & page_flv_bits[%d] )' % (word, i)
+                 for i, word in enumerate(words) if word]
+        return 'if( %s ) {' % (' || '.join(tests) if tests else 'false')
 
     def _hr_flavour_guarded(self, lines, flavour_mask):
         """lines under the guard of flavour_mask (as they are without one)."""
@@ -5134,7 +5224,7 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
         lines.append('        const fptype_sv _sm = ( (fptype)1. - icsign[%d] ) * (fptype)0.5;' % s)
         lines.append('        for( int _k = 0; _k < np4; _k++ ) pvec_sv[%d][_k] = xblend( _sp, _sm, pvec_x[0][_k], pvec_x[1][_k] );' % me)
         lines.append('        for( int _k = 0; _k < nw6; _k++ ) w_sv[%d][_k] = _sp * w_x[0][_k] + _sm * w_x[1][_k];' % me)
-        lines.append('        aloha_obj[%d].flv_index = aloha_x[0].flv_index; }' % me)
+        lines.append('        flv_copy( aloha_obj[%d], aloha_x[0] ); MADMATRIX_FLV_LANES( aloha_obj[%d], %d ); }' % (me, me, s))
         lines.append('#else')
         # GPU: one event per thread. Its crossing-table row was read by the
         # preamble: base slot s takes the momentum of input slot xperm[s] (the
@@ -5199,8 +5289,24 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
         line = line.replace( 'xxx(', 'xxx<M_ACCESS, W_ACCESS>(' )
         line = line.replace( 'xxxr(', 'xxxr<M_ACCESS, W_ACCESS>(' )
         line = line.replace( 'w_sv', 'w_fp' )
+        line = self.flv_lanes_hook(line)
         text = '%s\n' # AV
         return text % line
+
+    _FLV_LEG = re.compile(r'cFlavors\[iflavor\]\[(\d+)\], aloha_obj\[(\d+)\]')
+
+    def flv_lanes_hook(self, line):
+        """Follow an external call with MADMATRIX_FLV_LANES, which gives the
+        wavefunction the flavour of each lane on a SIMD page of several
+        flavours (JampsPreamble.h) and is empty in the other backends. The
+        calls of --hel_recycling are read back by the recycler and run on
+        pages of one flavour (umami.cc keeps sorting them): they get none."""
+        if self.hr_orig:
+            return line
+        found = self._FLV_LEG.search(line)
+        if not found:
+            return line
+        return '%s MADMATRIX_FLV_LANES( aloha_obj[%s], %s );' % (line, found.group(2), found.group(1))
 
     # AV - replace helas_call_writers.GPUFOHelasCallWriter method (vectorize w_sv)
     # This is the method that creates the ixxx/oxxx function calls in calculate_wavefunctions

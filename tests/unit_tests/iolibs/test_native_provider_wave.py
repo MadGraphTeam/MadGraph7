@@ -2,6 +2,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -35,17 +36,17 @@ HARNESS = """
     born_model_state_equal=a%configuration_epoch==b%configuration_epoch
   end function
 end module
-subroutine mc_evaluate_provider_batch(p,g,e,row,flavour,n,total,orders,ok)
+subroutine mc_evaluate_provider_batch(p,g,e,rows,flavours,n,total,orders,ok)
   use mc_native_context,only:calls,observed
-  integer n,row,flavour,i
+  integer n,rows(n),flavours(n),i
   real(8) p(0:3,2,n),g(n),e,total(n),orders(2,n)
   logical ok
   calls=calls+1
   observed(calls)=n
-  ok=row==1
+  ok=all(rows/=2)
   if(.not.ok)return
   do i=1,n
-    total(i)=p(0,1,i)*g(i)*e
+    total(i)=p(0,1,i)*g(i)*e*flavours(i)
     orders(:,i)=[total(i),0d0]
   enddo
 end subroutine
@@ -86,10 +87,15 @@ program check
     q(i)%e=2d0
     q(i)%momenta=i+10
   enddo
-  ! First and last form a non-contiguous compatible group. The second
-  ! request changes EW, the third has no provider, the fourth was a hit.
+  ! First and last form a non-contiguous compatible group, of two rows and
+  ! flavours of one real matrix element. The second request changes EW,
+  ! the third (another real matrix element) has no provider, the fourth
+  ! was a hit.
   q(2)%e=3d0
   q(3)%row=2
+  q(3)%evaluator=1
+  q(5)%row=3
+  q(5)%flavour=2
   q(4)%total=-1d0
   q(4)%components=[-1d0,0d0]
   q(4)%ready=.true.
@@ -104,7 +110,7 @@ program check
       if(total/=300d0.or.native_calls/=1)error stop 3
     else if(i==4)then
       if(total/=-1d0)error stop 4
-    else if(total/=(i+10)*i*q(i)%e)then
+    else if(total/=(i+10)*i*q(i)%e*q(i)%flavour)then
       error stop 5
     endif
   enddo
@@ -123,7 +129,9 @@ class NativeProviderWave(unittest.TestCase):
             code=(declarations+(TEMPLATES/'mc_native_provider_types.inc').read_text()+'\ncontains\n'+
                   (TEMPLATES/'mc_native_provider_methods.inc').read_text()+HARNESS)
             (work/'probe.f90').write_text(code)
-            subprocess.run(['gfortran','-ffree-line-length-none','-ffunction-sections','-Wl,--gc-sections',
+            # (the macOS linker has no --gc-sections: -dead_strip is its own)
+            strip='-Wl,-dead_strip' if sys.platform=='darwin' else '-Wl,--gc-sections'
+            subprocess.run(['gfortran','-ffree-line-length-none','-ffunction-sections',strip,
                             str(ROOT/'Template/NLO/SubProcesses/mc_batch_trace.f90'),'probe.f90','-o','probe'],
                            cwd=work,check=True,capture_output=True)
             subprocess.run([str(work/'probe')],check=True)

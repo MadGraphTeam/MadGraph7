@@ -30,5 +30,5 @@ type native_provider_point_state
 end type
 
 real(8),allocatable,save,private :: wave_p(:,:,:),wave_g(:),wave_total(:),wave_components(:,:)
-integer,allocatable,save,private :: wave_index(:)
+integer,allocatable,save,private :: wave_index(:),wave_rows(:),wave_flavours(:)
 integer(8),allocatable,save,private :: wave_requests(:)
