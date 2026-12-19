@@ -287,8 +287,10 @@ contains
   ! Rows of a site must be screened TOGETHER for each underlying flavour.
   ! Input weights include the radiation Jacobian. Kernel 0 follows R
   ! in singular limits. Kernels 1 and 2 start from the positive native
-  ! counterterm, retaining its dead zones. Kernel 2 removes the upper
-  ! bound on M/R to diagnose oversubtraction and large signed weights.
+  ! counterterm, retaining its dead zones. Kernel 1 caps M at ratio*R.
+  ! Kernel 2 keeps M uncapped. Both use min(R,ratio*M) as the real
+  ! target. The benchmark combines kernel 2 with the independent
+  ! positive rate screen (screen = 1) applied to the whole site.
   ! The running factor always enters the hazard. Optionally leave the
   ! hard difference at its native fixed-order scales.
   ! A positive pt0 regulates the ISR hazard only. Unless project is

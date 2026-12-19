@@ -7096,8 +7096,8 @@ class RunCardNLO(RunCard):
                             ('deltar_run_hard', True))
     # deltar_kernel: 0 guided by the real emission, 1 anchored to the
     # positive native MC coefficient and bounded above by deltar_ratio
-    # times the real emission, 2 the same anchor without the upper bound
-    # (diagnostics).
+    # times the real emission, 2 the same anchor without that upper bound.
+    # The Delta-r benchmark combines kernel 2 with deltar_screen = 1.
     DELTAR_KERNELS = (0, 1, 2)
     # deltar_screen of the maximum per-site K/g: 0 none (signed,
     # unbounded, diagnostics), 1 positive and bounded (present estimator),
