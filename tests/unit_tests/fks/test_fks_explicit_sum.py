@@ -119,7 +119,7 @@ class TestFKSExplicitSum(unittest.TestCase):
     def test_negative_weight_cancellation_before_unweighting(self):
         with tempfile.TemporaryDirectory(prefix='mg5_fks_sum_weights_') as tmp:
             work = Path(tmp)
-            support = mint_support(work, real_weight_lines=True, real_fks_params=True)
+            support = mint_support(work, real_weight_lines=True)
             includes = {
                 'nexternal.inc': 'integer nexternal,nincoming\nparameter(nexternal=5,nincoming=2)',
                 'genps.inc': 'integer maxproc\nparameter(maxproc=1)',
