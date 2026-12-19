@@ -138,10 +138,11 @@ JetMatching:qCut = {cut}
 """
 
 
-def contract(path, n, mode):
+def contract(path, n, mode, exported_max=None):
     card = dict(parton_shower='PYTHIA8', mcatnlo_delta=True, fxfx_delta=True,
                 deltar_mode=mode, ickkw=3, ptj=10.)
-    proc = dict(splitting_types=['QCD'], max_n_matched_jets=n)
+    proc = dict(splitting_types=['QCD'],
+                max_n_matched_jets=n if exported_max is None else exported_max)
     con = shower.contract_from_generation(str(path.parent), card, proc, [path])
     return shower.MatchingContract.from_banner({'mcatnlomatching': con.to_text()}, path)
 
@@ -194,6 +195,30 @@ class TestJointContract(unittest.TestCase):
                                      'off' if n == 0 and mode == 3 else 'on')
                     self.assertEqual(p.get('JetMatching:nJetMax').value, '2')
                     self.assertEqual(p.get('JetMatching:doVeto').value, 'on')
+
+    def test_real_export_does_not_raise_the_born_merging_maximum(self):
+        for mode, kinds in [(0, 'SH'), (3, '0WF')]:
+            for n in (0, 1, 2):
+                with self.subTest(mode=mode, n=n):
+                    self.path.write_text(''.join(
+                        record(n, kind, [65, 40, 35][:n + int(kind in 'HWF')])
+                        for kind in kinds))
+                    con = contract(self.path, n, mode, exported_max=n + 1)
+                    self.assertEqual(con['max_n_matched_jets'], n + 1)
+                    self.assertEqual(con['born_coloured_partons'], n)
+                    for maximum in {n, 2}:
+                        cfg = settings(con, njmax=maximum)
+                        self.assertEqual(cfg.get('JetMatching:nJetMax').value,
+                                         str(maximum))
+                    if n:
+                        with self.assertRaises(shower.ShowerInterfaceError):
+                            settings(con, njmax=n - 1)
+                        with self.assertRaises(shower.ShowerInterfaceError):
+                            settings(con, pythia8_options={
+                                'JetMatching:nJetMax': str(n - 1)})
+                    larger = contract(self.path, n, mode, exported_max=n + 2)
+                    with self.assertRaises(shower.ShowerInterfaceError):
+                        settings(larger, njmax=n)
 
     def test_checks_even_beyond_scan_prefix(self):
         good = record(0, 'W', [20])

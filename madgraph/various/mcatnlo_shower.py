@@ -1334,7 +1334,13 @@ def pythia8_settings(contract, card, run, installation):
                 % njmax)
         if joint and njmax < n_born:
             raise ShowerInterfaceError('FxFx/Delta needs njmax >= npNLO = %d.' % n_born)
-        if njmax < contract['max_n_matched_jets']:
+        # MadFKS includes the real matrix elements when accumulating
+        # max_n_matched_jets. For a fixed-n FxFx/Delta file this can be
+        # npNLO + 1, even though nJetMax counts Born jets. The joint
+        # reader checks npNLO across the entire file. Keep the original
+        # guard for ordinary FxFx and for any larger recorded maximum.
+        real_leg = joint and contract['max_n_matched_jets'] == n_born + 1
+        if not real_leg and njmax < contract['max_n_matched_jets']:
             raise ShowerInterfaceError(
                 'FxFx merging: njmax (JetMatching:nJetMax = %s) must be at least '
                 'max_n_matched_jets = %s, recorded from proc_characteristics at '
