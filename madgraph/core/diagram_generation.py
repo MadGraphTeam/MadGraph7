@@ -2262,6 +2262,86 @@ class AmplitudeList(base_objects.PhysicsObjectList):
 
         return isinstance(obj, Amplitude)
     
+def has_free_color_island(amplitude):
+    """True if a diagram of the amplitude has a set of coloured lines that is
+    only connected to the rest of the diagram through colour singlets and
+    contains neither of the incoming legs: the hadronic decay of a W, Z or
+    Higgs boson, on shell or not.
+
+    With two colour sectors (Model.add_color_sector_copy,
+    color_exchange=singlet in the process definition) such a set of lines
+    exists for the particles of either sector, with the same value: the
+    final states of the two are different processes, and the contribution
+    would be counted twice. Only the lines that are colour connected to an
+    incoming parton have a sector of their own."""
+
+    model = amplitude.get('process').get('model')
+    ninitial = amplitude.get('process').get_ninitial()
+
+    def is_colored(leg):
+        particle = model.get_particle(leg.get('id'))
+        return particle is not None and particle.get('color') != 1
+
+    for diagram in amplitude.get('diagrams'):
+        group = {}
+        def find(token):
+            while group[token] != token:
+                token = group[token]
+            return token
+        # the line that currently carries a leg number: the external leg, or
+        # the propagator the last vertex with that number has created
+        line_of = {}
+        vertices = diagram.get('vertices')
+        for ivert, vertex in enumerate(vertices):
+            legs = vertex.get('legs')
+            last = (ivert == len(vertices) - 1)
+            tokens = [line_of.get(leg.get('number'), ('leg', leg.get('number')))
+                      for leg in (legs if last else legs[:-1])
+                      if is_colored(leg)]
+            if not last:
+                line_of[legs[-1].get('number')] = ('propagator', ivert)
+                if is_colored(legs[-1]):
+                    tokens.append(('propagator', ivert))
+            for token in tokens:
+                group.setdefault(token, token)
+                group[find(token)] = find(tokens[0])
+        beams = set(find(('leg', number)) for number in range(1, ninitial + 1)
+                    if ('leg', number) in group)
+        if any(find(token) not in beams for token in group):
+            return True
+    return False
+
+def refuse_free_color_islands(amplitudes):
+    """Raise InvalidCmd for the amplitudes of a color_exchange=singlet
+    process, or of its decays, in which coloured particles are not colour
+    connected to an incoming parton, see has_free_color_island: they are
+    generated for the particles of both colour sectors and would be counted
+    twice."""
+
+    for amp in amplitudes:
+        if isinstance(amp, DecayChainAmplitude):
+            refuse_free_color_islands(amp.get('amplitudes'))
+            for chain in amp.get('decay_chains'):
+                refuse_free_color_islands(chain.get('amplitudes'))
+            continue
+        process = amp.get('process')
+        model = process.get('model')
+        if not model.get('color_sector_copies'):
+            return
+        if not any(model.get_pdg_alias(leg.get('id')) != leg.get('id')
+                   for leg in process.get('legs')):
+            continue
+        if has_free_color_island(amp):
+            raise InvalidCmd(
+                "color_exchange=singlet: in %s some coloured particles are "
+                "not colour connected to an incoming parton (they come "
+                "from a colour singlet, like the quarks of a W, Z or Higgs "
+                "decay). Such particles belong to neither beam and would "
+                "be counted twice. Write the decay of the colour singlet "
+                "as a decay chain instead (for instance "
+                "'p p > h j j color_exchange=singlet, h > b b~')."
+                % process.nice_string(prefix=False).strip())
+
 #===============================================================================
 # DecayChainAmplitude
 #===============================================================================
@@ -2368,6 +2448,17 @@ class DecayChainAmplitude(Amplitude):
                     if l.get('id') in decay_ids:
                         decay_ids.remove(l.get('id'))
             
+            if decay_ids:
+                # With color_exchange=singlet a decay is defined for the
+                # particle of both colour sectors: it is enough that one of
+                # them is produced.
+                model = amp.get('process').get('model')
+                produced = set(model.get_pdg_alias(l.get('id'))
+                               for amp in self['amplitudes']
+                               for l in amp.get('process').get('legs'))
+                decay_ids = set(id for id in decay_ids
+                                if model.get_pdg_alias(id) not in produced)
+
             if decay_ids:
                 model = amp.get('process').get('model')
                 names = [model.get_particle(id).get('name') for id in decay_ids]

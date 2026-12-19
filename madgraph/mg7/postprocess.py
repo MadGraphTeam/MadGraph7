@@ -52,6 +52,33 @@ def _off(value) -> bool:
     return value in (None, "OFF", "Not Avail.", "Not Avail. (numpy missing)")
 
 
+def color_singlet_exchange_refusal(switch):
+    """The reason why this run cannot go ahead, or None: MadSpin or the
+    reweighting selected for a process generated with color_exchange=singlet
+    (proc_characteristics). Its matrix elements have copies of the coloured
+    particles for the partons of the second beam, while its events have the
+    PDG codes of the originals: these tools, which find the matrix element of
+    an event from its PDG codes, cannot work. To be checked before the events
+    are generated.
+
+    (In this module, which does not import madspace: importing
+    madgraph.mg7.common, and with it the driver, installs madspace when it
+    is missing.)"""
+    from madgraph.various.banner import ProcCharacteristic
+    path = os.path.join("SubProcesses", "proc_characteristics")
+    if not os.path.exists(path):
+        return None
+    if not ProcCharacteristic(path)["color_singlet_exchange"]:
+        return None
+    for tool, name in (("madspin", "MadSpin"), ("reweight", "The reweighting")):
+        if not _off((switch or {}).get(tool)):
+            return ("%s is not supported for a process generated with "
+                    "color_exchange=singlet: the matrix element of an event "
+                    "depends on which of its partons belong to which beam, "
+                    "and the event file does not record that." % name)
+    return None
+
+
 def _has_effective_handler(lg) -> bool:
     """True when ``lg`` (or an ancestor it propagates to) already has a handler,
     i.e. some other party is already displaying these records."""

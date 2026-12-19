@@ -5947,6 +5947,73 @@ c Factor two to fix the limits.
       end
 
 
+      subroutine get_soft_link_legs(color_links,nlegs,legs)
+c Returns the legs of the current FKS configuration between which the
+c integrated soft term of eq. 5.5 of FKS (and its poles) is summed.
+c
+c These are the FKS partners of i_fks, completed for the colour links
+c by the remaining coloured legs. For a gluon in a standard model there
+c is nothing to complete: all the coloured legs are its partners. With
+c two colour sectors (color_exchange=singlet in the process definition)
+c a gluon only has the partons of its own sector as partners, which is
+c what the soft limit of a given real emission needs, see sbornsoft.
+c The integrated soft term of the Born, however, is the sum over the
+c gluons of both sectors, i.e. over all the pairs of coloured legs: the
+c colour-linked Borns of two legs of different sectors vanish.
+      implicit none
+      include "nexternal.inc"
+      logical color_links
+      integer nlegs,legs(nexternal)
+      integer fks_j_from_i(nexternal,0:nexternal)
+     &     ,particle_type(nexternal),pdg_type(nexternal)
+      common /c_fks_inc/fks_j_from_i,particle_type,pdg_type
+      integer i_fks,j_fks
+      common/fks_indices/i_fks,j_fks
+      integer i,j
+      logical found
+      nlegs=fks_j_from_i(i_fks,0)
+      do i=1,nlegs
+         legs(i)=fks_j_from_i(i_fks,i)
+      enddo
+      if (.not.color_links) return
+      do i=1,nexternal
+         if (i.eq.i_fks .or. particle_type(i).eq.1) cycle
+         found=.false.
+         do j=1,nlegs
+            if (legs(j).eq.i) found=.true.
+         enddo
+         if (.not.found) then
+            nlegs=nlegs+1
+            legs(nlegs)=i
+         endif
+      enddo
+      return
+      end
+
+
+      logical function same_gluon_species(i,i_fks)
+c True if the gluon i of the current FKS configuration is of the same
+c species as i_fks, when the latter is a gluon. A model has several
+c gluon species if its coloured particles are split into sectors that
+c do not interact with each other (color_exchange=singlet): a gluon then
+c only has the gluons of its own sector among its FKS partners. If
+c i_fks is not a gluon all gluons are counted, as before.
+      implicit none
+      include "nexternal.inc"
+      integer i,i_fks,j
+      integer fks_j_from_i(nexternal,0:nexternal)
+     &     ,particle_type(nexternal),pdg_type(nexternal)
+      common /c_fks_inc/fks_j_from_i,particle_type,pdg_type
+      same_gluon_species=.true.
+      if (i.eq.i_fks .or. pdg_type(i_fks).ne.21) return
+      do j=1,fks_j_from_i(i_fks,0)
+         if (fks_j_from_i(i_fks,j).eq.i) return
+      enddo
+      same_gluon_species=.false.
+      return
+      end
+
+
       subroutine eikonal_reduced(pp,m,n,i_fks,j_fks,xi_i_fks,y_ij_fks,eik)
 ! The legacy external dot rounds |p.q|<1d-6 to zero. Soft native Born
 ! legs can give smaller, well-resolved products: retain them in both
@@ -6890,6 +6957,7 @@ c first radiation trial has no soft endpoint and skips bornsoftvirtual.
       implicit none
       include "genps.inc"
       include 'nexternal.inc'
+      integer nlink_legs,link_legs(nexternal)
       include "coupl.inc"
       include 'q_es.inc'
 c      include "fks.inc"
@@ -7222,10 +7290,11 @@ C setup the fks i/j info
 C the following call to born is to setup the goodhel(nfksprocess)
          call sborn_frame(p_born,wgt1)
          contr=0d0
-         do i=1,fks_j_from_i(i_fks,0)
+         call get_soft_link_legs(need_color_links,nlink_legs,link_legs)
+         do i=1,nlink_legs
             do j=1,i
-               m=fks_j_from_i(i_fks,i)
-               n=fks_j_from_i(i_fks,j)
+               m=link_legs(i)
+               n=link_legs(j)
                if ((m.ne.n .or. (m.eq.n .and. pmass(m).ne.ZERO)).and.
      &              n.ne.i_fks.and.m.ne.i_fks) then
 c To be sure that color-correlated Borns work well, we need to have
@@ -7777,6 +7846,7 @@ c extra contribution to the single pole
       implicit none
       include "genps.inc"
       include 'nexternal.inc'
+      integer nlink_legs,link_legs(nexternal)
 c      include "fks.inc"
       integer fks_j_from_i(nexternal,0:nexternal)
      &     ,particle_type(nexternal),pdg_type(nexternal)
@@ -7940,10 +8010,11 @@ C the following call to born is to setup the goodhel(nfksprocess)
         call sborn_frame(p_born,wgt1)
 
         contr1=0d0
-        do i=1,fks_j_from_i(i_fks,0)
+        call get_soft_link_legs(need_color_links,nlink_legs,link_legs)
+        do i=1,nlink_legs
           do j=1,i
-            m=fks_j_from_i(i_fks,i)
-            n=fks_j_from_i(i_fks,j)
+            m=link_legs(i)
+            n=link_legs(j)
             if( m.ne.n .and. n.ne.i_fks .and. m.ne.i_fks )then
 C wgt includes the gs/w^2 factor
               call sborn_sf_frame(p_born,m,n,wgt)
@@ -8049,6 +8120,8 @@ c
      $     ,mapconfig
 
       logical firsttime,firsttime_nFKSprocess(fks_configs)
+      logical same_gluon_species
+      external same_gluon_species
       data firsttime,firsttime_nFKSprocess/.true.,fks_configs*.true./
 
       double precision xicut_used
@@ -8243,7 +8316,12 @@ C MZ the test may be removed sooner or later
          ngluons_FKS(nFKSprocess)=0
          nphotons_FKS(nFKSprocess)=0
          do i=nincoming+1,nexternal
-            if (pdg_type(i).eq.21) ngluons_FKS(nFKSprocess)
+c Count the gluons that are identical to i_fks. With two colour sectors
+c (color_exchange=singlet) the gluons of the other sector are a
+c different particle with the same PDG code: they are not among the FKS
+c partners of i_fks.
+            if (pdg_type(i).eq.21 .and.
+     $           same_gluon_species(i,i_fks)) ngluons_FKS(nFKSprocess)
      $           =ngluons_FKS(nFKSprocess)+1
             if (pdg_type(i).eq.22.and..not.particle_tag(i)) nphotons_FKS(nFKSprocess)
      $           =nphotons_FKS(nFKSprocess)+1

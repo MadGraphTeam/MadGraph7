@@ -449,13 +449,29 @@ class Particle(PhysicsObject):
             return self['pdg_code']
 
     def get_anti_pdg_code(self):
-        """Return the PDG code of the antiparticle with a correct minus sign 
+        """Return the PDG code of the antiparticle with a correct minus sign
         if the particle is its own antiparticle"""
 
         if not self['self_antipart']:
             return - self.get_pdg_code()
         else:
             return self['pdg_code']
+
+    def get_pdg_alias(self):
+        """Return the signed PDG code under which this particle is known
+        outside the matrix elements: parton densities, jet and cut
+        definitions, event files, parton showers.
+
+        This is the PDG code itself, except for the copies of the coloured
+        particles that Model.add_color_sector_copy creates: these carry the
+        PDG code of the particle they are a copy of in 'pdg_alias'."""
+
+        alias = dict.get(self, 'pdg_alias')
+        if not alias:
+            return self.get_pdg_code()
+        if not self['is_part'] and not self['self_antipart']:
+            return - alias
+        return alias
 
     def get_color(self):
         """Return the color code with a correct minus sign"""
@@ -1389,7 +1405,10 @@ class Model(PhysicsObject):
         self['running_elements'] = []
         self['allow_pickle'] = True
         self['merged_particles'] = {}
-        self['limitations'] = [] # MLM means that the model can sometimes have issue with MLM/default scale. 
+        # {PDG code: PDG code of its copy in the second colour sector}, filled
+        # by add_color_sector_copy for 'color_exchange=singlet' processes
+        self['color_sector_copies'] = {}
+        self['limitations'] = [] # MLM means that the model can sometimes have issue with MLM/default scale.
                                  # fix_scale means that the model should use fix_scale computation.
         self['startfromalpha0'] = False
         self['dual_mass_scheme'] = False
@@ -1490,6 +1509,10 @@ class Model(PhysicsObject):
                             self['interactions'].generate_ref_dict()
                 self['ref_dict_to0'].update(
                                 self['particles'].generate_ref_dict())
+
+        if name == 'color_sector_copies' and name not in self:
+            # a model saved before this property existed
+            self[name] = {}
 
         if (name == 'particle_dict') and not self[name]:
             if self['particles']:
@@ -2302,11 +2325,162 @@ class Model(PhysicsObject):
 
 
     def get_nflav(self):
-        """returns the number of light quark flavours in the model."""
+        """returns the number of light quark flavours in the model.
+
+        The copies of a second colour sector (add_color_sector_copy) are not
+        new flavours: every gluon only couples to the quarks of its own
+        sector, so the number of flavours a gluon splits into is the one of
+        the original model."""
+        copies = set(self.get('color_sector_copies').values())
         return len([p for p in self.get('particles') \
                 if p['spin'] == 2 and p['is_part'] and \
                 p ['color'] != 1 and p['mass'].lower() == 'zero' and \
-                p['pdg_code'] not in self.merged_particles])
+                p['pdg_code'] not in self.merged_particles and \
+                p['pdg_code'] not in copies])
+
+    #===========================================================================
+    # Second colour sector ('color_exchange=singlet' in a process definition)
+    #===========================================================================
+    def get_pdg_alias(self, pdg):
+        """Return the signed PDG code under which the particle with code pdg
+        is known outside the matrix elements, see Particle.get_pdg_alias. Any
+        code that is not a copy of add_color_sector_copy is returned as is
+        (including the merged codes of flavour grouping)."""
+
+        if not self.get('color_sector_copies'):
+            return pdg
+        particle = self.get_particle(pdg)
+        if particle is None:
+            return pdg
+        return particle.get_pdg_alias()
+
+    def get_color_sector_copy(self, pdg):
+        """Return the signed PDG code of the second-sector copy of the
+        particle with code pdg. Colour singlets, which belong to both
+        sectors, and the copies themselves are returned unchanged."""
+
+        copies = self.get('color_sector_copies')
+        if abs(pdg) not in copies:
+            return pdg
+        particle = self.get_particle(pdg)
+        if pdg < 0 and not particle.get('self_antipart'):
+            return - copies[abs(pdg)]
+        return copies[abs(pdg)]
+
+    def add_color_sector_copy(self):
+        """Add to the model a copy of all its coloured particles and of all
+        the interactions they take part in, and return the dictionary
+        {PDG code: PDG code of the copy}.
+
+        The copies have the masses, widths and couplings of the originals.
+        No interaction connects an original coloured particle to a copy, so
+        the two sets ("colour sectors") only talk to each other through the
+        colour singlets, which couple to both. With the partons of the first
+        beam in one sector and those of the second beam in the other one,
+        colour cannot flow from one beam to the other: no annihilation of two
+        incoming partons, no interference between the exchange of identical
+        quarks, no gluon attached to both. This is what the structure-function
+        approach to VBF and to t-channel single top assumes, and with the
+        copies it holds to all orders in QCD.
+
+        Each gluon only sees the quarks of its own sector: the beta function,
+        the splitting functions and the counterterms of each sector are those
+        of the original model.
+
+        A copy carries a new PDG code and the code of its original in
+        'pdg_alias'. The former is what diagram generation works with, the
+        latter is what everything outside the matrix elements should use,
+        see Particle.get_pdg_alias."""
+
+        if self.get('color_sector_copies'):
+            return self['color_sector_copies']
+        if self.get('merged_particles'):
+            raise self.PhysicsObjectError(
+                "A second colour sector cannot be added to a model with "
+                "flavour grouping")
+
+        self.clear_loop_interactions()
+        particles = self.get('particles')
+        colored = [p for p in particles if p.get('color') != 1]
+
+        # PDG codes and names that are still free
+        used_pdgs = set(abs(p.get('pdg_code')) for p in particles)
+        offset = 9920000
+        while any(offset + abs(p.get('pdg_code')) in used_pdgs
+                  for p in colored):
+            offset += 10000
+
+        def rename(name, suffix):
+            """u -> u2, u~ -> u2~: the suffix goes before the trailing
+            characters that tell a particle from its antiparticle"""
+            stem = name.rstrip('~+-')
+            return stem + suffix + name[len(stem):]
+
+        used_names = set()
+        for p in particles:
+            used_names.update([p.get('name').lower(), p.get('antiname').lower()])
+        for suffix in ['2', '_2', '_s2', '_sector2']:
+            new_names = set()
+            for p in colored:
+                new_names.update([rename(p.get('name'), suffix).lower(),
+                                  rename(p.get('antiname'), suffix).lower()])
+            if not new_names & used_names:
+                break
+        else:
+            raise self.PhysicsObjectError(
+                "No free particle names for the second colour sector")
+
+        copies = dict((p.get('pdg_code'), offset + p.get('pdg_code'))
+                      for p in colored)
+
+        def copy_of(pdg):
+            """the (positive) loop-particle code, in the second sector"""
+            return copies.get(pdg, pdg)
+
+        for part in colored:
+            new = copy.deepcopy(part)
+            new['pdg_code'] = copies[part.get('pdg_code')]
+            new['name'] = rename(part.get('name'), suffix)
+            new['antiname'] = rename(part.get('antiname'), suffix)
+            new['pdg_alias'] = part.get('pdg_code')
+            # wave-function counterterms: same couplings, loops of the copies
+            new['counterterm'] = dict(
+                ((key[0], tuple(tuple(copy_of(pdg) for pdg in loop)
+                                for loop in key[1])), copy.copy(value))
+                for key, value in part.get('counterterm').items())
+            particles.append(new)
+
+        self['color_sector_copies'] = copies
+        # the antiparticles of the copies are created with the dictionary
+        self['particle_dict'] = {}
+        if hasattr(self, 'name2part'):
+            del self.name2part
+        if 'name2pdg' in self:
+            del self['name2pdg']
+        particle_dict = self.get('particle_dict')
+
+        interactions = self.get('interactions')
+        next_id = max([inter.get('id') for inter in interactions] + [0])
+        for inter in list(interactions):
+            if all(p.get('color') == 1 for p in inter.get('particles')):
+                continue
+            next_id += 1
+            new = copy.copy(inter)
+            new['id'] = next_id
+            new['particles'] = ParticleList(
+                [particle_dict[self.get_color_sector_copy(p.get_pdg_code())]
+                 for p in inter.get('particles')])
+            new['couplings'] = copy.copy(inter.get('couplings'))
+            new['orders'] = copy.copy(inter.get('orders'))
+            new['lorentz'] = list(inter.get('lorentz'))
+            if inter.get('loop_particles'):
+                new['loop_particles'] = [[copy_of(pdg) for pdg in loop]
+                                         for loop in inter.get('loop_particles')]
+            interactions.append(new)
+
+        # all look-up tables have to be rebuilt
+        self.reset_dictionaries()
+        return copies
 
 
     def get_flavour_scheme(self):
@@ -5426,6 +5600,94 @@ class ProcessDefinition(Process):
 
         return True
 
+    def separate_color_sectors(self, core=True):
+        """Distribute the legs of this process definition over the two colour
+        sectors of the model (Model.add_color_sector_copy), such that no
+        colour can be exchanged between the two incoming particles:
+
+        * the first incoming leg keeps its particles, the first sector;
+        * the particles of the second incoming leg are replaced by their
+          copies, the second sector;
+        * all the other legs, and the particles named in the s-channel and
+          exclusion requirements, stand for both the particle and its copy.
+
+        Colour singlets are their own copy, so they are left untouched. The
+        final-state combinations that mix the sectors in a way no diagram
+        allows are dropped by the diagram generation, as any other process
+        without diagrams. With core=False all the legs are of the last kind:
+        this is used for the decays of a decay chain, unless the decaying
+        particle is a colour singlet: its decay products are left as they
+        are."""
+
+        model = self.get('model')
+        if not model.get('color_sector_copies'):
+            raise self.PhysicsObjectError(
+                "The model has no second colour sector")
+
+        def copies_only(ids):
+            new_ids = []
+            for pdg in ids:
+                if model.get_color_sector_copy(pdg) not in new_ids:
+                    new_ids.append(model.get_color_sector_copy(pdg))
+            return new_ids
+
+        def with_copies(ids):
+            new_ids = list(ids)
+            for pdg in ids:
+                if model.get_color_sector_copy(pdg) not in new_ids:
+                    new_ids.append(model.get_color_sector_copy(pdg))
+            return new_ids
+
+        initial = [leg for leg in self.get('legs') if not leg.get('state')]
+        if core:
+            if len(initial) != 2:
+                raise self.PhysicsObjectError(
+                    "Colour sectors can only be separated for a process "
+                    "with two incoming particles")
+            # The statement is about the colour of two hadrons: no lepton
+            # collisions, no DIS, no incoming photon. A colour singlet
+            # belongs to both sectors, and what it splits into to neither.
+            singlets = []
+            for leg in initial:
+                for pdg in leg.get('ids'):
+                    particle = model.get_particle(pdg)
+                    if particle.get('color') == 1 and \
+                                         particle.get_name() not in singlets:
+                        singlets.append(particle.get_name())
+            if singlets:
+                raise self.PhysicsObjectError(
+                    "color_exchange=singlet is for the collision of two "
+                    "hadrons: both incoming particles have to be coloured "
+                    "partons, while the process allows for incoming %s."
+                    % ', '.join(singlets))
+            initial[1].set('ids', copies_only(initial[1].get('ids')))
+        elif all(model.get_particle(pdg).get('color') == 1
+                 for leg in initial for pdg in leg.get('ids')):
+            # The decay of a colour singlet is not colour connected to either
+            # beam: with the particles of both sectors it would be counted
+            # twice. Its products are the original particles.
+            return
+        for leg in self.get('legs'):
+            if core and not leg.get('state'):
+                continue
+            leg.set('ids', with_copies(leg.get('ids')))
+
+        for name in ['forbidden_particles', 'forbidden_onsh_s_channels',
+                     'forbidden_s_channels']:
+            self.set(name, with_copies(self.get(name)))
+        # each required s-channel list also holds with any of its particles
+        # replaced by the copy
+        required = []
+        for ids in self.get('required_s_channels'):
+            for combination in itertools.product(
+                           *[with_copies([pdg]) for pdg in ids]):
+                if list(combination) not in required:
+                    required.append(list(combination))
+        self.set('required_s_channels', required)
+
+        for decay in self.get('decay_chains'):
+            decay.separate_color_sectors(core=False)
+
     def has_multiparticle_label(self):
         """ Check that this process definition will yield a single process, as
         each multileg only has one leg"""
@@ -5792,6 +6054,49 @@ class ProcessDefinitionList(PhysicsObjectList):
 #===============================================================================
 # Global helper functions
 #===============================================================================
+
+def physical_processes(processes):
+    """Return the processes -- one process, or any nesting of lists of them --
+    as they look from outside the matrix elements: the copies of a second
+    colour sector (Model.add_color_sector_copy, color_exchange=singlet) are
+    replaced by the particles they are a copy of. Processes of a model without
+    such copies are returned as they are.
+
+    This is what characterises a process for the default cuts, the beam types
+    or the jet multiplicities; it must not be used to generate anything."""
+
+    if isinstance(processes, (list, tuple)):
+        return [physical_processes(process) for process in processes]
+    try:
+        model = processes.get('model')
+    except Exception:
+        return processes
+    if not model or not model.get('color_sector_copies'):
+        return processes
+
+    def physical_legs(legs):
+        new_legs = type(legs)()
+        for leg in legs:
+            leg = copy.copy(leg)
+            if 'ids' in leg:
+                ids = []
+                for pdg in leg['ids']:
+                    if model.get_pdg_alias(pdg) not in ids:
+                        ids.append(model.get_pdg_alias(pdg))
+                leg['ids'] = ids
+            else:
+                leg['id'] = model.get_pdg_alias(leg['id'])
+            new_legs.append(leg)
+        return new_legs
+
+    new = copy.copy(processes)
+    for key in ['legs', 'legs_with_decays']:
+        if dict.get(new, key):
+            new[key] = physical_legs(new[key])
+    if dict.get(new, 'decay_chains'):
+        new['decay_chains'] = type(new['decay_chains'])(
+            physical_processes(list(new['decay_chains'])))
+    return new
 
 def make_unique(doubletlist):
     """Make sure there are no doublets in the list doubletlist.

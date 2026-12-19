@@ -1254,6 +1254,20 @@ class HelpToCmd(cmd.HelpCmd):
         logger.info("   another one (u g > u g of u u~ > g g) is evaluated with the matrix element")
         logger.info("   of its base. Append --use_crossing=False to generate every subprocess on")
         logger.info("   its own (on any line of the definition, it applies to the whole definition).")
+        logger.info("Colour-singlet exchange between the two beams:",'$MG:BOLD')
+        logger.info(" o core process color_exchange=singlet")
+        logger.info(" o Example: generate p p > h j j QCD=0 color_exchange=singlet [QCD]",'$MG:color:GREEN')
+        logger.info(" > No colour flows from one incoming particle to the other: they are only")
+        logger.info("   connected through colour singlets (W, Z, photon, Higgs). This is the")
+        logger.info("   structure-function approach to vector-boson fusion, vector-boson")
+        logger.info("   scattering and t-channel single top: no annihilation of the two incoming")
+        logger.info("   partons, no gluon exchanged between them and no interference between")
+        logger.info("   the exchange of identical quarks, at leading order and at NLO in QCD.")
+        logger.info(" > The partons of the second beam, and the partons they radiate, are")
+        logger.info("   copies of the coloured particles of the model (named u2, g2, ...).")
+        logger.info("   Cuts, parton densities and events use the original particles.")
+        logger.info(" > Supported by the default output and for [QCD] corrections.")
+        logger.info("   color_exchange=all (the default) is the full result.")
         logger.info("Decay chain syntax:",'$MG:BOLD')
         logger.info(" o core process, decay1, (decay2, (decay2', ...)), ...  etc")
         logger.info(" o Example: generate p p > t~ t QED=0, (t~ > W- b~, W- > l- vl~), t > j j b @2",'$MG:color:GREEN')
@@ -4647,6 +4661,11 @@ class MadGraphCmd(HelpToCmd, CheckValidForCmd, CompleteForCmd, CmdExtended):
                 "[%s] supports 2 -> n processes without decay chains, coupling "
                 "orders, s-channel or particle restrictions and polarizations."
                 % backend)
+        model = procdef.get('model')
+        if any(model.get_pdg_alias(pdg) != pdg
+               for leg in procdef.get('legs') for pdg in leg.get('ids')):
+            raise self.InvalidCmd(
+                "color_exchange=singlet is not supported by [%s]." % backend)
         initial = [amp.get_ninitial() for amp in self._curr_amps]
         if initial and initial[0] != procdef.get_ninitial():
             raise self.InvalidCmd(
@@ -4927,6 +4946,8 @@ This implies that with decay chains:
                                          optimize=optimize, diagram_filter=diagram_filter,
                                          merge_crossing=merge_crossing)
                     amplitudes = myproc.get('amplitudes')
+                    # color_exchange=singlet: nothing counted for both beams
+                    diagram_generation.refuse_free_color_islands(amplitudes)
                 except diagram_generation.NoDiagramException:
                     if not myprocdef.get_interference_mode():
                         raise
@@ -7745,15 +7766,96 @@ This implies that with decay chains:
         for decay in procdef.get('decay_chains'):
             self.validate_polarized_propagator_gauge(decay, aloha_gauge)
 
+    # 'color_exchange=<mode>' in a process definition
+    _color_exchange_pattern = banner_module.color_exchange_pattern
+    _color_exchange_modes = ['all', 'singlet']
+
+    def pop_color_exchange(self, line):
+        """Remove 'color_exchange=<mode>' from a process definition. Return
+        the remaining line and True for the mode 'singlet', False otherwise
+        ('all', the default, is the full result)."""
+
+        found = self._color_exchange_pattern.search(line)
+        if not found:
+            return line, False
+        mode = found.group('mode').lower()
+        if mode not in self._color_exchange_modes:
+            raise self.InvalidCmd("color_exchange=%s is not valid. The valid "
+                "modes are: %s." % (found.group('mode'),
+                                    ', '.join(self._color_exchange_modes)))
+        line = line[:found.start()] + ' ' + line[found.end():]
+        if self._color_exchange_pattern.search(line):
+            raise self.InvalidCmd("color_exchange is set more than once.")
+        return line, mode == 'singlet'
+
+    def prepare_color_sectors(self, line=''):
+        """Make the current model ready for a 'color_exchange=singlet'
+        process: add the second colour sector, a copy of all the coloured
+        particles and of their interactions (Model.add_color_sector_copy).
+
+        The copies are made of the physical flavours: a model with flavour
+        grouping is first loaded again without it."""
+
+        if self._curr_model.get('color_sector_copies'):
+            return
+
+        if self._curr_model.get('merged_particles'):
+            if self._curr_amps:
+                raise self.InvalidCmd("color_exchange=singlet requires the "
+                    "model without flavour grouping, but processes were "
+                    "already generated with it. Use 'set apply_flavor_grouping"
+                    " False' (and re-import the model) before the first "
+                    "generate.")
+            model_name = self._curr_model.get('modelpath+restriction')
+            logger.info("color_exchange=singlet is not supported with flavour "
+                        "grouping: reloading the model without it "
+                        "(apply_flavor_grouping = False).")
+            saved_multiparticles = copy.deepcopy(self._multiparticles)
+            # the import resets the generate line, which output needs for the
+            # proc card
+            saved_generate_info = self._generate_info
+            self.exec_cmd('set apply_flavor_grouping False', precmd=False)
+            self.exec_cmd('import model %s' % model_name, precmd=False)
+            assert not self._curr_model.get('merged_particles')
+            self._multiparticles = saved_multiparticles
+            self._generate_info = saved_generate_info
+
+        copies = self._curr_model.add_color_sector_copy()
+        names = [self._curr_model.get_particle(pdg).get('name')
+                 for pdg in sorted(copies)]
+        logger.info("color_exchange=singlet: the partons of the two beams are "
+                    "taken from two copies of the coloured particles (%s), "
+                    "which only interact through colour singlets."
+                    % ' '.join(names), '$MG:BOLD')
+
     def extract_process(self, line, proc_number = 0, overall_orders = {},
-                        avoid_squared_orders=False):
+                        avoid_squared_orders=False, color_sectors=None):
         """Extract a process definition from a string. Returns
-        a ProcessDefinition."""
+        a ProcessDefinition.
+
+        color_sectors is None, or 'decay' for a decay of a process generated
+        with color_exchange=singlet: its legs then stand for the particles of
+        both colour sectors."""
+
+        # 'color_exchange=singlet': no colour flows between the two incoming
+        # particles, see prepare_color_sectors. A decay of such a process
+        # arrives here with color_sectors='decay'.
+        line, singlet_exchange = self.pop_color_exchange(line)
+        if singlet_exchange:
+            if color_sectors == 'decay':
+                raise self.InvalidCmd("color_exchange is a property of the "
+                    "production process: it cannot be set for a decay.")
+            color_sectors = 'core'
+        if color_sectors:
+            self.prepare_color_sectors(line)
 
         # 'left [LIxtree=QCD] right' / 'left [treextree] right': two processes
         # on one line, see extract_interference_process
         left, mode, right = split_interference_line(line)
         if mode:
+            if color_sectors:
+                raise self.InvalidCmd("color_exchange=singlet is not "
+                    "supported for interference processes.")
             return self.extract_interference_process(left, mode, right,
                                     proc_number=proc_number,
                                     overall_orders=overall_orders,
@@ -8534,6 +8636,18 @@ This implies that with decay chains:
                               'NLO_mode':LoopOption,
                               'split_orders':split_orders
                               })
+            if color_sectors:
+                if any(order != 'QCD' for order in perturbation_couplings_list):
+                    raise self.InvalidCmd("color_exchange=singlet is only "
+                        "supported at leading order and for QCD corrections, "
+                        "not for [%s]." % ' '.join(perturbation_couplings_list))
+                # again: the model can have been loaded anew since the call
+                # at the top (a loop process leaves the FD gauge)
+                self.prepare_color_sectors()
+                try:
+                    out.separate_color_sectors(core=(color_sectors == 'core'))
+                except base_objects.PhysicsObject.PhysicsObjectError as error:
+                    raise self.InvalidCmd(str(error))
             return out
         #                       'is_decay_chain': decay_process\
 
@@ -9026,9 +9140,13 @@ This implies that with decay chains:
             self.validate_polarized_propagator_gauge(myprocdef)
         return myprocdef
 
-    def extract_decay_chain_process(self, line, level_down=False, proc_number=0):
+    def extract_decay_chain_process(self, line, level_down=False, proc_number=0,
+                                    color_sectors=None):
         """Recursively extract a decay chain process definition from a
-        string. Returns a ProcessDefinition."""
+        string. Returns a ProcessDefinition.
+
+        color_sectors is 'decay' below a process generated with
+        color_exchange=singlet, see extract_process."""
 
         # Start with process number (identified by "@") and overall orders
         proc_number_pattern = re.compile(r"^(.+)@\s*(\d+)\s*((\w+\s*\<?=\s*\d+\s*)*)$")
@@ -9054,12 +9172,15 @@ This implies that with decay chains:
         if index_par > -1 and (index_par < min_index or min_index == -1):
             min_index = index_par
 
-        if min_index > -1:
-            core_process = self.extract_process(line[:min_index], proc_number,
-                                                overall_orders, avoid_squared_orders=True)
-        else:
-            core_process = self.extract_process(line, proc_number,
-                                                overall_orders, avoid_squared_orders=True)
+        core_line = line[:min_index] if min_index > -1 else line
+        # the decays of a color_exchange=singlet process (also those of the
+        # deeper levels, which get it passed down) are needed for the
+        # particles of both colour sectors
+        core_process = self.extract_process(core_line, proc_number,
+                           overall_orders, avoid_squared_orders=True,
+                           color_sectors=color_sectors)
+        if not color_sectors and self._color_exchange_pattern.search(core_line):
+            color_sectors = 'decay'
 
         #level_down = False
 
@@ -9081,7 +9202,8 @@ This implies that with decay chains:
                 # This is where recursion happens
                 decay_process, line = \
                             self.extract_decay_chain_process(line,
-                                                             level_down=True)
+                                                level_down=True,
+                                                color_sectors=color_sectors)
                 index_comma = line.find(",")
                 index_par = line.find(')')
             else:
@@ -9091,9 +9213,11 @@ This implies that with decay chains:
                        (index_par < min_index or min_index == -1):
                     min_index = index_par
                 if min_index > -1:
-                    decay_process = self.extract_process(line[:min_index])
+                    decay_process = self.extract_process(line[:min_index],
+                                                color_sectors=color_sectors)
                 else:
-                    decay_process = self.extract_process(line)
+                    decay_process = self.extract_process(line,
+                                                color_sectors=color_sectors)
 
             core_process.get('decay_chains').append(decay_process)
 
@@ -14337,6 +14461,18 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         if self._export_format in ('standalone', 'mg7', 'mg7_v5') and \
                                             'hel_recycling' not in line_options:
             line_options['hel_recycling'] = 'auto'
+
+        # The legacy madevent code looks up the parton densities, the jets and
+        # the event content from the PDG codes of the model: it has no
+        # knowledge of the copies of a second colour sector.
+        if self._export_format == 'madevent' and self._curr_model and \
+                self._curr_model.get('color_sector_copies') and \
+                any(self._curr_model.get_pdg_alias(leg.get('id')) != leg.get('id')
+                    for amp in self._curr_amps
+                    for leg in amp.get('process').get('legs')):
+            raise self.InvalidCmd("color_exchange=singlet is not supported by "
+                "'output madevent': use the default output for leading-order "
+                "event generation.")
 
         ################
         # ALOHA OUTPUT #

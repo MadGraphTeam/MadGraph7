@@ -85,6 +85,39 @@ def has_corrections(born_processes):
 #===============================================================================
 
 
+def refuse_unsupported_color_sectors(born_amplitudes):
+    """Raise InvalidCmd for the Born amplitudes of a color_exchange=singlet
+    process (two colour sectors, Model.add_color_sector_copy) that the NLO
+    code does not support:
+
+    * coloured particles that are not colour connected to an incoming parton
+      (diagram_generation.refuse_free_color_islands);
+    * final-state gluons of both colour sectors, i.e. radiated by both beams.
+      The real emission then has a final-state g > g g splitting in each
+      sector, while the bookkeeping of the FKS configurations
+      (setup_proc_map in driver_mintMC.f) knows one per process."""
+
+    diagram_generation.refuse_free_color_islands(born_amplitudes)
+    for amp in born_amplitudes:
+        process = amp.get('process')
+        model = process.get('model')
+        copies = set(model.get('color_sector_copies').values())
+        if not copies:
+            return
+        gluons = [leg.get('id') for leg in process.get('legs')
+                  if leg.get('state')
+                  and model.get_particle(leg.get('id')).get('color') == 8
+                  and model.get_particle(leg.get('id')).get('spin') == 3
+                  and model.get_particle(leg.get('id')).get('mass').lower()
+                                                                   == 'zero']
+        if any(pdg in copies for pdg in gluons) and \
+           any(pdg not in copies for pdg in gluons):
+            raise InvalidCmd(
+                "color_exchange=singlet: the process %s has final-state "
+                "gluons radiated by both beams, which is not supported at "
+                "NLO." % process.nice_string(prefix=False).strip())
+
+
 class FKSMultiProcess(diagram_generation.MultiProcess): #test written
     """A multi process class that contains information on the born processes
     and the reals.
@@ -288,6 +321,9 @@ class FKSMultiProcess(diagram_generation.MultiProcess): #test written
                     break
 
         amps = self.get('amplitudes')
+        # color_exchange=singlet: what cannot be computed stops here, before
+        # the real emission is generated
+        refuse_unsupported_color_sectors(amps)
 
         # get the list of leptons from the model, in order to discard 
         # lepton-initiated processes unless the init_lep_split flag is specified

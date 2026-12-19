@@ -94,7 +94,10 @@ def worker_record(exporter, me, amp_orders):
     sq, amps = born.get_split_orders_mapping()
     entry.update(directory=name, nexternal=me.get_nexternal_ninitial()[0],
                  nincoming=born.get_nexternal_ninitial()[1],
-                 born_pdgs=[[leg['id'] for leg in process.get_legs_with_decays()]
+                 # read back by the run interface: the particles as they are
+                 # known outside the matrix elements (Model.get_pdg_alias)
+                 born_pdgs=[[proc['model'].get_pdg_alias(leg['id'])
+                             for leg in process.get_legs_with_decays()]
                             for process in born['processes']],
                  nprocesses=len(born['processes']),
                  ngraphs=born.get_number_of_amplitudes(),

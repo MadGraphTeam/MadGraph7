@@ -1419,6 +1419,16 @@ class MadSpinInterface(extended_cmd.Cmd):
         elif 'mg5proccard' not in self.banner:
             self.events_file = None
             raise self.InvalidCmd('Event file does not contain generation information')
+        elif self.banner.color_singlet_exchange_processes():
+            self.events_file = None
+            raise self.InvalidCmd(
+                "MadSpin is not supported for events generated with "
+                "color_exchange=singlet (%s): the production matrix element "
+                "of an event depends on which of its partons belong to which "
+                "beam, and the event file does not record that. At leading "
+                "order, write the decays in the process definition instead "
+                "(decay chain)."
+                % '; '.join(self.banner.color_singlet_exchange_processes()))
 
         
         if 'madspin' in self.banner:

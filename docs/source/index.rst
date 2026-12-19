@@ -33,6 +33,7 @@ The previous major version, MadGraph5_aMC@NLO, remains available from the
    custom_functions
    standalone
    diagram_filters
+   color_singlet_exchange
    event_stream
 
 .. toctree::
