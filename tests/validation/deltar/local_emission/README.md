@@ -14,7 +14,25 @@ W denotes the combined event, F the explicit real excess, and S0 the
 outcome with no resolved emission. The first-emission generator and its
 continuation require their own differential validation.
 
-## Reproduce a folded comparison
+## The 21-process comparison
+
+Sections 56–79b of the physics note document the 32-site calculation.
+Use the shared [run-card commands](../../../../dev/notes/amcatnlo_deltar/data/first_mode3.mg7)
+and [FKS card](../../../../dev/notes/amcatnlo_deltar/data/first_mode3_fks.dat)
+following the [setup guide](../../../../dev/notes/amcatnlo_deltar/README.md).
+It uses the shifted (4, 4, 2) lattice, the exact list-label average,
+both centred ISR controls and `MCExplicitKLSum = True`. The first three
+reduce sampling noise. The history sum changes the first-emission law.
+Kernel 2 removes the 1.5 R cap on the positive native subtraction.
+The separate rate screen remains active. Only the merged W⁺ study
+enables `fxfx_delta` and requires the additional IDE 19 version 3 record.
+Sections 80–84f combine the three Born multiplicities after the FxFx
+veto. Section 81d derives the fraction of accepted events with a
+negative sign and the fraction of accepted absolute weight they carry.
+See the [merged tables](../../../../dev/notes/amcatnlo_deltar/data/README.md#fxfx)
+for the underlying counts, normalisations and spectrum tests.
+
+## Reproduce the early four-site comparison
 
 Use a fresh directory, an installed MG7 toolchain and the sibling
 [Pythia 8 branch](https://github.com/ValentinHirschi/pythia8/tree/mcatnlo_deltar).
@@ -45,13 +63,14 @@ The jet benchmark uses a 30 GeV generation cut. An event-file adjustment
 of heavy-parton momenta sometimes changes the reconstructed ordering scale.
 Use [the selection replay](continuation/README.md) to verify such samples
 before comparing distributions. Rebuild the integration grids for every
-changed prescription. Version 7 of the IDE 18 grid record checks all 21
-first-emission parameters and the folds. Historical grids are still readable
-for offline analysis. Integrate again before generating with a new schema.
+changed prescription. The current IDE 18 record has 39 integers including
+schema version 11, the folds and the history, lattice, label and ISR options.
+Historical grids are still readable for offline analysis. Integrate again
+before generating with a new schema.
 
 ## What an option changes
 
-The benchmark uses the complete native MC subtraction with both G
+The early comparison defaults to kernel 1, with the native MC subtraction and both G
 replacements, restricted to a positive hazard bounded by 1.5 times R.
 The radiation density uses running coupling and PDF ratios. The hard
 difference retains the fixed-order scales. The real complement carries

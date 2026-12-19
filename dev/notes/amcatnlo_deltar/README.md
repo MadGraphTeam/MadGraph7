@@ -1,0 +1,95 @@
+# MC@NLO–Δr in MadGraph7
+
+Read the [implementation note](amcatnlo_deltar.pdf) or inspect its
+[Typst source](amcatnlo_deltar.typ). The [numerical tables](data/README.md)
+and Python scripts in this directory accompany this edition.
+The clickable figure credits in the PDF refer to the development branch.
+For the exact files behind a downloaded PDF use the same Git commit throughout.
+
+## Reading the results
+
+- Sections 1–55 introduce the local matching formula. Follow the first example
+  through the signed sum rule, the ordering variable, shower continuation and
+  first-order tests. The early benchmarks retain their own sample sizes and
+  settings.
+- Sections 56–63 describe radiation folding, averaging the two list labels,
+  initial-state control variates and summing the native subtraction histories.
+  They compare six prescriptions on 21 unmerged processes. Separate the change
+  of radiation law from reductions in integration noise. Check the sign
+  estimates before the unweighting bound as well as the events written.
+- Sections 64–79b test the choice of integration rule, cost at fixed precision,
+  sensitivity to the shower inputs, generation cuts and matching parameters.
+  Independent reruns, paired replays and alternate parameter choices answer
+  different questions. The error model and units are given with each study.
+- Sections 80–84f follow the merged W⁺ sample from the hard rates to the
+  signed rates and jet spectra after the matching veto. Each merging scale
+  reuses the same hard events. Sections 83–84c show all eleven spectra.
+  Section 84d compares their absolute rates using the bin covariances.
+  Sections 84e–84f trace the signed rates, scale changes and sensitivity
+  to the generation bound by hard multiplicity.
+
+## The unmerged 32-site configuration
+
+For a fresh NLO process directory, copy the [technical card](data/first_mode3_fks.dat)
+to `Cards/FKS_params.dat` before integration. At the card-editing step of
+an NLO+PS launch apply the [run-card commands](data/first_mode3.mg7). This
+fragment contains the 33 settings shared by all 21 processes. Supply the
+model, process, beam energies, PDFs, scales, cuts, event count and seed
+separately. Use nominal weights only and leave `store_rwgt_info` and
+`fxfx_delta` false. Keep the same PYTHIA inputs for the first emission and
+shower continuation.
+
+Run `python3 first_setup.py` here to check the two files against the
+[IDE 18 record](data/first_mode3_grid.txt). Its 39 integers encode the
+version and integration settings, including the 4 × 4 × 2 lattice, exact
+label average, both ISR controls and explicit history sum. Generate fresh
+grids for a new prescription. A matching record alone says nothing about
+the choice of PDFs or generation cuts. The merged comparison in §§80–84f
+also uses `ickkw = 3`, `fxfx_delta = True` and an IDE 19 record of its own.
+
+With the validation archive available and the MadGraph7 root on
+`PYTHONPATH`, run `python3 first_setup.py --archive PATH --parse-cards`.
+This checks all 21 hard samples with the run-card parser and verifies their
+compiled settings and grid records. The distributed FKS card drops trailing
+spaces on four comment lines. The checker pins both the original file and
+the distributed copy by SHA-256.
+
+To try the commands without generating events, run the following from
+this directory in a MadGraph7 environment. The test uses a temporary
+process directory. It checks the launch-time editor, the saved run card
+and the resulting Fortran include file. With `--archive PATH` it also
+tries all 21 folded Δ run cards in private copies.
+
+```sh
+PYTHONPATH=../../.. python3 -B first_setup.py --check-editor
+```
+
+## Reproduction
+
+With Typst and fonts installed, the fastest build uses the supplied SVGs.
+Run from this directory.
+
+```sh
+typst compile --jobs 1 amcatnlo_deltar.typ report.pdf
+```
+
+To start with the tables alone, install NumPy and Matplotlib for Python 3 and
+run the following command. The script redraws the figures in a temporary
+directory, checks the numerical inputs and writes a new PDF.
+
+```sh
+python3 -B rebuild.py --output report-from-tables.pdf
+```
+
+Use `python3 -B rebuild.py --check` for a byte comparison of all the SVGs
+and the PDF. The reference build uses Typst 0.15.1, NumPy 2.5.5 and
+Matplotlib 3.11.2, with Libertinus Serif, Noto Sans, DejaVu Sans and
+DejaVu Sans Mono. Different software or font versions can change the
+output bytes. Both builds are offline.
+
+The scripts with an optional `--archive` argument can also reconstruct
+their input tables from the separate validation archive. That option
+requires the corresponding study, analysis code and original sample
+metadata. Neither build above needs the event files or the compute cluster.
+See the [validation programs](../../../tests/validation/deltar/local_emission/README.md)
+for instructions on repeating the underlying calculations.
