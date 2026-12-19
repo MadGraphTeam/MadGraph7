@@ -1022,12 +1022,19 @@ class MECmdShell(IOTests.IOTestManager):
         Two assertions carry the physics:
 
           - the total cross-section must stay the fixed-order one, because the
-            MC counterterm cancels between the S and the H event;
+            MC counterterm cancels between the S and the H event, up to the
+            H events whose real emission fails the generation cuts while
+            their Born passes: these are not generated (see the comment on
+            the generation cuts in prepare_native_NLOPS_weights);
           - the ratio of the *absolute* cross-section to it must not, because
             that ratio measures how well the MC subtraction cancels locally,
             which is exactly what the azimuthal phase of the counterterm
-            controls. With the phase left in the partonic c.m. the ratio was
-            2.23; with it in the me_frame it is 2.00.
+            controls. In standard MC@NLO (negweight_reduction = 0) the ratio
+            is 1.73 with the phase in the me_frame and 1.90 with it left in
+            the partonic c.m. (with the test_MC check of the launch skipped,
+            which rejects that phase by itself). They were 2.00 and 2.23 when
+            the test was written, before the generation cuts of the S-event
+            real emission changed.
 
         p p > z j is the discriminating channel: the azimuthal term is
         non-zero only for a gluon-mother ISR configuration, so a process whose
@@ -1051,6 +1058,10 @@ class MECmdShell(IOTests.IOTestManager):
         run_card.set('req_acc', 0.05, user=True)
         run_card.set('iseed', 33, user=True)
         run_card.set('parton_shower', 'PYTHIA8', user=True)
+        # Standard MC@NLO: Born spreading lowers the ratio of the absolute
+        # cross-section to the cross-section whatever the azimuthal phase,
+        # and would hide a wrong one.
+        run_card.set('negweight_reduction', '0', user=True)
         run_card.write(card_path)
 
         # --parton stops before the shower: the shower knows nothing about the
@@ -1079,9 +1090,13 @@ class MECmdShell(IOTests.IOTestManager):
         xsec_abs, xsec = float(totals[0]), float(totals[1])
         # 2.19e3 while the Z rest frame was reached by a single boost from
         # the FKS frame, which depended on the FKS sector; reached along the
-        # beam first (Collins-Soper, get_me_frame_boosts) it is 2.50e3
-        self.assertAlmostEqual(xsec, 2.50e3, delta=1.0e2)
-        self.assertLess(xsec_abs / xsec, 2.15,
+        # beam first (Collins-Soper, get_me_frame_boosts) it is 2.50e3, the
+        # fixed-order cross section. Since the (1-P)R part of the S events
+        # takes the generation cut of the Born, the MC counterterm of the H
+        # events whose real emission fails the cuts (ptj, etaj) is no longer
+        # generated: 2.66e3.
+        self.assertAlmostEqual(xsec, 2.66e3, delta=1.0e2)
+        self.assertLess(xsec_abs / xsec, 1.82,
                         'the MC counterterm does not cancel locally enough; '
                         'its azimuthal phase is probably not in the me_frame')
 

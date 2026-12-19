@@ -72,6 +72,8 @@ c Vegas stuff
       character*7 event_norm
       common /event_normalisation/event_norm
       integer ixi_i,iphi_i,iy_ij,vn
+      integer fold_auto_job
+      logical fold_tiling_learn
       logical putonshell
       logical unwgt
       double precision evtsgn
@@ -159,6 +161,23 @@ c
       call get_user_params(ncalls0,itmax,
      &     ixi_i,iphi_i,iy_ij,SHsep,nevts,p_label,event_weight)
       call mc_real_profile_open(imode)
+c Learned maps reshape the S-event radiation of complete NLO runs; LO
+c and partial runs skip the sector loop that the probes record.
+      sector_learning_active=FKSSectorLearning.and.abrv.eq.'all'
+      if(FKSSectorLearning.and..not.sector_learning_active)
+     $     write(*,*) 'FKSSectorLearning applies to abrv=all only: ',
+     $     'ignored for abrv=',abrv
+      if(sector_learning_active.and.(.not.FKSExplicitSum.or.
+     $     .not.MCSubtractionAtFixedFlow))then
+         write(*,*) 'FKSSectorLearning requires FKSExplicitSum and ',
+     $        'MCSubtractionAtFixedFlow'
+         stop 1
+      endif
+c Probes and map refits run between the scalar MINT0 points.
+      if(sector_learning_active.and.native_mc_capacity.gt.1)then
+         write(*,*) 'FKSSectorLearning requires vector_size = 1'
+         stop 1
+      endif
 c Only do the reweighting when actually generating the events
       if (imode.eq.2) then
          doreweight=do_rwgt_scale.or.do_rwgt_pdf.or.store_rwgt_info
@@ -215,6 +234,24 @@ c     Prepare the MINT folding
       ifold(ifold_energy)=ixi_i
       ifold(ifold_phi)=iphi_i
       ifold(ifold_yij)=iy_ij
+c Negative weights, as the run interface resolved them (run.inc): tiled
+c folding, and with fold_auto_max > 1 the folding of step 1 and event
+c generation chosen by step 0, which runs unfolded. Step 0 probes the S
+c events for both (fold_tiling.f90); step 1 and generation use the tile
+c partitions of their folding.
+      fold_tiling_learn=fold_tiling_on.and.abrv.eq.'all'.and.
+     $     .not.only_virt
+      fold_auto_job=0
+      if (fold_auto_max.ge.2.and.imode.le.0.and.abrv.eq.'all'.and.
+     $     .not.only_virt) fold_auto_job=fold_auto_max
+      call fold_tiling_configure(fold_tiling_learn.or.
+     $     fold_auto_job.ge.2,maxchannels,FoldTilingProbes)
+      call fold_tiling_set_mode(fold_tiling_learn,fold_auto_job,
+     $     imode.le.0)
+      call fold_tiling_set_folding(ixi_i,iy_ij,iphi_i)
+      write(*,'(a,l2,a,i3,a,l2)') ' Negative weights: Born spreading',
+     $     born_spreading,', automatic folding up to',fold_auto_max,
+     $     ' folds, tiled folding',fold_tiling_on
 
       ! initialise the global, but process dependent, information in the process module.
       call init_process_module_global(shower_mc,abrv,nexternal,nincoming
@@ -222,8 +259,12 @@ c     Prepare the MINT folding
       ! Also put all the n-body process dependent stuff here. It does
       ! not depend on PS point or FKS config, so all global information.
       call init_process_module_nbody_wrapper()
-      call init_scale_module(nexternal,shower_scale_factor,fks_configs
-     $     ,product(ifold(1:ndim)))
+c Learning probes evaluate sl_nodes folds of one point during MINT0, and
+c fold-tiling probes the 64 tiles (ft_tiles folds).
+      call init_scale_module(nexternal,shower_scale_factor,fks_configs,
+     $     max(product(ifold(1:ndim)),
+     $     merge(sl_nodes,1,sector_learning_active),
+     $     merge(ft_tiles,1,fold_tiling_active)))
       if(native_mc_capacity.gt.1)then
 c The cohort interleaves its lanes between real-emission waves. Give
 c each lane its own Born cache slots so a resumed lane finds its Born.
@@ -246,6 +287,8 @@ c Provider packing buffers, saved coordinate/fold/sector records,
 c history and flow cursors, plus resumed timer stack.
          bytes=bytes+8*(4*nleg+2+amp_split_size)+12
      $       +8*nfolds*ndim+2*8*nfolds+4*nleg*2
+c Born-spreading record of each fold: sector, (u,v) and applied factors.
+     $       +(4*8+4)*nfolds
      $       +4_int64*(timing_stack_size+1+fks_configs+2*lmaxconfigs)
      $       +12_int64*max_bcol
      $       +8_int64*(fks_configs+2_int64)*ndelH*ndelH
@@ -263,6 +306,9 @@ c*************************************************************
          else
             call mint(sigintF,evaluate_native_cohort,native_mc_capacity)
          endif
+c The folding of step 1 and event generation (negweight_reduction auto).
+         if (fold_auto_job.ge.2) call fold_tiling_write_choice(
+     $        'fold_choice.dat')
          call deallocate_weight_lines
          open(unit=58,file='results.dat',status='unknown')
          write(58,*) ans(1,1),unc(2,1),0d0,0,0,0,0,0d0,0d0,ans(2,1)
@@ -447,6 +493,8 @@ c Randomly pick the contribution that will be written in the event file
       double precision event_weight,x(ndimmax),weight,inv_bias
       double precision x_save(ndimmax,max_fold)
       integer sector,ifold_picked
+      logical Hevents
+      common/SHevents/Hevents
       character*7 event_norm
       common /event_normalisation/event_norm
       common /c_vegas_x_fold/x_save,ifold_picked
@@ -458,7 +506,7 @@ c Randomly pick the contribution that will be written in the event file
          weight=event_weight*inv_bias
       endif
       call fill_rwgt_lines
-      x(:ndim)=x_save(:ndim,ifold_picked)
+      call get_event_coordinates(x,ifold_picked,sector,Hevents)
       end
 
       subroutine get_user_params(ncall,nitmax,
@@ -759,7 +807,7 @@ c     Older native event jobs continue directly with the integer pair.
      $     mc_consume_provider_result
       use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
       use fks_phase_space_data, only: p_born,p1_cnt
-      use fks_phase_space, only: fks_phase_space_point,
+      use fks_phase_space, only: fks_phase_space_point,fks_born_point,
      $     generate_born_contribution,generate_real_phase_space
       use mc_native_context, only: mc_begin_real_point,mc_end_real_point
       use FKSParams, only: MCSubtractionAtFixedFlow
@@ -779,9 +827,14 @@ c     Older native event jobs continue directly with the integer pair.
       logical firsttime,passcuts,passcuts_native_born,
      $     passcuts_nbody,passcuts_n1body
       type(native_mc_point),intent(inout) :: point
-      logical weights_valid,born_cuts_for_flow,
-     $     calibrating_spread,folded
+      logical weights_valid,born_cuts_for_flow,folded,s_only_point
       save folded
+c Sector learning (vector_size = 1 only): the outer sector's learned
+c radiation sample, its weight and each sector's Born across the folds.
+      double precision x_sector(ndimmax),sector_wgt_ratio,
+     $     sector_vegas_wgt
+      save sector_vegas_wgt
+      type(fks_born_point),save :: fold_born(fks_configs)
       double precision raw_total,raw_split(amp_split_size)
       integer i,ifl,proc_map(0:fks_configs,0:fks_configs),nFKS_picked_nbody,nFKS_in,nFKS_out,izero,mohdr,iFKS,sum,
      $     first_native_H,
@@ -841,14 +894,16 @@ c fold is unused; it keeps the /cfl/ layout shared with other files.
       end interface
 c
       if(point%status.ne.mc_wait_real)then
-c Each fold owns its Born sample; compatible sectors can reuse it.
+c Each fold owns its Born sample; compatible sectors can reuse it. Sector
+c learning also reuses the typed Born inputs across a probe's folds;
+c radiation and endpoint data are always regenerated.
       if(ifl.ne.2)then
          point%outer%born%valid=.false.
          point%has_chart=.false.
       endif
       have_sum_born=.false.
-      calibrating_spread=born_spread_phase.eq.1.or.
-     $                   born_spread_phase.eq.2
+c Side evaluations (learning probes) fit S weights only.
+      s_only_point=.not.point_evaluation%h_events
       if (new_point .and. ifl.ne.2) then
          pass_cuts_check=.false.
       endif
@@ -863,6 +918,10 @@ c For the S-events, we can combine processes when they give identical
 c processes at the Born. Make sure we check that we get indeed identical
 c IRPOC's
          call find_iproc_map()
+         do i=1,proc_map(0,0)
+            call register_sector_learning_layout(i,proc_map(i,0),
+     $           proc_map(i,1:proc_map(i,0)))
+         enddo
 c For FxFx matching with pythia8, set the correct attributes
 c for the <event> tag in the LHEF file. "npNLO" are the number of Born
 c partons in this multiplicity when running the code at NLO accuracy
@@ -879,6 +938,7 @@ c "npNLO".
       if (ifl.eq.0) then
          point%sequence=0
          ifold_counter=1
+         call sector_learning_begin_point
          point%sample%rejected=.false.
          nonfinite_contribution=.false.
          nonfinite_type=0
@@ -915,7 +975,7 @@ c "npNLO".
                sum_born=point%sum_born
                sum_xbjrk=point%sum_xbjrk
             endif
-            calibrating_spread=born_spread_phase.eq.1.or.born_spread_phase.eq.2
+            s_only_point=.not.point_evaluation%h_events
             passcuts_nbody=point%cuts_born
             passcuts_n1body=point%cuts_real
             if(point%history%waiting)goto 222
@@ -929,6 +989,7 @@ c "npNLO".
             call vs_begin_point
             call reset_folded_virtual
             born_flow_picked=0
+            fold_born%valid=.false.
          endif
          MCcntcalled=0
          wgt_me_real=0d0
@@ -938,12 +999,12 @@ c "npNLO".
          do i=1,nndim
             x_save(i,ifold_counter)=x_local(i)
          enddo
-         call born_spread_set_point(x_local(ndim-2)**2,
+         call born_spread_set_point(ifold_counter,x_local(ndim-2)**2,
      $        x_local(ndim-1)**2)
-         born_spread_bin_fold(ifold_counter)=born_spread_current_bin
-         born_spread_sector_fold(ifold_counter)=1
+         call born_spread_set_sector(ifold_counter,1)
          if (ifl.eq.0)
      &        call get_MC_integer(1,proc_map(0,0),point%sample%group,point%sample%group_probability)
+         call sector_learning_select_slot(point%sample%group)
 
 c The nbody contributions
          if (abrv.eq.'real') goto 11
@@ -961,7 +1022,7 @@ c Native QED sectors can change the Born photon/fermion identity.
 c Refresh model charges and IDs before constructing recoil scales.
          if (qed_matching) call init_process_module_nbody_wrapper()
 c Keep the Born sector even when later real-emission maps change nFKS.
-         born_spread_sector_fold(ifold_counter)=nFKS_picked_nbody
+         call born_spread_set_sector(ifold_counter,nFKS_picked_nbody)
          if (ini_fin_fks.eq.0) then
             jac=1d0
          else
@@ -980,8 +1041,14 @@ c 1/proc_map(0,0)*point%sample%group_probability)
             enddo
          endif
          jac=jac/(born_group_count*point%sample%group_probability)
-         call generate_born_contribution(nndim,iconfig,jac,x_local,
-     $        point%outer)
+         if (sector_learning_active) then
+c Each sector reuses its Born sample across the folds of a point.
+            call generate_born_contribution(nndim,iconfig,jac,x_local,
+     $           point%outer,fold_born(nFKS_picked_nbody))
+         else
+            call generate_born_contribution(nndim,iconfig,jac,x_local,
+     $           point%outer)
+         endif
          point%has_chart=.true.
          p=point%outer%p
          p_lab=point%outer%p_lab
@@ -1115,8 +1182,20 @@ c the active Born. Starting scales still belong to the shared sample.
             icolup_s(1,1)=-1    ! set colour connection to -1: i.e., complete_xmcsubt has not been called
 ! Apply the outer-sector sampling weight to the counterevents as well.
             jacPS=1d0/point%sample%group_probability
-            call generate_real_phase_space(nndim,iconfig,jacPS,
-     $           x_local,point%outer)
+            sector_vegas_wgt=vegas_wgt
+            if (sector_learning_active) then
+c Each outer sector gets its own learned radiation sample; H events
+c replay it (get_event_coordinates).
+               call resample_sector_radiation(xx,x_sector,
+     $              sector_wgt_ratio,iFKS)
+               x_local(ndim-2:ndim-1)=x_sector(ndim-2:ndim-1)
+               sector_vegas_wgt=vegas_wgt*sector_wgt_ratio
+               call generate_real_phase_space(nndim,iconfig,jacPS,
+     $              x_local,point%outer,fold_born(iFKS))
+            else
+               call generate_real_phase_space(nndim,iconfig,jacPS,
+     $              x_local,point%outer)
+            endif
             point%has_chart=.true.
             p=point%outer%p
             p_lab=point%outer%p_lab
@@ -1181,7 +1260,7 @@ c Check the sampled Born before native H histories change active data.
                endif
             endif
 c Compute the n1-body prefactors
-            call compute_prefactors_n1body(vegas_wgt,jac)
+            call compute_prefactors_n1body(sector_vegas_wgt,jac)
 ! This flow was drawn with q_c=p_c at the common outer Born point.
             if (MCSubtractionAtFixedFlow)
      $           call include_born_flow_weight(point%sample%flow_probability,
@@ -1198,7 +1277,10 @@ c colours): the common one is overwritten by later folds.
                call save_event_clustering_H(iFKS,ifold_counter,
      $              p(0,1).gt.0d0)
             endif
-c check if event or counter-event passes cuts
+c check if event or counter-event passes cuts: one decision on this
+c history's Born (its soft counter-event) and one on its real-emission
+c kinematics. Which contributions carry which decision, and why, is
+c explained in prepare_native_NLOPS_weights (fks_singular.f).
             call set_cms_stuff(izero)
             if (ickkw.eq.3) call set_FxFx_scale(-2,p1_cnt(0,1,0))
             passcuts_nbody=passcuts(p1_cnt(0,1,0),rwgt)
@@ -1221,10 +1303,10 @@ c check if event or counter-event passes cuts
 ! history retains its own counterevents and regulated factors; FxFx H
 ! weights and scales below are taken from the common outer real state.
             call mc_begin_real_point(p)
-! Calibration fits S weights only. Retain their (1-P) real term and G
+! Learning probes use S weights only. Retain their (1-P) real term and G
 ! replacements, but omit H records and the complete inner H-history sum.
-! Outside calibration, suppress outer H only when it will be rebuilt.
-            mc_S_only=calibrating_spread.or.
+! Otherwise suppress outer H only when it will be rebuilt.
+            mc_S_only=s_only_point.or.
      $           (MCExplicitKLSum.and.abrv.ne.'real'.and.
      $           p(0,1).gt.0d0.and.jacPS.gt.0d0.and.MC_HIST_COUNT.gt.0)
  218        continue
@@ -1237,12 +1319,16 @@ c check if event or counter-event passes cuts
                call mc_end_real_point()
                goto 900
             endif
-            if(.not.MCExplicitKLSum.or.calibrating_spread.or.
+            if(.not.MCExplicitKLSum.or.s_only_point.or.
      $           abrv.eq.'real')goto 224
  222        continue
+c The saved sector weight belongs to this point: learning runs one point
+c at a time. Without learning it is the point's own vegas_wgt.
                call advance_native_histories(point%history,point%flow,
      $              point%emission,first_native_H,p,p_lab,
-     $              p_cms,jacPS,vegas_wgt,1d0/point%sample%group_probability,point%sample%flow_probability,
+     $              p_cms,jacPS,merge(sector_vegas_wgt,vegas_wgt,
+     $              sector_learning_active),
+     $              1d0/point%sample%group_probability,point%sample%flow_probability,
      $              point%outer,weights_valid)
                if(point%emission%request%status.eq.real_waiting)goto 225
                if(.not.weights_valid)then
@@ -1316,8 +1402,12 @@ c Sum the contributions that can be summed before taking the ABS value
          call sum_identical_contributions
          call fill_mint_function_NLOPS(f,n1body_wgt)
          if(nonfinite_contribution)goto 900
-         call fill_MC_integer(1,point%sample%group,n1body_wgt*point%sample%group_probability)
-c Use the final, finite PDF/bias weights of the complete point for the fit.
+c Learning probes observe the frozen Born-slot model.
+         if(point_evaluation%channel_grid)
+     $        call fill_MC_integer(1,point%sample%group,
+     $        n1body_wgt*point%sample%group_probability)
+c Use the final, finite PDF/bias weights of the complete point for the fit
+c (nothing to fit without the exact virtual, as for side evaluations).
          call virt_surrogate_fit_point
       endif
 
@@ -1325,9 +1415,12 @@ c Use the final, finite PDF/bias weights of the complete point for the fit.
       point%sample%born_flow=born_flow_picked
       return
  900  continue
+      if(.not.point%sample%rejected)call sector_learning_reject_point
 ! Nothing from this point may enter integration, unweighting, or the
 ! Born-spreading fit, including records made before the failure.
-      if(nonfinite_contribution.and..not.point%sample%rejected)then
+! Learning probes count their rejections separately (online_record_rejections).
+      if(nonfinite_contribution.and..not.point%sample%rejected.and.
+     $     point_evaluation%rejection_stats)then
          rejected_nonfinite_points=rejected_nonfinite_points+1
          if(rejected_nonfinite_points.le.5.or.
      $        mod(rejected_nonfinite_points,100).eq.0)then
@@ -1352,7 +1445,8 @@ c Use the final, finite PDF/bias weights of the complete point for the fit.
       virtual_over_born=0d0
       pass_cuts_check=.false.
       f=0d0
-      if(ifl.eq.2)call fill_MC_integer(1,point%sample%group,0d0)
+      if(ifl.eq.2.and.point_evaluation%channel_grid)
+     $     call fill_MC_integer(1,point%sample%group,0d0)
       point%sample%fold_number=ifold_counter
       point%sample%born_flow=born_flow_picked
       return
@@ -1626,6 +1720,8 @@ c and virtual-only runs never reach the real-emission sector loop.
                call compute_shower_scale_n1body(h%pn,i_fks,j_fks,
      $              mc_shower_scale_mass())
             endif
+! The same two cut decisions for this native history: on its own Born
+! projection and on the real kinematics (see prepare_native_NLOPS_weights).
             h%cuts_born=passcuts_native_born(p1_cnt(0,1,0),rwgt,
      $           native_born_ref_scale)
             if (ickkw.eq.3)call set_FxFx_shower_scale_nbody(
@@ -2355,6 +2451,58 @@ c     include all quarks (except top quark) and the gluon.
          nattr=0
       endif
       return
+      end
+
+
+      subroutine get_event_coordinates(x,selected_fold,selected_sector,
+     $     is_H_event)
+c Replay the radiation of the selected outer sector for H events. With
+c the learned maps and the grid frozen, it is a function of the fold's
+c integration point. The common Born coordinates and S-event output
+c retain the original draw.
+      use mint_module
+      implicit none
+      double precision x(ndimmax),x_save(ndimmax,max_fold),
+     $     x_sector(ndimmax),ratio
+      integer selected_fold,selected_sector,ifold_picked
+      logical is_H_event
+      common /c_vegas_x_fold/x_save,ifold_picked
+      x=x_save(:,selected_fold)
+      if(sector_learning_active.and.is_H_event)then
+         call resample_sector_radiation(x_save(:,selected_fold),
+     $        x_sector,ratio,selected_sector)
+         x(ndim-2:ndim-1)=x_sector(ndim-2:ndim-1)
+      endif
+      end
+
+
+      subroutine register_sector_learning_layout(slot,n,sectors)
+c Register every immutable outer layout before integration/table use.
+c The learner's real-ME groups use full ordered PDGs and the explicit
+c local evaluator ID. A missing provider is never silently guessed.
+      use mint_module, only: sector_learning_register_layout,
+     $     sector_learning_active
+      implicit none
+      include 'nexternal.inc'
+      include 'nFKSconfigs.inc'
+      include 'fks_info.inc'
+      include 'real_channels.inc'
+      integer slot,n,sectors(n),providers(n),pdgs(n,nexternal)
+      integer k,sector
+      if(.not.sector_learning_active)return
+      do k=1,n
+         sector=sectors(k)
+         if(sector.lt.1.or.sector.gt.fks_configs.or.
+     $        sector.gt.size(real_sector_me))then
+            write(*,*)
+     $           'Missing exact sector/provider metadata for learning',
+     $           sector
+            stop 1
+         endif
+         providers(k)=real_sector_me(sector)
+         pdgs(k,:)=pdg_type_d(sector,:)
+      enddo
+      call sector_learning_register_layout(slot,sectors,providers,pdgs)
       end
 
 

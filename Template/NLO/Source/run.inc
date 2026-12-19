@@ -77,6 +77,13 @@ c Born spreading of the Born contribution in S events
       logical                 born_spreading
       common /cBornSpreading/ born_spreading
 
+c Folding of the S events, resolved from the run_card's negweight_reduction:
+c with auto, up to fold_auto_max folds chosen per job at the end of step 0
+c (0: the folding of input_app.txt); the folding is tiled (fold_tiling_on)
+      integer fold_auto_max
+      logical fold_tiling_on
+      common /cFoldingAuto/ fold_auto_max,fold_tiling_on
+
 c     Real-diagram integration channels, enabled only for 0 < x0 < 1
       double precision real_channels_x0
       common /c_real_channels_x0/ real_channels_x0

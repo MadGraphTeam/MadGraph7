@@ -28,19 +28,20 @@ program check_recovery
   only_virt=.false.
   call born_spread_configure(.true.,5,2,1,ndim)
   call mint(integrand)
-  if (.not.born_spread_ready) error stop 'calibration did not run'
+  if (born_spread_learning.or..not.born_spread_ready) error stop 'learning did not finish'
   if (bad_iterations.ne.2.or..not.recovered) error stop 'grid recovery did not run'
   if (any(recovered_channel_calls.eq.0)) error stop 'recovery lost an integration channel'
   if (abs(ans(2,0)-expected).gt.max(5d0*unc(2,0),0.03d0*expected)) &
        error stop 'recovery lost part of the integral'
   if (unc(2,0).le.0d0.or.unc(2,0).gt.0.03d0*expected) &
        error stop 'unexpected recovered integration error'
-  write(*,*) 'PASS MINT calibrated-table recovery',ans(2,0),unc(2,0)
+  write(*,*) 'PASS MINT recovery while learning',ans(2,0),unc(2,0)
   write(*,*) 'recovered channel calls',recovered_channel_calls
 end program check_recovery
 
 double precision function integrand(x,vol,ifl,weights)
-  use mint_module, only: ndimmax,nintegrals,pass_cuts_check,ichan,nit,itmax,born_spread_ready
+  use mint_module, only: ndimmax,nintegrals,pass_cuts_check,ichan,nit,itmax, &
+       born_spread_learning
   use recovery_observations
   implicit none
   double precision :: x(ndimmax),vol,weights(nintegrals),value
@@ -48,7 +49,10 @@ double precision function integrand(x,vol,ifl,weights)
   integer :: ifl
 
   value=channel_value(ichan)*(2d0+x(1))
-  if (born_spread_ready.and.ifl.eq.2) then
+  ! Born-spreading tables are learned through the bad iterations and the
+  ! grid reset: learning must not stop the recovery from visiting every
+  ! channel again.
+  if (born_spread_learning.and.ifl.eq.2) then
      if (bad_iterations.eq.2.and.nit.eq.1) then
         recovered=.true.
         ! Inspect the recovered pilot immediately. Later adaptive iterations

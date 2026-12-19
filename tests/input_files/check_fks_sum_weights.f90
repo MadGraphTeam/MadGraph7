@@ -16,7 +16,7 @@ program check_fks_sum_weights
   ifold=1
   imode=0
   only_virt=.false.
-  born_spread_phase=0
+  born_spread_learning=.false.
   virt_wgt_mint=0d0
   born_wgt_mint=0d0
   virtual_over_born=0d0
@@ -79,7 +79,7 @@ program check_fks_sum_weights
   if(any(f(9:).ne.0d0))error stop 'unused FO integration components'
   ! These invalid points must return before the Born-spreading fit;
   ! no training storage is allocated, so observing them is also an error.
-  born_spread_phase=1
+  born_spread_learning=.true.
   do mode=1,3
     nonfinite_contribution=.false.
     wgts(1,1:5)=parton_iproc(1,1:5)

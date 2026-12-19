@@ -1,4 +1,4 @@
-! Integrate a fitted, nonconstant table against the actual FKS soft-map
+! Integrate a nonconstant normalized table against the actual FKS soft-map
 ! Jacobians at fixed Born kinematics, including the massive-emitter support.
 program check_born_measure
   use mint_module
@@ -18,8 +18,10 @@ program check_born_measure
   common /sctests/softtest,colltest
   double precision :: omx_ee(2)
   common /to_ee_omx1/omx_ee
-  integer :: ix,iy,kind,energy,isign,limit
-  double precision :: b(1),c(1),base,spread,weight,x(2),lo,hi,dy,ratio
+  integer, parameter :: ntab=8
+  integer :: ix,iy,kind,energy,isign,limit,k
+  double precision :: base,spread,weight,x(2),lo,hi,dy,ratio
+  double precision :: edges(0:ntab),values(ntab*ntab),norm
   double precision :: xp(0:3,nexternal),pborn(0:3),p_i(0:3),mass,shat,sqrts,shat_born
   double precision :: xjac,xpswgt,y,xi,xi_hat,tau,ycm,xbj(2),xborn(2)
   double precision :: f_b,f_nb,symmetry,symmetry_b,symmetry_d,xiScut_used,xiBSVcut_used
@@ -36,25 +38,24 @@ program check_born_measure
      call born_spread_load_table
      stop
   endif
-  born_spread_phase=1
-  do iy=1,born_spread_ny
-     do ix=1,born_spread_nxi
-        call born_spread_set_point((ix-0.5d0)/born_spread_nxi,(iy-0.5d0)/born_spread_ny)
-        b=1d0
-        c=-4d0
-        ! Populate backward angles, where the massive map has two solutions.
-        if (ix.gt.born_spread_nxi/2.or.iy.le.born_spread_ny/2) then
-           b=-1d0
-           c=-1d0
-        endif
-        call born_spread_observe_sample(b,c,1)
+  ! An 8x8 table with edge power 3, strongly varying over both coordinates,
+  ! including backward angles where the massive map has two solutions.
+  do k=0,ntab
+     edges(k)=(dble(k)/ntab)**3
+  enddo
+  norm=0d0
+  do ix=1,ntab
+     do iy=1,ntab
+        k=(ix-1)*ntab+iy
+        values(k)=dble(mod(3*ix+5*iy,7))+0.1d0*ix
+        norm=norm+values(k)*(edges(ix)-edges(ix-1))*(edges(iy)-edges(iy-1))
      enddo
   enddo
-  born_spread_phase=0
-  call solve_born_spreading_table
-  if (maxval(born_spread_factor)-minval(born_spread_factor).lt.1d0) stop 1
+  values=values/norm
+  call born_spread_install_table(1,ntab,ntab,2,0,values)
+  if (abs(born_spread_normalization(1)-1d0).gt.1d-13) stop 1
   call born_spread_write_table
-  born_spread_factor=0d0
+  call born_spread_configure(.true.,nexternal,nincoming,4,7)
   call born_spread_load_table
   softtest=.false.
   colltest=.false.
@@ -80,18 +81,20 @@ program check_born_measure
         pmass(3:4)=mass
         base=0d0
         spread=0d0
-        do iy=1,born_spread_ny
-           lo=sqrt(dble(iy-1)/born_spread_ny)
-           hi=sqrt(dble(iy)/born_spread_ny)
+        ! Midpoints of the table cells in the raw MINT coordinates: the
+        ! Born prefactor is linear in them within every cell.
+        do iy=1,ntab
+           lo=sqrt(edges(iy-1))
+           hi=sqrt(edges(iy))
            x(2)=(lo+hi)/2d0
            dy=hi-lo
            x(1)=0.1d0
            call radiation_map
            ratio=1d0
            if (kind.eq.4) ratio=xiimax_ev/xinorm_ev
-           do ix=1,born_spread_nxi
-              lo=ratio*sqrt(dble(ix-1)/born_spread_nxi)
-              hi=ratio*sqrt(dble(ix)/born_spread_nxi)
+           do ix=1,ntab
+              lo=ratio*sqrt(edges(ix-1))
+              hi=ratio*sqrt(edges(ix))
               x(1)=(lo+hi)/2d0
               call radiation_map
               ! Exercise the production Born prefactor, including the exact
@@ -102,11 +105,11 @@ program check_born_measure
               weight=f_b
               weight=weight*(hi-lo)*dy
               call set_born_spread_point(x(1),x(2),2)
-              ! Restore the saved fold after a later map changed the bin.
-              call born_spread_set_point(0.99d0,0.99d0)
-              born_spread_current_bin=born_spread_bin_fold(2)
+              call born_spread_set_sector(2,1)
+              ! A later fold must not change the saved point of this one.
+              call born_spread_set_point(3,0.99d0,0.99d0)
               base=base+weight
-              spread=spread+weight*born_spread_get_factor()
+              spread=spread+weight*born_spread_factor(2)
            enddo
         enddo
         if (kind.le.2)then

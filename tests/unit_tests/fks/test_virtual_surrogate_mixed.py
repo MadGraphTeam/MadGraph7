@@ -44,13 +44,14 @@ def production_fixture():
 
 
 CONTEXT = '''module weight_lines
-integer :: icontr=4,itype(4)=[14,14,15,15],amppos(4)=[1,2,1,2]
+integer :: icontr=4,itype(4)=[14,14,15,15],amppos(4)=[1,2,1,2],ifold_cnt(4)=1
 real(8) :: wgts(1,4)=0d0
 end module
 module mint_module
 integer :: imode=0,ichan=1,VirtTrickSurrogate=2
 logical :: use_poly_virtual=.false.
 real(8) :: polyfit(0:2)=0d0,average_virtual(0:2,1)=0d0,virtual_fraction(1)=[.25d0]
+real(8) :: born_spread_applied_sv(1)=1d0
 end module
 module point_fixture
 use virt_surrogate

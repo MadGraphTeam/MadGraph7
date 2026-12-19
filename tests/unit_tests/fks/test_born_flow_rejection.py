@@ -40,7 +40,8 @@ class NativeIntegrandFixture(unittest.TestCase):
             fortran_routine(TEMPLATE / 'fks_singular.f', 'get_born_flow') +
             fortran_routine(TEMPLATE / 'fks_singular.f', 'get_born_flow_weights') +
             fortran_routine(TEMPLATE / 'driver_mintMC.f', 'sigintF') +
-            fortran_routine(TEMPLATE / 'driver_mintMC.f', 'sigintF_advance'))
+            fortran_routine(TEMPLATE / 'driver_mintMC.f', 'sigintF_advance') +
+            fortran_routine(TEMPLATE / 'driver_mintMC.f', 'get_event_coordinates'))
         # These operations do not participate in the rejection protocol. The
         # fixture below supplies the Born proposals and contribution records.
         noops = ('find_iproc_map', 'setup_event_attributes',
@@ -49,9 +50,9 @@ class NativeIntegrandFixture(unittest.TestCase):
                  'set_alphaS', 'include_multichannel_enhance', 'compute_ewsudakov',
                  'compute_shower_scale_nbody', 'save_shower_scale_nbody',
                  'Bornonly_shower_scale', 'compute_shower_scale_n1body',
-                 'compute_prefactors_nbody', 'compute_prefactors_n1body',
+                 'compute_prefactors_nbody',
                  'special_check_SoftSing', 'mc_set_history',
-                 'vs_begin_point', 'reset_folded_virtual', 'virt_surrogate_fit_point',
+                 'vs_begin_point', 'reset_folded_virtual',
                  'include_bias_wgt', 'sum_identical_contributions',
                  'apply_born_spread_weight','resolve_native_real_scalar','compute_real_emission_finish')
         (work / 'noops.f90').write_text('\n'.join(
@@ -62,6 +63,7 @@ class NativeIntegrandFixture(unittest.TestCase):
             '-ffixed-line-length-none', '-I', str(work),
             str(TEMPLATE / 'FKSParams.f90'),
             str(TEMPLATE / 'mc_context_memory.f90'), str(TEMPLATE / 'weight_lines.f'),
+            str(TEMPLATE / 'mint_evaluation.f90'),
             str(ROOT / 'tests/input_files/born_flow_rejection_context.f90'),
             str(TEMPLATE / 'mc_point_state.f'), str(TEMPLATE / 'native_mc_point.f'), str(work / 'routines.f'), str(work / 'noops.f90'),
             str(ROOT / 'tests/input_files/check_born_flow_rejection.f90'),
@@ -78,6 +80,9 @@ class NativeIntegrandFixture(unittest.TestCase):
 class TestBornFlowRejection(NativeIntegrandFixture):
     def test_nonfinite_and_zero_colour_weights(self):
         self.check_mode('selection')
+
+    def test_learned_sector_radiation_jacobian_and_selected_event_replay(self):
+        self.check_mode('sector')
 
     def test_folding_rejects_radiation_dependent_born_coordinates(self):
         result = subprocess.run([str(self.executable), 'no_projection'],
@@ -97,11 +102,8 @@ class TestBornFlowRejection(NativeIntegrandFixture):
             with self.subTest(mode=mode):
                 self.check_mode(mode)
 
-    def test_calibration_uses_s_weights_and_restores_production(self):
-        self.check_mode('calibration')
-
-    def test_calibration_rejects_the_complete_nonfinite_s_point(self):
-        self.check_mode('calib_reject')
+    def test_born_spreading_learning_keeps_production_evaluation(self):
+        self.check_mode('spread_learning')
 
     def test_outer_rejection_discards_all_contributions(self):
         self.check_mode('outer')
