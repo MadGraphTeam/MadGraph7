@@ -749,12 +749,18 @@ same Born context through S and H contributions. The changes were kept in
 the phase-space and matching owners rather than made as a correction to
 an already generated event file.
 
-Unsupported Born structures fail explicitly: the present selector expects
-two massless incoming quarks in the Born channel, one massive outgoing top,
-one massless outgoing quark, and one colour flow containing the two distinct
-IF connections. The process need not have the same real-channel incoming
-flavours as its Born projection. Hadron beam and QCD-only requirements are
-also checked.
+Unsupported Born structures fail explicitly. For the study reported here the
+selector expected two massless incoming quarks in the Born channel, one
+massive outgoing top, one massless outgoing quark, and one colour flow
+containing the two distinct IF connections. It has since been generalised
+(branch \code{initial_dipole_recoil}): the two outgoing colour partners are
+massless quarks or tops, any number of colour singlets may accompany them,
+and a coloured massive $s$-channel propagator is refused. With
+\code{color_exchange=singlet} in the process definition this covers
+vector-boson fusion and scattering; see
+\file{dev/notes/color_singlet_exchange.md}. The process need not have the
+same real-channel incoming flavours as its Born projection. Hadron beam and
+QCD-only requirements are also checked.
 
 \subsection{FKS flags and launcher checks}
 

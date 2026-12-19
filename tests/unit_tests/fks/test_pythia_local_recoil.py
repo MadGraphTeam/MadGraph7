@@ -57,7 +57,8 @@ class TestPythiaLocalRecoil(unittest.TestCase):
         routines = [fortran_routine(TEMPLATE / "fks_singular.f", name) for name in (
             "rotate_invar", "trp_rotate_invar", "phspncheck_nocms", "xlen4",
             "xmom_compare", "xmcompare", "xprintout",
-            "compute_prefactors_n1body", "set_cms_stuff")]
+            "compute_prefactors_n1body", "set_cms_stuff",
+            "isr_bw_active", "isr_bw_factors", "isr_cdilog")]
         routines += [fortran_routine(ROOT / "Template/NLO/Source/kin_functions.f", name)
                      for name in ("dot", "rho", "threedot")]
         (work / "maps.f").write_text("\n".join(routines))
@@ -83,15 +84,30 @@ class TestPythiaLocalRecoil(unittest.TestCase):
         (work / "selector_orders.inc").write_text(
             "      integer nsplitorders,qed_pos\n      parameter(nsplitorders=2,qed_pos=2)\n")
         selector = fortran_routine(TEMPLATE / "mc_native_runtime.f", "mc_select_pythia_pair")
-        (work / "selector.f").write_text(selector.replace("'orders.inc'", "'selector_orders.inc'"))
-        cls.selector_executable = work / "check_selector"
-        result = subprocess.run([
-            shutil.which("gfortran"), "-O2", "-ffixed-line-length-none", "-fcheck=all",
-            "-I", str(work), str(ROOT / "tests/input_files/check_pythia_local_selection.f90"),
-            str(work / "selector.f"),
-            "-o", str(cls.selector_executable)], cwd=work, capture_output=True, text=True)
-        if result.returncode:
-            raise RuntimeError(result.stdout + result.stderr)
+        selector = selector.replace("'orders.inc'", "'selector_orders.inc'")
+        # Born processes with four legs (single top) and with five (a colour
+        # singlet next to the two quark lines, as in vector-boson fusion)
+        cls.selector_executables = {}
+        for nexternal in (5, 6):
+            # the compiler first looks for include files next to the source
+            include = work / ("selector%d" % nexternal)
+            include.mkdir()
+            (include / "selector.f").write_text(selector)
+            shutil.copyfile(work / "run.inc", include / "run.inc")
+            shutil.copyfile(work / "selector_orders.inc", include / "selector_orders.inc")
+            (include / "nexternal.inc").write_text(
+                "      integer nexternal,nincoming\n"
+                "      parameter(nexternal=%d,nincoming=2)\n" % nexternal)
+            cls.selector_executables[nexternal] = include / "check_selector"
+            result = subprocess.run([
+                shutil.which("gfortran"), "-O2", "-ffixed-line-length-none", "-fcheck=all",
+                "-I", str(include), "-J", str(include),
+                str(ROOT / "tests/input_files/check_pythia_local_selection.f90"),
+                str(include / "selector.f"),
+                "-o", str(cls.selector_executables[nexternal])],
+                cwd=include, capture_output=True, text=True)
+            if result.returncode:
+                raise RuntimeError(result.stdout + result.stderr)
 
     def run_map(self, beam=1, partner=3, mass=173., rad=(.6, .4, .3),
                 mode="map", extra="", emitted=5):
@@ -221,17 +237,25 @@ class TestPythiaLocalRecoil(unittest.TestCase):
         self.assertTrue(np.isfinite(centre[4]))
 
     def test_native_colour_pair_selection_and_scope(self):
-        for mode in ("quark", "antiquark", "flows", "gluon", "no_partner",
-                     "beam", "qed", "top_mass"):
-            with self.subTest(mode=mode):
-                result = subprocess.run([str(self.selector_executable), mode],
-                                        capture_output=True, text=True)
-                if mode in ("quark", "antiquark"):
-                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                    self.assertIn("PASS selector", result.stdout)
-                else:
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn("five-flavour single-top", result.stdout)
+        # nexternal=5: b q > t q'; nexternal=6: q q' > h q q'
+        accepted = {5: ("quark", "antiquark", "crossed", "propagators"),
+                    6: ("quark", "antiquark", "crossed", "propagators")}
+        refused = {5: ("flows", "gluon", "no_partner", "beam", "qed", "top_mass",
+                       "coloured_extra", "resonance"),
+                   6: ("flows", "gluon", "no_partner", "beam", "qed",
+                       "coloured_extra", "resonance", "massive_quark")}
+        for nexternal, executable in self.selector_executables.items():
+            for mode in accepted[nexternal] + refused[nexternal]:
+                with self.subTest(nexternal=nexternal, mode=mode):
+                    result = subprocess.run([str(executable), mode],
+                                            capture_output=True, text=True)
+                    if mode in accepted[nexternal]:
+                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                        self.assertIn("PASS selector", result.stdout)
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("two initial-final quark lines", result.stdout)
+                        self.assertIn("color_exchange=singlet", result.stdout)
 
     def test_invalid_momenta_and_beam_fraction_are_rejected(self):
         self.assertIn("PASS invalid", self.run_map(mode="invalid"))

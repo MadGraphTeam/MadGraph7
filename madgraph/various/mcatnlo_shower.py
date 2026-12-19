@@ -865,7 +865,7 @@ def pythia8_settings(contract, card, run, installation):
     has = installation.has_setting
     notes = []
 
-    # --- single-top local recoil: supported configurations ----------------
+    # --- local IF recoil: supported configurations -------------------------
     # FKSParams.f90 enforces the same pairing at generation time; check it
     # again for contracts read from event files.
     local = contract['pythia8_local_recoil']
@@ -886,9 +886,13 @@ def pythia8_settings(contract, card, run, installation):
             unsupported.append('ickkw = 0 (no merging)')
         if contract['qed_matching']:
             unsupported.append('QCD-only matching (no QED splittings)')
+        if contract['nlo_resonance_decays']:
+            # their coloured decay products are not on the two IF quark lines
+            unsupported.append('no decays into coloured particles in the '
+                               'NLO calculation')
         if unsupported:
             raise ShowerInterfaceError(
-                'Single-top local recoil (FKSPythiaLocalRecoil = 1) requires '
+                'The local initial-final recoil (FKSPythiaLocalRecoil = 1) requires '
                 '%s.' % ' and '.join(unsupported))
 
     # --- run control ---------------------------------------------------
@@ -928,12 +932,12 @@ def pythia8_settings(contract, card, run, installation):
 
     # --- matching: scales and recoil -------------------------------------
     why = 'assumed by the PYTHIA8 MC counterterms'
-    # Single-top local recoil (FKSPythiaLocalRecoil = 1): the counterterms
+    # Local initial-final recoil (FKSPythiaLocalRecoil = 1): the counterterms
     # assume the dipole recoil of SimpleSpaceShower and local FSR recoil,
     # without ISR screening or MECs, for stable tops and QCD showers only.
     why_local = 'assumed by the local-recoil PYTHIA8 MC counterterms'
-    why_mode = ('the local-recoil matching is for stable-top production '
-                'with QCD showers only')
+    why_mode = ('the local-recoil matching is for QCD showers only, and '
+                'for stable tops')
     if has('PartonShowers:model'):
         s.lock('matching', 'PartonShowers:model', 1,
                'the simple Pythia8 shower', reason=why)

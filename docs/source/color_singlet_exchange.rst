@@ -82,9 +82,50 @@ Scope
   order, write the decays in the process definition.
 * Not tested, and not refused: jet merging (MLM, FxFx).
 * A parton shower does not know about the two sets. It keeps the colour connections
-  of the event, which never link the two beams, but its recoil scheme may: check the
-  recommendations of the shower for vector-boson fusion.
+  of the event, which never link the two beams, but its recoil scheme may: see the
+  next section for Pythia8.
 * At NLO, a Born process with final-state gluons radiated by both beams (such as
   vector-boson fusion with four jets) is refused.
 * Both incoming particles have to be coloured partons. Lepton collisions, deep
   inelastic scattering and processes that allow for an incoming photon are refused.
+
+Matching to the Pythia8 dipole recoil
+-------------------------------------
+
+With its default (global) recoil for initial-state radiation, Pythia8 lets an emission
+from one quark line change the momenta of the other line. For vector-boson fusion the
+recommended setting is ``SpaceShower:dipoleRecoil = on``: the recoil of an emission
+stays within the dipole formed by an incoming quark and the outgoing quark it is colour
+connected to. The MC@NLO matching has to use the same recoil. It is switched on in
+``Cards/FKS_params.dat`` of an NLO output, before the events are generated:
+
+.. code-block:: text
+
+    #FKSPythiaLocalRecoil
+    1
+    #MCExplicitKLSum
+    .true.
+    #FKSExplicitSum
+    .true.
+
+together with ``parton_shower = PYTHIA8`` in the run card, without merging
+(``ickkw = 0``) and without ``mcatnlo_delta``. The event file records the choice, and
+the shower is then run with the dipole recoil; the settings that the matching relies
+on cannot be changed in the shower card.
+
+This matching is available for QCD corrections to processes whose Born consists of two
+quark lines and colour singlets: two incoming massless quarks, each colour connected
+to its own outgoing quark, and no other coloured particle. Generated with
+``color_exchange=singlet``, that holds for all partonic channels of vector-boson
+fusion,
+
+.. code-block:: text
+
+    generate p p > h j j QCD=0 color_exchange=singlet [QCD]
+
+and of vector-boson scattering with stable or leptonically decaying vector bosons
+(not tested). It also holds for five-flavour t-channel single-top production
+(``p p > t j $$ w+ w- [QCD]``, with a stable top). The run stops with a message for
+other processes: with gluons at the Born level, with more than one colour flow
+(vector-boson fusion without ``color_exchange=singlet``), or with a decay into quarks.
+

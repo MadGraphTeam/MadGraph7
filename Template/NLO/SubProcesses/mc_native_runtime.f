@@ -1,21 +1,35 @@
       subroutine mc_select_pythia_pair(pair)
-c Select the unique quark IF pair from immutable native Born metadata.
-c Labels returned here are REAL labels, including the empty emitted slot.
+c Select the quark IF pair of the FKS emitter from immutable native Born
+c metadata. Labels returned here are REAL labels, including the empty
+c emitted slot.
+c The Born process has to consist of two initial-final quark lines and
+c colour singlets: two massless incoming (anti)quarks, each with its own
+c outgoing colour partner (a massless quark or a massive top), a single
+c colour flow, and no other coloured particle, neither external nor as a
+c massive s-channel propagator (a decaying top: the partner would be one
+c of its decay products). The colour singlets are spectators of both
+c dipoles. This holds for t-channel single-top production and, with
+c color_exchange=singlet in the process definition, for vector-boson
+c fusion and scattering.
       use mc_native_context,only: ensure_native_context,native_metadata
       implicit none
       include 'nexternal.inc'
       include 'run.inc'
       include 'orders.inc'
-      integer pair(2),i,j,k,bj,partner(2),nb,nmatch
+      integer pair(2),i,j,k,bj,partner(2),nb,nmatch,id
       integer i_fks,j_fks
       common/fks_indices/i_fks,j_fks
       double precision pmass(nexternal)
       common/to_mass/pmass
       logical split_type(nsplitorders)
       common/c_split_type/split_type
+      logical coloured(nexternal-1)
+      integer get_color
+      double precision get_mass_from_id
+      external get_color,get_mass_from_id
       call ensure_native_context()
       pair=0
-      if(nincoming.ne.2.or.nexternal.ne.5)goto 900
+      if(nincoming.ne.2.or.nexternal.lt.5)goto 900
       if(any(abs(lpp).ne.1))goto 900
       if(qed_pos.gt.0)then
          if(split_type(qed_pos))goto 900
@@ -24,13 +38,19 @@ c Labels returned here are REAL labels, including the empty emitted slot.
       nb=nexternal-1
       if(size(native_metadata%born_colours,3).ne.1)goto 900
       if(size(native_metadata%born_ids,1).ne.nb)goto 900
+      do j=1,nb
+         coloured(j)=any(native_metadata%born_colours(:,j,1).ne.0)
+      enddo
+c Two coloured final-state particles: the partners of the incoming quarks
+      if(count(coloured(3:nb)).ne.2)goto 900
       do k=1,size(native_metadata%born_ids,2)
          if(any(abs(native_metadata%born_ids(1:2,k)).lt.1).or.
      $      any(abs(native_metadata%born_ids(1:2,k)).gt.5))goto 900
-         if(count(abs(native_metadata%born_ids(3:4,k)).eq.6).ne.1)
-     $      goto 900
-         if(any(abs(native_metadata%born_ids(3:4,k)).lt.1).or.
-     $      any(abs(native_metadata%born_ids(3:4,k)).gt.6))goto 900
+         do j=3,nb
+            if(.not.coloured(j))cycle
+            if(abs(native_metadata%born_ids(j,k)).lt.1.or.
+     $         abs(native_metadata%born_ids(j,k)).gt.6)goto 900
+         enddo
       enddo
       do i=1,2
          nmatch=0
@@ -56,7 +76,9 @@ c Labels returned here are REAL labels, including the empty emitted slot.
          if(pair(2).ge.i_fks)pair(2)=pair(2)+1
       enddo
       if(any(pair.eq.0))goto 900
+c The kernels are those of a massless quark line or of the top line
       do i=3,nb
+         if(.not.coloured(i))cycle
          j=i
          if(j.ge.i_fks)j=j+1
          if(abs(native_metadata%born_ids(i,1)).eq.6)then
@@ -65,10 +87,22 @@ c Labels returned here are REAL labels, including the empty emitted slot.
             goto 900
          endif
       enddo
+c No coloured resonance: its decay products are not IF partners
+      do k=1,native_metadata%configurations(0)
+         do i=lbound(native_metadata%sprop,1),-1
+            id=native_metadata%sprop(i,k)
+            if(id.eq.0)cycle
+            if(abs(get_color(id)).eq.1)cycle
+            if(get_mass_from_id(id).ne.0d0)goto 900
+         enddo
+      enddo
       return
  900  continue
-      write(*,*) 'FKSPythiaLocalRecoil supports five-flavour single-top',
-     $     ' QCD production with a unique quark IF Born colour flow only.'
+      write(*,*) 'FKSPythiaLocalRecoil requires a Born process with two',
+     $     ' initial-final quark lines, one colour flow and no other',
+     $     ' coloured particle: t-channel single-top production, or',
+     $     ' processes like vector-boson fusion generated with',
+     $     ' color_exchange=singlet.'
       stop 1
       end
 

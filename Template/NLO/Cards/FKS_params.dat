@@ -232,12 +232,18 @@
 ! Default :: 0
 !
 ! ==========================================================================
-! PYTHIA local initial-final recoil (single-top production)
+! PYTHIA local initial-final recoil
 ! ==========================================================================
 ! 0: retain the ordinary recoil choices (default).
 ! 1: select each quark's unique initial-final Born colour partner for
-!    both initial- and final-state emitters. Supports five-flavour
-!    on-shell t-channel single-top production with QCD corrections.
+!    both initial- and final-state emitters, as the PYTHIA8 shower does
+!    with SpaceShower:dipoleRecoil=on. For QCD corrections to processes
+!    whose Born consists of two initial-final quark lines and colour
+!    singlets: two massless incoming quarks, each with its own outgoing
+!    colour partner (a massless quark or a top), one colour flow, and no
+!    other coloured particle. This is five-flavour t-channel single-top
+!    production and, generated with color_exchange=singlet in the process
+!    definition, vector-boson fusion and vector-boson scattering.
 !    Requires FKSISRMapping=0, FKSFinalRecoil=0 and hadron beams.
 !    By default use the stock PYTHIA8 kernel with FKS G replacements;
 !    the optional quark IF numerator patch is selected separately below.

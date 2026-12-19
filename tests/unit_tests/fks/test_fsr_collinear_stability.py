@@ -10,6 +10,21 @@ import unittest
 from tests.unit_tests.fks.test_momentum_maps import ROOT, TEMPLATE, fortran_routine
 
 
+MODEL_OBJECT_STUB = """      MODULE MODEL_OBJECT
+      TYPE COUPPTR
+        SEQUENCE
+        DOUBLE COMPLEX, POINTER :: P
+      END TYPE COUPPTR
+      TYPE FLV_COUPLING
+        SEQUENCE
+        INTEGER :: PARTNER(0)
+        INTEGER :: PARTNER2(0)
+        TYPE(COUPPTR) :: VAL(0)
+      END TYPE FLV_COUPLING
+      END MODULE MODEL_OBJECT
+"""
+
+
 @unittest.skipUnless(shutil.which("gfortran"), "requires gfortran")
 class TestFSRCollinearStability(unittest.TestCase):
     @classmethod
@@ -40,8 +55,9 @@ class TestFSRCollinearStability(unittest.TestCase):
         aloha = (ROOT / "aloha/template_files/aloha_functions.f").read_text()
         start = aloha.index("      module ALOHA_OBJECT")
         end = aloha.index("end module ALOHA_OBJECT", start)
+        # ALOHA_OBJECT uses the flavour-coupling type of the model
         (cls.work / "aloha.f").write_text(
-            aloha[start:end] + "end module ALOHA_OBJECT\n")
+            MODEL_OBJECT_STUB + aloha[start:end] + "end module ALOHA_OBJECT\n")
         (cls.work / "collinear.f").write_text("\n".join(
             fortran_routine(TEMPLATE / "fks_singular.f", name) for name in
             ("sborncol_fsr", "AP_reduced", "Qterms_reduced_timelike")))

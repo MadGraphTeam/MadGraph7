@@ -468,7 +468,7 @@ class TestPythia8Settings(unittest.TestCase):
         self.assertIsNone(s.get('Check:epTolErr'))
         self.assertTrue(any('Check:epTolErr' in n for n in s.notes))
 
-    # --- single-top local recoil (#FKSPythiaLocalRecoil) -----------------
+    # --- local initial-final recoil (#FKSPythiaLocalRecoil) ---------------
     PATCHES = ('SpaceShower:IFquarkCollinearCorrection',
                'SpaceShower:IFtopSoftCorrection')
 
@@ -529,7 +529,10 @@ class TestPythia8Settings(unittest.TestCase):
         for message, contract in [('requires mcatnlo_delta = False',
                                    {'mcatnlo_delta': True}),
                                   ('requires ickkw = 0', {'ickkw': 3}),
-                                  ('QCD-only matching', {'qed_matching': True})]:
+                                  ('QCD-only matching', {'qed_matching': True}),
+                                  # e.g. a top decaying within the calculation
+                                  ('no decays into coloured particles',
+                                   {'nlo_resonance_decays': [6]})]:
             with self.assertRaisesRegex(mcatnlo_shower.ShowerInterfaceError,
                                         message):
                 self.local_settings(**contract)

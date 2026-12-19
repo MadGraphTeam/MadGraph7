@@ -6024,7 +6024,11 @@ Parameters              %(params)s\n\
         leg_ids = leg_ids.union(set(sum([[l.get('id') for l in \
                                 p.get_legs_with_decays()] for p in \
                                 matrix_element.born_me.get('processes')], [])))
-        particle_ids = sorted(list(wf_ids.union(leg_ids)))
+        particle_ids = wf_ids.union(leg_ids)
+        # the tables of a process with a second colour sector hold the codes
+        # of the original particles (pdg_alias): give those as well
+        particle_ids = sorted(particle_ids.union(
+                           [pdg_alias(model, pdg) for pdg in particle_ids]))
 
         lines = """function get_color(ipdg)
         implicit none
