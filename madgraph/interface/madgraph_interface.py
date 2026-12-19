@@ -389,6 +389,47 @@ def _fd_gauge_criterion_one(amp, decayed, decay):
     return False
 
 
+def find_launch_dir(args, parsers=()):
+    """The directory named on a 'launch' line, or None if there is none.
+
+    It is the first argument that is neither an option nor the value of one
+    and names a directory, as given or relative to MG5DIR (or MG4DIR).
+    Options may come before it, as in 'launch -f DIR'. The options that take
+    a value ('-n NAME') are those of the MadGraph launch and of the given
+    'launch' option parsers (e.g. the aMC@NLO one)."""
+
+    value_options = set()
+    for parser in [_launch_parser] + list(parsers):
+        for option in parser.option_list:
+            if option.takes_value():
+                value_options.update(option._short_opts + option._long_opts)
+    skip_value = False
+    for arg in args:
+        if skip_value:
+            # the value of the previous option, even if it names a directory
+            skip_value = False
+            continue
+        if arg.startswith('--'):
+            # '--name NAME' takes the next argument, '--name=NAME' does not
+            skip_value = arg in value_options
+            continue
+        if arg.startswith('-'):
+            # short options, possibly grouped ('-fn NAME'): the first one that
+            # takes a value takes the rest of the group, or else the next
+            # argument
+            for end, char in enumerate(arg[1:], 2):
+                if '-' + char in value_options:
+                    skip_value = end == len(arg)
+                    break
+            continue
+        if os.path.isdir(arg):
+            return os.path.realpath(arg)
+        for root in (MG5DIR, MG4DIR):
+            if root and os.path.isdir(pjoin(root, arg)):
+                return pjoin(root, arg)
+    return None
+
+
 def split_backend_line(line):
     """(line without the bracket, backend) for a process with a matrix-element
     backend bracket like '[amplicol]', (line, '') for any other line."""
