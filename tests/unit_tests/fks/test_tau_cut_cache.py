@@ -23,7 +23,8 @@ class TestTauCutCache(unittest.TestCase):
             'nFKSconfigs.inc': 'integer fks_configs,fks_integrated\n'
                                'parameter(fks_configs=4,fks_integrated=4)',
             'orders.inc': 'integer nsplitorders\nparameter(nsplitorders=1)',
-            'run.inc': 'double precision ebeam(2)\ncommon/test_beams/ebeam',
+            'run.inc': 'double precision ebeam(2)\ncommon/test_beams/ebeam\n'
+                       'logical fxfx_delta\ncommon/c_fxfx_delta/fxfx_delta',
             'cuts.inc': 'double precision ptj,ptgmin,ptl,mll,mll_sf\n'
                         'common/test_cuts/ptj,ptgmin,ptl,mll,mll_sf',
             'coupl.inc': 'double precision resmass(2),reswidth(2),parentmass(2),parentwidth(2),g\n'
@@ -54,7 +55,9 @@ class TestTauCutCache(unittest.TestCase):
             source = source.replace('      call set_granny(',
                                     '      call count_tau_builds(%d)\n      call set_granny(' % tag)
             (work / name).write_text(source)
-        (work / 'granny.f').write_text(fortran_routine(TEMPLATE / 'fks_singular.f', 'set_granny'))
+        (work / 'granny.f').write_text(
+            fortran_routine(TEMPLATE / 'fks_singular.f', 'set_granny') + '\n' +
+            fortran_routine(TEMPLATE / 'genps_fks_radiation.f', 'get_isr_radiation_bounds'))
         cls.executable = work / 'check_tau_cache'
         result = subprocess.run([
             shutil.which('gfortran'), '-O2', '-fcheck=all', '-fbacktrace',
@@ -80,6 +83,9 @@ class TestTauCutCache(unittest.TestCase):
 
     def test_mapping_modes_and_common_born_chart(self):
         self.check_cache('mapping')
+
+    def test_joint_fxfx_keeps_the_weak_jet_soft_endpoint(self):
+        self.check_cache('fxfx')
 
     def test_conflicting_resonances_and_recoil_restoration(self):
         self.check_cache('resonance')

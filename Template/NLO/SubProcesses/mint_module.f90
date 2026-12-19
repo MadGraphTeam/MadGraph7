@@ -2631,7 +2631,7 @@ contains
        if (deltar3_active) write(12,'(a,*(1x,i0))') 'IDE 18',deltar3_marker
     endif
     ! Both merged methods mark step 0 as well as the envelope.
-    if (fxfx_delta.and..not.fixed_order) write(12,'(a,4(1x,i0))') 'IDE 19 2',fxfx_marker
+    if (fxfx_delta.and..not.fixed_order) write(12,'(a,4(1x,i0))') 'IDE 19 3',fxfx_marker
     if (use_poly_virtual) call save_polyfit(12)
     if (VirtTrickSurrogate.ge.1) call vs_write_grids(12,nchans)
     close (12)
@@ -2725,7 +2725,7 @@ contains
     if (saved_fxfx_delta.neqv.(fxfx_delta.and..not.fixed_order)) &
          error stop 'FxFx Delta (IDE 19) differs from mint_grids, rerun integration'
     if (saved_fxfx_delta) then
-       if (any(saved_fxfx_marker/=[2,fxfx_marker])) &
+       if (any(saved_fxfx_marker/=[3,fxfx_marker])) &
             error stop 'FxFx Delta mode, multiplicity or jet cut changed since integration'
     endif
     if (imode.eq.2.and..not.fixed_order.and.(saved_virtual_in_s.neqv.MCVirtualInS)) &
