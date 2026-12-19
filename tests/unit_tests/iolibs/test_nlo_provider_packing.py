@@ -1,4 +1,5 @@
 """Exercise the generated Fortran packing ABI at its real C call boundary."""
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -13,7 +14,9 @@ from madmatrix.output import ProcessExporterMadMatrixNLOReal
 
 @unittest.skipUnless(shutil.which('gfortran') and shutil.which('cc'), 'requires Fortran and C')
 class TestProviderPacking(unittest.TestCase):
-    def test_explicit_ew_masks_order_strides_and_physical_flavour(self):
+    def run_probe(self, probe, scalar_me2=True):
+        """Build the generated offload module against a fake provider and run
+        probe. Without scalar_me2, no backend may evaluate real ME 2."""
         # rows 7 and 8 are two flavours of real ME 1, which share its order
         # map; row 9 is real ME 2
         manifest = dict(real_matrix_elements=[dict(id=1, library_process_id='PMM_R',
@@ -23,6 +26,8 @@ class TestProviderPacking(unittest.TestCase):
             fks_rows=[dict(fks_row=7, real_me_id=1, fortran_flavour_index=2, local_to_global=[3,1,4]),
                       dict(fks_row=8, real_me_id=1, fortran_flavour_index=3, local_to_global=[3,1,4]),
                       dict(fks_row=9, real_me_id=2, fortran_flavour_index=1, local_to_global=[1])])
+        if not scalar_me2:
+            manifest['real_matrix_elements'][1]['backend_capabilities']['scalar'] = False
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
             with file_writers.FortranWriter(str(root/'real_me_chooser.f')) as chooser, \
@@ -65,7 +70,24 @@ int mg7_nlo_real_evaluate_ew(void *ctx, int row, size_t n, const double *p,
     return 0;
 }
 """)
-            (root/'probe.f90').write_text("""
+            (root/'probe.f90').write_text(probe + """
+subroutine amp_split_pos_to_orders(position, orders)
+ integer position,orders(*)
+ orders(1)=position
+end subroutine
+""")
+            trace = Path(MG5DIR)/'Template/NLO/SubProcesses/mc_batch_trace.f90'
+            env = {k: v for k, v in os.environ.items() if not k.startswith('MG7_')}
+            for cmd in (['cc','-c','provider.c'],
+                        ['gfortran','-fcheck=all','-ffree-line-length-none',trace,
+                         'nlo_real_offload.f90','probe.f90','provider.o','-o','probe'],
+                        ['./probe']):
+                result = subprocess.run(cmd, cwd=root, capture_output=True, text=True, env=env)
+                self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+            return result.stdout
+
+    def test_explicit_ew_masks_order_strides_and_physical_flavour(self):
+        self.run_probe("""
 program probe
   use iso_c_binding
   implicit none
@@ -145,15 +167,84 @@ program probe
     if(weights(i)/=0.75d0*g(i)+0.5d0+100*(flavs(i)-2)) stop 14
   enddo
 end program
-subroutine amp_split_pos_to_orders(position, orders)
- integer position,orders(*)
- orders(1)=position
-end subroutine
 """)
-            trace = Path(MG5DIR)/'Template/NLO/SubProcesses/mc_batch_trace.f90'
-            for cmd in (['cc','-c','provider.c'],
-                        ['gfortran','-fcheck=all','-ffree-line-length-none',trace,
-                         'nlo_real_offload.f90','probe.f90','provider.o','-o','probe'],
-                        ['./probe']):
-                result = subprocess.run(cmd, cwd=root, capture_output=True, text=True)
-                self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+
+    def test_fixed_order_prefetch_matches_single_events(self):
+        """A cohort's recorded requests are evaluated in one call, and each
+        integrand gets the bits of its own width-1 evaluation (Phase 3b)."""
+        out = self.run_probe("""
+program probe
+  use iso_c_binding
+  implicit none
+  integer :: i,j,k,rows(4),flavs(4)
+  real(8) :: p(0:3,2,4), g(4), amp(4), wgt, single(4), single_amp(4,4)
+  logical :: ok
+  complex(8) :: gal(2)
+  common /weak/ gal
+  integer, external :: mg7_fo_real_prefetch_mode
+  interface
+    integer(c_int) function calls() bind(C,name='call_count')
+      import c_int
+    end function
+  end interface
+  gal=(2d0,0d0)
+  ! rows 7 and 8: two flavours of real ME 1; row 9: real ME 2, which no
+  ! backend may evaluate
+  rows=[7,8,9,7]
+  flavs=[2,3,1,2]
+  do i=1,4
+    g(i)=i
+    do j=0,3
+      do k=1,2
+        p(j,k,i)=100*i+10*j+k-1
+      enddo
+    enddo
+  enddo
+  if (mg7_fo_real_prefetch_mode()/=2) stop 1
+  ! Width-1 results, outside any cohort.
+  do i=1,4
+    call mg7_nlo_real_try(p(:,:,i),single_amp(:,i),single(i),rows(i),flavs(i),g(i),ok)
+    if (ok.neqv.(i/=3)) stop 2
+  enddo
+  if (calls()/=3) stop 3
+  ! The prefetch pass of lanes 1..4 evaluates nothing and returns zero; the
+  ! request of the unavailable real ME is not recorded.
+  call mg7_fo_real_prefetch_begin()
+  do i=1,4
+    call mg7_fo_real_prefetch_record(i)
+    call mg7_nlo_real_try(p(:,:,i),amp,wgt,rows(i),flavs(i),g(i),ok)
+    if (.not.ok.or.wgt/=0d0.or.any(amp/=0d0)) stop 4
+  enddo
+  call mg7_fo_real_prefetch_record(0)
+  if (calls()/=3) stop 5
+  ! Rows 7 and 8 and both flavours go in one call.
+  call mg7_fo_real_prefetch_dispatch()
+  if (calls()/=4) stop 6
+  ! Each lane finds its own result, in a different order.
+  do i=4,1,-1
+    call mg7_fo_real_prefetch_consume(i)
+    call mg7_nlo_real_try(p(:,:,i),amp,wgt,rows(i),flavs(i),g(i),ok)
+    if (ok.neqv.(i/=3)) stop 7
+    if (i/=3) then
+      if (wgt/=single(i).or.any(amp/=single_amp(:,i))) stop 8
+    endif
+  enddo
+  if (calls()/=4) stop 9
+  ! A request that was not recorded (lane 1 asking for lane 2's point) is
+  ! evaluated alone.
+  call mg7_fo_real_prefetch_consume(1)
+  call mg7_nlo_real_try(p(:,:,2),amp,wgt,rows(2),flavs(2),g(2),ok)
+  if (.not.ok.or.wgt/=single(2).or.calls()/=5) stop 10
+  call mg7_fo_real_prefetch_consume(0)
+  ! A recorded request nobody consumes is counted as unused.
+  call mg7_fo_real_prefetch_begin()
+  call mg7_fo_real_prefetch_record(1)
+  call mg7_nlo_real_try(p(:,:,1),amp,wgt,rows(1),flavs(1),g(1),ok)
+  call mg7_fo_real_prefetch_record(0)
+  call mg7_fo_real_prefetch_dispatch()
+  if (calls()/=6) stop 11
+  call mg7_fo_real_prefetch_report()
+end program
+""", scalar_me2=False)
+        self.assertIn('MG7 FO real prefetch: mode=2, requests=4, batches=2, hits=3, '
+                      'misses=1, unused=1, failed=0', out)

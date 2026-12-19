@@ -592,6 +592,29 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
         finally:
             shutil.rmtree(root)
 
+    def test_fixed_order_jobs_pass_vector_size(self):
+        """madevent_mintFO reads its cohort width from VECTOR_SIZE (Phase 3b)."""
+
+        with tempfile.TemporaryDirectory() as root:
+            command = amcatnlo_run_interface.aMCatNLOCmd.__new__(
+                amcatnlo_run_interface.aMCatNLOCmd)
+            command.run_card = banner.RunCardNLO()
+            job = {'dirname': root, 'npoints': 8, 'niters': 1, 'accuracy': 0,
+                   'nchans': 1, 'configs': '1', 'split': 0, 'wgt_mult': 1.0,
+                   'run_mode': 'all', 'mint_mode': 0}
+
+            def keys():
+                with open(os.path.join(root, 'input_app.txt')) as stream:
+                    return dict(line.split('=', 1) for line in stream.read().split('\n')
+                                if '=' in line)
+
+            command.run_card['vector_size'] = 1
+            command.write_input_file(job, fixed_order=True)
+            self.assertNotIn('VECTOR_SIZE ', keys())
+            command.run_card['vector_size'] = 16
+            command.write_input_file(job, fixed_order=True)
+            self.assertEqual(int(keys()['VECTOR_SIZE ']), 16)
+
     def test_native_checkpoint_detects_changed_grids_and_preserves_legacy_scalar(self):
         error = amcatnlo_run_interface.aMCatNLOError
         with tempfile.TemporaryDirectory() as tmp:

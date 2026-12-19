@@ -29,6 +29,13 @@ c     Vegas stuff
 
       real*8 sigint
       external sigint
+      integer fo_vector_size,fo_mode,mg7_fo_real_prefetch_mode
+      common /c_fo_vector_size/fo_vector_size
+      external fo_real_prefetch_hook,mg7_fo_real_prefetch_mode
+      integer real_channel_type
+      common /c_real_channel_type/ real_channel_type
+      double precision fo_cohort_time(2)
+      common /c_fo_cohort_time/fo_cohort_time
 
       logical            flat_grid
       common/to_readgrid/flat_grid                !Tells if grid read from file
@@ -227,7 +234,29 @@ c PineAPPL needs the coupling orders before the analysis books its grids.
             enddo
          endif
          call initplot
-         call mint(sigint)
+c A fixed-order cohort batches the real matrix elements of vector_size
+c draws (fo_real_prefetch_hook); runs without offloaded reals keep the
+c one-draw loop.
+         fo_mode=0
+         if (fo_vector_size.gt.1.and.real_channel_type.eq.0.and.
+     $        abrv(1:4).ne.'born'.and.abrv(1:4).ne.'bovi'.and.
+     $        abrv(1:4).ne.'bosk'.and.abrv(1:2).ne.'vi')
+     $        fo_mode=mg7_fo_real_prefetch_mode()
+         if (fo_mode.gt.0) then
+            write (*,*) 'Fixed-order cohorts of',fo_vector_size,
+     $           ' draws, real prefetch mode',fo_mode
+            fo_cohort_time(1:2)=0d0
+            call mint(sigint,capacity=fo_vector_size,
+     $           fo_hook=fo_real_prefetch_hook)
+            call mg7_fo_real_prefetch_report()
+            write (*,'(a,f12.3,a,f12.3,a)') 'Fixed-order cohort time: '/
+     $           /'prefetch passes',fo_cohort_time(1),' s, real batches',
+     $           fo_cohort_time(2),' s'
+         else
+            if (fo_vector_size.gt.1) write (*,*) 'Vector size',
+     $           fo_vector_size,' unused: no batched real matrix element'
+            call mint(sigint)
+         endif
          call topout
          call deallocate_weight_lines
 c
@@ -331,8 +360,7 @@ c
      $     ,nFKS_max,izero,ione,itwo,mohdr,i,j,iran_picked,nFKS_sector
      $     ,iflav_config,born_class,dum
       parameter (izero=0,ione=1,itwo=2,mohdr=-100)
-      logical passcuts,passcuts_nbody,passcuts_n1body,sum,firsttime
-      data firsttime/.true./
+      logical passcuts,passcuts_nbody,passcuts_n1body,sum,valid
       external passcuts
       integer             ini_fin_fks(maxchannels)
       common/fks_channels/ini_fin_fks
@@ -360,9 +388,9 @@ c PineAPPL
       integer physical_fks_group_size(fks_configs,0:2)
       integer physical_fks_group_offset(fks_configs,0:2)
       integer physical_fks_members(fks_configs,0:2)
-      save ini_fin_fks_map,physical_fks_group_count
-      save physical_fks_group_size,physical_fks_group_offset
-      save physical_fks_members
+      common /c_fo_fks_maps/ini_fin_fks_map,physical_fks_group_count,
+     $     physical_fks_group_size,physical_fks_group_offset,
+     $     physical_fks_members
       include 'has_ewsudakov.inc'
 
 C Born variables
@@ -429,19 +457,7 @@ c Share the sampled Born within this evaluation when sectors permit it.
       endif
       call vs_begin_point
       call reset_folded_virtual
-      if (firsttime) then
-         firsttime=.false.
-         call setup_ini_fin_fks_map(ini_fin_fks_map)
-         if (HAS_PHYSICAL_FKS_CLASSES) then
-            call setup_physical_fks_map(physical_fks_group_count,
-     $           physical_fks_group_size,physical_fks_group_offset,
-     $           physical_fks_members)
-         endif
-         write (*,*) 'initial-final FKS maps:'
-         write (*,*) 0 ,':',ini_fin_fks_map(0,:)
-         write (*,*) 1 ,':',ini_fin_fks_map(1,:)
-         write (*,*) 2 ,':',ini_fin_fks_map(2,:)
-      endif
+      call fo_setup_fks_maps()
       if (ifl.ne.0) then
          write (*,*) 'ERROR ifl not equal to zero in sigint',ifl
          stop 1
@@ -477,7 +493,7 @@ c Sample grouped fixed-order contributions by physical FKS topology. Sum all
 c physical Born flavours there at the same phase-space point, so
 c that flavour is stratified rather than Monte Carlo sampled.
       if (HAS_PHYSICAL_FKS_CLASSES) then
-         call get_MC_integer(max(nFKS_sector,1),
+         call fo_MC_integer(max(nFKS_sector,1),
      $        physical_fks_group_count(nFKS_sector),iran_picked,vol)
          if (sum) then
             nFKS_min=1
@@ -588,28 +604,11 @@ c associated to the initial state. Do not extend this to event generation.
                   wgt_me_born=0d0
                   wgt_me_real=0d0
                   jac=MC_int_wgt
-                  call update_fks_dir_FO(iFKS)
-                  if (nbody) then
-                  call generate_born_contribution(nndim,iconfig,jac,x,
-     $                 phase_space)
-               else
-                  call generate_real_phase_space(nndim,iconfig,jac,x,
-     $                 phase_space)
-               endif
-               p=phase_space%p
-                  if (p_born(0,1).ge.0d0) then
-                  call compute_prefactors_n1body(vegas_wgt,jac)
-                  call set_cms_stuff(izero)
-                  if (ickkw.eq.3)
-     $                 call set_FxFx_scale(2,p1_cnt(0,1,0))
-                  passcuts_nbody=passcuts(p1_cnt(0,1,0),rwgt)
-                  call set_cms_stuff(ione)
-                  passcuts_coll=(use_evpr.and.passcuts_nbody).or.
-     $                 passcuts(p1_cnt(0,1,1),rwgt)
-                  call set_cms_stuff(mohdr)
-                  if (ickkw.eq.3)
-     $                 call set_FxFx_scale(3,p)
-                  passcuts_n1body=passcuts(p,rwgt)
+c The prefetch pass (fo_prefetch_draw) repeats this selection.
+                  call fo_real_kinematics(iFKS,.true.,jac,x,vegas_wgt,
+     $                 phase_space,p,valid,passcuts_nbody,passcuts_coll,
+     $                 passcuts_n1body)
+                  if (valid) then
                   if (passcuts_nbody .and. abrv.ne.'real') then
                      pass_cuts_check=.true.
                      call set_cms_stuff(izero)
@@ -735,8 +734,7 @@ c counterterm hook may modify model/cache state, so retain its refresh.
                   endif
                   if (passcuts_n1body) then
                      pass_cuts_check=.true.
-                      call set_cms_stuff(mohdr)
-                      call set_alphaS(p)
+                      call fo_real_event_scale(p,.true.)
                       call refresh_born_cache()
                       call sborn_amp_frame(p_born,born_amp2,
      $                     born_jamp2,born_amp_split,
@@ -809,7 +807,7 @@ c generation evaluates it in amplitudes_vec): evaluate it here.
          return
       endif
 
-      call get_MC_integer(max(nFKS_sector,1)
+      call fo_MC_integer(max(nFKS_sector,1)
      $     ,ini_fin_fks_map(nFKS_sector,0),iran_picked,vol)
       nFKS_picked=ini_fin_fks_map(nFKS_sector,iran_picked)
 c The nbody contributions
@@ -883,22 +881,11 @@ c The n+1-body contributions (including counter terms)
 c         wgt_me_born=0d0
 c         wgt_me_real=0d0
          jac=MC_int_wgt
-         call update_fks_dir_FO(iFKS)
-         call generate_real_phase_space(nndim,iconfig,jac,x,
-     $        phase_space)
-         p=phase_space%p
-         if (p_born(0,1).lt.0d0) cycle
-         call init_process_module_n1body_wrapper(dum)
-         call compute_prefactors_n1body(vegas_wgt,jac)
-         call set_cms_stuff(izero)
-         if (ickkw.eq.3) call set_FxFx_scale(2,p1_cnt(0,1,0))
-         passcuts_nbody =passcuts(p1_cnt(0,1,0),rwgt)
-         ! needed for the mapping without event projection
-         call set_cms_stuff(ione)
-         passcuts_coll =(use_evpr.and.passcuts_nbody).or.passcuts(p1_cnt(0,1,1),rwgt)
-         call set_cms_stuff(mohdr)
-         if (ickkw.eq.3) call set_FxFx_scale(3,p)
-         passcuts_n1body=passcuts(p,rwgt)
+c The prefetch pass (fo_prefetch_draw) repeats this selection.
+         call fo_real_kinematics(iFKS,.false.,jac,x,vegas_wgt,
+     $        phase_space,p,valid,passcuts_nbody,passcuts_coll,
+     $        passcuts_n1body)
+         if (.not.valid) cycle
          if ((passcuts_nbody.or.passcuts_coll) .and. abrv.ne.'real') then
             pass_cuts_check=.true.
             call set_cms_stuff(izero)
@@ -992,9 +979,7 @@ c counterterm hook may modify model/cache state, so retain its refresh.
          endif
          if (passcuts_n1body) then
             pass_cuts_check=.true.
-            call set_cms_stuff(mohdr)
-            if (ickkw.eq.3) call set_FxFx_scale(-3,p)
-            call set_alphaS(p)
+            call fo_real_event_scale(p,.false.)
             call refresh_born_cache()
             call sborn_amp_frame(p_born,born_amp2,born_jamp2,
      $           born_amp_split,born_amp_split_cnt,wgt_born,
@@ -1117,6 +1102,209 @@ c and must receive exactly one luminosity.
       call fill_plots
       call fill_mint_function(f)
       return
+      end
+
+
+      subroutine fo_setup_fks_maps()
+c The FKS-sector maps sampled by sigint and by its prefetch pass.
+      implicit none
+      include 'nexternal.inc'
+      include 'nFKSconfigs.inc'
+      include 'fks_info.inc'
+      integer ini_fin_fks_map(0:2,0:fks_configs)
+      integer physical_fks_group_count(0:2)
+      integer physical_fks_group_size(fks_configs,0:2)
+      integer physical_fks_group_offset(fks_configs,0:2)
+      integer physical_fks_members(fks_configs,0:2)
+      common /c_fo_fks_maps/ini_fin_fks_map,physical_fks_group_count,
+     $     physical_fks_group_size,physical_fks_group_offset,
+     $     physical_fks_members
+      logical firsttime
+      data firsttime/.true./
+      save firsttime
+      if (.not.firsttime) return
+      firsttime=.false.
+      call setup_ini_fin_fks_map(ini_fin_fks_map)
+      if (HAS_PHYSICAL_FKS_CLASSES) then
+         call setup_physical_fks_map(physical_fks_group_count,
+     $        physical_fks_group_size,physical_fks_group_offset,
+     $        physical_fks_members)
+      endif
+      write (*,*) 'initial-final FKS maps:'
+      write (*,*) 0 ,':',ini_fin_fks_map(0,:)
+      write (*,*) 1 ,':',ini_fin_fks_map(1,:)
+      write (*,*) 2 ,':',ini_fin_fks_map(2,:)
+      end
+
+
+      subroutine fo_real_kinematics(iFKS,grouped,jac,x,vegas_wgt,
+     $     phase_space,p,valid,passcuts_nbody,passcuts_coll,
+     $     passcuts_n1body)
+c The real-emission kinematics and cuts of FKS configuration iFKS, used
+c by sigint and by its prefetch pass (fo_prefetch_draw), so that both
+c reach the real matrix element with the same momenta.
+      use fks_phase_space_data, only: p1_cnt,p_born
+      use fks_phase_space, only: fks_phase_space_point,
+     $     generate_real_phase_space
+      use mint_module, only: iconfig
+      implicit none
+      include 'nexternal.inc'
+      include 'run.inc'
+      integer iFKS,izero,ione,mohdr,dum
+      parameter (izero=0,ione=1,mohdr=-100)
+      logical grouped,valid,passcuts_nbody,passcuts_coll,
+     $     passcuts_n1body
+      double precision jac,x(99),vegas_wgt,p(0:3,nexternal),rwgt
+      type(fks_phase_space_point) phase_space
+      logical passcuts
+      external passcuts
+      integer nndim
+      common/tosigint/nndim
+      logical use_evpr
+      common /to_use_evpr/use_evpr
+      call update_fks_dir_FO(iFKS)
+      call generate_real_phase_space(nndim,iconfig,jac,x,phase_space)
+      p=phase_space%p
+      valid=p_born(0,1).ge.0d0
+      passcuts_nbody=.false.
+      passcuts_coll=.false.
+      passcuts_n1body=.false.
+      if (.not.valid) return
+      if (.not.grouped) call init_process_module_n1body_wrapper(dum)
+      call compute_prefactors_n1body(vegas_wgt,jac)
+      call set_cms_stuff(izero)
+      if (ickkw.eq.3) call set_FxFx_scale(2,p1_cnt(0,1,0))
+      passcuts_nbody=passcuts(p1_cnt(0,1,0),rwgt)
+c Needed for the mapping without event projection
+      call set_cms_stuff(ione)
+      passcuts_coll=(use_evpr.and.passcuts_nbody).or.
+     $     passcuts(p1_cnt(0,1,1),rwgt)
+      call set_cms_stuff(mohdr)
+      if (ickkw.eq.3) call set_FxFx_scale(3,p)
+      passcuts_n1body=passcuts(p,rwgt)
+      end
+
+
+      subroutine fo_real_event_scale(p,grouped)
+c The frame and couplings at which sigint and its prefetch pass evaluate
+c the real matrix element of an event that passes the cuts.
+      implicit none
+      include 'nexternal.inc'
+      include 'run.inc'
+      integer mohdr
+      parameter (mohdr=-100)
+      logical grouped
+      double precision p(0:3,nexternal)
+      call set_cms_stuff(mohdr)
+      if (.not.grouped.and.ickkw.eq.3) call set_FxFx_scale(-3,p)
+      call set_alphaS(p)
+      end
+
+
+      subroutine fo_real_prefetch_hook(stage,lane,x,vol)
+c The stages of a fixed-order cohort (mint_module evaluate_fo_cohorts)
+c and the real prefetch of the MadMatrix bridge, mode 2 of
+c mg7_fo_real_prefetch_mode (dev/notes/nlo_flavour_grouping_validation.md,
+c Phase 3b). In mode 1 the draws are batched but only their FKS-sector
+c picks are made in advance.
+      use mint_module
+      implicit none
+      integer, intent(in) :: stage,lane
+      double precision, intent(in) :: x(ndimmax),vol
+      integer mode,mg7_fo_real_prefetch_mode
+      external mg7_fo_real_prefetch_mode
+      integer*8 t0,t1,rate
+c Time of the prefetch passes and of the batched real evaluations
+      double precision fo_cohort_time(2)
+      common /c_fo_cohort_time/fo_cohort_time
+      mode=mg7_fo_real_prefetch_mode()
+      if (stage.eq.fo_hook_begin) then
+         call mg7_fo_real_prefetch_begin()
+      elseif (stage.eq.fo_hook_draw) then
+         call system_clock(t0,rate)
+         if (mode.eq.2) call mg7_fo_real_prefetch_record(lane)
+         call fo_prefetch_draw(x,vol,mode.eq.2)
+         call mg7_fo_real_prefetch_record(0)
+         call system_clock(t1)
+         fo_cohort_time(1)=fo_cohort_time(1)+dble(t1-t0)/dble(rate)
+      elseif (stage.eq.fo_hook_dispatch) then
+         call system_clock(t0,rate)
+         if (mode.eq.2) call mg7_fo_real_prefetch_dispatch()
+         call system_clock(t1)
+         fo_cohort_time(2)=fo_cohort_time(2)+dble(t1-t0)/dble(rate)
+      elseif (stage.eq.fo_hook_point) then
+         call mg7_fo_real_prefetch_consume(lane)
+      elseif (stage.eq.fo_hook_end) then
+         call mg7_fo_real_prefetch_consume(0)
+      endif
+      end
+
+
+      subroutine fo_prefetch_draw(xx,vegas_wgt,collect)
+c The prefetch pass of one draw: the FKS-sector pick of sigint and, if
+c collect, every real matrix element sigint will evaluate for it, at the
+c same momenta and couplings. The bridge records these requests instead
+c of evaluating them. This repeats the selection of sigint (sum is always
+c false there): a request it misses is evaluated by sigint as before, one
+c it adds is wasted. The MadMatrix bridge counts both. The Born phase
+c space of sigint is not repeated: the real phase space builds the same
+c Born point when it has none.
+      use fks_phase_space, only: fks_phase_space_point
+      use mint_module
+      implicit none
+      include 'nexternal.inc'
+      include 'nFKSconfigs.inc'
+      include 'fks_info.inc'
+      include 'orders.inc'
+      double precision xx(ndimmax),vegas_wgt
+      logical collect
+      double precision x(99),vol,jac,p(0:3,nexternal),
+     $     real_amp_split(amp_split_size),fx_ev
+      integer nFKS_sector,iran_picked,i,j,n,iFKS
+      logical grouped,valid,passcuts_nbody,passcuts_coll,
+     $     passcuts_n1body
+      type(fks_phase_space_point) phase_space
+      integer ini_fin_fks_map(0:2,0:fks_configs)
+      integer physical_fks_group_count(0:2)
+      integer physical_fks_group_size(fks_configs,0:2)
+      integer physical_fks_group_offset(fks_configs,0:2)
+      integer physical_fks_members(fks_configs,0:2)
+      common /c_fo_fks_maps/ini_fin_fks_map,physical_fks_group_count,
+     $     physical_fks_group_size,physical_fks_group_offset,
+     $     physical_fks_members
+      integer ini_fin_fks(maxchannels)
+      common/fks_channels/ini_fin_fks
+      call fo_setup_fks_maps()
+      nFKS_sector=ini_fin_fks(ichan)
+      grouped=HAS_PHYSICAL_FKS_CLASSES
+      if (grouped) then
+         call fo_MC_integer(max(nFKS_sector,1),
+     $        physical_fks_group_count(nFKS_sector),iran_picked,vol)
+         n=physical_fks_group_size(iran_picked,nFKS_sector)
+      else
+         call fo_MC_integer(max(nFKS_sector,1),
+     $        ini_fin_fks_map(nFKS_sector,0),iran_picked,vol)
+         n=1
+      endif
+      if (.not.collect) return
+      call update_vegas_x(xx,x)
+      phase_space%born%valid=.false.
+c Every FKS configuration of the picked group, whatever its Born class
+      do j=1,n
+         if (grouped) then
+            i=physical_fks_group_offset(iran_picked,nFKS_sector)+j
+            iFKS=physical_fks_members(i,nFKS_sector)
+         else
+            iFKS=ini_fin_fks_map(nFKS_sector,iran_picked)
+         endif
+         jac=1d0/vol
+         call fo_real_kinematics(iFKS,grouped,jac,x,vegas_wgt,
+     $        phase_space,p,valid,passcuts_nbody,passcuts_coll,
+     $        passcuts_n1body)
+         if (.not.(valid.and.passcuts_n1body)) cycle
+         call fo_real_event_scale(p,grouped)
+         call smatrix_real_amp_frame(p,real_amp_split,fx_ev)
+      enddo
       end
 
       subroutine update_fks_dir_FO(nFKS)
@@ -1368,10 +1556,13 @@ c
       common /c_random_offset_split/ random_offset_split
       logical done
       character*4096 buffer
+      integer fo_vector_size
+      common /c_fo_vector_size/fo_vector_size
 c-----
 c  Begin Code
 c-----
       unwgt=.false.
+      fo_vector_size=1
       open (unit=83,file='input_app.txt',status='old')
       done=.false.
       nchans=0
@@ -1502,6 +1693,13 @@ c MadLoop (see HELFILTER_PER_VIRTUAL_FLAVOR): sum the helicities.
             else
                write (*,*) "Normal integration (Sfunction != 1)"
             endif
+         elseif(buffer(1:11).eq.'VECTOR_SIZE') then
+            read(buffer(14:),*) fo_vector_size
+            if (fo_vector_size.lt.1) then
+               write (*,*) 'Invalid VECTOR_SIZE',fo_vector_size
+               stop 1
+            endif
+            write (*,*) 'Vector size:',fo_vector_size
          elseif(buffer(1:7).eq.'RESTART') then
             read(buffer(10:),*) irestart
             if (irestart.eq.0) then

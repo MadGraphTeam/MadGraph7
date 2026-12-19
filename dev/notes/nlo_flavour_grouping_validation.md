@@ -349,3 +349,92 @@ Same settings as the K5 runs: 2000 events, `FKSExplicitSum` on, `simd_128`, V=16
 - `driver_vec.f` is copied into every output but never linked. It defines `update_fks_dir` and `get_born_nFKSprocess`, which `fks_singular.f` also defines. The `driver_vec` module that `mint_module.f90` uses is in `driver.f90`. The file's only build mention is the flag list `OPENMP_RECURSIVE_OBJS` in `makefile_fks_dir`.
 - Three test files compile or extract routines of it: `test_nlo_single_lane_preparation.py` (`prepare_single_lane_cache`), `test_nlo_mc_mapping_cache.py` (the Born cache of `amplitudes_ivec`) and the acceptance test `test_nlo_frame_routing.py` (compiles it as `frame_vec.o`). `test_export_fks.py` checks its name in the makefile.
 - `BinothLHA_vec` has no callers in any of its four variants (`BinothLHA.f`, `BinothLHA_OLP.f`, `BinothLHA_user.f`, `BinothLHADummy.f`).
+
+## Phase 3b: fixed-order batching (2026-12-19)
+
+Tree: this branch after `578b2360b0`. Machine: macOS arm64, `simd_128`. The machine was shared with other jobs (load average 13 to 76), so the times below are indicative. Phase 4 (L9) measures performance on pinned cores.
+
+### Design: prefetch, not pause and resume
+
+`madevent_mintFO` called `mint(sigint)` one draw at a time, so the offload only made width-1 calls. MC@NLO batches by pausing each draw at its real request and resuming it later (`evaluate_native_cohort`). Its event selection and shower scales depend on matrix element values, so it has to. Fixed order does not: `sigint` is straight-line code, and no real value changes which reals it asks for next. Every real request of a draw follows from its random numbers and its phase space alone, so fixed order prefetches.
+
+Pause and resume would also work for fixed order, but it was rejected on long-term grounds. It keeps a full saved state per draw, which caps the width (memory, poor cache use, worse at GPU widths). A state the save misses gives silently wrong weights, and its validation can only be statistical. Prefetch costs one extra real phase space per request. It extends to Born and virtual batching, and its validation is exact (below).
+
+How it runs (`vector_size` > 1):
+
+1. `mint_module.f90`, `evaluate_fo_cohorts`. For each cohort of `vector_size` draws, MINT draws each lane exactly as the one-draw loop does (`get_channel`, `get_random_x`) and saves its state (`save_fo_lane`).
+2. Hook stage "draw", `fo_prefetch_draw` (`driver_mintFO.f`). It makes the FKS-sector pick of the lane (`fo_MC_integer`). In mode 2, for every FKS configuration of the picked group, it builds the real kinematics and cuts (`fo_real_kinematics`) and the scale and α_s (`fo_real_event_scale`). Then it calls `smatrix_real_amp_frame` with the bridge in record mode. `sigint` uses the same two helpers, so the two cannot drift apart. Recording through the real call chain keeps every router and frame change on the way to `mg7_nlo_real_try`.
+3. In record mode, `mg7_nlo_real_try` (`nlo_real_offload.f90`) queues the exact request: real ME, flavour, momenta, g, e and lane. It returns zero. A row that cannot be offloaded is not recorded.
+4. Hook stage "dispatch", `mg7_fo_real_prefetch_dispatch`. It makes one bridge call per real ME and electroweak coupling for the whole cohort. Rows and flavours mix in a call (Phase 3).
+5. For each lane, MINT restores the lane and runs the unchanged `sigint`, then `accumulate_the_point`. `fo_MC_integer` returns the pick the prefetch pass drew. `mg7_nlo_real_try` returns the queued result whose request matches the lane's own bit for bit. If none matches, it evaluates the request alone, as before.
+
+Modes (`mg7_fo_real_prefetch_mode`):
+
+| Mode | When | What |
+|---|---|---|
+| 0 | no real ME offloaded (plain output, `fortran` backend, or no library) | one-draw loop; `vector_size` is reported unused |
+| 1 | `MG7_FO_REAL_PREFETCH=0` (or `off`) | cohorts and picks, nothing prefetched: every real is evaluated alone by `sigint` |
+| 2 | default with offloaded reals | prefetch |
+
+- Cohorts also need `real_channel_type` 0 and a run that evaluates reals (`abrv` not `born`, `bovi`, `bosk` or `vi*`).
+- `VECTOR_SIZE` reaches `input_app.txt` from the run card's `vector_size` (`write_input_file`).
+- At width 1 the code path is the old one.
+- At width > 1, MINT's channels and x (`ran3`) come in the same sequence as at width 1. The FKS-sector picks and the virtual fraction share `ran2`, and a cohort uses its numbers in a different order: the picks of all its lanes first, then the virtual fractions. So the picks and virtual fractions differ from width 1, and so do the results, which stay statistically equivalent but not bitwise equal.
+
+### Exact validation
+
+Mode 1 and mode 2 at the same width draw the same points and take the same picks. The only difference is whether each real comes from the batch or from a call of its own. Phase 3 showed that a lane's result in a batch is bitwise its width-1 result. So any difference between the two modes is a leak from the prefetch pass into `sigint`, or a wrong lookup. The check is a byte comparison of every job's `results.dat`, `MADatNLO.HwU`, `mint_grids`, `grid.MC_integer` and `scale_pdf_dependence.dat`, and of the combined histograms.
+
+Settings: grouped outputs generated with this tree (`DY_fo`, `TT_fo` in `~/Documents/mg7_nlo_grouping_phase0/`, script `p3b_final.sh`), `npoints_fo` 5000 × 3 after a 2000 × 3 grid, `FKSExplicitSum` on, `iseed` 4242.
+
+| Process | Width 1 against the Phase 3 code | σ width 1 (pb) | σ width 16 (pb) | Mode 2 against mode 1 at width 16 | Requests per job | Misses | Unused | Events per call |
+|---|---|---|---|---|---|---|---|---|
+| DY grouped | byte-identical | 2102 ± 17 | 2095 ± 17 | byte-identical | 52,104 and 52,108 | 0 | 0 | 21.3 |
+| tt̄ grouped | byte-identical | 682.4 ± 7.0 | 684.7 ± 7.2 | byte-identical | 16,935; 52,488; 52,488 | 0 | 0 | 9.3 (gg), 24.8 (qq̄) |
+
+- The plain Fortran output of DY (no `--me_exporter=mg7`) at `vector_size` 16 compiles with the stubs of `export_fks.py`. It reports "Vector size 16 unused" and gives 2102 ± 17 pb.
+- A batch has more than 16 events when a draw makes several requests to one real ME (several FKS configurations of a group).
+
+### Cost
+
+One tt̄ job (`P0_gg_ttx`, channel G1, saved grids, 100k points, one iteration, user CPU, 2 to 4 repeats):
+
+| Run | User CPU (s) | Prefetch passes (s) | Real batches (s) |
+|---|---|---|---|
+| width 1 | 3.38–3.42 | – | – |
+| width 16, mode 1 | 3.41–3.55 | 0.02 | – |
+| width 16, mode 2, prefetch with the Born phase space | 3.27–3.39 | 0.29 | 0.39 |
+| width 16, mode 2, final | 3.12–3.27 | 0.20 | 0.38–0.39 |
+
+- 124,695 real requests go into 13,208 calls, 9.4 events per call. Batched, a request costs 3.1 µs. From the mode 1 to mode 2 difference, a width-1 request costs about 7.5 µs.
+- A 15 s profile at width 16, with the Born still in the prefetch pass, split as follows: `sigint` 79 %, batched reals 11.5 %, prefetch pass 9 %. Within the prefetch pass, the real phase space and cuts took 53 % and the Born phase space 27 %.
+- The prefetch pass no longer builds the Born phase space. `generate_real_phase_space` builds the same Born point when it has none. The counters (0 misses, 0 unused) and the byte comparison confirm it.
+- The prefetch pass may take shortcuts like this safely. A request it gets wrong becomes a miss or an unused entry, which costs time but never changes a result.
+- tt̄ is Born and virtual dominated, so the net gain is a few per cent. Processes dominated by the reals, and wider SIMD (`simd_256`, `simd_512`), gain more. That is for L9.
+
+### Tests
+
+- `test_nlo_provider_packing.test_fixed_order_prefetch_matches_single_events` builds the generated module against a fake provider. It checks the following:
+  - recording evaluates nothing and returns zero;
+  - rows 7 and 8 (two flavours of one real ME) go in one call;
+  - every lane gets the bits of its width-1 result, in any order;
+  - an unrecorded request is evaluated alone;
+  - a real ME no backend may evaluate is not recorded;
+  - the counters are right.
+- `test_nlo_real_offload_contract.test_fixed_order_jobs_pass_vector_size`: `input_app.txt` has `VECTOR_SIZE` only when `vector_size` > 1.
+- The Phase 3 unit set plus `tests.unit_tests.iolibs.test_export_fks`: 375 tests, 7 failures and 1 error, none from this change.
+  - The six `IOExportFKSTest` IOTests fail on the golden drift below.
+  - `test_bridge_rebuild_binds_model_precision_and_library_tag` fails on the known flake (macOS make 3.81 one-second mtimes, fixed on its own branch in `f1c1af3fc2`).
+  - `TestFKSOutput.test_w_nlo_gen_gosam` errors at `578b2360b0` too: `set OLP GoSam` is refused with `low_mem_multicore_nlo_generation` under Python 3.
+
+### IOTest drift (goldens not updated)
+
+The same files as in Phase 3: 26 `real_me_chooser.f` and 26 `mc_native_context.f90` in `IOExportFKSTest` and `IOExportEWSudTest/test_ppzz_ewsudakov`, plus the 8 K1 coefficient files. The chooser files now also contain the six `mg7_fo_real_prefetch_*` stubs. No IOTest records `driver_mintFO.f` or `mint_module.f90`.
+
+### Not done in Phase 3b
+
+- Born and virtual batching. The FO `*_buffered` kernels of `fks_buffered.f` are not yet called through the cohort. The cohort and prefetch structure is built for them.
+- `sigint` does not yet reuse the kinematics of the prefetch pass. Reusing them would remove the 0.20 s above.
+- Real-channel jobs (`CHANNEL_TYPE = 1`, `compute_hard_real_channels`) keep the one-draw loop. The prefetch pass does not mirror their phase space.
+- GPU widths are not tested (SIMD first).
+- No FO consumer was added to `mc_batch_trace.py`. The mode 1 against mode 2 byte comparison and the hit, miss and unused counters are a stronger check of the same ownership.

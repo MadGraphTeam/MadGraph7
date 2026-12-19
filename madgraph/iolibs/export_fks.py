@@ -2149,6 +2149,34 @@ As a result, the default card will not be tailored to the process generated.""")
               implicit none
               mg7_nlo_real_is_fortran=.true.
               end
+
+c Fixed-order real prefetch: available only with --me_exporter=mg7
+              integer function mg7_fo_real_prefetch_mode()
+              implicit none
+              mg7_fo_real_prefetch_mode=0
+              end
+
+              subroutine mg7_fo_real_prefetch_begin()
+              implicit none
+              end
+
+              subroutine mg7_fo_real_prefetch_record(lane)
+              implicit none
+              integer lane
+              end
+
+              subroutine mg7_fo_real_prefetch_consume(lane)
+              implicit none
+              integer lane
+              end
+
+              subroutine mg7_fo_real_prefetch_dispatch()
+              implicit none
+              end
+
+              subroutine mg7_fo_real_prefetch_report()
+              implicit none
+              end
               """)
         writer_lum.writelines(text1)
         writer_lum.writelines(text1_vec)

@@ -2487,6 +2487,12 @@ RESTART = %(mint_mode)s
               % job
             if job.get('channel_type', 0) == 1:
                 content = content.replace('\nCHANNEL =', '\nCHANNEL_TYPE = 1\nCHANNEL =')
+            # madevent_mintFO batches the real matrix elements of this many
+            # draws when they are offloaded (--me_exporter=mg7); one draw at
+            # a time otherwise.
+            integration, _ = self.native_mint_widths()
+            if integration > 1:
+                content += 'VECTOR_SIZE = %d\n' % integration
         else:
             if job['mint_mode'] == 0:
                 job['fold_string']='1 1 1'

@@ -138,6 +138,19 @@ module mint_module
   integer, private :: born_spread_nbreak=0,born_spread_capacity=0
   logical :: only_virt,new_point,pass_cuts_check
   integer,allocatable :: mint_schannel_order(:)
+  ! Fixed-order cohort (dev/notes/nlo_flavour_grouping_validation.md,
+  ! Phase 3b). Lane fo_cohort_lane is the draw whose prefetch pass or
+  ! integrand is running. Its FKS-sector pick is drawn once, by the
+  ! prefetch pass, and reused by the integrand (fo_MC_integer).
+  integer, public :: fo_cohort_lane=0
+  integer, parameter, public :: fo_hook_begin=0,fo_hook_draw=1, &
+       fo_hook_dispatch=2,fo_hook_point=3,fo_hook_end=4
+  integer, allocatable, private :: fo_lane_config(:,:),fo_lane_cells(:,:,:)
+  double precision, allocatable, private :: fo_lane_x(:,:),fo_lane_vol(:,:),fo_lane_rand(:,:)
+  double precision, allocatable, private :: fo_lane_virtual(:,:)
+  integer, allocatable, private :: fo_pick(:,:)
+  double precision, allocatable, private :: fo_pick_vol(:)
+  logical, allocatable, private :: fo_pick_set(:)
 
 ! private variables
   character(len=13), parameter, dimension(nintegrals), private :: title=(/ &
@@ -241,6 +254,14 @@ module mint_module
        import :: mint_draw
        type(mint_draw), intent(inout) :: draws(:)
      end subroutine
+     ! Called by the fixed-order cohort at each stage (fo_hook_*): begin,
+     ! the prefetch pass of each drawn lane, dispatch, before the integrand
+     ! of each lane, and end.
+     subroutine fo_cohort_hook(stage,lane,x,vol)
+       import :: ndimmax
+       integer, intent(in) :: stage,lane
+       double precision, intent(in) :: x(ndimmax),vol
+     end subroutine
   end interface
 
 ! Common blocks used elsewhere in the code
@@ -251,7 +272,7 @@ module mint_module
   common /c_fnlo_nlops/fixed_order,nlo_ps
 
 ! functions and subroutines:
-  public :: mint,gen,read_grids_from_file,mint_vec,get_ave_virt
+  public :: mint,gen,read_grids_from_file,mint_vec,get_ave_virt,fo_MC_integer
   public :: get_mint_wgt
   public :: born_spread_configure,born_spread_set_point
   public :: born_spread_observe_sample,born_spread_get_factor
@@ -344,7 +365,7 @@ contains
          imode,issued_draws,calibration_draws,cohorts_evaluated,peak_cohort
   end subroutine
 
-  subroutine mint(fun,evaluate_cohort,capacity)
+  subroutine mint(fun,evaluate_cohort,capacity,fo_hook)
     implicit none
     integer kpoint
     double precision :: vol
@@ -353,6 +374,7 @@ contains
     double precision, external :: fun
     procedure(mc_evaluate_cohort), optional :: evaluate_cohort
     integer, optional, intent(in) :: capacity
+    procedure(fo_cohort_hook), optional :: fo_hook
     type(mint_draw), allocatable :: draws(:)
     integer :: active,lane
     logical :: enough_points,channel_loop_done
@@ -360,6 +382,12 @@ contains
        if (fixed_order.or..not.present(capacity)) error stop 'Native MC cohort requires an explicit capacity'
        if (capacity<1) error stop 'Invalid native MC cohort capacity'
        allocate(draws(capacity))
+    endif
+    if (present(fo_hook)) then
+       if (.not.fixed_order.or.present(evaluate_cohort).or..not.present(capacity)) &
+            error stop 'A fixed-order cohort requires fixed order and an explicit capacity'
+       if (capacity<2) error stop 'Invalid fixed-order cohort capacity'
+       call allocate_fo_lanes(capacity)
     endif
     call initialise_mint
 10  continue
@@ -381,6 +409,8 @@ contains
                 call trace_mc_draw('COMMIT')
              enddo
           enddo
+       elseif (present(fo_hook)) then
+          call evaluate_fo_cohorts(fun,fo_hook,capacity)
        else
         do kpoint=1,ncalls
           if (.not.fixed_order) call begin_mc_draw()
@@ -423,6 +453,125 @@ contains
     endif
     call finalise_mint
   end subroutine mint
+
+  ! One iteration's ncalls draws of a fixed-order run, in cohorts of
+  ! capacity draws. A draw is drawn exactly as in the width-one loop, then
+  ! its prefetch pass runs (hook stage fo_hook_draw). After the dispatch,
+  ! each draw's integrand runs and is accumulated with its own MINT state,
+  ! in draw order.
+  subroutine evaluate_fo_cohorts(fun,hook,capacity)
+    double precision, external :: fun
+    procedure(fo_cohort_hook) :: hook
+    integer, intent(in) :: capacity
+    integer :: kpoint,active,lane
+    integer, dimension(ndimmax) :: kfold
+    double precision :: x(ndimmax),vol
+    x=0d0
+    vol=0d0
+    do kpoint=1,ncalls,capacity
+       active=min(capacity,ncalls-kpoint+1)
+       call hook(fo_hook_begin,0,x,vol)
+       do lane=1,active
+          new_point=.true.
+          call get_channel
+          call get_random_x(x,vol,kfold)
+          call save_fo_lane(lane,x,vol)
+          fo_pick_set(lane)=.false.
+          fo_cohort_lane=lane
+          call hook(fo_hook_draw,lane,x,vol)
+          fo_cohort_lane=0
+       enddo
+       call hook(fo_hook_dispatch,0,x,vol)
+       do lane=1,active
+          call restore_fo_lane(lane,x,vol)
+          new_point=.true.
+          fo_cohort_lane=lane
+          call hook(fo_hook_point,lane,x,vol)
+          call compute_integrand(fun,x,vol)
+          call accumulate_the_point(x)
+          fo_cohort_lane=0
+       enddo
+       call hook(fo_hook_end,0,x,vol)
+    enddo
+  end subroutine evaluate_fo_cohorts
+
+  subroutine allocate_fo_lanes(capacity)
+    integer, intent(in) :: capacity
+    if (allocated(fo_lane_x)) then
+       if (size(fo_lane_x,2).ge.capacity) return
+       deallocate(fo_lane_config,fo_lane_cells,fo_lane_x,fo_lane_vol,fo_lane_rand, &
+            fo_lane_virtual,fo_pick,fo_pick_vol,fo_pick_set)
+    endif
+    allocate(fo_lane_config(2,capacity),fo_lane_cells(ndimmax,2,capacity), &
+         fo_lane_x(ndimmax,capacity),fo_lane_vol(2,capacity),fo_lane_rand(ndimmax,capacity), &
+         fo_lane_virtual(0:n_ave_virt,capacity),fo_pick(3,capacity), &
+         fo_pick_vol(capacity),fo_pick_set(capacity))
+    fo_pick_set=.false.
+  end subroutine allocate_fo_lanes
+
+  ! The MINT state that get_channel and get_random_x leave for a draw and
+  ! that its integrand and accumulate_the_point read.
+  subroutine save_fo_lane(lane,x,vol)
+    integer, intent(in) :: lane
+    double precision, intent(in) :: x(ndimmax),vol
+    fo_lane_config(1,lane)=ichan
+    fo_lane_config(2,lane)=iconfig
+    fo_lane_cells(:ndim,1,lane)=icell(:ndim)
+    fo_lane_cells(:ndim,2,lane)=ncell(:ndim)
+    fo_lane_x(:,lane)=x
+    fo_lane_vol(1,lane)=vol
+    fo_lane_vol(2,lane)=vol_chan
+    fo_lane_rand(:ndim,lane)=rand(:ndim)
+    if (use_poly_virtual) then
+       fo_lane_virtual(0:n_ord_virt,lane)=polyfit(0:n_ord_virt)
+    else
+       fo_lane_virtual(0:n_ord_virt,lane)=average_virtual(0:n_ord_virt,ichan)
+    endif
+  end subroutine save_fo_lane
+
+  subroutine restore_fo_lane(lane,x,vol)
+    integer, intent(in) :: lane
+    double precision, intent(out) :: x(ndimmax),vol
+    ichan=fo_lane_config(1,lane)
+    iconfig=fo_lane_config(2,lane)
+    icell(:ndim)=fo_lane_cells(:ndim,1,lane)
+    ncell(:ndim)=fo_lane_cells(:ndim,2,lane)
+    rand(:ndim)=fo_lane_rand(:ndim,lane)
+    x=fo_lane_x(:,lane)
+    vol=fo_lane_vol(1,lane)
+    vol_chan=fo_lane_vol(2,lane)
+    if (use_poly_virtual) then
+       polyfit(0:n_ord_virt)=fo_lane_virtual(0:n_ord_virt,lane)
+    else
+       average_virtual(0:n_ord_virt,ichan)=fo_lane_virtual(0:n_ord_virt,lane)
+    endif
+  end subroutine restore_fo_lane
+
+  ! get_MC_integer, except in a fixed-order cohort: there the prefetch
+  ! pass of a draw makes the pick and its integrand reuses it, so both
+  ! passes see the same FKS sectors and the integrand draws no number.
+  subroutine fo_MC_integer(this_dim,niint,iint,vol)
+    integer, intent(in) :: this_dim,niint
+    integer, intent(out) :: iint
+    double precision, intent(out) :: vol
+    integer :: lane
+    lane=fo_cohort_lane
+    if (lane.le.0) then
+       call get_MC_integer(this_dim,niint,iint,vol)
+       return
+    endif
+    if (fo_pick_set(lane)) then
+       if (fo_pick(1,lane).ne.this_dim.or.fo_pick(2,lane).ne.niint) &
+            error stop 'A fixed-order draw changed its FKS-sector pick'
+       iint=fo_pick(3,lane)
+       vol=fo_pick_vol(lane)
+       return
+    endif
+    call get_MC_integer(this_dim,niint,iint,vol)
+    fo_pick(:,lane)=(/this_dim,niint,iint/)
+    fo_pick_vol(lane)=vol
+    fo_pick_set(lane)=.true.
+  end subroutine fo_MC_integer
 
   subroutine collect_mint_draw(point,stream)
     use mc_decision_ledger, only: current_draw

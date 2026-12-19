@@ -261,6 +261,25 @@ Constraints:
 - The FO `*_buffered` kernels of `fks_buffered.f` must be routed through the cohort.
 - Validation reuses L3, L4 and L6 for FO with `vector_size` > 1. Add an FO consumer to `mc_batch_trace.py`.
 
+Status (2026-12-19): the real matrix elements are batched. The design was decided against pause and resume on long-term grounds: the integrand is prefetched instead of the MC provider layer being reused.
+- MINT runs cohorts of `vector_size` draws (`evaluate_fo_cohorts`).
+- A prefetch pass (`fo_prefetch_draw`) records each draw's real requests through the real call chain.
+- The bridge evaluates a cohort in one call per real ME.
+- The unchanged `sigint` finds each result by an exact match.
+
+Checks so far:
+- At width 1, DY and tt̄ are byte-identical to the Phase 3 code.
+- At width 16, prefetch on and off are byte-identical, with 0 misses and 0 unused.
+
+Details are in the notes, "Phase 3b".
+
+Remaining work in this phase:
+- route the Born and virtual (`*_buffered`) kernels through the cohort;
+- let `sigint` reuse the prefetch pass's kinematics;
+- cover the real-channel jobs (`CHANNEL_TYPE = 1`).
+
+The FO consumer of `mc_batch_trace.py` is replaced by the mode 1 against mode 2 byte comparison and the bridge counters.
+
 ### Phase 4: validation campaign (2–4 weeks of mostly machine time)
 
 See the [Validation plan](#validation-plan). Results go to `dev/notes/nlo_flavour_grouping_validation.md`.
