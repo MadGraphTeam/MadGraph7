@@ -25,6 +25,17 @@ def inject(text):
         if s.count(a) != 1:
             raise ValueError(f"unknown observer insertion at {a!r}")
         return s.replace(a, b)
+
+    # Older exports had only the sampled-list branch. An averaged list
+    # defers the credit to label_average, bypassing this observer entirely.
+    indent = ' ' * 24
+    if 'deltar_label_average' in text or 'call label_average(' in text:
+        assignment = '      average_labels=deltar_label_average\n'
+        text = one(text, assignment, assignment +
+                   "      if (average_labels) error stop 'Transfer test needs sampled labels'\n")
+        indent += '   '
+    restore = 'call ordered%restore(t,ends(1),res(a),projected(a),v1,v2,credit,half_diff)'
+    difference = restore.replace('projected(a)', 'projected(a)-plain')
     edits = [
         ('      double precision v1,v2,credit', '      double precision v1,v2,credit,plain'),
         ('      first_norms(8)=reference\n', '''      if (deltar_screen.ne.1.or.share.or..not.deltar_isr_restore.or.deltar_isr_shape.eq.0.or.deltar_ordered)
@@ -37,12 +48,12 @@ def inject(text):
          '               fin=0d0\n               if (deltar_sudakov_remnant) then\n                  do a=1,na'),
         ('                        if (deltar_isr_shape.ne.0', '''                        plain=projected(a)
                         if (deltar_isr_shape.ne.0'''),
-        ('                        call ordered%restore(t,ends(1),res(a),projected(a),v1,v2,credit,half_diff)\n                        fin(a)=fin(a)+credit',
-         '''! A negative C increases the empty and softer outcomes. Use the
+        (f'{indent}{restore}\n{indent}fin(a)=fin(a)+credit',
+         f'''! A negative C increases the empty and softer outcomes. Use the
 ! magnitude of its credit so the MINT target is non-negative.
-                        call ordered%restore(t,ends(1),res(a),projected(a)-plain,v1,v2,credit,half_diff)
-                        if (credit.gt.0d0) error stop 'positive signed F in transfer'
-                        fin(a)=-credit'''),
+{indent}{difference}
+{indent}if (credit.gt.0d0) error stop 'positive signed F in transfer'
+{indent}fin(a)=-credit'''),
         ('               base=base-sum(fin)', '               base=base+sum(fin)'),
         ('               strength(:,p)=y', '               strength(:,p)=k'),
         ('         first_norms(16)=first_norms(16)+neg_survival',

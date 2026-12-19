@@ -85,6 +85,13 @@ def test_response_fails_closed():
         flow.inject(edited)
     with pytest.raises(ValueError):
         flow.inject(original + '\n         base=nlo(ib)\n')
+    guard = "if (average_labels) error stop 'Transfer test needs sampled labels'"
+    assert edited.count(guard) == 1
+    assert edited.index(guard) < edited.index('projected(a)-plain')
+    for marker in ('average_labels=deltar_label_average', 'call ordered%restore(',
+                   'fin(a)=fin(a)+credit'):
+        with pytest.raises(ValueError, match="unknown observer insertion"):
+            flow.inject(original.replace(marker, 'renamed'))
 
 
 def test_analysis_refuses_missing_or_mislabelled_draws(tmp_path):
