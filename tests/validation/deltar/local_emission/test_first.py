@@ -412,6 +412,27 @@ def test_guards_stop(driver, case, message):
     assert re.search(r'DeltaR:.*' + message, result.stderr), result.stderr
 
 
+def test_generation_cut_support_and_projected_weight(driver):
+    """A missing real carrier excludes a radiative row, not its projection.
+
+    With B = 2, g = 1, q = pT0 = 2 and M = 2 the sole active mark
+    has regulator 1/2, K/g = 1.2/2 and strength K/g + (1 - 2)/4.
+    Its label-averaged response is K/(2g) times the change of the
+    anchor. The empty event absorbs the balance. No sum over signs
+    is used when checking the failed rows.
+    """
+    values = run(driver, 'cuts')
+    for name in ('failed_site', 'failed_mark', 'rejected_0', 'rejected_1', 'real_only'):
+        agree(values, name, 0, atol=0)
+    agree(values, 'active_hazard', 0.6)
+    agree(values, 'active_target', 0.35)
+    agree(values, 'active_projection', 0.5)
+    for i in (0, 1):
+        agree(values, f'complement_{i}', 0.25)
+    agree(values, 'projected_w', -0.25 * 0.3)
+    agree(values, 'projected_empty', -0.25 * 0.7)
+
+
 def test_signed_thinning_projection_and_evolution_order(driver):
     """A nonzero regulator preserves the full real unless explicitly projected.
     Signed survival is required above unit intensity, including in F."""

@@ -122,6 +122,7 @@ program first_test
   case ('profile'); call profile_case()
   case ('restore'); call restore_case()
   case ('controls'); call controls()
+  case ('cuts'); call generation_cuts()
   case ('stop_folds', 'stop_negative', 'stop_infinite', 'stop_rate', 'stop_chart', 'stop_lists'); call guards()
   case default; error stop 'first_test: unknown case'
   end select
@@ -339,6 +340,51 @@ contains
     end do
     call combine_first(born, born, last, q, prob, target, w, w0, h, empty, debit)
     call show('h_ratio_one', maxval(abs(h)))
+  end subroutine
+
+  subroutine generation_cuts()
+    use deltar_label, only: label_average
+    real(dp) :: q(3,2), r(3), m(3), l(3), k(3,2), y(3,2), f(3), c(3), shortfall
+    real(dp) :: base, w(3,2), w0, fin(3), wprev, prev0
+    integer :: i
+    ! One site has a failed real, a radiating mark and an F-only mark.
+    ! Even a large positive MC term at the failed mark must neither enter
+    ! the screen nor require a valid evolution factor. The second site
+    ! fails on every mark. Use the same three inputs for an X row test.
+    q(:,1) = [50, 2, 4]
+    q(:,2) = [90, 3, 1]
+    r = [0._dp, 1._dp, 0.25_dp]
+    m = [100._dp, 2._dp, 0._dp]
+    l = [0._dp, 1.2_dp, 1._dp]
+    do i=2,1,-1
+       call split_real(2._dp, merge(r,0._dp,i==1), m, q(:,i), 1._dp, 100._dp, 1.5_dp, l, 1._dp, &
+            k(:,i), y(:,i), f, 2, .false., 1, 2._dp, .true., shortfall, projected=c)
+       if (i==2) call show('failed_site',sum(abs(k(:,i))+abs(y(:,i))+abs(f)+abs(c))+abs(shortfall))
+    end do
+    call show('failed_mark',abs(k(1,1))+abs(y(1,1))+abs(f(1))+abs(c(1))+abs(shortfall))
+    call show('active_hazard',k(2,1))
+    call show('active_target',y(2,1))
+    call show('active_projection',c(2))
+    ! A projected term on a failed real can still enter the NLO anchor.
+    ! Vary only this term and follow its response through both lists.
+    do i=0,1
+       base = 2._dp-0.25_dp*i
+       call label_average(2._dp,base,q,k,y,[0._dp,0._dp],q(:,1),f,c,w,w0,fin)
+       call show_indexed('rejected',i,abs(fin(1))+abs(w(1,1))+sum(abs(w(:,2))))
+       call show_indexed('complement',i,fin(3))
+       if (i==0) then
+          wprev = w(2,1)
+          prev0 = w0
+       else
+          call show('projected_w',w(2,1)-wprev)
+          call show('projected_empty',w0-prev0)
+       endif
+    end do
+    ! Conversely, a failed Born with a passing real retains its full
+    ! remnant, including the mark at the resolution threshold.
+    call split_real(0._dp,r,m,q(:,2),1._dp,100._dp,1.5_dp,l,1._dp,k(:,2),y(:,2),f, &
+         2,.false.,1,2._dp,.true.,shortfall,projected=c)
+    call show('real_only',sum(abs(k(:,2))+abs(y(:,2))+abs(f-r)+abs(c))+abs(shortfall))
   end subroutine
 
   subroutine controls()
