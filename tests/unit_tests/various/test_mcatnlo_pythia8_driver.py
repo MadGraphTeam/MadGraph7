@@ -144,13 +144,13 @@ class TestPythia8Driver(unittest.TestCase):
 
     def test_local_recoil_settings_are_accepted_and_verified(self):
         # pT0Ref = 0 lies below its allowed range and is written with 'force';
-        # the driver verifies the locked settings, including the stable top.
+        # the driver verifies the locked settings, such as the dipole recoil.
         _, summary = self.shower('ttbar_nlo.lhe.gz', 2, local=True)
         self.assertEqual(int(summary['showered']), 2)
         _, summary = self.shower('ttbar_nlo.lhe.gz', 2, local=True,
-                                 command_suffix='6:mayDecay = on\n',
+                                 command_suffix='SpaceShower:dipoleRecoil = off\n',
                                  expected_status=3)
-        self.assertTrue(any('mismatch: 6:mayDecay' in line
+        self.assertTrue(any('mismatch: SpaceShower:dipoleRecoil' in line
                             for line in summary['mismatches']))
 
     def test_ordinary_shower_preserves_prefix_and_reweighted_input(self):

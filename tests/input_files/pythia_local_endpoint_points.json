@@ -1,6 +1,6 @@
 [
   {
-    "source": "P0_bu_td/GF1.0_1/log.txt",
+    "source": "integration log (point 1)",
     "beam": 2,
     "partner": 4,
     "j": 2,
@@ -39,7 +39,7 @@
     "logged_relative_error": 0.00010617233518357287
   },
   {
-    "source": "P0_bu_td/GF1.0_21/log.txt",
+    "source": "integration log (point 2)",
     "beam": 2,
     "partner": 4,
     "j": 2,
@@ -78,7 +78,7 @@
     "logged_relative_error": 0.00043209238769761937
   },
   {
-    "source": "P0_ub_td/GF1.0_15/log.txt",
+    "source": "integration log (point 3)",
     "beam": 1,
     "partner": 4,
     "j": 1,
@@ -117,7 +117,7 @@
     "logged_relative_error": 0.00014659897168520087
   },
   {
-    "source": "P0_ub_td/GF1.0_37/log.txt",
+    "source": "integration log (point 4)",
     "beam": 1,
     "partner": 4,
     "j": 1,
@@ -156,7 +156,7 @@
     "logged_relative_error": 0.00020010919918832422
   },
   {
-    "source": "P0_ub_td/GF1.0_41/log.txt",
+    "source": "integration log (point 5)",
     "beam": 1,
     "partner": 4,
     "j": 1,
@@ -195,7 +195,7 @@
     "logged_relative_error": 0.0006012906684007421
   },
   {
-    "source": "P0_bdx_tux/GF1.0/log.txt",
+    "source": "integration log (point 6)",
     "beam": 2,
     "partner": 4,
     "j": 4,
@@ -234,7 +234,7 @@
     "logged_relative_error": 0.0014156901560842998
   },
   {
-    "source": "P0_bu_td/GF1.0/log.txt",
+    "source": "integration log (point 7)",
     "beam": 2,
     "partner": 4,
     "j": 4,
@@ -273,7 +273,7 @@
     "logged_relative_error": 0.00014127579903927784
   },
   {
-    "source": "P0_dxb_tux/GF1.0/log.txt",
+    "source": "integration log (point 8)",
     "beam": 2,
     "partner": 3,
     "j": 3,
@@ -312,7 +312,7 @@
     "logged_relative_error": 0.00509001852195769
   },
   {
-    "source": "P0_dxb_tux/GF1.0/log.txt",
+    "source": "integration log (point 9)",
     "beam": 1,
     "partner": 4,
     "j": 4,
@@ -351,7 +351,7 @@
     "logged_relative_error": 0.00012700630250269958
   },
   {
-    "source": "P0_ub_td/GF1.0/log.txt",
+    "source": "integration log (point 10)",
     "beam": 2,
     "partner": 3,
     "j": 3,
@@ -390,7 +390,7 @@
     "logged_relative_error": 0.0014631484384149847
   },
   {
-    "source": "P0_ub_td/GF1.0/log.txt",
+    "source": "integration log (point 11)",
     "beam": 1,
     "partner": 4,
     "j": 4,
@@ -429,7 +429,7 @@
     "logged_relative_error": 0.0619790393473833
   },
   {
-    "source": "P0_ub_td/GF1.0/log.txt",
+    "source": "integration log (point 12)",
     "beam": 1,
     "partner": 4,
     "j": 4,
@@ -468,7 +468,7 @@
     "logged_relative_error": 0.8672145748945378
   },
   {
-    "source": "P0_bdx_tux/soft_light_native_ISR_guard",
+    "source": "soft light native ISR guard (point 1)",
     "beam": 2,
     "partner": 4,
     "j": 2,
@@ -506,7 +506,7 @@
     ]
   },
   {
-    "source": "P0_bu_td/soft_light_native_ISR_guard",
+    "source": "soft light native ISR guard (point 2)",
     "beam": 2,
     "partner": 4,
     "j": 2,
@@ -544,7 +544,7 @@
     ]
   },
   {
-    "source": "P0_dxb_tux/soft_light_native_ISR_guard",
+    "source": "soft light native ISR guard (point 3)",
     "beam": 2,
     "partner": 3,
     "j": 2,
@@ -582,7 +582,7 @@
     ]
   },
   {
-    "source": "P0_ub_td/soft_light_native_ISR_guard",
+    "source": "soft light native ISR guard (point 4)",
     "beam": 2,
     "partner": 3,
     "j": 2,
@@ -620,7 +620,7 @@
     ]
   },
   {
-    "source": "P0_dxb_tux/soft_light_native_ISR_guard_light_partner",
+    "source": "soft light native ISR guard light partner (point 1)",
     "beam": 2,
     "partner": 4,
     "j": 2,
@@ -658,7 +658,7 @@
     ]
   },
   {
-    "source": "P0_ub_td/soft_light_native_ISR_guard_light_partner",
+    "source": "soft light native ISR guard light partner (point 2)",
     "beam": 2,
     "partner": 4,
     "j": 2,
@@ -696,7 +696,7 @@
     ]
   },
   {
-    "source": "P0_bu_td/soft_gluon_hard_light_ISR_conservation",
+    "source": "soft gluon hard light ISR conservation (point 1)",
     "beam": 2,
     "partner": 4,
     "j": 2,
@@ -735,7 +735,7 @@
     "check_conservation": true
   },
   {
-    "source": "C_LOC/P0_bu_td/GF1.0_21/log.txt: ultra-soft gluon",
+    "source": "integration log: ultra-soft gluon (point 1)",
     "beam": 2,
     "partner": 4,
     "j": 4,
@@ -773,7 +773,7 @@
     ]
   },
   {
-    "source": "C_LOC/P0_ub_td/GF1.0_8/log.txt: ultra-soft gluon",
+    "source": "integration log: ultra-soft gluon (point 2)",
     "beam": 1,
     "partner": 4,
     "j": 4,
@@ -811,7 +811,7 @@
     ]
   },
   {
-    "source": "C_Q/P0_ub_td/GF1.0_39/log.txt: ultra-soft gluon",
+    "source": "integration log: ultra-soft gluon (point 3)",
     "beam": 1,
     "partner": 4,
     "j": 4,
@@ -849,7 +849,7 @@
     ]
   },
   {
-    "source": "C_LOC/P0_bdx_tux/GF1.0_6/log.txt: ultra-soft quark",
+    "source": "integration log: ultra-soft quark (point 1)",
     "beam": 2,
     "partner": 4,
     "j": 4,
@@ -887,7 +887,7 @@
     ]
   },
   {
-    "source": "C_QT/P0_dxb_tux/GF1.0_5/log.txt: ultra-soft quark",
+    "source": "integration log: ultra-soft quark (point 2)",
     "beam": 1,
     "partner": 4,
     "j": 4,
@@ -925,7 +925,7 @@
     ]
   },
   {
-    "source": "C_LOC/P0_bu_td/GF1.0/log.txt: soft-quark corner",
+    "source": "integration log: soft-quark corner (point 1)",
     "beam": 2,
     "partner": 4,
     "j": 4,
@@ -963,7 +963,7 @@
     ]
   },
   {
-    "source": "C_Q/P0_bdx_tux/GF1.0_7/log.txt: soft-quark corner",
+    "source": "integration log: soft-quark corner (point 2)",
     "beam": 2,
     "partner": 4,
     "j": 4,
@@ -1001,7 +1001,7 @@
     ]
   },
   {
-    "source": "C_QT/P0_ub_td/GF1.0_7/log.txt: soft-quark corner",
+    "source": "integration log: soft-quark corner (point 3)",
     "beam": 1,
     "partner": 4,
     "j": 4,
@@ -1039,7 +1039,7 @@
     ]
   },
   {
-    "source": "P0_bu_td/test_MC soft test: soft gluon nearly collinear to the d quark",
+    "source": "soft limit test: soft gluon nearly collinear to the light quark (point 1)",
     "beam": 2,
     "partner": 4,
     "j": 4,

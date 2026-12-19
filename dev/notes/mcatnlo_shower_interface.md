@@ -41,7 +41,7 @@ short-distance cross section. User documentation is in
 | `qed_matching` | QED splittings are matched (`splitting_types` contains QED) |
 | `pythia8_mmaxgamma` | `#Pythia8MMaxGamma` of `FKS_params.dat` |
 | `fxfx_pythia8_finite_terms` | FxFx Sudakov finite terms (forced for PYTHIA8) |
-| `pythia8_local_recoil` | `#FKSPythiaLocalRecoil` of `FKS_params.dat`: local initial-final recoil (t-channel single top; vector-boson fusion and scattering generated with `color_exchange=singlet`) |
+| `pythia8_local_recoil` | `#FKSPythiaLocalRecoil` of `FKS_params.dat`: local initial-final recoil (`dev/notes/initial_dipole_recoil.md`) |
 | `pythia8_local_collinear_patch`, `pythia8_local_soft_patch` | `#PythiaLocalCollinearPatch`, `#PythiaLocalSoftPatch`: opt-in IF kernel patches (`pythia8/patches`) |
 | `born_coloured_partons` | coloured final-state particles of the Born production system (`TimeShower:nPartonsInBorn`); -1 if mixed |
 | `nlo_resonance_decays` | resonances written in the events whose decay is part of the NLO calculation (coloured daughters, or charged ones with QED matching) |
@@ -62,8 +62,8 @@ the beginning of every event file produced by the integration channels.
   global-recoil scheme, recoil dead cone, `dipoleRecoil`, `rapidityOrder`,
   MEC policy, Delta, FxFx, QED matching, masses, beams; with local recoil,
   dipole IF and local FSR recoil without ISR screening (`pT0Ref` forced to
-  0), QCD showers only, a stable top, no decays into coloured particles in
-  the NLO calculation and the IF kernel patch flags). They are written
+  0), QCD showers only, no decays into coloured particles in the NLO
+  calculation and the IF kernel patch flags). They are written
   last in the command file and listed in `mcatnlo_locked.dat`; the driver
   checks them after `Pythia::init()` and exits with status 3 on a mismatch.
   `pythia8_options` may override them only with

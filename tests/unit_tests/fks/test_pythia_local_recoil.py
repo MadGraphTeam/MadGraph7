@@ -242,8 +242,8 @@ class TestPythiaLocalRecoil(unittest.TestCase):
             "      integer nsplitorders,qed_pos\n      parameter(nsplitorders=2,qed_pos=2)\n")
         selector = fortran_routine(TEMPLATE / "mc_native_runtime.f", "mc_select_pythia_pair")
         selector = selector.replace("'orders.inc'", "'selector_orders.inc'")
-        # Born processes with four legs (single top) and with five (a colour
-        # singlet next to the two quark lines, as in vector-boson fusion)
+        # Born processes with four legs (two quark lines) and with five (a
+        # colour singlet next to them, as in vector-boson fusion)
         cls.selector_executables = {}
         for nexternal in (5, 6):
             # the compiler first looks for include files next to the source
@@ -394,13 +394,15 @@ class TestPythiaLocalRecoil(unittest.TestCase):
         self.assertTrue(math.isfinite(centre[4]))
 
     def test_native_colour_pair_selection_and_scope(self):
-        # nexternal=5: b q > t q'; nexternal=6: q q' > h q q'
-        accepted = {5: ("quark", "antiquark", "crossed", "propagators"),
-                    6: ("quark", "antiquark", "crossed", "propagators")}
-        refused = {5: ("flows", "gluon", "no_partner", "beam", "qed", "top_mass",
+        # nexternal=5: q q' > Q q'', with a heavy outgoing quark Q;
+        # nexternal=6: q q' > h q q'. The partner may be massive or massless.
+        accepted = {5: ("quark", "antiquark", "crossed", "propagators", "massless"),
+                    6: ("quark", "antiquark", "crossed", "propagators",
+                        "massive_quark")}
+        refused = {5: ("flows", "gluon", "no_partner", "beam", "qed",
                        "coloured_extra", "resonance"),
                    6: ("flows", "gluon", "no_partner", "beam", "qed",
-                       "coloured_extra", "resonance", "massive_quark")}
+                       "coloured_extra", "resonance")}
         for nexternal, executable in self.selector_executables.items():
             for mode in accepted[nexternal] + refused[nexternal]:
                 with self.subTest(nexternal=nexternal, mode=mode):
@@ -418,7 +420,7 @@ class TestPythiaLocalRecoil(unittest.TestCase):
         self.assertIn("PASS invalid", self.run_map(mode="invalid"))
 
     def test_native_soft_jet_with_hard_nearly_collinear_emission(self):
-        # Captured from a matched single-top run. A light Born partner's
+        # Captured from a matched run. A light Born partner's
         # roundoff mass used to turn a 10 keV real jet into a 38 MeV jet.
         p = [[76.8177389880016648, 0., 0., 76.8177389880016648],
              [117.981307376411678, 0., 0., -117.981307376411678],

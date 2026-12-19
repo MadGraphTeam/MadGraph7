@@ -1,4 +1,4 @@
-! Regression for the physical massless-FI point that stopped C_LOC/GF1.0_13.
+! Regression for a physical massless-FI point that stopped a matched run.
 ! Link the real legacy external dot as well: its 1e-6 GeV^2 clipping must
 ! not enter the dimensionless local subtraction-scale ratios.
 program check_resonance_subtraction_scales

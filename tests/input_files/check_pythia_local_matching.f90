@@ -39,7 +39,7 @@ program check_pythia_local_matching
   common/numberofparticles/symmetry,symmetry_b,symmetry_d,ngluons,nquarks,nphotons
   type(fks_born_point) born
   type(fks_phase_space_point) point
-  character(24) mode,kernel_choice,profile_choice
+  character(24) mode,kernel_choice,profile_choice,flavour_choice
   call get_command_argument(1,mode)
   call get_command_argument(2,kernel_choice)
   call get_command_argument(3,profile_choice)
@@ -56,6 +56,11 @@ program check_pythia_local_matching
   ch_m=0d0
   m_type=3
   j_pdg=1
+! leg 3 is the massive colour partner of the tests: a top quark, unless
+! another flavour is given as the fourth argument
+  pdg=[5,2,6,1,21]
+  call get_command_argument(4,flavour_choice)
+  if(len_trim(flavour_choice).gt.0)read(flavour_choice,*)pdg(3)
   softtest=.false.
   colltest=.false.
   fixed_order=.false.

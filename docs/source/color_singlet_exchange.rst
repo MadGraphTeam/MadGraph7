@@ -124,8 +124,9 @@ fusion,
     generate p p > h j j QCD=0 color_exchange=singlet [QCD]
 
 and of vector-boson scattering with stable or leptonically decaying vector bosons
-(not tested). It also holds for five-flavour t-channel single-top production
-(``p p > t j $$ w+ w- [QCD]``, with a stable top). The run stops with a message for
-other processes: with gluons at the Born level, with more than one colour flow
-(vector-boson fusion without ``color_exchange=singlet``), or with a decay into quarks.
-
+(not tested). The outgoing quark of a line may be a top quark: t-channel single-top
+production (``p p > t j $$ w+ w- [QCD]``) and top-pair production through the
+exchange of a W boson (``b b~ > t t~ QCD=0 color_exchange=singlet [QCD]``) are of
+this kind. The run stops with a message for other processes: with gluons at the Born
+level, with more than one colour flow (vector-boson fusion without
+``color_exchange=singlet``), or with a decay into quarks.

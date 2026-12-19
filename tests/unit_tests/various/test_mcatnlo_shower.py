@@ -498,9 +498,10 @@ class TestPythia8Settings(unittest.TestCase):
                            ('TimeShower:QEDshowerByOther', 'off'),
                            ('SpaceShower:QEDshowerByQ', 'off'),
                            ('TimeShower:weakShower', 'off'),
-                           ('PartonLevel:ISR', 'on'),
-                           ('6:mayDecay', 'off')]:
+                           ('PartonLevel:ISR', 'on')]:
             self.assertEqual(locked.get(key), value, key)
+        # Top decays are left to the shower card, as without local recoil.
+        self.assertNotIn('6:mayDecay', locked)
         text = s.render()
         # Below the allowed range of pT0Ref: forced in the command file, while
         # the driver compares the plain key after initialisation.
@@ -523,7 +524,6 @@ class TestPythia8Settings(unittest.TestCase):
         self.assertEqual(s.get('SpaceShower:dipoleRecoil').value, 'off')
         self.assertEqual(s.get('TimeShower:globalRecoil').value, 'on')
         self.assertIsNone(s.get('SpaceShower:pT0Ref'))
-        self.assertIsNone(s.get('6:mayDecay'))
 
     def test_local_recoil_refuses_unsupported_matching(self):
         for message, contract in [('requires mcatnlo_delta = False',

@@ -45,7 +45,7 @@ class TestResonanceSubtractionScales(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("PASS " + mode, result.stdout)
 
-    def test_exact_C_LOC_generation_failure_point(self):
+    def test_recorded_generation_failure_point(self):
         self.check_mode("point")
 
     def test_scale_ratios_are_independent_of_momentum_units(self):

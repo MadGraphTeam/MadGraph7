@@ -1,4 +1,4 @@
-"""Recorded single-top endpoints must survive native projection and replay.
+"""Recorded endpoints of matched runs must survive native projection and replay.
 
 The inputs include almost beam-collinear TeV light quarks, soft jets and
 hard-emission endpoints; their rounded energies carry no reliable E-|pz|.

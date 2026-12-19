@@ -649,6 +649,9 @@ c shower Jacobian, FKS Hij or a second PDF 1/z.
       integer i_type,j_type,m_type,j_pdg
       common/cparticle_types/ch_i,ch_j,ch_m,
      $     i_type,j_type,m_type,j_pdg
+      integer fks_j_from_i(nexternal,0:nexternal),
+     $     particle_type(nexternal),pdg_type(nexternal)
+      common /c_fks_inc/fks_j_from_i,particle_type,pdg_type
       weights=0d0
       z=local_z
       n_connect=1
@@ -678,10 +681,17 @@ c Select exactly the numerator used by the corresponding shower build.
             if(PythiaLocalGProfile.eq.0)gcoordinate=local_soft_energy
          endif
          kernel=(4d0/3d0)*numerator/local_w*local_chi
-c For the sole massive Born quark (top), use the same bounded soft ratio
-c as the quark IF shower veto. The massless line is unchanged. With both
-c patches all required limits agree, so no local G replacement is needed.
+c For a massive colour partner, use the same bounded soft ratio as the
+c quark IF shower veto. A massless line is unchanged. With both patches
+c all required limits agree, so no local G replacement is needed. The
+c patched shower has this factor for an outgoing top quark only.
          if(PythiaLocalSoftPatch.and.local_mass2.gt.0d0)then
+            if(abs(pdg_type(pythia_recoil_pair(2))).ne.6)then
+               write(*,*) 'PythiaLocalSoftPatch requires a massive',
+     $              ' colour partner to be a top quark: the patched',
+     $              ' shower corrects that case only.'
+               stop 1
+            endif
             kernel=kernel*local_pt2/
      $           (local_w*local_q2*local_zeta)
          endif

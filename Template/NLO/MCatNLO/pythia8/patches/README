@@ -247,7 +247,7 @@ The focused MG5 kernel, mapping, recoil, scale and support suite passed
 soft-limit executable and passed 20 random soft tests for each W emitter
 (40/40), including the existing G replacement.
 
-PYTHIA 8.318 local IF kernels for single-top local recoil
+PYTHIA 8.318 local IF kernels for the local initial-final recoil
 
 pythia8318-local-quark-collinear.patch adds the flag
 SpaceShower:IFquarkCollinearCorrection. For q -> q g on an initial-final

@@ -1,4 +1,4 @@
-"""Regressions for the angular failures seen in the stable-top local map."""
+"""Regressions for the angular failures seen in the local map with a heavy quark."""
 from fractions import Fraction
 import math
 from pathlib import Path
@@ -186,48 +186,48 @@ end program
             for value, reference in zip(row[3:], target[3:]):
                 self.assertAlmostEqual(value/reference, 1., delta=8.e-15)
 
-    def test_near_rest_top_bad_energy_uses_resolved_spatial_velocity(self):
-        # The exact soft counterevent of the first C_LOC log failure.
-        top = [172.99999999999616, 1.1946661016943396e-8,
+    def test_near_rest_heavy_quark_bad_energy_uses_resolved_spatial_velocity(self):
+        # The exact soft counterevent of a failure recorded in a matched run.
+        heavy = [172.99999999999616, 1.1946661016943396e-8,
                7.806717122411141e-8, 3.6385847579367692e-6]
         light = [3.88953357144652e-6, -2.0791375990462636e-7,
                  -1.3586423077798258e-6, -3.638589606711522e-6]
         ka, kb = [86.5000019447668, 0., 0., 86.5000019447668], [
             86.5000019447668, 0., 0., -86.5000019447668]
-        self.assertLess(1.-(173./top[0])**2, 0.)
-        rows = self.run_cases([self.cms_case(top, light, ka, kb, (173., 0.), ybst=y)
+        self.assertLess(1.-(173./heavy[0])**2, 0.)
+        rows = self.run_cases([self.cms_case(heavy, light, ka, kb, (173., 0.), ybst=y)
                                for y in (0., 1.)])
-        norm1, norm2 = math.hypot(*top[1:]), math.hypot(*light[1:])
-        cosine = sum(x*y for x, y in zip(top[1:], light[1:]))/(norm1*norm2)
+        norm1, norm2 = math.hypot(*heavy[1:]), math.hypot(*light[1:])
+        cosine = sum(x*y for x, y in zip(heavy[1:], light[1:]))/(norm1*norm2)
         for beta1, beta2, costh, _, _ in rows:
-            self.assertAlmostEqual(beta1/(norm1/top[0]), 1., delta=8.e-15)
+            self.assertAlmostEqual(beta1/(norm1/heavy[0]), 1., delta=8.e-15)
             self.assertEqual(beta2, 1.)
             self.assertAlmostEqual(costh, cosine, delta=8.e-15)
 
-    def test_top_rest_limit_and_massless_velocity(self):
+    def test_heavy_quark_rest_limit_and_massless_velocity(self):
         cases = []
         for velocity in ([0., 0., 0.], [.13, -.21, .3]):
             ka = self.boost([500., 0., 0., 500.], velocity)
             kb = self.boost([500., 0., 0., -500.], velocity)
-            top = self.boost([173., 0., 0., 0.], velocity)
+            heavy = self.boost([173., 0., 0., 0.], velocity)
             light = self.boost([5., 3., 4., 0.], velocity)
-            cases.append(self.cms_case(top, light, ka, kb, (173., 0.)))
+            cases.append(self.cms_case(heavy, light, ka, kb, (173., 0.)))
         for beta1, beta2, costh, _, _ in self.run_cases(cases):
             self.assertAlmostEqual(beta1, 0., delta=1.e-15)
             self.assertEqual(beta2, 1.)
             self.assertAlmostEqual(1.-beta1*costh, 1., delta=1.e-15)
 
     def test_near_rest_velocity_and_partition_angle_survive_a_boost(self):
-        top = self.momentum(173., [1.e-7, -2.e-6, 3.e-6])
+        heavy = self.momentum(173., [1.e-7, -2.e-6, 3.e-6])
         light = self.momentum(0., [.4, .7, -.2])
-        norm1, norm2 = math.hypot(*top[1:]), math.hypot(*light[1:])
-        beta = norm1/top[0]
-        cosine = sum(x*y for x, y in zip(top[1:], light[1:]))/(norm1*norm2)
+        norm1, norm2 = math.hypot(*heavy[1:]), math.hypot(*light[1:])
+        beta = norm1/heavy[0]
+        cosine = sum(x*y for x, y in zip(heavy[1:], light[1:]))/(norm1*norm2)
         cases = []
         for velocity in ([0., 0., 1.e-12], [.13, -.21, .3], [0., 0., .95]):
             ka = self.boost([500., 0., 0., 500.], velocity)
             kb = self.boost([500., 0., 0., -500.], velocity)
-            cases.append(self.cms_case(self.boost(top, velocity),
+            cases.append(self.cms_case(self.boost(heavy, velocity),
                 self.boost(light, velocity), ka, kb, (173., 0.)))
         for beta1, beta2, costh, _, _ in self.run_cases(cases):
             self.assertAlmostEqual(beta1, beta, delta=3.e-14)
@@ -251,12 +251,12 @@ end program
         self.assertEqual(row[3:], [p1[0], p2[0]])
 
     def test_large_incoming_beam_ratio_keeps_threshold_partition_finite(self):
-        top = [172.99999999999616, 1.1946661016943396e-8,
+        heavy = [172.99999999999616, 1.1946661016943396e-8,
                7.806717122411141e-8, 3.6385847579367692e-6]
         light = self.momentum(0., [.4, .7, -.2])
-        norm = math.hypot(*top[1:])
-        beta = norm/top[0]
-        cosine = sum(x*y for x, y in zip(top[1:], light[1:]))/(
+        norm = math.hypot(*heavy[1:])
+        beta = norm/heavy[0]
+        cosine = sum(x*y for x, y in zip(heavy[1:], light[1:]))/(
             norm*math.hypot(*light[1:]))
         target = 1.-beta*cosine
         ratios = (1., 10., 100., 1000., 5650., 1.e6)
@@ -271,11 +271,11 @@ end program
 
             ka = [86.5*root, 0., 0., 86.5*root]
             kb = [86.5/root, 0., 0., -86.5/root]
-            cases.append(self.cms_case(rapidity_boost(top), rapidity_boost(light),
+            cases.append(self.cms_case(rapidity_boost(heavy), rapidity_boost(light),
                                        ka, kb, (173., 0.)))
         for ratio, row in zip(ratios, self.run_cases(cases)):
             # 5650 covers the largest beam-fraction ratio at 13 TeV with
-            # a 173 GeV top; 1e6 is an additional conditioning stress case.
+            # a 173 GeV quark; 1e6 is an additional conditioning stress case.
             tolerance = 5.e-13 if ratio <= 5650. else 5.e-11
             self.assertAlmostEqual(1.-row[0]*row[2], target, delta=tolerance)
             self.assertEqual(row[1], 1.)

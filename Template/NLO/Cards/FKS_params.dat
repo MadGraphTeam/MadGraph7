@@ -240,10 +240,11 @@
 !    with SpaceShower:dipoleRecoil=on. For QCD corrections to processes
 !    whose Born consists of two initial-final quark lines and colour
 !    singlets: two massless incoming quarks, each with its own outgoing
-!    colour partner (a massless quark or a top), one colour flow, and no
-!    other coloured particle. This is five-flavour t-channel single-top
-!    production and, generated with color_exchange=singlet in the process
-!    definition, vector-boson fusion and vector-boson scattering.
+!    quark as colour partner (massless or massive), one colour flow, and
+!    no other coloured particle. Examples are vector-boson fusion and
+!    scattering generated with color_exchange=singlet in the process
+!    definition, t-channel single-top production, and top-pair production
+!    through the exchange of a W boson.
 !    Requires FKSISRMapping=0, FKSFinalRecoil=0 and hadron beams.
 !    By default use the stock PYTHIA8 kernel with FKS G replacements;
 !    the optional quark IF numerator patch is selected separately below.
@@ -265,7 +266,8 @@
 .false.
 ! Default :: .false.
 !
-! Add the bounded massive-top soft suppression on quark IF dipoles.
+! Add the bounded massive-top soft suppression on quark IF dipoles with
+! an outgoing top quark (a massive colour partner has to be a top quark).
 ! Requires PythiaLocalCollinearPatch and the paired private Pythia build.
 ! Both patched kernels then have the required Born soft/collinear limits;
 ! local G replacements are disabled. Regenerate grids and events.

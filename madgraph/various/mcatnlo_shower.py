@@ -934,10 +934,9 @@ def pythia8_settings(contract, card, run, installation):
     why = 'assumed by the PYTHIA8 MC counterterms'
     # Local initial-final recoil (FKSPythiaLocalRecoil = 1): the counterterms
     # assume the dipole recoil of SimpleSpaceShower and local FSR recoil,
-    # without ISR screening or MECs, for stable tops and QCD showers only.
+    # without ISR screening or MECs, for QCD showers only.
     why_local = 'assumed by the local-recoil PYTHIA8 MC counterterms'
-    why_mode = ('the local-recoil matching is for QCD showers only, and '
-                'for stable tops')
+    why_mode = 'the local-recoil matching is for QCD showers only'
     if has('PartonShowers:model'):
         s.lock('matching', 'PartonShowers:model', 1,
                'the simple Pythia8 shower', reason=why)
@@ -1139,8 +1138,6 @@ def pythia8_settings(contract, card, run, installation):
                 if pdg not in done:
                     done.add(pdg)
                     s.free('decays', '%d:mayDecay' % pdg, False, name)
-    if local:
-        s.lock('decays', '6:mayDecay', False, 'stable top', reason=why_mode)
     for i in range(1, 100):
         line = card['dm_%d' % i]
         if line:

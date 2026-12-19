@@ -1,7 +1,8 @@
 ! Minimal native metadata for exercising the production colour-pair selector.
 ! The number of external particles of the real emission is set by the
-! nexternal.inc of the test: 5 for single top (b q > t q'), 6 for a process
-! with a colour singlet in the final state (q q' > h q q').
+! nexternal.inc of the test: 5 for two quark lines of which one ends on a
+! heavy quark (q q' > Q q''), 6 for a process with a colour singlet in the
+! final state (q q' > h q q').
 module mc_native_context
   implicit none
   type metadata
@@ -58,7 +59,8 @@ program check_pythia_local_selection
   storage%sprop=0
   storage%born_colours=0
   if(nb.eq.4)then
-! b u > t d and b c > t s: the outgoing quarks are legs 3 and 4
+! two quark lines, the first one ending on a heavy quark: the outgoing
+! quarks are legs 3 and 4
     q1=3
     q2=4
     storage%born_ids(:,1)=[5,2,6,1]
@@ -89,12 +91,12 @@ program check_pythia_local_selection
   endif
   if(mode.eq.'coloured_extra')then
 ! a third coloured final-state particle (here in place of the singlet,
-! or of the light quark of single top)
+! or of the light outgoing quark)
     storage%born_ids(3,:)=21
     storage%born_colours(:,3,1)=[503,504]
     if(nb.eq.4)storage%born_colours(1,4,1)=0
   endif
-! a top propagator: its decay product would be the colour partner
+! a heavy-quark propagator: its decay product would be the colour partner
   if(mode.eq.'resonance')storage%sprop(-1,1)=6
 ! a massless quark or a colour-singlet propagator is harmless
   if(mode.eq.'propagators')storage%sprop(-2:-1,1)=[2,24]
@@ -108,7 +110,7 @@ program check_pythia_local_selection
       j=heavy
       if(j.ge.ifks)j=j+1
       pmass(j)=173d0
-      if(mode.eq.'top_mass')pmass(j)=0d0
+      if(mode.eq.'massless')pmass(j)=0d0
     endif
     if(nb.eq.5)then
 ! the Higgs

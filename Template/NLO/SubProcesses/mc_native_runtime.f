@@ -4,13 +4,12 @@ c metadata. Labels returned here are REAL labels, including the empty
 c emitted slot.
 c The Born process has to consist of two initial-final quark lines and
 c colour singlets: two massless incoming (anti)quarks, each with its own
-c outgoing colour partner (a massless quark or a massive top), a single
-c colour flow, and no other coloured particle, neither external nor as a
-c massive s-channel propagator (a decaying top: the partner would be one
+c outgoing quark as colour partner (massless or massive), a single colour
+c flow, and no other coloured particle, neither external nor as a massive
+c s-channel propagator (a decaying heavy quark: the partner would be one
 c of its decay products). The colour singlets are spectators of both
-c dipoles. This holds for t-channel single-top production and, with
-c color_exchange=singlet in the process definition, for vector-boson
-c fusion and scattering.
+c dipoles. With color_exchange=singlet in the process definition this is
+c the structure of vector-boson fusion and scattering.
       use mc_native_context,only: ensure_native_context,native_metadata
       implicit none
       include 'nexternal.inc'
@@ -76,17 +75,6 @@ c Two coloured final-state particles: the partners of the incoming quarks
          if(pair(2).ge.i_fks)pair(2)=pair(2)+1
       enddo
       if(any(pair.eq.0))goto 900
-c The kernels are those of a massless quark line or of the top line
-      do i=3,nb
-         if(.not.coloured(i))cycle
-         j=i
-         if(j.ge.i_fks)j=j+1
-         if(abs(native_metadata%born_ids(i,1)).eq.6)then
-            if(pmass(j).le.0d0)goto 900
-         elseif(pmass(j).ne.0d0)then
-            goto 900
-         endif
-      enddo
 c No coloured resonance: its decay products are not IF partners
       do k=1,native_metadata%configurations(0)
          do i=lbound(native_metadata%sprop,1),-1
@@ -100,8 +88,7 @@ c No coloured resonance: its decay products are not IF partners
  900  continue
       write(*,*) 'FKSPythiaLocalRecoil requires a Born process with two',
      $     ' initial-final quark lines, one colour flow and no other',
-     $     ' coloured particle: t-channel single-top production, or',
-     $     ' processes like vector-boson fusion generated with',
+     $     ' coloured particle, like vector-boson fusion generated with',
      $     ' color_exchange=singlet.'
       stop 1
       end

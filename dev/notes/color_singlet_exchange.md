@@ -180,12 +180,11 @@ codes outside the matrix elements.
 
 ## Local initial-final recoil for the Pythia8 matching
 
-Branch `initial_dipole_recoil` combines this feature with the local-recoil
-MC@NLO matching that was written for t-channel single top
-(`dev/notes/single_top_local_recoil.tex`, `FKSPythiaLocalRecoil=1` in
-`FKS_params.dat`). That matching assumes that every coloured Born parton sits
-on one initial-final quark line, so that an emission has one dipole and its
-recoil stays within it, as in Pythia8 with `SpaceShower:dipoleRecoil=on`.
+The MC@NLO matching to the Pythia8 dipole recoil (`FKSPythiaLocalRecoil=1` in
+`FKS_params.dat`, `dev/notes/initial_dipole_recoil.md`) assumes that every
+coloured Born parton sits on one initial-final quark line, so that an emission
+has one dipole and its recoil stays within it, as in Pythia8 with
+`SpaceShower:dipoleRecoil=on`.
 
 With `color_exchange=singlet` this is the structure of every partonic channel
 of vector-boson fusion and scattering:
@@ -201,23 +200,23 @@ of vector-boson fusion and scattering:
   `u u2 > h u u2 g` have the histories (6,1) and (6,4) and those of
   `... g2` have (6,2) and (6,5).
 
-The maps and the counterterm were already written for a general pair of an
-incoming quark and its outgoing partner, with all other momenta untouched.
-The only place tied to single top was the selector
-`mc_select_pythia_pair` (`mc_native_runtime.f`). It now accepts a Born with
+The maps and the counterterm act on an incoming quark and its outgoing
+partner and leave all other momenta untouched. The selector
+`mc_select_pythia_pair` (`mc_native_runtime.f`) accepts a Born with
 
 - two massless incoming quarks, hadron beams, QCD corrections only;
 - one colour flow, in which each incoming quark has its own outgoing partner;
-- exactly two coloured final-state particles, the partners: massless quarks, or
-  a massive top (the kernels are those of a massless line and of the top line);
+- exactly two coloured final-state particles, the partners: quarks, massless
+  or massive (a top in t-channel single top, two in top-pair production
+  through W exchange);
 - any number of colour singlets;
-- no coloured massive s-channel propagator (a decaying top: the partner would
-  be a decay product, and the shower sees the top).
+- no coloured massive s-channel propagator (a decaying heavy quark: the
+  partner would be a decay product, and the shower sees the resonance).
 
 and stops with a message otherwise. At shower time, events whose NLO part has
 a decay into coloured particles are refused as well (`mcatnlo_shower.py`).
 
-`get_color.f` now also lists the original PDG codes of copied particles: the
+`get_color.f` also lists the original PDG codes of copied particles: the
 propagator tables hold those codes, and a process in which a flavour only
 occurs as a copy would otherwise stop with "No color given for pdg".
 
@@ -227,10 +226,9 @@ processes; for `u u > h u u QCD=0 color_exchange=singlet [QCD]` with
 the six FKS configurations) and `check_poles` pass, and a 100-event run
 without shower goes through, with events that only carry Standard Model codes,
 two separate colour lines and `pythia8_local_recoil = T` in the matching
-block; the single-top process `u b > t d $$ w+ w- [QCD]` passes the same
-three tests after the merge with main. Not done: any run with Pythia8 (it is
-not installed on the machine used), any comparison of distributions, and any
-cross section beyond that smoke run.
+block. Not done: any run with Pythia8 (it is not installed on the machine
+used), any comparison of distributions, and any cross section beyond that
+smoke run.
 
 ## Limitations and possible follow-ups
 

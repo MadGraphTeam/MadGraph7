@@ -202,6 +202,28 @@ class TestPythiaLocalMatching(unittest.TestCase):
                     self.assertLessEqual(two/one, 1+1e-12)
                     self.assertAlmostEqual(two/one, ratio, delta=2e-10)
 
+    def test_soft_patch_needs_a_top_as_massive_partner(self):
+        # The patched shower corrects an outgoing top quark only, so the
+        # counterterm must not apply the factor to another massive partner.
+        _, _, p = self.run_map(1, 3)
+        data = "1 3 3 1 173.0 .12 .20\n" + "".join(
+            " ".join(format(x, ".17g") for x in q) + "\n" for q in p)
+        for flavour, accepted in (("6", True), ("-6", True), ("5", False)):
+            with self.subTest(flavour=flavour):
+                result = subprocess.run(
+                    [str(self.kernel_executable), "density", "2patch", "0", flavour],
+                    input=data, capture_output=True, text=True)
+                if accepted:
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("to be a top quark", result.stdout)
+        # Without the soft patch any massive partner is fine.
+        result = subprocess.run(
+            [str(self.kernel_executable), "density", "patch", "0", "5"],
+            input=data, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_soft_patch_preserves_massless_line_and_conversion(self):
         _, _, p = self.run_map(1, 4)
         one = self.run_kernel(p, 1, 4, 4, patched=True)
