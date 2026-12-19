@@ -6641,13 +6641,13 @@ class RunCardNLO(RunCard):
                                'is at or above deltar_pt0.')
         self.add_param('deltar_lattice', False,
                        comment='MC@NLO-Delta-r mode 3: at MINT steps 1 and 2 take '
-                               'the 32 radiation folds (xi, y, phi) at fixed Born as '
-                               'a shifted rank-one lattice with generator (1, 7, 9), '
-                               'which visits all 32 grid intervals of each radiation '
-                               'variable, instead of the Cartesian 4 x 4 x 2 folds. '
-                               'Requires folding = 4, 4, 2 (MCSFoldCopies = 1 and '
-                               '32 grid intervals are checked by MINT). False keeps '
-                               'the Cartesian folds.')
+                               'the radiation folds (xi, y, phi) at fixed Born as '
+                               'a shifted rank-one lattice. Folding 4,4,2 uses 32 '
+                               'sites with generator (1,7,9). The nested extensions '
+                               '4,4,4, 8,4,4 and 8,8,4 give 64, 128 and 256 sites. '
+                               'Each coordinate visits every MINT cell equally often. '
+                               'Requires MCSFoldCopies = 1 and 32 grid intervals. '
+                               'False keeps the Cartesian folds.')
         self.add_param('deltar_label_average', False,
                        comment='MC@NLO-Delta-r mode 3: average the event weights '
                                'analytically over independent fair assignments of '
@@ -7064,8 +7064,8 @@ class RunCardNLO(RunCard):
     # (deltar_sudakov_remnant); deltar_fsr_ptmin is defined with the
     # shower mass-corrected pTorig of the virtuality ordering
     # (deltar_ordering = 1 or 2). Only a restored ISR weight can
-    # be shaped. The radiation lattice is defined for the 4 x 4 x 2 folds
-    # only. The label average is defined for the bounded positive screen
+    # be shaped. The shifted lattice needs a supported radiation tuple.
+    # The label average is defined for the bounded positive screen
     # with the survival on the explicit real complement and without the
     # ordered debit. The ISR integration control acts on the unbounded
     # anchored kernel without sharing, with the covered angular range and
@@ -7073,11 +7073,12 @@ class RunCardNLO(RunCard):
     # turn needs deltar_isr_restore). Modes 0, 1 and 2 ignore these
     # dependencies.
     # A setting may appear in several entries; all are required.
+    DELTAR_LATTICE_FOLDS = ([4, 4, 2], [4, 4, 4], [8, 4, 4], [8, 8, 4])
     DELTAR_MODE3_NEEDS = (('deltar_ordered', False,
                            'deltar_sudakov_remnant', (True,)),
                           ('deltar_fsr_ptmin', 0.0, 'deltar_ordering', (1, 2)),
                           ('deltar_isr_shape', 0, 'deltar_isr_restore', (True,)),
-                          ('deltar_lattice', False, 'folding', ([4, 4, 2],)),
+                          ('deltar_lattice', False, 'folding', DELTAR_LATTICE_FOLDS),
                           ('deltar_label_average', False, 'deltar_screen', (1,)),
                           ('deltar_label_average', False,
                            'deltar_sudakov_remnant', (True,)),
@@ -7132,8 +7133,11 @@ class RunCardNLO(RunCard):
                         dynamical_scale_choice=[-1], shower_scale_factor=1.,
                         vector_size=1, nlo_gen_vector_size=1,
                         ebeam1=6500., ebeam2=6500., event_norm='average',
-                        pdlabel='nn23nlo',
-                        folding=[4, 4, 2] if mode == 3 else [2, 2, 1])
+                        pdlabel='nn23nlo')
+        if mode == 0:
+            required['folding'] = [2, 2, 1]
+        elif self['folding'] not in self.DELTAR_LATTICE_FOLDS:
+            raise InvalidRunCard('fxfx_delta mode 3 requires a supported lattice folding')
         if not 0 < self['ptj'] <= 10:
             raise InvalidRunCard("fxfx_delta requires 0 < ptj <= 10 GeV")
         if mode == 3:
@@ -7325,11 +7329,11 @@ class RunCardNLO(RunCard):
         for now, with born_spreading. deltar_ordered and a positive
         deltar_fsr_ptmin need deltar_sudakov_remnant and deltar_ordering =
         1 or 2 respectively. A nonzero deltar_isr_shape requires
-        deltar_isr_restore, deltar_lattice folding = 4, 4, 2, and
-        deltar_label_average deltar_screen = 1, deltar_sudakov_remnant =
-        True and deltar_ordered = False, and a nonzero deltar_isr_control
-        deltar_kernel = 2, deltar_shared = 0, deltar_isr_cover = True and
-        deltar_isr_shape = 2 (DELTAR_MODE3_NEEDS)."""
+        deltar_isr_restore. The lattice needs one of DELTAR_LATTICE_FOLDS.
+        Label averaging requires deltar_screen = 1, deltar_sudakov_remnant
+        = True and deltar_ordered = False. A nonzero deltar_isr_control
+        requires deltar_kernel = 2, deltar_shared = 0, deltar_isr_cover =
+        True and deltar_isr_shape = 2 (DELTAR_MODE3_NEEDS)."""
         changed = [name for name, inactive in self.DELTAR_FORWARD_SETTINGS
                    if self[name] != inactive]
         if changed:
@@ -7353,6 +7357,10 @@ class RunCardNLO(RunCard):
                     'MC@NLO-Delta-r (deltar_mode = 3): %s = %s needs '
                     '%s = %s. Reset %s to %s otherwise.'
                     % (name, self[name], needed, value, name, inactive))
+        if self['folding'] == [8, 8, 8]:
+            raise InvalidRunCard(
+                'MC@NLO-Delta-r (deltar_mode = 3): folding = 8 8 8 leaves '
+                'no space for the two radiation lists. Reduce the folding.')
         if self['deltar_evolution']:
             if not self['deltar_running'] or not self['deltar_ordering']:
                 raise InvalidRunCard("deltar_evolution needs deltar_running = True "

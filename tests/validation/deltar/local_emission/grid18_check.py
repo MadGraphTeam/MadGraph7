@@ -98,8 +98,8 @@ def expected_marker(card, folds, kl_sum=False):
 
 
 def lattice_other_folds(folds):
-    """Folds other than the lattice's (4 4 2), close to the request's."""
-    return folds if folds != g.LATTICE_FOLDS else (2, 4, 2)
+    """Folds unsupported by the lattice, close to the request's."""
+    return folds if folds not in g.LATTICE_RULES else (2, 4, 2)
 
 
 def cases(grid, request, mode):
@@ -180,8 +180,7 @@ def cases(grid, request, mode):
                ('fsr_ptmin without evolution ordering', row(saved[:24] + [0] + saved[25:28] + g.words(1.0) + saved[30:]),
                 request, g.INVALID),
                ('lattice 2', row(saved[:36] + [2] + saved[37:]), request, g.INVALID),
-               # Folds 4 4 2 are the lattice's own; a lattice row with any
-               # other folds is invalid.
+               # A lattice row with an unsupported folding is invalid.
                ('lattice without its folds', row(g.encode({**g.decode(saved), 'lattice': True,
                      'folds': lattice_other_folds(folds)})), request, g.INVALID),
                ('label_average 2', row(saved[:37] + [2] + saved[38:]), request, g.INVALID),

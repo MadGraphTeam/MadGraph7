@@ -4,16 +4,16 @@
 ! Only the radiation coordinates change. MINT's draw and grid stay put.
       module deltar_local
       use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
-      use mint_module, only: max_fold,ndim,ifold,imode,first_norms
+      use mint_module, only: max_fold,max_mint_folds,ndim,ifold,imode,first_norms
       use deltar_first, only: proposal,split_real,combine_first,resolution,survival_above,
      $     ordered_debit,shower_ptorig,continuation_pt,restoration_profile
       use deltar_label, only: label_average
       implicit none
       private
       public local_setup,local_reset,local_site,local_born,local_draw,local_combine,
-     $       enabled,naux,nfold,sites,local_emitter
+     $       enabled,naux,nfold,sites,local_emitter,site_limit
       logical :: enabled=.false.
-      integer :: naux=0,nfold=0,ends(0:2)
+      integer :: naux=0,nfold=0,ends(0:2),site_limit=max_mint_folds
       double precision :: volume(max_fold),sites(3,max_fold)
       double precision :: deposit,hard
       integer :: local_emitter(max_fold)
@@ -81,6 +81,19 @@
       if (rc.ne.0) error stop 'DeltaR: invalid shower PDF'
       end function
 
+! Keep the original total limit for Cartesian folding and the 32-site
+! lattice. A larger lattice gets 512 additional slots for both lists
+! together. Exceeding the space still stops the draw in proposal%draw.
+      subroutine reserve_sites(nx,lattice,limit)
+      integer,intent(in) :: nx
+      logical,intent(in) :: lattice
+      integer,intent(out) :: limit
+      if (nx.lt.1.or.nx.ge.max_mint_folds) error stop 'DeltaR mode 3 needs space for radiation proposals'
+      limit=max_mint_folds
+      if (lattice.and.nx.gt.32) limit=limit+nx
+      if (limit.gt.max_fold) error stop 'DeltaR mode 3: lattice exceeds site storage'
+      end subroutine reserve_sites
+
       subroutine local_setup(capacity,split)
       use fks_radiation_maps, only: set_isr_resolution
       use FKSParams,only: MCExplicitKLSum,FKSExplicitSum,MCVirtualInS,
@@ -131,7 +144,7 @@
       call set_isr_resolution(merge(deltar_qcut,0d0,enabled.and.deltar_isr_cover))
       if (.not.allocated(law)) allocate(law(nexternal-1))
       naux=product(ifold(1:ndim))
-      if (naux.ge.max_fold) error stop 'DeltaR mode 3 needs space for radiation proposals'
+      call reserve_sites(naux,enabled.and.deltar_lattice,site_limit)
       write(*,*) 'MG7_DR3 qcut ratio density running:',
      $           deltar_qcut,deltar_ratio,deltar_density,deltar_running
       write(*,*) 'MG7_DR3 kernel sudakov_remnant run_hard:',
@@ -278,7 +291,7 @@
       do l=1,2
          do leg=1,size(law)
             if (law(leg)%coefficient.le.0d0) cycle
-            call law(leg)%draw(ran2,sites(:,nfold+1:),n)
+            call law(leg)%draw(ran2,sites(:,nfold+1:site_limit),n)
             local_emitter(nfold+1:nfold+n)=leg
             nfold=nfold+n
          enddo

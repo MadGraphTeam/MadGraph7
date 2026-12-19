@@ -15,7 +15,8 @@ Earlier schemas require it off. Schema 10 added deltar_label_average, the analyt
 weights over fair assignments of the pooled sites to the two lists (word 38;
 needs screen 1, the remnant and no ordered debit, any folds, lattice, sharing
 and ISR restoration). Schema 9 added deltar_lattice, the shifted rank-one
-lattice of the 32 radiation folds, valid with folds 4 4 2 only (lattice
+lattice of the 32 radiation folds. Schema 11 also supports canonical
+64, 128 and 256 site extensions identified by the folding tuple (lattice
 section below: shifted coordinates, measure, legacy bits with the flag off
 and the guards, on the real get_random_x). Schema 8 added deltar_isr_shape for the restored ISR
 complement. Schema 7
@@ -115,7 +116,7 @@ def consistent(s):
     return ((not s['ordered'] or s['sudakov_remnant'])
             and (s['fsr_ptmin'] == 0 or s['ordering'] in (1, 2))
             and (not s.get('isr_shape') or s.get('isr_restore'))
-            and (not s.get('lattice') or s.get('folds') == g.LATTICE_FOLDS)
+            and (not s.get('lattice') or s.get('folds') in g.LATTICE_RULES)
             and (not s.get('label_average') or
                  (s['screen'] == 1 and s['sudakov_remnant'] and not s['ordered']))
             and (not s.get('isr_restore') or
@@ -268,14 +269,14 @@ def test_python_encoding_round_trip_is_exact():
     for n in itertools.product((False, True), (False, True), (0.0, FSR), g.ORDERINGS):
         s = {**g.SETTINGS, **dict(zip(('ordered', 'sudakov_remnant', 'fsr_ptmin', 'ordering'), n))}
         assert (g.problem(g.encode(s), current=True) == '') is consistent(s)
-    # The lattice is valid with folds 4 4 2 alone, and the last word.
+    # The flag and canonical tuple together specify the lattice.
     assert g.encode({**g.SETTINGS, **LATTICE})[36] == 1 and g.encode(g.SETTINGS)[36] == 0
     for folds in itertools.product((1, 2, 4, 8), repeat=3):
         for on in (False, True):
             s = {**g.SETTINGS, 'folds': folds, 'lattice': on}
             assert (g.problem(g.encode(s), current=True) == '') is consistent(s)
-            assert consistent(s) is (not on or folds == (4, 4, 2))
-    assert g.problem(g.encode({**g.SETTINGS, 'lattice': True})) == 'lattice requires folds 4 4 2'
+            assert consistent(s) is (not on or folds in g.LATTICE_RULES)
+    assert g.problem(g.encode({**g.SETTINGS, 'lattice': True})) == 'lattice requires folds 4 4 2, 4 4 4, 8 4 4, 8 8 4'
     assert g.problem(g.encode({**g.SETTINGS, **LATTICE, 'copies': 2})) == \
         'deltar_mode=3 requires copies=1'
     # The label average is the last word and needs screen 1, the remnant and
@@ -1547,7 +1548,7 @@ def test_card_parser_reads_every_setting():
     ("    if (saved.and.any(values/=saved_values)) then\n       write(*,*) 'ERROR: deltar_mode=3",
      "    if (saved.and.any(values(1:36)/=saved_values(1:36))) then\n       write(*,*) 'ERROR: deltar_mode=3"),
     ('any(values(37:38)<0).or.any(values(37:38)>1)', 'values(38)<0.or.values(38)>1'),
-    ("    elseif (values(37)==1.and.any(values(13:15)/=deltar_lattice_folds)) then\n       problem='deltar_lattice requires folding 4 4 2'\n", ''),
+    ("    elseif (values(37)==1.and.deltar_lattice_rule(values(13:15))==0) then\n       problem='deltar_lattice requires folding 4 4 2, 4 4 4, 8 4 4 or 8 8 4'\n", ''),
     ('    if (version/=deltar3_schema_version) then\n',
      '    if (version/=deltar3_schema_version.and.version/=8) then\n'),
     ('    values(38)=merge(1,0,deltar_label_average)\n', '    values(38)=0\n'),
@@ -1737,6 +1738,156 @@ def test_lattice_shifts_the_whole_grid_coordinate(sampler, kind, imode):
             assert sorted(f['icell'][kdim] for f in folds) == list(range(1, lat.POINTS + 1))
 
 
+NESTED_RULES = {(4, 4, 2): (1, 7, 9), (4, 4, 4): (1, 39, 9),
+                (8, 4, 4): (1, 39, 9), (8, 8, 4): (1, 167, 137)}
+
+
+@pytest.mark.parametrize('kind', ['power', 'uniform'])
+@pytest.mark.parametrize('imode', [1, 2])
+def test_nested_lattice_points_and_measure(sampler, kind, imode):
+    """Independently translate exact fractions on a torus, then apply the
+    grid map. Use the mixed-radix index, not the fold traversal ordinal."""
+    from fractions import Fraction
+
+    grid = lat.grids(kind)
+    previous = None
+    for factors, generator in NESTED_RULES.items():
+        n = math.prod(factors)
+        if previous:
+            assert tuple(g % (n // 2) for g in generator) == previous
+        previous = generator
+        ifold = (1,) * (lat.NDIM - 3) + factors
+        draws = by_draw(lat.parse(lat.run_sampler(sampler, imode=imode, folds=factors,
+                                                  draws=10, seed=482717, grid=grid)))
+        assert len(draws) == 10
+        for folds in draws:
+            assert len(folds) == n
+            base = folds[0]
+            assert all(f['ncell'] == base['ncell'] and f['rand'] == base['rand'] for f in folds)
+            positions = [set() for _ in factors]
+            for ordinal, f in enumerate(folds):
+                k1, k2, k3 = (k - 1 for k in f['kfold'][-3:])
+                assert ordinal == k3 + factors[2] * (k2 + factors[1] * k1)
+                j = k1 + factors[0] * (k2 + factors[1] * k3)
+                jac = 1.
+                for d, nf in enumerate(ifold):
+                    t = Fraction(base['ncell'][d] - 1 + base['rand'][d]) * nf
+                    axis = d - (lat.NDIM - 3)
+                    if axis >= 0:
+                        t = (t + Fraction(j * generator[axis] * lat.POINTS, n)) % lat.POINTS
+                        positions[axis].add(t)
+                    cell = int(t) + 1
+                    assert f['icell'][d] == cell
+                    a, b = grid[d][cell - 1:cell + 1]
+                    # Born variables keep the raw offset even when adding the
+                    # cell index would lose low bits. A fractional phase that
+                    # crosses a radiation cell boundary can round once above 1.
+                    phase = float(t % 1) if axis >= 0 else base['rand'][d]
+                    expected = a + phase * (b - a)
+                    if axis < 0 or n == lat.POINTS:
+                        assert f['x'][d] == expected
+                    else:
+                        assert abs(f['x'][d] - expected) <= math.ulp(expected) + math.ulp(b - a)
+                    jac = jac * (b - a) * (lat.POINTS // nf)
+                assert f['vol'] == jac
+            assert all(len(s) == n for s in positions)
+            for d in RADIATION:
+                cells = sorted(f['icell'][d] for f in folds)
+                assert cells == sorted(list(range(1, lat.POINTS + 1)) * (n // lat.POINTS))
+
+
+def test_lattice_grids_keep_the_rule_and_refuse_cross_use(harness, tmp_path):
+    """Word 37 and words 13:15 are enough to separate all eight settings."""
+    choices = [dict(g.SETTINGS, lattice=on, folds=f, kl_sum=True)
+               for f, on in itertools.product(NESTED_RULES, (False, True))]
+    grids = [written(harness, tmp_path / f'w{i}', settings=c) for i, c in enumerate(choices)]
+    for i, text in enumerate(grids):
+        assert g.read_marker(text) == g.encode(choices[i])
+        for j, c in enumerate(choices):
+            result = read(harness, tmp_path / f'r{i}_{j}', text, settings=c)
+            assert accepted(result) if i == j else rejected_with(result, g.DIFFERENT)
+
+
+def test_original_lattice_is_bitwise_unchanged(sampler, tmp_path):
+    previous = lat.committed_source('ac4e94e84a29107bd05ba76a839d9b67c0afbdba')
+    if previous is None:
+        pytest.skip('original 32-site sampler unavailable in this checkout')
+    reference = lat.build_sampler(tmp_path / 'native32', previous)
+    for kind, step in itertools.product(('power', 'uniform'), (1, 2)):
+        params = dict(grid=lat.grids(kind), imode=step, draws=128, seed=912843)
+        a = lat.run_sampler(reference, **params)
+        b = lat.run_sampler(sampler, **params)
+        assert a.returncode == b.returncode == 0
+        assert a.stdout == b.stdout
+        assert len(lat.parse(b)) == 128 * lat.POINTS
+
+
+def test_nested_lattice_list_capacity(tmp_path):
+    """Fill both Poisson lists up to the true storage limit, then exceed it.
+
+    With L=2 and log(U)=-1 each call to the real proposal%draw returns
+    floor(coefficient) sites. Keep the first X slots as sentinels.
+    """
+    local = g.MINT.with_name('deltar_local.f').read_text()
+    params = '\n'.join(line for line in g.MINT.read_text().splitlines()
+                       if re.match(r'  integer, parameter, public :: max_(mint_)?folds?=', line))
+    reserve = local[local.index('      subroutine reserve_sites('):
+                    local.index('      end subroutine reserve_sites')] + '      end subroutine'
+    draw = local.index('      subroutine local_draw()')
+    source = tmp_path / 'fill.f90'
+    source.write_text(f'''module bounds
+{params}
+end module
+program fill
+  use bounds
+  use deltar_first, only: proposal
+  implicit none
+  type(proposal) :: law(1)
+  integer :: naux,nfold,ends(0:2),site_limit,local_emitter(max_fold),k
+  logical :: lattice
+  double precision :: sites(3,max_fold)
+  read(*,*) naux,lattice,k
+  call reserve_sites(naux,lattice,site_limit)
+  nfold=naux
+  sites=-1d0
+  local_emitter=0
+  law(1)%length=2d0
+  law(1)%coefficient=k+0.25d0
+  call local_draw()
+  if (any(ends(1:2)/=[k,2*k]).or.nfold/=naux+2*k) error stop 'wrong sizes'
+  if (any(sites(:,:naux)/=-1d0).or.any(sites(:,naux+1:nfold)<0d0)) error stop 'bad positions'
+  if (any(local_emitter(naux+1:nfold)/=1)) error stop 'missing emitter'
+  print *,site_limit,nfold
+contains
+{reserve}
+{local[draw:local.index('      end subroutine', draw)]}      end subroutine
+end program
+double precision function ran2()
+  ran2=exp(-1d0)
+end function
+''')
+    exe = tmp_path / 'fill'
+    try:
+        subprocess.run(['gfortran', '-fcheck=bounds', str(g.MINT.with_name('deltar_first.f90')),
+                        str(source), '-o', str(exe)], cwd=tmp_path, check=True)
+    except FileNotFoundError:
+        pytest.skip('gfortran not found (source env.sh)')
+
+    def run(nx, lattice, k):
+        return subprocess.run([str(exe)], input=f'{nx} {lattice} {k}\n', text=True,
+                              cwd=tmp_path, capture_output=True)
+
+    for nx, lattice, limit in [(32, 'T', 512), (64, 'T', 576), (128, 'T', 640),
+                               (256, 'T', 768), (256, 'F', 512)]:
+        k = (limit - nx) // 2
+        exact = run(nx, lattice, k)
+        assert exact.returncode == 0, exact.stderr
+        assert list(map(int, exact.stdout.split())) == [limit, limit]
+        overflow = run(nx, lattice, k + 1)
+        assert overflow.returncode and 'Poisson list exceeds available folds' in overflow.stderr
+    assert 'needs space for radiation proposals' in run(512, 'F', 1).stderr
+
+
 def test_lattice_generator_has_full_projections():
     """(1, 7, 9) is odd in every direction: each marginal is a permutation of
     the 32 cells (each two-dimensional projection has 32 distinct points too,
@@ -1811,11 +1962,12 @@ def test_lattice_off_is_the_legacy_sampler_bit_for_bit(sampler, legacy_sampler, 
 @pytest.mark.parametrize('bad', [dict(folds=(4, 2, 1)), dict(folds=(2, 4, 2)),
                                  dict(folds=(4, 4, 1)), dict(folds=(8, 4, 1)),
                                  dict(folds=(1, 1, 1)), dict(copies=2),
+                                 dict(folds=(8, 8, 8)), dict(folds=(4, 8, 4)),
                                  dict(nint=16), dict(nint=16, folds=(2, 4, 2))],
                          ids=lambda b: '-'.join(f'{k}{v}' for k, v in b.items()))
 @pytest.mark.parametrize('imode', [1, 2])
 def test_lattice_refuses_other_geometries(sampler, bad, imode):
-    """Steps 1 and 2 stop before the first point unless the folds are 4 4 2,
+    """Steps 1 and 2 stop before the first point unless the tuple is supported,
     MCSFoldCopies is 1 and the grids have 32 intervals. The same settings
     run with the lattice off, at step 0 and outside mode 3."""
     nint = bad.get('nint', lat.POINTS)

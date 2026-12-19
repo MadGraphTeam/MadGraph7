@@ -217,9 +217,9 @@ c range. Both require deltar_isr_restore and equal one at and above
 c deltar_pt0. Neither acts if the floor is at or above deltar_pt0.
       integer                   deltar_isr_shape
       common /c_deltar_isr_shape/ deltar_isr_shape
-c At MINT steps 1 and 2 take the 32 radiation folds (xi, y, phi) as
-c a shifted rank-one lattice instead of the 4 x 4 x 2 product.
-c Needs folding 4 4 2, MCSFoldCopies=1 and 32 grid intervals.
+c MINT steps 1 and 2, shifted lattice with 32 to 256 sites.
+c Folds 4 4 2, 4 4 4, 8 4 4 or 8 8 4 in (xi,y,phi).
+c Needs MCSFoldCopies=1 and 32 grid intervals.
       logical                   deltar_lattice
       common /c_deltar_lattice/ deltar_lattice
 c Average the event weights analytically over independent fair

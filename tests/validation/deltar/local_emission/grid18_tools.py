@@ -18,7 +18,7 @@ version 3 rows (written before deltar_shared, deltar_ordered and
 deltar_fsr_ptmin existed) stop at ordering. Version 4 stops at fsr_ptmin.
 Version 5 stops at isr_cover. Version 6 ends at born_scales. Version 7 ends
 at evolution and implies isr_shape=0. Version 8 ends at isr_shape and implies
-lattice=0 (the Cartesian radiation folds; lattice=1 needs folds 4 4 2).
+lattice=0 (the Cartesian radiation folds; lattice=1 requires one of LATTICE_RULES).
 Version 9 ends at lattice and implies label_average=0 (the drawn assignment
 of the pooled sites to the two lists; label_average=1 needs screen=1,
 sudakov_remnant=1 and ordered=0, and allows any folds, lattice, shared and
@@ -108,6 +108,7 @@ CONTROL_RULE = 'isr_control requires kernel=2, shared=0, isr_cover, isr_shape=2'
 # label_average (version 10) needs screen=1, sudakov_remnant and not ordered
 # and allows any folds.
 LATTICE_FOLDS = (4, 4, 2)
+LATTICE_RULES = (LATTICE_FOLDS, (4, 4, 4), (8, 4, 4), (8, 8, 4))
 
 # Stop messages of mint_module.f90 (substrings).
 MISSING = 'DeltaR mode 3 marker (IDE 18) missing from mint_grids'
@@ -311,8 +312,10 @@ def problem(values, current=False):
             return f'deltar_mode=3 requires {name}={required}'
     if min(values[12:15]) < 1:
         return 'fold count below 1'
-    if version >= 9 and s['lattice'] and s['folds'] != LATTICE_FOLDS:
-        return 'lattice requires folds 4 4 2'
+    if version >= 9 and s['lattice']:
+        supported = LATTICE_RULES if version >= 11 else (LATTICE_FOLDS,)
+        if s['folds'] not in supported:
+            return 'lattice requires folds ' + ', '.join(' '.join(map(str, t)) for t in supported)
     if version >= 10 and s['label_average'] and (
             s['screen'] != 1 or not s['sudakov_remnant'] or s['ordered']):
         return 'label_average requires screen=1, sudakov_remnant, not ordered'
@@ -590,8 +593,11 @@ def harness_source(mint=MINT):
     parameters = '\n'.join(re.findall(r'(?m)^  integer, parameter, \w+ :: (?:deltar_marker_len|deltar3_marker_len|deltar_lattice_\w+).*$',
                                       source))
     parameters = re.sub(r', (?:private|public) ::', ' ::', parameters)
+    procedures = PROCEDURES
+    if 'function deltar_lattice_rule(' in source:
+        procedures += ('deltar_lattice_rule',)
     return STUB % {'parameters': parameters,
-                   'procedures': '\n\n'.join(extract(source, p) for p in PROCEDURES)}
+                   'procedures': '\n\n'.join(extract(source, p) for p in procedures)}
 
 
 def build_harness(directory, mint=MINT):

@@ -4,7 +4,7 @@ c     This is the driver for the whole calculation
 c**************************************************************************
       use extra_weights
       use deltar_mint, only: deltar_check,deltar_report
-      use deltar_local, only: local_setup,local_enabled=>enabled
+      use deltar_local, only: local_setup,local_enabled=>enabled,local_limit=>site_limit
       use mc_batch_trace, only: mc_real_profile_open,mc_real_profile_close
       use mc_decision_ledger, only: decision_open,decision_close,
      $     decision_context,current_draw,stage_output,stage_setup
@@ -190,8 +190,8 @@ c Explicitly gate both the Delta control and mode 3, including step 0.
          if (imode.ge.1) then
             if (deltar_mode.eq.0.and.any([ixi_i,iy_ij,iphi_i].ne.[2,2,1]))
      $         error stop 'FxFx Delta: the control requires folding 2 2 1'
-            if (deltar_mode.eq.3.and.any([ixi_i,iy_ij,iphi_i].ne.[4,4,2]))
-     $         error stop 'FxFx Delta: mode 3 requires folding 4 4 2'
+            if (deltar_mode.eq.3.and.deltar_lattice_rule([ixi_i,iy_ij,iphi_i]).eq.0)
+     $         error stop 'FxFx Delta: mode 3 requires a supported shifted lattice'
          endif
          call check_fxfx_delta_settings()
       endif
@@ -301,7 +301,7 @@ c     Prepare the MINT folding
 ! folding measure already includes 1/K, for every S, H and loop term.
       if (MCSFoldCopies.gt.1.and.imode.ge.1) then
          ifold(ifold_energy)=ixi_i*MCSFoldCopies
-         if (product(int(ifold(1:ndim),int64)).gt.max_fold)
+         if (product(int(ifold(1:ndim),int64)).gt.max_mint_folds)
      $      error stop 'MCSFoldCopies exceeds maximum number of folds'
       endif
 
@@ -316,7 +316,7 @@ c     Prepare the MINT folding
       call deltar_check()
       if (deltar_mode.eq.3) call local_setup(native_mc_capacity,ini_fin_fks)
       call init_scale_module(nexternal,shower_scale_factor,fks_configs
-     $     ,merge(max_fold,product(ifold(1:ndim)),local_enabled))
+     $     ,merge(local_limit,product(ifold(1:ndim)),local_enabled))
       if(native_mc_capacity.gt.1)then
 c The cohort interleaves its lanes between real-emission waves. Give
 c each lane its own Born cache slots so a resumed lane finds its Born.

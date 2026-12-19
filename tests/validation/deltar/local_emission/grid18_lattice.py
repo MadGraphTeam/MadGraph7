@@ -13,7 +13,7 @@ The same driver builds around an older mint_module.f90 (for instance the
 committed one, without deltar_lattice), which ignores the lattice inputs.
 
 deltar_lattice (dev/notes/amcatnlo_deltar, validation/studies/best) replaces
-the 4 x 4 x 2 Cartesian folds of (xi, y, phi) at fixed Born by a shifted
+the default 4 x 4 x 2 Cartesian folds of (xi, y, phi) at fixed Born by a shifted
 rank-one lattice: with t = (ncell - 1 + rand) * ifold, uniform on [0, 32),
 fold j = (k_xi - 1) + 4 (k_y - 1) + 16 (k_phi - 1) visits the cell
 1 + mod(int(t) + g j, 32) at the offset t - int(t), g = (1, 7, 9).
@@ -34,7 +34,7 @@ NDIM = 5            # two Born variables, then xi, y and phi
 STOP = 'DeltaR lattice: unsupported folds, MCSFoldCopies or grid'
 
 PROCEDURES = ('get_random_x', 'nextlexi')
-OPTIONAL = ('deltar_lattice_on',)
+OPTIONAL = ('deltar_lattice_on', 'deltar_lattice_rule')
 
 STUB = '''module FKSParams
   implicit none
@@ -123,10 +123,10 @@ def sampler_source(source):
                            re.findall(r'(?m)^  integer, parameter, \w+ :: deltar_lattice_\w+.*$',
                                       source))
     names = PROCEDURES + tuple(n for n in OPTIONAL
-                               if re.search(rf'(?m)^  \w+ function {n}\(\)', source))
+                               if re.search(rf'(?m)^  (?:logical )?function {n}\(', source))
     procedures = []
     for name in names:
-        match = re.search(rf'(?ms)^  (?:logical function|subroutine) {name}\b.*?'
+        match = re.search(rf'(?ms)^  (?:(?:logical )?function|subroutine) {name}\b.*?'
                           rf'^  end (?:subroutine|function) {name}\s*$', source)
         if not match:
             raise ValueError(f'{name} not found in mint_module.f90')

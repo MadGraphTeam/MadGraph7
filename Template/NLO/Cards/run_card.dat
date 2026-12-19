@@ -224,10 +224,9 @@ $ion_pdf
                     ! require deltar_isr_restore True and equal one at and
                     ! above deltar_pt0. They have no effect if the Born
                     ! floor is at or above deltar_pt0.
- %(deltar_lattice)s = deltar_lattice ! mode 3 only. True takes the 32
-                    ! radiation folds as a shifted rank-one lattice, which
-                    ! visits all 32 grid intervals of each radiation
-                    ! variable. Needs folding 4, 4, 2.
+ %(deltar_lattice)s = deltar_lattice ! mode 3 only. Shifted rank-one lattice.
+                    ! folding 4,4,2 / 4,4,4 / 8,4,4 / 8,8,4 gives
+                    ! 32 / 64 / 128 / 256 nested radiation sites.
                     ! False keeps the Cartesian folds (default).
  %(deltar_label_average)s = deltar_label_average ! mode 3 only. True averages
                     ! the event weights analytically over independent fair

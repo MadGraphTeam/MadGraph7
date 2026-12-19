@@ -446,7 +446,7 @@ def test_lhe_keys_ignore_number_formatting(tmp_path):
 def test_lattice_grids_are_analysed(tmp_path):
     """deltar_lattice is a reference setting and part of the IDE 18 summary.
     Version 9 rows with and without the lattice and version 8 rows (which
-    imply it off) analyse; a lattice row without folds 4 4 2 is invalid."""
+    imply it off) analyse; a lattice row with an unsupported tuple is invalid."""
     from types import SimpleNamespace
     assert 'deltar_lattice' in signs.RUN_KEYS and 'deltar_lattice' in signs.EXPECTED_DIFFERENCES
     base = 'SUM 1.0 0.9 0 0 0\nQSM 0.1 0.1 0 0 0\n'
@@ -470,7 +470,7 @@ def test_lattice_grids_are_analysed(tmp_path):
         assert [c[1] for c in valid] == [state], checks
         assert shown in valid[0][2]
         if state == 'fail':
-            assert valid[0][3] == 'lattice requires folds 4 4 2'
+            assert valid[0][3] == 'lattice requires folds 4 4 2, 4 4 4, 8 4 4, 8 8 4'
 
 
 def test_label_average_grids_are_analysed(tmp_path):

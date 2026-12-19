@@ -129,7 +129,7 @@ V4_VALUES = {'deltar_shared': (0.0, 1e-9, 0.5, 1.0, 40.0),
 MODE3_NEEDS = {'deltar_ordered': (False, 'deltar_sudakov_remnant', (True,)),
                'deltar_fsr_ptmin': (0.0, 'deltar_ordering', (1, 2)),
                'deltar_isr_shape': (0, 'deltar_isr_restore', (True,)),
-               'deltar_lattice': (False, 'folding', ([4, 4, 2],))}
+               'deltar_lattice': (False, 'folding', ([4, 4, 2], [4, 4, 4], [8, 4, 4], [8, 8, 4]))}
 # deltar_label_average has several requirements (one DELTAR_MODE3_NEEDS
 # entry each), all needed together: (required setting, required value)
 LABEL_AVERAGE_NEEDS = (('deltar_screen', (1,)), ('deltar_sudakov_remnant', (True,)),
@@ -155,10 +155,11 @@ LABEL_AVERAGE_ODD = dict(MODE3, deltar_screen=1, deltar_sudakov_remnant=True,
                          deltar_ordered=False, deltar_project=False,
                          deltar_running=True, deltar_pdf=True,
                          deltar_isr_control=0, folding=[4, 4, 2])
-# the only folding of the radiation lattice, and others it refuses
+# The original lattice, its nested extensions and unsupported tuples.
 LATTICE_FOLDING = [4, 4, 2]
+LATTICE_RULES = (LATTICE_FOLDING, [4, 4, 4], [8, 4, 4], [8, 8, 4])
 OTHER_FOLDINGS = ([1, 1, 1], [4, 2, 1], [2, 4, 2], [4, 4, 1], [8, 4, 2],
-                  [2, 4, 4], [4, 4, 4], [8, 8, 8])
+                  [2, 4, 4], [4, 8, 4], [8, 8, 8])
 # substrings that the banner readers of the Fortran code react to
 BANNER_KEYS = ('mcatnlo_delta', 'MCatNLO_DELTA', 'parton_shower',
                'event_norm', '= nevents', '</header>', 'montecarlomasses',
@@ -240,7 +241,7 @@ class ProcCharac(dict):
 class TestDeltarRunCard(unittest.TestCase):
 
     def test_fxfx_delta_opt_in(self):
-        for mode in (0, 3):
+        for mode, folds in [(0, [2, 2, 1])] + [(3, f) for f in LATTICE_RULES]:
             c = bannermod.RunCardNLO()
             self.assertFalse(c['fxfx_delta'])
             opts = dict(ickkw=3, fxfx_delta=True, mcatnlo_delta=True, deltar_mode=mode,
@@ -248,7 +249,7 @@ class TestDeltarRunCard(unittest.TestCase):
                         ebeam1=6500., ebeam2=6500., parton_shower='PYTHIA8',
                         vector_size=1, nlo_gen_vector_size=1, systematics_program='none',
                         reweight_scale=[False], reweight_pdf=[False], store_rwgt_info=False,
-                        folding=[4, 4, 2] if mode else [2, 2, 1])
+                        folding=folds)
             if mode:
                 opts.update(deltar_ratio=1.5, deltar_kernel=2, deltar_screen=1,
                             deltar_qcut=1., deltar_pt0=2., deltar_dipoles=False,
@@ -266,6 +267,7 @@ class TestDeltarRunCard(unittest.TestCase):
             c.write(text)
             restored = bannermod.RunCardNLO(text.getvalue(), consistency=False)
             self.assertTrue(restored['fxfx_delta'])
+            self.assertEqual(restored['folding'], folds)
             restored.check_validity()
             with self.assertRaises(bannermod.InvalidRunCard):
                 restored.check_deltar_run('NLO', ProcCharac())
@@ -1560,8 +1562,22 @@ class TestDeltarRunCard(unittest.TestCase):
                 parsed.check_validity()
                 parsed.check_deltar_run('aMC@NLO', ProcCharac())
 
+    def test_lattice_rule_roundtrip(self):
+        self.assertEqual(bannermod.RunCardNLO.DELTAR_LATTICE_FOLDS, LATTICE_RULES)
+        for folds in LATTICE_RULES:
+            with self.subTest(folds=folds):
+                card = mode3_card(deltar_lattice=True, folding=folds)
+                card.check_validity()
+                card.check_deltar_run('aMC@NLO', ProcCharac())
+                text = io.StringIO()
+                card.write(text)
+                again = bannermod.RunCardNLO(text.getvalue(), consistency=False)
+                again.check_validity()
+                self.assertTrue(again['deltar_lattice'])
+                self.assertEqual(again['folding'], folds)
+
     def test_lattice_needs_its_folding(self):
-        """In mode 3, deltar_lattice = True needs folding = 4, 4, 2: any other
+        """In mode 3, deltar_lattice needs a supported rule. Any other
         folding is refused by check_validity and at run time, naming both.
         The lattice keeps every other requirement of mode 3, and modes 0, 1
         and 2 ignore it (1 and 2 with a warning naming it)."""
@@ -1575,7 +1591,13 @@ class TestDeltarRunCard(unittest.TestCase):
                 with self.assertRaisesRegex(bannermod.InvalidRunCard, 'folding'):
                     card.check_deltar_run('aMC@NLO', ProcCharac())
                 card['deltar_lattice'] = False
-                card.check_validity()
+                if folding == [8, 8, 8]:
+                    for check in (card.check_validity, lambda: card.check_deltar_run('noshower')):
+                        with self.assertRaisesRegex(bannermod.InvalidRunCard,
+                                                    r'folding = 8 8 8.*radiation lists'):
+                            check()
+                else:
+                    card.check_validity()
                 for mode in (0, 1, 2):
                     card = enabled_card(mode)
                     card.update(deltar_lattice=True, folding=folding)
@@ -1683,9 +1705,9 @@ class TestDeltarRunCard(unittest.TestCase):
                     self.assertIn('deltar_label_average', '\n'.join(logs.output))
         # any folding (with or without the lattice), sharing and restoration
         for folding, lattice, shared, restore in itertools.product(
-                (LATTICE_FOLDING,) + OTHER_FOLDINGS, (False, True), (0.0, 0.75),
+                LATTICE_RULES + OTHER_FOLDINGS, (False, True), (0.0, 0.75),
                 (False, True)):
-            if lattice and folding != LATTICE_FOLDING:
+            if folding == [8, 8, 8] or (lattice and folding not in LATTICE_RULES):
                 continue
             setting = dict(deltar_label_average=True, folding=folding,
                            deltar_lattice=lattice, deltar_shared=shared,

@@ -80,7 +80,11 @@ module mint_module
   integer, parameter, private :: min_inter=4      ! minimal number of intervals
   integer, parameter, private :: min_it0=4        ! minimal number of iterations in the mint step 0 phase
   integer, parameter, private :: min_it1=5        ! minimal number of iterations in the mint step 1 phase
-  integer, parameter, public :: max_fold=512     ! 8*8*8 is max folding for the three variables
+  ! The ordinary MINT bound remains 8^3. In local mode the same storage
+  ! holds X and the two Poisson lists. Reserve a full list budget even
+  ! for the largest nested X. See reserve_sites in deltar_local.f.
+  integer, parameter, public :: max_mint_folds=512
+  integer, parameter, public :: max_fold=max_mint_folds+256
   integer, parameter, private :: max_points=100000! maximum number of points to trow per iteration if not enough non-zero points can be found.
   integer, parameter, public  :: maxchannels=20 ! set as least as large as in amcatnlo_run_interface
   integer, parameter, public :: born_spread_nxi=40,born_spread_ny=40
@@ -292,7 +296,7 @@ module mint_module
        &,print_gen_counters,deltar_grid_marker,check_deltar_grid_marker &
        &,print_deltar_marker,deltar3_grid_marker,deltar3_marker_problem &
        &,require_valid_deltar3_settings,read_deltar3_grid_marker &
-       &,check_deltar3_grid_marker,print_deltar3_marker,deltar_lattice_on
+       &,check_deltar3_grid_marker,print_deltar3_marker,deltar_lattice_on,deltar_lattice_rule
   ! IDE 16 marker: strength, cap and qfactor as two 32-bit words each
   ! (exact, integer-only for the split-grid combiner), then trials,
   ! damping, guard and profile.
@@ -314,17 +318,14 @@ module mint_module
   ! (39) deltar_isr_control. Version 11 also allows MCExplicitKLSum=.true.
   ! (word 11, compared like every other word).
   integer, parameter, public :: deltar3_marker_len=39, deltar3_schema_version=11
-  ! deltar_lattice: at MINT steps 1 and 2 of deltar_mode=3, the 32 folds
-  ! of the radiation variables (xi, y, phi) at fixed Born form a shifted
-  ! rank-one lattice instead of the Cartesian 4 x 4 x 2 product. Fold j
-  ! (0 to 31) adds j*generator/32 modulo one to the uniform coordinate
-  ! that the base cell and offset define on the whole grid, so that every
-  ! fold sees one of the 32 intervals in each direction. Defined for these
-  ! folds, MCSFoldCopies=1 and 32 grid intervals only.
-  integer, parameter, private :: deltar_lattice_points=32
-  integer, parameter, private :: deltar_lattice_folds(3)=[4,4,2]
-  integer, parameter, private :: deltar_lattice_stride(3)=[1,4,16]
-  integer, parameter, private :: deltar_lattice_generator(3)=[1,7,9]
+  ! The mode-3 lattice is identified by the folding tuple and the flag
+  ! (IDE 18 words 13:15 and 37). Keep the original 32-point rule. Each
+  ! successive column doubles N and reduces to its predecessor modulo
+  ! N/2. At the same base shift the even indices reproduce that orbit.
+  ! Each coordinate traverses every one of the 32 MINT cells N/32 times.
+  integer, parameter, private :: deltar_lattice_cells=32
+  integer, parameter, private :: deltar_lattice_folds(3,4)=reshape([4,4,2, 4,4,4, 8,4,4, 8,8,4],[3,4])
+  integer, parameter, private :: deltar_lattice_generator(3,4)=reshape([1,7,9, 1,39,9, 1,39,9, 1,167,137],[3,4])
 contains
 
   subroutine read_mc_job_header(unit,mode,capacity,label,events)
@@ -511,7 +512,7 @@ contains
     point%surrogate=surrogate_point()
     if (born_spread_active) then
        count=product(ifold(:ndim))
-       if (count<1.or.count>max_fold) error stop 'Invalid fold count collecting native draw'
+       if (count<1.or.count>max_mint_folds) error stop 'Invalid fold count collecting native draw'
        if (allocated(point%spread_by_fold)) then
           if (size(point%spread_by_fold,2)/=count) deallocate(point%spread_by_fold)
        endif
@@ -2223,6 +2224,7 @@ contains
   subroutine get_random_x(x,vol,kfold)
     implicit none
     integer :: kdim,k_ord_virt,nintcurr,jlattice
+    integer :: rule,npts,repeats,delta,stride(3)
     integer, dimension(ndimmax) :: kfold
     double precision :: vol,dx,u,t
     double precision, dimension(ndimmax) :: x
@@ -2245,20 +2247,30 @@ contains
     vol=1d0/vol_chan * wgt_mult
     lattice=deltar_lattice_on()
     jlattice=0
-    if (lattice) jlattice=dot_product(kfold(ndim-2:ndim)-1,deltar_lattice_stride)
+    if (lattice) then
+       rule=deltar_lattice_rule(ifold(ndim-2:ndim))
+       npts=product(ifold(ndim-2:ndim))
+       repeats=npts/deltar_lattice_cells
+       stride=[1,ifold(ndim-2),ifold(ndim-2)*ifold(ndim-1)]
+       jlattice=dot_product(kfold(ndim-2:ndim)-1,stride)
+    endif
 ! convert 'flat x' ('rand') to 'vegas x' ('x') and include jacobian ('vol')
     do kdim=1,ndim
        nintcurr=nint_used/ifold(kdim)
        if (lattice.and.kdim>ndim-3) then
-! deltar_lattice: the base cell ncell (still the argument of the
-! upper-bounding envelope) and offset give t, uniform on [0,32). Fold
-! jlattice shifts it by generator*jlattice cells modulo 32 and keeps the
-! offset within the cell. The Jacobian below uses the width of the cell
-! visited; with 32 folds it carries the usual 1/32.
+! Keep the original MINT envelope indexed by ncell. Translate the flat
+! coordinate by j*g/N on the unit torus before applying the VEGAS map.
+! Split the translation into whole cells and a dyadic phase so that the
+! 32-point case keeps its original arithmetic. The Jacobian below uses
+! the cell actually visited and the full product of 1/ifold is 1/N.
           t=(ncell(kdim)-1+rand(kdim))*ifold(kdim)
-          icell(kdim)=1+modulo(int(t)+deltar_lattice_generator(kdim+3-ndim)*jlattice, &
-               deltar_lattice_points)
-          u=t-int(t)
+          delta=modulo(deltar_lattice_generator(kdim+3-ndim,rule)*jlattice,npts)
+          icell(kdim)=1+modulo(int(t)+delta/repeats,deltar_lattice_cells)
+          u=(t-int(t))+dble(mod(delta,repeats))/repeats
+          if (u>=1d0) then
+             icell(kdim)=1+mod(icell(kdim),deltar_lattice_cells)
+             u=u-1d0
+          endif
        else
           icell(kdim)=ncell(kdim)+(kfold(kdim)-1)*nintcurr
           u=rand(kdim)
@@ -2279,12 +2291,19 @@ contains
     enddo
   end subroutine get_random_x
 
+  function deltar_lattice_rule(folds) result(rule)
+    implicit none
+    integer, intent(in) :: folds(3)
+    integer :: rule
+    do rule=1,size(deltar_lattice_folds,2)
+       if (all(folds==deltar_lattice_folds(:,rule))) return
+    enddo
+    rule=0
+  end function deltar_lattice_rule
+
   logical function deltar_lattice_on()
-! True when deltar_lattice replaces the Cartesian radiation folds: MINT
-! steps 1 and 2 (imode>=1) of a deltar_mode=3 NLO+PS run. Step 0 and every
-! other mode keep the ordinary folds. Stops unless the folds are 4 4 2
-! for (xi, y, phi) and 1 elsewhere, MCSFoldCopies=1 and the grids have 32
-! intervals.
+! Apply only in MINT steps 1 and 2 of mode 3. Step 0, fixed order and
+! other modes retain ordinary folding. Only radiation variables fold.
     implicit none
     integer :: deltar_mode
     logical :: deltar_lattice
@@ -2293,10 +2312,10 @@ contains
     deltar_lattice_on=deltar_mode==3.and.deltar_lattice.and.imode>=1.and..not.fixed_order
     if (.not.deltar_lattice_on) return
     if (ndim<3) error stop 'DeltaR lattice: needs the three radiation variables'
-    if (MCSFoldCopies/=1.or.nint_used/=deltar_lattice_points.or.even_rn.or. &
-         any(ifold(ndim-2:ndim)/=deltar_lattice_folds).or.any(ifold(1:ndim-3)/=1)) then
-       write(*,*) 'ERROR: deltar_lattice needs folding 4 4 2, MCSFoldCopies=1 and', &
-            deltar_lattice_points,' grid intervals; found folds',ifold(ndim-2:ndim), &
+    if (MCSFoldCopies/=1.or.nint_used/=deltar_lattice_cells.or.even_rn.or. &
+         deltar_lattice_rule(ifold(ndim-2:ndim))==0.or.any(ifold(1:ndim-3)/=1)) then
+       write(*,*) 'ERROR: deltar_lattice needs folds 4 4 2, 4 4 4, 8 4 4 or 8 8 4, MCSFoldCopies=1 and', &
+            deltar_lattice_cells,' grid intervals; found folds',ifold(ndim-2:ndim), &
             ' MCSFoldCopies',MCSFoldCopies,' intervals',nint_used
        error stop 'DeltaR lattice: unsupported folds, MCSFoldCopies or grid'
     endif
@@ -3041,8 +3060,8 @@ contains
        problem='deltar_mode=3 requires MCSFoldCopies=1'
     elseif (any(values(13:15)<1)) then
        problem='a fold count is below 1'
-    elseif (values(37)==1.and.any(values(13:15)/=deltar_lattice_folds)) then
-       problem='deltar_lattice requires folding 4 4 2'
+    elseif (values(37)==1.and.deltar_lattice_rule(values(13:15))==0) then
+       problem='deltar_lattice requires folding 4 4 2, 4 4 4, 8 4 4 or 8 8 4'
     elseif (values(38)==1.and.(values(19)/=1.or.values(17)/=1.or.values(28)/=0)) then
        problem='deltar_label_average requires screen=1, sudakov_remnant, not ordered'
     elseif (values(39)<0.or.values(39)>3) then
