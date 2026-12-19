@@ -1242,8 +1242,18 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
                     pass
             subproc_path = os.path.join(path, os.path.pardir, 'SubProcesses', \
                                      'initial_states_map.dat')
+            # the parton densities of the copies of a second colour sector
+            # (color_exchange=singlet) are those of their originals
+            def alias(pdgs):
+                if isinstance(pdgs, (list, tuple)):
+                    return [alias(pdg) for pdg in pdgs]
+                if pdgs is None:
+                    return None
+                return self._curr_model.get_pdg_alias(pdgs)
+            initial_states = alias(
+                         self._curr_matrix_elements.get('initial_states'))
             nmaxpdf = self._curr_exporter.write_init_map(subproc_path,
-                                self._curr_matrix_elements.get('initial_states'))
+                                                         initial_states)
             self._curr_exporter.write_maxproc_files(nmaxpdf, 
                                 os.path.join(path, os.path.pardir, 'SubProcesses'))
 

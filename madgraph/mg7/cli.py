@@ -28,7 +28,8 @@ from madgraph.mg7.driver import (
 )
 from madgraph.mg7.model_widths import compute_auto_widths, load_process_model
 from madgraph.mg7.options import lhapdf_index_paths, load_mg5_options
-from madgraph.mg7.postprocess import _off, _setup_logging
+from madgraph.mg7.postprocess import (_off, _setup_logging,
+                                      color_singlet_exchange_refusal)
 
 class MG7Cmd(Cmd):
     """The mg7 run interface: the command object that drives a launch.
@@ -154,6 +155,9 @@ class MG7Cmd(Cmd):
             switch = self._apply_laststep(switch, opts)
             if opts['reweight_card'] and _off(switch.get('reweight')):
                 switch = dict(switch, reweight='ON')
+            refusal = color_singlet_exchange_refusal(switch)
+            if refusal:
+                raise self.InvalidCmd(refusal)
             reweight = prepare_reweighting(switch, opts['reweight_backend'],
                                            self.options)
             force_lhe_output_if_needed(switch, reweight)
@@ -212,6 +216,9 @@ class MG7Cmd(Cmd):
                 install_reweight_card(card)
             if not os.path.exists(REWEIGHT_CARD):
                 raise self.InvalidCmd('reweight: %s is missing' % REWEIGHT_CARD)
+            refusal = color_singlet_exchange_refusal({'reweight': 'ON'})
+            if refusal:
+                raise self.InvalidCmd(refusal)
             decision = prepare_reweighting({'reweight': 'ON'}, backend, self.options)
             if decision is None:
                 return

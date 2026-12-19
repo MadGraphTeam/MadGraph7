@@ -1225,6 +1225,7 @@ c Compute the multi-channel enhancement factor 'enhance_real'.
       implicit none
       include "genps.inc"
       include 'nexternal.inc'
+      integer nlink_legs,link_legs(nexternal)
       include "coupl.inc"
       include 'q_es.inc'
 c      include "fks.inc"
@@ -1588,10 +1589,11 @@ C ret_amp_split and the Born weight untouched.
          call sborn_amp_frame(p_born,amp2,jamp2,amp_split_link,ret_amp_split_cnt,
      &        wgt_link,ans_cnt,ret_saveamp)
          contr=0d0
-         do i=1,fks_j_from_i(i_fks,0)
+         call get_soft_link_legs(need_color_links,nlink_legs,link_legs)
+         do i=1,nlink_legs
             do j=1,i
-               m=fks_j_from_i(i_fks,i)
-               n=fks_j_from_i(i_fks,j)
+               m=link_legs(i)
+               n=link_legs(j)
                if ((m.ne.n .or. (m.eq.n .and. pmass(m).ne.ZERO)).and.
      &              n.ne.i_fks.and.m.ne.i_fks) then
 c To be sure that color-correlated Borns work well, we need to have

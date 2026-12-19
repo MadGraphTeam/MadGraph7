@@ -69,6 +69,16 @@ if madgraph.ordering:
     set	= misc.OrderedSet
 
 
+def pdg_alias(model, pdg):
+    """The PDG code to write in the generated code for the particle pdg of the
+    model: the code itself, or for the copy of a coloured particle in a second
+    colour sector (color_exchange=singlet) the code of the original. Outside
+    the matrix elements -- parton densities, cuts, event files, shower
+    subtraction terms -- a copy is the particle it is a copy of."""
+
+    return model.get_pdg_alias(pdg)
+
+
 def get_splitting_types(fksborn):
     """The splitting types of the FKS configurations of the FKSHelasProcess
     fksborn, without the doubles, in order"""
@@ -943,8 +953,8 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
  
         run_card = banner_mod.RunCardNLO()
         run_card.create_default_for_process(self.proc_characteristic, 
-                                            history,
-                                            processes)
+                                history,
+                                base_objects.physical_processes(processes))
         if 'nlo_real_vector_size' in self.opt:
             requested_vector_size = banner_mod.ConfigFile.format_variable(
                 self.opt['nlo_real_vector_size'], int, 'vector_size')
@@ -966,8 +976,8 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
  
         shower_card = shower_mod.ShowerCard()
         shower_card.create_default_for_process(self.proc_characteristic, 
-                                            history,
-                                            processes)
+                                history,
+                                base_objects.physical_processes(processes))
         
         shower_card.write(pjoin(self.dir_path, 'Cards', 'shower_card_default.dat'),
                           template=pjoin(MG5DIR, 'Template', 'NLO', 'Cards', 'shower_card.dat'))
@@ -1697,11 +1707,11 @@ As a result, the default card will not be tailored to the process generated.""")
                     if vert in schannels:
                         lines.append("S   %4d   %4d   %4d   %10d" % \
                                          (iFKS,last_leg.get('number'), iconfig,
-                                          last_leg.get('id')))
+                                          pdg_alias(model, last_leg.get('id'))))
                     elif vert in tchannels[:-1]:
                         lines.append("T   %4d   %4d   %4d   %10d" % \
                                          (iFKS,last_leg.get('number'), iconfig,
-                                          abs(last_leg.get('id'))))
+                                          abs(pdg_alias(model, last_leg.get('id')))))
 
                 # update what the array sizes (mapconfig,iforest,etc) will be
                     max_leg_number = min(max_leg_number,last_leg.get('number'))
@@ -1728,7 +1738,8 @@ As a result, the default card will not be tailored to the process generated.""")
                         pow_part = 1 + int(particle.is_boson())
     
                     lines2.append("M   %4d   %4d   %4d   %10d " % \
-                                     (iFKS,leg.get('number'), iconf + 1, leg.get('id')))
+                                     (iFKS,leg.get('number'), iconf + 1,
+                                      pdg_alias(model, leg.get('id'))))
                     lines2.append("P   %4d   %4d   %4d   %4d " % \
                                      (iFKS,leg.get('number'), iconf + 1, pow_part))
 
@@ -1822,11 +1833,11 @@ As a result, the default card will not be tailored to the process generated.""")
                         if vert in schannels:
                             lines.append("S   %4d   %4d   %4d   %10d" % \
                                              (iFKS,last_leg.get('number')-1, iconfig,
-                                              last_leg.get('id')))
+                                              pdg_alias(model, last_leg.get('id'))))
                         elif vert in tchannels[:-1]:
                             lines.append("T   %4d   %4d   %4d   %10d" % \
                                              (iFKS,last_leg.get('number')-1, iconfig,
-                                              abs(last_leg.get('id'))))
+                                              abs(pdg_alias(model, last_leg.get('id')))))
 
                         # update what the array sizes (mapconfig,iforest,etc) will be
                         max_leg_number = min(max_leg_number,last_leg.get('number')-1)
@@ -1843,7 +1854,8 @@ As a result, the default card will not be tailored to the process generated.""")
         
                 for iconf, configs in enumerate(s_and_t_channels):
                     lines2.append("M   %4d   %4d   %4d   %10d " % \
-                                    (iFKS,-1, iconf + 1, fks_j_id))
+                                    (iFKS,-1, iconf + 1,
+                                     pdg_alias(model, fks_j_id)))
                     pow_part = 1 + int(particle_dict[fks_j_id].is_boson())
                     lines2.append("P   %4d   %4d   %4d   %4d " % \
                                     (iFKS,-1, iconf + 1, pow_part))
@@ -1858,7 +1870,8 @@ As a result, the default card will not be tailored to the process generated.""")
                             pow_part = 1 + int(particle.is_boson())
         
                         lines2.append("M   %4d   %4d   %4d   %10d " % \
-                                         (iFKS,leg.get('number')-1, iconf + 1, leg.get('id')))
+                                         (iFKS,leg.get('number')-1, iconf + 1,
+                                          pdg_alias(model, leg.get('id'))))
                         lines2.append("P   %4d   %4d   %4d   %4d " % \
                                          (iFKS,leg.get('number')-1, iconf + 1, pow_part))
     
@@ -2412,7 +2425,7 @@ As a result, the default card will not be tailored to the process generated.""")
                                    for leg in cnt['processes'][0]['legs']]
                     cnt_colors = [leg['color']
                                   for leg in cnt['processes'][0]['legs']]
-                    cnt_pdgs = [leg['id']
+                    cnt_pdgs = [pdg_alias(cnt['processes'][0]['model'], leg['id'])
                                 for leg in cnt['processes'][0]['legs']]
                 cnt_charge_lines += 'data (cnt_charge(%d,i), i=1,nexternalB) / %s /\n' % \
                         (icnt, ', '.join('%19.15fd0' % charge
@@ -2476,6 +2489,11 @@ As a result, the default card will not be tailored to the process generated.""")
         self.proc_characteristic['max_n_matched_jets'] = max(
                                self.proc_characteristic['max_n_matched_jets'],
                                    min(max_qcd_order,max_n_light_final_partons))   
+        # color_exchange=singlet: the process has copies of coloured particles
+        if any(pdg_alias(proc.get('model'), leg.get('id')) != leg.get('id')
+               for proc in matrix_element.get('processes')
+               for leg in proc.get('legs')):
+            self.proc_characteristic['color_singlet_exchange'] = True
 
         # Set lowercase/uppercase Fortran code
         writers.FortranWriter.downcase = False
@@ -4479,6 +4497,7 @@ Parameters              %(params)s\n\
 
         replace_dict = {}
         fks_info_list = fksborn.get_fks_info_list()
+        fks_model = fksborn.born_me['processes'][0]['model']
         split_orders = fksborn.born_me['processes'][0]['split_orders']
         replace_dict['nconfs'] = max(len(fks_info_list), 1)
         replace_dict['nsplitorders'] = len(split_orders)
@@ -4626,8 +4645,9 @@ Parameters              %(params)s\n\
                     if extra_cnt_index != -1:
                         extra_process = fksborn.extra_cnt_me_list[
                             extra_cnt_index].get('processes')[0]
-                        extra_cnt_pdgs = [leg.get('id')
-                                          for leg in extra_process.get('legs')]
+                        extra_cnt_pdgs = [
+                            pdg_alias(extra_process.get('model'), leg.get('id'))
+                            for leg in extra_process.get('legs')]
                         extra_cnt_colors = [leg.get('color')
                                             for leg in extra_process.get('legs')]
                         extra_cnt_charges = [leg.get('charge')
@@ -4645,7 +4665,8 @@ Parameters              %(params)s\n\
                     % (i + 1, ', '.join('%d' % col for col in colors)))
                 pdg_lines.append( \
                     'DATA (PDG_TYPE_D(%d, IPOS), IPOS=1, NEXTERNAL) / %s /' \
-                    % (i + 1, ', '.join('%d' % pdg for pdg in info['pdgs'])))
+                    % (i + 1, ', '.join('%d' % pdg_alias(fks_model, pdg)
+                                        for pdg in info['pdgs'])))
                 charge_lines.append(\
                     'DATA (PARTICLE_CHARGE_D(%d, IPOS), IPOS=1, NEXTERNAL) / %s /'\
                     % (i + 1, ', '.join('%19.15fd0' % charg\
@@ -4700,7 +4721,8 @@ Parameters              %(params)s\n\
                 colors = [particle.get('color') for particle in particles]
                 charges = [particle.get('charge') for particle in particles]
             else:
-                pdgs = [leg.get('id') for leg in bornproc.get('legs')]
+                pdgs = [pdg_alias(model, leg.get('id'))
+                        for leg in bornproc.get('legs')]
                 colors = [leg.get('color') for leg in bornproc.get('legs')]
                 charges = [leg.get('charge') for leg in bornproc.get('legs')]
             pdgs = pdgs + [-21]
@@ -5117,7 +5139,8 @@ Parameters              %(params)s\n\
             legs = proc.get_legs_with_decays()
             lines.append("DATA (IDUP(i,%d),i=1,%d)/%s/" % \
                          (iproc + 1, nexternal,
-                          ",".join([str(l.get('id')) for l in legs])))
+                          ",".join([str(pdg_alias(proc.get('model'), l.get('id')))
+                                    for l in legs])))
             for i in [1, 2]:
                 lines.append("DATA (MOTHUP(%d,i,%3r),i=1,%2r)/%s/" % \
                          (i, iproc + 1, nexternal,
@@ -5232,11 +5255,11 @@ Parameters              %(params)s\n\
                 if vert in schannels:
                     lines.append("data sprop(%4d,%4d)/%8d/" % \
                                  (last_leg.get('number'), iconfig,
-                                  last_leg.get('id')))
+                                  pdg_alias(model, last_leg.get('id'))))
                 elif vert in tchannels[:-1]:
                     lines.append("data tprid(%4d,%4d)/%8d/" % \
                                  (last_leg.get('number'), iconfig,
-                                  abs(last_leg.get('id'))))
+                                  abs(pdg_alias(model, last_leg.get('id')))))
 
                 max_leg_number = min(max_leg_number,last_leg.get('number'))
 
@@ -5404,7 +5427,8 @@ Parameters              %(params)s\n\
         for iproc, proc in enumerate(processes):
             legs = proc.get_legs_with_decays()
             pdgs = (physical_pdgs if physical_pdgs is not None else
-                    [leg.get('id') for leg in legs])
+                    [pdg_alias(proc.get('model'), leg.get('id'))
+                     for leg in legs])
             lines.append("I   %4d   %4d       %s" % \
                          (ime, iproc + 1,
                           " ".join(str(pdg) for pdg in pdgs)))
@@ -5490,7 +5514,8 @@ Parameters              %(params)s\n\
                                         
             lines.append("I   %4d   %4d       %s" % \
                          (ime, iproc + 1,
-                          " ".join([str(l.get('id')) for l in legs])))
+                          " ".join([str(pdg_alias(proc.get('model'), l.get('id')))
+                                    for l in legs])))
             for i in [1, 2]:
                 lines.append("M   %4d   %4d   %4d      %s" % \
                          (ime, i, iproc + 1,
@@ -5705,6 +5730,12 @@ Parameters              %(params)s\n\
                 elif pdg not in pdgtopdf and pdg in list(pdgtopdf.values()):
                     # If any particle has pdg code 7, we need to use something else
                     pdgtopdf[pdg] = 6000000 + pdg
+            # The copy of a parton in a second colour sector
+            # (color_exchange=singlet) has the density of the original
+            for pdg in sum(initial_states,[]):
+                alias = pdg_alias(model, pdg)
+                if alias != pdg:
+                    pdgtopdf[pdg] = pdgtopdf.get(alias, alias)
 
             # Get PDF variable declarations for all initial states
             for i in [0,1]:

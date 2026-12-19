@@ -256,6 +256,13 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
             value = self.ask("What is the path to banner", 0, [0], "please enter a path", timeout=0)
             self.lhe_input.banner = open(value).read()
         self.banner = self.lhe_input.get_banner()
+        if self.banner.color_singlet_exchange_processes():
+            raise self.InvalidCmd(
+                "The reweighting is not supported for events generated with "
+                "color_exchange=singlet (%s): the matrix element of an event "
+                "depends on which of its partons belong to which beam, and "
+                "the event file does not record that."
+                % '; '.join(self.banner.color_singlet_exchange_processes()))
         if self.banner.proc_card_in_one_gauge():
             # a sample whose processes are in two gauges: the processes are
             # generated again with the automatic choice, and the one library

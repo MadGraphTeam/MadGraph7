@@ -1385,6 +1385,9 @@ class AskRunNLO(cmd.ControlSwitch):
         
         if 'MadSpin' not in self.available_module:
             return self.allowed_madspin
+        # color_exchange=singlet: see refuse_tools_for_color_singlet_exchange
+        if self.proc_characteristics['color_singlet_exchange']:
+            return self.allowed_madspin
         if self.proc_characteristics['ninitial'] == 1:
             self.available_module.remove('MadSpin')
             self.allowed_madspin = ['OFF']
@@ -1422,7 +1425,9 @@ class AskRunNLO(cmd.ControlSwitch):
             
     def set_default_madspin(self):
         
-        if 'MadSpin' in self.available_module:
+        if self.proc_characteristics['color_singlet_exchange']:
+            self.switch['madspin'] = 'Not Avail'
+        elif 'MadSpin' in self.available_module:
             if os.path.exists(pjoin(self.me_dir,'Cards','madspin_card.dat')):
                 self.switch['madspin'] = 'ON'
             else:
@@ -1452,6 +1457,9 @@ class AskRunNLO(cmd.ControlSwitch):
         self.allowed_reweight = []
         if 'QED' in self.proc_characteristics['splitting_types']:
             return self.allowed_reweight 
+        # color_exchange=singlet: see refuse_tools_for_color_singlet_exchange
+        if self.proc_characteristics['color_singlet_exchange']:
+            return self.allowed_reweight
         if 'reweight' not in self.available_module:
             return self.allowed_reweight
         if self.proc_characteristics['ninitial'] == 1:
@@ -1465,7 +1473,8 @@ class AskRunNLO(cmd.ControlSwitch):
     def set_default_reweight(self):
         """initialise the switch for reweight"""
         
-        if 'QED' in self.proc_characteristics['splitting_types']:
+        if 'QED' in self.proc_characteristics['splitting_types'] or \
+                         self.proc_characteristics['color_singlet_exchange']:
             self.switch['reweight'] = 'Not Avail'
         elif 'reweight' in self.available_module:
             if os.path.exists(pjoin(self.me_dir,'Cards','reweight_card.dat')):
@@ -6410,6 +6419,31 @@ RESTART = %(mint_mode)s
 
     action_switcher = AskRunNLO
     ############################################################################
+    def refuse_tools_for_color_singlet_exchange(self, switch):
+        """A process generated with color_exchange=singlet has, in its matrix
+        elements, copies of the coloured particles for the partons of the
+        second beam, while its events have the PDG codes of the originals.
+        MadSpin and the reweighting find the matrix element of an event from
+        its PDG codes, which cannot work: stop before the events are
+        generated, also for a card left in Cards (the tools run from the
+        cards after the generation)."""
+
+        if not self.proc_characteristics['color_singlet_exchange']:
+            return
+        for tool, name, card in [('madspin', 'MadSpin', 'madspin_card.dat'),
+                                 ('reweight', 'The reweighting',
+                                  'reweight_card.dat')]:
+            asked = switch.get(tool, 'OFF') not in ['OFF', 'Not Avail']
+            has_card = os.path.exists(pjoin(self.me_dir, 'Cards', card))
+            if asked or has_card:
+                raise self.InvalidCmd(
+                    "%s is not supported for a process generated with "
+                    "color_exchange=singlet: the matrix element of an event "
+                    "depends on which of its partons belong to which beam, "
+                    "and the event file does not record that.%s"
+                    % (name, '' if asked else
+                       ' Remove Cards/%s to run.' % card))
+
     def ask_run_configuration(self, mode, options, switch={}):
         """Ask the question when launching generate_events/multi_run"""
         
@@ -6480,6 +6514,9 @@ RESTART = %(mint_mode)s
                 logger.info("""Your parton-shower choice is not available for running. Events will be generated for the associated parton shower. Remember that NLO events without showering are NOT physical.""", '$MG:BOLD')           
 
         
+        if mode not in ['LO', 'NLO']:
+            self.refuse_tools_for_color_singlet_exchange(switch)
+
         # specify the cards which are needed for this run.
         cards = ['param_card.dat', 'run_card.dat']
         ignore = []

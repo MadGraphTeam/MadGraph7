@@ -63,6 +63,19 @@ class UnknownType(str):
     pass
 
 #dict
+# 'color_exchange=<mode>' in a process definition: colour-singlet exchange
+# between the two beams for the mode 'singlet', see
+# MadGraphCmd.pop_color_exchange (dev/notes/color_singlet_exchange.md)
+color_exchange_pattern = re.compile(
+                        r"(^|\s)colou?r_exchange\s*=\s*(?P<mode>\w*)", re.I)
+
+def uses_color_singlet_exchange(line):
+    """True if the process definition asks for color_exchange=singlet"""
+
+    found = color_exchange_pattern.search(line)
+    return bool(found) and found.group('mode').lower() == 'singlet'
+
+
 class Banner(dict):
     """ """
 
@@ -525,6 +538,20 @@ class Banner(dict):
         self[tag.lower()] = text
     
     
+    def color_singlet_exchange_processes(self):
+        """The lines of the proc_card of the events that generate a process
+        with color_exchange=singlet. The partons of the second beam, and what
+        they radiate, are then internal copies of the coloured particles in
+        the matrix elements, while the events carry the PDG codes of the
+        originals: which matrix element an event belongs to cannot be read
+        from its PDG codes. MadSpin and the reweighting refuse such events."""
+
+        if 'mg5proccard' not in self:
+            return []
+        return [line.strip() for line in self['mg5proccard'].split('\n')
+                if re.match(r'\s*(generate|add\s+process)\b', line)
+                and uses_color_singlet_exchange(line)]
+
     def proc_card_in_one_gauge(self):
         """Replace proc_card by its lines without '--gauge=' options (see
         ProcCard.strip_gauge_options) and say whether a line had
@@ -2095,6 +2122,11 @@ class ProcCharacteristic(ConfigFile):
         self.add_param('bias_module','None')
         self.add_param('max_n_matched_jets', 0)
         self.add_param('colored_pdgs', [1,2,3,4,5])
+        # generated with color_exchange=singlet: the events have the PDG codes
+        # of the original particles, while the matrix elements have copies of
+        # the coloured ones for the second beam. MadSpin and the reweighting
+        # cannot find the matrix element of an event and are not available.
+        self.add_param('color_singlet_exchange', False)
         self.add_param('complex_mass_scheme', False)
         self.add_param('pdg_initial1', [0])
         self.add_param('pdg_initial2', [0])

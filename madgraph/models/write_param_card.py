@@ -105,7 +105,12 @@ class ParamCardWriter(object):
         """define self.dep_mass and self.dep_width in case that they are 
         requested in the param_card.dat"""
         
-        all_particles = self.model['particles']
+        # The copies of a second colour sector (color_exchange=singlet) have
+        # the mass and width of their original: they are internal to the
+        # matrix elements and have no entry of their own in the card.
+        copies = set(self.model.get('color_sector_copies').values())
+        all_particles = [p for p in self.model['particles']
+                         if p['pdg_code'] not in copies]
         
         # 
         self.dep_mass, self.dep_width = [] , []
@@ -342,6 +347,8 @@ class ParamCardWriter(object):
             if part["pdg_code"] in self.sm_pdg or part["pdg_code"] < 0:
                 continue
             if part["pdg_code"] in self.model['merged_particles']:
+                continue
+            if part["pdg_code"] in self.model.get('color_sector_copies').values():
                 continue
             # don't write ghosts in the QNumbers block
             #if part["type"] == 'ghost':

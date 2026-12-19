@@ -3236,12 +3236,57 @@ class ProcessExporterMG7(ProcessExporterCPP):
                                 '--use_crossing=False' % (
                                     k[0], k[1], info['path'], other['path']))
 
+    def physical_process_info(self, matrix_elements):
+        """Write the subprocess information in terms of the particles as
+        they are known outside the matrix elements: the copies of a second
+        colour sector (Model.add_color_sector_copy, color_exchange=singlet)
+        become the particles they are a copy of.
+
+        The runtime takes all its PDG codes -- parton densities, cuts, event
+        files, matching -- from this information, and the matrix elements are
+        called with a flavour index only: this is the one place where the
+        copies have to disappear. It has to come after everything that
+        identifies processes by their PDG codes (crossings)."""
+
+        mes = self.me_list(matrix_elements) if matrix_elements else []
+        if not mes:
+            return
+        model = mes[0].get('processes')[0].get('model')
+        if not model.get('color_sector_copies'):
+            return
+
+        def alias(pdgs):
+            if isinstance(pdgs, (list, tuple)):
+                return [alias(pdg) for pdg in pdgs]
+            if not isinstance(pdgs, int):
+                return pdgs
+            return model.get_pdg_alias(pdgs)
+
+        for info in self.process_info:
+            for key in ['incoming', 'outgoing']:
+                if key in info:
+                    info[key] = alias(info[key])
+            for flavor in info.get('flavors', []):
+                flavor['options'] = alias(flavor['options'])
+            for channel in info.get('channels', []):
+                if 'propagators' in channel:
+                    channel['propagators'] = alias(channel['propagators'])
+                for diagram in channel.get('diagrams', []):
+                    if 'propagator_pdgs' in diagram:
+                        diagram['propagator_pdgs'] = \
+                                            alias(diagram['propagator_pdgs'])
+            if 'pdg_color_types' in info:
+                info['pdg_color_types'] = dict(
+                    (alias(pdg), color)
+                    for pdg, color in info['pdg_color_types'].items())
+
     def finalize(self, matrix_elements=None, history='', *args, **kwargs):
         # the crossings fold madmatrix subprocesses only: check them before
         # the [amplicol] ones are appended
         if any('crossing' in info for info in self.process_info):
             self.check_crossed_coverage()
         self.export_amplicol()
+        self.physical_process_info(matrix_elements)
         file_name = os.path.normpath(os.path.join(
             self.dir_path, "SubProcesses", "subprocesses.json"
         ))
@@ -3523,7 +3568,7 @@ class ProcessExporterMG7(ProcessExporterCPP):
             # before the site/user defaults, read last there
             self.default_precision_for_unitary_braces(run_card, processes)
             run_card.create_default_for_process(self.proc_characteristic,
-                                                history, processes)
+                           history, base_objects.physical_processes(processes))
             if amplicol_procs:
                 run_card.show_group('amplicol')
             # persist the model so the runtime can reload it: to compute the
@@ -3668,12 +3713,18 @@ class ProcessExporterMG7(ProcessExporterCPP):
                                   else -1)
 
         if procs:
+            # as seen from outside the matrix elements: no copies of a second
+            # colour sector (color_exchange=singlet)
+            if any(proc.get('model').get_pdg_alias(leg.get('id')) != leg.get('id')
+                   for proc in procs for leg in proc.get('legs')):
+                pc['color_singlet_exchange'] = True
+            procs = base_objects.physical_processes(procs)
             pc['pdg_initial1'] = [p.get_initial_pdg(1) for p in procs
                                   if p.get_initial_pdg(1)]
             pc['pdg_initial2'] = [p.get_initial_pdg(2) for p in procs
                                   if p.get_initial_pdg(2)]
             model = procs[0].get('model')
-            colored = set(abs(p.get('pdg_code')) for p in model.get('particles')
+            colored = set(abs(p.get_pdg_alias()) for p in model.get('particles')
                           if p.get('color') > 1)
             pc['colored_pdgs'] = sorted(colored)
             # ISR/FSR presence drives (e.g.) the shower's initial/final radiation
