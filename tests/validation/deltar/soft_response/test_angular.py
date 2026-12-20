@@ -138,7 +138,11 @@ def test_private_envelope_and_scale_labels(tmp_path):
     assert case.ordinary_factor == 2 and isinstance(case.ordinary_factor, int)
     assert case.fks()['MCVirtualInS'] == '.true.'
     assert PROFILES['anglepaired'][:2] == (None, True)
-    assert 'call clear_tags()' in (sub/'driver_mintMC.f').read_text()
+    driver = (sub/'driver_mintMC.f').read_text()
+    assert 'call clear_tags()' in driver
+    assert (driver.index('call set_view(iview)') < driver.index('call local_combine(')
+            < driver.index('call sum_identical_contributions')
+            < driver.index('call save_view(iview)'))
     assert 'if (cached_rc(js).lt.0)' in (sub/'deltar_mint.f').read_text()
     assert 'deltar_mint.o: fks_singular.o' in (sub/'makefile_fks_dir').read_text()
     generated = (sub/'fks_singular.f').read_text()

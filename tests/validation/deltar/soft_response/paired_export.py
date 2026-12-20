@@ -49,7 +49,12 @@ def driver(code):
     code = change(code, mark, mark+'\n         call clear_tags()')
     code = change(code, '      integer     fold,ifold_counter',
                   '      integer     fold,ifold_counter,iview')
-    mark = '         call sum_identical_contributions\n         if (MCGroupHistoryRows'
+    # A view includes the complete grouping decision. Opening it in the
+    # ordinary branch alone would leave the loop spanning the end of an IF.
+    mark = '         if (local_enabled) then\n            call local_combine(history_flavours)'
+    if mark not in code:
+        # Archived exports preceding the local emission method.
+        mark = '         call sum_identical_contributions\n         if (MCGroupHistoryRows'
     code = change(code, mark, '''         if (imode.ge.1) call begin_scan()
          do iview=1,merge(nmodel,1,imode.ge.1)
          if (imode.ge.1) call set_view(iview)
