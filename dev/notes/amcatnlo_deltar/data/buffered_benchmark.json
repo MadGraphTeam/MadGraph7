@@ -145,6 +145,32 @@
     },
     {
       "label": "W⁺ j",
+      "method": "Δ folded",
+      "kind": "precision",
+      "comparison": "5 vs 3 GeV",
+      "left_N": "500,000",
+      "right_N": "500,000",
+      "rows": [
+        [
+          "≥20",
+          "−116 ± 144",
+          "−0.415",
+          "[−1.420, 0.590]",
+          "1.44",
+          "inconclusive"
+        ],
+        [
+          "20–25",
+          "−24 ± 71",
+          "−0.371",
+          "[−2.546, 1.803]",
+          "3.11",
+          "stable"
+        ]
+      ]
+    },
+    {
+      "label": "W⁺ j",
       "method": "MC@NLO",
       "kind": "repeat",
       "comparison": "Repeat at 5 GeV",
@@ -165,6 +191,32 @@
           "3.229",
           "[−3.951, 10.408]",
           "9.97",
+          "inconclusive"
+        ]
+      ]
+    },
+    {
+      "label": "W⁺ j",
+      "method": "Δ folded",
+      "kind": "repeat",
+      "comparison": "Repeat at 5 GeV",
+      "left_N": "500,000",
+      "right_N": "50,000",
+      "rows": [
+        [
+          "≥20",
+          "−74 ± 307",
+          "−0.264",
+          "[−2.412, 1.884]",
+          "3.08",
+          "inconclusive"
+        ],
+        [
+          "20–25",
+          "110 ± 152",
+          "1.753",
+          "[−3.077, 6.583]",
+          "6.80",
           "inconclusive"
         ]
       ]
@@ -344,7 +396,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "0f0159c9364ce01c70",
+  "revision": "c1e5366ca3247a01bd",
   "merged": {
     "rows": [
       [
@@ -822,7 +874,7 @@
     }
   },
   "manifest": "abcd4bcc503773c110ee27073793c03b1ec458809e1a6fe053871a7425fc05bb",
-  "updated": "20 Dec 2026, 20:52 UTC",
+  "updated": "20 Dec 2026, 21:32 UTC",
   "pdf_sha256": "5ecfc4c01586f07e3ec0b1c68dcc66b3982a90f9ff2f92e9d511a36e39a58195",
   "fo_count": 14,
   "jets": 12,
