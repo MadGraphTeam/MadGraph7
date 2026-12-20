@@ -240,6 +240,13 @@ c Conflicting BW stuff
 
       integer i,j
 
+c With new shower masses the beam point can be below the reduced
+c Born threshold. No multi-particle phase space remains at equality.
+c Leave the one-particle delta function to its own mass-shell check.
+      if (.not.one_body.and.sqrtshat_born.le.totmass) then
+         xjac0=-139d0
+         return
+      endif
       pass = .true.
 
 c Generate the momenta for the initial state of the Born system
