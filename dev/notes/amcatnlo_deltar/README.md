@@ -6,15 +6,18 @@ and Python scripts in this directory accompany this edition.
 The clickable figure credits in the PDF refer to the development branch.
 For the exact files behind a downloaded PDF use the same Git commit throughout.
 
-## Matched jet selection, Δρ and fixed-order withdrawal
+## Matched jet selections and corrected fixed order
 
-**All eight previously published fixed-order results are withdrawn.**
-The stratified MINT sampler skipped the first cell after wraparound.
-Revision `0dab4e7121` corrects the point sequence. The separate print fix
-in `84c6488fe6` cannot recover missing visits. Neither an independent seed
-nor the agreement of earlier integrations establishes a valid reference.
-The current tables contain only matched results. Do not use earlier
-fixed-order spectra, rates, ratios or generation-cut tests.
+Only the fixed-order processes in the dated table have passed the joint
+source and numerical checks. Exclude both earlier campaigns. The MINT
+counter at wraparound required revision `0dab4e7121`. The separate
+collinear Born guard in `816ddab0b8` prevents evaluating a missing
+projection and initializing an empty helicity mask. A sampler-only
+certificate is insufficient even for an earlier Higgs result.
+
+The independent analysis and scale checks certify consistency of the
+recorded estimates. Review the per-bin concentration diagnostics and
+the W⁺jj rare-tail test before interpreting statistical precision.
 
 Start with the [current report](buffered_benchmark.pdf), which also opens
 the implementation note. Its [source](buffered_content.typ) reads the
@@ -40,16 +43,20 @@ typst compile --jobs 1 buffered_benchmark.typ buffered_benchmark.pdf
 typst compile --jobs 1 amcatnlo_deltar.typ amcatnlo_deltar.pdf
 ~~~
 
-To update the interim matched tables, use the verified release directory
-and its private cache. If the release includes an empty signed-off
-manifest, pass its directory with `--fo-snapshot`. The script rejects
-nonempty fixed-order inputs. Reassess the estimator, source identity
-and independent tests before integrating corrected data.
+To update the tables, use the verified release directory, cache receipt,
+and the matching frozen `fo-guarded-1` snapshot with its adjacent
+`fo-snapshot.sha256`. Run the release verifier on the complete snapshot
+before rebuilding. The report also checks both source digests, certificate
+chain, combined rates, scale envelope and matched W⁺j signed allocations.
 
 ~~~sh
-python3 -B campaign_snapshot.py STAGE --cache CACHE
-python3 -B campaign_snapshot.py STAGE --cache CACHE --check
+python3 -B campaign_snapshot.py STAGE --cache CACHE --fo-snapshot SNAPSHOT
+python3 -B campaign_snapshot.py STAGE --cache CACHE --fo-snapshot SNAPSHOT --check
 ~~~
+
+The independent hard-only weighted controls do not supply a fixed-order
+coefficient or a showered result. The MC@NLO replay allocates signed
+terms to the selected group's shower response.
 
 Revision `932e6c4c66` handles formerly fatal ordered positive-over-zero
 intervals in ordinary Δ. The driver records `DELTA_INTERVAL_ZERO_DEN`

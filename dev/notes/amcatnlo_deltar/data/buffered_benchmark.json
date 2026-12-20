@@ -1,4 +1,66 @@
 {
+  "ledger": [
+    [
+      "Anchor",
+      "19,109.60 ± 272.22",
+      "5,001.75 ± 147.92"
+    ],
+    [
+      "S, both pass",
+      "1,684.00 ± 260.88",
+      "−944.19 ± 143.40"
+    ],
+    [
+      "H, both pass",
+      "6,415.11 ± 252.96",
+      "2,013.47 ± 119.81"
+    ],
+    [
+      "S, real only",
+      "0.00 ± 0.00",
+      "0.00 ± 0.00"
+    ],
+    [
+      "S, Born only",
+      "−0.34 ± 0.33",
+      "−0.34 ± 0.33"
+    ],
+    [
+      "H, real only",
+      "654.76 ± 49.75",
+      "246.01 ± 30.51"
+    ],
+    [
+      "H, Born only",
+      "0.00 ± 0.00",
+      "0.00 ± 0.00"
+    ],
+    [
+      "All crossings",
+      "654.42 ± 49.75",
+      "245.67 ± 30.51"
+    ],
+    [
+      "Showered total",
+      "27,863.13 ± 425.58",
+      "6,316.70 ± 214.35"
+    ],
+    [
+      "Below 20 before masses",
+      "1,487.40 ± 102.53",
+      "1,283.02 ± 95.01"
+    ],
+    [
+      "Of which S",
+      "650.97 ± 77.73",
+      "594.20 ± 73.27"
+    ],
+    [
+      "Of which H",
+      "836.42 ± 66.92",
+      "688.82 ± 60.53"
+    ]
+  ],
   "internal": [
     [
       "W⁺ j",
@@ -59,7 +121,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "6a2b3a18a1de4928ff",
+  "revision": "1312f17749dcd4b996",
   "merged": {
     "rows": [
       [
@@ -109,11 +171,167 @@
     "ordinary": false,
     "joint": false
   },
-  "fo_state": "withdrawn",
-  "manifest": "5ad79b215a35cf26189a125b7be4eab3caa2033bbee3dee937932154582fda44",
-  "updated": "20 Dec 2026, 17:56 UTC",
-  "pdf_sha256": "a71e44fcae8feb7d4c5c34a2ff9e9abcb63381d8377deae688fd4b15cd3e7da6",
-  "fo_count": 0,
+  "fo_state": "fo-guarded-1",
+  "fo_rows": [
+    [
+      "W⁺",
+      "a+b",
+      "99,731.30 ± 140.84",
+      "93,101.34 to 103,564.04"
+    ],
+    [
+      "Z",
+      "a+b",
+      "53,089.32 ± 54.03",
+      "49,868.89 to 54,903.13"
+    ],
+    [
+      "H",
+      "a+b",
+      "32.055 ± 0.038",
+      "27.319 to 37.838"
+    ],
+    [
+      "W⁺ j",
+      "y+d",
+      "27,480.87 ± 47.68",
+      "25,919.15 to 29,032.60"
+    ],
+    [
+      "W⁺ W⁻",
+      "a+b",
+      "107.71 ± 0.19",
+      "105.03 to 110.98"
+    ]
+  ],
+  "concentration": [
+    [
+      "W⁺",
+      "1424",
+      "6",
+      "11",
+      "0",
+      "0"
+    ],
+    [
+      "Z",
+      "1424",
+      "7",
+      "4",
+      "2",
+      "1"
+    ],
+    [
+      "H",
+      "3203",
+      "211",
+      "187",
+      "0",
+      "12"
+    ],
+    [
+      "W⁺ j",
+      "2157",
+      "249",
+      "18",
+      "46",
+      "15"
+    ],
+    [
+      "W⁺ W⁻",
+      "1386",
+      "108",
+      "10",
+      "16",
+      "3"
+    ]
+  ],
+  "fo_proofs": {
+    "h": {
+      "aggregate": "df2e8c9af0d2a1ebda8c8fa5f9fff218348fb0aeb513bd6ca2dff55d4bfee9df",
+      "correction": {
+        "schema": "fo-guarded-1",
+        "fix_commit": "0dab4e71217ca5755647e371ba9f7dd90c29d5d4",
+        "certificate_sha256": "c3ce0ea9fa1d78091b6dd7bacee37d0978368f9a3fa47239cdb26956a23b6bad",
+        "kinematic_sha256": "3f26798f0ca065fdfa787bca38fc128d049e5c13f4c69942d92de06bd79d0a9c",
+        "independent": {
+          "analysis": "4d8318001a3efa727e4f86072bf7eac502541200060c57f2fb3a543ae7bd19f1",
+          "scales": "4158f977586f9b2dd993b32f54f0207341efece6f09efc259662f8668ec3b75a"
+        },
+        "corrected_mint_sha256": "95f902c57262c8d214a989a45f01f0c63fe97217150bf77574002d044d39653a",
+        "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60",
+        "guarded_driver_sha256": "5987cec756fcdbcae563c069594bad8d89a3bcc6c5d7c3eb141efbacab130bf9"
+      }
+    },
+    "wp": {
+      "aggregate": "cb2ee7eb03e4198f113f506f65f81f4ed738d1e56b1e484643f38ace6915f8ed",
+      "correction": {
+        "schema": "fo-guarded-1",
+        "fix_commit": "0dab4e71217ca5755647e371ba9f7dd90c29d5d4",
+        "certificate_sha256": "2642fd1dc16de1c12349d9b9dfeabf190ffdd51e4548d8b02e381ae6df9d0c9a",
+        "kinematic_sha256": "3a6fcd67ee93b9b1502169a5212e0accc5f20a702e46c6202ef6272e8fc2696b",
+        "independent": {
+          "analysis": "dcbcd60db3a01b95ef380169adbfcadef3a308716711885965e47dbb9e35a730",
+          "scales": "bf2ea8615760272c0c0a3a3a911baf945d52b0bfb963f1da76833c7e78dae606"
+        },
+        "corrected_mint_sha256": "95f902c57262c8d214a989a45f01f0c63fe97217150bf77574002d044d39653a",
+        "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60",
+        "guarded_driver_sha256": "5987cec756fcdbcae563c069594bad8d89a3bcc6c5d7c3eb141efbacab130bf9"
+      }
+    },
+    "wpj": {
+      "aggregate": "2892a88620c3c072b524a24551de08479d1d9a6b532d0003c3d8dad9188c8b5a",
+      "correction": {
+        "schema": "fo-guarded-1",
+        "fix_commit": "0dab4e71217ca5755647e371ba9f7dd90c29d5d4",
+        "certificate_sha256": "17cc850ba3c605f4e7e6466656a346ff9b595675032d7c2f7ebec873246fdd91",
+        "kinematic_sha256": "97b21395640028b6061a94708daa09ab19e921825d650f3fa51432974caacdcb",
+        "independent": {
+          "analysis": "71f740e95e8652bdda98db823f85b005a0ccce9efdb0a1dd8179e885671863b4",
+          "scales": "649ab24293eb96fa4db5ea45f6ec73b0a3abeb38d8083d826596aa4f0b73f467"
+        },
+        "corrected_mint_sha256": "95f902c57262c8d214a989a45f01f0c63fe97217150bf77574002d044d39653a",
+        "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60",
+        "guarded_driver_sha256": "5987cec756fcdbcae563c069594bad8d89a3bcc6c5d7c3eb141efbacab130bf9"
+      }
+    },
+    "ww": {
+      "aggregate": "4000d7038cebaabeb64f9776e0aab0b5bb7889cc52b7ca8da5d9e7d0034e8f63",
+      "correction": {
+        "schema": "fo-guarded-1",
+        "fix_commit": "0dab4e71217ca5755647e371ba9f7dd90c29d5d4",
+        "certificate_sha256": "fcb8757be535fbe7f6da88aa7dbd770cd5a36dfa45be6421ddee9d46f7843f0b",
+        "kinematic_sha256": "ed9ac03b7a0e6ad9c40b9612ac7d9d2c7267ddf8a9b799beedcb5110f65ef44a",
+        "independent": {
+          "analysis": "97018b539e84c8011c92d20bda8e2f8086888ac4419630aa675b2435212543d3",
+          "scales": "b86193c918d4b7be09ac2b0469f432c2e8798cd392ab03e06bd6c4f36f5f3880"
+        },
+        "corrected_mint_sha256": "95f902c57262c8d214a989a45f01f0c63fe97217150bf77574002d044d39653a",
+        "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60",
+        "guarded_driver_sha256": "5987cec756fcdbcae563c069594bad8d89a3bcc6c5d7c3eb141efbacab130bf9"
+      }
+    },
+    "z": {
+      "aggregate": "4d63e2de35b4e9bf77f32af84c7b934a9e19164164163b97d62a2615ec8fe3da",
+      "correction": {
+        "schema": "fo-guarded-1",
+        "fix_commit": "0dab4e71217ca5755647e371ba9f7dd90c29d5d4",
+        "certificate_sha256": "4855c37168603f16bd45ed081498446b17242c47c4de06040fe651cfb0652b8b",
+        "kinematic_sha256": "2725cfce7ad43b337f7889e4b746fe7a683839726e8bcf29b2e2c5e65a69a006",
+        "independent": {
+          "analysis": "ea3b8fcb1ac8af7e715872c0d3adfec8d4d77e359fc03e4c486b11a31563d854",
+          "scales": "1fce654a9f74e9cb0834640b55bc1c127b8edc652930f2e8377b0a201b5ddeb2"
+        },
+        "corrected_mint_sha256": "95f902c57262c8d214a989a45f01f0c63fe97217150bf77574002d044d39653a",
+        "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60",
+        "guarded_driver_sha256": "5987cec756fcdbcae563c069594bad8d89a3bcc6c5d7c3eb141efbacab130bf9"
+      }
+    }
+  },
+  "manifest": "edd5b5c9631206e55f8b417462cd902744ef9bf36f5f35606c088d7c8645ebf1",
+  "updated": "20 Dec 2026, 18:41 UTC",
+  "pdf_sha256": "d3bee0f6235dc24881f66e08b1dd72adee616365061d0c2c3ffa81e0706ba38c",
+  "fo_count": 5,
   "jets": 10,
   "ready": [
     [

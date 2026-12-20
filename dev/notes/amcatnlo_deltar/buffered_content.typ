@@ -34,11 +34,11 @@
 #show table.cell.where(y:0):set text(fill:white,weight:"bold")
 
 #label[01  /  REPLACEMENT STUDY]
-= Jet thresholds and Δρ after showering <buffered>
+= Jet thresholds, Δρ and fixed-order NLO <buffered>
 #lead[The earlier 30 GeV generation cut excluded direct Born support in the 20–25 GeV analysis bin. We compare 5 and 30 GeV within each tested prescription, keeping the showered jet definition fixed.]
 
 #sub[What has been measured]
-#boxnote(warn:true)[*Fixed-order results withdrawn.* A sampling defect in MINT affects the eight previously published calculations. No fixed-order prediction or comparison is approved here. #link(<coverage>)[See the diagnostic and correction.]]
+#boxnote(warn:true)[*#d.fo_count of 21 fixed-order results admitted.* Only integrations with both source corrections qualify. The earlier eight results and the sampler-only Higgs update remain withdrawn. #link(<fo-evidence>)[See the evidence.]]
 
 #boxnote[*#d.jets of 63* distinct matched jet samples are in this snapshot. The twelve processes without required light Born jets retain 72 matched samples. Δρ reuses their Δr best events exactly.]
 
@@ -100,7 +100,7 @@ Group Born, virtual, real, integrated and local subtraction terms by integration
   ("Hard-record signs","No fixed-order event fraction exists.")),
   (1fr,2.16fr))
 
-#boxnote(warn:true)[These rules describe the intended calculation. The withdrawn estimates cannot support a comparison of rates, recoil bins, normalized shapes or scale envelopes. Near a fiducial boundary a signed coefficient can be negative even when the calculation is valid.]
+#boxnote(warn:true)[These rules describe the intended calculation. Use only the approved estimates on the #link(<fo-evidence>)[fixed-order evidence page]. Near a fiducial boundary a signed coefficient can be negative even when the calculation is valid.]
 
 #pagebreak()
 #sect("04",[W⁺j at the common jet threshold]) <wpj-case>
@@ -184,18 +184,19 @@ Joint mode uses absolute thresholds with the three gaps off. Its outer test pres
  ("d1d1dced22","Retain original FxFx history decisions for the partition."),
  ("932e6c4c66","Handle ordered positive-over-zero Δ table intervals."),
  ("84c6488fe6","Align printed fixed-order scale and PDF sums with accepted iterations."),
- ("0dab4e7121","Visit the first MINT cell on every stratified sweep.")),
+ ("0dab4e7121","Visit the first MINT cell on every stratified sweep."),
+ ("816ddab0b8","Skip absent collinear Born projections.")),
  (1fr,3.65fr))
 
 The 19 tracked unmerged inputs match `0604cb9da1`. Its mode-3 grid proxy handles isolated table zeros. Physical mode 3 bypasses that proxy. Later source revisions do not imply that older runs used the new code.
 
 For ordinary Δ, the revised driver assigns unit survival to a formerly fatal ordered interval with zero denominator and numerator above zero and at most one. A direct call without context still fails. Positive denominators and zero over zero are unchanged. The logged probability range fixes the line weights. It cannot bound a regenerated grid or cross section.
 
-#sub[Two separate fixed-order corrections]
-The print fix restores previous scale and PDF sums on rejection for fixed point counts. It leaves adaptive doubling and other integrator clients unchanged. Correcting those summaries cannot recover an omitted sampling cell. See the #link(<coverage>)[MINT diagnostic] for the separate change to the point sequence.
+#sub[Printed sums and integration]
+The print fix restores previous scale and PDF sums on rejection for fixed point counts. It leaves adaptive doubling and other integrator clients unchanged. Correcting those summaries cannot recover an omitted sampling cell. See the #link(<coverage>)[integration checks] and #link(<rare>)[W⁺jj tail test].
 
 #sub[Reading and updating the tables]
-`campaign_snapshot.py` checks that fixed-order inputs are absent, verifies the release and shared samples and tests the matched W⁺j cumulative sums against finite bins.
+`campaign_snapshot.py` checks both fixed-order source corrections, verifies the release and shared samples and tests the matched W⁺j cumulative sums against finite bins.
 
 #boxnote(warn:true)[*Scope of the earlier survey.* The six-method survey of 19 December and its numerical figures document the earlier setup. In particular the nine hard light-jet processes in that study cannot establish the present low-jet predictions. Only the dated tables in this update describe the replacement samples.]
 
@@ -225,31 +226,99 @@ An outgoing quark can cluster with the W⁺ and escape a QCD jet requirement. A 
 #small[The three scales reuse hard events. Use their paired moments for contrasts. The alternative weak-jet veto is a separate control. No fixed-order sum over multiplicities is defined.]
 
 #pagebreak()
-#sect("09",[Why fixed-order results were withdrawn]) <coverage>
-#lead[All eight fixed-order results in the previous release are withdrawn. This includes the high-statistics W⁺j reference and its independent generation-cut checks.]
+#sect("09",[Two corrections to fixed order]) <coverage>
+#lead[Both corrections are required. The eight original calculations and the subsequent Higgs estimate with only the first correction remain withdrawn.]
 
-#sub[The first cell was skipped]
-MINT divides the integration domain into cells. In stratified sampling the driver should visit each cell once per sweep. When the cell counter reaches the end, `nextlexi` resets it to the first cell. The old `get_ran` advanced it a second time. The next sweep therefore started at cell 2.
+#sub[Stratification of the integration domain]
+The MINT counter `nextlexi` wraps to the first cell after a complete sweep. The former `get_ran` advanced it again. In a three-cell example the intended sequence 1, 2, 3, 1, 2, 3 became 1, 2, 3, 2, 3, 2. A new seed changes points inside visited cells. It cannot restore omitted visits. Revision `0dab4e7121` advances once per point.
 
-#tab(("Illustrative three-cell cycle","First sweep","Following draws"),
-  (("Required order","1, 2, 3","1, 2, 3, 1, 2, 3"),
-   ("Earlier order","1, 2, 3","2, 3, 2, 3, 2, 3")),
-  (1.48fr,1fr,1.47fr))
-#small[The sequence illustrates the counter between resets. Actual cycle lengths depend on the integration dimension and the point budget.]
+#sub[Absent collinear projections]
+A failed FKS projection uses a negative-energy marker. Passing this marker to the Born amplitude provider could initialize an empty helicity mask for a sector. Later physical points could then lose a nonzero contribution. Revision `816ddab0b8` skips the absent projection and clears its output buffers on scalar and batched paths.
 
-#sub[Why replicas do not resolve this]
-A fresh seed changes the random point inside a cell. It cannot restore visits omitted by the shared counter logic. Agreement of replicas, small statistical errors or containment of a cut variation within a target interval therefore cannot exclude bias. The size and sign of the effect depend on the integrand.
+#tab(("Hj diagnostic replay","Earlier driver","Guarded driver"),
+ (("Absent projections sent to the provider","809","0"),
+  ("Physical requests returning zero","384 of 4,788","0 of 4,788"),
+  ("Pole checks performed","251 of 258","258 of 258"),
+  ("Discrepancies in checked points","3","0")),
+ (2.15fr,1.08fr,1.08fr))
 
-#boxnote(warn:true)[Do not use the earlier fixed-order rates, absolute or normalized histograms, scale envelopes, ratio denominators or cut-control verdicts. The matched predictions on these pages are separate calculations. They cannot substitute for a fixed-order result.]
+#small[Fixed prefix of a single Higgs plus jet diagnostic. The other 4,404 physical requests were unchanged. These counts test a failure mechanism. A rate shift depends on the signed weights and their cancellations.]
+
+#boxnote(warn:true)[Recompilation cannot repair old integrals. We exclude physical estimates from both superseded campaigns, including their scale bands, ratios and stability verdicts. A retained adaptation grid is a sampling proposal only.]
 
 #sub[Scope of the matched audit]
-The stratified sampler can affect the proposal trained at matched stage 0. The physical stage 1 integration uses ordinary sampling. The archive audit checked the grid transfers through stage 2, positive cell widths and sector probabilities, and event allocation in 6,402 channels across 126 original samples and 17 new samples or controls. A different training sequence can still change proposal efficiency, statistical precision and unweighting bound violations.
-
-#sub[Requirements for a replacement]
-Revision `0dab4e7121` advances the counter once per point. Check cell order and visit counts across repeated sweeps, verify the compiled source and integration inputs, then assess fresh integrations and their independent controls. Approval requires a new numerical record. An updated executable alone cannot validate earlier points.
+In the matched calculation stage 0 trains a proposal and stage 1 uses ordinary sampling. A separate audit checked grid transfer, positive support and event allocation in 6,402 channels from 126 earlier samples and 17 new samples or controls. Training can still affect efficiency, variance and unweighting bound violations.
 
 #pagebreak()
-#sect("10",[Migration and residual dependence])
+#sect("10",[Fixed-order evidence and precision]) <fo-evidence>
+#lead[Only #d.fo_count of 21 unmerged processes have a certificate covering both corrections in this snapshot. A certificate establishes provenance and numerical consistency. Statistical precision needs its own tests.]
+
+#if d.fo_count>0 [
+  #tab(("Process","Replicas","Fiducial rate [pb]","Scale range [pb]"),
+    d.fo_rows.slice(0,calc.min(d.fo_count,9)),(1fr,.8fr,1.72fr,1.93fr))
+  #small[Signed rates with one integration standard error. The last column gives the extremes of seven scale choices. The jet requirement, where present, applies to the full measurement. An absent row means the prediction is withheld.]
+] else [
+  #boxnote(warn:true)[No fixed-order tables are approved in this release. The matched entries elsewhere in the report have no fixed-order denominator.]
+]
+
+#sub[What enters a rate]
+Sum the signed contributions on their respective kinematics at each common integration point. Accumulate covariance after grouping those contributions. Give accepted iterations equal weight within each channel. A rejected iteration belongs in a separate sensitivity check.
+
+For independent estimates $X_a$ and $X_b$ of equal weight, use $(X_a+X_b)/2$ with covariance $(C_a+C_b)/4$. The same pairing applies to the central value and each scale choice. Recompute the envelope from the combined choices. Neither inverse-error weighting nor averaging the endpoints gives this construction.
+
+#sub[Checks before inclusion]
+Each pair has two distinct seeds, compiled source hashes and independent analysis and scale checks. The stored central slot and nine reweightings are checked against the combined record. The report uses only processes admitted by the matching release manifest.
+
+#small[The fixed-order manifest begins with #raw(d.manifest.slice(0,16))… (SHA-256). The companion JSON includes the certificate and aggregate digests for each admitted process.]
+
+#let more = if d.fo_count>9 {1} else {0}
+#if more==1 [
+  #pagebreak()
+  #sect("11",[Additional fixed-order results])
+  #tab(("Process","Replicas","Fiducial rate [pb]","Scale range [pb]"),
+     d.fo_rows.slice(9),(1fr,.8fr,1.72fr,1.93fr))
+  #small[These entries use the same equal-weight estimator and seven scale choices as the preceding table. A process with two required light Born jets must pass the second-jet threshold.]
+]
+
+#let groups = d.concentration.chunks(12)
+#for (index,group) in groups.enumerate() [
+  #pagebreak()
+  #sect(str(11+more+index),[How many draws support a bin?])
+  #lead[One integration point may carry several signed terms. Group them before asking whether a single draw dominates a histogram bin.]
+  #tab(("Process","Supported","Dominated","Few","Unresolved","Empty"),
+    group,(1.05fr,1fr,1fr,.6fr,1.04fr,.75fr))
+  #small[Counts cover supported finite bins. Rate entries are excluded. The same draw can enter several observables. A supported bin with no recorded contribution is empty. The remaining flags are mutually exclusive.]
+
+  #sub[Reading the warnings]
+  “Dominated” means a lower bound on the largest squared draw exceeds half of the sum of squared contributions. This fraction concerns raw squares, not the centred variance. Its point-scatter error can be unstable.
+
+  “Few” means fewer than 20 effective points among the remaining populated bins. “Unresolved” marks the remaining bins with a signed integral within three standard errors of zero or a zero error estimate.
+
+  #boxnote(warn:true)[Unflagged bins can still miss a rare tail. These checks neither discard points nor establish convergence. The released concentration tables identify the individual bins and the bounds.]
+]
+#let extra = more + groups.len()
+#pagebreak()
+#sect(str(11+extra),[Rare weights in W⁺jj]) <rare>
+#lead[For W⁺jj the second jet defines the selection. Sparse contributions can dominate a signed coefficient even when total event counts are large.]
+
+#sub[A sampled virtual correction]
+At fixed kinematics let $A$ be the virtual approximation and $V_h$ a sampled helicity estimate. With an independent evaluation decision $I$ of probability $p$, the contribution is
+
+$ A + I (V_h - A) / p. $
+
+At the probability floor $p=0.005$ a selected residual receives a factor of 200. Its conditional mean is unchanged under unbiased sampling. Its second moment can be large. An earlier replay found such a contribution in the 20–25 GeV second-jet bin. That observation motivated further tests and does not supply a current rate.
+
+#sub[Independent check of the Born contribution]
+A different tail test follows the gluon–up and up–gluon initial states. Compare the two high-statistics integrations with an independent integration of the same Born coefficient on physical phase space. The specified intervals for the second jet are 25–30 GeV and 35–40 GeV.
+
+For an integration point with weight $w$ before division by the number $N$ of calls, define $Z=bb(E)[w mid "chart", Phi]/N$. The conditional average removes the auxiliary endpoint variables only. Classify points by $abs(Z)>10$ pb per iteration. Estimate their contribution with the original signed weights, keeping all points in the primary estimate.
+
+#boxnote(warn:true)[Check expected and observed visits, the largest contribution and its share of the second moment. If a material part of the coefficient has only order-one expected visits, resolution is insufficient. A small Gaussian pull cannot establish convergence in that regime.]
+
+#small[The Born test cannot assign an uncertainty to the complete NLO result. Treat the two arms, the two windows and their shared direct integration with their correlations. These are diagnostic rules. No tail-test verdict is inferred from acceptance of a rate.]
+
+#pagebreak()
+#sect(str(12+extra),[Migration and residual dependence])
 #lead[The W⁺j MC\@NLO migration table follows each signed event from the written file through the shower. Passing means that the leading jet reaches 20 GeV.]
 
 #tab(("Written → showered","Events","Negative","Signed rate [pb]"),d.migration,(1.35fr,1fr,1fr,1.3fr))
@@ -264,9 +333,23 @@ Revision `0dab4e7121` advances the counter once per point. Check cell order and 
 #sub[Efficiency after selection]
 The file sign fraction includes events that never enter the analysis. A lower file fraction may therefore have little effect on the selected fraction. Use the cost per effective selected event, then inspect the actual error on the observable. That cost alone cannot determine the precision of a signed bin or a normalized shape.
 
+#pagebreak()
+#sect(str(13+extra),[Signed contributions in W⁺j])
+#lead[The MC\@NLO replay follows #d.events events through the same shower response. It distinguishes crossing the 5 GeV generation cut from crossing the 20 GeV analysis threshold.]
+
+#tab(("Contribution","≥20 GeV [pb]","20–25 GeV [pb]"),d.ledger,(1.42fr,1.35fr,1.35fr))
+#small[The anchor contains Born, integrated and virtual terms. S and H are the projected and emitted records. “Born only” and “real only” refer to the generation decisions for each signed term, including projected counterterms. A printed zero in this allocation can reflect no sampled contribution.]
+
+#sub[Why the signs matter]
+For a retained group with signed total $G$, allocate term $c$ as $op("sign")(G)c/G$ on the same showered event. The allocation sums back to the event sign. The full-file factor $J/N$ converts the sum to pb. Projected terms can cancel contributions in the emitted record. Summing their errors in quadrature would discard those correlations.
+
+#boxnote[In the showered 20–25 GeV bin of #d.ledger.at(8).at(2) pb, the signed sum straddling the 5 GeV generation cut is #d.ledger.at(7).at(2) pb. The pre-reshuffle $k_T < 20$ GeV contribution is #d.ledger.at(9).at(2) pb, with S contributing #d.ledger.at(10).at(2) pb and H #d.ledger.at(11).at(2) pb. The two selections can overlap. Neither estimates the effect of changing the generation cut on its own.]
+
+#small[The uncertainties include the common normalization. Independent weighted hard-only controls do not establish a post-shower result or a fixed-order coefficient.]
+
 #for (i,row) in d.details.enumerate() [
   #pagebreak()
-  #sect(str(11+i),[ #row.label  /  Available predictions ])
+  #sect(str(14+extra+i),[ #row.label  /  Available predictions ])
   #lead[#row.diagnosis]
 
   #sub[Common fiducial cross sections]
