@@ -102,7 +102,12 @@ def guarded_rate(root,files,key,entry,f):
     correction=dict(schema=POLICY,certificate_sha256=files[cert],kinematic_sha256=files[side],
                     independent=c['independent'],**PINS)
     check(entry['correction']==f['correction']==correction,key+' published correction')
-    arms=['y','d'] if key in ('wpj','wpjj','ttj','wwj') else ['a','b']
+    extra_yd = {
+        'hj': '21822e4f7f72f0ae161204ebde78c5373785efcc6e38648fb4784c0dd3139dd1',
+    }
+    if key in extra_yd:
+        check(files[cert] == extra_yd[key], key+' precision certificate')
+    arms=['y','d'] if key in ('wpj','wpjj','ttj','wwj') or key in extra_yd else ['a','b']
     match(evidence['analysis'],dict(issues=[],kinematic_sha256=files[side]))
     match(evidence['scales'],dict(fix_commit=PINS['fix_commit'],inputs=entry['replicas']))
     check(entry['arms']==arms and entry['promoted']==(arms==['y','d']) and
