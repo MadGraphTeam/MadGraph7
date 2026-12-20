@@ -93,7 +93,7 @@ separate question.
   Changing a selected envelope requires reintegration. Inclusive
   annotations at fixed internal cut leave IDE 18 unchanged.
 
-## Legacy table in adaptation
+## Ordered intervals in the tabulated no-emission probabilities
 
 Mode 3 uses the tabulated Δ factor as an importance-sampling
 proxy during MINT stage 0. The physical integration and the event
@@ -104,12 +104,38 @@ factor for that interval alone when the numerator lies in (0, 1]
 and the denominator is zero. Each occurrence prints
 `DELTA_GRID_ZERO_DEN` with the leg, flavour, dipole type, scales,
 mass and numerator. The zero-over-zero convention remains zero.
-Ordinary Δ keeps the strict check in all stages.
+For ordinary Δ the same inversion can also occur in the physical
+measure. At fixed dipole mass, a cumulative probability at the
+stopping scale cannot exceed its value at a higher starting scale.
+In the shipped PDFmode1 gluon FF table, for example, the row at
+465.61527 GeV has entries 0.0011, 0 and 0 at scales 3.198246,
+3.4974478 and 3.8246404 GeV. A stop at 3.1187117567 GeV and a
+start at 3.7277202874 GeV at mass 541.23533156 GeV interpolate to a
+positive numerator and a zero denominator. This is inside the grid.
 
-The unit factor is a bounded choice for training a grid. It does not
-reconstruct a physical Sudakov probability. Comparing runs on newly
-adapted grids still requires checking efficiency, clipping, grid
-dependence and the distribution of the accepted records.
+For this previously fatal case, use unit survival on the affected
+interval. It is the limit of the bounded ratio min(1, N/D) as D
+approaches zero from above at fixed N in (0, 1]. It corresponds to
+zero positive hazard in `gl_safe`. This convention supplies no
+information about the true value inside an unresolved interval.
+Every positive denominator retains the original ratio, including
+values above one. The historical clamp on the sum over lines is
+unchanged. Empty intervals retain unit survival and zero over zero
+remains zero. A direct call omitting the optional flag retains the
+strict error. The regular caller passes the flag explicitly, with
+false identifying ordinary Δ and true the mode 3 training proxy.
+
+For each such interval in ordinary Δ, `DELTA_INTERVAL_ZERO_DEN`
+records the leg, flavour, dipole type, two line indices, stopping
+and starting scales, mass and numerator. `DELTA_INTERVAL_PI` then
+records the leg, flavour, number of lines, hit count, minimum and
+maximum of the leg probability, chosen probability and line weights.
+For each affected product, allow the unknown factor to range over
+[0, 1], retaining the other factors and signed PDF ratio. Add the
+lower and upper endpoints using the sign of each term, then apply
+the original leg clamp. This pointwise diagnostic fixes the line
+weights. It is neither a bound on a regenerated grid nor a statistical
+error on a cross section.
 
 ## Optional reference and gaps
 

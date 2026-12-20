@@ -121,7 +121,17 @@ contains
       error stop 'absent flag failed to stop'
     case('proxy_false')
       call compute_delta(p,prob,.false.)
-      error stop 'false flag failed to stop'
+      call require(abs(prob-t43/50d0)<1d-12,'physical interval factor')
+      print *, 'PASS ',trim(mode)
+      return
+    case('proxy_native_negative')
+      zero_den_num=-.1d0
+      call compute_delta(p,prob,.false.)
+      error stop 'negative physical numerator failed to stop'
+    case('proxy_native_large')
+      zero_den_num=1.01d0
+      call compute_delta(p,prob,.false.)
+      error stop 'large physical numerator failed to stop'
     case('proxy_negative')
       zero_den_num=-.1d0
     case('proxy_large')
@@ -138,7 +148,7 @@ contains
       mccntcalled=0
     case('proxy_regular')
       table_mode=0
-    case('proxy_gluon')
+    case('proxy_gluon','proxy_physical_gluon','proxy_spectator')
       ! FF gluon at the observed Zjj scales. Only the cross interval
       ! from stop(2) to start(1) is anomalous. Line 2 must still run.
       masses=0d0
@@ -148,7 +158,10 @@ contains
       gluon%mass=[493.00712908338113d0,50d0]
       gluon%start=[3.615295946034299d0,10d0]
       gluon%stop=[gluon%start(1),3.1330254459706048d0]
-      prob=delta_leg_probability(3,21,[21],0,.1d0,gluon,masses,.true.)
+      ! In the spectator case the failure moves to line 1's own
+      ! interval. gl(1)=0 there, so the PI bracket must collapse.
+      if (mode=='proxy_spectator') gluon%stop=[gluon%stop(2),5d0]
+      prob=delta_leg_probability(3,21,[21],0,.1d0,gluon,masses,mode=='proxy_gluon')
       call require(abs(prob-gluon%stop(2)/10d0)<1d-13,'retain second gluon interval')
       print *, 'PASS ',trim(mode)
       return

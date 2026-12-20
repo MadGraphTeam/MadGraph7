@@ -148,15 +148,44 @@ class TestMCatNLODeltaMatching(unittest.TestCase):
                 expected = int(case in ('gate_30', 'one', 'gluon'))
                 self.assertEqual(result.stdout.count('DELTA_GRID_ZERO_DEN'), expected)
 
-    def test_zero_denominator_remains_fatal(self):
-        cases = ['absent', 'false', 'negative', 'large']
+                self.assertNotIn('DELTA_INTERVAL_ZERO_DEN', result.stdout)
+
+    def test_physical_zero_denominator_fallback(self):
+        cases = ['false', 'physical_gluon', 'spectator']
         cases.extend('gate_%d%d' % (mode, stage) for mode in range(3) for stage in range(3))
         for case in cases:
             with self.subTest(case=case):
                 result = subprocess.run([str(self.executable), 'proxy_' + case],
                                         capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('PASS proxy_' + case, result.stdout)
+                self.assertEqual(result.stdout.count('DELTA_INTERVAL_ZERO_DEN'), 1)
+                self.assertNotIn('DELTA_GRID_ZERO_DEN', result.stdout)
+                records = [row.split() for row in result.stdout.splitlines()
+                           if row.strip().startswith('DELTA_INTERVAL_PI ')]
+                self.assertEqual(len(records), 1)
+                _, _, _, nlines, hits, lower, upper, chosen, *lines = records[0]
+                self.assertEqual(int(nlines), len(lines))
+                self.assertEqual(int(hits), 1)
+                self.assertAlmostEqual(sum(map(float, lines)), 1.)
+                self.assertLessEqual(0., float(lower))
+                self.assertLessEqual(float(lower), float(chosen))
+                self.assertLessEqual(float(chosen), float(upper))
+                self.assertLessEqual(float(upper), 1.)
+                if case == 'physical_gluon':
+                    self.assertEqual(float(lower), 0.)
+                    self.assertAlmostEqual(float(upper), 3.1330254459706048 / 10.)
+                elif case == 'spectator':
+                    self.assertEqual((float(lower), float(upper)), (0.5, 0.5))
+
+    def test_zero_denominator_remains_fatal(self):
+        for case in ('absent', 'negative', 'large', 'native_negative', 'native_large'):
+            with self.subTest(case=case):
+                result = subprocess.run([str(self.executable), 'proxy_' + case],
+                                        capture_output=True, text=True, timeout=15)
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn('Denominator is zero in Sudakov', result.stdout)
+                self.assertNotIn('DELTA_INTERVAL_ZERO_DEN', result.stdout)
                 self.assertNotIn('DELTA_GRID_ZERO_DEN', result.stdout)
 
     def test_reconstruction_error_is_fatal(self):

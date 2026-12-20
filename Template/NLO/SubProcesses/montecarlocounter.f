@@ -1629,10 +1629,13 @@ c     Keep the PDF flavour average and the order of Sudakov-table calls.
       integer in_con,out_con,isudtype,ip,lp,id
       double precision deltanum,deltaden,delta(2,2),gl(2),Fk(2)
       double precision pdfnum,pdfden,PIk,gl_sum
+      logical interval_hit(2,2)
+      double precision uterm,pi_min,pi_max
       double precision pdg2pdf
       external pdg2pdf
 
       delta_leg_probability=1d0
+      interval_hit=.false.
       if (connections%count.eq.0) return
       do out_con=1,connections%count
 c     Compute g1 and g2 for the two lines of eq.3.34.
@@ -1685,17 +1688,25 @@ c     An empty interval has unit no-emission probability.
      $           connections%mass(in_con),pdg,isudtype,mcmass)
             if (deltaden.eq.0d0) then
                if (deltanum.ne.0d0) then
-c     Finite-statistics tables can have a single positive bin
-c     followed by zeros. Only for the mode-3 adaptation proxy,
-c     use an undamped interval and record every occurrence. Keep
-c     the strict check for physical Delta and all other callers.
+c     A positive-over-zero inversion in the tabulated cumulative
+c     has no finite ratio. Use unit survival on this interval only
+c     (zero line hazard in gl_safe). Omitted flag stays strict.
                   if (present(grid_proxy)) then
-                     if (grid_proxy.and.deltanum.gt.0d0.and.
-     $                    deltanum.le.1d0) then
-                        write (*,*) 'DELTA_GRID_ZERO_DEN',ipart,
-     $                       pdg,isudtype,connections%stop(out_con),
-     $                       connections%start(in_con),
-     $                       connections%mass(in_con),deltanum
+                     if (deltanum.gt.0d0.and.deltanum.le.1d0) then
+                        if (grid_proxy) then
+                           write (*,*) 'DELTA_GRID_ZERO_DEN',ipart,
+     $                          pdg,isudtype,connections%stop(out_con),
+     $                          connections%start(in_con),
+     $                          connections%mass(in_con),deltanum
+                        else
+                           write (*,*) 'DELTA_INTERVAL_ZERO_DEN',
+     $                          ipart,pdg,isudtype,out_con,in_con,
+     $                          connections%stop(out_con),
+     $                          connections%start(in_con),
+     $                          connections%mass(in_con),deltanum
+                        endif
+                        if (.not.grid_proxy)
+     $                       interval_hit(out_con,in_con)=.true.
                         delta(out_con,in_con)=1d0
                         cycle
                      endif
@@ -1730,6 +1741,29 @@ c     to interpret it as a probability at the accuracy used here.
      $        *product(delta(out_con,1:connections%count))
       enddo
       delta_leg_probability=min(max(PIk,0d0),1d0)
+c     Optional diagnostic only. Bound the effect of all repaired
+c     intervals jointly for this leg. gl and Fk are unchanged.
+      if (any(interval_hit)) then
+         pi_min=0d0
+         pi_max=0d0
+         do out_con=1,connections%count
+            uterm=gl(out_con)*Fk(out_con)
+     $           *product(delta(out_con,1:connections%count))
+            if (any(interval_hit(out_con,:))) then
+               pi_min=pi_min+min(0d0,uterm)
+               pi_max=pi_max+max(0d0,uterm)
+            else
+               pi_min=pi_min+uterm
+               pi_max=pi_max+uterm
+            endif
+         enddo
+         pi_min=min(1d0,max(0d0,pi_min))
+         pi_max=min(1d0,max(0d0,pi_max))
+         write (*,*) 'DELTA_INTERVAL_PI',ipart,pdg,
+     $        connections%count,count(interval_hit),
+     $        pi_min,pi_max,delta_leg_probability,
+     $        gl(1:connections%count)
+      endif
       end function delta_leg_probability
 
       double precision function gl_safe(num,den)
