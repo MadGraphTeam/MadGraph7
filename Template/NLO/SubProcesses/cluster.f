@@ -516,7 +516,9 @@ c automatic arrays would allocate it on every clustering call.
       logical valid_conf(lmaxconfigs),is_bw,cluster_according_to_iconfig
       parameter (cluster_according_to_iconfig=.false.)
       external djb_clus,get_mass_from_id,get_color,qcd_vertex_mask
-      double precision hard_pt(nexternal)
+      double precision hard_pt(nexternal),saved_daughter(0:4)
+      integer origin(nexternal),first_child(nexternal-3),child,mask
+      logical coloured
       mt_2to2=-1d0
       do i=1,next
          do j=0,3
@@ -527,6 +529,7 @@ c automatic arrays would allocate it on every clustering call.
          hard_pt(i)=sqrt(p(1,i)**2+p(2,i)**2)
 c imap links the current particle labels with the binary coding.
          imap(i)=ishft(1,i-1)
+         origin(i)=i
 c fill the type for the external particles
          particle_type(i)=0
          ico=get_color(ipdg(i))
@@ -569,10 +572,15 @@ c Remove diagrams that do not have the win_id among its clusterings
             ! since it will set the final cluster_scale below
             mT_2to2=sqrt(djb_clus(pcl(0,7-iwin)))
          endif
+c update_momenta puts iwin in column 1. Track each slot as a
+c positive external index or the negative step that produced it.
+         first_child(iclus)=origin(iwin)
+         origin(jwin)=-iclus
 c Use the scalar sum of original transverse momenta as a tie key.
          hard_pt(jwin)=hard_pt(jwin)+hard_pt(iwin)
          do j=iwin,nleft-1
             hard_pt(j)=hard_pt(j+1)
+            origin(j)=origin(j+1)
          enddo
 c Combine the momenta (and update particle types)
          call update_momenta(nleft,pcl(0,1),iwin,jwin,p_inter(0,0
@@ -643,6 +651,24 @@ c (this is correct for both massless and massive particles).  Also, if
 c final 2->2 process is s-channel QCD process (e.g. qqbar->ttbar),
 c update the central hard scale and the final cluster scale to the
 c geometric mean of the transverse masses in the 2->2 system.
+c The colour mask follows diagram order. With a coloured mother
+c and just one coloured daughter, align the scratch momenta with
+c the selected vertex. Resolve earlier branches in that diagram.
+c The central 2->1 step already uses beam order in both arrays.
+      do i=1,nbr
+         mask=qcd_mask(iord(i),cluster_conf)
+         if (mask.ne.3.and.mask.ne.5) cycle
+         child=first_child(i)
+         if (child.gt.0) then
+            coloured=abs(get_color(ipdg(child))).gt.1
+         else
+            coloured=btest(qcd_mask(iord(-child),cluster_conf),0)
+         endif
+         if (coloured.eqv.btest(mask,1)) cycle
+         saved_daughter=p_inter(:,1,i)
+         p_inter(:,1,i)=p_inter(:,2,i)
+         p_inter(:,2,i)=saved_daughter
+      enddo
       call update_cluster_scales(nbr,p_inter,cluster_scales
      $     ,qcd_mask(:,cluster_conf),cluster_ij,iord,qcd_count)
       return

@@ -22,6 +22,8 @@ program check_fxfx_clustering
      call check_lightcone()
   case ('roundoff')
      call check_roundoff_tie()
+  case ('daughter_order')
+     call check_daughter_order()
   case ('weak_frame')
      call check_weak_frame()
   case ('qcd_core')
@@ -315,6 +317,73 @@ contains
        call close(fac,ren(0),'single-top factorisation reference scale')
     enddo
   end subroutine
+  subroutine check_daughter_order()
+    ! Move the colourless boson without changing the event. For b g -> W- t,
+    ! the W has lower transverse mass and merges with the incoming b.
+    ! For g u -> W+ d select the final-state W+d diagram in both orders.
+    integer :: ids(4),pdg(0:2,0:2,1),tree(2,-2:-1),ij(1),iord(0:1)
+    integer :: conf,lst(2,1),sp(-1:-1),tp(-1:-1),ctype(15),iw,iq,b,j
+    integer :: masks(0:2,1),counts(0:1),order
+    integer,external :: qcd_vertex_mask
+    integer(kind=8) :: valid(1,15)
+    double precision,parameter :: mw=80.4d0,mt=173d0,root_s=400d0
+    double precision :: p(0:3,4),saved(0:3,4),scales(0:1),mass(1),width(1),ew,k,expected
+    do b=0,2
+       do iw=3,4
+          iq=7-iw
+          do order=1,2
+             if (b>0.and.order==2) cycle
+             p(:,1)=[root_s/2,0d0,0d0,root_s/2]
+             p(:,2)=[root_s/2,0d0,0d0,-root_s/2]
+             tree=0
+             width=0d0
+             if (b>0) then
+                ids(b)=5
+                ids(3-b)=21
+                ids(iw)=-24
+                ids(iq)=6
+                tree(:,-1)=[1,merge(iw,iq,b==1)]
+                tree(:,-2)=[-1,merge(iq,iw,b==1)]
+                sp=0
+                tp=6
+                mass=mt
+                ew=(root_s**2+mw**2-mt**2)/(2*root_s)
+             else
+                ids(1:2)=[21,2]
+                ids(iw)=24
+                ids(iq)=1
+                tree(:,-1)=merge([iq,iw],[iw,iq],order==1)
+                sp=2
+                tp=0
+                mass=0d0
+                ew=(root_s**2+mw**2)/(2*root_s)
+             endif
+             k=sqrt(ew**2-mw**2)
+             p(:,iw)=[ew,.8d0*k,0d0,.6d0*k]
+             p(:,iq)=p(:,1)+p(:,2)-p(:,iw)
+             saved=p
+             ctype=0
+             call iforest_to_list(4,2,1,tree,sp,tp,ids,lst,pdg,ctype)
+             call make_cluster_config_masks(4,1,1,lst,valid)
+             do j=1,2
+                masks(j,1)=qcd_vertex_mask(pdg(:,j,1))
+             enddo
+             call cluster(4,p,1,1,lst,valid,pdg,masks,tree,ids,mass,width,1,sp,conf, &
+                  scales,ij,iord,ctype,counts)
+             if (any(p/=saved)) error stop 'input mutated'
+             if (counts(1)/=2) error stop 'expected two coloured legs'
+             if (b>0) then
+                if (ij(1)/=ibset(ibset(0,b-1),iw-1)) error stop 'unexpected beam'
+                expected=sqrt(root_s*(ew-sign(1d0,dble(3-2*b))*p(3,iw)))
+             else
+                expected=sqrt(root_s**2-mw**2)
+             endif
+             call close(scales(1),expected,'coloured daughter invariant')
+          enddo
+       enddo
+    enddo
+  end subroutine
+
   subroutine check_weak_frame()
     ! g u -> W+ d in its own CM and in the underlying Born CM of
     ! g -> d dbar. Include both the W+d and the d+beam topology.

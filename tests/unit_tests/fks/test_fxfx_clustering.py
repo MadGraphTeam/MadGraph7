@@ -94,6 +94,9 @@ class TestFxFxClustering(unittest.TestCase):
     def test_initial_state_candidate_clears_resonance_flag(self):
         self.check_clustering('initial_state')
 
+    def test_coloured_daughter_order_in_beam_and_final_vertices(self):
+        self.check_clustering('daughter_order')
+
     def test_weak_history_in_both_isr_frames(self):
         self.check_clustering('weak_frame')
 

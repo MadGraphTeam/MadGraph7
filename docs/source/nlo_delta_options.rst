@@ -12,12 +12,17 @@ For all FxFx runs (``ickkw = 3``), the generator applies the physical
 ``ptj`` requirement to the clustering history. A weak jet may be exempt,
 so assigning a minimum transverse momentum of ``ptj`` to each light
 parton when computing the minimum partonic energy can remove allowed
-events. Generate **new integration grids** for conventional MC@NLO FxFx.
-Both the initial grids and the unweighting envelopes now carry the
-``IDE 21`` record for this phase-space change. An earlier event file
-cannot recover the excluded region by changing the shower settings.
-Joint runs with ``fxfx_delta = True`` already use this integration domain
-and retain their existing grid marker.
+events. The joint calculation already included this region.
+
+Generate **fresh grids, unweighting envelopes and hard events** for
+all FxFx multiplicities. Real and Born states use the partonic
+centre-of-mass frame to choose histories in hadronic collisions.
+At a vertex with a coloured parent and one coloured daughter,
+the Sudakov scale uses the momenta of those two coloured legs in
+the selected diagram, independently of their order in the event.
+Changing shower settings cannot correct an earlier integration.
+Conventional grids require ``IDE 21`` version 4 and joint
+``fxfx_delta = True`` grids require ``IDE 19`` version 6.
 
 Use ``deltar_fxfx_match_weak`` in ``Cards/shower_card.dat`` to study the
 jet-matching veto in a joint FxFx and MC@NLO-Δ or MC@NLO-Δr run with

@@ -2682,8 +2682,8 @@ contains
        if (deltar3_active.and.outer_marker(1)/=0) write(12,'(a,*(1x,i0))') 'IDE 20',outer_marker
     endif
     ! Merged methods mark step 0 as well as the envelope.
-    ! IDE 19 v4 and IDE 21 v2 require common-frame FxFx clustering.
-    if (fxfx_delta.and..not.fixed_order) write(12,'(a,4(1x,i0))') 'IDE 19 4',fxfx_marker
+    ! IDE 19 v6 and IDE 21 v4 require ordered daughter momenta.
+    if (fxfx_delta.and..not.fixed_order) write(12,'(a,4(1x,i0))') 'IDE 19 6',fxfx_marker
     if (native_fxfx_marker(1)/=0) write(12,'(a,4(1x,i0))') 'IDE 21',native_fxfx_marker
     if (use_poly_virtual) call save_polyfit(12)
     if (VirtTrickSurrogate.ge.1) call vs_write_grids(12,nchans)
@@ -2813,7 +2813,7 @@ contains
     if (saved_fxfx_delta.neqv.(fxfx_delta.and..not.fixed_order)) &
          error stop 'FxFx Delta (IDE 19) differs from mint_grids, rerun integration'
     if (saved_fxfx_delta) then
-       if (any(saved_fxfx_marker/=[4,fxfx_marker])) &
+       if (any(saved_fxfx_marker/=[6,fxfx_marker])) &
             error stop 'FxFx Delta mode, multiplicity or jet cut changed since integration'
     endif
     if (imode.eq.2.and..not.fixed_order.and.(saved_virtual_in_s.neqv.MCVirtualInS)) &

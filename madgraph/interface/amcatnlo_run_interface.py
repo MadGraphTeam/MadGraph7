@@ -2802,7 +2802,7 @@ RESTART = %(mint_mode)s
                 elif 'IDE' in action:
                     if any(values and values[0] == 19 for values in floatsbyfile):
                         if (any(values != floatsbyfile[0] for values in floatsbyfile[1:])
-                                or len(floatsbyfile[0]) != 6 or floatsbyfile[0][1] != 4
+                                or len(floatsbyfile[0]) != 6 or floatsbyfile[0][1] != 6
                                 or any(not value.is_integer() for value in floatsbyfile[0])):
                             raise aMCatNLOError('Inconsistent FxFx Delta settings (IDE 19) in split grids.')
                     # IDE 18 records the local first-emission distribution.
@@ -2820,7 +2820,7 @@ RESTART = %(mint_mode)s
                             raise aMCatNLOError('Inconsistent DeltaR outer jet partition (IDE 20) in split grids.')
                     if any(values and values[0] == 21 for values in floatsbyfile):
                         if (any(values != floatsbyfile[0] for values in floatsbyfile[1:])
-                                or len(floatsbyfile[0]) != 5 or floatsbyfile[0][1] != 2
+                                or len(floatsbyfile[0]) != 5 or floatsbyfile[0][1] != 4
                                 or any(not value.is_integer() for value in floatsbyfile[0])):
                             raise aMCatNLOError('Inconsistent conventional FxFx support (IDE 21) in split grids.')
                     write_string = [int(round(floatgrp[0])) for floatgrp in floatgrps]
