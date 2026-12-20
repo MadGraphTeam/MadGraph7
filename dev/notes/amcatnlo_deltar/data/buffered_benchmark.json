@@ -88,6 +88,35 @@
       "source": "49cf0144a3a2a0c45c471493bc1721a17a4ed0b3da4d941c289156e368a66c87"
     },
     {
+      "label": "W⁺ W⁻ j",
+      "comparison": "4 vs 5 GeV",
+      "rows": [
+        [
+          "≥20",
+          "0.28 ± 0.28",
+          "0.54",
+          "[−1.39, 2.49]",
+          "2.39",
+          "inconclusive"
+        ],
+        [
+          "20–25",
+          "0.03 ± 0.14",
+          "0.33",
+          "[−6.42, 7.39]",
+          "8.50",
+          "inconclusive"
+        ]
+      ],
+      "tag": "g4",
+      "rank": 1,
+      "primary": "y+d",
+      "control": "z",
+      "planned": 160,
+      "flagged": 0,
+      "source": "8023aff67e18d234ead0695e1c7e04ee7736f0d968c5b65dcd806e8097d2397b"
+    },
+    {
       "label": "Z Z j",
       "comparison": "4 vs 5 GeV",
       "rows": [
@@ -141,7 +170,7 @@
     [
       "W⁺ W⁻ j",
       "4 vs 5 GeV",
-      "pending"
+      "released"
     ],
     [
       "Z Z j",
@@ -532,7 +561,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "41c061e839698e2bf0",
+  "revision": "a90aa53d7002513c01",
   "merged": {
     "rows": [
       [
@@ -1153,8 +1182,8 @@
       }
     }
   },
-  "manifest": "cef88718970dfd85e7f7ced7b04c5a9d43f2540eaa5146c0931b793d9f0cdbca",
-  "updated": "20 Dec 2026, 22:58 UTC",
+  "manifest": "3d30a7d5ffe59326558f69e1d5fafc50a2ff5063ea6043ae3e9267667c52204c",
+  "updated": "20 Dec 2026, 23:25 UTC",
   "pdf_sha256": "7953745463b957285d0d657db6176999b717de24cd1c22af76e665b668f6c50f",
   "fo_count": 18,
   "jets": 12,
