@@ -154,8 +154,8 @@ c
 
       call setrun                !Sets up run parameters
       if ((deltar_outer_ptj.ne.0d0.or.deltar_outer_sample.ne.0).and.
-     $    (deltar_mode.ne.3.or.ickkw.ne.0.or.fxfx_delta))
-     $    error stop 'DeltaR outer jet partition requires unmerged mode 3'
+     $    (deltar_mode.ne.3.or..not.((ickkw.eq.0.and..not.fxfx_delta).or.(ickkw.eq.3.and.fxfx_delta))))
+     $    error stop 'DeltaR outer jet partition requires unmerged or joint mode 3'
       if (delta_scalar_h.and.(.not.mcatnlo_delta.or.deltar_mode.ne.0.or.
      $     ickkw.ne.0.or.shower_mc.ne.'PYTHIA8'))
      $     error stop 'delta_scalar_h requires unmerged MC@NLO-Delta with PYTHIA8 and deltar_mode=0'
@@ -901,7 +901,7 @@ c     Older native event jobs continue directly with the integer pair.
       subroutine sigintF_advance(point,xx,vegas_wgt,ifl,f)
       use deltar_mint, only: deltar_apply
       use deltar_local, only: local_enabled=>enabled,local_site,local_born,local_combine,
-     $     nx_local=>naux,nt_local=>nfold,local_emitter
+     $     nx_local=>naux,nt_local=>nfold,local_emitter,save_fx_outer
       use s_fold_copies, only: project_s_copies,copy_scale,reset_copy_scales
       use mc_native_points, only: native_mc_point,mc_wait_real,
      $     mc_fold_complete
@@ -1183,7 +1183,9 @@ c 1/proc_map(0,0)*point%sample%group_probability)
          call set_cms_stuff(izero)
          if (ickkw.eq.3) call set_FxFx_scale(1,p1_cnt(0,1,0))
          passcuts_nbody=passcuts(p1_cnt(0,1,0),rwgt)
-            
+         if (local_enabled.and.fxfx_delta.and.deltar_outer_ptj.gt.0d0.and.passcuts_nbody)
+     $      call save_fx_outer(0,ifold_counter)
+
          if (passcuts_nbody) then
             pass_cuts_check=.true.
             call set_born_spread_point(x_local(ndim-2),
@@ -1396,6 +1398,8 @@ c check if event or counter-event passes cuts
             call set_cms_stuff(izero)
             if (ickkw.eq.3) call set_FxFx_scale(-2,p1_cnt(0,1,0))
             passcuts_nbody=passcuts(p1_cnt(0,1,0),rwgt)
+            if (local_enabled.and.fxfx_delta.and.deltar_outer_ptj.gt.0d0.and.passcuts_nbody)
+     $         call save_fx_outer(0,ifold_counter)
             if (passcuts_nbody .and. (born_flow_picked .le.0)) then
                write (*,*) 'something funny is going on: passing cuts,'
      $              //' but no born_flow assigned.'
@@ -1409,6 +1413,8 @@ c check if event or counter-event passes cuts
                call set_cms_stuff(mohdr)
                if (ickkw.eq.3) call set_FxFx_scale(-3,p)
                passcuts_n1body=passcuts(p,rwgt)
+               if (local_enabled.and.fxfx_delta.and.deltar_outer_ptj.gt.0d0.and.passcuts_n1body)
+     $            call save_fx_outer(iFKS,ifold_counter)
             endif
 ! Another native Born projection can pass cuts even if this one does
 ! not. The complete H sum must still be evaluated in that case.

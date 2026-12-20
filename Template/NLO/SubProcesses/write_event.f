@@ -243,7 +243,8 @@ c
          if (iSorH_lhe.eq.2) first_kind=merge(1,2,ifold_cnt(icontr_picked).gt.first_aux)
          if (allocated(outer_class)) then
             i=outer_class(iproc_picked,icontr_picked)
-            if (i.lt.1.or.i.gt.3.or.((i.eq.3).neqv.(first_kind.eq.0))) error stop 'DeltaR: invalid outer jet class'
+            if (i.lt.1.or.i.gt.merge(4,3,fxfx_delta).or.((i.ge.3).neqv.(first_kind.eq.0)))
+     $         error stop 'DeltaR: invalid outer jet class'
             write(buff(len_trim(buff)+1:),'(a,i1)') ' DRJET ',i
          endif
          write(buff(len_trim(buff)+1:),'(a,i1,1x,es22.14)') ' DR3 ',first_kind,SCALUP

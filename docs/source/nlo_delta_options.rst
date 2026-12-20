@@ -136,3 +136,27 @@ identity. Reintegrate when either cut or the selected sample changes.
 Launch with compilation enabled when using the gaps. The option is
 unavailable for FxFx and fixed-order calculations. For ordinary
 generation use the existing ``ptj`` directly.
+
+Outer measurement in the joint W⁺ FxFx study
+---------------------------------------------
+
+The opt-in W⁺ benchmark with ``ickkw = 3``, ``fxfx_delta = True``,
+``deltar_mode = 3`` and ``MCExplicitKLSum = True`` accepts the
+absolute ``ptj`` and ``deltar_outer_ptj`` in GeV. Use sample 0 for
+inclusive generation with optional annotations, 4 to keep passes or
+5 to keep failures. Set the three unmerged gap inputs to zero.
+The choice of outer cut must be checked against the shower veto for
+every merging scale and hard multiplicity.
+
+Each real or projected hard history uses the retained clustering
+scales and the exclusive jet resolution of its original FxFx cut,
+with the same weak-leg mask. The outer test raises the threshold on
+those quantities. It does not impose a new inclusive jet selection
+or change the merging scale. The shower still applies its matching
+veto. A real state that fails the outer test contributes to sample 5
+with its own history. Its weight is never reassigned to a passing
+Born state. Add independently normalised complementary samples when
+checking the inclusive result. Verify both pre-veto and post-veto
+rates and distributions. Reuse an unchanged zero-jet sample only
+after verifying identical support, and retain its statistical
+correlation between the predictions.

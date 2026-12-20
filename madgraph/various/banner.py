@@ -6678,7 +6678,7 @@ class RunCardNLO(RunCard):
                            comment=description + ' in GeV. Set all three to '
                            'positive values for unmerged mode 3, sample 4 or 5.')
         self.add_param('deltar_outer_ptj', self.JET_CUT_DEFAULTS['deltar_outer_ptj'],
-                       comment='Unmerged Delta-r mode 3. Additional jet threshold '
+                       comment='Delta-r mode 3. Additional jet threshold '
                                'in GeV on hard records, applied before '
                                'unweighting. Zero disables the partition. Keep ptj '
                                'as the internal generation cut.')
@@ -7397,8 +7397,13 @@ class RunCardNLO(RunCard):
         if outer < 0. or not choice('deltar_outer_sample', (0, 1, 2, 3, 4, 5)):
             raise InvalidRunCard("Need deltar_outer_ptj >= 0 and deltar_outer_sample in 0, 1, 2, 3, 4, 5")
         if outer or self['deltar_outer_sample']:
-            if self['deltar_mode'] != 3 or self['ickkw'] or self['fxfx_delta']:
-                raise InvalidRunCard("deltar_outer_ptj requires unmerged deltar_mode = 3")
+            if self['deltar_mode'] != 3:
+                raise InvalidRunCard("deltar_outer_ptj requires deltar_mode = 3")
+            if self['ickkw'] or self['fxfx_delta']:
+                if (self['ickkw'] != 3 or not self['fxfx_delta'] or
+                        self['deltar_outer_sample'] not in (0, 4, 5)):
+                    raise InvalidRunCard("Merged deltar_outer_ptj requires fxfx_delta, "
+                                         "sample 0, 4 or 5")
             if not 0. < finite_float('ptj') <= outer:
                 raise InvalidRunCard("The outer partition requires 0 < ptj <= deltar_outer_ptj")
             if self['deltar_outer_sample'] in (2, 5) and outer == self['ptj']:

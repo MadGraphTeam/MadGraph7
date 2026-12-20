@@ -224,7 +224,8 @@ module mint_module
   integer, public :: outer_marker(13)=0
   logical, public :: outer_active=.false.
   double precision, public :: outer_norms(2,5)=0d0
-  integer, private :: outer_audit_unit=-1
+  integer, private :: outer_audit_unit=-1,fx_passive_unit=-1
+  double precision, public :: fx_passive(2,3,3)=0d0
   double precision, private :: copy_norms(4)=0d0
   double precision, dimension(ndimmax), private :: rand
   ! Per-lane copies of the random cell state (vector mode): get_random_x
@@ -409,6 +410,13 @@ contains
     type(mint_draw), allocatable :: draws(:)
     integer :: active,lane
     logical :: enough_points,channel_loop_done
+    logical :: joint
+    common /c_fxfx_delta/ joint
+    character(8) :: passive_flag
+    if (imode==1.and.outer_active.and.joint) then
+       call get_environment_variable('MG7_FX_RHO_AUDIT',passive_flag)
+       if (passive_flag=='1') open(newunit=fx_passive_unit,file='fx_rho.dat',status='replace',action='write')
+    endif
     if (present(evaluate_cohort)) then
        if (fixed_order.or..not.present(capacity)) error stop 'Native MC cohort requires an explicit capacity'
        if (capacity<1) error stop 'Invalid native MC cohort capacity'
@@ -426,6 +434,10 @@ contains
                 call collect_mint_draw(draws(lane),0)
              enddo
              call record_native_cohort(active)
+             if (fx_passive_unit/=-1) then
+                if (active/=1) error stop 'FxFx outer audit needs scalar draws'
+                fx_passive=0d0
+             endif
              call evaluate_cohort(draws(:active))
              do lane=1,active
                 if (.not.draws(lane)%complete) error stop 'Committing an unfinished native MC draw'
@@ -440,6 +452,7 @@ contains
           new_point=.true.
           call get_channel
           call get_random_x(x,vol,kfold)
+          if (fx_passive_unit/=-1) fx_passive=0d0
           call compute_integrand(fun,x,vol)
           call accumulate_the_point(x)
           if (.not.fixed_order) call trace_mc_draw('COMMIT')
@@ -475,6 +488,8 @@ contains
        goto 10
     endif
     call finalise_mint
+    if (fx_passive_unit/=-1) close(fx_passive_unit)
+    fx_passive_unit=-1
   end subroutine mint
 
   subroutine collect_mint_draw(point,stream)
@@ -2100,6 +2115,9 @@ contains
        if (f(i).ne.0d0) non_zero_point(i)=non_zero_point(i)+1
     enddo
     if (pass_cuts_check) pass_cuts_point=pass_cuts_point+1
+    ! Passive weights use the exact integration measure, including zeros.
+    if (fx_passive_unit/=-1) write(fx_passive_unit,'(3(i0,1x),20(es26.17e3,1x))') &
+         nit,kpoint_iter,ichan,f(1:2),fx_passive
 ! Add the PS point to the result of this iteration
     vtot(1:nintegrals,ichan)=vtot(1:nintegrals,ichan)+f(1:nintegrals)
     etot(1:nintegrals,ichan)=etot(1:nintegrals,ichan)+f(1:nintegrals)**2
@@ -2731,8 +2749,9 @@ contains
           read(marker(8:),*,iostat=ios) saved_outer
           ! Version 1 selects real pass/fail or all S0. Version 2 applies
           ! the outer measurement to both real and Born records.
+          ! Version 3 measures the corresponding joint FxFx histories.
           if (ios/=0.or..not.((saved_outer(1)==1.and.saved_outer(2)>=1.and.saved_outer(2)<=3).or. &
-               (saved_outer(1)==2.and.any(saved_outer(2)==[4,5])))) &
+               (any(saved_outer(1)==[2,3]).and.any(saved_outer(2)==[4,5])))) &
                error stop 'Invalid DeltaR outer marker in mint_grids'
           read(marker(8:),*,iostat=ios) saved_outer,extra_field
           if (ios>=0) error stop 'Extra fields in DeltaR outer marker in mint_grids'
@@ -2769,6 +2788,8 @@ contains
     ! prescription is reported with its IDE 18 reason.
     if (imode==2.and..not.fixed_order) &
          call check_deltar3_grid_marker(saved_deltar3,saved_deltar3_marker)
+    if (has_outer.and.((saved_outer(1)==3).neqv.saved_fxfx_delta)) &
+         error stop 'Invalid DeltaR outer marker for FxFx mode in mint_grids'
     if (imode==2.and.any(saved_outer/=outer_marker)) &
          error stop 'DeltaR outer jet partition differs from mint_grids, rerun integration'
     if (imode==2.and..not.fixed_order) &

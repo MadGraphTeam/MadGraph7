@@ -259,7 +259,7 @@ class TestDeltarRunCard(unittest.TestCase):
             card['deltar_outer_ptj'] = 50.
             with self.assertRaisesRegex(bannermod.InvalidRunCard, 'deltar_outer'):
                 card.check_deltar()
-        card = mode3_card(ickkw=3, fxfx_delta=True, deltar_outer_ptj=50.)
+        card = mode3_card(ickkw=3, fxfx_delta=True, deltar_outer_ptj=50., deltar_outer_sample=1)
         with self.assertRaisesRegex(bannermod.InvalidRunCard, 'deltar_outer'):
             card.check_deltar()
 
@@ -292,6 +292,18 @@ class TestDeltarRunCard(unittest.TestCase):
             self.assertTrue(restored['fxfx_delta'])
             self.assertEqual(restored['folding'], folds)
             restored.check_validity()
+            if mode:
+                restored['ptj'] = 5.
+                restored['deltar_outer_ptj'] = 10.
+                for sample in (0, 4, 5):
+                    restored['deltar_outer_sample'] = sample
+                    restored.check_validity()
+                    self.assertEqual(fortran_value('integer', include_lines(restored)['deltar_outer_sample']), sample)
+                for sample in (1, 2, 3):
+                    restored['deltar_outer_sample'] = sample
+                    with self.assertRaisesRegex(bannermod.InvalidRunCard, 'Merged deltar_outer_ptj'):
+                        restored.check_validity()
+                restored['deltar_outer_sample'] = 4
             with self.assertRaises(bannermod.InvalidRunCard):
                 restored.check_deltar_run('NLO', ProcCharac())
             for name, value in (('ickkw', 0), ('vector_size', 2), ('maxjetflavor', 4),

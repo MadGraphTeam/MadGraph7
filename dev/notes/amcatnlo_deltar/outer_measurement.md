@@ -127,3 +127,40 @@ as does IDE 20. The hard-record and audit code therefore sees the
 same two cuts as an absolute card. Retain the run card and compiled
 include with the per-draw audit. No audit column, grid version,
 emission law or explicit-history-sum setting changes.
+
+## Joint FxFx measurement
+
+In the restricted W⁺ study, replace the unmerged measurement by
+the original weight history's retained scales and weak-aware jet
+resolution. Write \(q_{\min}\) for the smallest retained scale and
+\(N\) for the number of ordinary QCD entries, including the empty
+FKS entry when present. With \(d_{\max}(N-2)\) the exclusive
+\(k_T\) resolution squared returned by FastJet at radius one, use
+
+\[
+ C_X(t) = \mathbf{1}_{q_{\min}\ge t}
+ \begin{cases}
+ 1 & N\le 1,\\
+ \mathbf{1}_{d_{\max}(N-2)\ge t^2} & N>1.
+ \end{cases}
+\]
+
+The record keeps the result from the actual call of
+`passcuts_fxfx` for that Born configuration or that real FKS
+sector and fold. Subsequent calls on competing histories can
+change the shared clustering state. Reconstructing decisions from
+the final event would lose the original weak labels. Use
+\(c_X=C_X(c)\), \(h_X=C_X(h)\) and include the veto in the
+response. The independent inclusive and complementary samples
+require their own normalisations. Nonzero selected modes store
+version 3 of IDE 20 in conjunction with the joint-mode marker.
+For the inclusive audit, `DRJET` values 3 and 4 distinguish passing
+and failing empty carriers.
+
+Setting `MG7_FX_RHO_AUDIT=1` records MINT1 scalar draws with the
+point and channel indices, absolute and signed selected measure and
+preselection contributions for each of the three carrier classes.
+Each class contains signed and absolute weights in three bands,
+passing \(h\), failing \(h\) but passing \((c+h)/2\), and failing
+the midpoint. These entries include unselected weights before
+unweighting. They cannot supply showered predictions on their own.

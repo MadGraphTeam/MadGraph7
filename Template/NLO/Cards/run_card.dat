@@ -242,7 +242,7 @@ $ion_pdf
                     ! coloured legs, 3 both. The IR profile stays fixed.
                     ! Nonzero needs deltar_kernel 2, deltar_shared 0,
                     ! deltar_isr_cover True and deltar_isr_shape 2.
- %(deltar_outer_ptj)s = deltar_outer_ptj ! Unmerged mode 3. Optional jet cut
+ %(deltar_outer_ptj)s = deltar_outer_ptj ! Mode 3. Optional jet cut
                     ! on hard records before unweighting (GeV).
                     ! 0 disables. Use a threshold >= the internal ptj > 0.
  %(deltar_outer_sample)s = deltar_outer_sample ! 0 inclusive, 1 passing real,
@@ -250,6 +250,8 @@ $ion_pdf
                     ! with the same jet cut on real and no-emission Born.
                     ! Add 1 + 2 + 3 or 4 + 5 with separate normalisations.
                     ! Samples 2 and 5 require deltar_outer_ptj > ptj.
+                    ! Joint FxFx uses the retained scales and exclusive kT
+                    ! of the weight history. Only samples 0/4/5.
                     ! Optional Delta-rho inputs (GeV). All zero disables.
                     ! Unmerged mode 3, samples 4 and 5 only. Set both
                     ! absolute cuts to auto and all three inputs positive.

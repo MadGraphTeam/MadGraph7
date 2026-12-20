@@ -37,7 +37,7 @@ def partition(tmp_path_factory):
 """)
     (work / "driver.f").write_text("""
       module mint_module
-      double precision outer_norms(2,5)
+      double precision outer_norms(2,5),fx_passive(2,3,3)
       end module
       module weight_lines
       integer,parameter :: icontr=3,first_aux=1
@@ -49,6 +49,8 @@ def partition(tmp_path_factory):
       module local
       use ieee_arithmetic
       double precision first_norms(6),hard
+      integer :: fx_projected=0
+      integer,allocatable :: fx_real(:,:)
       double precision,allocatable :: outer_born(:,:)
       contains
 """ + text[start:end] + """

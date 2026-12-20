@@ -18,6 +18,9 @@
       double precision :: deposit,hard
       double precision,allocatable :: outer_born(:,:)
       integer :: local_emitter(max_fold)
+      public save_fx_outer
+      integer :: fx_projected=0
+      integer,allocatable :: fx_real(:,:)
       type(proposal),allocatable :: law(:)
 ! The shower supplies perturbative inputs only. No random numbers or
 ! kinematic histories cross this interface. All scales are in GeV.
@@ -113,9 +116,12 @@
       outer_active=deltar_outer_ptj.gt.0d0
       outer_marker=0
       if (outer_active) then
-         if (ickkw.ne.0.or.fxfx_delta.or..not.(ptj.gt.0d0.and.deltar_outer_ptj.ge.ptj)
+         if (.not.((ickkw.eq.0.and..not.fxfx_delta).or.(ickkw.eq.3.and.fxfx_delta)).or.
+     $       .not.(ptj.gt.0d0.and.deltar_outer_ptj.ge.ptj)
      $       .or.(any(deltar_outer_sample.eq.[2,5]).and.deltar_outer_ptj.eq.ptj))
      $       error stop 'DeltaR: need an unmerged jet sample and an outer cut above the internal ptj'
+         if (fxfx_delta.and.(.not.any(deltar_outer_sample.eq.[0,4,5])))
+     $       error stop 'FxFx Delta: outer cut requires sample 0, 4 or 5'
          write(*,*) 'MG7_DR3 outer ptj and sample (1/2 real pass/fail, 3 empty, 4/5 all pass/fail):',
      $        deltar_outer_ptj,deltar_outer_sample
 ! An inclusive annotation leaves both the integration and unweighting
@@ -123,6 +129,7 @@
          if (deltar_outer_sample.ne.0) outer_marker=[merge(2,1,deltar_outer_sample.ge.4),deltar_outer_sample,
      $       maxjetflavor,
      $       transfer([ptj,deltar_outer_ptj,jetalgo,jetradius,etaj],[0_int32])]
+         if (fxfx_delta.and.deltar_outer_sample.ne.0) outer_marker(1)=3
       endif
       if (.not.MCVirtualInS.or..not.FKSExplicitSum.or.
      $    .not.MCSubtractionAtFixedFlow.or.MCSFoldCopies.ne.1)
@@ -182,7 +189,34 @@
       write(*,*) 'MG7_DR3 isr_restore hf_guard born_scales:',deltar_isr_restore,deltar_hf_guard,deltar_born_scales
       end subroutine
 
+! Scalar joint mode only. Capture immediately after a successful
+! passcuts, before inverse histories or other sectors overwrite the
+! scale and matching caches. The shared Born is common to all sites.
+      subroutine save_fx_outer(sector,fold)
+      include 'nFKSconfigs.inc'
+      integer,intent(in) :: sector,fold
+      integer fx_outer_result
+      common /dr3_fx_outer/ fx_outer_result
+      if (fx_outer_result.lt.1.or.fx_outer_result.gt.3) error stop 'FxFx Delta: missing cut result'
+      if (sector.eq.0) then
+         if (fx_projected.ne.0.and.fx_projected.ne.fx_outer_result) error stop 'FxFx Delta: inconsistent Born outer cut'
+         fx_projected=fx_outer_result
+      else
+         if (sector.lt.1.or.sector.gt.fks_integrated.or.fold.lt.1.or.fold.gt.nfold)
+     $      error stop 'FxFx Delta: invalid outer cut owner'
+         if (.not.allocated(fx_real)) then
+            allocate(fx_real(fks_integrated,max_fold))
+            fx_real=0
+         endif
+         if (fx_real(sector,fold).ne.0.and.fx_real(sector,fold).ne.fx_outer_result)
+     $      error stop 'FxFx Delta: inconsistent real outer cut'
+         fx_real(sector,fold)=fx_outer_result
+      endif
+      end subroutine save_fx_outer
+
       subroutine local_reset()
+      fx_projected=0
+      if (allocated(fx_real)) fx_real=0
       nfold=naux
       ends=0
       deposit=0d0
@@ -923,7 +957,7 @@
       end subroutine
 
       subroutine outer_partition(empty_carrier,etoi)
-      use mint_module, only: outer_norms
+      use mint_module, only: outer_norms,fx_passive
       use weight_lines, only: icontr,niproc,unwgt,wgts,parton_pdg,momenta,y_bst,itype,
      $     ifold_cnt,first_aux,outer_class,parton_pdg_uborn,nFKS
       implicit none
@@ -931,7 +965,7 @@
       include 'run.inc'
       include 'cuts.inc'
       integer,intent(in) :: empty_carrier,etoi(:,:)
-      integer i,j,jb,cl,slot
+      integer i,j,jb,cl,slot,band,kind
       logical prev(nexternal),passed,keep
       double precision w,check(6)
       if (allocated(outer_class)) deallocate(outer_class)
@@ -948,19 +982,40 @@
                slot=1
 ! The empty carrier is in projected flavour order, just as in the
 ! S-event picker. etoi was range-checked when setting deltar_ceiling.
-               if (deltar_outer_sample.ge.4) then
+               if (fxfx_delta) then
+                  if (fx_projected.eq.0) error stop 'FxFx Delta: missing Born outer cut'
+                  passed=fx_projected.eq.1
+               else if (deltar_outer_sample.ge.4) then
                   if (hard.le.0d0.or..not.allocated(outer_born)) error stop 'DeltaR: missing outer Born'
                   jb=etoi(j,nFKS(i))
                   call measure(outer_born,parton_pdg_uborn(1:nexternal-1,jb,i),0)
                endif
             else
                if (itype(i).ne.1) error stop 'DeltaR: unexpected outer carrier'
-               call measure(momenta(:,:,i),parton_pdg(:,j,i),1)
+               if (fxfx_delta) then
+                  if (.not.allocated(fx_real)) error stop 'FxFx Delta: no outer real cuts'
+                  if (fx_real(nFKS(i),ifold_cnt(i)).eq.0) error stop 'FxFx Delta: missing real outer cut'
+                  passed=fx_real(nFKS(i),ifold_cnt(i)).eq.1
+               else
+                  call measure(momenta(:,:,i),parton_pdg(:,j,i),1)
+               endif
                cl=merge(1,2,passed)
 ! Slots are empty, W pass, F pass, W fail, F fail.
                slot=2*cl+merge(0,1,ifold_cnt(i).gt.first_aux)
             endif
             outer_class(j,i)=cl
+! For annotated FxFx draws distinguish failing S0 even in sample 0.
+            if (fxfx_delta.and.cl.eq.3) outer_class(j,i)=merge(3,4,passed)
+            if (fxfx_delta) then
+               if (i.eq.empty_carrier) then
+                  band=fx_projected
+                  kind=1
+               else
+                  band=fx_real(nFKS(i),ifold_cnt(i))
+                  kind=merge(2,3,ifold_cnt(i).gt.first_aux)
+               endif
+               fx_passive(:,kind,band)=fx_passive(:,kind,band)+[w,abs(w)]
+            endif
             outer_norms(:,slot)=outer_norms(:,slot)+[w,abs(w)]
 ! Preserve DRJET and all five preselection audit slots, including
 ! the full empty measure. Samples 4 and 5 apply the same measurement
