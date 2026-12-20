@@ -2149,6 +2149,30 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
         except banner_mod.InvalidRunCard as error:
             raise self.InvalidCmd(str(error))
 
+    def prepare_deltar_buffers(self, options):
+        """Store both effective cuts before the Fortran LHE writer
+        copies Cards/run_card.dat verbatim. Leave unrelated lines alone."""
+        if not self.run_card.resolve_deltar_buffers():
+            return
+        if options.get('nocompile'):
+            raise self.InvalidCmd("Delta-rho buffers require compilation of "
+                                  "the resolved cuts. Remove --nocompile.")
+        text = self.banner['mgruncard']
+        for name in (*self.run_card.DELTAR_BUFFERS, 'deltar_outer_sample',
+                     'ptj', 'deltar_outer_ptj'):
+            pattern = r'(?im)^[^!#=\n]*=[ \t]*%s(?=[ \t]*(?:[!#]|$))' % name
+            if len(re.findall(pattern, text)) > 1:
+                raise self.InvalidCmd("Duplicate Delta-rho entry %s" % name)
+            if name in self.run_card.JET_CUT_DEFAULTS:
+                line = ' %s = %s' % (self.run_card[name], name)
+                text, count = re.subn(pattern, line, text)
+                if not count:
+                    text = text.rstrip('\n') + '\n' + line + '\n'
+        if text != self.banner['mgruncard']:
+            with open(pjoin(self.me_dir, 'Cards', 'run_card.dat'), 'w') as stream:
+                stream.write(text)
+            self.banner.add_text('run_card', text)
+
     def check_real_channels_mode(self,mode):
         """Real-diagram channels are supported only for ordinary fixed-order NLO.
         The run_card of a process can enable them by default (chosen at output),
@@ -2224,6 +2248,9 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                        'req_acc_fo', 'npoints_fo_grid', 'niters_fo_grid', 'npoints_fo',
                        'niters_fo', 'fo_lhe_weight_ratio', 'fo_lhe_postprocessing',
                        'vector_size', 'nlo_gen_vector_size', 'nlo_real_backend'}
+        # The two effective jet thresholds already bind the checkpoint.
+        # Preserve compatibility with equivalent absolute and older cards.
+        operational.update(banner_mod.RunCardNLO.DELTAR_BUFFERS)
         physics_card = {key: copy.deepcopy(value) for key, value in self.run_card.items()
                         if key.lower() not in operational}
 
@@ -6563,6 +6590,7 @@ RESTART = %(mint_mode)s
             self.run_card = self.banner.charge_card('run_card')
             self.check_real_channels_mode(mode)
             self.check_deltar_mode(mode)
+            self.prepare_deltar_buffers(options)
             self.run_tag = self.run_card['run_tag']
             #this is if the user did not provide a name for the current run
             if not hasattr(self, 'run_name') or not self.run_name:

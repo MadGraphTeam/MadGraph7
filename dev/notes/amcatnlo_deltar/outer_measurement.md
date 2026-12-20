@@ -110,3 +110,20 @@ The unit factor is a bounded choice for training a grid. It does not
 reconstruct a physical Sudakov probability. Comparing runs on newly
 adapted grids still requires checking efficiency, clipping, grid
 dependence and the distribution of the accepted records.
+
+## Optional reference and gaps
+
+For unmerged mode 3 samples 4 and 5, the Python run card accepts
+`deltar_reference_ptj`, `deltar_outer_buffer` and
+`deltar_inner_buffer` in GeV. With all three zero, the existing
+absolute settings apply. With positive inputs, the thresholds are
+\(h=T_{\rm ref}-b_{\rm outer}\) and \(c=h-b_{\rm inner}\).
+See `docs/source/nlo_delta_options.rst` for editing and replay.
+
+The resolver marks both derived values as supplied before the include
+writer consults the process default card. The native checkpoint omits
+the three design inputs and still binds the effective thresholds,
+as does IDE 20. The hard-record and audit code therefore sees the
+same two cuts as an absolute card. Retain the run card and compiled
+include with the per-draw audit. No audit column, grid version,
+emission law or explicit-history-sum setting changes.

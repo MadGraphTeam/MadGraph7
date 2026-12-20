@@ -1786,7 +1786,8 @@ class TestDeltarRunCard(unittest.TestCase):
             card2.write(again)
             deltar = lambda text: [l for l in text.splitlines() if '= deltar_' in l]
             self.assertEqual(deltar(again.getvalue()), deltar(output.getvalue()))
-            self.assertEqual(len(deltar(output.getvalue())), len(SETTINGS))
+            self.assertEqual(len(deltar(output.getvalue())),
+                             len(SETTINGS) + len(card.DELTAR_BUFFERS))
 
     def test_isr_control_default_off(self):
         """deltar_isr_control is 0 in the card, the include file and
@@ -2209,6 +2210,144 @@ class TestDeltarRunCard(unittest.TestCase):
                     for name in MODE3_V4:
                         self.assertRegex(output.getvalue(),
                                          r'\n\s*\S+\s*=\s*%s\b' % name)
+
+
+class TestDeltarBuffers(unittest.TestCase):
+
+    def buffered(self, **changes):
+        card = mode3_card(deltar_outer_sample=4)
+        settings = dict(ptj='auto', deltar_outer_ptj='auto', deltar_reference_ptj=20.,
+                        deltar_outer_buffer=10., deltar_inner_buffer=5.)
+        settings.update(changes)
+        for name, value in settings.items():
+            card.set(name, value, user=True)
+        return card
+
+    def test_effective_cuts(self):
+        for sample, nf in itertools.product((4, 5), (4, 5)):
+            card = self.buffered(deltar_outer_sample=sample, maxjetflavor=nf)
+            output = io.StringIO()
+            card.write(output)
+            replay = bannermod.RunCardNLO(output.getvalue())
+            absolute = mode3_card(ptj=5., deltar_outer_ptj=10.,
+                                  deltar_outer_sample=sample, maxjetflavor=nf)
+            self.assertEqual((replay['ptj'], replay['deltar_outer_ptj']), (5., 10.))
+            self.assertEqual(include_lines(replay), include_lines(absolute))
+            for name in card.DELTAR_BUFFERS:
+                self.assertEqual(absolute[name], 0.)
+                self.assertNotIn(name, include_lines(replay))
+            replay['deltar_inner_buffer'] = 6.
+            with self.assertRaisesRegex(bannermod.InvalidRunCard, 'Explicit ptj'):
+                include_lines(replay)
+        # Card decimals must agree with equivalent explicit values.
+        card = self.buffered(deltar_reference_ptj=10.1, deltar_outer_buffer=5.,
+                             ptj=0.1, deltar_outer_ptj=5.1)
+        card.check_validity()
+
+    def test_buffer_errors(self):
+        invalid = [dict(deltar_outer_sample=n) for n in range(4)]
+        invalid += [dict(deltar_mode=n) for n in (0, 1, 2)]
+        invalid += [dict(ickkw=3), dict(fxfx_delta=True), dict(ickkw=3, fxfx_delta=True),
+                    dict(deltar_outer_buffer=21.), dict(deltar_inner_buffer=10.),
+                    dict(ptj=10.), dict(deltar_outer_ptj=0.), dict(ptj=float('nan'))]
+        for name in bannermod.RunCardNLO.DELTAR_BUFFERS:
+            for value in (0., -1., float('inf'), float('nan'), 1.e-30):
+                invalid.append({name: value})
+        for changes in invalid:
+            with self.subTest(changes=changes), self.assertRaises(bannermod.InvalidRunCard):
+                self.buffered(**changes).check_validity()
+        with self.assertRaises(bannermod.InvalidRunCard):
+            self.buffered(deltar_reference_ptj=0., deltar_outer_buffer=0.,
+                          deltar_inner_buffer=0.).check_validity()
+        with self.assertRaises(bannermod.InvalidRunCard):
+            self.buffered().check_deltar_run('NLO', ProcCharac())
+
+    def test_native_card_and_banner(self):
+        from madgraph.interface.amcatnlo_run_interface import aMCatNLOCmd
+        from pathlib import Path
+        import tempfile
+
+        class Launch:
+            prepare_deltar_buffers = aMCatNLOCmd.prepare_deltar_buffers
+            InvalidCmd = aMCatNLOCmd.InvalidCmd
+
+        launch = Launch()
+        output = io.StringIO()
+        self.buffered().write(output)
+        with tempfile.TemporaryDirectory() as temp:
+            launch.me_dir = temp
+            path = Path(temp, 'Cards', 'run_card.dat')
+            path.parent.mkdir()
+            # The include writer consults the process default card for
+            # missing entries. Neither cut may be overwritten by it.
+            mode3_card(ptj=30.).write(str(path.with_name('run_card_default.dat')))
+            for replacement in ('  auto = \\1 ! keep comment', ''):
+                text = re.sub(r'(?m)^ *\S+\s*=\s*(ptj|deltar_outer_ptj)\b.*$',
+                              replacement, output.getvalue())
+                path.write_text(text)
+                card = bannermod.RunCardNLO(str(path))
+                self.assertEqual(float(include_lines(card)['ptj'].replace('d', 'e')), 5.)
+                launch.banner = bannermod.Banner()
+                launch.banner.add(str(path))
+                launch.run_card = launch.banner.charge_card('run_card')
+                with self.assertRaisesRegex(Launch.InvalidCmd, 'nocompile'):
+                    launch.prepare_deltar_buffers({'nocompile': True})
+                self.assertEqual(path.read_text(), text)
+                launch.prepare_deltar_buffers({})
+                stored = path.read_text()
+                self.assertEqual(launch.banner['mgruncard'], stored)
+                for name, value in [('ptj', 5.), ('deltar_outer_ptj', 10.)]:
+                    self.assertIn(' %s = %s' % (value, name), stored)
+                if replacement:
+                    self.assertEqual(stored.count('! keep comment'), 2)
+                replay = launch.banner.charge_card('run_card')
+                self.assertEqual(include_lines(replay), include_lines(card))
+                launch.prepare_deltar_buffers({})
+                self.assertEqual(path.read_text(), stored)
+
+            launch.banner.add_text('run_card', stored + '\n 5 = deltar_inner_buffer\n')
+            with self.assertRaisesRegex(Launch.InvalidCmd, 'Duplicate'):
+                launch.prepare_deltar_buffers({})
+
+    def test_native_checkpoint(self):
+        from madgraph.interface.amcatnlo_run_interface import aMCatNLOCmd, aMCatNLOError
+        from pathlib import Path
+        import tempfile
+
+        class Launch:
+            native_mint_widths = aMCatNLOCmd.native_mint_widths
+            bind_native_mint_checkpoint = aMCatNLOCmd.bind_native_mint_checkpoint
+            def get_randinit_seed(self):
+                return 42
+
+        launch = Launch()
+        with tempfile.TemporaryDirectory() as temp:
+            launch.me_dir = temp
+            grid = Path(temp, 'SubProcesses/P0/GF1.0')
+            grid.mkdir(parents=True)
+            cards = Path(temp, 'Cards')
+            cards.mkdir()
+            for path in (grid.parent/'madevent_mintMC', grid/'mint_grids',
+                         grid/'grid.MC_integer', cards/'param_card.dat',
+                         cards/'MadLoopParams.dat', cards/'FKS_params.dat'):
+                path.touch()
+            job = dict(p_dir='P0', dirname=str(grid), channel='1.0', vecsize=1)
+            launch.run_card = mode3_card(ptj=5., deltar_outer_ptj=10., deltar_outer_sample=4)
+            launch.run_card.check_validity()
+            launch.bind_native_mint_checkpoint([job])
+            binding = job['native_mc_checkpoint']['binding']['run_card']
+            self.assertFalse(set(launch.run_card.DELTAR_BUFFERS).intersection(binding))
+            for changes in ({}, dict(deltar_reference_ptj=30., deltar_outer_buffer=20.)):
+                launch.run_card = self.buffered(**changes)
+                launch.run_card.check_validity()
+                launch.bind_native_mint_checkpoint([job], verify=True)
+            for changes in (dict(deltar_inner_buffer=6.),
+                            dict(deltar_outer_buffer=9., deltar_inner_buffer=6.),
+                            dict(deltar_outer_sample=5)):
+                launch.run_card = self.buffered(**changes)
+                launch.run_card.check_validity()
+                with self.assertRaisesRegex(aMCatNLOError, 'checkpoint differs'):
+                    launch.bind_native_mint_checkpoint([job], verify=True)
 
 
 class TestDeltarInterfaceHook(unittest.TestCase):

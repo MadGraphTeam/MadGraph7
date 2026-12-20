@@ -250,6 +250,12 @@ $ion_pdf
                     ! with the same jet cut on real and no-emission Born.
                     ! Add 1 + 2 + 3 or 4 + 5 with separate normalisations.
                     ! Samples 2 and 5 require deltar_outer_ptj > ptj.
+                    ! Optional Delta-rho inputs (GeV). All zero disables.
+                    ! Unmerged mode 3, samples 4 and 5 only. Set both
+                    ! absolute cuts to auto and all three inputs positive.
+ %(deltar_reference_ptj)s = deltar_reference_ptj ! Reference threshold T
+ %(deltar_outer_buffer)s = deltar_outer_buffer ! T minus hard-record cut
+ %(deltar_inner_buffer)s = deltar_inner_buffer ! Hard minus generation cut
 #***********************************************************************
 # Renormalization and factorization scales                             *
 # (Default functional form for the non-fixed scales is the sum of      *

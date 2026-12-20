@@ -95,3 +95,44 @@ particular, an event failing the hard cut can pass a jet analysis
 after showering. Check this migration with the complementary sample
 or a fully inclusive control and vary the internal threshold before
 drawing conclusions from a smaller negative-weight fraction.
+
+Specifying the two gaps (Δρ)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For unmerged mode 3 with sample 4 or 5, you can derive both cuts from
+a declared reference threshold and two independent positive gaps.
+Replace the corresponding lines in the NLO run card, for example
+
+.. code-block:: text
+
+   auto = ptj
+   auto = deltar_outer_ptj
+      4 = deltar_outer_sample
+   20.0 = deltar_reference_ptj
+   10.0 = deltar_outer_buffer
+    5.0 = deltar_inner_buffer
+
+All three inputs are in GeV. Subtract ``deltar_outer_buffer`` from
+``deltar_reference_ptj`` to obtain ``deltar_outer_ptj`` (10 GeV).
+Subtract ``deltar_inner_buffer`` from that hard-record cut to obtain
+``ptj`` (5 GeV). The example illustrates the arithmetic. Validate
+both gaps independently for the intended observables. The reference
+does not impose a fiducial cut or inspect the analysis.
+
+All three inputs default to zero, leaving the ordinary absolute
+settings in force. To enable the calculation, supply all three as
+finite positive numbers and require a strictly positive internal
+cut. Omit each absolute entry or use ``auto``. Numeric entries,
+including those in an exported card, must agree with the result.
+The launch writes both resolved thresholds to the card and banner.
+To change the gaps on a saved card, reset both cuts to ``auto``.
+To return to absolute inputs, zero the three inputs and specify both
+cuts numerically. To disable the partition, also set the outer cut
+and sample to zero.
+
+The compiled card and restart checks use the effective absolute cuts.
+An equivalent absolute card gives the same measurement and grid
+identity. Reintegrate when either cut or the selected sample changes.
+Launch with compilation enabled when using the gaps. The option is
+unavailable for FxFx and fixed-order calculations. For ordinary
+generation use the existing ``ptj`` directly.

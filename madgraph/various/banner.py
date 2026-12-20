@@ -6668,7 +6668,16 @@ class RunCardNLO(RunCard):
                                'Nonzero requires proton beams, deltar_kernel = 2, '
                                'deltar_shared = 0, deltar_isr_cover = True and '
                                'deltar_isr_shape = 2 (hence deltar_isr_restore).')
-        self.add_param('deltar_outer_ptj', 0.,
+        for key, description in zip(self.DELTAR_BUFFERS, (
+                'Reference jet threshold for designing the hard sample',
+                'Gap from the reference to the hard-record cut',
+                'Gap from the hard-record cut to the generation cut')):
+            # Card inputs only. Never inherit a missing gap from a
+            # process default card during get_default().
+            self.add_param(key, 0., energy=True, include=False, hidden=True,
+                           comment=description + ' in GeV. Set all three to '
+                           'positive values for unmerged mode 3, sample 4 or 5.')
+        self.add_param('deltar_outer_ptj', self.JET_CUT_DEFAULTS['deltar_outer_ptj'],
                        comment='Unmerged Delta-r mode 3. Additional jet threshold '
                                'in GeV on hard records, applied before '
                                'unweighting. Zero disables the partition. Keep ptj '
@@ -6742,7 +6751,7 @@ class RunCardNLO(RunCard):
         #cuts        
         self.add_param('jetalgo', 1.0)
         self.add_param('jetradius', 0.7)         
-        self.add_param('ptj', 10.0 , cut=True, energy=True)
+        self.add_param('ptj', self.JET_CUT_DEFAULTS['ptj'], cut=True, energy=True)
         self.add_param('etaj', -1.0, cut=True)        
         self.add_param('gamma_is_j', True)        
         self.add_param('ptl', 0.0, cut=True, energy=True)
@@ -6790,6 +6799,9 @@ class RunCardNLO(RunCard):
         # A removed matching mode must not silently become an unmerged run
         # when a legacy card is read or edited.
         lower_name = name.strip().lower()
+        if lower_name in self.JET_CUT_DEFAULTS and isinstance(value, str):
+            # ConfigFile recognises 'auto' before stripping spaces.
+            value = value.strip()
         if lower_name == 'ickkw':
             raiseerror = InvalidRunCard
         # Unknown MC@NLO-Delta-r choices must not silently keep the
@@ -7129,6 +7141,57 @@ class RunCardNLO(RunCard):
                              'deltar_isr_shape', 'deltar_isr_control',
                              'deltar_outer_sample')
 
+    JET_CUT_DEFAULTS = {'ptj': 10., 'deltar_outer_ptj': 0.}
+    DELTAR_BUFFERS = ('deltar_reference_ptj', 'deltar_outer_buffer',
+                      'deltar_inner_buffer')
+
+    def resolve_deltar_buffers(self):
+        """Translate optional Delta-rho gaps to the two native cuts.
+        A printed card also contains the resolved cuts. Check them on
+        replay, including when a user edits just one of the gaps."""
+        values = [self[key] for key in self.DELTAR_BUFFERS]
+        if not any(values):
+            if self.auto_set.intersection(self.JET_CUT_DEFAULTS):
+                raise InvalidRunCard("Automatic jet cuts require the Delta-rho buffers")
+            return False
+        if self['deltar_mode'] != 3 or self['ickkw'] or self['fxfx_delta'] or \
+                self['deltar_outer_sample'] not in (4, 5):
+            raise InvalidRunCard("Delta-rho buffers require unmerged deltar_mode = 3 "
+                                 "and deltar_outer_sample = 4 or 5")
+        for key, value in zip(self.DELTAR_BUFFERS, values):
+            if (isinstance(value, bool) or not isinstance(value, (float, int))
+                    or not math.isfinite(value) or value <= 0.):
+                raise InvalidRunCard("'%s' must be finite and positive in GeV "
+                                     "or set all three Delta-rho inputs to zero" % key)
+        # Subtract decimal card values before conversion to the same
+        # floats as explicit cuts (e.g. 10.1 - 10 = 0.1).
+        from decimal import Decimal
+        reference, outer_gap, inner_gap = (Decimal(str(v)) for v in values)
+        hard = reference - outer_gap
+        cuts = {'ptj': float(hard - inner_gap), 'deltar_outer_ptj': float(hard)}
+        if not 0. < cuts['ptj'] < cuts['deltar_outer_ptj'] < values[0]:
+            raise InvalidRunCard("Delta-rho requires 0 < ptj < deltar_outer_ptj "
+                                 "< deltar_reference_ptj")
+        # The include uses sixteen significant digits. Fail if either
+        # positive gap disappears at that precision.
+        compiled = [float(self.f77_formatting(cut).replace('d', 'e'))
+                    for cut in cuts.values()]
+        if not 0. < compiled[0] < compiled[1] < values[0]:
+            raise InvalidRunCard("Delta-rho gaps are too small for run_card.inc")
+        for key, cut in cuts.items():
+            # Also protect programmatic overrides made without user=True.
+            supplied = key in self.user_set or (key not in self.auto_set and
+                                                 self[key] != self.JET_CUT_DEFAULTS[key])
+            if supplied and self[key] != cut:
+                raise InvalidRunCard("Explicit %s conflicts with the Delta-rho buffers "
+                                     "(expected %s GeV). Use auto to derive it." % (key, cut))
+        # Protect both values against get_default() when building the
+        # include, including for a sparse card with a different default.
+        for key, cut in cuts.items():
+            if key not in self.user_set:
+                self.set(key, cut, user=True)
+        return True
+
     def check_fxfx_delta(self):
         """Small opt-in domain for the joint W+ MC@NLO benchmark."""
         if not self['fxfx_delta']:
@@ -7329,6 +7392,7 @@ class RunCardNLO(RunCard):
             raise InvalidRunCard("'deltar_isr_control' must be 0 (off), 1 "
                                  "(centred angular correction), 2 (centred "
                                  "jet recoil correction) or 3 (both)")
+        self.resolve_deltar_buffers()
         outer = finite_float('deltar_outer_ptj')
         if outer < 0. or not choice('deltar_outer_sample', (0, 1, 2, 3, 4, 5)):
             raise InvalidRunCard("Need deltar_outer_ptj >= 0 and deltar_outer_sample in 0, 1, 2, 3, 4, 5")
@@ -7695,6 +7759,7 @@ class RunCardNLO(RunCard):
                 template = pjoin(MEDIR, 'Cards', 'run_card_default.dat')
                 python_template = False
 
+        self.resolve_deltar_buffers()
         super(RunCardNLO, self).write(output_file, template=template,
                                     python_template=python_template, **opt)
 
