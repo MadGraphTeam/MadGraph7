@@ -168,6 +168,32 @@
           "inconclusive"
         ]
       ]
+    },
+    {
+      "label": "W⁺ j",
+      "method": "MC@NLO",
+      "kind": "repeat",
+      "comparison": "Repeat at 3 GeV",
+      "left_N": "500,000",
+      "right_N": "32,000",
+      "rows": [
+        [
+          "≥20",
+          "−441 ± 649",
+          "−1.548",
+          "[−5.946, 2.850]",
+          "6.38",
+          "inconclusive"
+        ],
+        [
+          "20–25",
+          "−240 ± 329",
+          "−3.514",
+          "[−12.650, 5.622]",
+          "13.51",
+          "inconclusive"
+        ]
+      ]
     }
   ],
   "ledger": [
@@ -292,7 +318,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "7dea3c604ff5492e69",
+  "revision": "0c990ffe551c1d7f27",
   "merged": {
     "rows": [
       [
@@ -397,6 +423,12 @@
       "a+b",
       "347,093,248.80 ± 1,646,921.21",
       "254,932,911.81 to 431,294,125.83"
+    ],
+    [
+      "W⁺ W⁻ Z",
+      "a+b",
+      "0.17375 ± 0.00075",
+      "0.16544 to 0.18405"
     ]
   ],
   "concentration": [
@@ -471,6 +503,14 @@
       "301",
       "226",
       "115"
+    ],
+    [
+      "W⁺ W⁻ Z",
+      "2624",
+      "527",
+      "60",
+      "24",
+      "1"
     ]
   ],
   "fo_proofs": {
@@ -570,6 +610,22 @@
         "guarded_driver_sha256": "5987cec756fcdbcae563c069594bad8d89a3bcc6c5d7c3eb141efbacab130bf9"
       }
     },
+    "wwz": {
+      "aggregate": "60abe1b60bfe84660cad08005643df7d2e63d6e80faa913fa00648d05b1a678a",
+      "correction": {
+        "schema": "fo-guarded-1",
+        "fix_commit": "0dab4e71217ca5755647e371ba9f7dd90c29d5d4",
+        "certificate_sha256": "b5c8ae62c8e5e1b04127cbb6dcfb3655bb933b89a2f355e6619fe6c91ebcaa82",
+        "kinematic_sha256": "c6c306a7a40e1d8f2b75f04209e7d76cf06dfff1210d7d006f4ae2448a246808",
+        "independent": {
+          "analysis": "1dad9c1557386ecbefbaaf447c8fa42965f40307fb0195414406c56f42da204b",
+          "scales": "0334b492e0e95d527c489b8d912ba360da4505addde5509c8d687b0c0cec22d2"
+        },
+        "corrected_mint_sha256": "95f902c57262c8d214a989a45f01f0c63fe97217150bf77574002d044d39653a",
+        "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60",
+        "guarded_driver_sha256": "5987cec756fcdbcae563c069594bad8d89a3bcc6c5d7c3eb141efbacab130bf9"
+      }
+    },
     "z": {
       "aggregate": "4d63e2de35b4e9bf77f32af84c7b934a9e19164164163b97d62a2615ec8fe3da",
       "correction": {
@@ -619,10 +675,10 @@
       }
     }
   },
-  "manifest": "8a8d564c464d2db003ba3f986b9fb32fb8cffc7060d5c46ae65e9b5d6e09d288",
-  "updated": "20 Dec 2026, 19:25 UTC",
-  "pdf_sha256": "b4c5fbd6bd1f54644295cce07e1cb11e81fd7fa4c34191b4168d8485b5b508b8",
-  "fo_count": 9,
+  "manifest": "9e23d63c58953af683903f78e1caba6fe8f506cd335e82732d26a13241c1a9d0",
+  "updated": "20 Dec 2026, 19:54 UTC",
+  "pdf_sha256": "e9d0477cab2256bf5d2aef2b574a4a21511e3cf63ff968139f5342c7c63b5e86",
+  "fo_count": 10,
   "jets": 10,
   "ready": [
     [
@@ -763,14 +819,14 @@
         ]
       ],
       "diagnosis": "Lowering the earlier generation threshold recovered a statistically resolved deficit in the 20–25 GeV bin in 4 of 4 prescriptions tested so far. Residual dependence must be checked at lower generator thresholds.",
-      "coverage": "7 of 18 planned full-event comparisons are available. Missing comparisons remain untested.",
+      "coverage": "10 of 18 planned full-event comparisons are available. Missing comparisons remain untested.",
       "tests": [
         [
           "conventional",
-          "4",
+          "10",
           "0",
           "0",
-          "4"
+          "10"
         ],
         [
           "internal",
