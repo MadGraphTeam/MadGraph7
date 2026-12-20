@@ -780,16 +780,25 @@ class TestBornLibrary(unittest.TestCase):
                 ('qed','e+ e- > mu+ mu- QED^2=4 QCD^2=0 [real=QED]'),
                 ('loonly','u d~ > w+ g QED^2=2 QCD^2=2 [LOonly=QCD]'),
                 ('shared',('u u~ > e+ e- QED^2=4 QCD^2=0 [real=QCD] @1',
-                           'u u~ > e+ e- QED^2=4 QCD^2=0 [real=QCD] @2'))):
+                           'u u~ > e+ e- QED^2=4 QCD^2=0 [real=QCD] @2')),
+                # Flavour-grouped, kept last: the Born flavours depend on the
+                # sector within one context (sector_born_ids).
+                ('grouped','p p > t t~ QED^2=0 QCD^2=4 [real=QCD]')):
             if cls.selected_processes is not None and name not in cls.selected_processes:
                 continue
             processes = (process,) if isinstance(process,str) else process
+            if name == 'grouped':
+                # The earlier NLO outputs reloaded the model with physical
+                # flavours; the default p of the merged model is grouped.
+                interface.options['nlo_flavor_grouping'] = True
+                command('import model sm')
             command('generate '+processes[0])
             for additional in processes[1:]:
                 command('add process '+additional)
             output = cls.work/name
             with mock.patch.object(support,'finalize',capture):
                 command('output %s -f -nojpeg' % output)
+            interface.options['nlo_flavor_grouping'] = False
             # The output dimension counts global squared-order slots. The
             # number of coupling names can be different for mixed amplitudes.
             registry = json.loads((output/'Source/BornSupport/registry.json').read_text())
@@ -1212,8 +1221,13 @@ class TestBornLibrary(unittest.TestCase):
                 check_real_cache(self.outputs[name],self.run_command)
 
     def test_native_context_switching(self):
-        """Bounds-checked native aliases reproduce explicit provider requests."""
-        for name in ('dy','ttbar','wjet','loonly'):
+        """Bounds-checked native aliases reproduce explicit provider requests.
+
+        After every activation, a change of sector within the context or a
+        change of context, the Born COMMONs hold the active context's tables
+        and the sector's Born flavours: mc_sync_native_tables copies the
+        context's tables only when the context changes."""
+        for name in ('dy','ttbar','wjet','loonly','grouped'):
             output = self.outputs[name]
             records = json.loads((output/'Source/BornSupport/registry.json').read_text())['contexts']
             model = support.expand(output/'Source/MODEL/coupl.inc')
@@ -1228,6 +1242,16 @@ class TestBornLibrary(unittest.TestCase):
                     "include 'born_nhel.inc'", "include 'born_conf.inc'",
                     'integer idup(nexternal-1,maxproc),mothup(2,nexternal-1,maxproc)',
                     'integer icolup(2,nexternal-1,max_bcol)',"include 'born_leshouche.inc'",
+                    "include 'born_coloramps.inc'","include 'nFKSconfigs.inc'",
+                    'integer tnb,tnc,tnf,tpw(-nexternal:0,lmaxconfigs)',
+                    'real(8) tpm(-nexternal:0,lmaxconfigs),twd(-nexternal:0,lmaxconfigs)',
+                    'real(8) cmass(-nexternal:0,lmaxconfigs,0:fks_configs)',
+                    'real(8) cwidth(-nexternal:0,lmaxconfigs,0:fks_configs)',
+                    'integer cforest(2,-max_branch:-1,lmaxconfigs,0:fks_configs)',
+                    'integer csprop(-max_branch:-1,lmaxconfigs,0:fks_configs)',
+                    'integer ctprid(-max_branch:-1,lmaxconfigs,0:fks_configs)',
+                    'integer cmap(0:lmaxconfigs,0:fks_configs)',
+                    'common/c_configurations/cmass,cwidth,cforest,csprop,ctprid,cmap',
                     'integer nfksprocess,status,i,j,k,iteration,c',
                     'common/c_nfksprocess/nfksprocess',
                     'real(8) p(0:3,nexternal-1),ans,soft(amp_split_size),mc_born_flow_weight',
@@ -1263,6 +1287,33 @@ class TestBornLibrary(unittest.TestCase):
                     'if(status.ne.0)stop 11','call close_real(ans,reference%born)',
                     'if(mapconfig(0).ne.native_metadata%configurations(0))stop 12',
                     'if(any(idup(:,1:iproc_born).ne.native_metadata%born_ids))stop 13',
+                    # The whole context table set, and no stale entry of a
+                    # context with more configurations or colours.
+                    'tnb=size(native_metadata%tree,2)','tnc=native_metadata%configurations(0)',
+                    'tnf=native_metadata%ncolor',
+                    'if(any(mapconfig(0:tnc).ne.native_metadata%configurations(0:tnc)))stop 21',
+                    'if(any(mapconfig(tnc+1:).ne.0))stop 21',
+                    'if(any(iforest(:,-tnb:-1,1:tnc).ne.native_metadata%tree(:,:,1:tnc)))stop 22',
+                    'if(any(iforest(:,:,tnc+1:).ne.0).or.any(iforest(:,:-tnb-1,:).ne.0))stop 22',
+                    'if(any(sprop(-tnb:-1,1:tnc).ne.native_metadata%sprop(:,1:tnc)))stop 23',
+                    'if(any(tprid(-tnb:-1,1:tnc).ne.native_metadata%tprid(:,1:tnc)))stop 24',
+                    'if(any(gforcebw(-tnb:-1,1:tnc).neqv.native_metadata%force_bw(:,1:tnc)))stop 25',
+                    'if(any(mothup(:,:,1:iproc_born).ne.native_metadata%born_mothers))stop 26',
+                    'if(any(idup(:,iproc_born+1:).ne.0).or.any(mothup(:,:,iproc_born+1:).ne.0))stop 26',
+                    'if(any(icolup(:,:,1:tnf).ne.native_metadata%born_colours))stop 27',
+                    'if(any(icolup(:,:,tnf+1:).ne.0))stop 27',
+                    'if(any(icolamp(1:tnf,1:tnc,1).neqv.native_metadata%colour_amplitudes(:,1:tnc,1)))stop 28',
+                    'if(any(icolamp(tnf+1:,:,1)).or.any(icolamp(:,tnc+1:,1)))stop 28',
+                    'if(any(cforest(:,:,:,0).ne.iforest).or.any(csprop(:,:,0).ne.sprop))stop 29',
+                    'if(any(ctprid(:,:,0).ne.tprid).or.any(cmap(:,0).ne.mapconfig))stop 29',
+                    'call mc_native_props(tpm,twd,tpw)',
+                    'if(any(cmass(:,:,0).ne.tpm).or.any(cwidth(:,:,0).ne.twd))stop 30',
+                    'if(allocated(native_metadata%sector_born_ids))then',
+                    'if(iproc_born.ne.1)stop 31',
+                    'if(any(idup(:,1).ne.native_metadata%sector_born_ids(:,active_sector)))stop 32',
+                    'if(native_metadata%identical_factor.ne.'
+                    'native_metadata%sector_born_identities(active_sector))stop 33',
+                    'endif',
                     'split_type=.false.', 'is_leading_cflow=.false.',
                     'call set_QCD_flows',
                     'if(num_leading_cflows.le.0)stop 16',

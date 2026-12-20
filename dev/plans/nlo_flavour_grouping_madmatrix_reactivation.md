@@ -283,7 +283,13 @@ Neither the Born nor the virtual has a batched evaluator, so neither is batched 
 
 The real-channel jobs (`CHANNEL_TYPE = 1`) are batched too (2026-12-19). The bridge now returns the per-diagram weights of their partition, which used to force the Fortran ME. Their results match Fortran to 2e-15, and prefetch on and off are byte-identical. On tt̄ the prefetch costs about 5 %: the real ME is cheap next to the sector setup that the record pass repeats. Details are in the notes, "Real-channel jobs".
 
-Open point, from the real-channel profile: `mc_sync_native_tables` re-copies every per-context table on each change of FKS sector. It is about half of a real-channel job, at any width, and part of every FO job. Making the same-context sector switch cheap would speed these jobs and turn their prefetch into a gain.
+The real-channel profile found that `mc_sync_native_tables` re-copied every per-context table on each change of FKS sector, about half of a real-channel job. It now updates only the sector's Born flavours when the context is unchanged (2026-12-19, notes "Native table sync on a change of sector"). The results are byte-identical (FO and MC@NLO), and the real-channel job takes 40 % less time, prefetch included.
+
+Rerun of the paper's MC@NLO speed-up table (`tab_nlo_acceleration_full_run`), asked on 2026-12-19, to measure the gain on complete runs:
+- versions timed side by side in the same jobs: main `744a4a8858`, and this branch (with the sync fix) with grouping off and on;
+- the paper's four columns: Fortran, batches of 8, AVX2 and AVX-512;
+- single-core rows on nic6 (EPYC 9655), five seeds; node rows on manneback mb-tur101/102 (EPYC 9355), EE+2j with five seeds, tt̄+2j with one;
+- kit and job list: `~/Documents/mg7_nlo_table_rerun`.
 
 The FO consumer of `mc_batch_trace.py` is replaced by the mode 1 against mode 2 byte comparison and the bridge counters.
 

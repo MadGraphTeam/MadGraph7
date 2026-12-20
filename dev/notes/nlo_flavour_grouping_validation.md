@@ -554,7 +554,56 @@ Decisions (2026-12-19):
 ### Not done in Phase 3b
 
 - Born and virtual: they run in the cohort, per draw, in Fortran (above). Batching the Born is Phase 3c, and batching the virtual numerator is Phase 3d.
-- `mc_sync_native_tables` re-copies every per-context table on each sector change. It is about half of a real-channel job (above) and part of every FO job. Within a context only the Born ids and the identical-particle factor depend on the sector.
 - The real-channel prefetch does not reuse its kinematics: `generate_momenta_real_channels` is cheap next to the sector setup.
 - GPU widths are not tested (SIMD first).
 - No FO consumer was added to `mc_batch_trace.py`. The mode 1 against mode 2 byte comparison and the hit, miss and unused counters are a stronger check of the same ownership.
+
+## Native table sync on a change of sector (2026-12-19)
+
+The real-channel profile (Phase 3b, "Real-channel jobs") put about half of a real-channel job in `mc_sync_native_tables`, called through `update_fks_dir_FO` → `fks_inc_chooser` → `activate_native_context`.
+
+The cause:
+- `activate_native_context` called `mc_sync_native_tables` on every change of the active sector within a context.
+- That routine zeroed and re-copied the context's Born topology (`mapconfig`, `iforest`, `sprop`, `tprid`, `gforcebw`), colours (`icolup`, `icolamp`), mothers and the slot 0 of `c_configurations`, and recomputed the propagator masses (`mc_native_props`).
+- Of all that, only the Born flavours (`idup(:,1)`, from `sector_born_ids`) and the identical-particle factor depend on the sector, and only in a flavour-grouped output.
+
+The change (`Template/NLO/SubProcesses/mc_native_runtime.f`):
+- The routine remembers the context it copied last (`synced_context`).
+- When asked again for that context, it updates only the sector's Born flavours and identical-particle factor, then returns.
+- Every other call (a new context, `mc_activate_provider_point`) copies everything, as before.
+
+This is exact as long as nothing else writes these COMMONs.
+- A scan of `Template/NLO`, the templates and a generated grouped output finds no other writer of the three native Born COMMONs.
+- `fill_configurations_common` writes `c_configurations` once at initialisation, with the same content as the sync.
+- The propagator masses in slot 0 of `c_configurations` are now refreshed only when the context changes. They come from model parameters that do not change during a run, like the masses of the real configurations, which `fill_configurations_common` fills once.
+
+### Checks
+
+- `test_born_support.TestBornLibrary.test_native_context_switching`, extended:
+  - after every activation (a sector change within a context, a context change, and back to sector 1, three times), the COMMONs hold exactly the active context's tables, with no stale entry of a larger context;
+  - slot 0 of `c_configurations` and `mc_native_props` agree;
+  - in a grouped output (the new `grouped` export, `p p > t t~` with `nlo_flavor_grouping`), `idup` and the identical-particle factor are the sector's.
+  - The extended test passes on both the old and the new sync. It fails, as it should, when the fast path skips the flavour update (`stop 13`, grouped output) or is taken after a change of context (`stop 12`).
+- Grouped tt̄ output `TT_rc`, the new sync against the previous commit:
+
+| Run | Result |
+|---|---|
+| MC@NLO, 2000 events, `simd_128`, width 16, old and new runtime on the same output | events byte-identical |
+| FO, real channels off, widths 1 and 16, against `TT_fo` (`fo_v1f`, `fo_v16f`) | byte-identical |
+| FO, `real_channels_x0 = 0.05`, Fortran width 1 and width 16, against `rxb_f1` and `rxb_v16` | byte-identical; prefetch counters as before (13,122 hits per real-channel job, 0 misses) |
+
+A trap met on the way: a `launch aMC@NLO` on this output resets `real_channels_x0` to -1 in the run card. The first real-channel FO check therefore ran with real channels off, and was redone.
+
+### Gain
+
+Real-channel job `P0_gg_ttx/all_T2` (100k points, one iteration, as in Phase 3b), old and new executables interleaved, 3 repeats, user CPU:
+
+| Width | Prefetch | Old sync | New sync | Prefetch passes (old → new) |
+|---|---|---|---|---|
+| 1 | | 4.23–4.28 s | 2.53–2.54 s | |
+| 16 | on | 4.34–4.40 s | 2.35–2.41 s | 0.62–0.63 s → 0.30 s |
+| 16 | off | 4.20–4.28 s | 2.46–2.52 s | |
+
+The job takes 40 % less time at every width, with the same result. Width 16 with prefetch is now the fastest configuration, about 5 % faster than width 1, where it was 5 % slower before.
+
+The ordinary FO and MC@NLO jobs also change sector on every point (the FKS pick, then the counterevents). The paper-table rerun measures what the change gives on complete runs (`~/Documents/mg7_nlo_table_rerun`, see the plan).

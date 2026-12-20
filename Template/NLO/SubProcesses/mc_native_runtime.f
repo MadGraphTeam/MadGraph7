@@ -1,6 +1,16 @@
       subroutine mc_sync_native_tables()
 ! Activate immutable native metadata. Numerical Born COMMONs remain local.
-      use mc_native_context, only: native_metadata,active_sector
+! The topology, colours and propagators depend on the active context
+! alone; only the Born flavours and their identical-particle factor
+! depend on the physical sector. Nothing but this routine writes these
+! COMMONs after initialisation (fill_configurations_common writes the
+! same content), so when the context is the one copied last
+! (synced_context) only the sector's part is updated. Copying all of it
+! on every change of sector was about half of a fixed-order
+! real-channel job (dev/notes/nlo_flavour_grouping_validation.md,
+! Phase 3b).
+      use mc_native_context, only: native_metadata,active_sector,
+     $     active_context
       implicit none
       include 'nexternal.inc'
       include 'genps.inc'
@@ -20,6 +30,22 @@
       integer map_all(0:lmaxconfigs,0:fks_configs)
       common/c_configurations/masses,widths,forest_all,sprop_all,
      $     tprid_all,map_all
+      integer synced_context
+      save synced_context
+      data synced_context /0/
+      if(active_context.ne.0.and.active_context.eq.synced_context)then
+         if(allocated(native_metadata%sector_born_ids))then
+            if(active_sector.lt.1.or.active_sector.gt.
+     $         size(native_metadata%sector_born_ids,2))
+     $         stop 'Invalid physical native Born sector'
+            native_metadata%born_ids(:,1)=
+     $         native_metadata%sector_born_ids(:,active_sector)
+            native_metadata%identical_factor=
+     $         native_metadata%sector_born_identities(active_sector)
+            idup(:,1)=native_metadata%born_ids(:,1)
+         endif
+         return
+      endif
       nb=size(native_metadata%tree,2)
       nc=native_metadata%configurations(0)
       np=native_metadata%nprocesses
@@ -58,6 +84,7 @@
       tprid_all(:,:,0)=tprid
       map_all(:,0)=mapconfig
       call mc_native_props(masses(:,:,0),widths(:,:,0),pow)
+      synced_context=active_context
       end
 
       subroutine mc_native_masses(pmass)
