@@ -57,6 +57,35 @@
       "planned": 180,
       "flagged": 0,
       "source": "a56a912109e3d032ee47eccd533551d4da2420d92c558d8a087d2b3e49cef736"
+    },
+    {
+      "label": "Z Z j",
+      "comparison": "4 vs 5 GeV",
+      "rows": [
+        [
+          "≥20",
+          "−0.20 ± 0.13",
+          "−2.90",
+          "[−9.74, 4.10]",
+          "8.56",
+          "inconclusive"
+        ],
+        [
+          "20–25",
+          "−0.179 ± 0.100",
+          "−15.60",
+          "[−45.56, 16.61]",
+          "38.75",
+          "inconclusive"
+        ]
+      ],
+      "tag": "g4",
+      "rank": 1,
+      "primary": "a+b",
+      "control": "t",
+      "planned": 180,
+      "flagged": 0,
+      "source": "5edd6982fe87675ba21c93744222682ae04dc6d29b512eeb7cd1acfe2f47c303"
     }
   ],
   "control_plan": [
@@ -83,12 +112,12 @@
     [
       "W⁺ W⁻ j",
       "4 vs 5 GeV",
-      "primary pending"
+      "pending"
     ],
     [
       "Z Z j",
       "4 vs 5 GeV",
-      "primary pending"
+      "released"
     ],
     [
       "W⁺ j j",
@@ -474,7 +503,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "b6e0295baacb04095d",
+  "revision": "6b4601d69a7fb11b0d",
   "merged": {
     "rows": [
       [
@@ -587,6 +616,18 @@
       "483.52 to 568.28"
     ],
     [
+      "W⁺ W⁻ j",
+      "y+d",
+      "51.88 ± 0.14",
+      "49.43 to 54.22"
+    ],
+    [
+      "Z Z j",
+      "a+b",
+      "6.875 ± 0.052",
+      "6.561 to 7.177"
+    ],
+    [
       "W⁺ j j",
       "y+d",
       "9,461.37 ± 159.42",
@@ -697,6 +738,22 @@
       "75",
       "427",
       "14"
+    ],
+    [
+      "W⁺ W⁻ j",
+      "1869",
+      "369",
+      "7",
+      "46",
+      "5"
+    ],
+    [
+      "Z Z j",
+      "1865",
+      "532",
+      "28",
+      "76",
+      "7"
     ],
     [
       "W⁺ j j",
@@ -900,6 +957,22 @@
         "guarded_driver_sha256": "5987cec756fcdbcae563c069594bad8d89a3bcc6c5d7c3eb141efbacab130bf9"
       }
     },
+    "wwj": {
+      "aggregate": "07eaad5a0758ffc947462cfdb026d05c703280c891561d061de48be6861488d7",
+      "correction": {
+        "schema": "fo-guarded-1",
+        "fix_commit": "0dab4e71217ca5755647e371ba9f7dd90c29d5d4",
+        "certificate_sha256": "3b10ace0cc3e1ebaf0272648ee417eaa84697a0424e36752b5fedfae0eaf2a37",
+        "kinematic_sha256": "23c73257139c387dcb70d78735f87316173c88a68b0bb6ff7e9c4934cb249dde",
+        "independent": {
+          "analysis": "46ccada8c7bfb6111e13a139c87947c09b52b5280f7378aa222266429909c528",
+          "scales": "5472467d64ea23833c263027f93b508e2ad7bdea43bd8663d3a67a1f4e92cf85"
+        },
+        "corrected_mint_sha256": "95f902c57262c8d214a989a45f01f0c63fe97217150bf77574002d044d39653a",
+        "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60",
+        "guarded_driver_sha256": "5987cec756fcdbcae563c069594bad8d89a3bcc6c5d7c3eb141efbacab130bf9"
+      }
+    },
     "wwz": {
       "aggregate": "60abe1b60bfe84660cad08005643df7d2e63d6e80faa913fa00648d05b1a678a",
       "correction": {
@@ -964,6 +1037,22 @@
         "guarded_driver_sha256": "5987cec756fcdbcae563c069594bad8d89a3bcc6c5d7c3eb141efbacab130bf9"
       }
     },
+    "zzj": {
+      "aggregate": "e0b81be28fc521613d3fb0f0d25a9e92e1bc560be80994facaf5e027f5e343c0",
+      "correction": {
+        "schema": "fo-guarded-1",
+        "fix_commit": "0dab4e71217ca5755647e371ba9f7dd90c29d5d4",
+        "certificate_sha256": "57def4d62df4f6ab588f0ae01381b50fa136957b42f21779baf8a7f881e94049",
+        "kinematic_sha256": "e16eabcc5025a1719154f7ef30284792320ca7680959db8f081223a929e29acd",
+        "independent": {
+          "analysis": "caff28f314d914dd2928b17ebd8ed8924ba7d082c1db93ced1bf6eab4b4540fa",
+          "scales": "c88cd50409e7775af3c323ce283c54d8c82cc2be38525a18712755ea7cb131d9"
+        },
+        "corrected_mint_sha256": "95f902c57262c8d214a989a45f01f0c63fe97217150bf77574002d044d39653a",
+        "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60",
+        "guarded_driver_sha256": "5987cec756fcdbcae563c069594bad8d89a3bcc6c5d7c3eb141efbacab130bf9"
+      }
+    },
     "zzz": {
       "aggregate": "f98a69bb4428d850e77d7d58f8d3cb0c58858034c77180fd43c6b08758be342d",
       "correction": {
@@ -981,10 +1070,10 @@
       }
     }
   },
-  "manifest": "97a541a9447d76d9fdccd4b33ee2d0234461266b835691abbd84fcb1528ebf6a",
-  "updated": "20 Dec 2026, 22:11 UTC",
-  "pdf_sha256": "5e4d309f41b1d317a28ebec2607978f7bff67fab34abc4e2d090039503ff6e40",
-  "fo_count": 15,
+  "manifest": "3edeb7321682b86ab939fe4049b9ee39735486a429382d5a2f15ecdda1f03ddd",
+  "updated": "20 Dec 2026, 22:47 UTC",
+  "pdf_sha256": "def71fe9d152cfa9e65a814f035597689938c65a23d4fe2616ffc33152cb0497",
+  "fo_count": 17,
   "jets": 12,
   "ready": [
     [
