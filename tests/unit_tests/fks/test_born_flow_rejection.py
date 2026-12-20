@@ -28,6 +28,7 @@ class NativeIntegrandFixture(unittest.TestCase):
                        'common/test_run/ickkw,mcatnlo_delta\n'
                        'integer,parameter :: deltar_mode=0,deltar_ordering=0\n'
                        'double precision,parameter :: deltar_qcut=1d0\n'
+                       'double precision,parameter :: deltar_outer_ptj=0d0\n'
                        'logical,parameter :: fxfx_delta=.false.\n'
                        'logical delta_scalar_h\ncommon/c_delta_scalar_h/delta_scalar_h\n'
                        'double precision q2fact(2),xbk(2),scale\n'

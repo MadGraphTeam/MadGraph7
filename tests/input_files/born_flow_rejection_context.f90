@@ -161,6 +161,11 @@ module deltar_local
   integer :: naux=0,nfold=0,local_emitter(8)=0
   double precision :: sites(3,8)=0d0
   external local_site,local_born,local_reset,local_draw,local_combine
+contains
+  subroutine save_fx_outer(sector,fold)
+    integer,intent(in) :: sector,fold
+    error stop 'unexpected outer FxFx history in ordinary Born-flow fixture'
+  end subroutine
 end module
 
 module deltar_mint
