@@ -1940,6 +1940,95 @@ class TestCmdShell2(unittest.TestCase,
                                msg='the squared-order components do not add up '
                                    'to the total this backend computes')
 
+    # Evaluates |M|^2 of e+ e- > mu+ mu- (helicity sum, umami interface) at one
+    # point with each library of argv (pairs: process library, param_card), all
+    # loaded into this one process, in that order; prints the values as JSON.
+    _TWO_OUTPUTS_CHILD = r'''
+import ctypes, json, math, sys
+npar, energy, theta = 4, 91.188 / 2, 1.
+point = [energy, 0, 0, energy, energy, 0, 0, -energy,
+         energy, energy * math.sin(theta), 0, energy * math.cos(theta),
+         energy, -energy * math.sin(theta), 0, -energy * math.cos(theta)]
+values = []
+for path, card in zip(sys.argv[1::2], sys.argv[2::2]):
+    lib = ctypes.CDLL(path)
+    handle = ctypes.c_void_p()
+    if lib.umami_initialize(ctypes.byref(handle), card.encode()):
+        sys.exit('umami_initialize failed for ' + path)
+    momenta = (ctypes.c_double * (4 * npar))()
+    for ipart in range(npar):  # momenta[npar * mu + ipart] for one event
+        for mu in range(4):
+            momenta[npar * mu + ipart] = point[4 * ipart + mu]
+    me = (ctypes.c_double * 1)()
+    # umami.h: UMAMI_IN_MOMENTA = 0, UMAMI_OUT_MATRIX_ELEMENT = 0
+    if lib.umami_matrix_element(
+            handle, ctypes.c_size_t(1), ctypes.c_size_t(1), ctypes.c_size_t(0),
+            ctypes.c_size_t(1), (ctypes.c_int * 1)(0),
+            (ctypes.c_void_p * 1)(ctypes.addressof(momenta)),
+            ctypes.c_size_t(1), (ctypes.c_int * 1)(0),
+            (ctypes.c_void_p * 1)(ctypes.addressof(me))):
+        sys.exit('umami_matrix_element failed for ' + path)
+    values.append(me[0])
+print(json.dumps(values))
+'''
+
+    def test_two_outputs_of_one_model_in_one_program(self):
+        """two outputs of one model, loaded into one program (as two launches
+        in one session do), each run on their own common library.
+
+        The loader hands a process library any loaded library of the name it
+        records (dyld: install name, glibc: soname). Each output's Parameters
+        class holds only the couplings of its own processes, so with a common
+        library named after the model alone, the second output's process code
+        ran on the first one's Parameters: a segmentation fault in
+        umami_initialize (launch of p p > e+ e-, then of p p > z, z > e+ e-).
+        The common library is now named after its sources (MADMATRIX_LIBID).
+        The libraries are loaded in child processes: a crash must not take the
+        test runner with it."""
+        import json
+
+        os.makedirs(self.out_dir)
+        self.do('import model sm')
+        libraries = {}
+        for name, process in (('A', 'e+ e- > mu+ mu-'),
+                              ('B', 'e+ e- > z, z > mu+ mu-')):
+            path = pjoin(self.out_dir, name)
+            self.do('generate %s' % process)
+            self.do('output standalone %s -f' % path)
+            proc_root = pjoin(path, 'SubProcesses')
+            proc_dirs = [pjoin(proc_root, d) for d in os.listdir(proc_root)
+                         if d.startswith('P') and os.path.isdir(pjoin(proc_root, d))]
+            self.assertEqual(len(proc_dirs), 1, proc_dirs)
+            build = subprocess.run(['make', 'BACKEND=scalar', 'FPTYPE=d'],
+                                   cwd=proc_dirs[0], capture_output=True, text=True)
+            self.assertEqual(build.returncode, 0, build.stdout[-3000:] + build.stderr[-3000:])
+            common = glob.glob(pjoin(path, 'lib', 'libmadmatrix_common_*.so'))
+            self.assertEqual(len(common), 1, common)
+            process_libraries = [p for p in glob.glob(pjoin(path, 'lib', 'libmadmatrix_*.so'))
+                                 if p not in common]
+            self.assertEqual(len(process_libraries), 1, process_libraries)
+            libraries[name] = (os.path.basename(common[0]), process_libraries[0],
+                               pjoin(path, 'Cards', 'param_card.dat'))
+        # the same model, other processes: other common libraries
+        self.assertNotEqual(libraries['A'][0], libraries['B'][0])
+
+        def evaluate(*names):
+            arguments = []
+            for name in names:
+                arguments += libraries[name][1:]
+            child = subprocess.run([sys.executable, '-c', self._TWO_OUTPUTS_CHILD] + arguments,
+                                   capture_output=True, text=True, timeout=300)
+            self.assertEqual(child.returncode, 0,
+                             'loading %s in one process: exit %d\n%s' % (
+                                 ' then '.join(names), child.returncode, child.stderr[-3000:]))
+            return json.loads(child.stdout.strip().splitlines()[-1])
+
+        (alone,) = evaluate('B')
+        self.assertGreater(alone, 0)
+        first, second = evaluate('A', 'B')
+        self.assertGreater(first, 0)
+        self.assertAlmostEqual(second, alone, delta=1e-12 * alone)
+
     def test_standalone_interference_helicity_choice(self):
         """the helicity drawn for an interference |M|^2 follows madevent.
 

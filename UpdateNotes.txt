@@ -5,6 +5,16 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: mg7: launching a second process directory of the same model in one session (or
+       command file), e.g. p p > e+ e- then p p > z, z > e+ e-, died with a segmentation
+       fault right after the compilation, with no error message. Both directories named
+       their madmatrix common library after the model alone, and the dynamic loader
+       (dyld by install name, glibc by soname) gave the second directory's process
+       libraries the first one's, whose Parameters class holds other couplings. The
+       common library is now also named after a hash of its sources
+       (libmadmatrix_common_<model>_<id>_<backend>_<fptype>.so, the id in
+       src/madmatrix_libid.mk), so two outputs share it only when they share its code.
+       Moved process directories keep working. Regenerate existing outputs to get it.
    TH: pyamplicol: the pre-compiled wheels of a release were refused by the [amplicol] output
        ("source hash mismatch"), since they recorded the hash of the sdist they are built
        from, where maturin rewrites Cargo.toml files. The sdist now carries the hash of the

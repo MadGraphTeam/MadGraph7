@@ -198,3 +198,100 @@ class TestHostBlasBuild(unittest.TestCase):
                 stale = self.make(process, 'build.scalar_d/CPPProcess.o', question=True)
                 self.assertEqual(stale.returncode, 1, (header, stale.stderr))
                 os.utime(header, (1600000000, 1600000000))
+
+
+class TestCommonLibraryId(unittest.TestCase):
+    """The common library of an output is named after its sources
+    (MADMATRIX_LIBID): two outputs of one model loaded into one program (two
+    launches in one session) must not share it, since the loader hands a
+    process library any loaded library of the name it records (dyld: install
+    name, glibc: soname), and each output's Parameters class holds only the
+    couplings of its own processes."""
+
+    templates = Path(__file__).resolve().parents[3] / 'madgraph/iolibs/template_files/madmatrix'
+
+    def output_tree(self, root, parameters='double mdl_MZ;\n'):
+        """The sources of a fake output under root."""
+        for relative, text in (('src/Parameters.h', parameters),
+                               ('src/Parameters.cc', '// couplings\n'),
+                               ('src/rambo/rambo.h', '// rambo\n'),
+                               ('backend/cpu/MadMatrixConfig.h', '// config\n')):
+            path = Path(root) / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+
+    def test_id_follows_the_sources(self):
+        with tempfile.TemporaryDirectory() as first, \
+             tempfile.TemporaryDirectory() as second:
+            self.output_tree(first)
+            self.output_tree(second)
+            libid = output.common_library_id(first)
+            self.assertRegex(libid, r'^[0-9a-f]{8}$')
+            # the same sources, anywhere: the same library
+            self.assertEqual(output.common_library_id(second), libid)
+            # nor do the build products or the id file itself count
+            build = Path(first) / 'src/build.scalar_d'
+            build.mkdir()
+            (build / 'Parameters.o').write_text('object')
+            (build / '.build.scalar_d').touch()
+            (Path(first) / 'src/.build.scalar_d').touch()
+            (Path(first) / 'src/Parameters.o').write_text('object')
+            (Path(first) / 'src/pch_std_scalar_d.h.pch').write_text('pch')
+            (Path(first) / 'src' / output.LIBID_FILE).write_text('MADMATRIX_LIBID = _x\n')
+            self.assertEqual(output.common_library_id(first), libid)
+            # another Parameters class (other processes), another library
+            self.output_tree(second, parameters='double mdl_MZ, mdl_MW;\n')
+            self.assertNotEqual(output.common_library_id(second), libid)
+            # so do the backend headers it is compiled with
+            self.output_tree(second)
+            (Path(second) / 'backend/cpu/MadMatrixConfig.h').write_text('// other\n')
+            self.assertNotEqual(output.common_library_id(second), libid)
+
+    def test_write_library_id(self):
+        with tempfile.TemporaryDirectory() as root:
+            exporter = object.__new__(output.ProcessExporterMadMatrix)
+            exporter.dir_path = root
+            # no madmatrix subprocess (an [amplicol]-only output): no src/
+            exporter.write_library_id()
+            self.assertEqual(exporter.lib_id_suffix, '')
+            self.output_tree(root)
+            exporter.write_library_id()
+            libid = output.common_library_id(root)
+            self.assertEqual(exporter.lib_id_suffix, '_' + libid)
+            self.assertIn('MADMATRIX_LIBID = _%s\n' % libid,
+                          (Path(root) / 'src' / output.LIBID_FILE).read_text())
+
+    def common_library(self, root, makefile, template, replacements, directory):
+        """$(MADMATRIX_COMMONLIB) of template rendered in root/directory."""
+        path = Path(root) / directory
+        path.mkdir(parents=True, exist_ok=True)
+        (path / makefile).write_text(
+            (self.templates / template).read_text() % replacements +
+            '\n.PHONY: probe\nprobe:\n\t@echo "lib=$(MADMATRIX_COMMONLIB)"\n')
+        result = subprocess.run(
+            ['make', '--no-print-directory', '-s', '-f', makefile, 'BACKEND=scalar',
+             'FPTYPE=d', 'HELINL=0', 'HRDCOD=0', 'USEBUILDDIR=1', 'CXX=true', 'probe'],
+            cwd=path, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip().splitlines()[-1]
+
+    def test_both_makefiles_name_the_library_with_the_id(self):
+        replacements = {'model': 'sm', 'cpp_blas_default': 'hasNoBlas',
+                        'cpp_blas_libflags': ''}
+        with tempfile.TemporaryDirectory() as root:
+            # the library the src makefile builds, and the one the process
+            # libraries link against, have the same name
+            for makefile, template, directory in (
+                    ('makefile', 'madmatrix_src.mk', 'src'),
+                    ('makefile', 'madmatrix.mk', 'SubProcesses/P1_epem_mupmum')):
+                with self.subTest(template=template):
+                    # an output written before the id: the former name
+                    self.assertEqual(self.common_library(root, makefile, template,
+                                                         replacements, directory),
+                                     'lib=madmatrix_common_sm_scalar_d')
+                    (Path(root) / 'src' / output.LIBID_FILE).write_text(
+                        'MADMATRIX_LIBID = _0123abcd\n')
+                    self.assertEqual(self.common_library(root, makefile, template,
+                                                         replacements, directory),
+                                     'lib=madmatrix_common_sm_0123abcd_scalar_d')
+                    os.remove(Path(root) / 'src' / output.LIBID_FILE)
