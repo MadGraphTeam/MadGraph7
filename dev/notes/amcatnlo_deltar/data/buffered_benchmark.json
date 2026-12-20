@@ -93,12 +93,12 @@
     [
       "W⁺ j j",
       "4 vs 5 GeV",
-      "primary pending"
+      "pending"
     ],
     [
       "W⁺ j j",
       "R 0.4 vs 0.7",
-      "primary pending"
+      "pending"
     ],
     [
       "Z j j",
@@ -318,7 +318,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "0c990ffe551c1d7f27",
+  "revision": "7eb4bfd7536635ca50",
   "merged": {
     "rows": [
       [
@@ -425,10 +425,34 @@
       "254,932,911.81 to 431,294,125.83"
     ],
     [
+      "W⁺ j j",
+      "y+d",
+      "9,461.37 ± 159.42",
+      "8,907.95 to 9,627.65"
+    ],
+    [
+      "bb̄ Z",
+      "a+b",
+      "1,186.20 ± 18.50",
+      "1,020.78 to 1,380.98"
+    ],
+    [
       "W⁺ W⁻ Z",
       "a+b",
       "0.17375 ± 0.00075",
       "0.16544 to 0.18405"
+    ],
+    [
+      "Z Z Z",
+      "a+b",
+      "0.014176 ± 0.000052",
+      "0.013903 to 0.014535"
+    ],
+    [
+      "tt̄ Z",
+      "a+b",
+      "0.7467 ± 0.0028",
+      "0.6562 to 0.8274"
     ]
   ],
   "concentration": [
@@ -505,12 +529,44 @@
       "115"
     ],
     [
+      "W⁺ j j",
+      "2513",
+      "779",
+      "47",
+      "344",
+      "48"
+    ],
+    [
+      "bb̄ Z",
+      "3915",
+      "1230",
+      "237",
+      "431",
+      "52"
+    ],
+    [
       "W⁺ W⁻ Z",
       "2624",
       "527",
       "60",
       "24",
       "1"
+    ],
+    [
+      "Z Z Z",
+      "2619",
+      "387",
+      "51",
+      "28",
+      "10"
+    ],
+    [
+      "tt̄ Z",
+      "6265",
+      "1240",
+      "211",
+      "486",
+      "21"
     ]
   ],
   "fo_proofs": {
@@ -524,6 +580,22 @@
         "independent": {
           "analysis": "da33be4011ef01f369c17d6fa321459913dbd5d5c22e72e2077cd63819ab4974",
           "scales": "95d85a0e5107db12bf747f0fba1da8ac77f7bc90bf5a19e0dcc77460d0b0a62b"
+        },
+        "corrected_mint_sha256": "95f902c57262c8d214a989a45f01f0c63fe97217150bf77574002d044d39653a",
+        "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60",
+        "guarded_driver_sha256": "5987cec756fcdbcae563c069594bad8d89a3bcc6c5d7c3eb141efbacab130bf9"
+      }
+    },
+    "bbz": {
+      "aggregate": "f3dcab92169f8047f69849b0468faad2de318875e8479d8c678e25ca8fc2ae1f",
+      "correction": {
+        "schema": "fo-guarded-1",
+        "fix_commit": "0dab4e71217ca5755647e371ba9f7dd90c29d5d4",
+        "certificate_sha256": "e1d3859e560d3e660941d63ed938ebf91ebebae343745f88e53670b606d12b36",
+        "kinematic_sha256": "f5853d7355db0beb66436ab66aedca159ff199fb15945bb49582b397085bf89b",
+        "independent": {
+          "analysis": "41938adddffbc1fb34580286c60451be1044f9d2058f5e3b59aa252bb74091e5",
+          "scales": "6c6a0715b758ebf0e7e06028cb4e5c3623a6a8480d8b12dbe541eb576e3a7392"
         },
         "corrected_mint_sha256": "95f902c57262c8d214a989a45f01f0c63fe97217150bf77574002d044d39653a",
         "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60",
@@ -562,6 +634,22 @@
         "guarded_driver_sha256": "5987cec756fcdbcae563c069594bad8d89a3bcc6c5d7c3eb141efbacab130bf9"
       }
     },
+    "ttz": {
+      "aggregate": "cdf6f21268af15ffaf57af6455c520b1c6cfc34f8d7049dd67cfd1c059171142",
+      "correction": {
+        "schema": "fo-guarded-1",
+        "fix_commit": "0dab4e71217ca5755647e371ba9f7dd90c29d5d4",
+        "certificate_sha256": "f673fbb6212edb6afc0853a60060aaa90027a7bc39095308894e94c3264b0cb5",
+        "kinematic_sha256": "68be239428e44d79394d75d7137fe500c3ae8fa4e079c91245c2ef2968cd1e01",
+        "independent": {
+          "analysis": "0970bc44fd386bd94ff2edc94ee8db48d62475d17e4b04957d1ccbb64ac92e70",
+          "scales": "bd3d5f1f2de5c7cfe7b58baba396ad0e4b88b72dcacf47cc7adf1afccbc47755"
+        },
+        "corrected_mint_sha256": "95f902c57262c8d214a989a45f01f0c63fe97217150bf77574002d044d39653a",
+        "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60",
+        "guarded_driver_sha256": "5987cec756fcdbcae563c069594bad8d89a3bcc6c5d7c3eb141efbacab130bf9"
+      }
+    },
     "wp": {
       "aggregate": "cb2ee7eb03e4198f113f506f65f81f4ed738d1e56b1e484643f38ace6915f8ed",
       "correction": {
@@ -588,6 +676,22 @@
         "independent": {
           "analysis": "71f740e95e8652bdda98db823f85b005a0ccce9efdb0a1dd8179e885671863b4",
           "scales": "649ab24293eb96fa4db5ea45f6ec73b0a3abeb38d8083d826596aa4f0b73f467"
+        },
+        "corrected_mint_sha256": "95f902c57262c8d214a989a45f01f0c63fe97217150bf77574002d044d39653a",
+        "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60",
+        "guarded_driver_sha256": "5987cec756fcdbcae563c069594bad8d89a3bcc6c5d7c3eb141efbacab130bf9"
+      }
+    },
+    "wpjj": {
+      "aggregate": "30fa376f7150a045cd6c6320703eed3b2ad0e08936c48f24113fa26c55282cb6",
+      "correction": {
+        "schema": "fo-guarded-1",
+        "fix_commit": "0dab4e71217ca5755647e371ba9f7dd90c29d5d4",
+        "certificate_sha256": "5128afa4ed7edba4322a157c4ffbddfb5e92623e3cb384a152d30fb9b745ad1c",
+        "kinematic_sha256": "2889c2d83d99f27cbcaf2d566382ba00b2be859abb1f9817d5ef962bf1fc7b10",
+        "independent": {
+          "analysis": "2ceb80846fab692de7f210b9bd16f23b0a28a60173eda2e4c71934f00fd4f93b",
+          "scales": "11a46a7849b0820aaaaa70d8a661f086a53bb8e4f5a4155fa6b0c484c9bdb4b6"
         },
         "corrected_mint_sha256": "95f902c57262c8d214a989a45f01f0c63fe97217150bf77574002d044d39653a",
         "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60",
@@ -673,21 +777,37 @@
         "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60",
         "guarded_driver_sha256": "5987cec756fcdbcae563c069594bad8d89a3bcc6c5d7c3eb141efbacab130bf9"
       }
+    },
+    "zzz": {
+      "aggregate": "f98a69bb4428d850e77d7d58f8d3cb0c58858034c77180fd43c6b08758be342d",
+      "correction": {
+        "schema": "fo-guarded-1",
+        "fix_commit": "0dab4e71217ca5755647e371ba9f7dd90c29d5d4",
+        "certificate_sha256": "b78d60b45224f6012326818951b9c366659197f721a8fb035314a21651f9ced3",
+        "kinematic_sha256": "f79a93be8436f2cb42385d74e61342a209fee27b16b1dc69ffab7c26f1d654c5",
+        "independent": {
+          "analysis": "5935ce40b8b18d93094ff81f3ac9e34ad2402db4a167f87669d59531a8bc9680",
+          "scales": "749c1922c2dc7e4826c2ecbc83fa7fd61f395e114cc8d2a6112050e02090e11b"
+        },
+        "corrected_mint_sha256": "95f902c57262c8d214a989a45f01f0c63fe97217150bf77574002d044d39653a",
+        "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60",
+        "guarded_driver_sha256": "5987cec756fcdbcae563c069594bad8d89a3bcc6c5d7c3eb141efbacab130bf9"
+      }
     }
   },
-  "manifest": "9e23d63c58953af683903f78e1caba6fe8f506cd335e82732d26a13241c1a9d0",
-  "updated": "20 Dec 2026, 19:54 UTC",
-  "pdf_sha256": "e9d0477cab2256bf5d2aef2b574a4a21511e3cf63ff968139f5342c7c63b5e86",
-  "fo_count": 10,
-  "jets": 10,
+  "manifest": "f021bb23fbd95d5cd645a7d091290e64e82c448cc02a85e6f1ff33db4b11679f",
+  "updated": "20 Dec 2026, 20:24 UTC",
+  "pdf_sha256": "5ecfc4c01586f07e3ec0b1c68dcc66b3982a90f9ff2f92e9d511a36e39a58195",
+  "fo_count": 14,
+  "jets": 12,
   "ready": [
     [
       "W⁺ j",
       "yes",
       "yes",
       "yes",
-      "—",
-      "—",
+      "yes",
+      "yes",
       "yes",
       "yes"
     ],
@@ -802,6 +922,22 @@
           "0.387"
         ],
         [
+          "Δr",
+          "5",
+          "28,788 ± 320",
+          "23.768",
+          "8.840",
+          "3.069"
+        ],
+        [
+          "Δr folded",
+          "5",
+          "28,635 ± 241",
+          "13.634",
+          "1.321",
+          "1.363"
+        ],
+        [
           "Δr best",
           "5",
           "27,896 ± 211",
@@ -818,15 +954,15 @@
           "1.531"
         ]
       ],
-      "diagnosis": "Lowering the earlier generation threshold recovered a statistically resolved deficit in the 20–25 GeV bin in 4 of 4 prescriptions tested so far. Residual dependence must be checked at lower generator thresholds.",
-      "coverage": "10 of 18 planned full-event comparisons are available. Missing comparisons remain untested.",
+      "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
+      "coverage": "13 of 18 planned full-event comparisons are available. Missing comparisons remain untested.",
       "tests": [
         [
           "conventional",
-          "10",
+          "16",
+          "1",
           "0",
-          "0",
-          "10"
+          "15"
         ],
         [
           "internal",
@@ -1027,5 +1163,5 @@
   "selected_neg": "2,829",
   "cpu": "1,664",
   "effective": "4,163",
-  "diagnosis": "Lowering the earlier generation threshold recovered a statistically resolved deficit in the 20–25 GeV bin in 4 of 4 prescriptions tested so far. Residual dependence must be checked at lower generator thresholds."
+  "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below."
 }
