@@ -1,4 +1,175 @@
 {
+  "technical": [
+    {
+      "label": "W⁺ j",
+      "comparison": "4 vs 5 GeV",
+      "rows": [
+        [
+          "≥20",
+          "48 ± 67",
+          "0.17",
+          "[−0.56, 0.91]",
+          "0.94",
+          "within"
+        ],
+        [
+          "20–25",
+          "50 ± 68",
+          "0.80",
+          "[−2.48, 4.18]",
+          "4.24",
+          "within"
+        ]
+      ],
+      "tag": "g4",
+      "rank": 1,
+      "primary": "y+d",
+      "control": "z+m",
+      "planned": 20,
+      "flagged": 0,
+      "source": "cc61c7defc0a8d986ebdaeb5104dfc697aede8ca7eef694d3e86a51add09037b"
+    },
+    {
+      "label": "Z j",
+      "comparison": "4 vs 5 GeV",
+      "rows": [
+        [
+          "≥20",
+          "134 ± 104",
+          "0.84",
+          "[−1.51, 3.23]",
+          "2.91",
+          "inconclusive"
+        ],
+        [
+          "20–25",
+          "181 ± 143",
+          "5.10",
+          "[−9.21, 20.50]",
+          "18.01",
+          "inconclusive"
+        ]
+      ],
+      "tag": "g4",
+      "rank": 1,
+      "primary": "a+b",
+      "control": "t",
+      "planned": 180,
+      "flagged": 0,
+      "source": "a56a912109e3d032ee47eccd533551d4da2420d92c558d8a087d2b3e49cef736"
+    }
+  ],
+  "control_plan": [
+    [
+      "W⁺ j",
+      "4 vs 5 GeV",
+      "released"
+    ],
+    [
+      "Z j",
+      "4 vs 5 GeV",
+      "released"
+    ],
+    [
+      "H j",
+      "4 vs 5 GeV",
+      "primary pending"
+    ],
+    [
+      "tt̄ j",
+      "4 vs 5 GeV",
+      "primary pending"
+    ],
+    [
+      "W⁺ W⁻ j",
+      "4 vs 5 GeV",
+      "primary pending"
+    ],
+    [
+      "Z Z j",
+      "4 vs 5 GeV",
+      "primary pending"
+    ],
+    [
+      "W⁺ j j",
+      "4 vs 5 GeV",
+      "primary pending"
+    ],
+    [
+      "W⁺ j j",
+      "R 0.4 vs 0.7",
+      "primary pending"
+    ],
+    [
+      "Z j j",
+      "4 vs 5 GeV",
+      "primary pending"
+    ],
+    [
+      "Z j j",
+      "R 0.4 vs 0.7",
+      "primary pending"
+    ],
+    [
+      "H j j",
+      "4 vs 5 GeV",
+      "primary pending"
+    ]
+  ],
+  "precision": [
+    {
+      "label": "W⁺ j",
+      "method": "MC@NLO",
+      "kind": "precision",
+      "comparison": "5 vs 3 GeV",
+      "left_N": "500,000",
+      "right_N": "500,000",
+      "rows": [
+        [
+          "≥20",
+          "−65 ± 209",
+          "−0.230",
+          "[−1.691, 1.231]",
+          "2.09",
+          "inconclusive"
+        ],
+        [
+          "20–25",
+          "−64 ± 105",
+          "−0.967",
+          "[−4.063, 2.129]",
+          "4.45",
+          "inconclusive"
+        ]
+      ]
+    },
+    {
+      "label": "W⁺ j",
+      "method": "MC@NLO",
+      "kind": "repeat",
+      "comparison": "Repeat at 5 GeV",
+      "left_N": "500,000",
+      "right_N": "50,000",
+      "rows": [
+        [
+          "≥20",
+          "136 ± 447",
+          "0.488",
+          "[−2.667, 3.644]",
+          "4.49",
+          "inconclusive"
+        ],
+        [
+          "20–25",
+          "204 ± 225",
+          "3.229",
+          "[−3.951, 10.408]",
+          "9.97",
+          "inconclusive"
+        ]
+      ]
+    }
+  ],
   "ledger": [
     [
       "Anchor",
@@ -121,7 +292,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "1312f17749dcd4b996",
+  "revision": "7dea3c604ff5492e69",
   "merged": {
     "rows": [
       [
@@ -192,16 +363,40 @@
       "27.319 to 37.838"
     ],
     [
+      "tt̄",
+      "a+b",
+      "674.50 ± 1.28",
+      "592.92 to 744.62"
+    ],
+    [
       "W⁺ j",
       "y+d",
       "27,480.87 ± 47.68",
       "25,919.15 to 29,032.60"
     ],
     [
+      "Z j",
+      "a+b",
+      "15,948.14 ± 55.89",
+      "15,118.92 to 16,737.47"
+    ],
+    [
+      "Z Z",
+      "a+b",
+      "14.086 ± 0.024",
+      "13.813 to 14.416"
+    ],
+    [
       "W⁺ W⁻",
       "a+b",
       "107.71 ± 0.19",
       "105.03 to 110.98"
+    ],
+    [
+      "bb̄",
+      "a+b",
+      "347,093,248.80 ± 1,646,921.21",
+      "254,932,911.81 to 431,294,125.83"
     ]
   ],
   "concentration": [
@@ -230,6 +425,14 @@
       "12"
     ],
     [
+      "tt̄",
+      "4023",
+      "557",
+      "128",
+      "375",
+      "15"
+    ],
+    [
       "W⁺ j",
       "2157",
       "249",
@@ -238,15 +441,55 @@
       "15"
     ],
     [
+      "Z j",
+      "2155",
+      "430",
+      "72",
+      "66",
+      "25"
+    ],
+    [
+      "Z Z",
+      "1044",
+      "70",
+      "7",
+      "11",
+      "2"
+    ],
+    [
       "W⁺ W⁻",
       "1386",
       "108",
       "10",
       "16",
       "3"
+    ],
+    [
+      "bb̄",
+      "2896",
+      "939",
+      "301",
+      "226",
+      "115"
     ]
   ],
   "fo_proofs": {
+    "bb": {
+      "aggregate": "54f0e70cb42626853c502cb1b1f81bf9e1776150873405e31a7baa419fcdf9d5",
+      "correction": {
+        "schema": "fo-guarded-1",
+        "fix_commit": "0dab4e71217ca5755647e371ba9f7dd90c29d5d4",
+        "certificate_sha256": "f8aa1673480922efc23af9dd7a8a7a140bae630a349ecb98aacfd0cf89dc6d84",
+        "kinematic_sha256": "ead68d5ea92627e50a566f676d0552c2e92905a3963539f06551cd729bf1d1dd",
+        "independent": {
+          "analysis": "da33be4011ef01f369c17d6fa321459913dbd5d5c22e72e2077cd63819ab4974",
+          "scales": "95d85a0e5107db12bf747f0fba1da8ac77f7bc90bf5a19e0dcc77460d0b0a62b"
+        },
+        "corrected_mint_sha256": "95f902c57262c8d214a989a45f01f0c63fe97217150bf77574002d044d39653a",
+        "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60",
+        "guarded_driver_sha256": "5987cec756fcdbcae563c069594bad8d89a3bcc6c5d7c3eb141efbacab130bf9"
+      }
+    },
     "h": {
       "aggregate": "df2e8c9af0d2a1ebda8c8fa5f9fff218348fb0aeb513bd6ca2dff55d4bfee9df",
       "correction": {
@@ -257,6 +500,22 @@
         "independent": {
           "analysis": "4d8318001a3efa727e4f86072bf7eac502541200060c57f2fb3a543ae7bd19f1",
           "scales": "4158f977586f9b2dd993b32f54f0207341efece6f09efc259662f8668ec3b75a"
+        },
+        "corrected_mint_sha256": "95f902c57262c8d214a989a45f01f0c63fe97217150bf77574002d044d39653a",
+        "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60",
+        "guarded_driver_sha256": "5987cec756fcdbcae563c069594bad8d89a3bcc6c5d7c3eb141efbacab130bf9"
+      }
+    },
+    "tt": {
+      "aggregate": "91195e902b45aae79385aa0f58812e41eaebd90c055b63cd92eceae50d362e9b",
+      "correction": {
+        "schema": "fo-guarded-1",
+        "fix_commit": "0dab4e71217ca5755647e371ba9f7dd90c29d5d4",
+        "certificate_sha256": "5b3fe9097947c751ddc629b9585ddaf558da54081bf23205696958daf5c22220",
+        "kinematic_sha256": "6b73a54e89db83f9998fbdbb5fab185214fe0710d1c9bb6ab8e8b52717beaf1a",
+        "independent": {
+          "analysis": "cbd778fde736049fe20a2c29a6d313ba0c2b663a4cce0fee0f62a2670e481f20",
+          "scales": "ea687d53c093e3e94ede901ed5cb3a0be5045c021ecce2978af847df3979e76a"
         },
         "corrected_mint_sha256": "95f902c57262c8d214a989a45f01f0c63fe97217150bf77574002d044d39653a",
         "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60",
@@ -326,12 +585,44 @@
         "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60",
         "guarded_driver_sha256": "5987cec756fcdbcae563c069594bad8d89a3bcc6c5d7c3eb141efbacab130bf9"
       }
+    },
+    "zj": {
+      "aggregate": "d0880673dd916c9f2898c24f4c2f0a19e932127e90b64fc780b3c250774e2d41",
+      "correction": {
+        "schema": "fo-guarded-1",
+        "fix_commit": "0dab4e71217ca5755647e371ba9f7dd90c29d5d4",
+        "certificate_sha256": "49e83dfdf25cfd0fb427d7706be1bc2e9bc3dfaf3934a524604122ef9e7cd121",
+        "kinematic_sha256": "2fca6f55611e237169b7125f3642d00bc26b37ee8ace2898d953ba2c97d41adf",
+        "independent": {
+          "analysis": "c596a7e44b153134a446e055ccc9e2776ecbb4e6bcfd8e675050889891fcb4f4",
+          "scales": "ddc878da453076bc77f74078575936b3f48d215b64c202d0424097d7cb85a59a"
+        },
+        "corrected_mint_sha256": "95f902c57262c8d214a989a45f01f0c63fe97217150bf77574002d044d39653a",
+        "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60",
+        "guarded_driver_sha256": "5987cec756fcdbcae563c069594bad8d89a3bcc6c5d7c3eb141efbacab130bf9"
+      }
+    },
+    "zz": {
+      "aggregate": "12e15f32515ee37125def6901f29431d6bb4dc4b23b16cbfadb8d1db804e847f",
+      "correction": {
+        "schema": "fo-guarded-1",
+        "fix_commit": "0dab4e71217ca5755647e371ba9f7dd90c29d5d4",
+        "certificate_sha256": "8a28c3ef2da4ec9d957d14297335ea61e98f53b846d26e479316a2256e4a43b6",
+        "kinematic_sha256": "33e86092b574e3f14caf2286b422beb9e868e0f972b55affe896cce1d14a60d2",
+        "independent": {
+          "analysis": "105270171652cb6696d355563a9e97d5d0b8be3d2402f93d6e6e27e54a4d44c7",
+          "scales": "6972b23940acb0d4ff70d65992d5905e0313f28c3751fc7f12561661c87f54a7"
+        },
+        "corrected_mint_sha256": "95f902c57262c8d214a989a45f01f0c63fe97217150bf77574002d044d39653a",
+        "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60",
+        "guarded_driver_sha256": "5987cec756fcdbcae563c069594bad8d89a3bcc6c5d7c3eb141efbacab130bf9"
+      }
     }
   },
-  "manifest": "edd5b5c9631206e55f8b417462cd902744ef9bf36f5f35606c088d7c8645ebf1",
-  "updated": "20 Dec 2026, 18:41 UTC",
-  "pdf_sha256": "d3bee0f6235dc24881f66e08b1dd72adee616365061d0c2c3ffa81e0706ba38c",
-  "fo_count": 5,
+  "manifest": "8a8d564c464d2db003ba3f986b9fb32fb8cffc7060d5c46ae65e9b5d6e09d288",
+  "updated": "20 Dec 2026, 19:25 UTC",
+  "pdf_sha256": "b4c5fbd6bd1f54644295cce07e1cb11e81fd7fa4c34191b4168d8485b5b508b8",
+  "fo_count": 9,
   "jets": 10,
   "ready": [
     [

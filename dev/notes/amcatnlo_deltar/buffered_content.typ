@@ -135,7 +135,7 @@ Compare an internal generation cut of 5 GeV with 3 GeV at the same outer measure
   ("Outer dependence","h = 7.5, 10, 15","c = 5"),
   ("Angular coverage","Radius 0.4 or 0.7","g = 5, analysis radius 0.7")),
  (1.25fr,1fr,1.45fr))
-#small[These are planned contrasts. Compare Δρ separately with unfiltered Δr best at 5 and 10 GeV. Check sample 5 for signed events entering the fiducial selection.]
+#small[See the separate control tables for released tests. Compare Δρ separately with unfiltered Δr best at 5 and 10 GeV. Check sample 5 for signed events entering the fiducial selection.]
 
 #boxnote(warn:true)[A failure to reject equality leaves the possible effect size open. For the matched rate tests require a pointwise 95% interval inside ±1% for cumulative thresholds or ±3% for bins, together with no Holm flag.]
 
@@ -347,9 +347,47 @@ For a retained group with signed total $G$, allocate term $c$ as $op("sign")(G)c
 
 #small[The uncertainties include the common normalization. Independent weighted hard-only controls do not establish a post-shower result or a fixed-order coefficient.]
 
+#let techpages = if d.technical.len()>0 {d.technical.chunks(2)} else {((),)}
+#let precpages = if d.precision.len()>0 {d.precision.chunks(2)} else {((),)}
+#let contrast(rows) = tab(("Jet [GeV]","Δ [pb]","Shift [%]","95% limits [%]","MDE [%]","Decision"),
+  rows,(.74fr,1.35fr,.68fr,1.44fr,.68fr,1.06fr))
+#for (i,group) in techpages.enumerate() [
+  #pagebreak()
+  #sect(str(14+extra+i),[Fixed-order technical controls])
+  #lead[Do independent integrations agree when we lower the generation threshold or change the generation radius?]
+
+  Available comparisons — #d.technical.len() of #d.control_plan.len() planned. Both arms measure the required jet with inclusive kT, R = 0.7. The first bin includes 20 GeV and excludes 25 GeV. Each difference subtracts the second setting from the first and uses the second as the percentage reference.
+  #for item in group [
+    #sub[#item.label  ·  #item.comparison]
+    #small[Control #item.control against primary #item.primary. Holm flags across the family — #item.flagged of #item.planned planned windows.]
+    #contrast(item.rows)
+  ]
+  #sub[Reading the precision test]
+  The 95% limits apply simultaneously across each planned family. “Within” requires the entire interval inside ±2% for the fiducial rate or ±5% for the first bin. A wide interval can leave the test inconclusive even when no individual shift passes Holm correction.
+
+  #small[Δ carries one standard error from independent runs. MDE gives the family-adjusted minimum detectable shift at 80% power.]
+  #boxnote(warn:true)[These controls test integration and generation settings at fixed order. They cannot establish stability after showering or exclude unseen tails.]
+]
+#for (i,group) in precpages.enumerate() [
+  #pagebreak()
+  #sect(str(14+extra+techpages.len()+i),[Independent showered controls])
+  #lead[Test the generation threshold with fresh matched events, then compare an independent repeat with the nominal sample at the same cut.]
+
+  Threshold pairs available — #d.precision.filter(x=>x.kind=="precision").len(). Same-cut repeats — #d.precision.filter(x=>x.kind=="repeat").len(). Each arm uses its original event count for normalization. The first arm minus the second gives Δ, with one independent standard error. Percentages use the second arm as reference.
+  #for item in group [
+    #sub[#item.label  ·  #item.method  ·  #item.comparison]
+    #small[#item.left_N control events versus #item.right_N #if item.kind=="precision" [independent control events.] else [nominal events.]]
+    #contrast(item.rows)
+  ]
+  #sub[What the first bin resolves]
+  The required inclusive kT jet at R = 0.7 lies in #raw("[20,25)") GeV for the first bin. A Holm flag gives “sensitive”. Otherwise “stable” requires pointwise 95% limits inside ±1% for the fiducial rate or ±3% for this bin. MDE is the detectable shift at 80% power.
+
+  #boxnote(warn:true)[A repeat can reuse one control from a threshold pair. Keep these tests separate and leave the nominal prediction unchanged. An inconclusive interval provides no assurance of stability.]
+]
+
 #for (i,row) in d.details.enumerate() [
   #pagebreak()
-  #sect(str(14+extra+i),[ #row.label  /  Available predictions ])
+  #sect(str(14+extra+techpages.len()+precpages.len()+i),[ #row.label  /  Available predictions ])
   #lead[#row.diagnosis]
 
   #sub[Common fiducial cross sections]

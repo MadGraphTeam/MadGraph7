@@ -48,6 +48,10 @@ and the matching frozen `fo-guarded-1` snapshot with its adjacent
 `fo-snapshot.sha256`. Run the release verifier on the complete snapshot
 before rebuilding. The report also checks both source digests, certificate
 chain, combined rates, scale envelope and matched W⁺j signed allocations.
+The technical integration tests require the sealed controls within the
+snapshot. Keep the sibling `control-view` directory for signed showered
+counts and independent rates. Both sets of controls must match the
+released tables. Do not pool either with the primary predictions.
 
 ~~~sh
 python3 -B campaign_snapshot.py STAGE --cache CACHE --fo-snapshot SNAPSHOT

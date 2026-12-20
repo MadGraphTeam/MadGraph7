@@ -178,6 +178,142 @@ def concentration(root,folder,files,key):
             str(counts['unvisited']+counts['zero_recorded_contribution'])]
 
 
+def interval(r,prefix,digits=2):
+    lo,hi=(r[prefix+x+'_pct'] for x in ('lo','hi'))
+    return '['+pretty(lo,digits)+', '+pretty(hi,digits)+']' if lo and hi else '—'
+
+
+def consistent(a,b):
+    return math.isclose(float(a),float(b),rel_tol=1e-8,abs_tol=1.e-8)
+
+
+def independent_pair(r,left,right,delta,se,shift):
+    x,y=float(r[left]),float(r[right])
+    check(consistent(x-y,r[delta]) and consistent(math.hypot(float(r[se[0]]),float(r[se[1]])),r[se[2]]),
+          'Independent contrast or uncertainty')
+    if r[shift]:
+        check(consistent(100*(x-y)/y,r[shift]),'Wrong signed denominator')
+
+
+def technical(root,folder,meta):
+    doc=json.loads((root/'manifest.json').read_bytes())
+    check(set(doc['controls'])==set(JETS),'Missing technical coverage')
+    result=[]
+    plan=[]
+    for k in JETS:
+        p=meta['processes'][k]
+        controls=doc['controls'][k]['rows']
+        check([x['id'] for x in controls]==(['g4','r04'] if k in ('wpjj','zjj') else ['g4']),k+' scan design')
+        def released(suffix):
+            name=k+'-fo-'+suffix+'.csv'
+            path=folder/'tables'/name
+            check(path.read_bytes()==(root/'controls'/name).read_bytes(),k+' released technical CSV')
+            return table(path)
+        rows=released('technical')
+        check(len(rows)==len(controls),k+' technical row count')
+        for item,display in zip(controls,rows):
+            tag=item['id']
+            status=item['status']
+            check(status in ('pending','primary pending','released') and
+                  (status=='primary pending')==(p['fo'] is None) and item['process']==k and
+                  display['status']==status and display['id']==tag,k+' control state')
+            radius=tag=='r04'
+            comparison='R 0.4 vs 0.7' if radius else '4 vs 5 GeV'
+            plan.append([p['label'],comparison,status])
+            if status!='released':continue
+            entry=doc['processes'][k]
+            check(item['reference_sha256']==entry['aggregate'] and
+                  item['reference_certificate_sha256']==entry['correction']['certificate_sha256'] and
+                  item['algorithm']=='inclusive kT' and item['eta_cut']=='none' and
+                  item['direction']=='control minus primary' and item['threshold_GeV']==20 and
+                  item['rank']==k.count('j') and item['R_analysis']==item['R_reference']==.7 and
+                  item['R_control']==(.4 if radius else .7) and item['ptj_reference_GeV']==5 and
+                  item['ptj_control_GeV']==(5 if radius else 4),k+' technical design')
+            check(set(map(int,item['nominal_seeds'].split()))==set(entry['seeds']) and
+                  set(item['nominal_seeds'].split()).isdisjoint(item['independent_seeds'].split()),
+                  k+' technical seeds')
+            base=root/'technical'/k/tag
+            for name,field,schema in [('receipt','driver','fo-guarded-control-1'),
+                                      ('analysis','analysis','fo-control-monitor-1'),
+                                      ('scales','scales','fo-scale-control-1')]:
+                blob=(base/(name+'.json')).read_bytes()
+                doc1=json.loads(blob)
+                check(sha256(blob).hexdigest()==item[field+'_sha256'] and doc1['process']==k and
+                      doc1['schema']==schema and doc1['status']=='PASS',k+' technical proof')
+                if name!='analysis':
+                    check(all(doc1[t]==v for t,v in PINS.items()),k+' guarded control')
+                check(doc1.get('reference_sha256',doc1.get('nominal_aggregate_sha256'))==entry['aggregate'] and
+                      doc1.get('control_sha256',doc1.get('control_aggregate_sha256'))==item['control_sha256'],k+' technical binding')
+            rates=released(tag+'-windows')
+            spectra=released(tag+'-spectra')
+            check(rates and spectra,k+' missing assessments')
+            values=[]
+            for target,label,tolerance in [('fiducial','≥20',2),(item['first_window'],'20–25',5)]:
+                row,=[r for r in rates if r['target']==target]
+                check(row['process']==k and row['family']==item['family'] and
+                      float(row['goal_pct'])==tolerance and row['family_goal'] in ('within','outside','inconclusive'),
+                      k+' technical target')
+                if target=='fiducial':check(consistent(row['ref_pb'],p['fo']['fiducial_pb']),k+' rate reference')
+                else:check(target=='kt'+str(k.count('j'))+'_20_25',k+' required jet')
+                independent_pair(row,'value_pb','ref_pb','delta_pb',('error_pb','ref_error_pb','delta_error_pb'),'delta_pct')
+                values.append([label,measurement(row,'delta_pb','delta_error_pb'),pretty(row['delta_pct'],2) if row['delta_pct'] else '—',
+                               interval(row,'family_'),pretty(row['family_mde80_pct'],2) if row['family_mde80_pct'] else '—',row['family_goal']])
+            result.append(dict(label=p['label'],comparison=comparison,rows=values,tag=tag,rank=item['rank'],
+                               primary=item['nominal_arms'].replace(' ','+'),control=item['independent_arms'].replace(' ','+'),
+                               planned=item['planned_windows'],flagged=item['flagged_windows'],
+                               source=item['driver_sha256']))
+    return result,plan
+
+
+def precision(root,folder,meta):
+    out=[]
+    base=root.parent/'control-view'
+    for k in ('wpj','zj'):
+        def source(suffix):
+            name=k+'-control-'+suffix+'.csv'
+            f=folder/'tables'/name
+            original=base/name
+            check(f.exists()==original.exists(),k+' control coverage')
+            if not f.exists():return []
+            check(f.read_bytes()==original.read_bytes(),k+' precision CSV')
+            return table(f)
+        coverage={(r['method'],r['arm']):r for r in source('coverage') if r['status']=='verified'}
+        groups={}
+        for r in source('independent-rates'):
+            check(r['kind'] in ('precision','repeat','closure'),k+' precision kind')
+            if r['kind']=='closure' or r['window'] not in ('>=20','[20,25)'):continue
+            check(r['process']==k and r['analysis']=='kt',k+' precision selection')
+            pair=(r['method'],r['kind'],r['left'],r['reference'])
+            groups.setdefault(pair,[]).append(r)
+        for (m,kind,a,b),items in groups.items():
+            primary=kind=='precision'
+            check((a,b) in ([('p5','p3')] if primary else [('p5','g5'),('p3','g3')]),'Precision arms')
+            values=[]
+            for win,label,tol in [('>=20','≥20',1),('[20,25)','20–25',3)]:
+                r,=[q for q in items if q['window']==win]
+                for prefix,arm in [('left',a),('reference',b)]:
+                    cov=coverage[m,arm]
+                    number=int(r[prefix+'_N'])
+                    check(int(cov['generated'])==number and (not arm.startswith('p') or number==500000) and
+                          float(cov['generator_GeV'])==float(arm[1:]) and float(cov['radius'])==.7 and
+                          float(cov['partition'])==0 and consistent(cov['J_pb'],r[prefix+'_J_pb']),k+' arm inputs')
+                    net=int(r[prefix+'_selected'])-2*int(r[prefix+'_negative'])
+                    check(net==int(r[prefix+'_net']) and consistent(float(cov['J_pb'])*net/number,r[prefix+'_pb']),
+                          k+' written denominator')
+                    if win=='>=20':check(consistent(cov['fiducial_pb'],r[prefix+'_pb']),k+' fiducial precision')
+                check(consistent(r['right_pb'],r['reference_pb']) and float(r['target_pct'])==tol,k+' comparison')
+                independent_pair(r,'left_pb','right_pb','delta_pb',('left_se','right_se','se_pb'),'relative_pct')
+                status='sensitive' if r['holm'] and float(r['holm'])<.05 else (
+                    'stable' if r['lo_pct'] and float(r['lo_pct'])>=-tol and float(r['hi_pct'])<=tol else 'inconclusive')
+                check(status==r['status'],k+' precision decision')
+                values.append([label,measurement(r,'delta_pb','se_pb'),pretty(r['relative_pct'],3) if r['relative_pct'] else '—',
+                               interval(r,'',3),pretty(r['mde80_pct'],2) if r['mde80_pct'] else '—',status])
+            out.append(dict(label=meta['processes'][k]['label'],method=NAMES[TAGS.index(m)],kind=kind,
+                            comparison='5 vs 3 GeV' if primary else 'Repeat at '+a[1:]+' GeV',
+                            left_N=pretty(r['left_N']),right_N=pretty(r['reference_N']),rows=values))
+    return out
+
+
 def guarded_fo(root,folder,meta,receipt):
     m,pin=guarded_manifest(root)
     active=m['processes']
@@ -194,7 +330,7 @@ def guarded_fo(root,folder,meta,receipt):
         else:
             check(p['fo'] is None and 'fo' not in p['drawn'] and 'withheld' in p['pending'].get('fo','').lower()
                   and not (p.get('fo_metadata') or {}).get('aggregate_sha256'),k+' withheld FO entry')
-            check(not list((folder/'tables').glob(k+'-fo-*.csv')) and not (folder/'hwu'/(k+'-fo.HwU')).exists(),
+            check(not any(f.name!=k+'-fo-technical.csv' for f in (folder/'tables').glob(k+'-fo-*.csv')) and not (folder/'hwu'/(k+'-fo.HwU')).exists(),
                   k+' unapproved download')
         for suffix in ('display','thresholds'):
             path=folder/'tables'/(k+'-'+suffix+'.csv')
@@ -410,7 +546,9 @@ def snapshot(folder,fo_checks,cache):
                 (filters if r['kind']=='filter' else internal).append([p['label'],r['window'].replace('>=','≥'),pretty(r['relative_pct'],2),
                                 '['+pretty(r['lo_pct'],2)+', '+pretty(r['hi_pct'],2)+']',r['status']])
     check(len(filters)==len(internal)==4,'Review W+j and Zj controls')
-    return dict(ledger=migration_ledger(folder,wp),internal=internal,filters=filters,revision=rev,merged=merged_results(folder,meta),
+    tech,plan=technical(fo_checks,folder,meta)
+    comparisons=precision(fo_checks,folder,meta)
+    return dict(technical=tech,control_plan=plan,precision=comparisons,ledger=migration_ledger(folder,wp),internal=internal,filters=filters,revision=rev,merged=merged_results(folder,meta),
                 fo_state=POLICY,fo_rows=fo_rows,concentration=flags,fo_proofs=fo_proofs,manifest=pin,updated=datetime.fromtimestamp(meta['updated'],timezone.utc).strftime('%d %b %Y, %H:%M UTC'),
                 pdf_sha256=meta['pdf_hash'],fo_count=len(fo_rows),jets=jet_count,ready=ready,details=details,
                 bins=bins,migration=migration,events=pretty(mc['all_events']),negative=pretty(mc['all_neg']),
