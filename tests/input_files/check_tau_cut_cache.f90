@@ -22,12 +22,15 @@ module tau_cache_fixture
   common/test_beams/beams
   logical :: fxfx_delta
   common/c_fxfx_delta/fxfx_delta
+  integer :: ickkw
+  common/test_merging/ickkw
   common/test_cuts/ptj,ptgmin,ptl,mll,mll_sf
   common/test_model/resmass,reswidth,parentmass,parentwidth,g
   common/test_forest/forest
 contains
   subroutine initialize
     fxfx_delta=.false.
+    ickkw=0
     tree(:,-1)=[3,4]
     tree(:,-2)=[-1,5]
     tree(:,-3)=[1,-2]
@@ -186,7 +189,7 @@ program check_tau_cut_cache
     photons(5)=.true.
     call verify(1)
     call verify(0)
-  case('fxfx')
+  case('fxfx','vanilla')
     block
       ! The FxFx clustering can classify both light partons as weak.
       ! The old ISR bound cut off xi=0 at this physical W+2j Born mass.
@@ -212,7 +215,8 @@ program check_tau_cut_cache
         if(abs(sqrt(tau_lower_bound*s)-mw-2*ptj)>1d-10) error stop 'ordinary jet threshold'
         call get_isr_radiation_bounds(1,x,qb**2/s,xi_min,xi_max)
         if(abs(xi_min-(1d0-(qb/(mw+2*ptj))**2))>1d-12) error stop 'ordinary ISR threshold'
-        fxfx_delta=.true.
+        ickkw=3
+        fxfx_delta=trim(mode)=='fxfx'
         call verify(1)
         if(any(abs(sqrt(s*[tau_Born_lower_bound,tau_lower_bound,tau_lower_bound_resonance])-mw)>1d-10)) &
           error stop 'weak-jet phase space excluded'
@@ -221,6 +225,7 @@ program check_tau_cut_cache
         if(xi_min/=0d0.or.xi_max<=0d0) error stop 'missing ISR soft endpoint'
         call verify(0)
         fxfx_delta=.false.
+        ickkw=0
         call verify(0)
         if(abs(sqrt(tau_lower_bound*s)-mw-2*ptj)>1d-10) error stop 'stale joint FxFx cache'
       enddo

@@ -273,11 +273,11 @@ c Scalar stores avoid compiler-allocated array-constructor temporaries.
       key_i(5)=ichan
       key_i(6)=granny_i
       key_i(7)=granny_j
-c The joint FxFx cut uses the clustering scales and skips jets
-c classified as electroweak. Before clustering, ptj is not a lower
-c bound on each outgoing parton. Keep the physical cut in passcuts.
+c All FxFx runs apply the cut on clustering scales and skip weak
+c jets. Before clustering, ptj is not a lower bound on each outgoing
+c parton, even in ordinary MC@NLO. Keep the cut in passcuts.
       tau_ptj=ptj
-      if (fxfx_delta) tau_ptj=0d0
+      if (ickkw.eq.3) tau_ptj=0d0
       key_r(1)=tau_ptj
       key_r(2)=ptgmin
       key_r(3)=ptl

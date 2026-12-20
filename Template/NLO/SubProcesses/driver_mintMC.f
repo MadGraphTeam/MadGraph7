@@ -153,6 +153,7 @@ c
       TIRUST_QP_USAGE=0
 
       call setrun                !Sets up run parameters
+      if (ickkw.eq.3.and..not.fxfx_delta) call set_native_fxfx_grid_marker
       if ((deltar_outer_ptj.ne.0d0.or.deltar_outer_sample.ne.0).and.
      $    (deltar_mode.ne.3.or..not.((ickkw.eq.0.and..not.fxfx_delta).or.(ickkw.eq.3.and.fxfx_delta))))
      $    error stop 'DeltaR outer jet partition requires unmerged or joint mode 3'
@@ -2600,6 +2601,16 @@ c 1/(proc_map(0,0)*vol1) is one and each real sector also has unit weight.
       end
 c
 
+
+      subroutine set_native_fxfx_grid_marker
+c Conventional FxFx used to raise the kinematic floor before
+c clustering. Do not load those old grids into the enlarged domain.
+      use mint_module, only: native_fxfx_marker
+      implicit none
+      include 'nexternal.inc'
+      include 'cuts.inc'
+      native_fxfx_marker=[1,nexternal,transfer(ptj,[0,0])]
+      end
 
       subroutine check_fxfx_delta_settings()
       implicit none

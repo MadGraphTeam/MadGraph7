@@ -78,7 +78,7 @@ class TestFKSExplicitSum(unittest.TestCase):
                 'nFKSconfigs.inc': 'integer fks_configs,fks_integrated\n'
                                    'parameter(fks_configs=3,fks_integrated=2)',
                 'run.inc': 'double precision ebeam(2)\nparameter(ebeam=[6500d0,6500d0])\n'
-                           'logical,parameter :: fxfx_delta=.false.',
+                           'integer,parameter :: ickkw=0',
                 'cuts.inc': 'double precision ptj,ptgmin,ptl,mll,mll_sf\n'
                             'parameter(ptj=30d0,ptgmin=0d0,ptl=0d0,mll=0d0,mll_sf=0d0)',
                 'orders.inc': 'integer nsplitorders\nparameter(nsplitorders=1)',

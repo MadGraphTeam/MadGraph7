@@ -222,6 +222,9 @@ module mint_module
   ! A restricted sample records version, sample, flavour limit and the
   ! int32 pairs of ptj, outer ptj, algorithm, radius and eta limit.
   integer, public :: outer_marker(13)=0
+  ! Conventional FxFx. Schema, external multiplicity and exact ptj bits.
+  ! Zero for unmerged, fixed-order and joint FxFx calculations.
+  integer, public :: native_fxfx_marker(4)=0
   logical, public :: outer_active=.false.
   double precision, public :: outer_norms(2,5)=0d0
   integer, private :: outer_audit_unit=-1,fx_passive_unit=-1
@@ -2657,8 +2660,9 @@ contains
        if (deltar3_active) write(12,'(a,*(1x,i0))') 'IDE 18',deltar3_marker
        if (deltar3_active.and.outer_marker(1)/=0) write(12,'(a,*(1x,i0))') 'IDE 20',outer_marker
     endif
-    ! Both merged methods mark step 0 as well as the envelope.
+    ! Merged methods mark step 0 as well as the envelope.
     if (fxfx_delta.and..not.fixed_order) write(12,'(a,4(1x,i0))') 'IDE 19 3',fxfx_marker
+    if (native_fxfx_marker(1)/=0) write(12,'(a,4(1x,i0))') 'IDE 21',native_fxfx_marker
     if (use_poly_virtual) call save_polyfit(12)
     if (VirtTrickSurrogate.ge.1) call vs_write_grids(12,nchans)
     close (12)
@@ -2682,6 +2686,8 @@ contains
     integer :: saved_deltar_marker(deltar_marker_len)
     integer :: saved_deltar3_marker(deltar3_marker_len)
     integer :: saved_outer(size(outer_marker))
+    integer :: saved_native_fxfx(size(native_fxfx_marker))
+    logical :: has_native_fxfx
     logical :: has_outer
     integer :: saved_copies(4)
     logical :: copy_marker
@@ -2700,6 +2706,8 @@ contains
     saved_fxfx_delta=.false.
     saved_deltar3_marker=0
     saved_outer=0
+    saved_native_fxfx=0
+    has_native_fxfx=.false.
     has_outer=.false.
     copy_marker=.false.
     saved_copies=0
@@ -2766,8 +2774,20 @@ contains
           read(marker(8:),*,iostat=ios) saved_fxfx_marker,extra_field
           if (ios>=0) error stop 'Extra fields in FxFx Delta marker in mint_grids'
        endif
+       if (marker(:6)=='IDE 21') then
+          if (has_native_fxfx) error stop 'Duplicate conventional FxFx marker in mint_grids'
+          has_native_fxfx=.true.
+          if (marker(7:7)/=' '.or.verify(marker(8:),' 0123456789+-'//achar(9))/=0) &
+               error stop 'Malformed conventional FxFx marker in mint_grids'
+          read(marker(8:),*,iostat=ios) saved_native_fxfx
+          if (ios/=0) error stop 'Invalid conventional FxFx marker in mint_grids'
+          read(marker(8:),*,iostat=ios) saved_native_fxfx,extra_field
+          if (ios>=0) error stop 'Extra fields in conventional FxFx marker in mint_grids'
+       endif
        if (marker(1:3).eq.'VSU') saved_surrogate=.true.
     enddo
+    if ((has_native_fxfx.neqv.(native_fxfx_marker(1)/=0)).or.any(saved_native_fxfx/=native_fxfx_marker)) &
+         error stop 'Conventional FxFx support (IDE 21) differs from mint_grids, rerun integration'
     if (saved_fxfx_delta.neqv.(fxfx_delta.and..not.fixed_order)) &
          error stop 'FxFx Delta (IDE 19) differs from mint_grids, rerun integration'
     if (saved_fxfx_delta) then
@@ -2852,6 +2872,7 @@ contains
     if (saved_deltar3) read(12,*) dummy
     if (has_outer) read(12,*) dummy
     if (saved_fxfx_delta) read(12,*) dummy
+    if (has_native_fxfx) read(12,*) dummy
     ! polyfit stuff:
     if (use_poly_virtual) then
        do kchan=1,nchans

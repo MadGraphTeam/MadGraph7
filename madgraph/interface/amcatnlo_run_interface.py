@@ -2817,6 +2817,11 @@ RESTART = %(mint_mode)s
                                 or len(floatsbyfile[0]) != 14
                                 or any(not value.is_integer() for value in floatsbyfile[0])):
                             raise aMCatNLOError('Inconsistent DeltaR outer jet partition (IDE 20) in split grids.')
+                    if any(values and values[0] == 21 for values in floatsbyfile):
+                        if (any(values != floatsbyfile[0] for values in floatsbyfile[1:])
+                                or len(floatsbyfile[0]) != 5 or floatsbyfile[0][1] != 1
+                                or any(not value.is_integer() for value in floatsbyfile[0])):
+                            raise aMCatNLOError('Inconsistent conventional FxFx support (IDE 21) in split grids.')
                     write_string = [int(round(floatgrp[0])) for floatgrp in floatgrps]
                 elif 'VSU' in action:
                     # A surrogate's choice and coefficients are not additive.

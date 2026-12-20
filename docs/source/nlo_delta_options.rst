@@ -8,6 +8,17 @@ reproduce the original matching choice.
 Weak jets in FxFx
 -----------------
 
+For all FxFx runs (``ickkw = 3``), the generator applies the physical
+``ptj`` requirement to the clustering history. A weak jet may be exempt,
+so assigning a minimum transverse momentum of ``ptj`` to each light
+parton when computing the minimum partonic energy can remove allowed
+events. Generate **new integration grids** for conventional MC@NLO FxFx.
+Both the initial grids and the unweighting envelopes now carry the
+``IDE 21`` record for this phase-space change. An earlier event file
+cannot recover the excluded region by changing the shower settings.
+Joint runs with ``fxfx_delta = True`` already use this integration domain
+and retain their existing grid marker.
+
 Use ``deltar_fxfx_match_weak`` in ``Cards/shower_card.dat`` to study the
 jet-matching veto in a joint FxFx and MC@NLO-Δ or MC@NLO-Δr run with
 PYTHIA 8. These runs use ``ickkw = 3`` and ``fxfx_delta = True`` in the

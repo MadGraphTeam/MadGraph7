@@ -24,6 +24,7 @@ class TestTauCutCache(unittest.TestCase):
                                'parameter(fks_configs=4,fks_integrated=4)',
             'orders.inc': 'integer nsplitorders\nparameter(nsplitorders=1)',
             'run.inc': 'double precision ebeam(2)\ncommon/test_beams/ebeam\n'
+                       'integer ickkw\ncommon/test_merging/ickkw\n'
                        'logical fxfx_delta\ncommon/c_fxfx_delta/fxfx_delta',
             'cuts.inc': 'double precision ptj,ptgmin,ptl,mll,mll_sf\n'
                         'common/test_cuts/ptj,ptgmin,ptl,mll,mll_sf',
@@ -86,6 +87,9 @@ class TestTauCutCache(unittest.TestCase):
 
     def test_joint_fxfx_keeps_the_weak_jet_soft_endpoint(self):
         self.check_cache('fxfx')
+
+    def test_conventional_fxfx_keeps_the_same_soft_endpoint(self):
+        self.check_cache('vanilla')
 
     def test_conflicting_resonances_and_recoil_restoration(self):
         self.check_cache('resonance')

@@ -455,6 +455,7 @@ module mint_module
   double precision :: average_virtual(0:n_ave_virt,maxchannels)=0.25d0
   integer :: polyfit_rows=-1
   integer :: outer_marker(13)=0
+  integer :: native_fxfx_marker(4)=0
 %(parameters)s
 contains
 %(procedures)s
