@@ -2637,7 +2637,7 @@ c CM consistently for real and Born clustering decisions.
      $       .not.deltar_pdf.or.deltar_ordering.ne.2.or.deltar_shared.ne.0d0.or.
      $       deltar_ordered.or.deltar_fsr_ptmin.ne.0d0.or..not.deltar_isr_cover.or.
      $       .not.deltar_isr_restore.or..not.deltar_hf_guard.or.deltar_born_scales.or.
-     $       deltar_evolution.ne.3.or.deltar_isr_shape.ne.2)
+     $       (deltar_evolution.ne.1.and.deltar_evolution.ne.3).or.deltar_isr_shape.ne.2)
      $       error stop 'FxFx Delta: mode 3 requires the v11 regulated D2 lattice, label average and ISR control 3'
       endif
       marker=[deltar_mode,nexternal-4,transfer(ptj,[0,0])]

@@ -293,6 +293,18 @@ class TestDeltarRunCard(unittest.TestCase):
             self.assertEqual(restored['folding'], folds)
             restored.check_validity()
             if mode:
+                for selector in (0, 2):
+                    restored['deltar_evolution'] = selector
+                    with self.assertRaisesRegex(bannermod.InvalidRunCard, 'deltar_evolution'):
+                        restored.check_validity()
+                for selector in (3, 1):
+                    restored.set('deltar_evolution', selector, user=True)
+                    restored.check_validity()
+                    stream = io.StringIO()
+                    restored.write(stream)
+                    check = bannermod.RunCardNLO(stream.getvalue(), consistency=False)
+                    self.assertEqual(check['deltar_evolution'], selector)
+                    check.check_validity()
                 restored['ptj'] = 5.
                 restored['deltar_outer_ptj'] = 10.
                 for sample in (0, 4, 5):

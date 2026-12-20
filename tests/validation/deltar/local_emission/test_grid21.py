@@ -116,3 +116,23 @@ def test_common_frame_is_required_even_for_identical_old_grids(harness, tmp_path
         for order in ([a, b], [b, a]):
             with pytest.raises(aMCatNLOError):
                 grid.combine(order, c)
+
+
+@pytest.mark.parametrize("selector", [1, 3])
+def test_fxfx_evolution_envelopes_do_not_mix(harness, tmp_path, selector):
+    grid.combiner()
+    from madgraph.interface.amcatnlo_run_interface import aMCatNLOError
+
+    a, b, c = [tmp_path / name for name in ("all_G1_1", "all_G1_2", "all_G1")]
+    for f in (a, b):
+        accepted(harness(f, 5, action="write", imode=1, mode=3, evolution=selector))
+    data = grid.combine([a, b], c)
+    assert "IDE 19 4 " in data and "IDE 18 " in data
+    accepted(harness(c, 5, mode=3, evolution=selector))
+    failure = harness(c, 5, mode=3, evolution=4-selector)
+    assert failure.returncode and "DeltaR mode 3 settings differ" in failure.stderr
+    assert "evolution=1" in failure.stdout and "evolution=3" in failure.stdout
+    accepted(harness(b, 5, action="write", imode=1, mode=3, evolution=4-selector))
+    for order in ([a, b], [b, a]):
+        with pytest.raises(aMCatNLOError, match="IDE 18"):
+            grid.combine(order, c)

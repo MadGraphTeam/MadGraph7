@@ -7216,6 +7216,10 @@ class RunCardNLO(RunCard):
         if not 0 < self['ptj'] <= 10:
             raise InvalidRunCard("fxfx_delta requires 0 < ptj <= 10 GeV")
         if mode == 3:
+            # Same shower coupling and evolution ordering. Only the PDF
+            # provider changes, and IDE 18 distinguishes the envelopes.
+            if self['deltar_evolution'] not in (1, 3):
+                raise InvalidRunCard('fxfx_delta mode 3 requires deltar_evolution = 1 or 3')
             required.update(deltar_qcut=1., deltar_ratio=1.5, deltar_density=1.,
                             deltar_kernel=2, deltar_sudakov_remnant=True,
                             deltar_run_hard=False, deltar_screen=1, deltar_pt0=2.,
@@ -7223,7 +7227,7 @@ class RunCardNLO(RunCard):
                             deltar_ordering=2, deltar_shared=0., deltar_ordered=False,
                             deltar_fsr_ptmin=0., deltar_isr_cover=True,
                             deltar_isr_restore=True, deltar_hf_guard=True,
-                            deltar_born_scales=False, deltar_evolution=3,
+                            deltar_born_scales=False,
                             deltar_isr_shape=2, deltar_running=True, deltar_lattice=True,
                             deltar_label_average=True, deltar_isr_control=3)
         wrong = ['%s = %s' % (k, value) for k, value in required.items()
