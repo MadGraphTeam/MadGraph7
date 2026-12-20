@@ -33,7 +33,7 @@ def harness(tmp_path_factory):
 
     def run(directory, n, cut=10., action="read", imode=2, mode=None, evolution=3):
         directory.mkdir(exist_ok=True)
-        marker = [4, n, *grid.words(cut)] if n and mode is None else [0]*4
+        marker = [5, n, *grid.words(cut)] if n and mode is None else [0]*4
         joint = [mode or 0, n-4, *grid.words(cut)]
         (directory / "support").write_text(" ".join(map(str, marker)) + "\n" +
             grid.fortran_logical(mode is not None) + " " + " ".join(map(str, joint)) + "\n")
@@ -60,13 +60,13 @@ def test_ordinary_fxfx_restart(harness, tmp_path, imode, n):
     file = tmp_path / "mint_grids"
     data = file.read_text()
     row, = [r for r in data.splitlines() if r.startswith("IDE 21")]
-    assert list(map(int, row.split()[2:])) == [4, n, *grid.words(10.)]
+    assert list(map(int, row.split()[2:])) == [5, n, *grid.words(10.)]
     assert "IDE 19" not in data and "IDE 18" not in data
     accepted(harness(tmp_path, n, imode=imode + 1))
     rejected(harness(tmp_path, n, 9.999, imode=imode + 1))
     rejected(harness(tmp_path, n+1, imode=imode + 1))
     rejected(harness(tmp_path, 0, imode=imode + 1))
-    for invalid in ("", row.replace("IDE 21 4 ", "IDE 21 1 "), "IDE 21 0 0 0 0", row+"\n"+row, row+" 1", row+"/", row[:-2], "IDE 21 1"):
+    for invalid in ("", row.replace("IDE 21 5 ", "IDE 21 1 "), "IDE 21 0 0 0 0", row+"\n"+row, row+" 1", row+"/", row[:-2], "IDE 21 1"):
         file.write_text(data.replace(row+"\n", (invalid+"\n") if invalid else ""))
         rejected(harness(tmp_path, n, imode=imode + 1))
     accepted(harness(tmp_path, 0, action="write", imode=imode))
@@ -98,7 +98,7 @@ def test_fxfx_history_version_is_required_even_for_identical_old_grids(harness, 
     from madgraph.interface.amcatnlo_run_interface import aMCatNLOError
 
     a, b, c = [tmp_path / name for name in ("all_G1_1", "all_G1_2", "all_G1")]
-    prefix = "IDE 21 4 " if mode is None else "IDE 19 6 "
+    prefix = "IDE 21 5 " if mode is None else "IDE 19 7 "
     marker, number = prefix.rsplit(maxsplit=1)
     previous = [f"{marker} {v} " for v in range(1, int(number))]
     for f in (a, b):
@@ -132,7 +132,7 @@ def test_fxfx_evolution_envelopes_do_not_mix(harness, tmp_path, selector):
     for f in (a, b):
         accepted(harness(f, 5, action="write", imode=1, mode=3, evolution=selector))
     data = grid.combine([a, b], c)
-    assert "IDE 19 6 " in data and "IDE 18 " in data
+    assert "IDE 19 7 " in data and "IDE 18 " in data
     accepted(harness(c, 5, mode=3, evolution=selector))
     failure = harness(c, 5, mode=3, evolution=4-selector)
     assert failure.returncode and "DeltaR mode 3 settings differ" in failure.stderr

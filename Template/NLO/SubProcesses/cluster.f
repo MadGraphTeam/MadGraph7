@@ -1073,7 +1073,7 @@ c anything else) cluster).
      $     config_masks((nconf+63)/64,*)
       double precision p(0:4,next),cluster_scale,min_scale,pair_scale
       double precision hard_pt(next)
-      logical is_bw,candidate_is_bw,allowed,prefer
+      logical is_bw,candidate_is_bw,allowed,prefer,aligned,previous
       external cluster_scale
       nwords=(nconf+63)/64
       iwin=-1 ! set iwin to -1, so that we can track if a single valid
@@ -1112,9 +1112,25 @@ c order. Swapping two identical legs with distinct pT must not
 c select a different physical history.
             if (ickkw.eq.3.and.all(lpp.ne.0).and.next.eq.4
      $           .and.iwin.ne.-1.and.j.le.2) then
-               if (jwin.le.2.and.abs(min_scale-pair_scale).le.
-     $              128d0*epsilon(1d0)*min_scale)
-     $              prefer=hard_pt(i).gt.hard_pt(iwin)
+               if (jwin.le.2) then
+c Following ISR or FSR a massless leg can carry a small virtual
+c mass. If the last two massless jets balance in transverse momentum,
+c keep the same beam ranking as on their reduced massless point.
+c Retain actual mT for the chosen branch. The hemisphere preference
+c precedes the scalar-pT tie key, as in cluster_scale. Use the same
+c transverse test on the reduced point after ISR recoil (its beam
+c is a composite). Test vector balance after the boost, requiring
+c squared recoil at most machine epsilon times beam distance squared.
+                  if (i.ne.iwin.and.p(4,i).eq.0d0.and.p(4,iwin).eq.0d0.and.
+     $                any(popcnt(imap(1:next)).gt.1).and.
+     $                sum((p(1:2,i)+p(1:2,iwin))**2).le.epsilon(1d0)*min_scale**2) then
+                     aligned=sign(1d0,p(3,i)).eq.sign(1d0,p(3,j))
+                     previous=sign(1d0,p(3,iwin)).eq.sign(1d0,p(3,jwin))
+                     prefer=merge(hard_pt(i).gt.hard_pt(iwin),aligned,aligned.eqv.previous)
+                  elseif (abs(min_scale-pair_scale).le.128d0*epsilon(1d0)*min_scale) then
+                     prefer=hard_pt(i).gt.hard_pt(iwin)
+                  endif
+               endif
             endif
             if (prefer) then
                min_scale=pair_scale

@@ -454,8 +454,8 @@ contains
     ! At a 2->2 step after ISR recoil the two massless beam candidates
     ! can differ only through rounding. Resolve ties by encounter order.
     implicit none
-    integer :: ctype(15),ptypes(4),imap(4),bw(2,0:1),i,j,win,k
-    integer(kind=8) :: valid(1),masks(1,15)
+    integer :: ctype(31),ptypes(4),imap(4),bw(2,0:1),i,j,win,k
+    integer(kind=8) :: valid(1),masks(1,31)
     double precision :: p(0:4,4),scale
     logical :: is_bw
     p=0d0
@@ -477,6 +477,32 @@ contains
        call cluster_one_step(4,p,imap,1,1,valid,masks,bw,i,j,win,scale,is_bw,ctype,ptypes,[0d0,0d0,1d0,2d0])
        if (win.ne.10) error stop 'beam tie ignores original pT'
     enddo
+    ! A recombined massless leg has a positive virtuality even
+    ! as the opening angle tends to zero. Rank by the balanced
+    ! pT, while retaining its true mT for the selected step.
+    imap=[1,2,4,24]
+    masks=0_8
+    masks(1,5)=1_8
+    p(0,4)=50d0+1d-8
+    masks(1,26)=1_8
+    call cluster_one_step(4,p,imap,1,1,valid,masks,bw,i,j,win,scale,is_bw,ctype,ptypes,[0d0,0d0,1d0,2d0])
+    if (win.ne.26) error stop 'massless recombination changes beam choice'
+    call close(scale,sqrt((p(0,4)-30d0)*(p(0,4)+30d0)),'retained cluster mass')
+    ! A physical massive leg must keep its mass in the ranking.
+    p(4,4)=sqrt(p(0,4)**2-2500d0)
+    call cluster_one_step(4,p,imap,1,1,valid,masks,bw,i,j,win,scale,is_bw,ctype,ptypes,[0d0,0d0,1d0,2d0])
+    if (win.ne.5) error stop 'physical mass erased'
+    ! A bare pair after ISR recoil can lose precision in E-|pz|.
+    imap=[5,2,8,16]
+    masks=0_8
+    masks(1,[13,18])=1_8
+    p(4,4)=0d0
+    p(3,3)=2000d0
+    p(3,4)=-2000d0
+    p(0,3)=hypot(40d0,2000d0)
+    p(0,4)=p(0,3)+spacing(p(0,3))
+    call cluster_one_step(4,p,imap,1,1,valid,masks,bw,i,j,win,scale,is_bw,ctype,ptypes,[0d0,0d0,1d0,2d0])
+    if (win.ne.18) error stop 'forward ISR recoil changes ranking'
   end subroutine
   subroutine check_lightcone()
     double precision :: p(0:4,5)

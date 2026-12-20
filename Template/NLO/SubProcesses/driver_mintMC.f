@@ -2607,11 +2607,12 @@ c Conventional FxFx used to raise the kinematic floor before
 c clustering. v1 expanded the support. v2 also uses the partonic
 c CM consistently for real and Born clustering decisions.
 c v4 aligns momenta with the coloured daughters of each vertex.
+c v5 resolves balanced massless beam distances after clustering.
       use mint_module, only: native_fxfx_marker
       implicit none
       include 'nexternal.inc'
       include 'cuts.inc'
-      native_fxfx_marker=[4,nexternal,transfer(ptj,[0,0])]
+      native_fxfx_marker=[5,nexternal,transfer(ptj,[0,0])]
       end
 
       subroutine check_fxfx_delta_settings()

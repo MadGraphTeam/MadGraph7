@@ -20,9 +20,17 @@ centre-of-mass frame to choose histories in hadronic collisions.
 At a vertex with a coloured parent and one coloured daughter,
 the Sudakov scale uses the momenta of those two coloured legs in
 the selected diagram, independently of their order in the event.
+After recoil, the last two nominally massless jets can balance
+in the transverse plane. In that case the beam ranking resolves
+the tie by beam direction and then by the scalar sum of the
+original transverse momenta. This prevents a vanishingly small
+recombination mass from selecting a different history. The selected
+distance retains the actual transverse mass. This rule can also
+change histories at finite virtuality.
+
 Changing shower settings cannot correct an earlier integration.
-Conventional grids require ``IDE 21`` version 4 and joint
-``fxfx_delta = True`` grids require ``IDE 19`` version 6.
+Conventional grids require ``IDE 21`` version 5 and joint
+``fxfx_delta = True`` grids require ``IDE 19`` version 7.
 
 Use ``deltar_fxfx_match_weak`` in ``Cards/shower_card.dat`` to study the
 jet-matching veto in a joint FxFx and MC@NLO-Δ or MC@NLO-Δr run with
