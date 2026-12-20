@@ -63,7 +63,9 @@ SETTINGS = {'deltar_mode': ('integer', 0),
             'deltar_isr_shape': ('integer', 0),
             'deltar_lattice': ('logical', False),
             'deltar_label_average': ('logical', False),
-            'deltar_isr_control': ('integer', 0)}
+            'deltar_isr_control': ('integer', 0),
+            'deltar_outer_ptj': ('double precision', 0.0),
+            'deltar_outer_sample': ('integer', 0)}
 
 # read by the forward-trial modes 1 and 2 only, with a non-default value
 FORWARD = {'deltar_strength': 0.5, 'deltar_cap': 0.25,
@@ -104,7 +106,8 @@ STRICT = {'deltar_mode': (4, 5, -1, 10),
           'deltar_kernel': (3, -1, 7),
           'deltar_screen': (3, -1),
           'deltar_ordering': (3, -1), 'deltar_evolution': (4, -1),
-          'deltar_isr_shape': (3, -1), 'deltar_isr_control': (4, -1, 9)}
+          'deltar_isr_shape': (3, -1), 'deltar_isr_control': (4, -1, 9),
+          'deltar_outer_sample': (-1, 6)}
 # the settings added afterwards for the Eq. 49 controls of deltar_mode = 3
 MODE3_EQ49 = ('deltar_screen', 'deltar_pt0', 'deltar_project',
               'deltar_dipoles', 'deltar_pdf', 'deltar_ordering')
@@ -239,6 +242,26 @@ class ProcCharac(dict):
 
 
 class TestDeltarRunCard(unittest.TestCase):
+
+    def test_outer_cut_samples(self):
+        for sample in range(6):
+            card = mode3_card(ptj=30., deltar_outer_ptj=50., deltar_outer_sample=sample)
+            card.check_validity()
+            lines = include_lines(card)
+            self.assertEqual(fortran_value('double precision', lines['deltar_outer_ptj']), 50.)
+            self.assertEqual(fortran_value('integer', lines['deltar_outer_sample']), sample)
+        for threshold, selected in [(0., 1), (29., 0), (30., 2), (30., 5), (float('inf'), 0), (float('nan'), 3)]:
+            card = mode3_card(ptj=30., deltar_outer_ptj=threshold, deltar_outer_sample=selected)
+            with self.assertRaisesRegex(bannermod.InvalidRunCard, 'deltar_outer'):
+                card.check_deltar()
+        for mode in (0, 1, 2):
+            card = enabled_card(mode)
+            card['deltar_outer_ptj'] = 50.
+            with self.assertRaisesRegex(bannermod.InvalidRunCard, 'deltar_outer'):
+                card.check_deltar()
+        card = mode3_card(ickkw=3, fxfx_delta=True, deltar_outer_ptj=50.)
+        with self.assertRaisesRegex(bannermod.InvalidRunCard, 'deltar_outer'):
+            card.check_deltar()
 
     def test_fxfx_delta_opt_in(self):
         for mode, folds in [(0, [2, 2, 1])] + [(3, f) for f in LATTICE_RULES]:
@@ -1741,7 +1764,8 @@ class TestDeltarRunCard(unittest.TestCase):
         for name in SETTINGS:
             if name not in ('deltar_mode', 'deltar_screen', 'deltar_sudakov_remnant',
                             'deltar_ordered', 'deltar_project', 'deltar_running',
-                            'deltar_pdf', 'deltar_isr_control') and name not in FORWARD:
+                            'deltar_pdf', 'deltar_isr_control', 'deltar_outer_ptj',
+                            'deltar_outer_sample') and name not in FORWARD:
                 self.assertNotEqual(card[name], SETTINGS[name][1], name)
         card.check_validity()
         card.check_deltar_run('aMC@NLO', ProcCharac())

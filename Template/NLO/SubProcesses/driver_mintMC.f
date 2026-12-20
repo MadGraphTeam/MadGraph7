@@ -153,6 +153,9 @@ c
       TIRUST_QP_USAGE=0
 
       call setrun                !Sets up run parameters
+      if ((deltar_outer_ptj.ne.0d0.or.deltar_outer_sample.ne.0).and.
+     $    (deltar_mode.ne.3.or.ickkw.ne.0.or.fxfx_delta))
+     $    error stop 'DeltaR outer jet partition requires unmerged mode 3'
       if (delta_scalar_h.and.(.not.mcatnlo_delta.or.deltar_mode.ne.0.or.
      $     ickkw.ne.0.or.shower_mc.ne.'PYTHIA8'))
      $     error stop 'delta_scalar_h requires unmerged MC@NLO-Delta with PYTHIA8 and deltar_mode=0'

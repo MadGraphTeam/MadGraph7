@@ -237,6 +237,11 @@ c requires deltar_kernel=2, deltar_shared=0,
 c deltar_isr_cover and deltar_isr_shape=2 (hence deltar_isr_restore).
       integer                   deltar_isr_control
       common /c_deltar_isr_control/ deltar_isr_control
+c Optional outer partition of unmerged mode-3 event weights.
+      double precision          deltar_outer_ptj
+      common /c_deltar_outer_ptj/ deltar_outer_ptj
+      integer                   deltar_outer_sample
+      common /c_deltar_outer_sample/ deltar_outer_sample
 
 c Born spreading of the Born contribution in S events
       logical                 born_spreading

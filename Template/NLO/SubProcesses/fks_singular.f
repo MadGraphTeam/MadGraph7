@@ -4269,11 +4269,12 @@ c on the imode we should or should not include the virtual corrections.
 ! point, not evidence of an inconsistent subtraction prescription.
          if (.not.all(ieee_is_finite([sigint,sigint1,sigint_ABS])))
      $        goto 900
-c check the consistency of the results up to machine precision (10^-10 here)
+c The outer jet selection can leave every row at zero. Compare the
+c absolute residual with the scaled tolerance to avoid 0/0.
          if (imode.ne.1 .or. only_virt) then
-            if (abs((sigint-sigint1)/max_weight).gt.1d-10) then
+            if (abs(sigint-sigint1).gt.1d-10*max_weight) then
                write (*,*) 'ERROR: inconsistent integrals #0',sigint
-     $              ,sigint1,max_weight,abs((sigint-sigint1)/max_weight)
+     $              ,sigint1,max_weight,abs(sigint-sigint1)
                do i=1, icontr
                   write (*,*) i,group_size(i),niproc(i),wgts(1,i)
      $                 ,H_event(i),itype(i),nFKS(i)
@@ -4287,9 +4288,9 @@ c check the consistency of the results up to machine precision (10^-10 here)
          else
             sigint1=sigint1+virt_wgt_mint(0)
             if (.not.ieee_is_finite(sigint1)) goto 900
-            if (abs((sigint-sigint1)/max_weight).gt.1d-10) then
+            if (abs(sigint-sigint1).gt.1d-10*max_weight) then
                write (*,*) 'ERROR: inconsistent integrals #1',sigint
-     $              ,sigint1,max_weight,abs((sigint-sigint1)/max_weight)
+     $              ,sigint1,max_weight,abs(sigint-sigint1)
      $              ,virt_wgt_mint
                do i=1, icontr
                   write (*,*) i,group_size(i),niproc(i),wgts(1,i)

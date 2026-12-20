@@ -218,6 +218,13 @@ module mint_module
   integer, private :: audit_unit=-1
   integer, private :: copy_audit_unit=-1, first_audit_unit=-1
   double precision, public :: first_norms(21)=0d0
+  ! Outer jet partition. An inclusive tagging run uses the original grid.
+  ! A restricted sample records version, sample, flavour limit and the
+  ! int32 pairs of ptj, outer ptj, algorithm, radius and eta limit.
+  integer, public :: outer_marker(13)=0
+  logical, public :: outer_active=.false.
+  double precision, public :: outer_norms(2,5)=0d0
+  integer, private :: outer_audit_unit=-1
   double precision, private :: copy_norms(4)=0d0
   double precision, dimension(ndimmax), private :: rand
   ! Per-lane copies of the random cell state (vector mode): get_random_x
@@ -296,7 +303,8 @@ module mint_module
        &,print_gen_counters,deltar_grid_marker,check_deltar_grid_marker &
        &,print_deltar_marker,deltar3_grid_marker,deltar3_marker_problem &
        &,require_valid_deltar3_settings,read_deltar3_grid_marker &
-       &,check_deltar3_grid_marker,print_deltar3_marker,deltar_lattice_on,deltar_lattice_rule
+       &,check_deltar3_grid_marker,print_deltar3_marker,deltar_lattice_on
+  public :: deltar_lattice_rule
   ! IDE 16 marker: strength, cap and qfactor as two 32-bit words each
   ! (exact, integer-only for the split-grid combiner), then trials,
   ! damping, guard and profile.
@@ -2629,6 +2637,7 @@ contains
        if (MCSFoldCopies>1) write(12,'(a,4(1x,i0))') 'IDE 17',s_copy_marker()
        call deltar3_grid_marker(deltar3_active,deltar3_marker)
        if (deltar3_active) write(12,'(a,*(1x,i0))') 'IDE 18',deltar3_marker
+       if (deltar3_active.and.outer_marker(1)/=0) write(12,'(a,*(1x,i0))') 'IDE 20',outer_marker
     endif
     ! Both merged methods mark step 0 as well as the envelope.
     if (fxfx_delta.and..not.fixed_order) write(12,'(a,4(1x,i0))') 'IDE 19 3',fxfx_marker
@@ -2654,6 +2663,8 @@ contains
     common /c_fxfx_delta_marker/ fxfx_marker
     integer :: saved_deltar_marker(deltar_marker_len)
     integer :: saved_deltar3_marker(deltar3_marker_len)
+    integer :: saved_outer(size(outer_marker))
+    logical :: has_outer
     integer :: saved_copies(4)
     logical :: copy_marker
     character(len=1) :: extra_field
@@ -2670,6 +2681,8 @@ contains
     saved_deltar3=.false.
     saved_fxfx_delta=.false.
     saved_deltar3_marker=0
+    saved_outer=0
+    has_outer=.false.
     copy_marker=.false.
     saved_copies=0
     call vs_reset
@@ -2710,6 +2723,20 @@ contains
        ! Validated at every imode; only generation compares it below.
        if (marker(1:7)=='IDE 18 ') &
             call read_deltar3_grid_marker(marker(8:),saved_deltar3,saved_deltar3_marker)
+       if (marker(:6)=='IDE 20') then
+          if (has_outer) error stop 'Duplicate DeltaR outer marker in mint_grids'
+          has_outer=.true.
+          if (marker(7:7)/=' '.or.verify(marker(8:),' 0123456789+-'//achar(9))/=0) &
+               error stop 'Malformed DeltaR outer marker in mint_grids'
+          read(marker(8:),*,iostat=ios) saved_outer
+          ! Version 1 selects real pass/fail or all S0. Version 2 applies
+          ! the outer measurement to both real and Born records.
+          if (ios/=0.or..not.((saved_outer(1)==1.and.saved_outer(2)>=1.and.saved_outer(2)<=3).or. &
+               (saved_outer(1)==2.and.any(saved_outer(2)==[4,5])))) &
+               error stop 'Invalid DeltaR outer marker in mint_grids'
+          read(marker(8:),*,iostat=ios) saved_outer,extra_field
+          if (ios>=0) error stop 'Extra fields in DeltaR outer marker in mint_grids'
+       endif
        if (marker(:6)=='IDE 19') then
           if (saved_fxfx_delta) error stop 'Duplicate FxFx Delta marker in mint_grids'
           saved_fxfx_delta=.true.
@@ -2742,6 +2769,8 @@ contains
     ! prescription is reported with its IDE 18 reason.
     if (imode==2.and..not.fixed_order) &
          call check_deltar3_grid_marker(saved_deltar3,saved_deltar3_marker)
+    if (imode==2.and.any(saved_outer/=outer_marker)) &
+         error stop 'DeltaR outer jet partition differs from mint_grids, rerun integration'
     if (imode==2.and..not.fixed_order) &
          call check_deltar_grid_marker(saved_deltar,saved_deltar_marker)
     if (imode==2.and..not.fixed_order) then
@@ -2800,6 +2829,7 @@ contains
     if (saved_deltar) read(12,*) dummy
     if (copy_marker) read(12,*) dummy
     if (saved_deltar3) read(12,*) dummy
+    if (has_outer) read(12,*) dummy
     if (saved_fxfx_delta) read(12,*) dummy
     ! polyfit stuff:
     if (use_poly_virtual) then
@@ -3656,6 +3686,8 @@ contains
     if (capacity/=1) error stop 'MG7_MINT_AUDIT requires vector_size=1'
     open(newunit=audit_unit,file='mint_audit.dat',status='replace',action='write')
     if (deltar_mode==3) open(newunit=first_audit_unit,file='first_audit.dat',status='replace',action='write')
+    if (deltar_mode==3.and.outer_active) &
+         open(newunit=outer_audit_unit,file='outer_audit.dat',status='replace',action='write')
     if (MCSFoldCopies>1) open(newunit=copy_audit_unit,file='s_copy_audit.dat',status='replace',action='write')
   end subroutine
 
@@ -3673,6 +3705,8 @@ contains
        if (audit_unit/=-1) close(audit_unit)
        if (first_audit_unit/=-1) close(first_audit_unit)
        first_audit_unit=-1
+       if (outer_audit_unit/=-1) close(outer_audit_unit)
+       outer_audit_unit=-1
        if (copy_audit_unit/=-1) close(copy_audit_unit)
        copy_audit_unit=-1
        audit_unit=-1
@@ -3688,6 +3722,7 @@ contains
           call get_weighted_cell(x,vol)
        endif
        if (first_audit_unit/=-1) first_norms=0d0
+       if (outer_audit_unit/=-1) outer_norms=0d0
        if (copy_audit_unit/=-1) copy_norms=0d0
        call compute_integrand(fun,x,vol)
        call increase_gen_counters_middle(vn)
@@ -3701,6 +3736,8 @@ contains
           if (.not.(bound>0d0)) error stop 'Invalid bound in first-emission audit'
           write(first_audit_unit,'(2(i0,1x),23(es26.17e3,1x))') vn,merge(1,0,found_point), &
                f(1:2)/bound,first_norms/bound
+          if (outer_audit_unit/=-1) write(outer_audit_unit,'(2(i0,1x),12(es26.17e3,1x))') &
+               vn,merge(1,0,found_point),f(1:2)/bound,outer_norms/bound
        endif
        if (copy_audit_unit/=-1) then
           if (.not.(bound>0d0)) error stop 'Invalid bound in S copy audit'

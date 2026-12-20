@@ -93,3 +93,11 @@ requires the corresponding study, analysis code and original sample
 metadata. Neither build above needs the event files or the compute cluster.
 See the [validation programs](../../../tests/validation/deltar/local_emission/README.md)
 for instructions on repeating the underlying calculations.
+
+## Optional matching and cut studies
+
+The [weak-jet matching check](weak_matching.md) varies the FxFx
+shower veto. The [outer jet measurement](outer_measurement.md)
+partitions the combined hard records before unweighting.
+Both options default to off. See the [NLO card instructions](../../../docs/source/nlo_delta_options.rst)
+for the active settings and normalisation conventions.

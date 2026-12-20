@@ -16,6 +16,7 @@
       integer :: naux=0,nfold=0,ends(0:2),site_limit=max_mint_folds
       double precision :: volume(max_fold),sites(3,max_fold)
       double precision :: deposit,hard
+      double precision,allocatable :: outer_born(:,:)
       integer :: local_emitter(max_fold)
       type(proposal),allocatable :: law(:)
 ! The shower supplies perturbative inputs only. No random numbers or
@@ -95,13 +96,34 @@
       end subroutine reserve_sites
 
       subroutine local_setup(capacity,split)
+      use mint_module, only: outer_active,outer_marker
+      use iso_fortran_env, only: int32
       use fks_radiation_maps, only: set_isr_resolution
       use FKSParams,only: MCExplicitKLSum,FKSExplicitSum,MCVirtualInS,
      $     MCSubtractionAtFixedFlow,MCSFoldCopies,separate_flavour_configs
       implicit none
       include 'run.inc'
       include 'nexternal.inc'
+      include 'cuts.inc'
       integer,intent(in) :: capacity,split
+      if (.not.ieee_is_finite(deltar_outer_ptj).or.deltar_outer_ptj.lt.0d0.or.
+     $    deltar_outer_sample.lt.0.or.deltar_outer_sample.gt.5.or.
+     $    (deltar_outer_ptj.eq.0d0.and.deltar_outer_sample.ne.0))
+     $    error stop 'DeltaR: invalid outer jet partition'
+      outer_active=deltar_outer_ptj.gt.0d0
+      outer_marker=0
+      if (outer_active) then
+         if (ickkw.ne.0.or.fxfx_delta.or..not.(ptj.gt.0d0.and.deltar_outer_ptj.ge.ptj)
+     $       .or.(any(deltar_outer_sample.eq.[2,5]).and.deltar_outer_ptj.eq.ptj))
+     $       error stop 'DeltaR: need an unmerged jet sample and an outer cut above the internal ptj'
+         write(*,*) 'MG7_DR3 outer ptj and sample (1/2 real pass/fail, 3 empty, 4/5 all pass/fail):',
+     $        deltar_outer_ptj,deltar_outer_sample
+! An inclusive annotation leaves both the integration and unweighting
+! law unchanged. A separate integral must use its own envelope.
+         if (deltar_outer_sample.ne.0) outer_marker=[merge(2,1,deltar_outer_sample.ge.4),deltar_outer_sample,
+     $       maxjetflavor,
+     $       transfer([ptj,deltar_outer_ptj,jetalgo,jetradius,etaj],[0_int32])]
+      endif
       if (.not.MCVirtualInS.or..not.FKSExplicitSum.or.
      $    .not.MCSubtractionAtFixedFlow.or.MCSFoldCopies.ne.1)
      $    error stop 'DeltaR mode 3 requires MCVirtualInS, FKSExplicitSum, fixed flow, MCSFoldCopies=1'
@@ -249,6 +271,10 @@
          deposit=deposit+f_b/flat
       endif
       if (hard.gt.0d0) return
+! Keep the compact Born used by generate_born_event, before any optional
+! MC mass reshuffling. Only the first valid deposit reaches this point
+! after local_reset. The driver checks the shared Born across folds.
+      if (deltar_outer_sample.ge.4) outer_born=born%p
 ! A single hard reference. A Born jet supplies a lower radiation
 ! scale than the partonic collision energy. Massive quarks have no
 ! massless collinear pole but contribute to the proposal intensity.
@@ -890,5 +916,93 @@
       norm=max(norm,abs(moved),sum(abs(wgts(1,1:icontr))),tiny(1d0))
       if (.not.ieee_is_finite(signed_w).or.abs(signed_w-reference-moved).gt.1d-9*norm)
      $    error stop 'DeltaR: lost signed weight'
+! Eq. (36) of the generation-cuts note applies to the *combined* real
+! records. Neither the X integral nor any term in the survival product
+! or the restoration debit sees the outer measurement.
+      if (deltar_outer_ptj.gt.0d0) call outer_partition(is,etoi)
       end subroutine
+
+      subroutine outer_partition(empty_carrier,etoi)
+      use mint_module, only: outer_norms
+      use weight_lines, only: icontr,niproc,unwgt,wgts,parton_pdg,momenta,y_bst,itype,
+     $     ifold_cnt,first_aux,outer_class,parton_pdg_uborn,nFKS
+      implicit none
+      include 'nexternal.inc'
+      include 'run.inc'
+      include 'cuts.inc'
+      integer,intent(in) :: empty_carrier,etoi(:,:)
+      integer i,j,jb,cl,slot
+      logical prev(nexternal),passed,keep
+      double precision w,check(6)
+      if (allocated(outer_class)) deallocate(outer_class)
+      allocate(outer_class(maxval(niproc(1:icontr)),icontr))
+      outer_class=0
+      outer_norms=0d0
+      do i=1,icontr
+         prev=.false.
+         do j=1,niproc(i)
+            w=unwgt(j,i)
+            if (w.eq.0d0) cycle
+            if (i.eq.empty_carrier) then
+               cl=3
+               slot=1
+! The empty carrier is in projected flavour order, just as in the
+! S-event picker. etoi was range-checked when setting deltar_ceiling.
+               if (deltar_outer_sample.ge.4) then
+                  if (hard.le.0d0.or..not.allocated(outer_born)) error stop 'DeltaR: missing outer Born'
+                  jb=etoi(j,nFKS(i))
+                  call measure(outer_born,parton_pdg_uborn(1:nexternal-1,jb,i),0)
+               endif
+            else
+               if (itype(i).ne.1) error stop 'DeltaR: unexpected outer carrier'
+               call measure(momenta(:,:,i),parton_pdg(:,j,i),1)
+               cl=merge(1,2,passed)
+! Slots are empty, W pass, F pass, W fail, F fail.
+               slot=2*cl+merge(0,1,ifold_cnt(i).gt.first_aux)
+            endif
+            outer_class(j,i)=cl
+            outer_norms(:,slot)=outer_norms(:,slot)+[w,abs(w)]
+! Preserve DRJET and all five preselection audit slots, including
+! the full empty measure. Samples 4 and 5 apply the same measurement
+! to both multiplicities without changing any radiation integral.
+            keep=deltar_outer_sample.eq.0.or.cl.eq.deltar_outer_sample
+            if (deltar_outer_sample.ge.4) keep=passed.eqv.(deltar_outer_sample.eq.4)
+            if (.not.keep) unwgt(j,i)=0d0
+         enddo
+         if (deltar_outer_sample.ne.0) wgts(1,i)=sum(unwgt(1:niproc(i),i))
+      enddo
+! Check the two measures separately before the event selection.
+      check=[outer_norms(:,1),outer_norms(:,2)+outer_norms(:,4),outer_norms(:,3)+outer_norms(:,5)]
+      if (.not.all(ieee_is_finite(check)).or.maxval(abs(first_norms(1:6)-check)).gt.
+     $    1d-10*max(sum(outer_norms(2,:)),tiny(1d0))) error stop 'DeltaR outer partition lost weight'
+      contains
+      subroutine measure(p,ids,extra)
+! Same light-jet inputs, lab boost and clustering as passcuts. Require
+! every Born jet, allowing one unresolved parton only for real records.
+! Reuse the decision for adjacent rows with the same jet inputs.
+      double precision,intent(in) :: p(0:,:)
+      integer,intent(in) :: ids(:),extra
+      integer k,njet,nqcd,jet(nexternal)
+      logical isjet(nexternal)
+      double precision pqcd(0:3,nexternal),pjet(0:3,nexternal),cy,sy
+      double precision,parameter :: axis(3)=[0d0,0d0,1d0]
+      isjet=.false.
+      isjet(1:size(ids))=abs(ids).le.maxjetflavor.or.abs(ids).eq.21
+      isjet(:nincoming)=.false.
+      if (count(isjet).le.extra) error stop 'DeltaR outer cut requires at least one light Born jet'
+      if (all(isjet.eqv.prev)) return
+      cy=cosh(y_bst(i))
+      sy=sinh(y_bst(i))
+      nqcd=0
+      do k=nincoming+1,size(ids)
+         if (.not.isjet(k)) cycle
+         nqcd=nqcd+1
+         call boostwdir2(cy,sy,cy-1d0,axis,p(:,k),pqcd(0,nqcd))
+      enddo
+      call amcatnlo_fastjetppgenkt_etamax_timed(pqcd,nqcd,jetradius,deltar_outer_ptj,
+     $     etaj,jetalgo,pjet,njet,jet)
+      passed=njet.ge.nqcd-extra
+      prev=isjet
+      end subroutine measure
+      end subroutine outer_partition
       end module

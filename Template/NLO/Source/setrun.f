@@ -78,6 +78,8 @@ c only selected explicitly, never by a missing line.
       fxfx_delta=.false.
       deltar_label_average=.false.
       deltar_isr_control=0
+      deltar_outer_ptj=0d0
+      deltar_outer_sample=0
 c Include all the parameters set in the run_card.dat
       include 'run_card.inc'
 c Set UPC parameter

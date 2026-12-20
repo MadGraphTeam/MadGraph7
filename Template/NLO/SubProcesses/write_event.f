@@ -123,7 +123,7 @@ c get info on beam and PDFs
       use scale_module
       use weight_lines, only: g_strong,picked_scale_contr,
      $     icontr_picked,iproc_picked,deltar_keep,deltar_ceiling,
-     $     first_scale,first_aux,ifold_cnt
+     $     first_scale,first_aux,ifold_cnt,outer_class
       implicit none
       include "nexternal.inc"
       include "coupl.inc"
@@ -241,6 +241,11 @@ c
       if (allocated(first_scale)) then
          first_kind=0
          if (iSorH_lhe.eq.2) first_kind=merge(1,2,ifold_cnt(icontr_picked).gt.first_aux)
+         if (allocated(outer_class)) then
+            i=outer_class(iproc_picked,icontr_picked)
+            if (i.lt.1.or.i.gt.3.or.((i.eq.3).neqv.(first_kind.eq.0))) error stop 'DeltaR: invalid outer jet class'
+            write(buff(len_trim(buff)+1:),'(a,i1)') ' DRJET ',i
+         endif
          write(buff(len_trim(buff)+1:),'(a,i1,1x,es22.14)') ' DR3 ',first_kind,SCALUP
       endif
 ! In closure runs the actual weight and scales stay at their Delta

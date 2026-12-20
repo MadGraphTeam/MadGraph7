@@ -242,6 +242,14 @@ $ion_pdf
                     ! coloured legs, 3 both. The IR profile stays fixed.
                     ! Nonzero needs deltar_kernel 2, deltar_shared 0,
                     ! deltar_isr_cover True and deltar_isr_shape 2.
+ %(deltar_outer_ptj)s = deltar_outer_ptj ! Unmerged mode 3. Optional jet cut
+                    ! on hard records before unweighting (GeV).
+                    ! 0 disables. Use a threshold >= the internal ptj > 0.
+ %(deltar_outer_sample)s = deltar_outer_sample ! 0 inclusive, 1 passing real,
+                    ! 2 failing real, 3 no emission. 4 passing or 5 failing
+                    ! with the same jet cut on real and no-emission Born.
+                    ! Add 1 + 2 + 3 or 4 + 5 with separate normalisations.
+                    ! Samples 2 and 5 require deltar_outer_ptj > ptj.
 #***********************************************************************
 # Renormalization and factorization scales                             *
 # (Default functional form for the non-fixed scales is the sum of      *

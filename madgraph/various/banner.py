@@ -6668,6 +6668,16 @@ class RunCardNLO(RunCard):
                                'Nonzero requires proton beams, deltar_kernel = 2, '
                                'deltar_shared = 0, deltar_isr_cover = True and '
                                'deltar_isr_shape = 2 (hence deltar_isr_restore).')
+        self.add_param('deltar_outer_ptj', 0.,
+                       comment='Unmerged Delta-r mode 3. Additional jet threshold '
+                               'in GeV on hard records, applied before '
+                               'unweighting. Zero disables the partition. Keep ptj '
+                               'as the internal generation cut.')
+        self.add_param('deltar_outer_sample', 0, allowed=[0, 1, 2, 3, 4, 5],
+                       comment='0 all records, 1 passing real, 2 failing real, '
+                               '3 no emission. 4 passing or 5 failing with the '
+                               'same jet cut on real and no-emission Born records. '
+                               'Add 1 + 2 + 3 or 4 + 5 with separate normalisations.')
         self.add_param('fixed_ren_scale', False)
         self.add_param('fixed_fac_scale', False)
         self.add_param('fixed_extra_scale', True, hidden=True) # False: the extra (EFT) running scale follows muR event by event
@@ -7116,7 +7126,8 @@ class RunCardNLO(RunCard):
     # silently run another prescription or variant (see __setitem__).
     DELTAR_STRICT_CHOICES = ('deltar_mode', 'deltar_kernel',
                              'deltar_screen', 'deltar_ordering', 'deltar_evolution',
-                             'deltar_isr_shape', 'deltar_isr_control')
+                             'deltar_isr_shape', 'deltar_isr_control',
+                             'deltar_outer_sample')
 
     def check_fxfx_delta(self):
         """Small opt-in domain for the joint W+ MC@NLO benchmark."""
@@ -7318,6 +7329,16 @@ class RunCardNLO(RunCard):
             raise InvalidRunCard("'deltar_isr_control' must be 0 (off), 1 "
                                  "(centred angular correction), 2 (centred "
                                  "jet recoil correction) or 3 (both)")
+        outer = finite_float('deltar_outer_ptj')
+        if outer < 0. or not choice('deltar_outer_sample', (0, 1, 2, 3, 4, 5)):
+            raise InvalidRunCard("Need deltar_outer_ptj >= 0 and deltar_outer_sample in 0, 1, 2, 3, 4, 5")
+        if outer or self['deltar_outer_sample']:
+            if self['deltar_mode'] != 3 or self['ickkw'] or self['fxfx_delta']:
+                raise InvalidRunCard("deltar_outer_ptj requires unmerged deltar_mode = 3")
+            if not 0. < finite_float('ptj') <= outer:
+                raise InvalidRunCard("The outer partition requires 0 < ptj <= deltar_outer_ptj")
+            if self['deltar_outer_sample'] in (2, 5) and outer == self['ptj']:
+                raise InvalidRunCard("A failing sample needs deltar_outer_ptj > ptj")
         if not choice('deltar_ordering', self.DELTAR_ORDERINGS):
             raise InvalidRunCard("'deltar_ordering' must be 0 (beam pT and "
                                  "mass-aware Durham), 1 (evolution pT) or 2 "

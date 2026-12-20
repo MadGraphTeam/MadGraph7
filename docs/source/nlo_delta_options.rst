@@ -36,3 +36,62 @@ and the shower starting scales fixed. It does not implement a new
 hard-process merging prescription. A closer agreement of two curves
 under this variation alone cannot establish the accuracy of either
 prediction.
+
+A second jet cut on hard event records
+---------------------------------------
+
+In an unmerged MC@NLO-Δr run with ``deltar_mode = 3`` and at least one
+light Born jet, you can apply a second jet cut after combining the
+weights for each hard event, before unweighting and showering. For
+example, the following NLO run-card settings use an internal threshold
+of 20 GeV and retain the records that pass 30 GeV.
+
+.. code-block:: text
+
+   20.0 = ptj
+   30.0 = deltar_outer_ptj
+      4 = deltar_outer_sample
+
+The usual ``ptj`` cut still regulates the integration. The outer cut
+uses the same light flavours, jet algorithm, radius and rapidity
+acceptance. For a process with *m* light Born partons it requires
+at least *m* jets, also on real records with one additional parton.
+The measurement precedes any reassignment of shower masses. A jet
+reconstructed from the final file can move across this cut.
+
+Set both outer parameters to zero to disable the feature. A positive
+``deltar_outer_ptj`` must be at least as large as a positive ``ptj``.
+Choose one of the following values for ``deltar_outer_sample``.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 16 84
+
+   * - Value
+     - Records retained
+   * - 0
+     - All. When the outer threshold is positive, annotate the real
+       records without restricting the generated sample.
+   * - 1
+     - Real records passing the outer cut.
+   * - 2
+     - Real records failing the outer cut.
+   * - 3
+     - All Born records without a resolved first emission.
+   * - 4
+     - Real and Born records passing the same outer cut.
+   * - 5
+     - Real and Born records failing that cut.
+
+Use a strictly higher outer threshold for samples 2 and 5. Integrate
+each selected sample separately to obtain its own cross section and
+unweighting grid. For the inclusive prediction at the internal cut,
+add the independently normalised distributions of samples 4 and 5,
+or those of 1, 2 and 3. The two decompositions overlap. Do not add
+one to the other.
+
+A selected sample on its own defines a different prediction. In
+particular, an event failing the hard cut can pass a jet analysis
+after showering. Check this migration with the complementary sample
+or a fully inclusive control and vary the internal threshold before
+drawing conclusions from a smaller negative-weight fraction.
