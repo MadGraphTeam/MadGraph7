@@ -4710,8 +4710,11 @@ Parameters              %(params)s\n\
                 tag_lines.append( \
                     'DATA (PARTICLE_TAG_D(%d, IPOS), IPOS=1, NEXTERNAL) / %s /' \
                     % (i + 1, ', '.join(bool_dict[tag] for tag in fksborn.real_processes[info['n_me']-1].particle_tags) ))
-                fks_j_from_i_lines.extend(self.get_fks_j_from_i_lines(fksborn.real_processes[info['n_me']-1],\
-                                                i + 1))
+                real_process = fksborn.real_processes[info['n_me']-1]
+                fks_j_from_i_lines.extend(self.get_fks_j_from_i_lines(
+                    real_process, i + 1, fks_common.physical_fks_j_from_i(
+                        real_process.fks_j_from_i, info,
+                        real_process.matrix_element.get('processes')[0].get('model'))))
                 split_type_lines.append( \
                     'DATA (SPLIT_TYPE_D (%d, IPOS), IPOS=1, %d) / %s /' %
                       (i + 1, len(split_orders), 
@@ -4916,7 +4919,10 @@ Parameters              %(params)s\n\
                 groups.append([])
                 allowed_pairs.append(set())
             group = group_keys.index(key)
-            allowed_pairs[group].update((i, j) for i, js in real.fks_j_from_i.items()
+            fks_j_from_i = fks_common.physical_fks_j_from_i(
+                real.fks_j_from_i, info,
+                real.matrix_element.get('processes')[0].get('model'))
+            allowed_pairs[group].update((i, j) for i, js in fks_j_from_i.items()
                                         for j in js if i > nincoming and i != j)
             sector_groups.append(group)
             states = tuple(tuple(proc[1][leg] for proc in processes)
@@ -5391,12 +5397,15 @@ Parameters              %(params)s\n\
     # get_fks_j_from_i_lines
     #===============================================================================
 
-    def get_fks_j_from_i_lines(self, me, i = 0): #test written
+    def get_fks_j_from_i_lines(self, me, i = 0, fks_j_from_i = None): #test written
         """generate the lines for fks.inc describing initializing the
-        fks_j_from_i array"""
+        fks_j_from_i array (by default the one of me; a grouped sector passes
+        the pairs of its physical row, see fks_common.physical_fks_j_from_i)"""
         lines = []
+        if fks_j_from_i is None:
+            fks_j_from_i = me.fks_j_from_i
         if not me.isfinite:
-            for ii, js in me.fks_j_from_i.items():
+            for ii, js in fks_j_from_i.items():
                 if js:
                     lines.append('DATA (FKS_J_FROM_I_D(%d, %d, JPOS), JPOS = 0, %d)  / %d, %s /' \
                              % (i, ii, len(js), len(js), ', '.join(["%d" % j for j in js])))

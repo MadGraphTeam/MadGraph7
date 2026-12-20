@@ -215,6 +215,36 @@ def physical_fks_processes(matrix_element, info, role='real'):
     return [process]
 
 
+def physical_fks_j_from_i(fks_j_from_i, info, model):
+    """Return the FKS pairs of the physical real row of this FKS sector.
+
+    fks_j_from_i lists, for each leg i, the legs j it can be collinear to:
+    the pairs of the S-function partition of unity (fks_Sij.f). For a
+    grouped real it is found on the merged process, so Q Q~ > e+ e- Q Q~
+    pairs every final Q with the initial ones. For the physical row
+    u u~ > e+ e- d d~ these pairs do not exist. They would only add terms
+    to the denominator of S_ij, and lower the real contribution away from
+    the singular limits, which the soft and collinear tests do not see.
+
+    FKS splittings go through a gluon or photon vertex, which keeps the
+    flavour: two legs of one merged group must have the same flavour.
+    Ungrouped sectors keep their list.
+    """
+    if 'flavor_class' not in info:
+        return fks_j_from_i
+    pdgs = info['flavor_class']['real_pdgs']
+    groups = [set(abs(member) for member in members)
+              for members in model.get('merged_particles').values()]
+
+    def allowed(i, j):
+        flavours = abs(pdgs[i-1]), abs(pdgs[j-1])
+        return flavours[0] == flavours[1] or \
+            not any(set(flavours) <= group for group in groups)
+
+    return dict((i, [j for j in js if allowed(i, j)])
+                for i, js in fks_j_from_i.items())
+
+
 class FKSDiagramTag(diagram_generation.DiagramTag): #test written
     """Modified diagram tags to be used to link born and real configurations.
     """

@@ -1048,6 +1048,65 @@ class testFKSHelasObjects(unittest.TestCase):
 
     @patch.object(helas_objects.HelasMatrixElement,
                   'enumerate_all_flavors', False)
+    def test_grouped_fks_pairs_are_those_of_the_physical_row(self):
+        """The S-function pairs of a grouped sector are its physical ones.
+
+        fks_j_from_i of a grouped real is found on the merged process, which
+        pairs every final Q with the initial Q of Q Q~ > w+ Q Q~ whatever
+        their flavours. For u d~ > w+ s s~ only s and s~ can be collinear;
+        the extra pairs lowered every S function of such a row, and with it
+        the real contribution of p p > e+ e- j by 2% (dev/notes/
+        nlo_flavour_grouping_validation.md). Each physical real process must
+        have the pairs of its ungrouped output.
+        """
+        def canonical(pdgs, fks_j_from_i):
+            label = lambda leg: (pdgs[leg - 1], leg <= 2)
+            key = (tuple(pdgs[:2]), tuple(sorted(pdgs[2:])))
+            pairs = tuple(sorted(tuple(sorted((label(i), label(j))))
+                                 for i, js in fks_j_from_i.items()
+                                 for j in js))
+            return key, pairs
+
+        pairs = {}
+        for grouped in (False, True):
+            interface = MGCmd.MasterCmd()
+            interface.options['nlo_flavor_grouping'] = True
+            interface.no_notification()
+            for line in [
+                    'set apply_flavor_grouping %s --no_save' % grouped,
+                    'set low_mem_multicore_nlo_generation False --no_save',
+                    'import model loop_sm-no_b_mass',
+                    'define p = g u c d s b u~ c~ d~ s~ b~',
+                    'define j = p',
+                    'generate p p > w+ j [real=QCD]']:
+                interface.exec_cmd(line, errorhandling=False)
+            elements = fks_helas.FKSHelasMultiProcess(
+                interface._fks_multi_proc).get_matrix_elements()
+            found = {}
+            for element in elements:
+                for real in element.real_processes:
+                    model = real.matrix_element.get('processes')[0].get('model')
+                    if grouped:
+                        rows = [(info['pdgs'], fks_common.physical_fks_j_from_i(
+                                    real.fks_j_from_i, info, model))
+                                for info in element.get_fks_info_list()
+                                if element.real_processes[info['n_me'] - 1] is real]
+                    else:
+                        rows = [([leg['id'] for leg in proc.get_legs_with_decays()],
+                                 real.fks_j_from_i)
+                                for proc in real.matrix_element['processes']]
+                    for pdgs, fks_j_from_i in rows:
+                        key, value = canonical(pdgs, fks_j_from_i)
+                        found.setdefault(key, set()).add(value)
+            pairs[grouped] = found
+        self.assertTrue(all(len(values) == 1 for values in pairs[True].values()))
+        self.assertEqual(pairs[True], pairs[False])
+        uds = canonical([2, -1, 24, 3, -3], {})[0]
+        self.assertEqual(pairs[True][uds],
+                         {(((-3, False), (3, False)),)})
+
+    @patch.object(helas_objects.HelasMatrixElement,
+                  'enumerate_all_flavors', False)
     def test_grouped_wj_runtime_preserves_fks_flavor_order(self):
         """Runtime W+j metadata must retain every ungrouped physical class.
 

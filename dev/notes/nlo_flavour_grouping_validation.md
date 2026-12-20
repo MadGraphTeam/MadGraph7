@@ -649,3 +649,38 @@ With grouping on, DY and TT are slower than main: 0.87 and 0.53 in the Fortran c
 | TT | 3 → 3 | gg 12 → 54, qq̄ 8 → 41 | 6.0 → 25.6 s | 11.2 → 19.0 s |
 
 Grouping can only gain where the flavours have different matrix elements; for these rows it repeats the same Born once per flavour. This is an open point for Phase 4 (L9 performance). The grouped jet rows (DYJ, TTJ, EEJJ, TTJJ) are rerun with the test-input fix, each job with a fresh main Fortran reference (logs in `logs_g`).
+
+## Grouped jet rows: flavour-blind FKS pair lists (2026-12-20)
+
+**Symptom.** The grouped DY+j rerun (nic6, MC@NLO, five seeds) was 2.3 % low: 157.3 against 161.0 ± 0.6 pb for main, with pulls of −3.0, −3.0, −4.5 and −3.1 in the four columns, and 18 of 20 cells below main. The deficit was spread over every channel type (q g, g q, q̄ g, g q̄, q q̄, q̄ q). Grouped DY and tt̄ agreed with main.
+
+**Fixed order isolates it** (macOS, `loop_sm-no_b_mass`, 5 flavours, `nn23nlo`, the kit's cuts, Fortran reals; `~/Documents/mg7_dyj_deficit`):
+
+| Run | Ungrouped | Grouped |
+|---|---|---|
+| LO | 124.4 ± 0.09 pb | 124.5 ± 0.11 pb |
+| NLO, before the fix | 161.1 ± 0.33 pb | 157.4 ± 0.40 pb (−7σ) |
+| NLO, after the fix | 161.1 ± 0.33 pb | 160.3 ± 0.35 pb |
+| NLO, after the fix, second seed | 160.2 ± 0.32 pb | 161.1 ± 0.34 pb |
+
+After the fix the two seeds differ by −0.8 and +0.9 pb, and the mean difference is +0.1 ± 0.3 pb (grouped 160.7, ungrouped 160.6). Before it, every channel type was low. The two ungrouped seeds alone differ by 2σ, the known under-coverage of MINT errors.
+
+The Born and its flavour sum are right; the NLO part loses the same 2.3 % at fixed order and in MC@NLO, so the bug is in the integrand.
+
+**Cause.** `fks_j_from_i` lists, for each leg i, the legs it can be collinear to: the pairs of the partition of unity in `fks_Sij.f`, where every listed pair adds a term to the denominator of S_ij. The exporter wrote it for every grouped sector from the merged real process (`fksborn.real_processes[n_me-1].fks_j_from_i`). For Q Q~ > e+ e- Q Q~ that list pairs each final Q with the initial ones, which is right when the flavours are the same and wrong otherwise. The physical row u u~ > e+ e- d d~ (sector 31 of `P0_QxQ_emepg`) got {5:[2], 6:[1,5]} instead of the ungrouped {6:[5]}. The extra pairs have no FKS configuration, so the S functions of the real ones summed to less than one away from the singular limits, and the four-quark reals were under-counted. In the limits the real pair dominates the sum, so `test_soft_col_limits` passed everywhere. The FKS configurations themselves were right: `get_fks_flavor_map` already drops pairs whose physical Born row does not exist.
+
+The same merged list fed the MC-history pairs (`allowed_pairs` in `export_fks.py`, `allowed` in `born_support.json`), so such sectors were also flagged incomplete (`MC_HIST_COMPLETE=.false.`). That path is not active in these runs.
+
+It affects every grouped process with a real where two legs of one merged group can have different flavours: four-quark reals (all jet rows: DY+j, tt̄+j, EE+2j, tt̄+2j, W+j) and, with merged leptons, photon splittings. DY and tt̄ have no such real, which is why they agreed.
+
+**Fix.** `fks_common.physical_fks_j_from_i(fks_j_from_i, info, model)`: for a grouped sector, keep a pair only if its legs that belong to one merged group carry the same physical flavour. FKS splittings go through a gluon or photon vertex, which keeps the flavour; the grouped model has only merged vertices, so the test is on merged-group membership. Ungrouped sectors keep their list. It is used for the `FKS_J_FROM_I_D` lines, the MC-history pairs and `born_support.json`.
+
+**Checks.**
+- All 175 physical real processes of `p p > e+ e- j [real=QCD]` have the same pair list grouped and ungrouped (ungrouped processes expanded over their IPROC lists).
+- `test_grouped_fks_pairs_are_those_of_the_physical_row` (`tests/unit_tests/fks/test_fks_helas_objects.py`) does the same comparison for `p p > w+ j [real=QCD]` and pins u d~ > w+ s s~ to its single (s, s~) pair. It fails with the filter bypassed.
+- `testFKSHelasObjects` (17), `TestGroupedFKSMetadata` (12), `TestFKSCommon` (19), `test_native_context_switching`: OK.
+- The 13 grouped IOTest `fks_info.inc` goldens (W, tt̄, EW, top decay) have no flavour-violating pair, so they do not change.
+
+**Test-fixture regression from Phase 3b.** `fo_MC_integer` (`mint_module.f90`, `cbafb304c9`) calls `get_MC_integer`, which the Fortran harnesses of `TestFKSExplicitSum`, `TestBornSpreading`, `TestMintChannels` and `TestMintUncertainty` did not link: they failed with an undefined symbol. `mint_fixture.mint_runtime_modules` now adds a stub that stops if called; the 34 tests pass.
+
+**Paper-table rerun.** Every grouped jet-row value measured before the fix is biased: DY+j on nic6, and the grouped tt̄+j jobs still running there. The grouped EE+2j and tt̄+2j node jobs on manneback were cancelled before they started. All four grouped jet rows are rerun with the fix, regenerated from the patched tree, with logs in `logs_k` (job list in the kit README, "K15 rerun"). The regenerated grouped DY+j output has no flavour-mixing pair; the old one had 560.
