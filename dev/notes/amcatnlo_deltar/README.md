@@ -6,7 +6,64 @@ and Python scripts in this directory accompany this edition.
 The clickable figure credits in the PDF refer to the development branch.
 For the exact files behind a downloaded PDF use the same Git commit throughout.
 
-## Reading the results
+## Current jet selection, Δρ and fixed-order NLO
+
+Start with the [current report](buffered_benchmark.pdf), which also opens
+the implementation note. Its [source](buffered_content.typ) reads the
+[dated aggregate tables](data/buffered_benchmark.json). The snapshot reports
+only available results. The proposed 5 GeV conventional generation cut and
+5 → 10 GeV Δρ selection require independent checks at the 20 GeV analysis
+edge. The 10–20 GeV panels are exploratory. With no required light Born
+jet, Δρ uses the same events as Δr best.
+
+For the NLO card and replay rules see the [options](../../../docs/source/nlo_delta_options.rst).
+The [combined measurement](outer_measurement.md) covers the signed estimator,
+audit and separate joint W⁺ FxFx study. The unmerged offsets do not apply
+to the merged calculation. The support note in the current report explains
+the weak-jet exemption and why the earlier ordinary W⁺j and W⁺jj hard samples
+are excluded. Use only the interim or corrected merged release when updating
+these data. An ordinary replacement requires a fresh manifest and new hard
+files for both affected multiplicities.
+
+To rebuild the two PDFs from the distributed files, run these commands here.
+
+~~~sh
+typst compile --jobs 1 buffered_benchmark.typ buffered_benchmark.pdf
+typst compile --jobs 1 amcatnlo_deltar.typ amcatnlo_deltar.pdf
+~~~
+
+To refresh the current tables, use the verified release folder containing
+report.json, its private cache and the matching frozen fixed-order records.
+Use the same arguments with --check to compare without writing.
+
+~~~sh
+python3 -B campaign_snapshot.py STAGE --cache CACHE --fo-snapshot FO_SNAPSHOT
+~~~
+
+The fixed-order snapshot requires its adjacent fo-snapshot.sha256. The
+script checks the manifest, replica records, compiled settings, independent
+seeds and pooled rates. It compares the diagnostic tables to the released
+tables. The W⁺j reference averages high-statistics integrations y and d.
+The 4 GeV control averages z and m. The initial pilot and independent
+follow-ups remain separate. Reassess these choices, test families and
+the physical interpretation before changing the inputs. Recompile both
+PDFs, then run `python3 -B rebuild.py --check` for full replay.
+
+Revision `932e6c4c66` handles formerly fatal ordered positive-over-zero
+intervals in ordinary Δ. The driver records `DELTA_INTERVAL_ZERO_DEN`
+and a fixed-line-weight probability bracket in `DELTA_INTERVAL_PI`.
+Mode 3 uses a separate grid-training diagnostic. Revision `84c6488fe6`
+corrects the printed scale and PDF sums for rejected fixed-point-count
+iterations. The archived predictions use the accepted integration points.
+The later code changes do not identify the executables used in older runs.
+
+## Earlier studies through 19 December 2026
+
+The following section numbers refer to the earlier studies. Their original
+cut choices and figures remain part of the implementation history. The nine
+light-jet process rows in the earlier survey cannot be used as the new
+fiducial predictions.
+
 
 - Sections 1–55 introduce the local matching formula. Follow the first example
   through the signed sum rule, the ordering variable, shower continuation and
@@ -28,12 +85,13 @@ For the exact files behind a downloaded PDF use the same Git commit throughout.
   Sections 84e–84f trace the signed rates, scale changes and sensitivity
   to the generation bound by hard multiplicity.
 
-## The unmerged 32-site configuration
+## The shared unmerged 32-site configuration
 
 For a fresh NLO process directory, copy the [technical card](data/first_mode3_fks.dat)
 to `Cards/FKS_params.dat` before integration. At the card-editing step of
 an NLO+PS launch apply the [run-card commands](data/first_mode3.mg7). This
-fragment contains the 33 settings shared by all 21 processes. Supply the
+fragment contains the 33 shared settings for the earlier Δr best runs.
+In the current study, apply the separate jet or offset inputs as appropriate. Supply the
 model, process, beam energies, PDFs, scales, cuts, event count and seed
 separately. Use nominal weights only and leave `store_rwgt_info` and
 `fxfx_delta` false. Keep the same PYTHIA inputs for the first emission and
@@ -47,7 +105,7 @@ grids for a new prescription. A matching record alone says nothing about
 the choice of PDFs or generation cuts. The merged comparison in §§80–84f
 also uses `ickkw = 3`, `fxfx_delta = True` and an IDE 19 record of its own.
 
-With the validation archive available and the MadGraph7 root on
+With the earlier validation archive available and the MadGraph7 root on
 `PYTHONPATH`, run `python3 first_setup.py --archive PATH --parse-cards`.
 This checks all 21 hard samples with the run-card parser and verifies their
 compiled settings and grid records. The distributed FKS card drops trailing

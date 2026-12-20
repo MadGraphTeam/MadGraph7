@@ -49,6 +49,13 @@ def main():
         src = BASE + '.typ'
         pdf = BASE + '.pdf'
         shutil.copyfile(SOURCE / src, root / src)
+        for note in ('buffered_content.typ', 'buffered_benchmark.typ'):
+            shutil.copyfile(SOURCE / note, root / note)
+        subprocess.run(['typst', 'compile', '--jobs', '1', 'buffered_benchmark.typ',
+                        'buffered_benchmark.pdf'], cwd=root, env=env, check=True)
+        if args.check:
+            compare(catalogue(SOURCE, 'buffered_benchmark.pdf'),
+                    catalogue(root, 'buffered_benchmark.pdf'), 'current report')
         scripts = [SOURCE / 'plot.py'] + sorted(SOURCE.glob('first_*.py'))
         for script in scripts:
             shutil.copyfile(script, root / script.name)

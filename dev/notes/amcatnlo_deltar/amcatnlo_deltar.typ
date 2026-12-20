@@ -1,4 +1,4 @@
-// This note is about the local first-emission construction only.
+// Current measurement and preceding research programme.
 #let ink = rgb("#152f45")
 #let navy = rgb("#10354e")
 #let teal = rgb("#00796f")
@@ -34,12 +34,14 @@
   if t.len() > 3 { nfmt(int(t.slice(0,-3))) + "," + t.slice(-3) } else { t }
 }
 #set document(title: "MC@NLO–Δr | Combining the hard weight and the first emission",
-  description: "Local first-order cancellation, radiation folding and parton showers in MadGraph7", date: updated)
+  description: "Local first-order cancellation, radiation folding and parton showers in MadGraph7", date: none)
+#include "buffered_content.typ"
+#pagebreak()
 #set page(paper: "a4", margin: (top: 20mm, bottom: 18mm, left: 18.5mm, right: 18.5mm),
   header: [#link(<start>)[#kicker[MADGRAPH7]] #h(9pt) #fine[∕   NLO QCD and parton showers] #h(1fr) #fine[#mast  •  First emission]
     #v(3pt)#line(length: 100%, stroke: .6pt + rule)],
   footer: [#line(length: 100%, stroke: .6pt + rule)#v(3pt)
-    #fine[Research implementation   /   #updated.display("[day] [month repr:long] [year]")] #h(1fr)
+    #fine[Earlier studies  ·  19 Dec 2026   /   #link(<buffered>)[Current jet selections →]] #h(1fr)
     #fine[#context counter(page).display("1")  /  #context counter(page).final().first()]])
 #set text(font: "Libertinus Serif", size: 12.15pt, fill: ink, lang: "en")
 #set par(leading: .65em, spacing: .87em, justify: false)
@@ -55,7 +57,7 @@
 
 #heading(level: 1)[MC\@NLO–Δr   #text(fill: teal)[∕]   Negative weights] <start>
 #v(2pt)
-#text(font: sans, size: 10.4pt, fill: muted)[Early four-process study  ·  $p p$ at 13 TeV  ·  #link(<campaign>)[21-process comparison in §59]]
+#text(font: sans, size: 10.4pt, fill: muted)[Early four-process study  ·  $p p$ at 13 TeV  ·  #link(<campaign>)[Earlier survey in §59]]
 #v(5pt)
 #let front = tabledata("benchmarks")
 #assert(front.len() == 20 and front.all(r=>int(r.V_events)==0))
@@ -2479,7 +2481,7 @@ $p=0.0113$. The production choice keeps the sum enabled.]
 
 
 #pagebreak()
-#chapter("59","Validation   /   Production samples",[How often is an event negative?],
+#chapter("59","Earlier survey   /   Original generation cuts",[How often is an event negative?],
 [Each cell gives the percentage of negative hard events. Each row uses the same number $N$ of accepted records in every calculation.]) <campaign>
 
 #let camp = tabledata("campaign")
