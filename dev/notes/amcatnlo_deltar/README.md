@@ -6,7 +6,15 @@ and Python scripts in this directory accompany this edition.
 The clickable figure credits in the PDF refer to the development branch.
 For the exact files behind a downloaded PDF use the same Git commit throughout.
 
-## Current jet selection, Δρ and fixed-order NLO
+## Matched jet selection, Δρ and fixed-order withdrawal
+
+**All eight previously published fixed-order results are withdrawn.**
+The stratified MINT sampler skipped the first cell after wraparound.
+Revision `0dab4e7121` corrects the point sequence. The separate print fix
+in `84c6488fe6` cannot recover missing visits. Neither an independent seed
+nor the agreement of earlier integrations establishes a valid reference.
+The current tables contain only matched results. Do not use earlier
+fixed-order spectra, rates, ratios or generation-cut tests.
 
 Start with the [current report](buffered_benchmark.pdf), which also opens
 the implementation note. Its [source](buffered_content.typ) reads the
@@ -32,30 +40,21 @@ typst compile --jobs 1 buffered_benchmark.typ buffered_benchmark.pdf
 typst compile --jobs 1 amcatnlo_deltar.typ amcatnlo_deltar.pdf
 ~~~
 
-To refresh the current tables, use the verified release folder containing
-report.json, its private cache and the matching frozen fixed-order records.
-Use the same arguments with --check to compare without writing.
+To update the interim matched tables, use the verified release directory
+and its private cache. If the release includes an empty signed-off
+manifest, pass its directory with `--fo-snapshot`. The script rejects
+nonempty fixed-order inputs. Reassess the estimator, source identity
+and independent tests before integrating corrected data.
 
 ~~~sh
-python3 -B campaign_snapshot.py STAGE --cache CACHE --fo-snapshot FO_SNAPSHOT
+python3 -B campaign_snapshot.py STAGE --cache CACHE
+python3 -B campaign_snapshot.py STAGE --cache CACHE --check
 ~~~
-
-The fixed-order snapshot requires its adjacent fo-snapshot.sha256. The
-script checks the manifest, replica records, compiled settings, independent
-seeds and pooled rates. It compares the diagnostic tables to the released
-tables. The W⁺j reference averages high-statistics integrations y and d.
-The 4 GeV control averages z and m. The initial pilot and independent
-follow-ups remain separate. Reassess these choices, test families and
-the physical interpretation before changing the inputs. Recompile both
-PDFs, then run `python3 -B rebuild.py --check` for full replay.
 
 Revision `932e6c4c66` handles formerly fatal ordered positive-over-zero
 intervals in ordinary Δ. The driver records `DELTA_INTERVAL_ZERO_DEN`
 and a fixed-line-weight probability bracket in `DELTA_INTERVAL_PI`.
-Mode 3 uses a separate grid-training diagnostic. Revision `84c6488fe6`
-corrects the printed scale and PDF sums for rejected fixed-point-count
-iterations. The archived predictions use the accepted integration points.
-The later code changes do not identify the executables used in older runs.
+Mode 3 uses a separate grid-training diagnostic.
 
 ## Earlier studies through 19 December 2026
 

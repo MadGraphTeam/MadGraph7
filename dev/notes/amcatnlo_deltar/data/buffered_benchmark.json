@@ -1,5 +1,34 @@
 {
-  "fo_warning": "tt̄ j remains provisional pending a higher-statistics check. tt̄ j has one rejected high-fluctuation iteration in the reference or controls. W⁺ W⁻ j has one rejected high-fluctuation iteration in the reference or controls. Use accepted iterations only. The earlier printed scale summary could include rejected contributions.",
+  "internal": [
+    [
+      "W⁺ j",
+      "≥20",
+      "0.24",
+      "[−1.30, 1.78]",
+      "inconclusive"
+    ],
+    [
+      "W⁺ j",
+      "[20,25)",
+      "0.93",
+      "[−3.08, 4.95]",
+      "inconclusive"
+    ],
+    [
+      "Z j",
+      "≥20",
+      "−1.43",
+      "[−2.83, −0.02]",
+      "inconclusive"
+    ],
+    [
+      "Z j",
+      "[20,25)",
+      "−0.05",
+      "[−3.99, 3.89]",
+      "inconclusive"
+    ]
+  ],
   "filters": [
     [
       "W⁺ j",
@@ -30,7 +59,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "e54d3a2313329d07d0",
+  "revision": "6a2b3a18a1de4928ff",
   "merged": {
     "rows": [
       [
@@ -80,84 +109,15 @@
     "ordinary": false,
     "joint": false
   },
-  "fo_sources": {
-    "wp": "c435defbb47ecd685824e7f8ef1e81bd218d084c2227dda5d4bbc8376c787503",
-    "z": "d3c95ff4300a9ed0298a26e7ab3ce26d373f2c83e8c94b9303d82612b1d7a4ea",
-    "h": "b2c085f350b9c7191806b7b7eb8660944038f046483d3e5be3e10d1e7f574a7a",
-    "wpj": "b09d1e8da33c1fc20222350ba1f558f9169ee57a88c2aaaaa4e3b1f81b22027f",
-    "zj": "6a5153a8b4c8df954374a3c39ea302c69ed09daa04e1bedaf7f88f2824550c70",
-    "ww": "e3b591fef0deb03364378772c7ffee760d8a33150d419d5581036f75226aac76",
-    "ttj": "63d52066e8fd45432503be4cccb5bab57fb1513ac041737feb4a8016ee0d6e09",
-    "wwj": "79a4f529385ddb3611cb8938fd9ad1f6c613746275d9933d554bc3d6db3e971f"
-  },
-  "h_recoil": "−25.39 ± 0.47",
-  "manifest": "8c397e73987eb2100450a69eae6ae4184c4e4e5c5c66b37a974d211e9cb511e3",
-  "fo_rows": [
-    [
-      "W⁺",
-      "99,740.12 ± 140.78",
-      "within",
-      "—",
-      "—"
-    ],
-    [
-      "Z",
-      "53,087.52 ± 54.03",
-      "within",
-      "—",
-      "—"
-    ],
-    [
-      "H",
-      "32.06 ± 0.04",
-      "within",
-      "—",
-      "—"
-    ],
-    [
-      "W⁺ j",
-      "27,597.75 ± 38.83",
-      "within",
-      "within",
-      "within"
-    ],
-    [
-      "Z j",
-      "16,042.67 ± 59.73",
-      "within",
-      "within",
-      "open"
-    ],
-    [
-      "W⁺ W⁻",
-      "107.92 ± 0.25",
-      "within",
-      "—",
-      "—"
-    ],
-    [
-      "tt̄ j",
-      "555.27 ± 19.83",
-      "open",
-      "pending",
-      "pending"
-    ],
-    [
-      "W⁺ W⁻ j",
-      "52.29 ± 0.59",
-      "open",
-      "pending",
-      "pending"
-    ]
-  ],
-  "updated": "20 Dec 2026, 17:26 UTC",
-  "pdf_sha256": "48968c248511996e3ef5a2141695999e29b03213b56bbff60e5212624a991da9",
-  "fo_count": 8,
+  "fo_state": "withdrawn",
+  "manifest": "5ad79b215a35cf26189a125b7be4eab3caa2033bbee3dee937932154582fda44",
+  "updated": "20 Dec 2026, 17:56 UTC",
+  "pdf_sha256": "a71e44fcae8feb7d4c5c34a2ff9e9abcb63381d8377deae688fd4b15cd3e7da6",
+  "fo_count": 0,
   "jets": 10,
   "ready": [
     [
       "W⁺ j",
-      "yes",
       "yes",
       "yes",
       "yes",
@@ -168,7 +128,6 @@
     ],
     [
       "Z j",
-      "yes",
       "yes",
       "yes",
       "yes",
@@ -185,12 +144,10 @@
       "—",
       "—",
       "—",
-      "—",
       "—"
     ],
     [
       "tt̄ j",
-      "yes",
       "—",
       "—",
       "—",
@@ -201,7 +158,6 @@
     ],
     [
       "W⁺ W⁻ j",
-      "yes",
       "—",
       "—",
       "—",
@@ -218,12 +174,10 @@
       "—",
       "—",
       "—",
-      "—",
       "—"
     ],
     [
       "W⁺ j j",
-      "—",
       "—",
       "—",
       "—",
@@ -240,12 +194,10 @@
       "—",
       "—",
       "—",
-      "—",
       "—"
     ],
     [
       "H j j",
-      "—",
       "—",
       "—",
       "—",
@@ -260,14 +212,6 @@
       "key": "wpj",
       "label": "W⁺ j",
       "rates": [
-        [
-          "Fixed order",
-          "5.0",
-          "27,598 ± 39",
-          "—",
-          "—",
-          "—"
-        ],
         [
           "MC@NLO",
           "5",
@@ -309,47 +253,15 @@
           "1.531"
         ]
       ],
-      "audit": {
-        "rows": [
-          [
-            "Repeat rate",
-            "−0.01",
-            "[−0.56, 0.54]",
-            "0.79",
-            "1.0000"
-          ],
-          [
-            "Repeat bin",
-            "0.44",
-            "[−1.96, 2.90]",
-            "3.47",
-            "1.0000"
-          ],
-          [
-            "Cut rate",
-            "−0.28",
-            "[−0.72, 0.16]",
-            "0.63",
-            "1.0000"
-          ],
-          [
-            "Cut bin",
-            "−1.06",
-            "[−2.94, 0.85]",
-            "2.72",
-            "1.0000"
-          ]
-        ],
-        "change": null
-      },
       "diagnosis": "Lowering the earlier generation threshold recovered a statistically resolved deficit in the 20–25 GeV bin in 4 of 4 prescriptions tested so far. Residual dependence must be checked at lower generator thresholds.",
+      "coverage": "7 of 18 planned full-event comparisons are available. Missing comparisons remain untested.",
       "tests": [
         [
           "conventional",
-          "2",
+          "4",
           "0",
           "0",
-          "2"
+          "4"
         ],
         [
           "internal",
@@ -385,14 +297,6 @@
       "key": "zj",
       "label": "Z j",
       "rates": [
-        [
-          "Fixed order",
-          "5.0",
-          "16,043 ± 60",
-          "—",
-          "—",
-          "—"
-        ],
         [
           "MC@NLO",
           "5",
@@ -434,43 +338,18 @@
           "2.277"
         ]
       ],
-      "audit": {
-        "rows": [
-          [
-            "Repeat rate",
-            "0.02",
-            "[−1.43, 1.49]",
-            "2.09",
-            "1.0000"
-          ],
-          [
-            "Repeat bin",
-            "−2.10",
-            "[−8.05, 4.15]",
-            "8.79",
-            "1.0000"
-          ],
-          [
-            "Cut rate",
-            "−0.09",
-            "[−1.21, 1.05]",
-            "1.61",
-            "1.0000"
-          ],
-          [
-            "Cut bin",
-            "2.82",
-            "[−2.30, 8.14]",
-            "7.38",
-            "1.0000"
-          ]
-        ],
-        "change": null
-      },
       "diagnosis": "Lowering the earlier generation threshold recovered a statistically resolved deficit in the 20–25 GeV bin in 4 of 4 prescriptions tested so far. Residual dependence must be checked at lower generator thresholds.",
+      "coverage": "3 of 18 planned full-event comparisons are available. Missing comparisons remain untested.",
       "tests": [
         [
           "internal",
+          "2",
+          "0",
+          "0",
+          "2"
+        ],
+        [
+          "outer",
           "2",
           "0",
           "0",
@@ -484,144 +363,73 @@
           "2"
         ]
       ]
-    },
-    {
-      "key": "ttj",
-      "label": "tt̄ j",
-      "rates": [
-        [
-          "Fixed order",
-          "5.0",
-          "555 ± 20",
-          "—",
-          "—",
-          "—"
-        ]
-      ],
-      "audit": {
-        "rows": [
-          [
-            "Repeat rate",
-            "4.48",
-            "[−8.99, 20.82]",
-            "20.45",
-            "1.0000"
-          ],
-          [
-            "Repeat bin",
-            "−4.59",
-            "[−52.72, 59.54]",
-            "77.20",
-            "1.0000"
-          ]
-        ],
-        "change": "−0.134"
-      },
-      "diagnosis": "Generation-cut checks are pending. The proposed 20 GeV analysis threshold has yet to be validated.",
-      "tests": []
-    },
-    {
-      "key": "wwj",
-      "label": "W⁺ W⁻ j",
-      "rates": [
-        [
-          "Fixed order",
-          "5.0",
-          "52.29 ± 0.59",
-          "—",
-          "—",
-          "—"
-        ]
-      ],
-      "audit": {
-        "rows": [
-          [
-            "Repeat rate",
-            "−1.87",
-            "[−6.03, 2.55]",
-            "6.21",
-            "1.0000"
-          ],
-          [
-            "Repeat bin",
-            "16.44",
-            "[−26.47, 61.57]",
-            "62.06",
-            "1.0000"
-          ]
-        ],
-        "change": "1.306"
-      },
-      "diagnosis": "Generation-cut checks are pending. The proposed 20 GeV analysis threshold has yet to be validated.",
-      "tests": []
     }
   ],
   "bins": [
     [
       "20–25",
-      "6,332 ± 39",
-      "6,015–6,617",
       "6,317 ± 214",
-      "−0.2"
+      "6,276 ± 145",
+      "6,286 ± 106",
+      "6,355 ± 80"
     ],
     [
       "25–30",
-      "4,468 ± 34",
-      "4,237–4,681",
       "4,879 ± 180",
-      "9.2"
+      "4,474 ± 121",
+      "4,442 ± 89",
+      "4,564 ± 69"
     ],
     [
       "30–35",
-      "3,345 ± 28",
-      "3,160–3,526",
       "3,198 ± 147",
-      "−4.4"
+      "3,428 ± 105",
+      "3,435 ± 79",
+      "3,301 ± 59"
     ],
     [
       "35–40",
-      "2,500 ± 30",
-      "2,363–2,633",
       "2,411 ± 127",
-      "−3.6"
+      "2,506 ± 91",
+      "2,636 ± 69",
+      "2,597 ± 53"
     ],
     [
       "40–45",
-      "1,968 ± 29",
-      "1,853–2,086",
       "1,892 ± 111",
-      "−3.9"
+      "2,072 ± 81",
+      "1,811 ± 57",
+      "2,009 ± 46"
     ],
     [
       "≥ 20",
-      "27,598 ± 39",
-      "26,011–29,185",
       "27,863 ± 426",
-      "1.0"
+      "27,929 ± 292",
+      "27,896 ± 211",
+      "28,034 ± 138"
     ],
     [
       "≥ 25",
-      "21,266 ± 35",
-      "19,997–22,568",
       "21,546 ± 370",
-      "1.3"
+      "21,653 ± 258",
+      "21,610 ± 188",
+      "21,679 ± 130"
     ],
     [
       "≥ 30",
-      "16,797 ± 28",
-      "15,759–17,887",
       "16,668 ± 325",
-      "−0.8"
+      "17,179 ± 231",
+      "17,168 ± 170",
+      "17,115 ± 120"
     ],
     [
       "≥ 45",
-      "8,984 ± 20",
-      "8,384–9,642",
       "9,167 ± 239",
-      "2.0"
+      "9,174 ± 170",
+      "9,285 ± 127",
+      "9,208 ± 94"
     ]
   ],
-  "differences": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"490\" height=\"142\" viewBox=\"0 0 490 142\"><rect width=\"490\" height=\"142\" fill=\"#f2f7f9\"/><text x=\"12\" y=\"15\" text-anchor=\"start\" fill=\"#24465a\" font-family=\"DejaVu Sans\" font-size=\"10.5\">Jet pₜ [GeV]</text><path d=\"M116.000 22 L116.000 132\" stroke=\"#d6e2e8\" stroke-width=\"1\"/><text x=\"116.0\" y=\"15\" text-anchor=\"middle\" fill=\"#24465a\" font-family=\"DejaVu Sans\" font-size=\"10.5\">−15%</text><path d=\"M203.000 22 L203.000 132\" stroke=\"#d6e2e8\" stroke-width=\"1\"/><text x=\"203.0\" y=\"15\" text-anchor=\"middle\" fill=\"#24465a\" font-family=\"DejaVu Sans\" font-size=\"10.5\">−7.5%</text><path d=\"M290.000 22 L290.000 132\" stroke=\"#6a8598\" stroke-width=\"1\"/><text x=\"290.0\" y=\"15\" text-anchor=\"middle\" fill=\"#24465a\" font-family=\"DejaVu Sans\" font-size=\"10.5\">0%</text><path d=\"M377.000 22 L377.000 132\" stroke=\"#d6e2e8\" stroke-width=\"1\"/><text x=\"377.0\" y=\"15\" text-anchor=\"middle\" fill=\"#24465a\" font-family=\"DejaVu Sans\" font-size=\"10.5\">7.5%</text><path d=\"M464.000 22 L464.000 132\" stroke=\"#d6e2e8\" stroke-width=\"1\"/><text x=\"464.0\" y=\"15\" text-anchor=\"middle\" fill=\"#24465a\" font-family=\"DejaVu Sans\" font-size=\"10.5\">15%</text><text x=\"12\" y=\"37\" text-anchor=\"start\" fill=\"#24465a\" font-family=\"DejaVu Sans\" font-size=\"10.5\">20–25</text><path d=\"M247.246 34 L327.070 34\" stroke=\"#007268\" stroke-width=\"2\"/><path d=\"M247.246 30 L247.246 38\" stroke=\"#007268\" stroke-width=\"1.3\"/><path d=\"M327.070 30 L327.070 38\" stroke=\"#007268\" stroke-width=\"1.3\"/><circle cx=\"287.158\" cy=\"34\" r=\"4.1\" fill=\"#00655b\" stroke=\"white\" stroke-width=\"1\"/><text x=\"12\" y=\"59\" text-anchor=\"start\" fill=\"#24465a\" font-family=\"DejaVu Sans\" font-size=\"10.5\">25–30</text><path d=\"M348.910 56 L444.213 56\" stroke=\"#007268\" stroke-width=\"2\"/><path d=\"M348.910 52 L348.910 60\" stroke=\"#007268\" stroke-width=\"1.3\"/><path d=\"M444.213 52 L444.213 60\" stroke=\"#007268\" stroke-width=\"1.3\"/><circle cx=\"396.562\" cy=\"56\" r=\"4.1\" fill=\"#00655b\" stroke=\"white\" stroke-width=\"1\"/><text x=\"12\" y=\"81\" text-anchor=\"start\" fill=\"#24465a\" font-family=\"DejaVu Sans\" font-size=\"10.5\">30–35</text><path d=\"M187.216 78 L290.725 78\" stroke=\"#007268\" stroke-width=\"2\"/><path d=\"M187.216 74 L187.216 82\" stroke=\"#007268\" stroke-width=\"1.3\"/><path d=\"M290.725 74 L290.725 82\" stroke=\"#007268\" stroke-width=\"1.3\"/><circle cx=\"238.971\" cy=\"78\" r=\"4.1\" fill=\"#00655b\" stroke=\"white\" stroke-width=\"1\"/><text x=\"12\" y=\"103\" text-anchor=\"start\" fill=\"#24465a\" font-family=\"DejaVu Sans\" font-size=\"10.5\">35–40</text><path d=\"M188.059 100 L309.350 100\" stroke=\"#007268\" stroke-width=\"2\"/><path d=\"M188.059 96 L188.059 104\" stroke=\"#007268\" stroke-width=\"1.3\"/><path d=\"M309.350 96 L309.350 104\" stroke=\"#007268\" stroke-width=\"1.3\"/><circle cx=\"248.704\" cy=\"100\" r=\"4.1\" fill=\"#00655b\" stroke=\"white\" stroke-width=\"1\"/><text x=\"12\" y=\"125\" text-anchor=\"start\" fill=\"#24465a\" font-family=\"DejaVu Sans\" font-size=\"10.5\">40–45</text><path d=\"M178.009 122 L312.400 122\" stroke=\"#007268\" stroke-width=\"2\"/><path d=\"M178.009 118 L178.009 126\" stroke=\"#007268\" stroke-width=\"1.3\"/><path d=\"M312.400 118 L312.400 126\" stroke=\"#007268\" stroke-width=\"1.3\"/><circle cx=\"245.205\" cy=\"122\" r=\"4.1\" fill=\"#00655b\" stroke=\"white\" stroke-width=\"1\"/></svg>",
   "migration": [
     [
       "Fail → pass",
@@ -654,35 +462,5 @@
   "selected_neg": "2,829",
   "cpu": "1,664",
   "effective": "4,163",
-  "wp_recoil": "−663 ± 44",
-  "checks": [
-    [
-      "Fiducial",
-      "−0.28",
-      "[−0.72, 0.16]",
-      "0.63",
-      "1.0000"
-    ],
-    [
-      "Jet 1, 20–25",
-      "−1.06",
-      "[−2.94, 0.85]",
-      "2.72",
-      "1.0000"
-    ],
-    [
-      "Jet 2, 35–40",
-      "1.47",
-      "[−0.24, 3.21]",
-      "2.45",
-      "1.0000"
-    ]
-  ],
-  "holdout": [
-    "−12.39",
-    "2.76",
-    "0.19",
-    "0.877"
-  ],
   "diagnosis": "Lowering the earlier generation threshold recovered a statistically resolved deficit in the 20–25 GeV bin in 4 of 4 prescriptions tested so far. Residual dependence must be checked at lower generator thresholds."
 }

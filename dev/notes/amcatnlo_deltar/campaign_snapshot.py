@@ -53,153 +53,50 @@ def measurement(r, v='pb', e='se_pb'):
     return pretty(r[v],n)+' ± '+pretty(r[e],n)
 
 
-def point(r):
-    return (pretty(r['delta_pct'],2),'['+pretty(r['local_lo_pct'],2)+', '+pretty(r['local_hi_pct'],2)+']',
-            pretty(r['local_mde80_pct'],2),pretty(r['p_holm'],4))
+def empty_fo(root,folder,meta,receipt):
+    """Require a quarantined release. Corrected results need a separate review."""
+    check(meta['fo_ready']==0 and receipt['sources']['fo']=={},'FO predictions quarantined')
+    for k,p in meta['processes'].items():
+        check(p['fo'] is None and 'fo' not in p['drawn'] and 'withheld' in p['pending'].get('fo','').lower(),k+' FO entry')
+        for suffix in ('display','thresholds'):
+            path=folder/'tables'/(k+'-'+suffix+'.csv')
+            if path.exists():
+                check(not any(r.get('method')=='fo' for r in table(path)),k+' FO table')
+    check(not list((folder/'tables').glob('*-fo-*.csv')) and
+          not list((folder/'hwu').glob('*-fo.HwU')),'Withdrawn FO download')
+    if root is None:return None
+    blob=(root/'manifest.json').read_bytes()
+    pin=sha256(blob).hexdigest()
+    check((root.parent/'fo-snapshot.sha256').read_text().strip()==pin,'FO snapshot changed')
+    m=json.loads(blob)
+    check(m['schema']==1 and m.get('policy')=='fo-corrected-1' and m['allow']==[] and m['processes']=={} and not m['files'],'Nonempty FO snapshot')
+    return pin
 
 
-def pinned(root,folder,sources,processes):
-    """Cross-check one release against its frozen integrations and comparison tables."""
-    def read(path):
-        return json.loads((root/path).read_bytes())
-    def digest(path):
-        return sha256((root/path).read_bytes()).hexdigest()
-    pin=(root.parent/'fo-snapshot.sha256').read_text().strip()
-    check(digest('manifest.json')==pin,'FO snapshot changed')
-    m=read('manifest.json')
-    check(m['schema']==1 and set(m['allow'])==set(m['processes'])==set(sources),'Wrong FO snapshot')
-    files=m['files']
-    for rel,expected in files.items():
-        check((root/rel).resolve().is_relative_to(root.resolve()) and digest(rel)==expected,rel)
-        if rel.startswith('diagnostics/') and rel.endswith('.csv'):
-            check(sha256((folder/'tables'/Path(rel).name).read_bytes()).hexdigest()==expected,rel+' mismatch')
-    rows=[]
-    fo_checks={}
-    for k,p in processes.items():
-        if k not in sources:continue
-        proof=m['processes'][k]
-        arms=proof['arms']
-        stem='combined/'+k+'/'
-        check(files[stem+'aggregate.json']==proof['aggregate']==sources[k] and
-              files[stem+'combine.json']==proof['combination'],k+' combined receipts')
-        if proof.get('kinematic'):
-            check(files['kinematic/'+k+'.json']==proof['kinematic'] and
-                  read('kinematic/'+k+'.json')['aggregate_sha']==sources[k],k+' support')
-        if proof['promoted']:
-            promotion=read(stem+'promotion.json')
-            check(stem+'promotion.json' in files and promotion['central']==sources[k] and
-                  promotion['primary']==arms and promotion['coefficients']==[.5,.5],k+' promotion')
-        check(k!='wpj' or (arms==['y','d'] and proof['promoted'] and promotion['control']==['z','m']),
-              'Review W+j promotion')
-        agg=read(stem+'aggregate.json')
-        combine=read(stem+'combine.json')
-        check(agg['seven']==[0,2,3,4,5,7,9] and len(arms)==len(set(arms))==len(agg['runs'])==2
-              and len(set(proof['seeds']))==2,k+' FO replicas')
-        replicas=[]
-        for i,arm in enumerate(arms):
-            sub=arm+'/'+k+'/'
-            check(files[sub+'aggregate.json']==proof['replicas'][arm]==combine[arm],k+' input')
-            check(sub+'source.json' in files and sub+'compiled.json' in files,k+' cards')
-            card=read(sub+'compiled.json')
-            check(card['fixed_order'] and not card['shower'] and not card['matching'] and
-                  card['plan']['seed']==proof['seeds'][i] and card['plan']['ptj']==proof['ptj'] and
-                  read(sub+'source.json')['mg7'].startswith('f561722ced'),k+' source')
-            replica=read(sub+'aggregate.json')
-            check(agg['runs'][i]['export']==k+'_'+arm and replica['runs']==[agg['runs'][i]],k+' run')
-            replicas.append(replica['fiducial'])
-        f=p['fo']
-        check(k not in JETS or f['inner']==proof['ptj']==5,k+' FO cut')
-        val,err=f['fiducial_pb'],f['fiducial_se_pb']
-        check(val==agg['fiducial']['value'][0] and err==agg['fiducial']['err'][0] and
-              math.isclose(val,sum(a['value'][0] for a in replicas)/2) and
-              math.isclose(err,math.hypot(*(a['err'][0] for a in replicas))/2),k+' pooled rate')
-        which='high_precision' if k=='wpj' else 'threshold'
-        windows=table(root/'diagnostics'/(k+'-fo-windows.csv'))
-        def status(family,target):
-            rs=[r for r in windows if r['family']==family and r['target']==target]
-            if not rs:return 'pending'
-            r,=rs
-            if float(r['p_holm'])<.05:return 'flagged'
-            return {'within':'within','inconclusive':'open','outside':'outside'}[r['local_goal']]
-        repeat='high_repeat_5' if k=='wpj' else 'repeat'
-        rows.append([p['label'],pretty(val,2)+' ± '+pretty(err,2),status(repeat,'fiducial'),
-                     *([status(which,t) for t in ('fiducial','kt'+str(k.count('j'))+'_20_25')] if k in JETS else ['—','—'])])
-        if k in JETS:
-            audit=[]
-            for family,label in [(repeat,'Repeat'),(which,'Cut')]:
-                for target,window in [('fiducial','rate'),('kt'+str(k.count('j'))+'_20_25','bin')]:
-                    for r in windows:
-                        if r['family']!=family or r['target']!=target:continue
-                        if any(not r[f] for f in ('delta_pct','local_lo_pct','local_hi_pct','local_mde80_pct','p_holm')):continue
-                        audit.append([label+' '+window,*point(r)])
-            change=None
-            rejection=root/'diagnostics'/(k+'-fo-rejected.csv')
-            if rejection.is_file():
-                scenarios=[r for r in table(rejection) if r['tag']=='combined' and r['quantity']=='fiducial']
-                if scenarios:
-                    trial,=scenarios
-                    check(math.isclose(float(trial['nominal_pb']),val),k+' rejected control')
-                    change=pretty(trial['shift_pb'],3)
-            fo_checks[k]=dict(rows=audit,change=change)
-    notes=[]
-    for k in ('ttj','wwj'):
-        if k not in sources:continue
-        msg=read('diagnostics/'+k+'.json')['text']
-        label=processes[k]['label']
-        if 'provisional' in msg:notes.append(label+' remains provisional pending a higher-statistics check.')
-        if 'rejected one high-fluctuation iteration' in msg:
-            check((root/'diagnostics'/(k+'-fo-rejected.csv')).exists(),k+' rejection')
-            notes.append(label+' has one rejected high-fluctuation iteration in the reference or controls.')
-    notes.append('Use accepted iterations only. The earlier printed scale summary could include rejected contributions.')
-    return pin,rows,' '.join(notes),fo_checks
-
-
-def controls(path, fiducial, first):
-    def record(suffix,family,target):
-        r,=[r for r in table(path/('wpj-fo-'+suffix+'.csv')) if r['process']=='wpj'
-             and r['family']==family and r['target']==target]
-        return r
+def matched_windows(folder,wp):
+    methods=('mc','df','rb','rho')
+    check(set(methods)<=set(wp['rows']),'Missing W+j matched example')
+    bulk=table(folder/'tables/wpj-display.csv')
+    near={(r['method'],int(float(r['low']))):r for r in bulk if r['id']==wp['generation']['primary_id']
+          and r['method'] in methods and 20<=float(r['low'])<45}
+    sums={(r['method'],int(float(r['threshold']))):r for r in table(folder/'tables/wpj-thresholds.csv')}
     result=[]
-    for label,target,ref in [('Fiducial','fiducial',fiducial),('Jet 1, 20–25','kt1_20_25',first),
-                             ('Jet 2, 35–40','kt2_35_40',None)]:
-        r=record('windows','high_precision',target)
-        if ref is not None:check(math.isclose(float(r['ref_pb']),ref,rel_tol=1e-10),'Stale reference')
-        check(r['local_goal']==r['family_goal']=='within' and float(r['p_holm'])>=.05 and
-              float(r['goal_pct'])==(2 if target=='fiducial' else 5),'Review pooled interpretation')
-        result.append((label,*point(r)))
-    target='kt2_35_40'
-    initial=record('initial-windows','threshold',target)
-    repeat=record('holdout','holdout',target)
-    final=record('final-primary','final_pair',target)
-    check(float(initial['p_holm'])<.05 and float(initial['delta_pct'])<0<float(repeat['delta_pct'])
-          and float(final['p'])>.05 and final['primary']=='True','Review follow-up')
-    return result,[pretty(r['delta_pct'],2) for r in (initial,repeat,final)]+[pretty(final['p'],3)]
-
-
-def difference_plot(points):
-    """Convert already checked same-bin values to a native vector graphic."""
-    extent=5*math.ceil(max(abs(x)+u for x,u in points)/5)
-    def X(x):
-        return 290+174*x/extent
-    out=['<svg xmlns="http://www.w3.org/2000/svg" width="490" height="142" viewBox="0 0 490 142">',
-         '<rect width="490" height="142" fill="#f2f7f9"/>']
-    def line(x,y,u,v,c,width):
-        out.append(f'<path d="M{x:.3f} {y} L{u:.3f} {v}" stroke="{c}" stroke-width="{width}"/>')
-    def label(x,y,content,anchor='start'):
-        out.append(f'<text x="{x}" y="{y}" text-anchor="{anchor}" fill="#24465a" font-family="DejaVu Sans" font-size="10.5">{content}</text>')
-    label(12,15,'Jet pₜ [GeV]')
-    for step in (-1,-.5,0,.5,1):
-        x=X(step*extent)
-        line(x,22,x,132,'#6a8598' if not step else '#d6e2e8',1)
-        label(x,15,f'{step*extent:g}%'.replace('-','−'),'middle')
-    for i,(v,e) in enumerate(points):
-        y=34+i*22
-        label(12,y+3,f'{20+i*5}–{25+i*5}')
-        line(X(v-e),y,X(v+e),y,'#007268',2)
-        for x in (X(v-e),X(v+e)):
-            line(x,y-4,x,y+4,'#007268',1.3)
-        out.append(f'<circle cx="{X(v):.3f}" cy="{y}" r="4.1" fill="#00655b" stroke="white" stroke-width="1"/>')
-    return ''.join(out)+'</svg>'
+    for low in range(20,45,5):
+        bins=[near[m,low] for m in methods]
+        for b in bins:
+            check(float(b['high'])==low+5 and math.isclose(float(b['central'])*5,float(b['pb'])),'Bin width')
+        result.append([f'{low}–{low+5}',*[measurement(b) for b in bins]])
+    for t in (20,25,30,45):
+        entries=[]
+        for m in methods:
+            b=sums[m,t]
+            expected=float(sums[m,45]['fiducial_pb'])+sum(float(near[m,i]['pb']) for i in range(t,45,5))
+            check(math.isclose(expected,float(b['fiducial_pb']),rel_tol=1e-9),'Threshold closure')
+            if t==20:
+                check(math.isclose(expected,wp['rows'][m]['fiducial_pb'],rel_tol=1e-9),'Fiducial sum')
+            entries.append(measurement(b,'fiducial_pb','fiducial_se_pb'))
+        result.append([f'≥ {t}',*entries])
+    return result
 
 
 def merged_results(folder,meta):
@@ -258,14 +155,27 @@ def merged_results(folder,meta):
     return dict(rows=rows,receipts=receipts,ordinary='mc' in views,joint='rho' in views)
 
 
+def synopsis(g):
+    # Keep the historic comparison separate from the current precision tests.
+    text=g['diagnosis']
+    prefix=re.split(r' (?=\d+ of \d+ planned full-event comparisons)',text,maxsplit=1)[0]
+    check(len(prefix)<300,'Inspect revised generation diagnosis')
+    return prefix
+
+
+def coverage(g):
+    if 'planned' not in g:return ''
+    n,total=g['available'],g['planned']
+    check(0<=n<=total and n+len(g['pending_comparisons'])==total,'Incomplete plan')
+    return f'{n} of {total} planned full-event comparisons are available. Missing comparisons remain untested.'
+
+
 def snapshot(folder,fo_checks,cache):
     rev,meta=release(folder)
     receipt=json.loads((cache/(rev+'.json')).read_bytes())
     check(receipt['release']==rev,'Wrong release receipt')
-    fo_sources=receipt['sources']['fo']
+    pin=empty_fo(fo_checks,folder,meta,receipt)
     processes=meta['processes']
-    check(set(fo_sources)=={k for k,p in processes.items() if p['fo']},'FO provenance')
-    pin,fo_rows,fo_warning,checks_by_key=pinned(fo_checks,folder,fo_sources,processes)
     check(set(processes)==OTHER|set(JETS),'Process set')
     for k in OTHER:
         p=processes[k]
@@ -287,13 +197,10 @@ def snapshot(folder,fo_checks,cache):
 
         jet_count+=len(rows)
         check(set(rows)<=set(TAGS) and not p['aliases'],'Wrong prediction for '+k)
-        ready.append([p['label']]+['yes' if value else '—' for value in [p.get('fo'),*[rows.get(m) for m in TAGS]]])
-        if not rows and not p.get('fo'):
+        ready.append([p['label']]+['yes' if value else '—' for value in [rows.get(m) for m in TAGS]])
+        if not rows:
             continue
         items=[]
-        if p.get('fo'):
-            f=p['fo']
-            items.append(['Fixed order',str(f['inner']),measurement(f,'fiducial_pb','fiducial_se_pb'),'—','—','—'])
         for name,m in zip(NAMES,TAGS):
             if m not in rows:
                 continue
@@ -316,75 +223,39 @@ def snapshot(folder,fo_checks,cache):
             if not tests:continue
             evidence.append([kind,str(len(tests))]+[str(sum(r['status']==s for r in tests))
                             for s in ('sensitive','stable','inconclusive')])
-        details.append(dict(key=k,label=p['label'],rates=items,audit=checks_by_key.get(k),diagnosis=p['generation']['diagnosis'],tests=evidence))
-    check(meta['unique']==72+jet_count and sum(bool(p['fo']) for p in processes.values())==meta['fo_ready'],'Coverage mismatch')
+        details.append(dict(key=k,label=p['label'],rates=items,diagnosis=synopsis(p['generation']),coverage=coverage(p['generation']),tests=evidence))
+    check(meta['unique']==72+jet_count,'Coverage mismatch')
     wp=processes['wpj']
-    fo=wp['fo']
     mc=wp['rows']['mc']
-    check(fo['inner']==5,'W+j FO generation selection')
-    bulk=table(folder/'tables/wpj-display.csv')
-    near={ (r['method'],int(float(r['low']))): r for r in bulk if r['id']==wp['generation']['primary_id'] and
-           r['method'] in ('fo','mc') and float(r['low'])<45 }
-    sums={(r['method'],int(float(r['threshold']))):r for r in table(folder/'tables/wpj-thresholds.csv')}
-    bins=[]
-    differences=[]
-    for low in range(20,45,5):
-        f,r=[near[m,low] for m in ('fo','mc')]
-        for b in (f,r):
-            check(float(b['high'])==low+5 and math.isclose(float(b['central'])*5,float(b['pb'])),'Bin width')
-        x,y=float(r['pb']),float(f['pb'])
-        sx,sy=float(r['se_pb']),float(f['se_pb'])
-        check(abs(y)>2*sy>0 and f['support'] in {'NLO','LO','edge'} and
-              math.isfinite(float(f['minimum_neff'])) and float(f['minimum_neff'])>=20,'Unresolved FO denominator')
-        differences.append((100*(x/y-1),100*math.hypot(sx/y,x*sy/y**2)))
-        bins.append([f'{low}–{low+5}',measurement(f),pretty(5*float(f['scale_low']))+'–'+pretty(5*float(f['scale_high'])),
-                     measurement(r),pretty(100*(float(r['pb'])/float(f['pb'])-1),1)])
-    for t in (20,25,30,45):
-        f,r=[sums[m,t] for m in ('fo','mc')]
-        for m,b in [('fo',f),('mc',r)]:
-            expected=float(sums[m,45]['fiducial_pb'])+sum(float(near[m,i]['pb']) for i in range(t,45,5))
-            check(math.isclose(expected,float(b['fiducial_pb']),rel_tol=1e-9),'Threshold closure')
-        check(abs(float(f['fiducial_pb']))>2*float(f['fiducial_se_pb'])>0,'Unresolved cumulative denominator')
-        bins.append([f'≥ {t}',measurement(f,'fiducial_pb','fiducial_se_pb'),
-                     pretty(f['scale_low_pb'])+'–'+pretty(f['scale_high_pb']),measurement(r,'fiducial_pb','fiducial_se_pb'),
-                     pretty(100*(float(r['fiducial_pb'])/float(f['fiducial_pb'])-1),1)])
+    bins=matched_windows(folder,wp)
     moves=[r for r in table(folder/'studies/generation/wpj-migration.csv') if r['sample']=='g5:mc'
            and r['cls']=='all' and r['study']=='threshold' and float(r['threshold'])==20]
     check(len(moves)==4 and sum(int(r['count']) for r in moves)==mc['all_events'],'Migration closure')
     check(math.isclose(sum(float(r['pb']) for r in moves if r['direction'] in ('in','pass')),mc['fiducial_pb']),'Migration rate')
     labels={'in':'Fail → pass','out':'Pass → fail','pass':'Pass → pass','fail':'Fail → fail'}
     migration=[[labels[r['direction']],pretty(r['count']),pretty(r['negative']),measurement(r)] for r in moves]
-    tests,holdout=controls(fo_checks/"diagnostics",fo['fiducial_pb'],float(near['fo',20]['pb']))
-    signed=next(r for r in bulk if r['method']=='fo' and r['id']=='wpj-01-1' and float(r['low'])==20)
-    check(float(signed['high'])==22,'Recheck W pT bin')
-    higgs=None
-    if 'h' in fo_sources:
-        h=next(r for r in table(folder/'tables/h-display.csv') if r['method']=='fo' and r['id']=='h-01-1' and float(r['low'])==0)
-        check(float(h['high'])==2 and h['support']=='edge' and float(h['pb'])<0 and
-              math.isclose(float(h['pb']),2*float(h['central'])),'Review H recoil boundary')
-        higgs=pretty(h['pb'],2)+' ± '+pretty(h['se_pb'],2)
     filters=[]
+    internal=[]
     for key in ('wpj','zj'):
         p=processes[key]
         for r in p['generation']['rates']:
-            if r['kind']=='filter' and r['window'] in ('>=20','[20,25)'):
-                check(r['ref']=='g5' and r['method']=='rho','Review filter definition')
-                filters.append([p['label'],r['window'].replace('>=','≥'),pretty(r['relative_pct'],2),
+            if r['kind'] in ('internal','filter') and r['window'] in ('>=20','[20,25)'):
+                check(r['ref']==('g5' if r['kind']=='filter' else 'c3h10') and r['method']=='rho','Review filter definition')
+                (filters if r['kind']=='filter' else internal).append([p['label'],r['window'].replace('>=','≥'),pretty(r['relative_pct'],2),
                                 '['+pretty(r['lo_pct'],2)+', '+pretty(r['hi_pct'],2)+']',r['status']])
-    check(len(filters)==4,'Review W+j and Zj controls')
-    return dict(fo_warning=fo_warning,filters=filters,revision=rev,merged=merged_results(folder,meta),fo_sources=fo_sources,h_recoil=higgs,
-                manifest=pin,fo_rows=fo_rows,updated=datetime.fromtimestamp(meta['updated'],timezone.utc).strftime('%d %b %Y, %H:%M UTC'),
-                pdf_sha256=meta['pdf_hash'],fo_count=meta['fo_ready'],jets=jet_count,ready=ready,details=details,
-                bins=bins,differences=difference_plot(differences),migration=migration,events=pretty(mc['all_events']),negative=pretty(mc['all_neg']),
+    check(len(filters)==len(internal)==4,'Review W+j and Zj controls')
+    return dict(internal=internal,filters=filters,revision=rev,merged=merged_results(folder,meta),
+                fo_state='withdrawn',manifest=pin,updated=datetime.fromtimestamp(meta['updated'],timezone.utc).strftime('%d %b %Y, %H:%M UTC'),
+                pdf_sha256=meta['pdf_hash'],fo_count=0,jets=jet_count,ready=ready,details=details,
+                bins=bins,migration=migration,events=pretty(mc['all_events']),negative=pretty(mc['all_neg']),
                 selected=pretty(mc['selected']),selected_neg=pretty(mc['selected_neg']),cpu=pretty(mc['cpu_s']),
-                effective=pretty(mc['effective']),wp_recoil=measurement(signed),checks=tests,holdout=holdout,
-                diagnosis=wp['generation']['diagnosis'])
+                effective=pretty(mc['effective']),diagnosis=synopsis(wp['generation']))
 
 
 def main():
     cli=argparse.ArgumentParser(description=__doc__)
     cli.add_argument('stage',type=Path)
-    cli.add_argument('--fo-snapshot',type=Path,required=True,help='Frozen FO records with adjacent fo-snapshot.sha256')
+    cli.add_argument('--fo-snapshot',type=Path,help='Empty FO manifest directory with adjacent fo-snapshot.sha256')
     cli.add_argument('--cache',type=Path,help='Private release receipts, defaults to sibling cache')
     cli.add_argument('--check',action='store_true')
     a=cli.parse_args()

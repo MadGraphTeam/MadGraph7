@@ -34,14 +34,16 @@
 #show table.cell.where(y:0):set text(fill:white,weight:"bold")
 
 #label[01  /  REPLACEMENT STUDY]
-= Jet thresholds, Δρ and fixed-order NLO <buffered>
-#lead[The original generation cut excluded configurations below 30 GeV that could enter the jet selection after showering. The new study measures this effect within each prescription before comparing prescriptions.]
+= Jet thresholds and Δρ after showering <buffered>
+#lead[The earlier 30 GeV generation cut excluded direct Born support in the 20–25 GeV analysis bin. We compare 5 and 30 GeV within each tested prescription, keeping the showered jet definition fixed.]
 
 #sub[What has been measured]
-#boxnote[*#d.fo_count of 21* unmerged fixed-order predictions and *#d.jets of 63* distinct matched jet samples are in this snapshot. The twelve processes without required light Born jets retain 72 matched samples. Δρ reuses their Δr best events exactly.]
+#boxnote(warn:true)[*Fixed-order results withdrawn.* A sampling defect in MINT affects the eight previously published calculations. No fixed-order prediction or comparison is approved here. #link(<coverage>)[See the diagnostic and correction.]]
 
-#tab(("Process","FO NLO","MC@NLO","Δ","Δ fold","Δr","Δr fold","Δr best","Δρ"),d.ready,
-  (1.3fr,1fr,1.15fr,.6fr,.9fr,.65fr,.95fr,1fr,.6fr))
+#boxnote[*#d.jets of 63* distinct matched jet samples are in this snapshot. The twelve processes without required light Born jets retain 72 matched samples. Δρ reuses their Δr best events exactly.]
+
+#tab(("Process","MC@NLO","Δ","Δ fold","Δr","Δr fold","Δr best","Δρ"),d.ready,
+  (1.3fr,1.15fr,.6fr,.9fr,.65fr,.95fr,1fr,.6fr))
 #small[“yes” indicates an available calculation. A dash means there is no verified result here. Availability alone says nothing about cut independence. The programme calls for 54 replacements and nine distinct Δρ predictions.]
 
 #sub[What the W⁺j control can establish]
@@ -49,7 +51,7 @@
 
 #boxnote(warn:true)[*Validation target.* The primary measurement starts at 20 GeV. Read the individual checks for the leading or second jet before interpreting its first bin. The intervals below 20 GeV are exploratory.]
 
-#small[#link(<record-measure>)[Signed records]  ·  #link(<fo-rule>)[Fixed order]  ·  #link(<wpj-case>)[W⁺j results]  ·  #link(<cut-status>)[Precision]  ·  #link(<cut-code>)[Code]  ·  #link(<merged-proof>)[FxFx]  ·  #link(<coverage>)[Rates]]
+#small[#link(<record-measure>)[Signed records]  ·  #link(<fo-rule>)[Fixed order]  ·  #link(<wpj-case>)[W⁺j results]  ·  #link(<cut-status>)[Precision]  ·  #link(<cut-code>)[Code]  ·  #link(<merged-proof>)[FxFx]  ·  #link(<coverage>)[MINT]]
 
 #pagebreak()
 #sect("02",[Where the two cuts act]) <record-measure>
@@ -77,7 +79,7 @@ The hard measurement precedes unweighting and mass reassignment. A failing real 
 #small[The partition uses the existing Δr best emission law. It implements a second measurement on combined records. It does not replace the competing radiation kernel.]
 
 #pagebreak()
-#sect("03",[What fixed order measures]) <fo-rule>
+#sect("03",[Fixed-order measurement rules]) <fo-rule>
 #lead[MadGraph7 integrates the NLO QCD coefficient in its fixed-order driver. Matching and showering are off. A signed sum over hard matched events would answer a different question.]
 
 #sub[Phase space and subtraction]
@@ -98,20 +100,20 @@ Group Born, virtual, real, integrated and local subtraction terms by integration
   ("Hard-record signs","No fixed-order event fraction exists.")),
   (1fr,2.16fr))
 
-#boxnote[At fixed order W⁺ recoil in 20–22 GeV integrates to *#d.wp_recoil pb*. #if d.h_recoil!=none [Higgs recoil in 0–2 GeV gives *#d.h_recoil pb*.] Signed ratios at these boundaries are descriptive. Require $abs(D) > 2 sigma_D$ and for fixed order also positive variance, supported bins and minimum effective occupancy ≥ 20.]
+#boxnote(warn:true)[These rules describe the intended calculation. The withdrawn estimates cannot support a comparison of rates, recoil bins, normalized shapes or scale envelopes. Near a fiducial boundary a signed coefficient can be negative even when the calculation is valid.]
 
 #pagebreak()
 #sect("04",[W⁺j at the common jet threshold]) <wpj-case>
-#lead[Both calculations use a 5 GeV generation cut. The observable is the leading inclusive $k_T$ jet at radius 0.7. The cross sections are signed integrals in pb.]
+#lead[These four matched samples use a 5 GeV internal generation cut. Δρ also selects the combined hard records at 10 GeV. The measurement uses the leading inclusive $k_T$ jet at radius 0.7 after the shower.]
 
-#tab(("Jet pₜ [GeV]","Fixed-order NLO","Scale range","MC@NLO","Shift [%]"),
- d.bins,(1fr,1.33fr,1.37fr,1.28fr,.75fr))
-#small[The first five rows give half-open bins. The last four give overlapping cumulative selections. The shift in percent is 100 × (MC\@NLO / fixed order − 1). The ± values are statistical standard errors. The scale range belongs to fixed order.]
+#tab(("Jet pₜ [GeV]","MC@NLO","Δ folded","Δr best","Δρ"),
+ d.bins,(1fr,1fr,1fr,1fr,1fr))
+#small[Signed cross sections in pb with one statistical standard error. The first five rows are half-open bins. The last four are overlapping cumulative selections. All entries come from the matched samples.]
 
-#sub[MC\@NLO relative to fixed order]
-#image(bytes(d.differences),format:"svg",width:100%,alt:"Five leading-jet bins. Differences change sign across the threshold region.")
-#small[Bars combine independent statistical errors by first-order propagation of the ratio. They omit scale variation. The finite bins are correlated and the 20–25 GeV bin touches the selection edge.]
+#sub[Two distinct threshold tests]
+For the historical comparison, hold the prescription and $k_T$ jet definition fixed. The earlier 30 GeV generation cut forbids a direct Born contribution to the 20–25 GeV bin. Radiation and shower migration can still populate it. The 30–35 GeV bin already admits Born configurations with the earlier cut. It can nevertheless lose events that would migrate up from below 30 GeV. In W⁺j and Zj the 5 GeV samples give higher signed rates in both bins for all four tested prescriptions, with Holm-adjusted $p < 0.05$. Neither test determines whether lowering the new 5 GeV cut further would matter.
 
+#sub[Counting after selection]
 MC\@NLO writes #d.negative negatives among #d.events records. After the selection #d.selected_neg of #d.selected remain negative. For absolute integral $J$ and written count $N$, the signed yield is $J (N_"sel"-2 N_"neg,sel")/N$. The selected count never replaces $N$ in this denominator.
 
 The sample costs #d.cpu CPU seconds through showering. Its effective selected count is #d.effective, computed as $(N_"sel"-2N_"neg,sel")^2/N_"sel"$. Compare Δρ with buffered Δr best at the same selection, including the cost of rejected events.
@@ -120,17 +122,11 @@ The sample costs #d.cpu CPU seconds through showering. Its effective selected co
 #sect("05",[Precision at the first physical bins]) <cut-status>
 #lead[An inclusive comparison can hide opposite shifts in adjacent bins. A small negative fraction can also coexist with lost signed yield.]
 
-#sub[Independent W⁺j fixed-order control]
-#if d.checks.len()>0 [
-  Compare the average of two high-statistics integrations at 4 GeV with two at 5 GeV. The measurement stays fixed. The second jet receives only real-emission contributions.
+#sub[Internal threshold of Δρ]
+Compare an internal generation cut of 5 GeV with 3 GeV at the same outer measurement of 10 GeV. Both use the same 20 GeV analysis cut.
 
-  #tab(("Measurement","Shift [%]","95% interval [%]","MDE [%]","Holm p"),d.checks,(1.26fr,.85fr,1.42fr,.74fr,.72fr))
-  #small[Relative shift of the 4 GeV result from the 5 GeV reference. Pointwise Fieller limits and minimum detectable effect at 80% power. The last column adjusts for multiple tests.]
-
-  These pooled intervals fit the ±2% rate and ±5% bin targets, as do the simultaneous intervals. The initial jet 2 shift of #d.holdout.at(0)% reversed to +#d.holdout.at(1)% on fresh inputs. The final independent check gave #d.holdout.at(2)% (two-sided p = #d.holdout.at(3)). The pooled result includes both follow-ups.
-] else [
-  No independent fixed-order cut study accompanies this snapshot. The control compares a new 4 GeV integration with two 5 GeV integrations.
-]
+#tab(("Process","Window [GeV]","Shift [%]","95% limits [%]","Decision"),d.internal,(.8fr,1.07fr,.79fr,1.38fr,1.15fr))
+#small[Percent shifts use the 3 GeV result as the denominator. An inconclusive interval permits effects outside the target precision. It cannot establish cut independence.]
 
 #sub[Matched controls with the measurement held fixed]
 #tab(("Question","Vary [GeV]","Keep fixed"),
@@ -141,7 +137,7 @@ The sample costs #d.cpu CPU seconds through showering. Its effective selected co
  (1.25fr,1fr,1.45fr))
 #small[These are planned contrasts. Compare Δρ separately with unfiltered Δr best at 5 and 10 GeV. Check sample 5 for signed events entering the fiducial selection.]
 
-#boxnote(warn:true)[A failure to reject equality leaves the possible effect size open. For the matched rate tests require a pointwise 95% interval inside ±1% for cumulative thresholds or ±3% for bins, together with no Holm flag. The independent fixed-order tests above use their own targets.]
+#boxnote(warn:true)[A failure to reject equality leaves the possible effect size open. For the matched rate tests require a pointwise 95% interval inside ±1% for cumulative thresholds or ±3% for bins, together with no Holm flag.]
 
 #pagebreak()
 #sect("06",[Run cards and the separate FxFx study]) <cut-code>
@@ -187,18 +183,19 @@ Joint mode uses absolute thresholds with the three gaps off. Its outer test pres
  ("dac2d81c94","Resolve optional positive gaps into both native cuts."),
  ("d1d1dced22","Retain original FxFx history decisions for the partition."),
  ("932e6c4c66","Handle ordered positive-over-zero Δ table intervals."),
- ("84c6488fe6","Align printed fixed-order scale and PDF sums with accepted iterations.")),
+ ("84c6488fe6","Align printed fixed-order scale and PDF sums with accepted iterations."),
+ ("0dab4e7121","Visit the first MINT cell on every stratified sweep.")),
  (1fr,3.65fr))
 
 The 19 tracked unmerged inputs match `0604cb9da1`. Its mode-3 grid proxy handles isolated table zeros. Physical mode 3 bypasses that proxy. Later source revisions do not imply that older runs used the new code.
 
 For ordinary Δ, the revised driver assigns unit survival to a formerly fatal ordered interval with zero denominator and numerator above zero and at most one. A direct call without context still fails. Positive denominators and zero over zero are unchanged. The logged probability range fixes the line weights. It cannot bound a regenerated grid or cross section.
 
-#sub[Fixed-order provenance]
-Archived exports use `f561722ced`, the applicable helicity fix and a measurement observer. Use accepted iterations for all variations. With fixed point counts, the later print fix restores previous scale and PDF sums on rejection. It leaves adaptive doubling and other integrator clients unchanged.
+#sub[Two separate fixed-order corrections]
+The print fix restores previous scale and PDF sums on rejection for fixed point counts. It leaves adaptive doubling and other integrator clients unchanged. Correcting those summaries cannot recover an omitted sampling cell. See the #link(<coverage>)[MINT diagnostic] for the separate change to the point sequence.
 
 #sub[Reading and updating the tables]
-`campaign_snapshot.py` verifies the release, frozen integrations and shared samples. It checks the W⁺j cumulative sums against finite-bin integrals before writing the companion JSON.
+`campaign_snapshot.py` checks that fixed-order inputs are absent, verifies the release and shared samples and tests the matched W⁺j cumulative sums against finite bins.
 
 #boxnote(warn:true)[*Scope of the earlier survey.* The six-method survey of 19 December and its numerical figures document the earlier setup. In particular the nine hard light-jet processes in that study cannot establish the present low-jet predictions. Only the dated tables in this update describe the replacement samples.]
 
@@ -228,33 +225,31 @@ An outgoing quark can cluster with the W⁺ and escape a QCD jet requirement. A 
 #small[The three scales reuse hard events. Use their paired moments for contrasts. The alternative weak-jet veto is a separate control. No fixed-order sum over multiplicities is defined.]
 
 #pagebreak()
-#sect("09",[Fixed-order rates and precision]) <coverage>
-#lead[Independent integrations test numerical reproducibility. Only a comparison with the technical cut changed tests sensitivity to that cut.]
+#sect("09",[Why fixed-order results were withdrawn]) <coverage>
+#lead[All eight fixed-order results in the previous release are withdrawn. This includes the high-statistics W⁺j reference and its independent generation-cut checks.]
 
-#tab(("Process","Rate [pb]","Repeat","Cut, rate","Cut, first bin"),d.fo_rows.slice(0,calc.min(d.fo_count,8)),
-  (1fr,1.7fr,.8fr,.92fr,1.06fr))
-#small[The rate uses two independent integrations. Repeat compares their fiducial rates. Cut compares 4 to 5 GeV for the rate and the required jet’s 20–25 GeV bin. A dash means no light Born jet is required. Pending means there is no such comparison here.]
+#sub[The first cell was skipped]
+MINT divides the integration domain into cells. In stratified sampling the driver should visit each cell once per sweep. When the cell counter reaches the end, `nextlexi` resets it to the first cell. The old `get_ran` advanced it a second time. The next sweep therefore started at cell 2.
 
-#sub[Reading the decisions]
-“Within” requires a pointwise 95% interval within the stated tolerance and no Holm flag. “Open” means inconclusive. A flagged difference warrants inspection even if small. Consult the simultaneous limits before making a statement across a family of windows.
+#tab(("Illustrative three-cell cycle","First sweep","Following draws"),
+  (("Required order","1, 2, 3","1, 2, 3, 1, 2, 3"),
+   ("Earlier order","1, 2, 3","2, 3, 2, 3, 2, 3")),
+  (1.48fr,1fr,1.47fr))
+#small[The sequence illustrates the counter between resets. Actual cycle lengths depend on the integration dimension and the point budget.]
 
-#boxnote(warn:true)[#d.fo_warning]
+#sub[Why replicas do not resolve this]
+A fresh seed changes the random point inside a cell. It cannot restore visits omitted by the shared counter logic. Agreement of replicas, small statistical errors or containment of a cut variation within a target interval therefore cannot exclude bias. The size and sign of the effect depend on the integrand.
 
-#sub[Where the coefficient ends]
-The W⁺j real contribution covers 102 of the 114 ordered flavour channels in the adjacent W⁺jj tree process. Inclusive H covers 21 of the 31 Hj tree channels. Omitted finite channels affect both matched and fixed-order comparisons. Their relative importance depends on the observable. Adding the next multiplicity would double count common channels.
+#boxnote(warn:true)[Do not use the earlier fixed-order rates, absolute or normalized histograms, scale envelopes, ratio denominators or cut-control verdicts. The matched predictions on these pages are separate calculations. They cannot substitute for a fixed-order result.]
 
-#small[The fixed-order manifest starts with #raw(d.manifest.slice(0,16))… (SHA-256). The archived W⁺j production average uses replicas y and d. The 4 GeV check uses z and m.]
+#sub[Scope of the matched audit]
+The stratified sampler can affect the proposal trained at matched stage 0. The physical stage 1 integration uses ordinary sampling. The archive audit checked the grid transfers through stage 2, positive cell widths and sector probabilities, and event allocation in 6,402 channels across 126 original samples and 17 new samples or controls. A different training sequence can still change proposal efficiency, statistical precision and unweighting bound violations.
 
-#let more = if d.fo_count>8 {1} else {0}
-#if more==1 [
-  #pagebreak()
-  #sect("10",[Additional fixed-order results])
-  #tab(("Process","Rate [pb]","Repeat","Cut, rate","Cut, first bin"),d.fo_rows.slice(8),
-    (1fr,1.7fr,.8fr,.92fr,1.06fr))
-  #small[The selection and precision criteria are the same as on the preceding page. For two light Born jets the first bin refers to the second jet. An open test is inconclusive.]
-]
+#sub[Requirements for a replacement]
+Revision `0dab4e7121` advances the counter once per point. Check cell order and visit counts across repeated sweeps, verify the compiled source and integration inputs, then assess fresh integrations and their independent controls. Approval requires a new numerical record. An updated executable alone cannot validate earlier points.
+
 #pagebreak()
-#sect(str(10+more),[Migration and residual dependence])
+#sect("10",[Migration and residual dependence])
 #lead[The W⁺j MC\@NLO migration table follows each signed event from the written file through the shower. Passing means that the leading jet reaches 20 GeV.]
 
 #tab(("Written → showered","Events","Negative","Signed rate [pb]"),d.migration,(1.35fr,1fr,1fr,1.3fr))
@@ -271,22 +266,15 @@ The file sign fraction includes events that never enter the analysis. A lower fi
 
 #for (i,row) in d.details.enumerate() [
   #pagebreak()
-  #sect(str(11+i+more),[ #row.label  /  Available predictions ])
+  #sect(str(11+i),[ #row.label  /  Available predictions ])
   #lead[#row.diagnosis]
 
   #sub[Common fiducial cross sections]
   #tab(("Method","Cuts [GeV]","Rate [pb]","File − [%]","Sel. − [%]","s / eff."),row.rates,(1.05fr,.9fr,1.47fr,.9fr,.9fr,.78fr))
-  #small[The single cut is the technical generation threshold. A pair gives internal → outer. Negative percentages use the written file and selected events respectively. Cost includes integration, hard generation and shower. Fixed-order subtraction terms have no event-count statistic.]
+  #small[The single cut is the technical generation threshold. A pair gives internal → outer. Negative percentages use the written file and selected events respectively. Cost includes integration, hard generation and shower.]
 
-  #if row.audit!=none and row.audit.rows.len()>0 and row.rates.len()<=3 [
-    #sub[Independent fixed-order checks]
-    #tab(("Comparison","Shift [%]","95% limits [%]","MDE [%]","Holm p"),row.audit.rows,(1.11fr,.85fr,1.52fr,.77fr,.79fr))
-    #small[Repeat compares the independent integrations. Cut compares 4 with 5 GeV. The rate starts at 20 GeV. The bin extends from 20 to 25 GeV. The intervals are pointwise and MDE gives 80% detection power.]
-    #if row.audit.change!=none [
-      #boxnote(warn:true)[Restoring the rejected contribution along the same integration trajectory would shift the pooled fiducial rate by #row.audit.change pb. This diagnostic reuses the same points. The nominal result includes accepted iterations only.]
-    ]
-  ]
   #sub[Matched checks at 20 GeV]
+  #small[#row.coverage]
   #if row.tests.len()==0 [
     No independent matched checks of the current generation thresholds are available in this snapshot.
   ] else [
