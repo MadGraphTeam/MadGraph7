@@ -1290,7 +1290,9 @@ c Use the coordinates of the active map, including the resonance frame.
       if (mcatnlo_delta_mod) then
 ! Mode 3 needs the undamped R and M. Its common matching Sudakov
 ! is supplied by competition on the explicit first-emission sites.
-         if (deltar_mode.ne.3.or.imode.eq.0) call compute_delta(p,probne)
+! The legacy table is an adaptation proxy only for mode 3, MINT0.
+         if (deltar_mode.ne.3.or.imode.eq.0) call compute_delta(p,
+     $        probne,deltar_mode.eq.3.and.imode.eq.0)
       else
 !     Compute the artificial P_b from THIS history's kinematics, once.
 !     It also returns to the driver for its G terms and real H/S split;

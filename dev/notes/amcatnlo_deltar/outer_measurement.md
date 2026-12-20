@@ -92,3 +92,21 @@ separate question.
   representations of both cuts, algorithm, radius and eta limit.
   Changing a selected envelope requires reintegration. Inclusive
   annotations at fixed internal cut leave IDE 18 unchanged.
+
+## Legacy table in adaptation
+
+Mode 3 uses the tabulated Δ factor as an importance-sampling
+proxy during MINT stage 0. The physical integration and the event
+generator already skip that lookup. A finite-statistics table can
+contain an isolated positive entry followed by an all-zero rectangle
+even at correctly ordered scales. In this case the proxy uses a unit
+factor for that interval alone when the numerator lies in (0, 1]
+and the denominator is zero. Each occurrence prints
+`DELTA_GRID_ZERO_DEN` with the leg, flavour, dipole type, scales,
+mass and numerator. The zero-over-zero convention remains zero.
+Ordinary Δ keeps the strict check in all stages.
+
+The unit factor is a bounded choice for training a grid. It does not
+reconstruct a physical Sudakov probability. Comparing runs on newly
+adapted grids still requires checking efficiency, clipping, grid
+dependence and the distribution of the accepted records.

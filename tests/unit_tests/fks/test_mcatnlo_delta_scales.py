@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import math
+import re
 import shutil
 import subprocess
 import sys
@@ -97,6 +98,20 @@ class TestMCatNLODeltaMatching(unittest.TestCase):
                          'gl_safe', 'get_parton_id',
                          'setSudType'),
                         external_functions=(('double precision', 'pysudakov_safe'),)))
+        # Exercise the actual mode/stage gate without the matrix element.
+        source = (TEMPLATE / 'fks_singular.f').read_text()
+        gate, = re.findall(r'^      +if .*call compute_delta\(.*(?:\n     [^ 0\n].*)*',
+                           source, re.MULTILINE | re.IGNORECASE)
+        with (work / 'delta_matching.f').open('a') as out:
+            out.write(f"""
+      subroutine test_delta_dispatch(p,probne,deltar_mode,imode)
+      use mc_counterterms, only: compute_delta
+      implicit none
+      integer deltar_mode,imode
+      double precision p(0:3,5),probne
+{gate}
+      end
+""")
         cls.executable = work / 'check_delta_matching'
         result = subprocess.run([
             shutil.which('gfortran'), '-O2', '-std=legacy', '-fcheck=all',
@@ -121,6 +136,28 @@ class TestMCatNLODeltaMatching(unittest.TestCase):
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('PASS native Delta matching and starting-scale veto', result.stdout)
+
+    def test_grid_proxy_interval_and_controls(self):
+        for case in ('gate_30', 'one', 'gluon', 'zero', 'regular', 'gate_31', 'gate_32'):
+            with self.subTest(case=case):
+                mode = 'proxy_' + case
+                result = subprocess.run([str(self.executable), mode], capture_output=True,
+                                        text=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('PASS ' + mode, result.stdout)
+                expected = int(case in ('gate_30', 'one', 'gluon'))
+                self.assertEqual(result.stdout.count('DELTA_GRID_ZERO_DEN'), expected)
+
+    def test_zero_denominator_remains_fatal(self):
+        cases = ['absent', 'false', 'negative', 'large']
+        cases.extend('gate_%d%d' % (mode, stage) for mode in range(3) for stage in range(3))
+        for case in cases:
+            with self.subTest(case=case):
+                result = subprocess.run([str(self.executable), 'proxy_' + case],
+                                        capture_output=True, text=True, timeout=15)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('Denominator is zero in Sudakov', result.stdout)
+                self.assertNotIn('DELTA_GRID_ZERO_DEN', result.stdout)
 
     def test_reconstruction_error_is_fatal(self):
         result = subprocess.run([str(self.executable), 'invalid'],

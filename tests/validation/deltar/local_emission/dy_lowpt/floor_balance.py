@@ -134,7 +134,8 @@ def observe(sp, level=None):
     fks = sp/'fks_singular.f'
     if fks.is_symlink() or pt.sha(fks) != pt.sha(pt.TEMPLATE/'SubProcesses/fks_singular.f'):
         raise ValueError('unknown counterterm source')
-    call = "         if (deltar_mode.ne.3.or.imode.eq.0) call compute_delta(p,probne)"
+    call = ("         if (deltar_mode.ne.3.or.imode.eq.0) call compute_delta(p,\n"
+            "     $        probne,deltar_mode.eq.3.and.imode.eq.0)")
     source = replace(fks.read_text(), "      subroutine compute_MC_subt_term(p,p_cms,probne)",
                      "      subroutine compute_MC_subt_term(p,p_cms,probne)\n      use weight_lines, only: first_proposal")
     source = replace(source,"      if(timing_sampled)call timing_enter(timing_mc)",

@@ -1261,7 +1261,7 @@ c
       end subroutine get_shower_variables
 
 c Delta matching: no-emission probability and H-event scales.
-      subroutine compute_delta(p,probne)
+      subroutine compute_delta(p,probne,grid_proxy)
 c     Assemble the no-emission probability and the H-event start scales.
       use fks_phase_space_data, only: xbjrk_cnt
       use process_module, only: valid_dipole_n1,ndelH
@@ -1273,6 +1273,7 @@ c     Assemble the no-emission probability and the H-event start scales.
       include 'genps.inc'
 
       double precision p(0:3,nexternal),probne,wgt_sudakov
+      logical, optional, intent(in) :: grid_proxy
       integer MCcntcalled,nFKSprocess,fold,ifold_counter
       common/c_MCcntcalled/MCcntcalled
       common/c_NFKSPROCESS/nFKSprocess
@@ -1422,13 +1423,14 @@ c     colour connections. Only incoming legs have beam PDF inputs.
          if (leg_connections(i)%count.eq.0) cycle
          leg_probability=delta_leg_probability(i,idup_s(i),
      $        idup(i,1:iproc_born),lpp(i),xbjrk_cnt(i,0),
-     $        leg_connections(i),mcmass)
+     $        leg_connections(i),mcmass,grid_proxy)
          wgt_sudakov=wgt_sudakov*leg_probability
       enddo
       do i=nincoming+1,nexternal-1
          if (leg_connections(i)%count.eq.0) cycle
          leg_probability=delta_leg_probability(i,idup_s(i),
-     $        idup(i,1:iproc_born),0,0d0,leg_connections(i),mcmass)
+     $        idup(i,1:iproc_born),0,0d0,leg_connections(i),mcmass,
+     $        grid_proxy)
          wgt_sudakov=wgt_sudakov*leg_probability
       enddo
 
@@ -1616,13 +1618,14 @@ c     other connection lies in a dead zone.
       end subroutine get_delta_connections
 
       double precision function delta_leg_probability(ipart,pdg,
-     $     flavours,beam_type,bjorken,connections,mcmass)
+     $     flavours,beam_type,bjorken,connections,mcmass,grid_proxy)
 c     Evaluate eqs.3.31/3.34 for one Born leg from its live connections.
 c     Keep the PDF flavour average and the order of Sudakov-table calls.
       implicit none
       integer, intent(in) :: ipart,pdg,flavours(:),beam_type
       double precision, intent(in) :: bjorken,mcmass(21)
       type(delta_connections), intent(in) :: connections
+      logical, optional, intent(in) :: grid_proxy
       integer in_con,out_con,isudtype,ip,lp,id
       double precision deltanum,deltaden,delta(2,2),gl(2),Fk(2)
       double precision pdfnum,pdfden,PIk,gl_sum
@@ -1682,6 +1685,21 @@ c     An empty interval has unit no-emission probability.
      $           connections%mass(in_con),pdg,isudtype,mcmass)
             if (deltaden.eq.0d0) then
                if (deltanum.ne.0d0) then
+c     Finite-statistics tables can have a single positive bin
+c     followed by zeros. Only for the mode-3 adaptation proxy,
+c     use an undamped interval and record every occurrence. Keep
+c     the strict check for physical Delta and all other callers.
+                  if (present(grid_proxy)) then
+                     if (grid_proxy.and.deltanum.gt.0d0.and.
+     $                    deltanum.le.1d0) then
+                        write (*,*) 'DELTA_GRID_ZERO_DEN',ipart,
+     $                       pdg,isudtype,connections%stop(out_con),
+     $                       connections%start(in_con),
+     $                       connections%mass(in_con),deltanum
+                        delta(out_con,in_con)=1d0
+                        cycle
+                     endif
+                  endif
                   write (*,*) 'Denominator is zero in Sudakov'
                   write (*,*) deltanum,deltaden
                   write (*,*) connections%stop(out_con),

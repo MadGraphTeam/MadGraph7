@@ -24,6 +24,8 @@ program check_mcatnlo_delta_matching
   common /test_table_calls/ table_calls
   integer :: table_mode
   common /test_table_mode/ table_mode
+  double precision :: zero_den_num
+  common /test_zero_den/ zero_den_num
   integer :: mass_calls(4:5)
   common /test_mass_calls/ mass_calls
   double precision :: p(0:3,5),prob,expected,t34,t43
@@ -79,6 +81,11 @@ program check_mcatnlo_delta_matching
   call require(mccntcalled == 8 .and. table_calls == 5,'Delta table calls and bookkeeping')
   call require(all(mass_calls == 1),'charm and bottom model masses both requested')
 
+  if (index(mode,'proxy_') == 1) then
+    call check_grid_proxy()
+    stop
+  endif
+
   ! Lowering the starting scale vetoes both dipoles before the Sudakov calls.
   shower_scale_nbody=1d0
   mccntcalled=0
@@ -99,6 +106,71 @@ program check_mcatnlo_delta_matching
   call require(mccntcalled==8.and.table_calls==9,'same Delta bookkeeping')
   print *, 'PASS native Delta matching and starting-scale veto'
 contains
+  subroutine check_grid_proxy()
+    type(delta_connections) :: gluon
+    double precision :: masses(21)
+    integer :: dr,stage,previous_calls
+    ! Reuse the initialized matching problem. Only the first line has a
+    ! zero denominator. The second line must retain its ordinary factor.
+    table_mode=4
+    zero_den_num=.15578062853244026d0
+    mccntcalled=0
+    select case(mode)
+    case('proxy_absent')
+      call compute_delta(p,prob)
+      error stop 'absent flag failed to stop'
+    case('proxy_false')
+      call compute_delta(p,prob,.false.)
+      error stop 'false flag failed to stop'
+    case('proxy_negative')
+      zero_den_num=-.1d0
+    case('proxy_large')
+      zero_den_num=1.01d0
+    case('proxy_one')
+      zero_den_num=1d0
+    case('proxy_zero')
+      zero_den_num=0d0
+      call compute_delta(p,prob)
+      call require(prob==0d0,'zero over zero without proxy')
+      mccntcalled=0
+      call compute_delta(p,prob,.false.)
+      call require(prob==0d0,'zero over zero with proxy disabled')
+      mccntcalled=0
+    case('proxy_regular')
+      table_mode=0
+    case('proxy_gluon')
+      ! FF gluon at the observed Zjj scales. Only the cross interval
+      ! from stop(2) to start(1) is anomalous. Line 2 must still run.
+      masses=0d0
+      gluon%count=2
+      gluon%partner=[1,2]
+      gluon%sudakov_type=2
+      gluon%mass=[493.00712908338113d0,50d0]
+      gluon%start=[3.615295946034299d0,10d0]
+      gluon%stop=[gluon%start(1),3.1330254459706048d0]
+      prob=delta_leg_probability(3,21,[21],0,.1d0,gluon,masses,.true.)
+      call require(abs(prob-gluon%stop(2)/10d0)<1d-13,'retain second gluon interval')
+      print *, 'PASS ',trim(mode)
+      return
+    end select
+    dr=3
+    stage=0
+    if (index(mode,'proxy_gate_') == 1) then
+      read(mode(len('proxy_gate_')+1:),'(2i1)') dr,stage
+    endif
+    previous_calls=table_calls
+    prob=-1d0
+    call test_delta_dispatch(p,prob,dr,stage)
+    if (dr==3.and.stage/=0) then
+      call require(prob==-1d0.and.table_calls==previous_calls.and.mccntcalled==0,'skip physical mode 3')
+    else
+      if (table_mode==4) expected=merge(t43/50d0,0d0,zero_den_num>0d0)
+      call require(abs(prob-expected)<1d-12,'proxy interval factor')
+      call require(table_calls==previous_calls+4.and.mccntcalled==8,'proxy bookkeeping')
+    endif
+    print *, 'PASS ',trim(mode)
+  end subroutine check_grid_proxy
+
   subroutine check_connection_probabilities(mode)
     character(len=*),intent(in) :: mode
     type(delta_connections) :: connection,clipped(4)
@@ -243,6 +315,15 @@ double precision function pysudakov_safe(scale,mass,id,kind,mcmass)
   common /test_table_calls/ table_calls
   integer :: table_mode
   common /test_table_mode/ table_mode
+  double precision :: zero_den_num
+  common /test_zero_den/ zero_den_num
+  if (table_mode==4) then
+    table_calls=table_calls+1
+    pysudakov_safe=scale/1000d0
+    if (id==1) pysudakov_safe=merge(0d0,zero_den_num,scale==50d0)
+    if (id==21.and.mass>400d0) pysudakov_safe=merge(0d0,zero_den_num,scale==3.615295946034299d0)
+    return
+  endif
   if(table_mode.ne.0)then
     if(table_mode.eq.1.and.scale.eq.50d0.and.mass.eq.2d0.and.kind.eq.3) &
          error stop 'empty cross interval evaluated in Sudakov table'
