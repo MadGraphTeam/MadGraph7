@@ -78,7 +78,7 @@
     [
       "tt̄ j",
       "4 vs 5 GeV",
-      "primary pending"
+      "pending"
     ],
     [
       "W⁺ W⁻ j",
@@ -145,6 +145,32 @@
     },
     {
       "label": "W⁺ j",
+      "method": "Δ",
+      "kind": "precision",
+      "comparison": "5 vs 3 GeV",
+      "left_N": "500,000",
+      "right_N": "500,000",
+      "rows": [
+        [
+          "≥20",
+          "1 ± 199",
+          "0.003",
+          "[−1.399, 1.405]",
+          "2.00",
+          "inconclusive"
+        ],
+        [
+          "20–25",
+          "26 ± 103",
+          "0.399",
+          "[−2.746, 3.544]",
+          "4.48",
+          "inconclusive"
+        ]
+      ]
+    },
+    {
+      "label": "W⁺ j",
       "method": "Δ folded",
       "kind": "precision",
       "comparison": "5 vs 3 GeV",
@@ -191,6 +217,32 @@
           "3.229",
           "[−3.951, 10.408]",
           "9.97",
+          "inconclusive"
+        ]
+      ]
+    },
+    {
+      "label": "W⁺ j",
+      "method": "Δ",
+      "kind": "repeat",
+      "comparison": "Repeat at 5 GeV",
+      "left_N": "500,000",
+      "right_N": "50,000",
+      "rows": [
+        [
+          "≥20",
+          "−644 ± 427",
+          "−2.261",
+          "[−5.136, 0.614]",
+          "4.20",
+          "inconclusive"
+        ],
+        [
+          "20–25",
+          "−229 ± 220",
+          "−3.414",
+          "[−9.644, 2.815]",
+          "9.19",
           "inconclusive"
         ]
       ]
@@ -244,6 +296,32 @@
           "[−12.650, 5.622]",
           "13.51",
           "inconclusive"
+        ]
+      ]
+    },
+    {
+      "label": "W⁺ j",
+      "method": "Δ",
+      "kind": "repeat",
+      "comparison": "Repeat at 3 GeV",
+      "left_N": "500,000",
+      "right_N": "32,000",
+      "rows": [
+        [
+          "≥20",
+          "555 ± 616",
+          "2.034",
+          "[−2.473, 6.541]",
+          "6.32",
+          "inconclusive"
+        ],
+        [
+          "20–25",
+          "1,067 ± 315",
+          "19.852",
+          "[6.207, 33.498]",
+          "16.43",
+          "sensitive"
         ]
       ]
     },
@@ -396,7 +474,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "c1e5366ca3247a01bd",
+  "revision": "b6e0295baacb04095d",
   "merged": {
     "rows": [
       [
@@ -503,6 +581,12 @@
       "254,932,911.81 to 431,294,125.83"
     ],
     [
+      "tt̄ j",
+      "y+d",
+      "548.58 ± 3.73",
+      "483.52 to 568.28"
+    ],
+    [
       "W⁺ j j",
       "y+d",
       "9,461.37 ± 159.42",
@@ -607,6 +691,14 @@
       "115"
     ],
     [
+      "tt̄ j",
+      "4458",
+      "653",
+      "75",
+      "427",
+      "14"
+    ],
+    [
       "W⁺ j j",
       "2513",
       "779",
@@ -706,6 +798,22 @@
         "independent": {
           "analysis": "cbd778fde736049fe20a2c29a6d313ba0c2b663a4cce0fee0f62a2670e481f20",
           "scales": "ea687d53c093e3e94ede901ed5cb3a0be5045c021ecce2978af847df3979e76a"
+        },
+        "corrected_mint_sha256": "95f902c57262c8d214a989a45f01f0c63fe97217150bf77574002d044d39653a",
+        "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60",
+        "guarded_driver_sha256": "5987cec756fcdbcae563c069594bad8d89a3bcc6c5d7c3eb141efbacab130bf9"
+      }
+    },
+    "ttj": {
+      "aggregate": "e0c726472d2bf19438cb4f08351c13bfecf80b903e79fdd2d67f4b2ba75c3dee",
+      "correction": {
+        "schema": "fo-guarded-1",
+        "fix_commit": "0dab4e71217ca5755647e371ba9f7dd90c29d5d4",
+        "certificate_sha256": "d77e1ebc0a7084ca9dcdd4e43a3af7099cd33a00719d11ea44e8b26020a05e47",
+        "kinematic_sha256": "908f3e47bad662af3519e12b21169f68e8eb3485ed7513d359f738aa2f8e798a",
+        "independent": {
+          "analysis": "02adf4a30e3ada1676cd2fc630fae704ce39639b24f9bda32509079854566b01",
+          "scales": "b3abddf141494347ca8d57878f2a09929a3c83abda2558be743eb59e166a8b71"
         },
         "corrected_mint_sha256": "95f902c57262c8d214a989a45f01f0c63fe97217150bf77574002d044d39653a",
         "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60",
@@ -873,10 +981,10 @@
       }
     }
   },
-  "manifest": "abcd4bcc503773c110ee27073793c03b1ec458809e1a6fe053871a7425fc05bb",
-  "updated": "20 Dec 2026, 21:32 UTC",
-  "pdf_sha256": "5ecfc4c01586f07e3ec0b1c68dcc66b3982a90f9ff2f92e9d511a36e39a58195",
-  "fo_count": 14,
+  "manifest": "97a541a9447d76d9fdccd4b33ee2d0234461266b835691abbd84fcb1528ebf6a",
+  "updated": "20 Dec 2026, 22:11 UTC",
+  "pdf_sha256": "5e4d309f41b1d317a28ebec2607978f7bff67fab34abc4e2d090039503ff6e40",
+  "fo_count": 15,
   "jets": 12,
   "ready": [
     [
