@@ -194,6 +194,32 @@
           "inconclusive"
         ]
       ]
+    },
+    {
+      "label": "W⁺ j",
+      "method": "Δ folded",
+      "kind": "repeat",
+      "comparison": "Repeat at 3 GeV",
+      "left_N": "500,000",
+      "right_N": "32,000",
+      "rows": [
+        [
+          "≥20",
+          "17 ± 444",
+          "0.062",
+          "[−3.050, 3.175]",
+          "4.45",
+          "inconclusive"
+        ],
+        [
+          "20–25",
+          "−174 ± 223",
+          "−2.642",
+          "[−9.126, 3.842]",
+          "9.50",
+          "inconclusive"
+        ]
+      ]
     }
   ],
   "ledger": [
@@ -318,7 +344,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "7eb4bfd7536635ca50",
+  "revision": "0f0159c9364ce01c70",
   "merged": {
     "rows": [
       [
@@ -795,8 +821,8 @@
       }
     }
   },
-  "manifest": "f021bb23fbd95d5cd645a7d091290e64e82c448cc02a85e6f1ff33db4b11679f",
-  "updated": "20 Dec 2026, 20:24 UTC",
+  "manifest": "abcd4bcc503773c110ee27073793c03b1ec458809e1a6fe053871a7425fc05bb",
+  "updated": "20 Dec 2026, 20:52 UTC",
   "pdf_sha256": "5ecfc4c01586f07e3ec0b1c68dcc66b3982a90f9ff2f92e9d511a36e39a58195",
   "fo_count": 14,
   "jets": 12,
