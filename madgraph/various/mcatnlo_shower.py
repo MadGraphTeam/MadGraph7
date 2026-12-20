@@ -1056,6 +1056,10 @@ def pythia8_settings(contract, card, run, installation):
         s.lock('matching', '%s:pTmaxFudge' % shower, 1.0, reason=why)
     n_born = contract['born_coloured_partons']
     joint = contract['fxfx_delta']
+    match_weak = _as_bool(card.get('deltar_fxfx_match_weak', False))
+    if match_weak and not joint:
+        raise ShowerInterfaceError('deltar_fxfx_match_weak requires the joint '
+                                   'FxFx/Delta or FxFx/Delta-r shower.')
     if joint:
         if (contract['ickkw'] != 3 or not contract['mcatnlo_delta']
                 or contract['parton_shower'] != 'PYTHIA8' or lpp != (1, 1)
@@ -1303,6 +1307,17 @@ def pythia8_settings(contract, card, run, installation):
                      'matched to the QED shower, which is therefore on.')
     options = dict(from_card)
     options.update(card['pythia8_options'] or {})
+    # Private driver setting registered before readFile, absent from Pythia XML.
+    # An older executable must reject an enabled variation. Leave the original
+    # command and lock files byte-identical for the default.
+    if any(key.strip().lower() == 'mg7:matchweakjets' for key in options):
+        raise ShowerInterfaceError('Use deltar_fxfx_match_weak in the shower card.')
+    if match_weak:
+        s.lock('merging', 'MG7:matchWeakJets', True,
+               reason='deltar_fxfx_match_weak matching variation')
+        notes.append('WARNING: deltar_fxfx_match_weak uses ordinary jet matching '
+                     'for weak-labelled light partons. Apply to all multiplicities. '
+                     'This diagnostic leaves the hard FxFx weights unchanged.')
     s.apply_user_options(options, allow_unsafe=bool(
         card['allow_unsafe_shower_options']))
     if joint:

@@ -27,7 +27,7 @@ public:
   enum class Outcome { accepted, processVeto, partonVeto, lost };
   struct Trial {
     long index = 0;              // one-based LHE input index
-    int born = 0, light = 0, weak = 0;
+    int born = 0, light = 0, weak = 0; // weak always counts original LHE labels
     char kind = '?';             // S/H, or 0/W/F for Delta-r
     double weight = 0., scale = 0.;
     std::vector<double> filteredDJR; // sqrt(dij) for the matching subset only
@@ -40,6 +40,7 @@ public:
     auto& s = *settingsPtr;
     nBorn = s.mode("TimeShower:nPartonsInBorn");
     mode = s.mode("Main:spareMode2");
+    matchWeakJets = s.isFlag("MG7:matchWeakJets") && s.flag("MG7:matchWeakJets");
     if (nBorn < 0 || s.mode("JetMatching:nJetMax") < nBorn
         || (mode != 0 && mode != 3)
         || s.flag("TimeShower:globalRecoil") != (mode != 3 || nBorn != 0)
@@ -122,12 +123,14 @@ public:
         // ES24.16 relative to the serialized header scale. A W can
         // also carry the lower label but never counts as a weak jet.
         const bool lower = std::abs(diff - 0.001) <= 1.e-8;
-        weak[i] = light && lower;
+        // Only the matching copy sees this variation. Keep the input label
+        // count for the observer and validate all original tags and starts.
+        weak[i] = light && lower && !matchWeakJets;
         if (!std::isfinite(tag) || !(tag > 0.)
             || (!lower && std::abs(diff) > 1.e-8))
           fail("missing or ambiguous pt_clust_" + std::to_string(i));
         if (light) ++trial.light;
-        if (weak[i]) ++trial.weak;
+        if (light && lower) ++trial.weak;
       }
       p.scalePart = -1.;
       if (!light) continue;
@@ -177,7 +180,7 @@ public:
     }
     const bool veto = JetMatchingMadgraph::doVetoProcessLevel(copy);
     checkLabels();
-    if (npNLO() != nBorn || getProcessSubset().size() != trial.light - trial.weak)
+    if (npNLO() != nBorn || getProcessSubset().size() != trial.light - excluded())
       fail("wrong Born multiplicity or process matching subset");
     sorted = true;
     if (veto) finish(Outcome::processVeto);
@@ -189,7 +192,7 @@ public:
     const bool veto = JetMatchingMadgraph::doVetoPartonLevelEarly(event);
     checkLabels();
     const auto counts = nMEpartons();
-    if (counts.first != trial.light || counts.second != trial.light - trial.weak)
+    if (counts.first != trial.light || counts.second != trial.light - excluded())
       fail("wrong matrix-element matching multiplicities");
     if (observe) trial.filteredDJR = getDJR();
     checked = true;
@@ -209,6 +212,8 @@ public:
 
 private:
   int nBorn = -1, mode = -1;
+  bool matchWeakJets = false;
+  int excluded() const { return matchWeakJets ? 0 : trial.weak; }
   bool pending = false, sorted = false, checked = false;
   Trial trial;
   Observer observe;
@@ -252,8 +257,8 @@ private:
   }
 
   void checkLabels() const {
-    if (int(typeSet[0].size()) != trial.light - trial.weak
-        || int(typeSet[2].size()) != trial.weak || !typeSet[1].empty())
+    if (int(typeSet[0].size()) != trial.light - excluded()
+        || int(typeSet[2].size()) != excluded() || !typeSet[1].empty())
       fail("wrong number of light, weak or heavy matching partons");
     for (int i = 3; i < int(original.size()); ++i)
       if (original[i].scalePart > 0. && !typeSet[weak[i] ? 2 : 0].count(i + 2))

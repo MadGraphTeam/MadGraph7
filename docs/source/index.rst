@@ -27,6 +27,7 @@ The previous major version, MadGraph5_aMC@NLO, remains available from the
    installation
    first_steps
    run_card
+   nlo_delta_options
    madevent_to_mg7
    gridpacks
    cluster

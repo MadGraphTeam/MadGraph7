@@ -32,6 +32,18 @@ public:
       throw Error("set MG5_FXFX_CSV to a fresh output path");
     out.open(path);
     if (!out) throw Error("could not create observer output");
+    // Optional paired test on the same shower, including vetoed events.
+    // Save only weak-tagged inputs. Others have identical matching problems.
+    const char* paired = std::getenv("MG5_FXFX_WEAK_CSV");
+    if (paired && paired[0]) {
+      if (s.flag("MG7:matchWeakJets") || std::ifstream(paired).good())
+        throw Error("weak comparison requires native matching and a fresh file");
+      shadow.open(paired);
+      if (!shadow) throw Error("could not create weak comparison");
+      shadow << std::setprecision(17)
+             << "index,nweak,native_veto,matched_veto,w_pt,w_y,nj,nj30,nj50,"
+             << "j1_pt,j2_pt,j3_pt,sqrt_d01,sqrt_d12,sqrt_d23\n";
+    }
     out << std::setprecision(17)
         << "index,npNLO,kind,nlight,nweak,qcut,njetmax,scalup,w_lhe,outcome,w_accepted"
         << ",try,n_isr,n_fsr,n_other,n_global,n_forced,ptmax,n_above"
@@ -85,12 +97,30 @@ public:
 
   bool doVetoPartonLevelEarly(const Pythia8::Event& event) override {
     sync();
-    return DeltaMatching::doVetoPartonLevelEarly(event);
+    if (!shadow.is_open() || !current().weak)
+      return DeltaMatching::doVetoPartonLevelEarly(event);
+    // In the supported fixed-n samples the process cut is unchanged:
+    // n < nMax implies nLight <= n + 1 <= nMax. The parton veto
+    // sorts eventProcessOrig afresh. Restore it before the actual veto.
+    const auto original = eventProcessOrig;
+    for (auto& p : eventProcessOrig)
+      if (p.isFinal() && p.colType() != 0) p.scale(current().scale);
+    const bool matched = JetMatchingMadgraph::doVetoPartonLevelEarly(event);
+    if (!typeSet[2].empty() || int(typeSet[0].size()) != current().light)
+      throw Error("wrong alternative matching subset");
+    eventProcessOrig = original;
+    const bool native = DeltaMatching::doVetoPartonLevelEarly(event);
+    shadow << current().index << ',' << current().weak << ',' << int(native)
+           << ',' << int(matched);
+    physical(event, shadow);
+    shadow << '\n';
+    if (!shadow) throw Error("could not write weak comparison");
+    return native;
   }
 
 private:
   Pythia8::Pythia& py;
-  std::ofstream out;
+  std::ofstream out, shadow;
   long total = 0, rows = 0;
   struct Emissions {
     long index = 0;
@@ -132,14 +162,14 @@ private:
       if (i < t.filteredDJR.size()) out << ',' << t.filteredDJR[i];
       else out << ",nan";
     }
-    if (ok) physical(py.event);
+    if (ok) physical(py.event, out);
     else out << ",nan,nan,nan,nan,nan,nan,nan,nan,nan,nan,nan";
     out << '\n';
     if (rows == total || rows % 4096 == 0) out.flush();
     if (!out) throw Error("could not write observer output");
   }
 
-  void physical(const Pythia8::Event& event) {
+  void physical(const Pythia8::Event& event, std::ostream& output) {
     int iw = -1;
     std::vector<fjcore::PseudoJet> input;
     for (int i = 1; i < event.size(); ++i) {
@@ -169,9 +199,9 @@ private:
       for (size_t i = 0; i < d.size() && i < input.size(); ++i)
         d[i] = std::sqrt(std::max(0., kt.exclusive_dmerge(i)));
     }
-    out << ',' << event[iw].pT() << ',' << event[iw].y() << ',' << n << ',' << n30 << ',' << n50;
-    for (const double pt : pts) out << ',' << pt;
-    for (const double q : d) out << ',' << q;
+    output << ',' << event[iw].pT() << ',' << event[iw].y() << ',' << n << ',' << n30 << ',' << n50;
+    for (const double pt : pts) output << ',' << pt;
+    for (const double q : d) output << ',' << q;
   }
 };
 } // namespace mg5fxfx

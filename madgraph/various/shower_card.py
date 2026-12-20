@@ -45,7 +45,7 @@ class ShowerCard(banner.RunCard):
     logical_vars = ['ue_enabled', 'hadronize', 'b_stable', 'pi_stable', 'wp_stable', 
                     'wm_stable', 'z_stable', 'h_stable', 'tap_stable', 'tam_stable', 
                     'mup_stable', 'mum_stable', 'is_4lep', 'is_bbar', 'combine_td', 
-                    'qed_shower', 'primordialkt',
+                    'qed_shower', 'primordialkt', 'deltar_fxfx_match_weak',
                     'space_shower_me_corrections', 'time_shower_me_corrections',
                     'time_shower_me_extended', 'time_shower_me_after_first',
                     'allow_unsafe_shower_options']
@@ -182,6 +182,8 @@ class ShowerCard(banner.RunCard):
                        py8='qcut')
         self.add_param("njmax", -1, comment="Maximal multiplicity in the merging, at least max_n_matched_jets of the generation. -1 uses that value; larger values may cover separately generated samples",
                        py8='njmax')
+        self.add_param("deltar_fxfx_match_weak", False,
+                       comment="FxFx/Delta diagnostic. Include weak-labelled light partons in jet matching at every multiplicity.")
 
         # DECAY
         for i in range(1, 100):

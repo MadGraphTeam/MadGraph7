@@ -257,6 +257,18 @@ class TestJointContract(unittest.TestCase):
                 with self.assertRaises(shower.ShowerInterfaceError):
                     settings(dict(con, **{key: value}))
 
+    def test_matching_weak_is_opt_in_and_joint_only(self):
+        self.path.write_text(record(0, 'W', [35], weak=True))
+        con = contract(self.path, 0, 3)
+        self.assertNotIn('MG7:matchWeakJets', settings(con).render())
+        varied = settings(con, deltar_fxfx_match_weak=True)
+        self.assertIn('MG7:matchWeakJets = on', varied.render())
+        self.assertIn('MG7:matchWeakJets = on', varied.render_locked())
+        with self.assertRaisesRegex(shower.ShowerInterfaceError, 'deltar_fxfx_match_weak'):
+            settings(dict(con, fxfx_delta=False), deltar_fxfx_match_weak=True)
+        with self.assertRaisesRegex(shower.ShowerInterfaceError, 'deltar_fxfx_match_weak'):
+            settings(con, pythia8_options={'mg7:matchweakjets': 'on'})
+
 
     def test_missing_original_banner(self):
         class Legacy(dict):
@@ -291,17 +303,21 @@ class TestJointVeto(unittest.TestCase):
     def tearDownClass(cls):
         cls.directory.cleanup()
 
-    def driver(self, n, mode, events, *, live=False, joint=True, error=None, **kwargs):
+    def driver(self, n, mode, events, *, live=False, joint=True, error=None,
+               match_weak=False, **kwargs):
         path = self.work / 'events.lhe'
         path.write_text(HEADER + ''.join(events) + '</LesHouchesEvents>\n')
         command = ['./Pythia8.exe', 'test.cmnd']
         if live:
-            p = settings(contract(path, n, mode), self.installation)
+            p = settings(contract(path, n, mode), self.installation,
+                         deltar_fxfx_match_weak=match_weak)
             cmnd = p.render()
             (self.work / 'locked.dat').write_text(p.render_locked())
             command.append('locked.dat')
         else:
             cmnd = commands(n, mode, len(events), joint=joint, **kwargs)
+            if match_weak:
+                cmnd += '\nMG7:matchWeakJets = on\n'
         (self.work / 'test.cmnd').write_text(cmnd)
         result = subprocess.run(command, cwd=self.work, timeout=30,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -346,6 +362,23 @@ class TestJointVeto(unittest.TestCase):
                 mode = 0 if kind in 'HS' else 3
                 event = record(n, kind, pts, weak=True, scale=80.987999)
                 self.assertEqual(self.driver(n, mode, [event])[0], accepted)
+
+    def test_weak_ownership_across_adjacent_multiplicities(self):
+        # Freeze the shower. The same weak quark must be vetoed in exactly
+        # one of the zero-jet real and the one-jet Born contributions.
+        for mode, real, born in [(3, 'W', '0'), (3, 'F', '0'), (0, 'H', 'S')]:
+            for cut in (30., 45.):
+                for varied in (False, True):
+                    with self.subTest(real=real, cut=cut, varied=varied):
+                        nums = [self.driver(n, mode,
+                                [record(n, k, [37.95], weak=True, scale=51.18)],
+                                cut=cut, match_weak=varied)[0]
+                                for n, k in enumerate((real, born))]
+                        self.assertEqual(nums, [1, 0] if varied and cut == 45. else [0, 1])
+        self.driver(0, 3, [record(0, 'W', [37.95], weak=True)], live=True, match_weak=True)
+        for n, kind, pts in [(1, '0', [65]), (1, 'W', [65, 20]), (2, '0', [65, 40])]:
+            event = record(n, kind, pts, weak=True)
+            self.assertEqual(self.driver(n, 3, [event], match_weak=True)[0], 1)
 
     def test_close_pair_highest_and_cut(self):
         for n, kind, accepted in [(1, 'H', 0), (2, 'S', 1)]:

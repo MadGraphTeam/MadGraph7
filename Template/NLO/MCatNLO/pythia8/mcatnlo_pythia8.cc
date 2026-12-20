@@ -274,6 +274,7 @@ int main(int argc, char* argv[]) try {
   std::string hepmcFile = "Pythia8.hep";
 
   Pythia pythia;
+  pythia.settings.addFlag("MG7:matchWeakJets", false);
   if (!pythia.readFile(cmdFile)) {
     std::cerr << "Error: invalid or unsupported Pythia settings in "
               << cmdFile << "\n";
@@ -309,6 +310,8 @@ int main(int argc, char* argv[]) try {
   bool isFxFx = pythia.flag("JetMatching:doFxFx");
   const bool useDipoles = pythia.settings.isFlag("Beams:setDipoleShowerStartingScalesFromLHEF")
     && pythia.flag("Beams:setDipoleShowerStartingScalesFromLHEF");
+  if (pythia.flag("MG7:matchWeakJets") && !(isFxFx && useDipoles))
+    throw mg5fxfx::Error("MG7:matchWeakJets requires the joint FxFx/Delta shower");
 #if PYTHIA_VERSION_INTEGER >= 8318
   std::shared_ptr<mg5fxfx::DeltaMatching> joint;
 #endif
