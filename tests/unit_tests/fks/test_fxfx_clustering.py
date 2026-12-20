@@ -11,7 +11,7 @@ from tests.unit_tests.fks.test_momentum_maps import ROOT, TEMPLATE, fortran_rout
 
 CLUSTER_ROUTINES = (
     'cluster_and_reweight', 'get_step_mother_pdg', 'iforest_to_list',
-    'cluster', 'Reweighting', 'set_particle_type', 'reset_valid_confs',
+    'cluster', 'fxfx_cluster_frame', 'Reweighting', 'set_particle_type', 'reset_valid_confs',
     'limit_cluster_iconfig', 'IsBreitWigner', 'remove_confs_BW',
     'cluster_one_step', 'update_valid_confs', 'update_momenta',
     'make_cluster_config_masks',
@@ -31,7 +31,7 @@ class TestFxFxClustering(unittest.TestCase):
         cls.addClassCleanup(cls.tempdir.cleanup)
         work = Path(cls.tempdir.name)
         includes = {
-            'run.inc': ('      integer lpp(2)\n'
+            'run.inc': ('      integer lpp(2),ickkw\n      parameter(ickkw=3)\n'
                         '      double precision bwcutoff\n'
                         '      common/test_run/bwcutoff,lpp\n'),
             'cuts.inc': ('      integer maxjetflavor\n'
@@ -93,6 +93,15 @@ class TestFxFxClustering(unittest.TestCase):
 
     def test_initial_state_candidate_clears_resonance_flag(self):
         self.check_clustering('initial_state')
+
+    def test_weak_history_in_both_isr_frames(self):
+        self.check_clustering('weak_frame')
+
+    def test_boosted_lightcone_recovery(self):
+        self.check_clustering('lightcone')
+
+    def test_roundoff_beam_tie(self):
+        self.check_clustering('roundoff')
 
     def test_zero_branching_clustering(self):
         self.check_clustering('zero')

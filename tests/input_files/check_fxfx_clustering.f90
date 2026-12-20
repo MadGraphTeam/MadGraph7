@@ -18,6 +18,12 @@ program check_fxfx_clustering
      call check_initial_state()
   case ('zero','wrapper')
      call check_zero(mode.eq.'wrapper')
+  case ('lightcone')
+     call check_lightcone()
+  case ('roundoff')
+     call check_roundoff_tie()
+  case ('weak_frame')
+     call check_weak_frame()
   case ('qcd_core')
      call check_qcd_core()
   case ('quark_core_zero')
@@ -77,7 +83,7 @@ contains
     valid_words=1_8
     call make_cluster_config_masks(6,3,1,lst,config_masks)
     is_bw=.not.resonance_first
-    call cluster_one_step(6,p,imap,3,1,valid_words,config_masks,bw,iwin,jwin,win,scale,is_bw,ctype,particle_type)
+    call cluster_one_step(6,p,imap,3,1,valid_words,config_masks,bw,iwin,jwin,win,scale,is_bw,ctype,particle_type,[(1d0,i=1,6)])
     if (win.ne.12.or.iwin.ne.4.or.jwin.ne.3) error stop 'wrong winning candidate'
     if (is_bw.neqv.resonance_first) error stop 'resonance flag belongs to losing candidate'
     if (resonance_first) call close(scale,90d0,'resonance clustering scale')
@@ -308,6 +314,123 @@ contains
        call close(ren(0),sqrt(qheavy*qlight),'single-top shower reference scale')
        call close(fac,ren(0),'single-top factorisation reference scale')
     enddo
+  end subroutine
+  subroutine check_weak_frame()
+    ! g u -> W+ d in its own CM and in the underlying Born CM of
+    ! g -> d dbar. Include both the W+d and the d+beam topology.
+    implicit none
+    integer :: ids(4),cpdg(0:2,0:2,2),tree(2,-2:-1,2),ij(1),iord(0:1)
+    integer :: conf,lst(2,2),sp(-1:-1,2),tp(-1:-1,2),ctype(15),b,i,j,k,h
+    integer :: masks(0:2,2),counts(0:1),matching(4)
+    integer, external :: qcd_vertex_mask
+    integer(kind=8) :: config_masks(1,15)
+    double precision :: p(0:3,4),saved(0:3,4),scales(0:1),mass(1),width(1)
+    double precision :: z,c,s,eg,eq,pl,mi,signb
+    double precision, parameter :: m=80.419d0
+    double precision, parameter :: zs(4)=[0.4d0,0.15d0,0.4949499999996213d0,1d0-0.5d0/(1d0+5d-7)**2]
+    double precision, parameter :: cs(4)=[0.1d0,0.9d0,-0.1d0,0d0]
+    integer :: wanted(4)
+    do b=1,2
+       wanted=[-1,1,-1,3-2*b]
+       ids=[2,2,24,1]
+       ids(b)=21
+       signb=dble(3-2*b)
+       tree=0
+       tree(:,-1,1)=[4,3]
+       tree(:,-1,2)=[1,5-b]
+       tree(:,-2,2)=[-1,2+b]
+       sp=0
+       sp(-1,1)=2
+       tp=0
+       tp(-1,2)=1
+       mass=0d0
+       width=0d0
+       ctype=0
+       do j=1,2
+          call iforest_to_list(4,2,1,tree(:,:,j),sp(:,j),tp(:,j),ids,lst(:,j),cpdg(:,:,j),ctype)
+          do i=1,2
+             masks(i,j)=qcd_vertex_mask(cpdg(:,i,j))
+          enddo
+       enddo
+       call make_cluster_config_masks(4,1,2,lst,config_masks)
+       do k=1,size(zs)
+          z=zs(k)
+          c=cs(k)
+          s=m/sqrt(z)
+          do h=0,1
+             eg=s/2d0
+             if (h.eq.1) eg=m/(2d0*z)
+             eq=s/2d0
+             if (h.eq.1) eq=s*s/(4d0*eg)
+             p(:,b)=[eg,0d0,0d0,signb*eg]
+             p(:,3-b)=[eq,0d0,0d0,-signb*eq]
+             pl=(1d0-z)*(1d0+c)*eg
+             mi=(1d0-z)*(1d0-c)*eq
+             p(:,4)=[(pl+mi)/2d0,sqrt(pl*mi),0d0,signb*(pl-mi)/2d0]
+             p(:,3)=p(:,1)+p(:,2)-p(:,4)
+             saved=p
+             call cluster(4,p,2,1,lst,config_masks,cpdg,masks,tree(:,:,1),ids,mass,width,1,sp(:,1),conf, &
+                  scales,ij,iord,ctype,counts)
+             call matching_particles(4,1,ids,cpdg(:,:,conf),ij,iord,matching)
+             if (any(saved.ne.p)) error stop 'clustering modified hard event'
+             if (matching(4).ne.wanted(k)) then
+                print *, 'beam, case, frame, label', b,k,h,matching(4)
+                error stop 'inconsistent weak history'
+             endif
+          enddo
+       enddo
+    enddo
+  end subroutine
+  subroutine check_roundoff_tie()
+    ! At a 2->2 step after ISR recoil the two massless beam candidates
+    ! can differ only through rounding. Resolve ties by encounter order.
+    implicit none
+    integer :: ctype(15),ptypes(4),imap(4),bw(2,0:1),i,j,win,k
+    integer(kind=8) :: valid(1),masks(1,15)
+    double precision :: p(0:4,4),scale
+    logical :: is_bw
+    p=0d0
+    p(:,1)=[50d0,0d0,0d0,50d0,0d0]
+    p(:,2)=[50d0,0d0,0d0,-50d0,0d0]
+    p(:,3)=[50d0,40d0,0d0,30d0,0d0]
+    p(:,4)=[50d0,-40d0,0d0,-30d0,0d0]
+    imap=[1,2,4,8]
+    bw=0
+    ctype=1
+    ptypes=1
+    valid=1_8
+    masks=0_8
+    masks(1,[5,10])=1_8
+    do k=1,2
+       p(0,4)=50d0-merge(spacing(50d0),1d-8,k.eq.1)
+       call cluster_one_step(4,p,imap,1,1,valid,masks,bw,i,j,win,scale,is_bw,ctype,ptypes,[0d0,0d0,2d0,1d0])
+       if (win.ne.merge(5,10,k.eq.1)) error stop 'beam tie resolution'
+       call cluster_one_step(4,p,imap,1,1,valid,masks,bw,i,j,win,scale,is_bw,ctype,ptypes,[0d0,0d0,1d0,2d0])
+       if (win.ne.10) error stop 'beam tie ignores original pT'
+    enddo
+  end subroutine
+  subroutine check_lightcone()
+    double precision :: p(0:4,5)
+    ! A longitudinal boost by 10^9 sends a 1 GeV transverse
+    ! massless momentum to E=|pz| at double precision.
+    p=0d0
+    p(0,1:2)=[1d9,1d-9]
+    p(3,1:2)=[1d9,-1d-9]
+    p(:,3)=[5d8,1d0,0d0,5d8,0d0]
+    p(:,4)=[5d8,1d0,0d0,5d8,1d0]
+    p(:,5)=[5d8,1d3,0d0,5d8,0d0]
+    call fxfx_cluster_frame(5,p)
+    call close(p(0,3),1d0,'cancelled component')
+    call close(p(3,3),0d0,'equatorial pz')
+    call close(p(0,4),0.5d0,'massive input unchanged by on-shell repair')
+    call close(p(0,5),0.5d0,'resolved off-shell input preserved')
+    call close(p(3,5),0.5d0,'off-shell longitudinal momentum')
+    p(0,1:2)=[1d-9,1d9]
+    p(3,1:2)=[1d-9,-1d9]
+    p(:,3)=[5d8,2d0,0d0,-5d8,0d0]
+    call fxfx_cluster_frame(3,p)
+    call close(p(0,3),2.5d0,'reversed boost')
+    call close(p(3,3),1.5d0,'nonzero reconstructed pz')
   end subroutine
 end program
 

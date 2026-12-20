@@ -15,21 +15,33 @@ def harness(tmp_path_factory):
     if not shutil.which("gfortran"):
         pytest.skip("requires gfortran")
     work = tmp_path_factory.mktemp("grid21")
-    source = grid.harness_source()
+    source = grid.harness_source().replace("  deltar_qfactor=2.5d0", """
+  logical :: merged
+  integer :: support(4)
+  common /c_fxfx_delta/ merged
+  common /c_fxfx_delta_marker/ support
+  deltar_qfactor=2.5d0""")
     index = source.index("  if (action=='write')")
     (work / "check.f90").write_text(source[:index] + """
   open(91,file='support',status='old')
   read(91,*) native_fxfx_marker
+  read(91,*) merged,support
   close(91)
 """ + source[index:])
     subprocess.run(["gfortran", "-fcheck=all", "check.f90", "-o", "check"],
                    check=True, cwd=work)
 
-    def run(directory, n, cut=10., action="read", imode=2):
+    def run(directory, n, cut=10., action="read", imode=2, mode=None, evolution=3):
         directory.mkdir(exist_ok=True)
-        marker = [1, n, *grid.words(cut)] if n else [0]*4
-        (directory / "support").write_text(" ".join(map(str, marker)) + "\n")
-        return grid.run_harness(work / "check", directory, action, imode, 0)
+        marker = [2, n, *grid.words(cut)] if n and mode is None else [0]*4
+        joint = [mode or 0, n-4, *grid.words(cut)]
+        (directory / "support").write_text(" ".join(map(str, marker)) + "\n" +
+            grid.fortran_logical(mode is not None) + " " + " ".join(map(str, joint)) + "\n")
+        settings = dict(kernel=2, pt0=2., screen=1, ordering=2, evolution=evolution,
+                        pdf=True, kl_sum=True, isr_cover=True, isr_restore=True,
+                        hf_guard=True, isr_shape=2, lattice=True, folds=(4, 4, 2),
+                        label_average=True, isr_control=3) if mode == 3 else {}
+        return grid.run_harness(work / "check", directory, action, imode, mode or 0, s=settings)
     return run
 
 
@@ -48,13 +60,13 @@ def test_ordinary_fxfx_restart(harness, tmp_path, imode, n):
     file = tmp_path / "mint_grids"
     data = file.read_text()
     row, = [r for r in data.splitlines() if r.startswith("IDE 21")]
-    assert list(map(int, row.split()[2:])) == [1, n, *grid.words(10.)]
+    assert list(map(int, row.split()[2:])) == [2, n, *grid.words(10.)]
     assert "IDE 19" not in data and "IDE 18" not in data
     accepted(harness(tmp_path, n, imode=imode + 1))
     rejected(harness(tmp_path, n, 9.999, imode=imode + 1))
     rejected(harness(tmp_path, n+1, imode=imode + 1))
     rejected(harness(tmp_path, 0, imode=imode + 1))
-    for invalid in ("", "IDE 21 0 0 0 0", row+"\n"+row, row+" 1", row+"/", row[:-2], "IDE 21 1"):
+    for invalid in ("", row.replace("IDE 21 2 ", "IDE 21 1 "), "IDE 21 0 0 0 0", row+"\n"+row, row+" 1", row+"/", row[:-2], "IDE 21 1"):
         file.write_text(data.replace(row+"\n", (invalid+"\n") if invalid else ""))
         rejected(harness(tmp_path, n, imode=imode + 1))
     accepted(harness(tmp_path, 0, action="write", imode=imode))
@@ -74,6 +86,33 @@ def test_split_restart(harness, tmp_path):
     accepted(harness(c, 5))
     for n, cut in ((6, 10.), (5, 7.5), (0, 0.)):
         accepted(harness(b, n, cut, action="write", imode=1))
+        for order in ([a, b], [b, a]):
+            with pytest.raises(aMCatNLOError):
+                grid.combine(order, c)
+
+
+@pytest.mark.parametrize("mode", [None, 0, 3])
+@pytest.mark.parametrize("imode", [0, 1])
+def test_common_frame_is_required_even_for_identical_old_grids(harness, tmp_path, mode, imode):
+    grid.combiner()
+    from madgraph.interface.amcatnlo_run_interface import aMCatNLOError
+
+    a, b, c = [tmp_path / name for name in ("all_G1_1", "all_G1_2", "all_G1")]
+    prefix = "IDE 21 2 " if mode is None else "IDE 19 4 "
+    old = "IDE 21 1 " if mode is None else "IDE 19 3 "
+    for f in (a, b):
+        accepted(harness(f, 5, action="write", imode=imode, mode=mode))
+    data = grid.combine([a, b], c)
+    assert data.count(prefix) == 1
+    if mode is not None:
+        row, = [r for r in data.splitlines() if r.startswith(prefix)]
+        assert list(map(int, row.split()[3:])) == [mode, 1, *grid.words(10.)]
+    accepted(harness(c, 5, imode=imode+1, mode=mode))
+    rejected(harness(c, 6, imode=imode+1, mode=mode))
+    for f in (a, b):
+        file = f / "mint_grids"
+        file.write_text(file.read_text().replace(prefix, old))
+        rejected(harness(f, 5, imode=imode+1, mode=mode))
         for order in ([a, b], [b, a]):
             with pytest.raises(aMCatNLOError):
                 grid.combine(order, c)

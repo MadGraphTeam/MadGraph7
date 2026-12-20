@@ -2604,12 +2604,13 @@ c
 
       subroutine set_native_fxfx_grid_marker
 c Conventional FxFx used to raise the kinematic floor before
-c clustering. Do not load those old grids into the enlarged domain.
+c clustering. v1 expanded the support. v2 also uses the partonic
+c CM consistently for real and Born clustering decisions.
       use mint_module, only: native_fxfx_marker
       implicit none
       include 'nexternal.inc'
       include 'cuts.inc'
-      native_fxfx_marker=[1,nexternal,transfer(ptj,[0,0])]
+      native_fxfx_marker=[2,nexternal,transfer(ptj,[0,0])]
       end
 
       subroutine check_fxfx_delta_settings()
