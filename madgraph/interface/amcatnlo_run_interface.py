@@ -187,6 +187,24 @@ def nlo_real_commonlib_dir(subprocesses, p_dirs, backend):
     return None
 
 
+def max_fks_configs(subprocesses, default=50):
+    """The largest number of FKS configurations of the P* directories in
+    subprocesses (read from their nFKSconfigs.inc), and at least default.
+
+    test_soft_col_limits asks for a Born graph once per integrated FKS
+    configuration (FKS_INTEGRATED, never more than FKS_CONFIGS), so its input
+    needs that many answers; unread ones are ignored. A flavour-grouped
+    directory gives every flavour of a merged parton its own configuration
+    and can have more than the default (p p > e+ e- j: 70 integrated)."""
+    nconfs = default
+    for path in misc.glob(pjoin('P*', 'nFKSconfigs.inc'), subprocesses):
+        with open(path) as stream:
+            match = re.search(r'FKS_CONFIGS\s*=\s*(\d+)', stream.read())
+        if match:
+            nconfs = max(nconfs, int(match.group(1)))
+    return nconfs
+
+
 def compile_dir(*arguments):
     """compile the directory p_dir
     arguments is the tuple (me_dir, p_dir, mode, options, tests, exe, run_mode)
@@ -6411,7 +6429,9 @@ RESTART = %(mint_mode)s
             content = "-2 -2\n" #generate randomly energy/angle
             content+= "100 100\n" #run 100 points for soft and collinear tests
             content+= "0\n" #all FKS configs
-            content+= '\n'.join(["-1"] * 50) #random diagram (=first diagram)
+            # one answer per FKS configuration: -1 = first non-zero diagram
+            nconfs = max_fks_configs(pjoin(self.me_dir, 'SubProcesses'))
+            content+= '\n'.join(["-1"] * nconfs)
         elif test == 'check_poles':
             content = '20 \n -1\n'
         elif test == 'check_sudakov':

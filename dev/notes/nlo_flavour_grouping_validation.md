@@ -607,3 +607,45 @@ Real-channel job `P0_gg_ttx/all_T2` (100k points, one iteration, as in Phase 3b)
 The job takes 40 % less time at every width, with the same result. Width 16 with prefetch is now the fastest configuration, about 5 % faster than width 1, where it was 5 % slower before.
 
 The ordinary FO and MC@NLO jobs also change sector on every point (the FKS pick, then the counterevents). The paper-table rerun measures what the change gives on complete runs (`~/Documents/mg7_nlo_table_rerun`, see the plan).
+
+## Soft and collinear test input of grouped outputs (2026-12-20)
+
+`compile` runs `test_soft_col_limits` (test_ME, test_MC) in every P* directory. The program asks for a Born graph once per integrated FKS configuration (`FKS_INTEGRATED` in `nFKSconfigs.inc`), and `write_test_input` gave it a fixed 50 answers. A grouped directory gives every flavour of a merged parton its own FKS configuration, so it can need more:
+
+| Directory | FKS_CONFIGS | FKS_INTEGRATED |
+|---|---|---|
+| DYJ ungrouped `P0_gu_uemep` | 21 | 10 |
+| DYJ grouped `P0_gQ_Qemep` | 165 | 70 |
+| TT grouped `P0_gg_ttx` | 54 | 24 |
+
+At configuration 51 the program read past the end of its input (`Fortran runtime error: End of file`, `test_soft_col_limits.f` line 613) and the compilation of the output stopped. Every grouped jet row of the paper-table rerun (DYJ, TTJ, EEJJ, TTJJ) failed this way; grouped DY and TT stay under 50 and ran.
+
+`write_test_input` now writes one answer per configuration of the largest directory (`max_fks_configs`, reading `FKS_CONFIGS`, an upper bound of `FKS_INTEGRATED`; unread answers are ignored), and at least 50, so an output that fitted before gets the same input file. Test: `tests/unit_tests/interface/test_amcatnlo_test_input.py` (fails on the old writer except for the at-most-50 case).
+
+Trap: `compile` (and `launch`) exit with status 0 when a P* directory fails to compile. The rerun harness now also requires a `madevent_mintMC` in every FKS directory before it calls a cell compiled.
+
+## Paper-table rerun: first results (2026-12-20)
+
+Single-core rows on nic6, seeds 42–46, median of the per-seed speed-ups against main's Fortran time (paper value in brackets). "Branch" is this branch with the sync fix and grouping off.
+
+| Row | Version | Fortran | Batches of 8 | AVX2 | AVX-512 |
+|---|---|---|---|---|---|
+| DY | main | 1 | 0.86 (0.84) | 0.87 (0.86) | 0.90 (0.87) |
+| DY | branch | 1.04 | 0.88 | 0.90 | 0.92 |
+| DYJ | main | 1 | 0.91 (0.92) | 1.02 (1.02) | 1.10 (1.12) |
+| DYJ | branch | 1.04 | 0.94 | 1.06 | 1.11 |
+| TT | main | 1 | 0.97 (0.91) | 1.13 (1.11) | 1.09 (1.14) |
+| TT | branch | 0.96 | 0.90 | 1.09 | 1.11 |
+| TTJ | main | 1 | 0.93 (0.95) | 1.53 (1.61) | 1.70 (1.77) |
+| TTJ | branch | 1.00 | 0.96 | 1.62 | 1.79 |
+
+Cross sections agree in every cell. nic6 was shared with other users, so the absolute times are 1.4–1.9 times the paper's; only the in-job ratios are meaningful.
+
+With grouping on, DY and TT are slower than main: 0.87 and 0.53 in the Fortran column. The grouped output has far more FKS configurations, because the ungrouped output already merges flavours with identical matrix elements (`P0_uux_ttx` covers the five flavours through the PDF sum) while the grouped one gives each flavour its own sector:
+
+| Row | P dirs ungrouped → grouped | FKS configurations per directory | Born time | Real time |
+|---|---|---|---|---|
+| DY | 4 → 2 | 4 → 20 | 4.5 → 15.3 s | 3.5 → 9.0 s |
+| TT | 3 → 3 | gg 12 → 54, qq̄ 8 → 41 | 6.0 → 25.6 s | 11.2 → 19.0 s |
+
+Grouping can only gain where the flavours have different matrix elements; for these rows it repeats the same Born once per flavour. This is an open point for Phase 4 (L9 performance). The grouped jet rows (DYJ, TTJ, EEJJ, TTJJ) are rerun with the test-input fix, each job with a fresh main Fortran reference (logs in `logs_g`).

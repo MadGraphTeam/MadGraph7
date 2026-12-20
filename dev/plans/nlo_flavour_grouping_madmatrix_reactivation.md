@@ -291,6 +291,11 @@ Rerun of the paper's MC@NLO speed-up table (`tab_nlo_acceleration_full_run`), as
 - single-core rows on nic6 (EPYC 9655), five seeds; node rows on manneback mb-tur101/102 (EPYC 9355), EE+2j with five seeds, tt̄+2j with one;
 - kit and job list: `~/Documents/mg7_nlo_table_rerun`.
 
+First results (2026-12-20, notes "Paper-table rerun: first results"):
+- With grouping off, the branch matches or beats main in every cell; the best gain is tt̄+j with AVX-512, 1.79 against 1.70.
+- With grouping on, DY and tt̄ are slower than main (0.87 and 0.53): the grouped output gives every flavour its own FKS sector, while the ungrouped output already merges flavours with identical matrix elements, so the same Born runs once per flavour. **Open point for Phase 4:** keep one sector for flavours with identical matrix elements, or do not group such processes.
+- The grouped jet rows failed to compile: the soft and collinear test got a fixed 50 answers, fewer than the 70 integrated FKS configurations of a grouped DY+j directory. Fixed in `write_test_input` (notes "Soft and collinear test input of grouped outputs"); those rows are rerun.
+
 The FO consumer of `mc_batch_trace.py` is replaced by the mode 1 against mode 2 byte comparison and the bridge counters.
 
 ### Phase 3c: MadMatrix Born (decided 2026-12-19; 3–5 weeks)
