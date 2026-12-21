@@ -229,7 +229,7 @@
     [
       "H j j",
       "4 vs 5 GeV",
-      "primary pending"
+      "pending"
     ]
   ],
   "precision": [
@@ -590,7 +590,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "dd0a94bdac4210b7d3",
+  "revision": "3239de7e3c296e672f",
   "merged": {
     "rows": [
       [
@@ -751,6 +751,12 @@
       "8,907.95 to 9,627.65"
     ],
     [
+      "H j j",
+      "y+d",
+      "9.79 ± 0.21",
+      "7.82 to 11.45"
+    ],
+    [
       "bb̄ Z",
       "a+b",
       "1,186.20 ± 18.50",
@@ -895,6 +901,14 @@
       "48"
     ],
     [
+      "H j j",
+      "5107",
+      "2079",
+      "144",
+      "657",
+      "38"
+    ],
+    [
       "bb̄ Z",
       "3915",
       "1230",
@@ -1006,6 +1020,22 @@
         "independent": {
           "analysis": "39680313f48ebb8cb2973d3c213e3e848b7e92ed87cef42d6067b12b84916fbc",
           "scales": "3ac6c559b42ec2db575907e569ec4f741add540d467998e83532028cf1a190ba"
+        },
+        "corrected_mint_sha256": "95f902c57262c8d214a989a45f01f0c63fe97217150bf77574002d044d39653a",
+        "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60",
+        "guarded_driver_sha256": "5987cec756fcdbcae563c069594bad8d89a3bcc6c5d7c3eb141efbacab130bf9"
+      }
+    },
+    "hjj": {
+      "aggregate": "e12a961391c679e2f6a9d02d488789c362e5962dea081d9e2402324c6c9f47c8",
+      "correction": {
+        "schema": "fo-guarded-1",
+        "fix_commit": "0dab4e71217ca5755647e371ba9f7dd90c29d5d4",
+        "certificate_sha256": "5a952b758afd04931a3c6a8630d10dbcfbb1e5bfd61a14db3a154df8c68a61bb",
+        "kinematic_sha256": "4eddec40037af4e0b581d7eed2b81fc07c271de4ff426710e37ddf7275812b35",
+        "independent": {
+          "analysis": "deda0e0642e7e7d9ecc6c8d33a91501be3e94eead50d16b6252d4c625fdf6326",
+          "scales": "65d632cbb4f7b999651249da67a8e415e2720556185e7f4483539e3cb93f21e4"
         },
         "corrected_mint_sha256": "95f902c57262c8d214a989a45f01f0c63fe97217150bf77574002d044d39653a",
         "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60",
@@ -1253,11 +1283,11 @@
       }
     }
   },
-  "manifest": "7bf9b8961f37d66d14bb898dbd5be0736e36667a0191f2dce3a538ad2238b45e",
-  "updated": "21 Dec 2026, 07:59 UTC",
-  "pdf_sha256": "650bf7f05f1328e687948cc90f7fcb896d3a8c81c52ab93c81b86dcd7f50291d",
-  "fo_count": 19,
-  "jets": 20,
+  "manifest": "3f308ffc9d6ca5b5a5367031a8512fbfccf380914e9a3b6c2a15550ac4355b9d",
+  "updated": "21 Dec 2026, 08:21 UTC",
+  "pdf_sha256": "ad080b4b6876f29dba0f8d6f8b51ea39ec5c95c58d7b1a7a2760feba645d13f0",
+  "fo_count": 20,
+  "jets": 22,
   "ready": [
     [
       "W⁺ j",
@@ -1287,7 +1317,7 @@
       "—",
       "—",
       "—",
-      "—"
+      "yes"
     ],
     [
       "tt̄ j",
@@ -1324,7 +1354,7 @@
       "yes",
       "yes",
       "yes",
-      "—",
+      "yes",
       "—",
       "—",
       "—"
@@ -1566,6 +1596,14 @@
           "28.297",
           "10.889",
           "2.099"
+        ],
+        [
+          "Δρ",
+          "5 → 10",
+          "21.29 ± 0.15",
+          "7.394",
+          "2.551",
+          "5.554"
         ]
       ],
       "diagnosis": "Lowering the earlier generation threshold recovered a statistically resolved deficit in the 20–25 GeV bin in 3 of 3 prescriptions tested so far. Residual dependence must be checked at lower generator thresholds.",
@@ -1599,9 +1637,17 @@
           "30.113",
           "16.780",
           "40.431"
+        ],
+        [
+          "Δr",
+          "5",
+          "11,921 ± 451",
+          "34.250",
+          "16.421",
+          "103.758"
         ]
       ],
-      "diagnosis": "Lowering the earlier generation threshold recovered a statistically resolved deficit in the 20–25 GeV bin in 3 of 3 prescriptions tested so far. Residual dependence must be checked at lower generator thresholds.",
+      "diagnosis": "Lowering the earlier generation threshold recovered a statistically resolved deficit in the 20–25 GeV bin in 4 of 4 prescriptions tested so far. Residual dependence must be checked at lower generator thresholds.",
       "coverage": "0 of 17 planned full-event comparisons are available. Missing comparisons remain untested.",
       "tests": []
     }
