@@ -378,11 +378,13 @@ class TestCmdLoop(unittest.TestCase):
             old_virtuals = json.load(stream)['virtual']['oracles']
         # Interleaved as in a fixed-order run: every row has its own MadLoop
         # check phase and filters while the other rows are evaluated.
-        row_sequence = (1, 6, 11, 16) * 5 + (16, 11, 6, 1)
-        families = {1: 'dx', 6: 'ux', 11: 'dx', 16: 'ux'}
+        flavors = ((1, 1, 1, 1), (2, 2, 1, 1), (3, 3, 1, 1), (4, 4, 1, 1))
+        row_sequence = flavors * 5 + flavors[::-1]
+        families = dict(zip(flavors, ('dx', 'ux', 'dx', 'ux')))
 
         def extra_checks(output, virtual_dir, loop_matrix, optimized):
-            self.assertIn('PARAMETER (NVIRTUAL_FLAVORS=16)', loop_matrix)
+            # Only the physical rows: d u~ > w+ w- has no diagram.
+            self.assertIn('PARAMETER (NVIRTUAL_FLAVORS=4)', loop_matrix)
             if not optimized:
                 with open(pjoin(virtual_dir, 'loop_num.f')) as stream:
                     loop_num = stream.read()
@@ -424,7 +426,8 @@ class TestCmdLoop(unittest.TestCase):
         with open(pjoin(MG5DIR, 'tests', 'input_files',
                         'nlo_pre_grouping_ttx_virtual_oracle.json')) as stream:
             old_virtuals = json.load(stream)['virtual']['oracles']
-        row_sequence = (1, 6, 11, 16, 16, 11, 6, 1)
+        flavors = ((1, 1, 1, 1), (2, 2, 1, 1), (3, 3, 1, 1), (4, 4, 1, 1))
+        row_sequence = flavors + flavors[::-1]
 
         def references(p_name):
             return dict((row, old_virtuals[p_name]) for row in row_sequence)

@@ -2534,6 +2534,40 @@ class FortranUFOHelasCallWriterOptimized(FortranUFOHelasCallWriter):
         
         return res, coef_merge
 
+    def get_loop_group_reduction_call(self, lamp_ref, lamps):
+        """Return the reduction call of the loop group whose reference
+        amplitude is lamp_ref and whose other amplitudes are lamps.
+
+        The group's coefficients add those of all its amplitudes, each kept
+        for its own flavour rows: the reduction must run for every row any of
+        them is kept for. The reference amplitude alone can be kept for fewer:
+        in the grouped u u > u u, a box dropped for u d > u d shares its
+        denominators with a box u d > u d keeps. With the dropped box as
+        reference, the reduction was skipped for u d > u d and the kept box
+        was lost.
+        """
+
+        masks = [lamp['flavor_mask'] if 'flavor_mask' in lamp else None
+                 for lamp in [lamp_ref] + list(lamps)]
+        if len(set(masks)) == 1:
+            return self.get_amplitude_call(lamp_ref)
+        reference_mask = masks[0]
+        if None in masks:
+            # An amplitude without a mask is kept for every row.
+            lamp_ref.pop('flavor_mask', None)
+        else:
+            group_mask = 0
+            for mask in masks:
+                group_mask |= mask
+            lamp_ref['flavor_mask'] = group_mask
+        try:
+            return self.get_amplitude_call(lamp_ref)
+        finally:
+            if reference_mask is None:
+                lamp_ref.pop('flavor_mask', None)
+            else:
+                lamp_ref['flavor_mask'] = reference_mask
+
     def get_loop_CT_calls(self, matrix_element, group_loops=True, 
                                             squared_orders=[], split_orders=[]):
         """ Return the calls to CutTools interface routines to launch the
@@ -2560,7 +2594,7 @@ class FortranUFOHelasCallWriterOptimized(FortranUFOHelasCallWriter):
                 res.append("# CutTools call for loop numbers %s"%\
                    ','.join(['%d'%lamp_ref.get('number'),]+\
                                    ['%d'%lamp.get('number') for lamp in lamps]))
-                res.append(self.get_amplitude_call(lamp_ref))
+                res.append(self.get_loop_group_reduction_call(lamp_ref, lamps))
                 res.extend(self.get_sqso_target_skip_code(
                   lamp_ref.get('loop_group_id'), sqso_max_lgroup_refs, 5000, 
                   split_orders, squared_orders,

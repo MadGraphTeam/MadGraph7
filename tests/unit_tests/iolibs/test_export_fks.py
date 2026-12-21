@@ -582,7 +582,9 @@ class TestGroupedFKSMetadata(unittest.TestCase):
         self.assertIn('INTEGER REAL_FLAVOR_INDEX_D(16)', content)
         self.assertIn('INTEGER BORN_FLAVOR_INDEX_D(16)', content)
         self.assertIn('INTEGER VIRTUAL_FLAVOR_INDEX_D(16)', content)
-        self.assertIn('PARAMETER (MAX_VIRTUAL_FLAVOR_INDEX=16)', content)
+        # The virtual table has the 4 physical rows only (d d~, u u~, s s~,
+        # c c~), not the 16 flavour products.
+        self.assertIn('PARAMETER (MAX_VIRTUAL_FLAVOR_INDEX=4)', content)
         self.assertIn('PARAMETER (N_VIRTUAL_FLAVOR_CONFIGS=4)', content)
         self.assertIn('PARAMETER (HAS_PHYSICAL_FKS_CLASSES=.TRUE.)',
                       content)

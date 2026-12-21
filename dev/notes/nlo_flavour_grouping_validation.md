@@ -684,3 +684,38 @@ It affects every grouped process with a real where two legs of one merged group 
 **Test-fixture regression from Phase 3b.** `fo_MC_integer` (`mint_module.f90`, `cbafb304c9`) calls `get_MC_integer`, which the Fortran harnesses of `TestFKSExplicitSum`, `TestBornSpreading`, `TestMintChannels` and `TestMintUncertainty` did not link: they failed with an undefined symbol. `mint_fixture.mint_runtime_modules` now adds a stub that stops if called; the 34 tests pass.
 
 **Paper-table rerun.** Every grouped jet-row value measured before the fix is biased: DY+j on nic6, and the grouped tt̄+j jobs still running there. The grouped EE+2j and tt̄+2j node jobs on manneback were cancelled before they started. All four grouped jet rows are rerun with the fix, regenerated from the patched tree, with logs in `logs_k` (job list in the kit README, "K15 rerun"). The regenerated grouped DY+j output has no flavour-mixing pair; the old one had 560.
+
+## Grouped four-quark virtuals: loop flavours and identical-particle factor (2026-12-21)
+
+**Symptom.** With the K15 fix, the grouped EE+2j output (`p p > e+ e- j j [QCD]`, p with four light flavours) failed the pole check in its four-quark directories: `P0_QQ_QQemep` 8/20, `P0_QQx_QQxemep` 4/28, `P0_QxQ_QQxemep` 4/28, `P0_QxQx_QxQxemep` 8/20. Every failing point was in a flavour class with two quark flavours (classes 2, 3, 4, 6, 7 and 9 of `P0_QQ_QQemep`), and the MadFKS/OLP ratios were scattered (double pole 1.56 to 3.85, some negative). Same-flavour classes and all other directories passed. Processes without a four-quark Born (DY, DY+j, tt̄, tt̄+j) are not affected.
+
+The Born, the FKS pairs (K15) and the loop-group masks were right. The grouped MadLoop virtual of such a row was wrong. On one phase-space point of standalone `p p > j j [virt=QCD]` (p = g u d u~ d~), the grouped row d u > d u gave a finite part of 5.43346 and a double pole of −0.90963, where ungrouped u d > u d (momenta swapped) gives 11.85583 and −2.004125. The Born matched (20.00893). The row u u > u u matched exactly.
+
+**Cause: three defects of the grouped virtual.**
+
+1. *Loop amplitudes skipped the flavour check.* `HelasAmplitude.propagate_flavor_tag` accepts any amplitude with `interaction_id` 0 or −1, which is every `LoopHelasAmplitude`. Only the tree parts of a loop diagram were checked. A box whose external quarks all attach to the loop was therefore kept for a row whose loop quark would have to change flavour: grouped d u > d u kept 12 loop diagrams, against 10 for ungrouped u d > u d (the two extra boxes join legs 2 and 3, and legs 4 and 1). For the same reason the virtual flavour tables held every flavour product rather than the physical rows: 16 rows for q q~ > w+ w- and q q~ > t t~ (4 physical), 16 for g q > z q (4), 225 for grouped q q > q q with p = g u d (15). The extra rows were never evaluated.
+2. *A loop group was reduced only for the rows of its first loop.* Loops with the same denominators share one reduction call, and that call was guarded with the mask of the group's reference loop only. Once 1 is fixed, a crossed box dropped for d u > d u is the reference of a group that also holds a box d u > d u keeps, so that box was lost.
+3. *Identical-particle factor.* `loop_matrix.f` divides the loop parts by `IDEN` of the representative row: u u > u u has two identical final quarks. The Born (`SMATRIXHEL_SPLITORDERS`) corrects this per row with `BROKEN_SYM(FLAVOR)`, but the loop parts did not. Their interference was half its value for every row with two quark flavours (EE+2j: `IDEN` 72 instead of 36).
+
+**Fix.**
+1. `LoopHelasAmplitude.propagate_flavor_tag` (`loop/loop_helas_objects.py`) follows the loop wavefunctions from the L-cut start to the last one, for each candidate flavour of the start. It keeps the amplitude only if the flavour flows around the loop and closes. A closed loop whose flavour is summed (a `FlavorTagError`) is kept, as before.
+2. `FortranUFOHelasCallWriterOptimized.get_loop_group_reduction_call` (`iolibs/helas_call_writers.py`) guards a group's reduction with the union of its loops' masks.
+3. `set_virtual_flavor_replace_dict_entries` (`loop/loop_exporters.py`) writes `*DBLE(<prefix>BROKEN_SYM(FLAVOR))` after `/DBLE(IDEN)` in both `loop_matrix_standalone.inc` templates, but only when the virtual has more than one row. Ungrouped outputs are unchanged byte for byte.
+
+Not covered: `COMPUTE_INTER_JAMP` in `loop_optimized/compute_color_flows.inc` (the loop-induced density matrix) still divides by the representative `IDEN`.
+
+**Checks.**
+- Standalone `p p > j j [virt=QCD]`, same point: grouped d u > d u now equals ungrouped u d > u d in the Born, the finite part and both poles, to all printed digits (20.00893, 11.85583, −3.240721, −2.004125). It keeps 10 loop diagrams. u u > u u is unchanged, and the ungrouped generated Fortran is identical to that of the unfixed tree.
+- Grouped `q q > e+ e- q q [QCD]` with q = u c d s, the `P0_QQ_QQemep` directory of EE+2j: the pole check passes 20/20, two points in each of the 10 flavour classes (8/20 before).
+- `GroupedLoopFlavorTest` (`tests/unit_tests/loop/test_loop_helas_objects.py`), on grouped and ungrouped `q q > q q [virt=QCD]` with q = u d:
+  - each grouped row keeps the loop-diagram count of its ungrouped process, and the table holds only the physical rows;
+  - every loop-group reduction is guarded with the union of its loops' masks, and at least one group mixes masks;
+  - the `BROKEN_SYM` correction is written for the grouped virtual and not for the ungrouped ones.
+  The first test fails with fix 1 bypassed, the second with fix 1 or fix 2 bypassed.
+- The WW and tt̄ oracle tests in `tests/acceptance_tests/test_cmd_madloop.py` pinned row numbers 1, 6, 11 and 16 of the 16-row table. They now name the rows by flavour vector, as the Z+j and QED oracles already do, and the WW test expects `NVIRTUAL_FLAVORS=4`.
+- `test_write_fks_info_uses_physical_flavor_classes` (`tests/unit_tests/iolibs/test_export_fks.py`) expected `MAX_VIRTUAL_FLAVOR_INDEX=16` for p p > w+ w-; it is now 4.
+- The six grouped-virtual oracles of `test_cmd_madloop.py` pass on nic6 (Z+j, WW, tt̄, DY QED, DY QED without internal s, loop-induced g g > z z). The g g > z z oracle writes its work directory under `/scratch`, which is not writable on nic6; it was run with that directory redirected.
+- Unit-test directories on nic6: core 389 tests OK. Loop (538), fks (455) and iolibs (627) have 5, 9 and 7 failures. All of them except the updated metadata test above also fail on the unfixed tree: they come from the nic6 environment (no git checkout, Fortran harness link errors) or are IOTest drift that predates this fix.
+- IOTest drift from this fix (goldens not updated): `IOExportFKSTest/test_ppw_fksall` and `test_wprod_fksew`, the two goldens with a grouped virtual. In each grouped P directory, `fks_info.inc` and, in its V directory, `loop_matrix.f`, `loop_CT_calls_1.f`, `helas_calls_ampb_1.f` and `mp_helas_calls_ampb_1.f` differ: 10 files per test, from the smaller tables, the new masks and the `BROKEN_SYM` factor. Their other 8 differing files differ without the fix too.
+
+**Paper-table rerun.** The grouped EE+2j cells of the K15 rerun (`logs_k`, job kEEJJ) stopped in their four-quark channels with "POLES MISCANCELLATION ... TOO MANY FAILURES, QUITTING" and give no value. Grouped tt̄+2j (job kTTJJ) has the same four-quark Borns. DY+j and tt̄+j have none and are not affected. Both double-jet rows need grouped outputs regenerated with this fix.

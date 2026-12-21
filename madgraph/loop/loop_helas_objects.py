@@ -298,6 +298,60 @@ class LoopHelasAmplitude(helas_objects.HelasAmplitude):
         return super(LoopHelasAmplitude,self).get_sorted_keys()+\
                ['wavefunctions', 'amplitudes','loop_group_id']
 
+    def propagate_flavor_tag(self, model, debug=False, fct=None,
+                             tag_name='flavortag'):
+        """Return True if the external flavours tagged on the mothers can flow
+        around this loop.
+
+        A loop amplitude is no vertex: HelasAmplitude.propagate_flavor_tag
+        accepts it (interaction_id 0), so only the tree parts of a loop diagram
+        were checked. A box whose four external quarks all sit on the loop was
+        then kept for every flavour row: in the grouped u u > u u the u-channel
+        boxes were also evaluated for u d > u d, where their loop quark joins a
+        u to a d. Tag the L-cut particle with each flavour it can have,
+        propagate along the loop wavefunctions, which checks every vertex, and
+        require the loop to close on the flavour it started with.
+        """
+
+        if fct is not None or not self.get('amplitudes') or \
+                not self.get('wavefunctions'):
+            return super(LoopHelasAmplitude, self).propagate_flavor_tag(
+                model, debug=debug, fct=fct, tag_name=tag_name)
+        final = self.get_final_loop_wavefunction()
+        chain = [final]
+        while chain[-1].get_loop_mother():
+            chain.append(chain[-1].get_loop_mother())
+        start = chain.pop()
+        chain.reverse()
+        if not chain:
+            self[tag_name] = 1
+            return True
+
+        merged = model.get('merged_particles')
+        start_pdg = abs(start.get_pdg_code())
+        flavors = list(range(1, len(merged[start_pdg]) + 1)) \
+            if start_pdg in merged else [1]
+        closes = False
+        try:
+            for flavor in flavors:
+                start[tag_name] = flavor
+                if all(wf.propagate_flavor_tag(model, tag_name)
+                       for wf in chain) and final[tag_name] == flavor:
+                    closes = True
+                    break
+        except helas_objects.HelasWavefunction.FlavorTagError:
+            # A loop line of a merged particle made from unmerged particles
+            # through a coupling with several flavours: its flavour is summed
+            # over, as before this check.
+            closes = True
+        finally:
+            # The loop wavefunctions carried no tag before this check.
+            for wf in [start] + chain:
+                if tag_name in wf:
+                    del wf[tag_name]
+        self[tag_name] = 1 if closes else 0
+        return closes
+
     def get_lcut_size(self):
         """ Return the wavefunction size (i.e. number of elements) based on the
         spin of the l-cut particle """

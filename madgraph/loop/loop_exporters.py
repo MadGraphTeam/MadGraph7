@@ -1995,6 +1995,19 @@ C               ENDIF""")%replace_dict
             n_flavors = 1
             flav_table_flat = [1] * nexternal
         replace_dict['nvirtual_flavors'] = n_flavors
+        # IDEN is the identical-particle factor of the representative row.
+        # The Born (SMATRIXHEL_SPLITORDERS) corrects it per row with
+        # BROKEN_SYM; the loop parts need the same correction, or the grouped
+        # u d > u d virtual is normalised as u u > u u. BROKEN_SYM is 1 for a
+        # single row, so ungrouped outputs leave it out.
+        if n_flavors > 1:
+            replace_dict['virtual_broken_sym_decl'] = \
+                ',%sBROKEN_SYM' % replace_dict['proc_prefix']
+            replace_dict['virtual_iden_broken_sym'] = \
+                '*DBLE(%sBROKEN_SYM(FLAVOR))' % replace_dict['proc_prefix']
+        else:
+            replace_dict['virtual_broken_sym_decl'] = ''
+            replace_dict['virtual_iden_broken_sym'] = ''
         filter_flavor = self.get_virtual_filter_flavor(matrix_element,
                                                        n_flavors)
         replace_dict['filter_flav_idx'] = filter_flavor

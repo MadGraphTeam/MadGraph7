@@ -266,7 +266,7 @@ C QP_RES STORES THE QUADRUPLE PRECISION RESULT OBTAINED FROM DIFFERENT EVALUATIO
 	  DATA NATTEMPTS/0/
 	  DATA IC/NEXTERNAL*1/
 	  INTEGER FLAVOR(NEXTERNAL),BORN_FLAV_IDX
-	  INTEGER %(proc_prefix)sGET_FLAVOR_INDEX
+	  INTEGER %(proc_prefix)sGET_FLAVOR_INDEX%(virtual_broken_sym_decl)s
 	  COMMON/%(proc_prefix)sACTIVE_VIRTUAL_FLAVOR/FLAVOR
 %(virtual_flavor_mask_decl)s
 	  %(real_dp_format)s BUFFR(3),TEMP(3),TEMP1,TEMP2
@@ -958,7 +958,7 @@ C We add one here to the number of PS points used for building the reference sca
 ENDIF
 
 DO K=1,3
-  ANS(K)=ANS(K)/DBLE(IDEN)
+  ANS(K)=ANS(K)/DBLE(IDEN)%(virtual_iden_broken_sym)s
   IF (USERHEL.NE.-1) THEN
     ANS(K)=ANS(K)*HELAVGFACTOR
   ELSE

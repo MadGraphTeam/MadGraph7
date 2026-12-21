@@ -278,7 +278,7 @@ C QP_RES STORES THE QUADRUPLE PRECISION RESULT OBTAINED FROM DIFFERENT EVALUATIO
 	  DATA NATTEMPTS/0/
 	  DATA IC/NEXTERNAL*1/
 	  INTEGER FLAVOR(NEXTERNAL),BORN_FLAV_IDX
-	  INTEGER %(proc_prefix)sGET_FLAVOR_INDEX
+	  INTEGER %(proc_prefix)sGET_FLAVOR_INDEX%(virtual_broken_sym_decl)s
 	  COMMON/%(proc_prefix)sACTIVE_VIRTUAL_FLAVOR/FLAVOR
 %(virtual_flavor_mask_decl)s
 	  %(real_dp_format)s HELSAVED(3,NCOMB)
@@ -1827,7 +1827,7 @@ DO K=ITEMP,3
 DO K=1,3
 ## }
   DO I=0,NSQUAREDSO
-    ANS(K,I)=ANS(K,I)/DBLE(IDEN)
+    ANS(K,I)=ANS(K,I)/DBLE(IDEN)%(virtual_iden_broken_sym)s
     IF (USERHEL.NE.-1) THEN
       ANS(K,I)=ANS(K,I)*HELAVGFACTOR
 	ELSE
@@ -1860,7 +1860,7 @@ C We should finish by the summed orders
 ## } else {
     DO K=0,3
 ## }
-      RES_FROM_JAMP(K,I)=RES_FROM_JAMP(K,I)/DBLE(IDEN)
+      RES_FROM_JAMP(K,I)=RES_FROM_JAMP(K,I)/DBLE(IDEN)%(virtual_iden_broken_sym)s
       IF (USERHEL.NE.-1) THEN
         RES_FROM_JAMP(K,I)=RES_FROM_JAMP(K,I)*HELAVGFACTOR
 	  ELSE
