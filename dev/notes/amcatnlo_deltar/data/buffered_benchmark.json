@@ -645,7 +645,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "f5b02a350a0c5b9803",
+  "revision": "1a864fd4f2974e1a5d",
   "merged": {
     "rows": [
       [
@@ -1391,8 +1391,8 @@
     }
   },
   "manifest": "f48143a3c908100b835ee85e000b617e2f22911a40f2825f417d52c4e680c522",
-  "updated": "21 Dec 2026, 10:24 UTC",
-  "pdf_sha256": "38af07f4975427464a621f14bdc4c7a9adef5abe7edeb3b9852d36da7737d967",
+  "updated": "21 Dec 2026, 11:14 UTC",
+  "pdf_sha256": "d010d85f7924de05e5ee32a31e65e119c106cef75a8b7c9b811400584d8602f1",
   "fo_count": 21,
   "jets": 23,
   "ready": [
@@ -1651,14 +1651,14 @@
         ]
       ],
       "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
-      "coverage": "5 of 18 planned full-event comparisons are available. Missing comparisons remain untested.",
+      "coverage": "7 of 18 planned full-event comparisons are available. Missing comparisons remain untested.",
       "tests": [
         [
           "conventional",
-          "2",
+          "4",
           "0",
           "0",
-          "2"
+          "4"
         ],
         [
           "internal",
@@ -1676,6 +1676,13 @@
         ],
         [
           "filter",
+          "2",
+          "0",
+          "0",
+          "2"
+        ],
+        [
+          "regulator",
           "2",
           "0",
           "0",
