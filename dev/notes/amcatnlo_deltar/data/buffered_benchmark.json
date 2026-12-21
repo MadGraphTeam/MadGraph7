@@ -697,7 +697,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "45f6788789220cda2a",
+  "revision": "9a5fed531851f79f15",
   "merged": {
     "rows": [
       [
@@ -1443,10 +1443,10 @@
     }
   },
   "manifest": "f48143a3c908100b835ee85e000b617e2f22911a40f2825f417d52c4e680c522",
-  "updated": "21 Dec 2026, 18:01 UTC",
-  "pdf_sha256": "67cf6e07c8c5c76b31ea107a581ecfdf75061b501594a4e6293fb3984c67275d",
+  "updated": "21 Dec 2026, 18:16 UTC",
+  "pdf_sha256": "9e521f7f338334311ea1b7f783f453814770cb262ea29e9dadb700966dd711f6",
   "fo_count": 21,
-  "jets": 51,
+  "jets": 52,
   "ready": [
     [
       "W⁺ j",
@@ -1521,7 +1521,7 @@
     [
       "Z j j",
       "yes",
-      "—",
+      "yes",
       "—",
       "yes",
       "yes",
@@ -1602,7 +1602,7 @@
         ]
       ],
       "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
-      "coverage": "13 of 18 planned full-event comparisons are available. Missing comparisons remain untested.",
+      "coverage": "14 of 18 planned full-event comparisons are available. Missing comparisons remain untested.",
       "tests": [
         [
           "conventional",
@@ -1634,6 +1634,13 @@
         ],
         [
           "regulator",
+          "2",
+          "0",
+          "0",
+          "2"
+        ],
+        [
+          "closure",
           "2",
           "0",
           "0",
@@ -2136,6 +2143,14 @@
           "249.411"
         ],
         [
+          "Δ",
+          "5",
+          "6,758 ± 310",
+          "35.612",
+          "23.887",
+          "188.257"
+        ],
+        [
           "Δr",
           "5",
           "6,316 ± 250",
@@ -2160,7 +2175,7 @@
           "161.880"
         ]
       ],
-      "diagnosis": "Lowering the earlier generation threshold recovered a statistically resolved deficit in the 20–25 GeV bin in 3 of 3 prescriptions tested so far. Residual dependence must be checked at lower generator thresholds.",
+      "diagnosis": "Lowering the earlier generation threshold recovered a statistically resolved deficit in the 20–25 GeV bin in 4 of 4 prescriptions tested so far. Residual dependence must be checked at lower generator thresholds.",
       "coverage": "1 of 17 planned full-event comparisons are available. Missing comparisons remain untested.",
       "tests": [
         [
