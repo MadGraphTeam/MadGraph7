@@ -60,8 +60,11 @@ public:
      * gen23 [2]: a side of exactly two particles (with the other side not
      * empty) is one 2->3 step with the opposite beam as the previous emission,
      * the composite and rest masses are sampled as `1/sqrt(s)` (flat in the
-     * mass), and the s23 random numbers of the 2->3 steps are remapped with the
-     * arcsine map of @ref TwoToThreeParticleScattering.
+     * mass) unless `mass_invariant_power` says otherwise, and the s23 random
+     * numbers of the 2->3 steps are remapped with the arcsine map of
+     * @ref TwoToThreeParticleScattering. The first peel of each side of three
+     * or more particles (or of a single chain) samples the colour-adjacent
+     * `(beam_own - p_peeled)^2`.
      */
     struct Options {
         /// 0-based permutation of `{0, ..., n-1}` (`n = n_out + 2`) giving the
@@ -80,6 +83,10 @@ public:
         /// choices: turn it off when they are sampled with a learned
         /// distribution.
         bool cut_aware_branch = true;
+        /// Exponent of the `1/s^p` sampling of the composite and rest masses
+        /// of the chain; see @ref Invariant. Unset: 0.5 (flat in the mass, as
+        /// AmpliCol). 1 flattens a `1/s` propagator.
+        std::optional<double> mass_invariant_power = std::nullopt;
     };
 
     /**
@@ -125,7 +132,8 @@ private:
     // Rapidity bounds of the blocks that scatter the two beams (negative:
     // none). central1/central2 are the two sides of the central 2->2, or the
     // single particle and the recoil of the double-t block; chain_* belong to
-    // the first peel of a single chain.
+    // the first peel of a single chain, whose first output is the peeled
+    // particle.
     struct RapidityBounds {
         double central1 = -1., central2 = -1.;
         double chain_rest = -1., chain_peeled = -1., chain_beam_sign = 1.;

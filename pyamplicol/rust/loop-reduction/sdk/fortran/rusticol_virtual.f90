@@ -130,6 +130,7 @@ module rusticol_virtual
     procedure :: set_kinematics_improvement
     procedure :: set_kinematics_improvement_binary64
     procedure :: set_stability_checks
+    procedure :: set_stability_floor_weight
     procedure :: evaluate
     procedure :: evaluate_selected
     procedure :: evaluate_correlated
@@ -263,6 +264,13 @@ module rusticol_virtual
       real(c_double), value :: target
       integer(c_int) :: value
     end function
+    function c_set_stability_floor_weight(handle, weight) &
+        bind(C, name="rusticol_virtual_set_stability_floor_weight") result(value)
+      import
+      type(c_ptr), value :: handle
+      real(c_double), value :: weight
+      integer(c_int) :: value
+    end function
     function c_set_reduction_unchecked(handle, unchecked) &
         bind(C, name="rusticol_virtual_set_reduction_unchecked") result(value)
       import
@@ -322,6 +330,16 @@ module rusticol_virtual
       import
       type(c_ptr), value :: handle
       type(c_batch_request), intent(in) :: request
+      type(c_ptr) :: output
+      integer(c_int) :: value
+    end function
+    function c_evaluate_refined(handle, request, corrections, words, output) &
+        bind(C, name="rusticol_virtual_evaluate_refined") result(value)
+      import :: c_ptr, c_int, c_size_t, c_batch_request
+      type(c_ptr), value :: handle
+      type(c_batch_request), intent(in) :: request
+      type(c_ptr), value :: corrections
+      integer(c_size_t), value :: words
       type(c_ptr) :: output
       integer(c_int) :: value
     end function
@@ -856,6 +874,18 @@ contains
     call finish(c_set_reduction_target(handle_of(self),target),ierr, &
       error_message=error_message)
   end subroutine
+  ! Weight of a loop-induced estimate's first-order floor term (the Python
+  ! API's VirtualStabilityChecks(floor_weight=); 1 the calibrated coverage,
+  ! 0 the checks alone, NaN the process's default by its highest-point loop);
+  ! kept by set_stability_checks.
+  subroutine set_stability_floor_weight(self,weight,ierr,error_message)
+    class(virtual_runtime), intent(inout) :: self
+    real(c_double), intent(in) :: weight
+    integer(c_int), optional, intent(out) :: ierr
+    character(:), allocatable, optional, intent(out) :: error_message
+    call finish(c_set_stability_floor_weight(handle_of(self),weight),ierr, &
+      error_message=error_message)
+  end subroutine
 
   ! Unchecked setting of later evaluations (the Python API's
   ! reduction_unchecked=; default .false.): the reduction backends without
@@ -956,9 +986,15 @@ contains
       merge(1_c_int32_t,0_c_int32_t,cross_backend)),ierr,error_message=error_message)
   end subroutine
 
-  subroutine evaluate(self,momenta,mu_r2,output,point_ids,resolved,r2_strategy,ierr,error_message)
+  ! corrections (optional): caller-supplied higher-accuracy kinematics,
+  ! shape (4,external_leg,point,word); the point is momenta + sum over words,
+  ! exactly (rusticol_virtual_evaluate_refined); momenta must hold the
+  ! binary64 roundings of the refined components.
+  subroutine evaluate(self,momenta,mu_r2,output,point_ids,resolved,r2_strategy,ierr,error_message, &
+      corrections)
     class(virtual_runtime), intent(inout) :: self
     real(c_double), contiguous, target, intent(in) :: momenta(:,:,:), mu_r2(:)
+    real(c_double), contiguous, target, optional, intent(in) :: corrections(:,:,:,:)
     type(virtual_evaluation), intent(out) :: output
     integer(c_int64_t), contiguous, target, optional, intent(in) :: point_ids(:)
     logical, optional, intent(in) :: resolved
@@ -1002,7 +1038,22 @@ contains
     if (present(r2_strategy)) then
       strategy=cstring(r2_strategy); request%r2_strategy=c_loc(strategy)
     end if
-    status=c_evaluate(handle_of(self),request,result_handle)
+    if (present(corrections)) then
+      if (size(corrections,1)/=4 .or. size(corrections,2)/=size(momenta,2) .or. &
+          size(corrections,3)/=size(momenta,3)) then
+        call finish(VIRTUAL_INVALID_ARGUMENT,ierr, &
+          'corrections must have shape (4,external_leg,point,word)',error_message)
+        return
+      end if
+      if (size(corrections,kind=c_size_t)>0) then
+        status=c_evaluate_refined(handle_of(self),request,c_loc(corrections), &
+          size(corrections,4,kind=c_size_t),result_handle)
+      else
+        status=c_evaluate(handle_of(self),request,result_handle)
+      end if
+    else
+      status=c_evaluate(handle_of(self),request,result_handle)
+    end if
     if (status/=VIRTUAL_OK) then
       call finish(status,ierr,error_message=error_message); return
     end if

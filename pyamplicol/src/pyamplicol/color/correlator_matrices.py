@@ -144,14 +144,16 @@ def _sector_color_tensor(
 ) -> TensorTerm:
     if not isinstance(sector, LCColorSector):
         raise TypeError("colour correlator sectors must be LCColorSector records")
-    if sector.kind == "open-lines":
+    if sector.kind in ("open-lines", "lines-and-traces"):
         strings = tuple(
             OpenColorString(
                 line.fundamental_label, line.adjoint_labels, line.antifundamental_label
             )
             for line in sector.open_color_lines
         )
-        tensor = ColorTensor(strings)
+        # A lines-and-traces sector is its open lines times its closed gluon
+        # traces (each a cyclic word); the pairing phase is the open lines'.
+        tensor = ColorTensor(strings, traces=tuple(sector.closed_traces))
         # sign(pairing_left) * sign(pairing_right) is exactly the permutation
         # parity (-1)^(line_count - alternating_cycle_count) in the legacy metric.
         paired_antiquarks = tuple(

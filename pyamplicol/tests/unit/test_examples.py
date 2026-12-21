@@ -102,6 +102,9 @@ _VIRTUAL_ONLY_LEAVES = frozenset(
     }
 )
 _VIRTUAL_ONLY_SECTIONS = ("loop.model.", "loop.preparation")
+# Left to its default on purpose: an active accuracy would be kept for a
+# one-loop card made from the template, which is full color by default.
+_DEFAULT_ONLY_LEAVES = frozenset({"color.accuracy"})
 
 
 def _is_virtual_only(path: str) -> bool:
@@ -118,9 +121,33 @@ def test_all_options_is_an_exhaustive_commented_registry_snapshot() -> None:
     assert active <= set(FIELD_REGISTRY)
     assert documented == set(FIELD_REGISTRY)
     commented_only = documented - active
-    assert not {path for path in commented_only if not _is_virtual_only(path)}
+    assert commented_only >= _DEFAULT_ONLY_LEAVES
+    assert not {
+        path
+        for path in commented_only - _DEFAULT_ONLY_LEAVES
+        if not _is_virtual_only(path)
+    }
     for path in FIELD_REGISTRY:
         assert f"# {path}:" in text, f"missing all-options comment for {path}"
+
+
+def test_all_options_color_accuracy_follows_the_request_default() -> None:
+    card = EXAMPLES / "all_options.toml"
+    assert "accuracy" not in _read_toml(card)["color"]  # type: ignore[operator]
+
+    tree = resolve_config(card).effective
+    assert not tree.process.loop_coupling_orders
+    assert tree.color.accuracy.value == "lc"
+
+    one_loop = resolve_config(
+        card,
+        overrides=(
+            'process.entries=[{ expression = "u u~ > Z g [QCD]" }]',
+            'evaluator.execution_mode="auto"',
+        ),
+    ).effective
+    assert one_loop.process.loop_coupling_orders == ("QCD",)
+    assert one_loop.color.accuracy.value == "full"
 
 
 def test_example_parameter_card_uses_serialized_ufo_pair_shape() -> None:
@@ -487,17 +514,19 @@ def test_typed_external_model_example_selects_process_local_compiled_jit() -> No
 
 def test_readme_states_current_release_boundary_and_public_surfaces() -> None:
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    status = (ROOT / "docs/user/release-and-support.md").read_text(encoding="utf-8")
+    status = (ROOT / "docs/user/release-notes.md").read_text(encoding="utf-8")
+    support = (ROOT / "docs/user/support.md").read_text(encoding="utf-8")
     assert "https://madgraph.org/pyamplicol/" in readme
     assert "https://github.com/MadGraphTeam/pyamplicol/wiki" not in readme
-    assert "Generator(GenerationConfig(workers=4))" in readme
-    assert "p p > Z j j" in readme
+    assert 'pyamplicol generate "g g > t t~" artifacts/tree' in readme
+    assert 'generate("g g > t t~ [QCD]"' in readme
     assert "Runtime.load" in readme
     assert "pyamplicol examples copy" in readme
+    assert "profiling-campaign" not in readme
     for interface in ("Python", "C11", "C++17", "Fortran 2008", "Rust 2021"):
         assert interface in readme
     assert "one source distribution and three `cp311-abi3` wheels" in status
-    assert "independent Fortran physics oracle" in status
+    assert "independent Fortran physics oracle" in support
 
 
 def test_user_docs_and_examples_exclude_retired_workflows() -> None:

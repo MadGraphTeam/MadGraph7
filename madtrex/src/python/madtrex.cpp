@@ -411,6 +411,10 @@ PYBIND11_MODULE(_madtrex_py, m) {
     m.def(
         "save_weights_binary", &save_weights_binary, py::arg("lhe"), py::arg("path_prefix")
     );
+    m.def("weight_file_token", &weight_file_token, py::arg("weight_id"));
+    m.def(
+        "weight_file_path", &weight_file_path, py::arg("path_prefix"), py::arg("weight_id")
+    );
 
     // ---- Splitting a job across independent shards, and recombining them ----
     // The generic REX::split_source() itself is intentionally not bound

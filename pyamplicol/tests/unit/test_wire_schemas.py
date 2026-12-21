@@ -11,6 +11,8 @@ from typing import Any
 import jsonschema
 import pytest
 
+from pyamplicol._internal.versions import RUNTIME_PHYSICS_SCHEMA_VERSION
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -25,7 +27,8 @@ def test_wire_schemas_are_strict_and_versioned() -> None:
     assert artifact["additionalProperties"] is False
     assert artifact["properties"]["schema_version"]["const"] == 3
     assert (
-        artifact["$defs"]["version_set"]["properties"]["runtime_physics"]["const"] == 1
+        artifact["$defs"]["version_set"]["properties"]["runtime_physics"]["const"]
+        == RUNTIME_PHYSICS_SCHEMA_VERSION
     )
 
     assert physics["oneOf"] == [
@@ -35,10 +38,10 @@ def test_wire_schemas_are_strict_and_versioned() -> None:
     resolved = physics["$defs"]["resolved_physics"]
     compact = physics["$defs"]["on_the_fly_public_metadata"]
     assert resolved["additionalProperties"] is False
-    assert resolved["properties"]["schema_version"]["const"] == 1
-    assert resolved["properties"]["kind"]["const"] == (
-        "pyamplicol-resolved-physics"
+    assert resolved["properties"]["schema_version"]["const"] == (
+        RUNTIME_PHYSICS_SCHEMA_VERSION
     )
+    assert resolved["properties"]["kind"]["const"] == ("pyamplicol-resolved-physics")
     assert compact["additionalProperties"] is False
     assert compact["properties"]["kind"]["const"] == (
         "pyamplicol-on-the-fly-public-metadata"
@@ -115,7 +118,7 @@ def _valid_manifest() -> dict[str, object]:
                 "toml": 1,
                 "compiled_model": 1,
                 "process_artifact": 3,
-                "runtime_physics": 1,
+                "runtime_physics": RUNTIME_PHYSICS_SCHEMA_VERSION,
                 "symbolica_serialization": "test",
                 "c_abi": 1,
             },

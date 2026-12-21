@@ -1,7 +1,7 @@
 ---
-title: "Physics Extraction Contract"
+title: "Physics extraction contract"
 nav_order: 5
-parent: "Development Documentation"
+parent: Development
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Physics Extraction Contract
@@ -62,6 +62,12 @@ later, separately validated refactor.
 - A color-singlet LC axis may have an empty ordered color word. Every nonempty
   LC word contains exactly once every external label whose model-derived color
   representation is non-singlet.
+- A flow of open colour lines times closed gluon traces has the ID
+  `flow:<open-line word>|<trace>|...` (`flow:|1,2|3,4` without an open line),
+  each trace a cyclic word from its smallest label. A flat word cannot say
+  where a cycle ends: its word lists the ID's labels in ID order (the
+  open-line word, then each trace), and the ID's `|` segments carry the
+  partition into the open lines and the closed traces.
 
 ## Model Determinism
 
@@ -75,36 +81,19 @@ asset is shipped.
 
 ## Reference Ladder
 
-The first frozen fixture-v2 bundle contains:
+The frozen fixture-v2 bundle (`tests/fixtures/reference`) contains, in LC/NLC/full
+unless noted:
 
-- `d d~ > z`, `d d~ > z g`, and `d d~ > z g g` in LC/NLC/full;
-- scalar contact `scalar_0 scalar_0 > scalar_0 scalar_0`;
-- spin-2 `scalar_0 scalar_0 > graviton graviton`.
+- `d d~ > z`, `d d~ > z g`, and `d d~ > z g g`;
+- `u d~ > w+`, `d d~ > e- e+`, `d d~ > u u~`, `d d~ > d d~`, `g g > g g`, and
+  `g g > t t~`, the last with a threshold point;
+- LC only: scalar contact `scalar_0 scalar_0 > scalar_0 scalar_0` and spin-2
+  `scalar_0 scalar_0 > graviton graviton`.
 
-The built-in-SM `d d~ > z` and `d d~ > z g` rows are also replayed through
-the pinned Fortran AmpliCol color probe in LC, NLC, and full color. This
-independent check covers the summed matrix element and every recorded nonzero
+The built-in-SM rows are also replayed through the pinned Fortran AmpliCol color
+probe. This check covers the summed matrix element and every recorded nonzero
 physical-helicity component. The probe is developer-only, links no LHAPDF,
 and is never imported or packaged by the installed distribution.
-
-The next declarative capture revision first completes all low-multiplicity
-classes before retaining any higher-multiplicity output. It adds `u d~ > w+`,
-`d d~ > e- e+`, mixed- and same-flavour two-quark-line scattering,
-`g g > g g`, and `g g > t t~` in LC/NLC/full. Built-in masses and exact
-Fortran process-row, matching-row, and colour-order counts are independent
-capture contracts. The massive top case includes a high-precision threshold
-point. These cases become release evidence only after a clean candidate built
-from the committed recipe regenerates all fixture and evidence documents.
-
-Before the model/generation milestone is accepted the ladder then expands to:
-
-- process-set `d d~ > z g` and `d d~ > z g g`;
-- `d d~ > t t~` and `g g > t t~ g` at the next multiplicity;
-- identical-vector/Higgs interference;
-- scalar contacts with two, three, and five final scalars;
-- scalar propagation with mass, width, and coupling variations;
-- two and three final gravitons;
-- reordered final states for permutation reuse.
 
 Use at least three distinct deterministic generic points and one quantified
 unstable high-precision point for each substantive row. Each point records
@@ -159,18 +148,8 @@ The pinned Fortran adapter follows these additional rules:
 - do not require the legacy oracle for three-quark-line cases, which exceed
   the pinned implementation's supported process class.
 
-The next independent built-in-SM ladder proceeds through `d d~ > z`,
-`u d~ > w+`, `d d~ > e+ e-`, `d d~ > u u~`, `g g > g g`,
-`g g > t t~`, and `d d~ > g g g`. The last case is the smallest planned
-check with genuinely distinct LC, NLC, and full contractions.
+## Rejected Formats
 
-## Known Pre-Port Limitations
-
-- Existing schema-v2 artifacts have unconfined paths, no payload hashes,
-  ambiguous serialized-state fallbacks, nontransactional writes, and Python
-  pickle diagnostics. They are rejected, not migrated.
-- Resolved topology replay is not proven in the reference runtime. Schema v3
-  must not claim that capability until direct expanded-versus-replayed
-  resolved values pass.
-- The old 180-case cache came from a dirty, older revision and contains
-  absolute paths. It is not a release fixture and will be regenerated.
+Schema-v2 artifacts have unconfined paths, no payload hashes, ambiguous
+serialized-state fallbacks, nontransactional writes, and Python pickle
+diagnostics. They are rejected, not migrated.

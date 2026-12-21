@@ -7,6 +7,8 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from pyamplicol.config.errors import SymbolTableError
+
 from .._internal.physics.symbols import symbols
 from . import compiler_symbolica as _sym
 from .base import Model
@@ -100,6 +102,8 @@ def canonical_expressions(
         try:
             expression = _as_expression(value).expand()
             canonical = str(expression.to_canonical_string())
+        except SymbolTableError:
+            raise
         except Exception as error:
             raise PreparedKernelCatalogError(
                 f"cannot canonicalize {context} output {index}: {error}"

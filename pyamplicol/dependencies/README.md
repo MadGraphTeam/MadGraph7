@@ -1,56 +1,31 @@
 # Dependency Modes
 
-The `loop` development branch integrates Rust Symbolica 3.0.2, Numerica 3.1.0
-and Graphica 3.0.1 from symbolica-dev/symbolica's `community` branch at
-[`d0424f9e`](https://github.com/symbolica-dev/symbolica/commit/d0424f9e414d3007889f8a98b404a1b1a91b37a7)
-(main `238dc613` plus the author's community-only commits; the branch was
-rebased on 2026-11-16 onto that main, which adds MathML/printer and polynomial
-arithmetic commits, among them the real-root interval refinement fix
-`80cf5f9a`, to the former pin `0e2ad04c`). No fork is linked:
-the author took the parts of our former upstream pull request
-[symbolica-dev/symbolica#163](https://github.com/symbolica-dev/symbolica/pull/163)
-that pyAmpliCol needs (`DualNumber` component views, complex-modulus Dual
-derivatives, normalized polynomial factors: signs, a single constant first,
-sorted factors) and his own state-omitting evaluator saves (`c9406581`);
-pyAmpliCol, NinjaRS, oneloopmaster and TIRust evaluate row by row instead of
-the PR's batched evaluator. Three commits of the PR are not upstream and are
-not needed by pyAmpliCol: the polynomial exponent bound (only TIRust's own
-oversized-exponent test reaches it), the journaled conditional cache of the
-direct evaluator translator (TIRust's rescue preparation; it changes no
-generated instruction) and the precision of native Python `ComplexFloat`
-operands (Python only; pyAmpliCol does no such arithmetic). The Python
-Community modules (FeynKit, HepKit) need the `community` branch's
-`symbolica::utils::resources`, so `main` alone is not the target; the pin
-moves to a crates.io release once one contains this revision. Numerica 3.1
-moved `conj` into its numeric trait, which GammaLoop's Spenso implements:
-FeynKit and Spenso come from the fork ValentinHirschi/gammaloop
-`pyamplicol-community` `ea3faaae` (alphal00p/gammaloop `d1904bf2` plus that
-one change), the revision NinjaRS pins. NinjaRS
-(`a2546170`, main after PR #20: `f7f5e165` with PR #16's box-Gram bound
-and PR #19's records of why a lane is refused, + `ninjars_symbolica::reserve`,
-the history-independent exact evaluators; main `3116e5e6` = `ac66cf6c` + PR #16,
-`ac66cf6c` = branch `symbolica-community-2`: main `b51b7465`'s crate sources, the
-per-row evaluation without the batch evaluator; pinned on this Symbolica, the gammaloop fork and
-oneloopmaster `07fc754f`) pins the same revision, as does oneloopmaster
-(`07fc754f`, branch `symbolica-community-2`: `3b6f229f`'s sources) in its
-own standalone `[patch]`, which only applies when it is the root workspace.
-`cargo tree -i symbolica` lists one source, as do `numerica`, `graphica`,
-`oneloop` and `spenso`. SymJIT stays 2.28.3. These pins are recorded by Cargo.
-This is a source integration, with Rust 1.96 or newer required; the git
-`[patch]` still fails the published-crate gate, so the branch is not
-publishable until this revision is in a Symbolica release.
+The native code links these Git sources at exact revisions, recorded in the
+`Cargo.toml` files and in `Cargo.lock`:
 
-TIRust ([huashengshao/TIRust](https://github.com/huashengshao/TIRust), crates
-`iregi-rust` and `iregi-masters`, pinned to a commit of its main after its one
-history rewrite, currently `1c130a81` (main `a8dba684` = `2b9ba961`,
-the move to Symbolica community `d0424f9e` with per-row evaluation instead of the
-batch evaluator, + PRs #41 and #42; + PR #43, MPFR rounded at the working
-precision in the direct engine) is one more git source, linked by the cargo feature `tir`, a
-default feature of every crate that links it (`--no-default-features` builds
-without it). Its crates require `symbolica = "3.0"` and the oneloop revision
-and features pinned here, so the root `[patch]` and oneloop pin serve them
-(one source each, unchanged feature sets). Like the NinjaRS and oneloopmaster
-pins it is a git source for the publication gate.
+| Source | Revision | Crates |
+| --- | --- | --- |
+| `symbolica-dev/symbolica`, `community` branch | `d0424f9e` | Symbolica 3.0.2, Numerica 3.1.0, Graphica 3.0.1 |
+| `alphal00p/ninjars` | `41e21234` | NinjaRS |
+| `alphal00p/oneloopmaster` | `a4b16f70` | the master integrals |
+| `huashengshao/TIRust` | `c9c4d126` | `iregi-rust`, `iregi-masters` |
+| `ValentinHirschi/gammaloop` | `ea3faaae` | FeynKit and Spenso |
+| `symbolica-dev/symbolica-typst-plugin` | `57b7455b` | the Typst plugin of Symbolica |
+
+The root `[patch.crates-io]` selects the Symbolica revision for every crate, so
+`cargo tree -i symbolica` lists one source, as do `numerica`, `graphica`,
+`oneloop` and `spenso`. NinjaRS, oneloopmaster and TIRust pin the same revision in
+their own `[patch]`, which applies only when they are the root workspace. The
+Python Community modules (FeynKit, HepKit) need the `community` branch's
+`symbolica::utils::resources`, so Symbolica's `main` alone is not the target.
+Numerica 3.1 moved `conj` into its numeric trait, which GammaLoop's Spenso
+implements: the `gammaloop` revision is `alphal00p/gammaloop` `d1904bf2` with that
+one change, the revision NinjaRS pins. SymJIT 2.28.5 comes from crates.io. Rust
+1.96 or newer is required.
+
+TIRust is linked by the cargo feature `tir`, a default feature of the loop crates,
+`rusticol-capi` and `rusticol-python` (`--no-default-features` builds without it). Its crates require
+`symbolica = "3.0"` and the oneloop revision and features pinned here.
 
 The published Python/Community distribution is pinned to **3.0.3**, which the
 author builds from the `community` branch. Its `Evaluator.save()` writes
@@ -90,19 +65,11 @@ native gave it; the extension routes Symbolica's diagnostics to standard error
 (`rusticol_core::diagnostics`, installed at import), so they never mix with a
 program's standard output (`pyamplicol self-test --json`).
 
-The development Python kernel is a release build of the Community recipe
-(symbolica-community `39b556c7`, the 3.0.3 recipe) with its `[patch]` moved to
-`d0424f9e` and its gammaloop `feynkit` crates (`9102f885`) on the same Spenso
-`conj` change (tree-identical to ValentinHirschi/gammaloop `tirust-community`
-`6ef9ab3a`): `builds/community-release-python-d0424f9e` (wheel
-`builds/community-release-wheels-d0424f9e/`, sha256 `1de495a2…`; recipe in
-`BUILD-INFO.json`). Native and Python therefore share one Symbolica revision.
-
 pyAmpliCol defaults to published runtime dependencies and release-mode native
 builds. Historical pinned-source candidate machinery is retained, but its
 upstream pins need a coherent update before use with the current tensor APIs.
 Release mode uses Python Symbolica **3.0.3** (Rust kernel 3.0.2) and SymJIT
-**2.28.3** (`release-lock.toml`). Historical candidate mode retains Symbolica
+**2.28.5** (`release-lock.toml`). Historical candidate mode retains Symbolica
 **3.0.0** and SymJIT **2.26.0** (`contributor-lock.toml`), so the two locks pin
 different versions; version numbers alone do not establish Python API
 compatibility. Candidate builds do not
@@ -113,12 +80,10 @@ relabel dependency versions or modify upstream source files.
 `just dev-install` uses pip to resolve the Python runtime dependencies declared
 in the root `pyproject.toml`, then replaces published Symbolica and
 ufo-model-loader without resolving dependencies again. This replaces older
-source candidates reporting the same version. The upcoming release requires
-ufo-model-loader 1.0.0, which is not yet published. Until publication, explicitly
-supply the locally built loader wheel for contributor validation:
+source candidates reporting the same version:
 
 ```console
-just dev-install --loader-wheel /path/to/ufo_model_loader-1.0.0-py3-none-any.whl
+just dev-install
 PYTHON=.venv/bin/python just dev-test
 ```
 
@@ -127,7 +92,7 @@ is an explicit dependency-development override. Native build and staging use
 the existing release-mode workflow. Building a new release wheel requires a
 clean Git checkpoint and complete release assets; published-dependency mode
 does not relax publication guards. For dirty development checkouts,
-`--wheel-directory PATH` reuses an already-built compatible release wheel, or
+`--allow-dirty` builds a wheel marked non-publishable, `--wheel-directory PATH` reuses an already-built compatible release wheel, or
 `--dependencies-only` skips the project build and staging while leaving the
 existing native runtime untouched. `--no-build` also skips runtime dependency
 installation.
@@ -139,18 +104,17 @@ The developer dashboard retains its pinned Ratatui 0.4.2 build and FFI checkout
 in both lanes; it is not a core runtime dependency.
 
 Release-equivalent builds use exact versions. `release-lock.toml` records Rust
-Symbolica 3.0.2 and SymJIT 2.28.3, and `Cargo.lock` records their resolution:
+Symbolica 3.0.2 and SymJIT 2.28.5, and `Cargo.lock` records their resolution:
 SymJIT from the registry with its checksum; Symbolica, Numerica and Graphica
 from `d0424f9e` (the `community` revision above) through the root `Cargo.toml`'s
-`[patch.crates-io]`, the source patch that still fails the published-crate gate
-(see above). The ordinary locked Cargo build is the dependency check; no
-release-only source projections are needed.
+`[patch.crates-io]`, and the other Git sources at the revisions above. The ordinary locked Cargo build is the check of the sources, the six Git ones
+included; no release-only source projections are needed. The release gate,
+`tools/release/check_dependencies.py`, checks that the Python pins of
+`pyproject.toml` are exact and equal the lock's, that `Cargo.lock` and the manifests
+resolve the lock's Symbolica and SymJIT versions, and the pinned toolchain.
 
-Python Symbolica 3.0.3 is published on PyPI; its wheels are recorded in
-`python-runtime-lock.toml`. The required ufo-model-loader 1.0.0
-entry has no published wheel recorded in `python-runtime-lock.toml` yet. After
-the loader is uploaded, record its official PyPI wheel metadata before running
-the final release gates. A local wheel is not a published runtime-lock artifact.
+Python Symbolica 3.0.3 and ufo-model-loader 1.0.1 are published on PyPI and pinned
+in `pyproject.toml` and `release-lock.toml`.
 Successful candidate builds do not establish release availability or make
 candidate artifacts publishable.
 
@@ -180,7 +144,7 @@ is not a working current-source setup route. The retained pin table is:
 | SymJIT 2.26.0 | `siravan/symjit-crate` | `530304a07d1be6d5abc80291aa5e92cf28ac5546` |
 | GammaLoop, including Spenso/Idenso/Vakint | `alphal00p/gammaloop`, `main` | `312cf6aaf4cd1414f6742ad87ce39922c497a0b6` |
 | symbolica-integrate 2.0.1 | `symbolica-dev/symbolica-integrate`, `main` | `716354a07f2660b38390c95702aa617d1f9472c7` |
-| ufo-model-loader 0.1.8 | `alphal00p/ufo_model_loader`, `main` | `70ddee6b416f8c8b340e0d087646d77095c5d24b` |
+| ufo-model-loader 1.0.1 | `alphal00p/ufo_model_loader`, `main` | `61e733c77acd7787a402eae43c3c219caca623c0` |
 
 The pinned Symbolica source declares 3.0.0, matching the loader's genuine
 `symbolica>=3.0` requirement. The loader lives at

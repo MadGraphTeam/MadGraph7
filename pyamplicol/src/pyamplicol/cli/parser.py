@@ -798,6 +798,19 @@ def _add_evaluation_options(
         ),
     )
     parser.add_argument(
+        "--stability-floor-weight",
+        dest="evaluation.stability_checks.floor_weight",
+        type=float,
+        default=argparse.SUPPRESS,
+        metavar="WEIGHT",
+        help=(
+            "v2 virtual loop-induced estimates: the weight of the rounding "
+            "floor's first-order term (1: calibrated coverage, 0: the checks "
+            "alone); default by the highest-point loop: 1 up to pentagons, "
+            "2^-6 hexagons, 2^-12 heptagons and above"
+        ),
+    )
+    parser.add_argument(
         "--verify-successful",
         dest="evaluation.stability.verify_successful",
         action=argparse.BooleanOptionalAction,
@@ -868,16 +881,7 @@ def _add_evaluation_options(
             "'tirust' request one backend, without a fallback"
         ),
     )
-    parser.add_argument(
-        "--reduction-target",
-        dest="evaluation.reduction_target",
-        type=float,
-        default=argparse.SUPPRESS,
-        help=(
-            "v2 virtuals: the target accuracy (relative, per point) that "
-            "TIRust's method-choice acceptance follows; default 1e-5"
-        ),
-    )
+    _add_reduction_target(parser)
     parser.add_argument(
         "--reduction-unchecked",
         dest="evaluation.reduction_unchecked",
@@ -917,6 +921,7 @@ def _add_evaluation_options(
         ),
     )
     _add_kinematics_options(parser)
+    _add_cut_options(parser)
     parser.add_argument(
         "--resolved",
         dest="evaluation.resolved",
@@ -955,6 +960,52 @@ def _add_evaluation_options(
         dest="evaluation.momenta",
         type=Path,
         default=argparse.SUPPRESS,
+    )
+
+
+def _add_cut_options(parser: argparse.ArgumentParser) -> None:
+    """The cuts of the drawn phase-space points (``evaluation.phase_space``)."""
+
+    parser.add_argument(
+        "--pt-min",
+        dest="evaluation.phase_space.pt_min",
+        type=float,
+        default=argparse.SUPPRESS,
+        metavar="PT",
+        help=(
+            "drawn points: least transverse momentum of every massless parton, "
+            "photon and charged lepton of the final state (evaluation."
+            "phase_space.pt_min; 0 or unset: no such cut, but check of an "
+            "artifact keeps the one it records unless 0 is given)"
+        ),
+    )
+    parser.add_argument(
+        "--delta-r-min",
+        dest="evaluation.phase_space.delta_r_min",
+        type=float,
+        default=argparse.SUPPRESS,
+        metavar="DR",
+        help=(
+            "drawn points: least distance Delta R of every pair of those legs "
+            "(evaluation.phase_space.delta_r_min; 0 or unset as --pt-min)"
+        ),
+    )
+
+
+def _add_reduction_target(parser: argparse.ArgumentParser) -> None:
+    """``--reduction-target`` (``evaluation.reduction_target``) of
+    ``evaluate``, ``profile`` and ``check``."""
+
+    parser.add_argument(
+        "--reduction-target",
+        dest="evaluation.reduction_target",
+        type=float,
+        default=argparse.SUPPRESS,
+        help=(
+            "v2 virtuals: the target accuracy (relative, per point) that "
+            "TIRust's method-choice acceptance and NinjaRS's cancellation "
+            "rescue (per lane, the target / 64) follow; default 1e-5"
+        ),
     )
 
 
@@ -1046,6 +1097,8 @@ def _add_profile_options(parser: argparse.ArgumentParser) -> None:
         ),
     )
     _add_kinematics_options(parser)
+    _add_reduction_target(parser)
+    _add_cut_options(parser)
     parser.add_argument(
         "--mu-r2",
         dest="evaluation.mu_r2",
@@ -1231,6 +1284,8 @@ def build_parser() -> argparse.ArgumentParser:
     # The rungs' kinematics improvement (m-lit lit-psimprove (G5)): the
     # evaluation keys, as Runtime.evaluate's.
     _add_kinematics_options(check)
+    _add_reduction_target(check)
+    _add_cut_options(check)
     check.add_argument(
         "--points",
         dest="check.points",
@@ -1251,9 +1306,20 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("auto", "double", "double-double"),
         default=argparse.SUPPRESS,
         help=(
-            "auto (default): binary64 first, double-double only where binary64 "
-            "fails, is refused or is out of scope, arbitrary precision only "
-            "for a row double-double leaves undecided; or one carrier alone"
+            "auto (default): binary64 first, double-double only for a row "
+            "binary64 does not pass, arbitrary precision only for a row "
+            "double-double does not pass; or one carrier alone"
+        ),
+    )
+    check.add_argument(
+        "--tolerance",
+        dest="check.tolerance",
+        type=float,
+        default=argparse.SUPPRESS,
+        metavar="K",
+        help=(
+            "a check row passes iff its residue R < K times its scale S "
+            "(default: the requested relative accuracy, --reduction-target)"
         ),
     )
     check.add_argument(
@@ -1264,7 +1330,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="DIGITS",
         help=(
             "digits of the auto ladder's arbitrary-precision rung (default: "
-            "derived per row from the double-double shortfall)"
+            "twice double-double's, 64)"
         ),
     )
     check.add_argument(
