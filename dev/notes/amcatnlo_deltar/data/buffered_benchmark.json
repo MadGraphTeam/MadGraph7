@@ -723,7 +723,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "cfa6dc4f3af9cd8f28",
+  "revision": "3e749cfa735c8cebee",
   "merged": {
     "rows": [
       [
@@ -1469,10 +1469,10 @@
     }
   },
   "manifest": "f48143a3c908100b835ee85e000b617e2f22911a40f2825f417d52c4e680c522",
-  "updated": "21 Dec 2026, 19:44 UTC",
-  "pdf_sha256": "85db9c7fc4bb2a2f1c4ff4078590e62b1c3f4e93bdcf9489ece8ad6165e222ad",
+  "updated": "21 Dec 2026, 20:13 UTC",
+  "pdf_sha256": "d278d4f7b164cddea914804f381e3393a161e0ce18808149c02be5b1e8bfccef",
   "fo_count": 21,
-  "jets": 56,
+  "jets": 57,
   "ready": [
     [
       "W⁺ j",
@@ -1508,7 +1508,7 @@
       "tt̄ j",
       "yes",
       "yes",
-      "—",
+      "yes",
       "yes",
       "yes",
       "yes",
@@ -1883,6 +1883,14 @@
           "84.097"
         ],
         [
+          "Δ folded",
+          "5",
+          "610 ± 13",
+          "36.217",
+          "13.824",
+          "33.031"
+        ],
+        [
           "Δr",
           "5",
           "599 ± 17",
@@ -1915,7 +1923,7 @@
           "61.756"
         ]
       ],
-      "diagnosis": "Lowering the earlier generation threshold recovered a statistically resolved deficit in the 20–25 GeV bin in 5 of 5 prescriptions tested so far. Residual dependence must be checked at lower generator thresholds.",
+      "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
       "coverage": "2 of 4 planned full-event comparisons are available. Missing comparisons remain untested.",
       "tests": [
         [
@@ -2248,14 +2256,14 @@
         ]
       ],
       "diagnosis": "Lowering the earlier generation threshold recovered a statistically resolved deficit in the 20–25 GeV bin in 5 of 5 prescriptions tested so far. Residual dependence must be checked at lower generator thresholds.",
-      "coverage": "11 of 17 planned full-event comparisons are available. Missing comparisons remain untested.",
+      "coverage": "12 of 17 planned full-event comparisons are available. Missing comparisons remain untested.",
       "tests": [
         [
           "conventional",
-          "12",
+          "14",
           "0",
           "0",
-          "12"
+          "14"
         ],
         [
           "radius",
