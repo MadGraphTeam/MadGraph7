@@ -2381,6 +2381,12 @@ c        contribution
          if (type.eq.1 .or. type.eq.13 .or.
      $        (type.ge.8 .and. type.le.10)) return
       endif
+c While re-evaluating with the projector of a density-matrix element,
+c the weight is that element of an existing contribution
+      if (dens_rerun) then
+         call add_wgt_density(type,orders,wgt1,wgt2,wgt3)
+         return
+      endif
       if (wgt1.eq.0d0 .and. wgt2.eq.0d0 .and. wgt3.eq.0d0) return
 
 C Apply user-defined (in FKS_params.dat) contribution type filters if necessary
@@ -2455,6 +2461,11 @@ c after restoring the native state. A partial subtraction is not valid.
       icontr=icontr+1
       call weight_lines_allocated(nexternal,icontr,max_wgt,max_iproc)
       itype(icontr)=type
+      if (n_dens.gt.0) then
+         call density_lines_ensure(icontr)
+         wgt_dens(:,:,icontr)=0d0
+         dens_lum(icontr)=0d0
+      endif
 
 C here we rescale the contributions by the ratio of alpha's in different
 C schemes; it is needed when there are tagged photons around
@@ -2624,12 +2635,6 @@ c run_card, 0 otherwise. Set up (and checked) on the first call.
       if (n_dens.lt.0) then
          n_dens=0
          if (density_weights) then
-c Not yet wired to the buffered fixed-order driver (fks_buffered.f): the
-c projected re-evaluations of add_wgt_density hook the compute_* routines
-c that driver no longer calls. Refuse rather than write empty columns.
-            write (*,*) 'ERROR: density_weights is not available yet'/
-     $           /' with the buffered fixed-order driver'
-            stop 1
             call density_n_elements(n_dens)
             if (n_dens.eq.0) then
                write (*,*) 'ERROR: density_weights needs an output '/
@@ -2919,6 +2924,10 @@ c Flavour splitting can modify old records; leave that path unchanged.
      &        *log(mu2_f/mu2_q))*g_strong(i)**QCDpower(i)
      &        *rwgt_muR_dep_fac(sqrt(mu2_r),sqrt(mu2_r),cpower(i))
          wgts(iwgt,i)=xlum * wgt_wo_pdf
+         if (n_dens.gt.0) then
+            call density_lines_ensure(icontr)
+            dens_lum(i)=xlum
+         endif
          do j=1,iproc
             parton_iproc(j,i)=parton_iproc(j,i) * wgt_wo_pdf
          enddo

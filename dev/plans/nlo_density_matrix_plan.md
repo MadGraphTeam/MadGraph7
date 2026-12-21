@@ -891,3 +891,44 @@ The `density_born.dat` files of the two sides compare as follows.
   main's ME frame for a single leg (commit `0f0b3d95e6`): the W rest frame
   is now reached along the beam (Collins-Soper), so its spin axis is
   rotated. With two density legs the rotation does not change the matrix.
+
+
+### Fixed-order driver (after the merge of main, 2026-12)
+
+Main's fixed-order driver adds its contributions through `fks_buffered.f`.
+It no longer calls the `compute_*` routines of `fks_singular.f` that the
+projected re-evaluations hooked, so the merge stopped a fixed-order run with
+`density_weights` ("not available yet"). `driver_mintFO.f` now runs that
+loop itself:
+- **Re-evaluation.** Each group of contributions is evaluated again for
+  every density-matrix element: the n-body one, the soft and collinear
+  counterterms, and the real. Before each pass it calls
+  `density_rerun_start(k)` and recomputes the Born. While `dens_rerun` is
+  set, `add_wgt` hands the weight to `add_wgt_density`, which stores it as
+  element k of the contribution of the unprojected pass.
+- **Unprojected pass only.** That pass alone sets:
+  - the multi-channel factors;
+  - the virtual choice (`dens_saved_do_virt`) and `virtual_over_born`;
+  - the virt-trick sums (`virt_wgt_mint`, `born_wgt_mint`, `virt_cache`).
+
+  The EW Sudakov contributions are added only there. The pole check of
+  `BinothLHA.f` skips the projected passes.
+- **Output.** `include_density_weights` writes the columns after the scale
+  and PDF reweighting.
+- **Refused.** The hard-real channels (`real_channel_type` 1) and the
+  physical FKS classes stop with an error.
+
+**Frame.** The merged code boosts to main's ME frame (`get_me_frame_boosts`)
+in every FKS sector. The PR head used another boost in the sectors with a
+final-state emitter. The two give the same frame for W+W- and ZZ.
+
+**Checks.** Every NLO result of the validation studies was redone with this
+code and compared number by number with the PR head (05cb8c4867):
+
+| sample | numbers | chi2/n | largest pull |
+|---|---|---|---|
+| t t~ spin coefficients (LO, NLO, LO with NLO PDFs) | 72 | 0.07-0.35 | 1.5 |
+| W+W- and ZZ coefficients, with the DPA and rapidity checks | 413 | 0.00-0.22 | 1.6 |
+
+For t t~ the results agree despite the frame change. The ZZ -> 4l NLO cross
+section is 32.10 fb on both sides (mean of 10 seeds).
