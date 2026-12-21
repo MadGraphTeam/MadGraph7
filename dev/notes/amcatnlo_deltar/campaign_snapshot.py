@@ -103,6 +103,7 @@ def guarded_rate(root,files,key,entry,f):
                     independent=c['independent'],**PINS)
     check(entry['correction']==f['correction']==correction,key+' published correction')
     extra_yd = {
+        'zjj': 'e278a51eee5da4286d9b3f9ae01f57e3ab35f5105ea0f4fc9c19b806dabf649f',
         'hjj': '5a952b758afd04931a3c6a8630d10dbcfbb1e5bfd61a14db3a154df8c68a61bb',
         'wwbb': '224e0a820568ae19bf84f7a419835817efbc6f4d6ce8611df64592eb3f239381',
         'hj': '21822e4f7f72f0ae161204ebde78c5373785efcc6e38648fb4784c0dd3139dd1',
