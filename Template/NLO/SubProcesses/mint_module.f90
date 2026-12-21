@@ -2101,6 +2101,7 @@ contains
     double precision, dimension(nintegrals) :: f1
     double precision, dimension(ndimmax) :: x
     double precision, external :: fun
+    logical :: born_rule
     ! Select once per complete point; never consume physics random numbers.
     ! Learning probes are side evaluations: not points of the timing profile.
     if (.not.(point_evaluation%learning_probe.or.point_evaluation%fold_probe)) &
@@ -2119,10 +2120,22 @@ contains
     else
        f(1:nintegrals)=0d0
        kfold(1:ndim)=1
+       ! Born-dependent folding: the first fold is a random member of the
+       ! point's orbit; after it the Born decides whether the others are
+       ! evaluated (fold_tiling.f90).
+       born_rule=imode.ge.1.and..not.fixed_order.and. &
+            .not.point_evaluation%fold_probe.and.fold_tiling_rule_applies()
+       if (born_rule) then
+          call fold_tiling_begin_point(min(int(ran3(.false.)*ft_n),ft_n-1))
+          call get_random_x_next_fold(x,vol,kfold)
+       else
+          call fold_tiling_begin_point(0)
+       endif
 1      continue
        ! this accumulated value will not be used
        if (.not.fixed_order) call decision_context(current_draw,fold,stage_physics)
        dummy=fun(x,vol,ifirst,f1)
+       if (ifirst.eq.0) call fold_tiling_after_first_fold(born_rule)
        ifirst=1
        call nextlexi(ifold,kfold,iret)
        if(iret.eq.0) then

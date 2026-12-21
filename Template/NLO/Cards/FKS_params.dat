@@ -340,12 +340,31 @@
 auto
 ! Default :: auto
 !
+! With Born spreading: also try, in step 0, separate tables for the Born
+! and for the soft-virtual S terms (integrated counterterms, approximate
+! virtual, EW Sudakov records), learned together on the same points. The
+! tables are chosen per sector as before, among Born only, Born and
+! soft-virtual with one table, and (with .true.) the separate tables.
+#BornSpreadingVirtual
+.false.
+! Default :: .false.
+!
 ! Number of stencil probes per job that learn the fold tiling and choose
 ! the automatic folding (each costs about as much as 40 ordinary step-0
 ! points).
 #FoldTilingProbes
 200
 ! Default :: 200
+!
+! With negweight_reduction auto (and vector_size 1): let every job fold
+! only the points whose Born hardness 2 max(pT)/sqrt(s) lies below or above
+! a decile of its probes, if that pays more than folding all its points
+! (the probes choose the number of folds and the region). The other points
+! evaluate one fold, a random member of their orbit, times the number of
+! folds: unbiased. Off by default, also with folding on.
+#FoldBornDependent
+.false.
+! Default :: .false.
 !
 ! ==========================================================================
 ! End of FKS_params.dat file

@@ -3889,7 +3889,7 @@ c terms with the Born radiation measure. Record the applied factors: the
 c learning rows are stored without them.
       use weight_lines
       use mint_module, only: born_spread_active,born_spread_ready,
-     $     born_spread_factor,born_spread_spreads_sv,
+     $     born_spread_factor,born_spread_factor_sv,
      $     born_spread_applied_b,born_spread_applied_sv
       implicit none
       integer ifl,i
@@ -3898,8 +3898,7 @@ c learning rows are stored without them.
       external born_spread_sv_type
       if (.not.born_spread_active) return
       factor=born_spread_factor(ifl)
-      factor_sv=1d0
-      if (born_spread_spreads_sv(ifl)) factor_sv=factor
+      factor_sv=born_spread_factor_sv(ifl)
       born_spread_applied_b(ifl)=factor
       born_spread_applied_sv(ifl)=factor_sv
       if (.not.born_spread_ready) return
@@ -4366,7 +4365,6 @@ c information is available in each line to do the reweighting, apart
 c from the momenta: these are put in the momenta_str() array, and a
 c label in each of the n_ctr_str refers to a corresponding set of
 c momenta in the momenta_str() array.
-      use mc_native_context, only: history_permutations
       use weight_lines
       use extra_weights
       implicit none
@@ -4380,7 +4378,6 @@ c momenta in the momenta_str() array.
       double precision,allocatable :: temp3(:,:,:)
       character(len=1024),allocatable :: ctemp(:)
       external momenta_equal
-      character*512 procid,str_temp
       parameter (conv=389379660d0) ! conversion to picobarns
       integer iproc_save(fks_configs),eto(maxproc,fks_configs)
      $     ,etoi(maxproc,fks_configs),maxproc_found
@@ -4392,6 +4389,11 @@ c momenta in the momenta_str() array.
       wgtref=unwgt(iproc_picked,icontr_picked)
       n_ctr_found=0
       n_mom_conf=0
+c The lines are written to the event file only with reweighting
+c (reweight_scale, reweight_PDF or store_rwgt_info: doreweight, which
+c sets jwgtinfo=-5 in the event, see write_events_lhe and
+c handling_lhe_events.f): otherwise do not build them.
+      if (.not.doreweight) return
 c Loop over all the contributions in the picked contribution (the latter
 c is chosen in the pick_unweight_contr() subroutine)
       do i=1,group_size(icontr_picked)
@@ -4433,125 +4435,232 @@ c momenta_str array. If not, add it.
                momenta_conf(k)=n_mom_conf
             endif
          enddo
+c Each line is put together field by field by rwgt_build_line, which
+c gives exactly the text of the formatted writes used before (see the
+c comments there), but formats every double only once: S events repeat
+c the same numbers for all the IPROC of a contribution, and several
+c contributions share scales, Bjorken x's and alpha_s.
          if (.not. Hevents) then
-
-             ! MZ write also orderstag!!
 c For S-events, be careful to take all the IPROC that contribute to the
 c iproc_picked:
             ipro=eto(etoi(iproc_picked,nFKS(ict)),nFKS(ict))
             do ii=1,iproc_save(nFKS(ict))
                if (eto(ii,nFKS(ict)).ne.ipro) cycle
-               n_ctr_found=n_ctr_found+1
-
-               if (.not.allocated(n_ctr_str))
-     $              allocate(n_ctr_str(max_n_ctr))
-               if (n_ctr_found.gt.max_n_ctr) then
-                  allocate(ctemp(n_ctr_found))
-                  ctemp(1:max_n_ctr)=n_ctr_str
-                  call move_alloc(ctemp,n_ctr_str)
-                  max_n_ctr=n_ctr_found
-               endif
-               
-               if (nincoming.eq.2) then
-                  write (n_ctr_str(n_ctr_found),'(5(1x,d18.12),1x,i2)')
-     &                 (wgt(j,ict)*conv,j=1,3),(wgt_me_tree(j,ict),j=1,2),
-     &                 nexternal
-               else
-                  write (n_ctr_str(n_ctr_found),'(5(1x,d18.12),1x,i2)')
-     &                 (wgt(j,ict),j=1,3),(wgt_me_tree(j,ict),j=1,2), 
-     &                 nexternal
-               endif
-
-               procid=''
-               do j=1,nexternal
-                  write (str_temp,*) parton_pdg(j,ii,ict)
-                  procid=trim(adjustl(procid))//' '
-     &                 //trim(adjustl(str_temp))
-               enddo
-               n_ctr_str(n_ctr_found) =
-     &              trim(adjustl(n_ctr_str(n_ctr_found)))//' '
-     &              //trim(adjustl(procid))
-
-               write (str_temp,30)
-     &              orderstag(ict),
-     &              QCDpower(ict),
-     &              (bjx(j,ict),j=1,2),
-     &              (scales2(j,ict),j=1,3),
-     &              g_strong(ict),
-     &              (momenta_conf(j),j=1,2),
-     &              itype(ict),
-     &              nFKS(ict),
-     &              fks_i_d(nFKS(ict)),
-     &              fks_j_d(nFKS(ict)),
-     &              parton_pdg_uborn(fks_j_d(nFKS(ict)),ii,ict),
-     &              parton_iproc(ii,ict),
-     &              bias_wgt(ict),native_ids(:,ict),event_owner(ict)
-               n_ctr_str(n_ctr_found) =
-     &              trim(adjustl(n_ctr_str(n_ctr_found)))//' '
-     &              //trim(adjustl(str_temp))
+               call next_rwgt_line
+               call rwgt_line_contr(ict,ii,0,momenta_conf
+     $              ,n_ctr_str(n_ctr_found))
             enddo
          else
 c H-event
             ipro=iproc_picked
-            n_ctr_found=n_ctr_found+1
-
-            if (.not.allocated(n_ctr_str))
-     $           allocate(n_ctr_str(max_n_ctr))
-            if (n_ctr_found.gt.max_n_ctr) then
-               allocate(ctemp(n_ctr_found))
-               ctemp(1:max_n_ctr)=n_ctr_str
-               call move_alloc(ctemp,n_ctr_str)
-               max_n_ctr=n_ctr_found
-            endif
-
-            if (nincoming.eq.2) then
-               write (n_ctr_str(n_ctr_found),'(5(1x,d18.12),1x,i2)')
-     &              (wgt(j,ict)*conv,j=1,3),(wgt_me_tree(j,ict),j=1,2),
-     &              nexternal
-            else
-               write (n_ctr_str(n_ctr_found),'(5(1x,d18.12),1x,i2)')
-     &              (wgt(j,ict),j=1,3),(wgt_me_tree(j,ict),j=1,2),
-     &              nexternal
-            endif
-
-            procid=''
-            do j=1,nexternal
-               if(native_ids(3,ict).gt.0)then
-                  write(str_temp,*)parton_pdg(history_permutations(j,
-     $                 native_ids(3,ict)),ipro,ict)
-               else
-                  write(str_temp,*)parton_pdg(j,ipro,ict)
-               endif
-               procid=trim(adjustl(procid))//' '
-     &              //trim(adjustl(str_temp))
-            enddo
-            n_ctr_str(n_ctr_found) =
-     &           trim(adjustl(n_ctr_str(n_ctr_found)))//' '
-     &           //trim(adjustl(procid))
-
-            write (str_temp,30)
-     &           orderstag(ict),
-     &           QCDpower(ict),
-     &           (bjx(j,ict),j=1,2),
-     &           (scales2(j,ict),j=1,3),
-     &           g_strong(ict),
-     &           (momenta_conf(j),j=1,2),
-     &           itype(ict),
-     &           nFKS(ict),
-     &           fks_i_d(nFKS(ict)),
-     &           fks_j_d(nFKS(ict)),
-     &           parton_pdg_uborn(fks_j_d(nFKS(ict)),ipro,ict),
-     &           parton_iproc(ipro,ict),
-     &           bias_wgt(ict),native_ids(:,ict),event_owner(ict)
-            n_ctr_str(n_ctr_found) =
-     &           trim(adjustl(n_ctr_str(n_ctr_found)))//' '
-     &           //trim(adjustl(str_temp))
-
-
+            call next_rwgt_line
+            call rwgt_line_contr(ict,ipro,native_ids(3,ict),momenta_conf
+     $           ,n_ctr_str(n_ctr_found))
          endif
       enddo
       return
- 30   format(i15,1x,i2,6(1x,d14.8),6(1x,i8),1x,i8,1x,d18.12,1x,d18.12,4(1x,i10))
+      contains
+      subroutine next_rwgt_line
+      n_ctr_found=n_ctr_found+1
+      if (.not.allocated(n_ctr_str)) allocate(n_ctr_str(max_n_ctr))
+      if (n_ctr_found.gt.max_n_ctr) then
+         allocate(ctemp(n_ctr_found))
+         ctemp(1:max_n_ctr)=n_ctr_str
+         call move_alloc(ctemp,n_ctr_str)
+         max_n_ctr=n_ctr_found
+      endif
+      end subroutine next_rwgt_line
+      end
+
+
+      subroutine rwgt_line_contr(ict,ip,iperm,momenta_conf,line)
+c Collects the numbers of the reweighting line of contribution ict for
+c the (real-emission) process ip and passes them to rwgt_build_line.
+c If iperm > 0 (H events with a native history) the PDG codes are
+c permuted with history_permutations(:,iperm).
+      use mc_native_context, only: history_permutations
+      use weight_lines
+      implicit none
+      include 'nexternal.inc'
+      include 'genps.inc'
+      include 'nFKSconfigs.inc'
+      include 'fks_info.inc'
+      integer ict,ip,iperm,momenta_conf(2),j,ints(11),pdgs(nexternal)
+      double precision w5(5),r6(6),conv
+      parameter (conv=389379660d0) ! conversion to picobarns
+      character*(*) line
+      do j=1,3
+         if (nincoming.eq.2) then
+            w5(j)=wgt(j,ict)*conv
+         else
+            w5(j)=wgt(j,ict)
+         endif
+      enddo
+      w5(4:5)=wgt_me_tree(1:2,ict)
+      do j=1,nexternal
+         if (iperm.gt.0) then
+            pdgs(j)=parton_pdg(history_permutations(j,iperm),ip,ict)
+         else
+            pdgs(j)=parton_pdg(j,ip,ict)
+         endif
+      enddo
+      r6(1:2)=bjx(1:2,ict)
+      r6(3:5)=scales2(1:3,ict)
+      r6(6)=g_strong(ict)
+      ints(1)=orderstag(ict)
+      ints(2)=QCDpower(ict)
+      ints(3:4)=momenta_conf(1:2)
+      ints(5)=itype(ict)
+      ints(6)=nFKS(ict)
+      ints(7)=fks_i_d(nFKS(ict))
+      ints(8)=fks_j_d(nFKS(ict))
+      ints(9)=parton_pdg_uborn(fks_j_d(nFKS(ict)),ip,ict)
+      ints(10:11)=native_ids(1:2,ict)
+      call rwgt_build_line(w5,nexternal,pdgs,ints,r6,parton_iproc(ip
+     $     ,ict),bias_wgt(ict),native_ids(3,ict),event_owner(ict),line)
+      end
+
+c RWGT_BUILD_LINE_START
+      subroutine rwgt_build_line(w5,next,pdgs,ints,r6,piproc,bias,nid3
+     $     ,owner,line)
+c Builds one line of reweighting information. The text is identical to
+c what the following was giving (A, procid and B with blanks between):
+c   A: write '(5(1x,d18.12),1x,i2)' w5(1:5),next, then trim(adjustl(A))
+c   procid: the PDG codes written list-directed, each trim(adjustl(..)),
+c      separated by one blank
+c   B: write '(i15,1x,i2,6(1x,d14.8),6(1x,i8),1x,i8,1x,d18.12,1x,d18.12,
+c      4(1x,i10))' ints(1:2),r6(1:6),ints(3:9),piproc,bias,ints(10:11),
+c      nid3,owner, then trim(adjustl(B))
+c Each field is right-justified in its width (I and D editing), so
+c writing the fields one at a time gives the same text; the leading
+c blanks removed by adjustl are those in front of the first field of A
+c and of B (where i15 becomes i0). Doubles are formatted with the same
+c edit descriptors by rwgt_put_d, which remembers recent results.
+      implicit none
+      integer next,pdgs(next),ints(11),nid3,owner,pos,j,first
+      double precision w5(5),r6(6),piproc,bias
+      character*(*) line
+      character*1024 buf
+      pos=0
+      do j=1,5
+         call rwgt_put_d(buf,pos,w5(j),1)
+      enddo
+      call rwgt_put_i(buf,pos,next,2)
+      do j=1,next
+         call rwgt_put_i(buf,pos,pdgs(j),0)
+      enddo
+      call rwgt_put_i(buf,pos,ints(1),0)
+      call rwgt_put_i(buf,pos,ints(2),2)
+      do j=1,6
+         call rwgt_put_d(buf,pos,r6(j),2)
+      enddo
+      do j=3,9
+         call rwgt_put_i(buf,pos,ints(j),8)
+      enddo
+      call rwgt_put_d(buf,pos,piproc,1)
+      call rwgt_put_d(buf,pos,bias,1)
+      call rwgt_put_i(buf,pos,ints(10),10)
+      call rwgt_put_i(buf,pos,ints(11),10)
+      call rwgt_put_i(buf,pos,nid3,10)
+      call rwgt_put_i(buf,pos,owner,10)
+      first=1
+      do while (first.lt.pos .and. buf(first:first).eq.' ')
+         first=first+1
+      enddo
+      line=buf(first:pos)
+      end
+
+      subroutine rwgt_put_i(buf,pos,n,w)
+c Appends a blank and the integer n with edit descriptor Iw (w > 0:
+c right-justified, all asterisks if it does not fit) or I0 (w = 0).
+      implicit none
+      character*(*) buf
+      integer pos,n,w,nd,k
+      integer*8 m
+      character*21 d
+      m=abs(int(n,8))
+      nd=0
+      do
+         nd=nd+1
+         d(22-nd:22-nd)=char(48+int(mod(m,10_8)))
+         m=m/10
+         if (m.eq.0) exit
+      enddo
+      if (n.lt.0) then
+         nd=nd+1
+         d(22-nd:22-nd)='-'
+      endif
+      buf(pos+1:pos+1)=' '
+      pos=pos+1
+      if (w.eq.0) then
+         buf(pos+1:pos+nd)=d(22-nd:21)
+         pos=pos+nd
+      elseif (nd.gt.w) then
+         do k=1,w
+            buf(pos+k:pos+k)='*'
+         enddo
+         pos=pos+w
+      else
+         buf(pos+1:pos+w-nd)=' '
+         buf(pos+w-nd+1:pos+w)=d(22-nd:21)
+         pos=pos+w
+      endif
+      end
+
+      subroutine rwgt_put_d(buf,pos,x,kind)
+c Appends a blank and x written with d18.12 (kind=1) or d14.8 (kind=2).
+c The text of recently written values is kept in a small table indexed
+c by the bits of x, so a value that comes again is not formatted again.
+c kind=0 only prints how many numbers were formatted and reused.
+      implicit none
+      character*(*) buf
+      integer pos,kind,h,w(2)
+      double precision x
+      integer*8 k
+      integer nslot
+      parameter (nslot=1024)
+      integer*8 keys(0:nslot-1,2)
+      logical filled(0:nslot-1,2)
+      character*18 vals(0:nslot-1,2)
+      integer*8 nformat,nreuse
+      data filled /2048*.false./
+      data w /18,14/
+      data nformat,nreuse /0,0/
+      save keys,filled,vals,nformat,nreuse
+      if (kind.eq.0) then
+         if (nformat+nreuse.gt.0) write (*,'(a,i12,a,i12,a)')
+     $        'Reweighting info: formatted ',nformat
+     $        ,' numbers, reused ',nreuse,' already formatted'
+         return
+      endif
+      k=transfer(x,k)
+      h=int(iand(ieor(ieor(k,ishft(k,-17)),ishft(k,-37))
+     $     ,int(nslot-1,8)))
+      if (filled(h,kind) .and. keys(h,kind).eq.k) then
+         nreuse=nreuse+1
+      else
+         if (kind.eq.1) then
+            write (vals(h,kind),'(d18.12)') x
+         else
+            write (vals(h,kind)(1:14),'(d14.8)') x
+         endif
+         keys(h,kind)=k
+         filled(h,kind)=.true.
+         nformat=nformat+1
+      endif
+      buf(pos+1:pos+1)=' '
+      buf(pos+2:pos+1+w(kind))=vals(h,kind)(1:w(kind))
+      pos=pos+1+w(kind)
+      end
+c RWGT_BUILD_LINE_END
+
+      subroutine rwgt_cache_report
+c Prints how many numbers of the reweighting lines were formatted and
+c how many were taken from the table of rwgt_put_d.
+      implicit none
+      character*1 buf
+      integer pos
+      call rwgt_put_d(buf,pos,0d0,0)
       end
       
       

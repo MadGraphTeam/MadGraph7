@@ -34,6 +34,12 @@ module FKSParams
   ! negweight_reduction and passes the result in run.inc (born_spreading,
   ! fold_auto_max, fold_tiling_on).
   character(len=16) :: BornSpreading='auto'
+  ! Spread the soft-virtual S terms with a table of their own, learned
+  ! together with the Born table (born_spreading.f90, spread mode 2).
+  logical :: BornSpreadingVirtual=.false.
+  ! Fold only the points whose Born hardness lies in a region chosen per
+  ! job by the probes (fold_tiling.f90; negweight_reduction auto only).
+  logical :: FoldBornDependent=.false.
   ! Stencil probes per job of the fold tiling and the automatic folding.
   integer :: FoldTilingProbes=200
   real*8 :: Pythia8MMaxGamma=10d0
@@ -133,6 +139,18 @@ contains
              read(68,*,end=999,iostat=ios) BornSpreading
              if(ios.ne.0.or..not.auto_or_logical(BornSpreading))then
                 write(*,*) 'BornSpreading must be auto, .true. or .false.'
+                stop 1
+             endif
+          else if (buff .eq. '#BornSpreadingVirtual') then
+             read(68,*,end=999,iostat=ios) BornSpreadingVirtual
+             if(ios.ne.0)then
+                write(*,*) 'BornSpreadingVirtual must be .true. or .false.'
+                stop 1
+             endif
+          else if (buff .eq. '#FoldBornDependent') then
+             read(68,*,end=999,iostat=ios) FoldBornDependent
+             if(ios.ne.0)then
+                write(*,*) 'FoldBornDependent must be .true. or .false.'
                 stop 1
              endif
           else if (buff .eq. '#FoldTilingProbes') then
@@ -300,7 +318,9 @@ contains
        write(*,*) ' > FKSSectorLearning         = ',FKSSectorLearning
        if(FKSSectorLearning)write(*,*) ' > FKSSectorLearningBudget   = ',FKSSectorLearningBudget
        write(*,*) ' > BornSpreading             = ',trim(BornSpreading)
+       write(*,*) ' > BornSpreadingVirtual      = ',BornSpreadingVirtual
        write(*,*) ' > FoldTilingProbes          = ',FoldTilingProbes
+       write(*,*) ' > FoldBornDependent         = ',FoldBornDependent
        write(*,*) ' > MCExplicitKLSum           = ',MCExplicitKLSum
        write(*,*) ' > MCSubtractionAtFixedFlow  = ',MCSubtractionAtFixedFlow
        write(*,*) ' > FKSExplicitSum            = ',FKSExplicitSum
@@ -349,7 +369,9 @@ contains
     FKSSectorLearning=.false.
     FKSSectorLearningBudget=0.20d0
     BornSpreading='auto'
+    BornSpreadingVirtual=.false.
     FoldTilingProbes=200
+    FoldBornDependent=.false.
     Pythia8MMaxGamma=10d0
     MCExplicitKLSum=.false.
     MCSubtractionAtFixedFlow=.true.

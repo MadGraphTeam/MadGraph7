@@ -36,6 +36,22 @@ module fold_tiling
 ! the held-out probes (which see neither the virtual residual, never
 ! folded, nor the H events). A job whose S events cannot gain 5% even if
 ! all their negative weight cancelled is not probed.
+!
+! Born-dependent folding (FKS_params #FoldBornDependent, with
+! negweight_reduction auto and vector_size 1): the job may fold only the
+! points whose Born hardness h=2 max(pT)/sqrt(s) (final-state Born
+! particles, partonic c.m. energy) lies below or above a decile of the h
+! of its probes. Every point evaluates first a member of its orbit drawn at
+! random; where the Born is not to be folded, that fold alone, times n, is
+! the point (the other folds are skipped). Both the decision (a function
+! of the Born only) and the random member keep the folding unbiased. Among
+! all foldings with up to fold_auto_max folds and these regions, the
+! held-out probes choose the one with the largest efficiency gain over the
+! gain required for its average number of added S evaluations per point
+! (the requirement of the automatic folding, interpolated linearly in it),
+! and at least the gain the automatic folding requires of its first
+! doubling (5%), however few points it folds.
+! The rule is written to mint_grids (FTB record) for MINT1 and generation.
   implicit none
   private
   integer, parameter, public :: ft_axis=4                         ! tiles per coordinate
@@ -88,6 +104,20 @@ module fold_tiling
   ! (probe,flavour) pairs, t over the tiles.
   integer :: nsel=0
   double precision, allocatable :: sel(:,:)
+  ! Born-dependent folding: whether the option is on in this step, the rule
+  ! (dir 0: no rule; 1: fold where h < thr; -1: fold where h > thr; with
+  ! ft_rule_n folds), and per point its hardness h (-1: unknown, folded),
+  ! the orbit member evaluated first, and whether the other folds are
+  ! skipped. probe_h: hardness of each probe; probe_neg(p,k): negative S
+  ! weight of probe p folded with 2**k folds, out of sample (k=0: unfolded).
+  logical, public :: ft_born_on=.false.
+  integer :: ft_rule_dir=0,ft_rule_n=0
+  double precision :: ft_rule_thr=0d0
+  double precision :: ft_point_h=-1d0
+  integer :: ft_shift=0
+  logical, public :: ft_skip=.false.
+  integer(kind=8) :: ft_points=0,ft_skipped=0
+  double precision, allocatable :: probe_h(:),probe_neg(:,:)
   public :: fold_tiling_configure,fold_tiling_set_folding,fold_tiling_cells
   public :: fold_tiling_standard,fold_tiling_begin_probe,fold_tiling_record_probe
   public :: fold_tiling_fit,fold_tiling_write,fold_tiling_read,fold_tiling_tile
@@ -95,6 +125,9 @@ module fold_tiling
   public :: fold_tiling_set_mode,fold_tiling_reset_masses,fold_tiling_worth_probing
   public :: fold_tiling_decide,fold_tiling_write_choice,fold_tiling_clear_probes
   public :: fold_tiling_heldout,fold_tiling_doubling_gain
+  public :: fold_tiling_set_born,fold_tiling_rule_applies,fold_tiling_begin_point
+  public :: fold_tiling_set_point_h,fold_tiling_after_first_fold,fold_tiling_born_hardness
+  public :: fold_tiling_report_born
 contains
 
   subroutine set_configs
@@ -227,6 +260,8 @@ contains
     b=(ncell-1)/q
     o=(b(1)*s(2)+b(2))*s(3)+b(3)
     m=((kfold(1)-1)*ft_fold(2)+kfold(2)-1)*ft_fold(3)+kfold(3)-1
+    ! Born-dependent folding starts at a random member of the orbit.
+    if (ft_shift.ne.0) m=mod(m+ft_shift,ft_n)
     t=tiles(m+ft_n*o,ft_cfg,ch)
     b=[t/(ft_axis*ft_axis),mod(t/ft_axis,ft_axis),mod(t,ft_axis)]
     do k=1,3
@@ -259,6 +294,7 @@ contains
     probe_chan(nprobe)=probe_channel_now
     probe_nfl(nprobe)=nfl
     probe_ptr(nprobe)=nvals
+    probe_h(nprobe)=ft_point_h
     do k=1,ft_tiles
        do j=1,nfl
           probe_val(nvals+(k-1)*nfl+j)=values(j,k)
@@ -273,13 +309,14 @@ contains
     double precision, allocatable :: dtmp(:)
     integer :: cap
     if (.not.allocated(probe_chan)) then
-       allocate(probe_chan(256),probe_nfl(256),probe_ptr(256),probe_val(65536))
+       allocate(probe_chan(256),probe_nfl(256),probe_ptr(256),probe_val(65536),probe_h(256))
     endif
     if (np.gt.size(probe_chan)) then
        cap=2*size(probe_chan)
        allocate(itmp(cap)); itmp(1:nprobe)=probe_chan(1:nprobe); call move_alloc(itmp,probe_chan)
        allocate(itmp(cap)); itmp(1:nprobe)=probe_nfl(1:nprobe); call move_alloc(itmp,probe_nfl)
        allocate(itmp(cap)); itmp(1:nprobe)=probe_ptr(1:nprobe); call move_alloc(itmp,probe_ptr)
+       allocate(dtmp(cap)); dtmp(1:nprobe)=probe_h(1:nprobe); call move_alloc(dtmp,probe_h)
     endif
     if (nv.gt.size(probe_val)) then
        cap=max(2*size(probe_val),nv)
@@ -381,6 +418,7 @@ contains
     logical :: win_learned,best_q
     integer(kind=8) :: seed
     if (.not.(fold_tiling_active.and.ft_learn)) return
+    if (ft_born_on) call reset_probe_neg
     do ch=1,ft_maxchan
        np=0
        if (nprobe.gt.0) np=count(probe_chan(1:nprobe).eq.ch)
@@ -436,6 +474,8 @@ contains
              call compete(n,learned_t,trial,win_cost,win_learned,best_std,best_cfg,best_q)
              call select_probes(ch,7-ihalf)
              cv_cost=cv_cost+selected_cost(n,trial)
+             ! The same out-of-sample weights, probe by probe.
+             if (ft_born_on) call store_probe_neg(ch,7-ihalf,is,n,trial)
           enddo
           call select_probes(ch,1)
           learned_odd=selected_cost(n,learned_t)
@@ -561,6 +601,10 @@ contains
     character(len=200) :: line
     ft_choice=1
     if (ft_auto_max.lt.2) return
+    if (ft_born_on) then
+       call decide_born(npoints,nattempted)
+       return
+    endif
     kmax=0
     do while (2**(kmax+1).le.min(ft_auto_max,ft_tiles))
        kmax=kmax+1
@@ -649,6 +693,326 @@ contains
     write(*,'(a,3i2,a,i3,a)') ' Fold tiling: automatic folding chooses',ft_choice, &
          ' (',2**kbest,' folds)'
   end subroutine fold_tiling_decide
+
+!-----------------------------------------------------------------------
+! Born-dependent folding
+!-----------------------------------------------------------------------
+  subroutine fold_tiling_set_born(on)
+! Whether Born-dependent folding is on in this step (the driver checks the
+! conditions: negweight_reduction auto, vector_size 1).
+    logical, intent(in) :: on
+    ft_born_on=on
+    ft_rule_dir=0
+    ft_rule_n=0
+    ft_rule_thr=0d0
+    ft_shift=0
+    ft_skip=.false.
+  end subroutine fold_tiling_set_born
+
+  logical function fold_tiling_rule_applies()
+! A Born-dependent rule is in force for the folding of this step.
+    fold_tiling_rule_applies=ft_born_on.and.ft_rule_dir.ne.0.and.ft_n.ge.2.and. &
+         ft_rule_n.eq.ft_n.and.ft_cfg.gt.0.and.fold_tiling_ready
+  end function fold_tiling_rule_applies
+
+  subroutine fold_tiling_begin_point(shift)
+! A new point: its hardness is not known yet, all its folds are evaluated,
+! and its first fold is member shift (0..ft_n-1) of its orbit.
+    integer, intent(in) :: shift
+    ft_point_h=-1d0
+    ft_skip=.false.
+    ft_shift=shift
+  end subroutine fold_tiling_begin_point
+
+  subroutine fold_tiling_set_point_h(h)
+! Hardness of the Born of the current point (the driver, at its first fold).
+    double precision, intent(in) :: h
+    ft_point_h=h
+  end subroutine fold_tiling_set_point_h
+
+  subroutine fold_tiling_after_first_fold(enabled)
+! After the first fold: skip the others if the point's Born lies outside
+! the folded region (enabled: a step and point to which the rule applies).
+    logical, intent(in) :: enabled
+    ft_skip=.false.
+    if (.not.(enabled.and.fold_tiling_rule_applies())) return
+    ft_points=ft_points+1
+    if (ft_point_h.lt.0d0) return
+    ft_skip=.not.in_region(ft_point_h,ft_rule_dir,ft_rule_thr)
+    if (ft_skip) ft_skipped=ft_skipped+1
+  end subroutine fold_tiling_after_first_fold
+
+  pure logical function in_region(h,dir,thr)
+! Whether a Born of hardness h is folded (unknown hardness: folded).
+    double precision, intent(in) :: h,thr
+    integer, intent(in) :: dir
+    in_region=.true.
+    if (h.lt.0d0) return
+    if (dir.eq.1) in_region=h.lt.thr
+    if (dir.eq.-1) in_region=h.gt.thr
+  end function in_region
+
+  double precision function fold_tiling_born_hardness(p,nb,nincoming)
+! 2 max(pT)/sqrt(s) of the final-state Born particles, s the partonic c.m.
+! energy squared; -1 if s is not positive.
+    integer, intent(in) :: nb,nincoming
+    double precision, intent(in) :: p(0:3,nb)
+    double precision :: s,ptmax
+    integer :: i
+    fold_tiling_born_hardness=-1d0
+    s=(p(0,1)+p(0,2))**2-(p(1,1)+p(1,2))**2-(p(2,1)+p(2,2))**2-(p(3,1)+p(3,2))**2
+    if (nincoming.lt.2) s=p(0,1)**2-p(1,1)**2-p(2,1)**2-p(3,1)**2
+    if (.not.(s.gt.0d0)) return
+    ptmax=0d0
+    do i=nincoming+1,nb
+       ptmax=max(ptmax,sqrt(p(1,i)**2+p(2,i)**2))
+    enddo
+    fold_tiling_born_hardness=2d0*ptmax/sqrt(s)
+  end function fold_tiling_born_hardness
+
+  subroutine fold_tiling_report_born
+! Points folded so far under the Born-dependent rule (MINT1: when the grids
+! are written; event generation: at its end).
+    if (ft_points.gt.0) write(*,'(a,i12,a,i12,a)') &
+         ' Fold tiling: Born-dependent folding: folded',ft_points-ft_skipped, &
+         ' of',ft_points,' points'
+  end subroutine fold_tiling_report_born
+
+  subroutine reset_probe_neg
+    if (allocated(probe_neg)) deallocate(probe_neg)
+    allocate(probe_neg(max(nprobe,1),0:6))
+    probe_neg=-1d0
+  end subroutine reset_probe_neg
+
+  double precision function probe_folded_neg(p,n,t)
+! Negative S weight of probe p (all flavours) folded with the partition t
+! in orbits of n tiles.
+    integer, intent(in) :: p,n,t(0:ft_tiles-1)
+    integer :: j,o,m
+    double precision :: s
+    probe_folded_neg=0d0
+    do j=1,probe_nfl(p)
+       do o=0,ft_tiles/n-1
+          s=0d0
+          do m=0,n-1
+             s=s+probe_val(probe_ptr(p)+t(m+n*o)*probe_nfl(p)+j)
+          enddo
+          probe_folded_neg=probe_folded_neg+max(0d0,-s)
+       enddo
+    enddo
+  end function probe_folded_neg
+
+  subroutine store_probe_neg(ch,parity,k,n,t)
+! probe_neg(p,k) of the probes of channel ch in the set parity.
+    integer, intent(in) :: ch,parity,k,n,t(0:ft_tiles-1)
+    integer :: p,np
+    if (.not.allocated(probe_neg)) call reset_probe_neg
+    np=0
+    do p=1,nprobe
+       if (probe_chan(p).ne.ch) cycle
+       np=np+1
+       if (.not.probe_in(np,parity)) cycle
+       probe_neg(p,k)=probe_folded_neg(p,n,t)
+    enddo
+  end subroutine store_probe_neg
+
+  double precision function required_gain(e,kmax)
+! The efficiency gain the automatic folding requires for e added S
+! evaluations per point: the product of the gains of the doublings up to
+! 2**k folds at e=2**k-1, linear in between.
+    double precision, intent(in) :: e
+    integer, intent(in) :: kmax
+    double precision :: r0,r1,e0,e1
+    integer :: k
+    r0=1d0
+    e0=0d0
+    do k=1,max(kmax,1)
+       r1=r0*(1d0+fold_tiling_doubling_gain(k-1))
+       e1=2d0**k-1d0
+       if (e.le.e1.or.k.eq.max(kmax,1)) exit
+       r0=r1
+       e0=e1
+    enddo
+    required_gain=r0+(r1-r0)*(e-e0)/(e1-e0)
+  end function required_gain
+
+  subroutine decide_born(npoints,nattempted)
+! Born-dependent automatic folding (module header): among 2**k folds
+! (k=1..kmax) in all points or in the points with h below or above a
+! decile of the probes' h, the choice with the largest efficiency gain
+! over its required gain; out-of-sample negative weights of the odd probes.
+    integer, intent(in) :: npoints,nattempted
+    integer :: kmax,k,ch,p,np,c,i,nodd,nh,iq,idir,kbest,dbest,nin,ndirs
+    integer :: t(0:ft_tiles-1)
+    double precision :: a,n,neg0,negp,frac,ratio,removed,an,e,score,best,thrbest
+    double precision :: norm,q(9),thr,kscore,kratio,kfrac,kthr
+    integer :: kdir
+    double precision, allocatable :: hs(:)
+    logical, allocatable :: odd(:)
+    character(len=200) :: line
+    character(len=2), parameter :: dname(-1:1)=['> ','  ','< ']
+    kdir=0; kthr=0d0; kratio=1d0; kfrac=1d0
+    ft_choice=1
+    ft_rule_dir=0
+    ft_rule_n=0
+    kmax=0
+    do while (2**(kmax+1).le.min(ft_auto_max,ft_tiles))
+       kmax=kmax+1
+    enddo
+    if (nprobe.eq.0.or.kmax.lt.1) then
+       write(*,'(a)') ' Fold tiling: Born-dependent folding: no probes, 1 fold'
+       return
+    endif
+    if (.not.allocated(probe_neg)) call reset_probe_neg
+    if (size(probe_neg,1).lt.nprobe) call reset_probe_neg
+    ! The odd probes of every channel, and their missing folded weights
+    ! (partitions not fitted: standard or as installed, never on them).
+    allocate(odd(nprobe))
+    odd=.false.
+    nodd=0
+    do ch=1,ft_maxchan
+       np=0
+       do p=1,nprobe
+          if (probe_chan(p).ne.ch) cycle
+          np=np+1
+          if (.not.probe_in(np,1)) cycle
+          odd(p)=.true.
+          nodd=nodd+1
+          do k=0,kmax
+             if (probe_neg(p,k).ge.0d0) cycle
+             if (k.eq.0) then
+                do i=0,ft_tiles-1
+                   t(i)=i
+                enddo
+             else
+                c=config_index(auto_layout(:,k))
+                t=tiles(:,c,ch)
+             endif
+             probe_neg(p,k)=probe_folded_neg(p,2**k,t)
+          enddo
+       enddo
+    enddo
+    a=(ft_mass(1)+ft_mass(3))/max(npoints,1)
+    n=(ft_mass(2)+ft_mass(4))/max(npoints,1)
+    neg0=0d0
+    do p=1,nprobe
+       if (odd(p)) neg0=neg0+probe_neg(p,0)
+    enddo
+    if (nodd.lt.ft_min_odd_probes.or.neg0.le.0d0.or.a.le.0d0.or.n.le.0d0 &
+         .or.nattempted.le.0) then
+       write(*,'(a,i5,a)') ' Fold tiling: Born-dependent folding: 1 fold (',nodd, &
+            ' held-out probes, no negative S weight to fold away)'
+       return
+    endif
+    if (a.le.2d0*n) then
+       write(*,'(a)') ' Fold tiling: Born-dependent folding: 1 fold (signed integral not positive)'
+       return
+    endif
+    norm=dble(nprobe)/dble(nodd)/dble(nattempted)
+    ! Deciles of the hardness of all probes (regions need 20 with h >= 0).
+    nh=count(probe_h(1:nprobe).ge.0d0)
+    ndirs=0
+    if (nh.ge.20) then
+       allocate(hs(nh))
+       hs=pack(probe_h(1:nprobe),probe_h(1:nprobe).ge.0d0)
+       call sort_reals(hs,nh)
+       do iq=1,9
+          q(iq)=hs(max(1,min(nh,nint(0.1d0*iq*nh))))
+       enddo
+       deallocate(hs)
+       ndirs=1
+    endif
+    best=1d0
+    kbest=0
+    dbest=0
+    thrbest=0d0
+    write(*,'(a,f7.4,a,i6,a)') ' Fold tiling: Born-dependent folding: foldable negative S weight', &
+         min(neg0*norm/n,9.9999d0),' of the negative weight;',nh,' probes with a Born hardness'
+    do k=1,kmax
+       kscore=0d0
+       do idir=-ndirs,ndirs
+          do iq=1,merge(1,9,idir.eq.0)
+             thr=0d0
+             if (idir.ne.0) thr=q(iq)
+             negp=0d0
+             nin=0
+             do p=1,nprobe
+                if (.not.odd(p)) cycle
+                if (in_region(probe_h(p),idir,thr)) then
+                   negp=negp+probe_neg(p,k)
+                   nin=nin+1
+                else
+                   negp=negp+probe_neg(p,0)
+                endif
+             enddo
+             frac=dble(nin)/dble(nodd)
+             removed=min((neg0-negp)*norm,n,a-n)
+             an=a-2d0*removed
+             ratio=(a/an)**2
+             e=(2d0**k-1d0)*frac
+             score=ratio/required_gain(e,kmax)
+             if (score.gt.kscore) then
+                kscore=score
+                kratio=ratio
+                kfrac=frac
+                kdir=idir
+                kthr=thr
+             endif
+             ! As the automatic folding: no folding gaining less than its
+             ! first doubling must (5%), however few points it folds.
+             if (score.gt.best*(1d0+1d-9).and. &
+                  ratio.ge.1d0+fold_tiling_doubling_gain(0)) then
+                best=score
+                kbest=k
+                dbest=idir
+                thrbest=thr
+             endif
+          enddo
+       enddo
+       if (kdir.eq.0) then
+          write(line,'(a,i3,a,f8.5,a,f8.5)') ' Fold tiling: Born-dependent folding:', &
+               2**k,' folds everywhere: relative efficiency',kratio,', over required',kscore
+       else
+          write(line,'(a,i3,a,a,es11.4,a,f5.1,a,f8.5,a,f8.5)') ' Fold tiling: Born-dependent folding:', &
+               2**k,' folds, best where h ',dname(kdir),kthr,' (',100d0*kfrac, &
+               '% of the points): relative efficiency',kratio,', over required',kscore
+       endif
+       write(*,'(a)') trim(line)
+    enddo
+    if (kbest.eq.0) then
+       write(*,'(a)') ' Fold tiling: Born-dependent folding chooses 1 fold'
+       return
+    endif
+    ft_choice=auto_layout(:,kbest)
+    ft_rule_n=2**kbest
+    ft_rule_dir=dbest
+    ft_rule_thr=thrbest
+    if (dbest.eq.0) then
+       write(*,'(a,3i2,a,i3,a)') ' Fold tiling: Born-dependent folding chooses',ft_choice, &
+            ' (',2**kbest,' folds everywhere)'
+    else
+       write(*,'(a,3i2,a,i3,a,a,es12.5)') ' Fold tiling: Born-dependent folding chooses',ft_choice, &
+            ' (',2**kbest,' folds where h ',dname(dbest),thrbest
+    endif
+  end subroutine decide_born
+
+  subroutine sort_reals(a,n)
+! Insertion sort for a few thousand values.
+    integer, intent(in) :: n
+    double precision, intent(inout) :: a(n)
+    integer :: i,j
+    double precision :: v
+    do i=2,n
+       v=a(i)
+       j=i-1
+       do while (j.ge.1)
+          if (a(j).le.v) exit
+          a(j+1)=a(j)
+          j=j-1
+       enddo
+       a(j+1)=v
+    enddo
+  end subroutine sort_reals
 
   double precision function fold_tiling_doubling_gain(k)
 ! The gain in efficiency that the automatic folding requires of the
@@ -764,6 +1128,10 @@ contains
   subroutine fold_tiling_write(unit,nchans)
     integer, intent(in) :: unit,nchans
     integer :: ch,c
+    ! Born-dependent folding rule: 'FTB dir threshold n'.
+    if (fold_tiling_active.and.ft_born_on.and.ft_rule_dir.ne.0) &
+         write(unit,'(a,i3,es24.16,i4)') 'FTB',ft_rule_dir,ft_rule_thr,ft_rule_n
+    call fold_tiling_report_born
     if (.not.(fold_tiling_active.and.fold_tiling_ready.and.ft_learn)) return
     do ch=1,nchans
        do c=1,ncfg
@@ -789,6 +1157,13 @@ contains
        read(unit,'(a)',iostat=ios) line
        if (ios.ne.0) exit
        line=adjustl(line)
+       if (line(1:3).eq.'FTB') then
+          read(line,*,iostat=ios) tag,ft_rule_dir,ft_rule_thr,ft_rule_n
+          if (ios.ne.0.or.abs(ft_rule_dir).gt.1) &
+               stop 'Malformed Born-dependent folding record in mint_grids'
+          if (.not.ft_born_on) ft_rule_dir=0
+          cycle
+       endif
        if (line(1:3).ne.'FTL') cycle
        read(line,*,iostat=ios) tag,ch,nf,il,t
        if (ios.ne.0.or.ch.lt.1.or.ch.gt.min(nchans,ft_maxchan)) &

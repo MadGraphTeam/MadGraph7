@@ -201,6 +201,7 @@ c Only do the reweighting when actually generating the events
       if (abs(lpp(1)) .ge. 1) ndim=ndim+1
       if (abs(lpp(2)) .ge. 1) ndim=ndim+1
       nndim=ndim
+      born_spread_sv_tables=BornSpreadingVirtual
       call born_spread_configure(born_spreading.and..not.only_virt
      $     .and.(abrv.eq.'all'.or.abrv.eq.'novi'),nexternal,
      $     nincoming,fks_configs,ndim)
@@ -249,6 +250,14 @@ c partitions of their folding.
       call fold_tiling_set_mode(fold_tiling_learn,fold_auto_job,
      $     imode.le.0)
       call fold_tiling_set_folding(ixi_i,iy_ij,iphi_i)
+c Born-dependent folding (FKS_params #FoldBornDependent, off by default):
+c with negweight_reduction auto and vector_size 1 only (fold_tiling.f90).
+      call fold_tiling_set_born(FoldBornDependent.and.
+     $     fold_auto_max.ge.2.and.native_mc_capacity.eq.1.and.
+     $     abrv.eq.'all'.and..not.only_virt)
+      if (FoldBornDependent.and..not.ft_born_on) write(*,*)
+     $     'FoldBornDependent needs negweight_reduction auto and ',
+     $     'vector_size 1: ignored'
       write(*,'(a,l2,a,i3,a,l2)') ' Negative weights: Born spreading',
      $     born_spreading,', automatic folding up to',fold_auto_max,
      $     ' folds, tiled folding',fold_tiling_on
@@ -409,6 +418,8 @@ c Randomly pick the contribution that will be written in the event file
          call deallocate_weight_lines
          vn=-1
          call gen(sigintF,3,vn,x) ! print counters generation efficiencies
+         call fold_tiling_report_born
+         call rwgt_cache_report
          write (lunlhe,'(a)') "</LesHouchesEvents>"
          close(lunlhe)
       endif
@@ -953,6 +964,9 @@ c "npNLO".
       if(point%sample%rejected)goto 900
       endif
       if (ifl.eq.0 .or. ifl.eq.1) then
+c Born-dependent folding: the other folds of the point are skipped (its
+c first fold stands for them, scaled at the closing call).
+         if (ifl.eq.1.and.ft_skip) goto 12
          if(point%status.eq.mc_wait_real)then
             if(point%resume_ifl.ne.ifl)error stop 'Wrong MC fold at real resume'
             if(point%emission%request%status.eq.real_waiting)then
@@ -1054,6 +1068,8 @@ c Each sector reuses its Born sample across the folds of a point.
          p_lab=point%outer%p_lab
          p_cms=point%outer%p_cms
          if (p_born(0,1).lt.0d0) goto 12
+         if (ifl.eq.0) call fold_tiling_set_point_h(
+     $        fold_tiling_born_hardness(p_born,nexternal-1,nincoming))
          call check_event_projection(.false.)
          if (FKSExplicitSum) then
             sum_born=point%outer%born%p
@@ -1386,6 +1402,13 @@ c contains a soft singularity to make sure that the code continues
 c correctly.
          ! TODO: HOW CAN THIS HAPPEN? delta can only be not equal to one if n-body passes the cuts...
          call special_check_SoftSing(proc_map(point%sample%group,1))
+c Born-dependent folding: a point whose other folds were skipped is its
+c first fold (a random member of its orbit) times the number of folds.
+         if (ft_skip) then
+            wgt(1:3,1:icontr)=wgt(1:3,1:icontr)*ft_n
+            virt_wgt_mint=virt_wgt_mint*ft_n
+            born_wgt_mint=born_wgt_mint*ft_n
+         endif
 c Include PDFs and alpha_S and reweight to include the uncertainties
          call include_PDF_and_alphas
 c Include the weight from the bias_function

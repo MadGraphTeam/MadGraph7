@@ -200,6 +200,38 @@ where no partition is better than another, it did so by 3% with 2 folds
 and 6% with 4 folds. The cross-validation over the two halves of the
 held-out probes removes that bias, at the price of a little more noise.
 
+## Born-dependent folding (`#FoldBornDependent`, optional)
+
+Off by default, also with folding on. With `negweight_reduction = auto`,
+`vector_size = 1` and `#FoldBornDependent .true.` in `FKS_params.dat`, a job
+may fold only part of its points, chosen by their Born kinematics through
+the hardness h = 2 max(pT)/√s of the final-state Born particles (√s the
+partonic c.m. energy; h = 0 for a Born without transverse momentum, as in
+Drell–Yan, which then folds all or none of its points).
+- **Unbiased.** Every point evaluates first a member of its orbit drawn at
+  random. After that fold the Born, the same for all folds, decides: in the
+  folded region the other folds are evaluated as usual; outside it they are
+  skipped and the first fold, times the number of folds n, is the point.
+  Its average over the random member is the folded weight, and the decision
+  depends on the Born only. A point whose Born could not be built (h
+  unknown) is folded.
+- **Choice.** For 2, 4, …, 64 folds and the points with h below or above
+  each decile of the h of its probes (or all points), the held-out probes
+  give the negative S weight, cross-validated as above, probe by probe. The
+  job takes the choice with the largest relative efficiency (σ/|σ|)² over
+  the gain that the automatic folding requires for its average number of
+  added S evaluations per point, (n−1) times the folded fraction: the
+  product of the doubling gains at n−1 = 1, 3, 7, …, linear in between.
+  As in `auto`, a folding must also gain at least 5% (what the first
+  doubling must gain) however few points it folds; otherwise the job does
+  not fold. With all points folded this is close to, but not the same as,
+  the choice of `auto` without the option.
+- **Record.** The rule (direction, threshold, number of folds) is written to
+  `mint_grids` as an `FTB` record next to the tile partitions; MINT1 and
+  event generation read it from there. MINT0's log lists the best region
+  for each number of folds and the choice, for example
+  `Fold tiling: Born-dependent folding chooses 2 2 1 (  4 folds where h < 2.2300E-01`.
+
 ## Measured effect
 
 ### `negweight_reduction` on six processes

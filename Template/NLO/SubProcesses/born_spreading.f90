@@ -9,6 +9,12 @@ module born_spreading
 ! (u,v) in [0,1]^2 are radiation coordinates uniform in that measure. Any
 ! f >= 0 with int f du dv = 1 preserves all integrals. The one-loop residual
 ! (type 14) is never spread: event generation unweights it separately.
+! With born_spread_sv_tables (FKS_params #BornSpreadingVirtual) a third
+! spread mode gives the soft-virtual terms s a table of their own,
+!    S = b f(u,v) + s g(u,v) + c,   int f = int g = 1,
+! on the same grid; f and g are fitted alternately, each exactly by the
+! water filling below with the other one fixed, starting from the table
+! that spreads both with one factor.
 !
 ! f is constant on the cells of a rectilinear grid with edges
 !    u_k=(k/n_u)**q,  v_l=(l/n_v)**q,
@@ -31,12 +37,20 @@ module born_spreading
   integer, parameter, public :: born_spread_max_fold=512
   integer, parameter, public :: born_spread_version=4
   ! Candidate families: grid sizes, edge powers and spread modes
-  ! (0: Born only, 1: Born and soft-virtual terms).
+  ! (0: Born only, 1: Born and soft-virtual terms with one table,
+  ! 2: Born and soft-virtual terms with separate tables, only when
+  ! born_spread_sv_tables).
   integer, parameter :: nsize=7
   integer, parameter :: sizes(nsize)=[1,2,4,8,16,32,64]
   integer, parameter :: npower=2
   double precision, parameter :: powers(npower)=[2d0,3d0]
-  integer, parameter :: nmode=2
+  integer, parameter :: nmode=3
+  ! Alternating fits of the two tables of mode 2 (each step is exact and
+  ! cannot increase the sampled negative mass); stop earlier when a round
+  ! gains less than sv_tol of it.
+  integer, parameter :: sv_rounds=3
+  double precision, parameter :: sv_tol=1d-3
+  integer :: nmode_used=2
   ! While learning, a small admixture of the unit table keeps every applied
   ! factor positive, so the unspread Born can be recovered from each fold.
   double precision, parameter :: learning_floor=1d-3
@@ -52,13 +66,16 @@ module born_spreading
 
   type bs_table
      integer :: nu=1,nv=1,ipow=1,mode=0
-     double precision, allocatable :: eu(:),ev(:),f(:)
+     ! f: Born factors; g: soft-virtual factors (used in mode 2 only)
+     double precision, allocatable :: eu(:),ev(:),f(:),g(:)
   end type bs_table
 
 ! Public state used by the integrand.
   logical, public :: born_spread_active=.false.   ! spreading enabled for this run
   logical, public :: born_spread_ready=.false.    ! a normalised table is applied
   logical, public :: born_spread_learning=.false. ! rows are collected (MINT0)
+  ! Try separate soft-virtual tables (spread mode 2); set before configure.
+  logical, public :: born_spread_sv_tables=.false.
   integer, public :: born_spread_sector_fold(born_spread_max_fold)=1
   double precision, public :: born_spread_u_fold(born_spread_max_fold)=0d0
   double precision, public :: born_spread_v_fold(born_spread_max_fold)=0d0
@@ -100,7 +117,7 @@ module born_spreading
   double precision :: last_previous_neg=0d0,last_gain_err=0d0
 
   public :: born_spread_configure,born_spread_set_point,born_spread_set_sector
-  public :: born_spread_factor,born_spread_spreads_sv
+  public :: born_spread_factor,born_spread_factor_sv,born_spread_spreads_sv
   public :: born_spread_observe,born_spread_end_iteration
   public :: born_spread_finish_learning
   public :: born_spread_load_table,born_spread_write_table
@@ -146,6 +163,8 @@ contains
 ! Candidate 1 is the unit table. All other candidates: square grids and
 ! grids with aspect ratio two, for every edge power and spread mode.
     if (allocated(cand_nu)) deallocate(cand_nu,cand_nv,cand_ipow,cand_mode)
+    nmode_used=2
+    if (born_spread_sv_tables) nmode_used=3
     k=1+nmode*npower*(3*nsize-3)
     allocate(cand_nu(k),cand_nv(k),cand_ipow(k),cand_mode(k))
     ncand=1
@@ -153,7 +172,7 @@ contains
     cand_nv(1)=1
     cand_ipow(1)=1
     cand_mode(1)=0
-    do im=0,nmode-1
+    do im=0,nmode_used-1
        do ip=1,npower
           do iu=1,nsize
              do iv=max(1,iu-1),min(nsize,iu+1)
@@ -214,13 +233,35 @@ contains
          (1d0-learning_floor)*born_spread_factor+learning_floor
   end function born_spread_factor
 
+  double precision function born_spread_factor_sv(ifl)
+! Factor applied to the soft-virtual terms of fold ifl: 1 (mode 0), the
+! Born factor (mode 1) or the separate soft-virtual table (mode 2), mixed
+! with the unit table while learning as the Born factor.
+    integer, intent(in) :: ifl
+    integer :: is
+    call check_fold(ifl)
+    born_spread_factor_sv=1d0
+    if (.not.(born_spread_active.and.born_spread_ready)) return
+    is=born_spread_sector_fold(ifl)
+    select case (active(is)%mode)
+    case (1)
+       born_spread_factor_sv=born_spread_factor(ifl)
+    case (2)
+       born_spread_factor_sv=active(is)%g(table_cell(active(is), &
+            born_spread_u_fold(ifl),born_spread_v_fold(ifl)))
+       if (born_spread_learning) born_spread_factor_sv= &
+            (1d0-learning_floor)*born_spread_factor_sv+learning_floor
+    end select
+  end function born_spread_factor_sv
+
   logical function born_spread_spreads_sv(ifl)
-! Whether the soft-virtual terms of fold ifl are spread with the Born.
+! Whether the soft-virtual terms of fold ifl are spread (with the Born
+! table in mode 1, with their own in mode 2).
     integer, intent(in) :: ifl
     call check_fold(ifl)
     born_spread_spreads_sv=.false.
     if (.not.(born_spread_active.and.born_spread_ready)) return
-    born_spread_spreads_sv=active(born_spread_sector_fold(ifl))%mode.eq.1
+    born_spread_spreads_sv=active(born_spread_sector_fold(ifl))%mode.ge.1
   end function born_spread_spreads_sv
 
   subroutine born_spread_observe(ifl,bvals,svals,cvals,nvals)
@@ -245,9 +286,10 @@ contains
        c=cvals(j)
        if (.not.(ieee_is_finite(b).and.ieee_is_finite(s).and.ieee_is_finite(c))) cycle
        rows_seen=rows_seen+1
-       ! Rows that cannot become negative for any f >= 0 in either mode do
-       ! not affect any fit or score.
-       if (.not.(relevant(b,s+c).or.relevant(b+s,c))) cycle
+       ! Rows that cannot become negative for any f >= 0 (and g >= 0 with
+       ! separate soft-virtual tables) do not affect any fit or score.
+       if (.not.(relevant(b,s+c).or.relevant(b+s,c).or. &
+            (born_spread_sv_tables.and.relevant(s,b+c)))) cycle
        if (thin_level.gt.0) then
           thin_counter=thin_counter+1
           if (mod(thin_counter,2**thin_level).ne.0) cycle
@@ -468,6 +510,12 @@ contains
     integer, intent(in) :: i
     type(bs_table), intent(in) :: tab
     double precision :: f,b,c
+    integer :: k
+    if (tab%mode.eq.2) then
+       k=table_cell(tab,row_u(i),row_v(i))
+       row_neg=max(0d0,-(row_b(i)*tab%f(k)+row_s(i)*tab%g(k)+row_c(i)))
+       return
+    endif
     f=table_value(tab,row_u(i),row_v(i))
     if (tab%mode.eq.1) then
        b=row_b(i)+row_s(i)
@@ -511,7 +559,26 @@ contains
     idx=sec_rows(sec_start(is):sec_start(is+1)-1)
     u=row_u(idx)
     v=row_v(idx)
-    do im=0,nmode-1
+    do im=0,nmode_used-1
+       if (im.eq.2) then
+          ! Separate tables: start from the one-table fit (mode 1) of the
+          ! same grid, then alternate exact fits of g and f. To keep the cost
+          ! small only grids next to the applied one (same edge power, at
+          ! most twice finer or coarser per axis) are fitted; the others
+          ! keep the one-table fit (g=f), which scores as mode 1.
+          do k=2,ncand
+             if (cand_mode(k).ne.2) cycle
+             if (near_active(k,is)) then
+                call fit_sv_tables(n,u,v,row_b(idx),row_s(idx),row_c(idx), &
+                     one_table_candidate(k,is),cand(k,is))
+             else
+                call copy_table(one_table_candidate(k,is),cand(k,is))
+                cand(k,is)%mode=2
+                cand(k,is)%g=cand(k,is)%f
+             endif
+          enddo
+          cycle
+       endif
        if (im.eq.1) then
           b=row_b(idx)+row_s(idx)
           c=row_c(idx)
@@ -534,6 +601,88 @@ contains
     deallocate(idx,u,v,b,c,order,key)
   end subroutine fit_all_candidates
 
+  logical function near_active(k,is)
+! Whether candidate k's grid is next to the table applied in sector is:
+! same edge power (any power while the unit table is applied) and at most a
+! factor two finer or coarser in each direction.
+    integer, intent(in) :: k,is
+    integer :: nua,nva
+    nua=active(is)%nu
+    nva=active(is)%nv
+    near_active=cand_nu(k).le.2*nua.and.2*cand_nu(k).ge.nua.and. &
+         cand_nv(k).le.2*nva.and.2*cand_nv(k).ge.nva
+    if (nua*nva.gt.1) near_active=near_active.and.cand_ipow(k).eq.active(is)%ipow
+  end function near_active
+
+  type(bs_table) function one_table_candidate(k,is) result(tab)
+! The mode-1 candidate on the grid of mode-2 candidate k (already fitted).
+    integer, intent(in) :: k,is
+    integer :: j
+    do j=2,ncand
+       if (cand_mode(j).eq.1.and.cand_nu(j).eq.cand_nu(k).and. &
+            cand_nv(j).eq.cand_nv(k).and.cand_ipow(j).eq.cand_ipow(k)) then
+          call copy_table(cand(j,is),tab)
+          return
+       endif
+    enddo
+    call table_error('Born-spreading: no one-table candidate for a two-table grid')
+  end function one_table_candidate
+
+  subroutine fit_sv_tables(n,u,v,b,s,c,start,tab)
+! Mode 2: minimise sum_i max(0,-(b_i f+s_i g+c_i)) over two normalised
+! tables f (Born) and g (soft-virtual) on the grid of start, alternating
+! exact fits of g (f fixed) and f (g fixed), from f=g=start%f.
+    integer, intent(in) :: n
+    double precision, intent(in) :: u(n),v(n),b(n),s(n),c(n)
+    type(bs_table), intent(in) :: start
+    type(bs_table), intent(inout) :: tab
+    type(bs_table) :: work
+    integer, allocatable :: cell(:)
+    double precision, allocatable :: cc(:)
+    double precision :: neg,neg_old
+    integer :: i,round
+    call grid_table(start%nu,start%nv,start%ipow,2,tab)
+    tab%eu=start%eu
+    tab%ev=start%ev
+    tab%f=start%f
+    tab%g=start%f
+    call grid_table(start%nu,start%nv,start%ipow,0,work)
+    work%eu=start%eu
+    work%ev=start%ev
+    allocate(cell(n),cc(n))
+    do i=1,n
+       cell(i)=table_cell(tab,u(i),v(i))
+    enddo
+    neg_old=two_table_neg()
+    do round=1,sv_rounds
+       ! g with f fixed
+       do i=1,n
+          cc(i)=b(i)*tab%f(cell(i))+c(i)
+       enddo
+       call born_spread_fit_rows(n,u,v,s,cc,work)
+       tab%g=work%f
+       ! f with g fixed
+       do i=1,n
+          cc(i)=s(i)*tab%g(cell(i))+c(i)
+       enddo
+       call born_spread_fit_rows(n,u,v,b,cc,work)
+       tab%f=work%f
+       neg=two_table_neg()
+       if (neg_old-neg.le.sv_tol*neg_old) exit
+       neg_old=neg
+    enddo
+    deallocate(cell,cc)
+  contains
+    double precision function two_table_neg()
+      integer :: j
+      two_table_neg=0d0
+      do j=1,n
+         two_table_neg=two_table_neg+max(0d0,-(b(j)*tab%f(cell(j))+ &
+              s(j)*tab%g(cell(j))+c(j)))
+      enddo
+    end function two_table_neg
+  end subroutine fit_sv_tables
+
   subroutine report_iteration(iteration,npoints,abs_per_point)
     integer, intent(in) :: iteration
     integer(kind=8), intent(in) :: npoints
@@ -555,10 +704,22 @@ contains
        if (.not.have_cand(is)) cycle
        write(*,'(a,i4,a,i3,a,i3,a,f4.1,a,a)') '   sector',is,': ', &
             active(is)%nu,' x',active(is)%nv,' cells, edge power', &
-            powers(active(is)%ipow),', spreads ', &
-            trim(merge('Born and soft-virtual','Born only            ',active(is)%mode.eq.1))
+            powers(active(is)%ipow),', spreads ',trim(mode_label(active(is)%mode))
     enddo
   end subroutine report_iteration
+
+  function mode_label(mode) result(label)
+    integer, intent(in) :: mode
+    character(len=48) :: label
+    select case (mode)
+    case (1)
+       label='Born and soft-virtual'
+    case (2)
+       label='Born and soft-virtual, separate tables'
+    case default
+       label='Born only'
+    end select
+  end function mode_label
 
   subroutine report_final
     integer :: is
@@ -569,6 +730,8 @@ contains
        write(*,'(a,i4,a,i3,a,i3,a,f4.1,a,es10.3)') '   sector',is,': ', &
             active(is)%nu,' x',active(is)%nv,' cells, edge power', &
             powers(active(is)%ipow),', largest factor',maxval(active(is)%f)
+       if (active(is)%mode.eq.2) write(*,'(a,es10.3)') &
+            '         separate soft-virtual table, largest factor',maxval(active(is)%g)
     enddo
   end subroutine report_final
 
@@ -588,11 +751,12 @@ contains
     if (allocated(tab%eu)) deallocate(tab%eu)
     if (allocated(tab%ev)) deallocate(tab%ev)
     if (allocated(tab%f)) deallocate(tab%f)
+    if (allocated(tab%g)) deallocate(tab%g)
     tab%nu=nu
     tab%nv=nv
     tab%ipow=ipow
     tab%mode=mode
-    allocate(tab%eu(0:nu),tab%ev(0:nv),tab%f(nu*nv))
+    allocate(tab%eu(0:nu),tab%ev(0:nv),tab%f(nu*nv),tab%g(nu*nv))
     do k=0,nu
        tab%eu(k)=(dble(k)/dble(nu))**powers(ipow)
     enddo
@@ -602,6 +766,7 @@ contains
     tab%eu(nu)=1d0
     tab%ev(nv)=1d0
     tab%f=1d0
+    tab%g=1d0
   end subroutine grid_table
 
   subroutine copy_table(from,to)
@@ -611,6 +776,7 @@ contains
     to%eu=from%eu
     to%ev=from%ev
     to%f=from%f
+    to%g=from%g
   end subroutine copy_table
 
   pure integer function find_bin(edges,n,x)
@@ -1184,6 +1350,12 @@ contains
        do k=1,active(is)%nu
           write(lun,'(64(1x,es24.16))') active(is)%f((k-1)*active(is)%nv+1:k*active(is)%nv)
        enddo
+       ! Mode 2: the soft-virtual table follows, in the same layout.
+       if (active(is)%mode.eq.2) then
+          do k=1,active(is)%nu
+             write(lun,'(64(1x,es24.16))') active(is)%g((k-1)*active(is)%nv+1:k*active(is)%nv)
+          enddo
+       endif
     enddo
     close(lun)
   end subroutine born_spread_write_table
@@ -1231,6 +1403,15 @@ contains
             call table_error('born_spreading.dat contains invalid factors')
        if (abs(born_spread_normalization(is)-1d0).gt.1d-7) &
             call table_error('born_spreading.dat violates a sector normalization constraint')
+       if (mode.eq.2) then
+          read(lun,*,iostat=ios) (active(is)%g(k),k=1,nu*nv)
+          if (ios.ne.0) call table_error('Corrupt born_spreading.dat soft-virtual table')
+          if (any(.not.ieee_is_finite(active(is)%g)).or.any(active(is)%g.lt.0d0)) &
+               call table_error('born_spreading.dat contains invalid soft-virtual factors')
+          if (abs(sum([(cell_area(active(is),k)*active(is)%g(k),k=1,nu*nv)])-1d0) &
+               .gt.1d-7) call table_error( &
+               'born_spreading.dat violates a soft-virtual normalization constraint')
+       endif
     enddo
     close(lun)
     iterations_learned=nit_in
