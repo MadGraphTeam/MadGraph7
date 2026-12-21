@@ -590,7 +590,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "6ab8a046678cd99162",
+  "revision": "7e4559fa16b055be56",
   "merged": {
     "rows": [
       [
@@ -1212,10 +1212,10 @@
     }
   },
   "manifest": "840016115710a5ee627741d33df52c19aa7ed78e38d4c04421853302bd17f343",
-  "updated": "21 Dec 2026, 01:16 UTC",
-  "pdf_sha256": "802b4e51dfc7ed01a9b71d663a2be0c582d3492ca7deec1bcacc20c234e86908",
+  "updated": "21 Dec 2026, 01:38 UTC",
+  "pdf_sha256": "003479684a3a296cda0245f0e61e489cfb4fdac085523bb74080fc9e96e78195",
   "fo_count": 18,
-  "jets": 16,
+  "jets": 17,
   "ready": [
     [
       "W⁺ j",
@@ -1280,7 +1280,7 @@
     [
       "W⁺ j j",
       "yes",
-      "—",
+      "yes",
       "—",
       "—",
       "—",
@@ -1525,9 +1525,17 @@
           "35.925",
           "28.431",
           "74.121"
+        ],
+        [
+          "Δ",
+          "5",
+          "10,571 ± 534",
+          "35.950",
+          "25.477",
+          "69.175"
         ]
       ],
-      "diagnosis": "The first within-method check (MC@NLO) finds an earlier deficit in the 20–25 GeV bin. More controls are needed to quantify residual sensitivity.",
+      "diagnosis": "Lowering the earlier generation threshold recovered a statistically resolved deficit in the 20–25 GeV bin in 2 of 2 prescriptions tested so far. Residual dependence must be checked at lower generator thresholds.",
       "coverage": "0 of 17 planned full-event comparisons are available. Missing comparisons remain untested.",
       "tests": []
     }
