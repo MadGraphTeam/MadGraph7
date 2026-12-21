@@ -7448,7 +7448,170 @@ class ProcessExporterFortranSA(ProcessExporterFortran):
         # template: their GET_ALL_INTER returns one INTER per squared split
         # order, so the f2py dispatch calls GET_ALL_INTER_SUMSO instead.
         self.split_order_prefixes = set()
+        # proc_prefix of the matrix elements given an EIK_HOOK (--color_links)
+        self.eikonal_prefixes = set()
         ProcessExporterFortran.__init__(self, *args, **opts)
+        if self.color_link_multiplicities() is not None:
+            # the colour-link matrices are written in the trace basis
+            # (fks_common.born_basis_link_matrices), so the JAMPs have to be
+            # in it too
+            self.ddm_color_basis = 'never'
+
+    def color_link_multiplicities(self):
+        """The output option --color_links (asked by the NLO reweighting):
+        None without it, 'all' for --color_links=True, else the set of the
+        numbers of external legs of the matrix elements to give the
+        colour-linked Borns to (the Borns of the NLO processes; their real
+        emissions do not need them), e.g. --color_links=4,5."""
+        option = (self.cmd_options or {}).get('color_links') \
+            if isinstance(self.cmd_options, dict) else None
+        if option is None or option is False or \
+           str(option).strip().lower() in ('false', 'none', '0', ''):
+            return None
+        if option is True or str(option).strip().lower() == 'true':
+            return 'all'
+        return set(int(n) for n in str(option).split(',') if n.strip())
+
+    def get_eikonal_link_routine(self, matrix_element, replace_dict,
+                                 split_orders):
+        """(hook, routine) giving this matrix element the eikonal sum of its
+        colour-linked Borns, or None when it gets none (no --color_links for
+        its multiplicity, or fewer than two coloured legs).
+
+        The NLO reweighting (calculate_nlo_weight) rescales the FKS soft
+        counterterms with the ratio of
+            S = sum_l E_l B_l,   E_l = p_m.p_n / ((p_m.k)(p_n.k)),
+        over the colour links l = (m, n) of fks_common.find_color_links
+        (pairs of coloured legs once, the self-link of a massive one
+        included), the very links and colour-linked Borns B_l of sborn_sf.
+        These differ from E_l of eikonal_reduced by the factor 1 - y_ij,
+        which is common to all the links. k is the direction of the soft
+        parton, set from python with the f2py entry SET_EIKONAL
+        (/RW_EIKONAL/, see write_f2py_splitter).
+
+        B_l is the Born with the colour matrix of the link, in the colour
+        basis of the Born (fks_common.born_basis_link_matrices), so EIK_HOOK
+        only needs the JAMPs of MATRIX: called right after GET_MATRIX, it
+        replaces the |M|^2 of the helicity by S when SET_EIKONAL switched it
+        on, and returns at once otherwise. SMATRIX then sums the helicities,
+        selects the squared orders and normalises S as it does the Born."""
+        import madgraph.fks.fks_common as fks_common
+        import madgraph.iolibs.export_fks as export_fks
+
+        wanted = self.color_link_multiplicities()
+        nexternal = len(matrix_element.get('processes')[0].get('legs'))
+        if wanted is None or (wanted != 'all' and nexternal not in wanted):
+            return None
+        col_basis = matrix_element.get('color_basis')
+        if not col_basis:
+            return None
+        process = matrix_element.get('processes')[0]
+        links_info = fks_common.find_color_links(
+            fks_common.to_fks_legs(process.get('legs'), process.get('model')),
+            symm=True, pert='QCD')
+        if not links_info:
+            return None
+        links = fks_common.born_basis_link_matrices(col_basis, links_info)
+        ncolor = replace_dict['ncolor']
+        if links[0]['ncolor'] != ncolor:
+            raise MadGraph5Error('colour-link matrices of %s in a basis of %d '
+                                 'elements for %d JAMPs' % (
+                                 process.nice_string(), links[0]['ncolor'],
+                                 ncolor))
+        prefix = replace_dict['proc_prefix']
+        nlinks = len(links)
+        data = export_fks.ProcessExporterFortranFKS.get_color_link_data_lines(
+            [l['matrix'] for l in links], ncolor)
+        data += ['DATA (LINK_M(I),I=0,%d) /%s/' % (nlinks - 1,
+                 ','.join(str(l['link'][0]) for l in links)),
+                 'DATA (LINK_N(I),I=0,%d) /%s/' % (nlinks - 1,
+                 ','.join(str(l['link'][1]) for l in links))]
+
+        if split_orders:
+            jamp_decl = ['      INTEGER NAMPSO, NSQAMPSO',
+                         '      PARAMETER (NAMPSO=%d, NSQAMPSO=%d)' % (
+                             replace_dict['nAmpSplitOrders'],
+                             replace_dict['nSqAmpSplitOrders']),
+                         '      COMPLEX*16 JAMP(NCOLOR,NAMPSO)',
+                         '      REAL*8 RES(NSQAMPSO)',
+                         '      INTEGER M, N',
+                         '      INTEGER %sSQSOINDEX' % prefix]
+            contract = [
+                '      RES(:)=0D0',
+                '      DO M=1,NAMPSO',
+                '        CF_INDEX=0',
+                '        DO I=1,NCOLOR',
+                '          ZTEMP=(0D0,0D0)',
+                '          DO J=I,NCOLOR',
+                '            CF_INDEX=CF_INDEX+1',
+                '            ZTEMP=ZTEMP+W(CF_INDEX)*JAMP(J,M)',
+                '          ENDDO',
+                '          DO N=1,NAMPSO',
+                '            RES(%(p)sSQSOINDEX(M,N))=RES(%(p)sSQSOINDEX(M,N))'
+                '+DBLE(ZTEMP*DCONJG(JAMP(I,N)))' % {'p': prefix},
+                '          ENDDO',
+                '        ENDDO',
+                '      ENDDO']
+            hook = '\n       CALL %sEIK_HOOK(P,JAMP,RES)' % prefix
+        else:
+            jamp_decl = ['      COMPLEX*16 JAMP(NCOLOR)',
+                         '      REAL*8 RES']
+            contract = [
+                '      RES=0D0',
+                '      CF_INDEX=0',
+                '      DO I=1,NCOLOR',
+                '        ZTEMP=(0D0,0D0)',
+                '        DO J=I,NCOLOR',
+                '          CF_INDEX=CF_INDEX+1',
+                '          ZTEMP=ZTEMP+W(CF_INDEX)*JAMP(J)',
+                '        ENDDO',
+                '        RES=RES+DBLE(ZTEMP*DCONJG(JAMP(I)))',
+                '      ENDDO']
+            hook = '\n      CALL %sEIK_HOOK(P,JAMP,%sMATRIX)' % (prefix, prefix)
+
+        routine = [
+            '',
+            '      SUBROUTINE %sEIK_HOOK(P, JAMP, RES)' % prefix,
+            'C     The eikonal sum of the colour-linked Borns of this',
+            'C     helicity in place of RES, when /RW_EIKONAL/ is on: see',
+            'C     ProcessExporterFortranSA.get_eikonal_link_routine.',
+            '      IMPLICIT NONE',
+            '      INTEGER NEXTERNAL, NCOLOR, NLINKS, NCOLTRI',
+            '      PARAMETER (NEXTERNAL=%d, NCOLOR=%d, NLINKS=%d)' % (
+                nexternal, ncolor, nlinks),
+            '      PARAMETER (NCOLTRI=NCOLOR*(NCOLOR+1)/2)',
+            '      REAL*8 P(0:3,NEXTERNAL)'] + jamp_decl + [
+            '      DOUBLE PRECISION RW_EIK_K(0:3)',
+            '      INTEGER RW_EIK_ON, RW_EIK_NCALL',
+            '      COMMON/RW_EIKONAL/RW_EIK_K, RW_EIK_ON, RW_EIK_NCALL',
+            '      INTEGER CF(NCOLTRI,0:NLINKS-1), DENOM(0:NLINKS-1)',
+            '      INTEGER LINK_M(0:NLINKS-1), LINK_N(0:NLINKS-1)',
+            '      DOUBLE PRECISION W(NCOLTRI), E, PMN, PMK, PNK',
+            '      COMPLEX*16 ZTEMP',
+            '      INTEGER I, J, L, LM, LN, CF_INDEX'] + data + [
+            '      IF (RW_EIK_ON.EQ.0) RETURN',
+            '      DO I=1,NCOLTRI',
+            '        W(I)=0D0',
+            '      ENDDO',
+            '      DO L=0,NLINKS-1',
+            '        LM=LINK_M(L)',
+            '        LN=LINK_N(L)',
+            '        PMN=P(0,LM)*P(0,LN)-P(1,LM)*P(1,LN)-P(2,LM)*P(2,LN)'
+            '-P(3,LM)*P(3,LN)',
+            '        PMK=P(0,LM)*RW_EIK_K(0)-P(1,LM)*RW_EIK_K(1)'
+            '-P(2,LM)*RW_EIK_K(2)-P(3,LM)*RW_EIK_K(3)',
+            '        PNK=P(0,LN)*RW_EIK_K(0)-P(1,LN)*RW_EIK_K(1)'
+            '-P(2,LN)*RW_EIK_K(2)-P(3,LN)*RW_EIK_K(3)',
+            '        E=PMN/(PMK*PNK)/DENOM(L)',
+            '        DO I=1,NCOLTRI',
+            '          W(I)=W(I)+E*CF(I,L)',
+            '        ENDDO',
+            '      ENDDO'] + contract + [
+            '      RW_EIK_NCALL=RW_EIK_NCALL+1',
+            '      END',
+            '']
+        self.eikonal_prefixes.add(prefix)
+        return hook, '\n'.join(routine)
 
     def get_proc_prefix(self, matrix_element, default=''):
         """The prefix the entry points of this matrix element carry.
@@ -8222,7 +8385,72 @@ C       stays correct for split-order processes.
                                     pjoin(self.dir_path, 'SubProcesses')))
                     fsock.write(open(wpath).read())
 
+        if self.eikonal_prefixes:
+            # the routines touching /RW_EIKONAL/ go in all_matrix.f, which is
+            # linked into the library of the matrix elements: in the f2py
+            # wrapper the common block would be another copy (as for
+            # f77_set_beampol)
+            with open(pjoin(self.dir_path, 'SubProcesses', 'all_matrix.f'),
+                      'a') as fsock:
+                fsock.write(self.F77_EIKONAL_ROUTINES % {
+                    'f2py_prefix': f2py_prefix})
+            with open(f2py_wrapper_path, 'a') as fsock:
+                fsock.write(self.F2PY_EIKONAL_WRAPPER % {
+                    'f2py_prefix': f2py_prefix})
+
         self.write_crossing_records()
+
+    # The switch of the EIK_HOOK of the matrix elements (--color_links, see
+    # get_eikonal_link_routine): SET_EIKONAL(K, 1) makes every smatrixhel call
+    # return the eikonal sum of the colour-linked Borns for the soft direction
+    # K (in the frame of the momenta handed to smatrixhel), SET_EIKONAL(K, 0)
+    # the Born again. GET_EIKONAL_NCALL counts the helicities EIK_HOOK replaced,
+    # so that the caller can tell a matrix element without one (whose call
+    # returned the Born).
+    F77_EIKONAL_ROUTINES = """
+      SUBROUTINE %(f2py_prefix)sF77_SET_EIKONAL(K, ON)
+      IMPLICIT NONE
+      DOUBLE PRECISION K(0:3)
+      INTEGER ON, I
+      DOUBLE PRECISION RW_EIK_K(0:3)
+      INTEGER RW_EIK_ON, RW_EIK_NCALL
+      COMMON/RW_EIKONAL/RW_EIK_K, RW_EIK_ON, RW_EIK_NCALL
+      DO I=0,3
+        RW_EIK_K(I)=K(I)
+      ENDDO
+      RW_EIK_ON=ON
+      RETURN
+      END
+
+      SUBROUTINE %(f2py_prefix)sF77_GET_EIKONAL_NCALL(NCALL)
+      IMPLICIT NONE
+      INTEGER NCALL
+      DOUBLE PRECISION RW_EIK_K(0:3)
+      INTEGER RW_EIK_ON, RW_EIK_NCALL
+      COMMON/RW_EIKONAL/RW_EIK_K, RW_EIK_ON, RW_EIK_NCALL
+      NCALL=RW_EIK_NCALL
+      RETURN
+      END
+"""
+    F2PY_EIKONAL_WRAPPER = """
+      SUBROUTINE %(f2py_prefix)sSET_EIKONAL(K, ON)
+CF2PY double precision, intent(in), dimension(0:3) :: K
+CF2PY integer, intent(in) :: ON
+      IMPLICIT NONE
+      DOUBLE PRECISION K(0:3)
+      INTEGER ON
+      CALL %(f2py_prefix)sF77_SET_EIKONAL(K, ON)
+      RETURN
+      END
+
+      SUBROUTINE %(f2py_prefix)sGET_EIKONAL_NCALL(NCALL)
+CF2PY integer, intent(out) :: NCALL
+      IMPLICIT NONE
+      INTEGER NCALL
+      CALL %(f2py_prefix)sF77_GET_EIKONAL_NCALL(NCALL)
+      RETURN
+      END
+"""
 
     def crossed_smatrixhel_prefixes(self):
         """{proc_prefix: (nexternal, nflav, recorded rows K, process ids,
@@ -9049,7 +9277,11 @@ C     fixed points first, so only the legs that must move do
         replace_dict = {'global_variable':'', 'amp2_lines':'',
                                        'proc_prefix':proc_prefix, 'proc_id':'',
                                        'flavor_mask_decl':'',
-                                       'flavor_mask_setup':''}
+                                       'flavor_mask_setup':'',
+                                       # the call of EIK_HOOK, appended to the
+                                       # GET_MATRIX line of MATRIX (empty
+                                       # without --color_links)
+                                       'eik_hook':''}
 
         # Always-on flavor machinery: every matrix function takes FLAV_IDX and
         # rebuilds FLAVOR internally (consistent API). NFLAV is >= 1 (an ME with
@@ -9406,6 +9638,18 @@ C     fixed points first, so only the legs that must move do
         replace_dict['template_file'] = pjoin(_file_path, 'iolibs', 'template_files', matrix_template)
         replace_dict['template_file2'] = pjoin(_file_path, \
                                    'iolibs/template_files/split_orders_helping_functions.inc')
+        # the colour-linked Borns of the NLO reweighting (--color_links): only
+        # the plain and split-orders templates carry the hook, and the
+        # helicity-recycled MATRIX does not
+        eikonal = None
+        if not hel_recycling and matrix_template in (
+                'matrix_standalone_v4.inc',
+                'matrix_standalone_splitOrders_v4.inc') and \
+                matrix_element.get_nonia() == 0:
+            eikonal = self.get_eikonal_link_routine(matrix_element,
+                                                    replace_dict, split_orders)
+        if eikonal:
+            replace_dict['eik_hook'] = eikonal[0]
         if write and writer and hel_recycling:
             # Standalone helicity recycling: produce matrix.f via the madevent
             # DAG rewriter instead of a single template substitution.
@@ -9426,6 +9670,8 @@ C     fixed points first, so only the legs that must move do
                 content = '\n' + open(replace_dict['template_file2'])\
                                    .read()%replace_dict
                 writer.writelines(content)
+            if eikonal:
+                writer.writelines(eikonal[1])
             if return_replace_dict:
                 replace_dict['return_value'] = len([call for call in helas_calls if call.find('#') != 0])
                 return replace_dict
@@ -16437,6 +16683,7 @@ class UFO_model_to_mg4(object):
         
         #write the definition of the parameter
         self.create_input()
+        self.intparam_loop_files = []
         self.create_intparam_def(dp=True,mp=False)
         if self.opt['mp']:
             self.create_intparam_def(dp=False,mp=True)
@@ -17040,6 +17287,76 @@ C
         fsock.write(template % masses)                 
         fsock.close()
 
+    # maximal size (in characters of the Fortran expressions) of the
+    # CT-parameter definitions put in one subroutine (and one file), see
+    # create_intparam_loop
+    intparam_loop_size = 20000
+
+    def create_intparam_loop(self, defs, mp=False):
+        """ create [mp_]intparam_loop.f, with the subroutine [mp_]intparam_loop
+        which computes the CT parameters (the parameters updated for the
+        loops) from their definitions defs (Fortran assignments), and
+        [mp_]intparam_loop<n>.f with the subroutines that it calls, each one
+        with at most intparam_loop_size characters of expressions. Several small files compile much faster than the same
+        expressions inlined in the routines of couplings.f, and they can be
+        compiled in parallel. The object files are added to makeinc.inc."""
+
+        prefix = 'mp_' if mp else ''
+        chunks = [[]]
+        size = 0
+        for line in defs:
+            if chunks[-1] and size + len(line) > self.intparam_loop_size:
+                chunks.append([])
+                size = 0
+            chunks[-1].append(line)
+            size += len(line)
+
+        # coupl.inc declares arrays of size VECSIZE_MEMMAX when the output is
+        # vectorised (e.g. loop-induced, vector_size=1): include vector.inc
+        # before it, as in create_couplings_part
+        header = """subroutine %(name)s()
+          use model_object
+          implicit none
+          include \'model_functions.inc\'
+          """
+        if self.vector_size:
+            header += """include \'../vector.inc\'
+          """
+        header += """double precision PI, ZERO
+          parameter  (PI=3.141592653589793d0)
+          parameter  (ZERO=0d0)
+          include \'input.inc\'
+          include \'coupl.inc\'
+          """
+        if mp:
+            header += """%s MP__PI, MP__ZERO
+                         parameter (MP__PI=3.1415926535897932384626433832795e0_16)
+                         parameter (MP__ZERO=0e0_16)
+                         include \'mp_input.inc\'
+                         include \'mp_coupl.inc\'
+                         """ % self.mp_real_format
+
+        names = ['%sintparam_loop%d' % (prefix, i + 1) for i in range(len(chunks))]
+        fsock = self.open('%sintparam_loop.f' % prefix, format='fortran')
+        fsock.writelines("""subroutine %sintparam_loop()
+          implicit none
+          """ % prefix)
+        for name in names:
+            fsock.writelines('call %s()\n' % name)
+        fsock.writelines('end\n')
+        fsock.close()
+        for name, chunk in zip(names, chunks):
+            fsock = self.open('%s.f' % name, format='fortran')
+            fsock.writelines(header % {'name': name})
+            for line in chunk:
+                fsock.writelines(line)
+            fsock.writelines('end\n')
+            fsock.close()
+
+        if not hasattr(self, 'intparam_loop_files'):
+            self.intparam_loop_files = []
+        self.intparam_loop_files += ['%s.o' % n for n in ['%sintparam_loop' % prefix] + names]
+
     def create_intparam_def(self, dp=True, mp=False):
         """ create intparam_definition.inc setting the internal parameters.
         Output the double precision and/or the multiple precision parameters
@@ -17103,14 +17420,25 @@ C
 
         # do not skip the evaluation of these parameters in MP
         if not mp and ct_params: fsock.writelines('if (updateloop) then')
+        ct_defs = []
         for param in ct_params:
             if dp:
-                fsock.writelines("%s = %s\n" % (param.name,
+                ct_defs.append("%s = %s\n" % (param.name,
                                             self.p_to_f.parse(param.expr)))
             elif mp:
-                fsock.writelines("%s%s = %s\n" % (self.mp_prefix,param.name,
+                ct_defs.append("%s%s = %s\n" % (self.mp_prefix,param.name,
                                             self.mp_p_to_f.parse(param.expr)))
-
+        # This file is included in several routines of couplings.f. Long CT
+        # expressions (e.g. the UV counterterms of the EW loop models) are
+        # computed in separate subroutines instead (see create_intparam_loop),
+        # otherwise compiling them in each of those routines takes most of the
+        # compilation time.
+        if sum(len(d) for d in ct_defs) > self.intparam_loop_size:
+            fsock.writelines('call %sintparam_loop()\n' % ('mp_' if mp and not dp else ''))
+            self.create_intparam_loop(ct_defs, mp=mp and not dp)
+        else:
+            for d in ct_defs:
+                fsock.writelines(d)
         if not mp and ct_params: fsock.writelines('endif')
 
         fsock.write_comments("\nDefinition of the EW coupling used in the write out of aqed\n")
@@ -19414,6 +19742,9 @@ c         segments from -DABS(tiny*Ga) to Ga
             couplings_files+=['mp_couplings%s.o' % (i+1) \
                                 for i in range(nb_coup_dep + nb_coup_indep) ]
         text += ' '.join(couplings_files)
+        # CT parameters, see create_intparam_loop
+        if getattr(self, 'intparam_loop_files', None):
+            text += ' ' + ' '.join(self.intparam_loop_files)
         fsock.writelines(text)
         
     def create_param_write(self):
@@ -19813,6 +20144,7 @@ def ExportV4Factory(cmd, noclean, output_type='default', group_subprocesses=True
       'output_dependencies':cmd.options['output_dependencies'],
       'SubProc_prefix':'P',
       'compute_color_flows':cmd.options['loop_color_flows'],
+      'loop_optimized_tensor_ops':cmd.options.get('loop_optimized_tensor_ops', True),
       'mode': 'reweight' if cmd._export_format == "standalone_rw" else '',
       'cluster_local_path': cmd.options['cluster_local_path'],
       'cvmfs_lhapdf_path': cmd.options.get('cvmfs_lhapdf_path',

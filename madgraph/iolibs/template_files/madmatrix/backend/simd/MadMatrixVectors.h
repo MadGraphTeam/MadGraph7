@@ -9,6 +9,9 @@
 
 #include "MadMatrixCxtypes.h"
 #include "MadMatrixFptypes.h"
+#ifdef MADMATRIX_DOUBLEDOUBLE
+#include "Arithmetics/MadMatrixDoubleSIMD.h"
+#endif
 
 #include <cassert>
 #include <iostream>
@@ -48,7 +51,9 @@ namespace madmatrix
   // --- Type definition (using vector compiler extensions: need -march=...)
   // For gcc: https://gcc.gnu.org/onlinedocs/gcc/Vector-Extensions.html
   // For clang: https://clang.llvm.org/docs/LanguageExtensions.html#vectors-and-extended-vectors
-#ifdef __clang__
+#ifdef MADMATRIX_DOUBLEDOUBLE
+  typedef dd_v fptype_v;
+#elif defined __clang__
   typedef fptype fptype_v __attribute__( ( ext_vector_type( neppV ) ) ); // RRRR
 #else
   typedef fptype fptype_v __attribute__( ( vector_size( neppV * sizeof(fptype) ), aligned( neppV * sizeof(fptype) ) ) ); // RRRR
@@ -98,6 +103,9 @@ namespace madmatrix
 #endif
 
   // --- Type definition (using vector compiler extensions: need -march=...)
+#ifdef MADMATRIX_DOUBLEDOUBLE
+  typedef cxdd_v cxtype_v;
+#else
   class cxtype_v // no need for "class alignas(2*sizeof(fptype_v)) cxtype_v"
   {
   public:
@@ -116,6 +124,11 @@ namespace madmatrix
     template<typename FP2>
     cxtype_v( const madmatrix::cxsmpl<FP2>& c ) // broadcast a scalar complex (amp precision)
       : m_real( fptype_v{} + fptype( c.real() ) ), m_imag( fptype_v{} + fptype( c.imag() ) ) {}
+#ifdef MADMATRIX_CPPCXTYPE_STDCOMPLEX
+    template<typename FP2>
+    cxtype_v( const std::complex<FP2>& c )
+      : m_real( fptype_v{} + fptype( c.real() ) ), m_imag( fptype_v{} + fptype( c.imag() ) ) {}
+#endif
     cxtype_v& operator=( const cxtype_v& ) = default;
     cxtype_v& operator=( cxtype_v&& ) = default;
     cxtype_v& operator+=( const cxtype_v& c )
@@ -145,6 +158,7 @@ namespace madmatrix
   private:
     fptype_v m_real, m_imag; // RRRRIIII
   };
+#endif
 
 #ifdef MADMATRIX_SIMD_DENOM64
   // complex type to hold 2x the SIMD lane, operators work on both halves (autovector) narrow to cxtype
@@ -157,6 +171,10 @@ namespace madmatrix
     explicit cxtype_denom_sv( const cxtype_v& c ) : m_real( fpdenom_widen( c.real() ) ), m_imag( fpdenom_widen( c.imag() ) ) {} // COUP (FP32 complex)
     template<typename FP2>
     cxtype_denom_sv( const madmatrix::cxsmpl<FP2>& c ) : m_real( fpdenom_bcast( c.real() ) ), m_imag( fpdenom_bcast( c.imag() ) ) {} // scalar complex
+#ifdef MADMATRIX_CPPCXTYPE_STDCOMPLEX
+    template<typename FP2>
+    cxtype_denom_sv( const std::complex<FP2>& c ) : m_real( fpdenom_bcast( c.real() ) ), m_imag( fpdenom_bcast( c.imag() ) ) {}
+#endif
     const fptype_denom_sv& real() const { return m_real; }
     const fptype_denom_sv& imag() const { return m_imag; }
     explicit operator cxtype_v() const { return cxtype_v( fpdenom_narrow( m_real ), fpdenom_narrow( m_imag ) ); }
@@ -263,6 +281,7 @@ namespace madmatrix
   }
 #endif
 
+#ifndef MADMATRIX_DOUBLEDOUBLE
   inline std::ostream&
   operator<<( std::ostream& out, const cxtype_v& v )
   {
@@ -276,6 +295,7 @@ namespace madmatrix
     out << " }";
     return out;
   }
+#endif
 
   inline std::ostream&
   operator<<( std::ostream& out, const uint_v& v )
@@ -288,20 +308,18 @@ namespace madmatrix
 
   //--------------------------------------------------------------------------
 
+#ifndef MADMATRIX_DOUBLEDOUBLE
   // Functions and operators for fptype_v
 
   inline fptype_v
   fpsqrt( const volatile fptype_v& v ) // volatile fixes #736
   {
-    // See https://stackoverflow.com/questions/18921049/gcc-vector-extensions-sqrt
+    const fptype_v w = v;
+    const bool_v positive = w > 0;
+    const fptype_v safe = positive ? w : fptype_v{} + 1; // fast-math sqrt may be x*rsqrt(x), 0*inf at x == 0
     fptype_v out = {}; // avoid warning 'out' may be used uninitialized: see #594
-    for( int i = 0; i < neppV; i++ )
-    {
-      volatile fptype outi = 0; // volatile fixes #736
-      if( v[i] > 0 ) outi = fpsqrt( (fptype)v[i] );
-      out[i] = outi;
-    }
-    return out;
+    for( int i = 0; i < neppV; i++ ) out[i] = fpsqrt( safe[i] );
+    return positive ? out : fptype_v{}; // 0 in lanes with v <= 0 or NaN
   }
 
   inline fptype_v
@@ -314,11 +332,9 @@ namespace madmatrix
   }
 
   inline bool_v
-  fpsignbit( const fptype_v& v ) // per-lane std::signbit
+  fpsignbit( const fptype_v& v )
   {
-    bool_v out = {};
-    for( int i = 0; i < neppV; i++ ) out[i] = std::signbit( v[i] );
-    return out;
+    return v < 0; // -0.0 not negative, no 0/0 in helas at pp == 0. Scalar std::signbit differs without -ffast-math.
   }
 
   //--------------------------------------------------------------------------
@@ -580,116 +596,57 @@ namespace madmatrix
   //--------------------------------------------------------------------------
 
   // Functions and operators for bool_v (ternary and masks)
+  // Masks are comparison results (0 or -1): gcc selects on mask != 0, clang on the sign bit.
 
 
   inline fptype_v
   fpternary( const bool_v& mask, const fptype_v& a, const fptype_v& b )
   {
-    fptype_v out = {}; // see #594
-    for( int i = 0; i < neppV; i++ ) out[i] = ( mask[i] ? a[i] : b[i] );
-    return out;
+    return mask ? a : b;
   }
 
   inline fptype_v
   fpternary( const bool_v& mask, const fptype_v& a, const fptype& b )
   {
-    fptype_v out = {}; // see #594
-    for( int i = 0; i < neppV; i++ ) out[i] = ( mask[i] ? a[i] : b );
-    return out;
+    return mask ? a : ( fptype_v{} + b );
   }
 
   inline fptype_v
   fpternary( const bool_v& mask, const fptype& a, const fptype_v& b )
   {
-    fptype_v out = {}; // see #594
-    for( int i = 0; i < neppV; i++ ) out[i] = ( mask[i] ? a : b[i] );
-    return out;
+    return mask ? ( fptype_v{} + a ) : b;
   }
 
   inline fptype_v
   fpternary( const bool_v& mask, const fptype& a, const fptype& b )
   {
-    fptype_v out = {}; // see #594
-    for( int i = 0; i < neppV; i++ ) out[i] = ( mask[i] ? a : b );
-    return out;
+    return mask ? ( fptype_v{} + a ) : ( fptype_v{} + b );
   }
 
   inline cxtype_v
   cxternary( const bool_v& mask, const cxtype_v& a, const cxtype_v& b )
   {
-#ifdef MADMATRIX_HAS_CPPCXTYPEV_BRK
-    cxtype_v out;
-    //for( int i = 0; i < neppV; i++ ) out[i] = ( mask[i] ? a[i] : b[i] ); // OLD error-prone depends on "cxtype_ref& operator=( cxtype_ref&& c )"
-    for( int i = 0; i < neppV; i++ ) out[i] = cxtype( mask[i] ? a[i] : b[i] );
-    return out;
-#else
-    fptype_v outr = {}; // see #594
-    fptype_v outi = {}; // see #594
-    for( int i = 0; i < neppV; i++ )
-    {
-      outr[i] = ( mask[i] ? a.real()[i] : b.real()[i] );
-      outi[i] = ( mask[i] ? a.imag()[i] : b.imag()[i] );
-    }
-    return cxtype_v( outr, outi );
-#endif
+    return cxtype_v( fpternary( mask, a.real(), b.real() ), fpternary( mask, a.imag(), b.imag() ) );
   }
 
   inline cxtype_v
   cxternary( const bool_v& mask, const cxtype_v& a, const cxtype& b )
   {
-#ifdef MADMATRIX_HAS_CPPCXTYPEV_BRK
-    cxtype_v out;
-    for( int i = 0; i < neppV; i++ ) out[i] = ( mask[i] ? a[i] : b );
-    return out;
-#else
-    fptype_v outr = {}; // see #594
-    fptype_v outi = {}; // see #594
-    for( int i = 0; i < neppV; i++ )
-    {
-      outr[i] = ( mask[i] ? a.real()[i] : b.real() );
-      outi[i] = ( mask[i] ? a.imag()[i] : b.imag() );
-    }
-    return cxtype_v( outr, outi );
-#endif
+    return cxtype_v( fpternary( mask, a.real(), b.real() ), fpternary( mask, a.imag(), b.imag() ) );
   }
 
   inline cxtype_v
   cxternary( const bool_v& mask, const cxtype& a, const cxtype_v& b )
   {
-#ifdef MADMATRIX_HAS_CPPCXTYPEV_BRK
-    cxtype_v out;
-    for( int i = 0; i < neppV; i++ ) out[i] = ( mask[i] ? a : b[i] );
-    return out;
-#else
-    fptype_v outr = {}; // see #594
-    fptype_v outi = {}; // see #594
-    for( int i = 0; i < neppV; i++ )
-    {
-      outr[i] = ( mask[i] ? a.real() : b.real()[i] );
-      outi[i] = ( mask[i] ? a.imag() : b.imag()[i] );
-    }
-    return cxtype_v( outr, outi );
-#endif
+    return cxtype_v( fpternary( mask, a.real(), b.real() ), fpternary( mask, a.imag(), b.imag() ) );
   }
 
   inline cxtype_v
   cxternary( const bool_v& mask, const cxtype& a, const cxtype& b )
   {
-#ifdef MADMATRIX_HAS_CPPCXTYPEV_BRK
-    cxtype_v out;
-    for( int i = 0; i < neppV; i++ ) out[i] = ( mask[i] ? a : b );
-    return out;
-#else
-    fptype_v outr = {}; // see #594
-    fptype_v outi = {}; // see #594
-    for( int i = 0; i < neppV; i++ )
-    {
-      outr[i] = ( mask[i] ? a.real() : b.real() );
-      outi[i] = ( mask[i] ? a.imag() : b.imag() );
-    }
-    return cxtype_v( outr, outi );
-#endif
+    return cxtype_v( fpternary( mask, a.real(), b.real() ), fpternary( mask, a.imag(), b.imag() ) );
   }
+#endif
 
   /*
   inline bool
@@ -937,7 +894,7 @@ namespace madmatrix
   inline __host__ __device__ T
   cxpow( const T& base, const fptype n )
   {
-    const int k = (int)n;
+    const int k = (int)(double)n;
     assert( (fptype)k == n && k >= 1 ); // only positive integer powers are supported
     T out = base;
     for( int i = 1; i < k; i++ ) out = out * base;

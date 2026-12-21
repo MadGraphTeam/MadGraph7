@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import shutil
 import sys
+from collections import Counter
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
@@ -23,6 +24,7 @@ from pyamplicol.models.loop_import import (
     capture_raw_loop_model,
     load_raw_loop_model,
 )
+from tests.unit.ufo_declarations import declared_names
 
 pytestmark = pytest.mark.loop_fast
 
@@ -646,8 +648,15 @@ def test_compiled_model_serialization_retains_raw_sidecar(tmp_path: Path) -> Non
 def test_local_loop_sm_regression(loop_sm_ufo) -> None:
     source = str(loop_sm_ufo)
     model = load_raw_loop_model(source)
-    assert len(model.collections["counterterm_parameters"]) == 21
-    assert len(model.collections["counterterm_vertices"]) == 103
+    # One record per declaration of the copy the fixture names (MG5_aMC's
+    # loop_sm in pyAmpliCol's CI, the shipped copy with its counterterm
+    # fixes in MadGraph7's).
+    assert len(model.collections["counterterm_parameters"]) == len(
+        declared_names(source, "CT_parameters", "CTParameter")
+    )
+    assert Counter(
+        record["name"] for record in model.collections["counterterm_vertices"]
+    ) == Counter(declared_names(source, "CT_vertices", "CTVertex"))
     assert model.record("counterterm_parameters", "G_UVg")["fields"]["value"][
         "terms"
     ] == ((-1, "-((G**2)/(2.0*48.0*cmath.pi**2))*11.0*CA"),)
@@ -668,14 +677,24 @@ def test_local_full_ew_duplicate_vertex_names_are_preserved(
 ) -> None:
     source = str(loop_qcd_qed_sm_ufo)
     model = load_raw_loop_model(source)
+    # Every declaration is kept, a repeated record name included: the
+    # released UFO gives A G- G+ and Z G- G+ the same name 'V_R2AGmGp'
+    # (the reference copy of pyAmpliCol's CI); pyAmpliCol's shipped copy
+    # (the fixture of MadGraph7's CI) names the Z vertex 'V_R2ZGmGp'.
+    assert Counter(
+        record["name"] for record in model.collections["counterterm_vertices"]
+    ) == Counter(declared_names(source, "CT_vertices", "CTVertex"))
     vertices = [
         record
         for record in model.collections["counterterm_vertices"]
-        if record["name"] == "V_R2AGmGp"
+        if record["name"] in {"V_R2AGmGp", "V_R2ZGmGp"}
     ]
-    # The released UFO gives A G- G+ and Z G- G+ the same original name.
     assert len(vertices) == 2
     assert vertices[0]["id"] != vertices[1]["id"]
+    assert [vertex["name"] for vertex in vertices] in (
+        ["V_R2AGmGp", "V_R2AGmGp"],
+        ["V_R2AGmGp", "V_R2ZGmGp"],
+    )
     assert [vertex["fields"]["particles"][0]["name"] for vertex in vertices] == [
         "A",
         "Z",
@@ -684,8 +703,9 @@ def test_local_full_ew_duplicate_vertex_names_are_preserved(
         vertex["fields"]["couplings"]["entries"][0][1]["name"] for vertex in vertices
     ]
     assert coupling_names == ["R2_AGmGp", "R2_ZGmGp"]
-    assert len(model.collections["counterterm_parameters"]) == 105
-    assert len(model.collections["counterterm_vertices"]) == 499
+    assert len(model.collections["counterterm_parameters"]) == len(
+        declared_names(source, "CT_parameters", "CTParameter")
+    )
     assert model.capabilities["perturbative_orders"] == ("QCD", "QED")
     # Released CT expressions include forty literal-string compositions and
     # previously declared Laurent coefficient reads. No numeric reconstruction

@@ -4,6 +4,9 @@
 .gitattributes export-ignore
 .pre-commit-config.yaml export-ignore
 .bzrignore export-ignore
+dev/ export-ignore
+AGENTS.md export-ignore
+CLAUDE.md export-ignore
 
 # Patch context includes significant single-space blank lines.
 vendor/tirust/patches/*.patch -whitespace

@@ -14,6 +14,7 @@ import pytest
 import pyamplicol.generation.artifact_writer as artifact_writer
 import pyamplicol.generation.runtime_schema as runtime_schema
 import pyamplicol.generation.service as generation_service
+from pyamplicol._internal.versions import RUNTIME_PHYSICS_SCHEMA_VERSION
 from pyamplicol.api.errors import GenerationError
 from pyamplicol.api.requests import ModelSource, ProcessRequest
 from pyamplicol.artifacts import ArtifactBuilder
@@ -224,7 +225,7 @@ def test_plan_v3_builds_columnar_input_without_schema_or_evaluator_compilation(
     assert result.lowering_input_sha256 == captured[0].digest
     assert result.eager_runtime_path.read_bytes() == _RUNTIME_BYTES
     assert result.referenced_kernel_ids
-    assert result.physics["schema_version"] == 1
+    assert result.physics["schema_version"] == RUNTIME_PHYSICS_SCHEMA_VERSION
     assert result.physics["kind"] == "pyamplicol-resolved-physics"
     assert result.physics["process_id"] == _PROCESS_ID
     assert result.physics["process"] == compiled.dag.process.process
@@ -521,7 +522,7 @@ def _writer_process(
         external_pdgs=(1, -1, 23, 21),
         aliases=(),
         physics={
-            "schema_version": 1,
+            "schema_version": RUNTIME_PHYSICS_SCHEMA_VERSION,
             "kind": "pyamplicol-resolved-physics",
             "process_id": _PROCESS_ID,
         },

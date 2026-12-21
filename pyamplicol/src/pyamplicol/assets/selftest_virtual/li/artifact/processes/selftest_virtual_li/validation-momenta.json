@@ -2,6 +2,11 @@
   "available": true,
   "error": null,
   "kind": "pyamplicol-rusticol-validation-momenta",
+  "masses": [
+    "0",
+    "0",
+    "125"
+  ],
   "points": [
     [
       {

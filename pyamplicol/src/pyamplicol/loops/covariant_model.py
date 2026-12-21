@@ -37,6 +37,27 @@ class StructuralCovariantModel:
         )
 
 
+def source_rules(raw, zero_couplings=()):
+    """The |PDG| codes and the coupling orders of every ordinary source vertex
+    with a coupling outside ``zero_couplings``."""
+
+    from .orders import canonical_order
+
+    for record in raw.collections["vertices"]:
+        orders = {
+            canonical_order(tuple(coupling["fields"]["order"]["entries"]))
+            for _key, reference in record["fields"]["couplings"]["entries"]
+            for coupling in (_reference(raw, reference, "couplings"),)
+            if coupling["name"] not in zero_couplings
+        }
+        if orders:
+            pdgs = tuple(
+                abs(_reference(raw, reference, "particles")["fields"]["pdg_code"])
+                for reference in record["fields"]["particles"]
+            )
+            yield pdgs, orders
+
+
 def _flag(fields, name):
     return bool(fields.get(name[0], fields.get(name[1], name[2])))
 
@@ -582,26 +603,13 @@ def build_covariant_structure(
     species_orders = None
     if request_scope is not None:
         from .graphs import _species_orders_from_rules
-        from .orders import canonical_order
 
         complete_rules = []
-        for record in raw.collections["vertices"]:
-            orders = {
-                canonical_order(tuple(coupling["fields"]["order"]["entries"]))
-                for _key, reference in record["fields"]["couplings"]["entries"]
-                for coupling in (_reference(raw, reference, "couplings"),)
-                if coupling["name"] not in zero_couplings
-            }
-            if not orders:
-                continue
+        for pdgs, orders in source_rules(raw, zero_couplings):
             if len(orders) != 1:
                 raise NotImplementedError(
                     "source ordinary vertices require homogeneous coupling orders"
                 )
-            pdgs = tuple(
-                abs(_reference(raw, reference, "particles")["fields"]["pdg_code"])
-                for reference in record["fields"]["particles"]
-            )
             complete_rules.append((pdgs, next(iter(orders))))
         species_orders = MappingProxyType(_species_orders_from_rules(complete_rules))
     _validate_pairs(payload["particles"])

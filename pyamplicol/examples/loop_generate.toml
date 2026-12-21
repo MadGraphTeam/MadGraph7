@@ -46,7 +46,7 @@ poles = "all"
 [evaluation.phase_space]
 points = 2
 seed = 1
-# sqrt_s = 1000.0  # default: the artifact's validation-point energy
+# sqrt_s = 1000.0  # default: the generation's convention on the bound masses
 
 # No [evaluation.stability_checks]: evaluate returns no estimate, and
 # profile --stability measures the default estimate (one default rotation on

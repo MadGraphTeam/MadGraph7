@@ -162,10 +162,12 @@ def test_canonical_stages_do_not_depend_on_the_process_history():
 def test_misaligned_canonical_blocks_are_refused():
     """A block of canonical symbols that does not start at a multiple of
     2^16 ids would order its symbols by their absolute ids:
-    ``_check_canonical_block`` refuses it, for any offset."""
+    ``_check_canonical_block`` refuses it, typed (``SymbolTableError``),
+    for any offset."""
 
     from symbolica import Expression, S
 
+    from pyamplicol.api.errors import SymbolTableError
     from pyamplicol.loops.v2.assemble import _canonical_symbols, _check_canonical_block
 
     _canonical_symbols(1)
@@ -175,5 +177,5 @@ def test_misaligned_canonical_blocks_are_refused():
         offset = len(Expression.get_all_symbol_names()) % (1 << 16)
         block = [S(f"pyamplicol_test_misaligned::b{shift}_{k}") for k in range(1 << 16)]
         assert offset
-        with pytest.raises(RuntimeError, match="misaligned"):
+        with pytest.raises(SymbolTableError, match="misaligned"):
             _check_canonical_block(block)

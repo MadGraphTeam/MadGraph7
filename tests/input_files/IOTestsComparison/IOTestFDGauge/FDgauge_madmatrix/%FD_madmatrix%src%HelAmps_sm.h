@@ -1276,8 +1276,8 @@ namespace madmatrix
              const ALOHAOBJ  & F2,
              const FLV_COUPLING_VIEW &MCOUP,
              const fptype Ccoeff,
-             const fptype & M3,
-             const fptype & W3,
+             const fptype_denom & dM3,
+             const fptype_denom & dW3,
              ALOHAOBJ  & V3 ) ALWAYS_INLINE;
 
   //--------------------------------------------------------------------------
@@ -1289,8 +1289,8 @@ namespace madmatrix
            const ALOHAOBJ  & F2,
            const FLV_COUPLING_VIEW &MCOUP,
            const fptype Ccoeff,
-           const fptype & M3,
-           const fptype & W3,
+           const fptype_denom & dM3,
+           const fptype_denom & dW3,
            ALOHAOBJ  & V3 ) ALWAYS_INLINE;
 
   //--------------------------------------------------------------------------
@@ -1303,8 +1303,8 @@ namespace madmatrix
              const fptype Ccoeff1,
              const FLV_COUPLING_VIEW &MCOUP2,
              const fptype Ccoeff2,
-             const fptype & M3,
-             const fptype & W3,
+             const fptype_denom & dM3,
+             const fptype_denom & dW3,
              ALOHAOBJ  & V3 ) ALWAYS_INLINE;
 
   //--------------------------------------------------------------------------
@@ -1339,8 +1339,8 @@ namespace madmatrix
            const ALOHAOBJ  & V3,
            const FLV_COUPLING_VIEW &MCOUP,
            const fptype Ccoeff,
-           const fptype & M2,
-           const fptype & W2,
+           const fptype_denom & dM2,
+           const fptype_denom & dW2,
            ALOHAOBJ  & F2 ) ALWAYS_INLINE;
 
   //--------------------------------------------------------------------------
@@ -1363,8 +1363,8 @@ namespace madmatrix
            const ALOHAOBJ  & F2,
            const FLV_COUPLING_VIEW &MCOUP,
            const fptype Ccoeff,
-           const fptype & M3,
-           const fptype & W3,
+           const fptype_denom & dM3,
+           const fptype_denom & dW3,
            ALOHAOBJ  & V3 ) ALWAYS_INLINE;
 
   //--------------------------------------------------------------------------
@@ -1893,17 +1893,19 @@ namespace madmatrix
              const ALOHAOBJ  & F2,
              const FLV_COUPLING_VIEW &MCOUP,
              const fptype Ccoeff,
-             const fptype & M3,
-             const fptype & W3,
+             const fptype_denom & dM3,
+             const fptype_denom & dW3,
              ALOHAOBJ  & V3 )
   {
     mgDebug( 0, __FUNCTION__ );
     const cxtype_amp_sv* wF1 = W_ACCESS::kernelAccessConst( F1.w );
     const cxtype_amp_sv* wF2 = W_ACCESS::kernelAccessConst( F2.w );
     cxtype_sv COUP;
+    [[maybe_unused]] const fptype M3 = static_cast<fptype>( dM3 );
+    [[maybe_unused]] const fptype W3 = static_cast<fptype>( dW3 );
     cxtype_amp_sv* wV3 = W_ACCESS::kernelAccess( V3.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     V3.pvec[0] = +F1.pvec[0] + F2.pvec[0];
     V3.pvec[1] = +F1.pvec[1] + F2.pvec[1];
     V3.pvec[2] = +F1.pvec[2] + F2.pvec[2];
@@ -1930,7 +1932,7 @@ namespace madmatrix
       return;
     }
     COUP = C_ACCESS::kernelAccessConst( MCOUP.value + C_ACCESS::flv_stride*flv_index1 );
-    const cxtype_amp_sv denom = madmatrix::denom_timelike( Ccoeff, COUP, dP3, M3, W3 );
+    const cxtype_amp_sv denom = madmatrix::denom_timelike( Ccoeff, COUP, dP3, dM3, dW3 );
     wV3[0] = denom * ( -cI ) * ( wF2[2] * wF1[0] + wF2[3] * wF1[1] + wF2[0] * wF1[2] + wF2[1] * wF1[3] );
     wV3[1] = denom * ( -cI ) * ( -wF2[3] * wF1[0] - wF2[2] * wF1[1] + wF2[1] * wF1[2] + wF2[0] * wF1[3] );
     wV3[2] = denom * ( -cI ) * ( -cI * ( wF2[3] * wF1[0] + wF2[0] * wF1[3] ) + cI * ( wF2[2] * wF1[1] + wF2[1] * wF1[2] ) );
@@ -1955,17 +1957,19 @@ namespace madmatrix
            const ALOHAOBJ  & F2,
            const FLV_COUPLING_VIEW &MCOUP,
            const fptype Ccoeff,
-           const fptype & M3,
-           const fptype & W3,
+           const fptype_denom & dM3,
+           const fptype_denom & dW3,
            ALOHAOBJ  & V3 )
   {
     mgDebug( 0, __FUNCTION__ );
     const cxtype_amp_sv* wF1 = W_ACCESS::kernelAccessConst( F1.w );
     const cxtype_amp_sv* wF2 = W_ACCESS::kernelAccessConst( F2.w );
     cxtype_sv COUP;
+    [[maybe_unused]] const fptype M3 = static_cast<fptype>( dM3 );
+    [[maybe_unused]] const fptype W3 = static_cast<fptype>( dW3 );
     cxtype_amp_sv* wV3 = W_ACCESS::kernelAccess( V3.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     V3.pvec[0] = +F1.pvec[0] + F2.pvec[0];
     V3.pvec[1] = +F1.pvec[1] + F2.pvec[1];
     V3.pvec[2] = +F1.pvec[2] + F2.pvec[2];
@@ -1992,7 +1996,7 @@ namespace madmatrix
       return;
     }
     COUP = C_ACCESS::kernelAccessConst( MCOUP.value + C_ACCESS::flv_stride*flv_index1 );
-    const cxtype_amp_sv denom = madmatrix::denom_timelike( Ccoeff, COUP, dP3, M3, W3 );
+    const cxtype_amp_sv denom = madmatrix::denom_timelike( Ccoeff, COUP, dP3, dM3, dW3 );
     wV3[0] = denom * ( -cI ) * ( wF2[0] * wF1[2] + wF2[1] * wF1[3] );
     wV3[1] = denom * ( -cI ) * ( wF2[1] * wF1[2] + wF2[0] * wF1[3] );
     wV3[2] = denom * ( -cI ) * ( +cI * ( wF2[1] * wF1[2] ) - cI * ( wF2[0] * wF1[3] ) );
@@ -2018,8 +2022,8 @@ namespace madmatrix
              const fptype Ccoeff1,
              const FLV_COUPLING_VIEW &MCOUP2,
              const fptype Ccoeff2,
-             const fptype & M3,
-             const fptype & W3,
+             const fptype_denom & dM3,
+             const fptype_denom & dW3,
              ALOHAOBJ  & V3 )
   {
     mgDebug( 0, __FUNCTION__ );
@@ -2027,9 +2031,11 @@ namespace madmatrix
     const cxtype_amp_sv* wF2 = W_ACCESS::kernelAccessConst( F2.w );
     cxtype_sv COUP1;
     cxtype_sv COUP2;
+    [[maybe_unused]] const fptype M3 = static_cast<fptype>( dM3 );
+    [[maybe_unused]] const fptype W3 = static_cast<fptype>( dW3 );
     cxtype_amp_sv* wV3 = W_ACCESS::kernelAccess( V3.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     V3.pvec[0] = +F1.pvec[0] + F2.pvec[0];
     V3.pvec[1] = +F1.pvec[1] + F2.pvec[1];
     V3.pvec[2] = +F1.pvec[2] + F2.pvec[2];
@@ -2061,12 +2067,12 @@ namespace madmatrix
     else { COUP1 = C_ACCESS::kernelAccessConst( MCOUP1.value + C_ACCESS::flv_stride*flv_sel1 ); }
     if(flv_sel2 == -1) { COUP2 = cxzero_sv(); }
     else { COUP2 = C_ACCESS::kernelAccessConst( MCOUP2.value + C_ACCESS::flv_stride*flv_sel2 ); }
-    const cxtype_amp_sv denom1 = madmatrix::denom_timelike( Ccoeff1, COUP1, dP3, M3, W3 );
+    const cxtype_amp_sv denom1 = madmatrix::denom_timelike( Ccoeff1, COUP1, dP3, dM3, dW3 );
     wV3[0] = wV3[0] + denom1 * ( -cI ) * ( wF2[0] * wF1[2] + wF2[1] * wF1[3] );
     wV3[1] = wV3[1] + denom1 * ( -cI ) * ( wF2[1] * wF1[2] + wF2[0] * wF1[3] );
     wV3[2] = wV3[2] + denom1 * ( -cI ) * ( +cI * ( wF2[1] * wF1[2] ) - cI * ( wF2[0] * wF1[3] ) );
     wV3[3] = wV3[3] + denom1 * ( -cI ) * ( wF2[0] * wF1[2] - wF2[1] * wF1[3] );
-    const cxtype_amp_sv denom2 = madmatrix::denom_timelike( Ccoeff2, COUP2, dP3, M3, W3 );
+    const cxtype_amp_sv denom2 = madmatrix::denom_timelike( Ccoeff2, COUP2, dP3, dM3, dW3 );
     wV3[0] = wV3[0] + denom2 * ( -cI ) * ( wF2[2] * wF1[0] + wF2[3] * wF1[1] );
     wV3[1] = wV3[1] + denom2 * ( -cI ) * ( -wF2[3] * wF1[0] - wF2[2] * wF1[1] );
     wV3[2] = wV3[2] + denom2 * ( -cI ) * ( -cI * ( wF2[3] * wF1[0] ) + cI * ( wF2[2] * wF1[1] ) );
@@ -2100,7 +2106,7 @@ namespace madmatrix
     cxtype_sv COUP;
     cxtype_amp_sv* vertex = A_ACCESS::kernelAccess( allvertexes );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const int & flv_index1 = F1.flv_index;
     const int & flv_index2 = F2.flv_index;
     if(flv_index1 == -1 || flv_index2 == -1) {
@@ -2135,7 +2141,7 @@ namespace madmatrix
     cxtype_sv COUP;
     cxtype_amp_sv* wF1 = W_ACCESS::kernelAccess( F1.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     F1.pvec[0] = +F2.pvec[0] + V3.pvec[0];
     F1.pvec[1] = +F2.pvec[1] + V3.pvec[1];
     F1.pvec[2] = +F2.pvec[2] + V3.pvec[2];
@@ -2174,17 +2180,19 @@ namespace madmatrix
            const ALOHAOBJ  & V3,
            const FLV_COUPLING_VIEW &MCOUP,
            const fptype Ccoeff,
-           const fptype & M2,
-           const fptype & W2,
+           const fptype_denom & dM2,
+           const fptype_denom & dW2,
            ALOHAOBJ  & F2 )
   {
     mgDebug( 0, __FUNCTION__ );
     const cxtype_amp_sv* wF1 = W_ACCESS::kernelAccessConst( F1.w );
     const cxtype_amp_sv* wV3 = W_ACCESS::kernelAccessConst( V3.w );
     cxtype_sv COUP;
+    [[maybe_unused]] const fptype M2 = static_cast<fptype>( dM2 );
+    [[maybe_unused]] const fptype W2 = static_cast<fptype>( dW2 );
     cxtype_amp_sv* wF2 = W_ACCESS::kernelAccess( F2.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     F2.pvec[0] = +F1.pvec[0] + V3.pvec[0];
     F2.pvec[1] = +F1.pvec[1] + V3.pvec[1];
     F2.pvec[2] = +F1.pvec[2] + V3.pvec[2];
@@ -2207,7 +2215,7 @@ namespace madmatrix
     COUP = C_ACCESS::kernelAccessConst( MCOUP.value + C_ACCESS::flv_stride*flv_index1 );
     constexpr fptype_amp one( 1. );
     constexpr fptype_denom oned( 1. );
-    const cxtype_amp_sv denom = madmatrix::denom_timelike( Ccoeff, COUP, dP2, M2, W2 );
+    const cxtype_amp_sv denom = madmatrix::denom_timelike( Ccoeff, COUP, dP2, dM2, dW2 );
     wF2[0] = denom * cI * ( wF1[0] * ( P2[0] * ( wV3[0] + wV3[3] ) + ( P2[1] * ( -one ) * ( wV3[1] + cI * wV3[2] ) + ( P2[2] * ( +cI * wV3[1] - wV3[2] ) - P2[3] * ( wV3[0] + wV3[3] ) ) ) ) + wF1[1] * ( P2[0] * ( wV3[1] - cI * wV3[2] ) + ( P2[1] * ( -wV3[0] + wV3[3] ) + ( P2[2] * ( +cI * wV3[0] - cI * wV3[3] ) + P2[3] * ( -wV3[1] + cI * wV3[2] ) ) ) ) );
     wF2[1] = denom * cI * ( wF1[0] * ( P2[0] * ( wV3[1] + cI * wV3[2] ) + ( P2[1] * ( -one ) * ( wV3[0] + wV3[3] ) + ( P2[2] * ( -one ) * ( +cI * ( wV3[0] + wV3[3] ) ) + P2[3] * ( wV3[1] + cI * wV3[2] ) ) ) ) + wF1[1] * ( P2[0] * ( wV3[0] - wV3[3] ) + ( P2[1] * ( -wV3[1] + cI * wV3[2] ) + ( P2[2] * ( -one ) * ( +cI * wV3[1] + wV3[2] ) + P2[3] * ( wV3[0] - wV3[3] ) ) ) ) );
     wF2[2] = denom * -cI * M2 * ( wF1[0] * ( -one ) * ( wV3[0] + wV3[3] ) + wF1[1] * ( -wV3[1] + cI * wV3[2] ) );
@@ -2233,7 +2241,7 @@ namespace madmatrix
     cxtype_sv COUP;
     cxtype_amp_sv* wF2 = W_ACCESS::kernelAccess( F2.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     F2.pvec[0] = +F1.pvec[0] + V3.pvec[0];
     F2.pvec[1] = +F1.pvec[1] + V3.pvec[1];
     F2.pvec[2] = +F1.pvec[2] + V3.pvec[2];
@@ -2274,17 +2282,19 @@ namespace madmatrix
            const ALOHAOBJ  & F2,
            const FLV_COUPLING_VIEW &MCOUP,
            const fptype Ccoeff,
-           const fptype & M3,
-           const fptype & W3,
+           const fptype_denom & dM3,
+           const fptype_denom & dW3,
            ALOHAOBJ  & V3 )
   {
     mgDebug( 0, __FUNCTION__ );
     const cxtype_amp_sv* wF1 = W_ACCESS::kernelAccessConst( F1.w );
     const cxtype_amp_sv* wF2 = W_ACCESS::kernelAccessConst( F2.w );
     cxtype_sv COUP;
+    [[maybe_unused]] const fptype M3 = static_cast<fptype>( dM3 );
+    [[maybe_unused]] const fptype W3 = static_cast<fptype>( dW3 );
     cxtype_amp_sv* wV3 = W_ACCESS::kernelAccess( V3.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     V3.pvec[0] = +F1.pvec[0] + F2.pvec[0];
     V3.pvec[1] = +F1.pvec[1] + F2.pvec[1];
     V3.pvec[2] = +F1.pvec[2] + F2.pvec[2];
@@ -2311,7 +2321,7 @@ namespace madmatrix
       return;
     }
     COUP = C_ACCESS::kernelAccessConst( MCOUP.value + C_ACCESS::flv_stride*flv_index1 );
-    const cxtype_amp_sv denom = madmatrix::denom_timelike( Ccoeff, COUP, dP3, M3, W3 );
+    const cxtype_amp_sv denom = madmatrix::denom_timelike( Ccoeff, COUP, dP3, dM3, dW3 );
     wV3[0] = denom * ( -cI ) * ( wF2[2] * wF1[0] + wF2[3] * wF1[1] );
     wV3[1] = denom * ( -cI ) * ( -wF2[3] * wF1[0] - wF2[2] * wF1[1] );
     wV3[2] = denom * ( -cI ) * ( -cI * ( wF2[3] * wF1[0] ) + cI * ( wF2[2] * wF1[1] ) );
@@ -2344,7 +2354,7 @@ namespace madmatrix
     cxtype_sv COUP;
     cxtype_amp_sv* wV3 = W_ACCESS::kernelAccess( V3.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     V3.pvec[0] = +F1.pvec[0] + F2.pvec[0];
     V3.pvec[1] = +F1.pvec[1] + F2.pvec[1];
     V3.pvec[2] = +F1.pvec[2] + F2.pvec[2];
@@ -2395,7 +2405,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* vertex = A_ACCESS::kernelAccess( allvertexes );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const fptype_amp_sv P1[4] = { fpamp_of_mom(+V1.pvec[0]), fpamp_of_mom(+V1.pvec[1]), fpamp_of_mom(+V1.pvec[2]), fpamp_of_mom(+V1.pvec[3]) };
     const fptype_amp_sv P2[4] = { fpamp_of_mom(+V2.pvec[0]), fpamp_of_mom(+V2.pvec[1]), fpamp_of_mom(+V2.pvec[2]), fpamp_of_mom(+V2.pvec[3]) };
     const fptype_amp_sv P3[4] = { fpamp_of_mom(+V3.pvec[0]), fpamp_of_mom(+V3.pvec[1]), fpamp_of_mom(+V3.pvec[2]), fpamp_of_mom(+V3.pvec[3]) };
@@ -2440,7 +2450,7 @@ namespace madmatrix
     const cxtype_sv COUP4 = C_ACCESS::kernelAccessConst( allCOUP4 );
     cxtype_amp_sv* vertex = A_ACCESS::kernelAccess( allvertexes );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const fptype_amp_sv P1[4] = { fpamp_of_mom(+V1.pvec[0]), fpamp_of_mom(+V1.pvec[1]), fpamp_of_mom(+V1.pvec[2]), fpamp_of_mom(+V1.pvec[3]) };
     const fptype_amp_sv P2[4] = { fpamp_of_mom(+V2.pvec[0]), fpamp_of_mom(+V2.pvec[1]), fpamp_of_mom(+V2.pvec[2]), fpamp_of_mom(+V2.pvec[3]) };
     const fptype_amp_sv P3[4] = { fpamp_of_mom(+V3.pvec[0]), fpamp_of_mom(+V3.pvec[1]), fpamp_of_mom(+V3.pvec[2]), fpamp_of_mom(+V3.pvec[3]) };
@@ -2494,7 +2504,7 @@ namespace madmatrix
     const cxtype_sv COUP6 = C_ACCESS::kernelAccessConst( allCOUP6 );
     cxtype_amp_sv* vertex = A_ACCESS::kernelAccess( allvertexes );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const fptype_amp_sv P1[4] = { fpamp_of_mom(+V1.pvec[0]), fpamp_of_mom(+V1.pvec[1]), fpamp_of_mom(+V1.pvec[2]), fpamp_of_mom(+V1.pvec[3]) };
     const fptype_amp_sv P2[4] = { fpamp_of_mom(+V2.pvec[0]), fpamp_of_mom(+V2.pvec[1]), fpamp_of_mom(+V2.pvec[2]), fpamp_of_mom(+V2.pvec[3]) };
     const fptype_amp_sv P3[4] = { fpamp_of_mom(+V3.pvec[0]), fpamp_of_mom(+V3.pvec[1]), fpamp_of_mom(+V3.pvec[2]), fpamp_of_mom(+V3.pvec[3]) };
@@ -2534,7 +2544,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* wV1 = W_ACCESS::kernelAccess( V1.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const fptype_amp_sv P2[4] = { fpamp_of_mom(+V2.pvec[0]), fpamp_of_mom(+V2.pvec[1]), fpamp_of_mom(+V2.pvec[2]), fpamp_of_mom(+V2.pvec[3]) };
     const fptype_amp_sv P3[4] = { fpamp_of_mom(+V3.pvec[0]), fpamp_of_mom(+V3.pvec[1]), fpamp_of_mom(+V3.pvec[2]), fpamp_of_mom(+V3.pvec[3]) };
     V1.pvec[0] = +V2.pvec[0] + V3.pvec[0];
@@ -2587,7 +2597,7 @@ namespace madmatrix
     const cxtype_sv COUP4 = C_ACCESS::kernelAccessConst( allCOUP4 );
     cxtype_amp_sv* wV1 = W_ACCESS::kernelAccess( V1.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const fptype_amp_sv P2[4] = { fpamp_of_mom(+V2.pvec[0]), fpamp_of_mom(+V2.pvec[1]), fpamp_of_mom(+V2.pvec[2]), fpamp_of_mom(+V2.pvec[3]) };
     const fptype_amp_sv P3[4] = { fpamp_of_mom(+V3.pvec[0]), fpamp_of_mom(+V3.pvec[1]), fpamp_of_mom(+V3.pvec[2]), fpamp_of_mom(+V3.pvec[3]) };
     V1.pvec[0] = +V2.pvec[0] + V3.pvec[0];
@@ -2660,7 +2670,7 @@ namespace madmatrix
     const cxtype_sv COUP6 = C_ACCESS::kernelAccessConst( allCOUP6 );
     cxtype_amp_sv* wV1 = W_ACCESS::kernelAccess( V1.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const fptype_amp_sv P2[4] = { fpamp_of_mom(+V2.pvec[0]), fpamp_of_mom(+V2.pvec[1]), fpamp_of_mom(+V2.pvec[2]), fpamp_of_mom(+V2.pvec[3]) };
     const fptype_amp_sv P3[4] = { fpamp_of_mom(+V3.pvec[0]), fpamp_of_mom(+V3.pvec[1]), fpamp_of_mom(+V3.pvec[2]), fpamp_of_mom(+V3.pvec[3]) };
     V1.pvec[0] = +V2.pvec[0] + V3.pvec[0];
@@ -2720,7 +2730,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* wV2 = W_ACCESS::kernelAccess( V2.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const fptype_amp_sv P1[4] = { fpamp_of_mom(+V1.pvec[0]), fpamp_of_mom(+V1.pvec[1]), fpamp_of_mom(+V1.pvec[2]), fpamp_of_mom(+V1.pvec[3]) };
     const fptype_amp_sv P3[4] = { fpamp_of_mom(+V3.pvec[0]), fpamp_of_mom(+V3.pvec[1]), fpamp_of_mom(+V3.pvec[2]), fpamp_of_mom(+V3.pvec[3]) };
     V2.pvec[0] = +V1.pvec[0] + V3.pvec[0];
@@ -2773,7 +2783,7 @@ namespace madmatrix
     const cxtype_sv COUP4 = C_ACCESS::kernelAccessConst( allCOUP4 );
     cxtype_amp_sv* wV2 = W_ACCESS::kernelAccess( V2.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const fptype_amp_sv P1[4] = { fpamp_of_mom(+V1.pvec[0]), fpamp_of_mom(+V1.pvec[1]), fpamp_of_mom(+V1.pvec[2]), fpamp_of_mom(+V1.pvec[3]) };
     const fptype_amp_sv P3[4] = { fpamp_of_mom(+V3.pvec[0]), fpamp_of_mom(+V3.pvec[1]), fpamp_of_mom(+V3.pvec[2]), fpamp_of_mom(+V3.pvec[3]) };
     V2.pvec[0] = +V1.pvec[0] + V3.pvec[0];
@@ -2840,7 +2850,7 @@ namespace madmatrix
     const cxtype_sv COUP6 = C_ACCESS::kernelAccessConst( allCOUP6 );
     cxtype_amp_sv* wV2 = W_ACCESS::kernelAccess( V2.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const fptype_amp_sv P1[4] = { fpamp_of_mom(+V1.pvec[0]), fpamp_of_mom(+V1.pvec[1]), fpamp_of_mom(+V1.pvec[2]), fpamp_of_mom(+V1.pvec[3]) };
     const fptype_amp_sv P3[4] = { fpamp_of_mom(+V3.pvec[0]), fpamp_of_mom(+V3.pvec[1]), fpamp_of_mom(+V3.pvec[2]), fpamp_of_mom(+V3.pvec[3]) };
     V2.pvec[0] = +V1.pvec[0] + V3.pvec[0];
@@ -2900,7 +2910,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* wV3 = W_ACCESS::kernelAccess( V3.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const fptype_amp_sv P1[4] = { fpamp_of_mom(+V1.pvec[0]), fpamp_of_mom(+V1.pvec[1]), fpamp_of_mom(+V1.pvec[2]), fpamp_of_mom(+V1.pvec[3]) };
     const fptype_amp_sv P2[4] = { fpamp_of_mom(+V2.pvec[0]), fpamp_of_mom(+V2.pvec[1]), fpamp_of_mom(+V2.pvec[2]), fpamp_of_mom(+V2.pvec[3]) };
     V3.pvec[0] = +V1.pvec[0] + V2.pvec[0];
@@ -2953,7 +2963,7 @@ namespace madmatrix
     const cxtype_sv COUP4 = C_ACCESS::kernelAccessConst( allCOUP4 );
     cxtype_amp_sv* wV3 = W_ACCESS::kernelAccess( V3.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const fptype_amp_sv P1[4] = { fpamp_of_mom(+V1.pvec[0]), fpamp_of_mom(+V1.pvec[1]), fpamp_of_mom(+V1.pvec[2]), fpamp_of_mom(+V1.pvec[3]) };
     const fptype_amp_sv P2[4] = { fpamp_of_mom(+V2.pvec[0]), fpamp_of_mom(+V2.pvec[1]), fpamp_of_mom(+V2.pvec[2]), fpamp_of_mom(+V2.pvec[3]) };
     V3.pvec[0] = +V1.pvec[0] + V2.pvec[0];
@@ -3020,7 +3030,7 @@ namespace madmatrix
     const cxtype_sv COUP6 = C_ACCESS::kernelAccessConst( allCOUP6 );
     cxtype_amp_sv* wV3 = W_ACCESS::kernelAccess( V3.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const fptype_amp_sv P1[4] = { fpamp_of_mom(+V1.pvec[0]), fpamp_of_mom(+V1.pvec[1]), fpamp_of_mom(+V1.pvec[2]), fpamp_of_mom(+V1.pvec[3]) };
     const fptype_amp_sv P2[4] = { fpamp_of_mom(+V2.pvec[0]), fpamp_of_mom(+V2.pvec[1]), fpamp_of_mom(+V2.pvec[2]), fpamp_of_mom(+V2.pvec[3]) };
     V3.pvec[0] = +V1.pvec[0] + V2.pvec[0];
@@ -3085,7 +3095,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* vertex = A_ACCESS::kernelAccess( allvertexes );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const cxtype_amp_sv TMP1 = ( wV2[0] * wV1[0] - wV2[1] * wV1[1] - wV2[2] * wV1[2] - wV2[3] * wV1[3] );
     ( *vertex ) = (cxtype_amp_sv)( Ccoeff * COUP * -cI * TMP1 * wS3[4] );
     mgDebug( 1, __FUNCTION__ );
@@ -3109,7 +3119,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* wV1 = W_ACCESS::kernelAccess( V1.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     V1.pvec[0] = +V2.pvec[0] + S3.pvec[0];
     V1.pvec[1] = +V2.pvec[1] + S3.pvec[1];
     V1.pvec[2] = +V2.pvec[2] + S3.pvec[2];
@@ -3147,7 +3157,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* wV2 = W_ACCESS::kernelAccess( V2.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     V2.pvec[0] = +V1.pvec[0] + S3.pvec[0];
     V2.pvec[1] = +V1.pvec[1] + S3.pvec[1];
     V2.pvec[2] = +V1.pvec[2] + S3.pvec[2];
@@ -3185,7 +3195,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* wS3 = W_ACCESS::kernelAccess( S3.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     S3.pvec[0] = +V1.pvec[0] + V2.pvec[0];
     S3.pvec[1] = +V1.pvec[1] + V2.pvec[1];
     S3.pvec[2] = +V1.pvec[2] + V2.pvec[2];
@@ -3223,7 +3233,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* vertex = A_ACCESS::kernelAccess( allvertexes );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const cxtype_amp_sv TMP5 = ( wV3[0] * wV1[0] - wV3[1] * wV1[1] - wV3[2] * wV1[2] - wV3[3] * wV1[3] );
     ( *vertex ) = (cxtype_amp_sv)( Ccoeff * COUP * -cI * TMP5 * wS2[4] );
     mgDebug( 1, __FUNCTION__ );
@@ -3247,7 +3257,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* wV1 = W_ACCESS::kernelAccess( V1.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     V1.pvec[0] = +S2.pvec[0] + V3.pvec[0];
     V1.pvec[1] = +S2.pvec[1] + V3.pvec[1];
     V1.pvec[2] = +S2.pvec[2] + V3.pvec[2];
@@ -3285,7 +3295,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* wS2 = W_ACCESS::kernelAccess( S2.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     S2.pvec[0] = +V1.pvec[0] + V3.pvec[0];
     S2.pvec[1] = +V1.pvec[1] + V3.pvec[1];
     S2.pvec[2] = +V1.pvec[2] + V3.pvec[2];
@@ -3321,7 +3331,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* wV3 = W_ACCESS::kernelAccess( V3.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     V3.pvec[0] = +V1.pvec[0] + S2.pvec[0];
     V3.pvec[1] = +V1.pvec[1] + S2.pvec[1];
     V3.pvec[2] = +V1.pvec[2] + S2.pvec[2];
@@ -3361,7 +3371,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* vertex = A_ACCESS::kernelAccess( allvertexes );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const fptype_amp_sv P2[4] = { fpamp_of_mom(+S2.pvec[0]), fpamp_of_mom(+S2.pvec[1]), fpamp_of_mom(+S2.pvec[2]), fpamp_of_mom(+S2.pvec[3]) };
     const fptype_amp_sv P3[4] = { fpamp_of_mom(+S3.pvec[0]), fpamp_of_mom(+S3.pvec[1]), fpamp_of_mom(+S3.pvec[2]), fpamp_of_mom(+S3.pvec[3]) };
     const cxtype_amp_sv TMP8 = ( P2[0] * wV1[0] - P2[1] * wV1[1] - P2[2] * wV1[2] - P2[3] * wV1[3] );
@@ -3388,7 +3398,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* wV1 = W_ACCESS::kernelAccess( V1.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const fptype_amp_sv P2[4] = { fpamp_of_mom(+S2.pvec[0]), fpamp_of_mom(+S2.pvec[1]), fpamp_of_mom(+S2.pvec[2]), fpamp_of_mom(+S2.pvec[3]) };
     const fptype_amp_sv P3[4] = { fpamp_of_mom(+S3.pvec[0]), fpamp_of_mom(+S3.pvec[1]), fpamp_of_mom(+S3.pvec[2]), fpamp_of_mom(+S3.pvec[3]) };
     V1.pvec[0] = +S2.pvec[0] + S3.pvec[0];
@@ -3428,7 +3438,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* wS2 = W_ACCESS::kernelAccess( S2.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const fptype_amp_sv P3[4] = { fpamp_of_mom(+S3.pvec[0]), fpamp_of_mom(+S3.pvec[1]), fpamp_of_mom(+S3.pvec[2]), fpamp_of_mom(+S3.pvec[3]) };
     S2.pvec[0] = +V1.pvec[0] + S3.pvec[0];
     S2.pvec[1] = +V1.pvec[1] + S3.pvec[1];
@@ -3466,7 +3476,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* wS3 = W_ACCESS::kernelAccess( S3.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const fptype_amp_sv P2[4] = { fpamp_of_mom(+S2.pvec[0]), fpamp_of_mom(+S2.pvec[1]), fpamp_of_mom(+S2.pvec[2]), fpamp_of_mom(+S2.pvec[3]) };
     S3.pvec[0] = +V1.pvec[0] + S2.pvec[0];
     S3.pvec[1] = +V1.pvec[1] + S2.pvec[1];
@@ -3506,7 +3516,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* vertex = A_ACCESS::kernelAccess( allvertexes );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const fptype_amp_sv P2[4] = { fpamp_of_mom(+S2.pvec[0]), fpamp_of_mom(+S2.pvec[1]), fpamp_of_mom(+S2.pvec[2]), fpamp_of_mom(+S2.pvec[3]) };
     const fptype_amp_sv P3[4] = { fpamp_of_mom(+S3.pvec[0]), fpamp_of_mom(+S3.pvec[1]), fpamp_of_mom(+S3.pvec[2]), fpamp_of_mom(+S3.pvec[3]) };
     const cxtype_amp_sv TMP8 = ( P2[0] * wV1[0] - P2[1] * wV1[1] - P2[2] * wV1[2] - P2[3] * wV1[3] );
@@ -3533,7 +3543,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* wV1 = W_ACCESS::kernelAccess( V1.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const fptype_amp_sv P2[4] = { fpamp_of_mom(+S2.pvec[0]), fpamp_of_mom(+S2.pvec[1]), fpamp_of_mom(+S2.pvec[2]), fpamp_of_mom(+S2.pvec[3]) };
     const fptype_amp_sv P3[4] = { fpamp_of_mom(+S3.pvec[0]), fpamp_of_mom(+S3.pvec[1]), fpamp_of_mom(+S3.pvec[2]), fpamp_of_mom(+S3.pvec[3]) };
     V1.pvec[0] = +S2.pvec[0] + S3.pvec[0];
@@ -3573,7 +3583,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* wS2 = W_ACCESS::kernelAccess( S2.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const fptype_amp_sv P3[4] = { fpamp_of_mom(+S3.pvec[0]), fpamp_of_mom(+S3.pvec[1]), fpamp_of_mom(+S3.pvec[2]), fpamp_of_mom(+S3.pvec[3]) };
     S2.pvec[0] = +V1.pvec[0] + S3.pvec[0];
     S2.pvec[1] = +V1.pvec[1] + S3.pvec[1];
@@ -3611,7 +3621,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* wS3 = W_ACCESS::kernelAccess( S3.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const fptype_amp_sv P2[4] = { fpamp_of_mom(+S2.pvec[0]), fpamp_of_mom(+S2.pvec[1]), fpamp_of_mom(+S2.pvec[2]), fpamp_of_mom(+S2.pvec[3]) };
     S3.pvec[0] = +V1.pvec[0] + S2.pvec[0];
     S3.pvec[1] = +V1.pvec[1] + S2.pvec[1];
@@ -3651,7 +3661,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* vertex = A_ACCESS::kernelAccess( allvertexes );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const cxtype_amp_sv TMP7 = ( wV3[0] * wV2[0] - wV3[1] * wV2[1] - wV3[2] * wV2[2] - wV3[3] * wV2[3] );
     ( *vertex ) = (cxtype_amp_sv)( Ccoeff * COUP * -cI * TMP7 * wS1[4] );
     mgDebug( 1, __FUNCTION__ );
@@ -3675,7 +3685,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* wS1 = W_ACCESS::kernelAccess( S1.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     S1.pvec[0] = +V2.pvec[0] + V3.pvec[0];
     S1.pvec[1] = +V2.pvec[1] + V3.pvec[1];
     S1.pvec[2] = +V2.pvec[2] + V3.pvec[2];
@@ -3711,7 +3721,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* wV2 = W_ACCESS::kernelAccess( V2.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     V2.pvec[0] = +S1.pvec[0] + V3.pvec[0];
     V2.pvec[1] = +S1.pvec[1] + V3.pvec[1];
     V2.pvec[2] = +S1.pvec[2] + V3.pvec[2];
@@ -3749,7 +3759,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* wV3 = W_ACCESS::kernelAccess( V3.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     V3.pvec[0] = +S1.pvec[0] + V2.pvec[0];
     V3.pvec[1] = +S1.pvec[1] + V2.pvec[1];
     V3.pvec[2] = +S1.pvec[2] + V2.pvec[2];
@@ -3789,7 +3799,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* vertex = A_ACCESS::kernelAccess( allvertexes );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const fptype_amp_sv P1[4] = { fpamp_of_mom(+S1.pvec[0]), fpamp_of_mom(+S1.pvec[1]), fpamp_of_mom(+S1.pvec[2]), fpamp_of_mom(+S1.pvec[3]) };
     const fptype_amp_sv P3[4] = { fpamp_of_mom(+S3.pvec[0]), fpamp_of_mom(+S3.pvec[1]), fpamp_of_mom(+S3.pvec[2]), fpamp_of_mom(+S3.pvec[3]) };
     const cxtype_amp_sv TMP4 = ( wV2[0] * P1[0] - wV2[1] * P1[1] - wV2[2] * P1[2] - wV2[3] * P1[3] );
@@ -3816,7 +3826,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* wS1 = W_ACCESS::kernelAccess( S1.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const fptype_amp_sv P3[4] = { fpamp_of_mom(+S3.pvec[0]), fpamp_of_mom(+S3.pvec[1]), fpamp_of_mom(+S3.pvec[2]), fpamp_of_mom(+S3.pvec[3]) };
     S1.pvec[0] = +V2.pvec[0] + S3.pvec[0];
     S1.pvec[1] = +V2.pvec[1] + S3.pvec[1];
@@ -3854,7 +3864,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* wV2 = W_ACCESS::kernelAccess( V2.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const fptype_amp_sv P1[4] = { fpamp_of_mom(+S1.pvec[0]), fpamp_of_mom(+S1.pvec[1]), fpamp_of_mom(+S1.pvec[2]), fpamp_of_mom(+S1.pvec[3]) };
     const fptype_amp_sv P3[4] = { fpamp_of_mom(+S3.pvec[0]), fpamp_of_mom(+S3.pvec[1]), fpamp_of_mom(+S3.pvec[2]), fpamp_of_mom(+S3.pvec[3]) };
     V2.pvec[0] = +S1.pvec[0] + S3.pvec[0];
@@ -3894,7 +3904,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* wS3 = W_ACCESS::kernelAccess( S3.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const fptype_amp_sv P1[4] = { fpamp_of_mom(+S1.pvec[0]), fpamp_of_mom(+S1.pvec[1]), fpamp_of_mom(+S1.pvec[2]), fpamp_of_mom(+S1.pvec[3]) };
     S3.pvec[0] = +S1.pvec[0] + V2.pvec[0];
     S3.pvec[1] = +S1.pvec[1] + V2.pvec[1];
@@ -3934,7 +3944,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* vertex = A_ACCESS::kernelAccess( allvertexes );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const fptype_amp_sv P1[4] = { fpamp_of_mom(+S1.pvec[0]), fpamp_of_mom(+S1.pvec[1]), fpamp_of_mom(+S1.pvec[2]), fpamp_of_mom(+S1.pvec[3]) };
     const fptype_amp_sv P2[4] = { fpamp_of_mom(+S2.pvec[0]), fpamp_of_mom(+S2.pvec[1]), fpamp_of_mom(+S2.pvec[2]), fpamp_of_mom(+S2.pvec[3]) };
     const cxtype_amp_sv TMP2 = ( wV3[0] * P1[0] - wV3[1] * P1[1] - wV3[2] * P1[2] - wV3[3] * P1[3] );
@@ -3961,7 +3971,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* wS1 = W_ACCESS::kernelAccess( S1.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const fptype_amp_sv P2[4] = { fpamp_of_mom(+S2.pvec[0]), fpamp_of_mom(+S2.pvec[1]), fpamp_of_mom(+S2.pvec[2]), fpamp_of_mom(+S2.pvec[3]) };
     S1.pvec[0] = +S2.pvec[0] + V3.pvec[0];
     S1.pvec[1] = +S2.pvec[1] + V3.pvec[1];
@@ -3999,7 +4009,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* wS2 = W_ACCESS::kernelAccess( S2.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const fptype_amp_sv P1[4] = { fpamp_of_mom(+S1.pvec[0]), fpamp_of_mom(+S1.pvec[1]), fpamp_of_mom(+S1.pvec[2]), fpamp_of_mom(+S1.pvec[3]) };
     S2.pvec[0] = +S1.pvec[0] + V3.pvec[0];
     S2.pvec[1] = +S1.pvec[1] + V3.pvec[1];
@@ -4037,7 +4047,7 @@ namespace madmatrix
     const cxtype_sv COUP = C_ACCESS::kernelAccessConst( allCOUP );
     cxtype_amp_sv* wV3 = W_ACCESS::kernelAccess( V3.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
-    const cxtype_amp_sv cI = cxmake( 0., 1. );
+    const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );
     const fptype_amp_sv P1[4] = { fpamp_of_mom(+S1.pvec[0]), fpamp_of_mom(+S1.pvec[1]), fpamp_of_mom(+S1.pvec[2]), fpamp_of_mom(+S1.pvec[3]) };
     const fptype_amp_sv P2[4] = { fpamp_of_mom(+S2.pvec[0]), fpamp_of_mom(+S2.pvec[1]), fpamp_of_mom(+S2.pvec[2]), fpamp_of_mom(+S2.pvec[3]) };
     V3.pvec[0] = +S1.pvec[0] + S2.pvec[0];

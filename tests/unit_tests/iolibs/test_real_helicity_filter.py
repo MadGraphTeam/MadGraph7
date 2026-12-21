@@ -37,6 +37,14 @@ class TestRealHelicityFilter(unittest.TestCase):
     def test_diagram_weights_follow_all_retained_helicities(self):
         self.run_driver(3, 1, DIAGRAM_WEIGHTS_DRIVER, diagram_weights=True)
 
+    def test_mirror_helicities_are_reused_only_under_parity(self):
+        # Rows (-1,-1),(-1,1),(1,-1),(1,1): 1<->4 and 2<->3 are mirrors.
+        self.run_driver(4, 1, MIRROR_DRIVER, nhel=MIRROR_NHEL)
+
+    def test_mirror_diagram_weights_count_each_pair_once(self):
+        self.run_driver(4, 1, MIRROR_WEIGHTS_DRIVER, nhel=MIRROR_NHEL,
+                        diagram_weights=True)
+
     def test_matrix_scaling_certifies_each_squared_order(self):
         model = import_ufo.import_model('sm')
         external = dict(mothers=[], coupling=[], interaction_id=0)
@@ -168,7 +176,7 @@ class TestRealHelicityFilter(unittest.TestCase):
                     self.assertEqual(degrees[name], degree)
 
     def run_driver(self, ncomb, nsqamps, driver, members=None, signature=None,
-                   include_real=True, diagram_weights=False):
+                   include_real=True, diagram_weights=False, nhel=None):
         template = (ROOT/'madgraph/iolibs/template_files/'
                     'realmatrix_splitorders_fks.inc').read_text()
         start = template.index('      SUBROUTINE SMATRIX%(proc_prefix)s_SPLITORDERS')
@@ -178,16 +186,19 @@ class TestRealHelicityFilter(unittest.TestCase):
             nSqAmpSplitOrders=nsqamps,
             hel_configs=1, hel_index_setup='HEL_INDEX=1',
             flavor_den_factor_setup='      IDEN=2',
-            helicity_lines='      DATA NHEL /%s/' % ','.join(map(str, range(1, ncomb+1))),
+            helicity_lines='      DATA NHEL /%s/' % ','.join(
+                map(str, sum(nhel, []) if nhel else range(1, ncomb+1))),
             den_factor_line='')
+        nexternal = len(nhel[0]) if nhel else 1
         lines = support.optimize_real_helicities(support.routine(routine, 'smatrix1_splitorders'))
+        lines += ['']+support.routine(routine, 'realmirror1')
         driver = driver.replace('call matrix_1(p,[i],term)', 'call matrix_1(p,[i],1,term)')
         driver = driver.replace('subroutine matrix_1(p,nhel,t)\n  implicit none',
                                 'subroutine matrix_1(p,nhel,flav_idx,t)\n  implicit none\n  integer flav_idx')
         with tempfile.TemporaryDirectory(prefix='mg5_real_helicities_') as tmp:
             work = Path(tmp)
             (work/'nexternal.inc').write_text(
-                '      INTEGER NEXTERNAL\n      PARAMETER(NEXTERNAL=1)\n')
+                '      INTEGER NEXTERNAL\n      PARAMETER(NEXTERNAL=%d)\n' % nexternal)
             (work/'nFKSconfigs.inc').write_text(
                 '      INTEGER FKS_CONFIGS\n      PARAMETER(FKS_CONFIGS=1)\n')
             (work/'fks_info.inc').write_text(
@@ -607,6 +618,139 @@ subroutine matrix_1(p,nhel,t)
   if(nhel(1)==2)t(1)=(2d0-p(0,1))**2
   t(0)=t(1)
   diagram=p(0,1)+nhel(1)
+  if(get_real_diagram_weights)real_amp2=real_amp2+[diagram,diagram**2]
+end subroutine
+
+subroutine mc_capture_model_state(state)
+  use mc_born_types
+  implicit none
+  type(BornModelState) state
+  state%real_values=[1d0]
+  state%complex_values=[(1d0,0d0)]
+end subroutine
+'''
+
+
+MIRROR_NHEL = [[-1, -1], [-1, 1], [1, -1], [1, 1]]
+
+
+MIRROR_DRIVER = '''\
+program check
+  implicit none
+  real(8) violation,p(0:3,2)
+  common/test_model/violation
+  p=0d0
+  violation=0d0
+  ! Parity: each mirror pair is computed once after the first point.
+  p(0,1)=1d0
+  call check_point(p,4)
+  p(0,1)=2d0
+  call check_point(p,2)
+  p(0,1)=3d0
+  call check_point(p,2)
+  ! A parity-violating amplitude keeps the full helicity sum.
+  violation=1d-3
+  call check_point(p,4)
+  p(0,1)=2d0
+  call check_point(p,4)
+  ! A violation within rounding of the largest row still pairs.
+  violation=1d-15
+  call check_point(p,4)
+  call check_point(p,2)
+  violation=0d0
+  call check_point(p,4)
+  call check_point(p,2)
+  print *, 'PASS real helicity filtering'
+end program
+
+subroutine check_point(p,expected_calls)
+  use,intrinsic::ieee_arithmetic
+  implicit none
+  real(8) p(0:3,2),ans(0:1),reference(0:1),term(0:1)
+  integer expected_calls,calls,observed_calls,i,nhel(2,4)
+  common/test_calls/calls
+  data nhel/-1,-1,-1,1,1,-1,1,1/
+  calls=0
+  call smatrix1_splitorders(p,ans)
+  observed_calls=calls
+  reference=0d0
+  do i=1,4
+    call matrix_1(p,nhel(1,i),1,term)
+    reference=reference+term/2d0
+  enddo
+  if (.not.all(ieee_is_finite(ans))) stop 1
+  if (any(abs(ans-reference)>1d-13*max(1d0,abs(reference)))) then
+    print *, 'Incorrect helicity sum',ans,reference
+    stop 2
+  endif
+  if (observed_calls/=expected_calls) then
+    print *, 'Incorrect helicity work',observed_calls,expected_calls
+    stop 3
+  endif
+end subroutine
+
+subroutine matrix_1(p,nhel,flav_idx,t)
+  implicit none
+  real(8) p(0:3,2),t(0:1),violation
+  integer nhel(2),flav_idx,calls
+  common/test_model/violation
+  common/test_calls/calls
+  calls=calls+1
+  ! even under nhel -> -nhel, plus a parity-odd part
+  if (nhel(1)==nhel(2)) then
+    t(1)=(p(0,1)+1d0)**2
+  else
+    t(1)=(5d0-p(0,1))**2+1d0
+  endif
+  t(1)=t(1)*(1d0+violation*nhel(1))
+  t(0)=t(1)
+end subroutine
+
+subroutine mc_capture_model_state(state)
+  use mc_born_types
+  implicit none
+  type(BornModelState) state
+  real(8) violation
+  common/test_model/violation
+  call born_resize_model_state(state,1,0)
+  state%real_values=[violation]
+end subroutine
+'''
+
+
+MIRROR_WEIGHTS_DRIVER = '''\
+program check
+  implicit none
+  include 'real_matrix_weights.inc'
+  real(8) p(0:3,2),ans(0:1)
+  get_real_diagram_weights=.true.
+  p=0d0
+  p(0,1)=1d0
+  call smatrix1_splitorders(p,ans)
+  ! the first point counts the representatives (rows 1 and 2) only,
+  ! as every later point does
+  if(abs(ans(0)-7d0)>1d-13)stop 1
+  if(any(abs(real_amp2-[3d0,5d0])>1d-13))stop 2
+  p(0,1)=2d0
+  call smatrix1_splitorders(p,ans)
+  if(abs(ans(0)-13d0)>1d-13)stop 3
+  if(any(abs(real_amp2-[5d0,13d0])>1d-13))stop 4
+  print *, 'PASS real helicity filtering'
+end program
+
+subroutine matrix_1(p,nhel,flav_idx,t)
+  implicit none
+  include 'real_matrix_weights.inc'
+  real(8) p(0:3,2),t(0:1),diagram
+  integer nhel(2),flav_idx
+  if (nhel(1)==nhel(2)) then
+    t(1)=p(0,1)**2+1d0
+    diagram=p(0,1)
+  else
+    t(1)=p(0,1)**2+4d0
+    diagram=p(0,1)+1d0
+  endif
+  t(0)=t(1)
   if(get_real_diagram_weights)real_amp2=real_amp2+[diagram,diagram**2]
 end subroutine
 

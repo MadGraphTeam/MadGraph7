@@ -82,7 +82,7 @@ that convention cannot safely be reused for explicit combined poles.
 Bypassed calls do not train or write filters, and retain the caller's filters
 for subsequent ordinary evaluations. The committed
 dependency revisions and lockfile include the upstream pole-selection APIs.
-See [Selecting UV and IR poles in MadLoop](../../doc/loop-pole-selection.md)
+See [Selecting UV and IR poles in MadLoop](../../docs/source/loop_pole_selection.md)
 for card examples, the Fortran setter, and the scope of the returned poles.
 
 `src/guarded.rs` adapts the tensor indexing and transposed recurrence traversal
@@ -101,7 +101,7 @@ commands, input provenance, independent Ninja comparisons and sealed hashes
 are preserved in the [immutable measurement archive](https://github.com/MadGraphTeam/MadGraph7/tree/19d67c8605337c176680878a521b3a014176a7fb/docs/benchmarkfolder/experiments)
 under `qcd3-point67-{dp,masters,t3}` and `t3-dp-retry`. These fixtures do not
 require sibling reference clones. The final measured report and its offline
-reproduction instructions are linked from [the benchmark release guide](../../doc/ninjars-benchmarks.md).
+reproduction instructions are linked from [the benchmark release guide](../../docs/source/ninjars_benchmarks.md).
 
 The `fenv-test-support` Cargo feature compiles test-only floating-point flag and
 rounding mutators. Normal installation leaves this feature disabled and builds

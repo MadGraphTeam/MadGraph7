@@ -566,8 +566,8 @@ c real-emission process:
 c  - n_f^Born = n_f-1 if i_fks is a charged lepton of flavour f and
 c    j_fks is initial state, otherwise n_f^Born = n_f;
 c  - at least n_f^Born leptons of flavour f must pass ptl and etal;
-c  - the pair cuts are imposed on all the leptons that pass ptl and
-c    etal.
+c  - the pair cuts are imposed on the n_f^Born hardest (in pT) leptons
+c    of flavour f among those that pass ptl and etal.
 c The rule is the same for the events and all the counterevents of a
 c given FKS configuration, so it is IR safe. If i_fks is not a charged
 c lepton the cuts are unchanged with respect to the previous version.
@@ -690,6 +690,29 @@ c and fail the pair cuts)
             passcuts_leptons=.false.
             return
          endif
+      enddo
+c The pair cuts are applied only to the nreq(k) hardest (in pT) leptons
+c of each flavour that pass the cuts above. Otherwise, if those cuts do
+c not exclude it (e.g. ptl=0 and no etal), the FKS lepton collinear to
+c the beam would enter the pair cuts (e.g. mll with a lepton of the
+c Born), and the collinear counterevents could be vetoed by a cut on a
+c lepton absent at the Born level, which is not collinear safe. In the
+c collinear limit the FKS lepton has pT -> 0, so it is never among the
+c hardest ones.
+      do k=1,3
+         do while (npass(k).gt.nreq(k))
+            j=0
+            do i=nincoming+1,nexternal
+               if (.not.sel(i) .or. iflav(i).ne.k) cycle
+               if (j.eq.0) then
+                  j=i
+               elseif (pt_04(p(0,i)).lt.pt_04(p(0,j))) then
+                  j=i
+               endif
+            enddo
+            sel(j)=.false.
+            npass(k)=npass(k)-1
+         enddo
       enddo
 c DeltaR and invariant mass cuts on the selected leptons
       do i=nincoming+1,nexternal

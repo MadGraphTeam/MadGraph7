@@ -611,7 +611,7 @@ def _amplitude_groups(
         sector_id = _root_color_sector_id(dag, root)
         sector = dag.color_plan.sector(sector_id)
         word = (
-            tuple(sector.word_labels or sector.color_words[0])
+            sector_public_color_word(sector)
             if sector is not None and sector.color_words
             else ()
         )
@@ -622,7 +622,14 @@ def _amplitude_groups(
         # split the group: the leading-colour reduction squares each group,
         # and a split would drop the interference of, e.g., gluon and
         # electroweak exchanges sharing a colour flow.
-        color_key = (left.color_state.accuracy, word or sector_id)
+        # Sectors with closed traces may share an open-line word (or its
+        # concatenation): each is its own colour coefficient.
+        color_key = (
+            left.color_state.accuracy,
+            sector.color_words
+            if sector is not None and sector.closed_traces
+            else (word or sector_id),
+        )
         # In a graded DAG the N_c grade is part of the colour coefficient:
         # the roots of one helicity, colour sector and grade (formal-N_c
         # expansion, ``nc_expansion``).
@@ -646,6 +653,20 @@ def _amplitude_groups(
             ),
         )
     return result, tuple(descriptors[index] for index in sorted(descriptors))
+
+
+def sector_public_color_word(sector: object) -> tuple[int, ...]:
+    """The public colour word of an LC sector: its open-line word, and for a
+    "lines-and-traces" sector then each closed trace's labels in order (the
+    labels of ``flow:<open>|<trace>|...`` in ID order, every coloured
+    external label once)."""
+
+    words = tuple(tuple(int(label) for label in word) for word in sector.color_words)
+    if getattr(sector, "closed_traces", ()):
+        return tuple(label for word in words for label in word)
+    return tuple(int(label) for label in sector.word_labels) or (
+        words[0] if words else ()
+    )
 
 
 def _materialized_root_source_keys(
@@ -777,4 +798,5 @@ def _amplitude_value_slot(
 __all__ = [
     "build_runtime_amplitude_metadata",
     "build_runtime_amplitude_stage",
+    "sector_public_color_word",
 ]

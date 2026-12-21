@@ -318,7 +318,7 @@ class TestValidCmd(unittest.TestCase):
         # one that was measured -- p p > t t~ [QCD], all four top-helicity
         # combinations, closure at +0.03 sigma, check_poles 20/20 and test_ME
         # clean on the FKS configurations whose emitter IS the polarised top
-        # (docs/nlo_polarisation_massive_colour.md) -- so it is allowed.
+        # (dev/notes/nlo_polarisation_massive_colour.md) -- so it is allowed.
         cmd.check_process_format('u u~ > t{L} t~ [QCD]')
         cmd.check_process_format('p p > t{+} t~{-} [QCD]')
         cmd.check_process_format('p p > t{-} t~{+} [QCD]')
@@ -498,7 +498,7 @@ class TestValidCmd(unittest.TestCase):
         cmd.check_process_format('u u~ > z{0} g [virt=QED QCD]')
         # a MASSIVE coloured particle may be polarised in the subtracted
         # regime: measured on p p > t t~ [QCD], see
-        # docs/nlo_polarisation_massive_colour.md
+        # dev/notes/nlo_polarisation_massive_colour.md
         cmd.check_process_format('u u~ > t{L} t~ [QCD]')
         cmd.check_process_format('p p > t{+} t~{-} [QCD]')
 

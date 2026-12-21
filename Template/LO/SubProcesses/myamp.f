@@ -691,7 +691,8 @@ c     non-resonant diagrams still contribute: keep it flat.
 
       write(*,*),'Impossible BW configuration'
       open(unit=66,file='results.dat',status='unknown')
-      write(66,'(3e12.5,2i9,i5,i9,4e10.3)')0.,0.,0.,0,0,1,0,0.,0.,0.,0.
-      write(66,'(i4,5e15.5)') 1,0.,0.,0.,0.,0.
+      write(66,'(3e12.5,2i10,i5,i10,4e10.3)')0.,0.,0.,0,0,1,0,
+     &     0.,0.,0.,0.
+      write(66,'(i4,5e24.15)') 1,0.,0.,0.,0.,0.
       close(66)
       end

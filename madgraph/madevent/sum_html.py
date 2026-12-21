@@ -33,6 +33,16 @@ else:
     import madgraph.various.misc as misc
     from madgraph import MadGraph5Error
 
+
+def format_result(value):
+    """Write a results.dat real with 17 significant digits, so that it reads
+    back as the same double (also through gridpacks)."""
+    # Preserve the historical handling of NaNs in combined results.
+    if math.isnan(value):
+        value = 0.0
+    return '%.16E' % value
+
+
 # Version 1 is retained for unmarked historical files. Format 2 retires
 # PJFry and gives NinjaRS one units digit; precision uses dedicated counters.
 MADLOOP_LEGACY_UNIT_BACKENDS = (
@@ -767,16 +777,7 @@ class Combine_results(list, OneResult):
     def write_results_dat(self, output_path):
         """write a correctly formatted results.dat"""
 
-        def fstr(nb):
-            data = '%E' % nb
-            if data == 'NAN':
-                nb, power = 0,0
-            else:
-                nb, power = data.split('E')
-                nb = float(nb) /10
-            power = int(power) + 1
-            return '%.5fE%+03i' %(nb,power)
-
+        fstr = format_result
         line = '%s %s %s %i %i %i %i %s %s %s %s %s %i\n' % (fstr(self.axsec), fstr(self.xerru), 
                 fstr(self.xerrc), self.nevents, self.nw, self.maxit, self.nunwgt,
                  fstr(self.luminosity), fstr(self.wgt), fstr(self.xsec), fstr(self.maxwgt),

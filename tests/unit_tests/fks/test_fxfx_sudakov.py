@@ -291,6 +291,8 @@ end function
         shutil.copyfile(TEMPLATE / 'timing_variables.inc', work / 'timing_variables.inc')
         shutil.copyfile(TEMPLATE / 'FKSParams.f90', work / 'FKSParams.f90')
         shutil.copyfile(ROOT / 'Template/NLO/Source/dgauss.f', work / 'dgauss.f')
+        # the makefile builds weight_lines.o after mc_context_memory.o
+        shutil.copyfile(TEMPLATE / 'mc_context_memory.f90', work / 'mc_context_memory.f90')
         shutil.copyfile(self.work / 'kernel.f', work / 'cluster.f')
         for name in ('driver.f90', 'cuts.inc', 'orders.inc'):
             shutil.copyfile(self.work / name, work / name)

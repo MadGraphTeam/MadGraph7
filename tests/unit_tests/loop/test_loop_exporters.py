@@ -154,6 +154,7 @@ class IOExportMadLoopUnitTest(IOTests.IOTestManager):
                               _proc_file_path,
                               {'clean':False, 'complex_mass':False, 
                                'export_format':'madloop','mp':True,
+                               'loop_optimized_tensor_ops':True,
                                'loop_dir':_loop_file_path,
                                'cuttools_dir':_cuttools_file_path,
                                'fortran_compiler':'gfortran',

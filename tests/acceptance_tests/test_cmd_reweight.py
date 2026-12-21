@@ -383,10 +383,13 @@ class TestMECmdRWGT(unittest.TestCase):
         evaluated = {}
         keep = []
         calculate = RGWTcmd.ReweightInterface.calculate_matrix_element
-        def record(rwgt, event, hypp_id, scale2=0, alphas=None):
-            value = calculate(rwgt, event, hypp_id, scale2=scale2, alphas=alphas)
-            keep.append(event)
-            evaluated.setdefault(id(event), {})[str(hypp_id)] = value
+        def record(rwgt, event, hypp_id, scale2=0, alphas=None, **opts):
+            value = calculate(rwgt, event, hypp_id, scale2=scale2, alphas=alphas, **opts)
+            if opts.get('soft_vector') is None:
+                # not the eikonal sum of the colour-linked Borns of a soft
+                # counterterm, evaluated at the same Born configuration
+                keep.append(event)
+                evaluated.setdefault(id(event), {})[str(hypp_id)] = value
             return value
 
         with misc.TMP_variable(RGWTcmd.ReweightInterface, 'calculate_matrix_element', record):

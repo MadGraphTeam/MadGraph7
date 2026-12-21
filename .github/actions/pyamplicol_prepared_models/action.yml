@@ -1,40 +1,101 @@
 name: pyAmpliCol prepared models
 description: >
   Put the prepared-model packs into the pyamplicol source tree. They are not
-  tracked in Git: the archive of the release of this pyamplicol version (else
-  the latest one) is downloaded and validated against this source tree; when it is stale, the packs
-  are regenerated on this runner (bootstrap wheel + produce, about ten minutes).
-  Either way the archive ends up at pyamplicol/.artifacts/prepared-models/ for
-  jobs that publish or reuse it. Needs Python 3.11+ and, for a regeneration,
-  the pinned Rust toolchain and maturin.
+  tracked in Git. Tried in order, each validated against this source tree
+  before it is used: an archive already in pyamplicol/.artifacts/prepared-models/
+  (an earlier step of this job made it), the archive warm_cache.yml saved for
+  these pyamplicol sources, the archive of the release of this pyamplicol
+  version (else the latest one). When none is valid the packs are regenerated
+  on this runner (bootstrap wheel + produce: 85-105 minutes on a Linux
+  runner). Either way the archive ends up at pyamplicol/.artifacts/prepared-models/
+  for jobs that publish or reuse it. Needs Python 3.11+ and, for a
+  regeneration, the pinned Rust toolchain and maturin.
+  This action only restores the cache; warm_cache.yml saves it, under the
+  cache-key output (see cache-writers-guard.yml).
 
 outputs:
   regenerated:
-    description: "'true' when the released packs were stale and rebuilt here."
+    description: "'true' when no valid archive was found and the packs were rebuilt here."
     value: ${{ steps.packs.outputs.regenerated }}
+  source:
+    description: "Where the packs came from: present, cache, release or regenerated."
+    value: ${{ steps.packs.outputs.source }}
+  cache-key:
+    description: Key of the prepared-model archive cache for these pyamplicol sources.
+    value: ${{ steps.key.outputs.key }}
+  cache-hit:
+    description: "'true' when the archive was restored from the cache."
+    value: ${{ steps.cache.outputs.cache-hit }}
 
 runs:
   using: composite
   steps:
+    # Every pyamplicol.yml job used to regenerate the packs on its own: the
+    # latest release's archive is stale as soon as the native build inputs
+    # change, so a run spent 3-5 regenerations of ~95 minutes each, on PRs that
+    # never touched pyamplicol too. The key covers every pyamplicol source
+    # (the same set as the build_pyamplicol install key): broader than what
+    # the packs depend on, which costs only misses. A wrong hit cannot slip
+    # through: a restored archive is validated like a downloaded one.
+    # The packs themselves are left out of the key: an earlier step may have
+    # unpacked them into pyamplicol/src.
+    - name: Prepared-model cache key
+      id: key
+      shell: bash
+      run: echo "key=pyamplicol-prepared-models-${{ hashFiles('pyamplicol/src/**', 'pyamplicol/rust/**', 'pyamplicol/build_backend/**', 'pyamplicol/Cargo.*', 'pyamplicol/pyproject.toml', 'pyamplicol/rust-toolchain.toml', 'pyamplicol/dependencies/*.toml', '!pyamplicol/src/pyamplicol/assets/prepared_models/*.metadata.json', '!pyamplicol/src/pyamplicol/assets/prepared_models/*.pyamplicol-model') }}" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the prepared-model archive (saved by warm_cache.yml)
+      id: cache
+      if: hashFiles('pyamplicol/.artifacts/prepared-models/pyamplicol-prepared-models.tar.gz') == ''
+      uses: actions/cache/restore@v5
+      with:
+        path: pyamplicol/.artifacts/prepared-models/pyamplicol-prepared-models.tar.gz
+        key: ${{ steps.key.outputs.key }}
+
     - name: Fetch or regenerate the prepared models
       id: packs
       shell: bash
       working-directory: pyamplicol
+      env:
+        RESTORED: ${{ steps.cache.outputs.cache-hit }}
       run: |
         set -euo pipefail
         archive_dir=.artifacts/prepared-models
+        archive="$archive_dir/pyamplicol-prepared-models.tar.gz"
         tool=tools/release/prepared_models_archive.py
         check='import sys; from pathlib import Path; sys.path.insert(0, "build_backend"); from prepared_models import stage_packaged_prepared_models as s; s(Path("."), "release")'
         version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
-        if python "$tool" fetch --version "$version" \
+        valid() { python "$tool" unpack "$archive" && python -I -c "$check"; }
+        if [ "$RESTORED" != true ] && [ -f "$archive" ] && valid; then
+          echo "Reusing the prepared-model archive already in $archive_dir"
+          source=present
+        elif [ "$RESTORED" = true ] && valid; then
+          echo "Prepared models restored from the warm_cache.yml cache"
+          source=cache
+        elif python "$tool" fetch --version "$version" \
               --output "$archive_dir" && python -I -c "$check"; then
-          echo "regenerated=false" >> "$GITHUB_OUTPUT"
+          source=release
         else
-          echo "::notice::The released prepared models are stale for this source tree; regenerating them."
+          echo "::notice::No cached or released prepared models match this source tree; regenerating them."
+          if [ "$RUNNER_OS" = Linux ]; then
+            # One Cargo job on the 16 GB Linux runners: the parallel build
+            # compiles rusticol-python and rusticol-loop-python at the same
+            # time and peaked at 15.1 GiB; runners were lost at about 68
+            # minutes into such builds. Serial: 6.6 GiB, 1.9 times as long.
+            export PYAMPLICOL_BUILD_JOBS=1
+            echo "Runner resources before the regeneration:"
+            { free -h; swapon --show; df -h / /mnt; nproc; } || true
+          fi
           rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
           python -m pip install "maturin==1.15.0" "packaging==26.3"
           PYAMPLICOL_BUILD_MODE=release python "$tool" regenerate --work .artifacts/prepared-models-work
           rm -rf "$archive_dir"
           python "$tool" pack --output "$archive_dir"
+          source=regenerated
+        fi
+        echo "source=$source" >> "$GITHUB_OUTPUT"
+        if [ "$source" = regenerated ]; then
           echo "regenerated=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "regenerated=false" >> "$GITHUB_OUTPUT"
         fi
