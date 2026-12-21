@@ -284,10 +284,13 @@ class TestGroupedFKSMetadata(unittest.TestCase):
 
         The virtuals of e+ e- > t t~ and mu+ mu- > t t~ group e and mu, but
         each P directory evaluates a single row: its filters describe that
-        row, as in an ungrouped output. The P directories of p p > e+ ve
-        evaluate two rows each: every row then gets its own filter slot
-        (FILTER_FLAV_IDX=-1), and only those rows. Without the rows of its
-        caller (standalone output) a grouped virtual keeps its filters off.
+        row, as in an ungrouped output. So do those of p p > e+ ve: u d~
+        and c s~ form one Born class, whose representative alone is
+        evaluated (K13). The P directories of p p > e+ e- evaluate two rows
+        each, one per Born class (up and down type): every row then gets its
+        own filter slot (FILTER_FLAV_IDX=-1), and only those rows. Without
+        the rows of its caller (standalone output) a grouped virtual keeps
+        its filters off.
         """
 
         template_dir = os.path.join(
@@ -308,8 +311,10 @@ class TestGroupedFKSMetadata(unittest.TestCase):
         exporter_class = loop_exporters.LoopProcessExporterFortranSA
         expected = {'e+ e- > t t~ [QCD]': {'P0_epem_ttx': 1},
                     'mu+ mu- > t t~ [QCD]': {'P0_mupmum_ttx': 2},
-                    'p p > e+ ve [QCD]': {'P0_QQx_veep': -1,
-                                          'P0_QxQ_veep': -1}}
+                    'p p > e+ ve [QCD]': {'P0_QQx_veep': 1,
+                                          'P0_QxQ_veep': 1},
+                    'p p > e+ e- [QCD]': {'P0_QQx_emep': -1,
+                                          'P0_QxQ_emep': -1}}
         for process, filters in expected.items():
             interface = MGCmd.MasterCmd()
             interface.options['nlo_flavor_grouping'] = True
@@ -544,7 +549,11 @@ class TestGroupedFKSMetadata(unittest.TestCase):
         matrix_element = helas.get_matrix_elements()[0]
 
         info_list = matrix_element.get_fks_info_list()
-        self.assertEqual(len(info_list), 16)
+        # Four FKS topologies, each with a down-type (d d~, s s~) and an
+        # up-type (u u~, c c~) configuration of two rows (K13).
+        self.assertEqual(len(info_list), 8)
+        self.assertEqual([len(info['flavor_class']['class_rows'])
+                          for info in info_list], [2] * 8)
         self.assertTrue(all('flavor_class' in info for info in info_list))
         self.assertTrue(all(abs(pdg) not in
                             interface._curr_model.get('merged_particles')
@@ -579,30 +588,40 @@ class TestGroupedFKSMetadata(unittest.TestCase):
             self.assertIn('PARAMETER (HELFILTER_PER_VIRTUAL_FLAVOR=%s)' % flag,
                           content)
 
-        self.assertIn('INTEGER REAL_FLAVOR_INDEX_D(16)', content)
-        self.assertIn('INTEGER BORN_FLAVOR_INDEX_D(16)', content)
-        self.assertIn('INTEGER VIRTUAL_FLAVOR_INDEX_D(16)', content)
-        # The virtual table has the 4 physical rows only (d d~, u u~, s s~,
-        # c c~), not the 16 flavour products.
-        self.assertIn('PARAMETER (MAX_VIRTUAL_FLAVOR_INDEX=4)', content)
-        self.assertIn('PARAMETER (N_VIRTUAL_FLAVOR_CONFIGS=4)', content)
+        self.assertIn('INTEGER REAL_FLAVOR_INDEX_D(8)', content)
+        self.assertIn('INTEGER BORN_FLAVOR_INDEX_D(8)', content)
+        self.assertIn('INTEGER VIRTUAL_FLAVOR_INDEX_D(8)', content)
+        # The virtual table has the rows of the two Born class
+        # representatives only (d d~ and u u~).
+        self.assertIn('PARAMETER (MAX_VIRTUAL_FLAVOR_INDEX=2)', content)
+        self.assertIn('PARAMETER (N_VIRTUAL_FLAVOR_CONFIGS=2)', content)
         self.assertIn('PARAMETER (HAS_PHYSICAL_FKS_CLASSES=.TRUE.)',
                       content)
         compact_content = ' '.join(content.lower().replace('$', '').split())
         compact_content = compact_content.replace(' ,', ',')
-        self.assertIn('PARAMETER (NBORN_FLAVOR_CONFIGS=4)', content)
-        self.assertIn('data born_fks_config_d / 1, 2, 3, 4 /',
+        self.assertIn('PARAMETER (NBORN_FLAVOR_CONFIGS=2)', content)
+        self.assertIn('data born_fks_config_d / 1, 2 /',
                       content.lower())
         self.assertIn(
-            'data born_fks_map_d / 1, 2, 3, 4, 1, 2, 3, 4, '
-            '1, 2, 3, 4, 1, 2, 3, 4 /', compact_content)
+            'data born_fks_map_d / 1, 2, 1, 2, 1, 2, 1, 2 /', compact_content)
         self.assertIn(
-            'data fks_topology_d / 1, 1, 1, 1, 2, 2, 2, 2, '
-            '3, 3, 3, 3, 4, 4, 4, 4 /', compact_content)
-        self.assertIn('data real_flavor_index_d / 1, 2, 3, 4,',
+            'data fks_topology_d / 1, 1, 2, 2, 3, 3, 4, 4 /', compact_content)
+        self.assertIn('data real_flavor_index_d / 1, 2, 1, 2,',
                       content.lower())
-        self.assertIn('data born_flavor_index_d / 1, 2, 3, 4,',
+        self.assertIn('data born_flavor_index_d / 1, 2, 1, 2,',
                       content.lower())
+        # The rows of each configuration: PDF flavours, position of the
+        # underlying Born row in its Born class, and its PDGs.
+        self.assertIn('PARAMETER (MAX_FKS_CLASS_ROWS=2)', content)
+        self.assertIn('data fks_nproc_d / 2, 2, 2, 2, 2, 2, 2, 2 /',
+                      compact_content)
+        self.assertIn('data ((fks_row_pdg_d(1, ipos, irow), ipos=1, 2), '
+                      'irow=1, 2) / 1, -1, 3, -3 /', compact_content)
+        self.assertIn('data (fks_born_row_d(1, irow), irow=1, 2) / 1, 2 /',
+                      compact_content)
+        self.assertIn('data ((fks_row_born_pdg_d(2, ipos, irow), '
+                      'ipos=1, nexternal-1), irow=1, 2) / 2, -2, 24, -24, '
+                      '4, -4, 24, -24 /', compact_content)
         self.assertNotIn(' 81,', content)
         self.assertNotIn('(-0.333', content)
         for index, info in enumerate(info_list, 1):
@@ -617,15 +636,16 @@ class TestGroupedFKSMetadata(unittest.TestCase):
         pdf_vars, pdf_data, pdf_lines, ee_vars = \
             exporter.get_pdf_lines_mir(real_me, 2)
         self.assertIn("INCLUDE 'fks_info.inc'", pdf_vars)
-        self.assertIn('PDG_TYPE_D(NFKSPROCESS,1)', pdf_lines)
-        self.assertIn('PDG_TYPE_D(NFKSPROCESS,2)', pdf_lines)
+        self.assertIn('DO FKS_ROW=1,FKS_NPROC_D(NFKSPROCESS)', pdf_lines)
+        self.assertIn('FKS_ROW_PDG_D(NFKSPROCESS,1,FKS_ROW)', pdf_lines)
+        self.assertIn('FKS_ROW_PDG_D(NFKSPROCESS,2,FKS_ROW)', pdf_lines)
         self.assertIn('PD(IPROC)=FKS_PDF1*FKS_PDF2', pdf_lines)
         self.assertNotIn('_QUARK', pdf_vars + pdf_data + pdf_lines + ee_vars)
 
         _, _, mirrored_pdf_lines, _ = exporter.get_grouped_pdf_lines_mir(
             mirror=True)
         self.assertIn(
-            'FKS_PDF_PDG1=PDG_TYPE_D(NFKSPROCESS,1)',
+            'FKS_PDF_PDG1=FKS_ROW_PDG_D(NFKSPROCESS,1,FKS_ROW)',
             mirrored_pdf_lines)
         self.assertIn('FKS_PDF1=PDG2PDF(LPP(2),', mirrored_pdf_lines)
         self.assertIn('FKS_PDF2=PDG2PDF(LPP(1),', mirrored_pdf_lines)
@@ -641,8 +661,10 @@ class TestGroupedFKSMetadata(unittest.TestCase):
         finally:
             if os.path.exists(path):
                 os.remove(path)
+        # One IDUP row per physical row of each configuration.
         self.assertEqual(idup_rows,
-                         [tuple(info['pdgs']) for info in info_list])
+                         [tuple(row['real_pdgs']) for info in info_list
+                          for row in info['flavor_class']['class_rows']])
         self.assertTrue(all(abs(pdg) not in
                             interface._curr_model.get('merged_particles')
                             for row in idup_rows for pdg in row))

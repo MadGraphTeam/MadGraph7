@@ -152,6 +152,13 @@ def write_context(root, outer, records, tables, sources):
     fks = [re.sub(r'(?i)(\b\w+_d\s*\()\s*\d+',r'\g<1>'+str(count),line)
            for line in local_fks if not re.match(r'\s*data\b',line,re.I)]
     fks += [line for line in local_fks if re.match(r'\s*data\s+born_fks_config_d\b',line,re.I)]
+    # Grouped sectors sum the PDFs of up to MAX_FKS_CLASS_ROWS physical rows
+    # (FKSHelasProcess.get_fks_flavor_partition): size the tables for the
+    # largest class of every source directory.
+    class_rows = max(parameter(list(born.statements(sources[c]['fks_info.inc'])),
+                               'max_fks_class_rows') for c in reachable)
+    fks = [re.sub(r'(?i)\b(max_fks_class_rows)\s*=\s*\d+',
+                  lambda m: '%s=%d' % (m[1], class_rows), line) for line in fks]
     local_topologies = [int(scalar_sector_value(local_fks,'FKS_TOPOLOGY_D',s,'0'))
                         for _,s in original]
     topology_ids = {(local,value):value for value in local_topologies}

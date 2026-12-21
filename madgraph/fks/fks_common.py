@@ -199,20 +199,28 @@ def external_process_identity(process, particle_tags=None):
 def physical_fks_processes(matrix_element, info, role='real'):
     """Return the native PDF list for this physical FKS sector.
 
-    Physical-class exports select one flavour through NFKSPROCESS and expose
-    IPROC=1. Ungrouped exports retain their complete ordered process list.
-    Copying the representative preserves restrictions, tags and polarization.
+    A grouped FKS configuration is a class of physical rows with identical
+    matrix elements; its IPROC rows are the class rows, representative first
+    (FKSHelasProcess.get_fks_flavor_partition). With role 'born' each entry is
+    the underlying Born of the corresponding row, so a Born can repeat.
+    Ungrouped exports retain their complete ordered process list. Copying
+    the representative preserves restrictions, tags and polarization.
     """
     if 'flavor_class' not in info:
         return list(matrix_element['processes'])
-    process = copy.deepcopy(matrix_element['processes'][0])
-    pdgs = info['flavor_class'][role + '_pdgs']
-    legs = process.get_legs_with_decays()
-    if len(legs) != len(pdgs):
-        raise FKSProcessError('Physical FKS identity has an inconsistent leg count')
-    for leg, pdg in zip(legs, pdgs):
-        leg.set('id', pdg)
-    return [process]
+    rows = info['flavor_class'].get('class_rows') or [info['flavor_class']]
+    processes = []
+    for row in rows:
+        process = copy.deepcopy(matrix_element['processes'][0])
+        pdgs = row[role + '_pdgs']
+        legs = process.get_legs_with_decays()
+        if len(legs) != len(pdgs):
+            raise FKSProcessError(
+                'Physical FKS identity has an inconsistent leg count')
+        for leg, pdg in zip(legs, pdgs):
+            leg.set('id', pdg)
+        processes.append(process)
+    return processes
 
 
 def physical_fks_j_from_i(fks_j_from_i, info, model):

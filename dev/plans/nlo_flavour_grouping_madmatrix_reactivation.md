@@ -157,10 +157,11 @@ CI keys:
 | K10 | No user documentation or UpdateNotes for #512, the offload or the switch | `madmatrix/README.md:5-53` only | Needed before the default flip. |
 | K11 | Flavour masks above 64 groups need several words | `madmatrix/model_handling.py:4924` | Cover with a large-group process in L10. |
 | K12 | **Fixed in Phase 2 on this branch.** Stale docstring: `test_calculate_xsect_nlo_dy_vs_mg5` said grouping is the default | `tests/acceptance_tests/test_cmd_amcatnlo.py:779` | Trivial. |
-| K13 | A grouped P dir makes each physical real flavour its own FKS configuration. The physical exporter instead evaluates one real ME per FKS pair and sums the flavours with identical MEs through the PDF luminosity (`IPROC`). Grouped `gg_ttx` has 44 FKS configurations against 12, and grouped tt̄ sends about twice the real requests of physical. | grouped FKS export (`REAL_FLAVOR_INDEX_D`, `FKS_FLAVOR_CLASS_D` in `fks_info.inc`) | Not a correctness issue. Measure in Phase 4 (cost at fixed precision). Investigate merging real flavour classes whose real ME, FKS pair and couplings are identical, keeping them apart where masses or charges differ. |
+| K13 | A grouped P dir makes each physical real flavour its own FKS configuration. The physical exporter instead evaluates one real ME per FKS pair and sums the flavours with identical MEs through the PDF luminosity (`IPROC`). Grouped `gg_ttx` has 44 FKS configurations against 12, and grouped tt̄ sends about twice the real requests of physical. | grouped FKS export (`REAL_FLAVOR_INDEX_D`, `FKS_FLAVOR_CLASS_D` in `fks_info.inc`) | Not a correctness issue, but it makes grouped NLO slower than physical (DY+j 0.37 to 0.65 of main). Decided 2026-12-21: fixed before Phase 4, 3c and 3d; see "K13: one FKS configuration per flavour class". |
 | K14 | **Fixed on this branch (2026-12-18).** The grouped CPU SIMD oracle tests skipped on macOS and on arm64: `_host_simd_backends` read only `/proc/cpuinfo` and knew only x86 flags, although `simd_128` (NEON) works there | `tests/acceptance_tests/test_nlo_real_offload_contract.py` `_host_simd_backends`, `_host_cpu_flags` | arm64 and aarch64 now give `simd_128` (width 2), as `madmatrix.mk` does; macOS x86 reads `sysctl machdep.cpu`. The three tests run and pass on macOS arm64. |
 | K15 | **Fixed on this branch (2026-12-20).** The FKS pair list of a grouped sector (`FKS_J_FROM_I_D`, the S-function denominator) came from the merged real, so it paired quarks of different flavours (u u~ > e+ e- d d~ had (d, u) and (d~, u~)). Every S function of such a row was too small away from the limits: grouped p p > e+ e- j was 2.3 % low, at fixed order and MC@NLO. The soft and collinear tests cannot see it | `export_fks.py` (fks_info lines, MC-history pairs), `born_support.py` (`allowed`) | `fks_common.physical_fks_j_from_i` keeps only pairs whose legs of one merged group have one flavour. All 175 physical reals of p p > e+ e- j now have their ungrouped pair list. Affects every grouped process with four-quark (or same-group lepton) reals: the jet rows, not DY or tt̄. Notes "Grouped jet rows: flavour-blind FKS pair lists". |
 | K16 | **Fixed on this branch (2026-12-21).** The grouped MadLoop virtual of a row with two quark flavours was wrong: loop amplitudes skipped the flavour check (u d > u d kept two crossed boxes, and the virtual tables held every flavour product, 16 rows for q q~ > w+ w- instead of 4), a loop group was reduced only for the rows of its first loop, and the loop parts kept the identical-particle factor of the representative row (half the value for u d > u d). Grouped four-quark directories (EE+2j, tt̄+2j) failed the pole check and stopped at run time | `loop_helas_objects.py` (`LoopHelasAmplitude`), `helas_call_writers.py` (loop-group reduction call), `loop_matrix_standalone.inc` (`IDEN`) | `LoopHelasAmplitude.propagate_flavor_tag` follows the flavour around the loop; a group's reduction is guarded with the union of its loops' masks; grouped virtuals multiply by `BROKEN_SYM(FLAVOR)`. Grouped d u > d u equals ungrouped u d > u d; grouped q q > e+ e- q q passes the pole check 20/20. Ungrouped outputs unchanged. Notes "Grouped four-quark virtuals". |
+| K17 | **Found 2026-12-21, open.** The grouped NLO Born drops flavour rows when its two incoming partons are the same merged particle with different flavours. FKS builds the Born without `enumerate_all_flavors` (`fks_helas_objects.py:755`), and the flavour dedup sorts the initial legs as well as the final ones (`helas_objects.py:6160`, `sorted(pdg[:ninit])`), so `d~ s~ > e+ e- d~ s~` is kept and `s~ d~ > e+ e- s~ d~` is dropped. At LO a mirror process covers the swap; NLO has none. The reals do enumerate every flavour, but a real row whose underlying Born row is missing is left out of the map without a warning (`get_fks_flavor_map`). So the swapped orientation loses its Born, virtual and soft reals, and the FKS configuration with the gluon collinear to the second of two final legs that are identical only as merged particles is lost too. `define qb = d~ s~; generate qb qb > e+ e- qb qb [QCD]`, fixed-order LO on nic6: grouped 0.1399 ± 0.0003 pb, ungrouped 0.1839 ± 0.0003 pb. EE+2j: 140 (row, i, j) combinations of the ungrouped output are absent from the grouped one. Predates K13. | grouped FKS Born rows (`FKSHelasProcess.__init__`, `get_fks_flavor_map`) | Grouped cross sections are low for every process whose Born has two incoming quarks (or antiquarks) of different flavours: EE+2j, tt̄+2j, W+2j, jj. DY, DY+j, tt̄ and tt̄+j are unaffected. The grouped EE+2j and tt̄+2j cells of the K16 rerun are biased low by it. |
 
 ## Reactivation plan
 
@@ -295,12 +296,92 @@ Rerun of the paper's MC@NLO speed-up table (`tab_nlo_acceleration_full_run`), as
 
 First results (2026-12-20, notes "Paper-table rerun: first results"):
 - With grouping off, the branch matches or beats main in every cell; the best gain is tt̄+j with AVX-512, 1.79 against 1.70.
-- With grouping on, DY and tt̄ are slower than main (0.87 and 0.53): the grouped output gives every flavour its own FKS sector, while the ungrouped output already merges flavours with identical matrix elements, so the same Born runs once per flavour. **Open point for Phase 4:** keep one sector for flavours with identical matrix elements, or do not group such processes.
+- With grouping on, DY and tt̄ are slower than main (0.87 and 0.53): the grouped output gives every flavour its own FKS sector, while the ungrouped output already merges flavours with identical matrix elements, so the same Born runs once per flavour. **Decided 2026-12-21:** keep one sector for flavours with identical matrix elements, before Phase 4 ("K13: one FKS configuration per flavour class").
 - The grouped jet rows failed to compile: the soft and collinear test got a fixed 50 answers, fewer than the 70 integrated FKS configurations of a grouped DY+j directory. Fixed in `write_test_input` (notes "Soft and collinear test input of grouped outputs"); those rows are rerun.
 - The grouped DY+j rerun came out 2.3 % low (157.3 against 161.0 pb, every column). Cause: K15, flavour-blind FKS pair lists in grouped sectors; fixed on 2026-12-20. Every grouped jet-row value measured before the fix (DYJ, TTJ on nic6) is biased; the grouped node jobs were cancelled before they started. The four grouped jet rows are rerun with the fix (`logs_k`).
 - The K15 rerun of grouped EE+2j stopped at run time: its four-quark channels failed the virtual pole check ("POLES MISCANCELLATION ... TOO MANY FAILURES"). Cause: K16, fixed on 2026-12-21. Grouped tt̄+2j has the same four-quark Borns. DY+j and tt̄+j have none and are not affected. Grouped EE+2j and tt̄+2j need outputs regenerated with the K16 fix.
 
 The FO consumer of `mc_batch_trace.py` is replaced by the mode 1 against mode 2 byte comparison and the bridge counters.
+
+### K13: one FKS configuration per flavour class (decided 2026-12-21; 1–2 weeks)
+
+Order: after K16, before Phase 4, 3c and 3d. Phase 4 measures the FKS structure, the limits, the cross sections, the event flavours and the cost, and this change alters all of them. Phases 3c and 3d make each Born and virtual call cheaper, so they are measured once the number of calls is final.
+
+Why: a grouped P dir makes every physical flavour its own FKS configuration, where the physical output sums the flavours with identical matrix elements through the PDF luminosity (`IPROC`). In the K15 rerun on nic6, grouped DY+j runs at 0.37 to 0.65 of main and grouped tt̄+j at 0.43 to 0.64. In a DY+j job the grouped Born costs 7.8 times main's and the real 3.9 times. Batching cannot win this back; only fewer evaluations can.
+
+Scope measurement (2026-12-21, generation only, `loop_sm-no_b_mass`, five-flavour `p`). Rows of one FKS topology (one real ME and one `fks_info`) are put in one class when they have:
+- the same real and Born coupling tuples (`get_coupling_for_flv`, the test LO uses in `get_external_flavors_with_iden`);
+- the same physical pair list (`physical_fks_j_from_i`, K15);
+- the same real and Born identical-particle factors;
+- the same colours;
+- the same charges, only when the configuration needs charge links;
+- the same extra-counterterm row.
+
+| Process | Grouped FKS configurations | Classes | Ungrouped FKS configurations |
+|---|---|---|---|
+| `p p > e+ e- [QCD]` | 40 | 16 | 16 |
+| `p p > e+ e- j [QCD]` | 380 | 112 | 112 |
+| `p p > t t~ [QCD]` | 84 | 20 | 20 |
+
+Comparing charges without charge links gives 36 classes for tt̄: u- and d-type rows are kept apart for nothing. Script: `classes.py` (scratch, to be turned into the structural test below).
+
+Design:
+
+1. **Classes.** `FKSHelasProcess.get_fks_flavor_map` groups the rows of each topology by the key above. A class is one FKS configuration. Its first row is the representative: it gives `REAL_FLAVOR_INDEX_D`, `BORN_FLAVOR_INDEX_D`, the virtual and extra-counterterm rows, `PDG_TYPE_D` and `BORN_PDG_TYPE_D`, as process 1 does in the physical output. The entry keeps the list of the class's physical rows.
+2. **Key, still to check.** The coupling tuples carry no masses or widths: check that members of one merged group always share them, or add them to the key. A QCD virtual is equal for rows with equal Born couplings; an EW virtual may not be, so also compare the virtual rows' loop couplings, or require one virtual row per class.
+3. **Les Houches and PDFs.**
+   - `write_leshouche_info_file` writes one `IDUP_D` row per class row (`MAXPROC` = largest class), with the colour flows of the representative.
+   - `get_grouped_pdf_lines_mir` loops over the class rows (`IDUP_D(NFKSPROCESS,1:2,IPROC)`) instead of reading `PDG_TYPE_D`. It needs the number of rows per configuration (a new `NPROC_FKS_D`, or the existing IPROC count).
+   - `parton_lum_n_fks.inc` already sums `PD(1:IPROC)`.
+4. **Run time.** The event flavour comes from the existing `iproc_picked` path of the physical output. Every `HAS_PHYSICAL_FKS_CLASSES` branch and every reader of `PDG_TYPE_D`/`BORN_PDG_TYPE_D` is checked for an IPROC=1 assumption: `BinothLHA.f`, `check_poles.f`, `check_sudakov*.f`, `chooser_functions.f`, `cuts.f`, `driver_mintFO.f`, `fks_buffered.f`, `fks_singular.f`. Flavour-dependent cuts (for example `maxjetflavor`) then see the representative, as process 1 in the physical output.
+5. **Matrix elements.** The real, the Born and the virtual are evaluated for the representative only. The bridge and the batches need no contract change and get fewer requests. `get_real_channels` follows from the classes.
+6. **MC@NLO.** `IDUP_H` keeps process 1, as in the physical output; colours and charges are equal within a class.
+
+Implementation (2026-12-21, in progress, uncommitted):
+
+- **Key, as implemented** (`FKSHelasProcess.get_fks_flavor_partition`).
+  - Rows first get a Born class from the local Born rows: the Born tree couplings, identical-particle factor and colours, plus the charges when any configuration of the directory needs charge links.
+  - When the perturbation goes beyond QCD, the virtual's loop couplings are also in the Born key.
+  - Rows of a topology then share a configuration when they have the same Born class, real tree couplings, physical pair list, real identical-particle factor, real colours, charges (only with charge links) and extra-counterterm row.
+- **Tree couplings** (`tree_coupling_key`). A diagram whose coupling tuple holds `None` or `ZERO` is dropped as a whole. Without that, W+j had 66 configurations against 56 ungrouped: a vanishing diagram kept its non-zero intermediate couplings (`GC_11` against `None`). The virtual keeps the raw tuple, because loop amplitudes are `None` legitimately.
+- **Masses and widths.** Members of a merged particle share mass, width, spin and colour (`define_merge_particle_for` refuses otherwise), so they need no key.
+- **EW virtual key, unverified.** It is not tested: no EW loop model is installed locally.
+- **Partition.**
+  - It is computed once and cached (`_fks_flavor_partition`), independently of `resolve_virtual`, which trims the loop ME.
+  - Rows of a class are sorted by their Born row's position in its Born class. The representative's Born row is then the Born-class representative, so `BORN_FLAVOR_INDEX_D` and `BORN_FKS_MAP_D` name the Born class unchanged.
+  - The partition raises if a class does not cover its whole Born class, or if a soft configuration (i a gluon or photon) is not one row per Born row.
+  - `MERGE_IDENTICAL_FLAVOR_ROWS = False` gives one configuration per row again.
+- **Tables.**
+  - `leshouche_info.dat` has one `I`/`M` pair per class row, with the colour flows of the representative.
+  - `fks_info.inc` gets `FKS_NPROC_D`, `FKS_ROW_PDG_D`, `FKS_BORN_ROW_D` and `FKS_ROW_BORN_PDG_D`. All of them are indexed by the configuration first, so that `native_histories.py` stitches them, and it sizes `MAX_FKS_CLASS_ROWS` for the largest source directory.
+- **Fortran readers.**
+  - `get_grouped_pdf_lines_mir` loops over the rows.
+  - In `iproc_map.f`, `eto` comes from `FKS_BORN_ROW_D`.
+  - `fks_singular.f` takes each row's underlying Born from `FKS_ROW_BORN_PDG_D`.
+  - The other `HAS_PHYSICAL_FKS_CLASSES` readers compare `BORN_FLAVOR_INDEX_D` or read the representative's Born type, so they are unchanged (cuts and the UPC test only read quark, gluon or photon).
+- **Python readers.** `physical_fks_processes` returns one process per class row. The MC-history matching (`born_support.resolve_histories`) already takes several processes per sector, as in the physical output.
+
+Validation:
+- Structural (G1): every grouped class matches one ungrouped FKS configuration with the same set of physical rows, for DY, DY+j, tt̄, W+j, EE+2j and QED DY. Done as a unit test for W+j: `test_grouped_fks_configurations_are_the_ungrouped_ones` checks 56 against 56, with the FKS i and j flavours, the row order and the switch.
+  EE+2j does not pass, because of K17, which predates K13. The K13 partition puts every row in exactly one class, so it cannot drop a row: the rows are missing from the map it is given.
+
+Results so far (2026-12-21, tree `debug/k13tree` on nic6 = K16 + K13):
+
+| Check | Grouped | Ungrouped |
+|---|---|---|
+| FKS configurations, generation: DY / DY+j / tt̄ / W+j | 16 / 112 / 20 / 56 | 16 / 112 / 20 / 56 |
+| DY FO, seeds 4242 / 4343 (pb) | 804.2 ± 0.7 / 804.3 ± 0.9 | 803.7 ± 0.5 / 804.4 ± 0.8 |
+| DY+j FO, seeds 4242 / 4343 (pb) | 160.0 ± 0.4 / 160.7 ± 0.2 | 160.7 ± 0.3 / 160.2 ± 0.3 |
+| DY MC@NLO, 20k events, seed 4343 (pb) | 800.2 ± 5.3 | 804.9 ± 3.9 |
+| tt̄ MC@NLO, 20k events, seeds 4242 / 4343 (pb) | 678.5 ± 3.3 / 673.4 ± 3.8 | 678.5 ± 3.3 / 673.5 ± 3.8 |
+| Event flavours (about 40 keys of initial and final flavours), largest pull | DY 1.9 and 2.6, tt̄ 2.5 and 1.7 | |
+
+- Unit tests: the grouped flavour-map tests now check both counts (configurations and physical rows) and read the rows from `class_rows`. The p p > e+ ve virtual has one row per P directory (one Born class); p p > e+ e- keeps the per-row MadLoop filters (two classes).
+- IOTest drift, not regenerated: every FKS golden `fks_info.inc` (new row tables), and the grouped goldens (`test_wprod_fksew`, `test_ppw_fksall`, `test_pptt_fksrealew`) have fewer FKS configurations, with the Born, `born_hel.f`, `b_sf_*`, `parton_lum_*`, `genps.inc` and `leshouche` files sized by them. The `MC_EVALUATE_PROVIDER_BATCH` drift and three Fortran-run tests (`test_native_frame_masks`, `test_virtual_finite_common`, `test_fxfx_fixed_order`) fail at HEAD as well.
+- The grouped oracles, the K15 pair-list test and the soft and collinear tests.
+- Fixed order and MC@NLO, grouped against ungrouped, two seeds, DY+j and tt̄; event flavour composition against ungrouped.
+- Cost: in-job timings of DYJ and TTJ on nic6 against main, then the four grouped jet rows of the paper table again.
+- IOTest goldens with grouped FKS output drift; they are reported, not regenerated.
 
 ### Phase 3c: MadMatrix Born (decided 2026-12-19; 3–5 weeks)
 

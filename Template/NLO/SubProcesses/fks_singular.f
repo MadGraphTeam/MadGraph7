@@ -3089,8 +3089,9 @@ c save also the separate contributions to the PDFs and the corresponding
 c PDG codes
       hist=native_ids(3,ict)
       niproc(ict)=iproc
-      if (HAS_PHYSICAL_FKS_CLASSES.and.iproc.ne.1)
-     $     stop 'Physical FKS class requires one PDF row'
+c A grouped FKS configuration has one PDF row per physical row of its class
+      if (HAS_PHYSICAL_FKS_CLASSES.and.iproc.ne.FKS_NPROC_D(iFKS))
+     $     stop 'Physical FKS class: wrong number of PDF rows'
       do j=1,iproc
          if (nincoming.eq.2) then
             parton_iproc(j,ict)=pd(j)*conv
@@ -3107,7 +3108,7 @@ c           Keep GeV's for decay processes (no conv. factor needed)
             endif
             if (HAS_PHYSICAL_FKS_CLASSES) then
                if (k.lt.nexternal) then
-                  parton_pdg_uborn(k,j,ict)=BORN_PDG_TYPE_D(iFKS,k)
+                  parton_pdg_uborn(k,j,ict)=FKS_ROW_BORN_PDG_D(iFKS,k,j)
                elseif (split_type_d(iFKS,qcd_pos)) then
                   parton_pdg_uborn(k,j,ict)=21
                elseif (split_type_d(iFKS,qed_pos)) then

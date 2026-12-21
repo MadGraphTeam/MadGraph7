@@ -1960,13 +1960,14 @@ As a result, the default card will not be tailored to the process generated.""")
         maxproc = 0
         maxflow = 0
         for i, conf in enumerate(matrix_element.get_fks_info_list()):
-            physical_pdgs = None
+            physical_rows = None
             if conf.get('flavor_class'):
-                physical_pdgs = conf['flavor_class']['real_pdgs']
+                physical_rows = [row['real_pdgs'] for row in
+                                 conf['flavor_class']['class_rows']]
             (newlines, nprocs, nflows) = self.get_leshouche_lines(
                     matrix_element.real_processes[
                         conf['n_me'] - 1].matrix_element,
-                    i + 1, physical_pdgs=physical_pdgs)
+                    i + 1, physical_rows=physical_rows)
             lines.extend(newlines)
             maxproc = max(maxproc, nprocs)
             maxflow = max(maxflow, nflows)
@@ -4503,6 +4504,51 @@ Parameters              %(params)s\n\
     #===============================================================================
     # write_fks_info_file
     #===============================================================================
+    @staticmethod
+    def get_fks_row_table(fks_info_list, nexternal):
+        """Row tables of fks_info.inc (K13): for each FKS configuration, the
+        physical rows whose PDFs it sums (the class rows of a grouped
+        configuration, otherwise its first process), with their initial-state
+        PDGs, the position of their underlying Born row in its Born class and
+        the PDGs of that Born row. Only the grouped run time reads them.
+        """
+        rows = []
+        for info in fks_info_list:
+            flavor_class = info.get('flavor_class')
+            if flavor_class:
+                rows.append([(row['real_pdgs'][:2], row['born_row_position'],
+                              row['born_pdgs'])
+                             for row in flavor_class['class_rows']])
+            else:
+                rows.append([(info['pdgs'][:2], 1, [0] * (nexternal - 1))])
+        if not rows:
+            rows = [[([0, 0], 1, [0] * (nexternal - 1))]]
+        max_rows = max(len(config) for config in rows)
+        lines = ['DATA FKS_NPROC_D / %s /' %
+                 ', '.join('%d' % len(config) for config in rows)]
+        # Each statement covers its own rows only (FKS_NPROC_D): the run time
+        # reads no further, and native_histories.py can then stitch sectors
+        # of directories with different MAX_FKS_CLASS_ROWS.
+        for i, config in enumerate(rows, 1):
+            lines.append(
+                'DATA ((FKS_ROW_PDG_D(%d, IPOS, IROW), IPOS=1, 2), '
+                'IROW=1, %d) / %s /' %
+                (i, len(config), ', '.join('%d, %d' % tuple(pdgs)
+                                           for pdgs, unused, unused2
+                                           in config)))
+            lines.append(
+                'DATA (FKS_BORN_ROW_D(%d, IROW), IROW=1, %d) / %s /' %
+                (i, len(config), ', '.join('%d' % position for unused,
+                                           position, unused2 in config)))
+            lines.append(
+                'DATA ((FKS_ROW_BORN_PDG_D(%d, IPOS, IROW), '
+                'IPOS=1, NEXTERNAL-1), IROW=1, %d) / %s /' %
+                (i, len(config), ', '.join(
+                    ', '.join('%d' % pdg for pdg in born_pdgs)
+                    for unused, unused2, born_pdgs in config)))
+        return {'max_fks_class_rows': max_rows,
+                'fks_row_lines': '\n'.join(lines)}
+
     def write_fks_info_file(self, writer, fksborn, fortran_model): #test_written
         """Writes the content of fks_info.inc, which lists the information on the
         possible splittings of the born ME.
@@ -4835,6 +4881,9 @@ Parameters              %(params)s\n\
         replace_dict['tag_lines'] = '\n'.join(tag_lines)
         replace_dict['fks_j_from_i_lines'] = '\n'.join(fks_j_from_i_lines)
         replace_dict['split_type_lines'] = '\n'.join(split_type_lines)
+        replace_dict.update(self.get_fks_row_table(
+            fks_info_list,
+            fksborn.born_me.get_nexternal_ninitial()[0] + 1))
 
         content = open(os.path.join(_file_path, \
                     'iolibs/template_files/fks_info.inc')).read() % replace_dict
@@ -5420,14 +5469,15 @@ Parameters              %(params)s\n\
     #===============================================================================
     # get_leshouche_lines
     #===============================================================================
-    def get_leshouche_lines(self, matrix_element, ime, physical_pdgs=None):
+    def get_leshouche_lines(self, matrix_element, ime, physical_rows=None):
         #test written
         """Write the leshouche.inc file for MG4.
 
-        Grouped FKS output exports one executable physical class per
-        ``NFKSPROCESS``.  Its IDUP_D row must therefore contain that class's
-        physical PDGs, not the merged pseudo-PDGs carried by the topology
-        process used to generate the matrix element.
+        Grouped FKS output exports one class of physical rows with identical
+        matrix elements per ``NFKSPROCESS`` (``physical_rows``, the
+        representative first). Its IDUP_D rows, one per IPROC, must contain
+        these physical PDGs, not the merged pseudo-PDGs carried by the
+        topology process used to generate the matrix element.
         """
     
         # Extract number of external particles
@@ -5435,17 +5485,17 @@ Parameters              %(params)s\n\
     
         lines = []
         processes = matrix_element.get('processes')
-        if physical_pdgs is not None:
-            if len(physical_pdgs) != nexternal:
-                raise fks_common.FKSProcessError(
-                    'Physical Les Houches row has %d PDGs, expected %d' %
-                    (len(physical_pdgs), nexternal))
-            # A grouped FKS class already denotes one physical subprocess.
-            # Keep only one topology process for its mothers/color flows.
-            processes = processes[:1]
+        if physical_rows is not None:
+            for pdgs in physical_rows:
+                if len(pdgs) != nexternal:
+                    raise fks_common.FKSProcessError(
+                        'Physical Les Houches row has %d PDGs, expected %d' %
+                        (len(pdgs), nexternal))
+            # The rows share the topology process's mothers/color flows.
+            processes = [processes[0]] * len(physical_rows)
         for iproc, proc in enumerate(processes):
             legs = proc.get_legs_with_decays()
-            pdgs = (physical_pdgs if physical_pdgs is not None else
+            pdgs = (physical_rows[iproc] if physical_rows is not None else
                     [leg.get('id') for leg in legs])
             lines.append("I   %4d   %4d       %s" % \
                          (ime, iproc + 1,
@@ -5877,15 +5927,17 @@ Parameters              %(params)s\n\
         """Return NLO luminosity code selected by the physical FKS class.
 
         A grouped topology carries pseudo-PDGs whose names are neither valid
-        Fortran identifiers nor valid PDF flavors.  ``PDG_TYPE_D`` is the
-        authoritative physical row, so resolve both incoming PDF codes from
-        ``NFKSPROCESS`` at runtime instead of creating topology-named scalar
-        variables.
+        Fortran identifiers nor valid PDF flavors. An FKS configuration of a
+        grouped directory is a class of physical rows with identical matrix
+        elements: resolve the incoming PDF codes of each of its rows
+        (FKS_ROW_PDG_D) from ``NFKSPROCESS`` at runtime, one IPROC per row,
+        instead of creating topology-named scalar variables.
         """
 
         pdf_vars = """INTEGER NFKSPROCESS
       COMMON/C_NFKSPROCESS/NFKSPROCESS
       INCLUDE 'fks_info.inc'
+      INTEGER FKS_ROW
       INTEGER FKS_PDF_PDG1,FKS_PDF_PDG2
       DOUBLE PRECISION FKS_PDF1,FKS_PDF2"""
         ee_vars = """DOUBLE PRECISION DUMMY_COMPONENTS(N_EE)
@@ -5894,7 +5946,7 @@ Parameters              %(params)s\n\
 
         def beam_lines(beam):
             pdf_beam = 3 - beam if mirror else beam
-            return """FKS_PDF_PDG%(beam)d=PDG_TYPE_D(NFKSPROCESS,%(beam)d)
+            return """FKS_PDF_PDG%(beam)d=FKS_ROW_PDG_D(NFKSPROCESS,%(beam)d,FKS_ROW)
       IF (FKS_PDF_PDG%(beam)d.EQ.21) THEN
         FKS_PDF_PDG%(beam)d=0
       ELSEIF (FKS_PDF_PDG%(beam)d.EQ.22) THEN
@@ -5928,28 +5980,27 @@ Parameters              %(params)s\n\
         ENDIF
       ENDIF""" % {'beam': beam, 'pdf_beam': pdf_beam}
 
-        pdf_lines = """IF (PDG_TYPE_D(NFKSPROCESS,1).EQ.22.AND.
-     $    PDG_TYPE_D(NFKSPROCESS,2).EQ.22.AND.
+        pdf_lines = """PD(0)=0D0
+      IPROC=0
+      DO FKS_ROW=1,FKS_NPROC_D(NFKSPROCESS)
+      IF (FKS_ROW_PDG_D(NFKSPROCESS,1,FKS_ROW).EQ.22.AND.
+     $    FKS_ROW_PDG_D(NFKSPROCESS,2,FKS_ROW).EQ.22.AND.
      $    ABS(LPP(1)).EQ.2.AND.ABS(LPP(2)).EQ.2.AND.
      $    (PDLABEL(1:2).EQ.'ed'.OR.PDLABEL(1:2).EQ.'ch')) THEN
         FKS_PDF1=DSQRT(PHOTONPDFSQUARE(XBK(1),XBK(2)))
         FKS_PDF2=FKS_PDF1
-      ENDIF
-      IF (.NOT.(PDG_TYPE_D(NFKSPROCESS,1).EQ.22.AND.
-     $    PDG_TYPE_D(NFKSPROCESS,2).EQ.22.AND.
-     $    ABS(LPP(1)).EQ.2.AND.ABS(LPP(2)).EQ.2.AND.
-     $    (PDLABEL(1:2).EQ.'ed'.OR.PDLABEL(1:2).EQ.'ch'))) THEN
+      ELSE
 %(beam1)s
 %(beam2)s
       ENDIF
-      PD(0)=0D0
-      IPROC=1
+      IPROC=IPROC+1
       PD(IPROC)=FKS_PDF1*FKS_PDF2
       IF (ABS(LPP(1)).EQ.ABS(LPP(2)).AND.
      $   (ABS(LPP(1)).EQ.3.OR.ABS(LPP(1)).EQ.4).AND.
      $    PDLABEL.NE.'none')
      $  PD(IPROC)=EE_COMP_PROD(FKS_PDF1_COMPONENTS,
-     $                         FKS_PDF2_COMPONENTS)""" % {
+     $                         FKS_PDF2_COMPONENTS)
+      ENDDO""" % {
             'beam1': beam_lines(1),
             'beam2': beam_lines(2),
         }

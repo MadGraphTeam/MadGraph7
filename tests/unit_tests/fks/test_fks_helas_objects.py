@@ -41,6 +41,17 @@ from unittest.mock import patch
 import madgraph.models.import_ufo as import_ufo
 from madgraph import MG5DIR
 
+
+def physical_rows(flavor_map):
+    """Every physical row of a grouped FKS flavour map (K13).
+
+    An entry is one FKS configuration, a class of rows with identical matrix
+    elements, carrying its representative's fields; each row of
+    ``class_rows`` overrides the fields it has of its own.
+    """
+    return [dict(entry, **row) for entry in flavor_map
+            for row in entry['class_rows']]
+
 class testFKSHelasObjects(unittest.TestCase):
     """a class to test the module FKSHelasObjects"""
 
@@ -918,12 +929,15 @@ class testFKSHelasObjects(unittest.TestCase):
 
         flavor_map = helas_process.get_fks_flavor_map()
         self.assertIs(flavor_map, helas_process.get_fks_flavor_map())
-        self.assertEqual(len(flavor_map), 16)
+        # Four topologies, each with an up-type and a down-type class.
+        self.assertEqual(len(flavor_map), 8)
+        rows = physical_rows(flavor_map)
+        self.assertEqual(len(rows), 16)
         self.assertEqual(
             set(entry['fks_config_index'] for entry in flavor_map),
             {1, 2, 3, 4})
 
-        for entry in flavor_map:
+        for entry in rows:
             real = helas_process.real_processes[entry['n_me'] - 1]
             self.assertEqual(
                 real.matrix_element.get_external_flavor_index(
@@ -945,7 +959,7 @@ class testFKSHelasObjects(unittest.TestCase):
         # Check one crossed g q~ real row explicitly: the real and Born indices
         # are looked up in separate local tables even when their numeric values
         # happen to coincide for this process.
-        crossed = [entry for entry in flavor_map
+        crossed = [entry for entry in rows
                    if entry['real_pdgs'] == [21, -2, 24, -24, -2]]
         self.assertEqual(len(crossed), 1)
         self.assertEqual(crossed[0]['born_pdgs'], [2, -2, 24, -24])
@@ -1087,10 +1101,13 @@ class testFKSHelasObjects(unittest.TestCase):
                 for real in element.real_processes:
                     model = real.matrix_element.get('processes')[0].get('model')
                     if grouped:
-                        rows = [(info['pdgs'], fks_common.physical_fks_j_from_i(
-                                    real.fks_j_from_i, info, model))
+                        rows = [(row['real_pdgs'],
+                                 fks_common.physical_fks_j_from_i(
+                                     real.fks_j_from_i, {'flavor_class': row},
+                                     model))
                                 for info in element.get_fks_info_list()
-                                if element.real_processes[info['n_me'] - 1] is real]
+                                if element.real_processes[info['n_me'] - 1] is real
+                                for row in info['flavor_class']['class_rows']]
                     else:
                         rows = [([leg['id'] for leg in proc.get_legs_with_decays()],
                                  real.fks_j_from_i)
@@ -1104,6 +1121,86 @@ class testFKSHelasObjects(unittest.TestCase):
         uds = canonical([2, -1, 24, 3, -3], {})[0]
         self.assertEqual(pairs[True][uds],
                          {(((-3, False), (3, False)),)})
+
+    def test_grouped_fks_configurations_are_the_ungrouped_ones(self):
+        """A grouped FKS configuration is an ungrouped one (K13).
+
+        Rows of one grouped FKS topology with identical matrix elements share
+        a configuration and sum their PDFs, as the processes of an ungrouped
+        real matrix element do. Each configuration must therefore hold the
+        physical rows of one ungrouped configuration, with the same FKS i and
+        j flavours. W+j has rows whose identical matrix elements differ only
+        in diagrams that vanish (u d~ > w+ s s~ and u d~ > w+ c c~, ungrouped
+        together); with one configuration per row, grouped had 152 against 56.
+        Rows are also ordered by their Born row in its Born class, so that a
+        soft configuration has the Born class order, which the event code
+        (iproc_map.f) relies on.
+        """
+        def configuration(rows, info):
+            i, j = info['i'], info['j']
+            return frozenset(((tuple(pdgs[:2]), tuple(sorted(pdgs[2:]))),
+                              pdgs[i - 1], pdgs[j - 1], j <= 2)
+                             for pdgs in rows)
+
+        found = {}
+        for grouped in (False, True):
+            interface = MGCmd.MasterCmd()
+            interface.options['nlo_flavor_grouping'] = True
+            interface.no_notification()
+            for line in [
+                    'set apply_flavor_grouping %s --no_save' % grouped,
+                    'set low_mem_multicore_nlo_generation False --no_save',
+                    'import model loop_sm-no_b_mass',
+                    'define p = g u c d s b u~ c~ d~ s~ b~',
+                    'define j = p',
+                    'generate p p > w+ j [real=QCD]']:
+                interface.exec_cmd(line, errorhandling=False)
+            elements = fks_helas.FKSHelasMultiProcess(
+                interface._fks_multi_proc).get_matrix_elements()
+            configurations = []
+            for element in elements:
+                for info in element.get_fks_info_list():
+                    if grouped:
+                        rows = info['flavor_class']['class_rows']
+                        self.assertEqual(rows[0]['real_pdgs'], info['pdgs'])
+                        positions = [row['born_row_position'] for row in rows]
+                        self.assertEqual(positions, sorted(positions))
+                        self.assertEqual(
+                            set(positions),
+                            set(range(1, info['flavor_class'][
+                                'born_class_size'] + 1)))
+                        rows = [row['real_pdgs'] for row in rows]
+                    else:
+                        rows = [[leg['id'] for leg in
+                                 proc.get_legs_with_decays()]
+                                for proc in element.real_processes[
+                                    info['n_me'] - 1].matrix_element[
+                                        'processes']]
+                    configurations.append(
+                        configuration(rows, info['fks_info']))
+            found[grouped] = sorted(configurations, key=sorted)
+        self.assertEqual(len(found[False]), 56)
+        self.assertEqual(found[True], found[False])
+
+        # One configuration per physical row without the merge.
+        with patch.object(fks_helas, 'MERGE_IDENTICAL_FLAVOR_ROWS', False):
+            interface = MGCmd.MasterCmd()
+            interface.options['nlo_flavor_grouping'] = True
+            interface.no_notification()
+            for line in [
+                    'set apply_flavor_grouping True --no_save',
+                    'set low_mem_multicore_nlo_generation False --no_save',
+                    'import model loop_sm-no_b_mass',
+                    'define p = g u c d s b u~ c~ d~ s~ b~',
+                    'define j = p',
+                    'generate p p > w+ j [real=QCD]']:
+                interface.exec_cmd(line, errorhandling=False)
+            infos = [info for element in fks_helas.FKSHelasMultiProcess(
+                         interface._fks_multi_proc).get_matrix_elements()
+                     for info in element.get_fks_info_list()]
+        self.assertEqual(len(infos), sum(len(c) for c in found[True]))
+        self.assertTrue(all(len(info['flavor_class']['class_rows']) == 1
+                            for info in infos))
 
     @patch.object(helas_objects.HelasMatrixElement,
                   'enumerate_all_flavors', False)
@@ -1163,7 +1260,8 @@ class testFKSHelasObjects(unittest.TestCase):
             sector_rows = []
             for element in elements:
                 if grouped:
-                    for entry in element.get_fks_flavor_map(False):
+                    for entry in physical_rows(
+                            element.get_fks_flavor_map(False)):
                         sector_rows.append(normalized_sector(
                             element, element.real_processes[entry['n_me'] - 1],
                             entry['real_pdgs'], entry['born_pdgs'],
@@ -1193,7 +1291,8 @@ class testFKSHelasObjects(unittest.TestCase):
                         rows.extend(tuple(map(int, line.split()[3:]))
                                     for line in stream if line.startswith('I'))
                     if grouped:
-                        grouped_entries.extend(element.get_fks_flavor_map())
+                        grouped_entries.extend(
+                            physical_rows(element.get_fks_flavor_map()))
             coverage[grouped] = {
                 (tuple(sorted(row[:2])), tuple(sorted(row[2:])))
                 for row in rows}
@@ -1237,7 +1336,7 @@ class testFKSHelasObjects(unittest.TestCase):
         self.assertTrue(all(flavor_map for flavor_map in maps))
         self.assertEqual(
             sorted(set(entry['extra_cnt_flavor_index']
-                       for entry in maps[0]
+                       for entry in physical_rows(maps[0])
                        if entry['extra_cnt_flavor_index'])),
             [1, 2])
         for flavor_map in maps:
@@ -1268,6 +1367,8 @@ class testFKSHelasObjects(unittest.TestCase):
                 with open(path, 'rb') as stream:
                     matrix_elements.append(pickle.load(stream))
             self.assertEqual([len(me.get_fks_flavor_map())
+                              for me in matrix_elements], [8, 8])
+            self.assertEqual([len(physical_rows(me.get_fks_flavor_map()))
                               for me in matrix_elements], [16, 16])
             self.assertTrue(all(me.virt_matrix_element is not None
                                 for me in matrix_elements))
@@ -1295,8 +1396,11 @@ class testFKSHelasObjects(unittest.TestCase):
         matrix_elements = helas.get_matrix_elements()
         self.assertEqual(len(matrix_elements), 3)
         flavor_maps = [me.get_fks_flavor_map() for me in matrix_elements]
+        # QED links need the charges, so up- and down-type rows stay apart.
         self.assertEqual([len(mapping) for mapping in flavor_maps],
-                         [30, 30, 22])
+                         [18, 18, 14])
+        self.assertEqual([len(physical_rows(mapping))
+                          for mapping in flavor_maps], [30, 30, 22])
         for me, mapping in zip(matrix_elements, flavor_maps):
             self.assertIsNotNone(me.virt_matrix_element)
             self.assertTrue(all(entry['virtual_flavor_index'] > 0
@@ -1348,7 +1452,7 @@ class testFKSHelasObjects(unittest.TestCase):
         merged_pdgs = set(interface._curr_model.get('merged_particles'))
         for me in helas.get_matrix_elements():
             extra_entries.extend(
-                entry for entry in me.get_fks_flavor_map()
+                entry for entry in physical_rows(me.get_fks_flavor_map())
                 if entry['extra_cnt_flavor_index'] > 0)
         self.assertEqual(len(extra_entries), 40)
         for entry in extra_entries:

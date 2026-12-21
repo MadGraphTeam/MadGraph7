@@ -43,6 +43,56 @@ logger = logging.getLogger('madgraph.fks_helas_objects')
 if madgraph.ordering:
     set = misc.OrderedSet
 
+#: Grouped FKS output: rows of one FKS topology whose real, Born, virtual
+#: and counterterm matrix elements are identical share one FKS configuration,
+#: and their PDFs are summed through IPROC, as the ungrouped output does
+#: (K13 in dev/plans/nlo_flavour_grouping_madmatrix_reactivation.md).
+#: Tests set it to False to compare with one configuration per physical row.
+MERGE_IDENTICAL_FLAVOR_ROWS = True
+
+
+def tree_coupling_key(matrix_element, flavor, model):
+    """Couplings of a tree matrix element for one flavour row, per diagram.
+
+    get_coupling_for_flv lists the coupling of each vertex of a diagram, up
+    to and including the first vertex the row forbids (None, or 'ZERO' for
+    the amplitude). Such a diagram vanishes for the row; the couplings before
+    that vertex do not enter the matrix element and are dropped here, so
+    that u d~ > w+ s s~ and u d~ > w+ c c~, whose diagram with a c s w
+    vertex vanishes at different vertices, compare equal.
+    """
+    key = []
+    for couplings in matrix_element.get_coupling_for_flv(flavor, model):
+        if couplings is None or any(c is None or c == 'ZERO'
+                                    for c in couplings):
+            key.append(None)
+        else:
+            key.append(couplings)
+    return tuple(key)
+
+
+def physical_identical_factor(process, pdgs):
+    """Identical-particle factor of a physical row of a grouped process.
+
+    Same counting as Process.identical_particle_factor, with the leg PDGs
+    replaced by the row's, without copying the process.
+    """
+    legs = process.get_legs_with_decays()
+    if len(legs) != len(pdgs):
+        raise fks_common.FKSProcessError(
+            'Physical row %s does not match process legs' % (pdgs,))
+    counts = {}
+    for leg, pdg in zip(legs, pdgs):
+        if not leg.get('state'):
+            continue
+        key = (pdg, tuple(leg.get('polarization')))
+        counts[key] = counts.get(key, 0) + 1
+    factor = 1
+    for count in counts.values():
+        for n in range(2, count + 1):
+            factor *= n
+    return factor
+
 
 def make_unique_couplings(couplings):
     """Deduplicate coupling references without hashing mutable flavor tables.
@@ -700,6 +750,7 @@ class FKSHelasProcess(object):
         matrix elements in 1-1 correspondence with the amplitudes"""
         
         self._fks_flavor_map_cache = {}
+        self._fks_flavor_partition = None
         if fksproc != None:
             self.born_me = helas_objects.HelasMatrixElement(fksproc.born_amp, **opts)
 
@@ -798,11 +849,12 @@ class FKSHelasProcess(object):
         {n_me, pdgs, fks_info}, where n_me is the number of real_matrix_element the configuration
         belongs to.
 
-        For a grouped model, one exported FKS configuration is one physical
-        flavor class.  Repeating a grouped topology here is intentional: all
-        existing runtime metadata is already indexed by ``NFKSPROCESS``, so
-        this keeps physical channels separate until matrix elements, FKS
-        factors, normalization, and PDFs have been applied.
+        For a grouped model, one exported FKS configuration is one class of
+        physical rows with identical matrix elements (get_fks_flavor_partition):
+        its representative row selects the local matrix-element rows, and the
+        PDFs of all its rows are summed through IPROC, as for the processes of
+        an ungrouped real matrix element. A grouped topology is repeated once
+        per class: the runtime metadata is indexed by ``NFKSPROCESS``.
         """
         model = self.born_me.get('processes')[0].get('model')
         if model.get('merged_particles'):
@@ -824,11 +876,14 @@ class FKSHelasProcess(object):
     def get_fks_flavor_map(self, resolve_virtual=True):
         """Return physical flavor classes for every FKS configuration.
 
-        Each entry translates one signed physical real-emission PDG row to the
-        independently resolved local rows of its real and underlying-Born
-        matrix elements.  The FKS configuration index follows
-        :meth:`get_fks_info_list` order and is one-based, as are all local
-        Fortran flavor indices.
+        Each entry is one FKS configuration: a class of physical real rows
+        with identical matrix elements (get_fks_flavor_partition). Its fields
+        are those of the representative row, which selects the local rows of
+        the real, underlying-Born, virtual and counterterm matrix elements;
+        ``class_rows`` lists every row, representative first, with its Born
+        row and that row's position in its Born class. ``fks_config_index``
+        numbers the FKS topology (one-based), as do all local Fortran flavor
+        indices.
 
         A topology-level merged process can cover real rows that do not belong
         to every one of its FKS configurations.  Such rows are omitted when
@@ -840,7 +895,8 @@ class FKSHelasProcess(object):
             return self._fks_flavor_map_cache[cache_key]
 
         flavor_map = []
-        config_index = 0
+        topologies = []
+        topology_index = 0
         initial_born_color_basis = self.born_me.get('color_basis')
         merged = self.born_me.get('processes')[0].get('model').get(
             'merged_particles')
@@ -959,10 +1015,32 @@ class FKSHelasProcess(object):
                     # required i/j flavor relation. It is not an executable FKS
                     # class and therefore must not enter generated tables.
                     continue
-                config_index += 1
-                for entry in config_entries:
-                    entry['fks_config_index'] = config_index
-                flavor_map.extend(config_entries)
+                topologies.append((real, info, config_entries))
+
+        # One FKS configuration per class of rows with identical matrix
+        # elements (K13). The partition does not depend on resolve_virtual:
+        # both maps must number their configurations alike.
+        partition, born_classes = self.get_fks_flavor_partition(topologies)
+        for (real, info, config_entries), classes in zip(topologies,
+                                                         partition):
+            topology_index += 1
+            for members in classes:
+                rows = [config_entries[i] for i in members]
+                entry = dict(rows[0])
+                entry['fks_config_index'] = topology_index
+                entry['class_rows'] = [
+                    {'real_pdgs': row['real_pdgs'],
+                     'born_pdgs': row['born_pdgs'],
+                     'real_flavor_index': row['real_flavor_index'],
+                     'born_flavor_index': row['born_flavor_index'],
+                     'extra_cnt_flavor_index':
+                         row['extra_cnt_flavor_index'],
+                     'born_row_position':
+                         born_classes[row['born_flavor_index']][1]}
+                    for row in rows]
+                entry['born_class_size'] = born_classes[
+                    rows[0]['born_flavor_index']][2]
+                flavor_map.append(entry)
 
         # Resolving a restricted physical Born row can trim diagrams and rebuild
         # its color basis. Refresh linked Born bases before exporters consume
@@ -981,6 +1059,140 @@ class FKSHelasProcess(object):
         public objects afterwards.
         """
         self._fks_flavor_map_cache.clear()
+        self._fks_flavor_partition = None
+
+    def get_fks_flavor_partition(self, topologies):
+        """Group the physical rows of each grouped FKS topology (K13).
+
+        ``topologies`` lists ``(real, fks_info, rows)``, ``rows`` being the
+        physical rows built by get_fks_flavor_map in their natural order.
+
+        Born rows first form Born classes: same Born couplings of the
+        diagrams that do not vanish (tree_coupling_key), identical-particle
+        factor and colours, and charges when a configuration needs charge
+        links. Beyond
+        QCD the virtual can differ where the Born does not (a W loop holds a
+        top for a b quark, an up quark for a d quark), so the couplings of the
+        loop matrix element also enter. Two rows of one topology then share
+        a configuration when their Born rows are in one Born class and they
+        have the same real couplings, physical FKS pair list,
+        identical-particle factor, colours, charges (with charge links) and
+        extra counterterm. Their matrix elements are then identical, and the
+        configuration sums their PDFs, as the ungrouped output does.
+
+        Returns ``(partition, born_classes)``: for each topology, its classes
+        as lists of row indices, representative first and sorted by Born row;
+        and, for each local Born row, ``(representative Born row, 1-based
+        position in its Born class, Born class size)``. The event code needs
+        every configuration of a Born class to cover each of its Born rows,
+        and a soft configuration to have one row per Born row; both are
+        checked here.
+        """
+        cached = getattr(self, '_fks_flavor_partition', None)
+        if cached is not None:
+            if len(cached[0]) != len(topologies):
+                raise fks_common.FKSProcessError(
+                    'Grouped FKS topologies changed after partitioning')
+            return cached
+
+        born_me = self.born_me
+        born_process = born_me.get('processes')[0]
+        model = born_process.get('model')
+        born_rows = {}
+        for real, info, rows in topologies:
+            for row in rows:
+                born_rows.setdefault(row['born_flavor_index'], row)
+
+        if not MERGE_IDENTICAL_FLAVOR_ROWS:
+            born_classes = dict((index, (index, 1, 1)) for index in born_rows)
+            partition = [[[i] for i in range(len(rows))]
+                         for real, info, rows in topologies]
+            self._fks_flavor_partition = (partition, born_classes)
+            return self._fks_flavor_partition
+
+        charge_links = any(info['need_charge_links']
+                           for real, info, rows in topologies)
+        perturbations = set(born_process.get('perturbation_couplings'))
+        virtual = self.virt_matrix_element \
+            if perturbations - set(['QCD']) else None
+
+        def born_key(row):
+            key = [tree_coupling_key(born_me, row['born_flavor'], model),
+                   physical_identical_factor(born_process, row['born_pdgs']),
+                   tuple(row['born_colors'])]
+            if charge_links:
+                key.append(tuple(row['born_charges']))
+            if virtual is not None:
+                key.append(virtual.get_coupling_for_flv(row['born_flavor'],
+                                                        model))
+            return tuple(key)
+
+        members = {}
+        for index in sorted(born_rows):
+            members.setdefault(born_key(born_rows[index]), []).append(index)
+        born_classes = {}
+        for indices in members.values():
+            for position, index in enumerate(indices, start=1):
+                born_classes[index] = (indices[0], position, len(indices))
+
+        real_keys = {}
+
+        def real_key(real, info, row):
+            real_me = real.matrix_element
+            real_process = real_me.get('processes')[0]
+            real_model = real_process.get('model')
+            cache_key = (id(real_me), tuple(row['real_pdgs']))
+            if cache_key not in real_keys:
+                real_keys[cache_key] = (
+                    tree_coupling_key(real_me, row['real_flavor'],
+                                      real_model),
+                    physical_identical_factor(real_process,
+                                              row['real_pdgs']))
+            pairs = fks_common.physical_fks_j_from_i(
+                real.fks_j_from_i, {'flavor_class': row}, real_model)
+            key = [born_classes[row['born_flavor_index']][0],
+                   real_keys[cache_key],
+                   tuple(sorted((i, tuple(sorted(js)))
+                                for i, js in pairs.items())),
+                   tuple(row['real_colors'])]
+            if info['need_charge_links']:
+                key.append(tuple(row['real_charges']))
+            if row['extra_cnt_pdgs'] is not None:
+                extra_me = self.extra_cnt_me_list[info['extra_cnt_index']]
+                key.append((
+                    tree_coupling_key(
+                        extra_me, extra_me.get_external_flavor(
+                            row['extra_cnt_flavor_index']), real_model),
+                    tuple(row['extra_cnt_colors']),
+                    tuple(row['extra_cnt_charges'])
+                    if info['need_charge_links'] else None))
+            return tuple(key)
+
+        partition = []
+        for real, info, rows in topologies:
+            classes = {}
+            for i, row in enumerate(rows):
+                classes.setdefault(real_key(real, info, row), []).append(i)
+            ordered = []
+            soft = abs(rows[0]['real_pdgs'][info['i'] - 1]) in (21, 22)
+            for indices in classes.values():
+                indices = sorted(indices, key=lambda i: (
+                    born_classes[rows[i]['born_flavor_index']][1], i))
+                positions = [born_classes[rows[i]['born_flavor_index']][1]
+                             for i in indices]
+                size = born_classes[rows[indices[0]]['born_flavor_index']][2]
+                if set(positions) != set(range(1, size + 1)) or \
+                        (soft and len(positions) != size):
+                    raise fks_common.FKSProcessError(
+                        'Grouped FKS class %s (i=%d, j=%d) does not map one '
+                        'to one onto its Born class of %d rows: Born row '
+                        'positions %s' % ([rows[i]['real_pdgs']
+                                           for i in indices], info['i'],
+                                          info['j'], size, positions))
+                ordered.append(indices)
+            partition.append(ordered)
+        self._fks_flavor_partition = (partition, born_classes)
+        return self._fks_flavor_partition
 
     def get_fks_flavor_signature(self):
         """Return an immutable identity for grouped physical FKS mappings.
@@ -1006,7 +1218,10 @@ class FKSHelasProcess(object):
                 tuple(entry['real_charges']),
                 tuple(entry['born_charges']),
                 tuple(entry['real_colors']),
-                tuple(entry['born_colors'])))
+                tuple(entry['born_colors']),
+                tuple((tuple(row['real_pdgs']), row['born_flavor_index'],
+                       row['born_row_position'])
+                      for row in entry['class_rows'])))
         return tuple(sorted(signature))
         
 
