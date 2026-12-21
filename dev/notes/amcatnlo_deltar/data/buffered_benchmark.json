@@ -645,7 +645,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "1a864fd4f2974e1a5d",
+  "revision": "3ba7b29869ef8277d6",
   "merged": {
     "rows": [
       [
@@ -1391,10 +1391,10 @@
     }
   },
   "manifest": "f48143a3c908100b835ee85e000b617e2f22911a40f2825f417d52c4e680c522",
-  "updated": "21 Dec 2026, 11:14 UTC",
-  "pdf_sha256": "d010d85f7924de05e5ee32a31e65e119c106cef75a8b7c9b811400584d8602f1",
+  "updated": "21 Dec 2026, 11:25 UTC",
+  "pdf_sha256": "2e8cea86d44075d745939763845c05206e075acd9de6899b9b35d1a3394f076b",
   "fo_count": 21,
-  "jets": 23,
+  "jets": 24,
   "ready": [
     [
       "W⁺ j",
@@ -1450,7 +1450,7 @@
       "Z Z j",
       "—",
       "—",
-      "—",
+      "yes",
       "—",
       "—",
       "—",
@@ -1745,6 +1745,23 @@
         ]
       ],
       "diagnosis": "The first within-method check (Δr best) finds an earlier deficit in the 20–25 GeV bin. More controls are needed to quantify residual sensitivity.",
+      "coverage": "0 of 4 planned full-event comparisons are available. Missing comparisons remain untested.",
+      "tests": []
+    },
+    {
+      "key": "zzj",
+      "label": "Z Z j",
+      "rates": [
+        [
+          "Δ folded",
+          "5",
+          "6.99 ± 0.12",
+          "21.117",
+          "11.385",
+          "11.082"
+        ]
+      ],
+      "diagnosis": "The first within-method check (folded Δ) finds an earlier deficit in the 20–25 GeV bin. More controls are needed to quantify residual sensitivity.",
       "coverage": "0 of 4 planned full-event comparisons are available. Missing comparisons remain untested.",
       "tests": []
     },
