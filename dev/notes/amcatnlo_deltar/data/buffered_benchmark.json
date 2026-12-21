@@ -590,7 +590,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "2fe68c1ad7a4f9292c",
+  "revision": "69cb6b616f5ec21ff2",
   "merged": {
     "rows": [
       [
@@ -1212,10 +1212,10 @@
     }
   },
   "manifest": "840016115710a5ee627741d33df52c19aa7ed78e38d4c04421853302bd17f343",
-  "updated": "21 Dec 2026, 00:45 UTC",
-  "pdf_sha256": "d22840259a794143312800f2fd0b4b1bd19796118b565c9357fbd91ba3c97258",
+  "updated": "21 Dec 2026, 00:55 UTC",
+  "pdf_sha256": "83155528bdd6ce9fc42624df2f6fb9b8202aad7aff2f7c5c6615639a322f3737",
   "fo_count": 18,
-  "jets": 14,
+  "jets": 15,
   "ready": [
     [
       "W⁺ j",
@@ -1279,7 +1279,7 @@
     ],
     [
       "W⁺ j j",
-      "—",
+      "yes",
       "—",
       "—",
       "—",
@@ -1496,6 +1496,23 @@
           "2"
         ]
       ]
+    },
+    {
+      "key": "wpjj",
+      "label": "W⁺ j j",
+      "rates": [
+        [
+          "MC@NLO",
+          "5",
+          "10,738 ± 566",
+          "35.925",
+          "28.431",
+          "74.121"
+        ]
+      ],
+      "diagnosis": "The first within-method check (MC@NLO) finds an earlier deficit in the 20–25 GeV bin. More controls are needed to quantify residual sensitivity.",
+      "coverage": "0 of 17 planned full-event comparisons are available. Missing comparisons remain untested.",
+      "tests": []
     }
   ],
   "bins": [
