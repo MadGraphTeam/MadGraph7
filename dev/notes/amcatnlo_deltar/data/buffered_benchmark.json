@@ -590,7 +590,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "b466b204cda4180303",
+  "revision": "2ae22c26c67f9b55f9",
   "merged": {
     "rows": [
       [
@@ -1253,8 +1253,8 @@
       }
     }
   },
-  "manifest": "6898dbc04fcb3468a7216dadb2ec615ee136ea14d1a179f2b6beb1c8fbca76e1",
-  "updated": "21 Dec 2026, 03:05 UTC",
+  "manifest": "7bf9b8961f37d66d14bb898dbd5be0736e36667a0191f2dce3a538ad2238b45e",
+  "updated": "21 Dec 2026, 03:28 UTC",
   "pdf_sha256": "c0e71dee1ca295c4ffc4c7a473c94f8f31d887c4509c366ca8806955c810e94a",
   "fo_count": 19,
   "jets": 20,
