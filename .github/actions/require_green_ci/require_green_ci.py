@@ -7,6 +7,8 @@ environment set by action.yml; see the input descriptions there.
 """
 import json
 import os
+import re
+import subprocess
 import sys
 import time
 import urllib.error
@@ -23,6 +25,11 @@ ABSENT_IS_FAILURE = os.environ.get('ABSENT_IS_FAILURE', 'true') == 'true'
 REDISPATCH_REF = os.environ.get('REDISPATCH_REF', '').strip()
 TIMEOUT = int(os.environ.get('POLL_TIMEOUT_MINUTES', '330')) * 60
 INTERVAL = int(os.environ.get('POLL_INTERVAL_SECONDS', '60'))
+# Regexes (one per line) for files whose change does not need a new CI run;
+# empty: always wait for SHA's own CI. See ci_only_shortcut().
+CI_ONLY_PATHS = [line.strip() for line in os.environ.get('CI_ONLY_PATHS', '').splitlines()
+                 if line.strip()]
+MAX_ANCESTORS = 20
 # A dispatched run takes a few seconds to be listed; past this grace period a
 # dispatch that never shows up is a failure, not "pending".
 DISPATCH_GRACE = 600
@@ -41,10 +48,10 @@ def api(method, path, body=None):
     return json.loads(payload) if payload else None
 
 
-def runs_for_sha():
+def runs_for_sha(sha=None):
     runs, page = [], 1
     while True:
-        query = urllib.parse.urlencode({'head_sha': SHA, 'per_page': 100, 'page': page})
+        query = urllib.parse.urlencode({'head_sha': sha or SHA, 'per_page': 100, 'page': page})
         data = api('GET', '/repos/%s/actions/runs?%s' % (REPO, query))
         batch = data.get('workflow_runs', [])
         runs += batch
@@ -79,6 +86,66 @@ def newest(runs, predicate):
     return max(chosen, key=lambda run: run['id']) if chosen else None
 
 
+def git(*args):
+    return subprocess.run(('git',) + args, check=True, capture_output=True,
+                          text=True).stdout.split()
+
+
+def green_for(sha):
+    """Whether every required workflow has a green run for sha: its newest
+    push run on BRANCH or workflow_dispatch run (the gate's own re-dispatch
+    on an earlier release tag), whichever is newer."""
+    runs = runs_for_sha(sha)
+    for path in REQUIRED:
+        run = newest(runs, lambda r: r.get('path') == path and (
+            (r['event'] == 'push' and r.get('head_branch') == BRANCH)
+            or r['event'] == 'workflow_dispatch'))
+        if not run or run['status'] != 'completed' or run.get('conclusion') != 'success':
+            return False, path.rsplit('/', 1)[-1]
+    return True, None
+
+
+def ci_only_shortcut():
+    """The commit whose CI already covers SHA, or None.
+
+    Walks SHA's first-parent ancestors on BRANCH, newest first, as long as
+    every file changed between the ancestor and SHA matches CI_ONLY_PATHS (CI
+    and release tooling, which the release run exercises itself). The first
+    such ancestor whose required workflows are all green tested the same code
+    as SHA, so SHA's own CI need not be waited for. A change to anything else
+    ends the walk: then only SHA's own CI counts."""
+    try:
+        ancestors = git('rev-list', '--first-parent', '--max-count=%d' % (MAX_ANCESTORS + 1),
+                        SHA)[1:]
+    except (OSError, subprocess.CalledProcessError) as error:
+        print('::warning::cannot read the history of %s (%s); waiting for its own CI.'
+              % (SHA, error))
+        return None
+    for ancestor in ancestors:
+        changed = git('diff', '--name-only', ancestor, SHA)
+        other = [name for name in changed
+                 if not any(re.search(pattern, name) for pattern in CI_ONLY_PATHS)]
+        if other:
+            print('%s changes %s since %s (not only CI/release tooling); waiting for its own CI.'
+                  % (SHA, ', '.join(other[:5]) + (' ...' if len(other) > 5 else ''),
+                     ancestor))
+            return None
+        try:
+            green, missing = green_for(ancestor)
+        except (urllib.error.URLError, OSError, ValueError) as error:
+            print('::warning::could not list runs for %s (%s); waiting for the CI of %s.'
+                  % (ancestor, error, SHA))
+            return None
+        if green:
+            print('Since %s, whose CI is green across all %d required workflows, %s changes '
+                  'only CI/release tooling:' % (ancestor, len(REQUIRED), SHA))
+            print('\n'.join('  ' + name for name in changed) or '  (nothing)')
+            return ancestor
+        print('%s changes only CI/release tooling since %s, but %s is not green there; '
+              'looking further back.' % (SHA, ancestor, missing))
+    return None
+
+
 def main():
     if REDISPATCH_REF:
         try:
@@ -90,6 +157,13 @@ def main():
             print("::error::redispatch_ref '%s' points at '%s', not %s."
                   % (REDISPATCH_REF, ref_sha or 'nothing', SHA))
             return 1
+
+    if CI_ONLY_PATHS:
+        tested = ci_only_shortcut()
+        if tested:
+            print('::notice::CI of %s accepted for %s: it differs only in CI/release tooling.'
+                  % (tested, SHA))
+            return 0
 
     deadline = time.time() + TIMEOUT
     dispatched_at = {}

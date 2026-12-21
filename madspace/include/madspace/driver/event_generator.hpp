@@ -354,7 +354,11 @@ private:
         const std::vector<int>& syst_ids
     );
     // systematics weights + event histograms for one combined batch
-    void process_combined_batch(EventBuffer& buffer, std::vector<double>& syst_weights);
+    void process_combined_batch(
+        EventBuffer& buffer,
+        std::vector<double>& syst_weights,
+        EventHistograms::BatchSums& histogram_sums
+    );
 
     void init_status(const std::string& status);
     void write_status(const std::string& status, bool force_write);

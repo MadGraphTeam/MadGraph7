@@ -490,8 +490,6 @@ class UFOModelConverterCPP(object):
           * a coupling whose table cannot hold its keys (several keys
             needing one slot, see FLV_Coupling.get_shared_partner_slot). The
             Fortran output refuses it too.
-
-        See docs/mg7_merged_flavor_mssm_design.md.
         """
         for coupl in params:
             for key in coupl.flavors:
@@ -502,8 +500,7 @@ class UFOModelConverterCPP(object):
                     "merged-flavor C++ output (mg7/standalone) does not yet "
                     "support this process: flavor coupling %s connects %d "
                     "merged-flavor legs; only one or two are supported. Use "
-                    "'output madevent' or 'output standalone_fortran' for this process. "
-                    "See docs/mg7_merged_flavor_mssm_design.md for details."
+                    "'output madevent' or 'output standalone_fortran' for this process."
                     % (coupl.name, nb_merged))
             coupl.assert_table_representable()
 
@@ -3523,6 +3520,8 @@ class ProcessExporterMG7(ProcessExporterCPP):
             processes = [list(procs) + (self.folded_crossed_processes(mes[i])
                                         if i < len(mes) else [])
                          for i, procs in enumerate(processes)]
+            # before the site/user defaults, read last there
+            self.default_precision_for_unitary_braces(run_card, processes)
             run_card.create_default_for_process(self.proc_characteristic,
                                                 history, processes)
             if amplicol_procs:
@@ -3543,6 +3542,33 @@ class ProcessExporterMG7(ProcessExporterCPP):
         # can offer "set <param> default" (mirrors run_card_default.dat at LO).
         run_card.write(pjoin(self.dir_path, 'Cards', 'run_card_default.toml'),
                        template=template)
+
+    @staticmethod
+    def default_precision_for_unitary_braces(run_card, processes):
+        """color32 instead of denom64 for a polarised propagator kept in the
+        unitary gauge (helas_objects.unitary_brace), where FPTYPE=v is 1e-2
+        off for w+{0} (issue #603), or for any polarised massive vector
+        propagator of a process not generated in the FD gauge ('set gauge
+        unitary', '--gauge=unitary', 'set auto_gauge False', a model without
+        Goldstones)."""
+
+        session = 'FD' if aloha.unitary_gauge == 3 else 'unitary'
+
+        def unitary_polarised(proc):
+            if helas_objects.keeps_unitary_gauge(proc):
+                return True
+            return proc.get_gauge(session) != 'FD' and any(
+                particle.get('mass').lower() != 'zero' for particle, _ in
+                helas_objects.polarised_vector_propagators(proc))
+
+        if not any(unitary_polarised(proc)
+                   for procs in processes for proc in procs):
+            return
+        run_card['run']['precision'] = 'color32'
+        logger.info('A polarised massive vector propagator outside the FD gauge '
+                    '(or a brace without FD form: {G}, {H}, {Q}, {W}) is in the '
+                    'unitary gauge, where denom64 is not precise enough: the '
+                    'run_card precision defaults to color32.')
 
     @staticmethod
     def me_list(matrix_elements):

@@ -167,8 +167,9 @@ def add_profile_mode_options(parser: argparse.ArgumentParser) -> None:
         metavar="ENERGY",
         help=(
             "centre-of-mass energy of the flat phase-space points "
-            "(evaluation.phase_space.sqrt_s; default: the artifact's "
-            "validation-point energy)"
+            "(evaluation.phase_space.sqrt_s; default: the generation's "
+            "convention on the bound masses, max(1000, final threshold + 100) "
+            "for massless beams, twice the larger threshold for massive ones)"
         ),
     )
 

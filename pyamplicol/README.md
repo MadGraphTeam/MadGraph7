@@ -12,268 +12,223 @@
   <a href="https://github.com/MadGraphTeam/pyamplicol/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-0BSD-blue.svg" alt="License: 0BSD"></a>
 </p>
 
-<p align="center"><strong>Fast color-ordered scattering amplitudes from Python and native APIs.</strong></p>
+<p align="center"><strong>Fast tree-level and one-loop matrix elements</strong></p>
 
-pyAmpliCol generates and evaluates color-ordered scattering amplitudes from
-built-in, JSON, or UFO models. It provides a typed Python API and CLI, fast
-Rust-backed execution, runtime helicity and color-flow selection, and generated
-Python, C11, C++17, Fortran 2008, and Rust 2021 interfaces.
+pyAmpliCol is a matrix-element generator with a Rust runtime. It turns a scattering
+process of a built-in, UFO or JSON model into an artifact that evaluates its
+tree-level, one-loop or loop-induced matrix elements. It is used from the command
+line and Python, and from C11, C++17, Fortran 2008 and Rust 2021 through the native SDK.
 
-Explore the complete [pyAmpliCol documentation](https://madgraph.org/pyamplicol/)
-for guided workflows, API examples, technical reference, and release support.
+- **Trees** at full, next-to-leading or leading color, with run-time helicity
+  selection (and color-flow selection at leading color).
+- **One-loop corrections** (`[QCD]`, `[QCD QED]`): Born-virtual interference and
+  its poles, split by squared coupling order, in the real on-shell or the
+  complex-mass scheme.
+- **Loop-induced processes** (`[noborn=QCD]`) such as `g g > h h`.
+- **Shipped loop models**: `loop_sm` for QCD; `loop_qcd_qed_sm` and
+  `loop_qcd_qed_sm_Gmu` for QCD and electroweak corrections.
+- **Two reductions**, NinjaRS and TIRust, with stability estimates and a higher-precision
+  rescue of refused reductions; Python adds a policy that repeats whole points.
+- **[Spin and color correlations](https://madgraph.org/pyamplicol/user/correlations/)**,
+  a multi-threaded one-loop runtime, and pole and Ward checks (`pyamplicol check`).
 
-Opt-in [tree-level spin and colour correlations](docs/correlators.md) prepare
-named colour operators at generation and accept spin-contraction vectors at
-runtime. This opt-in path supports LC, NLC and full colour at generic
-connection order. `CorrelatorConfig.all_color(through_order=k)` prepares the
-complete, nonminimal tree-soft catalogue through any positive order `k`;
-`Runtime.available_color_correlations()` lists the generated operators.
-Catalogues grow rapidly with order. Multiple requests share amplitudes and
-accept batches of phase-space points. The `correlators` development branch
-also exposes these operations in the C, C++, Fortran and Rust SDKs with
-binary64 arithmetic; Python supports double-double and arbitrary precision.
+## Install
 
-## Installation
-
-Install the release from PyPI:
-
-```console
-python -m venv .venv
-. .venv/bin/activate
+```sh
+python -m venv .venv && . .venv/bin/activate
 python -m pip install pyamplicol
 ```
 
-The binary wheels include the Rust runtime and native SDK; wheel users do not
-need a Rust compiler. pyAmpliCol has no LHAPDF dependency.
+Wheels for Python 3.11 and newer cover macOS 11 or newer (arm64, x86_64) and Linux
+x86_64 (manylinux 2.28); they need no compiler. One-loop matrix elements need
+version 1.0.3 or newer. From source, with Rust 1.96 or newer (`rustup` takes the
+pinned 1.97.1), a C/C++ toolchain, `make`, `m4`, `git` and network access
+([guide](https://madgraph.org/pyamplicol/user/installation/)):
 
-To build the wheel from a checkout yourself and run the one-loop examples
-from it, follow
-[Build a wheel from a checkout and run the loop examples](docs/user/installation.md#build-a-wheel-from-a-checkout-and-run-the-loop-examples).
-
-Build the tagged 1.0.1 source snapshot with:
-
-```console
-git clone --branch v1.0.1 --depth 1 https://github.com/MadGraphTeam/pyamplicol.git
+```sh
+git clone --branch v1.0.4 --depth 1 https://github.com/MadGraphTeam/pyamplicol.git
 cd pyamplicol
-python -m pip install .
+python -m pip install .                                                # macOS
+python -m pip install . --config-settings pyamplicol.host-wheel=true   # Linux
 ```
 
-A source build requires Python 3.11 or newer, Rust 1.96 or newer (the workspace `rust-version`), and a C/C++
-toolchain. A Fortran compiler is required only for Fortran consumers.
+Symbolica is a required dependency. While the package key that pyAmpliCol registers
+at import is valid, the calls made by pyAmpliCol need no personal Symbolica license
+([details](https://madgraph.org/pyamplicol/user/symbolica-and-licensing/)).
+An artifact is read only by the version of pyAmpliCol that wrote it: generate
+your artifacts again after an upgrade; see the
+[release notes](https://madgraph.org/pyamplicol/user/release-notes/).
 
-Contributor setup defaults to published Python dependencies from
-`pyproject.toml`, including Symbolica 3.0.3 and ufo-model-loader 1.0.1, and the
-release-mode native build with SymJIT 2.28.3.
-Building a new release wheel requires a clean Git checkpoint and complete
-release assets; the dependency mode does not relax publication guards.
+## From the command line
 
-```console
-nix develop  # optional on Nix/NixOS
-just dev-install
-PYTHON=.venv/bin/python just dev-test
+A process is generated once, then evaluated. Without a momenta file, `evaluate` draws
+two flat phase-space points (at 1 TeV for the processes below). Output is shortened.
+
+**Tree level**, in full color, then one color flow in leading color:
+
+```sh
+pyamplicol generate "g g > t t~" artifacts/tree --model built-in-sm --color-accuracy full
+pyamplicol evaluate artifacts/tree
+pyamplicol generate "u u~ > g g g" artifacts/tree_lc --model built-in-sm --color-accuracy lc
+pyamplicol evaluate artifacts/tree_lc --color-flow 1
 ```
 
-The `just dev-install` native build can take several minutes. Use
-`--wheel-directory PATH` to avoid rebuilding an existing compatible wheel.
-A checkout with uncommitted or untracked files stops before the build with a
-list of the offending paths: commit or stash them, or use `--allow-dirty` to
-build a wheel marked non-publishable (no source revision; the release audits
-reject it), `--wheel-directory PATH` to reuse an already-built compatible
-release wheel, or `--dependencies-only` to install dependencies without
-building or staging the project; the latter leaves the existing native runtime
-untouched. An optional `--loader-wheel PATH` explicitly
-selects a local wheel for dependency development; normal setup uses PyPI.
-Editable installs are not used. `just dev-test` also includes a fresh release
-build and requires a clean checkpoint; dirty edits can use focused tests against
-the staged native runtime.
-Historical dependency-development machinery remains behind `--candidate`,
-but its pinned APIs are incompatible with the current tensor implementation.
-It needs updated, coherent upstream pins before use; use the published lane
-for current-source development and tests.
-
-Full installation details are in the
-[documentation](https://madgraph.org/pyamplicol/).
-
-One-loop matrix elements from a checkout, any process in MG5_aMC syntax
-([master card](examples/README.md#one-loop-examples)):
-
-```console
-git clone https://github.com/MadGraphTeam/pyamplicol.git && cd pyamplicol
-just dev-install                                   # build and stage into .venv
-source .venv/bin/activate                          # the pyamplicol command
-pyamplicol examples copy ./pyamplicol-examples     # editable example cards
-cd pyamplicol-examples
-pyamplicol loop_generate.toml generate --process="u u~ > d d~ QCD^2<=4 QED^2<=6 [QCD QED]" --output=./my_loop_output  # generate
-pyamplicol loop_generate.toml check --output=./my_loop_output     # poles and Ward identities
-pyamplicol loop_generate.toml evaluate --output=./my_loop_output  # flat points and poles (estimates: the card's stability_checks)
-pyamplicol loop_generate.toml profile --output=./my_loop_output   # time per point and stage
-pyamplicol loop_generate.toml profile --output=./my_loop_output --runtime --stability  # both backends: runtime and stable digits
+```text
+# artifacts/tree (full color)
+| point |         matrix element |
+|     0 | +1.256317208040510e+00 |
+...
+# artifacts/tree_lc (leading color, color flow 1)
+| point |         matrix element |
+|     0 | +1.319850948400757e-05 |
 ```
 
-## Quick start
+**One loop**. The default real on-shell scheme refuses a top width in the tree
+currents; `no_widths` is the `loop_sm` way to zero it (not for the QCD+QED models,
+whose `no_widths` also changes masses):
 
-Copy the installed examples into an editable workspace:
-
-```console
-pyamplicol examples copy ./pyamplicol-examples --force
-cd pyamplicol-examples
+```sh
+pyamplicol generate "g g > t t~ [QCD]" artifacts/loop --model loop_sm --restriction no_widths
+pyamplicol evaluate artifacts/loop
 ```
 
-Keep the Python environment containing pyAmpliCol activated while using the
-top-level CLI and Python examples, or invoke its executables by explicit path.
-For a copy below a source checkout prepared by `just dev-install`, generated
-artifact Python and native API drivers also find the nearest checkout `.venv`
-automatically; explicit SDK overrides and an active environment take
-precedence.
-
-The primary example generates a multiprocess `p p > Z j j` artifact from the
-packaged serialized Standard Model, then evaluates and profiles one concrete
-subprocess. It expands to eight candidates, one per side-permutation class;
-it stores the seven tree-level representatives and reports the omitted
-loop-induced `g g > Z g g` class. The card inherits the portable JIT
-O2 default, so its process artifact can be moved between supported 64-bit
-little-endian macOS arm64, macOS x86_64, and Linux x86_64 hosts:
-
-```console
-pyamplicol generate_pp_zjj_from_ufo_sm.toml
-pyamplicol evaluate_total.toml
-pyamplicol evaluate_resolved.toml
-pyamplicol benchmark.toml
+```text
+| point | virtual squared order | finite [0]          | single pole [-1]     | double pole [-2]     |
+| 0     | QCD^6                 | +0.5328865751873291 | -0.25843080806497853 | -0.1415641898922143  |
 ```
 
-For direct CLI use:
+**Loop-induced**, with the recommended stability checks:
 
-```console
-pyamplicol generate "d d~ > z g" ./artifacts/builtin_ddbar_to_zg \
-  --model built-in-sm
-
-pyamplicol inspect ./artifacts/builtin_ddbar_to_zg
+```sh
+pyamplicol generate "g g > h h [noborn=QCD]" artifacts/loop_induced --model loop_sm
+pyamplicol evaluate artifacts/loop_induced \
+  --stability-rotations 1 --stability-reduction-direction --stability-rescaled
 ```
 
-Process generation can also be steered directly from Python:
+```text
+| point | virtual squared order | finite [0]             | ...
+| 0     | QCD^4, QED^4          | +3.237119151958233e-05 | ...
+...
+# Stability estimates (relative, target 1e-05)
+| point | relative  | finite    | ...
+| 0     | 3.525e-10 | 3.525e-10 | ...
+```
+
+## From Python
+
+Momenta are lists of `[E, px, py, pz]` per external particle, incoming first.
 
 ```python
-from pyamplicol import GenerationConfig, Generator
-
-generator = Generator(GenerationConfig(workers=4))
-plan = generator.plan("d d~ > z g")  # Resolve without writing an artifact.
-result = generator.generate(
-    "d d~ > z g",
-    "artifacts/builtin_ddbar_to_zg",
-    mode="replace",
+from math import sqrt
+from pyamplicol import (
+    ColorConfig, ModelSource, RunConfig, Runtime, VirtualRescuePolicy, generate,
 )
-print(result.output)
+
+def point(m, E=500.0):  # 2 -> 2 at 1 TeV; m is the model's mass of both final particles
+    p = sqrt(E * E - m * m)
+    return [[E, 0, 0, E], [E, 0, 0, -E],
+            [E, 0.6 * p, 0, 0.8 * p], [E, -0.6 * p, 0, -0.8 * p]]
+
+# Tree level, full color
+sm = ModelSource.built_in_sm()
+full = RunConfig(action="generate", color=ColorConfig(accuracy="full"))
+generate("u u~ > g g", "artifacts/py_tree", model=sm, config=full)
+print(Runtime.load("artifacts/py_tree").evaluate([point(0.0)])[0].real)
+# 9.46764566762281
+
+# Tree level, leading color (the tree default), per color flow
+generate("u u~ > g g", "artifacts/py_tree_lc", model=sm)
+runtime = Runtime.load("artifacts/py_tree_lc")
+for flow in runtime.physics.color_flow_ids:
+    print(flow, runtime.evaluate([point(0.0)], color_flows=[flow])[0].real)
+# flow:2,3,4,1 0.15025064637097335
+# flow:2,4,3,1 12.170302356048834
+
+# One loop, with two threads and the rescue policy
+loop_sm = ModelSource.from_path("loop_sm", restriction="no_widths")
+generate("g g > t t~ [QCD]", "artifacts/py_loop", model=loop_sm)
+runtime = Runtime.load("artifacts/py_loop", threads=2)
+# mu_r2: the squared renormalization scale; results are indexed [point][order]
+result = runtime.evaluate([point(173.0)], mu_r2=1000**2, stability=VirtualRescuePolicy())
+print(result.born_values[0][0])
+# 2.1999075333190716
+print(result.values[0][0])
+# LaurentCoefficients(finite=0.7171999700928999, single_pole=-0.5676332035131346, double_pole=-0.24788932005716266)
+print(f"{result.stability[0].relative:.0e}")  # relative accuracy estimate
+# 4e-14
+
+# Loop-induced
+loop_sm = ModelSource.from_path("loop_sm")
+generate("g g > h h [noborn=QCD]", "artifacts/py_loop_induced", model=loop_sm)
+runtime = Runtime.load("artifacts/py_loop_induced")
+result = runtime.evaluate([point(125.0)], mu_r2=1000**2)
+print(result.contribution, result.values[0][0].finite)
+# loop-induced 3.2293614476584975e-05
 ```
 
-The same runtime is available from Python:
+## Run the shipped examples
 
-```python
-import json
-from pathlib import Path
+`pyamplicol examples list` names the run cards, among them:
 
-from pyamplicol import Runtime
-
-momenta = json.loads(Path("data/pp_zjj_momenta.json").read_text())
-runtime = Runtime.load("artifacts/pp_zjj", process="d d~ > g z g")
-total = runtime.evaluate(momenta)
-resolved = runtime.evaluate_resolved(momenta)
-assert resolved.total() == total
+```text
+| generate_pp_zjj_from_ufo_sm | generate | Generate p p > Z j j from the serialized form of the UFO ...
+| loop_uux_ttxgg_generate     | generate | Loop example: generate u u~ > t t~ g g, NLO QCD virtual ...
+| loop_gg_zgg_generate        | generate | Loop example: generate g g > z g g, loop-induced ...
 ```
 
-Concrete process expressions may reorder particles within the incoming side or
-within the outgoing side. Rusticol maps momenta, helicities, color flows, and
-resolved metadata to that requested order; particles never cross the `>`
-boundary. Stable process IDs remain available when more than one generated
-representative could match an expression.
+Run a generation card first, then the card that evaluates its artifact:
 
-See the
+```sh
+pyamplicol examples run generate_pp_zjj_from_ufo_sm
+pyamplicol examples run evaluate_total
+pyamplicol examples run loop_uux_ttxgg_generate
+pyamplicol examples run loop_uux_ttxgg_evaluate
+```
+
+```text
+# evaluate_total
+| point |         matrix element |
+|     0 | +1.866133610490048e-02 |
+...
+# loop_uux_ttxgg_evaluate
+| point | virtual squared order | finite [0]              | ...
+| 0     | QCD^10                | +3.5913911917268418e-09 | ...
+```
+
+`examples run` writes its artifacts in a workspace of your user cache. A second run
+of a generation card is refused unless you add `--set generation.mode=replace`.
+Editable copies of the cards, scripts and data:
+
+```sh
+pyamplicol examples copy ./pyamplicol-examples
+cd pyamplicol-examples
+pyamplicol builtin_sm_lc.toml
+pyamplicol loop_generate.toml generate --process="g g > h [noborn=QCD]" --output=./gg_h
+python python/typed_generation.py artifacts/pp_zjj --plan-only
+```
+
+The copy also holds C, C++, Fortran and Rust drivers in `native`; the
 [examples guide](https://github.com/MadGraphTeam/pyamplicol/blob/main/examples/README.md)
-for complete cards, parameter updates, selector examples, and generated API
-drivers.
+describes every card and how to build them.
 
-## Models and execution
+## Where to go next
 
-pyAmpliCol supports:
+- The [documentation](https://madgraph.org/pyamplicol/) covers models, configuration
+  and the [Python API](https://madgraph.org/pyamplicol/user/python-api/). One-loop
+  users coming from MadLoop can start with
+  [QCD](https://madgraph.org/pyamplicol/user/loop-sm-and-madloop/) or
+  [QCD+QED](https://madgraph.org/pyamplicol/user/electroweak-and-madloop/).
+- [Native APIs](https://madgraph.org/pyamplicol/user/native-apis/) and
+  [UMAMI and MadSpace](https://madgraph.org/pyamplicol/user/umami-api/) describe the
+  C11, C++17, Fortran 2008 and Rust 2021 interfaces and the shared library.
+- Papers: the tree-level version is described in *pyAmpliCol: fast tree-level matrix
+  elements*, [arXiv:2610.10729](https://arxiv.org/abs/2610.10729); a paper on the
+  one-loop extension is forthcoming.
 
-- the packaged built-in Standard Model;
-- packaged serialized JSON and trusted UFO examples;
-- user-supplied JSON or trusted UFO model paths;
-- leading-color, contracted next-to-leading-color, and contracted full-color
-  calculations;
-- recurrence, compiled-DAG, eager, and on-the-fly execution modes;
-- JIT, C++, and assembly evaluator backends where supported;
-- native binary64 execution without Symbolica computations, plus precision-controlled
-  Python evaluation when exact expressions are retained. On-the-fly execution
-  currently supports native binary64 only.
+## License
 
-Reusable artifacts preserve complete public helicity and color physics unless
-the request explicitly fixes selectors at generation time. Runtime calls can
-then select one flow or helicity globally or per phase-space point without
-regenerating the artifact. On-the-fly artifacts always keep selection at
-runtime and carry the complete contract in a compact query-local seed rather
-than materializing the full axes; `inspect` reports their physical census
-without constructing it.
-Recurrence, eager, and on-the-fly execution reuse the same prepared model
-kernel bundle.
-
-Contracted NLC/full-colour recurrence and on-the-fly execution automatically
-try exact `symmetric-group-fft` colour contraction with adaptive adjoint-basis
-selection, falling back to direct contraction when the FFT plan is unsupported.
-Select `--color-accuracy full` (or `nlc`) to use this default policy.
-Certified pure-gluon Yang–Mills trees and single-insertion HEFT use two-anchor
-DDM tensors: for `n` external gluons, `(n-2)!` ordered amplitudes replace the
-trace basis's `(n-1)!`. Quark processes retain fundamental chains or their
-products; uncertified adjoint processes retain trace tensors. The saved
-`fft_basis_selection` records the actual representation and its reason, so a
-fallback is not presented as a DDM reduction. Configuration defaults are
-`contraction = "auto"` and `fft_basis = "adjoint"`; LC, compiled/eager execution,
-and correlators retain direct contraction and the trace basis. Use
-`--color-contraction direct` to opt out, or `--fft trace` / `--fft adjoint` to
-force FFT with that basis and reject unsupported plans. In the benchmarked
-pure-gluon family the adjoint basis was faster than trace for six or more
-external gluons, by 3.9x per sample with 4x faster generation at ten gluons. See the
-[FFT configuration guide](docs/user/configuration.md#color-accuracy-and-lc-layout).
-FFT transforms certified permutation-orbit blocks and retains unsupported
-terms as exact direct residuals.
-
-Recurrence artifacts persist one helicity-parametric physical-colour
-schedule, its helicity-support masks, and precomputed per-helicity row groups;
-loading binds those groups once, so warmed evaluation does not rescan the
-masks. On-the-fly execution instead constructs and caches the requested family
-on first use, which is why that warm-up belongs to its plotted setup time.
-Completed OTF work can be retained between programs with `runtime.save(path)`
-and restored with `runtime.load_cache(path)` after loading the original process
-output. Python and every native SDK expose these operations; see the
-[small save/restore example](docs/user/runtime-and-selectors.md#saving-an-otf-warm-cache)
-and [native equivalents](docs/user/native-apis.md#saving-and-restoring-an-otf-cache).
-
-The public C ABI is version 1. Every generated artifact can include standalone
-Python, C11, C++17, Fortran 2008, and dependency-free Rust 2021 drivers backed
-by the wheel-owned static Rusticol SDK.
-
-## Performance reports
-
-Selected manual measurement snapshots are published in the upstream repository
-(the tree-level ones in its history, before their removal from `main`):
-
-- [MacBook M3 report](https://github.com/MadGraphTeam/pyamplicol/blob/11663c099393a62ac2d2919b95658697dade0cf7/docs/performance_reports/macbook_M3_pyAmpliCol.pdf)
-- [AMD EPYC report](https://github.com/MadGraphTeam/pyamplicol/blob/11663c099393a62ac2d2919b95658697dade0cf7/docs/performance_reports/EPYC_pyAmpliCol.pdf)
-- [FullColor FFT selected-helicity snapshot](https://github.com/MadGraphTeam/pyamplicol/blob/11663c099393a62ac2d2919b95658697dade0cf7/docs/performance_reports/summary_plots_final.pdf)
-- [FullColor FFT helicity-sum snapshot](https://github.com/MadGraphTeam/pyamplicol/blob/11663c099393a62ac2d2919b95658697dade0cf7/docs/performance_reports/summary_plots_final_helicity_sum.pdf)
-- [One-loop benchmark report](https://github.com/MadGraphTeam/pyamplicol/blob/main/docs/performance_reports/loop/README.md)
-
-## Documentation
-
-Read the complete [pyAmpliCol documentation](https://madgraph.org/pyamplicol/).
-
-## Dependencies and license
-
-Release builds use pinned published Python dependencies (Symbolica 3.0.3,
-ufo-model-loader 1.0.1) and, in the native code, SymJIT 2.28.3 and pinned
-revisions of Symbolica (symbolica-dev/symbolica's `community` branch),
-NinjaRS, oneloopmaster and [TIRust](https://github.com/huashengshao/TIRust);
-see [dependencies/README.md](dependencies/README.md).
-
-pyAmpliCol is distributed under the 0BSD license. Third-party components and
-model assets retain their own terms; see
-[THIRD_PARTY_NOTICES.md](https://github.com/MadGraphTeam/pyamplicol/blob/main/THIRD_PARTY_NOTICES.md).
+pyAmpliCol is distributed under the
+[0BSD license](https://github.com/MadGraphTeam/pyamplicol/blob/main/LICENSE). It builds
+on Symbolica, SymJIT, NinjaRS, TIRust and oneloopmaster; see the
+[third-party notices](https://github.com/MadGraphTeam/pyamplicol/blob/main/THIRD_PARTY_NOTICES.md)
+and the [licensing page](https://madgraph.org/pyamplicol/user/symbolica-and-licensing/).

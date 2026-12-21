@@ -201,6 +201,12 @@ namespace madmatrix
     return t != 0;
   }
 
+#ifdef MADMATRIX_DOUBLEDOUBLE
+  // FPTYPE=dd: a normalized double-double is zero, infinite or NaN through its high word.
+  __device__ inline bool
+  selectable_total( const fptype total ) { return selectable_total( total.hi() ); }
+#endif
+
   // Identical-final-state factor of the crossed process: the device copy of
   // backend/cpu ident_cross (see there).
   __device__ int

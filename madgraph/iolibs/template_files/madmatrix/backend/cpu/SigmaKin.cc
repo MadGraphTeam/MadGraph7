@@ -46,7 +46,10 @@
 #include <type_traits>
 #include <vector>
 
-#if __has_include( "HelRecycling.inc" ) and !defined MG_HR_PROBE
+// FPTYPE=dd: plain matrix element. The recycled build skips the amplitudes the FP64
+// warm-up judged vanishing, an error of up to ~1e-14 on a double-double result.
+#if __has_include( "HelRecycling.inc" ) and !defined MG_HR_PROBE and !defined MADMATRIX_DOUBLEDOUBLE
+#define MADMATRIX_HR_BUILD 1
 #include "HelRecyclingScratch.h" // --hel_recycling: the per-thread tables, shared by the subprocess libraries
 #endif
 
@@ -311,6 +314,16 @@ namespace madmatrix
     return t;
   }
 
+#ifdef MADMATRIX_DOUBLEDOUBLE
+  // FPTYPE=dd: a normalized double-double is zero, infinite or NaN through its high word.
+  inline bool
+  selectable_total( const fptype total ) { return selectable_total( total.hi() ); }
+
+  template<>
+  inline fptype
+  quiet_nan_bits<fptype>() { return fptype( quiet_nan_bits<double>(), 0. ); }
+#endif
+
   // Whether an event's flavor id names a flavor of this process: an index of
   // cFlavors or, with crossing, an extended id whose crossing-table row exists.
   // An id past the table is a process that does not exist: |M|^2 = 0, as in the
@@ -554,7 +567,7 @@ namespace madmatrix
     }
   }
 #define MG_HR_PROBE_AMP( NAMP ) hr_probe_record( NAMP, amp_sv[0] )
-#elif __has_include( "HelRecycling.inc" )
+#elif defined MADMATRIX_HR_BUILD
   // --hel_recycling run-time check. The recycled build skips the (helicity,
   // amplitude) pairs the warm-up found vanishing (cHrDropped), and that is only
   // right at the parameters it measured them at: a coupling that was zero there
@@ -763,7 +776,7 @@ namespace madmatrix
   // then hands back to the helicity loop one row at a time. Without the generated
   // files (no --hel_recycling, or a warm-up that could not run) this is not
   // compiled and the helicity loop calls calculate_jamps as before.
-#if __has_include( "HelRecycling.inc" ) and !defined MG_HR_PROBE
+#ifdef MADMATRIX_HR_BUILD
 #define MADMATRIX_HEL_RECYCLING 1
 #include "HelRecycling.inc" // nHrRows, cHrRow[ncomb], hrNwf (and the declarations of the chunks, if any: see HelRecyclingChunks.h)
 #include "HelRecyclingTables.h" // the tabulated P1N groups (a fragment of this namespace)

@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: 0BSD
+# Sections of the former models-and-processes and process-selection pages, and
+# renamed sections of the grouping page.
+"/user/models-and-processes/#process-expressions": /user/processes/#process-expressions
+"/user/models-and-processes/#multiparticles": /user/processes/#multiparticles
+"/user/models-and-processes/#permutation-equivalent-processes": /user/processes/#select-a-process-at-run-time
+"/user/models-and-processes/#flavour-blind-generation": /user/process-grouping/#flavor-blind-generation
+"/user/models-and-processes/#tree-level-support-and-omitted-candidates": /user/processes/#tree-level-support-and-omitted-candidates
+"/user/models-and-processes/#current-generic-ufo-support": /user/ufo-model-coverage/
+"/user/models-and-processes/#one-loop-source-preparation": /user/one-loop/#what-the-model-must-provide
+"/user/process-grouping/#flavour-profiles": /user/process-grouping/#flavor-profiles
+"/user/process-grouping/#why-sorting-by-pdg-code-fails": /user/process-grouping/#flavor-profiles
+"/user/process-grouping/#flavour-blind-generation": /user/process-grouping/#flavor-blind-generation
+"/user/process-grouping/#conserved-charges-in-ufo-expansion": /user/processes/#conserved-charges-in-ufo-expansion
+"/user/process-grouping/#umami-export-of-flavour-blind-members": /user/process-grouping/#umami-export-of-flavor-blind-members
+"/user/process-grouping/#limitations": /user/process-grouping/#limits
+"/user/process-grouping/#one-loop-virtual-artifacts": /user/process-grouping/#one-loop-artifacts
+"/user/process-grouping/#procedure": /user/process-grouping/#numerical-analysis
+"/user/process-selection-and-permutations/#a-representative-is-not-an-output-directory": /user/processes/#process-ids
+"/user/process-selection-and-permutations/#what-is-remapped": /user/processes/#select-a-process-at-run-time
+"/user/process-selection-and-permutations/#generation-time-multiprocess-expansion": /user/processes/#multiparticles
+"/user/process-selection-and-permutations/#explicit-process-sets-and-aliases-in-python": /user/processes/#aliases
+"/user/models/#prepared-kernel-bundles": /user/models/#prepared-models
+"/user/models-and-processes/#prepared-kernel-bundles": /user/models/#prepared-models

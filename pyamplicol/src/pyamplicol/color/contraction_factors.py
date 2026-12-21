@@ -106,6 +106,8 @@ def _pure_adjoint_color_factor(
             return float(NC**2 - 1)
         if iper == jper:
             return float(NC**n_ord - n_ord * NC ** (n_ord - 2))
+        if n_ord == 3:
+            return float(_three_gluon_nlc_entry(left, right))
         return float(_check_nlc(tuple(jper), tuple(iper)) * NC ** (n_ord - 2))
     if accuracy != "full":
         return 0.0
@@ -122,6 +124,18 @@ def _pure_adjoint_color_factor(
         n_ord,
         full_col_acc,
     )
+
+
+def _three_gluon_nlc_entry(left: LCColorSector, right: LCColorSector) -> Fraction:
+    """The NLC entry between the two orientations of a three-gluon trace, by
+    the definition of NLC: the exact colour polynomial truncated after
+    ``N_c^(n - 2)``. The shortcut ``_check_nlc`` gives ``-N_c`` there, while
+    the polynomial of the two orientations is ``-2 N_c + 2 / N_c``, so the
+    entry is ``-2 N_c``. For two gluons and from four gluons on, the scan of
+    every pair of cyclic words against the polynomial
+    (``tests/unit/test_pure_adjoint_nlc_scan.py``) finds the shortcut exact."""
+
+    return _eval_nc_terms_exact(_line_trace_terms(left, right), min_power=1)
 
 
 def _pure_adjoint_color_factor_exact(
@@ -144,6 +158,8 @@ def _pure_adjoint_color_factor_exact(
             return nc**2 - 1
         if iper == jper:
             return nc**n_ord - n_ord * nc ** (n_ord - 2)
+        if n_ord == 3:
+            return _three_gluon_nlc_entry(left, right)
         return Fraction(_check_nlc(tuple(jper), tuple(iper))) * nc ** (n_ord - 2)
     if accuracy != "full":
         return Fraction(0)
@@ -532,6 +548,66 @@ def _multi_open_line_color_factors_exact(
     return (lc, nlc, full)
 
 
+def _closed_traces_of(sector: LCColorSector) -> tuple[tuple[int, ...], ...]:
+    """The closed traces of a sector in the product overlap: its own for
+    "lines-and-traces", its one trace for "single-trace" (beside a
+    traces-only sector, which has no open line either)."""
+
+    if sector.kind == "single-trace":
+        return (tuple(sector.trace_labels),)
+    return sector.closed_traces
+
+
+def _line_trace_terms(
+    left: LCColorSector, right: LCColorSector
+) -> Mapping[int, Fraction]:
+    if len(left.open_color_lines) != len(right.open_color_lines):
+        return {}
+    return _open_line_nc_power_terms(
+        left.open_color_lines,
+        right.open_color_lines,
+        _closed_traces_of(left),
+        _closed_traces_of(right),
+    )
+
+
+def _line_trace_color_factors(
+    color_plan: GenericColorPlan,
+    left: LCColorSector,
+    right: LCColorSector,
+) -> tuple[float, float, float]:
+    """A pair with a ``"lines-and-traces"`` sector: the generic overlap of
+    open strings and closed traces, the leading power as for open lines."""
+
+    values = _line_trace_color_factors_exact(color_plan, left, right)
+    return (float(values[0]), float(values[1]), float(values[2]))
+
+
+def _line_trace_color_factors_exact(
+    color_plan: GenericColorPlan,
+    left: LCColorSector,
+    right: LCColorSector,
+) -> tuple[Fraction, Fraction, Fraction]:
+    terms = _line_trace_terms(left, right)
+    if not terms:
+        return (Fraction(0), Fraction(0), Fraction(0))
+    leading_power = color_plan.process.color_endpoints.pair_count + len(
+        color_plan.process.adjoint_labels
+    )
+    lc = _eval_nc_terms_exact(terms, min_power=leading_power)
+    full = _eval_nc_terms_exact(terms)
+    if color_plan.process.color_endpoints.pair_count == 0:
+        # No open line: the pure-adjoint NLC convention, the colour polynomial
+        # truncated after N_c^(n - 2) (``_pure_adjoint_color_factor``), for
+        # single-trace / closed-trace interference and closed traces alike.
+        nlc = _eval_nc_terms_exact(terms, min_power=leading_power - 2)
+    else:
+        # Open lines: an entry is kept whole when it reaches N_c^(lead - 2)
+        # (``_multi_open_line_color_factors_exact``).
+        nlc = full if max(terms) >= leading_power - 2 else Fraction(0)
+    return (lc, nlc, full)
+
+
 def exact_color_contraction_factors(
     color_plan: GenericColorPlan,
     left: LCColorSector,
@@ -548,6 +624,8 @@ def exact_color_contraction_factors(
             )
             for accuracy in ("lc", "nlc", "full")
         )
+    if _has_closed_traces(left, right):
+        return _line_trace_color_factors_exact(color_plan, left, right)
     open_line_count = color_plan.process.color_endpoints.pair_count
     n_ord = len(_coloured_word(left))
     if len(_coloured_word(right)) != n_ord:
@@ -592,7 +670,9 @@ def exact_color_contraction_factor(
                 full_col_acc=full_col_acc,
             )
         )
-    if color_plan.process.color_endpoints.pair_count == 0:
+    if color_plan.process.color_endpoints.pair_count == 0 and not _has_closed_traces(
+        left, right
+    ):
         n_ord = len(_coloured_word(left))
         if len(_coloured_word(right)) != n_ord:
             return Fraction(0)
@@ -622,7 +702,13 @@ def exact_color_contraction_factor(
 def _open_line_nc_power_terms(
     left_lines: tuple[LCOpenColorLine, ...],
     right_lines: tuple[LCOpenColorLine, ...],
+    left_traces: tuple[tuple[int, ...], ...] = (),
+    right_traces: tuple[tuple[int, ...], ...] = (),
 ) -> Mapping[int, Fraction]:
+    """``<left|right>`` of products of open strings and closed traces: the
+    fundamental indices close alternating left/right cycles; the left closed
+    traces enter as they are, the right ones (conjugated) reversed."""
+
     left_by_fundamental = {line.fundamental_label: line for line in left_lines}
     right_by_antifundamental = {
         line.antifundamental_label: line for line in right_lines
@@ -654,6 +740,8 @@ def _open_line_nc_power_terms(
             current = right_line.fundamental_label
         traces.append(tuple(trace))
     permutation_sign = -1 if (len(left_lines) - len(traces)) % 2 else 1
+    traces.extend(tuple(trace) for trace in left_traces)
+    traces.extend(tuple(reversed(trace)) for trace in right_traces)
     return _simplify_trace_terms_nc_power(
         ((Fraction(permutation_sign), 0, tuple(traces)),)
     )
@@ -664,7 +752,13 @@ def _coloured_word(sector: LCColorSector) -> tuple[int, ...]:
         return tuple(sector.trace_labels)
     if sector.kind == "open-lines":
         return tuple(sector.word_labels or sector.color_words[0])
+    if sector.kind == "lines-and-traces":
+        return tuple(label for word in sector.color_words for label in word)
     return ()
+
+
+def _has_closed_traces(left: LCColorSector, right: LCColorSector) -> bool:
+    return left.kind == "lines-and-traces" or right.kind == "lines-and-traces"
 
 
 def _two_line_reference_start(color_plan: GenericColorPlan) -> int | None:

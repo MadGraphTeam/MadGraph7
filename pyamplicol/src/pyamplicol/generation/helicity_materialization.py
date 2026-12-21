@@ -305,6 +305,7 @@ def materialize_helicity_recurrence(
         process=dag.process,
         color_plan=dag.color_plan,
         nc_expansion=dag.nc_expansion,
+        exhaustive_sector_roots=dag.exhaustive_sector_roots,
         currents=currents,
         sources=tuple(
             target_new_id[old_id]

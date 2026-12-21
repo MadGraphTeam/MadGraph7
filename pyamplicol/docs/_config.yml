@@ -1,9 +1,14 @@
 title: pyAmpliCol
-description: Fast color-ordered scattering amplitudes from Python and native APIs.
+description: Fast tree-level and one-loop matrix elements for scattering processes.
 url: https://madgraph.org
 baseurl: /pyamplicol
 repository: MadGraphTeam/pyamplicol
 permalink: pretty
+
+# The one-loop engine's design record (1.1 MB) stays in the repository;
+# its URL redirects to the file on GitHub (development/loop_v2/design-record.md).
+exclude:
+  - development/loop_v2/DESIGN.md
 
 remote_theme: just-the-docs/just-the-docs@2ed4c0af735e95af5c0dcf7a605b07d903005b4e
 plugins:
@@ -11,6 +16,7 @@ plugins:
   - jekyll-include-cache
   - jekyll-seo-tag
   - jekyll-relative-links
+  - jekyll-redirect-from
 
 defaults:
   - scope:
@@ -56,9 +62,12 @@ gh_edit_source: docs
 gh_edit_view_mode: edit
 
 callouts:
-  tip:
-    title: Tip
+  note:
+    title: Note
     color: blue
+  warning:
+    title: Warning
+    color: red
   important:
     title: Important
     color: purple

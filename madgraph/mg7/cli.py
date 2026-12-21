@@ -637,6 +637,7 @@ def build_selector_cmd(mother=None):
                     if rest and nlow in run_card._LO_SCALAR_MAP \
                             and nlow not in [k.lower() for k in run_card.keys()]:
                         target = run_card._LO_SCALAR_MAP[nlow]
+                        was_on = self.mg7_save_gridpack()
                         try:
                             run_card.set(target, rest, user=True)
                         except _banner_mod.InvalidCmd as error:
@@ -644,6 +645,8 @@ def build_selector_cmd(mother=None):
                             return
                         logger.info("set %s (mg7 %s) of the run_card.toml to %s",
                                     nlow, target, run_card[target])
+                        # e.g. "set gridpack true" raises madnis.train_batches
+                        self.run_card_param_set(target, was_on)
                         self.modified_card.add("run")
                         return
 

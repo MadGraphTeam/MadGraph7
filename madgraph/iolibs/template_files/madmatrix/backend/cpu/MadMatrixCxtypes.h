@@ -24,7 +24,7 @@
 // Complex type in c++: std::complex or cxsmpl
 #if defined MADMATRIX_CPPCXTYPE_STDCOMPLEX
 #include <cmath>
-#elif not defined MADMATRIX_CPPCXTYPE_CXSMPL
+#elif not defined MADMATRIX_CPPCXTYPE_CXSMPL and not defined MADMATRIX_DOUBLEDOUBLE
 #error You must CHOOSE (ONE AND) ONLY ONE of MADMATRIX_CPPCXTYPE_STDCOMPLEX or MADMATRIX_CPPCXTYPE_CXSMPL
 #endif
 
@@ -233,6 +233,10 @@ namespace madmatrix
   }
 }
 
+#ifdef MADMATRIX_DOUBLEDOUBLE
+#include "Arithmetics/MadMatrixDouble.h"
+#endif
+
 //==========================================================================
 // COMPLEX TYPES: (PLATFORM-SPECIFIC) TYPEDEFS
 //==========================================================================
@@ -242,6 +246,8 @@ namespace madmatrix
   // --- Type definitions (complex type: cxtype)
 #if defined MADMATRIX_CPPCXTYPE_STDCOMPLEX
   typedef std::complex<fptype> cxtype;
+#elif defined MADMATRIX_DOUBLEDOUBLE
+  typedef cxdd cxtype;
 #else
   typedef cxsmpl<fptype> cxtype;
 #endif
@@ -255,6 +261,11 @@ namespace madmatrix
   typedef cxtype_momenta cxtype_denom;
   typedef std::complex<fptype_amp> cxtype_amp;
   typedef std::complex<fptype_colour> cxtype_colour;
+#elif defined MADMATRIX_DOUBLEDOUBLE
+  typedef cxdd cxtype_momenta;
+  typedef cxtype_momenta cxtype_denom;
+  typedef cxdd cxtype_amp;
+  typedef cxdd cxtype_colour;
 #else
   typedef cxsmpl<fptype_momenta> cxtype_momenta;
   typedef cxtype_momenta cxtype_denom;
@@ -490,7 +501,7 @@ namespace madmatrix
   // all needed from MadMatrixVectors.h for cpu
   const int neppV = 1;
 
-#ifndef MADMATRIX_CPPCXTYPE_CXSMPL // operator<< for cxsmpl has already been defined!
+#if not defined MADMATRIX_CPPCXTYPE_CXSMPL and not defined MADMATRIX_DOUBLEDOUBLE // operator<< for cxsmpl/XDW has already been defined!
   inline std::ostream&
   operator<<( std::ostream& out, const cxtype& c )
   {
@@ -564,7 +575,7 @@ namespace madmatrix
   inline __host__ __device__ T
   cxpow( const T& base, const fptype n )
   {
-    const int k = (int)n;
+    const int k = (int)(double)n;
     assert( (fptype)k == n && k >= 1 ); // only positive integer powers are supported
     T out = base;
     for( int i = 1; i < k; i++ ) out = out * base;

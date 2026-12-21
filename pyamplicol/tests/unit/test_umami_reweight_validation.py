@@ -61,6 +61,38 @@ def _write(artifact: Path, document) -> Path:
 def test_valid_metadata_renders():
     header = reweight_header(_document(), [_document()], "lc", "full")
     assert "reweight_c0_f0_permutation[] = {0, 1, 2, 3};" in header
+    # without a denominator artifact the denominator is the reference
+    assert "reweight_c0_f0_denominator[] = {0};" in header
+    assert "NULL, NULL, 0, NULL," in header
+
+
+def test_denominator_artifact_renders():
+    denominator = _document()
+    denominator["provider"]["artifact_id"] = "u"
+    denominator["runtime_processes"][0]["helicity_ids"] = ["h1", "h0"]
+    header = reweight_header(
+        _document(), [_document()], "lc", "full",
+        denominators=[denominator], denominator_path="lc_all_flows",
+    )
+    # the helicity is matched by its identifier
+    assert "reweight_c0_f0_denominator[] = {1};" in header
+    assert "static const ReweightProcess reweight_denominators[] = {" in header
+    assert '"lc_all_flows", "u", 1, reweight_denominators,' in header
+
+
+def test_denominator_needs_every_helicity():
+    denominator = _document()
+    denominator["runtime_processes"][0]["helicity_ids"] = ["other"]
+    with pytest.raises(ValueError, match="no helicity"):
+        reweight_header(
+            _document(), [_document()], "lc", "full",
+            denominators=[denominator], denominator_path="lc_all_flows",
+        )
+
+
+def test_denominator_needs_its_path():
+    with pytest.raises(ValueError, match="both"):
+        reweight_header(_document(), [_document()], "lc", "full", denominators=[])
 
 
 @pytest.mark.parametrize(

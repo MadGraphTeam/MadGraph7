@@ -2760,6 +2760,12 @@ class TestRunCardMG7(unittest.TestCase):
         self.assertIn('cluster', tomllib.loads(written(rc4)))
         rc4.set('cluster.enable', False, user=True)
         self.assertNotIn('cluster', tomllib.loads(written(rc4)))
+        # the whole gridpack section once save_gridpack is on
+        rc4.set('gridpack.save_gridpack', True, user=True)
+        self.assertIn('run_mode', tomllib.loads(written(rc4))['gridpack'])
+        rc4.set('gridpack.save_gridpack', False, user=True)
+        self.assertEqual(tomllib.loads(written(rc4))['gridpack'],
+                         {'save_gridpack': False})
         # update to_full: every group and hidden parameter
         text = written(rc3, write_hidden=True)
         data = tomllib.loads(text)

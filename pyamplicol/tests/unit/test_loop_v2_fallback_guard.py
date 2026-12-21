@@ -1673,7 +1673,8 @@ def test_the_routes_guard_in_double_double_and_arbitrary_precision(hh, loop_nati
     4.2e-6 .. 4.8e-6 on their own magnitudes; the cached reduction-direction
     check it replaced rejected them at 2.9e-5: with the improvement off these
     texts keep their shell and conservation defect, which no rotation sees,
-    docs/user/python-api.md). (Accuracy is not this
+    docs/development/one-loop-internals.md, "Inexact inputs near
+    forward"). (Accuracy is not this
     test's claim: on these binary64 texts NinjaRS's +- rows move 1.1e-4 ..
     9.3e11 from the exact point's in response to the texts' shell and
     momentum-conservation defect, while TIRust's at 80 digits stay within

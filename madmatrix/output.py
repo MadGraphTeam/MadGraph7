@@ -274,7 +274,6 @@ class ProcessExporterMadMatrix(export_cpp.ProcessExporterMG7):
             self.template_src_make = self.template_Sub_make = None
             return super().copy_template(model)
         super().copy_template(model)
-        # Copy Arithmetics headers for the double-word expansion (FPTYPE=e)
         arithmetics_src = pjoin(self.madmatrix_templates, 'Arithmetics')
         if os.path.isdir(arithmetics_src):
             arithmetics_dst = pjoin(self.dir_path, 'src', 'Arithmetics')
@@ -282,8 +281,9 @@ class ProcessExporterMadMatrix(export_cpp.ProcessExporterMG7):
                 os.makedirs(arithmetics_dst, exist_ok=True)
             except os.error:
                 pass
-            for f in ['Double.h', 'basicOPs.h', 'errorFreeOPs.h', 'Invariant.h']:
+            for f in ['Invariant.h', 'MadMatrixDouble.h', 'MadMatrixDoubleSIMD.h']:
                 files.cp(pjoin(arithmetics_src, f), arithmetics_dst)
+            shutil.copytree(pjoin(arithmetics_src, 'CompleXDW'), pjoin(arithmetics_dst, 'CompleXDW'), dirs_exist_ok=True)
 
         # Rename Makefile to makefile
         if self.template_src_make:
@@ -495,9 +495,10 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         arithmetics_dst = pjoin(self.dir_path, 'src', 'Arithmetics')
         if os.path.isdir(arithmetics_src):
             os.makedirs(arithmetics_dst, exist_ok=True)
-            for name in ('Double.h', 'basicOPs.h', 'errorFreeOPs.h', 'Invariant.h'):
+            for name in ('Invariant.h', 'MadMatrixDouble.h', 'MadMatrixDoubleSIMD.h'):
                 files.cp(pjoin(arithmetics_src, name),
                          pjoin(arithmetics_dst, name))
+            shutil.copytree(pjoin(arithmetics_src, 'CompleXDW'), pjoin(arithmetics_dst, 'CompleXDW'), dirs_exist_ok=True)
         self._nlo_model_prepared = True
 
     def nlo_tree_dependencies(self):
@@ -1364,6 +1365,7 @@ C     component result does not carry this native scalar side effect.
             'nlo_real_bridge.h nlo_real_bridge_config.h umami.h '
             '$(foreach directory,$(NLO_REAL_DIRS),$(wildcard ../$(directory)/*)) '
             '$(wildcard ../../src/*.h ../../src/*.cc ../../src/Arithmetics/*.h '
+            '../../src/Arithmetics/CompleXDW/*.h ../../src/Arithmetics/CompleXDW/src/*.h '
             '../../src/rambo/*.h ../../src/rambo/*.cc '
             '../../backend/common/* ../../backend/cpu/* '
             '../../backend/simd/* ../../backend/gpu/*)',

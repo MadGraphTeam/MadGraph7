@@ -164,6 +164,9 @@ class OnTheFlyGenerationProjectionV1:
     seed: OnTheFlyProcessSeedProjectionV1
     runtime_normalization: Mapping[str, object]
     color_plan: GenericColorPlan | None = None
+    #: Closed-trace groupings (public gluon labels) of the lines-and-traces
+    #: colour flows; empty for every other process.
+    line_trace_partitions: tuple[tuple[tuple[int, ...], ...], ...] = ()
 
 
 def project_on_the_fly_process_seed_v1(
@@ -175,6 +178,7 @@ def project_on_the_fly_process_seed_v1(
     coupling_order_limits: Mapping[str, int],
     reference_color_order: Sequence[int] | None = None,
     color_basis: Literal["trace", "adjoint"] = "trace",
+    line_trace_partitions: Sequence[Sequence[Sequence[int]]] = (),
 ) -> OnTheFlyGenerationProjectionV1:
     """Project one complete source domain without materializing a process DAG.
 
@@ -232,6 +236,7 @@ def project_on_the_fly_process_seed_v1(
             color_accuracy=process.color_accuracy,
             reference_color_order=reference_color_order,
             fold_trace_reflections=False,
+            line_trace_partitions=line_trace_partitions,
         )
         if color_plan.truncated or not color_plan.sectors:
             detail = "; ".join(color_plan.diagnostics) or "no color sectors"
@@ -275,6 +280,19 @@ def project_on_the_fly_process_seed_v1(
         seed=seed,
         runtime_normalization=runtime_normalization,
         color_plan=color_plan,
+        line_trace_partitions=tuple(
+            sorted(
+                {
+                    tuple(
+                        sorted(
+                            tuple(sorted(int(label) for label in trace))
+                            for trace in grouping
+                        )
+                    )
+                    for grouping in line_trace_partitions
+                }
+            )
+        ),
     )
 
 

@@ -54,6 +54,7 @@ from pathlib import Path
 
 import pytest
 
+from pyamplicol._internal.physics.reservation import load_state
 from pyamplicol.loops.v2 import plan_export, ward
 from pyamplicol.loops.v2.assemble import LoopSlice, Precision, SliceRequest
 from pyamplicol.loops.v2.plan_export import NativeExecutor
@@ -186,7 +187,7 @@ def test_plane_check_takes_complex_mass_outputs(loop_native):
     parts (the causal side, Im(M^2) = -M W < 0)."""
 
     import numpy as np
-    from symbolica import E, Evaluator, Expression, S
+    from symbolica import E, Expression, S
 
     from pyamplicol import _rusticol
 
@@ -202,7 +203,7 @@ def test_plane_check_takes_complex_mass_outputs(loop_native):
     plane, inputs, outputs = loop_native.compile_v2_plane(state, 2, False, [point])
     assert (inputs, outputs) == (4, len(POLE_OUTPUTS))
     rows = np.ascontiguousarray([[complex(x) for x in point]], dtype=np.complex128)
-    expected = np.asarray(Evaluator.load(state).evaluate_complex(rows.tolist()))
+    expected = np.asarray(load_state(state).evaluate_complex(rows.tolist()))
     flat = _rusticol._evaluate_symjit_plane_application_v2(
         bytes(plane), inputs, outputs, rows.view(np.float64).ravel().tolist(), 1
     )
