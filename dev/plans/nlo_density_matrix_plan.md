@@ -726,6 +726,53 @@ legs; its Born identities hold to <= 7e-16.
   momenta of the Born in the collinear limit, so any frame is IR safe there.
   The frame sensitivity of the test is therefore shown by w+ j.
 
+**Small elements (fixed-order aMC launch, after the merge of main, 2026-12).**
+The first launch of `p p > z z [QCD]` and `p p > w+ w- [QCD]` with
+`density_weights` aborted in `test_ME`: one collinear test failed 30-33% of
+its points (`max_fail` is 0.3), for `rho_1_1` (ZZ, both Z with helicity -1)
+or `Im_rho_1_3` and `Re_rho_2_3` (WW). These elements are 1e-6 to 5e-4 of
+the helicity sum without vanishing, so the `+trace` rule above does not
+apply. `checkres` measures |real - limit| relative to the limit, and the
+sequences converge, but not within the ten collinear steps:
+- **Off-diagonal elements** have a term linear in the transverse momentum of
+  the emission (cos phi, sin phi). It falls like sqrt(1-y) and integrates to
+  zero over the azimuth. Its coefficient can be 1e4 times the element, so the
+  real never gets within 10% of the limit.
+- **Numerical noise.** The projected matrix elements carry noise of about
+  1e-8 of the helicity sum near the limit, a few 1e-7 at 1-y = 1e-10. For a
+  small element this is a large fraction, and it stops the convergence
+  before `checkres` has seen three converging steps.
+
+`check_limits` (`test_soft_col_limits.f`) now tests a failed point of a
+density element a second time:
+- In collinear tests, on the average of the sequences at phi and phi+pi.
+  `test_limits` evaluates the second sequence at the opposite azimuth. The
+  limit is the same at both azimuths, and the average converges like (1-y).
+- With every step within 1e-6 of the helicity-summed limit at the same point
+  taken as converged, as `checkres` does below its round-off. `test_limits`
+  computes that limit.
+
+The summary reports the points passed this way ("Passed within the numerical
+noise of the helicity sum"). Runs without a projector are unchanged.
+
+Checks (100 soft + 100 collinear points per element and FKS configuration,
+all 81 elements, unless stated otherwise):
+- **Unbroken.** P0_dxd_zz and P0_uux_wpwm: 0 failures, also with 1000 + 1000
+  points. t t~ (gg and uu~): 0 failures, as before.
+- **Launches.** Fresh `p p > z z` outputs (LO with 244600, and the
+  quantum-information setup) now pass `test_ME` at their first launch.
+- **Deliberately broken counterterms.** The fixed test fails as many tests as
+  the old one when the counterterm is not projected (972 of 1312, ZZ and WW)
+  or is projected on the next element (816 ZZ, 972 WW). A 1% offset fails
+  540 in both for ZZ; for WW it fails 830 against 924. The 47 tests it no
+  longer catches are elements of 4e-5 to 7e-5 of the helicity sum, where 1%
+  is below the 1e-6 noise level.
+- **No-boost negative control.** A hand-made `FRAME_ID=6` build of the ZZ
+  output: 250 failed tests in 52 elements, against 271 in 54 with the old
+  test. A regenerated `p p > w+ j [QCD] --density=3` aMC output launched with
+  `me_frame=[1,2]` passes every element with both the old and the fixed test,
+  unlike the w+ j control above (`--limits` path, earlier code).
+
 **IOTest goldens.**
 - The real-emission refactor changes `matrix_N.f` in the FKS IOTests, 67
   files in total:

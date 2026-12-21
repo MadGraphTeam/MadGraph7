@@ -118,9 +118,30 @@ c the tests that follow; check_limits reads it from /c_dens_test/
       common /c_nerr/nerr
       integer idens_test,nvan(0:amp_split_size)
       common /c_dens_test/idens_test,nvan
+      integer max_dens_step
+      parameter (max_dens_step=20)
+      integer nnoise(0:amp_split_size)
+      logical dens_mirror_on
+      double precision dens_scale(0:amp_split_size)
+     $     ,dens_mirror(amp_split_size,max_dens_step)
+     $     ,dens_mirror_limit(amp_split_size)
+      common /c_dens_noise/dens_scale,dens_mirror,dens_mirror_limit
+     $     ,nnoise,dens_mirror_on
+      double precision sum_amp_split(1:amp_split_size),sum_wgt_PS
+     $     ,sum_p(0:3,nexternal+1),xm(99),mirror_wgt_PS(1:nstep)
+     $     ,mirror_p(0:3,nexternal+1,1:nstep),mirror_limit_wgt_PS
+     $     ,mirror_limit_p(0:3,nexternal+1)
+      logical calculatedBorn
+      common/ccalculatedBorn/calculatedBorn
 c Each soft/collinear sample has its own failure count.
       nerr=0
       nvan=0
+      nnoise=0
+      dens_mirror_on=idens_test.gt.0 .and. colltest
+      if (dens_mirror_on .and. nstep.gt.max_dens_step) then
+         write (*,*) 'ERROR: more than',max_dens_step,'steps'
+         stop 1
+      endif
       do jtest=1,ntests
          if (colltest) then
             xi_i_fks_fix=xi_i_fks_fix_input
@@ -155,6 +176,33 @@ c endpoint; changing cxiyfix alone does not fix that variable in all maps.
          endif
          call compute_in_the_limit(ilim,xx
      $        ,limit_amp_split,limit_wgt_PS,limit_p(0,1))
+c With a density projector, the same sequence at the opposite azimuth of
+c the emission (phi+pi), for the azimuthal average of check_limits
+         if (dens_mirror_on) then
+            xm(1:ndim)=xx(1:ndim)
+            xm(ndim)=mod(xx(ndim)+0.5d0,1d0)
+            do i=1,nstep
+               y_ij_fks_fix=1-0.1d0**i
+               call compute_towards_limit(ilim,xm,dens_mirror(1,i)
+     $              ,mirror_wgt_PS(i),mirror_p(0,1,i))
+            enddo
+            y_ij_fks_fix=1.0d0
+            call compute_in_the_limit(ilim,xm,dens_mirror_limit
+     $           ,mirror_limit_wgt_PS,mirror_limit_p)
+         endif
+c With a density projector, the same limit summed over the helicities
+c sets the scale of the numerical noise (see check_limits). The Born is
+c recomputed after each change of projector.
+         if (idens_test.gt.0) then
+            call density_unset()
+            calculatedBorn=.false.
+            call compute_in_the_limit(ilim,xx
+     $           ,sum_amp_split,sum_wgt_PS,sum_p)
+            call density_set_element(idens_test)
+            calculatedBorn=.false.
+            dens_scale(0)=abs(sum(sum_amp_split))
+            dens_scale(1:amp_split_size)=abs(sum_amp_split)
+         endif
          call check_limit_and_print_result(nstep,towards_amp_split
      $        ,towards_wgt_PS,towards_p,limit_amp_split,limit_wgt_PS
      $        ,limit_p,ntests,jtest)
@@ -178,6 +226,15 @@ c endpoint; changing cxiyfix alone does not fix that variable in all maps.
       common /c_nerr/nerr
       integer idens_test,nvan(0:amp_split_size)
       common /c_dens_test/idens_test,nvan
+      integer max_dens_step
+      parameter (max_dens_step=20)
+      integer nnoise(0:amp_split_size)
+      logical dens_mirror_on
+      double precision dens_scale(0:amp_split_size)
+     $     ,dens_mirror(amp_split_size,max_dens_step)
+     $     ,dens_mirror_limit(amp_split_size)
+      common /c_dens_noise/dens_scale,dens_mirror,dens_mirror_limit
+     $     ,nnoise,dens_mirror_on
       integer              nFKSprocess
       common/c_nFKSprocess/nFKSprocess
       if (softtest) then
@@ -187,8 +244,12 @@ c endpoint; changing cxiyfix alone does not fix that variable in all maps.
       endif
       write(*,*)print_string//' tests done for (Born) config',iconfig
       write(*,*)'Failures:',nerr
-      if (idens_test.gt.0) write(*,*)'Passed as vanishing at '/
-     $     /'Born level (projector',idens_test,'):',nvan
+      if (idens_test.gt.0) then
+         write(*,*)'Passed as vanishing at '/
+     $        /'Born level (projector',idens_test,'):',nvan
+         write(*,*)'Passed within the numerical noise of the '/
+     $        /'helicity sum (projector',idens_test,'):',nnoise
+      endif
       do iamp = 0, amp_split_size
          if (iamp.gt.0.and.iamp.le.amp_split_size_born) cycle
          fail_frac= nerr(iamp)/dble(ntests)
@@ -260,8 +321,41 @@ c negligible against the real at the first step (1d-8) and the real
 c itself vanishes along the sequence (by 1d3 at least): Tr(W R) is then
 c less singular than the counterterm, and integrable. nvan counts the
 c points passed this way.
+c An element can also be small without vanishing (1d-6 to 1d-3 of the
+c helicity sum), and checkres, which measures the distance between the
+c real and its limit relative to the limit, then runs out of steps:
+c  - Off-diagonal elements get a term linear in the transverse momentum
+c    of the emission (cos(phi), sin(phi)), which vanishes like
+c    sqrt(1-y) and integrates to zero over the azimuth. Its coefficient,
+c    1d-4 to 1d-1 of the helicity sum, can be 1d4 times the element,
+c    which the ten collinear steps never bring within 10% of the limit.
+c    The average of the sequences at phi and phi+pi (dens_mirror, from
+c    test_limits) cancels it and converges like (1-y).
+c  - The numerical noise of the projected matrix elements, about 1d-8
+c    of the helicity sum near the limit (a few 1d-7 at the last
+c    collinear step), is a large fraction of a small element: it stops
+c    the convergence before checkres has seen three converging steps.
+c A failed point is therefore tested again on the azimuthal average
+c (collinear tests), with every step that lies within dens_noise of the
+c limit summed over the helicities at the same point (dens_scale) taken
+c as converged, as checkres does with a difference below its round-off.
+c A subtraction that misses the limit by more than that still fails.
+c nnoise counts the points passed this way.
       integer idens_test,nvan(0:amp_split_size)
       common /c_dens_test/idens_test,nvan
+      integer max_dens_step
+      parameter (max_dens_step=20)
+      integer nnoise(0:amp_split_size)
+      logical dens_mirror_on
+      double precision dens_scale(0:amp_split_size)
+     $     ,dens_mirror(amp_split_size,max_dens_step)
+     $     ,dens_mirror_limit(amp_split_size)
+      common /c_dens_noise/dens_scale,dens_mirror,dens_mirror_limit
+     $     ,nnoise,dens_mirror_on
+      double precision dens_noise
+      parameter (dens_noise=1d-6)
+      double precision floored(1:nstep),flimit,scale
+      integer i
       logical vanishing
       double precision a1,an,al
       vanishing(a1,an,al)=a1.ne.0d0 .and. abs(al).le.1d-8*abs(a1)
@@ -285,6 +379,23 @@ c points passed this way.
          if (vanishing(amp(1),amp(nstep),limit)) then
             iret=0
             nvan(0)=nvan(0)+1
+         else
+            flimit=limit
+            floored(1:nstep)=amp(1:nstep)
+            if (dens_mirror_on) then
+               flimit=0.5d0*(limit+sum(dens_mirror_limit))
+               do i=1,nstep
+                  floored(i)=0.5d0*(amp(i)+sum(dens_mirror(:,i)))
+               enddo
+            endif
+            scale=dens_noise*dens_scale(0)
+            do i=1,nstep
+               if (abs(floored(i)-flimit).le.scale) floored(i)=flimit
+            enddo
+            call checkres(floored(1:nstep),flimit,towards_wgt_PS(1
+     $           :nstep),limit_wgt_PS,towards_p,limit_p,iflag,nstep
+     $           ,jtest,nexternal,i_fks,j_fks,iret)
+            if (iret.eq.0) nnoise(0)=nnoise(0)+1
          endif
       endif
       nerr(0)=nerr(0)+iret
@@ -302,6 +413,27 @@ c points passed this way.
      $              ,limit_amp_split(iamp))) then
                   iret=0
                   nvan(iamp)=nvan(iamp)+1
+               else
+c the scale of this order, or of the sum if this order sums to zero
+                  scale=dens_scale(iamp)
+                  if (scale.eq.0d0) scale=dens_scale(0)
+                  scale=dens_noise*scale
+                  flimit=limit_amp_split(iamp)
+                  floored(1:nstep)=towards_amp_split(iamp,1:nstep)
+                  if (dens_mirror_on) then
+                     flimit=0.5d0*(flimit+dens_mirror_limit(iamp))
+                     floored(1:nstep)=0.5d0*(floored(1:nstep)
+     $                    +dens_mirror(iamp,1:nstep))
+                  endif
+                  do i=1,nstep
+                     if (abs(floored(i)-flimit).le.scale)
+     $                    floored(i)=flimit
+                  enddo
+                  call checkres(floored(1:nstep),flimit
+     $                 ,towards_wgt_PS(1:nstep),limit_wgt_PS,towards_p
+     $                 ,limit_p,iflag,nstep,jtest,nexternal,i_fks,j_fks
+     $                 ,iret)
+                  if (iret.eq.0) nnoise(iamp)=nnoise(iamp)+1
                endif
             endif
             nerr(iamp)=nerr(iamp)+iret
