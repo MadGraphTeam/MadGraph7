@@ -499,6 +499,32 @@
     {
       "label": "Z j",
       "method": "MC@NLO",
+      "kind": "precision",
+      "comparison": "5 vs 3 GeV",
+      "left_N": "500,000",
+      "right_N": "500,000",
+      "rows": [
+        [
+          "≥20",
+          "136 ± 121",
+          "0.833",
+          "[−0.625, 2.290]",
+          "2.07",
+          "inconclusive"
+        ],
+        [
+          "20–25",
+          "88 ± 59",
+          "2.438",
+          "[−0.839, 5.714]",
+          "4.62",
+          "inconclusive"
+        ]
+      ]
+    },
+    {
+      "label": "Z j",
+      "method": "MC@NLO",
       "kind": "repeat",
       "comparison": "Repeat at 5 GeV",
       "left_N": "500,000",
@@ -671,7 +697,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "94732f54cedd0c5a58",
+  "revision": "b20aa53b8d3cbed0d9",
   "merged": {
     "rows": [
       [
@@ -1417,10 +1443,10 @@
     }
   },
   "manifest": "f48143a3c908100b835ee85e000b617e2f22911a40f2825f417d52c4e680c522",
-  "updated": "21 Dec 2026, 13:31 UTC",
-  "pdf_sha256": "7242f536e89902a05b6c47f3946131aa40db4b488f2be99f91b9d76a947e5b39",
+  "updated": "21 Dec 2026, 13:46 UTC",
+  "pdf_sha256": "b44f6b944eb80169bb5b9242eb7615d03581197406fc279549c3e1c09d7dfcb7",
   "fo_count": 21,
-  "jets": 31,
+  "jets": 32,
   "ready": [
     [
       "W⁺ j",
@@ -1494,7 +1520,7 @@
     ],
     [
       "Z j j",
-      "—",
+      "yes",
       "—",
       "—",
       "—",
@@ -1910,6 +1936,31 @@
         ]
       ],
       "diagnosis": "Lowering the earlier generation threshold recovered a statistically resolved deficit in the 20–25 GeV bin in 5 of 5 prescriptions tested so far. Residual dependence must be checked at lower generator thresholds.",
+      "coverage": "1 of 17 planned full-event comparisons are available. Missing comparisons remain untested.",
+      "tests": [
+        [
+          "internal",
+          "2",
+          "0",
+          "0",
+          "2"
+        ]
+      ]
+    },
+    {
+      "key": "zjj",
+      "label": "Z j j",
+      "rates": [
+        [
+          "MC@NLO",
+          "5",
+          "6,218 ± 325",
+          "35.888",
+          "28.784",
+          "249.411"
+        ]
+      ],
+      "diagnosis": "The first within-method check (MC@NLO) finds an earlier deficit in the 20–25 GeV bin. More controls are needed to quantify residual sensitivity.",
       "coverage": "0 of 17 planned full-event comparisons are available. Missing comparisons remain untested.",
       "tests": []
     }
