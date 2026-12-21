@@ -590,7 +590,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "176c3f026cc1432fa9",
+  "revision": "721831cab5f1d66497",
   "merged": {
     "rows": [
       [
@@ -1211,11 +1211,11 @@
       }
     }
   },
-  "manifest": "6a131c50dcd11472e70ac048dfce223eb2ac6c3be3e9b806e8fbf01e62e2f9b8",
-  "updated": "20 Dec 2026, 23:50 UTC",
-  "pdf_sha256": "7953745463b957285d0d657db6176999b717de24cd1c22af76e665b668f6c50f",
+  "manifest": "840016115710a5ee627741d33df52c19aa7ed78e38d4c04421853302bd17f343",
+  "updated": "21 Dec 2026, 00:35 UTC",
+  "pdf_sha256": "c46908d4047d5e8ba76690befdc8a8a62111bf9611fecc0d7ad3e858043e460c",
   "fo_count": 18,
-  "jets": 12,
+  "jets": 13,
   "ready": [
     [
       "W⁺ j",
@@ -1233,7 +1233,7 @@
       "yes",
       "yes",
       "—",
-      "—",
+      "yes",
       "yes",
       "yes"
     ],
@@ -1439,6 +1439,14 @@
           "0.603"
         ],
         [
+          "Δr folded",
+          "5",
+          "16,630 ± 137",
+          "13.986",
+          "1.615",
+          "1.687"
+        ],
+        [
           "Δr best",
           "5",
           "16,517 ± 113",
@@ -1455,7 +1463,7 @@
           "2.277"
         ]
       ],
-      "diagnosis": "Lowering the earlier generation threshold recovered a statistically resolved deficit in the 20–25 GeV bin in 4 of 4 prescriptions tested so far. Residual dependence must be checked at lower generator thresholds.",
+      "diagnosis": "Lowering the earlier generation threshold recovered a statistically resolved deficit in the 20–25 GeV bin in 5 of 5 prescriptions tested so far. Residual dependence must be checked at lower generator thresholds.",
       "coverage": "3 of 18 planned full-event comparisons are available. Missing comparisons remain untested.",
       "tests": [
         [
