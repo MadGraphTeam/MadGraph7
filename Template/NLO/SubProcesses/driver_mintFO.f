@@ -56,8 +56,6 @@ c statistics for MadLoop
 
       double precision virtual_over_born
       common/c_vob/virtual_over_born
-      include 'pineappl_common.inc'
-      integer orders(nsplitorders)
 
 c timing statistics
       double precision job_started,job_finished,tTot
@@ -218,16 +216,10 @@ c
          endif
 c A grouped real contribution can survive failed Born phase-space
 c generation. Book histograms before either contribution is evaluated.
-c PineAPPL needs the coupling orders before the analysis books its grids.
-         if (pineappl) then
-            appl_amp_split_size=amp_split_size
-            do j=1,amp_split_size
-               call amp_split_pos_to_orders(j,orders)
-               appl_qcdpower(j)=orders(qcd_pos)
-               appl_qedpower(j)=orders(qed_pos)
-            enddo
-         endif
-         call initplot
+c Use the same one-time booking (including PineAPPL orders) as the
+c weight routines. A second initplot on the first valid phase-space
+c point would discard any preceding zero-weight calls.
+         call initialize_weight_analysis
          call mint(sigint)
          call topout
          call deallocate_weight_lines
