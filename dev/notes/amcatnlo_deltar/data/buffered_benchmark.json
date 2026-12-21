@@ -697,7 +697,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "405a4e9c8a40ae6555",
+  "revision": "43a7c032f3a0ff54a1",
   "merged": {
     "rows": [
       [
@@ -1443,10 +1443,10 @@
     }
   },
   "manifest": "f48143a3c908100b835ee85e000b617e2f22911a40f2825f417d52c4e680c522",
-  "updated": "21 Dec 2026, 18:28 UTC",
-  "pdf_sha256": "bec43cf7256a2af90f044f9fb2444d2ebcfa0dd8c17aacbda1d1a407c38d7455",
+  "updated": "21 Dec 2026, 18:54 UTC",
+  "pdf_sha256": "a15ca172cf75ca8806f086a64d4d1b2c74c740ba0079ef0f61e86262fd116b88",
   "fo_count": 21,
-  "jets": 53,
+  "jets": 54,
   "ready": [
     [
       "W⁺ j",
@@ -1473,7 +1473,7 @@
       "yes",
       "yes",
       "yes",
-      "—",
+      "yes",
       "yes",
       "yes",
       "yes"
@@ -1602,14 +1602,14 @@
         ]
       ],
       "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
-      "coverage": "14 of 18 planned full-event comparisons are available. Missing comparisons remain untested.",
+      "coverage": "18 of 18 planned full-event comparisons are available. Missing comparisons remain untested.",
       "tests": [
         [
           "conventional",
-          "16",
+          "24",
           "1",
           "0",
-          "15"
+          "23"
         ],
         [
           "internal",
@@ -1710,14 +1710,14 @@
         ]
       ],
       "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
-      "coverage": "8 of 18 planned full-event comparisons are available. Missing comparisons remain untested.",
+      "coverage": "10 of 18 planned full-event comparisons are available. Missing comparisons remain untested.",
       "tests": [
         [
           "conventional",
-          "4",
+          "8",
           "0",
           "0",
-          "4"
+          "8"
         ],
         [
           "internal",
@@ -1785,6 +1785,14 @@
           "2.099"
         ],
         [
+          "Δr",
+          "5",
+          "21.72 ± 0.35",
+          "34.874",
+          "16.234",
+          "28.899"
+        ],
+        [
           "Δr folded",
           "5",
           "21.95 ± 0.24",
@@ -1809,15 +1817,15 @@
           "5.554"
         ]
       ],
-      "diagnosis": "Lowering the earlier generation threshold recovered a statistically resolved deficit in the 20–25 GeV bin in 5 of 5 prescriptions tested so far. Residual dependence must be checked at lower generator thresholds.",
-      "coverage": "3 of 4 planned full-event comparisons are available. Missing comparisons remain untested.",
+      "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
+      "coverage": "4 of 4 planned full-event comparisons are available. Missing comparisons remain untested.",
       "tests": [
         [
           "conventional",
-          "4",
+          "6",
           "0",
           "0",
-          "4"
+          "6"
         ],
         [
           "filter",
@@ -1954,8 +1962,15 @@
         ]
       ],
       "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
-      "coverage": "1 of 4 planned full-event comparisons are available. Missing comparisons remain untested.",
+      "coverage": "4 of 4 planned full-event comparisons are available. Missing comparisons remain untested.",
       "tests": [
+        [
+          "conventional",
+          "6",
+          "0",
+          "0",
+          "6"
+        ],
         [
           "filter",
           "2",
@@ -2019,8 +2034,16 @@
         ]
       ],
       "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
-      "coverage": "0 of 4 planned full-event comparisons are available. Missing comparisons remain untested.",
-      "tests": []
+      "coverage": "3 of 4 planned full-event comparisons are available. Missing comparisons remain untested.",
+      "tests": [
+        [
+          "conventional",
+          "6",
+          "0",
+          "0",
+          "6"
+        ]
+      ]
     },
     {
       "key": "wpjj",
@@ -2084,14 +2107,14 @@
         ]
       ],
       "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
-      "coverage": "11 of 17 planned full-event comparisons are available. Missing comparisons remain untested.",
+      "coverage": "14 of 17 planned full-event comparisons are available. Missing comparisons remain untested.",
       "tests": [
         [
           "conventional",
-          "8",
+          "14",
           "0",
           "0",
-          "8"
+          "14"
         ],
         [
           "radius",
@@ -2191,10 +2214,17 @@
         ]
       ],
       "diagnosis": "Lowering the earlier generation threshold recovered a statistically resolved deficit in the 20–25 GeV bin in 5 of 5 prescriptions tested so far. Residual dependence must be checked at lower generator thresholds.",
-      "coverage": "3 of 17 planned full-event comparisons are available. Missing comparisons remain untested.",
+      "coverage": "10 of 17 planned full-event comparisons are available. Missing comparisons remain untested.",
       "tests": [
         [
           "conventional",
+          "10",
+          "0",
+          "0",
+          "10"
+        ],
+        [
+          "radius",
           "2",
           "0",
           "0",
@@ -2209,6 +2239,13 @@
         ],
         [
           "outer",
+          "4",
+          "0",
+          "0",
+          "4"
+        ],
+        [
+          "regulator",
           "2",
           "0",
           "0",
