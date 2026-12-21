@@ -495,6 +495,32 @@
           "inconclusive"
         ]
       ]
+    },
+    {
+      "label": "Z j",
+      "method": "Δ folded",
+      "kind": "repeat",
+      "comparison": "Repeat at 5 GeV",
+      "left_N": "500,000",
+      "right_N": "50,000",
+      "rows": [
+        [
+          "≥20",
+          "−40 ± 175",
+          "−0.244",
+          "[−2.319, 1.832]",
+          "2.97",
+          "inconclusive"
+        ],
+        [
+          "20–25",
+          "41 ± 87",
+          "1.133",
+          "[−3.663, 5.929]",
+          "6.79",
+          "inconclusive"
+        ]
+      ]
     }
   ],
   "ledger": [
@@ -619,7 +645,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "cd23b332961de8a7e1",
+  "revision": "6b9ca6be43365ee779",
   "merged": {
     "rows": [
       [
@@ -1365,10 +1391,10 @@
     }
   },
   "manifest": "f48143a3c908100b835ee85e000b617e2f22911a40f2825f417d52c4e680c522",
-  "updated": "21 Dec 2026, 09:36 UTC",
-  "pdf_sha256": "30b20b9bd2c89e308abbabc09542f199345968b6395993e16eccab97bac684a1",
+  "updated": "21 Dec 2026, 10:00 UTC",
+  "pdf_sha256": "38af07f4975427464a621f14bdc4c7a9adef5abe7edeb3b9852d36da7737d967",
   "fo_count": 21,
-  "jets": 22,
+  "jets": 23,
   "ready": [
     [
       "W⁺ j",
@@ -1417,7 +1443,7 @@
       "—",
       "—",
       "—",
-      "—",
+      "yes",
       "—"
     ],
     [
@@ -1695,6 +1721,23 @@
         ]
       ],
       "diagnosis": "Lowering the earlier generation threshold recovered a statistically resolved deficit in the 20–25 GeV bin in 3 of 3 prescriptions tested so far. Residual dependence must be checked at lower generator thresholds.",
+      "coverage": "0 of 4 planned full-event comparisons are available. Missing comparisons remain untested.",
+      "tests": []
+    },
+    {
+      "key": "wwj",
+      "label": "W⁺ W⁻ j",
+      "rates": [
+        [
+          "Δr best",
+          "5",
+          "52.80 ± 0.46",
+          "5.339",
+          "0.486",
+          "47.698"
+        ]
+      ],
+      "diagnosis": "The first within-method check (Δr best) finds an earlier deficit in the 20–25 GeV bin. More controls are needed to quantify residual sensitivity.",
       "coverage": "0 of 4 planned full-event comparisons are available. Missing comparisons remain untested.",
       "tests": []
     },
