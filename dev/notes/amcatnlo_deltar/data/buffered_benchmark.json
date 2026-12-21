@@ -498,6 +498,32 @@
     },
     {
       "label": "Z j",
+      "method": "MC@NLO",
+      "kind": "repeat",
+      "comparison": "Repeat at 5 GeV",
+      "left_N": "500,000",
+      "right_N": "50,000",
+      "rows": [
+        [
+          "≥20",
+          "180 ± 256",
+          "1.104",
+          "[−2.001, 4.209]",
+          "4.39",
+          "inconclusive"
+        ],
+        [
+          "20–25",
+          "49 ± 127",
+          "1.358",
+          "[−5.567, 8.282]",
+          "9.78",
+          "inconclusive"
+        ]
+      ]
+    },
+    {
+      "label": "Z j",
       "method": "Δ folded",
       "kind": "repeat",
       "comparison": "Repeat at 5 GeV",
@@ -645,7 +671,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "3ceada32570dbc1b69",
+  "revision": "94732f54cedd0c5a58",
   "merged": {
     "rows": [
       [
@@ -1391,10 +1417,10 @@
     }
   },
   "manifest": "f48143a3c908100b835ee85e000b617e2f22911a40f2825f417d52c4e680c522",
-  "updated": "21 Dec 2026, 12:51 UTC",
-  "pdf_sha256": "6538300bf9f339fbe5facdd7f8fa1de258cfe2942364900cb0012d6006b4fa98",
+  "updated": "21 Dec 2026, 13:31 UTC",
+  "pdf_sha256": "7242f536e89902a05b6c47f3946131aa40db4b488f2be99f91b9d76a947e5b39",
   "fo_count": 21,
-  "jets": 29,
+  "jets": 31,
   "ready": [
     [
       "W⁺ j",
@@ -1433,7 +1459,7 @@
       "—",
       "—",
       "—",
-      "—",
+      "yes",
       "yes"
     ],
     [
@@ -1453,7 +1479,7 @@
       "yes",
       "—",
       "—",
-      "—",
+      "yes",
       "—"
     ],
     [
@@ -1736,6 +1762,14 @@
       "label": "tt̄ j",
       "rates": [
         [
+          "Δr best",
+          "5",
+          "548.4 ± 9.0",
+          "29.958",
+          "7.331",
+          "150.765"
+        ],
+        [
           "Δρ",
           "5 → 10",
           "540.8 ± 5.6",
@@ -1744,9 +1778,17 @@
           "61.756"
         ]
       ],
-      "diagnosis": "The historical within-method check of the first bin is pending.",
-      "coverage": "0 of 4 planned full-event comparisons are available. Missing comparisons remain untested.",
-      "tests": []
+      "diagnosis": "The first within-method check (Δr best) finds an earlier deficit in the 20–25 GeV bin. More controls are needed to quantify residual sensitivity.",
+      "coverage": "1 of 4 planned full-event comparisons are available. Missing comparisons remain untested.",
+      "tests": [
+        [
+          "filter",
+          "2",
+          "0",
+          "0",
+          "2"
+        ]
+      ]
     },
     {
       "key": "wwj",
@@ -1800,9 +1842,17 @@
           "21.117",
           "11.385",
           "11.082"
+        ],
+        [
+          "Δr best",
+          "5",
+          "6.881 ± 0.092",
+          "7.172",
+          "0.434",
+          "40.743"
         ]
       ],
-      "diagnosis": "The first within-method check (folded Δ) finds an earlier deficit in the 20–25 GeV bin. More controls are needed to quantify residual sensitivity.",
+      "diagnosis": "Lowering the earlier generation threshold recovered a statistically resolved deficit in the 20–25 GeV bin in 2 of 2 prescriptions tested so far. Residual dependence must be checked at lower generator thresholds.",
       "coverage": "0 of 4 planned full-event comparisons are available. Missing comparisons remain untested.",
       "tests": []
     },
