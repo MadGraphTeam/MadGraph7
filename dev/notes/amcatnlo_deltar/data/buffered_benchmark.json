@@ -590,7 +590,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "3239de7e3c296e672f",
+  "revision": "439792c21f26ba71ed",
   "merged": {
     "rows": [
       [
@@ -615,6 +615,13 @@
         "97,020"
       ],
       [
+        "Δρ",
+        "20",
+        "108.981 ± 0.261",
+        "0.297 ± 0.022",
+        "96,791"
+      ],
+      [
         "MC@NLO",
         "30",
         "106.493 ± 0.487",
@@ -636,6 +643,13 @@
         "100,578"
       ],
       [
+        "Δρ",
+        "30",
+        "108.348 ± 0.241",
+        "0.116 ± 0.014",
+        "100,163"
+      ],
+      [
         "MC@NLO",
         "45",
         "107.541 ± 0.437",
@@ -655,14 +669,22 @@
         "107.159 ± 0.222",
         "0.028 ± 0.007",
         "101,913"
+      ],
+      [
+        "Δρ",
+        "45",
+        "107.229 ± 0.223",
+        "0.038 ± 0.008",
+        "101,636"
       ]
     ],
     "receipts": {
       "mc": "a98e9f604f93c71ec3b744c41cc58ad08cdc09c40c565ba1d5caac18a6dbbb7d",
-      "phase_space": "a8f622cee4a7fef615d00cc965d36ae25daf0ea6f01d9b14958942010d97f6e3"
+      "phase_space": "a8f622cee4a7fef615d00cc965d36ae25daf0ea6f01d9b14958942010d97f6e3",
+      "rho": "13472a1772dccce5b742a37bfa0eb722b59c8434fda6695b1bfbb94b029c60a6"
     },
     "ordinary": true,
-    "joint": false
+    "joint": true
   },
   "fo_state": "fo-guarded-1",
   "fo_rows": [
@@ -1284,8 +1306,8 @@
     }
   },
   "manifest": "3f308ffc9d6ca5b5a5367031a8512fbfccf380914e9a3b6c2a15550ac4355b9d",
-  "updated": "21 Dec 2026, 08:21 UTC",
-  "pdf_sha256": "ad080b4b6876f29dba0f8d6f8b51ea39ec5c95c58d7b1a7a2760feba645d13f0",
+  "updated": "21 Dec 2026, 08:37 UTC",
+  "pdf_sha256": "75be12625fdae2bc3dc32a478efd8ed799d5c4c715635ee5a8672fd0fa813b59",
   "fo_count": 20,
   "jets": 22,
   "ready": [
