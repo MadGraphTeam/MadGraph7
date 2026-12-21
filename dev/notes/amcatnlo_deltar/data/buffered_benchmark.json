@@ -590,7 +590,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "52e682608db63d232c",
+  "revision": "0832bddadafd7812e4",
   "merged": {
     "rows": [
       [
@@ -773,6 +773,12 @@
       "a+b",
       "0.7467 ± 0.0028",
       "0.6562 to 0.8274"
+    ],
+    [
+      "W⁺ W⁻ bb̄",
+      "y+d",
+      "583.47 ± 40.12",
+      "536.85 to 610.88"
     ]
   ],
   "concentration": [
@@ -919,7 +925,27 @@
       "211",
       "486",
       "21"
+    ],
+    [
+      "W⁺ W⁻ bb̄",
+      "2384",
+      "591",
+      "31",
+      "505",
+      "9"
     ]
+  ],
+  "fo_dominant": [
+    {
+      "label": "W⁺ j j",
+      "share": "51.09",
+      "lower": "113.95"
+    },
+    {
+      "label": "W⁺ W⁻ bb̄",
+      "share": "87.67",
+      "lower": "37.56"
+    }
   ],
   "fo_proofs": {
     "bb": {
@@ -1098,6 +1124,22 @@
         "guarded_driver_sha256": "5987cec756fcdbcae563c069594bad8d89a3bcc6c5d7c3eb141efbacab130bf9"
       }
     },
+    "wwbb": {
+      "aggregate": "1702c967f01eb86a325328e65d570401d7d803e103b079de881be27c83a6bd51",
+      "correction": {
+        "schema": "fo-guarded-1",
+        "fix_commit": "0dab4e71217ca5755647e371ba9f7dd90c29d5d4",
+        "certificate_sha256": "224e0a820568ae19bf84f7a419835817efbc6f4d6ce8611df64592eb3f239381",
+        "kinematic_sha256": "68d5b2acdff8618c97ecfc4fda5095c2109ad8d1a07073ad732419cadad7da99",
+        "independent": {
+          "analysis": "5ee0304696cbf3f19228b5e13fe4df548d21fbf4af283c0bf644d83b84b96d2a",
+          "scales": "fc31f9155c182f53b53763bd9cebce52781f07e69ae98027c18c57e16f88d405"
+        },
+        "corrected_mint_sha256": "95f902c57262c8d214a989a45f01f0c63fe97217150bf77574002d044d39653a",
+        "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60",
+        "guarded_driver_sha256": "5987cec756fcdbcae563c069594bad8d89a3bcc6c5d7c3eb141efbacab130bf9"
+      }
+    },
     "wwj": {
       "aggregate": "07eaad5a0758ffc947462cfdb026d05c703280c891561d061de48be6861488d7",
       "correction": {
@@ -1211,10 +1253,10 @@
       }
     }
   },
-  "manifest": "840016115710a5ee627741d33df52c19aa7ed78e38d4c04421853302bd17f343",
-  "updated": "21 Dec 2026, 02:43 UTC",
-  "pdf_sha256": "479389776349209eb7589e6ee99e59c0c78c4c70dd560dfac2ec9834540ab38b",
-  "fo_count": 18,
+  "manifest": "6898dbc04fcb3468a7216dadb2ec615ee136ea14d1a179f2b6beb1c8fbca76e1",
+  "updated": "21 Dec 2026, 02:57 UTC",
+  "pdf_sha256": "741ad19ca852f6acbee689ce0077c49f49b0e0118986fe0812c4620f47e88686",
+  "fo_count": 19,
   "jets": 19,
   "ready": [
     [

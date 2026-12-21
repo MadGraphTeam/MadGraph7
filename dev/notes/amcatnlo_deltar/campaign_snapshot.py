@@ -103,6 +103,7 @@ def guarded_rate(root,files,key,entry,f):
                     independent=c['independent'],**PINS)
     check(entry['correction']==f['correction']==correction,key+' published correction')
     extra_yd = {
+        'wwbb': '224e0a820568ae19bf84f7a419835817efbc6f4d6ce8611df64592eb3f239381',
         'hj': '21822e4f7f72f0ae161204ebde78c5373785efcc6e38648fb4784c0dd3139dd1',
     }
     if key in extra_yd:
@@ -322,6 +323,7 @@ def precision(root,folder,meta):
 def guarded_fo(root,folder,meta,receipt):
     m,pin=guarded_manifest(root)
     active=m['processes']
+    dominant=[]
     flags=[]
     check(meta['fo_ready']==len(active) and
           receipt['sources']['fo']=={k:x['aggregate'] for k,x in active.items()},'FO cache')
@@ -332,6 +334,15 @@ def guarded_fo(root,folder,meta,receipt):
             cols=guarded_rate(root,m['files'],k,active[k],p['fo'])
             rows.append([p['label'],*cols])
             flags.append([p['label'],*concentration(root,folder,m['files'],k)])
+            fid,=[r for r in table(folder/'tables'/(k+'-fo-concentration.csv')) if r['id']=='fiducial']
+            share=float(fid['largest_square_share_lower_pct'])
+            check(math.isclose(float(fid['integral_pb']),p['fo']['fiducial_pb']) and
+                  (share>=50)==(fid['dominant']=='True') and 0<=share<=100.00000001,
+                  k+' fiducial concentration')
+            if share>=50:
+                check(math.isclose(share,p['fo_leverage']['fiducial']),k+' fiducial warning')
+                dominant.append(dict(label=p['label'],share=f"{math.floor(share*100)/100:.2f}",
+                                     lower=f"{math.floor(float(fid['largest_abs_lower_pb'])*100)/100:,.2f}"))
         else:
             check(p['fo'] is None and 'fo' not in p['drawn'] and 'withheld' in p['pending'].get('fo','').lower()
                   and not (p.get('fo_metadata') or {}).get('aggregate_sha256'),k+' withheld FO entry')
@@ -342,7 +353,7 @@ def guarded_fo(root,folder,meta,receipt):
             if path.exists() and (k in JETS or suffix=='display'):
                 check(any(r.get('method')=='fo' for r in table(path))==(k in active),k+' FO table')
     check(len(rows)==len(active),'Unknown FO process')
-    return pin,rows,flags,{k:dict(aggregate=v['aggregate'],correction=v['correction']) for k,v in active.items()}
+    return pin,rows,flags,dominant,{k:dict(aggregate=v['aggregate'],correction=v['correction']) for k,v in active.items()}
 
 
 def migration_ledger(folder,wp):
@@ -481,7 +492,7 @@ def snapshot(folder,fo_checks,cache):
     rev,meta=release(folder)
     receipt=json.loads((cache/(rev+'.json')).read_bytes())
     check(receipt['release']==rev,'Wrong release receipt')
-    pin,fo_rows,flags,fo_proofs=guarded_fo(fo_checks,folder,meta,receipt)
+    pin,fo_rows,flags,dominant,fo_proofs=guarded_fo(fo_checks,folder,meta,receipt)
     processes=meta['processes']
     check(set(processes)==OTHER|set(JETS),'Process set')
     for k in OTHER:
@@ -554,7 +565,7 @@ def snapshot(folder,fo_checks,cache):
     tech,plan=technical(fo_checks,folder,meta)
     comparisons=precision(fo_checks,folder,meta)
     return dict(technical=tech,control_plan=plan,precision=comparisons,ledger=migration_ledger(folder,wp),internal=internal,filters=filters,revision=rev,merged=merged_results(folder,meta),
-                fo_state=POLICY,fo_rows=fo_rows,concentration=flags,fo_proofs=fo_proofs,manifest=pin,updated=datetime.fromtimestamp(meta['updated'],timezone.utc).strftime('%d %b %Y, %H:%M UTC'),
+                fo_state=POLICY,fo_rows=fo_rows,concentration=flags,fo_dominant=dominant,fo_proofs=fo_proofs,manifest=pin,updated=datetime.fromtimestamp(meta['updated'],timezone.utc).strftime('%d %b %Y, %H:%M UTC'),
                 pdf_sha256=meta['pdf_hash'],fo_count=len(fo_rows),jets=jet_count,ready=ready,details=details,
                 bins=bins,migration=migration,events=pretty(mc['all_events']),negative=pretty(mc['all_neg']),
                 selected=pretty(mc['selected']),selected_neg=pretty(mc['selected_neg']),cpu=pretty(mc['cpu_s']),

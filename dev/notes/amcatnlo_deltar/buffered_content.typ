@@ -278,6 +278,15 @@ Each pair has two distinct seeds, compiled source hashes and independent analysi
   #tab(("Process","Replicas","Fiducial rate [pb]","Scale range [pb]"),
      d.fo_rows.slice(9),(1fr,.8fr,1.72fr,1.93fr))
   #small[These entries use the same equal-weight estimator and seven scale choices as the preceding table. A process with two required light Born jets must pass the second-jet threshold.]
+
+  #let warnings = d.at("fo_dominant",default:())
+  #if warnings.len()>0 [
+    #sub[Rare contributions to fiducial rates]
+    #for rec in warnings [
+      #small[*#rec.label.* A single integration point contributes at least #rec.lower pb in absolute value and at least #rec.share% of the sum of squared point weights.] #linebreak()
+    ]
+    #small[These points are retained. The statistical errors and the differences in units of these errors are sensitive to rare contributions.]
+  ]
 ]
 
 #let groups = d.concentration.chunks(12)
