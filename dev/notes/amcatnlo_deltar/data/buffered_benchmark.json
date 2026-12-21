@@ -173,6 +173,35 @@
       "planned": 180,
       "flagged": 0,
       "source": "5edd6982fe87675ba21c93744222682ae04dc6d29b512eeb7cd1acfe2f47c303"
+    },
+    {
+      "label": "Z j j",
+      "comparison": "R 0.4 vs 0.7",
+      "rows": [
+        [
+          "≥20",
+          "−1,249 ± 1,052",
+          "−21.91",
+          "[−81.36, 37.73]",
+          "75.08",
+          "inconclusive"
+        ],
+        [
+          "20–25",
+          "−1,555 ± 967",
+          "−86.44",
+          "[−260.24, 87.55]",
+          "218.70",
+          "inconclusive"
+        ]
+      ],
+      "tag": "r04",
+      "rank": 2,
+      "primary": "y+d",
+      "control": "x",
+      "planned": 40,
+      "flagged": 0,
+      "source": "490b6208172773c62de3eebb73b5c70c04c8cbc828e306938caf9aa650dab143"
     }
   ],
   "control_plan": [
@@ -224,7 +253,7 @@
     [
       "Z j j",
       "R 0.4 vs 0.7",
-      "pending"
+      "released"
     ],
     [
       "H j j",
@@ -590,7 +619,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "a61dbcea31e31c4d1c",
+  "revision": "cd23b332961de8a7e1",
   "merged": {
     "rows": [
       [
@@ -1335,9 +1364,9 @@
       }
     }
   },
-  "manifest": "33c910013b6b2409d2265c86f32d282aff9b98db795f2e069413cf48ea11d8a9",
-  "updated": "21 Dec 2026, 09:01 UTC",
-  "pdf_sha256": "10407b3e1fe1def1ea7a9015f57cd4c11a2f79c8c10694946eefcb4d7231ffb1",
+  "manifest": "f48143a3c908100b835ee85e000b617e2f22911a40f2825f417d52c4e680c522",
+  "updated": "21 Dec 2026, 09:36 UTC",
+  "pdf_sha256": "30b20b9bd2c89e308abbabc09542f199345968b6395993e16eccab97bac684a1",
   "fo_count": 21,
   "jets": 22,
   "ready": [
@@ -1596,8 +1625,15 @@
         ]
       ],
       "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
-      "coverage": "4 of 18 planned full-event comparisons are available. Missing comparisons remain untested.",
+      "coverage": "5 of 18 planned full-event comparisons are available. Missing comparisons remain untested.",
       "tests": [
+        [
+          "conventional",
+          "2",
+          "0",
+          "0",
+          "2"
+        ],
         [
           "internal",
           "2",
