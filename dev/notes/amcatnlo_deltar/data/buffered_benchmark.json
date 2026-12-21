@@ -697,7 +697,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "fcbd8a4eb0aabea5d6",
+  "revision": "4016eeb9f9c00395ae",
   "merged": {
     "rows": [
       [
@@ -1443,10 +1443,10 @@
     }
   },
   "manifest": "f48143a3c908100b835ee85e000b617e2f22911a40f2825f417d52c4e680c522",
-  "updated": "21 Dec 2026, 16:24 UTC",
-  "pdf_sha256": "b7d75be35b4b0dc55ca8ab2242018617589fddc6d0831860975bf008c0229a60",
+  "updated": "21 Dec 2026, 16:48 UTC",
+  "pdf_sha256": "36b29d4e600ca0efa7d6c165197a2988d0be27de203856e83a4c4169834d51f3",
   "fo_count": 21,
-  "jets": 38,
+  "jets": 40,
   "ready": [
     [
       "W⁺ j",
@@ -1474,7 +1474,7 @@
       "yes",
       "yes",
       "—",
-      "—",
+      "yes",
       "yes",
       "yes"
     ],
@@ -1483,7 +1483,7 @@
       "—",
       "—",
       "—",
-      "—",
+      "yes",
       "—",
       "yes",
       "yes"
@@ -1771,6 +1771,14 @@
           "2.099"
         ],
         [
+          "Δr folded",
+          "5",
+          "21.95 ± 0.24",
+          "26.540",
+          "4.371",
+          "7.196"
+        ],
+        [
           "Δr best",
           "5",
           "21.16 ± 0.20",
@@ -1787,7 +1795,7 @@
           "5.554"
         ]
       ],
-      "diagnosis": "Lowering the earlier generation threshold recovered a statistically resolved deficit in the 20–25 GeV bin in 4 of 4 prescriptions tested so far. Residual dependence must be checked at lower generator thresholds.",
+      "diagnosis": "Lowering the earlier generation threshold recovered a statistically resolved deficit in the 20–25 GeV bin in 5 of 5 prescriptions tested so far. Residual dependence must be checked at lower generator thresholds.",
       "coverage": "2 of 4 planned full-event comparisons are available. Missing comparisons remain untested.",
       "tests": [
         [
@@ -1811,6 +1819,14 @@
       "label": "tt̄ j",
       "rates": [
         [
+          "Δr",
+          "5",
+          "599 ± 17",
+          "39.300",
+          "19.719",
+          "108.215"
+        ],
+        [
           "Δr best",
           "5",
           "548.4 ± 9.0",
@@ -1827,7 +1843,7 @@
           "61.756"
         ]
       ],
-      "diagnosis": "The first within-method check (Δr best) finds an earlier deficit in the 20–25 GeV bin. More controls are needed to quantify residual sensitivity.",
+      "diagnosis": "Lowering the earlier generation threshold recovered a statistically resolved deficit in the 20–25 GeV bin in 2 of 2 prescriptions tested so far. Residual dependence must be checked at lower generator thresholds.",
       "coverage": "1 of 4 planned full-event comparisons are available. Missing comparisons remain untested.",
       "tests": [
         [
