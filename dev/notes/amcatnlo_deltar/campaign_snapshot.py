@@ -92,54 +92,88 @@ def guarded_rate(root,files,key,entry,f):
     c=read(cert)
     expected=dict(status='PASS',process=key,aggregate_sha256=target,combine_sha256=entry['combination'],
                   **{k:v for k,v in PINS.items() if k!='fix_commit'})
-    match(c,dict(expected,schema=POLICY,fix_commit=PINS['fix_commit']))
-    evidence={}
-    for name,schema in [('analysis','fo-observer-monitor-1'),('scales','fo-scale-verification-1')]:
-        path='certificates/'+name+'/'+key+'.json'
-        check(files[path]==c['independent'][name],key+' independent '+name)
-        evidence[name]=read(path)
-        match(evidence[name],dict(expected,schema=schema))
-    correction=dict(schema=POLICY,certificate_sha256=files[cert],kinematic_sha256=files[side],
-                    independent=c['independent'],**PINS)
-    check(entry['correction']==f['correction']==correction,key+' published correction')
-    extra_yd = {
-        'zjj': 'e278a51eee5da4286d9b3f9ae01f57e3ab35f5105ea0f4fc9c19b806dabf649f',
-        'hjj': '5a952b758afd04931a3c6a8630d10dbcfbb1e5bfd61a14db3a154df8c68a61bb',
-        'wwbb': '224e0a820568ae19bf84f7a419835817efbc6f4d6ce8611df64592eb3f239381',
-        'hj': '21822e4f7f72f0ae161204ebde78c5373785efcc6e38648fb4784c0dd3139dd1',
-    }
-    if key in extra_yd:
-        check(files[cert] == extra_yd[key], key+' precision certificate')
-    arms=['y','d'] if key in ('wpj','wpjj','ttj','wwj') or key in extra_yd else ['a','b']
-    match(evidence['analysis'],dict(issues=[],kinematic_sha256=files[side]))
-    match(evidence['scales'],dict(fix_commit=PINS['fix_commit'],inputs=entry['replicas']))
-    check(entry['arms']==arms and entry['promoted']==(arms==['y','d']) and
-          len(set(entry['seeds']))==2 and len(entry['seeds'])==2 and
-          sorted(x['arm'] for x in c['arms'])==sorted(arms)==sorted(x['tag'] for x in entry['sampling']),
-          key+' replica pair')
-    if entry['promoted']:
-        match(read(folder+'promotion.json'),dict(central=target,primary=arms,coefficients=[.5,.5]))
-    pair=[]
-    for arm,seed in zip(arms,entry['seeds']):
-        prefix=arm+'/'+key+'/'
-        member=next(x for x in c['arms'] if x['arm']==arm)
-        for n in ('aggregate','parent','source','compiled','plan','step0','step1','fo-observer'):
-            check(member[n.replace('-','_')+'_sha256']==files[prefix+n+'.json'],key+' '+n)
-        check(proof[arm]==entry['replicas'][arm]==member['aggregate_sha256'],key+' replica digest')
-        match(read(prefix+'parent.json'),dict(arm=key+'_'+arm,**PINS))
-        match(read(prefix+'source.json'),{k:v for k,v in PINS.items() if k.endswith('commit')})
-        card=read(prefix+'compiled.json')
-        match(card,dict(key=key,fixed_order=True,matching=False,shower=False))
-        match(card['plan'],dict(seed=seed,ptj=entry['ptj']))
-        match(card['inputs'],{'SubProcesses/driver_mintFO.f':PINS['guarded_driver_sha256'],
-                              'SubProcesses/mint_module.f90':PINS['corrected_mint_sha256']})
-        match(next(x for x in entry['sampling'] if x['tag']==arm),
-              dict(process=key,aggregate_sha=target,compiled_sha=member['compiled_sha256'],
-                   mint_source_sha=PINS['corrected_mint_sha256'],affected='False',warning=''))
-        match(evidence['analysis']['arms'][arm],dict(aggregate_sha256=member['aggregate_sha256'],
-              compiled_sha256=member['compiled_sha256'],parent_sha256=member['parent_sha256'],
-              observer_sha256=member['fo_observer_sha256']))
-        pair.append(read(prefix+'aggregate.json'))
+    if key=='wpjj' and entry.get('enriched'):
+        pin='d2cdc94f9f7505d695c04fd17eaf41411e7a966852cfa7aee14c33074f9467f6'
+        reg='fdbd3ce0db5a03896a704c5c1205fc703761c98265b5433b266568a60f881967'
+        match(c,dict(expected,schema='fo-enriched-1',registration_sha256=reg,fix_commit=PINS['fix_commit'],
+                     balance_sha256=files[folder+'balance.json']))
+        check(files[cert]==pin==entry['enriched'] and entry['correction']==f['correction'],key+' certificate')
+        match(entry['correction'],dict(schema=c['schema'],certificate_sha256=pin,registration_sha256=reg,
+               kinematic_sha256=files[side],independent=c['independent'],**PINS))
+        tags=[u+v for u in 'no' for v in 'abcdefgh']
+        check(entry['arms']==tags and sorted(entry['replicas'])==tags and len(set(entry['seeds']))==16 and
+              sorted(x['arm']for x in c['arms'])==tags and sorted(x['tag']for x in entry['sampling'])==tags,
+              key+' physical streams')
+        for label,schema in [('analysis','fo-balanced-monitor-1'),('scales','fo-scale-enriched-1')]:
+            zname='certificates/'+label+'/'+key+'.json'
+            check(c['independent'][label]==files[zname],key+' '+label)
+            cert2=read(zname)
+            match(cert2,dict(expected,schema=schema,registration_sha256=reg,balance_sha256=c['balance_sha256'],
+                             block_hashes=c['block_hashes']))
+            if label=='scales':match(cert2,dict(inputs=entry['replicas'],fix_commit=PINS['fix_commit']))
+            else:match(cert2,dict(issues=[],kinematic_sha256=files[side]))
+        for member in c['arms']:
+            tag=member['arm']
+            check(member['aggregate_sha256']==entry['replicas'][tag],key+' stream receipt')
+            for x in ('aggregate','parent','source','compiled','plan','step0','step1','fo-observer','selection'):
+                check(member[x.replace('-','_')+'_sha256']==files[tag+'/wpjj/'+x+'.json'],key+' '+x)
+        arms=['n','o'];pair=[]
+        for block in arms:
+            loc=block+'/wpjj/'
+            h=c['block_hashes'][block]
+            for x in ('aggregate','combine','balance'):
+                check(h[x+'_sha256']==files[loc+x+'.json'],key+' '+block+' '+x)
+            check(proof[block]==h['aggregate_sha256'],key+' block proof')
+            pair.append(read(loc+'aggregate.json'))
+    else:
+        match(c,dict(expected,schema=POLICY,fix_commit=PINS['fix_commit']))
+        evidence={}
+        for name,schema in [('analysis','fo-observer-monitor-1'),('scales','fo-scale-verification-1')]:
+            path='certificates/'+name+'/'+key+'.json'
+            check(files[path]==c['independent'][name],key+' independent '+name)
+            evidence[name]=read(path)
+            match(evidence[name],dict(expected,schema=schema))
+        correction=dict(schema=POLICY,certificate_sha256=files[cert],kinematic_sha256=files[side],
+                        independent=c['independent'],**PINS)
+        check(entry['correction']==f['correction']==correction,key+' published correction')
+        extra_yd = {
+            'zjj': 'e278a51eee5da4286d9b3f9ae01f57e3ab35f5105ea0f4fc9c19b806dabf649f',
+            'hjj': '5a952b758afd04931a3c6a8630d10dbcfbb1e5bfd61a14db3a154df8c68a61bb',
+            'wwbb': '224e0a820568ae19bf84f7a419835817efbc6f4d6ce8611df64592eb3f239381',
+            'hj': '21822e4f7f72f0ae161204ebde78c5373785efcc6e38648fb4784c0dd3139dd1',
+        }
+        if key in extra_yd:
+            check(files[cert] == extra_yd[key], key+' precision certificate')
+        arms=['y','d'] if key in ('wpj','wpjj','ttj','wwj') or key in extra_yd else ['a','b']
+        match(evidence['analysis'],dict(issues=[],kinematic_sha256=files[side]))
+        match(evidence['scales'],dict(fix_commit=PINS['fix_commit'],inputs=entry['replicas']))
+        check(entry['arms']==arms and entry['promoted']==(arms==['y','d']) and
+              len(set(entry['seeds']))==2 and len(entry['seeds'])==2 and
+              sorted(x['arm'] for x in c['arms'])==sorted(arms)==sorted(x['tag'] for x in entry['sampling']),
+              key+' replica pair')
+        if entry['promoted']:
+            match(read(folder+'promotion.json'),dict(central=target,primary=arms,coefficients=[.5,.5]))
+        pair=[]
+        for arm,seed in zip(arms,entry['seeds']):
+            prefix=arm+'/'+key+'/'
+            member=next(x for x in c['arms'] if x['arm']==arm)
+            for n in ('aggregate','parent','source','compiled','plan','step0','step1','fo-observer'):
+                check(member[n.replace('-','_')+'_sha256']==files[prefix+n+'.json'],key+' '+n)
+            check(proof[arm]==entry['replicas'][arm]==member['aggregate_sha256'],key+' replica digest')
+            match(read(prefix+'parent.json'),dict(arm=key+'_'+arm,**PINS))
+            match(read(prefix+'source.json'),{k:v for k,v in PINS.items() if k.endswith('commit')})
+            card=read(prefix+'compiled.json')
+            match(card,dict(key=key,fixed_order=True,matching=False,shower=False))
+            match(card['plan'],dict(seed=seed,ptj=entry['ptj']))
+            match(card['inputs'],{'SubProcesses/driver_mintFO.f':PINS['guarded_driver_sha256'],
+                                  'SubProcesses/mint_module.f90':PINS['corrected_mint_sha256']})
+            match(next(x for x in entry['sampling'] if x['tag']==arm),
+                  dict(process=key,aggregate_sha=target,compiled_sha=member['compiled_sha256'],
+                       mint_source_sha=PINS['corrected_mint_sha256'],affected='False',warning=''))
+            match(evidence['analysis']['arms'][arm],dict(aggregate_sha256=member['aggregate_sha256'],
+                  compiled_sha256=member['compiled_sha256'],parent_sha256=member['parent_sha256'],
+                  observer_sha256=member['fo_observer_sha256']))
+            pair.append(read(prefix+'aggregate.json'))
     check(aggregate['process']==key and len(aggregate['weights'])==10 and aggregate['seven']==[0,2,3,4,5,7,9],
           key+' scale weights')
     def close(a,b):return math.isclose(a,b,rel_tol=1.e-9,abs_tol=1.e-11)
@@ -244,6 +278,9 @@ def technical(root,folder,meta):
             for name,field,schema in [('receipt','driver','fo-guarded-control-1'),
                                       ('analysis','analysis','fo-control-monitor-1'),
                                       ('scales','scales','fo-scale-control-1')]:
+                if k=='wpjj' and entry.get('enriched'):
+                    schema={'receipt':'fo-enriched-control-1','analysis':'fo-balanced-control-monitor-1',
+                            'scales':'fo-scale-control-enriched-1'}[name]
                 blob=(base/(name+'.json')).read_bytes()
                 doc1=json.loads(blob)
                 check(sha256(blob).hexdigest()==item[field+'_sha256'] and doc1['process']==k and
@@ -332,7 +369,13 @@ def guarded_fo(root,folder,meta,receipt):
     rows=[]
     for k,p in meta['processes'].items():
         if k in active:
-            check(bool(p['fo']) and all(p['fo'].get(n)==v for n,v in p['fo_metadata'].items()),k+' FO metadata')
+            expected=dict(p['fo_metadata'])
+            if k=='wpjj' and active[k].get('enriched'):
+                note,*tail=p['fo']['caveats']
+                check(sha256(note.encode()).hexdigest()=='81a8f990a96d3f60fada92529e754f3b8ac022cb2cde1cc0c095702bb0150006'
+                      and tail==expected['caveats'],'Wjj estimator description')
+                expected['caveats']=[note,*tail]
+            check(bool(p['fo']) and all(p['fo'].get(n)==v for n,v in expected.items()),k+' FO metadata')
             cols=guarded_rate(root,m['files'],k,active[k],p['fo'])
             rows.append([p['label'],*cols])
             flags.append([p['label'],*concentration(root,folder,m['files'],k)])

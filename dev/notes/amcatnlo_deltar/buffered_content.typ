@@ -267,7 +267,7 @@ Sum the signed contributions on their respective kinematics at each common integ
 For independent estimates $X_a$ and $X_b$ of equal weight, use $(X_a+X_b)/2$ with covariance $(C_a+C_b)/4$. The same pairing applies to the central value and each scale choice. Recompute the envelope from the combined choices. Neither inverse-error weighting nor averaging the endpoints gives this construction.
 
 #sub[Checks before inclusion]
-Each pair has two distinct seeds, compiled source hashes and independent analysis and scale checks. The stored central slot and nine reweightings are checked against the combined record. The report uses only processes admitted by the matching release manifest.
+Each estimate has distinct seeds, compiled source hashes and independent analysis and scale checks. The W⁺jj pair n and o consists of two independent blocks. In each block we average eight integrations for each of four channel groups with rare large weights. We use a single integration for each of the other 29 groups and add all 33 contributions. The stored central slot and nine reweightings are checked against the combined record. The report uses only processes admitted by the matching release manifest.
 
 #small[The fixed-order manifest begins with #raw(d.manifest.slice(0,16))… (SHA-256). The companion JSON includes the certificate and aggregate digests for each admitted process.]
 
@@ -318,7 +318,7 @@ $ A + I (V_h - A) / p. $
 At the probability floor $p=0.005$ a selected residual receives a factor of 200. Its conditional mean is unchanged under unbiased sampling. Its second moment can be large. An earlier replay found such a contribution in the 20–25 GeV second-jet bin. That observation motivated further tests and does not supply a current rate.
 
 #sub[Independent check of the Born contribution]
-A different tail test follows the gluon–up and up–gluon initial states. Compare the two high-statistics integrations with an independent integration of the same Born coefficient on physical phase space. The specified intervals for the second jet are 25–30 GeV and 35–40 GeV.
+A different tail test follows the gluon–up and up–gluon initial states. In a separate diagnostic, compare two high-statistics integrations with an independent integration of the same Born coefficient on physical phase space. The specified intervals for the second jet are 25–30 GeV and 35–40 GeV.
 
 For an integration point with weight $w$ before division by the number $N$ of calls, define $Z=bb(E)[w mid "chart", Phi]/N$. The conditional average removes the auxiliary endpoint variables only. Classify points by $abs(Z)>10$ pb per iteration. Estimate their contribution with the original signed weights, keeping all points in the primary estimate.
 

@@ -175,6 +175,64 @@
       "source": "5edd6982fe87675ba21c93744222682ae04dc6d29b512eeb7cd1acfe2f47c303"
     },
     {
+      "label": "W⁺ j j",
+      "comparison": "4 vs 5 GeV",
+      "rows": [
+        [
+          "≥20",
+          "182 ± 139",
+          "1.90",
+          "[−3.25, 7.19]",
+          "6.41",
+          "inconclusive"
+        ],
+        [
+          "20–25",
+          "217 ± 138",
+          "7.12",
+          "[−8.99, 24.22]",
+          "20.17",
+          "inconclusive"
+        ]
+      ],
+      "tag": "g4",
+      "rank": 2,
+      "primary": "na+nb+nc+nd+ne+nf+ng+nh+oa+ob+oc+od+oe+of+og+oh",
+      "control": "z",
+      "planned": 160,
+      "flagged": 0,
+      "source": "69e67ab9d70172777eca022ee6913d3ed2e5f032a2da88b317994402065f0d78"
+    },
+    {
+      "label": "W⁺ j j",
+      "comparison": "R 0.4 vs 0.7",
+      "rows": [
+        [
+          "≥20",
+          "2,076 ± 2,710",
+          "21.57",
+          "[−69.27, 112.56]",
+          "114.57",
+          "inconclusive"
+        ],
+        [
+          "20–25",
+          "−752 ± 594",
+          "−24.72",
+          "[−87.45, 38.58]",
+          "79.46",
+          "inconclusive"
+        ]
+      ],
+      "tag": "r04",
+      "rank": 2,
+      "primary": "na+nb+nc+nd+ne+nf+ng+nh+oa+ob+oc+od+oe+of+og+oh",
+      "control": "x",
+      "planned": 40,
+      "flagged": 0,
+      "source": "3c78a79ed7c33c3ccb0ed4b61ad85f855e237b34e360310cefea23fd0a6a99fc"
+    },
+    {
       "label": "Z j j",
       "comparison": "R 0.4 vs 0.7",
       "rows": [
@@ -238,12 +296,12 @@
     [
       "W⁺ j j",
       "4 vs 5 GeV",
-      "pending"
+      "released"
     ],
     [
       "W⁺ j j",
       "R 0.4 vs 0.7",
-      "pending"
+      "released"
     ],
     [
       "Z j j",
@@ -723,7 +781,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "3e749cfa735c8cebee",
+  "revision": "7304b3f5a773e4a54a",
   "merged": {
     "rows": [
       [
@@ -907,9 +965,9 @@
     ],
     [
       "W⁺ j j",
-      "y+d",
-      "9,461.37 ± 159.42",
-      "8,907.95 to 9,627.65"
+      "n+o",
+      "9,623.01 ± 71.81",
+      "9,032.72 to 9,843.08"
     ],
     [
       "H j j",
@@ -1064,10 +1122,10 @@
     [
       "W⁺ j j",
       "2513",
-      "779",
-      "47",
-      "344",
-      "48"
+      "711",
+      "29",
+      "230",
+      "46"
     ],
     [
       "H j j",
@@ -1120,17 +1178,33 @@
   ],
   "fo_dominant": [
     {
-      "label": "W⁺ j j",
-      "share": "51.09",
-      "lower": "113.95"
-    },
-    {
       "label": "W⁺ W⁻ bb̄",
       "share": "87.67",
       "lower": "37.56"
     }
   ],
   "fo_proofs": {
+    "wpjj": {
+      "aggregate": "bb42e3e057779e5e881815c87df82efd71b3bb7eb52c52239b0a7801cbb6637b",
+      "correction": {
+        "schema": "fo-enriched-1",
+        "certificate_sha256": "d2cdc94f9f7505d695c04fd17eaf41411e7a966852cfa7aee14c33074f9467f6",
+        "registration_sha256": "fdbd3ce0db5a03896a704c5c1205fc703761c98265b5433b266568a60f881967",
+        "protocol_sha256": "7a3342caf6424cf6b58db082aef899199f59cdf687012ed35a6b96fdd05f2b9d",
+        "kinematic_sha256": "33d5610992e7f9a09b20b6b577706dc7bb3f3f49727ea9d84d8b572639dca218",
+        "independent": {
+          "analysis": "4796b03f77b729f06b724c2cfa82454783fa2d96ffc5157c76aeb3c8c228cdda",
+          "scales": "c129c8ed96ff80ff83176cef95751d3a1c60d3071fbc77df1d3a03bf8da39127"
+        },
+        "blocks": 2,
+        "physical_tags": 16,
+        "workers": 122,
+        "corrected_mint_sha256": "95f902c57262c8d214a989a45f01f0c63fe97217150bf77574002d044d39653a",
+        "guarded_driver_sha256": "5987cec756fcdbcae563c069594bad8d89a3bcc6c5d7c3eb141efbacab130bf9",
+        "fix_commit": "0dab4e71217ca5755647e371ba9f7dd90c29d5d4",
+        "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60"
+      }
+    },
     "bb": {
       "aggregate": "54f0e70cb42626853c502cb1b1f81bf9e1776150873405e31a7baa419fcdf9d5",
       "correction": {
@@ -1285,22 +1359,6 @@
         "independent": {
           "analysis": "71f740e95e8652bdda98db823f85b005a0ccce9efdb0a1dd8179e885671863b4",
           "scales": "649ab24293eb96fa4db5ea45f6ec73b0a3abeb38d8083d826596aa4f0b73f467"
-        },
-        "corrected_mint_sha256": "95f902c57262c8d214a989a45f01f0c63fe97217150bf77574002d044d39653a",
-        "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60",
-        "guarded_driver_sha256": "5987cec756fcdbcae563c069594bad8d89a3bcc6c5d7c3eb141efbacab130bf9"
-      }
-    },
-    "wpjj": {
-      "aggregate": "30fa376f7150a045cd6c6320703eed3b2ad0e08936c48f24113fa26c55282cb6",
-      "correction": {
-        "schema": "fo-guarded-1",
-        "fix_commit": "0dab4e71217ca5755647e371ba9f7dd90c29d5d4",
-        "certificate_sha256": "5128afa4ed7edba4322a157c4ffbddfb5e92623e3cb384a152d30fb9b745ad1c",
-        "kinematic_sha256": "2889c2d83d99f27cbcaf2d566382ba00b2be859abb1f9817d5ef962bf1fc7b10",
-        "independent": {
-          "analysis": "2ceb80846fab692de7f210b9bd16f23b0a28a60173eda2e4c71934f00fd4f93b",
-          "scales": "11a46a7849b0820aaaaa70d8a661f086a53bb8e4f5a4155fa6b0c484c9bdb4b6"
         },
         "corrected_mint_sha256": "95f902c57262c8d214a989a45f01f0c63fe97217150bf77574002d044d39653a",
         "driver_fix_commit": "816ddab0b87dd7510047e502d681c4a9c0e86b60",
@@ -1468,9 +1526,9 @@
       }
     }
   },
-  "manifest": "f48143a3c908100b835ee85e000b617e2f22911a40f2825f417d52c4e680c522",
-  "updated": "21 Dec 2026, 20:13 UTC",
-  "pdf_sha256": "d278d4f7b164cddea914804f381e3393a161e0ce18808149c02be5b1e8bfccef",
+  "manifest": "53be606bc57ce61c6a83ffe225d90f90f11ec9fa11882a50760723d64457bae6",
+  "updated": "21 Dec 2026, 21:16 UTC",
+  "pdf_sha256": "247501a9a23e7612c305ae5f832377d85caa00cedcbac1d4a909f32dc8960533",
   "fo_count": 21,
   "jets": 57,
   "ready": [
