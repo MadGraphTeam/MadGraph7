@@ -284,7 +284,8 @@ native_real_me_chooser.o: mc_decision_ledger.o mc_batch_trace.o
 real_me_chooser.o: mc_batch_trace.o
 virtual_approximation.o : weight_lines.o mint_module.o
 fks_singular.o genps_fks.o setscales.o cuts.o fastjet_wrapper.o \
-    cluster.o mc_native_runtime.o born_support.o: timing_variables.inc
+    cluster.o mc_native_runtime.o born_support.o driver_mintFO.o: \
+    timing_variables.inc
 BinothLHA_OLP.o: FKSParams.o
 BinothLHA.o: FKSParams.o
 reweight_xsec_events.o: weight_lines.o

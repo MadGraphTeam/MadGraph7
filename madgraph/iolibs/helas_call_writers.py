@@ -1633,13 +1633,36 @@ class FortranUFOHelasCallWriter(UFOHelasCallWriter):
         bit = (idx - 1) % 64
         return 'IF (IAND(%s(%d), ISHFT(1_8, %d)) .NE. 0) ' % (array, word, bit)
 
+    def _flavor_rows(self, obj):
+        """Bit mask of the active flavour rows for which the guard of obj
+        (see _flavor_mask_prefix) lets its call run."""
+        active = getattr(self, 'me_active_flavor_mask', None)
+        if active is None:
+            active = (1 << max(self.me_n_flavors, 0)) - 1
+        if not self._flavor_mask_prefix(obj, 'wf'):
+            return active
+        return obj['flavor_mask'] & active
+
+    def _flavor_rows_within(self, reader, writer):
+        """Whether reader runs only for rows where writer ran."""
+        if not self.use_flavor_mask or self.me_n_flavors <= 0:
+            return True
+        return not self._flavor_rows(reader) & ~self._flavor_rows(writer)
+
     def get_wavefunction_call(self, wavefunction, **opt):
         call = super(FortranUFOHelasCallWriter, self).get_wavefunction_call(
                                                             wavefunction, **opt)
         if not call:
             return call
         prefix = self._flavor_mask_prefix(wavefunction, 'wf')
-        return prefix + call if prefix else call
+        if not prefix:
+            return call
+        # An optimized loop wavefunction is two statements: the vertex call,
+        # which fills COEFS, and the update of its polynomial from COEFS.  The
+        # update takes the guard of its vertex: unguarded, it would run for
+        # every other row on the COEFS some other vertex left behind.
+        return '\n'.join(prefix + line if line.strip() else line
+                         for line in call.split('\n'))
 
     def get_amplitude_call(self, amplitude,**opts):
         """ We overwrite this function here because we must call
@@ -2216,6 +2239,158 @@ class FortranUFOHelasCallWriter(UFOHelasCallWriter):
 #===============================================================================
 # FortranUFOHelasCallWriterOptimized
 #===============================================================================
+class _NoMatch(object):
+    """A context equal to no other, itself included."""
+    __slots__ = ()
+
+    def __eq__(self, other):
+        return False
+
+    def __ne__(self, other):
+        return True
+
+    __hash__ = object.__hash__
+
+    def __repr__(self):
+        return 'UNKNOWN'
+
+
+class LoopWavefunctionState(object):
+    """What the coefficient batches have left in WL and LOOP_FLAVOR.
+
+    Both are COMMON arrays: a slot keeps its value until it is written again,
+    across loop diagrams and batch files.  For each slot this records the
+    context of its last write: ROW when the value depends on the evaluated
+    row only, (cut, seed) when it also depends on the flavour seed assigned
+    to LOOP_FLAVOR(cut), or UNKNOWN.  A seeded chain then redoes a loop
+    wavefunction only where its seed needs another value than the one left
+    in its slot, instead of from the cut in every loop diagram.
+
+    A loop wavefunction call is its LOOP_FLAVOR assignment, which reads the
+    LOOP_FLAVOR of its loop mother at most, then the vertex and update calls,
+    which read the WL of its loop mother and, through merged couplings, its
+    LOOP_FLAVOR.  Everything else they read (external and tree
+    wavefunctions, couplings, masses, PL) is fixed for a row.  A call reading
+    any other LOOP_FLAVOR slot, or not of that form, is UNKNOWN: always redone.
+
+    The flavour guard of a call is the same for every write of its slot (one
+    wavefunction object), and the guard of a reader lies within the guard of
+    its writer, so where a reader runs, the write it reads ran too.
+    """
+
+    ROW = 'row'
+    UNKNOWN = _NoMatch()
+    _slot = re.compile(r'\bLOOP_FLAVOR\((-?\d+)\)')
+    _setup = re.compile(r'LOOP_FLAVOR\((-?\d+)\)=(.*)$')
+
+    def __init__(self, call):
+        # call(lwf) is the plain call text of a loop wavefunction.
+        self._call = call
+        self._parsed = {}
+        self.seed = {}      # cut slot -> seed expression assigned last
+        self.flavor = {}    # LOOP_FLAVOR slot -> context of its last write
+        self.wl = {}        # WL slot -> context of its last write
+
+    def _parse(self, lwf):
+        """(setup line, setup reads the mother's LOOP_FLAVOR, vertex reads
+        it), or None for a call of another form."""
+        key = id(lwf)
+        if key not in self._parsed:
+            parsed = None
+            mother = lwf.get_loop_mother()
+            setup, unused, rest = self._call(lwf).partition('\n')
+            match = self._setup.match(setup)
+            if (mother is not None and match and
+                    int(match.group(1)) == lwf.get('number')):
+                allowed = set([mother.get('number')])
+                in_setup = set(int(slot) for slot in
+                               self._slot.findall(match.group(2)))
+                in_call = set(int(slot) for slot in self._slot.findall(rest))
+                if in_setup <= allowed and in_call <= allowed:
+                    parsed = (setup, bool(in_setup), bool(in_call))
+            self._parsed[key] = parsed
+        return self._parsed[key]
+
+    def _join(self, first, second):
+        if first == self.ROW:
+            return second
+        if second == self.ROW or first == second:
+            return first
+        return self.UNKNOWN
+
+    def _mother(self, lwf, seed=None):
+        """(LOOP_FLAVOR, WL) contexts of the loop mother of lwf as they
+        stand, or with LOOP_FLAVOR(cut)=seed when that mother is the cut."""
+        mother = lwf.get_loop_mother()
+        number = mother.get('number')
+        if not mother.get('mothers'):
+            if seed is None:
+                seed = self.seed.get(number)
+            flavor = self.UNKNOWN if seed is None else (number, seed)
+            return flavor, self.ROW
+        return (self.flavor.get(number, self.UNKNOWN),
+                self.wl.get(number, self.UNKNOWN))
+
+    def _contexts(self, lwf, mother):
+        """(LOOP_FLAVOR, WL) contexts a write of lwf leaves, given those of
+        its loop mother."""
+        parsed = self._parse(lwf)
+        if parsed is None:
+            return self.UNKNOWN, self.UNKNOWN
+        flavor, wl = mother
+        return ((flavor if parsed[1] else self.ROW),
+                self._join(wl, flavor if parsed[2] else self.ROW))
+
+    def record(self, lwf):
+        """Note a call of lwf emitted where the state stands now."""
+        number = lwf.get('number')
+        self.flavor[number], self.wl[number] = self._contexts(
+            lwf, self._mother(lwf))
+
+    def rebuild(self, cut, seed, chain, call):
+        """Lines leaving each wavefunction of chain, in order from the cut,
+        with the value it has when built from LOOP_FLAVOR(cut)=seed; call
+        gives the text of a full wavefunction call."""
+        first = chain[0].get_loop_mother() if chain else None
+        if first is None or first.get('number') != cut or first.get('mothers'):
+            # Not a chain hanging from that cut: rebuild it all.
+            lines = ['LOOP_FLAVOR(%d)=%s' % (cut, seed)]
+            self.seed[cut] = seed
+            for lwf in chain:
+                lines.append(call(lwf))
+                self.record(lwf)
+            return lines
+        plan, mother = [], None
+        for lwf in chain:
+            wanted = self._contexts(lwf, mother or self._mother(lwf, seed))
+            number = lwf.get('number')
+            plan.append((lwf, self.wl.get(number, self.UNKNOWN) != wanted[1],
+                         self.flavor.get(number, self.UNKNOWN) != wanted[0]))
+            mother = wanted
+        # Backwards: a stale LOOP_FLAVOR is reassigned only when what is
+        # emitted after it reads it.
+        emitted, read = [], False
+        for lwf, full, stale in reversed(plan):
+            parsed = self._parse(lwf)
+            setup = full or (stale and read)
+            emitted.append((lwf, full, setup))
+            read = parsed is None and full or parsed is not None and (
+                full and (parsed[1] or parsed[2]) or setup and parsed[1])
+        lines = []
+        if read and self.seed.get(cut) != seed:
+            lines.append('LOOP_FLAVOR(%d)=%s' % (cut, seed))
+            self.seed[cut] = seed
+        for lwf, full, setup in reversed(emitted):
+            if full:
+                lines.append(call(lwf))
+                self.record(lwf)
+            elif setup:
+                lines.append(self._parse(lwf)[0])
+                self.flavor[lwf.get('number')] = self._contexts(
+                    lwf, self._mother(lwf))[0]
+        return lines
+
+
 class FortranUFOHelasCallWriterOptimized(FortranUFOHelasCallWriter):
     """ Version of FortranUFOHelasCallWriter meeting the needs of the optimized
     output for loop processes """
@@ -2406,8 +2581,17 @@ class FortranUFOHelasCallWriterOptimized(FortranUFOHelasCallWriter):
         res = []
         sqso_max_lamp = [sqso[1][2] for sqso in squared_orders]     
 
+        # Every write of a loop wavefunction has the same text: build it once.
+        calls = {}
+        def plain_call(lwf):
+            key = id(lwf)
+            if key not in calls:
+                calls[key] = self.get_wavefunction_call(lwf)
+            return calls[key]
+
         # Validate all generated updater statements before redirecting any.
         # This leaves the generic cached wavefunction call functions untouched.
+        # The update of a guarded wavefunction carries the guard of its vertex.
         terminal_calls = {}
         if terminal_wavefunctions:
             for diagram in matrix_element.get_loop_diagrams():
@@ -2419,8 +2603,10 @@ class FortranUFOHelasCallWriterOptimized(FortranUFOHelasCallWriter):
                     expected = ('CALL %(proc_prefix)sUPDATE_WL_{loop_mother_rank}_{vertex_rank}'
                         '(WL(1,0,1,{loop_mother_number}),{lcut_size},COEFS,'
                         '{in_size},{out_size},WL(1,0,1,{out}))').format(**info)
-                    call = self.get_wavefunction_call(wf)
-                    if call.splitlines().count(expected) != 1:
+                    guard = self._flavor_mask_prefix(wf, 'wf')
+                    lines = [line[len(guard):] if guard and line.startswith(guard)
+                             else line for line in plain_call(wf).splitlines()]
+                    if lines.count(expected) != 1:
                         terminal_calls = {}
                         break
                     terminal_calls[number] = (expected, expected.replace(
@@ -2430,24 +2616,42 @@ class FortranUFOHelasCallWriterOptimized(FortranUFOHelasCallWriter):
                 break
             if set(terminal_calls) != set(terminal_wavefunctions):
                 terminal_calls = {}
+
+        def wavefunction_call(lwf):
+            call = plain_call(lwf)
+            if lwf.get('number') in terminal_calls:
+                before, after = terminal_calls[lwf.get('number')]
+                call = call.replace(before, after, 1)
+            return call
+
+        # WL and LOOP_FLAVOR outlive a loop diagram: a seeded rebuild redoes
+        # only what its seed changes in what earlier diagrams left behind.
+        state = LoopWavefunctionState(plain_call)
+        checked = set()
+        def check_rows(lwf):
+            """Guard of every reader within the guard of its writer."""
+            if id(lwf) in checked:
+                return
+            checked.add(id(lwf))
+            for mother in lwf.get('mothers'):
+                # The cut polynomial is set once, outside the batches.
+                if mother.get('is_loop') and not mother.get('mothers'):
+                    continue
+                if not self._flavor_rows_within(lwf, mother):
+                    raise MadGraph5Error(
+                        'Loop wavefunction %d is computed for flavour rows '
+                        'where its mother %d is not.' % (
+                            lwf.get('number'), mother.get('number')))
         i=0
         for ldiag in matrix_element.get_loop_diagrams():
             res.append("# Coefficient construction for loop diagram with ID %d"\
                        %ldiag.get('number'))
             flavor_guard = self._flavor_mask_prefix(ldiag, 'amp')
 
-            def wavefunction_call(lwf):
-                call = self.get_wavefunction_call(lwf)
-                if lwf.get('number') in terminal_calls:
-                    before, after = terminal_calls[lwf.get('number')]
-                    call = call.replace(before, after, 1)
-                return call
-
             # A shared polynomial prefix can belong to open lines closing on
             # different physical fermions.  An amplitude whose cut is a merged
-            # fermion therefore rebuilds its complete chain with its own cut
-            # flavour before use; changing the shared cut slot alone leaves
-            # stale prefixes.
+            # fermion therefore brings its complete chain to the values of
+            # its own cut flavour before use.
             seeded = []
             for lamp in ldiag.get_loop_amplitudes():
                 cut_seed = self._open_loop_flavor_seed(lamp, True)
@@ -2478,21 +2682,25 @@ class FortranUFOHelasCallWriterOptimized(FortranUFOHelasCallWriter):
             # different physical-flavour mask.  Only suppress the final
             # CREATE_LOOP_COEFS contribution for an invalid diagram.
             if not rebuild_only:
-                res.extend(call for _, call in own)
-            last_build = None
+                for lwf, call in own:
+                    check_rows(lwf)
+                    res.append(call)
+                    state.record(lwf)
             for lamp, cut_seed, chain in seeded:
                 if cut_seed is not None:
-                    cut = lamp.get_starting_loop_wavefunction()
-                    build = (cut.get('number'), cut_seed,
-                             tuple(lwf.get('number') for lwf in chain))
-                    # Amplitudes closing the same chain with the same cut
-                    # flavour share it; nothing in between changes WL.
-                    if build != last_build:
-                        res.append('LOOP_FLAVOR(%d)=%s' % build[:2])
-                        res.extend((wavefunction_call if rebuild_only else
-                                    self.get_wavefunction_call)(lwf)
-                                   for lwf in chain)
-                        last_build = build
+                    for lwf in chain:
+                        check_rows(lwf)
+                    res.extend(state.rebuild(
+                        lamp.get_starting_loop_wavefunction().get('number'),
+                        cut_seed, chain,
+                        wavefunction_call if rebuild_only else plain_call))
+                if not self._flavor_rows_within(
+                        ldiag, lamp.get_final_loop_wavefunction()):
+                    raise MadGraph5Error(
+                        'Loop diagram %d is closed for flavour rows where its '
+                        'loop wavefunction %d is not computed.' % (
+                            ldiag.get('number'),
+                            lamp.get_final_loop_wavefunction().get('number')))
                 # If the loop grouping is not desired, then make sure it is 
                 # turned off here. It is of course not to be included for 
                 # loop-induced processes

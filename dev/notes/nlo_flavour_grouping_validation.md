@@ -719,3 +719,191 @@ Not covered: `COMPUTE_INTER_JAMP` in `loop_optimized/compute_color_flows.inc` (t
 - IOTest drift from this fix (goldens not updated): `IOExportFKSTest/test_ppw_fksall` and `test_wprod_fksew`, the two goldens with a grouped virtual. In each grouped P directory, `fks_info.inc` and, in its V directory, `loop_matrix.f`, `loop_CT_calls_1.f`, `helas_calls_ampb_1.f` and `mp_helas_calls_ampb_1.f` differ: 10 files per test, from the smaller tables, the new masks and the `BROKEN_SYM` factor. Their other 8 differing files differ without the fix too.
 
 **Paper-table rerun.** The grouped EE+2j cells of the K15 rerun (`logs_k`, job kEEJJ) stopped in their four-quark channels with "POLES MISCANCELLATION ... TOO MANY FAILURES, QUITTING" and give no value. Grouped tt̄+2j (job kTTJJ) has the same four-quark Borns. DY+j and tt̄+j have none and are not affected. Both double-jet rows need grouped outputs regenerated with this fix.
+
+**K16 rerun (2026-12-22, manneback, `logs_l`).** Grouped outputs regenerated with this fix, on tree `BR` (`d6209cbd9d` with the test-input fix, K15 and K16; without K13, K17 and K18). EE+2j ran on `mb-tur101` (seeds 42–46) and tt̄+2j on `mb-tur102` (seed 42), each cell against main's Fortran in the same job.
+- The pole check passes: no "POLES MISCANCELLATION" or "TOO MANY FAILURES" in any of the 24 cells.
+- Every V directory of the four grouped outputs has the `BROKEN_SYM` correction (EE+2j 11 of 11, tt̄+2j 12 of 12), and `violations.py` finds 0 flavour-mixing FKS pairs (2976 and 3764 configurations).
+
+Speed against main's Fortran (median over the seeds):
+
+| Row | Fortran | Batches of 8 | AVX2 | AVX-512 |
+|---|---|---|---|---|
+| EEJJ grouped | 0.31 | 0.29 | 0.60 | 0.67 |
+| TTJJ grouped | 0.65 | 0.65 | 1.13 | 1.19 |
+
+Cross sections (pb):
+
+| Row | main Fortran | grouped Fortran | Batches of 8 | AVX2 | AVX-512 |
+|---|---|---|---|---|---|
+| EEJJ, 5 seeds | 42.00 ± 0.13 | 41.08 ± 0.20 | 41.01 ± 0.20 | 40.86 ± 0.20 | 40.91 ± 0.20 |
+| TTJJ, seed 42 | 180.0 ± 1.3 | 179.3 ± 1.3 | 179.9 ± 1.3 | 177.2 ± 1.3 | 179.5 ± 1.2 |
+
+- Grouped EE+2j is 2.2–2.7 % low in every column (pulls −3.8 to −4.8). This is K17, which this build predates. tt̄+2j agrees with main within its single-seed error (pulls −1.5 to −0.05): its four-quark channels with two flavours of one merged quark are a small part of it.
+- Grouped is slower than main in Fortran (0.31 and 0.65). That is the cost K13 removes, and this build predates K13 too. SIMD gains 2.0–2.3 (EE+2j) and 1.7–1.8 (tt̄+2j) over the build's own Fortran.
+- So these rows confirm the K16 fix but are not the paper numbers. The four grouped jet rows are rerun on a tree with K13, K17 and K18 (the K13 cost check).
+
+## qb qb at NLO: not infrared safe (2026-12-22)
+
+`qb qb > e+ e- qb qb [QCD]` with qb = d~ s~ was the small four-quark test of K17 and K18. At LO it is fine: grouped 0.1841 ± 0.0001 pb, ungrouped 0.1839 ± 0.0003 pb. At NLO the two runs on nic6 (seed 4242, `req_acc_FO` 0.01, tree `debug/k17ctree` = K13 + K17 + K18) gave:
+
+| Step | Grouped (209909) | Ungrouped (210088) |
+|---|---|---|
+| Grid | 0.820 ± 0.030 pb | 0.891 ± 0.030 pb |
+| Refining step 1 | 1.637 ± 0.035 pb | 2.063 ± 0.20 pb |
+| Refining step 2 | stopped | 2.021 ± 0.050 pb |
+
+The 19 % gap is not a grouping bug. The NLO of this process is not defined, so no comparison is possible.
+
+**The FKS tables agree.** The grouped directory has 17 FKS configurations, the ungrouped `P0_dxdx` and `P0_dxsx` have 5 and 6. Counted with their rows, both sides have the same 22 physical sectors, one for one, with:
+- the same FKS pairs;
+- the same FKS factors and identical-particle factors (`FKS_FAC_I/J`, `FKS_IDEN_BORN/REAL`);
+- the same partner lists (`FKS_J_FROM_I`);
+- the same PDF flavour pairs and Born rows.
+
+The real matrix elements of the grouped directory select the right flavour row, with its own `IDEN` (`FLAV_TABLE`, `IDEN_FLAVOR` in `matrix_2.f`). The g-initiated sectors are an example:
+
+| Real | Pair | Ungrouped | Grouped (`REAL_FLAVOR_INDEX`, Born row) |
+|---|---|---|---|
+| g d~ > d~ d~ d, g s~ > s~ s~ s | (7,1) | `P0_dxdx` 4 | 12 (1; d~ d~ and s~ s~) |
+| g d~ > s~ d~ s | (7,1) | `P0_dxsx` 5, second row | 13 (2; s~ d~ > d~ s~) |
+| g s~ > d~ s~ d | (7,1) | `P0_dxsx` 5, first row | 14 (4; d~ s~ > d~ s~) |
+
+**Why it is not infrared safe.** The process has no Born with a quark and an antiquark, or with a gluon. So the gluon-initiated reals keep singular limits that no FKS pair subtracts. Take g d~ > e+ e- d~ d~ d. Its only FKS pair, in both outputs, is (7,1): the final d collinear to the gluon, with the Born d~ d~ > d~ d~. With a single pair, the S function is 1 everywhere. The real is also singular in two limits that no pair covers:
+- a final d~ collinear to the gluon (the Born would be d d~ > d~ d);
+- a final d~ collinear to the d (the Born would be g d~ > d~ g).
+
+Both limits pass the cuts. In the first, the other two partons are the two jets. In the second, anti-kT with R = 0.4 merges the d~ and the d into one jet. So the real integral diverges logarithmically. The generation log has aMC@NLO's warning that multiparticle NLO processes may be incomplete. The symptoms match:
+- NLO/LO is about 11;
+- single grid iterations have errors up to 93 %;
+- each MINT step asks for ten times more points (51 M per job in step 2).
+
+The two outputs sample the divergent region with different channels and grids, so their totals cannot agree. Both jobs were cancelled. The NLO check of K17 is the EE+2j rebuild, which is infrared safe. K18 held: the grouped run ran about ten hours with the COLLIER cache on (grid, step 1 and six hours of step 2), with no crash and no cache warning.
+
+**A rule for these tests.** A grouped-against-ungrouped NLO comparison needs a process whose Born set is closed under QCD splittings. That means `p p` or `j j` with the full multiparticles, not one flavour family on one side.
+
+**The fixed-order timer missed the real matrix element.** The fixed-order driver evaluates the real matrix element with `smatrix_real_amp_frame` outside any timed routine (two call sites since `a88167048c` on main, a third from the Phase 3b prefetch). Its time went to `Weights_and_bookkeeping`, which was 81–89 % of the grid-step time of each qb qb output, grouped or not. `perf` on the running jobs put that time in the real HELAS calls and `matrix_N`. The three calls in `driver_mintFO.f` now enter and leave the real category. Test on nic6, grid step of channel G2 with 2 × 20 000 points, stock against patched binary:
+
+| | Real | Weights_and_bookkeeping | Born | Virtual | Total |
+|---|---|---|---|---|---|
+| stock | 0.02 s | 14.49 s | 8.05 s | 9.18 s | 34.3 s |
+| patched | 14.25 s | 0.39 s | 8.04 s | 9.08 s | 34.4 s |
+
+The results are identical to every digit.
+
+**Cost per point, a hint only.** In the grid step, the grouped directory took 555 µs per point. The two ungrouped directories took 88 and 45 µs per point, 133 µs together. A grouped point covers what one point of each ungrouped directory covers, plus the s~ d~ > d~ s~ Born row, which is its own class in the grouped output but a copy of d~ s~ > d~ s~ in the ungrouped one. Per point, the grouped Born cost 10 times more and the reals 4.5 times more; the virtual, phase space, cuts and PDFs cost no more. But MC_integer picks FKS sectors by their weight, and in a divergent integrand the two outputs spend their points on different sectors. So these figures are not a benchmark. The K13 cost check on the infrared-safe jet rows measures it, now with the real category timed.
+
+**Not related: `test_fxfx_fixed_order` fails.** It fails on this branch and on main: its fixture does not provide `genps.inc` or `born_nhel.inc`, which `sigint` has included since PR #527.
+
+## K1: shared loop-wavefunction prefixes and guarded updates (2026-12-22)
+
+**What was wrong.** Phase 3d's step 0 found it (plan row K1). In a grouped virtual, a loop amplitude whose L-cut is a merged fermion assigns the flavour of its closing fermion to `LOOP_FLAVOR(cut)`, its seed, and rebuilds its chain of loop wavefunctions from the cut. Phase 2 removed the dead first build of a diagram, but every diagram still rebuilt its whole chain, including the prefixes that earlier diagrams had left in place. The update call of a guarded loop wavefunction ran unguarded, for every row, on whatever `COEFS` the last vertex had left. And the DP and MP terminal checks assume one unguarded write per slot. Grouped virtuals break that assumption, so many of them kept the dense updaters (table below).
+
+**The fix** touches `madgraph/iolibs/helas_call_writers.py`, `madgraph/loop/dp_terminal_proof.py` and `madgraph/loop/loop_exporters.py`:
+- `LoopWavefunctionState` follows what the coefficient batches leave in `WL` and `LOOP_FLAVOR`. Both are COMMON arrays, so a slot keeps its value across diagrams and batch files. For each slot it records the context of its last write:
+  - the row only;
+  - the row and the seed of one cut;
+  - unknown.
+
+  A seeded chain re-emits a loop wavefunction only where its seed needs another value. Where only the flavour differs, it re-emits only the `LOOP_FLAVOR` assignment. It assigns the seed only when an emitted line reads it. A call that is not of the form "assignment, vertex, update", or that reads another slot than its loop mother's, is redone every time.
+- `get_wavefunction_call` puts the flavour guard on both statements of a loop wavefunction, the vertex and its update.
+- The generator raises if a loop wavefunction or a closing runs for rows where what it reads is not computed (`_flavor_rows_within`). Nothing enforced this before.
+- `split_flavor_guard` recognises a flavour guard: an `IF (...)` followed by a `CALL`, whose condition names only the row index, the row masks and the bit intrinsics. The DP proposal, the DP proof, the MC@NLO terminal check, the MP check and the MP factorisation now read the call behind such a guard. The IEEE flag capture stays unguarded, and the proof requires it right before each private call.
+- A full (dense) producer may now write a slot again, with the same shape and loop mother: a seeded chain computes that slot again for another cut flavour. A private (diagonal) producer must still be the only writer of its slot.
+
+**Effect on the generated code.** The counts below are writes of a loop wavefunction; the DP and MP batches have the same. "Repeated" counts the writes beyond the first of a slot. The terminal columns give the calls of the diagonal updaters, before → after. The standalone outputs use `define q = u d`, `define q~ = u~ d~` and `loop_sm`.
+
+| Output | Writes | Repeated | `DP_TERMINAL_WL` | MP `TERMINAL_WL` |
+|---|---|---|---|---|
+| standalone `q q > q q [virt=QCD]` | 56 → 49 | 7 → 0 | 0 → 19 | 0 → 22 |
+| standalone `q q~ > t t~ g [virt=QCD]` | 229 → 206 | 23 → 0 | 0 → 71 | 0 → 114 |
+| standalone `q q > e+ e- q q [virt=QCD]` | 576 → 413 | 163 → 0 | 0 → 182 | 0 → 264 |
+| standalone `z > q q~ [virt=QCD]` | 3 → 3 | 0 → 0 | 1 → 1 | 1 → 1 |
+| standalone `z > q q~ g [virt=QCD]` | 58 → 56 | 6 → 4 | 0 → 15 | 0 → 19 |
+| MC@NLO `p p > t t~ j [QCD]`, 7 V dirs | 2268 → 2116 | 152 → 0 | 713 → 713 | 585 → 1269 |
+| MC@NLO `q q > e+ e- q q [QCD]`, 1 V dir | 594 → 411 | 183 → 0 | 0 → 182 | 0 → 264 |
+
+`p p > w+ [QCD]` changes by one line in each of its DP and MP batches: the unused seed. The four writes that `z > q q~ g` still repeats redo its Z vertex and the loop gluon built from it, once for each of two seeds: `W(5)%FLV_INDEX` and then `W(2)%FLV_INDEX`, `W(6)%FLV_INDEX` and then `W(3)%FLV_INDEX`. But `W(5)` is quark 2 after it emits the gluon, and `FFV1_1` copies the flavour of its fermion (`F1 % FLV_INDEX = F2 % FLV_INDEX`). So each pair is equal at run time. The writer compares seeds by their text and cannot see that. This costs speed only, here 4 of 56 writes. A seed key that follows the flavour of a tree wavefunction back to its external leg would remove such rebuilds; it would matter most in electroweak virtuals, where flavour-dependent vertices are often next to the cut.
+
+**Which seeds matter.** A seed changes a result only if a vertex with a flavour-dependent coupling sees it, directly or through the `LOOP_FLAVOR` assignments that copy it along the loop. Thirteen grouped processes were checked: the five above, `e+ e- > q q~`, `e+ e- > q q~ g`, `q q~ > z`, `q q~ > z g` and `q g > q z` in standalone, and the three MC@NLO ones. Only in `z > q q~` and `z > q q~ g` does such a vertex see the seed: there the Z vertex is the first vertex from the cut. In the other eleven its value does not matter. The old writer still assigned it before every seeded chain: 78 times in `q q > e+ e- q q`, 104 times in MC@NLO `p p > t t~ j`. The new one assigns it only where an emitted line reads it, even if only to copy it. That leaves 0 and 6 assignments: in tt̄+j, the first full build of a chain in each of the six quark directories copies the seed into its own flavour, and only gluon vertices follow.
+
+**Pointwise check against the code before the fix.** A driver replaces `check_sa.f`. It evaluates 6 RAMBO points (√s = 1 TeV, also in the Z decays, whose Z is at rest and off its mass shell: a pointwise comparison does not need physical kinematics) for every flavour row, through `SLOOPMATRIX_THRES_FLAVOR`. It runs them twice: rows interleaved point by point, then row by row. It compares the Born, the finite part and the two poles, once with the default MadLoop parameters (DP) and once with `CTModeRun=4` (QP):
+
+| Process | Rows | DP, largest relative difference | QP |
+|---|---|---|---|
+| `q q > q q` | 3 | 1.2e-15 | identical |
+| `q q~ > t t~ g` | 2 | 2.4e-14 | identical |
+| `q q > e+ e- q q` | 3 | 3.9e-12 | identical |
+| `z > q q~` | 2 | identical | identical |
+| `z > q q~ g` | 2 | 2.1e-14 | identical |
+
+The DP differences come from the diagonal updater, which now runs where the dense one ran before. With `loop_optimized_tensor_ops False`, `q q~ > t t~ g` and `q q > e+ e- q q` are bit-identical to the old code. Each side's DP error against its own QP is of the same size: 1.7e-12 before and 3.6e-12 after, on the finite part of `q q > e+ e- q q`. The two row orders give identical results, so no value leaks from one row to the next.
+
+**MC@NLO check.** MC@NLO `q q > e+ e- q q [QCD]` gains the most terminal updaters (0 → 182 DP, 0 → 264 MP) and accepts them through `dp_terminal_selection_is_terminal`, not the rendered proof. Copies of its output before and after the fix were compiled with `compile FO` (built-in PDFs `nn23nlo`, `iseed` 4242). `check_poles` evaluates the virtual through `binothlha_amp_frame`, as the integration does. It passes 20 of 20 points on both sides, with the same points and Borns, covering all four Born flavour classes. `BinothLHA.f` prints the finite part only without split orders (`iamp.eq.0`); with that condition lifted in the two copies, before and after agree within 2.1e-12 on the finite part, 2.6e-12 on the single pole and 1.1e-14 on the double pole. No integration has run with the fix yet: the K13 rerun on manneback predates it.
+
+**Tests.**
+- `test_seeded_chain_redoes_only_what_its_seed_changes` and `test_update_carries_the_guard_of_its_vertex`, in `iolibs/test_helas_call_writers.py`.
+- `FlavorGuardTest`, `test_guarded_producer_keeps_its_guard_after_an_unguarded_capture` and `test_terminal_check_reads_through_flavor_guards`, in `loop/test_dp_terminal_export.py`.
+- `test_flavor_guards_and_repeated_full_producers`, for the MP check (`loop/test_terminal_wavefunctions.py`) and the DP proof (`loop/test_dp_terminal_wavefunctions.py`).
+- `test_guarded_vertex_and_update_keep_their_guard`, in `loop/test_factorized_wl_export.py`.
+- `test_unknown_duplicate_and_later_wavefunction_consumers` now repeats a producer with another loop mother: an identical repeat is accepted.
+- Unit-test directories on this Mac:
+  - loop, 545 tests: the 7 failures and 36 errors of the tree before the fix, minus the updated test. They are the TIRust benchmark harness, the NinjaRS install prompt, the DP source-manifest check and two TIRust integrity and reuse tests.
+  - iolibs, 628 tests: the six `IOExportFKSTest` IOTests (golden drift, below) and `test_DensityMatrixObservables22`, which needs scipy.
+  - fks, 483 tests: 5 failures and 1 error. The two `IOExportEWSudTest` IOTests, `test_frame_wrappers_scope_the_helicity_basis_even_at_rest` and `test_native_rewrite_preserves_the_finite_orders` also fail on the tree before the fix. `test_counterevent_and_real_scales` fails on main (see the qb qb section). `TestTaggedPhotonStatistics` needs `loop_qcd_qed_sm`, which is not installed.
+
+**IOTest drift (goldens not updated).** `-U` ran in two scratch archives of the tree before the fix (`73589f2659`), one with the three files of the fix copied in, on `IOExportFKSTest` and `IOExportEWSudTest`. Their outputs were compared with the IOTests' own line filter. The fix changes 8 files, the coefficient files that already drift since Phase 2: `coef_construction_1.f` and `mp_coef_construction_1.f` in the two V directories of `IOExportFKSTest/test_ppw_fksall` and of `test_wprod_fksew`. In `test_ppw_fksall` each loses its unused seed. In the electroweak virtual of `test_wprod_fksew`:
+- the unused seeds go;
+- the updates of loop wavefunctions that no active row uses take their vertex's `IF (.FALSE.)` guard; they used to run on stale `COEFS`;
+- the DP and MP batches get their terminal updaters.
+
+No other IOTest changes: the loop IOTests pass with the fix, and `IOExportEWSudTest` is unchanged.
+
+**IOTest drift of the branch.** `-U` also ran on `origin/main` (`744a4a8858`), in a third scratch archive. Main matches its committed goldens in both groups, so all of the drift below comes from this branch. Before the fix it was 511 files; the fix changes 8 of them and adds none. Counted with the IOTests' line filter:
+
+| IOTest | Files | Kinds |
+|---|---|---|
+| `IOExportEWSudTest/test_pptt_ewsudakovSA` | 11 | `fks_info.inc` |
+| `IOExportEWSudTest/test_ppzz_ewsudakov` | 30 | `fks_info.inc`, `real_me_chooser.f`, `mc_native_context.f90` |
+| `IOExportFKSTest/test_pptt_fks_loonly` | 12 | `real_me_chooser.f`, `mc_native_context.f90`, `parton_lum_0.f`, `fks_info.inc` |
+| `IOExportFKSTest/test_pptt_fksreal` | 95 | per-configuration files (`born.f`, `born_hel.f`, `b_sf_*.f`, `parton_lum_*.f`, `genps.inc`, `fks_symmetry.inc`, `nFKSconfigs.inc`, ...), `real_me_chooser.f`, `native_real_me_chooser.f`, `mc_native_context.f90`, `fks_info.inc` |
+| `IOExportFKSTest/test_pptt_fksrealew` | 165 | the same |
+| `IOExportFKSTest/test_tdecay_fksreal` | 24 | the same |
+| `IOExportFKSTest/test_ppw_fksall` | 54 | the same, plus the grouped virtual: `loop_matrix.f`, `loop_CT_calls_1.f`, `helas_calls_ampb_1.f`, `mp_helas_calls_ampb_1.f`, the two coefficient files, `global_specs.inc` |
+| `IOExportFKSTest/test_wprod_fksew` | 54 | the same as `test_ppw_fksall` |
+| shared references (`_shared`) | 66 | copies used by several of the tests above |
+
+`IOTestFDGauge/FDgauge_madmatrix` (`src/HelAmps_sm.h`, Phase 3) was not regenerated here. Each commit's message names its share, with two gaps:
+- K13 also shrinks the per-configuration files of `test_pptt_fksreal` and `test_tdecay_fksreal`. In `P0_QQx_ttx` of `test_pptt_fksreal`, `born.f` drops from 24 to 6 FKS configurations.
+- K18 adds `MAXCOLLIERSLOTS` to the `global_specs.inc` of the two grouped virtuals (1 in `test_ppw_fksall`, 6 in `test_wprod_fksew`); its message says that no golden holds the changed files.
+
+**Adversarial review.** Six agents reviewed the writer and the two terminal checks. They replayed every `CREATE_LOOP_COEFS` read per row, DP and MP, before and after the fix, in 13 processes besides those above: z > q q~ g g, q g > q z, q g > q a, w+ > q q~ g with CKM, and EW virtuals with b. They found no read that changes and no stale read. Mutation testing of the three changed files found paths that no test reached. Each now has a test that fails on the mutant:
+
+| Mutant | What it breaks | Test |
+|---|---|---|
+| a rebuilt diagram records its own wavefunctions without emitting them | `z > q q~ g` reads 8 never-computed `WL` slots: a wrong virtual | `LoopCutFlavorTest.test_every_loop_wavefunction_read_is_emitted_first` |
+| the rebuild of a diagram uses the call without its terminal replacement | loses every MP terminal updater of `z > q q~ g` | the same |
+| terminal selection keeps the guard on the line it compares | no MP terminal updater in a grouped virtual with a guard (0 of 22 in `q q > q q`) | `GuardedCoefficientConstructionTest.test_guarded_terminal_keeps_its_guard` |
+| the IEEE capture is matched on the guarded line, or never added | `mp_coef_construction_1.f` of MC@NLO `q q > e+ e- q q` uses an undeclared `WL_ENTRY_INEXACT` (no compile); in mixed output a guarded call reads an earlier call's flag | `FactorizedWavefunctionExportTest.test_each_private_call_gets_its_own_capture` |
+| either row check silenced, or not run on a diagram's own wavefunctions or on its rebuilt chain | nothing today; a later mask change could read stale rows | `GuardedCoefficientConstructionTest.test_rows_outside_the_writer_are_refused` |
+
+To make the capture testable it moved, unchanged, into `LoopProcessOptimizedExporterFortranSA.capture_mp_terminal_entry`. The move changes no generated byte: the `IOExportFKSTest` and `IOExportEWSudTest` goldens regenerated in scratch are identical, and so are the `SubProcesses` of standalone `q q > q q`, `q q > e+ e- q q` and `z > q q~ g` and of MC@NLO `q q > e+ e- q q`. One mutant survives on purpose: a diagram's own construction not recorded. It only makes later rebuilds redo work, and it changed no line of the five outputs the review generated. The comment in `dp_terminal_proof._proof` that said a reader's rows lie within its writer's now says the proof does not check this, and does not need to: the writer guarantees it.
+
+## K19: a top loop in a grouped EW virtual copies a stale cut flavour (2026-12-22)
+
+Found by the K1 review. It predates K1: the code before and after K1 gives the same numbers for every row and row order.
+
+**Shape.** The loop diagram's cut is a particle that is not merged (the top), and its first vertex has no external fermion (an external Z, or a gluon). `_loop_flavor_mother` then falls back to the cut, so the first setup copies the cut's slot: `LOOP_FLAVOR(16)=LOOP_FLAVOR(0)`. `_open_loop_flavor_seed` seeds only a merged cut, so `LOOP_FLAVOR(0)` still holds the last merged-cut seed of an earlier diagram. In `z > q q~ [virt=QED]` (`loop_qcd_qed_sm`, q = u d b) that seed is `GET_FLV_PARTNER(FLV_7,W(3)%FLV_INDEX,.FALSE.)`, which is 0 for the b row: FLV_7 has partners only for indices 1 and 3. The next vertex reads `GET_FLV_COUPLING_VALUE(FLV_6,LOOP_FLAVOR(16),GET_FLV_PARTNER(FLV_6,LOOP_FLAVOR(16),.FALSE.))`, and FLV_6 defines only index 1, the top. The coupling is 0, so the b row loses the top-W triangle (diagram 8) and the top-Goldstone diagram (13), which reuses `LOOP_FLAVOR(16)`.
+
+**Numbers** (one point, `ML5_0_SLOOPMATRIX_THRES_FLAVOR`, rows 1 2 3 3 1 3):
+
+| | Born | Finite | Single pole |
+|---|---|---|---|
+| grouped, b row | 1752.588829655723 | −87.08647661465341 | −2.937251094594920 |
+| ungrouped `z > b b~` | 1752.588829655723 | −99.30530938509321 | −3.023856071779582 |
+| grouped, b row, the copy set to `=1` by hand (DP and MP) | | −99.30530938509321 | −3.023856071779582 |
+
+The d row agrees with ungrouped `z > d d~` (−70.0524642282568 against −70.05246422825674). `g q > q z [virt=QED]` with q = d b has the same shape in diagram 42 (`LOOP_FLAVOR(99)=LOOP_FLAVOR(0)` after a seed from the incoming quark).
+
+**Why no test saw it.** The grouped QED oracles (`test_grouped_nlo_qed_virtual_values_all_physical_rows`) use `loop_qcd_qed_sm_Gmu_4FS` with p = d u s c: no b, so no top-W loop.
+
+**Fix direction.** A loop flavour set from a non-merged cut takes that particle's own index in its flavour couplings, not a copy of the cut's slot. Add a grouped EW oracle with b and a top loop. Reproduction kit: `~/Documents/mg7_k1_pointwise/k19` (process cards, the drivers `drv_grouped.f` and `drv_ref.f`, expected numbers, the hand patch).
