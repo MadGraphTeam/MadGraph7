@@ -544,7 +544,208 @@ class TestCmdLoop(unittest.TestCase):
                 shutil.rmtree(work, ignore_errors=True)
             else:
                 logger.error('Retained failed ggzz oracle output at %s', work)
-    
+
+    # Z at rest decaying to a massless pair; the driver reads row numbers.
+    _Z_DECAY_DRIVER = '\n'.join([
+        '      PROGRAM DRIVER',
+        '      IMPLICIT NONE',
+        '      INTEGER NEXTERNAL',
+        '      PARAMETER (NEXTERNAL=3)',
+        '      REAL*8 ZERO',
+        '      PARAMETER (ZERO=0D0)',
+        "      INCLUDE 'coupl.inc'",
+        '      REAL*8 PMASS(NEXTERNAL)',
+        '      REAL*8 P(0:3,NEXTERNAL)',
+        '      INTEGER DIM, NSQ, ROW, RC, I',
+        '      REAL*8, ALLOCATABLE :: ANS(:,:), PREC(:)',
+        '      REAL*8 E',
+        '      CALL %(prefix)sGET_ANSWER_DIMENSION(DIM)',
+        '      ALLOCATE(ANS(0:3,0:DIM))',
+        '      CALL %(prefix)sGET_NSQSO_LOOP(NSQ)',
+        '      ALLOCATE(PREC(0:NSQ))',
+        "      CALL SETPARA('param_card.dat')",
+        "      INCLUDE 'pmass.inc'",
+        '      E = PMASS(1)/2D0',
+        '      P(:,1) = (/PMASS(1),0D0,0D0,0D0/)',
+        '      P(:,2) = (/E, E*0.6D0, 0D0, E*0.8D0/)',
+        '      P(:,3) = (/E,-E*0.6D0, 0D0,-E*0.8D0/)',
+        ' 10   READ(*,*,END=20) ROW',
+        '      CALL %(prefix)s%(routine)s',
+        "      WRITE(*,'(A,I4,4ES26.17,I6)') 'ZDECAY ROW',ROW,",
+        '     $  (ANS(I,0),I=0,3),RC',
+        '      GOTO 10',
+        ' 20   CONTINUE',
+        '      END', ''])
+
+    @staticmethod
+    def _set_ct_mode_run(p_dir, mode):
+        """Set CTModeRun in the MadLoopParams.dat a P directory reads."""
+
+        path = pjoin(p_dir, 'MadLoop5_resources', 'MadLoopParams.dat')
+        with open(path) as stream:
+            lines = stream.read().split('\n')
+        lines[lines.index('#CTModeRun') + 1] = str(mode)
+        with open(path, 'w') as stream:
+            stream.write('\n'.join(lines))
+
+    def _evaluate_z_decay_virtual(self, p_dir, env, rows=None,
+                                  quadruple=False):
+        """Born, finite part and poles of a standalone z > f f~ virtual:
+        one entry per row of a grouped virtual, in the order of rows, or one
+        entry (row 1) for an ungrouped virtual when rows is None.  With
+        quadruple, MadLoop runs in quadruple precision only (CTModeRun 4),
+        so the mp_ coefficient code is the one evaluated."""
+
+        with open(pjoin(p_dir, 'loop_matrix.f')) as stream:
+            loop_matrix = stream.read()
+        prefix = re.search(r'SUBROUTINE (\w*?)SLOOPMATRIX_THRES\(',
+                           loop_matrix).group(1)
+        if rows is None:
+            rows = (1,)
+            routine = 'SLOOPMATRIX_THRES(P,ANS,-1D0,PREC,RC)'
+        else:
+            routine = 'SLOOPMATRIX_THRES_FLAVOR(P,ROW,ANS,-1D0,PREC,RC)'
+        with open(pjoin(p_dir, 'check_sa.f'), 'w') as stream:
+            stream.write(self._Z_DECAY_DRIVER % {'prefix': prefix,
+                                                 'routine': routine})
+        self._run_checked(['make', 'check'], p_dir, env)
+        if quadruple:
+            self._set_ct_mode_run(p_dir, 4)
+        try:
+            result = subprocess.run(['./check'], cwd=p_dir, env=env,
+                text=True, input=''.join('%d\n' % row for row in rows),
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        finally:
+            if quadruple:
+                self._set_ct_mode_run(p_dir, -1)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        values = []
+        for match in re.finditer(r'ZDECAY ROW\s+(\d+)' + r'\s+(\S+)' * 4 +
+                                 r'\s+(\d+)', result.stdout):
+            # Return code 100*H+10*T+U: stable (H=2) in double precision,
+            # quadruple precision (T=2) when forced.
+            code = int(match.group(6))
+            if quadruple:
+                self.assertEqual(code // 10 % 10, 2, result.stdout)
+            else:
+                self.assertEqual(code // 100, 2, result.stdout)
+            values.append((int(match.group(1)), dict(zip(
+                ('born', 'finite', '1eps', '2eps'),
+                (float(value) for value in match.groups()[1:5])))))
+        self.assertEqual([row for row, unused in values], list(rows),
+                         result.stdout)
+        return values
+
+    def test_grouped_ew_virtual_top_loop_matches_ungrouped(self):
+        """A top loop of a grouped EW virtual takes the top's own flavour.
+
+        In z > q q~ [virt=QED] with q = u d b, the top-W loops of the b row
+        start at a top cut that meets the external Z first.  The top is not
+        merged, so its index in the W t b coupling is 1; the writer copied
+        the cut's LOOP_FLAVOR slot instead, which held the seed of an
+        earlier diagram, and the b row lost these loops (K19,
+        dev/notes/nlo_flavour_grouping_validation.md).  Every row of both
+        loop exporters must equal its ungrouped process, in an order that
+        repeats rows, as the shared loop-wavefunction state would show.
+        """
+
+        hep_tools = pjoin(MG5DIR, 'HEPTools')
+        env = os.environ.copy()
+        env['LD_LIBRARY_PATH'] = ':'.join([
+            pjoin(hep_tools, 'ninja', 'lib'), pjoin(hep_tools, 'collier'),
+            env.get('LD_LIBRARY_PATH', '')])
+        work = tempfile.mkdtemp(prefix='mg7_grouped_ew_top_loop_',
+            dir=os.environ.get('TMPDIR') or (
+                '/scratch' if os.path.isdir('/scratch') else None))
+        flavors = {(1, 1, 1): 'd', (1, 2, 2): 'u', (1, 5, 5): 'b'}
+        order = ('d', 'u', 'b', 'b', 'd', 'b', 'u')
+        succeeded = False
+        try:
+            def generate(name, lines):
+                output = pjoin(work, name)
+                command_file = pjoin(work, name + '.cmd')
+                with open(command_file, 'w') as stream:
+                    stream.write('\n'.join(
+                        ['set automatic_html_opening False --no_save'] +
+                        lines + ['output standalone %s -f' % output,
+                                 'quit', '']))
+                log = self._run_grouped_generation(command_file, env)
+                # bin/madgraph exits 0 when output fails half way: show the
+                # writer's error, not a later make failure.
+                self.assertNotIn('with error', log)
+                self.assertTrue(glob.glob(pjoin(output, 'SubProcesses', 'P*',
+                                                'makefile')), log)
+                self._run_checked(['make'], pjoin(output, 'Source'), env)
+                return output
+
+            reference = generate('ungrouped', [
+                'set nlo_flavor_grouping False --no_save',
+                'import model loop_qcd_qed_sm',
+                'generate z > d d~ [virt=QED]',
+                'add process z > u u~ [virt=QED]',
+                'add process z > b b~ [virt=QED]'])
+            expected = {}
+            for flavor in ('d', 'u', 'b'):
+                [p_dir] = glob.glob(pjoin(reference, 'SubProcesses',
+                                          'P*_z_%s%sx' % (flavor, flavor)))
+                [(unused, expected[flavor])] = \
+                    self._evaluate_z_decay_virtual(p_dir, env)
+            # The top loops are a visible part of the b row (42 % of its
+            # finite part), far above the tolerance below.
+            self.assertGreater(
+                abs(expected['b']['finite'] - expected['d']['finite']),
+                1e-3 * abs(expected['d']['finite']))
+
+            for optimized in (True, False):
+                output = generate(
+                    'optimized' if optimized else 'default', [
+                    'set nlo_flavor_grouping True --no_save',
+                    'set apply_flavor_grouping True --no_save',
+                    'set loop_optimized_output %s --no_save' % optimized,
+                    'import model loop_qcd_qed_sm',
+                    'define q = u d b', 'define q~ = u~ d~ b~',
+                    'generate z > q q~ [virt=QED]'])
+                [p_dir] = glob.glob(pjoin(output, 'SubProcesses', 'P*'))
+                with open(pjoin(p_dir, 'loop_matrix.f')) as stream:
+                    fortran = '\n'.join(line[6:] for line in
+                        stream.read().splitlines() if line and
+                        line[0].upper() not in ('C', '*', '!'))
+                table = re.search(r'SUBROUTINE \w*GET_VIRTUAL_FLAVOR\b.*?'
+                                  r'DATA FA_TABLE\s*/([^/]+)/', fortran, re.S)
+                self.assertIsNotNone(table, 'no FA_TABLE: not grouped')
+                entries = [int(value)
+                           for value in re.findall(r'\d+', table.group(1))]
+                rows = dict((tuple(entries[start:start + 3]), start // 3 + 1)
+                            for start in range(0, len(entries), 3))
+                self.assertEqual(sorted(rows), sorted(flavors))
+                row_of = dict((flavors[vector], row)
+                              for vector, row in rows.items())
+                flavor_of = dict((row, flavor)
+                                 for flavor, row in row_of.items())
+                # Double precision, then the quadruple-precision code.
+                for quadruple in (False, True):
+                    for row, actual in self._evaluate_z_decay_virtual(
+                            p_dir, env,
+                            tuple(row_of[flavor] for flavor in order),
+                            quadruple):
+                        reference_values = expected[flavor_of[row]]
+                        for key, value in reference_values.items():
+                            self.assertLessEqual(
+                                abs(actual[key] - value),
+                                5e-9 * max(abs(actual[key]), abs(value)) +
+                                5e-13,
+                                '%s %s row %s %s: %.16e != %.16e' % (
+                                    'optimized' if optimized else 'default',
+                                    'QP' if quadruple else 'DP',
+                                    flavor_of[row], key, actual[key], value))
+            succeeded = True
+        finally:
+            if succeeded:
+                shutil.rmtree(work, ignore_errors=True)
+            else:
+                logger.error('Retained failed grouped EW top-loop output at %s',
+                             work)
+
     def do(self, line):
         """ exec a line in the interface """        
         self.interface.exec_cmd(line)

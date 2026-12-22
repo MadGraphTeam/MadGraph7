@@ -21,7 +21,7 @@ import os
 import re
 
 import aloha
-from madgraph import MG5DIR
+from madgraph import MG5DIR, MadGraph5Error
 
 import madgraph.core.base_objects as base_objects
 import madgraph.core.color_algebra as color
@@ -248,11 +248,24 @@ class LoopCutFlavorTest(unittest.TestCase):
                          ['STEP3', 'STEP4', 'STEP5',
                           'STEP3', 'STEP4', 'STEP6', 'STEP7'])
 
+        # Without a seed, the merged cut's slot holds what an earlier
+        # amplitude left there, and FLV_Z of the prefix reads it: refused.
+        unseeded = lambda lamp, *args: (None if lamp is lamps[1]
+                                        else 'W(2)%%FLV_INDEX')
+        with patch.object(optimized, '_flavor_mask_prefix', return_value=''), \
+             patch.object(optimized, '_open_loop_flavor_seed',
+                          side_effect=unseeded), \
+             patch.object(optimized, 'get_wavefunction_call',
+                          side_effect=lambda w: 'STEP%d' % w.get('number')):
+            self.assertRaisesRegex(
+                MadGraph5Error, 'Loop wavefunction 3 reads the flavour of the '
+                'merged L-cut -1', optimized.get_coef_construction_calls,
+                matrix)
         # An amplitude without a seed keeps the diagram's own construction.
         with patch.object(optimized, '_flavor_mask_prefix', return_value=''), \
              patch.object(optimized, '_open_loop_flavor_seed',
-                          side_effect=lambda lamp, *args: None
-                          if lamp is lamps[1] else 'W(2)%%FLV_INDEX'), \
+                          side_effect=unseeded), \
+             patch.object(optimized, '_check_loop_cut_flavor_is_set'), \
              patch.object(optimized, 'get_wavefunction_call',
                           side_effect=lambda w: 'STEP%d' % w.get('number')):
             calls, unused = optimized.get_coef_construction_calls(matrix)
@@ -471,6 +484,158 @@ class LoopCutFlavorTest(unittest.TestCase):
         self.assertTrue(within(all_rows, two_rows))
         writer.use_flavor_mask = False
         self.assertTrue(within(unmasked, {'flavor_mask': 0b010}))
+
+    @staticmethod
+    def chain_wavefunction(number, spin, pdg, mothers=(), loop=True,
+                           coupling=(), tags=(), outgoing=0):
+        from unittest.mock import Mock
+        values = dict(number=number, spin=spin, pdg_code=pdg,
+                      mothers=list(mothers), is_loop=loop,
+                      coupling=list(coupling), state='outgoing',
+                      number_external=number)
+        result = Mock()
+        result.get.side_effect = values.__getitem__
+        result.get_aloha_info.return_value = (['FFV2'], list(tags), outgoing)
+        result.get_loop_mother.return_value = next(
+            (mother for mother in mothers if mother.get('is_loop')), None)
+        return result
+
+    def test_cut_outside_the_merged_particles_has_flavor_index_one(self):
+        """K19: a top loop starting at an external Z.
+
+        In the grouped z > q q~ [virt=QED] with q = d u b, the top cut of a
+        top-W loop meets the external Z first, so no external fermion fixes
+        its flavour there.  The top is not merged: its index is 1 in the
+        W t q coupling of the next vertex.  Reading the cut's LOOP_FLAVOR
+        slot took the seed an earlier diagram left there instead, 0 for the
+        b row, and the loop was lost.
+        """
+        from unittest.mock import Mock, patch
+
+        wf = self.chain_wavefunction
+        wtq = base_objects.FLV_Coupling()
+        wtq.set('name', 'FLV_6')
+        wtq.set('flavors', {(1, 3, 0): 'GC_124'})
+        # MadLoop's cuts and their loop lines carry negative PDG codes.
+        cut = wf(0, 2, -6)
+        z_boson = wf(1, 3, 23, loop=False)
+        quark = wf(2, 2, 81, loop=False)
+        top = wf(16, 2, -6, mothers=(cut, z_boson), coupling=('GC_69', 'GC_76'),
+                 tags=('L1',), outgoing=2)
+        w_boson = wf(17, 3, 24, mothers=(top, quark), coupling=(wtq,),
+                     tags=('L1',), outgoing=3)
+        amplitude = Mock()
+        amplitude.get.side_effect = dict(
+            wavefunctions=[cut, top, w_boson],
+            coupling=['GC_69', 'GC_76', wtq]).__getitem__
+        amplitude.get_starting_loop_wavefunction.return_value = cut
+        amplitude.get_final_loop_wavefunction.return_value = w_boson
+        grouped = base_objects.Model({'merged_particles': {81: [1, 2, 5]}})
+
+        optimized = helas_call_writers.FortranUFOHelasCallWriterOptimized(
+            grouped)
+        self.assertEqual(optimized._loop_flavor_source(top), ('1', 1, 2))
+        self.assertEqual(optimized._loop_flavor_source(w_boson),
+                         ('LOOP_FLAVOR(16)', 1, 3))
+        parent = helas_call_writers.FortranUFOHelasCallWriter
+        with patch.object(parent, 'get_wavefunction_call',
+                          return_value='CALL FFV2(PL(0,0),FLV_6,COEFS)'):
+            self.assertTrue(optimized.get_wavefunction_call(top).startswith(
+                'LOOP_FLAVOR(16)=1\n'))
+            self.assertIn('GET_FLV_COUPLING_VALUE(FLV_6,LOOP_FLAVOR(16),'
+                          'GET_FLV_PARTNER(FLV_6,LOOP_FLAVOR(16),.FALSE.))',
+                          optimized.get_wavefunction_call(w_boson))
+        # Nothing to check: no seed, and no merged cut.
+        optimized._check_loop_cut_flavor_is_set(amplitude)
+
+        default = helas_call_writers.FortranUFOHelasCallWriter(grouped)
+        resolved = default._resolve_nonoptimized_loop_couplings(amplitude)
+        self.assertEqual([dp for dp, mp in resolved], [
+            'GC_69', 'GC_76',
+            'GET_FLV_COUPLING_VALUE(FLV_6,1,GET_FLV_PARTNER(FLV_6,1,.FALSE.))'])
+        self.assertEqual(resolved[2][1],
+            'MP_GET_FLV_COUPLING_VALUE(FLV_6,1,GET_FLV_PARTNER(FLV_6,1,.FALSE.))')
+
+        # A merged cut keeps its slot, which its amplitude seeds; a model
+        # without merged particles keeps the code it always had.
+        merged_cut = wf(0, 2, -81)
+        merged_top = wf(16, 2, -81, mothers=(merged_cut, z_boson),
+                        tags=('L1',), outgoing=2)
+        self.assertEqual(optimized._loop_flavor_source(merged_top),
+                         ('LOOP_FLAVOR(0)', 1, 2))
+        ungrouped = helas_call_writers.FortranUFOHelasCallWriterOptimized(
+            base_objects.Model())
+        self.assertEqual(ungrouped._loop_flavor_source(top),
+                         ('LOOP_FLAVOR(0)', 1, 2))
+
+    def test_unseeded_merged_cut_flavor_is_never_read(self):
+        """A merged cut whose closing segment sets no seed keeps what an
+        earlier amplitude left in its slot: a loop wavefunction carrying its
+        flavour into a merged coupling or a forbidden-flavour condition is
+        refused."""
+        from unittest.mock import Mock, patch
+
+        wf = self.chain_wavefunction
+        flv = base_objects.FLV_Coupling()
+        flv.set('name', 'FLV_W')
+        flv.set('flavors', {(1, 2, 0): 'GC_12'})
+        grouped = base_objects.Model({'merged_particles': {81: [1, 2, 5]}})
+        writer = helas_call_writers.FortranUFOHelasCallWriterOptimized(grouped)
+        gluon = wf(1, 3, 21, loop=False)
+        quark = wf(2, 2, 81, loop=False)
+
+        def amplitude(cut_pdg, first_mothers, first_coupling=('GC_11',)):
+            cut = wf(0, 2, cut_pdg)
+            first = wf(3, 2, cut_pdg, mothers=[cut if m is None else m
+                                               for m in first_mothers],
+                       coupling=first_coupling, tags=('L1',), outgoing=2)
+            boson = wf(4, 3, 24, mothers=(first, quark), coupling=(flv,),
+                       tags=('L1',), outgoing=3)
+            result = Mock()
+            result.get_starting_loop_wavefunction.return_value = cut
+            result.get_final_loop_wavefunction.return_value = boson
+            return result
+
+        # The cut's flavour flows through a gluon vertex into FLV_W.
+        self.assertRaisesRegex(
+            MadGraph5Error, 'Loop wavefunction 4 reads the flavour of the '
+            'merged L-cut 0 \\(particle -81\\)',
+            writer._check_loop_cut_flavor_is_set,
+            amplitude(-81, (None, gluon)))
+        # Read at once by a merged coupling of the first vertex.
+        self.assertRaisesRegex(
+            MadGraph5Error, 'Loop wavefunction 3 reads',
+            writer._check_loop_cut_flavor_is_set,
+            amplitude(-81, (None, gluon), (flv,)))
+        # An external fermion at the first vertex fixes the flavour, and a
+        # cut that is not merged has a known one.
+        writer._check_loop_cut_flavor_is_set(amplitude(-81, (None, quark)))
+        writer._check_loop_cut_flavor_is_set(amplitude(-6, (None, gluon)))
+        # A forbidden-flavour condition reads it too.
+        writer.forbidden_loop_flavors = {81: (5,)}
+        chain = amplitude(-81, (None, gluon))
+        chain.get_final_loop_wavefunction.return_value = \
+            chain.get_final_loop_wavefunction().get('mothers')[0]
+        self.assertRaisesRegex(
+            MadGraph5Error, 'Loop wavefunction 3 reads',
+            writer._check_loop_cut_flavor_is_set, chain)
+        # The default output applies the same rule: there the condition
+        # would otherwise be dropped without a word.
+        default = helas_call_writers.FortranUFOHelasCallWriter(grouped)
+        default.forbidden_loop_flavors = {81: (5,)}
+        chain.get.side_effect = dict(
+            wavefunctions=[chain.get_starting_loop_wavefunction(),
+                           chain.get_final_loop_wavefunction()],
+            coupling=['GC_11']).__getitem__
+        with patch.object(default, '_open_loop_flavor_seed',
+                          return_value=None):
+            self.assertRaisesRegex(
+                MadGraph5Error, 'Loop wavefunction 3 reads',
+                default._resolve_nonoptimized_loop_couplings, chain)
+        # Without merged particles there is nothing to check.
+        helas_call_writers.FortranUFOHelasCallWriterOptimized(
+            base_objects.Model())._check_loop_cut_flavor_is_set(
+                amplitude(-81, (None, gluon)))
 
 
 class HelasModelTestSetup(unittest.TestCase):

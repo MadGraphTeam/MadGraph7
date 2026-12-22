@@ -1775,6 +1775,59 @@ class FortranUFOHelasCallWriter(UFOHelasCallWriter):
         return self._fermion_flavor_expression(
             loopamp.get_final_loop_wavefunction(), use_wavefunctions)
 
+    def _loop_cut_flavor(self, cut):
+        """Flavour index of an L-cut fermion that is not a merged particle.
+
+        A particle that is not merged has flavour index 1 in every merged
+        coupling (FLV_Coupling.get_partner_indices), so its loop flavour is
+        known when the code is written: in the grouped z > q q~ [virt=QED]
+        the top cut of a top-W loop starts at an external Z, and the W t b
+        coupling of the next vertex needs index 1 (K19).  Returns None for a
+        merged cut, which _open_loop_flavor_seed resolves for each loop
+        amplitude, and in a model without merged particles, where no coupling
+        reads a loop flavour.
+        """
+        merged = self['model'].get('merged_particles')
+        if (not merged or cut.get('spin') != 2 or
+                abs(cut.get('pdg_code')) in merged):
+            return None
+        return '1'
+
+    def _check_loop_cut_flavor_is_set(self, loopamp):
+        """Refuse a loop amplitude that reads the flavour of a merged L-cut
+        which no closing segment seeds.
+
+        Its LOOP_FLAVOR slot then holds whatever an earlier amplitude left
+        there.  A loop wavefunction carries the cut's flavour when its
+        flavour source (_loop_flavor_mother) does; it reads it through a
+        merged coupling or a forbidden-flavour condition.
+        """
+        cut = loopamp.get_starting_loop_wavefunction()
+        merged = self['model'].get('merged_particles')
+        if (not merged or cut.get('spin') != 2 or
+                abs(cut.get('pdg_code')) not in merged):
+            return
+        chain = []
+        current = loopamp.get_final_loop_wavefunction()
+        while current is not None and current.get('mothers'):
+            chain.append(current)
+            current = current.get_loop_mother()
+        carries = set([id(cut)])
+        for wavefunction in reversed(chain):
+            source = self._loop_flavor_mother(wavefunction)
+            if source is None or id(source) not in carries:
+                continue
+            if any(self._is_flavor_coupling(coupling) for coupling in
+                   wavefunction.get('coupling')) or \
+                    self._loop_flavor_condition(wavefunction, 'K1', 'K2'):
+                raise MadGraph5Error(
+                    'Loop wavefunction %d reads the flavour of the merged '
+                    'L-cut %d (particle %d), which no closing segment sets.' %
+                    (wavefunction.get('number'), cut.get('number'),
+                     cut.get('pdg_code')))
+            if wavefunction.get('spin') == 2:
+                carries.add(id(wavefunction))
+
     def _resolve_nonoptimized_loop_couplings(self, loopamp):
         """Resolve merged couplings passed to a default-output loop call.
 
@@ -1785,10 +1838,13 @@ class FortranUFOHelasCallWriter(UFOHelasCallWriter):
         """
 
         loop_flavors = {}
+        cut = loopamp.get_starting_loop_wavefunction()
         cut_seed = self._open_loop_flavor_seed(loopamp)
+        if cut_seed is None:
+            self._check_loop_cut_flavor_is_set(loopamp)
+            cut_seed = self._loop_cut_flavor(cut)
         if cut_seed is not None:
-            loop_flavors[loopamp.get_starting_loop_wavefunction().get(
-                'number')] = cut_seed
+            loop_flavors[cut.get('number')] = cut_seed
         resolved = []
         original = []
         for wavefunction in loopamp.get('wavefunctions'):
@@ -2429,7 +2485,12 @@ class FortranUFOHelasCallWriterOptimized(FortranUFOHelasCallWriter):
             return None, None, outgoing
 
         if source.get('is_loop'):
-            expression = 'LOOP_FLAVOR(%d)' % source.get('number')
+            # The L-cut's own slot holds a flavour only where its loop
+            # amplitude seeds it (get_coef_construction_calls), which a cut
+            # that is not merged never needs.
+            expression = (not source.get('mothers') and
+                          self._loop_cut_flavor(source) or
+                          'LOOP_FLAVOR(%d)' % source.get('number'))
             source_leg = loop_leg
         else:
             # This call string is interpolated once more with the loop
@@ -2656,7 +2717,9 @@ class FortranUFOHelasCallWriterOptimized(FortranUFOHelasCallWriter):
             for lamp in ldiag.get_loop_amplitudes():
                 cut_seed = self._open_loop_flavor_seed(lamp, True)
                 chain = []
-                if cut_seed is not None:
+                if cut_seed is None:
+                    self._check_loop_cut_flavor_is_set(lamp)
+                else:
                     current = lamp.get_final_loop_wavefunction()
                     while current.get('mothers'):
                         chain.append(current)
