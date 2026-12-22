@@ -351,11 +351,22 @@ C  Handle the possible requirement of specific polarizations
     HEL_MULT=1
   ENDIF
 
-## if(not LoopInduced) {
+## if(not LoopInduced and not AmplitudeReduction) {
   DO I=1,NBORNAMPS
     AMP(I)=(ZERO,ZERO)
     DP_AMP(I)=(0.0d0,0.0d0)
   ENDDO
+## }
+## if(not LoopInduced and AmplitudeReduction) {
+C Keep the Born amplitudes when the coefficients are reused
+C (SKIP_LOOPNUM_COEFS_CONSTRUCTION, below): they are not recomputed then
+C (see loop_matrix_standalone.inc).
+  IF (.NOT.SKIP_LOOPNUM_COEFS_CONSTRUCTION) THEN
+    DO I=1,NBORNAMPS
+      AMP(I)=(ZERO,ZERO)
+      DP_AMP(I)=(0.0d0,0.0d0)
+    ENDDO
+  ENDIF
 ## }
 ## if(not AmplitudeReduction) {
   DO K=1,3

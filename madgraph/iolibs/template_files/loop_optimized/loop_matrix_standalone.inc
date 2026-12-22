@@ -1355,12 +1355,25 @@ C  Handle the possible requirement of specific polarizations
     HEL_MULT=1
   ENDIF
 
-## if(not LoopInduced) {
+## if(not LoopInduced and not AmplitudeReduction) {
 C Calls skipped by the virtual-flavour masks must leave no amplitude from
 C the preceding helicity behind.
   DO I=1,NBORNAMPS
     AMP(I)=(0.0d0,0.0d0)
   ENDDO
+## }
+## if(not LoopInduced and AmplitudeReduction) {
+C Calls skipped by the virtual-flavour masks must leave no amplitude from
+C the preceding helicity behind. Not when the coefficients are reused
+C (SKIP_LOOPNUM_COEFS_CONSTRUCTION, below): the Born amplitudes are then
+C not recomputed, and those in AMP are the ones of this helicity at this
+C point from the previous CTMode. Zeroing them there gave a vanishing
+C loop-Born interference with MC over helicities (USERHEL.NE.-1).
+  IF (.NOT.SKIP_LOOPNUM_COEFS_CONSTRUCTION) THEN
+    DO I=1,NBORNAMPS
+      AMP(I)=(0.0d0,0.0d0)
+    ENDDO
+  ENDIF
 ## }
 ## if(not AmplitudeReduction) {
   DO K=1,3
