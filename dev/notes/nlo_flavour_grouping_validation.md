@@ -907,3 +907,94 @@ The d row agrees with ungrouped `z > d d~` (−70.0524642282568 against −70.05
 **Why no test saw it.** The grouped QED oracles (`test_grouped_nlo_qed_virtual_values_all_physical_rows`) use `loop_qcd_qed_sm_Gmu_4FS` with p = d u s c: no b, so no top-W loop.
 
 **Fix direction.** A loop flavour set from a non-merged cut takes that particle's own index in its flavour couplings, not a copy of the cut's slot. Add a grouped EW oracle with b and a top loop. Reproduction kit: `~/Documents/mg7_k1_pointwise/k19` (process cards, the drivers `drv_grouped.f` and `drv_ref.f`, expected numbers, the hand patch).
+
+## Grouped MC@NLO cost: where the factor of 2 goes (2026-12-22)
+
+The K13 cost check (manneback, `logs_m`, tree `c15f9b2768` with the fixed-order timer fix) measured grouped MC@NLO in Fortran at 0.48 (DY+j), 0.41 (EE+2j) and 0.84 (tt̄+j) of main's Fortran speed, with cross sections in agreement. K13 left the same number of FKS sectors summed per point as main, so the loss had another cause. The numbers below come from the per-channel logs of those runs (`alllogs_{0,1,2}.html.gz`: the sampled category times, the integration points and MadLoop's call count of every channel, summed over the three MINT steps). The tree predates K1, which changes only the virtual; the Born and real code is the same at `c8aea2467d`.
+
+**Per category** (CPU seconds of the whole run, median over seeds; µs per integration point):
+
+| Category | DY+j main | DY+j grouped | per point main → grouped | EE+2j main | EE+2j grouped | per point main → grouped |
+|---|---|---|---|---|---|---|
+| Born matrix elements | 79.6 | 453.4 | 20.0 → 214.0 (×10.7) | 8893 | 60748 | 90.8 → 1754.9 (×19.3) |
+| Real matrix elements | 207.1 | 597.2 | 51.0 → 285.5 (×5.6) | 43477 | 97845 | 444.1 → 2826.5 (×6.4) |
+| Virtual matrix elements | 11.8 | 6.8 | 2.9 → 3.3 | 4533 | 1736 | 46.3 → 50.1 |
+| PDFs and luminosity | 12.6 | 7.7 | 3.1 → 3.8 | 475 | 196 | 4.9 → 5.7 |
+| Phase space | 75.4 | 41.2 | 18.7 → 19.5 | 3600 | 1389 | 36.8 → 40.1 |
+| Weights and bookkeeping | 105.0 | 56.7 | 26.0 → 25.5 | 5924 | 1823 | 60.5 → 52.7 |
+| Total | 602.1 | 1235.7 | 149.4 → 592.3 (×4.0) | 74405 | 166613 | 760.0 → 4813.0 (×6.3) |
+
+DY+j: five seeds, one pinned core each on mb-tur121. EE+2j: seeds 42 and 43, 64 cores of mb-tur102. The other categories (subtraction terms, clustering, cuts, scales) cost the same per point in both outputs. Per point, the Born and the real are 95–100 % of the extra cost in every seed of both rows.
+
+**Structure and counts** (seed 42):
+
+| | DY+j main | DY+j grouped | EE+2j main | EE+2j grouped |
+|---|---|---|---|---|
+| P directories | 12 | 6 | 46 | 11 |
+| FKS configurations | 232 | 264 | 1240 | 1524 |
+| Physical rows (`leshouche_info.dat`) | 760 | 840 | 3248 | 3456 |
+| Rows per configuration | 3.3 | 3.2 | 2.6 | 2.3 |
+| Born classes per directory | 1 | 2 | 1 | 2 or 10 |
+| S sectors summed per point (`FKSExplicitSum`) | 9.29 | 9.35 | 7.97 | 8.99 |
+| Integration channels | 48 | 24 | 544 | 176 |
+| Integration points | 4.04 M | 2.25 M | 99.5 M | 34.4 M |
+| Virtual calls | 59.8 k | 30.2 k | 1.86 M | 0.45 M |
+| Virtual, µs per call | 186 | 209 | 2380 | 3710 |
+
+So grouped runs half (DY+j) or a third (EE+2j) of the points of main, at 4 to 6 times the cost per point. Every channel integrates about as many points as a main channel, and grouped has fewer channels.
+
+Grouped also has more FKS configurations and physical rows than main. In DY+j, `P0_gQ_Qemep` has 12 configurations whose i is a gluon and whose j is incoming, against 2 + 2 in `P0_gu_uemep` and `P0_gd_demep`; those with a quark as i double, as expected (34 = 2 × 17). The extra configurations are not in the explicit-sum lists, so the S sectors summed per point are equal, and the prototype below shows that they cost nothing measurable per point. Where they come from is left to the structure check of Phase 4a (L1).
+
+**The candidates.**
+- *Rows per configuration in the PDF loops.* The luminosity costs 1.2 times more per point, about 1 % of a job.
+- *The virtual per flavour row.* A grouped virtual call costs 1.17 (DY+j) and 1.55 (EE+2j) times main's: K16's per-row masks plus the duplicated loop work that K1 has since removed. With fewer points the grouped virtual costs less in total.
+- *MINT channel counts.* Fewer channels make the grouped run shorter, not longer; the price is the integration error (below).
+- *Real or Born evaluated per row instead of per class.* No: grouped sums as many S sectors per point as main.
+- *The helicity filter.* Yes, together with the Born amplitude cache, for two reasons.
+
+**Cause A: exact model-state keys.** `born_support.finalize` writes a G-scaling comparator only when `helicity_state_signature` certifies that the tree amplitudes scale homogeneously in g. `helicity_matrix_metadata` returns `homogeneous=False` on purpose for any matrix with a flavour-mapped coupling ("keep exact model-state keys until a flavour-dependent graph has an explicit homogeneity proof"). And `explicit_helas_dependencies` rejects the flavour-matrix HELAS routines (`FFV1M_*`, `FFV2_3M_*`), because they take a `TYPE(FLV_COUPLING)` argument and read `MCOUP%VAL(k)%P`. The DY+j and EE+2j grouped outputs therefore have `helicity_signature.json` mode `exact_compact_state`, against `homogeneous_G` in main. Their `born_helicity_state_equal` is exact equality of g and the dynamic couplings. With a dynamic scale nearly every request brings a new α_s, and then:
+- the Born provider bumps `born_model_epoch`. That resets `GOODHEL` and `NTRY` of every sector, so the next Born call sums all helicities (32 for q q̄ → e⁺e⁻g, of which 8 are non-zero), and it flushes the provider's amplitude cache;
+- each real ME (`SMATRIX*_SPLITORDERS`, rewritten by `optimize_real_helicities`) compares `HELICITY_MODEL_STATE` with `BORN_HELICITY_STATE_EQUAL` and resets its own filter and mirror table: every real call sums all helicities (64 for q q̄ → e⁺e⁻gg, 16 non-zero).
+
+The model-state layout is the same in both outputs (g, `GC_4`, `GC_5`). Only the certificate is missing: in DY+j every flavour member of a mapped coupling has the same degree in g (0 for the Z and photon couplings of u- and d-type rows, 1 for the gluon).
+
+**Cause B: a Born cache keyed by FKS sector.** With `physical_fks_classes`, `provider_adapter` looks up cached Born amplitudes only for the same FKS sector and context (`same_sector`, and the two `cycle` lines of the slot search). It came with the merge `87fe3d9048` ("sector-aware caches") as a conservative guard. In main, the 8 to 16 sectors of one point share the Born's HELAS evaluation at each set of momenta. In grouped each sector evaluates its own, although the amplitudes depend only on the momenta, the model state and the sector's Born flavour row (`BORN_FLAVOR_INDEX_D`).
+
+**tt̄+j separates the two.** Its grouped Born has only gluon couplings, which are not flavour-mapped. So it is certified `homogeneous_G` and has only cause B. Same P directories, channels and points as main (45 channels, 3.65 M points); per point the real costs the same (×1.01) and the Born ×2.7 (87 → 234 µs). The Born adds 147 µs per point, against 134 µs for the whole point (medians over five seeds). Hence 0.84.
+
+**Fixed number of events against fixed precision.** The kit's runs ask for 5000 events with `req_acc -1`. Grouped integrates fewer points, so its cross-section error is larger: the median ratio grouped/main is 1.45 (DY+j), 1.35 (EE+2j) and 1.03 (tt̄+j). At fixed precision, CPU time × σ², grouped runs at 0.21, 0.26 and 0.79 of main, against 0.47, 0.45 and 0.84 at fixed event count (CPU). The variance per point is close to main's: σ² × points is 1.14 of main's for DY+j (EE+2j has only two seeds). Once the cost per point is fixed, the event-count speed-up of DY+j and EE+2j comes mostly from integrating fewer points, so the paper table should also give the cost at fixed precision, or run at a fixed `req_acc`.
+
+**Prototype: both causes removed by hand (measurement only).** `patch_grouped_born.py` edits the compiled grouped DY+j output of the K13 runs. The script and the job are in `/globalscratch/ucl/cp3/omatt/grpcost/harness` on manneback.
+- HEL: main's G-scaling comparators (`born_helicity_state_equal`, `born_amplitude_state_equal`) go into `Source/BornSupport/mc_born_types.f90`. This is valid here: both outputs have the same dynamic state, and every member of a mapped coupling has one degree.
+- FIX: HEL, plus each Born adapter as in main but keyed by the sector's Born flavour row (`BORN_FLAVOR_INDEX_D`) instead of the sector, with main's G rescaling of cached amplitudes and its guarded model installation.
+
+Job 12412026 ran on mb-rom001 (EPYC 7452, EL8). All four cells were compiled in the job, and the eight runs (seeds 42 and 43) ran at the same time, one per physical core. Times are µs per integration point:
+
+| Cell | Seed | Wall s | Speed against main | Points | Born | Real | Total per point | σ (pb) |
+|---|---|---|---|---|---|---|---|---|
+| main Fortran | 43 | 1508 | 1 | 3.85 M | 49.7 | 109.5 | 376.8 | 160.4 ± 1.0 |
+| grouped | 43 | 2675 | 0.56 | 2.12 M | 491.3 | 534.8 | 1239.3 | 162.1 ± 2.6 |
+| grouped HEL | 43 | 1022 | 1.48 | 2.12 M | 124.4 | 118.7 | 466.2 | 162.1 ± 2.6 |
+| grouped FIX | 43 | 882 | 1.71 | 2.12 M | 56.0 | 120.9 | 398.8 | 162.1 ± 2.6 |
+| main Fortran | 42 | 1581 | 1 | 4.06 M | 49.9 | 109.2 | 375.6 | 162.4 ± 1.1 |
+| grouped | 42 | 2913 | 0.54 | 2.25 M | 493.5 | 541.4 | 1258.9 | 159.4 ± 1.7 |
+| grouped HEL | 42 | 1641 | 0.96 | 2.25 M | 186.7 | 176.2 | 705.3 | 159.4 ± 1.7 |
+| grouped FIX | 42 | 1178 | 1.34 | 2.25 M | 66.4 | 157.3 | 504.7 | 159.4 ± 1.7 |
+
+- The cores were not spread over separate L3 slices. Seed 42's HEL and FIX shared theirs with other jobs: their phase space, the same code in every cell, ran 1.61 and 1.35 times slower than main's. Divided by that factor, FIX seed 42 costs 375 µs per point, as main. Seed 43 is clean: its four cells have the same phase-space time within 5 %.
+- Cause A is most of the loss. HEL brings the real back to main's cost per point (×1.08) and the Born from ×9.9 to ×2.5. FIX then takes the Born to ×1.13. Per point FIX costs main's within 6 %, and it runs 1.71 times faster than main at 5000 events (seed 43), because it integrates 0.55 times the points; that is 3.0 times the unpatched grouped speed.
+- Results. HEL gives the unpatched step-0 channel integrals bit for bit (24 of 24, both seeds): the filter only skips helicities that are exactly zero. FIX differs from them by a median of 2e-7 (max 4e-4, after MINT's adaptation): a rescaled cached amplitude rounds differently from a recomputed one. Final cross sections are identical to the printed digits in all three grouped cells and equal to the K13 runs of the same seeds. Negative-weight counts differ by at most 5 in 5000.
+- Rome runs main about 2.4 times slower than mb-tur121; only the in-job ratios count.
+
+**Fix proposed (plan K20).** All three changes are in `madgraph/iolibs/born_support.py`:
+1. `helicity_matrix_metadata` gives a flavour-mapped coupling the common degree of its members, and runs the per-amplitude degree proof on grouped matrices. Mixed or unknown degrees keep the exact key.
+2. `explicit_helas_dependencies` certifies the flavour-matrix HELAS routines: `TYPE(FLV_COUPLING)` arguments read through `%VAL(k)%P`, `%PARTNER(k)` and `%PARTNER2(k)`. Their targets are model couplings bound by `init_flv_couplings` and named by the matrix's mappings.
+3. `provider_adapter` keys the cached Born amplitudes by Born flavour row, not by sector.
+
+Steps 1 and 2 give the G-scaling comparator to the Born provider and to the real helicity filters. Step 3 lets the sectors of one Born row share one HELAS evaluation again. The hand patch is what the fixed generator would write for DY+j. Steps 1 and 2 are already written on main, uncommitted, by the fix of the Fortran Born helicity filter (`claude/born-helicity-filter-zero-point`), which certifies grouped W+j `homogeneous_G`. With it, this branch needs only step 3, which is now on this branch (2026-12-22): the generated grouped DY+j adapters carry the same key as the FIX cell.
+
+**Expected gain.**
+- DY+j: at 5000 events, from 0.48 to about 1.7 of main's Fortran speed. At fixed precision, from 0.21 to about 0.8, taking σ from the five K13 seeds: grouped σ² × points is 1.45² × 0.54 = 1.14 of main's, so its variance per point stays 14 % higher.
+- EE+2j, an estimate from the per-point costs (not run): with the Born and real at 1.1 times main's per point, a point costs about 820 µs against 760, and grouped integrates 0.35 times the points. That gives about 2.6 in CPU at 5000 events (from 0.45) and about 1.4 at fixed precision (from 0.26). On 64 cores the 176 grouped channels also balance better once each is cheaper.
+- tt̄+j: only step 3 applies, which takes the Born from 234 to about 90 µs per point: from 0.84 to about 1.0.
+- SIMD columns: their real is MadMatrix and escapes cause A, which is why they gain 1.7–2.0 over their own Fortran today. Their Born is the Fortran provider and suffers both causes: in DY+j AVX2 it is 448 s of a 713 s run. With the fix, DY+j AVX2 goes from 0.89 to about 1.9 of main's Fortran.

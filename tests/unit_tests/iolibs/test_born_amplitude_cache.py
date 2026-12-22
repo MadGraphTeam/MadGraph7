@@ -242,6 +242,78 @@ end program
             result=subprocess.run([str(work/'check')],cwd=work,capture_output=True,text=True)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
 
+    def test_flavour_class_sectors_share_amplitudes_by_born_row(self):
+        # Sectors 1 and 3 have Born flavour row 1, sector 2 has row 2 (a
+        # missing index means row 1, as BORN_FLAVOR_INDEX_D in matrix.f).
+        record = dict(provider=1, nexternal=2, ngraphs=1, ncolor=1,
+                      nhelicity=2, namps=2, nsqamps=3, orders=['QCD', 'QED'],
+                      sectors=[dict(fks=dict(splitting_type=['QCD']), born_flavor_index=1),
+                               dict(fks=dict(splitting_type=['QCD']), born_flavor_index=2),
+                               dict(fks=dict(splitting_type=['QCD']))],
+                      links=[], physical_fks_classes=True,
+                      helicity_matrices=[dict(amplitude_degrees=[1])])
+        with mock.patch.object(support, 'expand', return_value=[]):
+            adapter = support.provider_adapter(record, Path('/unused/SubProcesses/P0'), MEMBERS)
+        self.assertIn('integer,parameter::born_rows(3)=[1,2,1]', adapter)
+        start = adapter.index('model_changed=.not.born_model_state_equal(state,cached_state)')
+        end = adapter.index('split_type_used(1)=.true.')
+        declarations = '\n'.join(adapter[1:adapter.index('status=0')]).replace(
+            'implicit none', 'implicit none\ninteger,parameter::amp_split_size=3,nsplitorders=2')
+        update = '\n'.join(adapter[adapter.index('if(.not.reuse_amplitudes.or.scaled)then'):
+                                   adapter.index('points(slot)%valid=.true.')+1])
+        probe = ('subroutine probe(context,p,state,request,reuse,rebuilt)\n'+declarations+'''
+logical reuse,rebuilt
+real(8) g,mass,width,loop_scale
+complex(8) tree_a,tree_b,loop_coupling
+common/installed_real/g,mass,width,loop_scale
+common/installed_complex/tree_a,tree_b,loop_coupling
+'''+'\n'.join(adapter[start:end])+'''
+reuse=reuse_amplitudes
+rebuilt=rebuild
+saveamp=(0d0,0d0)
+if(rebuild)then
+'''+update+'''
+endif
+active_slot=slot
+end subroutine
+''')
+        # reuse: HELAS amplitudes taken from the cache; rebuilt: colour sums
+        # (and the sector's normalization) evaluated again from them.
+        calls = [(1, 1, False, True), (1, 1, True, False),
+                 (1, 3, True, True),    # same row, through the active slot
+                 (1, 2, False, True),   # another row
+                 (1, 1, True, True),    # same row, through the LRU scan
+                 (1, 2, True, False),
+                 (2, 1, False, True)]   # another native context
+        checks = []
+        for n, (context, sector, reuse, rebuilt) in enumerate(calls, 1):
+            checks += ['request%%sector=%d' % sector,
+                       'call probe(%d,p,a,request,reuse,rebuilt)' % context,
+                       'if((reuse.neqv.%s).or.(rebuilt.neqv.%s))stop %d' %
+                       ('.true.' if reuse else '.false.', '.true.' if rebuilt else '.false.', n)]
+        with tempfile.TemporaryDirectory(prefix='mg5_flavour_row_cache_') as tmp:
+            work=Path(tmp);module=work/'mc_born_types.f90'
+            shutil.copyfile(ROOT/'Template/NLO/Source/BornSupport/mc_born_types.f90', module)
+            support.write_helicity_state_comparator(module,MEMBERS,SIGNATURE)
+            support.write_amplitude_state_comparator(module,MEMBERS,SIGNATURE)
+            (work/'check.f90').write_text('''program check
+use mc_born_types
+implicit none
+type(BornModelState) a
+type(BornRequest) request
+real(8) p(0:3,1)
+logical reuse,rebuilt
+a%real_values=[2d0,173d0,1.5d0,100d0]
+a%complex_values=[(2d0,1d0),(-4d0,2d0),(7d0,-1d0)]
+p=1d0
+'''+'\n'.join(checks)+'\nend program\n'+probe)
+            result=subprocess.run(['gfortran','-O2','-fno-automatic','-fcheck=all',
+                                   str(module),str(work/'check.f90'),'-o','check'],
+                                  cwd=work,capture_output=True,text=True)
+            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+            result=subprocess.run([str(work/'check')],cwd=work,capture_output=True,text=True)
+            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+
     def test_cache_keeps_four_born_points_per_cohort_lane(self):
         # A native MC cohort parks each lane at its real-emission request and
         # resumes it after the other lanes ran. Its Born must still be cached.

@@ -1514,6 +1514,14 @@ def provider_adapter(r, source, members, cache_model_installation=False):
     if degrees and strong:
         lines += ['integer,parameter::strong_degrees(%d)=[%s]' %
                   (ng,','.join(map(str,degrees)))]
+    physical = bool(r.get('physical_fks_classes'))
+    if physical:
+        # With flavour classes the HELAS amplitudes depend on the sector's
+        # Born flavour row (BORN_FLAVOR_INDEX_D, which defaults to 1), not on
+        # the sector itself: sectors of one row share them, as all sectors do
+        # without flavour classes. The colour sums are rebuilt per sector.
+        rows = [s.get('born_flavor_index') or 1 for s in r['sectors']]
+        lines += ['integer,parameter::born_rows(%d)=[%s]' % (len(rows), ','.join(map(str, rows)))]
     uniform_degree = bool(degrees and strong) and len(set(degrees)) == 1
     if uniform_degree:
         lines += ['double precision squared_factor']
@@ -1553,8 +1561,8 @@ def provider_adapter(r, source, members, cache_model_installation=False):
                   'status=4','return','endif']
     else:
         lines += ['if(request%colour)then','status=4','return','endif']
-    same_sector = ('.and.request%sector.eq.points(active_slot)%sector'
-                   '.and.context.eq.points(active_slot)%context') if r.get('physical_fks_classes') else ''
+    same_row = ('.and.born_rows(request%sector).eq.born_rows(points(active_slot)%sector)'
+                '.and.context.eq.points(active_slot)%context') if physical else ''
     lines += ['model_changed=.not.born_model_state_equal(state,cached_state)',
               # Size the cache for the caller's lane count. A resize starts
               # empty; the model and helicity keys below are unaffected.
@@ -1575,11 +1583,11 @@ def provider_adapter(r, source, members, cache_model_installation=False):
               # Most correlation requests can skip the LRU and model scans.
               'slot=0', 'scaled=.false.',
               'if(.not.model_changed.and.active_slot.gt.0)then',
-              'if(all(p.eq.points(active_slot)%p)' + same_sector + ')slot=active_slot', 'endif',
+              'if(all(p.eq.points(active_slot)%p)' + same_row + ')slot=active_slot', 'endif',
               'if(slot.eq.0)then', 'do i=1,size(points)',
               'if(.not.points(i)%valid)cycle',
-              *(['if(request%sector.ne.points(i)%sector)cycle'] if r.get('physical_fks_classes') else []),
-              *(['if(context.ne.points(i)%context)cycle'] if r.get('physical_fks_classes') else []),
+              *(['if(born_rows(request%sector).ne.born_rows(points(i)%sector))cycle',
+                 'if(context.ne.points(i)%context)cycle'] if physical else []),
               'if(.not.all(p.eq.points(i)%p))cycle',
               'if(.not.born_amplitude_state_equal(state,points(i)%state))then']
     if degrees and strong:
