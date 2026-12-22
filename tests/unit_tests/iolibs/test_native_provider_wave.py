@@ -1,4 +1,5 @@
-"""Ownership and startup-fallback checks of the generated provider routines."""
+"""Ownership checks of the generated provider routines, and the stop on a
+refused wave (an mg7 output has no Fortran real to fall back to)."""
 import os
 import shutil
 import subprocess
@@ -36,11 +37,13 @@ HARNESS = """
     born_model_state_equal=a%configuration_epoch==b%configuration_epoch
   end function
 end module
-subroutine mc_evaluate_provider_batch(p,g,e,rows,flavours,n,total,orders,ok)
+subroutine mc_evaluate_provider_batch(p,g,g_extra,e,rows,flavours,n,total,orders,ok)
   use mc_native_context,only:calls,observed
   integer n,rows(n),flavours(n),i
-  real(8) p(0:3,2,n),g(n),e,total(n),orders(2,n)
+  real(8) p(0:3,2,n),g(n),g_extra(n),e,total(n),orders(2,n)
   logical ok
+  ! each request keeps its extra scale
+  if(any(g_extra/=g/4))error stop 6
   calls=calls+1
   observed(calls)=n
   ok=all(rows/=2)
@@ -49,20 +52,6 @@ subroutine mc_evaluate_provider_batch(p,g,e,rows,flavours,n,total,orders,ok)
     total(i)=p(0,1,i)*g(i)*e*flavours(i)
     orders(:,i)=[total(i),0d0]
   enddo
-end subroutine
-subroutine mc_execute_native_fallback(q)
-  use mc_native_context
-  type(native_provider_request)::q
-  native_calls=native_calls+1
-  q%total=q%owner*100d0
-  q%components=[q%total,0d0]
-end subroutine
-subroutine mc_native_oracle(q,total,orders)
-  use mc_native_context
-  type(native_provider_request)::q
-  real(8)::total,orders(2)
-  total=q%total
-  orders=q%components
 end subroutine
 subroutine mc_commit_local_real(q)
   use mc_native_context
@@ -84,15 +73,17 @@ program check
     q(i)%row=1
     q(i)%flavour=1
     q(i)%g=i
+    q(i)%g_extra=i/4d0
     q(i)%e=2d0
     q(i)%momenta=i+10
   enddo
   ! First and last form a non-contiguous compatible group, of two rows and
   ! flavours of one real matrix element. The second request changes EW,
-  ! the third (another real matrix element) has no provider, the fourth
-  ! was a hit.
+  ! the third is another real matrix element, the fourth was a hit. The
+  ! provider refuses row 2: the run stops.
   q(2)%e=3d0
-  q(3)%row=2
+  q(3)%row=4
+  if(mode=='refused')q(3)%row=2
   q(3)%evaluator=1
   q(5)%row=3
   q(5)%flavour=2
@@ -101,14 +92,11 @@ program check
   q(4)%ready=.true.
   q(4)%immediate=.true.
   call mc_dispatch_provider_wave(q)
-  if(any(.not.q%ready).or.calls/=3.or.any(observed(:3)/=[2,1,1]).or.native_calls/=0)error stop 1
-  if(.not.q(3)%fallback)error stop 2
+  if(any(.not.q%ready).or.calls/=3.or.any(observed(:3)/=[2,1,1]))error stop 1
   if(mode=='swapped')call mc_consume_provider_result(q(1),total,orders,5_8,4,2)
   do i=1,5
     call mc_consume_provider_result(q(i),total,orders,int(i,8),4,2)
-    if(i==3)then
-      if(total/=300d0.or.native_calls/=1)error stop 3
-    else if(i==4)then
+    if(i==4)then
       if(total/=-1d0)error stop 4
     else if(total/=(i+10)*i*q(i)%e*q(i)%flavour)then
       error stop 5
@@ -121,7 +109,7 @@ end program
 
 @unittest.skipUnless(shutil.which('gfortran'), 'requires gfortran')
 class NativeProviderWave(unittest.TestCase):
-    def test_compatible_compaction_owned_scatter_and_native_fallback(self):
+    def test_compatible_compaction_owned_scatter_and_refused_wave(self):
         with tempfile.TemporaryDirectory() as tmp:
             work=Path(tmp)
             # Dead-code elimination removes the unrelated point-activation callbacks.
@@ -135,13 +123,17 @@ class NativeProviderWave(unittest.TestCase):
                             str(ROOT/'Template/NLO/SubProcesses/mc_batch_trace.f90'),'probe.f90','-o','probe'],
                            cwd=work,check=True,capture_output=True)
             subprocess.run([str(work/'probe')],check=True)
-            for mode,reason in [('swapped','Wrong native real result owner'),('duplicate','repeated native real result')]:
+            for mode,reason in [('swapped','Wrong native real result owner'),('duplicate','repeated native real result'),
+                                ('refused','MC real provider refused a wave')]:
                 result=subprocess.run([str(work/'probe'),mode],capture_output=True,text=True)
                 self.assertNotEqual(result.returncode,0)
                 self.assertIn(reason,result.stderr)
 
 
-    def test_opt_in_profile_counts_physical_inputs_and_native_routes(self):
+    def test_opt_in_profile_and_removed_oracle(self):
+        """The profile counts the UMAMI calls by width; the oracle, which
+        compared them with the Fortran reals an mg7 output no longer has, stops
+        a run that still asks for it (dev/notes/nlo_mg7_fortran_free_phase3e.md)."""
         source = """
 program check
   use iso_c_binding
@@ -149,8 +141,6 @@ program check
   implicit none
   real(c_double) p(8),g(2),result(2)
   integer(c_int32_t) flavour(2)
-  character(16) mode
-  call get_command_argument(1,mode)
   p=1d0
   g=1d0
   result=2d0
@@ -158,10 +148,6 @@ program check
   call mc_real_profile_open(2)
   call trace_umami_input(2_c_size_t,1,1,p,g,1d0,flavour)
   call trace_umami_output(2_c_size_t,1,result)
-  call trace_fortran_result(2d0,result,2)
-  if(mc_oracle_sample())call mc_oracle_report(1_8,1,2d0,result,2d0,result)
-  if(mc_oracle_sample())error stop 'wrong sampling period'
-  if(mode=='mixed')call mc_oracle_report(5_8,2,1d6,[1d6,1d-28],1d6,[1d6,0d0])
   call mc_real_profile_close()
 end program
 """
@@ -173,15 +159,13 @@ end program
             env={k:v for k,v in os.environ.items() if not k.startswith('MG7_MC_')}
             command=[str(work/'probe')]
             self.assertEqual(subprocess.check_output(command,env=env,text=True),'')
-            env.update(MG7_MC_BATCH_PROFILE='1',MG7_MC_REAL_ORACLE_PERIOD='2')
+            env.update(MG7_MC_BATCH_PROFILE='1',MG7_MC_REAL_ORACLE_PERIOD='0')
             result=subprocess.check_output(command,env=env,text=True)
             self.assertIn('MG7_PROFILE_UMAMI mode/width/calls 2 2 1',result)
-            self.assertIn('MG7_PROFILE_FORTRAN mode/configured/diagrams/unavailable 2 0 1 0',result)
-            self.assertIn('MG7_REAL_ORACLE owner/row/status/provider/reference/maxratio 1 1 PASS',result)
-            failure=subprocess.run(command+['mixed'],env=env,capture_output=True,text=True)
+            self.assertIn('MG7_PROFILE_CLOCK mode/rate/pack/provider/scatter 2 ',result)
+            self.assertNotIn('MG7_PROFILE_FORTRAN',result)
+            env['MG7_MC_REAL_ORACLE_PERIOD']='2'
+            failure=subprocess.run(command,env=env,capture_output=True,text=True)
             self.assertNotEqual(failure.returncode,0)
-            self.assertIn('5 2 FAIL',failure.stdout)
-            env['MG7_MC_REAL_ORACLE_RECORD_ONLY']='1'
-            result=subprocess.check_output(command+['mixed'],env=env,text=True)
-            self.assertIn('5 2 FAIL',result)
-            self.assertIn('MG7_REAL_ORACLE_COMPONENTS reference',result)
+            self.assertIn('MG7_MC_REAL_ORACLE_PERIOD was removed',failure.stderr)
+            self.assertIn('me_journal',failure.stderr)

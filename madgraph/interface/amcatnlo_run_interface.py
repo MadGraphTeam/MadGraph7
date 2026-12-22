@@ -42,6 +42,7 @@ import datetime
 import tarfile
 import traceback
 import io
+import json
 try:
     import cpickle as pickle
 except:
@@ -185,6 +186,65 @@ def nlo_real_commonlib_dir(subprocesses, p_dirs, backend):
                 if separator and name.strip() == key and value.split():
                     return p_dir
     return None
+
+
+def nlo_real_manifests(subprocesses, p_dirs):
+    """The nlo_real_manifest.json of the P* directories of a
+    --me_exporter=mg7 output, by directory."""
+    manifests = {}
+    for p_dir in p_dirs:
+        path = pjoin(subprocesses, p_dir, 'nlo_real_manifest.json')
+        if os.path.isfile(path):
+            with open(path) as stream:
+                manifests[p_dir] = json.load(stream)
+    return manifests
+
+
+def gpu_refusal(manifest, backend, p_dir):
+    """Why the GPU backend cannot evaluate real matrix elements of the
+    nlo_real_manifest.json of p_dir, None if it can evaluate them all: the
+    GPU kernels return a single squared order, and do not evolve the
+    parameters of running.py."""
+    if backend not in ('cuda', 'hip'):
+        return None
+    reasons = []
+    for running, reason in ((False, 'have several squared orders, which the %s '
+                                    'kernels do not return'),
+                            (True, 'use parameters that running.py evolves, '
+                                   'which the %s kernels do not evaluate')):
+        refused = [str(real['id']) for real in manifest['real_matrix_elements']
+                   if not real['backend_capabilities'][backend] and
+                   bool(real['running']) == running]
+        if refused:
+            reasons.append('the real matrix elements %s of %s %s' % (
+                ', '.join(refused), p_dir, reason % backend))
+    if not reasons:
+        return None
+    return 'nlo_real_backend = %s: %s. Choose a CPU backend.' % (
+        backend, '; '.join(reasons))
+
+
+def resolve_nlo_real_backend(subprocesses, p_dirs, backend):
+    """The MadMatrix backend that the real-emission libraries are built for:
+    the run-card nlo_real_backend, with auto the best CPU backend of this
+    machine as the MadMatrix makefile detects it (madmatrix.mk,
+    detect-backend), as for a leading-order mg7 output."""
+    if backend != 'auto':
+        return backend
+    for manifest in nlo_real_manifests(subprocesses, p_dirs).values():
+        for real in manifest['real_matrix_elements']:
+            build = pjoin(subprocesses, real['library_process_id'])
+            result = subprocess.run(
+                ['make', '-n', 'BACKEND=auto', 'detect-backend'], cwd=build,
+                capture_output=True, text=True)
+            match = re.search(r'^BACKEND=(\S+) \(was auto\)$', result.stdout,
+                              re.MULTILINE)
+            if result.returncode or not match or match.group(1) == 'auto':
+                raise aMCatNLOError(
+                    'Cannot resolve nlo_real_backend = auto in %s:\n%s'
+                    % (build, (result.stdout + result.stderr).strip()))
+            return match.group(1)
+    return backend
 
 
 def max_fks_configs(subprocesses, default=50):
@@ -1049,6 +1109,24 @@ class AskRunNLO(cmd.ControlSwitch):
         return ('QED' in self.proc_characteristics['splitting_types'] and
                 not self.allow_qed_ps)
 
+    # The switch values that run generated Fortran matrix elements: an output
+    # without them (fortran_me_refusal) neither offers nor accepts them.
+    fortran_me_values = {'madspin': common_run.MADSPIN_V1_SPINMODES,
+                         'reweight': ['ON', 'NLO', 'NLO_TREE', 'LO']}
+
+    @property
+    def fortran_me_refusal(self):
+        return common_run.fortran_me_refusal(self.proc_characteristics)
+
+    def check_value(self, key, value):
+        """A value of fortran_me_values is refused, with the reason, for an
+        output without generated Fortran matrix elements."""
+        if self.fortran_me_refusal and key in self.fortran_me_values and \
+                value.lower() in [v.lower() for v in self.fortran_me_values[key]]:
+            logger.warning(self.fortran_me_refusal, '%s = %s' % (key, value))
+            return False
+        return super(AskRunNLO, self).check_value(key, value)
+
     @property
     def answer(self):
         
@@ -1411,7 +1489,9 @@ class AskRunNLO(cmd.ControlSwitch):
             if 'QED' in self.proc_characteristics['splitting_types']:
                 self.allowed_madspin = ['OFF']
             else:
-                self.allowed_madspin = ['OFF', 'ON','full', 'onshell', 'PA','madspin_v1', 'onshell_v1']
+                self.allowed_madspin = ['OFF', 'ON','full', 'onshell', 'PA']
+                if not self.fortran_me_refusal:
+                    self.allowed_madspin += self.fortran_me_values['madspin']
             return  self.allowed_madspin
         
     def check_value_madspin(self, value):
@@ -1476,20 +1556,32 @@ class AskRunNLO(cmd.ControlSwitch):
             self.available_module.remove('reweight')
             self.allowed_reweight.append('OFF')
             return self.allowed_reweight
+        elif self.fortran_me_refusal:
+            self.allowed_reweight = ['OFF']
+            return self.allowed_reweight
         else:
-            self.allowed_reweight = [ 'OFF', 'ON', 'NLO', 'NLO_TREE','LO']
+            self.allowed_reweight = ['OFF'] + self.fortran_me_values['reweight']
             return self.allowed_reweight     
     
+    def print_options_reweight(self):
+        if self.fortran_me_refusal:
+            return 'No reweighting: needs --me_exporter=fortran'
+        return self.print_options('reweight', keep_default=True)
+
     def set_default_reweight(self):
         """initialise the switch for reweight"""
         
         if 'QED' in self.proc_characteristics['splitting_types']:
             self.switch['reweight'] = 'Not Avail'
         elif 'reweight' in self.available_module:
-            if os.path.exists(pjoin(self.me_dir,'Cards','reweight_card.dat')):
-                self.switch['reweight'] = 'ON'
-            else:
+            if not os.path.exists(pjoin(self.me_dir,'Cards','reweight_card.dat')):
                 self.switch['reweight'] = 'OFF'
+            elif self.fortran_me_refusal:
+                logger.warning(self.fortran_me_refusal,
+                               'Reweighting with Cards/reweight_card.dat')
+                self.switch['reweight'] = 'OFF'
+            else:
+                self.switch['reweight'] = 'ON'
         else:
             self.switch['reweight'] = 'Not Avail'      
             
@@ -2182,19 +2274,55 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
             job['channel_type'] = kind
             job['real_channels_x0'] = saved
 
-    def check_real_backend(self, p_dirs, exe, nocompile):
-        """The run-card real-ME backend needs an output made with
-        --me_exporter=mg7, and an executable reused with --nocompile must have
-        been compiled for it. Both madevent_mintFO and madevent_mintMC call the
-        real matrix elements through the same bridge."""
+    def nlo_real_backend(self):
+        """The MadMatrix backend of the real matrix elements of a
+        --me_exporter=mg7 output: the run-card nlo_real_backend, with auto
+        resolved once per run (resolve_nlo_real_backend)."""
         backend = self.run_card['nlo_real_backend']
+        if backend != 'auto':
+            return backend
+        resolved = getattr(self, '_nlo_real_auto_backend', None)
+        if resolved is None:
+            subprocesses = pjoin(self.me_dir, 'SubProcesses')
+            p_dirs = [os.path.basename(path)
+                      for path in misc.glob('P*', subprocesses)]
+            resolved = resolve_nlo_real_backend(subprocesses, p_dirs, backend)
+            self._nlo_real_auto_backend = resolved
+        return resolved
+
+    def check_real_backend(self, p_dirs, exe, nocompile):
+        """An output made with --me_exporter=mg7 evaluates its real matrix
+        elements with MadMatrix only: nlo_real_backend selects the backend
+        (auto: the best CPU one) and fortran is refused. A GPU backend is
+        refused when a real matrix element has several squared orders, which
+        the GPU kernels do not return, or uses parameters that running.py
+        evolves, which they do not evaluate (gpu_refusal). A Fortran output
+        takes auto or fortran only. An executable reused with --nocompile must
+        have been compiled for the backend. Both madevent_mintFO and
+        madevent_mintMC call the real matrix elements through the same
+        bridge."""
+        requested = self.run_card['nlo_real_backend']
+        manifests = nlo_real_manifests(pjoin(self.me_dir, 'SubProcesses'),
+                                       p_dirs)
         for p_dir in p_dirs:
             directory = pjoin(self.me_dir, 'SubProcesses', p_dir)
-            offload = os.path.isfile(pjoin(directory, 'nlo_real_offload.mk'))
-            if backend != 'fortran' and not offload:
-                raise aMCatNLOError('The selected real backend requires an output '
-                                    'generated with --me_exporter=mg7.')
-            if offload and nocompile and os.path.isfile(pjoin(directory, exe)):
+            if p_dir not in manifests:
+                if requested not in ('auto', 'fortran'):
+                    raise aMCatNLOError(
+                        'nlo_real_backend = %s needs an output made with '
+                        '--me_exporter=mg7.' % requested)
+                continue
+            if requested == 'fortran':
+                raise aMCatNLOError(
+                    'nlo_real_backend = fortran: an output made with '
+                    '--me_exporter=mg7 has no Fortran real matrix elements. '
+                    'Choose a MadMatrix backend (auto by default), or make '
+                    'the output with --me_exporter=fortran.')
+            backend = self.nlo_real_backend()
+            refusal = gpu_refusal(manifests[p_dir], backend, p_dir)
+            if refusal:
+                raise aMCatNLOError(refusal)
+            if nocompile and os.path.isfile(pjoin(directory, exe)):
                 marker = pjoin(directory, 'nlo_real_backend.inc')
                 try:
                     with open(marker) as stream:
@@ -2241,6 +2369,7 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
         if requested < 0:
             raise aMCatNLOError('nlo_gen_vector_size must be non-negative')
         if not requested:
+            # auto is always a CPU backend
             requested = integration if self.run_card['nlo_real_backend'] in ('cuda', 'hip') else 8
         return integration, min(integration, requested)
 
@@ -2276,8 +2405,10 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                                     'Start a fresh integration.')
             if job.get('vecsize', 1) != integration:
                 raise aMCatNLOError('Native integration width changed. Start a fresh integration.')
-            backend = self.run_card['nlo_real_backend']
             directory = pjoin(self.me_dir, 'SubProcesses', job['p_dir'])
+            backend = self.run_card['nlo_real_backend']
+            if os.path.isfile(pjoin(directory, 'nlo_real_backend.inc')):
+                backend = self.nlo_real_backend()
             grid = job['dirname']
             paths = [pjoin(directory, 'madevent_mintMC'), pjoin(grid, 'mint_grids'),
                      pjoin(grid, 'grid.MC_integer')]
@@ -2291,7 +2422,7 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
             paths.extend(glob.glob(pjoin(self.me_dir, 'lib', 'libmc_born_support.*')))
             library_dir = pjoin(self.me_dir, 'lib')
             overrides = {}
-            if backend != 'fortran' and os.path.isfile(pjoin(directory, 'nlo_real_backend.inc')):
+            if os.path.isfile(pjoin(directory, 'nlo_real_backend.inc')):
                 # The generated bridge resolves explicit relative overrides in
                 # the worker's channel directory (the native process cwd).
                 for variable in ('MG7_NLO_REAL_LIBRARY_DIR', 'MG7_NLO_REAL_PARAM_CARD'):
@@ -6064,7 +6195,7 @@ RESTART = %(mint_mode)s
         if misc.glob(pjoin(self.me_dir, 'SubProcesses', 'P*',
                            'nlo_real_offload.mk')):
             self.make_opts_var['NLO_REAL_RUNTIME_BACKEND'] = \
-                self.run_card['nlo_real_backend']
+                self.nlo_real_backend()
 
         self.update_status('Compiling the code', level=None, update_results=True)
 
@@ -6315,7 +6446,7 @@ RESTART = %(mint_mode)s
         # it at the same time and link half-written objects.
         commonlib_dir = nlo_real_commonlib_dir(
             pjoin(self.me_dir, 'SubProcesses'), p_dirs,
-            self.run_card['nlo_real_backend'])
+            self.nlo_real_backend())
         if commonlib_dir:
             logger.info('Compiling the MadMatrix common library...')
             misc.compile(['nlo_real_commonlib'],

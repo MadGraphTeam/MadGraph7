@@ -62,6 +62,20 @@ class NativeDispatchGate(unittest.TestCase):
                 with self.assertRaisesRegex(TraceError,message):
                     read_job(io.StringIO(good.replace(before,after)))
 
+    def test_only_umami_providers_and_no_fallback(self):
+        """An mg7 output evaluates every real through UMAMI and gives no call
+        back to Fortran real matrix elements (it has none)."""
+        good = trace(0, scalar=True)
+        self.assertEqual(read_job(io.StringIO(good))["occupancy"], {"umami/1": 2})
+        for bad, message in (
+                (good.replace("PROVIDER 1 1 3 umami", "PROVIDER 1 1 3 fortran"),
+                 "evaluated by fortran"),
+                (good.replace("PROVIDER 2 1 3 umami", "CANCEL 2 first_use_unavailable"),
+                 "no fallback")):
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(TraceError, message):
+                    read_job(io.StringIO(bad))
+
     def test_duplicate_generation_write(self):
         with self.assertRaisesRegex(TraceError,"duplicate event"):
             read_job(io.StringIO(trace(2)+"WRITE 2 1\n"))

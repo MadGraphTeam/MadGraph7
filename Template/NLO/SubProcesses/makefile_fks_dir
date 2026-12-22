@@ -151,10 +151,16 @@ RWGFILES=driver.o fks_phase_space_data.o FKSParams.o reweight_xsec_events.o mc_c
 %.o: %.for
 	$(FC) $(FFLAGS) -c -I. -I$(ANADIR) $<
 ifeq ($(openmp),true)
-OPENMP_RECURSIVE_OBJS = driver_vec.o real_me_chooser.o born.o \
-	$(patsubst %.f,%.o,$(wildcard matrix_*.f))
+OPENMP_RECURSIVE_OBJS = driver_vec.o real_me_chooser.o born.o
+# begin Fortran real matrix elements
+# The marked rules compile the matrix_<N>.f of a --me_exporter=fortran output.
+# An --me_exporter=mg7 output has none: export_fks.remove_fortran_real_rules
+# removes them from it.
+OPENMP_RECURSIVE_OBJS += $(patsubst %.f,%.o,$(wildcard matrix_*.f))
+# end Fortran real matrix elements
 $(OPENMP_RECURSIVE_OBJS): %.o: %.f
 	$(FC) $(OMP_RECURSIVE_FFLAGS) -c -I. -I$(LIBDIR) $<
+# begin Fortran real matrix elements
 else
 # The real-emission matrix elements keep their local arrays (wavefunctions,
 # amplitudes, colour flows of MATRIX_<N>_VEC, which is not RECURSIVE for this
@@ -167,6 +173,7 @@ else
 REAL_ME_OBJS = $(patsubst %.f,%.o,$(wildcard matrix_*.f))
 $(REAL_ME_OBJS): %.o: %.f
 	$(FC) $(FFLAGS) -fno-automatic -c -I. -I$(LIBDIR) $<
+# end Fortran real matrix elements
 endif
 %.o: $(ANADIR)/%.for
 	$(FC) $(FFLAGS) -c -I. -I$(ANADIR) $(FO_INCLUDEPATHS) $<

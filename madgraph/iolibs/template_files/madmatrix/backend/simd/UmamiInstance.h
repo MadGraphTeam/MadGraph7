@@ -11,6 +11,9 @@
 #define UMAMIINSTANCE_H 1
 
 #include "CPPProcess.h"
+#if __has_include( "RunningBlocks.h" )
+#include "RunningEvolution.h" // defines MADMATRIX_RUNNING_PROCESS
+#endif
 
 #include <cstddef>
 #include <memory>
@@ -43,6 +46,11 @@ namespace madmatrix
     // interference_helicity = "summed"): an interference |M|^2 stays the helicity
     // sum even when the caller draws the helicity (see umami_matrix_element)
     bool summed_helicity = false;
+#ifdef MADMATRIX_RUNNING_PROCESS
+    // The constants of the evolution of the parameters that running.py evolves to
+    // the extra scale of each event
+    RunningConstants running;
+#endif
     // The state of the spin-density matrices of this instance (Density.cc), made at
     // the first madmatrix_density* call: opaque here, Density.o is not in every build
     std::shared_ptr<void> density;

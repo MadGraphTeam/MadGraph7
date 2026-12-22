@@ -18,6 +18,7 @@ from __future__ import absolute_import
 import copy
 import itertools
 import os
+from types import SimpleNamespace
 
 import madgraph
 import madgraph.core.base_objects as base_objects
@@ -1385,6 +1386,16 @@ class ModelTestRunning(unittest.TestCase):
         self.assertTrue(model.get_rge_parameters_used(['-%s' % running[0]]))
         self.assertEqual(model.get_rge_parameters_used(fixed), set())
         self.assertNotIn('aS', model.get_rge_parameters_used(list(coupling_dep)))
+        # G, the strong coupling of the terms of running.py in G or G**2, is
+        # not evolved: a coupling depending on it needs no running block
+        with_g = copy.copy(model)
+        c, = set(p for e in model['running_elements'] for objects in e.run_objects
+                 for p in objects if p.name == 'cQq81')
+        with_g['running_elements'] = model['running_elements'] + [SimpleNamespace(
+            value='2.', run_objects=[[c, c, SimpleNamespace(name='G', lhablock=None)]])]
+        with_g['coupling_dep'] = dict(coupling_dep, GC_G=('G',))
+        self.assertIn('G', with_g.get_scale_dependent_parameters())
+        self.assertEqual(with_g.get_rge_parameters_used(['GC_G']), set())
 
         all_running = model.get_all_running_coupling()
         self.assertIn(running[0], all_running)
@@ -1398,6 +1409,12 @@ class ModelTestRunning(unittest.TestCase):
         with self.assertLogs('cmdprint', level='WARNING') as log:
             cmd.warn_rge_not_supported()
         self.assertIn('cQq81', '\n'.join(log.output))
+        self.assertIn('does NOT implement', '\n'.join(log.output))
+        # the standalone libraries evolve them for a caller that gives the scale
+        cmd._export_format = 'standalone'
+        with self.assertLogs('cmdprint', level='WARNING') as log:
+            cmd.warn_rge_not_supported()
+        self.assertIn('UMAMI_IN_G_STRONG_EXTRA_SCALE', '\n'.join(log.output))
 
         # no running Wilson coefficient in the diagrams: no warning
         cmd.do_generate('u u~ > t t~ QCD=2 QED=0 NP=0')

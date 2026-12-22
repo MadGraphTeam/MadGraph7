@@ -144,6 +144,134 @@ def is_density_reweight_card(text):
                for command in line.split('#')[0].split(';'))
 
 
+# The refusal of what needs generated Fortran matrix elements (%s) in a run of
+# an output made with --me_exporter=mg7 (see fortran_me_refusal).
+MG7_FORTRAN_ME_REFUSAL = ('%s is refused: an output made with '
+                          '--me_exporter=mg7 has no generated Fortran matrix '
+                          'elements. Make the output with '
+                          '--me_exporter=fortran to use it.')
+
+# The MadSpin spin modes that run generated Fortran matrix elements.
+MADSPIN_V1_SPINMODES = ['madspin_v1', 'onshell_v1']
+
+
+def fortran_me_refusal(proc_characteristics):
+    """MG7_FORTRAN_ME_REFUSAL for an output made with --me_exporter=mg7, which
+    has no generated Fortran matrix elements; None for an output that has
+    them. proc_characteristics may lack me_exporter (the plain dict of the
+    run interface of an LO mg7 output): its default, fortran, applies."""
+    if proc_characteristics.get('me_exporter', 'fortran') == 'mg7':
+        return MG7_FORTRAN_ME_REFUSAL
+    return None
+
+
+def final_initial_state_pids(me_dir):
+    """The PDG codes, as strings, of the particles in the initial and final
+    states of the Born processes of an NLO output: the particles whose
+    widths an NLO run sets to zero (zero_nlo_widths)."""
+    import json
+
+    pids = set()
+    subproc = [l.strip() for l in open(pjoin(me_dir, 'SubProcesses', 'subproc.mg'))]
+    pat = re.compile(r'DATA\s*\(IDUP\((?:ILH|I),\d+\),'
+                     r'\s*(?:ILH|I)=1,\d+\)\s*/([+\-\d,\s]*)/', re.I)
+    for Pdir in subproc:
+        directory = pjoin(me_dir, 'SubProcesses', Pdir)
+        metadata_path = pjoin(directory, 'born_support.json')
+        source = pjoin(directory, 'born_leshouche.inc')
+        if os.path.isfile(metadata_path):
+            with open(metadata_path) as stream:
+                metadata = json.load(stream)
+            if 'born_pdgs' in metadata:
+                pids.update(str(pdg) for process in metadata['born_pdgs']
+                            for pdg in process)
+                continue
+            # Earlier shared-provider outputs keep the immutable IDUP
+            # table in the context metadata rather than in this include.
+            source = pjoin(me_dir, 'Source', 'BornSupport',
+                           'c%d' % metadata['context'], 'metadata.f')
+        with open(source) as stream:
+            text = stream.read()
+        group = pat.findall(text)
+        for particles in group:
+            pids.update(str(int(pdg)) for pdg in particles.split(','))
+
+    return pids
+
+
+def import_internal_ufo(me_dir):
+    """The UFO model of an output (bin/internal/ufomodel) as a module,
+    imported afresh: any module of an earlier UFO import is dropped first,
+    so that the model is the one of me_dir."""
+    if pjoin(me_dir, 'bin', 'internal', 'ufomodel') not in sys.path:
+        sys.path.insert(0, pjoin(me_dir, 'bin', 'internal', 'ufomodel'))
+    if pjoin(me_dir, 'bin', 'internal') not in sys.path:
+        sys.path.insert(0, pjoin(me_dir, 'bin', 'internal'))
+    to_del = [name for name in sys.modules.keys()
+              if name.startswith('internal.ufomodel') or name.startswith('ufomodel')]
+    for name in ['particles', 'object_library', 'couplings', 'function_library', 'lorentz',
+                 'parameters', 'vertices', 'coupling_orders', 'write_param_card',
+                 'CT_couplings', 'CT_vertices', 'CT_parameters'] + to_del:
+        try:
+            del sys.modules[name]
+        except Exception:
+            continue
+    import ufomodel
+    return ufomodel
+
+
+def zero_nlo_widths(param_card, ufomodel, pids, proc_characteristics):
+    """Set in param_card the widths that an NLO run compiles as zero: every
+    width with the EW Sudakov approximation (none in the complex-mass
+    scheme; ntadpole is then set to 1), those of the particles of the Born
+    processes (pids, final_initial_state_pids) in the mixed expansion, and
+    otherwise those of the coloured ones among them, for the gauge
+    cancellations of the real emission. CommonRunCmd.treatcards applies it
+    to every NLO run (but with --keepwidth), and the ME journal replay
+    (madgraph/various/me_journal.py) to the card of its Fortran reference,
+    which compiles the card the same way. ufomodel is the UFO model module
+    (import_internal_ufo)."""
+    zero = ufomodel.parameters.ZERO
+    no_width = []
+
+    if proc_characteristics['ew_sudakov']:
+        # if the sudakov approximation is used, force all particle widths to zero
+        # unless the complex mass scheme is used
+        if not proc_characteristics['complex_mass_scheme']:
+            no_width = [p for p in ufomodel.all_particles if p.width != zero]
+            logger.info('''Setting all particle widths to zero (needed for EW Sudakov approximation).''','$MG:BOLD')
+        # also, check that the model features the 'ntadpole' parameter, and set it to 1
+        try:
+            param_card['tadpole'].get(1).value = 1.
+            logger.info('''Setting the value of ntadpole to 1 (needed for EW Sudakov approximation).''','$MG:BOLD')
+        except KeyError:
+            logger.warning('''The model has no 'ntadpole' parameter. The Sudakov approximation for EW corrections may give wrong results.''')
+
+    elif proc_characteristics['nlo_mixed_expansion']:
+        no_width = [p for p in ufomodel.all_particles
+                    if (str(p.pdg_code) in pids or str(-p.pdg_code) in pids)
+                    and p.width != zero]
+    else:
+        no_width = [p for p in ufomodel.all_particles
+                    if (str(p.pdg_code) in pids or str(-p.pdg_code) in pids)
+                    and p.width != zero and p.color!=1]
+
+    done = []
+    for part in no_width:
+        if abs(part.pdg_code) in done:
+            continue
+        done.append(abs(part.pdg_code))
+        try:
+            param = param_card['decay'].get((part.pdg_code,))
+        except KeyError:
+            continue
+
+        if param.value != 0:
+            logger.info('''For gauge cancellation, the width of \'%s\' has been set to zero.''',
+                        part.name, '$MG:BOLD')
+            param.value = 0
+
+
 #===============================================================================
 # HelpToCmd
 #===============================================================================
@@ -1076,67 +1204,9 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
 
             if amcatnlo and not keepwidth:
                 # force particle in final states to have zero width
-                pids = self.get_pid_final_initial_states()
-                # check those which are charged under qcd
-                if pjoin(self.me_dir,'bin','internal','ufomodel') not in sys.path:
-                    sys.path.insert(0,pjoin(self.me_dir,'bin','internal', 'ufomodel'))     
-                if pjoin(self.me_dir,'bin','internal') not in sys.path:    
-                    sys.path.insert(0,pjoin(self.me_dir,'bin','internal'))
-                
-                #Ensure that the model that we are going to load is the current
-                #one.
-                to_del = [name  for name in sys.modules.keys()
-                                                if name.startswith('internal.ufomodel')
-                                                or name.startswith('ufomodel')]
-                for name in ['particles', 'object_library', 'couplings', 'function_library', 'lorentz', 'parameters', 'vertices', 'coupling_orders', 'write_param_card',
-                             'CT_couplings', 'CT_vertices', 'CT_parameters'] + to_del:
-                    try:
-                        del sys.modules[name]
-                    except Exception:
-                        continue
-                        
-                #raise Exception( sys.path, self.me_dir)              
-                #raise Exception, "%s %s %s" % (sys.path, os.path.exists(pjoin(self.me_dir,'bin','internal', 'ufomodel')), os.listdir(pjoin(self.me_dir,'bin','internal', 'ufomodel')))
-                import ufomodel as ufomodel
-                zero = ufomodel.parameters.ZERO
-                no_width = []
-
-                if self.proc_characteristics['ew_sudakov']:
-                    # if the sudakov approximation is used, force all particle widths to zero
-                    # unless the complex mass scheme is used
-                    if not self.proc_characteristics['complex_mass_scheme']:
-                        no_width = [p for p in ufomodel.all_particles if p.width != zero]
-                        logger.info('''Setting all particle widths to zero (needed for EW Sudakov approximation).''','$MG:BOLD')
-                    # also, check that the model features the 'ntadpole' parameter, and set it to 1
-                    try:
-                        param_card['tadpole'].get(1).value = 1.
-                        logger.info('''Setting the value of ntadpole to 1 (needed for EW Sudakov approximation).''','$MG:BOLD')
-                    except KeyError:
-                        logger.warning('''The model has no 'ntadpole' parameter. The Sudakov approximation for EW corrections may give wrong results.''')
-
-                elif self.proc_characteristics['nlo_mixed_expansion']:
-                    no_width = [p for p in ufomodel.all_particles
-                            if (str(p.pdg_code) in pids or str(-p.pdg_code) in pids)
-                            and p.width != zero]
-                else:
-                    no_width = [p for p in ufomodel.all_particles
-                            if (str(p.pdg_code) in pids or str(-p.pdg_code) in pids)
-                            and p.width != zero and p.color!=1]
-
-                done = []
-                for part in no_width:
-                    if abs(part.pdg_code) in done:
-                        continue
-                    done.append(abs(part.pdg_code))
-                    try:
-                        param = param_card['decay'].get((part.pdg_code,))
-                    except KeyError:
-                        continue
-
-                    if  param.value != 0:
-                        logger.info('''For gauge cancellation, the width of \'%s\' has been set to zero.''',
-                                     part.name,'$MG:BOLD')
-                        param.value = 0
+                zero_nlo_widths(param_card, import_internal_ufo(self.me_dir),
+                                self.get_pid_final_initial_states(),
+                                self.proc_characteristics)
 
             param_card.write_inc_file(outfile, ident_card, default)
 
@@ -2275,6 +2345,10 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
 
         if '-from_cards' in line and not os.path.exists(pjoin(self.me_dir, 'Cards', 'reweight_card.dat')):
             return
+
+        refusal = fortran_me_refusal(self.proc_characteristics)
+        if refusal:
+            raise self.InvalidCmd(refusal % 'NLO reweighting')
 
         # cite the reweighting paper only when reweighting is actually used: an
         # explicit "reweight" command, or an active "launch" in the from_cards
@@ -3804,35 +3878,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
     ############################################################################
     def get_pid_final_initial_states(self):
         """Find the pid of all particles in the final and initial states"""
-        import json
-
-        pids = set()
-        subproc = [l.strip() for l in open(pjoin(self.me_dir,'SubProcesses',
-                                                                 'subproc.mg'))]
-        pat = re.compile(r'DATA\s*\(IDUP\((?:ILH|I),\d+\),'
-                         r'\s*(?:ILH|I)=1,\d+\)\s*/([+\-\d,\s]*)/', re.I)
-        for Pdir in subproc:
-            directory = pjoin(self.me_dir, 'SubProcesses', Pdir)
-            metadata_path = pjoin(directory, 'born_support.json')
-            source = pjoin(directory, 'born_leshouche.inc')
-            if os.path.isfile(metadata_path):
-                with open(metadata_path) as stream:
-                    metadata = json.load(stream)
-                if 'born_pdgs' in metadata:
-                    pids.update(str(pdg) for process in metadata['born_pdgs']
-                                for pdg in process)
-                    continue
-                # Earlier shared-provider outputs keep the immutable IDUP
-                # table in the context metadata rather than in this include.
-                source = pjoin(self.me_dir, 'Source', 'BornSupport',
-                               'c%d' % metadata['context'], 'metadata.f')
-            with open(source) as stream:
-                text = stream.read()
-            group = pat.findall(text)
-            for particles in group:
-                pids.update(str(int(pdg)) for pdg in particles.split(','))
-
-        return pids
+        return final_initial_state_pids(self.me_dir)
 
     ############################################################################
     def get_pdf_input_filename(self):
@@ -4667,12 +4713,18 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
                 madspin_cmd.mg5cmd.exec_cmd( 'set %s %s --no_save' %(key,value), errorhandling=False, printcmd=False, precmd=False, postcmd=True)
         madspin_cmd.cluster = self.cluster
         madspin_cmd.mother = self
+        madspin_cmd.fortran_me_refusal = fortran_me_refusal(self.proc_characteristics)
         
         madspin_cmd.update_status = lambda *x,**opt: self.update_status(*x, level='madspin',**opt)
 
         path = pjoin(self.me_dir, 'Cards', 'madspin_card.dat')
 
-        madspin_cmd.import_command_file(path)
+        try:
+            madspin_cmd.import_command_file(path)
+        except madspin_cmd.InvalidCmd as error:
+            # MadSpin's InvalidCmd is not this interface's: re-raised as this
+            # one, it is reported as a user error, not as a bug
+            raise self.InvalidCmd(str(error)) from error
         if not madspin_cmd.me_run_name:
             # create a new run_name directory for this output
             i = 1
@@ -6060,17 +6112,29 @@ class AskforEditCard(cmd.OneLinePathCompletion):
             return []
         
         self.special_shortcut.update({
-            'spinmode':([str], ['add madspin_card --before_line="launch" set spinmode %(0)s']),
+            'spinmode':([str], [lambda self: self.set_madspin_spinmode]),
             'nodecay':([], ['edit madspin_card --comment_line="decay"'],),
             'no_madspin_options':([], ['edit madspin_card --comment_line="set"'],),
             })
+        spinmodes = ['PA', 'madspin', 'onshell', 'none', 'full']
+        if not fortran_me_refusal(self.mother_interface.proc_characteristics):
+            spinmodes += MADSPIN_V1_SPINMODES
         
         self.special_shortcut_help.update({
-            'spinmode' : 'PA|madspin|onshell|none|full|madspin_v1|onshell_v1. Choose the MadSpin spinmode.\n   - PA: spin correlation and off-shell effects with a pure Breit-Wigner\n  - madspin: spin correlation and off-shell effects with off-shell matrix elements\n  - onshell: spin correlation without off-shell effects\n  - none: no spin correlation and no off-shell effects\n  - full: same as madspin',
+            'spinmode' : '%s. Choose the MadSpin spinmode.\n   - PA: spin correlation and off-shell effects with a pure Breit-Wigner\n  - madspin: spin correlation and off-shell effects with off-shell matrix elements\n  - onshell: spin correlation without off-shell effects\n  - none: no spin correlation and no off-shell effects\n  - full: same as madspin' % '|'.join(spinmodes),
             'nodecay': 'remove all decay previously defined in madspin',
             'no_madspin_options': 'remove all options previously defined in madspin',
              })
         return []
+
+    def set_madspin_spinmode(self, spinmode):
+        """The spinmode shortcut: write the spinmode in the madspin_card. A
+        spin mode that runs generated Fortran matrix elements is refused, with
+        the reason, for an output without them."""
+        refusal = fortran_me_refusal(self.mother_interface.proc_characteristics)
+        if refusal and spinmode.lower() in MADSPIN_V1_SPINMODES:
+            raise InvalidCmd(refusal % ('MadSpin with spinmode %s' % spinmode))
+        self.do_add('madspin_card --before_line="launch" set spinmode %s' % spinmode)
     
     def init_delphes(self, cards):
         

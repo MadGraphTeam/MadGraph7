@@ -5716,6 +5716,13 @@ class decay_all_events_onshell(decay_all_events):
                               zero_width))
             cached = self.load_me_cache(cache_key)
             if cached is not None:
+                # a madmatrix output that fell back to the Fortran keeps the
+                # key of its madmatrix request
+                for tree in (pjoin(path_me, ms_me_subdir),
+                             pjoin(path_me, ms_me_decay_subdir)):
+                    if not madmatrix_density.is_output(tree):
+                        self.mscmd.check_fortran_me(
+                            'the Fortran density matrix elements of %s' % tree)
                 self.all_me = cached
                 self._me_from_cache = True
                 logger.info('MadSpin: reusing the matrix elements in %s',
@@ -5786,6 +5793,7 @@ class decay_all_events_onshell(decay_all_events):
         if '[' in commandline:
             # a loop-induced production (get_LO_definition_from_NLO leaves its
             # [sqrvirt=...]/[virt=...] in place): MadLoop, only in the Fortran
+            self.mscmd.check_fortran_me('a loop-induced production')
             return 'fortran'
         if zero_width:
             # auto_zero_width_PA: only the Fortran output writes propagators
@@ -5830,10 +5838,14 @@ class decay_all_events_onshell(decay_all_events):
                              nb_core=self.mgcmd.options['nb_core'])
                 return backend
             except Exception as error:
+                reason = str(error).strip().split('\n')[0]
+                self.mscmd.check_fortran_me(
+                    'the Fortran density matrix elements',
+                    'MadSpin could not write or build its density matrix '
+                    'elements with madmatrix: %s.' % reason)
                 logger.warning('MadSpin could not write or build its density matrix '
                                'elements with madmatrix (%s): falling back to the '
-                               'Fortran standalone output.',
-                               str(error).strip().split('\n')[0])
+                               'Fortran standalone output.', reason)
                 logger.debug('madmatrix failure: %s', error)
                 if os.path.exists(path):
                     shutil.rmtree(path)

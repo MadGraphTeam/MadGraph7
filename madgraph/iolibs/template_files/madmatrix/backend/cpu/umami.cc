@@ -324,6 +324,13 @@ namespace
       keep_all_helicities( instance );
       return true;
     }
+#ifdef MADMATRIX_RUNNING_PROCESS
+    // A helicity that vanishes with the running parameters at their param card
+    // values need not at the extra scale of an event (a coefficient that is zero
+    // at the card scale is not at another one): the first events, which bring
+    // their extra scale, choose
+    return false;
+#endif
     std::vector<double> momenta;
     std::vector<unsigned int> flavor_indices;
     std::size_t count = 0;
@@ -342,7 +349,8 @@ namespace
     const void* inputs[] = { momenta.data(), flavor_indices.data() };
     const UmamiOutputKey output_keys[] = { UMAMI_OUT_MATRIX_ELEMENT };
     void* outputs[] = { matrix_elements.data() };
-    umami_matrix_element( instance, count, count, 0, 2, input_keys, inputs, 1, output_keys, outputs );
+    if( umami_matrix_element( instance, count, count, 0, 2, input_keys, inputs, 1, output_keys, outputs ) != UMAMI_SUCCESS )
+      return false;
     instance->learned = nlearn;
     return true;
   }
@@ -440,6 +448,9 @@ extern "C"
                         UMAMI_IN_HELICITY_INDEX, UMAMI_IN_DIAGRAM_INDEX, UMAMI_IN_G_STRONG } )
         keys[key] = true;
       keys[UMAMI_IN_G_EW] = UmamiOrders::ewResolved;
+#ifdef MADMATRIX_RUNNING_PROCESS
+      keys[UMAMI_IN_G_STRONG_EXTRA_SCALE] = true;
+#endif
       return keys;
     }();
     *supported = data.data();
@@ -449,6 +460,8 @@ extern "C"
 
   UmamiStatus umami_required_inputs( bool const** required, int* count )
   {
+    // UMAMI_IN_G_STRONG_EXTRA_SCALE too is optional: without it, the parameters
+    // that running.py evolves keep their param card values
     static const bool data[UMAMI_INPUT_KEY_COUNT] = { true }; // MOMENTA only
     *required = data;
     *count = UMAMI_INPUT_KEY_COUNT;
@@ -494,6 +507,12 @@ extern "C"
     double parameter_imag )
   {
     UmamiInstance* instance = static_cast<UmamiInstance*>( handle );
+#ifdef MADMATRIX_RUNNING_PROCESS
+    // The constants of the evolution to the extra scale (RunningConstants)
+    const int running_index = RunningConstants::index( name );
+    if( running_index >= 0 )
+      return instance->running.set( running_index, parameter_real ) ? UMAMI_SUCCESS : UMAMI_ERROR;
+#endif
     // The run card bw_cutoff (the $-excluded propagator window). Per instance, like
     // the model parameters read by umami_initialize.
     if( std::string( name ) == "bwcutoff" )
@@ -534,6 +553,17 @@ extern "C"
     double* parameter_real,
     double* parameter_imag )
   {
+#ifdef MADMATRIX_RUNNING_PROCESS
+    const RunningConstants& running = static_cast<UmamiInstance*>( handle )->running;
+    const int running_index = RunningConstants::index( name );
+    if( running_index >= 0 )
+    {
+      if( !running.given[running_index] ) return UMAMI_ERROR;
+      *parameter_real = running.value[running_index];
+      if( parameter_imag ) *parameter_imag = 0.;
+      return UMAMI_SUCCESS;
+    }
+#endif
     if( !static_cast<UmamiInstance*>( handle )->process.modelParameters().getParameterByName( name, parameter_real, parameter_imag ) )
       return UMAMI_ERROR_UNKNOWN_PARAMETER;
     return UMAMI_SUCCESS;
@@ -569,6 +599,9 @@ extern "C"
     const double* alpha_s_in = nullptr;
     const double* g_strong_in = nullptr;
     const double* g_ew_in = nullptr;
+#ifdef MADMATRIX_RUNNING_PROCESS
+    const double* g_extra_in = nullptr;
+#endif
     const unsigned int* flavor_indices_in = nullptr;
     const double* random_color_in = nullptr;
     const double* random_helicity_in = nullptr;
@@ -594,6 +627,11 @@ extern "C"
         case UMAMI_IN_G_STRONG:
           g_strong_in = static_cast<const double*>( input );
           break;
+#ifdef MADMATRIX_RUNNING_PROCESS
+        case UMAMI_IN_G_STRONG_EXTRA_SCALE:
+          g_extra_in = static_cast<const double*>( input );
+          break;
+#endif
         case UMAMI_IN_FLAVOR_INDEX:
           flavor_indices_in = static_cast<const unsigned int*>( input );
           break;
@@ -617,6 +655,13 @@ extern "C"
       }
     }
     if( !momenta_in ) return UMAMI_ERROR_MISSING_INPUT;
+#ifdef MADMATRIX_RUNNING_PROCESS
+    // The couplings use parameters that running.py evolves: to the extra scale of
+    // each event when it is given, which needs the constants of the evolution;
+    // otherwise they keep their param card values (the values at the scale of
+    // their blocks), as the Fortran does where nothing sets the extra scale
+    if( g_extra_in && !static_cast<UmamiInstance*>( handle )->running.ready() ) return UMAMI_ERROR;
+#endif
     if( alpha_s_in && g_strong_in ) return UMAMI_ERROR;
     if( diagram_in )
     {
@@ -796,7 +841,14 @@ extern "C"
     }
     UmamiInstance* instance = static_cast<UmamiInstance*>( handle );
     ProcessParameters& params = instance->process.parameters();
+#ifdef MADMATRIX_RUNNING_PROCESS
+    HostBufferBase<fptype, false> running( g_extra_in ? rounded_count * madmatrix::Parameters_dependentCouplings::nrunning : 0 );
+    if( g_extra_in && !evolveRunning( instance->running, instance->process.modelParameters(), &g_extra_in[offset], source.data(), rounded_count, running.data() ) )
+      return UMAMI_ERROR;
+    computeDependentCouplings( params, g_s.data(), couplings.data(), rounded_count, g_extra_in ? running.data() : nullptr );
+#else
     computeDependentCouplings( params, g_s.data(), couplings.data(), rounded_count );
+#endif
 
     // A selected total can vanish while individual orders remain nonzero.
     // Component requests (including EW reweighting) need the complete sum.

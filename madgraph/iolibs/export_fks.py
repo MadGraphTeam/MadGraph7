@@ -119,6 +119,80 @@ def make_jpeg_async(args):
 #=================================================================================
 # Class for used of the (non-optimized) Loop process
 #=================================================================================
+FORTRAN_REAL_MARKERS = ('# begin Fortran real matrix elements',
+                        '# end Fortran real matrix elements')
+
+
+def remove_fortran_real_rules(dir_path):
+    """An --me_exporter=mg7 output has no Fortran real matrix elements:
+    remove the rules that compile them, marked in SubProcesses/makefile_fks_dir,
+    and Utilities/build_openmp_benchmark.sh, which rebuilds them with OpenMP."""
+    path = pjoin(dir_path, 'SubProcesses', 'makefile_fks_dir')
+    with open(path) as stream:
+        text = stream.read()
+    begin, end = FORTRAN_REAL_MARKERS
+    block = re.compile(r'^%s\n.*?^%s\n' % (re.escape(begin), re.escape(end)),
+                       re.M | re.S)
+    blocks = block.findall(text)
+    if not blocks or len(blocks) != text.count(begin) or \
+       len(blocks) != text.count(end) or any(block.count(begin) != 1 for block in blocks):
+        raise MadGraph5Error('%s does not mark the rules of the Fortran real matrix '
+                             'elements as pairs of "%s" and "%s" lines.' % (path, begin, end))
+    with open(path, 'w') as stream:
+        stream.write(block.sub('', text))
+    script = pjoin(dir_path, 'Utilities', 'build_openmp_benchmark.sh')
+    if os.path.exists(script):
+        os.remove(script)
+
+
+def check_real_channel_numbering(pdir, manifest, reals):
+    """Stop the output of P directory pdir when the diagram weights of its
+    MadMatrix real libraries cannot serve its Fortran real channels.
+
+    The Fortran multi-channel of the reals reads REAL_AMP2(n) as the weight
+    of diagram number n (get_real_channels), and the bridge fills REAL_AMP2
+    with the diagram weights of the library, which adds the first amplitude
+    of each channel diagram of its multi-channel map
+    (dev/notes/nlo_mg7_fortran_free_phase3e.md, item 2b). Both agree when the
+    diagrams are numbered 1..n, every Fortran channel diagram is a channel
+    of the library, and has one amplitude.
+
+    manifest is the nlo_real_manifest.json of pdir; reals, one per real
+    matrix element in its order, gives 'process' (for the message),
+    'numbers' (the diagram numbers in order), 'channels' (the diagram
+    numbers of its Fortran channels) and 'amplitudes' (diagram number ->
+    number of amplitudes)."""
+    libraries = manifest['real_matrix_elements']
+    if len(libraries) != len(reals):
+        raise InvalidCmd('%s has %d real matrix elements and %d MadMatrix '
+                         'real libraries: use --me_exporter=fortran.'
+                         % (pdir, len(reals), len(libraries)))
+    for library, real in zip(libraries, reals):
+        problems = []
+        numbers = list(real['numbers'])
+        if library['diagram_count'] != len(numbers):
+            problems.append('%d diagrams in the library, %d in the process'
+                            % (library['diagram_count'], len(numbers)))
+        if numbers != list(range(1, len(numbers) + 1)):
+            problems.append('diagram numbers %s are not 1..%d'
+                            % (numbers, len(numbers)))
+        missing = sorted(set(real['channels']) - set(library['channel_diagrams']))
+        if missing:
+            problems.append('channel diagrams %s are no channel of the library'
+                            % missing)
+        several = sorted(number for number in set(real['channels'])
+                         if real['amplitudes'].get(number, 0) != 1)
+        if several:
+            problems.append('channel diagrams %s have more than one amplitude'
+                            % several)
+        if problems:
+            raise InvalidCmd(
+                'The diagram weights of the MadMatrix real %s of %s (%s) '
+                'cannot serve its multi-channel: %s. Use --me_exporter=fortran.'
+                % (library['library_process_id'], pdir, real['process'],
+                   '; '.join(problems)))
+
+
 class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
     """Class to take care of exporting a set of matrix elements to
     Fortran (v4) format."""
@@ -722,10 +796,16 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
 #write the wrappers for real ME's
         filename_me = 'real_me_chooser.f'
         filename_lum = 'parton_lum_chooser.f'
-        self.write_real_wrappers(writers.FortranWriter(filename_me), 
-                                 writers.FortranWriter(filename_lum),
-                                   matrix_element, sqsorders_list,
-                                   fortran_model)
+        if self.opt.get('nlo_real_offload') and matrix_element.real_processes:
+            # the MadMatrix exporter writes real_me_chooser.f
+            # (generate_real_processes)
+            self.write_parton_lum_chooser(writers.FortranWriter(filename_lum),
+                                          matrix_element)
+        else:
+            self.write_real_wrappers(writers.FortranWriter(filename_me),
+                                     writers.FortranWriter(filename_lum),
+                                     matrix_element, sqsorders_list,
+                                     fortran_model)
 
         filename = 'nexternal.inc'
         (nexternal, ninitial) = matrix_element.get_nexternal_ninitial()
@@ -758,9 +838,11 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                             writers.FortranWriter(filename),
                             amp_split_orders)
         if second_exporter is not None:
-            second_exporter.generate_real_processes(
+            manifest = second_exporter.generate_real_processes(
                 matrix_element, second_helas, me_number, borndir,
                 amp_split_orders)
+            if manifest is not None:
+                self.check_real_channels_of(matrix_element, manifest, borndir)
         self.proc_characteristic['ninitial'] = ninitial
         self.proc_characteristic['nexternal'] = max(self.proc_characteristic['nexternal'], nexternal)
         
@@ -839,6 +921,7 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                      'mint_module.f90',
                      'mc_decision_ledger.f90',
                      'mc_batch_trace.f90',
+                     'me_journal.f90',
                      'mc_point_state.f',
                      'mc_shower_state.f',
                      'mc_context_memory.f90', 'mc_event_records.f90',
@@ -887,6 +970,10 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
             linkfiles.append('ewsudakov_functions.f')
         else:
             linkfiles.append('ewsudakov_functions_dummy.f')
+            if self.opt.get('nlo_real_offload'):
+                # instead of an ewsudakov_wrapper.f, which calls the Fortran
+                # Born (generate_ewsudakov_fks_files)
+                linkfiles.append('ewsudakov_wrapper_absent.f')
 
         for file in linkfiles:
             ln('../' + file , '.')
@@ -951,9 +1038,9 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
             run_card.set(
                 'vector_size', max(1, requested_vector_size), user=True)
         if self.opt.get('nlo_real_offload'):
-            # Show the real-ME backend of the MadMatrix offload in the run
-            # card, with the safe Fortran default.
-            run_card.set('nlo_real_backend', 'fortran', user=True)
+            # Show the real-ME backend of the MadMatrix reals in the run
+            # card: auto is the best CPU backend of the machine.
+            run_card.set('nlo_real_backend', 'auto', user=True)
         
         run_card.write(pjoin(self.dir_path, 'Cards', 'run_card_default.dat'))
         run_card.write(pjoin(self.dir_path, 'Cards', 'run_card.dat'))
@@ -1019,6 +1106,8 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                                                  matrix_elements['ewsudakov']
         
         self.proc_characteristic['grouped_matrix'] = False
+        self.proc_characteristic['me_exporter'] = \
+            'mg7' if self.opt.get('nlo_real_offload') else 'fortran'
         self.proc_characteristic['complex_mass_scheme'] = mg5options['complex_mass_scheme']
         self.proc_characteristic['nlo_mixed_expansion'] = mg5options['nlo_mixed_expansion']
         # whether the output really is grouped: nlo_flavor_grouping may still
@@ -1122,6 +1211,9 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
 
         subprocess.call(['perl', '-w', os.path.join(old_pos, self.dir_path, 'bin', 'internal', 'gen_cardhtml-pl')],
                         stdout = devnull)
+
+        if self.opt.get('nlo_real_offload'):
+            remove_fortran_real_rules(pjoin(old_pos, self.dir_path))
 
         # Run "make" to generate madevent.tar.gz file
         if os.path.exists(pjoin('SubProcesses', 'subproc.mg')):
@@ -2012,19 +2104,6 @@ As a result, the default card will not be tailored to the process generated.""")
              integer ivec
              integer nfksprocess, real_flav_idx
             """ 
-        # the pdf wrapper
-        text1 = \
-            """\n\ndouble precision function dlum()
-            implicit none
-            integer nfksprocess
-            common/c_nfksprocess/nfksprocess
-            """
-        # the pdf wrapper
-        text1_vec = \
-            """\n\ndouble precision function dlum_vec(nfksprocess)
-            implicit none
-            integer nfksprocess
-            """
 
         if matrix_element.real_processes:
             for n, info in enumerate(matrix_element.get_fks_info_list()):
@@ -2036,14 +2115,6 @@ As a result, the default card will not be tailored to the process generated.""")
                     """if (nfksprocess.eq.%(n)d) then
                     call smatrix%(n_me)d_amp_vec(p, ret_amp_split, wgt, ivec,
      $                   real_flav_idx, nfksprocess)
-                    else""" % {'n': n + 1, 'n_me' : info['n_me']}
-                text1 += \
-                    """if (nfksprocess.eq.%(n)d) then
-                    call dlum_%(n_me)d(dlum)
-                    else""" % {'n': n + 1, 'n_me' : info['n_me']}
-                text1_vec += \
-                    """if (nfksprocess.eq.%(n)d) then
-                    call dlum_%(n_me)d(dlum_vec)
                     else""" % {'n': n + 1, 'n_me' : info['n_me']}
 
             text += \
@@ -2058,16 +2129,6 @@ As a result, the default card will not be tailored to the process generated.""")
                 stop\n endif
                 return \n end
                 """
-            text1 += \
-                """
-                write(*,*) 'ERROR: invalid n in dlum :', nfksprocess\n stop\n endif
-                return \nend
-                """
-            text1_vec += \
-                """
-                write(*,*) 'ERROR: invalid n in dlum_vec :', nfksprocess\n stop\n endif
-                return \nend
-                """
         else:
             text += \
                 """
@@ -2078,18 +2139,6 @@ As a result, the default card will not be tailored to the process generated.""")
             text_vec += \
                 """
                 wgt=0d0
-                return
-                end
-                """
-            text1 += \
-                """
-                call dlum_0(dlum)
-                return
-                end
-                """
-            text1_vec += \
-                """
-                call dlum_0(dlum_vec)
                 return
                 end
                 """
@@ -2132,18 +2181,27 @@ As a result, the default card will not be tailored to the process generated.""")
               mc_provider_can_batch=.false.
               end
 
-              subroutine mc_evaluate_provider_batch(p,g,ew,rows,flavs,n,
-     $             wgt,amps,ok)
+              subroutine mc_evaluate_provider_batch(p,g,g_extra,ew,rows,
+     $             flavs,n,wgt,amps,ok)
               implicit none
               include 'nexternal.inc'
               include 'orders.inc'
               integer n,rows(n),flavs(n)
-              double precision p(0:3,nexternal,n),g(n),ew
+              double precision p(0:3,nexternal,n),g(n),g_extra(n),ew
               double precision wgt(n),amps(amp_split_size,n)
               logical ok
               ok=.false.
               wgt=0d0
               amps=0d0
+              end
+
+c The strong coupling at the extra scale of running.py: an input of the
+c MadMatrix real matrix elements only (--me_exporter=mg7). The Fortran ones
+c read it from the model.
+              double precision function mg7_nlo_real_extra_scale_g(slot)
+              implicit none
+              integer slot
+              mg7_nlo_real_extra_scale_g=0d0
               end
 
               logical function mg7_nlo_real_is_fortran()
@@ -2179,9 +2237,62 @@ c Fixed-order real prefetch: available only with --me_exporter=mg7
               implicit none
               end
               """)
+        self.write_parton_lum_chooser(writer_lum, matrix_element)
+        return 0
+
+
+    def write_parton_lum_chooser(self, writer_lum, matrix_element):
+        """writes the wrapper which allows to chose among the parton
+        luminosities of the FKS configurations (parton_lum_chooser.f)"""
+        # the pdf wrapper
+        text1 = \
+            """\n\ndouble precision function dlum()
+            implicit none
+            integer nfksprocess
+            common/c_nfksprocess/nfksprocess
+            """
+        # the pdf wrapper
+        text1_vec = \
+            """\n\ndouble precision function dlum_vec(nfksprocess)
+            implicit none
+            integer nfksprocess
+            """
+
+        if matrix_element.real_processes:
+            for n, info in enumerate(matrix_element.get_fks_info_list()):
+                text1 += \
+                    """if (nfksprocess.eq.%(n)d) then
+                    call dlum_%(n_me)d(dlum)
+                    else""" % {'n': n + 1, 'n_me' : info['n_me']}
+                text1_vec += \
+                    """if (nfksprocess.eq.%(n)d) then
+                    call dlum_%(n_me)d(dlum_vec)
+                    else""" % {'n': n + 1, 'n_me' : info['n_me']}
+            text1 += \
+                """
+                write(*,*) 'ERROR: invalid n in dlum :', nfksprocess\n stop\n endif
+                return \nend
+                """
+            text1_vec += \
+                """
+                write(*,*) 'ERROR: invalid n in dlum_vec :', nfksprocess\n stop\n endif
+                return \nend
+                """
+        else:
+            text1 += \
+                """
+                call dlum_0(dlum)
+                return
+                end
+                """
+            text1_vec += \
+                """
+                call dlum_0(dlum_vec)
+                return
+                end
+                """
         writer_lum.writelines(text1)
         writer_lum.writelines(text1_vec)
-        return 0
 
 
     def draw_feynman_diagrams(self, matrix_element):
@@ -2214,6 +2325,14 @@ c Fixed-order real prefetch: available only with --me_exporter=mg7
                                      matrix_element)
         self.write_real_channels_structure('real_channels_structure.json',
                                            matrix_element)
+        if self.opt.get('nlo_real_offload') and matrix_element.real_processes:
+            # The MadMatrix libraries evaluate the reals of an mg7 output
+            # (generate_real_processes writes the chooser, the diagram
+            # weights and their BLOCK DATA): no Fortran real matrix element
+            # (dev/notes/nlo_mg7_fortran_free_phase3e.md, item 2b)
+            for fksreal in matrix_element.real_processes:
+                self.update_max_n_matched_jets(fksreal.matrix_element)
+            return []
         max_diagrams = max([1] + [real.matrix_element.get_number_of_amplitudes()
                                  for real in matrix_element.real_processes])
         weights_writer = writers.FortranWriter('real_matrix_weights.inc')
@@ -2244,6 +2363,23 @@ c Fixed-order real prefetch: available only with --me_exporter=mg7
             writer.close()
             sqsorders_list.append(nsqsplitorders)
         return sqsorders_list
+
+    def check_real_channels_of(self, matrix_element, manifest, pdir):
+        """check_real_channel_numbering for the FKS matrix element of pdir
+        and the manifest of its MadMatrix real libraries."""
+        channels = self.get_real_channels(matrix_element)[0]
+        reals = []
+        for ime, fksreal in enumerate(matrix_element.real_processes, 1):
+            diagrams = fksreal.matrix_element.get('diagrams')
+            reals.append({
+                'process': fksreal.matrix_element.get('processes')[0].base_string().strip(),
+                'numbers': [diagram.get('number') for diagram in diagrams],
+                'channels': sorted(set(diagram for real, sector, config, diagram
+                                       in channels if real == ime)),
+                'amplitudes': dict((diagram.get('number'),
+                                    len(diagram.get('amplitudes')))
+                                   for diagram in diagrams)})
+        check_real_channel_numbering(pdir, manifest, reals)
 
     def get_real_channels(self, matrix_element):
         """Return independent real topologies and their locally owned sectors.
@@ -2477,6 +2613,29 @@ c Fixed-order real prefetch: available only with --me_exporter=mg7
     #===========================================================================
     # write_split_me_fks
     #===========================================================================
+    def update_max_n_matched_jets(self, matrix_element):
+        """Raise proc_characteristic['max_n_matched_jets'], which FxFx and
+        the shower read, to the number of final-state light jets that
+        matrix_element can match: its maximum QCD power, at most its number of
+        massless coloured final-state particles. Every matrix element that
+        write_split_me_fks writes counts, and the reals of an mg7 output,
+        which it does not write, too (for t t~, only the reals give 1)."""
+        if not matrix_element.get('processes') or \
+               not matrix_element.get('diagrams'):
+            return
+        max_qcd_order = 0
+        for diag in matrix_element.get('diagrams'):
+            orders = diag.calculate_orders()
+            if 'QCD' in orders:
+                max_qcd_order = max(max_qcd_order,orders['QCD'])
+        max_n_light_final_partons = max(len([1 for id in proc.get_final_ids()
+        if proc.get('model').get_particle(id).get('mass')=='ZERO' and
+               proc.get('model').get_particle(id).get('color')>1])
+                                    for proc in matrix_element.get('processes'))
+        self.proc_characteristic['max_n_matched_jets'] = max(
+                               self.proc_characteristic['max_n_matched_jets'],
+                                   min(max_qcd_order,max_n_light_final_partons))
+
     def write_split_me_fks(self, writer, matrix_element, fortran_model,
                                     proc_type, proc_prefix='',start_dict={}):
         """Export a matrix element using the split_order format
@@ -2494,22 +2653,7 @@ c Fixed-order real prefetch: available only with --me_exporter=mg7
         if 'sa_symmetry 'not  in self.opt:
             self.opt['sa_symmetry']=False
 
-
-        # Add information relevant for FxFx matching:
-        # Maximum QCD power in all the contributions
-        max_qcd_order = 0
-        for diag in matrix_element.get('diagrams'):
-            orders = diag.calculate_orders()
-            if 'QCD' in orders:
-                max_qcd_order = max(max_qcd_order,orders['QCD'])  
-        max_n_light_final_partons = max(len([1 for id in proc.get_final_ids() 
-        if proc.get('model').get_particle(id).get('mass')=='ZERO' and
-               proc.get('model').get_particle(id).get('color')>1])
-                                    for proc in matrix_element.get('processes'))
-        # Maximum number of final state light jets to be matched
-        self.proc_characteristic['max_n_matched_jets'] = max(
-                               self.proc_characteristic['max_n_matched_jets'],
-                                   min(max_qcd_order,max_n_light_final_partons))   
+        self.update_max_n_matched_jets(matrix_element)
 
         # Set lowercase/uppercase Fortran code
         writers.FortranWriter.downcase = False
@@ -2886,10 +3030,13 @@ c Fixed-order real prefetch: available only with --me_exporter=mg7
                          base_me, sud_me, j, fortran_model, color_matrices)
 
         # finally, the wrapper for all matrix elements needed
-        # for the Sudakov approximation
-        filename = "ewsudakov_wrapper.f"
-        self.write_sudakov_wrapper(writers.FortranWriter(filename),
-                                   matrix_element,has_lo,fortran_model)
+        # for the Sudakov approximation. An mg7 output without them links
+        # ewsudakov_wrapper_absent.f instead (generate_directories_fks), which
+        # does not call the Fortran Born.
+        if matrix_element.ewsudakov or not self.opt.get('nlo_real_offload'):
+            filename = "ewsudakov_wrapper.f"
+            self.write_sudakov_wrapper(writers.FortranWriter(filename),
+                                       matrix_element,has_lo,fortran_model)
 
         # full spin-interference kernel for the spin-correlated reweighting,
         # which only the reweighting library links
@@ -6784,9 +6931,11 @@ class ProcessExporterEWSudakovSA(ProcessOptimizedExporterFortranFKS):
                             writers.FortranWriter(filename),
                             amp_split_orders)
         if second_exporter is not None:
-            second_exporter.generate_real_processes(
+            manifest = second_exporter.generate_real_processes(
                 matrix_element, second_helas, me_number, borndir,
                 amp_split_orders)
+            if manifest is not None:
+                self.check_real_channels_of(matrix_element, manifest, borndir)
         self.proc_characteristic['ninitial'] = ninitial
         self.proc_characteristic['nexternal'] = max(self.proc_characteristic['nexternal'], nexternal)
         

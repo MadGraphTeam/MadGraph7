@@ -695,15 +695,35 @@ class FKSSALauncher(ExtLauncher):
     @staticmethod
     def _set_nlo_real_backend(me_dir):
         """For an output made with --me_exporter=mg7, compile the run_card
-        nlo_real_backend into the real-emission wrapper, as the aMC@NLO run
-        interface does. The run_card is the only source of the backend."""
+        nlo_real_backend into the real-emission wrapper, with the rules of
+        the aMC@NLO run interface (check_real_backend): auto is the best CPU
+        backend, fortran is refused, and so is a GPU backend for real matrix
+        elements with several squared orders or with parameters that
+        running.py evolves. The run_card is the only source of the backend."""
         if not misc.glob(pjoin(me_dir, 'SubProcesses', 'P*',
                                'nlo_real_offload.mk')):
             return
+        import madgraph.interface.amcatnlo_run_interface as amcatnlo_run
         run_card_path = pjoin(me_dir, 'Cards', 'run_card.dat')
-        backend = 'fortran'
+        backend = 'auto'
         if os.path.isfile(run_card_path):
             backend = banner_mod.RunCardNLO(run_card_path)['nlo_real_backend']
+        if backend == 'fortran':
+            raise MadGraph5Error(
+                'nlo_real_backend = fortran: an output made with '
+                '--me_exporter=mg7 has no Fortran real matrix elements. Choose '
+                'a MadMatrix backend (auto by default), or make the output '
+                'with --me_exporter=fortran.')
+        subprocesses = pjoin(me_dir, 'SubProcesses')
+        p_dirs = [os.path.basename(path)
+                  for path in misc.glob('P*', subprocesses)]
+        backend = amcatnlo_run.resolve_nlo_real_backend(
+            subprocesses, p_dirs, backend)
+        for p_dir, manifest in amcatnlo_run.nlo_real_manifests(
+                subprocesses, p_dirs).items():
+            refusal = amcatnlo_run.gpu_refusal(manifest, backend, p_dir)
+            if refusal:
+                raise MadGraph5Error(refusal)
         import madgraph.interface.common_run_interface as common_run_interface
         common_run_interface.CommonRunCmd.update_make_opts_full(
             pjoin(me_dir, 'Source', 'make_opts'),

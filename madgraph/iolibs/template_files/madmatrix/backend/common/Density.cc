@@ -94,6 +94,9 @@ namespace madmatrix
     {
       AlignedBuffer<fptype_momenta> momenta;
       AlignedBuffer<fptype> gs;
+#ifdef MADMATRIX_RUNNING_PROCESS
+      AlignedBuffer<fptype> running;
+#endif
       AlignedBuffer<fptype> couplings;
       AlignedBuffer<unsigned int> flavors;
       AlignedBuffer<fptype_amp> numerators;
@@ -360,13 +363,16 @@ namespace madmatrix
     // of a page must share it, padding each group to whole pages with copies of
     // its first event (zero momenta would give nan, see umami.cc). boosts, if not
     // null, holds per event the lab momentum of the frame its momenta are given
-    // in (boost_from_rest_frame).
+    // in (boost_from_rest_frame). g_extra, if not null, holds per event the strong
+    // coupling at the extra scale, to which the parameters that running.py evolves
+    // are taken as umami_matrix_element takes them (evolveRunning).
     int
     evaluate( UmamiInstance& instance,
               const size_t count,
               const double* momenta,
               const double* boosts,
               const double* alpha_s,
+              const double* g_extra,
               const unsigned int* flavor,
               const int nChanging,
               const int* pos,
@@ -380,6 +386,12 @@ namespace madmatrix
       const unsigned int nflavorId = (unsigned int)( ncross * nmaxflavor );
       for( size_t i = 0; i < count; i++ )
         if( flavor[i] >= nflavorId ) return 3;
+#ifdef MADMATRIX_RUNNING_PROCESS
+      if( g_extra && !( instance.running.ready() && std::all_of( g_extra, g_extra + count, []( double g ) { return g > 0; } ) ) )
+        return 4;
+#else
+      if( g_extra ) return 5;
+#endif
       DensityState& state = densityState( instance );
       std::lock_guard<std::mutex> lock( state.mutex );
       const ProcessParameters& params = instance.process.parameters();
@@ -415,13 +427,15 @@ namespace madmatrix
           for( int n = 0; n < nChanging; n++ )
             allowHelBase[(size_t)icomb * nChanging + n] = xv.sgn[pos[n] - 1] * allowHel[(size_t)icomb * nChanging + n];
         const size_t nevt = ( nreal + npage - 1 ) / npage * npage;
+        // the event of each lane
+        s.events.resize( nevt, size_t{ s.events[0] } );
         fptype_momenta* allmomenta = s.momenta.get( nevt * npar * 4 );
         fptype* gs = s.gs.get( nevt );
         fptype* couplings = s.couplings.get( nevt * Parameters_dependentCouplings::ndcoup * 2 );
         unsigned int* flavors = s.flavors.get( nevt );
         for( size_t k = 0; k < nevt; k++ )
         {
-          const size_t i = s.events[k < nreal ? k : 0];
+          const size_t i = s.events[k];
           const size_t ipage = k / neppM, ivec = k % neppM;
           for( int ipar = 0; ipar < npar; ipar++ )
           {
@@ -435,7 +449,15 @@ namespace madmatrix
           // the extended id: calculate_jamps gathers the momenta of a crossing
           flavors[k] = flavorId;
         }
-        computeDependentCouplings( params, gs, couplings, nevt );
+        fptype* running = nullptr; // the param card values
+#ifdef MADMATRIX_RUNNING_PROCESS
+        if( g_extra )
+        {
+          running = s.running.get( nevt * Parameters_dependentCouplings::nrunning );
+          if( !evolveRunning( instance.running, instance.process.modelParameters(), g_extra, s.events.data(), nevt, running ) ) return 4;
+        }
+#endif
+        computeDependentCouplings( params, gs, couplings, nevt, running );
         s.key.assign( { (int)flavorId, nChanging } );
         s.key.insert( s.key.end(), s.pos0.begin(), s.pos0.end() );
         s.key.push_back( nComb );
@@ -458,6 +480,7 @@ extern "C"
                          size_t count,
                          const double* momenta,
                          const double* alpha_s,
+                         const double* g_extra,
                          const unsigned int* flavor,
                          int n_changing,
                          const int* pos,
@@ -466,7 +489,7 @@ extern "C"
                          double* inter )
   {
     if( n_changing < 1 || !handle ) return 1;
-    return madmatrix::evaluate( *static_cast<madmatrix::UmamiInstance*>( handle ), count, momenta, nullptr, alpha_s, flavor, n_changing, pos, n_comb, allow_hel,
+    return madmatrix::evaluate( *static_cast<madmatrix::UmamiInstance*>( handle ), count, momenta, nullptr, alpha_s, g_extra, flavor, n_changing, pos, n_comb, allow_hel,
                                 reinterpret_cast<std::complex<double>*>( inter ) );
   }
 
@@ -475,6 +498,7 @@ extern "C"
                                  const double* momenta,
                                  const double* boosts,
                                  const double* alpha_s,
+                                 const double* g_extra,
                                  const unsigned int* flavor,
                                  int n_changing,
                                  const int* pos,
@@ -483,7 +507,7 @@ extern "C"
                                  double* inter )
   {
     if( n_changing < 1 || !boosts || !handle ) return 1;
-    return madmatrix::evaluate( *static_cast<madmatrix::UmamiInstance*>( handle ), count, momenta, boosts, alpha_s, flavor, n_changing, pos, n_comb, allow_hel,
+    return madmatrix::evaluate( *static_cast<madmatrix::UmamiInstance*>( handle ), count, momenta, boosts, alpha_s, g_extra, flavor, n_changing, pos, n_comb, allow_hel,
                                 reinterpret_cast<std::complex<double>*>( inter ) );
   }
 
@@ -491,16 +515,28 @@ extern "C"
                                 size_t count,
                                 const double* momenta,
                                 const double* alpha_s,
+                                const double* g_extra,
                                 const unsigned int* flavor,
                                 double* me )
   {
     if( !handle ) return 1;
     std::vector<std::complex<double>> sum( count );
-    const int status = madmatrix::evaluate( *static_cast<madmatrix::UmamiInstance*>( handle ), count, momenta, nullptr, alpha_s, flavor, 0, nullptr, 1, nullptr, sum.data() );
+    const int status = madmatrix::evaluate( *static_cast<madmatrix::UmamiInstance*>( handle ), count, momenta, nullptr, alpha_s, g_extra, flavor, 0, nullptr, 1, nullptr, sum.data() );
     if( status != 0 ) return status;
     for( size_t i = 0; i < count; i++ )
       me[i] = sum[i].real();
     return 0;
+  }
+
+  int madmatrix_running_blocks( const char* const** names )
+  {
+#ifdef MADMATRIX_RUNNING_PROCESS
+    *names = madmatrix::RunningBlocks::scaleBlocks;
+    return madmatrix::RunningBlocks::nscale;
+#else
+    *names = nullptr;
+    return 0;
+#endif
   }
 
   void madmatrix_set_beampol( void* handle, double pol1, double pol2 )

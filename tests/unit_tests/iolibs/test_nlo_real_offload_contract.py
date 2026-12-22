@@ -54,8 +54,11 @@ MANIFEST_REAL_ME_KEYS = {
     'library_process_id',
     'local_flavours',
     'local_squared_orders',
+    'running',
     'backend_capabilities',
     'process_fingerprint',
+    'diagram_count',
+    'channel_diagrams',
 }
 
 MANIFEST_FKS_ROW_KEYS = {
@@ -66,6 +69,7 @@ MANIFEST_FKS_ROW_KEYS = {
     'madmatrix_flavour_index',
     'pdgs',
     'local_to_global',
+    'identity',
 }
 
 
@@ -232,7 +236,7 @@ int main() {
     def test_nlo_real_manifest_schema_is_versioned(self):
         """The generated row/ME/order map has a stable first-version schema."""
 
-        self.assertEqual(madmatrix_output.NLO_REAL_MANIFEST_VERSION, 2)
+        self.assertEqual(madmatrix_output.NLO_REAL_MANIFEST_VERSION, 4)
         self.assertEqual(
             set(madmatrix_output.NLO_REAL_MANIFEST_TOP_LEVEL_KEYS),
             MANIFEST_TOP_LEVEL_KEYS)
@@ -268,6 +272,59 @@ int main() {
             with self.subTest(**changes):
                 self.assertRaises(RuntimeError, check, manifest(**changes))
 
+    def test_output_refuses_reals_that_follow_the_event_scales(self):
+        """A real ME is evaluated with the parameters that running.py evolves
+        to the extra scale of each event (real_running_blocks), and refused
+        at output when it follows the scales of the event in a way the
+        MadMatrix matrix elements do not: through MU_R or mu', or with a
+        form of running they do not evaluate (x3, a parameter running with
+        G**3)."""
+        from types import SimpleNamespace
+        from madgraph import InvalidCmd
+        import madgraph.models.import_ufo as import_ufo
+        model = import_ufo.import_model(os.path.join(
+            MG5DIR, 'tests', 'input_files', 'SMEFTatNLO_running-4f'))
+        process = SimpleNamespace(get={'model': model, 'split_orders': []}.get,
+                                  base_string=lambda: 'u u~ > t t~ g')
+
+        def blocks(couplings, masses=()):
+            matrix_element = SimpleNamespace(
+                get=lambda key: [process],
+                get_used_couplings=lambda: [[coupling] for coupling in couplings],
+                get_all_wavefunctions=lambda: [{'mass': mass, 'width': 'ZERO'}
+                                               for mass in masses])
+            return madmatrix_output.ProcessExporterMadMatrixNLOReal.\
+                real_running_blocks(matrix_element, 'PMM_B1_R1')
+
+        # GC_31 = i (cQq11 + cQq13) / Lambda^2, GC_11 the strong coupling
+        self.assertEqual([block.scale_block for block in blocks(['GC_11', 'GC_31'])],
+                         ['dim64f'] * 2)
+        self.assertEqual(blocks(['GC_11']), [])
+        mu_r = model['couplings'][('aS', 'MU_R')][0].name
+        for couplings, masses, reason in ((['GC_11', '-' + mu_r], (), mu_r),
+                                          (['GC_31'], ['mdl_muprime__exp__2'],
+                                           'mdl_muprime__exp__2')):
+            with self.subTest(reason=reason):
+                self.assertRaisesRegex(
+                    InvalidCmd, 'NLO real PMM_B1_R1 depends on the scales of the '
+                    'event through %s, .* use --me_exporter=fortran' % reason,
+                    blocks, couplings, masses)
+        elements = model['running_elements']
+        ufo = dict((p.name, p) for element in elements
+                   for objects in element.run_objects for p in objects)
+        g = SimpleNamespace(name='G')
+        try:
+            model['running_elements'] = [SimpleNamespace(value='1.', run_objects=[
+                [ufo['cQq11'], ufo['cQq13'], g, g, g]])]
+            model.cache_scale_dependent_parameters = None
+            self.assertRaisesRegex(
+                InvalidCmd, 'NLO real PMM_B1_R1: running.py evolves .* which '
+                'MadMatrix does not evaluate.* Use --me_exporter=fortran',
+                blocks, ['GC_31'])
+        finally:
+            model['running_elements'] = elements
+            model.cache_scale_dependent_parameters = None
+
     def test_umami_declares_direct_g_and_squared_order_output(self):
         """The ABI extension appends all keys required by the NLO adapter."""
 
@@ -283,7 +340,7 @@ int main() {
             with open(path) as stream:
                 header = stream.read()
             self.assertRegex(
-                header, r'#define\s+UMAMI_MINOR_VERSION\s+5\b')
+                header, r'#define\s+UMAMI_MINOR_VERSION\s+6\b')
             for symbol in required:
                 self.assertIn(symbol, header)
 
@@ -302,7 +359,8 @@ _Static_assert(UMAMI_OUT_FLAVOR_INDEX==13,"released flavour output");
 _Static_assert(UMAMI_OUT_SQUARED_ORDERS==14,"NLO output");
 _Static_assert(UMAMI_IN_G_EW==18,"optional EW coupling");
 _Static_assert(UMAMI_META_SQUARED_ORDER_POWERS==10,"coupling powers");
-_Static_assert(UMAMI_MINOR_VERSION==5,"additive ABI");
+_Static_assert(UMAMI_IN_G_STRONG_EXTRA_SCALE==19,"running.py extra scale");
+_Static_assert(UMAMI_MINOR_VERSION==6,"additive ABI");
 '''
         for path in self._umami_headers():
             compiled = subprocess.run(['gcc', '-std=c11', '-x', 'c',
@@ -389,32 +447,17 @@ int main() {
         for prototype in prototypes:
             self.assertRegex(header, prototype)
 
-    @unittest.skipUnless(shutil.which('g++') and shutil.which('make'),
-                         'requires C++ and make')
-    def test_bridge_rebuild_binds_model_precision_and_library_tag(self):
-        """Changing build identity must load the newly selected actual DSO."""
-        exporter = object.__new__(madmatrix_output.ProcessExporterMadMatrixNLOReal)
-        manifest = {'library_model': 'fixture_plus_model', 'nexternal': 4,
-                    'split_order_names': ['QCD', 'QED'],
-                    'real_matrix_elements': [{
-                        'library_process_id': 'PMM_B1_R1',
-                        'process_fingerprint': 'fixture',
-                        'local_squared_orders': [[4, 2]],
-                        'local_flavours': [[1, -1, 21, 21]],
-                        'backend_capabilities': {'cuda': True}}]}
-        with tempfile.TemporaryDirectory() as root:
-            directory = os.path.join(root, 'SubProcesses', 'P0_fixture')
-            os.makedirs(directory)
-            exporter._write_bridge_config(manifest, directory)
-            exporter._write_nlo_build_fragment(manifest, directory)
-            process = os.path.join(root, 'SubProcesses', 'PMM_B1_R1')
-            os.makedirs(process)
-            with open(os.path.join(process, 'makefile'), 'w') as stream:
-                stream.write('.PHONY: all\nall:\n\t@:\n')
-            source = os.path.join(directory, 'fixture.cc')
-            with open(source, 'w') as stream:
-                stream.write('''#include "umami.h"
+    # The UMAMI library of the real ME of a bridge fixture (fixture_directory):
+    # squared-order powers QCD 4 and QED 2, in a model whose e is 3. Its
+    # umami_matrix_element follows.
+    FIXTURE_LIBRARY = '''#include "umami.h"
+#include <string>
 extern "C" {
+UmamiStatus umami_get_parameter(UmamiHandle, const char* name, double* real,
+                                double* imag) {
+  if (std::string(name) != "umami:ew_reference") return UMAMI_ERROR_UNKNOWN_PARAMETER;
+  *real=3.; if (imag) *imag=0.; return UMAMI_SUCCESS;
+}
 UmamiStatus umami_get_meta(UmamiMetaKey key, void* value) {
   switch(key) {
     case UMAMI_META_ABI_MAJOR_VERSION: *static_cast<int*>(value)=UMAMI_MAJOR_VERSION; break;
@@ -433,6 +476,88 @@ UmamiStatus umami_initialize(UmamiHandle* handle, const char*) {
   *handle=reinterpret_cast<void*>(1); return UMAMI_SUCCESS;
 }
 UmamiStatus umami_free(UmamiHandle) { return UMAMI_SUCCESS; }
+'''
+
+    @staticmethod
+    def fixture_directory(root, matrix_element, running=None):
+        """The P directory of an output with one real ME, PMM_B1_R1, whose
+        couplings use the parameters that running.py evolves of the blocks
+        of running, its manifest entry (None: an ordinary real): its bridge
+        configuration and build fragment, and fixture.cc, the source of its
+        library: FIXTURE_LIBRARY with matrix_element."""
+        exporter = object.__new__(madmatrix_output.ProcessExporterMadMatrixNLOReal)
+        manifest = {'library_model': 'fixture_plus_model', 'nexternal': 4,
+                    'split_order_names': ['QCD', 'QED'],
+                    'real_matrix_elements': [{
+                        'library_process_id': 'PMM_B1_R1',
+                        'process_fingerprint': 'fixture',
+                        'local_squared_orders': [[4, 2]],
+                        'local_flavours': [[1, -1, 21, 21]],
+                        'running': running,
+                        'backend_capabilities': {'cuda': not running}}]}
+        directory = os.path.join(root, 'SubProcesses', 'P0_fixture')
+        os.makedirs(directory)
+        exporter._write_bridge_config(manifest, directory)
+        exporter._write_nlo_build_fragment(manifest, directory)
+        process = os.path.join(root, 'SubProcesses', 'PMM_B1_R1')
+        os.makedirs(process)
+        with open(os.path.join(process, 'makefile'), 'w') as stream:
+            stream.write('.PHONY: all\nall:\n\t@:\n')
+        with open(os.path.join(directory, 'fixture.cc'), 'w') as stream:
+            stream.write(TestNLORealOffloadContract.FIXTURE_LIBRARY + matrix_element + '}\n')
+        return directory
+
+    def build_bridge(self, directory, fptype, tag, name, value=0):
+        """Build the real library of a fixture_directory, with FIXTURE_VALUE
+        value, and the bridge for fptype and tag. Returns the make command of
+        the bridge and a ctypes handle on a copy of it named name."""
+        library = os.path.join(directory,
+            'libmadmatrix%s_fixture_plus_model_PMM_B1_R1_scalar_%s.so' % (tag, fptype))
+        subprocess.run(['g++', '-std=c++17', '-shared', '-fPIC', '-I.',
+                        '-DFIXTURE_VALUE=%d' % value, 'fixture.cc', '-o', library],
+                       cwd=directory, check=True, capture_output=True)
+        command = ['make', '-f', 'nlo_real_offload.mk',
+                   '.nlo_real_scalar_%s%s_cpp.stamp' % (fptype, tag),
+                   'CXX=g++', 'NLO_REAL_FPTYPE='+fptype,
+                   'NLO_REAL_LIBTAG='+tag]
+        built = subprocess.run(command, cwd=directory, text=True,
+                               capture_output=True)
+        self.assertEqual(built.returncode, 0, built.stdout+built.stderr)
+        saved = os.path.join(directory, name)
+        shutil.copy2(os.path.join(directory, 'libnlo_real_bridge.so'), saved)
+        if sys.platform == 'darwin':
+            # dyld returns an already loaded image with the same
+            # install name (@rpath/libnlo_real_bridge.so) instead of
+            # this copy; give each copy its own name and re-sign it.
+            # (no longer than the original name: it must fit the header)
+            subprocess.run(['install_name_tool', '-id', '@rpath/' + name, saved],
+                           check=True, capture_output=True)
+            subprocess.run(['codesign', '-f', '-s', '-', saved],
+                           check=True, capture_output=True)
+        bridge = ctypes.CDLL(saved)
+        double_p = ctypes.POINTER(ctypes.c_double)
+        bridge.mg7_nlo_real_initialize.argtypes = [
+            ctypes.POINTER(ctypes.c_void_p), ctypes.c_char_p,
+            ctypes.c_char_p, ctypes.c_char_p]
+        bridge.mg7_nlo_real_evaluate.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_size_t, double_p, double_p,
+            ctypes.POINTER(ctypes.c_int32), double_p]
+        bridge.mg7_nlo_real_evaluate_ew.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_size_t, double_p, double_p,
+            double_p, ctypes.c_double, ctypes.POINTER(ctypes.c_int32), double_p]
+        bridge.mg7_nlo_real_set_running.argtypes = [
+            ctypes.c_void_p, ctypes.c_double, ctypes.c_int, double_p]
+        bridge.mg7_nlo_real_last_error.argtypes = [ctypes.c_void_p]
+        bridge.mg7_nlo_real_last_error.restype = ctypes.c_char_p
+        bridge.mg7_nlo_real_finalize.argtypes = [ctypes.POINTER(ctypes.c_void_p)]
+        return command, bridge
+
+    @unittest.skipUnless(shutil.which('g++') and shutil.which('make'),
+                         'requires C++ and make')
+    def test_bridge_rebuild_binds_model_precision_and_library_tag(self):
+        """Changing build identity must load the newly selected actual DSO."""
+        with tempfile.TemporaryDirectory() as root:
+            directory = self.fixture_directory(root, '''
 UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
   size_t n_inputs, const UmamiInputKey* keys, const void* const* inputs, size_t,
   const UmamiOutputKey*, void* const* outputs) {
@@ -441,45 +566,12 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
     return UMAMI_ERROR;
   *static_cast<double*>(outputs[0])=FIXTURE_VALUE; return UMAMI_SUCCESS;
 }
-}
 ''')
             for iteration, (fptype, tag, value) in enumerate((
                     ('d', '_a', 1), ('m', '_b', 2), ('d', '_a', 1))):
-                library = os.path.join(directory,
-                    'libmadmatrix%s_fixture_plus_model_PMM_B1_R1_scalar_%s.so' %
-                    (tag, fptype))
-                subprocess.run(['g++', '-std=c++17', '-shared', '-fPIC', '-I.',
-                                '-DFIXTURE_VALUE=%d' % value, source, '-o', library],
-                               cwd=directory, check=True, capture_output=True)
-                command = ['make', '-f', 'nlo_real_offload.mk',
-                           '.nlo_real_scalar_%s%s_cpp.stamp' % (fptype, tag),
-                           'CXX=g++', 'NLO_REAL_FPTYPE='+fptype,
-                           'NLO_REAL_LIBTAG='+tag]
-                built = subprocess.run(command, cwd=directory, text=True,
-                                       capture_output=True)
-                self.assertEqual(built.returncode, 0, built.stdout+built.stderr)
+                command, bridge = self.build_bridge(
+                    directory, fptype, tag, 'bridge%d.so' % iteration, value)
                 bridge_path = os.path.join(directory, 'libnlo_real_bridge.so')
-                saved = os.path.join(directory, 'bridge%d.so' % iteration)
-                shutil.copy2(bridge_path, saved)
-                if sys.platform == 'darwin':
-                    # dyld returns an already loaded image with the same
-                    # install name (@rpath/libnlo_real_bridge.so) instead of
-                    # this copy; give each copy its own name and re-sign it.
-                    # (no longer than the original name: it must fit the header)
-                    subprocess.run(['install_name_tool', '-id',
-                                    '@rpath/bridge%d.so' % iteration, saved],
-                                   check=True, capture_output=True)
-                    subprocess.run(['codesign', '-f', '-s', '-', saved],
-                                   check=True, capture_output=True)
-                bridge = ctypes.CDLL(saved)
-                bridge.mg7_nlo_real_initialize.argtypes = [
-                    ctypes.POINTER(ctypes.c_void_p), ctypes.c_char_p,
-                    ctypes.c_char_p, ctypes.c_char_p]
-                bridge.mg7_nlo_real_evaluate.argtypes = [
-                    ctypes.c_void_p, ctypes.c_int, ctypes.c_size_t,
-                    ctypes.POINTER(ctypes.c_double), ctypes.POINTER(ctypes.c_double),
-                    ctypes.POINTER(ctypes.c_int32), ctypes.POINTER(ctypes.c_double)]
-                bridge.mg7_nlo_real_finalize.argtypes = [ctypes.POINTER(ctypes.c_void_p)]
                 context = ctypes.c_void_p()
                 self.assertEqual(bridge.mg7_nlo_real_initialize(
                     ctypes.byref(context), b'unused', directory.encode(), b'scalar'), 0)
@@ -491,15 +583,14 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
                     self.assertEqual(bridge.mg7_nlo_real_evaluate(
                         context, 1, 1, momenta, coupling, flavour, result), 0)
                     self.assertEqual(result[0], value)
-                    bridge.mg7_nlo_real_evaluate_ew.argtypes = [
-                        ctypes.c_void_p, ctypes.c_int, ctypes.c_size_t,
-                        ctypes.POINTER(ctypes.c_double), ctypes.POINTER(ctypes.c_double),
-                        ctypes.c_double, ctypes.POINTER(ctypes.c_int32),
-                        ctypes.POINTER(ctypes.c_double)]
                     coupling[0] = 2.
                     self.assertEqual(bridge.mg7_nlo_real_evaluate_ew(
-                        context, 1, 1, momenta, coupling, 3., flavour, result), 0)
+                        context, 1, 1, momenta, coupling, None, 3., flavour, result), 0)
                     self.assertEqual(result[0], value * 2.**4 * 3.**2)
+                    # e must be the e of the model (3 in the fixture), which
+                    # the diagram weights could not otherwise follow
+                    self.assertNotEqual(bridge.mg7_nlo_real_evaluate_ew(
+                        context, 1, 1, momenta, coupling, None, 2.5, flavour, result), 0)
                 finally:
                     self.assertEqual(bridge.mg7_nlo_real_finalize(ctypes.byref(context)), 0)
                 previous = os.stat(bridge_path).st_mtime_ns
@@ -507,12 +598,90 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
                                capture_output=True)
                 self.assertEqual(os.stat(bridge_path).st_mtime_ns, previous)
 
+    @unittest.skipUnless(shutil.which('g++') and shutil.which('make'),
+                         'requires C++ and make')
+    def test_bridge_gives_running_real_physical_g_and_extra_scale(self):
+        """A real ME whose couplings use parameters that running.py evolves
+        gets the constants of their evolution first, then the physical G
+        and the strong coupling at the extra scale of each event: only e
+        is rescaled. Events for which the model set no extra scale (0) get
+        no such input, the param card values; a call does not mix them
+        with others."""
+        with tempfile.TemporaryDirectory() as root:
+            directory = self.fixture_directory(root, '''
+static double flavours = -1, g0 = -1;
+UmamiStatus umami_set_parameter(UmamiHandle, const char* name, double real, double) {
+  if (std::string(name) == "umami:running_flavours") flavours = real;
+  else if (std::string(name) == "umami:running_g0:dim64f") g0 = real;
+  else return UMAMI_ERROR_UNKNOWN_PARAMETER;
+  return UMAMI_SUCCESS;
+}
+UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
+  size_t n_inputs, const UmamiInputKey* keys, const void* const* inputs, size_t,
+  const UmamiOutputKey*, void* const* outputs) {
+  const bool extra = n_inputs == 5;
+  if ((n_inputs!=5 && n_inputs!=4) || keys[1]!=UMAMI_IN_G_STRONG ||
+      (extra && keys[3]!=UMAMI_IN_G_STRONG_EXTRA_SCALE) ||
+      keys[n_inputs-1]!=UMAMI_IN_G_EW || *static_cast<const double*>(inputs[n_inputs-1])!=1.)
+    return UMAMI_ERROR;
+  *static_cast<double*>(outputs[0]) = 1000*flavours + 100*g0 +
+    10*(*static_cast<const double*>(inputs[1])) + (extra ? *static_cast<const double*>(inputs[3]) : 0.);
+  return UMAMI_SUCCESS;
+}
+''', running=[{'block': 'dim64f', 'scale': 'mdl__dim64f__scale'}])
+            _, bridge = self.build_bridge(directory, 'd', '_a', 'running.so')
+            context = ctypes.c_void_p()
+            self.assertEqual(bridge.mg7_nlo_real_initialize(
+                ctypes.byref(context), b'unused', directory.encode(), b'scalar'), 0)
+            try:
+                momenta = (ctypes.c_double * 16)()
+                g = (ctypes.c_double * 1)(2.)
+                g_extra = (ctypes.c_double * 1)(0.25)
+                g0 = (ctypes.c_double * 1)(0.5)
+                flavour = (ctypes.c_int32 * 1)(0)
+                result = (ctypes.c_double * 1)()
+
+                def refused(status, message):
+                    self.assertNotEqual(status, 0)
+                    self.assertIn(message, bridge.mg7_nlo_real_last_error(context).decode())
+
+                refused(bridge.mg7_nlo_real_evaluate_ew(
+                    context, 1, 1, momenta, g, g_extra, 3., flavour, result),
+                    'the running constants of real ME 1 are not set')
+                # g0 for each block of nlo_real_bridge_config.h, here one
+                refused(bridge.mg7_nlo_real_set_running(context, 5., 2, g0),
+                        'invalid NLO real running constants')
+                self.assertEqual(bridge.mg7_nlo_real_set_running(context, 5., 1, g0), 0)
+                refused(bridge.mg7_nlo_real_evaluate_ew(
+                    context, 1, 1, momenta, g, None, 3., flavour, result),
+                    'real ME 1 needs the strong coupling at the extra scale')
+                self.assertEqual(bridge.mg7_nlo_real_evaluate_ew(
+                    context, 1, 1, momenta, g, g_extra, 3., flavour, result), 0)
+                self.assertEqual(result[0], (5000 + 50 + 20 + 0.25) * 3.**2)
+                # no extra scale set: no UMAMI_IN_G_STRONG_EXTRA_SCALE
+                unset = (ctypes.c_double * 1)(0.)
+                self.assertEqual(bridge.mg7_nlo_real_evaluate_ew(
+                    context, 1, 1, momenta, g, unset, 3., flavour, result), 0)
+                self.assertEqual(result[0], (5000 + 50 + 20) * 3.**2)
+                two_momenta = (ctypes.c_double * 32)()
+                two_g = (ctypes.c_double * 2)(2., 2.)
+                mixed = (ctypes.c_double * 2)(0.25, 0.)
+                two_flavours = (ctypes.c_int32 * 2)(0, 0)
+                two_results = (ctypes.c_double * 2)()
+                refused(bridge.mg7_nlo_real_evaluate_ew(
+                    context, 1, 2, two_momenta, two_g, mixed, 3., two_flavours, two_results),
+                    'real ME 1: the model set the extra scale of running.py for some '
+                    'events of the call only')
+            finally:
+                self.assertEqual(bridge.mg7_nlo_real_finalize(ctypes.byref(context)), 0)
+
     def test_run_card_selects_nlo_real_backend(self):
         """The real-ME backend is a run-card setting (design section 4.1)
-        with the safe Fortran default; unknown backends are rejected."""
+        with the auto default (the best CPU backend); unknown backends are
+        rejected."""
         run_card = banner.RunCardNLO()
-        self.assertEqual(run_card['nlo_real_backend'], 'fortran')
-        for backend in ('scalar', 'avx512y', 'cuda'):
+        self.assertEqual(run_card['nlo_real_backend'], 'auto')
+        for backend in ('fortran', 'scalar', 'avx512y', 'cuda'):
             run_card['nlo_real_backend'] = backend
             self.assertEqual(run_card['nlo_real_backend'], backend)
         with self.assertRaises(Exception):
@@ -562,6 +731,56 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
                 content = stream.read()
             self.assertIn('NLO_REAL_RUNTIME_BACKEND=avx512y', content)
             self.assertIn('FC=$(DEFAULT_F_COMPILER)', content)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_gpu_backends_refuse_running_reals_at_launch(self):
+        """aMC@NLO (check_real_backend) and the FKS standalone launch
+        (_set_nlo_real_backend) refuse a GPU backend for real MEs with
+        several squared orders or with parameters that running.py evolves,
+        with the reason of each (gpu_refusal)."""
+        from madgraph import MadGraph5Error
+        from madgraph.interface import launch_ext_program
+
+        root = tempfile.mkdtemp(prefix='nlo-running-gpu-')
+        try:
+            p_dir = os.path.join(root, 'SubProcesses', 'P0_uux_ttx')
+            os.makedirs(p_dir)
+            os.makedirs(os.path.join(root, 'Cards'))
+            open(os.path.join(p_dir, 'nlo_real_offload.mk'), 'w').close()
+            gpu = {'cuda': False, 'hip': False}
+            with open(os.path.join(p_dir, 'nlo_real_manifest.json'), 'w') as stream:
+                json.dump({'real_matrix_elements': [
+                    {'id': 1, 'running': None, 'backend_capabilities': gpu},
+                    {'id': 2, 'running': [{'block': 'dim64f',
+                                           'scale': 'mdl__dim64f__scale'}],
+                     'backend_capabilities': gpu},
+                    {'id': 3, 'running': None,
+                     'backend_capabilities': {'cuda': True, 'hip': True}}]}, stream)
+            command = amcatnlo_run_interface.aMCatNLOCmd.__new__(
+                amcatnlo_run_interface.aMCatNLOCmd)
+            command.stop_for_runweb = True
+            command.me_dir = root
+            for backend in ('cuda', 'hip'):
+                refusal = (
+                    'nlo_real_backend = {0}: the real matrix elements 1 of '
+                    'P0_uux_ttx have several squared orders, which the {0} '
+                    'kernels do not return; the real matrix elements 2 of '
+                    'P0_uux_ttx use parameters that running.py evolves, which '
+                    'the {0} kernels do not evaluate. Choose a CPU backend.'
+                ).format(backend)
+                command.run_card = {'nlo_real_backend': backend}
+                with self.assertRaises(amcatnlo_run_interface.aMCatNLOError) as error:
+                    command.check_real_backend(['P0_uux_ttx'], 'madevent_mintFO', False)
+                self.assertEqual(str(error.exception), refusal)
+                run_card = banner.RunCardNLO()
+                run_card.set('nlo_real_backend', backend, user=True)
+                run_card.write(os.path.join(root, 'Cards', 'run_card.dat'))
+                with self.assertRaises(MadGraph5Error) as error:
+                    launch_ext_program.FKSSALauncher._set_nlo_real_backend(root)
+                self.assertEqual(str(error.exception), refusal)
+            command.run_card = {'nlo_real_backend': 'simd_128'}
+            command.check_real_backend(['P0_uux_ttx'], 'madevent_mintFO', False)
         finally:
             shutil.rmtree(root, ignore_errors=True)
 

@@ -6,6 +6,7 @@
 
 #include <dlfcn.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <exception>
@@ -24,6 +25,10 @@ namespace
                                     const void* const*, size_t,
                                     const UmamiOutputKey*, void* const* );
   typedef UmamiStatus ( *Free )( UmamiHandle );
+  typedef UmamiStatus ( *GetParameter )( UmamiHandle, const char*, double*,
+                                        double* );
+  typedef UmamiStatus ( *SetParameter )( UmamiHandle, const char*, double,
+                                        double );
 
   struct RealLibrary
   {
@@ -37,7 +42,19 @@ namespace
     int flavour_count = 0;
     int diagram_count = 0;
     std::vector<int> qcd_power, qed_power;
-    std::string error;
+    // The e that UMAMI_IN_G_EW is relative to (the model's, from the param
+    // card) and whether any squared order has a power of e.
+    double ew_reference = 0.;
+    bool has_qed = false;
+    // False once the library refused diagram weights with UMAMI_IN_G_EW
+    // (several amplitude orders): they are then requested without it.
+    bool ew_with_diagrams = true;
+    // The param_card blocks of the parameters that running.py evolves and
+    // the couplings use (MG7NLORealConfig::running_blocks), and whether
+    // mg7_nlo_real_set_running gave the constants of their evolution.
+    std::vector<std::string> running_blocks;
+    SetParameter set_parameter = nullptr;
+    bool running_ready = false;
   };
 
   struct BridgeContext
@@ -104,6 +121,15 @@ namespace
     g_last_error = message;
     return 1;
   }
+
+  std::vector<std::string> split_names( const char* names )
+  {
+    std::vector<std::string> result;
+    std::istringstream stream( names );
+    for( std::string name; std::getline( stream, name, ',' ); )
+      result.push_back( name );
+    return result;
+  }
 }
 
 extern "C"
@@ -124,12 +150,12 @@ extern "C"
         ? relative_to_bridge( "../../Cards/param_card.dat" ) : param_card;
       const std::string selected_library_dir = std::string( library_dir ) == "auto"
         ? relative_to_bridge( "../../lib" ) : library_dir;
-      int loaded = 0;
+      // Every real library must load: an mg7 output has no other real
+      // matrix element (dev/notes/nlo_mg7_fortran_free_phase3e.md).
       for( int index = 0; index < MG7_NLO_REAL_COUNT; ++index )
       {
         const MG7NLORealConfig& config = MG7_NLO_REAL_CONFIGS[index];
         RealLibrary& real = context->reals[index];
-        try
         {
           const std::string path = library_path(
             selected_library_dir.c_str(), config.library_process_id,
@@ -143,6 +169,8 @@ extern "C"
           real.evaluate = resolve<Evaluate>( real.library,
                                              "umami_matrix_element" );
           real.free_handle = resolve<Free>( real.library, "umami_free" );
+          const GetParameter get_parameter = resolve<GetParameter>(
+            real.library, "umami_get_parameter" );
 
           int major = 0;
           int minor = 0;
@@ -182,32 +210,24 @@ extern "C"
             if( name == "QED" ) real.qed_power.assign( first, first + real.squared_order_count );
           }
           real.flavour_count = config.flavour_count;
-          // Optional: without it, requests for diagram weights stay in Fortran.
+          real.running_blocks = split_names( config.running_blocks );
+          if( !real.running_blocks.empty() )
+            real.set_parameter = resolve<SetParameter>( real.library,
+                                                        "umami_set_parameter" );
+          // Without it, a request for diagram weights stops the run.
           if( real.get_meta( UMAMI_META_DIAGRAM_COUNT, &real.diagram_count ) != UMAMI_SUCCESS ||
               real.diagram_count < 0 )
             real.diagram_count = 0;
           if( initialize( &real.handle, selected_param_card.c_str() ) != UMAMI_SUCCESS ||
               !real.handle )
             throw std::runtime_error( "UMAMI initialization failed for " + path );
-          ++loaded;
-        }
-        catch( const std::exception& error )
-        {
-          real.error = error.what();
-          if( real.handle && real.free_handle ) real.free_handle( real.handle );
-          real.handle = nullptr;
-          if( real.library ) dlclose( real.library );
-          real.library = nullptr;
-          real.get_meta = nullptr;
-          real.evaluate = nullptr;
-          real.free_handle = nullptr;
-          real.flavour_count = config.flavour_count;
-          real.diagram_count = 0;
+          for( int order = 0; order < real.squared_order_count; ++order )
+            real.has_qed = real.has_qed || real.qed_power[order] != 0;
+          if( get_parameter( real.handle, "umami:ew_reference",
+                             &real.ew_reference, nullptr ) != UMAMI_SUCCESS )
+            real.ew_reference = 0.;
         }
       }
-      if( loaded == 0 )
-        throw std::runtime_error(
-          "no NLO real libraries are available for backend " + selected );
       *opaque = context;
       return 0;
     }
@@ -226,15 +246,6 @@ extern "C"
     }
   }
 
-  int mg7_nlo_real_available( const void* opaque, int real_me_id )
-  {
-    const auto* context = static_cast<const BridgeContext*>( opaque );
-    if( !context || real_me_id < 1 || static_cast<size_t>( real_me_id ) > context->reals.size() )
-      return 0;
-    const RealLibrary& real = context->reals[real_me_id - 1];
-    return real.handle && real.evaluate;
-  }
-
   int mg7_nlo_real_diagram_count( const void* opaque, int real_me_id )
   {
     const auto* context = static_cast<const BridgeContext*>( opaque );
@@ -244,9 +255,43 @@ extern "C"
     return real.handle && real.evaluate ? real.diagram_count : 0;
   }
 
+  int mg7_nlo_real_set_running( void* opaque, double flavours, int block_count,
+                                const double* g0 )
+  {
+    BridgeContext* context = static_cast<BridgeContext*>( opaque );
+    try
+    {
+      const std::vector<std::string> blocks = split_names( MG7_NLO_RUNNING_BLOCKS );
+      if( !context || !g0 || block_count != static_cast<int>( blocks.size() ) )
+        return fail( context, "invalid NLO real running constants" );
+      for( size_t index = 0; index < context->reals.size(); ++index )
+      {
+        RealLibrary& real = context->reals[index];
+        if( real.running_blocks.empty() ) continue;
+        const auto set = [&]( const std::string& name, double value ) {
+          if( real.set_parameter( real.handle, name.c_str(), value, 0. ) != UMAMI_SUCCESS )
+            throw std::runtime_error( "real ME " + std::to_string( index + 1 ) +
+                                      " refused " + name + " = " + std::to_string( value ) );
+        };
+        set( "umami:running_flavours", flavours );
+        for( const std::string& block : real.running_blocks )
+          set( "umami:running_g0:" + block,
+               g0[std::find( blocks.begin(), blocks.end(), block ) - blocks.begin()] );
+        real.running_ready = true;
+      }
+      context->error.clear();
+      return 0;
+    }
+    catch( const std::exception& error )
+    {
+      return fail( context, error.what() );
+    }
+  }
+
   static int evaluate_real( void* opaque, int real_me_id,
                              size_t event_count, const double* momenta,
-                             const double* g_strong, const double* g_ew, const int32_t* flavour,
+                             const double* g_strong, const double* g_extra,
+                             const double* g_ew, const int32_t* flavour,
                              double* squared_orders, double* diagram_weights )
   {
     BridgeContext* context = static_cast<BridgeContext*>( opaque );
@@ -261,8 +306,31 @@ extern "C"
       RealLibrary& real = context->reals[real_me_id - 1];
       if( !real.handle || !real.evaluate )
         return fail( context, "real ME " + std::to_string( real_me_id ) +
-          " is unavailable: " + ( real.error.empty() ?
-          std::string( "unknown loader error" ) : real.error ) );
+          " is not loaded" );
+      // Its couplings use parameters that running.py evolves to the extra
+      // scale of each event, from the constants of mg7_nlo_real_set_running.
+      // g_extra = 0 is an event for which the model set no extra scale
+      // (GOTHER = 0: test_soft_col_limits sets no scale), whose parameters
+      // keep their param card values, as in the Fortran: the library's
+      // values without UMAMI_IN_G_STRONG_EXTRA_SCALE.
+      const bool running = !real.running_blocks.empty();
+      bool pass_extra = false;
+      if( running )
+      {
+        if( !real.running_ready )
+          return fail( context, "the running constants of real ME " +
+            std::to_string( real_me_id ) + " are not set" );
+        if( !g_extra )
+          return fail( context, "real ME " + std::to_string( real_me_id ) +
+            " needs the strong coupling at the extra scale of each event" );
+        size_t unset = 0;
+        for( size_t event = 0; event < event_count; ++event )
+          if( g_extra[event] == 0. ) ++unset;
+        if( unset != 0 && unset != event_count )
+          return fail( context, "real ME " + std::to_string( real_me_id ) +
+            ": the model set the extra scale of running.py for some events of the call only" );
+        pass_extra = unset == 0;
+      }
       // A batch may mix the local flavours of this real ME: the SIMD kernels
       // read the flavour of each lane, the scalar and GPU ones of each event
       // (dev/notes/nlo_flavour_grouping_validation.md, Phase 3). The caller
@@ -277,12 +345,27 @@ extern "C"
         local_flavour[event] = static_cast<unsigned int>( flavour[event] );
       }
       // Legacy callers provide physical G and take e from the parameter card.
-      // The NLO workflow supplies both couplings and requests unit blocks.
+      // The NLO workflow supplies both couplings and requests unit blocks,
+      // except G for a running real: it takes the physical G, as the Fortran
+      // matrix element does, and its squared orders are not rescaled by g.
       auto& unit = context->units;
       if( g_ew ) unit.resize( event_count, 1. );
-      const UmamiInputKey input_keys[] = {
-        UMAMI_IN_MOMENTA, UMAMI_IN_G_STRONG, UMAMI_IN_FLAVOR_INDEX, UMAMI_IN_G_EW };
-      const void* inputs[] = { momenta, g_ew ? unit.data() : g_strong, local_flavour.data(), unit.data() };
+      // The Fortran GAL(1) and the e of the MadMatrix model are two formulas
+      // for the e of the same param card: they agree up to rounding, but
+      // not bit for bit (complex arithmetic in the complex-mass G_mu
+      // scheme). Anything else is a different coupling, which the diagram
+      // weights below could not follow.
+      if( g_ew && real.has_qed &&
+          !( real.ew_reference > 0. &&
+             std::abs( *g_ew - real.ew_reference ) <= 1e-14 * real.ew_reference ) )
+      {
+        std::ostringstream message;
+        message.precision( 17 );
+        message << "the electroweak coupling GAL(1) = " << *g_ew
+                << " is not the e of the model of real ME " << real_me_id
+                << " (" << real.ew_reference << ")";
+        return fail( context, message.str() );
+      }
       // The diagram weights are the kernels' multichannel numerators over
       // their sum, which every call computes: asking for them changes no
       // squared order. Only their ratios are meaningful.
@@ -294,13 +377,38 @@ extern "C"
         g_last_error = message;
         return 2;
       }
+      // A library with several amplitude orders returns no diagram weights
+      // with UMAMI_IN_G_EW (umami.cc): they are then computed at the e of
+      // the model, which is GAL(1) up to rounding (checked above), and the
+      // squared orders are rescaled from it.
+      bool pass_ew = g_ew && !( diagram_weights && !real.ew_with_diagrams );
+      const bool unit_g = g_ew && !running;
+      UmamiInputKey input_keys[5] = {
+        UMAMI_IN_MOMENTA, UMAMI_IN_G_STRONG, UMAMI_IN_FLAVOR_INDEX };
+      const void* inputs[5] = { momenta, unit_g ? unit.data() : g_strong, local_flavour.data() };
+      size_t input_count = 3;
+      if( pass_extra )
+      {
+        input_keys[input_count] = UMAMI_IN_G_STRONG_EXTRA_SCALE;
+        inputs[input_count++] = g_extra;
+      }
+      // UMAMI_IN_G_EW is the last input, passed only with pass_ew
+      input_keys[input_count] = UMAMI_IN_G_EW;
+      inputs[input_count] = unit.data();
       const UmamiOutputKey output_keys[] = { UMAMI_OUT_SQUARED_ORDERS, UMAMI_OUT_DIAGRAM_AMP2 };
       void* outputs[] = { squared_orders, diagram_weights };
       if( context->trace_input && g_ew )
         context->trace_input( event_count, real.particle_count, real_me_id, momenta, g_strong, *g_ew, flavour );
-      const UmamiStatus status = real.evaluate(
-        real.handle, event_count, event_count, 0, g_ew ? 4 : 3, input_keys, inputs,
-        diagram_weights ? 2 : 1, output_keys, outputs );
+      UmamiStatus status = real.evaluate(
+        real.handle, event_count, event_count, 0, pass_ew ? input_count + 1 : input_count,
+        input_keys, inputs, diagram_weights ? 2 : 1, output_keys, outputs );
+      if( status == UMAMI_ERROR_UNSUPPORTED_OUTPUT && diagram_weights && pass_ew )
+      {
+        real.ew_with_diagrams = false;
+        pass_ew = false;
+        status = real.evaluate( real.handle, event_count, event_count, 0, input_count,
+                                input_keys, inputs, 2, output_keys, outputs );
+      }
       if( status == UMAMI_ERROR_UNSUPPORTED_OUTPUT && diagram_weights )
       {
         const std::string message = "real ME " + std::to_string( real_me_id ) +
@@ -318,12 +426,16 @@ extern "C"
       }
       if( g_ew )
       {
+        // With UMAMI_IN_G_EW (unit) the library divided by the reference e.
+        const double ew_ratio = pass_ew ? *g_ew : *g_ew / real.ew_reference;
         for( int order = 0; order < real.squared_order_count; ++order )
         {
-          const double ew_weight = std::pow( *g_ew, real.qed_power[order] );
+          const double ew_weight = real.qed_power[order] == 0 ? 1. :
+            std::pow( ew_ratio, real.qed_power[order] );
+          const int qcd_power = unit_g ? real.qcd_power[order] : 0;
           for( size_t event = 0; event < event_count; ++event )
             squared_orders[order * event_count + event] *=
-              std::pow( g_strong[event], real.qcd_power[order] ) * ew_weight;
+              std::pow( g_strong[event], qcd_power ) * ew_weight;
         }
       }
       if( context->trace_output && g_ew )
@@ -351,26 +463,28 @@ extern "C"
                              const int32_t* flavour, double* squared_orders )
   {
     return evaluate_real( context, real_me_id, count, momenta, g_strong,
-                          nullptr, flavour, squared_orders, nullptr );
+                          nullptr, nullptr, flavour, squared_orders, nullptr );
   }
 
   int mg7_nlo_real_evaluate_ew( void* context, int real_me_id, size_t count,
                                 const double* momenta, const double* g_strong,
-                                double g_ew, const int32_t* flavour, double* squared_orders )
+                                const double* g_extra, double g_ew,
+                                const int32_t* flavour, double* squared_orders )
   {
     return evaluate_real( context, real_me_id, count, momenta, g_strong,
-                          &g_ew, flavour, squared_orders, nullptr );
+                          g_extra, &g_ew, flavour, squared_orders, nullptr );
   }
 
   int mg7_nlo_real_evaluate_ew_diagrams( void* context, int real_me_id, size_t count,
                                          const double* momenta, const double* g_strong,
-                                         double g_ew, const int32_t* flavour,
-                                         double* squared_orders, double* diagram_weights )
+                                         const double* g_extra, double g_ew,
+                                         const int32_t* flavour, double* squared_orders,
+                                         double* diagram_weights )
   {
     if( !diagram_weights )
       return fail( static_cast<BridgeContext*>( context ), "null diagram-weight buffer" );
     return evaluate_real( context, real_me_id, count, momenta, g_strong,
-                          &g_ew, flavour, squared_orders, diagram_weights );
+                          g_extra, &g_ew, flavour, squared_orders, diagram_weights );
   }
 
   void mg7_nlo_real_set_trace( void* opaque, mg7_trace_input_fn input, mg7_trace_output_fn output )

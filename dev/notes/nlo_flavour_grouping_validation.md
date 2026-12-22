@@ -11,7 +11,7 @@ Setup:
 - Physics settings: `loop_sm`, 13 TeV, built-in `nn23nlo` PDF, `iseed=4242`.
   - FO: fixed points (`req_acc_fo=-1`, 2000×3 grid, 5000×3 integration).
   - MC@NLO: 2000 events, parton level (`launch aMC@NLO -f -p`), 4 cores per run.
-- Offload diagnostics in the oracle runs: `MG7_MC_REAL_ORACLE_PERIOD=1` (every offloaded request rechecked in Fortran), `MG7_MC_REAL_ORACLE_RECORD_ONLY=1`, `MG7_MC_BATCH_TRACE=1` and `MG7_MC_BATCH_PROFILE=1`.
+- Offload diagnostics in the oracle runs: `MG7_MC_REAL_ORACLE_PERIOD=1` (every offloaded request rechecked in Fortran), `MG7_MC_REAL_ORACLE_RECORD_ONLY=1`, `MG7_MC_BATCH_TRACE=1` and `MG7_MC_BATCH_PROFILE=1`. Phase 3e removed the oracle with the Fortran reals of the mg7 outputs; its successor is the journal replay against a `--me_exporter=fortran` output (`dev/notes/nlo_mg7_fortran_free_phase3e.md`).
 - Four outputs ran concurrently, alongside other sessions' builds, so wall times are not timings.
 - Scripts, logs and per-run archives are in `~/Documents/mg7_nlo_grouping_phase0/`: `gen.sh`, `run.sh`, `smoke.sh`, `smoke2.sh`, `logs/` and `archive/<output>_<run>/`.
 

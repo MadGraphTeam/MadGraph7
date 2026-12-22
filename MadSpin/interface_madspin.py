@@ -51,6 +51,7 @@ import madgraph.various.lhe_parser as lhe_parser
 
 import madgraph.models.import_ufo as import_ufo
 import madgraph.models.check_param_card as check_param_card
+import madgraph.models.model_reader as model_reader
 import MadSpin.decay as madspin
 import MadSpin.gridpack_decay as gridpack_decay
 import madmatrix.density as madmatrix_density
@@ -114,6 +115,29 @@ def ren_scale2(event):
     tag (the mg7 output writes it), otherwise SCALUP, which holds mu_F."""
     get_ren_scale = getattr(event, 'get_ren_scale', None)
     return (get_ren_scale() if get_ren_scale else event.scale) ** 2
+
+
+def run_alphas(banner, lhapdf_config):
+    """alpha_s as a function of the scale, as the Fortran of the run of banner
+    evaluates it (setrun.f): from its LHAPDF set for pdlabel lhapdf with a
+    proton beam, otherwise with the two-loop running of alfas_functions.f from
+    the alpha_s(MZ) and masses of its param card. update_dependent sets that
+    alpha_s(MZ) to the one of a built-in PDF set (pdfwrap.f, where cteq6l1
+    alone runs at one loop instead)."""
+    run_card = banner.get_detail('run_card')
+    if run_card['pdlabel'] == 'lhapdf' and 1 in (abs(run_card['lpp1']), abs(run_card['lpp2'])):
+        try:
+            return misc.import_python_lhapdf(lhapdf_config).mkPDF(
+                int(run_card.get_lhapdf_id())).alphasQ
+        except Exception:
+            logger.warning('MadSpin cannot load the PDF set of the run with lhapdf: '
+                           'alpha_s runs at two loops from the param card, not as '
+                           'the alpha_s of the events')
+    param_card = banner.get_detail('param_card')
+    return model_reader.Alphas_Runner(param_card.get_value('sminputs', 3, 0.13), 2,
+                                      param_card.get_value('mass', 23, 91.188),
+                                      param_card.get_value('mass', 4, 1.4) or 1.4,
+                                      param_card.get_value('mass', 5, 4.7) or 4.7)
 
 
 
@@ -1057,6 +1081,19 @@ def set_line_is_gauge(line):
     return line.split()[:2] in (['set', 'gauge'], ['set', 'auto_gauge'])
 
 
+# The note of the refusal (check_fortran_me) of the madevent decay events that
+# replace the mg7 ones where MadSpinInterface._mg7_available says no.
+_NO_MADSPACE_NOTE = ('The madspace extension that decay_generator mg7 needs is '
+                     'not built: "python madspace/install.py" builds it.')
+
+# The note of the refusal (check_fortran_me) of auto_zero_width_PA.
+_ZERO_WIDTH_PA_NOTE = ("With spinmode PA, MadSpin zeroes the widths of the "
+                       "particles it decays in its density matrix elements "
+                       "(auto_zero_width_PA, on by default), which only the "
+                       "Fortran output can do: 'set auto_zero_width_PA False' "
+                       "keeps the widths and runs spinmode PA on madmatrix.")
+
+
 class MadSpinInterface(extended_cmd.Cmd):
     """Basic interface for madspin"""
 
@@ -1079,6 +1116,18 @@ class MadSpinInterface(extended_cmd.Cmd):
     # second card's decay channels (KeyError in ``get_pdir``).
     _ms_run_counter = 0
 
+    # None, or the message (a template for what is refused) with which this run
+    # refuses generated Fortran matrix elements: set by the run interface that
+    # decays the events of an output without them (do_decay_events).
+    fortran_me_refusal = None
+
+    def check_fortran_me(self, cause, note=''):
+        """Raise the refusal of fortran_me_refusal for cause, the setting or
+        condition that selects generated Fortran matrix elements, after note:
+        what led to it, or what else does."""
+        if self.fortran_me_refusal:
+            refusal = self.fortran_me_refusal % ('MadSpin with %s' % cause)
+            raise self.InvalidCmd('%s %s' % (note, refusal) if note else refusal)
 
     @misc.mute_logger()
     def __init__(self, event_path=None, *completekey, **stdin):
@@ -2540,6 +2589,17 @@ class MadSpinInterface(extended_cmd.Cmd):
         if spinmode == 'full':
             spinmode = 'madspin'
             self.options['spinmode'] = spinmode
+        if spinmode in ('madspin_v1', 'onshell_v1'):
+            self.check_fortran_me('onlyhelicity (spinmode madspin_v1)'
+                                  if self.options['onlyhelicity']
+                                  else 'spinmode %s' % spinmode)
+        if self.options['decay_generator'] == 'madevent':
+            self.check_fortran_me('decay_generator madevent')
+        if self._density_spinmode():
+            if self.options['density_backend'] == 'fortran':
+                self.check_fortran_me('density_backend fortran')
+            if self._zero_width_pdgs():
+                self.check_fortran_me('auto_zero_width_PA', _ZERO_WIDTH_PA_NOTE)
         if self.prepare_only:
             if spinmode not in ('madspin', 'onshell', 'PA', 'none'):
                 raise self.InvalidCmd(
@@ -4069,15 +4129,21 @@ class MadSpinInterface(extended_cmd.Cmd):
                                    'building it again', decay_dir)
                     _force_rmtree(decay_dir)
                     if not self._mg7_available():
+                        self.check_fortran_me('madevent decay events',
+                                              _NO_MADSPACE_NOTE)
                         output_format = 'madevent'
                 elif use_gridpack and os.path.exists(decay_dir):
                     # an ms_dir whose decay directories are madevent gridpacks
                     # (run.sh): keep driving them the way they were built
+                    self.check_fortran_me('the madevent decay gridpack %s of '
+                                          'ms_dir' % decay_dir)
                     logger.info('gridpack mode: %s is a madevent gridpack, '
                                 'generating its decay events with madevent',
                                 decay_dir)
                     output_format = 'madevent'
                 elif not self._mg7_available():
+                    self.check_fortran_me('madevent decay events',
+                                          _NO_MADSPACE_NOTE)
                     # WARNING, not info: mg7 is the default, so this says the
                     # run is not getting the backend it asked for, and says what
                     # to do about it.
@@ -5386,7 +5452,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         """Generate the decay events of one particle inside a forked process
         (see :meth:`_generate_decays`). The produced EventFile objects cannot
         cross the process boundary, so report their paths (and the partial
-        width) through a small JSON file."""
+        width), or the error, through a small JSON file."""
         import json
         try:
             # cap the cores this generation may use, use a seed of our own, and
@@ -5424,7 +5490,9 @@ class MadSpinInterface(extended_cmd.Cmd):
             import traceback
             try:
                 with open(res_path, 'w') as fp:
-                    json.dump({'error': str(exc), 'tb': traceback.format_exc()}, fp)
+                    json.dump({'error': str(exc), 'tb': traceback.format_exc(),
+                               'invalid_cmd': isinstance(exc, self.InvalidCmd)},
+                              fp)
             except Exception:
                 pass
 
@@ -5476,6 +5544,10 @@ class MadSpinInterface(extended_cmd.Cmd):
                 data = json.load(fp)
             os.remove(res)
             if 'error' in data:
+                if data['invalid_cmd']:
+                    # a user error, such as a refused setting: raised as it
+                    # is when a single particle decays (no fork)
+                    raise self.InvalidCmd(data['error'])
                 raise Exception("MadSpin: the decay generation of pdg %s failed:\n%s"
                                 % (pdg, data.get('tb', data['error'])))
             channel_widths = dict((int(k), v) for k, v
@@ -10661,15 +10733,13 @@ class MadSpinInterface(extended_cmd.Cmd):
     def _decay_lab_boost(self, parent, frame_boost):
         """(E, px, py, pz) of parent when the decay density can be evaluated on
         the decay still at rest, the library boosting it along parent: madmatrix
-        decays (built with madmatrix_density_boosted) and no frame_id boost.
+        decays (madmatrix_density_boosted) and no frame_id boost.
         None otherwise, and the decay event is boosted here. A rejected trial
         then never boosts its decays in python; add_decays boosts the accepted
         ones, which it does for a decay at rest."""
         if frame_boost is not None:
             return None
-        module = self.f2py_module[1]
-        if not isinstance(module, madmatrix_density.MadDensityLibrary) \
-                or not module.supports_boost:
+        if not isinstance(self.f2py_module[1], madmatrix_density.MadDensityLibrary):
             return None
         return (parent.E, parent.px, parent.py, parent.pz)
 
@@ -12557,6 +12627,8 @@ class MadSpinInterface(extended_cmd.Cmd):
         self._set_f2py_beampol(mymod)
         # same for the window of the $-syntax propagators
         self._set_f2py_bwcutoff(mymod, prod_or_decay)
+        # and the evolution of the parameters that running.py evolves
+        self._set_f2py_running(mymod, prod_or_decay)
 
 
     def create_f2py_module(self, sp_path, prod_or_decay, all_prefix, all_pdg, all_procid):
@@ -12620,6 +12692,8 @@ class MadSpinInterface(extended_cmd.Cmd):
         try:
             sp_path_prod = pjoin(self.path_me, self.ms_me_subdir, 'SubProcesses')
             self.create_f2py_module(sp_path_prod, 'prod', all_prefix, all_pdg, all_procid)
+        except self.InvalidCmd:
+            raise
         except:
             logger.critical("Error while creating the f2py modules for the production part.")
 
@@ -13118,6 +13192,73 @@ class MadSpinInterface(extended_cmd.Cmd):
             return
         mymod.set_bwcutoff(value)
 
+    @classmethod
+    def extra_scale_running(cls, banner, blocks, lhapdf_config, model_nf):
+        """How the madmatrix production library, whose couplings use parameters
+        that running.py evolves from the scales of the param card blocks
+        `blocks`, takes them, as the Fortran UPDATE_AS_PARAM of the run that
+        wrote the events of banner did: None, their param card values, for a
+        run card without fixed_extra_scale (mg7, which keeps them too:
+        warn_rge_not_supported); otherwise (nf, g0, g_extra), the constants of
+        MadDensityLibrary.set_running and the strong coupling at the extra scale
+        of an event as a function of its alpha_s: at mue_ref_fixed with
+        fixed_extra_scale, else the event's own (mue_over_ref = 1). Raises
+        InvalidCmd for another mue_over_ref: the events do not carry mu_R.
+        nf is maxjetflavor, which an NLO run raises to model_nf, the light
+        quarks of the model (setcuts.f)."""
+        run_card = banner.get_detail('run_card') \
+            if 'mgruncard' in banner or 'mg7runcard' in banner else {}
+        if 'fixed_extra_scale' not in run_card:
+            return None
+        if not run_card['fixed_extra_scale'] and run_card['mue_over_ref'] != 1:
+            raise cls.InvalidCmd(
+                'The production depends on parameters that running.py evolves to '
+                'the extra scale mue_over_ref * mu_R of each event, which MadSpin '
+                'cannot evaluate for mue_over_ref = %s: the events do not carry '
+                'mu_R.' % run_card['mue_over_ref'])
+        alphas = run_alphas(banner, lhapdf_config)
+        param_card = banner.get_detail('param_card')
+        g0 = dict((block, math.sqrt(4 * math.pi * alphas(param_card.get_block_scale(block))))
+                  for block in blocks)
+        if run_card['fixed_extra_scale']:
+            g = math.sqrt(4 * math.pi * alphas(run_card['mue_ref_fixed']))
+            g_extra = lambda aqcd: g
+        else:
+            g_extra = lambda aqcd: math.sqrt(4 * math.pi * aqcd)
+        nf = run_card['maxjetflavor'] if run_card.LO else max(run_card['maxjetflavor'], model_nf)
+        return nf, g0, g_extra
+
+    def _set_f2py_running(self, mymod, prod_or_decay):
+        """Set up the evolution of the parameters that running.py evolves in
+        mymod, if it is a madmatrix library whose couplings use them: in the
+        production one as the run that wrote the events did
+        (extra_scale_running). A decay library keeps their param card values,
+        with which the mg7 output that generates the decay events evaluates
+        them too (warn_rge_not_supported)."""
+        if not isinstance(mymod, madmatrix_density.MadDensityLibrary) or not mymod.scale_blocks:
+            return
+        if prod_or_decay == 'decay':
+            logger.info('MadSpin: the decay matrix elements keep the parameters that '
+                        'running.py evolves at their param card values')
+            return
+        running = self.extra_scale_running(self.banner, mymod.scale_blocks,
+                                           self.mg5cmd.options['lhapdf'],
+                                           self.model.get_nflav())
+        if running is None:
+            logger.info('MadSpin: the run card of the events has no fixed_extra_scale: '
+                        'the production matrix element keeps the parameters that '
+                        'running.py evolves at their param card values')
+            return
+        nf, g0, g_extra = running
+        mymod.set_running(nf, g0)
+        self.__dict__.setdefault('_g_extra_rules', {})[id(mymod)] = g_extra
+
+    def _g_extra_rule(self, module):
+        """The g_extra of the madmatrix library module (MadDensityLibrary) for an
+        event as a function of its alpha_s (_set_f2py_running), None to keep the
+        param card values."""
+        return self.__dict__.get('_g_extra_rules', {}).get(id(module))
+
     def _frame_boost(self, event):
         """The 4-momentum whose rest frame ``frame_id`` selects for ``event``,
         or None when the frame machinery cannot change anything.
@@ -13458,8 +13599,9 @@ class MadSpinInterface(extended_cmd.Cmd):
             # the momenta as they are, (E, px, py, pz) per leg; lab_boost (a
             # decay still at rest, see _decay_lab_boost) is applied by the
             # library
+            rule = self._g_extra_rule(module)
             density_array = module.density(pdgs, p, position, allow_hel, event.aqcd,
-                                           boost=lab_boost)
+                                           rule and rule(event.aqcd), boost=lab_boost)
         else:
             if lab_boost is not None:
                 raise ValueError('get_density: lab_boost needs the madmatrix backend')
@@ -13587,10 +13729,12 @@ class MadSpinInterface(extended_cmd.Cmd):
             if pol is not None:
                 self._set_event_beampol(module, lab_incoming[idx[0]])
             if isinstance(module, madmatrix_density.MadDensityLibrary):
+                rule = self._g_extra_rule(module)
                 inter = module.density_batch([pdgs[k] for k in idx],
                                              [momenta[k] for k in idx],
                                              position, allow_hel,
-                                             [events[k].aqcd for k in idx])
+                                             [events[k].aqcd for k in idx],
+                                             rule and [rule(events[k].aqcd) for k in idx])
                 for c, k in enumerate(idx):
                     out[k] = madspin.DensityMatrix(inter[c],
                                                    n_changing,
@@ -13888,16 +14032,16 @@ class MadSpinInterface(extended_cmd.Cmd):
             self.all_f2py[pdir] = self._matrix_element_call(module)
             return self.calculate_matrix_element(event)
 
-    @staticmethod
-    def _matrix_element_call(module):
+    def _matrix_element_call(self, module):
         """(pdgs, momenta, alpha_s, scale2) -> the helicity-summed |M|^2 of
         module, the momenta being (E, px, py, pz) per leg in the leg order of the
         process and scale2 the squared renormalisation scale (0: keep MU_R)."""
         if isinstance(module, madmatrix_density.MadDensityLibrary):
-            # alpha_s is all of the scale a madmatrix output loads with (its
-            # scale_dependence check), so scale2 has nothing left to set
+            # alpha_s and g_extra are all of the scale a madmatrix output loads
+            # with (its scale_dependence check), so scale2 has nothing left to set
+            rule = self._g_extra_rule(module)
             return lambda pdg_list, p, alphas, scale2: \
-                module.matrix_element(pdg_list, p, alphas)
+                module.matrix_element(pdg_list, p, alphas, rule and rule(alphas))
         # f2py: momenta as the Fortran P(0:3, NEXTERNAL), and the helicity sum is
         # NHEL = -1
         invert = rwgt_interface.ReweightInterface.invert_momenta

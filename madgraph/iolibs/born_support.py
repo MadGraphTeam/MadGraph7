@@ -112,6 +112,11 @@ def worker_record(exporter, me, amp_orders):
                  helicity_matrices=[helicity_matrix_metadata(matrix, proc['model'])
                      for matrix in [born]+list(me.extra_cnt_me_list)+
                      [real.matrix_element for real in me.real_processes]])
+    if exporter.opt.get('nlo_real_offload') and me.real_processes:
+        # The MadMatrix reals of an mg7 output have no Fortran source: the
+        # bridge gives them G and GAL(1) at each call, and they take every
+        # other parameter from the param card (real_me_chooser.f).
+        entry['real_model_inputs'] = ['g', 'gal']
     # Packed matrices follow the same (i,j), i <= j order as the Born colour
     # sum. Off-diagonal entries include the second half of the symmetric sum.
     entry['colour_matrices'] = []
@@ -728,7 +733,10 @@ def helicity_state_signature(root, records, model, members, fixed_members=()):
     gscale = re.compile(r'\s*(?:rg\s*=\s*g\s*/\s*saved_g|saved_g\s*=\s*g)\s*')
     for record in records:
         source = root/'SubProcesses'/record['directory']
-        for pattern in ('born.f', 'born_hel.f', 'born_cnt_*.f', 'matrix_*.f'):
+        patterns = ('born.f', 'born_hel.f', 'born_cnt_*.f')
+        if 'real_model_inputs' not in record:
+            patterns += ('matrix_*.f',)
+        for pattern in patterns:
             for path in source.glob(pattern):
                 lines = [line.lower() for line in statements(path.read_text())]
                 direct.update(re.findall(r'\b[a-zA-Z]\w*\b', '\n'.join(
@@ -1253,7 +1261,14 @@ def finalize(exporter):
         frame_bridge = root/'SubProcesses'/record['directory']/'boost_to_frame.f'
         if frame_bridge.exists():
             write_native_frame_bridge(frame_bridge)
-        for source in (root/'SubProcesses'/record['directory']).glob('matrix_*.f'):
+        reals = sorted((root/'SubProcesses'/record['directory']).glob('matrix_*.f'))
+        if 'real_model_inputs' in record:
+            if reals:
+                raise MadGraph5Error('%s has the MadMatrix reals of an mg7 output, and '
+                                     'Fortran reals %s, which nothing should have written.'
+                                     % (record['directory'], ', '.join(p.name for p in reals)))
+            continue
+        for source in reals:
             write_real_helicity_filter(source)
 
 

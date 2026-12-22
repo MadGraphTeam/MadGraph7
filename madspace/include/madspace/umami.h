@@ -31,8 +31,9 @@ extern "C" {
  * errors, devices, metadata, inputs and outputs can be added.
  * Version 1.5 extends the released 1.3 key layout. The unreleased NLO 1.4 draft
  * used colliding key values; its generated libraries must be regenerated.
+ * Version 1.6 is a draft, not released: the keys it adds may still change.
  */
-#define UMAMI_MINOR_VERSION 5
+#define UMAMI_MINOR_VERSION 6
 
 typedef enum {
     /** operation was executed successfully */
@@ -147,10 +148,27 @@ typedef enum {
     /** electric coupling, double (). Scales the explicit QED power of each
      * squared order at fixed masses and mixing. Omit to retain the card coupling. */
     UMAMI_IN_G_EW,
+    /** strong coupling g at the extra scale mu' of the model parameters that
+     * running.py evolves, type: `double`, shape: `()`. Supported by a library whose
+     * couplings use such parameters, and by no other. Such a library evolves them
+     * from the scale Q of their param card block, where the strong coupling is g0,
+     * as C(mu') = exp(M1 r1 + M2 r2) C(Q), r1 = (1/g - 1/g0)/beta0,
+     * r2 = log(g0/g)/beta0, beta0 = 11 - 2/3 nf, with constants that
+     * umami_set_parameter sets (and umami_get_parameter returns) under reserved
+     * names: "umami:running_flavours", nf (an integer of [0, 6] given as a double),
+     * and "umami:running_g0:<block>", g0 > 0 at the scale of the param card block
+     * <block> (lower case), for each block the parameters evolve from, which the
+     * output that generated the library lists. Without this input the parameters
+     * keep their param card values C(Q) and the constants are not needed.
+     * umami_matrix_element returns UMAMI_ERROR, with this input, while a constant
+     * is not set, or for a g that is not positive or so far from g0 that the
+     * evolution may overflow; umami_set_parameter returns UMAMI_ERROR for an
+     * invalid constant, UMAMI_ERROR_UNKNOWN_PARAMETER for another block. */
+    UMAMI_IN_G_STRONG_EXTRA_SCALE,
 } UmamiInputKey;
 
 /** Number of values in `UmamiInputKey` */
-#define UMAMI_INPUT_KEY_COUNT (UMAMI_IN_G_EW + 1)
+#define UMAMI_INPUT_KEY_COUNT (UMAMI_IN_G_STRONG_EXTRA_SCALE + 1)
 
 typedef enum {
     /** value of the matrix element, type: `double`, shape: `()` */

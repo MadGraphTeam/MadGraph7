@@ -6,16 +6,13 @@ module mc_batch_trace
   use iso_fortran_env, only: int64, real64
   implicit none
   private
-  public :: batch_trace_unit, trace_request, trace_bind, trace_result, trace_consume, trace_cancel
-  public :: trace_fortran_input, trace_fortran_result, trace_umami_input, trace_umami_output, trace_mapping
+  public :: batch_trace_unit, trace_request, trace_bind, trace_result, trace_consume
+  public :: trace_umami_input, trace_umami_output, trace_mapping
   public :: real_profile_active, mc_real_profile_open, mc_real_profile_close, mc_real_profile_step
   logical, protected, save :: real_profile_active=.false.
-  public :: mc_oracle_sample,mc_oracle_report
-  integer,save :: oracle_period=0,oracle_seen=0
-  logical,save :: oracle_record_only=.false.
   integer, save :: profile_mode=-1
   integer(int64), allocatable, save :: profile_occupancy(:)
-  integer(int64), save :: profile_native(3)=0, profile_ticks(3)=0, profile_started=0
+  integer(int64), save :: profile_ticks(3)=0, profile_started=0
 
   integer, save :: unit=-1
   logical, save :: initialized=.false.
@@ -27,55 +24,19 @@ contains
     integer,intent(in) :: mode
     character(8) :: setting
     integer :: status
+    ! The oracle compared the MadMatrix reals with the Fortran ones, which an
+    ! mg7 output no longer has: a validation run must not pass without its
+    ! check (dev/notes/nlo_mg7_fortran_free_phase3e.md, item 3).
     call get_environment_variable('MG7_MC_REAL_ORACLE_PERIOD',setting,status=status)
-    if(status==0.and.setting/=' ')then
-       read(setting,*,iostat=status) oracle_period
-       if(status/=0.or.oracle_period<0) error stop 'MG7_MC_REAL_ORACLE_PERIOD must be a nonnegative integer'
-    endif
-    oracle_seen=0
-    call get_environment_variable('MG7_MC_REAL_ORACLE_RECORD_ONLY',setting,status=status)
-    oracle_record_only=status==0.and.setting=='1'
+    if(status==0.and.setting/=' '.and.setting/='0') error stop &
+       'MG7_MC_REAL_ORACLE_PERIOD was removed: use MG7_ME_JOURNAL=1 and python -m madgraph.various.me_journal replay'
     call get_environment_variable('MG7_MC_BATCH_PROFILE',setting,status=status)
     real_profile_active=status==0.and.setting=='1'
     if(.not.real_profile_active) return
     profile_mode=mode
-    profile_native=0
     profile_ticks=0
     if(allocated(profile_occupancy)) deallocate(profile_occupancy)
     allocate(profile_occupancy(1),source=0_int64)
-  end subroutine
-
-  logical function mc_oracle_sample() result(check)
-    check=.false.
-    if(oracle_period==0)return
-    check=mod(oracle_seen,oracle_period)==0
-    oracle_seen=oracle_seen+1
-  end function
-
-  subroutine mc_oracle_report(owner,row,total,components,reference,reference_components)
-    use ieee_arithmetic, only: ieee_is_finite
-    integer(int64),intent(in) :: owner
-    integer,intent(in) :: row
-    real(real64),intent(in) :: total,components(:),reference,reference_components(:)
-    real(real64) :: ratio,limit
-    integer :: slot
-    logical :: passed
-    passed=all(ieee_is_finite([total,components,reference,reference_components]))
-    limit=1d-30+1d-12*abs(reference)
-    ratio=abs(total-reference)/limit
-    if(.not.(abs(total-reference)<=limit)) passed=.false.
-    do slot=1,size(components)
-       limit=1d-30+1d-12*abs(reference_components(slot))
-       ratio=max(ratio,abs(components(slot)-reference_components(slot))/limit)
-       if(.not.(abs(components(slot)-reference_components(slot))<=limit)) passed=.false.
-    enddo
-    write(*,'(a,2(1x,i0),1x,a,3(1x,es24.16))') 'MG7_REAL_ORACLE owner/row/status/provider/reference/maxratio', &
-      owner,row,merge('PASS','FAIL',passed),total,reference,ratio
-    if(.not.passed)then
-       write(*,'(a,*(1x,es24.16))') 'MG7_REAL_ORACLE_COMPONENTS provider',components
-       write(*,'(a,*(1x,es24.16))') 'MG7_REAL_ORACLE_COMPONENTS reference',reference_components
-       if(.not.oracle_record_only) error stop 'Native/UMAMI real oracle discrepancy'
-    endif
   end subroutine
 
   subroutine mc_real_profile_close()
@@ -86,7 +47,6 @@ contains
     do i=1,size(profile_occupancy)
        if(profile_occupancy(i)>0) write(*,'(a,3(1x,i0))') 'MG7_PROFILE_UMAMI mode/width/calls',profile_mode,i,profile_occupancy(i)
     enddo
-    write(*,'(a,4(1x,i0))') 'MG7_PROFILE_FORTRAN mode/configured/diagrams/unavailable',profile_mode,profile_native
     write(*,'(a,5(1x,i0))') 'MG7_PROFILE_CLOCK mode/rate/pack/provider/scatter',profile_mode,rate,profile_ticks
     real_profile_active=.false.
   end subroutine
@@ -158,12 +118,6 @@ contains
     write(unit,'(a,*(1x,i0))') 'BIND',next_call,requests
   end subroutine
 
-  subroutine trace_cancel()
-    if(active_lanes==0) return
-    write(unit,'(a,1x,i0,1x,a)') 'CANCEL',next_call,'first_use_unavailable'
-    active_lanes=0
-  end subroutine
-
   ! Called at the actual UMAMI boundary with its flattened SoA momentum
   ! buffer. The logical active count is distinct from the arithmetic width.
   subroutine trace_umami_input(count,legs,me,p,g,ew,f) bind(C,name='mg7_trace_umami_input')
@@ -180,16 +134,6 @@ contains
        write(unit,'(a,3(1x,i0),*(1x,z16.16))') 'INPUT',next_call,lane,f(lane)+1,transfer(g(lane),0_int64), &
          transfer(ew,0_int64),(transfer(p(j*count+lane),0_int64),j=0,4*legs-1)
     end do
-  end subroutine
-
-  subroutine trace_fortran_input(me,flavour,p,g,ew)
-    integer, intent(in) :: me,flavour
-    real(real64), intent(in) :: p(:,:),g,ew
-    integer :: leg,mu
-    if(active_lanes==0) return
-    write(unit,'(a,3(1x,i0),1x,a)') 'PROVIDER',next_call,1,me,'fortran'
-    write(unit,'(a,3(1x,i0),*(1x,z16.16))') 'INPUT',next_call,1,flavour,transfer(g,0_int64),transfer(ew,0_int64), &
-      ((transfer(p(mu,leg),0_int64),leg=1,size(p,2)),mu=1,size(p,1))
   end subroutine
 
   ! Local order components immediately after restoring their physical
@@ -221,16 +165,6 @@ contains
     logical, intent(in) :: keep
     if(active_lanes==0) return
     write(unit,'(a,4(1x,i0))') 'MAP',next_call,local,global,merge(1,0,keep)
-  end subroutine
-
-  subroutine trace_fortran_result(wgt,orders,reason)
-    real(real64), intent(in) :: wgt,orders(:)
-    integer,optional,intent(in) :: reason
-    if(real_profile_active.and.present(reason)) then
-       profile_native(reason)=profile_native(reason)+1
-    endif
-    if(active_lanes==0) return
-    write(unit,'(a,2(1x,i0),*(1x,z16.16))') 'OUTPUT',next_call,1,transfer(wgt,0_int64),transfer(orders,[0_int64])
   end subroutine
 
   subroutine trace_result(lane,request,wgt,orders)

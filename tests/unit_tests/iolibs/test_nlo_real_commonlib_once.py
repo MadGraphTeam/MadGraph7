@@ -34,6 +34,7 @@ def real(process_id, cuda):
             'process_fingerprint': 'fixture',
             'local_squared_orders': [[4, 2]],
             'local_flavours': [[1, -1, 21, 21]],
+            'running': None,
             'backend_capabilities': {'cuda': cuda}}
 
 

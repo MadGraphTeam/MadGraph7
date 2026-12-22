@@ -2133,6 +2133,11 @@ class ProcCharacteristic(ConfigFile):
         # a beam (default_max_jet_flavor). 0: no hadronic beam, or a model
         # with no flavour scheme, and then nothing is enforced.
         self.add_param('max_jet_flavor', 0)
+        # NLO output: what evaluates the tree matrix elements, 'fortran' (the
+        # generated Fortran) or 'mg7' (MadMatrix, --me_exporter=mg7, which has
+        # no Fortran real matrix element: NLO reweighting and the Fortran
+        # modes of MadSpin are refused)
+        self.add_param('me_exporter', 'fortran')
 
     def read(self, finput):
         """Read the input file, this can be a path to a file, 
@@ -6378,12 +6383,13 @@ class RunCardNLO(RunCard):
             comment='maximum generation candidates per batch, capped by vector_size. '
                     '0 chooses up to 8 CPU candidates or the integration capacity on GPU')
         self.add_param(
-            'nlo_real_backend', 'fortran', include=False, hidden=True,
-            allowed=['fortran', 'scalar', 'simd_128', 'simd_256',
+            'nlo_real_backend', 'auto', include=False, hidden=True,
+            allowed=['auto', 'fortran', 'scalar', 'simd_128', 'simd_256',
                      'avx512y', 'simd_512', 'cuda', 'hip'],
-            comment='real-emission matrix-element backend of an output '
-                    'made with --me_exporter=mg7 (fortran: retained '
-                    'Fortran, no MadMatrix)')
+            comment='real-emission matrix-element backend: auto (the best '
+                    'CPU backend of the machine) or a MadMatrix backend for '
+                    'an output made with --me_exporter=mg7, auto or fortran '
+                    'for one made with --me_exporter=fortran')
         self.add_param("time_of_flight", -1.0, include=False)
         self.add_param('event_norm', 'average')
         #FO parameter

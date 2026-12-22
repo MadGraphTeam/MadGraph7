@@ -1011,10 +1011,18 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
         if len(me_exporters) > 1:
             raise self.InvalidCmd('Only one --me_exporter option is allowed')
         me_exporter = me_exporters[0] if me_exporters else None
-        if me_exporter and me_exporter != 'mg7':
+        if me_exporter not in (None, 'mg7', 'fortran'):
             raise self.InvalidCmd(
-                'NLO real offloading supports only the built-in '
-                '--me_exporter=mg7')
+                'NLO output takes --me_exporter=mg7 (MadMatrix matrix '
+                'elements) or --me_exporter=fortran (generated Fortran)')
+        # --me_exporter=fortran is the generated-Fortran output, today's
+        # default (dev/notes/nlo_mg7_fortran_free_phase3e.md).
+        madmatrix_reals = me_exporter == 'mg7'
+        if madmatrix_reals and self.options['OLP'] != 'MadLoop':
+            raise self.InvalidCmd(
+                'The virtuals of an OLP (%s) need the generated Fortran '
+                'matrix elements: use --me_exporter=fortran'
+                % self.options['OLP'])
         # Check Argument validity
         self.check_output(args)
         
@@ -1037,7 +1045,7 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
             if 'vector_size' in output_options:
                 self._curr_exporter.opt['nlo_real_vector_size'] = \
                     output_options['vector_size']
-            if me_exporter:
+            if madmatrix_reals:
                 self._curr_exporter.opt['nlo_real_offload'] = True
 
             self._curr_exporter.pass_information_from_cmd(self)
@@ -1074,7 +1082,10 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
             # Make a Template Copy
             if self._export_format in ['NLO', 'ewsudsa', 'NLO_SA']:
                 self._curr_exporter.copy_fkstemplate(self._curr_model)
-            if me_exporter:
+            # a process without real emission ([LOonly]) has no MadMatrix real
+            # library, manifest or bridge (generate_real_processes)
+            if madmatrix_reals and any(born.real_amps for born in
+                                       self._fks_multi_proc['born_processes']):
                 from madmatrix import output as madmatrix_output
                 exporter_class = madmatrix_output.MadMatrixExporterFactory.\
                     get_exporter_class('nlo_real')

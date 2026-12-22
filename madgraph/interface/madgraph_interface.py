@@ -2508,6 +2508,10 @@ This will take effect only in a NEW terminal
             return 'amcatnlo_fks_sa'
         if os.path.isfile(pjoin(bin_path,'madevent')):
             return 'madevent'
+        elif os.path.isfile(pjoin(bin_path,'aMCatNLO')):
+            # Before the src/ catch-all: an NLO output made with
+            # --me_exporter=mg7 also ships the MadMatrix src/ directory.
+            return 'aMC@NLO'
         elif os.path.isfile(pjoin(subproc_path, 'madmatrix_standalone.mk')):
             # the `standalone` (madmatrix) export writes
             # SubProcesses/madmatrix_standalone.mk (the regular mg7 export only
@@ -2525,8 +2529,6 @@ This will take effect only in a NEW terminal
             return 'standalone_cpp_family'
         elif os.path.isdir(mw_path):
             return 'madweight'
-        elif os.path.isfile(pjoin(bin_path,'aMCatNLO')):
-            return 'aMC@NLO'
         elif os.path.isdir(card_path):
             return 'standalone_fortran'
 
@@ -9613,11 +9615,24 @@ This implies that with decay chains:
 
     def warn_rge_not_supported(self):
         """The RGE of running.py is only implemented in the madevent and
-        aMC@NLO Fortran code: say loudly that the other outputs keep the
-        running parameters at their param_card value."""
+        aMC@NLO Fortran code, and in the MadMatrix libraries of 'output
+        standalone' for a caller that gives them the extra scale: say loudly
+        that the other outputs keep the running parameters at their
+        param_card value."""
 
         used = self.get_rge_parameters_used()
         if not used:
+            return
+        if self._export_format == 'standalone':
+            logger.warning(
+                "The model evolves some parameters with the scale (running.py), "
+                "and the process depends on %s. The libraries of 'output "
+                "standalone' evolve them only for a caller that gives the strong "
+                "coupling at the extra scale of each event "
+                "(UMAMI_IN_G_STRONG_EXTRA_SCALE, with the constants "
+                "umami:running_flavours and umami:running_g0:<block>); otherwise, "
+                "as in check_sa.exe, they keep the values given in the param_card "
+                "(at the scale Q= of their block)." % ', '.join(sorted(used)))
             return
         logger.warning(
             "The model evolves some parameters with the scale (running.py), "

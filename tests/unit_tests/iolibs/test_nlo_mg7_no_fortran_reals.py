@@ -1,0 +1,362 @@
+################################################################################
+#
+# Copyright (c) 2026 The MadGraph7 Development team and Contributors
+#
+# This file is a part of the MadGraph7 project, an application which
+# automatically generates Feynman diagrams and matrix elements for arbitrary
+# high-energy processes in the Standard Model and beyond.
+#
+# It is subject to the MadGraph7 license which should accompany this
+# distribution.
+#
+################################################################################
+"""An NLO output of ``--me_exporter=mg7`` has no Fortran real matrix element
+(Phase 3e item 2b, dev/notes/nlo_mg7_fortran_free_phase3e.md): no
+``matrix_N.f``, a real chooser that only calls the MadMatrix bridge, no EW
+Sudakov wrapper when the process has no Sudakov terms, no OpenMP rule or
+benchmark for the Fortran reals, and an archive without them. What the
+removed files used to provide still is: the FxFx ``max_n_matched_jets``, the
+diagram weights of the multi-channel, the model-state layout and the helicity
+signature, the rows of ``info.html``. ``--me_exporter=fortran`` outputs keep
+everything.
+
+Generation only, apart from compiling a few generated files alone.
+"""
+
+from __future__ import absolute_import
+
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import unittest
+
+import madgraph.interface.master_interface as master_cmd
+import madgraph.iolibs.export_fks as export_fks
+from madgraph import InvalidCmd
+
+pjoin = os.path.join
+
+#: name -> (flavour grouping, model, process, output command, low memory)
+OUTPUTS = {
+    'dy_mg7': (True, 'sm', 'p p > e+ e- [QCD]', 'output %s --me_exporter=mg7 -nojpeg', False),
+    'dy_ref': (True, 'sm', 'p p > e+ e- [QCD]', 'output %s --me_exporter=fortran -nojpeg', False),
+    'tt_mg7': (False, 'sm', 'p p > t t~ [QCD]', 'output %s --me_exporter=mg7 -nojpeg', False),
+    'tt_ref': (False, 'sm', 'p p > t t~ [QCD]', 'output %s --me_exporter=fortran -nojpeg', False),
+    'tt_mg7_lowmem': (False, 'sm', 'p p > t t~ [QCD]', 'output %s --me_exporter=mg7 -nojpeg', True),
+    'lo_mg7': (False, 'loop_sm', 'u u~ > e+ e- [LOonly=QCD]',
+               'output %s --me_exporter=mg7 -nojpeg', False),
+    'ewsudsa_lo_mg7': (False, 'sm', 'u u~ > t t~ QED^2=0 QCD^2=4 [LOonly=QCD] --ewsudakov',
+                       'output ewsudakovsa %s -f -nojpeg --me_exporter=mg7', False),
+}
+
+_TMP = []
+_OUTPUTS = {}
+
+
+def output(name):
+    """The path of the output name of OUTPUTS, generated once per module."""
+    if name not in _OUTPUTS:
+        if not _TMP:
+            _TMP.append(tempfile.mkdtemp(prefix='nlo_mg7_no_fortran_reals_'))
+        grouping, model, process, command, low_mem = OUTPUTS[name]
+        path = pjoin(_TMP[0], name)
+        interface = master_cmd.MasterCmd()
+        interface.no_notification()
+        interface.options['nlo_flavor_grouping'] = grouping
+        for line in ['set low_mem_multicore_nlo_generation %s --no_save' % low_mem,
+                     'set automatic_html_opening False --no_save',
+                     'import model %s' % model,
+                     'generate %s' % process,
+                     command % path]:
+            interface.exec_cmd(line, errorhandling=False, printcmd=False,
+                               precmd=True, postcmd=True)
+        _OUTPUTS[name] = path
+    return _OUTPUTS[name]
+
+
+def tearDownModule():
+    for path in _TMP:
+        shutil.rmtree(path, True)
+
+
+def pdirs(path):
+    """The P directories of the FKS driver, not the PMM_* libraries."""
+    return sorted(glob.glob(pjoin(path, 'SubProcesses', 'P[0-9]*')))
+
+
+def read(path):
+    with open(path) as stream:
+        return stream.read()
+
+
+def characteristic(path, key):
+    for line in read(pjoin(path, 'SubProcesses', 'proc_characteristics')).split('\n'):
+        if line.split('=')[0].strip() == key:
+            return line.split('=', 1)[1].strip()
+    raise KeyError(key)
+
+
+class TestZeroReals(unittest.TestCase):
+    """An output whose processes have no real emission ([LOonly]) has no
+    MadMatrix real library, manifest or bridge."""
+
+    def check_no_bridge(self, path):
+        self.assertTrue(pdirs(path))
+        for pdir in pdirs(path):
+            for name in ('nlo_real_manifest.json', 'nlo_real_offload.mk',
+                         'nlo_real_offload.f90'):
+                self.assertFalse(os.path.exists(pjoin(pdir, name)), (pdir, name))
+            self.assertEqual(glob.glob(pjoin(pdir, 'matrix_[0-9]*.f')), [])
+        self.assertEqual(glob.glob(pjoin(path, 'SubProcesses', 'PMM_*')), [])
+
+    def test_loonly(self):
+        self.check_no_bridge(output('lo_mg7'))
+
+    def test_ewsudakovsa_loonly(self):
+        path = output('ewsudsa_lo_mg7')
+        self.check_no_bridge(path)
+        for pdir in pdirs(path):
+            result = subprocess.run(['make', 'born.o', 'ewsudakov_functions.o',
+                                     'ewsudakov_wrapper.o'], cwd=pdir,
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+class TestRealFiles(unittest.TestCase):
+    """The files of the reals in mg7 outputs with reals."""
+
+    MG7 = ('dy_mg7', 'tt_mg7', 'tt_mg7_lowmem')
+    FORBIDDEN = (r'SMATRIX[0-9]+_AMP', r'_FORTRAN', r'TRACE_FORTRAN',
+                 r'SMATRIX_REAL_VEC\(', r'_DEFAULT')
+
+    def test_no_fortran_real_matrix_element(self):
+        for name in self.MG7:
+            path = output(name)
+            for pdir in pdirs(path):
+                with self.subTest(output=name, pdir=os.path.basename(pdir)):
+                    self.assertEqual(glob.glob(pjoin(pdir, 'matrix_[0-9]*.f')), [])
+                    chooser = read(pjoin(pdir, 'real_me_chooser.f')).upper()
+                    for pattern in self.FORBIDDEN:
+                        self.assertIsNone(re.search(pattern, chooser), pattern)
+                    self.assertIn('MG7_NLO_REAL_TRY', chooser)
+                    blocks = [f for f in glob.glob(pjoin(pdir, '*.f'))
+                              if re.search(r'BLOCK\s+DATA\s+INITIALIZE_REAL_DIAGRAM_WEIGHTS',
+                                           read(f), re.I)]
+                    self.assertEqual([os.path.basename(f) for f in blocks],
+                                     ['real_me_chooser.f'])
+                    manifest = json.loads(read(pjoin(pdir, 'nlo_real_manifest.json')))
+                    self.assertEqual(manifest['version'], 4)
+                    size = re.search(r'real_amp2\((\d+)\)',
+                                     read(pjoin(pdir, 'real_matrix_weights.inc')), re.I)
+                    self.assertEqual(int(size.group(1)), max(
+                        real['diagram_count'] for real in manifest['real_matrix_elements']))
+            with tarfile.open(pjoin(path, 'amcatnlo.tar.gz')) as archive:
+                self.assertEqual([member for member in archive.getnames()
+                                  if re.search(r'/matrix_[0-9]+\.f$', member)], [])
+
+    def test_fortran_outputs_keep_their_reals(self):
+        for name in ('dy_ref', 'tt_ref'):
+            for pdir in pdirs(output(name)):
+                with self.subTest(output=name, pdir=os.path.basename(pdir)):
+                    self.assertTrue(glob.glob(pjoin(pdir, 'matrix_[0-9]*.f')))
+                    self.assertFalse(os.path.exists(pjoin(pdir, 'nlo_real_manifest.json')))
+
+    def test_max_n_matched_jets(self):
+        """FxFx and the shower read it; for t t~ only the reals give 1."""
+        for mg7, ref, value in (('dy_mg7', 'dy_ref', '1'), ('tt_mg7', 'tt_ref', '1'),
+                                ('tt_mg7_lowmem', 'tt_ref', '1')):
+            with self.subTest(output=mg7):
+                self.assertEqual(characteristic(output(ref), 'max_n_matched_jets'), value)
+                self.assertEqual(characteristic(output(mg7), 'max_n_matched_jets'), value)
+
+    @unittest.skipUnless(shutil.which('gfortran'), 'requires gfortran')
+    def test_chooser_compiles_alone(self):
+        for name in ('dy_mg7', 'tt_mg7'):
+            for pdir in pdirs(output(name)):
+                with self.subTest(output=name, pdir=os.path.basename(pdir)):
+                    with tempfile.TemporaryDirectory() as tmp:
+                        result = subprocess.run(
+                            ['gfortran', '-c', '-ffixed-line-length-132',
+                             'real_me_chooser.f', '-o', pjoin(tmp, 'chooser.o')],
+                            cwd=pdir, capture_output=True, text=True)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_model_state_and_signature(self):
+        """The model-state layout and the helicity signature do not change
+        without the Fortran reals."""
+        for mg7, ref in (('dy_mg7', 'dy_ref'), ('tt_mg7', 'tt_ref')):
+            with self.subTest(output=mg7):
+                for name, keys in (('model_state_layout.json', ('used', 'fixed', 'dynamic')),
+                                   ('helicity_signature.json', ('mode',))):
+                    files = [glob.glob(pjoin(output(path), 'Source', '*', name)) +
+                             glob.glob(pjoin(output(path), 'SubProcesses', 'P*', name))
+                             for path in (mg7, ref)]
+                    self.assertTrue(files[0] and len(files[0]) == len(files[1]), files)
+                    for one, other in zip(*[sorted(f) for f in files]):
+                        one, other = json.loads(read(one)), json.loads(read(other))
+                        # the layout keeps its lists under 'manifest'
+                        one, other = one.get('manifest', one), other.get('manifest', other)
+                        for key in keys:
+                            self.assertIsNotNone(one.get(key), (name, key))
+                            self.assertEqual(one.get(key), other.get(key), (name, key))
+                # the reals read the inputs of the bridge (born_support.worker_record)
+                readsets = json.loads(read(glob.glob(pjoin(
+                    output(mg7), 'Source', '*', 'model_state_layout.json'))[0]))['manifest']
+                for readset in readsets['consumer_readsets'].values():
+                    self.assertEqual(readset['real'], ['g', 'gal'])
+
+
+class TestEWSudakovWrapper(unittest.TestCase):
+    """A process without EW Sudakov terms has no Sudakov wrapper (and no
+    call of the Fortran Born through it) in an mg7 output."""
+
+    STUB = 'ewsudakov_wrapper_absent.f'
+
+    def test_mg7_has_the_stub(self):
+        for pdir in pdirs(output('dy_mg7')):
+            self.assertFalse(os.path.exists(pjoin(pdir, 'ewsudakov_wrapper.f')))
+            self.assertTrue(os.path.exists(pjoin(pdir, self.STUB)))
+
+    def test_fortran_keeps_the_wrapper(self):
+        for pdir in pdirs(output('dy_ref')):
+            self.assertTrue(os.path.exists(pjoin(pdir, 'ewsudakov_wrapper.f')))
+            self.assertFalse(os.path.exists(pjoin(pdir, self.STUB)))
+
+    @unittest.skipUnless(shutil.which('gfortran'), 'requires gfortran')
+    def test_stub_compiles_alone(self):
+        template = pjoin(os.path.dirname(export_fks.__file__), os.pardir, os.pardir,
+                         'Template', 'NLO', 'SubProcesses', self.STUB)
+        with tempfile.TemporaryDirectory() as tmp:
+            result = subprocess.run(['gfortran', '-c', os.path.abspath(template),
+                                     '-o', pjoin(tmp, 'stub.o')],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            symbols = subprocess.run(['nm', pjoin(tmp, 'stub.o')],
+                                     capture_output=True, text=True).stdout.lower()
+            for name in ('sudakov_wrapper_', 'sudakov_wrapper_amp_', 'sdk_get_ncomb_',
+                         'sdk_get_hels_', 'compensate_identical_factor_'):
+                self.assertIn(name, symbols)
+
+
+class TestOpenMPRules(unittest.TestCase):
+    """The rules that compile the Fortran reals, marked in makefile_fks_dir,
+    and the benchmark script that rebuilds them with OpenMP. The OpenMP rule of
+    the driver objects stays."""
+
+    def make(self, path, openmp):
+        """make -n of the chooser, whose rule depends on openmp."""
+        subprocesses = pjoin(path, 'SubProcesses')
+        # included by the makefile, written by launch; and the modules of
+        # Source (not built here), which make -n only needs to exist
+        for name in (pjoin(subprocesses, 'analyse_opts'),
+                     pjoin(path, 'lib', 'mc_born_types.mod'),
+                     pjoin(path, 'lib', 'mc_born_support.mod')):
+            if not os.path.exists(name):
+                open(name, 'w').close()
+        result = subprocess.run(['make', '-n', 'openmp=%s' % openmp, 'real_me_chooser.o'],
+                                cwd=pdirs(path)[0], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+    def test_mg7_has_neither(self):
+        path = output('dy_mg7')
+        makefile = read(pjoin(path, 'SubProcesses', 'makefile_fks_dir'))
+        self.assertIn('OPENMP_RECURSIVE_OBJS = driver_vec.o real_me_chooser.o born.o\n',
+                      makefile)
+        self.assertNotIn('matrix_', makefile.split('ifeq ($(openmp),true)')[1].split('endif')[0])
+        self.assertNotIn('REAL_ME_OBJS', makefile)
+        self.assertNotIn('Fortran real matrix elements', makefile)
+        self.assertFalse(os.path.exists(pjoin(path, 'Utilities', 'build_openmp_benchmark.sh')))
+        self.assertIn('-frecursive', self.make(path, 'true'))
+        self.assertNotIn('-frecursive', self.make(path, 'false'))
+
+    def test_fortran_keeps_both(self):
+        path = output('dy_ref')
+        makefile = read(pjoin(path, 'SubProcesses', 'makefile_fks_dir'))
+        for marker in export_fks.FORTRAN_REAL_MARKERS:
+            self.assertEqual(makefile.count(marker), 2)
+        self.assertIn('REAL_ME_OBJS', makefile)
+        self.assertTrue(os.path.exists(pjoin(path, 'Utilities', 'build_openmp_benchmark.sh')))
+        self.assertIn('-frecursive', self.make(path, 'true'))
+
+    def test_unmarked_makefile_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.mkdir(pjoin(tmp, 'SubProcesses'))
+            begin, end = export_fks.FORTRAN_REAL_MARKERS
+            for text in ('all:\n', '%s\nX = 1\n' % begin,
+                         '%s\n%s\nX = 1\n%s\n' % (begin, begin, end)):
+                with open(pjoin(tmp, 'SubProcesses', 'makefile_fks_dir'), 'w') as stream:
+                    stream.write(text)
+                self.assertRaises(export_fks.MadGraph5Error,
+                                  export_fks.remove_fortran_real_rules, tmp)
+
+
+class TestChannelNumbering(unittest.TestCase):
+    """The diagram weights of the multi-channel come from MadMatrix in an
+    mg7 output: generation stops when its numbering cannot serve the
+    Fortran channels (export_fks.check_real_channel_numbering)."""
+
+    def setUp(self):
+        pdir = pdirs(output('dy_mg7'))[0]
+        self.manifest = json.loads(read(pjoin(pdir, 'nlo_real_manifest.json')))
+
+    def test_manifest_keys(self):
+        for real in self.manifest['real_matrix_elements']:
+            self.assertGreater(real['diagram_count'], 0)
+            self.assertTrue(real['channel_diagrams'])
+            self.assertTrue(set(real['channel_diagrams']) <=
+                            set(range(1, real['diagram_count'] + 1)))
+
+    def check(self, manifest, reals, message):
+        with self.assertRaisesRegex(InvalidCmd, message) as context:
+            export_fks.check_real_channel_numbering('P0_test', manifest, reals)
+        self.assertIn('--me_exporter=fortran', str(context.exception))
+        self.assertIn('P0_test', str(context.exception))
+
+    def test_crafted_manifests(self):
+        manifest = {'real_matrix_elements': [
+            {'id': 1, 'library_process_id': 'PMM_B1_R1', 'diagram_count': 3,
+             'channel_diagrams': [1, 2, 3]}]}
+        good = [{'process': 'u u~ > e+ e- g', 'numbers': [1, 2, 3], 'channels': [1, 3],
+                 'amplitudes': {1: 1, 2: 1, 3: 1}}]
+        export_fks.check_real_channel_numbering('P0_test', manifest, good)
+        wrong = json.loads(json.dumps(manifest))
+        wrong['real_matrix_elements'][0]['diagram_count'] = 4
+        self.check(wrong, good, 'diagram')
+        self.check(manifest, [dict(good[0], numbers=[1, 3, 2])], 'number')
+        missing = json.loads(json.dumps(manifest))
+        missing['real_matrix_elements'][0]['channel_diagrams'] = [1, 2]
+        self.check(missing, good, 'channel')
+        self.check(manifest, [dict(good[0], amplitudes={1: 1, 2: 1, 3: 2})], 'amplitude')
+        # a diagram with two amplitudes that is no channel does not matter
+        export_fks.check_real_channel_numbering(
+            'P0_test', manifest, [dict(good[0], amplitudes={1: 1, 2: 2, 3: 1})])
+
+
+class TestInfoHtml(unittest.TestCase):
+    """info.html lists the reals of an mg7 output as of a Fortran one."""
+
+    @staticmethod
+    def rows(path):
+        text = read(pjoin(path, 'HTML', 'info.html'))
+        return re.findall(r'<TD>\s*(real)\s*</TD>\s*<TD>\s*(\d+)\s*</TD>\s*<TD>\s*(\d+)\s*</TD>',
+                          text)
+
+    def test_same_real_rows(self):
+        for mg7, ref in (('dy_mg7', 'dy_ref'), ('tt_mg7', 'tt_ref')):
+            with self.subTest(output=mg7):
+                rows, reference = self.rows(output(mg7)), self.rows(output(ref))
+                self.assertTrue(reference)
+                # the Fortran rows follow the order of os.listdir
+                self.assertEqual(sorted(row[:2] for row in rows),
+                                 sorted(row[:2] for row in reference))
+                self.assertTrue(all(int(row[2]) > 0 for row in rows), rows)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -10,7 +10,6 @@ import sys
 import subprocess
 import json
 import copy
-import re
 
 PLUGIN_NAME = __name__.rsplit('.',1)[0]
 PLUGINDIR = os.path.dirname( __file__ )
@@ -22,7 +21,7 @@ from . import hel_recycling_filter
 # AV - create a plugin-specific logger
 import logging
 logger = logging.getLogger('madgraph.%s.output'%PLUGIN_NAME)
-from madgraph import MG5DIR
+from madgraph import MG5DIR, InvalidCmd
 #------------------------------------------------------------------------------------
 
 from os.path import join as pjoin
@@ -34,16 +33,20 @@ import madgraph.various.misc as misc
 
 
 
-NLO_REAL_MANIFEST_VERSION = 2
+# Version 4: the diagram numbering of each real (diagram_count,
+# channel_diagrams), with which the Fortran multi-channel reads the diagram
+# weights of the library (dev/notes/nlo_mg7_fortran_free_phase3e.md, 2b)
+NLO_REAL_MANIFEST_VERSION = 4
 NLO_REAL_MANIFEST_TOP_LEVEL_KEYS = (
     'version', 'library_model', 'process_id', 'nexternal', 'split_order_names',
     'global_squared_orders', 'real_matrix_elements', 'fks_rows')
 NLO_REAL_MANIFEST_REAL_ME_KEYS = (
     'id', 'library_process_id', 'local_flavours',
-    'local_squared_orders', 'backend_capabilities', 'process_fingerprint')
+    'local_squared_orders', 'running', 'backend_capabilities',
+    'process_fingerprint', 'diagram_count', 'channel_diagrams')
 NLO_REAL_MANIFEST_FKS_ROW_KEYS = (
     'fks_row', 'topology', 'real_me_id', 'fortran_flavour_index',
-    'madmatrix_flavour_index', 'pdgs', 'local_to_global')
+    'madmatrix_flavour_index', 'pdgs', 'local_to_global', 'identity')
 
 def relative_path_list(relative_path, files_list):
     return list(map(lambda f: pjoin(relative_path, f), files_list))
@@ -106,6 +109,13 @@ class ProcessExporterMadMatrix(export_cpp.ProcessExporterMG7):
 
     # AV - use a custom OneProcessExporter
     oneprocessclass = model_handling.OneProcessExporterMadMatrix
+
+    # Whether the libraries of the output evolve the parameters of running.py
+    # to the extra scale of each event (UMAMI_IN_G_STRONG_EXTRA_SCALE): not
+    # those of an mg7 output, which madspace evaluates at the param card
+    # values (warn_rge_not_supported). The model library then has no running
+    # parameters (MadMatrixUFOModelConverter.evolves_running).
+    evolves_running = False
 
     # Crossing symmetry (extended flavor id) is supported by the madmatrix
     # backends, cpu/simd and GPU (gated by --use_crossing, default on,
@@ -367,7 +377,10 @@ class ProcessExporterMadMatrix(export_cpp.ProcessExporterMG7):
         if hasattr(model , 'madmatrix_wanted_ordered_couplings'):
             wanted_couplings = model.madmatrix_wanted_ordered_couplings
             del model.madmatrix_wanted_ordered_couplings
-        return super().convert_model(model, wanted_lorentz, wanted_couplings, **opts)
+        model_builder = self.create_model_class(model, pjoin(self.dir_path, 'src'),
+                                                wanted_lorentz, wanted_couplings)
+        model_builder.evolves_running = self.evolves_running
+        model_builder.write_files()
 
     # AV (default from OM's tutorial) - overload settings and add a debug printout
     def modify_grouping(self, matrix_element):
@@ -457,6 +470,9 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
     the LO exporter.
     """
 
+    # the reals evolve the parameters of running.py (real_running_blocks)
+    evolves_running = True
+
     format_name = 'mg7 NLO real'
 
     def __init__(self, *args, **kwargs):
@@ -532,7 +548,8 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         return self.oneprocessclass(
             matrix_element, cpp_helas_call_writer,
             merge_same_topologies=self.opt.get('merge_same_topologies', True),
-            physical_flavor_indices=True, nlo_real_order_blocks=True)
+            physical_flavor_indices=True, nlo_real_order_blocks=True,
+            evolves_running=True)
 
     def prime_nlo_tree_dependencies(self, fks_matrix_element,
                                     cpp_helas_call_writer):
@@ -563,10 +580,9 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                     getattr(cpp_helas_call_writer, attribute, []))
 
     def _generate_real_directory(self, matrix_element, cpp_helas_call_writer,
-                                 born_number, real_number):
+                                 directory):
         process_exporter = self._configure_nlo_process_exporter(
             matrix_element, cpp_helas_call_writer)
-        directory = 'PMM_B%d_R%d' % (born_number + 1, real_number)
         dirpath = pjoin(self.dir_path, 'SubProcesses', directory)
         if os.path.exists(dirpath):
             raise RuntimeError('duplicate MadMatrix NLO real directory %s' %
@@ -579,25 +595,30 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             for name in self.to_link_in_P:
                 files.ln(pjoin(self.dir_path, 'SubProcesses', name), '.',
                          name=name)
-        return directory, process_exporter
+        return process_exporter
 
     def generate_real_processes(self, fks_matrix_element,
                                 cpp_helas_call_writer, born_number,
                                 process_id, global_squared_orders):
-        """Write all distinct real MEs and the exact physical-row manifest."""
+        """Write all distinct real MEs and the exact physical-row manifest.
+        A process without real emission ([LOonly]) has no real library, no
+        manifest and no bridge: its Fortran chooser returns zero (None)."""
+        if not fks_matrix_element.real_processes:
+            return None
         reals = []
         local_orders = {}
         for real_number, fksreal in enumerate(
                 fks_matrix_element.real_processes, start=1):
             matrix_element = fksreal.matrix_element
+            directory = 'PMM_B%d_R%d' % (born_number + 1, real_number)
+            running = self.real_running_blocks(matrix_element, directory)
             # Capture tree dependencies before OneProcess generation: HELAS
             # writers are allowed to annotate the shared model for their own
             # later conversion pass.
             self._append_unique(self._wanted_lorentz,
                                 matrix_element.get_used_lorentz())
-            directory, process_exporter = self._generate_real_directory(
-                matrix_element, cpp_helas_call_writer, born_number,
-                real_number)
+            process_exporter = self._generate_real_directory(
+                matrix_element, cpp_helas_call_writer, directory)
             for attribute in ('wanted_ordered_dep_couplings',
                               'wanted_ordered_indep_couplings',
                               'wanted_ordered_flv_couplings'):
@@ -610,35 +631,39 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                 squared_orders = [[]]
             local_orders[real_number] = squared_orders
             split = export_v4.split_order_tables(matrix_element)
-            # The libraries compute their couplings from G alone, at the
-            # param-card MU_R, and the bridge only restores the powers of
-            # g and e: a real ME that depends on MU_R beyond alpha_s (MU_R
-            # dependent couplings, masses or widths, running elements of the
-            # model) must keep the Fortran ME, which runs them per event.
-            scale = ProcessExporterMadMatrixStandalone.scale_dependence(
-                matrix_element)
-            if scale:
-                logger.warning(
-                    'NLO real %s depends on the renormalisation scale beyond '
-                    'alpha_s (%s): it keeps the Fortran matrix element for '
-                    'every nlo_real_backend.', directory, ', '.join(scale))
+            # The GPU kernels return a single squared order, and do not
+            # evolve the parameters of running.py
+            gpu = not running and (not split or split['nampso'] <= 1)
             reals.append({
                 'id': real_number,
                 'library_process_id': directory,
                 'local_flavours': process_exporter.physical_flavor_rows(),
                 'local_squared_orders': squared_orders,
+                # The param_card blocks of the parameters that running.py
+                # evolves and the couplings use, each with the Fortran
+                # variable of its scale (RunningBlocks.h): None for an
+                # ordinary real
+                'running': [{'block': block, 'scale': 'mdl__%s__scale' % block}
+                            for block in dict.fromkeys(
+                                entry.scale_block for entry in running)]
+                           or None,
                 'backend_capabilities': {
-                    'scalar': not scale,
-                    'simd': not scale,
-                    'cuda': not scale and (not split or split['nampso'] <= 1),
-                    'hip': not scale and (not split or split['nampso'] <= 1),
+                    'scalar': True,
+                    'simd': True,
+                    'cuda': gpu,
+                    'hip': gpu,
                 },
                 'process_fingerprint': process_exporter.process_fingerprint(),
+                'diagram_count': len(matrix_element.get('diagrams')),
+                'channel_diagrams': self.real_channel_diagrams(
+                    matrix_element, process_exporter),
             })
 
         global_orders = [list(order) for order in global_squared_orders]
         rows = []
         flavor_map = fks_matrix_element.get_fks_flavor_map(
+            resolve_virtual=False)
+        fks_infos = fks_matrix_element.get_fks_info_list(
             resolve_virtual=False)
         for row_number, entry in enumerate(flavor_map, start=1):
             real_number = entry['n_me']
@@ -658,6 +683,8 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                 'madmatrix_flavour_index': entry['real_flavor_index'] - 1,
                 'pdgs': list(entry['real_pdgs']),
                 'local_to_global': mapping,
+                'identity': self.real_row_identity(
+                    fks_matrix_element, fks_infos, row_number, entry),
             })
 
         process = fks_matrix_element.born_me.get('processes')[0]
@@ -680,6 +707,64 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         self._write_bridge_config(manifest, os.path.dirname(manifest_path))
         self._write_fortran_routing(manifest, os.path.dirname(manifest_path))
         return manifest
+
+    @staticmethod
+    def real_channel_diagrams(matrix_element, process_exporter):
+        """The numbers of the diagrams of a real library whose weight it
+        returns with the squared orders (the diagram weights of
+        nlo_real_bridge.h): those of the channels of its multi-channel map.
+        The Fortran real channels (export_fks.get_real_channels) must be
+        among them."""
+        diagrams = matrix_element.get('diagrams')
+        return sorted(set(diagrams[index].get('number')
+                          for indices in process_exporter.multi_channel_map.values()
+                          for index in indices))
+
+    @staticmethod
+    def real_running_blocks(matrix_element, directory):
+        """The running_blocks of a real matrix element (model_handling),
+        which its library evolves to the extra scale of each event. Refuses
+        a real that follows the scales of the event in any other way: through
+        MU_R or mu' (event_scale_dependence), or through running that
+        MadMatrix does not evaluate (process_running_blocks)."""
+        scale = ProcessExporterMadMatrixStandalone.event_scale_dependence(
+            matrix_element)
+        if scale:
+            raise InvalidCmd(
+                'NLO real %s depends on the scales of the event through %s, '
+                'which the MadMatrix matrix elements do not follow: use '
+                '--me_exporter=fortran.' % (directory, ', '.join(scale)))
+        try:
+            return model_handling.process_running_blocks(matrix_element)
+        except InvalidCmd as error:
+            raise InvalidCmd('NLO real %s: %s Use --me_exporter=fortran.'
+                             % (directory, error))
+
+    @staticmethod
+    def real_row_identity(fks_matrix_element, fks_infos, row_number, entry):
+        """The identity of the process that an FKS row evaluates: its
+        external states (PDG, initial or final, polarization, tag, on-shell
+        flag) in leg order, and its amplitude restrictions, as
+        born_support.json lists the processes of a sector
+        (fks_common.external_process_identity). A replay of the ME journal
+        finds the same process in another output by it (me_journal.f90)."""
+        import madgraph.fks.fks_common as fks_common
+        if row_number > len(fks_infos) or \
+                fks_infos[row_number - 1]['n_me'] != entry['n_me']:
+            raise RuntimeError(
+                'NLO real row %d has no FKS sector of real %d'
+                % (row_number, entry['n_me']))
+        info = fks_infos[row_number - 1]
+        real = fks_matrix_element.real_processes[entry['n_me'] - 1]
+        pdgs = list(entry['real_pdgs'])
+        for process in fks_common.physical_fks_processes(
+                real.matrix_element, info):
+            if [leg['id'] for leg in process.get_legs_with_decays()] == pdgs:
+                return json.loads(json.dumps(
+                    fks_common.external_process_identity(
+                        process, real.particle_tags)))
+        raise RuntimeError('NLO real row %d (PDGs %s) is no process of its '
+                           'FKS sector' % (row_number, pdgs))
 
     @staticmethod
     def check_manifest_rows(manifest):
@@ -706,6 +791,17 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                         row['fortran_flavour_index'], index,
                         real['library_process_id']))
 
+    @staticmethod
+    def running_scales(manifest):
+        """The param_card blocks of the running reals of a manifest, each
+        with the Fortran variable of its scale, in the order of the g0 that
+        the generated Fortran gives the bridge (mg7_nlo_real_set_running)."""
+        scales = {}
+        for real in manifest['real_matrix_elements']:
+            for entry in real['running'] or ():
+                scales[entry['block']] = entry['scale']
+        return scales
+
     def _write_bridge_config(self, manifest, process_path):
         """Materialize checked compile-time identities for the generic bridge."""
         lines = [
@@ -718,6 +814,9 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '  const char* fingerprint;',
             '  int squared_order_count;',
             '  int flavour_count;',
+            '  // the param_card blocks of the parameters that running.py evolves',
+            '  // and the couplings use, comma separated: empty for an ordinary real',
+            '  const char* running_blocks;',
             '};',
             'static const int MG7_NLO_PARTICLE_COUNT = %d;' %
             manifest['nexternal'],
@@ -725,14 +824,19 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             json.dumps(','.join(manifest['split_order_names'])),
             'static const int MG7_NLO_COUPLING_COUNT = %d;' %
             len(manifest['split_order_names']),
+            '// the running_blocks of all the reals, in the order of the g0 of',
+            '// mg7_nlo_real_set_running',
+            'static const char MG7_NLO_RUNNING_BLOCKS[] = %s;' %
+            json.dumps(','.join(self.running_scales(manifest))),
             'static const int MG7_NLO_REAL_COUNT = %d;' %
             len(manifest['real_matrix_elements']),
             'static const MG7NLORealConfig MG7_NLO_REAL_CONFIGS[] = {']
         for real in manifest['real_matrix_elements']:
-            lines.append('  {"%s", "%s", %d, %d},' % (
+            lines.append('  {"%s", "%s", %d, %d, "%s"},' % (
                 real['library_process_id'], real['process_fingerprint'],
                 len(real['local_squared_orders']),
-                len(real['local_flavours'])))
+                len(real['local_flavours']),
+                ','.join(entry['block'] for entry in real['running'] or ())))
         lines.extend(['};', '#endif'])
         with open(pjoin(process_path, 'nlo_real_bridge_config.h'), 'w') as stream:
             stream.write('\n'.join(lines) + '\n')
@@ -824,48 +928,106 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                 '\t@cmp -s $@.new $@ || mv $@.new $@; rm -f $@.new']
 
     def _write_fortran_routing(self, manifest, process_path):
-        """Route scalar Fortran real calls through the bridge with fallback."""
+        """The Fortran side of the MadMatrix reals of a P directory: the bridge
+        module (nlo_real_offload.f90), the real chooser and its diagram
+        weights (_write_real_chooser) and the build fragment."""
         real_by_id = {
             real['id']: real for real in manifest['real_matrix_elements']}
         max_local = max(
             len(real['local_squared_orders'])
             for real in manifest['real_matrix_elements'])
         real_count = len(manifest['real_matrix_elements'])
+        running_scales = self.running_scales(manifest)
 
+        # An mg7 output has no other real matrix element: a real ME that the
+        # selected GPU backend cannot evaluate stops the run. The launch
+        # refuses it first (dev/notes/nlo_mg7_fortran_free_phase3e.md); these
+        # stops keep a hand-made build from running anyway.
         capability_lines = []
-        # Real MEs that no backend may evaluate (scalar is false only when
-        # the ME depends on MU_R beyond alpha_s, see generate_real_processes)
-        for real in manifest['real_matrix_elements']:
-            if real['backend_capabilities'].get('scalar', True):
-                continue
-            rows = [str(row['fks_row']) for row in manifest['fks_rows']
-                    if row['real_me_id'] == real['id']]
-            capability_lines.extend([
-                '    real_unavailable(%d) = .true.' % real['id'],
-                '    write(*,\'(A,I0,A)\') &',
-                '      "MG7 NLO real Fortran fallback: real_me_id=", %d, &' %
-                real['id'],
-                '      ", fks_rows=%s, reason=scale dependence beyond alpha_s"' %
-                ','.join(rows),
-            ])
         for backend in ('cuda', 'hip'):
-            capability_lines.append(
-                '    if (trim(backend) == "%s") then' % backend)
-            for real in manifest['real_matrix_elements']:
-                if real['backend_capabilities'][backend] or \
-                        not real['backend_capabilities'].get('scalar', True):
+            for running, reason in (
+                    (False, 'have several squared orders, which the %s '
+                            'backend does not return'),
+                    (True, 'use parameters that running.py evolves, which the '
+                           '%s backend does not evaluate')):
+                refused = [str(real['id'])
+                           for real in manifest['real_matrix_elements']
+                           if not real['backend_capabilities'][backend] and
+                           bool(real['running']) == running]
+                if not refused:
                     continue
-                rows = [str(row['fks_row']) for row in manifest['fks_rows']
-                        if row['real_me_id'] == real['id']]
                 capability_lines.extend([
-                    '      real_unavailable(%d) = .true.' % real['id'],
-                    '      write(*,\'(A,I0,A)\') &',
-                    '        "MG7 NLO real GPU fallback: real_me_id=", %d, &' %
-                    real['id'],
-                    '        ", fks_rows=%s, reason=multiple squared orders"' %
-                    ','.join(rows),
+                    '    if (trim(backend) == "%s") then' % backend,
+                    '      write(*,\'(A)\') "MG7 NLO real MEs %s %s: use a CPU '
+                    'backend"' % (','.join(refused), reason % backend),
+                    '      stop 1',
+                    '    end if',
                 ])
-            capability_lines.append('    end if')
+
+        # The running constants (initialize_bridge) and the extra scale of the
+        # events (mg7_nlo_real_extra_scale_g) of the reals that use
+        # parameters that running.py evolves
+        running_declarations = []
+        running_lines = []
+        running_interface = []
+        extra_scale_g = [
+            '',
+            '! The strong coupling at the extra scale of running.py, which the',
+            '! real matrix elements of this output do not use.',
+            'double precision function mg7_nlo_real_extra_scale_g(slot)',
+            '  implicit none',
+            '  integer, intent(in) :: slot',
+            '  mg7_nlo_real_extra_scale_g = 0d0',
+            'end function',
+        ]
+        if running_scales:
+            running_declarations = [
+                '    use me_journal, only: journal_parameter',
+                '    real(c_double) :: running_flavours, running_g0(%d)'
+                % len(running_scales),
+            ]
+            # the ME journal records the constants under their UMAMI names,
+            # as the bridge sets them (mg7_nlo_real_set_running)
+            running_lines = [
+                '    call mg7_nlo_real_running_constants(running_flavours, running_g0)',
+                '    if (mg7_nlo_real_set_running(context, running_flavours, &',
+                '        %d_c_int, running_g0) /= 0_c_int) then' % len(running_scales),
+                '      call print_bridge_error("MG7 NLO real running constants")',
+                '      stop 1',
+                '    end if',
+                '    call journal_parameter("umami:running_flavours", running_flavours)',
+            ] + ['    call journal_parameter("umami:running_g0:%s", running_g0(%d))'
+                 % (block, index)
+                 for index, block in enumerate(running_scales, start=1)]
+            running_interface = [
+                '    integer(c_int) function mg7_nlo_real_set_running(handle, &',
+                '        flavours, block_count, g0) bind(C)',
+                '      import :: c_int, c_ptr, c_double',
+                '      type(c_ptr), value :: handle',
+                '      real(c_double), value :: flavours',
+                '      integer(c_int), value :: block_count',
+                '      real(c_double), intent(in) :: g0(*)',
+                '    end function',
+            ]
+            extra_scale_g = [
+                '',
+                '! The strong coupling at the extra scale of running.py that the model',
+                '! set for the event (UPDATE_AS_PARAM): the scalar one (slot 0), or',
+                '! that of a coupling slot of the vector of events. 0 until the model',
+                '! sets one (test_soft_col_limits sets no scale): the bridge then',
+                '! leaves the parameters at their param card values, as the Fortran.',
+                'double precision function mg7_nlo_real_extra_scale_g(slot)',
+                '  use couplings, only: gother, gother_vec',
+                '  implicit none',
+                '  integer, intent(in) :: slot',
+                '  if (slot > 0) then',
+                '    mg7_nlo_real_extra_scale_g = gother_vec(slot)',
+                '  else',
+                '    mg7_nlo_real_extra_scale_g = gother',
+                '  end if',
+                'end function',
+            ]
+            self._write_running_constants(running_scales, process_path)
 
         cases = []
         for row in manifest['fks_rows']:
@@ -887,19 +1049,20 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '  implicit none',
             '  type(c_ptr), save :: context = c_null_ptr',
             '  logical, save :: initialization_attempted = .false.',
-            '  logical, save :: bridge_available = .false.',
-            '  logical, save :: real_unavailable(%d) = .false.' % real_count,
-            '  logical, save :: real_evaluated(%d) = .false.' % real_count,
-            '  ! The diagram weights of the real-channel partition (get_real_diagram_weights):',
-            '  ! a real ME whose library cannot return them keeps Fortran for these',
-            '  ! requests, decided at its first such request, as for real_unavailable.',
+            '  ! The diagram counts of the real libraries, for the weights of the',
+            '  ! real-channel partition (get_real_diagram_weights).',
             '  integer, save :: diagram_count(%d) = 0, max_diagram_count = 0' % real_count,
-            '  logical, save :: diagrams_unavailable(%d) = .false.' % real_count,
-            '  logical, save :: diagrams_evaluated(%d) = .false.' % real_count,
             '  logical, save :: trace_batches = .false., trace_ownership = .false.',
+            '  ! The reals whose couplings use parameters that running.py evolves:',
+            '  ! the strong coupling at the extra scale of an event (g_extra) is',
+            '  ! one of their inputs.',
+            '  logical, parameter :: running_real(%d) = (/ %s /)' % (
+                real_count, ', '.join('.true.' if real['running'] else '.false.'
+                                      for real in manifest['real_matrix_elements'])),
             '  ! The process-local bridge consumes one synchronous batch at a time.',
             '  ! Reuse packing storage; the logical count remains the order stride.',
-            '  real(c_double), allocatable, save :: packed_momenta(:), packed_g(:)',
+            '  real(c_double), allocatable, save :: packed_momenta(:), packed_g(:), &',
+            '    packed_g_extra(:)',
             '  real(c_double), allocatable, target, save :: packed_orders(:), packed_weights(:)',
             '  integer(c_int32_t), allocatable, save :: packed_flavour(:)',
             '  integer, allocatable, save :: packed_lanes(:)',
@@ -908,20 +1071,25 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '  ! draws that records each real request (fo_recording), evaluates them',
             '  ! in one batch per real ME, then runs the integrand of each draw, whose',
             '  ! mg7_nlo_real_try takes the result queued by that draw (fo_lane) for',
-            '  ! the same real ME, flavour, momenta, g and e, bit for bit. Any other',
-            '  ! request is evaluated as before. fo_state: 0 queued, 1 evaluated,',
-            '  ! 2 failed, 3 used. A request that needs the diagram weights',
+            '  ! the same real ME, flavour, momenta, g, g_extra and e, bit for bit.',
+            '  ! Any other request is evaluated as before. fo_state: 0 queued,',
+            '  ! 1 evaluated, 3 used. A request that needs the diagram weights',
             '  ! (fo_diagrams) is batched only with such requests and keeps them',
             '  ! in fo_weights.',
             '  logical, save :: fo_recording = .false.',
             '  integer, save :: fo_lane = 0, fo_count = 0, fo_mode = -1',
             '  integer, allocatable, save :: fo_me(:), fo_owner(:), fo_state(:), fo_nlocal(:)',
+            '  ! The FKS row and mu_R of a request are kept for the ME journal',
+            '  ! (me_journal.f90); neither is part of the lookup key.',
+            '  integer, allocatable, save :: fo_row(:)',
+            '  real(c_double), allocatable, save :: fo_mur(:)',
             '  integer(c_int32_t), allocatable, save :: fo_flavour(:)',
-            '  real(c_double), allocatable, save :: fo_momenta(:,:), fo_g(:), fo_e(:), fo_local(:,:)',
+            '  real(c_double), allocatable, save :: fo_momenta(:,:), fo_g(:), fo_g_extra(:), &',
+            '    fo_e(:), fo_local(:,:)',
             '  logical, allocatable, save :: fo_diagrams(:)',
             '  real(c_double), allocatable, save :: fo_weights(:,:)',
             '  integer(c_int64_t), save :: fo_requests = 0, fo_batches = 0, fo_hits = 0, &',
-            '    fo_misses = 0, fo_unused = 0, fo_failed = 0',
+            '    fo_misses = 0, fo_unused = 0',
             "  include 'nlo_real_backend.inc'",
             '  character(len=64), save :: backend_name = "uninitialized"',
             '',
@@ -934,20 +1102,15 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '      character(c_char), intent(in) :: library_dir(*)',
             '      character(c_char), intent(in) :: backend(*)',
             '    end function',
-            '    integer(c_int) function mg7_nlo_real_available(handle, real_id) bind(C)',
-            '      import :: c_int, c_ptr',
-            '      type(c_ptr), value :: handle',
-            '      integer(c_int), value :: real_id',
-            '    end function',
             '    integer(c_int) function mg7_nlo_real_evaluate_ew(handle, &',
-            '        real_me_id, event_count, momenta, g_strong, g_ew, flavour, &',
-            '        squared_orders) bind(C)',
+            '        real_me_id, event_count, momenta, g_strong, g_extra, g_ew, &',
+            '        flavour, squared_orders) bind(C)',
             '      import :: c_int, c_int32_t, c_size_t, c_ptr, c_double',
             '      type(c_ptr), value :: handle',
             '      integer(c_int), value :: real_me_id',
             '      integer(c_size_t), value :: event_count',
             '      real(c_double), intent(in) :: momenta(*)',
-            '      real(c_double), intent(in) :: g_strong(*)',
+            '      real(c_double), intent(in) :: g_strong(*), g_extra(*)',
             '      real(c_double), value :: g_ew',
             '      integer(c_int32_t), intent(in) :: flavour(*)',
             '      real(c_double), intent(out) :: squared_orders(*)',
@@ -958,19 +1121,20 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '      integer(c_int), value :: real_id',
             '    end function',
             '    integer(c_int) function mg7_nlo_real_evaluate_ew_diagrams(handle, &',
-            '        real_me_id, event_count, momenta, g_strong, g_ew, flavour, &',
-            '        squared_orders, diagram_weights) bind(C)',
+            '        real_me_id, event_count, momenta, g_strong, g_extra, g_ew, &',
+            '        flavour, squared_orders, diagram_weights) bind(C)',
             '      import :: c_int, c_int32_t, c_size_t, c_ptr, c_double',
             '      type(c_ptr), value :: handle',
             '      integer(c_int), value :: real_me_id',
             '      integer(c_size_t), value :: event_count',
             '      real(c_double), intent(in) :: momenta(*)',
-            '      real(c_double), intent(in) :: g_strong(*)',
+            '      real(c_double), intent(in) :: g_strong(*), g_extra(*)',
             '      real(c_double), value :: g_ew',
             '      integer(c_int32_t), intent(in) :: flavour(*)',
             '      real(c_double), intent(out) :: squared_orders(*)',
             '      real(c_double), intent(out) :: diagram_weights(*)',
             '    end function',
+            *running_interface,
             '    subroutine mg7_nlo_real_set_trace(handle,input,output) bind(C)',
             '      import :: c_ptr, c_funptr',
             '      type(c_ptr), value :: handle',
@@ -1003,19 +1167,9 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '  end subroutine',
             '',
             '  subroutine abort_bridge_evaluation(real_me_id)',
-            '    ! The backend of a real ME is fixed before it produces its first',
-            '    ! value: a real ME that fails on its first evaluation (for',
-            '    ! example a library that could not be loaded) uses Fortran',
-            '    ! from the start, but a later failure must not switch to',
-            '    ! Fortran in the middle of a run.',
+            '    ! An mg7 output has no other real matrix element.',
             '    integer, intent(in) :: real_me_id',
             '    character(len=64) :: prefix',
-            '    if (.not. real_evaluated(real_me_id)) then',
-            '      real_unavailable(real_me_id) = .true.',
-            '      call print_bridge_error(&',
-            '        "MG7 NLO real ME disabled; using Fortran fallback")',
-            '      return',
-            '    end if',
             '    write(prefix,\'(A,I0)\') &',
             '      "MG7 NLO real evaluation failed for real ME ", real_me_id',
             '    call print_bridge_error(trim(prefix))',
@@ -1024,6 +1178,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '',
             '  subroutine initialize_bridge()',
             '    use mc_batch_trace, only: batch_trace_unit,trace_umami_input,trace_umami_output,real_profile_active',
+            *running_declarations,
             '    character(kind=c_char, len=1024) :: param_card, library_dir',
             '    character(kind=c_char, len=64) :: backend',
             '    character(len=1024) :: env_value',
@@ -1054,30 +1209,24 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '      trace_batches = trim(env_value(1:length)) /= "0"',
             '    backend_name = trim(backend)',
             '    if (trim(backend) == "fortran") then',
-            '      write(*,\'(A)\') &',
-            '        "MG7 NLO real offload disabled; using Fortran fallback"',
-            '      return',
+            '      write(*,\'(A)\') "MG7 NLO real backend fortran: an output made with "// &',
+            '        "--me_exporter=mg7 has no Fortran real matrix elements"',
+            '      stop 1',
             '    end if',
         ]
         source.extend(capability_lines)
         source.extend([
-            '    if (all(real_unavailable)) then',
-            '      write(*,\'(A,A,A)\') &',
-            '        "MG7 NLO real backend ", trim(backend), &',
-            '        " has no supported real libraries; using Fortran fallback"',
-            '      return',
-            '    end if',
             '    status = mg7_nlo_real_initialize(context, &',
             '      trim(param_card)//c_null_char, &',
             '      trim(library_dir)//c_null_char, trim(backend)//c_null_char)',
             '    if (status /= 0_c_int) then',
             '      call print_bridge_error("MG7 NLO real bridge unavailable")',
-            '      return',
+            '      stop 1',
             '    end if',
+            *running_lines,
             '    trace_ownership = batch_trace_unit() /= -1',
             '    if (trace_ownership .or. real_profile_active) call mg7_nlo_real_set_trace(context, &',
             '      c_funloc(trace_umami_input),c_funloc(trace_umami_output))',
-            '    bridge_available = .true.',
             '    do index = 1, size(diagram_count)',
             '      diagram_count(index) = mg7_nlo_real_diagram_count(context, int(index,c_int))',
             '    end do',
@@ -1085,38 +1234,40 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '    write(*,\'(A,A,A,I0)\') &',
             '      "MG7 NLO real offload initialized: backend=", &',
             '      trim(backend), ", real_libraries=", &',
-            '      count(.not. real_unavailable)',
+            '      %d' % real_count,
+            '  end subroutine',
+            '',
+            '  subroutine refuse_row(row, flavour)',
+            '    ! Every FKS row of an mg7 output has its real matrix element in',
+            '    ! nlo_real_manifest.json, with the flavour row of its sector.',
+            '    integer, intent(in) :: row, flavour',
+            '    write(*,\'(A,I0,A,I0,A)\') "MG7 NLO real: FKS row ", row, &',
+            '      " with flavour ", flavour, " has no real matrix element"',
+            '    stop 1',
             '  end subroutine',
             '',
             '  subroutine refuse_diagrams(real_me_id)',
-            '    ! A real ME that cannot return its diagram weights keeps Fortran',
-            '    ! for the requests that need them. Once it has returned some, a',
-            '    ! refusal would change the partition in the middle of a run.',
+            '    ! The real-channel partition needs the diagram weights of every',
+            '    ! real ME, and an mg7 output has no other real matrix element.',
             '    integer, intent(in) :: real_me_id',
             '    character(len=96) :: prefix',
-            '    if (diagrams_evaluated(real_me_id)) then',
-            '      write(prefix,\'(A,I0)\') &',
-            '        "MG7 NLO real diagram weights failed for real ME ", real_me_id',
-            '      call print_bridge_error(trim(prefix))',
-            '      stop 1',
-            '    end if',
-            '    if (diagrams_unavailable(real_me_id)) return',
-            '    diagrams_unavailable(real_me_id) = .true.',
-            '    write(prefix,\'(A,I0,A)\') "MG7 NLO real ME ", real_me_id, &',
-            '      ": diagram weights from the Fortran matrix element"',
+            '    write(prefix,\'(A,I0)\') &',
+            '      "MG7 NLO real diagram weights failed for real ME ", real_me_id',
             '    call print_bridge_error(trim(prefix))',
+            '    stop 1',
             '  end subroutine',
             '',
-            '  subroutine fo_prefetch_queue(real_me_id, flavour, momenta, g, e, nlocal, &',
-            '      diagrams)',
-            '    integer, intent(in) :: real_me_id, nlocal',
+            '  subroutine fo_prefetch_queue(row, real_me_id, flavour, momenta, g, g_extra, &',
+            '      e, mur, nlocal, diagrams)',
+            '    integer, intent(in) :: row, real_me_id, nlocal',
             '    integer(c_int32_t), intent(in) :: flavour',
-            '    real(c_double), intent(in) :: momenta(:), g, e',
+            '    real(c_double), intent(in) :: momenta(:), g, g_extra, e, mur',
             '    logical, intent(in) :: diagrams',
             '    integer :: capacity',
-            '    integer, allocatable :: me(:), owner(:), state(:), nloc(:)',
+            '    integer, allocatable :: me(:), owner(:), state(:), nloc(:), rows(:)',
             '    integer(c_int32_t), allocatable :: flav(:)',
-            '    real(c_double), allocatable :: mom(:,:), gs(:), es(:), loc(:,:), wts(:,:)',
+            '    real(c_double), allocatable :: mom(:,:), gs(:), gxs(:), es(:), murs(:), &',
+            '      loc(:,:), wts(:,:)',
             '    logical, allocatable :: dia(:)',
             '    if (fo_lane <= 0) error stop "Fixed-order real prefetch without a draw"',
             '    capacity = 0',
@@ -1124,17 +1275,21 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '    if (fo_count == capacity) then',
             '      capacity = max(64, 2*capacity)',
             '      allocate(me(capacity), owner(capacity), state(capacity), nloc(capacity), &',
-            '        flav(capacity), mom(size(momenta),capacity), gs(capacity), es(capacity), &',
-            '        loc(%d,capacity), dia(capacity), wts(max(1,max_diagram_count),capacity))'
-            % max_local,
+            '        rows(capacity), murs(capacity), &',
+            '        flav(capacity), mom(size(momenta),capacity), gs(capacity), gxs(capacity), &',
+            '        es(capacity), loc(%d,capacity), dia(capacity), &' % max_local,
+            '        wts(max(1,max_diagram_count),capacity))',
             '      if (fo_count > 0) then',
             '        me(:fo_count) = fo_me(:fo_count)',
             '        owner(:fo_count) = fo_owner(:fo_count)',
             '        state(:fo_count) = fo_state(:fo_count)',
             '        nloc(:fo_count) = fo_nlocal(:fo_count)',
+            '        rows(:fo_count) = fo_row(:fo_count)',
+            '        murs(:fo_count) = fo_mur(:fo_count)',
             '        flav(:fo_count) = fo_flavour(:fo_count)',
             '        mom(:,:fo_count) = fo_momenta(:,:fo_count)',
             '        gs(:fo_count) = fo_g(:fo_count)',
+            '        gxs(:fo_count) = fo_g_extra(:fo_count)',
             '        es(:fo_count) = fo_e(:fo_count)',
             '        loc(:,:fo_count) = fo_local(:,:fo_count)',
             '        dia(:fo_count) = fo_diagrams(:fo_count)',
@@ -1144,9 +1299,12 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '      call move_alloc(owner, fo_owner)',
             '      call move_alloc(state, fo_state)',
             '      call move_alloc(nloc, fo_nlocal)',
+            '      call move_alloc(rows, fo_row)',
+            '      call move_alloc(murs, fo_mur)',
             '      call move_alloc(flav, fo_flavour)',
             '      call move_alloc(mom, fo_momenta)',
             '      call move_alloc(gs, fo_g)',
+            '      call move_alloc(gxs, fo_g_extra)',
             '      call move_alloc(es, fo_e)',
             '      call move_alloc(loc, fo_local)',
             '      call move_alloc(dia, fo_diagrams)',
@@ -1157,9 +1315,12 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '    fo_owner(fo_count) = fo_lane',
             '    fo_state(fo_count) = 0',
             '    fo_nlocal(fo_count) = nlocal',
+            '    fo_row(fo_count) = row',
+            '    fo_mur(fo_count) = mur',
             '    fo_flavour(fo_count) = flavour',
             '    fo_momenta(:,fo_count) = momenta',
             '    fo_g(fo_count) = g',
+            '    fo_g_extra(fo_count) = g_extra',
             '    fo_e(fo_count) = e',
             '    fo_diagrams(fo_count) = diagrams',
             '    fo_requests = fo_requests + 1',
@@ -1170,11 +1331,11 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '    same_bits = transfer(a, 0_c_int64_t) == transfer(b, 0_c_int64_t)',
             '  end function',
             '',
-            '  logical function fo_prefetch_lookup(real_me_id, flavour, momenta, g, e, &',
-            '      nlocal, local, diagrams, weights) result(hit)',
+            '  logical function fo_prefetch_lookup(real_me_id, flavour, momenta, g, g_extra, &',
+            '      e, nlocal, local, diagrams, weights) result(hit)',
             '    integer, intent(in) :: real_me_id, nlocal',
             '    integer(c_int32_t), intent(in) :: flavour',
-            '    real(c_double), intent(in) :: momenta(:), g, e',
+            '    real(c_double), intent(in) :: momenta(:), g, g_extra, e',
             '    real(c_double), intent(inout) :: local(:), weights(:)',
             '    logical, intent(in) :: diagrams',
             '    integer :: i',
@@ -1185,7 +1346,8 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '      if (fo_state(i) /= 1 .and. fo_state(i) /= 3) cycle',
             '      if (fo_flavour(i) /= flavour .or. fo_nlocal(i) /= nlocal) cycle',
             '      if (fo_diagrams(i) .neqv. diagrams) cycle',
-            '      if (.not. (same_bits(fo_g(i), g) .and. same_bits(fo_e(i), e))) cycle',
+            '      if (.not. (same_bits(fo_g(i), g) .and. same_bits(fo_g_extra(i), g_extra) &',
+            '        .and. same_bits(fo_e(i), e))) cycle',
             '      if (.not. all(same_bits(fo_momenta(:,i), momenta))) cycle',
             '      local(1:nlocal) = fo_local(1:nlocal,i)',
             '      if (diagrams) weights(1:diagram_count(real_me_id)) = &',
@@ -1212,8 +1374,11 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '',
             'end module',
             '',
+            '! The real matrix element of FKS row nfksprocess and flavour',
+            '! real_flav_idx of the event: there is no Fortran one to fall back',
+            '! to (an mg7 output), every failure of the bridge stops the run.',
             'subroutine mg7_nlo_real_try(p, ret_amp_split, wgt, &',
-            '    nfksprocess, real_flav_idx, g_input, success)',
+            '    nfksprocess, real_flav_idx, g_input)',
             '  use, intrinsic :: iso_c_binding',
             '  implicit none',
             "  include 'nexternal.inc'",
@@ -1223,18 +1388,16 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '  real(c_double), intent(out) :: wgt',
             '  integer, intent(in) :: nfksprocess, real_flav_idx',
             '  real(c_double), intent(in) :: g_input',
-            '  logical, intent(out) :: success',
             '  real(c_double) :: weights(1)',
             '  call mg7_nlo_real_try_impl(p, ret_amp_split, wgt, nfksprocess, &',
-            '    real_flav_idx, g_input, .false., weights, 1, success)',
+            '    real_flav_idx, g_input, .false., weights, 1)',
             'end subroutine',
             '',
             '! mg7_nlo_real_try for a request that also needs the diagram weights',
             '! of the real-channel partition (real_amp2 of the Fortran real ME,',
             '! the same diagram numbering; only their ratios are meaningful).',
-            '! success is false when they must come from the Fortran ME.',
             'subroutine mg7_nlo_real_try_diagrams(p, ret_amp_split, wgt, &',
-            '    nfksprocess, real_flav_idx, g_input, weights, nweights, success)',
+            '    nfksprocess, real_flav_idx, g_input, weights, nweights)',
             '  use, intrinsic :: iso_c_binding',
             '  implicit none',
             "  include 'nexternal.inc'",
@@ -1245,17 +1408,16 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '  integer, intent(in) :: nfksprocess, real_flav_idx, nweights',
             '  real(c_double), intent(in) :: g_input',
             '  real(c_double), intent(inout) :: weights(nweights)',
-            '  logical, intent(out) :: success',
             '  call mg7_nlo_real_try_impl(p, ret_amp_split, wgt, nfksprocess, &',
-            '    real_flav_idx, g_input, .true., weights, nweights, success)',
+            '    real_flav_idx, g_input, .true., weights, nweights)',
             'end subroutine',
             '',
             'subroutine mg7_nlo_real_try_impl(p, ret_amp_split, wgt, &',
-            '    nfksprocess, real_flav_idx, g_input, diagrams, weights, nweights, &',
-            '    success)',
+            '    nfksprocess, real_flav_idx, g_input, diagrams, weights, nweights)',
             '  use, intrinsic :: iso_c_binding',
             '  use mg7_nlo_real_offload_state',
             '  use mc_batch_trace, only: trace_mapping',
+            '  use me_journal, only: journal_on, journal_real',
             '  implicit none',
             "  include 'nexternal.inc'",
             "  include 'orders.inc'",
@@ -1267,8 +1429,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '  logical, intent(in) :: diagrams',
             '  integer, intent(in) :: nweights',
             '  real(c_double), intent(inout) :: weights(nweights)',
-            '  logical, intent(out) :: success',
-            '  real(c_double) :: momenta(4*nexternal), g_strong(1)',
+            '  real(c_double) :: momenta(4*nexternal), g_strong(1), g_extra(1)',
             '  real(c_double) :: local(%d), ans_max' % max_local,
             '  integer(c_int32_t) :: flavour(1)',
             '  integer :: local_to_global(%d)' % max_local,
@@ -1276,26 +1437,22 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '  integer :: component_orders(nsplitorders)',
             '  complex(c_double_complex) :: gal(2)',
             '  common /weak/ gal',
+            '  real(c_double) :: scale_mu_r, scale_all_mu_r',
+            '  common /rscale/ scale_mu_r, scale_all_mu_r',
             '  integer(c_int) :: status',
-            '  success = .false.',
+            '  logical :: fresh',
+            '  double precision, external :: mg7_nlo_real_extra_scale_g',
             '  ret_amp_split(:) = 0d0',
             '  wgt = 0d0',
+            '  ndiag = 0',
             '  if (diagrams) weights(:) = 0d0',
-            '  ! A fixed-order prefetch pass records the request this call would',
-            '  ! evaluate and returns zero (fo_prefetch_queue); a row it cannot',
-            '  ! offload is left to the evaluation pass.',
-            '  success = fo_recording',
             '  call resolve_real_row(nfksprocess, real_me_id, row_flavour, nlocal, local_to_global)',
-            '  ! As mc_provider_can_batch: a row whose flavour is not the',
-            '  ! caller\'s keeps the Fortran matrix element.',
-            '  if (real_me_id == 0 .or. real_flav_idx /= row_flavour) return',
+            '  if (real_me_id == 0 .or. real_flav_idx /= row_flavour) &',
+            '    call refuse_row(nfksprocess, real_flav_idx)',
             '  call initialize_bridge()',
-            '  if (.not. bridge_available) return',
-            '  if (real_unavailable(real_me_id)) return',
             '  if (diagrams) then',
             '    ndiag = diagram_count(real_me_id)',
             '    if (ndiag <= 0 .or. ndiag > nweights) call refuse_diagrams(real_me_id)',
-            '    if (diagrams_unavailable(real_me_id)) return',
             '  end if',
             '  do imu = 0, 3',
             '    do ipart = 1, nexternal',
@@ -1303,37 +1460,43 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '    end do',
             '  end do',
             '  g_strong(1) = g_input',
+            '  ! The model sets the extra scale of the event with G (UPDATE_AS_PARAM).',
+            '  g_extra(1) = mg7_nlo_real_extra_scale_g(0)',
             '  flavour(1) = int(real_flav_idx - 1, c_int32_t)',
+            '  ! A fixed-order prefetch pass records the request this call would',
+            '  ! evaluate and returns zero (fo_prefetch_queue).',
             '  if (fo_recording) then',
-            '    call fo_prefetch_queue(real_me_id, flavour(1), momenta, g_strong(1), &',
-            '      real(gal(1),c_double), nlocal, diagrams)',
+            '    call fo_prefetch_queue(nfksprocess, real_me_id, flavour(1), momenta, &',
+            '      g_strong(1), g_extra(1), real(gal(1),c_double), scale_mu_r, nlocal, &',
+            '      diagrams)',
             '    return',
             '  end if',
             '  local(:) = 0d0',
+            '  ! A prefetched result was journaled when the cohort was evaluated.',
+            '  fresh = .false.',
             '  if (fo_prefetch_lookup(real_me_id, flavour(1), momenta, g_strong(1), &',
-            '      real(gal(1),c_double), nlocal, local, diagrams, weights)) then',
+            '      g_extra(1), real(gal(1),c_double), nlocal, local, diagrams, weights)) then',
             '    status = 0_c_int',
             '  else if (diagrams) then',
+            '    fresh = .true.',
             '    ! One event: the weights of its diagrams are weights(1:ndiag).',
             '    status = mg7_nlo_real_evaluate_ew_diagrams(context, &',
-            '      int(real_me_id,c_int), 1_c_size_t, momenta, g_strong, &',
+            '      int(real_me_id,c_int), 1_c_size_t, momenta, g_strong, g_extra, &',
             '      real(gal(1),c_double), flavour, local, weights)',
-            '    if (status == 2_c_int) then',
-            '      call refuse_diagrams(real_me_id)',
-            '      weights(:) = 0d0',
-            '      return',
-            '    end if',
+            '    if (status == 2_c_int) call refuse_diagrams(real_me_id)',
             '  else',
+            '    fresh = .true.',
             '    status = mg7_nlo_real_evaluate_ew(context, &',
-            '      int(real_me_id,c_int), 1_c_size_t, momenta, g_strong, &',
+            '      int(real_me_id,c_int), 1_c_size_t, momenta, g_strong, g_extra, &',
             '      real(gal(1),c_double), flavour, local)',
             '  end if',
-            '  if (status /= 0_c_int) then',
-            '    call abort_bridge_evaluation(real_me_id)',
-            '    return',
+            '  if (status /= 0_c_int) call abort_bridge_evaluation(real_me_id)',
+            '  if (fresh) then',
+            '    if (journal_on()) call journal_real(nfksprocess, real_me_id, &',
+            '      int(flavour(1)), nexternal, p, g_strong(1), real(gal(1),c_double), &',
+            '      scale_mu_r, .true., g_extra(1), running_real(real_me_id), nlocal, &',
+            '      local, ndiag, weights)',
             '  end if',
-            '  real_evaluated(real_me_id) = .true.',
-            '  if (diagrams) diagrams_evaluated(real_me_id) = .true.',
             '  ans_max = maxval(abs(local(1:nlocal)))',
             '  do index = 1, nlocal',
             '    call amp_split_pos_to_orders(local_to_global(index), component_orders)',
@@ -1344,7 +1507,6 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '      ret_amp_split(local_to_global(index)) = local(index)',
             '  end do',
             '  if (abs(wgt) < ans_max*1d-12) wgt = 0d0',
-            '  success = .true.',
             'end subroutine',
         ])
         source.extend([
@@ -1353,64 +1515,63 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '! come per event (nfksprocess, real_flav_idx), and the kernels read',
             '! the flavour of each event (dev/notes/nlo_flavour_grouping_validation.md,',
             '! Phase 3). Every row of a real matrix element has its order map.',
-            'subroutine mg7_nlo_real_try_batch(p, g_values, ew, &',
+            '! g_extra is the strong coupling at the extra scale of running.py of',
+            '! each event (mg7_nlo_real_extra_scale_g).',
+            'subroutine mg7_nlo_real_try_batch(p, g_values, g_extra, ew, &',
             '    ret_amp_split, wgt, active, vector_size, nfksprocess, &',
-            '    real_flav_idx, success)',
+            '    real_flav_idx)',
             '  use, intrinsic :: iso_c_binding',
             '  use mg7_nlo_real_offload_state',
             '  use mc_batch_trace, only: trace_mapping',
+            '  use me_journal, only: journal_on, journal_real',
             '  implicit none',
             "  include 'nexternal.inc'",
             "  include 'orders.inc'",
             '  integer, intent(in) :: vector_size',
             '  integer, intent(in) :: nfksprocess(vector_size), real_flav_idx(vector_size)',
             '  real(c_double), intent(in) :: p(0:3,nexternal,vector_size)',
-            '  real(c_double), intent(in) :: g_values(vector_size), ew',
+            '  real(c_double), intent(in) :: g_values(vector_size), g_extra(vector_size), ew',
             '  real(c_double), intent(out) :: &',
             '    ret_amp_split(amp_split_size,vector_size)',
             '  real(c_double), intent(out) :: wgt(vector_size)',
             '  logical, intent(in) :: active(vector_size)',
-            '  logical, intent(out) :: success',
             '  real(c_double), pointer, contiguous :: local(:,:)',
             '  integer :: local_to_global(%d)' % max_local,
             '  integer :: real_me_id, lane_real_me_id, row_flavour, nlocal, event_count',
             '  integer :: lane, event, ipart, imu, index',
             '  integer :: component_orders(nsplitorders)',
-            '  real(c_double) :: ans_max',
+            '  real(c_double) :: ans_max, no_weights(1)',
             '  integer(c_int) :: status',
-            '  success = .false.',
             '  ret_amp_split(:,:) = 0d0',
             '  wgt(:) = 0d0',
             '  event_count = count(active)',
-            '  if (event_count == 0) then',
-            '    success = .true.',
-            '    return',
-            '  end if',
+            '  if (event_count == 0) return',
             '  real_me_id = 0',
             '  do lane = 1, vector_size',
             '    if (.not. active(lane)) cycle',
             '    call resolve_real_row(nfksprocess(lane), lane_real_me_id, row_flavour, &',
             '      nlocal, local_to_global)',
-            '    ! As mc_provider_can_batch: a row whose flavour is not the',
-            '    ! caller\'s keeps the Fortran matrix element.',
-            '    if (lane_real_me_id == 0 .or. real_flav_idx(lane) /= row_flavour) return',
-            '    if (real_me_id /= 0 .and. lane_real_me_id /= real_me_id) return',
+            '    if (lane_real_me_id == 0 .or. real_flav_idx(lane) /= row_flavour) &',
+            '      call refuse_row(nfksprocess(lane), real_flav_idx(lane))',
+            '    ! The callers batch the rows of one real ME (mc_compatible_real).',
+            '    if (real_me_id /= 0 .and. lane_real_me_id /= real_me_id) &',
+            '      error stop "MG7 NLO real batch of several real matrix elements"',
             '    real_me_id = lane_real_me_id',
             '  end do',
             '  call initialize_bridge()',
-            '  if (.not. bridge_available) return',
-            '  if (real_unavailable(real_me_id)) return',
             '  if (trace_batches) write(*,\'(A,A,A,I0,A,I0,A,I0)\') &',
             '    "MG7 NLO real batch: backend=", trim(backend_name), &',
             '    ", real_me_id=", real_me_id, ", vector_size=", &',
             '    vector_size, ", event_count=", event_count',
             '  if (allocated(packed_lanes)) then',
             '    if (size(packed_lanes) < event_count) &',
-            '      deallocate(packed_lanes,packed_momenta,packed_g,packed_flavour,packed_orders)',
+            '      deallocate(packed_lanes,packed_momenta,packed_g,packed_g_extra, &',
+            '        packed_flavour,packed_orders)',
             '  end if',
             '  if (.not. allocated(packed_lanes)) then',
             '    allocate(packed_lanes(event_count),packed_momenta(event_count*4*nexternal), &',
-            '      packed_g(event_count),packed_flavour(event_count),packed_orders(event_count*%d))' % max_local,
+            '      packed_g(event_count),packed_g_extra(event_count),packed_flavour(event_count), &',
+            '      packed_orders(event_count*%d))' % max_local,
             '  end if',
             '  local(1:event_count,1:nlocal) => packed_orders(1:event_count*nlocal)',
             '  event = 0',
@@ -1419,6 +1580,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '    event = event + 1',
             '    packed_lanes(event) = lane',
             '    packed_g(event) = g_values(lane)',
+            '    packed_g_extra(event) = g_extra(lane)',
             '    packed_flavour(event) = int(real_flav_idx(lane) - 1, c_int32_t)',
             '    do imu = 0, 3',
             '      do ipart = 1, nexternal',
@@ -1430,12 +1592,18 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '  local(:,:) = 0d0',
             '  status = mg7_nlo_real_evaluate_ew(context, &',
             '    int(real_me_id,c_int), int(event_count,c_size_t), packed_momenta, &',
-            '    packed_g, ew, packed_flavour, local)',
-            '  if (status /= 0_c_int) then',
-            '    call abort_bridge_evaluation(real_me_id)',
-            '    return',
+            '    packed_g, packed_g_extra, ew, packed_flavour, local)',
+            '  if (status /= 0_c_int) call abort_bridge_evaluation(real_me_id)',
+            '  ! The batch has no mu_R per lane: the journal records none.',
+            '  if (journal_on()) then',
+            '    do event = 1, event_count',
+            '      lane = packed_lanes(event)',
+            '      call journal_real(nfksprocess(lane), real_me_id, &',
+            '        int(packed_flavour(event)), nexternal, p(:,:,lane), &',
+            '        packed_g(event), ew, 0d0, .false., packed_g_extra(event), &',
+            '        running_real(real_me_id), nlocal, local(event,1:nlocal), 0, no_weights)',
+            '    end do',
             '  end if',
-            '  real_evaluated(real_me_id) = .true.',
             '  do event = 1, event_count',
             '    lane = packed_lanes(event)',
             '    ans_max = maxval(abs(local(event,1:nlocal)))',
@@ -1450,7 +1618,6 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '    end do',
             '    if (abs(wgt(lane)) < ans_max*1d-12) wgt(lane) = 0d0',
             '  end do',
-            '  success = .true.',
             'end subroutine',
         ])
         source.extend([
@@ -1460,27 +1627,28 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '  implicit none',
             '  integer, intent(in) :: row, flav',
             '  integer :: real_me_id, row_flavour, nlocal, mapping(%d)' % max_local,
-            '  mc_provider_can_batch = .false.',
             '  call resolve_real_row(row, real_me_id, row_flavour, nlocal, mapping)',
-            '  if (real_me_id == 0 .or. flav /= row_flavour) return',
+            '  if (real_me_id == 0 .or. flav /= row_flavour) call refuse_row(row, flav)',
             '  call initialize_bridge()',
-            '  if (.not. bridge_available) return',
-            '  if (real_unavailable(real_me_id)) return',
-            '  mc_provider_can_batch = mg7_nlo_real_available(context, int(real_me_id,c_int)) /= 0_c_int',
+            '  mc_provider_can_batch = .true.',
             'end function',
             '',
-            'subroutine mc_evaluate_provider_batch(p, g, ew, rows, flavs, n, wgt, amps, ok)',
+            'subroutine mc_evaluate_provider_batch(p, g, g_extra, ew, rows, flavs, n, &',
+            '    wgt, amps, ok)',
             '  implicit none',
             "  include 'nexternal.inc'",
             "  include 'orders.inc'",
             '  integer, intent(in) :: n, rows(n), flavs(n)',
-            '  real(8), intent(in) :: p(0:3,nexternal,n), g(n), ew',
+            '  real(8), intent(in) :: p(0:3,nexternal,n), g(n), g_extra(n), ew',
             '  real(8), intent(out) :: wgt(n), amps(amp_split_size,n)',
             '  logical, intent(out) :: ok',
             '  logical :: active(n)',
             '  active = .true.',
-            '  call mg7_nlo_real_try_batch(p, g, ew, amps, wgt, active, n, rows, flavs, ok)',
+            '  call mg7_nlo_real_try_batch(p, g, g_extra, ew, amps, wgt, active, n, rows, &',
+            '    flavs)',
+            '  ok = .true.',
             'end subroutine',
+            *extra_scale_g,
             '',
             'logical function mg7_nlo_real_is_fortran()',
             '  use mg7_nlo_real_offload_state, only: default_backend',
@@ -1499,10 +1667,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '  integer :: length, status',
             '  if (fo_mode < 0) then',
             '    call initialize_bridge()',
-            '    fo_mode = 0',
-            '    if (bridge_available) then',
-            '      if (any(.not. real_unavailable)) fo_mode = 2',
-            '    end if',
+            '    fo_mode = 2',
             '    value = ""',
             '    call get_environment_variable("MG7_FO_REAL_PREFETCH", value, &',
             '      length=length, status=status)',
@@ -1544,15 +1709,16 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '! One bridge call per real ME (and electroweak coupling) for every',
             '! request of the cohort; the events of a call may have different',
             '! FKS rows and flavours (Phase 3). Requests that need the diagram',
-            '! weights (real-channel jobs) get their own call. A failure is',
-            '! handled as for a single event: the first evaluation of a real ME',
-            '! falls back to Fortran, a later one stops the run.',
+            '! weights (real-channel jobs) get their own call. A failure stops',
+            '! the run, as for a single event.',
             'subroutine mg7_fo_real_prefetch_dispatch()',
             '  use mg7_nlo_real_offload_state',
+            '  use me_journal, only: journal_on, journal_real',
             '  implicit none',
             "  include 'nexternal.inc'",
             '  real(c_double), pointer, contiguous :: local(:,:)',
-            '  integer :: i, j, k, m, n, nlocal, real_me_id, ndiag',
+            '  real(c_double) :: momenta(0:3,nexternal)',
+            '  integer :: i, j, k, m, n, nlocal, real_me_id, ndiag, imu, ipart',
             '  integer(c_int) :: status',
             '  logical :: diagrams',
             '  fo_recording = .false.',
@@ -1560,19 +1726,9 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '  do i = 1, fo_count',
             '    if (fo_state(i) /= 0) cycle',
             '    real_me_id = fo_me(i)',
-            '    if (real_unavailable(real_me_id)) then',
-            '      fo_state(i) = 2',
-            '      fo_failed = fo_failed + 1',
-            '      cycle',
-            '    end if',
             '    nlocal = fo_nlocal(i)',
             '    diagrams = fo_diagrams(i)',
             '    ndiag = diagram_count(real_me_id)',
-            '    if (diagrams .and. diagrams_unavailable(real_me_id)) then',
-            '      fo_state(i) = 2',
-            '      fo_failed = fo_failed + 1',
-            '      cycle',
-            '    end if',
             '    n = 0',
             '    do j = i, fo_count',
             '      if (fo_state(j) /= 0 .or. fo_me(j) /= real_me_id) cycle',
@@ -1581,12 +1737,13 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '    end do',
             '    if (allocated(packed_lanes)) then',
             '      if (size(packed_lanes) < n) &',
-            '        deallocate(packed_lanes,packed_momenta,packed_g,packed_flavour,packed_orders, &',
-            '          packed_weights)',
+            '        deallocate(packed_lanes,packed_momenta,packed_g,packed_g_extra, &',
+            '          packed_flavour,packed_orders,packed_weights)',
             '    end if',
             '    if (.not. allocated(packed_lanes)) then',
             '      allocate(packed_lanes(n),packed_momenta(n*4*nexternal), &',
-            '        packed_g(n),packed_flavour(n),packed_orders(n*%d), &' % max_local,
+            '        packed_g(n),packed_g_extra(n),packed_flavour(n),packed_orders(n*%d), &'
+            % max_local,
             '        packed_weights(n*max(1,max_diagram_count)))',
             '    end if',
             '    local(1:n,1:nlocal) => packed_orders(1:n*nlocal)',
@@ -1598,6 +1755,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '      k = k + 1',
             '      packed_lanes(k) = j',
             '      packed_g(k) = fo_g(j)',
+            '      packed_g_extra(k) = fo_g_extra(j)',
             '      packed_flavour(k) = fo_flavour(j)',
             '      do m = 1, 4*nexternal',
             '        packed_momenta(n*(m-1)+k) = fo_momenta(m,j)',
@@ -1610,26 +1768,15 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '    if (diagrams) then',
             '      status = mg7_nlo_real_evaluate_ew_diagrams(context, &',
             '        int(real_me_id,c_int), int(n,c_size_t), packed_momenta, &',
-            '        packed_g, fo_e(i), packed_flavour, local, packed_weights)',
-            '      if (status == 2_c_int) then',
-            '        call refuse_diagrams(real_me_id)',
-            '        fo_state(packed_lanes(1:n)) = 2',
-            '        fo_failed = fo_failed + n',
-            '        cycle',
-            '      end if',
+            '        packed_g, packed_g_extra, fo_e(i), packed_flavour, local, &',
+            '        packed_weights)',
+            '      if (status == 2_c_int) call refuse_diagrams(real_me_id)',
             '    else',
             '      status = mg7_nlo_real_evaluate_ew(context, &',
             '        int(real_me_id,c_int), int(n,c_size_t), packed_momenta, &',
-            '        packed_g, fo_e(i), packed_flavour, local)',
+            '        packed_g, packed_g_extra, fo_e(i), packed_flavour, local)',
             '    end if',
-            '    if (status /= 0_c_int) then',
-            '      call abort_bridge_evaluation(real_me_id)',
-            '      fo_state(packed_lanes(1:n)) = 2',
-            '      fo_failed = fo_failed + n',
-            '      cycle',
-            '    end if',
-            '    real_evaluated(real_me_id) = .true.',
-            '    if (diagrams) diagrams_evaluated(real_me_id) = .true.',
+            '    if (status /= 0_c_int) call abort_bridge_evaluation(real_me_id)',
             '    do k = 1, n',
             '      j = packed_lanes(k)',
             '      fo_local(1:nlocal,j) = local(k,1:nlocal)',
@@ -1639,6 +1786,17 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '        end do',
             '      end if',
             '      fo_state(j) = 1',
+            '      if (journal_on()) then',
+            '        do imu = 0, 3',
+            '          do ipart = 1, nexternal',
+            '            momenta(imu,ipart) = fo_momenta(imu*nexternal+ipart,j)',
+            '          end do',
+            '        end do',
+            '        call journal_real(fo_row(j), real_me_id, int(fo_flavour(j)), &',
+            '          nexternal, momenta, fo_g(j), fo_e(j), fo_mur(j), .true., &',
+            '          fo_g_extra(j), running_real(real_me_id), nlocal, &',
+            '          fo_local(1:nlocal,j), merge(ndiag, 0, diagrams), fo_weights(:,j))',
+            '      end if',
             '    end do',
             '    fo_batches = fo_batches + 1',
             '  end do',
@@ -1649,54 +1807,43 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '  implicit none',
             '  call mg7_fo_real_prefetch_begin()',
             '  if (fo_mode <= 0) return',
-            '  write(*,\'(A,7(A,I0))\') "MG7 FO real prefetch:", " mode=", fo_mode, &',
+            '  write(*,\'(A,6(A,I0))\') "MG7 FO real prefetch:", " mode=", fo_mode, &',
             '    ", requests=", fo_requests, ", batches=", fo_batches, ", hits=", fo_hits, &',
-            '    ", misses=", fo_misses, ", unused=", fo_unused, ", failed=", fo_failed',
+            '    ", misses=", fo_misses, ", unused=", fo_unused',
             'end subroutine',
         ])
         with open(pjoin(process_path, 'nlo_real_offload.f90'), 'w') as stream:
             stream.write('\n'.join(source) + '\n')
 
-        chooser_path = pjoin(process_path, 'real_me_chooser.f')
-        with open(chooser_path) as stream:
-            chooser = stream.read()
-        # Keep the plain exporter's constant query under an unused name;
-        # production routing must inspect the compiled selector, even before
-        # initialization or when an accelerated backend falls back to Fortran.
-        chooser, backend_query_count = re.subn(
-            r'\bMG7_NLO_REAL_IS_FORTRAN\b',
-            'MG7_NLO_REAL_IS_FORTRAN_DEFAULT', chooser, flags=re.I)
-        if backend_query_count != 2:
-            raise RuntimeError('cannot install NLO real backend query in %s' %
-                               chooser_path)
-        for stub in ('mc_provider_can_batch', 'mc_evaluate_provider_batch',
-                     'mg7_fo_real_prefetch_mode', 'mg7_fo_real_prefetch_begin',
-                     'mg7_fo_real_prefetch_record', 'mg7_fo_real_prefetch_consume',
-                     'mg7_fo_real_prefetch_dispatch', 'mg7_fo_real_prefetch_report'):
-            chooser = re.sub(r'\b%s\b' % stub, stub + '_default', chooser, flags=re.I)
-        scalar = re.compile(r'(SUBROUTINE\s+SMATRIX_REAL)\s*\(', re.I)
-        vector = re.compile(
-            r'(RECURSIVE\s+SUBROUTINE\s+SMATRIX_REAL_VEC)\s*\(', re.I)
-        vector_batch = re.compile(
-            r'(RECURSIVE\s+SUBROUTINE\s+SMATRIX_REAL_VEC_BATCH)\s*\(',
-            re.I)
-        chooser, scalar_count = scalar.subn(
-            r'\1_FORTRAN(', chooser, count=1)
-        chooser, vector_count = vector.subn(
-            r'\1_FORTRAN(', chooser, count=1)
-        chooser, vector_batch_count = vector_batch.subn(
-            r'\1_FORTRAN(', chooser, count=1)
-        chooser, fallback_call_count = re.subn(
-            r'(CALL\s+)SMATRIX_REAL_VEC\s*\(',
-            r'\1SMATRIX_REAL_VEC_FORTRAN(', chooser, flags=re.I)
-        if (scalar_count != 1 or vector_count != 1 or
-                vector_batch_count != 1 or fallback_call_count != 1):
-            raise RuntimeError('cannot install NLO real Fortran routing in %s' %
-                               chooser_path)
-        wrappers = """
+        self._write_real_chooser(manifest, process_path)
+        self._write_nlo_build_fragment(manifest, process_path)
+
+    @staticmethod
+    def _write_real_chooser(manifest, process_path):
+        """The real matrix elements of an mg7 output, for the Fortran FKS
+        driver: real_me_chooser.f calls the MadMatrix libraries through the
+        bridge (nlo_real_offload.f90) and nothing else, since the output has
+        no Fortran real matrix element (dev/notes/nlo_mg7_fortran_free_phase3e.md,
+        item 2b). real_matrix_weights.inc sizes the diagram weights of the
+        real-channel partition (REAL_AMP2) for the largest real library."""
+        max_diagrams = max([1] + [real['diagram_count']
+                                  for real in manifest['real_matrix_elements']])
+        with open(pjoin(process_path, 'real_matrix_weights.inc'), 'w') as stream:
+            stream.write(
+                '      DOUBLE PRECISION REAL_AMP2(%d)\n'
+                '      COMMON /C_REAL_DIAGRAM_WEIGHTS/ REAL_AMP2\n'
+                '      LOGICAL GET_REAL_DIAGRAM_WEIGHTS\n'
+                '      COMMON /C_GET_REAL_DIAGRAM_WEIGHTS/ GET_REAL_DIAGRAM_WEIGHTS\n'
+                % max_diagrams)
+        # SMATRIX_REAL keeps the three-argument interface of the Fortran
+        # chooser, which native_histories.write_dispatchers renames to
+        # SMATRIX_REAL_LOCAL. SMATRIX_REAL_VEC_BATCH serves the vector chain
+        # (boost_to_frame.f SMATRIX_REAL_VEC_BATCH_FRAME).
+        chooser = """C The real matrix elements of this --me_exporter=mg7 output: the
+C MadMatrix libraries, through the bridge (nlo_real_offload.f90). There is
+C no Fortran real matrix element to fall back to: a failure stops the run.
 
       SUBROUTINE SMATRIX_REAL(P,RET_AMP_SPLIT,WGT)
-      USE MC_BATCH_TRACE, ONLY: TRACE_FORTRAN_INPUT,TRACE_FORTRAN_RESULT
       IMPLICIT NONE
       INCLUDE 'nexternal.inc'
       INCLUDE 'orders.inc'
@@ -1705,58 +1852,17 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
       DOUBLE PRECISION P(0:3,NEXTERNAL),RET_AMP_SPLIT(AMP_SPLIT_SIZE)
       DOUBLE PRECISION WGT
       INTEGER NFKSPROCESS
-      LOGICAL SUCCESS,MG7_NLO_REAL_IS_FORTRAN
-      DOUBLE COMPLEX GAL(2)
-      COMMON/WEAK/GAL
-      DOUBLE PRECISION G,ALL_G
       COMMON/C_NFKSPROCESS/NFKSPROCESS
+      DOUBLE PRECISION G,ALL_G
       COMMON/STRONG/G,ALL_G
-C     The hard-channel partition also needs the diagram weights
-C     (REAL_AMP2). The bridge returns them with the squared orders; a real
-C     ME that cannot keeps the Fortran matrix element for these requests.
+C     The real-channel partition also needs the diagram weights (REAL_AMP2)
       IF (GET_REAL_DIAGRAM_WEIGHTS) THEN
          CALL MG7_NLO_REAL_TRY_DIAGRAMS(P,RET_AMP_SPLIT,WGT,NFKSPROCESS,
-     $    REAL_FLAVOR_INDEX_D(NFKSPROCESS),G,REAL_AMP2,SIZE(REAL_AMP2),
-     $    SUCCESS)
-         IF (.NOT.SUCCESS) THEN
-           CALL TRACE_FORTRAN_INPUT(NFKSPROCESS,
-     $      REAL_FLAVOR_INDEX_D(NFKSPROCESS),P,G,DBLE(GAL(1)))
-           CALL SMATRIX_REAL_FORTRAN(P,RET_AMP_SPLIT,WGT)
-           CALL TRACE_FORTRAN_RESULT(WGT,RET_AMP_SPLIT,2)
-         ENDIF
-         RETURN
+     $    REAL_FLAVOR_INDEX_D(NFKSPROCESS),G,REAL_AMP2,SIZE(REAL_AMP2))
+      ELSE
+         CALL MG7_NLO_REAL_TRY(P,RET_AMP_SPLIT,WGT,NFKSPROCESS,
+     $    REAL_FLAVOR_INDEX_D(NFKSPROCESS),G)
       ENDIF
-      CALL MG7_NLO_REAL_TRY(P,RET_AMP_SPLIT,WGT,NFKSPROCESS,
-     $ REAL_FLAVOR_INDEX_D(NFKSPROCESS),G,SUCCESS)
-      IF (.NOT.SUCCESS) THEN
-         CALL TRACE_FORTRAN_INPUT(NFKSPROCESS,
-     $    REAL_FLAVOR_INDEX_D(NFKSPROCESS),P,G,DBLE(GAL(1)))
-         CALL SMATRIX_REAL_FORTRAN(P,RET_AMP_SPLIT,WGT)
-         CALL TRACE_FORTRAN_RESULT(WGT,RET_AMP_SPLIT,
-     $                         MERGE(1,3,MG7_NLO_REAL_IS_FORTRAN()))
-      ENDIF
-      RETURN
-      END
-
-      RECURSIVE SUBROUTINE SMATRIX_REAL_VEC(P,RET_AMP_SPLIT,WGT,
-     $ IVEC,NFKSPROCESS,REAL_FLAV_IDX)
-      USE COUPLINGS, ONLY: G_VEC
-      IMPLICIT NONE
-      INCLUDE 'nexternal.inc'
-      INCLUDE 'orders.inc'
-      DOUBLE PRECISION P(0:3,NEXTERNAL),RET_AMP_SPLIT(AMP_SPLIT_SIZE)
-      DOUBLE PRECISION WGT
-      INTEGER IVEC,NFKSPROCESS,REAL_FLAV_IDX
-      LOGICAL SUCCESS
-      DOUBLE PRECISION G_INPUT,G,ALL_G
-      COMMON/STRONG/G,ALL_G
-      G_INPUT=G
-      IF (ALLOCATED(G_VEC)) G_INPUT=G_VEC(IVEC)
-      CALL MG7_NLO_REAL_TRY(P,RET_AMP_SPLIT,WGT,NFKSPROCESS,
-     $ REAL_FLAV_IDX,G_INPUT,SUCCESS)
-      IF (.NOT.SUCCESS) CALL SMATRIX_REAL_VEC_FORTRAN(P,RET_AMP_SPLIT,
-     $ WGT,IVEC,NFKSPROCESS,REAL_FLAV_IDX)
-      RETURN
       END
 
       RECURSIVE SUBROUTINE SMATRIX_REAL_VEC_BATCH(P,G_STRONG,
@@ -1765,48 +1871,84 @@ C     ME that cannot keeps the Fortran matrix element for these requests.
       IMPLICIT NONE
       INCLUDE 'nexternal.inc'
       INCLUDE 'orders.inc'
-      INTEGER VECTOR_SIZE,NFKSPROCESS,REAL_FLAV_IDX
+      INTEGER VECTOR_SIZE,NFKSPROCESS,REAL_FLAV_IDX,IVEC
       INTEGER COUP_INDEX(VECTOR_SIZE)
       INTEGER ROWS(VECTOR_SIZE),FLAVS(VECTOR_SIZE)
-      LOGICAL ACTIVE(VECTOR_SIZE),SUCCESS
+      LOGICAL ACTIVE(VECTOR_SIZE)
       DOUBLE PRECISION P(0:3,NEXTERNAL,VECTOR_SIZE)
-      DOUBLE PRECISION G_STRONG(VECTOR_SIZE)
+      DOUBLE PRECISION G_STRONG(VECTOR_SIZE),G_EXTRA(VECTOR_SIZE)
       DOUBLE PRECISION RET_AMP_SPLIT(AMP_SPLIT_SIZE,VECTOR_SIZE)
       DOUBLE PRECISION WGT(VECTOR_SIZE)
+      DOUBLE PRECISION MG7_NLO_REAL_EXTRA_SCALE_G
+      EXTERNAL MG7_NLO_REAL_EXTRA_SCALE_G
       DOUBLE COMPLEX GAL(2)
       COMMON/WEAK/GAL
 C     One FKS row and flavour for the batch; MG7_NLO_REAL_TRY_BATCH takes
-C     them per event
+C     them per event, with the extra scale of running.py of its coupling
+C     slot, which the model sets for the active events only
       ROWS(:)=NFKSPROCESS
       FLAVS(:)=REAL_FLAV_IDX
-      CALL MG7_NLO_REAL_TRY_BATCH(P,G_STRONG,DBLE(GAL(1)),
-     $ RET_AMP_SPLIT,WGT,ACTIVE,VECTOR_SIZE,ROWS,
-     $ FLAVS,SUCCESS)
-      IF (.NOT.SUCCESS) CALL SMATRIX_REAL_VEC_BATCH_FORTRAN(P,
-     $ G_STRONG,RET_AMP_SPLIT,WGT,ACTIVE,COUP_INDEX,VECTOR_SIZE,
-     $ NFKSPROCESS,REAL_FLAV_IDX)
-      RETURN
+      G_EXTRA(:)=0D0
+      DO IVEC=1,VECTOR_SIZE
+         IF (ACTIVE(IVEC)) G_EXTRA(IVEC)=
+     $    MG7_NLO_REAL_EXTRA_SCALE_G(COUP_INDEX(IVEC))
+      ENDDO
+      CALL MG7_NLO_REAL_TRY_BATCH(P,G_STRONG,G_EXTRA,DBLE(GAL(1)),
+     $ RET_AMP_SPLIT,WGT,ACTIVE,VECTOR_SIZE,ROWS,FLAVS)
+      END
+
+      BLOCK DATA INITIALIZE_REAL_DIAGRAM_WEIGHTS
+      IMPLICIT NONE
+      INCLUDE 'real_matrix_weights.inc'
+      DATA GET_REAL_DIAGRAM_WEIGHTS /.FALSE./
       END
 """
-        with open(chooser_path, 'w') as stream:
-            stream.write(chooser.rstrip() + wrappers)
+        with open(pjoin(process_path, 'real_me_chooser.f'), 'w') as stream:
+            stream.write(chooser)
 
-        self._write_nlo_build_fragment(manifest, process_path)
+    @staticmethod
+    def _write_running_constants(running_scales, process_path):
+        """nlo_real_running.f: the constants of the evolution of the parameters
+        that running.py evolves, which initialize_bridge gives the real
+        libraries (mg7_nlo_real_set_running), as the model computes them
+        (C_RUNNING): the number of flavours of beta0, and the strong coupling
+        at the scale of each param_card block (running_scales). In fixed
+        form, for the model's input.inc."""
+        lines = [
+            '      SUBROUTINE MG7_NLO_REAL_RUNNING_CONSTANTS(FLAVOURS,G0)',
+            '      IMPLICIT NONE',
+            "      INCLUDE 'cuts.inc'",
+            "      INCLUDE '../../Source/MODEL/input.inc'",
+            '      DOUBLE PRECISION FLAVOURS,G0(%d),PI,ALPHAS' % len(running_scales),
+            '      PARAMETER (PI=3.141592653589793D0)',
+            '      EXTERNAL ALPHAS',
+            '      FLAVOURS=MAXJETFLAVOR']
+        lines.extend('      G0(%d)=SQRT(4.0D0*PI*ALPHAS(%s))' % (index, scale.upper())
+                     for index, scale in enumerate(running_scales.values(), start=1))
+        lines.append('      END')
+        with open(pjoin(process_path, 'nlo_real_running.f'), 'w') as stream:
+            stream.write('\n'.join(lines) + '\n')
 
     def _write_nlo_build_fragment(self, manifest, process_path):
         """Bind the production build to its current selected library identity."""
+        # The reals whose couplings use parameters that running.py evolves
+        # read the extra scale from the model's couplings module, and the
+        # constants of the evolution from nlo_real_running.f
+        # (_write_fortran_routing). The executables get the objects of this
+        # fragment through nlo_real_offload.o (makefile_fks_dir).
+        running = bool(self.running_scales(manifest))
+        running_object = ' nlo_real_running.o' if running else ''
         directories = ' '.join(
             real['library_process_id']
             for real in manifest['real_matrix_elements'])
         fragment = [
             '# Generated NLO-real production routing.',
-            '# NLO_REAL_RUNTIME_BACKEND is the run-card nlo_real_backend',
-            '# (set in Source/make_opts by the run interface); it is compiled',
-            '# into the wrapper as its default. NLO_REAL_BACKEND is the',
-            '# MadMatrix backend built (scalar when the runtime is fortran).',
-            'NLO_REAL_RUNTIME_BACKEND ?= fortran',
-            'NLO_REAL_BACKEND ?= $(if $(filter fortran,'
-            '$(NLO_REAL_RUNTIME_BACKEND)),scalar,$(NLO_REAL_RUNTIME_BACKEND))',
+            '# NLO_REAL_RUNTIME_BACKEND is the run-card nlo_real_backend, auto',
+            '# resolved (set in Source/make_opts by the run interface); it is',
+            '# compiled into the wrapper. NLO_REAL_BACKEND is the MadMatrix',
+            '# backend built.',
+            'NLO_REAL_RUNTIME_BACKEND ?= scalar',
+            'NLO_REAL_BACKEND ?= $(NLO_REAL_RUNTIME_BACKEND)',
             'NLO_REAL_FPTYPE ?= d',
             'HELINL ?= 0',
             'HRDCOD ?= 0',
@@ -1821,8 +1963,8 @@ C     them per event
             '../../src/rambo/*.h ../../src/rambo/*.cc '
             '../../backend/common/* ../../backend/cpu/* '
             '../../backend/simd/* ../../backend/gpu/*)',
-            'FILES += nlo_real_offload.o',
-            'FKSSA += nlo_real_offload.o mc_batch_trace.o',
+            'FILES += nlo_real_offload.o me_journal.o' + running_object,
+            'FKSSA += nlo_real_offload.o mc_batch_trace.o me_journal.o' + running_object,
             'ifeq ($(shell uname -s),Darwin)',
             'NLO_REAL_RUNTIME_LIBS := -lc++ -Wl,-rpath,@loader_path',
             'else',
@@ -1852,7 +1994,8 @@ C     them per event
             '\t@cmp -s $@.new $@ || mv $@.new $@; rm -f $@.new',
             '',
             'nlo_real_offload.o: nlo_real_offload.f90 $(NLO_REAL_STAMP) '
-            'nlo_real_backend.inc mc_batch_trace.o',
+            'nlo_real_backend.inc mc_batch_trace.o me_journal.o' +
+            running_object + (' | couplmod' if running else ''),
             '\t$(FC) $(FFLAGS) -ffree-line-length-none -c $< -o $@',
             '',
             '.PHONY: nlo_real_clean',
@@ -1919,6 +2062,9 @@ class MadMatrixExporterFactory(object):
 class ProcessExporterMadMatrixStandalone(ProcessExporterMadMatrix):
 
     format_name = 'standalone'
+
+    # its callers give the extra scale of running.py (MadSpin's densities)
+    evolves_running = True
 
     # No subprocesses.json (see finalize): the crossed subprocesses are reached
     # through the extended flavor id alone, and the crossings recorded inside
@@ -1990,7 +2136,7 @@ class ProcessExporterMadMatrixStandalone(ProcessExporterMadMatrix):
             # listed nowhere else, and evaluated through the extended flavor
             # index only
             crossed, crossed_flavors,
-            self.scale_dependence(matrix_element),
+            self.event_scale_dependence(matrix_element),
             # the massive fermions whose spin is quantised along a reference
             # (--axial_gauge): their states are not helicity states
             helas_call_writers.get_spin_reference_legs(matrix_element,
@@ -2029,37 +2175,23 @@ class ProcessExporterMadMatrixStandalone(ProcessExporterMadMatrix):
         return legs, [[a.index(nflav), list(a.pdgs)] for a in table.assignments()]
 
     @staticmethod
-    def scale_dependence(matrix_element):
-        """What makes the matrix element depend on the renormalisation scale
-        beyond alpha_s: the couplings and the masses/widths it uses that depend
-        on MU_R, and the running elements of the model. The libraries compute
-        their couplings from G alone and keep MU_R at its param-card value,
-        while the Fortran output sets MU_R from the event scale
-        (UPDATE_AS_PARAM2): a caller passing per-event scales needs the
-        Fortran one when this is not empty."""
+    def event_scale_dependence(matrix_element):
+        """The couplings and the masses/widths of the matrix element that
+        depend on the scales the Fortran output sets for each event besides
+        alpha_s (model_handling.event_scales): the libraries compute their
+        couplings from G alone and keep these scales at their param-card
+        values."""
         model = matrix_element.get('processes')[0].get('model')
-        scale_keys = [key for key in model.get('couplings')
-                      if 'MU_R' in key]
-        scale_coups = set(coup.name for key in scale_keys
-                          for coup in model.get('couplings')[key])
-        used = set()
-        for entry in matrix_element.get_used_couplings():
-            for coup in (entry if isinstance(entry, list) else [entry]):
-                if isinstance(coup, str):
-                    used.add(coup.lstrip('-'))
-                else:
-                    used.add(coup.get('name'))
-                    used.update(str(c).lstrip('-')
-                                for c in coup.get('flavors').values())
-        reasons = sorted(used & scale_coups)
+        scales = model_handling.event_scales(model)
+        scale_coups = set(coup.name for key, coups in model.get('couplings').items()
+                          if scales.intersection(key) for coup in coups)
+        reasons = sorted(model_handling.used_coupling_names(matrix_element) & scale_coups)
         scale_params = set(param.name for key, params in model.get('parameters').items()
-                           if 'MU_R' in key for param in params)
+                           if scales.intersection(key) for param in params)
         for wf in matrix_element.get_all_wavefunctions():
             for name in (wf.get('mass'), wf.get('width')):
                 if name in scale_params and name not in reasons:
                     reasons.append(name)
-        if model.get('running_elements'):
-            reasons.append('running elements of the model')
         return reasons
 
     def finalize(self, *args, **kwargs):
@@ -2099,8 +2231,9 @@ class ProcessExporterMadMatrixStandalone(ProcessExporterMadMatrix):
         them through row K (see the note above umami_matrix_element in
         umami.cc), as `output mg7` does.
 
-        It also lists what of a subprocess depends on the renormalisation scale
-        beyond alpha_s (scale_dependence)."""
+        It also lists what of a subprocess depends on the event scales beyond
+        alpha_s and g_extra (event_scale_dependence): a caller passing
+        per-event scales needs the Fortran output when it is not empty."""
         import json
         subprocesses = []
         for info, (processes, offshell, crossed, crossed_flavors, scale,
@@ -2122,7 +2255,6 @@ class ProcessExporterMadMatrixStandalone(ProcessExporterMadMatrix):
                 'offshell': offshell,
                 'crossed': crossed,
                 'spin_reference': spin_reference,
-                # what depends on MU_R besides alpha_s (scale_dependence)
                 'scale_dependence': scale,
                 'flavors': flavors,
                 'crossed_flavors': crossed_flavors})

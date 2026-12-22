@@ -2503,11 +2503,13 @@ class Model(PhysicsObject):
         return any(name in names for name in dependence)
 
     def get_rge_parameters_used(self, couplings):
-        """Names of the parameters evolved by the RGE of running.py (aS
-        excluded) on which at least one of these couplings depends. Only the
-        madevent/aMC@NLO Fortran outputs evolve them event by event."""
+        """Names of the parameters evolved by the RGE of running.py (the
+        strong coupling, aS or G, excluded) on which at least one of these
+        couplings depends. The madevent/aMC@NLO Fortran outputs and the
+        MadMatrix libraries that take the extra scale (running_blocks of
+        madmatrix/model_handling.py) evolve them event by event."""
 
-        names = self.get_scale_dependent_parameters() - set(['aS'])
+        names = self.get_scale_dependent_parameters() - set(['aS', 'G'])
         if not names:
             return set()
         coupling_dep = self.get('coupling_dep')
@@ -2533,7 +2535,8 @@ class Model(PhysicsObject):
         for element in self['running_elements']:
             for param_list in element.run_objects:
                 for param in param_list:
-                    if param.lhablock.upper() != 'SMINPUTS' and \
+                    # G, the coupling of the M1 terms, is in no block
+                    if param.lhablock and param.lhablock.upper() != 'SMINPUTS' and \
                        (param.lhablock.lower(), tuple(param.lhacode)) in external:
                         blocks.add(param.lhablock)
         return blocks

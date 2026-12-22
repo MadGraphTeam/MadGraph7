@@ -86,6 +86,14 @@ Parameters::setParameterByName( std::string name, double real, double imag )
 bool
 Parameters::getParameterByName( std::string name, double* real, double* imag )
 {
+  // The electroweak coupling that UMAMI_IN_G_EW is relative to. The NLO real
+  // bridge compares it with the Fortran GAL(1) (nlo_real_bridge.cc).
+  if( name == "umami:ew_reference" )
+  {
+    *real = ewReference();
+    if( imag ) *imag = 0.;
+    return true;
+  }
   std::string resolved;
   if( resolveSlhaKey( name, resolved ) ) name = resolved;
   std::map<std::string, double*>::iterator real_it = m_real_params.find( name );
