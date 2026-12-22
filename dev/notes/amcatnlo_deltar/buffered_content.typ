@@ -344,7 +344,7 @@ The file sign fraction includes events that never enter the analysis. A lower fi
 
 #pagebreak()
 #sect(str(13+extra),[Signed contributions in W⁺j])
-#lead[The MC\@NLO replay follows #d.events events through the same shower response. It distinguishes crossing the 5 GeV generation cut from crossing the 20 GeV analysis threshold.]
+#lead[The MC\@NLO replay follows the first #d.replayed of #d.events events. The written-to-shower table uses the full sample. It distinguishes crossing the 5 GeV generation cut from crossing the 20 GeV analysis threshold.]
 
 #tab(("Contribution","≥20 GeV [pb]","20–25 GeV [pb]"),d.ledger,(1.42fr,1.35fr,1.35fr))
 #small[The anchor contains Born, integrated and virtual terms. S and H are the projected and emitted records. “Born only” and “real only” refer to the generation decisions for each signed term, including projected counterterms. A printed zero in this allocation can reflect no sampled contribution.]

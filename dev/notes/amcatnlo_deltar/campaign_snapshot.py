@@ -401,9 +401,64 @@ def guarded_fo(root,folder,meta,receipt):
     return pin,rows,flags,dominant,{k:dict(aggregate=v['aggregate'],correction=v['correction']) for k,v in active.items()}
 
 
+def pooled_migration(folder, wp, origin, old_rows):
+    """The written-to-shower table uses all events. Only the earlier replay uses the first parent."""
+    manifest = folder.parent.parent / 'manifests' / folder.name
+    metadata = json.loads((manifest / 'logical-samples.json').read_bytes())['wpj']
+    cert_path = Path(metadata['path'])
+    cert_data = cert_path.read_bytes()
+    check(sha256(cert_data).hexdigest() == metadata['sha256'], 'W+j method certificate')
+    certificate = json.loads(cert_data)['contracts']['mc']
+    aux = cert_path.parent.parent / 'cross-restored-wpj.json'
+    pins = dict(line.split('  ', 1)[::-1] for line in (manifest / 'hs-receipts.sha256').read_text().splitlines())
+    check(sha256(aux.read_bytes()).hexdigest() == pins[aux.name], 'Unbound crossing ledger')
+    ledger = json.loads(aux.read_bytes())
+    row = wp['rows']['mc']
+    check(ledger['cert'] == metadata['sha256'] and ledger['key'] == 'wpj'
+          and ledger['restored']['mc']['receipt'] == certificate['receipt'] == row['logical_receipt'], 'Wrong crossing ledger')
+    parents = ledger['parents']['mc']
+    check(set(parents) == {c['shard'] for c in origin['parents']}, 'Missing crossing ledger')
+    dirs = ('in', 'out', 'pass', 'fail')
+    for child, part in zip(origin['parents'], certificate['parents'], strict=True):
+        block = parents[child['shard']]
+        check(block['lhe'] == child['lhe_sha256'] == part['lhe_sha256']
+              and set(block['cells']) == set(dirs)
+              and all(0 <= neg <= count for count, neg in block['cells'].values())
+              and sum(x[0] for x in block['cells'].values()) == part['events'] == child['events']
+              and sum(x[1] for x in block['cells'].values()) == part['negative'], 'Child migration closure')
+    check({r['direction']: [int(r['count']), int(r['negative'])] for r in old_rows}
+          == parents['original']['cells'], 'Original four-cell closure')
+    n = row['all_events']
+    moves = []
+    for d in dirs:
+        k, neg = (sum(b['cells'][d][j] for b in parents.values()) for j in (0, 1))
+        signed = k - 2 * neg
+        value = row['J_pb'] * signed / n
+        error = math.hypot(row['J_pb'] * math.sqrt((k - signed ** 2 / n) / (n * (n - 1))),
+                           row['dJ_pb'] * signed / n)
+        moves.append(dict(direction=d, count=k, negative=neg, pb=value, se_pb=error))
+    gate = wp['crossing']['rows']['mc']
+    cells = {m['direction']: m for m in moves}
+    for d, field in (('in', 'entered_pb'), ('out', 'left_pb')):
+        check(math.isclose(cells[d]['pb'], gate[field]), 'Wrong shower transfer')
+    check(math.isclose(cells['pass']['pb'] + cells['out']['pb'], gate['written_pb'])
+          and cells['pass']['count'] + cells['in']['count'] == row['selected']
+          and cells['pass']['negative'] + cells['in']['negative'] == row['selected_neg'], 'Selected migration closure')
+    return moves
+
+
+
 def migration_ledger(folder,wp):
     rows=[x for x in table(folder/'tables/wpj-migration.csv') if x['method']=='mc']
-    count=wp['rows']['mc']['all_events']
+    total=wp['rows']['mc']['all_events']
+    subset=wp.get('migration_source',{}).get('mc')
+    count=total
+    if subset:
+        count=subset['events']
+        check(subset['first'] and subset['receipt']==wp['rows']['mc']['logical_receipt']
+              and 0<count<total==subset['total'], 'Unbound replay')
+        check(sha256((folder/'tables/wpj-migration.csv').read_bytes()).hexdigest() ==
+              'f913eb672b7ca37da66af04f26c49419bc05aa4070df86971ffe5f467c16aa90', 'Review new W+j replay')
     check(rows and all(r['process']=='wpj' and float(r['internal_GeV'])==5 and not r['outer_GeV']
          and r['jet_rank']=='1' and int(r['events'])==int(r['replayed'])==count for r in rows),'Incomplete MC replay')
     data={(r['measure'],r['contribution']):r for r in rows}
@@ -420,6 +475,10 @@ def migration_ledger(folder,wp):
     b,=[r for r in display if r['id']==wp['generation']['primary_id'] and r['method']=='mc' and float(r['low'])==20]
     cols=[]
     for name,expected in [('inclusive_20',wp['rows']['mc']['fiducial_pb']),('bin_20',float(b['pb']))]:
+        if subset:
+            # Independent MC entries in the certified original W+j display (revision d106659777397f8b0d).
+            # The enlarged spectrum includes a second contribution absent from the pre-reshuffling replay.
+            expected = {'inclusive_20': 27863.12984256, 'bin_20': 6316.70248672}[name]
         m=name+'_ledger'
         components=[t+'_B'+str(i)+'R'+str(j) for t in ('S','H') for i in (0,1) for j in (0,1)]
         cross=[k for k in components if k.endswith(('B0R1','B1R0'))]
@@ -533,11 +592,57 @@ def coverage(g):
     return f'{n} of {total} planned full-event comparisons are available. Missing comparisons remain untested.'
 
 
+def verify_logical_samples(folder, inputs, processes):
+    """Bind each pooled sample to its original and the independently seeded extensions."""
+    table = folder / 'tables/logical-sample-parents.csv'
+    parents = {}
+    if table.exists():
+        with table.open(encoding='utf-8', newline='') as source:
+            for record in csv.DictReader(source):
+                key = record.pop('process'), record.pop('method')
+                rows = parents.setdefault(key, [])
+                check(int(record.pop('index')) == len(rows), 'Out-of-order contribution')
+                rows.append((record.pop('logical_receipt_sha256'), record))
+
+    for k in JETS + tuple(sorted(OTHER)):
+        for method, origin in inputs[k].items():
+            if not origin.get('logical_receipt'):
+                continue
+            key = k, method
+            row = processes[k]['rows'][method]
+            digest = origin['logical_receipt']
+            check(origin['schema'] == ('hs87-logical-jet-sample-1' if k in JETS else 'hs87-logical-sample-1')
+                  and re.fullmatch('[0-9a-f]{64}', digest) and origin['input'] == 'hs87:' + digest
+                  and row['logical_receipt'] == digest, 'Unexpected logical sample')
+            children = origin['parents']
+            expected = [(digest, {f: str(v) for f, v in child.items()}) for child in children]
+            check(len(children) >= 2 and parents.pop(key, []) == expected, 'Inconsistent contribution table')
+            check(children[0]['role'] == children[0]['shard'] == 'original'
+                  and all(part['role'] == 'extension' for part in children[1:]), 'Contribution role')
+            check(all(type(part['events']) is int and part['events'] > 0 for part in children)
+                  and sum(part['events'] for part in children) == row['all_events'], 'Double counted exposure')
+            for f in ('shard', 'lhe_sha256', 'shower_output_sha256', 'hard_seed', 'shower_seed'):
+                check(len({part[f] for part in children}) == len(children), 'Duplicate contribution')
+            for label, field in (('seed', 'hard_seed'), ('shower_seed', 'shower_seed')):
+                check(origin[label] == '+'.join(str(part[field]) for part in children)
+                      and int(origin['parent_' + label]) == children[0][field], 'Seed mismatch')
+            check(origin['parent_input'] == children[0]['lhe_sha256'], 'Parent LHE mismatch')
+            if k in JETS:
+                parent = origin['parent_identity']
+                check(all(parent[field] == origin[field] for field in ('arm', 'inner', 'outer'))
+                      and parent['input'] == origin['parent_input']
+                      and parent['shower'] == children[0]['shower_output_sha256']
+                      and parent['jobs'][-2:] == [str(children[0][s]) for s in ('hard_job', 'shower_job')]
+                      and parent['proof'], 'Parent setup or proof mismatch')
+    check(not parents, 'Unexpected contribution')
+
+
 def snapshot(folder,fo_checks,cache):
     rev,meta=release(folder)
     receipt=json.loads((cache/(rev+'.json')).read_bytes())
     check(receipt['release']==rev,'Wrong release receipt')
     pin,fo_rows,flags,dominant,fo_proofs=guarded_fo(fo_checks,folder,meta,receipt)
+    verify_logical_samples(folder, receipt['inputs'], meta['processes'])
     processes=meta['processes']
     check(set(processes)==OTHER|set(JETS),'Process set')
     for k in OTHER:
@@ -555,6 +660,8 @@ def snapshot(folder,fo_checks,cache):
         check(set(rows)==set(receipt['inputs'][k]),'Missing production record')
         for m in rows:
             origin=receipt['inputs'][k][m]
+            if origin.get('logical_receipt'):
+                origin = origin['parent_identity']
             check(origin['arm']==('c5h10' if m=='rho' else 'g5') and origin['proof'] and origin['jobs'],
                   'Unrecognized campaign arm')
 
@@ -593,6 +700,10 @@ def snapshot(folder,fo_checks,cache):
     bins=matched_windows(folder,wp)
     moves=[r for r in table(folder/'studies/generation/wpj-migration.csv') if r['sample']=='g5:mc'
            and r['cls']=='all' and r['study']=='threshold' and float(r['threshold'])==20]
+    if wp.get('migration_source',{}).get('mc'):
+        origin = receipt['inputs']['wpj']['mc']
+        check(wp['migration_source']['mc']['lhe']==origin['parents'][0]['lhe_sha256'], 'W+j first contribution')
+        moves=pooled_migration(folder,wp,origin,moves)
     check(len(moves)==4 and sum(int(r['count']) for r in moves)==mc['all_events'],'Migration closure')
     check(math.isclose(sum(float(r['pb']) for r in moves if r['direction'] in ('in','pass')),mc['fiducial_pb']),'Migration rate')
     labels={'in':'Fail → pass','out':'Pass → fail','pass':'Pass → pass','fail':'Fail → fail'}
@@ -609,7 +720,7 @@ def snapshot(folder,fo_checks,cache):
     check(len(filters)==len(internal)==4,'Review W+j and Zj controls')
     tech,plan=technical(fo_checks,folder,meta)
     comparisons=precision(fo_checks,folder,meta)
-    return dict(technical=tech,control_plan=plan,precision=comparisons,ledger=migration_ledger(folder,wp),internal=internal,filters=filters,revision=rev,merged=merged_results(folder,meta),
+    return dict(technical=tech,control_plan=plan,precision=comparisons,ledger=migration_ledger(folder,wp),replayed=pretty(wp.get('migration_source',{}).get('mc',{}).get('events',mc['all_events'])),internal=internal,filters=filters,revision=rev,merged=merged_results(folder,meta),
                 fo_state=POLICY,fo_rows=fo_rows,concentration=flags,fo_dominant=dominant,fo_proofs=fo_proofs,manifest=pin,updated=datetime.fromtimestamp(meta['updated'],timezone.utc).strftime('%d %b %Y, %H:%M UTC'),
                 pdf_sha256=meta['pdf_hash'],fo_count=len(fo_rows),jets=jet_count,ready=ready,details=details,
                 bins=bins,migration=migration,events=pretty(mc['all_events']),negative=pretty(mc['all_neg']),
