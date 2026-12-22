@@ -23,6 +23,7 @@ from __future__ import absolute_import
 import os
 import shutil
 import tempfile
+import types
 import unittest
 
 import madgraph.interface.reweight_interface as rwgt_interface
@@ -299,3 +300,42 @@ class TestDensityMatrixNormalisation(unittest.TestCase):
         self.assertIs(self.change('False'), False)
         self.assertIs(self.change('(False)'), False)
         self.assertIs(self.change('yes'), True)
+
+
+class TestBoostToChosenLegs(unittest.TestCase):
+    """DensityInterface._boost_to_chosen_legs, the boost_choice frame"""
+
+    def test_single_leg_exactly_at_rest(self):
+        """a single chosen leg ends exactly at rest: HELAS then quantises its
+        spin along the z axis of the frame, not along the ~1e-14 of rounding
+        the boost leaves (that made the density matrix of the leg change
+        with the rounding, event by event)"""
+        # the method only needs boost_momenta_to_rest_frame of its instance
+        # (a real DensityInterface needs an event file to be built)
+        interface = types.SimpleNamespace(
+            boost_momenta_to_rest_frame=
+            rwgt_interface.DensityInterface.boost_momenta_to_rest_frame)
+        boost = rwgt_interface.DensityInterface._boost_to_chosen_legs
+        # g g > t t~ of an LHE file, lab frame: the plain boost leaves the
+        # top at (173, -7e-15, 1.4e-14, 5.7e-14)
+        momenta = [(463.19823322, 0., 0., 463.19823322),
+                   (174.69038483, 0., 0., -174.69038483),
+                   (423.54452863, -52.747860975, 75.234343645, 375.52419953),
+                   (214.34408941, 52.747860975, -75.234343645,
+                    -87.016351137)]
+        plain = rwgt_interface.DensityInterface.boost_momenta_to_rest_frame(
+            momenta, rwgt_interface.lhe_parser.FourMomentum(*momenta[2]))
+        self.assertNotEqual(plain[2][1:], (0., 0., 0.))
+        boosted = boost(interface, momenta, [2])
+        self.assertEqual(boosted[2][1:], (0., 0., 0.))
+        self.assertAlmostEqual(boosted[2][0], 173., places=4)
+        # the other legs are boosted, momentum is conserved
+        for mu in range(1, 4):
+            self.assertAlmostEqual(boosted[0][mu] + boosted[1][mu],
+                                   boosted[2][mu] + boosted[3][mu], places=6)
+        # two legs: their system is at rest, each leg keeps its momentum
+        boosted = boost(interface, momenta, [2, 3])
+        self.assertGreater(abs(boosted[2][3]), 1.)
+        for mu in range(1, 4):
+            self.assertAlmostEqual(boosted[2][mu] + boosted[3][mu], 0.,
+                                   places=8)

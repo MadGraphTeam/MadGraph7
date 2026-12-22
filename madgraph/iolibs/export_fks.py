@@ -1099,8 +1099,14 @@ c     Tr(W rho) instead of the sum over the helicities of the density legs
       call density_virt_set_w(dens_w,n_comb_b,.true.)
       end
 
-      subroutine density_frame_rephase(p, npart)
-c     With density_nrk (run_card), before each matrix-element call in the
+      subroutine density_frame_rephase(p_in, p, npart)
+c     Before each matrix-element call in the me_frame (p_in: the momenta
+c     of the wrapper, p: those the matrix element gets, npart =
+c     nexternal-1 for the Born, nexternal for the real emission): with the
+c     density options of Cards/reweight_card.dat (density_frame.dat), the
+c     density matrix is taken in the frame of the density mode of the
+c     reweight module (density_rwf_project, density_rw_frame_fks.inc).
+c     Otherwise, with density_nrk (run_card), before each call in the
 c     me_frame (p: the momenta it gets, npart = nexternal-1 for the Born,
 c     nexternal for the real emission): the density matrix is taken in the
 c     helicity frame {n,r,k} of the first density leg, the frame of the
@@ -1121,7 +1127,7 @@ c     the momentum and at the rotated momentum (checked to be phases).
       include 'nFKSconfigs.inc'
       include 'fks_info.inc'
       integer npart
-      double precision p(0:3,npart)
+      double precision p_in(0:3,npart), p(0:3,npart)
       integer nfksprocess
       common/c_nfksprocess/nfksprocess
       integer k, c, c1, c2, h, lpos(n_changing_b), i, j
@@ -1130,9 +1136,20 @@ c     the momentum and at the rotated momentum (checked to be phases).
       double complex u(2,2), d(n_comb_b), e
       double precision cphi, sphi, cth, sth, eps
       parameter (eps=1d-10)
-      if (.not.density_nrk) return
       call density_w_init()
       if (.not.dens_w_on) return
+      call density_rwf_init()
+      if (rwf_on) then
+        if (density_nrk) then
+          write (*,*) 'ERROR: density_nrk (run_card) and the density ',
+     &      'options of the reweight_card both set the frame: use ',
+     &      'helicity_direction instead of density_nrk'
+          stop 1
+        endif
+        call density_rwf_project(p_in, p, npart)
+        return
+      endif
+      if (.not.density_nrk) return
       do k=1,n_changing_b
         lpos(k)=pos_b(k)
         if (npart.eq.nexternal) then
@@ -1315,6 +1332,9 @@ c     the label of element k, e.g. 'dens rho_11' or 'dens Im_rho_12'
      &     'rho_', i, '_', j
       end
 """
+        # the frame of the density options of the reweight_card
+        text += '\n\n' + open(os.path.join(_file_path,
+                    'iolibs/template_files/density_rw_frame_fks.inc')).read()
         open(filename, 'w').write(text)
 
     @staticmethod
@@ -6605,7 +6625,23 @@ class ProcessOptimizedExporterFortranFKS(loop_exporters.LoopProcessOptimizedExpo
                  'complex*16 dens_w_base(n_comb_b,n_comb_b)',
                  'common/c_density_base/dens_w_base',
                  'integer dens_wf_b(n_changing_b)',
-                 'parameter (dens_wf_b=(/%s/))' % ','.join('%d' % t for t in wf_types)]
+                 'parameter (dens_wf_b=(/%s/))' % ','.join('%d' % t for t in wf_types),
+                 '',
+                 'c the PDG code of each Born leg (first subprocess), for the',
+                 'c frame of the density options of Cards/reweight_card.dat',
+                 'c (density_rw_frame_fks.inc, read from density_frame.dat)',
+                 'integer n_born_b',
+                 'parameter (n_born_b=%d)' % len(born_proc.get('legs')),
+                 'integer dens_born_pdg(n_born_b)',
+                 'parameter (dens_born_pdg=(/%s/))' % ','.join(
+                     '%d' % l.get('id') for l in born_proc.get('legs')),
+                 'integer rwf_maxsel',
+                 'parameter (rwf_maxsel=10)',
+                 'logical rwf_on, rwf_sym, rwf_have_combos',
+                 'integer rwf_axis, rwf_n(3), rwf_obs(3), rwf_nrank(3)',
+                 'integer rwf_pdg(rwf_maxsel,3), rwf_rank(rwf_maxsel,3)',
+                 'integer rwf_hel(n_changing_b*n_comb_b)',
+                 'common/c_density_rwf/rwf_on, rwf_sym, rwf_have_combos, rwf_axis, rwf_n, rwf_obs, rwf_nrank, rwf_pdg, rwf_rank, rwf_hel']
         writers.FortranWriter(filename).writelines(lines)
         return len(combos)
 
