@@ -782,102 +782,4243 @@
       "inconclusive"
     ]
   ],
-  "revision": "92281f6da7e000f869",
-  "merged": {
+  "revision": "ee7578e3f447ab1ab7",
+  "current": {
+    "seal": {
+      "tag": "w105",
+      "state": "approved",
+      "files": "58700d27d8693452d1ba90b6fad0d23a91608c6eebc0cb2a8aa1bd152781b0ea",
+      "proof": "629d27897cd5e9497bb56c4f345aeb58b0532bae62cff2554be510c87c398b57",
+      "approval": "5a2600f9a0dc0c1a77fffea63d5784740b26eb6a24f1fc9dd32fa67a51e6a8d4"
+    },
     "rows": [
-      [
-        "MC@NLO",
-        "20",
-        "107.257 ± 0.567",
-        "16.145 ± 0.155",
-        "33,364"
+      {
+        "key": "wp",
+        "label": "W⁺",
+        "unit": "nb",
+        "group": "inclusive",
+        "events": "1,000,000",
+        "selection": "inclusive",
+        "fo": "99.73 ± 0.14",
+        "scale": "93.10 to 103.56",
+        "fo_cpu": "0.0145",
+        "rate": [
+          {
+            "kind": "yes",
+            "text": "99.75 ± 0.26"
+          },
+          {
+            "kind": "yes",
+            "text": "99.75 ± 0.25"
+          },
+          {
+            "kind": "yes",
+            "text": "99.86 ± 0.27"
+          },
+          {
+            "kind": "yes",
+            "text": "99.96 ± 0.25"
+          },
+          {
+            "kind": "yes",
+            "text": "99.63 ± 0.31"
+          },
+          {
+            "kind": "yes",
+            "text": "99.63 ± 0.18"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "file": [
+          {
+            "kind": "yes",
+            "text": "6.714"
+          },
+          {
+            "kind": "yes",
+            "text": "5.314"
+          },
+          {
+            "kind": "yes",
+            "text": "1.189"
+          },
+          {
+            "kind": "yes",
+            "text": "1.437"
+          },
+          {
+            "kind": "yes",
+            "text": "0.047"
+          },
+          {
+            "kind": "yes",
+            "text": "0.002"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "selected": [
+          {
+            "kind": "yes",
+            "text": "6.71"
+          },
+          {
+            "kind": "yes",
+            "text": "5.31"
+          },
+          {
+            "kind": "yes",
+            "text": "1.19"
+          },
+          {
+            "kind": "yes",
+            "text": "1.44"
+          },
+          {
+            "kind": "yes",
+            "text": "0.05"
+          },
+          {
+            "kind": "yes",
+            "text": "0.00"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "cpu": [
+          {
+            "kind": "yes",
+            "text": "0.388"
+          },
+          {
+            "kind": "yes",
+            "text": "0.415"
+          },
+          {
+            "kind": "yes",
+            "text": "0.763"
+          },
+          {
+            "kind": "yes",
+            "text": "2.44"
+          },
+          {
+            "kind": "yes",
+            "text": "2.05"
+          },
+          {
+            "kind": "yes",
+            "text": "7.95"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "cost": [
+          {
+            "kind": "yes",
+            "text": "0.00186"
+          },
+          {
+            "kind": "yes",
+            "text": "0.00187"
+          },
+          {
+            "kind": "yes",
+            "text": "0.00288"
+          },
+          {
+            "kind": "yes",
+            "text": "0.00930"
+          },
+          {
+            "kind": "yes",
+            "text": "0.00741"
+          },
+          {
+            "kind": "yes",
+            "text": "0.0286"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ]
+      },
+      {
+        "key": "z",
+        "label": "Z",
+        "unit": "nb",
+        "group": "inclusive",
+        "events": "100,000",
+        "selection": "inclusive",
+        "fo": "53.089 ± 0.054",
+        "scale": "49.869 to 54.903",
+        "fo_cpu": "0.0305",
+        "rate": [
+          {
+            "kind": "yes",
+            "text": "53.21 ± 0.14"
+          },
+          {
+            "kind": "yes",
+            "text": "52.94 ± 0.13"
+          },
+          {
+            "kind": "yes",
+            "text": "53.00 ± 0.11"
+          },
+          {
+            "kind": "yes",
+            "text": "52.71 ± 0.14"
+          },
+          {
+            "kind": "yes",
+            "text": "53.11 ± 0.12"
+          },
+          {
+            "kind": "yes",
+            "text": "53.178 ± 0.066"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "file": [
+          {
+            "kind": "yes",
+            "text": "7.291"
+          },
+          {
+            "kind": "yes",
+            "text": "5.735"
+          },
+          {
+            "kind": "yes",
+            "text": "1.425"
+          },
+          {
+            "kind": "yes",
+            "text": "1.901"
+          },
+          {
+            "kind": "yes",
+            "text": "0.181"
+          },
+          {
+            "kind": "yes",
+            "text": "0.000"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "selected": [
+          {
+            "kind": "yes",
+            "text": "7.29"
+          },
+          {
+            "kind": "yes",
+            "text": "5.74"
+          },
+          {
+            "kind": "yes",
+            "text": "1.43"
+          },
+          {
+            "kind": "yes",
+            "text": "1.90"
+          },
+          {
+            "kind": "yes",
+            "text": "0.18"
+          },
+          {
+            "kind": "yes",
+            "text": "0.00"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "cpu": [
+          {
+            "kind": "yes",
+            "text": "0.0396"
+          },
+          {
+            "kind": "yes",
+            "text": "0.0435"
+          },
+          {
+            "kind": "yes",
+            "text": "0.0829"
+          },
+          {
+            "kind": "yes",
+            "text": "0.343"
+          },
+          {
+            "kind": "yes",
+            "text": "0.268"
+          },
+          {
+            "kind": "yes",
+            "text": "0.983"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "cost": [
+          {
+            "kind": "yes",
+            "text": "0.00195"
+          },
+          {
+            "kind": "yes",
+            "text": "0.00200"
+          },
+          {
+            "kind": "yes",
+            "text": "0.00316"
+          },
+          {
+            "kind": "yes",
+            "text": "0.0133"
+          },
+          {
+            "kind": "yes",
+            "text": "0.00972"
+          },
+          {
+            "kind": "yes",
+            "text": "0.0354"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ]
+      },
+      {
+        "key": "h",
+        "label": "H",
+        "unit": "pb",
+        "group": "inclusive",
+        "events": "100,000",
+        "selection": "inclusive",
+        "fo": "32.055 ± 0.038",
+        "scale": "27.319 to 37.838",
+        "fo_cpu": "0.00905",
+        "rate": [
+          {
+            "kind": "yes",
+            "text": "31.78 ± 0.11"
+          },
+          {
+            "kind": "yes",
+            "text": "32.004 ± 0.083"
+          },
+          {
+            "kind": "yes",
+            "text": "31.981 ± 0.078"
+          },
+          {
+            "kind": "yes",
+            "text": "32.050 ± 0.094"
+          },
+          {
+            "kind": "yes",
+            "text": "32.026 ± 0.078"
+          },
+          {
+            "kind": "yes",
+            "text": "32.141 ± 0.079"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "file": [
+          {
+            "kind": "yes",
+            "text": "6.204"
+          },
+          {
+            "kind": "yes",
+            "text": "3.357"
+          },
+          {
+            "kind": "yes",
+            "text": "0.758"
+          },
+          {
+            "kind": "yes",
+            "text": "0.321"
+          },
+          {
+            "kind": "yes",
+            "text": "0.000"
+          },
+          {
+            "kind": "yes",
+            "text": "0.000"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "selected": [
+          {
+            "kind": "yes",
+            "text": "6.20"
+          },
+          {
+            "kind": "yes",
+            "text": "3.36"
+          },
+          {
+            "kind": "yes",
+            "text": "0.76"
+          },
+          {
+            "kind": "yes",
+            "text": "0.32"
+          },
+          {
+            "kind": "yes",
+            "text": "0.00"
+          },
+          {
+            "kind": "yes",
+            "text": "0.00"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "cpu": [
+          {
+            "kind": "yes",
+            "text": "0.107"
+          },
+          {
+            "kind": "yes",
+            "text": "0.117"
+          },
+          {
+            "kind": "yes",
+            "text": "0.205"
+          },
+          {
+            "kind": "yes",
+            "text": "1.03"
+          },
+          {
+            "kind": "yes",
+            "text": "0.922"
+          },
+          {
+            "kind": "yes",
+            "text": "3.86"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "cost": [
+          {
+            "kind": "yes",
+            "text": "0.00503"
+          },
+          {
+            "kind": "yes",
+            "text": "0.00483"
+          },
+          {
+            "kind": "yes",
+            "text": "0.00761"
+          },
+          {
+            "kind": "yes",
+            "text": "0.0377"
+          },
+          {
+            "kind": "yes",
+            "text": "0.0332"
+          },
+          {
+            "kind": "yes",
+            "text": "0.139"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ]
+      },
+      {
+        "key": "tt",
+        "label": "tt̄",
+        "unit": "pb",
+        "group": "inclusive",
+        "events": "100,000",
+        "selection": "inclusive",
+        "fo": "674.5 ± 1.3",
+        "scale": "592.9 to 744.6",
+        "fo_cpu": "0.0497",
+        "rate": [
+          {
+            "kind": "yes",
+            "text": "672.2 ± 3.7"
+          },
+          {
+            "kind": "yes",
+            "text": "677.1 ± 3.0"
+          },
+          {
+            "kind": "yes",
+            "text": "676.8 ± 2.3"
+          },
+          {
+            "kind": "yes",
+            "text": "676.3 ± 1.8"
+          },
+          {
+            "kind": "yes",
+            "text": "674.9 ± 1.7"
+          },
+          {
+            "kind": "yes",
+            "text": "676.3 ± 1.4"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "file": [
+          {
+            "kind": "yes",
+            "text": "21.491"
+          },
+          {
+            "kind": "yes",
+            "text": "13.025"
+          },
+          {
+            "kind": "yes",
+            "text": "9.451"
+          },
+          {
+            "kind": "yes",
+            "text": "1.548"
+          },
+          {
+            "kind": "yes",
+            "text": "0.007"
+          },
+          {
+            "kind": "yes",
+            "text": "0.001"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "selected": [
+          {
+            "kind": "yes",
+            "text": "21.49"
+          },
+          {
+            "kind": "yes",
+            "text": "13.03"
+          },
+          {
+            "kind": "yes",
+            "text": "9.45"
+          },
+          {
+            "kind": "yes",
+            "text": "1.55"
+          },
+          {
+            "kind": "yes",
+            "text": "0.01"
+          },
+          {
+            "kind": "yes",
+            "text": "0.00"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "cpu": [
+          {
+            "kind": "yes",
+            "text": "0.670"
+          },
+          {
+            "kind": "yes",
+            "text": "0.646"
+          },
+          {
+            "kind": "yes",
+            "text": "0.766"
+          },
+          {
+            "kind": "yes",
+            "text": "4.79"
+          },
+          {
+            "kind": "yes",
+            "text": "3.49"
+          },
+          {
+            "kind": "yes",
+            "text": "17.0"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "cost": [
+          {
+            "kind": "yes",
+            "text": "0.0742"
+          },
+          {
+            "kind": "yes",
+            "text": "0.0425"
+          },
+          {
+            "kind": "yes",
+            "text": "0.0419"
+          },
+          {
+            "kind": "yes",
+            "text": "0.184"
+          },
+          {
+            "kind": "yes",
+            "text": "0.126"
+          },
+          {
+            "kind": "yes",
+            "text": "0.612"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ]
+      },
+      {
+        "key": "wpj",
+        "label": "W⁺ j",
+        "unit": "nb",
+        "group": "jet",
+        "events": "100,000",
+        "selection": "j₁ ≥ 20",
+        "fo": "27.481 ± 0.048",
+        "scale": "25.919 to 29.033",
+        "fo_cpu": "0.513",
+        "rate": [
+          {
+            "kind": "yes",
+            "text": "27.62 ± 0.31"
+          },
+          {
+            "kind": "yes",
+            "text": "28.37 ± 0.30"
+          },
+          {
+            "kind": "yes",
+            "text": "28.00 ± 0.22"
+          },
+          {
+            "kind": "yes",
+            "text": "28.82 ± 0.24"
+          },
+          {
+            "kind": "yes",
+            "text": "28.53 ± 0.18"
+          },
+          {
+            "kind": "yes",
+            "text": "28.07 ± 0.16"
+          },
+          {
+            "kind": "yes",
+            "text": "27.95 ± 0.11"
+          }
+        ],
+        "file": [
+          {
+            "kind": "yes",
+            "text": "28.775"
+          },
+          {
+            "kind": "yes",
+            "text": "28.921"
+          },
+          {
+            "kind": "yes",
+            "text": "19.734"
+          },
+          {
+            "kind": "yes",
+            "text": "23.847"
+          },
+          {
+            "kind": "yes",
+            "text": "13.743"
+          },
+          {
+            "kind": "yes",
+            "text": "6.146"
+          },
+          {
+            "kind": "yes",
+            "text": "0.507"
+          }
+        ],
+        "selected": [
+          {
+            "kind": "yes",
+            "text": "21.86"
+          },
+          {
+            "kind": "yes",
+            "text": "17.89"
+          },
+          {
+            "kind": "yes",
+            "text": "9.78"
+          },
+          {
+            "kind": "yes",
+            "text": "8.96"
+          },
+          {
+            "kind": "yes",
+            "text": "1.42"
+          },
+          {
+            "kind": "yes",
+            "text": "0.23"
+          },
+          {
+            "kind": "yes",
+            "text": "0.21"
+          }
+        ],
+        "cpu": [
+          {
+            "kind": "yes",
+            "text": "0.869"
+          },
+          {
+            "kind": "yes",
+            "text": "0.927"
+          },
+          {
+            "kind": "yes",
+            "text": "1.60"
+          },
+          {
+            "kind": "yes",
+            "text": "10.7"
+          },
+          {
+            "kind": "yes",
+            "text": "7.97"
+          },
+          {
+            "kind": "yes",
+            "text": "26.7"
+          },
+          {
+            "kind": "yes",
+            "text": "19.1"
+          }
+        ],
+        "cost": [
+          {
+            "kind": "yes",
+            "text": "0.381"
+          },
+          {
+            "kind": "yes",
+            "text": "0.350"
+          },
+          {
+            "kind": "yes",
+            "text": "0.340"
+          },
+          {
+            "kind": "yes",
+            "text": "2.52"
+          },
+          {
+            "kind": "yes",
+            "text": "1.14"
+          },
+          {
+            "kind": "yes",
+            "text": "3.14"
+          },
+          {
+            "kind": "yes",
+            "text": "1.36"
+          }
+        ]
+      },
+      {
+        "key": "zj",
+        "label": "Z j",
+        "unit": "nb",
+        "group": "jet",
+        "events": "50,000",
+        "selection": "j₁ ≥ 20",
+        "fo": "15.948 ± 0.056",
+        "scale": "15.119 to 16.737",
+        "fo_cpu": "0.166",
+        "rate": [
+          {
+            "kind": "yes",
+            "text": "16.32 ± 0.24"
+          },
+          {
+            "kind": "yes",
+            "text": "16.42 ± 0.23"
+          },
+          {
+            "kind": "yes",
+            "text": "16.46 ± 0.17"
+          },
+          {
+            "kind": "yes",
+            "text": "16.54 ± 0.18"
+          },
+          {
+            "kind": "yes",
+            "text": "16.63 ± 0.14"
+          },
+          {
+            "kind": "yes",
+            "text": "16.52 ± 0.11"
+          },
+          {
+            "kind": "yes",
+            "text": "16.380 ± 0.075"
+          }
+        ],
+        "file": [
+          {
+            "kind": "yes",
+            "text": "29.360"
+          },
+          {
+            "kind": "yes",
+            "text": "29.522"
+          },
+          {
+            "kind": "yes",
+            "text": "20.068"
+          },
+          {
+            "kind": "yes",
+            "text": "23.970"
+          },
+          {
+            "kind": "yes",
+            "text": "13.986"
+          },
+          {
+            "kind": "yes",
+            "text": "6.272"
+          },
+          {
+            "kind": "yes",
+            "text": "0.604"
+          }
+        ],
+        "selected": [
+          {
+            "kind": "yes",
+            "text": "21.80"
+          },
+          {
+            "kind": "yes",
+            "text": "18.70"
+          },
+          {
+            "kind": "yes",
+            "text": "9.82"
+          },
+          {
+            "kind": "yes",
+            "text": "9.41"
+          },
+          {
+            "kind": "yes",
+            "text": "1.61"
+          },
+          {
+            "kind": "yes",
+            "text": "0.28"
+          },
+          {
+            "kind": "yes",
+            "text": "0.26"
+          }
+        ],
+        "cpu": [
+          {
+            "kind": "yes",
+            "text": "1.34"
+          },
+          {
+            "kind": "yes",
+            "text": "1.09"
+          },
+          {
+            "kind": "yes",
+            "text": "1.49"
+          },
+          {
+            "kind": "yes",
+            "text": "7.30"
+          },
+          {
+            "kind": "yes",
+            "text": "6.12"
+          },
+          {
+            "kind": "yes",
+            "text": "25.8"
+          },
+          {
+            "kind": "yes",
+            "text": "16.4"
+          }
+        ],
+        "cost": [
+          {
+            "kind": "yes",
+            "text": "1.13"
+          },
+          {
+            "kind": "yes",
+            "text": "0.819"
+          },
+          {
+            "kind": "yes",
+            "text": "0.603"
+          },
+          {
+            "kind": "yes",
+            "text": "3.40"
+          },
+          {
+            "kind": "yes",
+            "text": "1.69"
+          },
+          {
+            "kind": "yes",
+            "text": "5.76"
+          },
+          {
+            "kind": "yes",
+            "text": "2.28"
+          }
+        ]
+      },
+      {
+        "key": "zz",
+        "label": "Z Z",
+        "unit": "pb",
+        "group": "inclusive",
+        "events": "50,000",
+        "selection": "inclusive",
+        "fo": "14.086 ± 0.024",
+        "scale": "13.813 to 14.416",
+        "fo_cpu": "0.0829",
+        "rate": [
+          {
+            "kind": "yes",
+            "text": "14.022 ± 0.059"
+          },
+          {
+            "kind": "yes",
+            "text": "14.048 ± 0.047"
+          },
+          {
+            "kind": "yes",
+            "text": "14.019 ± 0.048"
+          },
+          {
+            "kind": "yes",
+            "text": "14.017 ± 0.058"
+          },
+          {
+            "kind": "yes",
+            "text": "14.013 ± 0.051"
+          },
+          {
+            "kind": "yes",
+            "text": "14.067 ± 0.041"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "file": [
+          {
+            "kind": "yes",
+            "text": "6.436"
+          },
+          {
+            "kind": "yes",
+            "text": "4.798"
+          },
+          {
+            "kind": "yes",
+            "text": "1.528"
+          },
+          {
+            "kind": "yes",
+            "text": "0.934"
+          },
+          {
+            "kind": "yes",
+            "text": "0.112"
+          },
+          {
+            "kind": "yes",
+            "text": "0.010"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "selected": [
+          {
+            "kind": "yes",
+            "text": "6.44"
+          },
+          {
+            "kind": "yes",
+            "text": "4.80"
+          },
+          {
+            "kind": "yes",
+            "text": "1.53"
+          },
+          {
+            "kind": "yes",
+            "text": "0.93"
+          },
+          {
+            "kind": "yes",
+            "text": "0.11"
+          },
+          {
+            "kind": "yes",
+            "text": "0.01"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "cpu": [
+          {
+            "kind": "yes",
+            "text": "0.225"
+          },
+          {
+            "kind": "yes",
+            "text": "0.309"
+          },
+          {
+            "kind": "yes",
+            "text": "0.271"
+          },
+          {
+            "kind": "yes",
+            "text": "0.958"
+          },
+          {
+            "kind": "yes",
+            "text": "1.01"
+          },
+          {
+            "kind": "yes",
+            "text": "3.43"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "cost": [
+          {
+            "kind": "yes",
+            "text": "0.0214"
+          },
+          {
+            "kind": "yes",
+            "text": "0.0272"
+          },
+          {
+            "kind": "yes",
+            "text": "0.0208"
+          },
+          {
+            "kind": "yes",
+            "text": "0.0717"
+          },
+          {
+            "kind": "yes",
+            "text": "0.0727"
+          },
+          {
+            "kind": "yes",
+            "text": "0.247"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ]
+      },
+      {
+        "key": "ww",
+        "label": "W⁺ W⁻",
+        "unit": "pb",
+        "group": "inclusive",
+        "events": "50,000",
+        "selection": "inclusive",
+        "fo": "107.71 ± 0.19",
+        "scale": "105.03 to 110.98",
+        "fo_cpu": "0.0617",
+        "rate": [
+          {
+            "kind": "yes",
+            "text": "107.31 ± 0.44"
+          },
+          {
+            "kind": "yes",
+            "text": "107.74 ± 0.40"
+          },
+          {
+            "kind": "yes",
+            "text": "107.39 ± 0.32"
+          },
+          {
+            "kind": "yes",
+            "text": "108.25 ± 0.35"
+          },
+          {
+            "kind": "yes",
+            "text": "107.76 ± 0.33"
+          },
+          {
+            "kind": "yes",
+            "text": "107.72 ± 0.28"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "file": [
+          {
+            "kind": "yes",
+            "text": "6.112"
+          },
+          {
+            "kind": "yes",
+            "text": "4.580"
+          },
+          {
+            "kind": "yes",
+            "text": "1.452"
+          },
+          {
+            "kind": "yes",
+            "text": "0.690"
+          },
+          {
+            "kind": "yes",
+            "text": "0.060"
+          },
+          {
+            "kind": "yes",
+            "text": "0.000"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "selected": [
+          {
+            "kind": "yes",
+            "text": "6.11"
+          },
+          {
+            "kind": "yes",
+            "text": "4.58"
+          },
+          {
+            "kind": "yes",
+            "text": "1.45"
+          },
+          {
+            "kind": "yes",
+            "text": "0.69"
+          },
+          {
+            "kind": "yes",
+            "text": "0.06"
+          },
+          {
+            "kind": "yes",
+            "text": "0.00"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "cpu": [
+          {
+            "kind": "yes",
+            "text": "0.178"
+          },
+          {
+            "kind": "yes",
+            "text": "0.183"
+          },
+          {
+            "kind": "yes",
+            "text": "0.257"
+          },
+          {
+            "kind": "yes",
+            "text": "1.34"
+          },
+          {
+            "kind": "yes",
+            "text": "1.07"
+          },
+          {
+            "kind": "yes",
+            "text": "4.12"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "cost": [
+          {
+            "kind": "yes",
+            "text": "0.0166"
+          },
+          {
+            "kind": "yes",
+            "text": "0.0160"
+          },
+          {
+            "kind": "yes",
+            "text": "0.0196"
+          },
+          {
+            "kind": "yes",
+            "text": "0.0989"
+          },
+          {
+            "kind": "yes",
+            "text": "0.0773"
+          },
+          {
+            "kind": "yes",
+            "text": "0.297"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ]
+      },
+      {
+        "key": "hj",
+        "label": "H j",
+        "unit": "pb",
+        "group": "jet",
+        "events": "35,000",
+        "selection": "j₁ ≥ 20",
+        "fo": "21.338 ± 0.079",
+        "scale": "17.895 to 24.917",
+        "fo_cpu": "1.63",
+        "rate": [
+          {
+            "kind": "yes",
+            "text": "21.82 ± 0.44"
+          },
+          {
+            "kind": "yes",
+            "text": "21.58 ± 0.41"
+          },
+          {
+            "kind": "yes",
+            "text": "21.59 ± 0.27"
+          },
+          {
+            "kind": "yes",
+            "text": "21.72 ± 0.35"
+          },
+          {
+            "kind": "yes",
+            "text": "21.95 ± 0.24"
+          },
+          {
+            "kind": "yes",
+            "text": "21.16 ± 0.20"
+          },
+          {
+            "kind": "yes",
+            "text": "21.29 ± 0.15"
+          }
+        ],
+        "file": [
+          {
+            "kind": "yes",
+            "text": "36.854"
+          },
+          {
+            "kind": "yes",
+            "text": "36.217"
+          },
+          {
+            "kind": "yes",
+            "text": "28.297"
+          },
+          {
+            "kind": "yes",
+            "text": "34.874"
+          },
+          {
+            "kind": "yes",
+            "text": "26.540"
+          },
+          {
+            "kind": "yes",
+            "text": "18.323"
+          },
+          {
+            "kind": "yes",
+            "text": "7.394"
+          }
+        ],
+        "selected": [
+          {
+            "kind": "yes",
+            "text": "25.31"
+          },
+          {
+            "kind": "yes",
+            "text": "21.96"
+          },
+          {
+            "kind": "yes",
+            "text": "10.89"
+          },
+          {
+            "kind": "yes",
+            "text": "16.23"
+          },
+          {
+            "kind": "yes",
+            "text": "4.37"
+          },
+          {
+            "kind": "yes",
+            "text": "2.45"
+          },
+          {
+            "kind": "yes",
+            "text": "2.55"
+          }
+        ],
+        "cpu": [
+          {
+            "kind": "yes",
+            "text": "4.93"
+          },
+          {
+            "kind": "yes",
+            "text": "3.24"
+          },
+          {
+            "kind": "yes",
+            "text": "3.53"
+          },
+          {
+            "kind": "yes",
+            "text": "30.4"
+          },
+          {
+            "kind": "yes",
+            "text": "15.8"
+          },
+          {
+            "kind": "yes",
+            "text": "60.5"
+          },
+          {
+            "kind": "yes",
+            "text": "27.6"
+          }
+        ],
+        "cost": [
+          {
+            "kind": "yes",
+            "text": "7.38"
+          },
+          {
+            "kind": "yes",
+            "text": "4.25"
+          },
+          {
+            "kind": "yes",
+            "text": "2.10"
+          },
+          {
+            "kind": "yes",
+            "text": "28.9"
+          },
+          {
+            "kind": "yes",
+            "text": "7.20"
+          },
+          {
+            "kind": "yes",
+            "text": "20.5"
+          },
+          {
+            "kind": "yes",
+            "text": "5.55"
+          }
+        ]
+      },
+      {
+        "key": "bb",
+        "label": "bb̄",
+        "unit": "μb",
+        "group": "inclusive",
+        "events": "30,000",
+        "selection": "inclusive",
+        "fo": "347.1 ± 1.6",
+        "scale": "254.9 to 431.3",
+        "fo_cpu": "0.0519",
+        "rate": [
+          {
+            "kind": "yes",
+            "text": "350.0 ± 4.2"
+          },
+          {
+            "kind": "yes",
+            "text": "353.2 ± 4.5"
+          },
+          {
+            "kind": "yes",
+            "text": "345.5 ± 2.0"
+          },
+          {
+            "kind": "yes",
+            "text": "349.2 ± 4.5"
+          },
+          {
+            "kind": "yes",
+            "text": "346.8 ± 1.7"
+          },
+          {
+            "kind": "yes",
+            "text": "346.78 ± 0.73"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "file": [
+          {
+            "kind": "yes",
+            "text": "26.730"
+          },
+          {
+            "kind": "yes",
+            "text": "28.443"
+          },
+          {
+            "kind": "yes",
+            "text": "12.430"
+          },
+          {
+            "kind": "yes",
+            "text": "26.720"
+          },
+          {
+            "kind": "yes",
+            "text": "7.917"
+          },
+          {
+            "kind": "yes",
+            "text": "0.003"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "selected": [
+          {
+            "kind": "yes",
+            "text": "26.73"
+          },
+          {
+            "kind": "yes",
+            "text": "28.44"
+          },
+          {
+            "kind": "yes",
+            "text": "12.43"
+          },
+          {
+            "kind": "yes",
+            "text": "26.72"
+          },
+          {
+            "kind": "yes",
+            "text": "7.92"
+          },
+          {
+            "kind": "yes",
+            "text": "0.00"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "cpu": [
+          {
+            "kind": "yes",
+            "text": "0.470"
+          },
+          {
+            "kind": "yes",
+            "text": "0.502"
+          },
+          {
+            "kind": "yes",
+            "text": "0.606"
+          },
+          {
+            "kind": "yes",
+            "text": "2.18"
+          },
+          {
+            "kind": "yes",
+            "text": "1.73"
+          },
+          {
+            "kind": "yes",
+            "text": "7.96"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "cost": [
+          {
+            "kind": "yes",
+            "text": "0.261"
+          },
+          {
+            "kind": "yes",
+            "text": "0.324"
+          },
+          {
+            "kind": "yes",
+            "text": "0.129"
+          },
+          {
+            "kind": "yes",
+            "text": "1.21"
+          },
+          {
+            "kind": "yes",
+            "text": "0.293"
+          },
+          {
+            "kind": "yes",
+            "text": "0.956"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ]
+      },
+      {
+        "key": "ttj",
+        "label": "tt̄ j",
+        "unit": "pb",
+        "group": "jet",
+        "events": "12,000",
+        "selection": "j₁ ≥ 20",
+        "fo": "548.6 ± 3.7",
+        "scale": "483.5 to 568.3",
+        "fo_cpu": "2.81",
+        "rate": [
+          {
+            "kind": "yes",
+            "text": "599 ± 22"
+          },
+          {
+            "kind": "yes",
+            "text": "583 ± 20"
+          },
+          {
+            "kind": "yes",
+            "text": "610 ± 13"
+          },
+          {
+            "kind": "yes",
+            "text": "599 ± 17"
+          },
+          {
+            "kind": "yes",
+            "text": "628 ± 13"
+          },
+          {
+            "kind": "yes",
+            "text": "548.4 ± 9.0"
+          },
+          {
+            "kind": "yes",
+            "text": "540.8 ± 5.6"
+          }
+        ],
+        "file": [
+          {
+            "kind": "yes",
+            "text": "41.192"
+          },
+          {
+            "kind": "yes",
+            "text": "40.592"
+          },
+          {
+            "kind": "yes",
+            "text": "36.217"
+          },
+          {
+            "kind": "yes",
+            "text": "39.300"
+          },
+          {
+            "kind": "yes",
+            "text": "35.400"
+          },
+          {
+            "kind": "yes",
+            "text": "29.958"
+          },
+          {
+            "kind": "yes",
+            "text": "15.392"
+          }
+        ],
+        "selected": [
+          {
+            "kind": "yes",
+            "text": "28.83"
+          },
+          {
+            "kind": "yes",
+            "text": "26.26"
+          },
+          {
+            "kind": "yes",
+            "text": "13.82"
+          },
+          {
+            "kind": "yes",
+            "text": "19.72"
+          },
+          {
+            "kind": "yes",
+            "text": "7.11"
+          },
+          {
+            "kind": "yes",
+            "text": "7.33"
+          },
+          {
+            "kind": "yes",
+            "text": "6.64"
+          }
+        ],
+        "cpu": [
+          {
+            "kind": "yes",
+            "text": "16.4"
+          },
+          {
+            "kind": "yes",
+            "text": "19.2"
+          },
+          {
+            "kind": "yes",
+            "text": "18.0"
+          },
+          {
+            "kind": "yes",
+            "text": "36.1"
+          },
+          {
+            "kind": "yes",
+            "text": "35.0"
+          },
+          {
+            "kind": "yes",
+            "text": "130"
+          },
+          {
+            "kind": "yes",
+            "text": "95.1"
+          }
+        ],
+        "cost": [
+          {
+            "kind": "yes",
+            "text": "83.2"
+          },
+          {
+            "kind": "yes",
+            "text": "84.1"
+          },
+          {
+            "kind": "yes",
+            "text": "33.0"
+          },
+          {
+            "kind": "yes",
+            "text": "108"
+          },
+          {
+            "kind": "yes",
+            "text": "50.5"
+          },
+          {
+            "kind": "yes",
+            "text": "151"
+          },
+          {
+            "kind": "yes",
+            "text": "61.8"
+          }
+        ]
+      },
+      {
+        "key": "wwj",
+        "label": "W⁺ W⁻ j",
+        "unit": "pb",
+        "group": "jet",
+        "events": "18,000",
+        "selection": "j₁ ≥ 20",
+        "fo": "51.88 ± 0.14",
+        "scale": "49.43 to 54.22",
+        "fo_cpu": "3.62",
+        "rate": [
+          {
+            "kind": "yes",
+            "text": "54.0 ± 1.1"
+          },
+          {
+            "kind": "yes",
+            "text": "54.78 ± 0.98"
+          },
+          {
+            "kind": "yes",
+            "text": "53.74 ± 0.73"
+          },
+          {
+            "kind": "yes",
+            "text": "54.93 ± 0.81"
+          },
+          {
+            "kind": "yes",
+            "text": "53.37 ± 0.57"
+          },
+          {
+            "kind": "yes",
+            "text": "52.80 ± 0.46"
+          },
+          {
+            "kind": "yes",
+            "text": "52.30 ± 0.32"
+          }
+        ],
+        "file": [
+          {
+            "kind": "yes",
+            "text": "27.600"
+          },
+          {
+            "kind": "yes",
+            "text": "26.789"
+          },
+          {
+            "kind": "yes",
+            "text": "18.811"
+          },
+          {
+            "kind": "yes",
+            "text": "22.228"
+          },
+          {
+            "kind": "yes",
+            "text": "12.767"
+          },
+          {
+            "kind": "yes",
+            "text": "5.339"
+          },
+          {
+            "kind": "yes",
+            "text": "0.767"
+          }
+        ],
+        "selected": [
+          {
+            "kind": "yes",
+            "text": "21.59"
+          },
+          {
+            "kind": "yes",
+            "text": "16.63"
+          },
+          {
+            "kind": "yes",
+            "text": "10.12"
+          },
+          {
+            "kind": "yes",
+            "text": "6.98"
+          },
+          {
+            "kind": "yes",
+            "text": "1.75"
+          },
+          {
+            "kind": "yes",
+            "text": "0.49"
+          },
+          {
+            "kind": "yes",
+            "text": "0.36"
+          }
+        ],
+        "cpu": [
+          {
+            "kind": "yes",
+            "text": "11.9"
+          },
+          {
+            "kind": "yes",
+            "text": "11.2"
+          },
+          {
+            "kind": "yes",
+            "text": "12.3"
+          },
+          {
+            "kind": "yes",
+            "text": "33.6"
+          },
+          {
+            "kind": "yes",
+            "text": "34.7"
+          },
+          {
+            "kind": "yes",
+            "text": "107"
+          },
+          {
+            "kind": "yes",
+            "text": "107"
+          }
+        ],
+        "cost": [
+          {
+            "kind": "yes",
+            "text": "18.9"
+          },
+          {
+            "kind": "yes",
+            "text": "14.3"
+          },
+          {
+            "kind": "yes",
+            "text": "9.84"
+          },
+          {
+            "kind": "yes",
+            "text": "27.6"
+          },
+          {
+            "kind": "yes",
+            "text": "19.3"
+          },
+          {
+            "kind": "yes",
+            "text": "47.7"
+          },
+          {
+            "kind": "yes",
+            "text": "34.0"
+          }
+        ]
+      },
+      {
+        "key": "zzj",
+        "label": "Z Z j",
+        "unit": "pb",
+        "group": "jet",
+        "events": "18,000",
+        "selection": "j₁ ≥ 20",
+        "fo": "6.875 ± 0.052",
+        "scale": "6.561 to 7.177",
+        "fo_cpu": "1.20",
+        "rate": [
+          {
+            "kind": "yes",
+            "text": "6.75 ± 0.15"
+          },
+          {
+            "kind": "yes",
+            "text": "7.06 ± 0.14"
+          },
+          {
+            "kind": "yes",
+            "text": "6.99 ± 0.12"
+          },
+          {
+            "kind": "yes",
+            "text": "7.23 ± 0.11"
+          },
+          {
+            "kind": "yes",
+            "text": "7.038 ± 0.086"
+          },
+          {
+            "kind": "yes",
+            "text": "6.881 ± 0.092"
+          },
+          {
+            "kind": "yes",
+            "text": "6.925 ± 0.045"
+          }
+        ],
+        "file": [
+          {
+            "kind": "yes",
+            "text": "30.211"
+          },
+          {
+            "kind": "yes",
+            "text": "28.672"
+          },
+          {
+            "kind": "yes",
+            "text": "21.117"
+          },
+          {
+            "kind": "yes",
+            "text": "24.511"
+          },
+          {
+            "kind": "yes",
+            "text": "15.922"
+          },
+          {
+            "kind": "yes",
+            "text": "7.172"
+          },
+          {
+            "kind": "yes",
+            "text": "1.133"
+          }
+        ],
+        "selected": [
+          {
+            "kind": "yes",
+            "text": "23.24"
+          },
+          {
+            "kind": "yes",
+            "text": "18.39"
+          },
+          {
+            "kind": "yes",
+            "text": "11.38"
+          },
+          {
+            "kind": "yes",
+            "text": "8.21"
+          },
+          {
+            "kind": "yes",
+            "text": "2.10"
+          },
+          {
+            "kind": "yes",
+            "text": "0.43"
+          },
+          {
+            "kind": "yes",
+            "text": "0.52"
+          }
+        ],
+        "cpu": [
+          {
+            "kind": "yes",
+            "text": "10.5"
+          },
+          {
+            "kind": "yes",
+            "text": "11.2"
+          },
+          {
+            "kind": "yes",
+            "text": "12.2"
+          },
+          {
+            "kind": "yes",
+            "text": "34.8"
+          },
+          {
+            "kind": "yes",
+            "text": "31.3"
+          },
+          {
+            "kind": "yes",
+            "text": "84.7"
+          },
+          {
+            "kind": "yes",
+            "text": "74.3"
+          }
+        ],
+        "cost": [
+          {
+            "kind": "yes",
+            "text": "20.1"
+          },
+          {
+            "kind": "yes",
+            "text": "17.1"
+          },
+          {
+            "kind": "yes",
+            "text": "11.1"
+          },
+          {
+            "kind": "yes",
+            "text": "32.8"
+          },
+          {
+            "kind": "yes",
+            "text": "19.2"
+          },
+          {
+            "kind": "yes",
+            "text": "40.7"
+          },
+          {
+            "kind": "yes",
+            "text": "24.2"
+          }
+        ]
+      },
+      {
+        "key": "zjj",
+        "label": "Z j j",
+        "unit": "nb",
+        "group": "jet",
+        "events": "16,000",
+        "selection": "j₂ ≥ 20",
+        "fo": "5.701 ± 0.060",
+        "scale": "5.343 to 5.858",
+        "fo_cpu": "14.5",
+        "rate": [
+          {
+            "kind": "yes",
+            "text": "6.22 ± 0.33"
+          },
+          {
+            "kind": "yes",
+            "text": "6.76 ± 0.31"
+          },
+          {
+            "kind": "yes",
+            "text": "6.21 ± 0.22"
+          },
+          {
+            "kind": "yes",
+            "text": "6.32 ± 0.25"
+          },
+          {
+            "kind": "yes",
+            "text": "6.38 ± 0.17"
+          },
+          {
+            "kind": "yes",
+            "text": "5.98 ± 0.14"
+          },
+          {
+            "kind": "yes",
+            "text": "6.28 ± 0.27"
+          }
+        ],
+        "file": [
+          {
+            "kind": "yes",
+            "text": "35.888"
+          },
+          {
+            "kind": "yes",
+            "text": "35.612"
+          },
+          {
+            "kind": "yes",
+            "text": "30.238"
+          },
+          {
+            "kind": "yes",
+            "text": "33.538"
+          },
+          {
+            "kind": "yes",
+            "text": "26.600"
+          },
+          {
+            "kind": "yes",
+            "text": "18.562"
+          },
+          {
+            "kind": "yes",
+            "text": "7.750"
+          }
+        ],
+        "selected": [
+          {
+            "kind": "yes",
+            "text": "28.78"
+          },
+          {
+            "kind": "yes",
+            "text": "23.89"
+          },
+          {
+            "kind": "yes",
+            "text": "16.62"
+          },
+          {
+            "kind": "yes",
+            "text": "18.48"
+          },
+          {
+            "kind": "yes",
+            "text": "7.15"
+          },
+          {
+            "kind": "yes",
+            "text": "4.99"
+          },
+          {
+            "kind": "yes",
+            "text": "4.27"
+          }
+        ],
+        "cpu": [
+          {
+            "kind": "yes",
+            "text": "25.1"
+          },
+          {
+            "kind": "yes",
+            "text": "24.7"
+          },
+          {
+            "kind": "yes",
+            "text": "29.3"
+          },
+          {
+            "kind": "yes",
+            "text": "49.0"
+          },
+          {
+            "kind": "yes",
+            "text": "51.6"
+          },
+          {
+            "kind": "yes",
+            "text": "204"
+          },
+          {
+            "kind": "yes",
+            "text": "203"
+          }
+        ],
+        "cost": [
+          {
+            "kind": "yes",
+            "text": "249"
+          },
+          {
+            "kind": "yes",
+            "text": "188"
+          },
+          {
+            "kind": "yes",
+            "text": "129"
+          },
+          {
+            "kind": "yes",
+            "text": "278"
+          },
+          {
+            "kind": "yes",
+            "text": "142"
+          },
+          {
+            "kind": "yes",
+            "text": "431"
+          },
+          {
+            "kind": "yes",
+            "text": "162"
+          }
+        ]
+      },
+      {
+        "key": "wpjj",
+        "label": "W⁺ j j",
+        "unit": "nb",
+        "group": "jet",
+        "events": "16,000",
+        "selection": "j₂ ≥ 20",
+        "fo": "9.623 ± 0.072",
+        "scale": "9.033 to 9.843",
+        "fo_cpu": "14.0",
+        "rate": [
+          {
+            "kind": "yes",
+            "text": "10.74 ± 0.57"
+          },
+          {
+            "kind": "yes",
+            "text": "10.57 ± 0.53"
+          },
+          {
+            "kind": "yes",
+            "text": "10.26 ± 0.36"
+          },
+          {
+            "kind": "yes",
+            "text": "11.92 ± 0.45"
+          },
+          {
+            "kind": "yes",
+            "text": "11.33 ± 0.31"
+          },
+          {
+            "kind": "yes",
+            "text": "10.07 ± 0.24"
+          },
+          {
+            "kind": "yes",
+            "text": "10.08 ± 0.14"
+          }
+        ],
+        "file": [
+          {
+            "kind": "yes",
+            "text": "35.925"
+          },
+          {
+            "kind": "yes",
+            "text": "35.950"
+          },
+          {
+            "kind": "yes",
+            "text": "30.113"
+          },
+          {
+            "kind": "yes",
+            "text": "34.250"
+          },
+          {
+            "kind": "yes",
+            "text": "26.150"
+          },
+          {
+            "kind": "yes",
+            "text": "18.156"
+          },
+          {
+            "kind": "yes",
+            "text": "8.150"
+          }
+        ],
+        "selected": [
+          {
+            "kind": "yes",
+            "text": "28.43"
+          },
+          {
+            "kind": "yes",
+            "text": "25.48"
+          },
+          {
+            "kind": "yes",
+            "text": "16.78"
+          },
+          {
+            "kind": "yes",
+            "text": "16.42"
+          },
+          {
+            "kind": "yes",
+            "text": "5.92"
+          },
+          {
+            "kind": "yes",
+            "text": "5.08"
+          },
+          {
+            "kind": "yes",
+            "text": "4.92"
+          }
+        ],
+        "cpu": [
+          {
+            "kind": "yes",
+            "text": "7.40"
+          },
+          {
+            "kind": "yes",
+            "text": "7.51"
+          },
+          {
+            "kind": "yes",
+            "text": "8.78"
+          },
+          {
+            "kind": "yes",
+            "text": "20.3"
+          },
+          {
+            "kind": "yes",
+            "text": "20.5"
+          },
+          {
+            "kind": "yes",
+            "text": "83.0"
+          },
+          {
+            "kind": "yes",
+            "text": "76.5"
+          }
+        ],
+        "cost": [
+          {
+            "kind": "yes",
+            "text": "74.1"
+          },
+          {
+            "kind": "yes",
+            "text": "69.2"
+          },
+          {
+            "kind": "yes",
+            "text": "40.4"
+          },
+          {
+            "kind": "yes",
+            "text": "104"
+          },
+          {
+            "kind": "yes",
+            "text": "55.7"
+          },
+          {
+            "kind": "yes",
+            "text": "183"
+          },
+          {
+            "kind": "yes",
+            "text": "63.9"
+          }
+        ]
+      },
+      {
+        "key": "hjj",
+        "label": "H j j",
+        "unit": "pb",
+        "group": "jet",
+        "events": "10,000",
+        "selection": "j₂ ≥ 20",
+        "fo": "9.79 ± 0.21",
+        "scale": "7.82 to 11.45",
+        "fo_cpu": "10.0",
+        "rate": [
+          {
+            "kind": "yes",
+            "text": "11.83 ± 0.80"
+          },
+          {
+            "kind": "yes",
+            "text": "10.85 ± 0.72"
+          },
+          {
+            "kind": "yes",
+            "text": "10.69 ± 0.52"
+          },
+          {
+            "kind": "yes",
+            "text": "11.85 ± 0.63"
+          },
+          {
+            "kind": "yes",
+            "text": "11.91 ± 0.44"
+          },
+          {
+            "kind": "yes",
+            "text": "9.95 ± 0.37"
+          },
+          {
+            "kind": "yes",
+            "text": "10.22 ± 0.23"
+          }
+        ],
+        "file": [
+          {
+            "kind": "yes",
+            "text": "38.930"
+          },
+          {
+            "kind": "yes",
+            "text": "39.440"
+          },
+          {
+            "kind": "yes",
+            "text": "35.410"
+          },
+          {
+            "kind": "yes",
+            "text": "38.610"
+          },
+          {
+            "kind": "yes",
+            "text": "33.000"
+          },
+          {
+            "kind": "yes",
+            "text": "29.690"
+          },
+          {
+            "kind": "yes",
+            "text": "16.350"
+          }
+        ],
+        "selected": [
+          {
+            "kind": "yes",
+            "text": "27.67"
+          },
+          {
+            "kind": "yes",
+            "text": "25.43"
+          },
+          {
+            "kind": "yes",
+            "text": "15.94"
+          },
+          {
+            "kind": "yes",
+            "text": "19.55"
+          },
+          {
+            "kind": "yes",
+            "text": "6.72"
+          },
+          {
+            "kind": "yes",
+            "text": "11.63"
+          },
+          {
+            "kind": "yes",
+            "text": "11.81"
+          }
+        ],
+        "cpu": [
+          {
+            "kind": "yes",
+            "text": "40.6"
+          },
+          {
+            "kind": "yes",
+            "text": "40.4"
+          },
+          {
+            "kind": "yes",
+            "text": "42.5"
+          },
+          {
+            "kind": "yes",
+            "text": "76.7"
+          },
+          {
+            "kind": "yes",
+            "text": "75.4"
+          },
+          {
+            "kind": "yes",
+            "text": "296"
+          },
+          {
+            "kind": "yes",
+            "text": "261"
+          }
+        ],
+        "cost": [
+          {
+            "kind": "yes",
+            "text": "641"
+          },
+          {
+            "kind": "yes",
+            "text": "641"
+          },
+          {
+            "kind": "yes",
+            "text": "333"
+          },
+          {
+            "kind": "yes",
+            "text": "795"
+          },
+          {
+            "kind": "yes",
+            "text": "380"
+          },
+          {
+            "kind": "yes",
+            "text": "1,525"
+          },
+          {
+            "kind": "yes",
+            "text": "476"
+          }
+        ]
+      },
+      {
+        "key": "bbz",
+        "label": "bb̄ Z",
+        "unit": "pb",
+        "group": "inclusive",
+        "events": "10,000",
+        "selection": "inclusive",
+        "fo": "1,186 ± 18",
+        "scale": "1,021 to 1,381",
+        "fo_cpu": "0.359",
+        "rate": [
+          {
+            "kind": "yes",
+            "text": "1,163 ± 31"
+          },
+          {
+            "kind": "yes",
+            "text": "1,182 ± 23"
+          },
+          {
+            "kind": "yes",
+            "text": "1,172 ± 17"
+          },
+          {
+            "kind": "yes",
+            "text": "1,173 ± 16"
+          },
+          {
+            "kind": "yes",
+            "text": "1,176 ± 10"
+          },
+          {
+            "kind": "yes",
+            "text": "1,173.9 ± 7.7"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "file": [
+          {
+            "kind": "yes",
+            "text": "31.900"
+          },
+          {
+            "kind": "yes",
+            "text": "25.700"
+          },
+          {
+            "kind": "yes",
+            "text": "19.290"
+          },
+          {
+            "kind": "yes",
+            "text": "18.330"
+          },
+          {
+            "kind": "yes",
+            "text": "6.440"
+          },
+          {
+            "kind": "yes",
+            "text": "0.740"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "selected": [
+          {
+            "kind": "yes",
+            "text": "31.90"
+          },
+          {
+            "kind": "yes",
+            "text": "25.70"
+          },
+          {
+            "kind": "yes",
+            "text": "19.29"
+          },
+          {
+            "kind": "yes",
+            "text": "18.33"
+          },
+          {
+            "kind": "yes",
+            "text": "6.44"
+          },
+          {
+            "kind": "yes",
+            "text": "0.74"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "cpu": [
+          {
+            "kind": "yes",
+            "text": "6.00"
+          },
+          {
+            "kind": "yes",
+            "text": "5.88"
+          },
+          {
+            "kind": "yes",
+            "text": "6.34"
+          },
+          {
+            "kind": "yes",
+            "text": "16.2"
+          },
+          {
+            "kind": "yes",
+            "text": "16.0"
+          },
+          {
+            "kind": "yes",
+            "text": "43.1"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "cost": [
+          {
+            "kind": "yes",
+            "text": "16.5"
+          },
+          {
+            "kind": "yes",
+            "text": "8.97"
+          },
+          {
+            "kind": "yes",
+            "text": "6.05"
+          },
+          {
+            "kind": "yes",
+            "text": "14.6"
+          },
+          {
+            "kind": "yes",
+            "text": "7.58"
+          },
+          {
+            "kind": "yes",
+            "text": "16.0"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ]
+      },
+      {
+        "key": "wwz",
+        "label": "W⁺ W⁻ Z",
+        "unit": "fb",
+        "group": "inclusive",
+        "events": "12,000",
+        "selection": "inclusive",
+        "fo": "173.75 ± 0.75",
+        "scale": "165.44 to 184.05",
+        "fo_cpu": "0.408",
+        "rate": [
+          {
+            "kind": "yes",
+            "text": "175.9 ± 1.4"
+          },
+          {
+            "kind": "yes",
+            "text": "173.95 ± 0.88"
+          },
+          {
+            "kind": "yes",
+            "text": "174.78 ± 0.62"
+          },
+          {
+            "kind": "yes",
+            "text": "175.15 ± 0.68"
+          },
+          {
+            "kind": "yes",
+            "text": "174.27 ± 0.54"
+          },
+          {
+            "kind": "yes",
+            "text": "174.08 ± 0.49"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "file": [
+          {
+            "kind": "yes",
+            "text": "4.208"
+          },
+          {
+            "kind": "yes",
+            "text": "3.308"
+          },
+          {
+            "kind": "yes",
+            "text": "1.392"
+          },
+          {
+            "kind": "yes",
+            "text": "0.575"
+          },
+          {
+            "kind": "yes",
+            "text": "0.017"
+          },
+          {
+            "kind": "yes",
+            "text": "0.000"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "selected": [
+          {
+            "kind": "yes",
+            "text": "4.21"
+          },
+          {
+            "kind": "yes",
+            "text": "3.31"
+          },
+          {
+            "kind": "yes",
+            "text": "1.39"
+          },
+          {
+            "kind": "yes",
+            "text": "0.57"
+          },
+          {
+            "kind": "yes",
+            "text": "0.02"
+          },
+          {
+            "kind": "yes",
+            "text": "0.00"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "cpu": [
+          {
+            "kind": "yes",
+            "text": "3.58"
+          },
+          {
+            "kind": "yes",
+            "text": "3.81"
+          },
+          {
+            "kind": "yes",
+            "text": "5.20"
+          },
+          {
+            "kind": "yes",
+            "text": "13.9"
+          },
+          {
+            "kind": "yes",
+            "text": "14.2"
+          },
+          {
+            "kind": "yes",
+            "text": "48.6"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "cost": [
+          {
+            "kind": "yes",
+            "text": "1.28"
+          },
+          {
+            "kind": "yes",
+            "text": "1.31"
+          },
+          {
+            "kind": "yes",
+            "text": "1.65"
+          },
+          {
+            "kind": "yes",
+            "text": "4.26"
+          },
+          {
+            "kind": "yes",
+            "text": "4.27"
+          },
+          {
+            "kind": "yes",
+            "text": "14.6"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ]
+      },
+      {
+        "key": "zzz",
+        "label": "Z Z Z",
+        "unit": "fb",
+        "group": "inclusive",
+        "events": "12,000",
+        "selection": "inclusive",
+        "fo": "14.176 ± 0.052",
+        "scale": "13.903 to 14.535",
+        "fo_cpu": "0.427",
+        "rate": [
+          {
+            "kind": "yes",
+            "text": "14.29 ± 0.15"
+          },
+          {
+            "kind": "yes",
+            "text": "14.216 ± 0.098"
+          },
+          {
+            "kind": "yes",
+            "text": "14.188 ± 0.087"
+          },
+          {
+            "kind": "yes",
+            "text": "14.193 ± 0.081"
+          },
+          {
+            "kind": "yes",
+            "text": "14.098 ± 0.063"
+          },
+          {
+            "kind": "yes",
+            "text": "14.200 ± 0.068"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "file": [
+          {
+            "kind": "yes",
+            "text": "6.008"
+          },
+          {
+            "kind": "yes",
+            "text": "4.483"
+          },
+          {
+            "kind": "yes",
+            "text": "1.658"
+          },
+          {
+            "kind": "yes",
+            "text": "0.617"
+          },
+          {
+            "kind": "yes",
+            "text": "0.025"
+          },
+          {
+            "kind": "yes",
+            "text": "0.000"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "selected": [
+          {
+            "kind": "yes",
+            "text": "6.01"
+          },
+          {
+            "kind": "yes",
+            "text": "4.48"
+          },
+          {
+            "kind": "yes",
+            "text": "1.66"
+          },
+          {
+            "kind": "yes",
+            "text": "0.62"
+          },
+          {
+            "kind": "yes",
+            "text": "0.03"
+          },
+          {
+            "kind": "yes",
+            "text": "0.00"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "cpu": [
+          {
+            "kind": "yes",
+            "text": "1.72"
+          },
+          {
+            "kind": "yes",
+            "text": "1.69"
+          },
+          {
+            "kind": "yes",
+            "text": "1.97"
+          },
+          {
+            "kind": "yes",
+            "text": "4.99"
+          },
+          {
+            "kind": "yes",
+            "text": "4.54"
+          },
+          {
+            "kind": "yes",
+            "text": "15.9"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "cost": [
+          {
+            "kind": "yes",
+            "text": "0.666"
+          },
+          {
+            "kind": "yes",
+            "text": "0.611"
+          },
+          {
+            "kind": "yes",
+            "text": "0.632"
+          },
+          {
+            "kind": "yes",
+            "text": "1.54"
+          },
+          {
+            "kind": "yes",
+            "text": "1.36"
+          },
+          {
+            "kind": "yes",
+            "text": "4.77"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ]
+      },
+      {
+        "key": "ttz",
+        "label": "tt̄ Z",
+        "unit": "fb",
+        "group": "inclusive",
+        "events": "10,000",
+        "selection": "inclusive",
+        "fo": "746.7 ± 2.8",
+        "scale": "656.2 to 827.4",
+        "fo_cpu": "0.327",
+        "rate": [
+          {
+            "kind": "yes",
+            "text": "759 ± 11"
+          },
+          {
+            "kind": "yes",
+            "text": "756.5 ± 7.4"
+          },
+          {
+            "kind": "yes",
+            "text": "755.6 ± 6.1"
+          },
+          {
+            "kind": "yes",
+            "text": "751.3 ± 3.4"
+          },
+          {
+            "kind": "yes",
+            "text": "749.4 ± 1.7"
+          },
+          {
+            "kind": "yes",
+            "text": "748.7 ± 1.5"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "file": [
+          {
+            "kind": "yes",
+            "text": "21.080"
+          },
+          {
+            "kind": "yes",
+            "text": "13.050"
+          },
+          {
+            "kind": "yes",
+            "text": "10.470"
+          },
+          {
+            "kind": "yes",
+            "text": "1.650"
+          },
+          {
+            "kind": "yes",
+            "text": "0.030"
+          },
+          {
+            "kind": "yes",
+            "text": "0.000"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "selected": [
+          {
+            "kind": "yes",
+            "text": "21.08"
+          },
+          {
+            "kind": "yes",
+            "text": "13.05"
+          },
+          {
+            "kind": "yes",
+            "text": "10.47"
+          },
+          {
+            "kind": "yes",
+            "text": "1.65"
+          },
+          {
+            "kind": "yes",
+            "text": "0.03"
+          },
+          {
+            "kind": "yes",
+            "text": "0.00"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "cpu": [
+          {
+            "kind": "yes",
+            "text": "4.25"
+          },
+          {
+            "kind": "yes",
+            "text": "4.33"
+          },
+          {
+            "kind": "yes",
+            "text": "4.78"
+          },
+          {
+            "kind": "yes",
+            "text": "12.9"
+          },
+          {
+            "kind": "yes",
+            "text": "13.3"
+          },
+          {
+            "kind": "yes",
+            "text": "37.4"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "cost": [
+          {
+            "kind": "yes",
+            "text": "4.58"
+          },
+          {
+            "kind": "yes",
+            "text": "2.86"
+          },
+          {
+            "kind": "yes",
+            "text": "2.75"
+          },
+          {
+            "kind": "yes",
+            "text": "4.95"
+          },
+          {
+            "kind": "yes",
+            "text": "4.80"
+          },
+          {
+            "kind": "yes",
+            "text": "13.4"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ]
+      },
+      {
+        "key": "wwbb",
+        "label": "W⁺ W⁻ bb̄",
+        "unit": "pb",
+        "group": "frozen",
+        "events": "7,000",
+        "selection": "inclusive",
+        "fo": "583 ± 40",
+        "scale": "537 to 611",
+        "fo_cpu": "13.3",
+        "rate": [
+          {
+            "kind": "yes",
+            "text": "429 ± 30"
+          },
+          {
+            "kind": "yes",
+            "text": "438 ± 27"
+          },
+          {
+            "kind": "yes",
+            "text": "479 ± 21"
+          },
+          {
+            "kind": "yes",
+            "text": "437 ± 22"
+          },
+          {
+            "kind": "yes",
+            "text": "521 ± 45"
+          },
+          {
+            "kind": "yes",
+            "text": "561 ± 12"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "file": [
+          {
+            "kind": "yes",
+            "text": "41.257"
+          },
+          {
+            "kind": "yes",
+            "text": "39.471"
+          },
+          {
+            "kind": "yes",
+            "text": "33.800"
+          },
+          {
+            "kind": "yes",
+            "text": "37.200"
+          },
+          {
+            "kind": "yes",
+            "text": "30.971"
+          },
+          {
+            "kind": "yes",
+            "text": "19.657"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "selected": [
+          {
+            "kind": "yes",
+            "text": "41.26"
+          },
+          {
+            "kind": "yes",
+            "text": "39.47"
+          },
+          {
+            "kind": "yes",
+            "text": "33.80"
+          },
+          {
+            "kind": "yes",
+            "text": "37.20"
+          },
+          {
+            "kind": "yes",
+            "text": "30.97"
+          },
+          {
+            "kind": "yes",
+            "text": "19.66"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "cpu": [
+          {
+            "kind": "yes",
+            "text": "98.4"
+          },
+          {
+            "kind": "yes",
+            "text": "110"
+          },
+          {
+            "kind": "yes",
+            "text": "117"
+          },
+          {
+            "kind": "yes",
+            "text": "190"
+          },
+          {
+            "kind": "yes",
+            "text": "211"
+          },
+          {
+            "kind": "yes",
+            "text": "334"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ],
+        "cost": [
+          {
+            "kind": "yes",
+            "text": "1,655"
+          },
+          {
+            "kind": "yes",
+            "text": "1,279"
+          },
+          {
+            "kind": "yes",
+            "text": "574"
+          },
+          {
+            "kind": "yes",
+            "text": "1,490"
+          },
+          {
+            "kind": "yes",
+            "text": "748"
+          },
+          {
+            "kind": "yes",
+            "text": "466"
+          },
+          {
+            "kind": "shared",
+            "text": "= Δr best"
+          }
+        ]
+      },
+      {
+        "key": "jj",
+        "label": "jj",
+        "unit": "μb",
+        "group": "dijet",
+        "events": "60,000",
+        "selection": "> 100, > 75",
+        "fo": "1.8077 ± 0.0095",
+        "scale": "1.5973 to 2.0197",
+        "fo_cpu": "1.38",
+        "rate": [
+          {
+            "kind": "yes",
+            "text": "1.39 ± 0.11"
+          },
+          {
+            "kind": "yes",
+            "text": "1.365 ± 0.081"
+          },
+          {
+            "kind": "yes",
+            "text": "1.400 ± 0.060"
+          },
+          {
+            "kind": "pending",
+            "text": "pending"
+          },
+          {
+            "kind": "pending",
+            "text": "pending"
+          },
+          {
+            "kind": "pending",
+            "text": "pending"
+          },
+          {
+            "kind": "pending",
+            "text": "pending"
+          }
+        ],
+        "file": [
+          {
+            "kind": "yes",
+            "text": "49.682"
+          },
+          {
+            "kind": "yes",
+            "text": "49.615"
+          },
+          {
+            "kind": "yes",
+            "text": "50.343"
+          },
+          {
+            "kind": "pending",
+            "text": "pending"
+          },
+          {
+            "kind": "pending",
+            "text": "pending"
+          },
+          {
+            "kind": "pending",
+            "text": "pending"
+          },
+          {
+            "kind": "pending",
+            "text": "pending"
+          }
+        ],
+        "selected": [
+          {
+            "kind": "yes",
+            "text": "32.98"
+          },
+          {
+            "kind": "yes",
+            "text": "25.35"
+          },
+          {
+            "kind": "yes",
+            "text": "17.16"
+          },
+          {
+            "kind": "pending",
+            "text": "pending"
+          },
+          {
+            "kind": "pending",
+            "text": "pending"
+          },
+          {
+            "kind": "pending",
+            "text": "pending"
+          },
+          {
+            "kind": "pending",
+            "text": "pending"
+          }
+        ],
+        "cpu": [
+          {
+            "kind": "yes",
+            "text": "8.53"
+          },
+          {
+            "kind": "yes",
+            "text": "16.9"
+          },
+          {
+            "kind": "yes",
+            "text": "19.8"
+          },
+          {
+            "kind": "pending",
+            "text": "pending"
+          },
+          {
+            "kind": "pending",
+            "text": "pending"
+          },
+          {
+            "kind": "pending",
+            "text": "pending"
+          },
+          {
+            "kind": "pending",
+            "text": "pending"
+          }
+        ],
+        "cost": [
+          {
+            "kind": "yes",
+            "text": "203"
+          },
+          {
+            "kind": "yes",
+            "text": "216"
+          },
+          {
+            "kind": "yes",
+            "text": "132"
+          },
+          {
+            "kind": "pending",
+            "text": "pending"
+          },
+          {
+            "kind": "pending",
+            "text": "pending"
+          },
+          {
+            "kind": "pending",
+            "text": "pending"
+          },
+          {
+            "kind": "pending",
+            "text": "pending"
+          }
+        ]
+      }
+    ],
+    "matched": 138,
+    "expected": 142,
+    "aliases": 12,
+    "fixed_order": 22,
+    "events": "10,991,000",
+    "dijet": {
+      "rates": [
+        [
+          "MC@NLO",
+          "40",
+          "1.39 ± 0.11",
+          "430 / 1,304",
+          "32.98 [31.65, 34.33]",
+          "42.70"
+        ],
+        [
+          "Δ",
+          "40",
+          "1.365 ± 0.081",
+          "293 / 1,156",
+          "25.35 [24.05, 26.69]",
+          "31.32"
+        ],
+        [
+          "Δ folded",
+          "40",
+          "1.400 ± 0.060",
+          "215 / 1,253",
+          "17.16 [16.08, 18.29]",
+          "44.71"
+        ],
+        [
+          "Δr",
+          "40",
+          "pending",
+          "pending",
+          "pending",
+          "pending"
+        ],
+        [
+          "Δr folded",
+          "40",
+          "pending",
+          "pending",
+          "pending",
+          "pending"
+        ],
+        [
+          "Δr best",
+          "40",
+          "pending",
+          "pending",
+          "pending",
+          "pending"
+        ],
+        [
+          "Δρ",
+          "40 → 50",
+          "pending",
+          "pending",
+          "pending",
+          "pending"
+        ]
       ],
-      [
-        "Δ folded",
-        "20",
-        "108.400 ± 0.417",
-        "6.685 ± 0.105",
-        "63,415"
+      "windows": [
+        [
+          "Fixed order",
+          "1.485 ± 0.011",
+          "0.3229 ± 0.0099",
+          "1.8077 ± 0.0095"
+        ],
+        [
+          "Scale range",
+          "1.075 to 2.098",
+          "−0.079 to 0.523",
+          "1.597 to 2.020"
+        ],
+        [
+          "MC@NLO",
+          "0.691 ± 0.078",
+          "0.697 ± 0.081",
+          "1.39 ± 0.11"
+        ],
+        [
+          "Δ",
+          "0.611 ± 0.057",
+          "0.754 ± 0.058",
+          "1.365 ± 0.081"
+        ],
+        [
+          "Δ folded",
+          "0.597 ± 0.041",
+          "0.803 ± 0.044",
+          "1.400 ± 0.060"
+        ],
+        [
+          "Δr",
+          "pending",
+          "pending",
+          "pending"
+        ],
+        [
+          "Δr folded",
+          "pending",
+          "pending",
+          "pending"
+        ],
+        [
+          "Δr best",
+          "pending",
+          "pending",
+          "pending"
+        ],
+        [
+          "Δρ",
+          "pending",
+          "pending",
+          "pending"
+        ]
       ],
-      [
+      "pending": [
+        "Δr",
+        "Δr folded",
         "Δr best",
-        "20",
-        "108.049 ± 0.261",
-        "0.297 ± 0.022",
-        "97,020"
+        "Δρ"
+      ],
+      "ready": 3,
+      "relative": "4–8",
+      "events": "60,000",
+      "born": "1.1595 ± 0.0022",
+      "control": [
+        "1.400 ± 0.060",
+        "1.43 ± 0.17"
+      ],
+      "fo_control": [
+        "1.8077 ± 0.0095",
+        "1.815 ± 0.020"
+      ],
+      "seed": [
+        "50.34",
+        "49.64"
+      ]
+    },
+    "pending": 4,
+    "w": {
+      "rows": [
+        [
+          "MC@NLO",
+          "20",
+          "107.20 ± 0.78",
+          "16.09 ± 0.23",
+          "13.77 ± 0.12",
+          "12.98",
+          "16,494"
+        ],
+        [
+          "Δ folded",
+          "20",
+          "107.72 ± 0.51",
+          "6.82 ± 0.16",
+          "5.564 ± 0.084",
+          "11.87",
+          "32,658"
+        ],
+        [
+          "Δr best",
+          "20",
+          "109.05 ± 0.33",
+          "0.240 ± 0.032",
+          "0.097 ± 0.010",
+          "90.84",
+          "49,055"
+        ],
+        [
+          "Δρ",
+          "20",
+          "109.45 ± 0.29",
+          "0.195 ± 0.020",
+          "0.109 ± 0.011",
+          "91.05",
+          "57,515"
+        ],
+        [
+          "MC@NLO",
+          "30",
+          "106.17 ± 0.63",
+          "13.20 ± 0.19",
+          "12.02 ± 0.13",
+          "11.98",
+          "22,502"
+        ],
+        [
+          "Δ folded",
+          "30",
+          "107.03 ± 0.43",
+          "4.41 ± 0.12",
+          "3.995 ± 0.075",
+          "9.95",
+          "40,208"
+        ],
+        [
+          "Δr best",
+          "30",
+          "108.31 ± 0.29",
+          "0.069 ± 0.016",
+          "0.0303 ± 0.0055",
+          "90.76",
+          "51,653"
+        ],
+        [
+          "Δρ",
+          "30",
+          "108.53 ± 0.26",
+          "0.0322 ± 0.0081",
+          "0.0197 ± 0.0046",
+          "90.85",
+          "56,366"
+        ],
+        [
+          "MC@NLO",
+          "45",
+          "104.85 ± 0.53",
+          "11.25 ± 0.16",
+          "10.76 ± 0.13",
+          "11.21",
+          "27,664"
+        ],
+        [
+          "Δ folded",
+          "45",
+          "105.80 ± 0.38",
+          "3.128 ± 0.095",
+          "3.036 ± 0.069",
+          "8.69",
+          "44,029"
+        ],
+        [
+          "Δr best",
+          "45",
+          "106.50 ± 0.24",
+          "0.0200 ± 0.0087",
+          "0.0118 ± 0.0037",
+          "90.38",
+          "52,037"
+        ],
+        [
+          "Δρ",
+          "45",
+          "106.63 ± 0.23",
+          "0.0136 ± 0.0060",
+          "0.0081 ± 0.0035",
+          "90.42",
+          "54,126"
+        ]
+      ],
+      "parts": [
+        [
+          "MC@NLO",
+          "87.74 ± 0.38",
+          "13.21 ± 0.18",
+          "5.21 ± 0.47"
+        ],
+        [
+          "Δ folded",
+          "88.94 ± 0.30",
+          "13.26 ± 0.13",
+          "4.83 ± 0.29"
+        ],
+        [
+          "Δr best",
+          "89.09 ± 0.21",
+          "13.475 ± 0.092",
+          "5.74 ± 0.17"
+        ],
+        [
+          "Δρ",
+          "89.09 ± 0.21",
+          "13.643 ± 0.094",
+          "5.80 ± 0.12"
+        ]
+      ],
+      "contrasts": [
+        [
+          "Δ folded − MC@NLO",
+          "+0.87 ± 0.76",
+          "1.0082 ± 0.0072",
+          "independent"
+        ],
+        [
+          "Δr best − MC@NLO",
+          "+2.14 ± 0.69",
+          "1.0202 ± 0.0066",
+          "independent"
+        ],
+        [
+          "Δρ − MC@NLO",
+          "+2.37 ± 0.68",
+          "1.0223 ± 0.0065",
+          "independent"
+        ],
+        [
+          "Δr best − Δ folded",
+          "+1.28 ± 0.52",
+          "1.0119 ± 0.0049",
+          "independent"
+        ],
+        [
+          "Δρ − Δ folded",
+          "+1.50 ± 0.50",
+          "1.0140 ± 0.0048",
+          "independent"
+        ],
+        [
+          "Δρ − Δr best",
+          "+0.22 ± 0.25",
+          "1.0021 ± 0.0023",
+          "shared"
+        ]
+      ],
+      "cpu": [
+        [
+          "MC@NLO",
+          "7.52",
+          "0.550",
+          "1.89",
+          "0.158",
+          "10.1"
+        ],
+        [
+          "Δ folded",
+          "7.53",
+          "3.26",
+          "6.24",
+          "0.267",
+          "17.3"
+        ],
+        [
+          "Δr best",
+          "7.06",
+          "55.0",
+          "24.4",
+          "0.274",
+          "86.7"
+        ],
+        [
+          "Δρ",
+          "9.43",
+          "63.9",
+          "34.3",
+          "0.290",
+          "108"
+        ]
+      ],
+      "events": [
+        [
+          "MC@NLO",
+          "50,000",
+          "50,000",
+          "4,000"
+        ],
+        [
+          "Δ folded",
+          "50,000",
+          "50,000",
+          "4,000"
+        ],
+        [
+          "Δr best",
+          "50,000",
+          "50,000",
+          "4,000"
+        ],
+        [
+          "Δρ",
+          "50,000",
+          "50,000",
+          "8,000"
+        ]
+      ],
+      "labels": [
+        "0 jets",
+        "1 jet",
+        "2 jets"
+      ],
+      "pending": []
+    },
+    "top": {
+      "rows": [
+        [
+          "MC@NLO",
+          "20",
+          "733 ± 13",
+          "28.46 ± 0.36",
+          "22.66 ± 0.26",
+          "25.83",
+          "2,994"
+        ],
+        [
+          "Δ folded",
+          "20",
+          "694.9 ± 7.2",
+          "17.41 ± 0.30",
+          "13.89 ± 0.22",
+          "22.44",
+          "7,444"
+        ],
+        [
+          "Δr best",
+          "20",
+          "685.5 ± 3.0",
+          "0.990 ± 0.071",
+          "0.680 ± 0.049",
+          "99.51",
+          "18,770"
+        ],
+        [
+          "Δρ",
+          "20",
+          "700.0 ± 4.6",
+          "1.078 ± 0.075",
+          "0.736 ± 0.051",
+          "99.52",
+          "18,651"
+        ],
+        [
+          "MC@NLO",
+          "30",
+          "734 ± 12",
+          "26.83 ± 0.35",
+          "20.60 ± 0.22",
+          "23.90",
+          "3,591"
+        ],
+        [
+          "Δ folded",
+          "30",
+          "692.3 ± 6.7",
+          "15.91 ± 0.28",
+          "12.38 ± 0.19",
+          "18.74",
+          "8,760"
+        ],
+        [
+          "Δr best",
+          "30",
+          "702.0 ± 3.2",
+          "0.468 ± 0.046",
+          "0.271 ± 0.027",
+          "99.60",
+          "21,447"
+        ],
+        [
+          "Δρ",
+          "30",
+          "716.9 ± 4.5",
+          "0.521 ± 0.050",
+          "0.299 ± 0.029",
+          "99.61",
+          "21,303"
+        ],
+        [
+          "MC@NLO",
+          "45",
+          "737 ± 11",
+          "25.18 ± 0.33",
+          "19.97 ± 0.20",
+          "23.32",
+          "4,580"
+        ],
+        [
+          "Δ folded",
+          "45",
+          "696.1 ± 6.1",
+          "14.52 ± 0.26",
+          "11.74 ± 0.17",
+          "16.40",
+          "10,926"
+        ],
+        [
+          "Δr best",
+          "45",
+          "712.8 ± 3.3",
+          "0.179 ± 0.028",
+          "0.087 ± 0.014",
+          "99.68",
+          "25,091"
+        ],
+        [
+          "Δρ",
+          "45",
+          "723.9 ± 4.1",
+          "0.135 ± 0.023",
+          "0.065 ± 0.011",
+          "99.67",
+          "24,903"
+        ]
+      ],
+      "parts": [
+        [
+          "MC@NLO",
+          "253.1 ± 2.0",
+          "481 ± 12"
+        ],
+        [
+          "Δ folded",
+          "229.8 ± 1.4",
+          "462.5 ± 6.6"
+        ],
+        [
+          "Δr best",
+          "232.4 ± 1.5",
+          "469.7 ± 2.9"
+        ],
+        [
+          "Δρ",
+          "232.4 ± 1.5",
+          "484.5 ± 4.2"
+        ]
+      ],
+      "contrasts": [
+        [
+          "Δ folded − MC@NLO",
+          "−42 ± 14",
+          "0.943 ± 0.018",
+          "independent"
+        ],
+        [
+          "Δr best − MC@NLO",
+          "−32 ± 12",
+          "0.956 ± 0.016",
+          "independent"
+        ],
+        [
+          "Δρ − MC@NLO",
+          "−17 ± 13",
+          "0.977 ± 0.017",
+          "independent"
+        ],
+        [
+          "Δr best − Δ folded",
+          "+9.7 ± 7.4",
+          "1.014 ± 0.011",
+          "independent"
+        ],
+        [
+          "Δρ − Δ folded",
+          "+24.6 ± 8.1",
+          "1.036 ± 0.012",
+          "independent"
+        ],
+        [
+          "Δρ − Δr best",
+          "+14.9 ± 5.1",
+          "1.0212 ± 0.0073",
+          "shared"
+        ]
+      ],
+      "cpu": [
+        [
+          "MC@NLO",
+          "1.43",
+          "0.440",
+          "0.603",
+          "0.269",
+          "2.74"
+        ],
+        [
+          "Δ folded",
+          "1.51",
+          "7.81",
+          "8.57",
+          "0.310",
+          "18.2"
+        ],
+        [
+          "Δr best",
+          "1.44",
+          "80.1",
+          "68.4",
+          "0.425",
+          "150"
+        ],
+        [
+          "Δρ",
+          "1.28",
+          "86.8",
+          "74.3",
+          "0.430",
+          "163"
+        ]
+      ],
+      "events": [
+        [
+          "MC@NLO",
+          "50,000",
+          "16,000"
+        ],
+        [
+          "Δ folded",
+          "50,000",
+          "16,000"
+        ],
+        [
+          "Δr best",
+          "50,000",
+          "16,000"
+        ],
+        [
+          "Δρ",
+          "50,000",
+          "16,000"
+        ]
+      ],
+      "labels": [
+        "0 jets",
+        "1 jet"
+      ],
+      "pending": [],
+      "manifest": "a82874837e8dcac00996ce9c7cffa318b4dbe383afc20ddf38e7ace21d49b254"
+    },
+    "recoil": [
+      [
+        "W⁺",
+        "+19.1 ± 1.4",
+        "+21.0 ± 1.2",
+        "−0.19 ± 0.47"
       ],
       [
-        "Δρ",
-        "20",
-        "108.981 ± 0.261",
-        "0.297 ± 0.022",
-        "96,791"
+        "Z",
+        "+18.8 ± 1.5",
+        "+18.3 ± 1.3",
+        "−0.82 ± 0.50"
       ],
       [
-        "MC@NLO",
-        "30",
-        "106.493 ± 0.487",
-        "13.422 ± 0.137",
-        "42,978"
-      ],
-      [
-        "Δ folded",
-        "30",
-        "107.542 ± 0.377",
-        "4.512 ± 0.086",
-        "74,787"
-      ],
-      [
-        "Δr best",
-        "30",
-        "108.019 ± 0.240",
-        "0.089 ± 0.012",
-        "100,578"
-      ],
-      [
-        "Δρ",
-        "30",
-        "108.348 ± 0.241",
-        "0.116 ± 0.014",
-        "100,163"
-      ],
-      [
-        "MC@NLO",
-        "45",
-        "107.541 ± 0.437",
-        "11.545 ± 0.120",
-        "52,327"
-      ],
-      [
-        "Δ folded",
-        "45",
-        "107.747 ± 0.354",
-        "3.268 ± 0.070",
-        "83,765"
-      ],
-      [
-        "Δr best",
-        "45",
-        "107.159 ± 0.222",
-        "0.028 ± 0.007",
-        "101,913"
-      ],
-      [
-        "Δρ",
-        "45",
-        "107.229 ± 0.223",
-        "0.038 ± 0.008",
-        "101,636"
+        "H",
+        "−30.0 ± 2.9",
+        "−22.3 ± 3.0",
+        "+3.6 ± 3.0"
       ]
     ],
-    "receipts": {
-      "mc": "a98e9f604f93c71ec3b744c41cc58ad08cdc09c40c565ba1d5caac18a6dbbb7d",
-      "phase_space": "a8f622cee4a7fef615d00cc965d36ae25daf0ea6f01d9b14958942010d97f6e3",
-      "rho": "13472a1772dccce5b742a37bfa0eb722b59c8434fda6695b1bfbb94b029c60a6"
-    },
-    "ordinary": true,
-    "joint": true
+    "method_names": [
+      "MC@NLO",
+      "Δ",
+      "Δ folded",
+      "Δr",
+      "Δr folded",
+      "Δr best",
+      "Δρ"
+    ]
   },
+  "fo_notes": [
+    [
+      "H",
+      "Inclusive H contains 21 of the 31 ordered Hj tree channels. The ten finite q q̄ → H g crossings are omitted. The fixed-order and matched calculations share this omission. The Higgs calculation uses the gluon-fusion heavy-top effective theory. Electroweak vector-boson fusion is excluded. Independent tree integration estimates the omitted contribution at 0.01544058 ± 0.00000019 pb, or 0.0482% of the native fixed-order rate. The estimate is separate from the displayed predictions and its relative size can vary by bin."
+    ],
+    [
+      "W⁺ j",
+      "W⁺j contains 102 of the 114 ordered W⁺jj tree channels. Twelve finite crossings are omitted. The fixed-order and matched calculations share this omission. Independent tree integration estimates the omitted contribution at 1.6918 ± 0.0006 pb, or 0.0062% of the native fixed-order rate. The estimate is separate from the displayed predictions and its relative size can vary by bin."
+    ],
+    [
+      "Z Z",
+      "Both Z bosons tie in transverse momentum throughout the Born phase space. A rapidity assigned by their pT rank has no unique soft limit."
+    ],
+    [
+      "H j, H j j",
+      "The Higgs calculation uses the gluon-fusion heavy-top effective theory. Electroweak vector-boson fusion is excluded."
+    ],
+    [
+      "bb̄",
+      "The two untagged bottom jets tie in transverse momentum at Born level. Rapidity by pT rank has no unique soft limit."
+    ],
+    [
+      "jj",
+      "The two Born jets have equal transverse momenta. An arbitrarily soft emission can exchange the leading and second labels, so the individual rapidities are not infrared-safe fixed-order bins. Symmetric |Δy|, χ and the boost remain available."
+    ],
+    [
+      "W⁺ j j",
+      "W⁺jj uses two independent blocks. Each block includes 33 channel groups. Four groups have eight independent integrations each, with a fresh grid each time. The other 29 have one each. We average within each group, sum the groups and average the two blocks. This gives a coefficient of 1/16 per repeated contribution and 1/2 for each other contribution. Covariances use squared coefficients. All 122 integrations enter the result."
+    ],
+    [
+      "W⁺ W⁻ bb̄",
+      "The four-flavour W⁺W⁻bb̄ calculation uses massive bottom quarks and the complex-mass scheme."
+    ]
+  ],
   "fo_state": "fo-guarded-1",
   "fo_rows": [
     [
@@ -1528,8 +5669,8 @@
     }
   },
   "manifest": "53be606bc57ce61c6a83ffe225d90f90f11ec9fa11882a50760723d64457bae6",
-  "updated": "22 Dec 2026, 01:25 UTC",
-  "pdf_sha256": "f2a29a6c97a733ee079d66869b4fd96d3c7d24cc5366e81cb546c34024117126",
+  "updated": "22 Dec 2026, 07:08 UTC",
+  "pdf_sha256": "d40073a92ec0e82bfa1127ab16860e3cb0f643f81693dabb74c290a1feda9501",
   "fo_count": 21,
   "jets": 63,
   "ready": [
@@ -1634,56 +5775,56 @@
           "5",
           "27,621 ± 309",
           "28.775",
-          "21.864",
-          "0.381"
+          "5,671 / 25,938",
+          "21.86 [21.61, 22.12]"
         ],
         [
           "Δ",
           "5",
           "28,371 ± 299",
           "28.921",
-          "17.888",
-          "0.350"
+          "4,128 / 23,077",
+          "17.89 [17.63, 18.14]"
         ],
         [
           "Δ folded",
           "5",
           "28,003 ± 218",
           "19.734",
-          "9.785",
-          "0.340"
+          "2,572 / 26,286",
+          "9.78 [9.60, 9.97]"
         ],
         [
           "Δr",
           "5",
           "28,823 ± 238",
           "23.847",
-          "8.958",
-          "2.524"
+          "2,035 / 22,717",
+          "8.96 [8.77, 9.15]"
         ],
         [
           "Δr folded",
           "5",
           "28,533 ± 184",
           "13.743",
-          "1.425",
-          "1.144"
+          "379 / 26,599",
+          "1.42 [1.35, 1.50]"
         ],
         [
           "Δr best",
           "5",
           "28,074 ± 164",
           "6.146",
-          "0.230",
-          "3.138"
+          "71 / 30,921",
+          "0.23 [0.20, 0.26]"
         ],
         [
           "Δρ",
           "5 → 10",
           "27,953 ± 107",
           "0.507",
-          "0.210",
-          "1.359"
+          "107 / 50,891",
+          "0.21 [0.19, 0.23]"
         ]
       ],
       "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
@@ -1742,56 +5883,56 @@
           "5",
           "16,321 ± 244",
           "29.360",
-          "21.803",
-          "1.131"
+          "2,931 / 13,443",
+          "21.80 [21.45, 22.17]"
         ],
         [
           "Δ",
           "5",
           "16,424 ± 232",
           "29.522",
-          "18.703",
-          "0.819"
+          "2,281 / 12,196",
+          "18.70 [18.35, 19.06]"
         ],
         [
           "Δ folded",
           "5",
           "16,461 ± 166",
           "20.068",
-          "9.815",
-          "0.603"
+          "1,349 / 13,744",
+          "9.82 [9.56, 10.08]"
         ],
         [
           "Δr",
           "5",
           "16,541 ± 182",
           "23.970",
-          "9.411",
-          "3.395"
+          "1,106 / 11,752",
+          "9.41 [9.14, 9.69]"
         ],
         [
           "Δr folded",
           "5",
           "16,630 ± 137",
           "13.986",
-          "1.615",
-          "1.687"
+          "225 / 13,936",
+          "1.61 [1.51, 1.73]"
         ],
         [
           "Δr best",
           "5",
           "16,517 ± 113",
           "6.272",
-          "0.275",
-          "5.756"
+          "45 / 16,340",
+          "0.28 [0.23, 0.32]"
         ],
         [
           "Δρ",
           "5 → 10",
           "16,380 ± 75",
           "0.604",
-          "0.256",
-          "2.277"
+          "67 / 26,177",
+          "0.26 [0.22, 0.29]"
         ]
       ],
       "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
@@ -1850,56 +5991,56 @@
           "5",
           "21.82 ± 0.44",
           "36.854",
-          "25.309",
-          "7.377"
+          "2,498 / 9,870",
+          "25.31 [24.87, 25.75]"
         ],
         [
           "Δ",
           "5",
           "21.58 ± 0.41",
           "36.217",
-          "21.962",
-          "4.250"
+          "1,914 / 8,715",
+          "21.96 [21.52, 22.41]"
         ],
         [
           "Δ folded",
           "5",
           "21.59 ± 0.27",
           "28.297",
-          "10.889",
-          "2.099"
+          "1,079 / 9,909",
+          "10.89 [10.58, 11.21]"
         ],
         [
           "Δr",
           "5",
           "21.72 ± 0.35",
           "34.874",
-          "16.234",
-          "28.899"
+          "1,346 / 8,291",
+          "16.23 [15.83, 16.65]"
         ],
         [
           "Δr folded",
           "5",
           "21.95 ± 0.24",
           "26.540",
-          "4.371",
-          "7.196"
+          "416 / 9,517",
+          "4.37 [4.16, 4.59]"
         ],
         [
           "Δr best",
           "5",
           "21.16 ± 0.20",
           "18.323",
-          "2.446",
-          "20.456"
+          "288 / 11,776",
+          "2.45 [2.30, 2.60]"
         ],
         [
           "Δρ",
           "5 → 10",
           "21.29 ± 0.15",
           "7.394",
-          "2.551",
-          "5.554"
+          "507 / 19,875",
+          "2.55 [2.44, 2.67]"
         ]
       ],
       "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
@@ -1930,56 +6071,56 @@
           "5",
           "599 ± 22",
           "41.192",
-          "28.831",
-          "83.247"
+          "1,142 / 3,961",
+          "28.83 [28.10, 29.57]"
         ],
         [
           "Δ",
           "5",
           "583 ± 20",
           "40.592",
-          "26.257",
-          "84.097"
+          "956 / 3,641",
+          "26.26 [25.52, 27.01]"
         ],
         [
           "Δ folded",
           "5",
           "610 ± 13",
           "36.217",
-          "13.824",
-          "33.031"
+          "518 / 3,747",
+          "13.82 [13.26, 14.41]"
         ],
         [
           "Δr",
           "5",
           "599 ± 17",
           "39.300",
-          "19.719",
-          "108.215"
+          "646 / 3,276",
+          "19.72 [19.02, 20.44]"
         ],
         [
           "Δr folded",
           "5",
           "628 ± 13",
           "35.400",
-          "7.111",
-          "50.465"
+          "241 / 3,389",
+          "7.11 [6.67, 7.58]"
         ],
         [
           "Δr best",
           "5",
           "548.4 ± 9.0",
           "29.958",
-          "7.331",
-          "150.765"
+          "312 / 4,256",
+          "7.33 [6.93, 7.75]"
         ],
         [
           "Δρ",
           "5 → 10",
           "540.8 ± 5.6",
           "15.392",
-          "6.645",
-          "61.756"
+          "490 / 7,374",
+          "6.64 [6.35, 6.95]"
         ]
       ],
       "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
@@ -2010,56 +6151,56 @@
           "5",
           "54.0 ± 1.1",
           "27.600",
-          "21.586",
-          "18.866"
+          "1,519 / 7,037",
+          "21.59 [21.09, 22.09]"
         ],
         [
           "Δ",
           "5",
           "54.78 ± 0.98",
           "26.789",
-          "16.633",
-          "14.254"
+          "1,057 / 6,355",
+          "16.63 [16.16, 17.11]"
         ],
         [
           "Δ folded",
           "5",
           "53.74 ± 0.73",
           "18.811",
-          "10.120",
-          "9.841"
+          "717 / 7,085",
+          "10.12 [9.76, 10.49]"
         ],
         [
           "Δr",
           "5",
           "54.93 ± 0.81",
           "22.228",
-          "6.982",
-          "27.594"
+          "413 / 5,915",
+          "6.98 [6.65, 7.33]"
         ],
         [
           "Δr folded",
           "5",
           "53.37 ± 0.57",
           "12.767",
-          "1.750",
-          "19.262"
+          "122 / 6,973",
+          "1.75 [1.59, 1.92]"
         ],
         [
           "Δr best",
           "5",
           "52.80 ± 0.46",
           "5.339",
-          "0.486",
-          "47.698"
+          "40 / 8,233",
+          "0.49 [0.41, 0.58]"
         ],
         [
           "Δρ",
           "5 → 10",
           "52.30 ± 0.32",
           "0.767",
-          "0.365",
-          "34.000"
+          "42 / 11,516",
+          "0.36 [0.31, 0.43]"
         ]
       ],
       "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
@@ -2090,56 +6231,56 @@
           "5",
           "6.75 ± 0.15",
           "30.211",
-          "23.243",
-          "20.126"
+          "1,521 / 6,544",
+          "23.24 [22.72, 23.78]"
         ],
         [
           "Δ",
           "5",
           "7.06 ± 0.14",
           "28.672",
-          "18.390",
-          "17.108"
+          "1,085 / 5,900",
+          "18.39 [17.88, 18.91]"
         ],
         [
           "Δ folded",
           "5",
           "6.99 ± 0.12",
           "21.117",
-          "11.385",
-          "11.082"
+          "754 / 6,623",
+          "11.38 [10.99, 11.79]"
         ],
         [
           "Δr",
           "5",
           "7.23 ± 0.11",
           "24.511",
-          "8.210",
-          "32.817"
+          "449 / 5,469",
+          "8.21 [7.84, 8.60]"
         ],
         [
           "Δr folded",
           "5",
           "7.038 ± 0.086",
           "15.922",
-          "2.101",
-          "19.245"
+          "134 / 6,379",
+          "2.10 [1.92, 2.30]"
         ],
         [
           "Δr best",
           "5",
           "6.881 ± 0.092",
           "7.172",
-          "0.434",
-          "40.743"
+          "33 / 7,611",
+          "0.43 [0.36, 0.52]"
         ],
         [
           "Δρ",
           "5 → 10",
           "6.925 ± 0.045",
           "1.133",
-          "0.523",
-          "24.230"
+          "59 / 11,271",
+          "0.52 [0.46, 0.60]"
         ]
       ],
       "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
@@ -2170,56 +6311,56 @@
           "5",
           "10,738 ± 566",
           "35.925",
-          "28.431",
-          "74.121"
+          "549 / 1,931",
+          "28.43 [27.39, 29.49]"
         ],
         [
           "Δ",
           "5",
           "10,571 ± 534",
           "35.950",
-          "25.477",
-          "69.175"
+          "414 / 1,625",
+          "25.48 [24.38, 26.60]"
         ],
         [
           "Δ folded",
           "5",
           "10,255 ± 362",
           "30.113",
-          "16.780",
-          "40.431"
+          "297 / 1,770",
+          "16.78 [15.88, 17.72]"
         ],
         [
           "Δr",
           "5",
           "11,921 ± 451",
           "34.250",
-          "16.421",
-          "103.758"
+          "256 / 1,559",
+          "16.42 [15.47, 17.41]"
         ],
         [
           "Δr folded",
           "5",
           "11,333 ± 310",
           "26.150",
-          "5.924",
-          "55.733"
+          "101 / 1,705",
+          "5.92 [5.35, 6.55]"
         ],
         [
           "Δr best",
           "5",
           "10,065 ± 240",
           "18.156",
-          "5.084",
-          "182.686"
+          "103 / 2,026",
+          "5.08 [4.59, 5.62]"
         ],
         [
           "Δρ",
           "5 → 10",
           "10,084 ± 140",
           "8.150",
-          "4.924",
-          "63.926"
+          "261 / 5,301",
+          "4.92 [4.63, 5.24]"
         ]
       ],
       "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
@@ -2285,56 +6426,56 @@
           "5",
           "6,218 ± 325",
           "35.888",
-          "28.784",
-          "249.411"
+          "580 / 2,015",
+          "28.78 [27.76, 29.83]"
         ],
         [
           "Δ",
           "5",
           "6,758 ± 310",
           "35.612",
-          "23.887",
-          "188.257"
+          "413 / 1,729",
+          "23.89 [22.85, 24.96]"
         ],
         [
           "Δ folded",
           "5",
           "6,213 ± 218",
           "30.238",
-          "16.621",
-          "128.917"
+          "305 / 1,835",
+          "16.62 [15.74, 17.54]"
         ],
         [
           "Δr",
           "5",
           "6,316 ± 250",
           "33.538",
-          "18.484",
-          "278.054"
+          "295 / 1,596",
+          "18.48 [17.50, 19.51]"
         ],
         [
           "Δr folded",
           "5",
           "6,382 ± 172",
           "26.600",
-          "7.151",
-          "142.367"
+          "127 / 1,776",
+          "7.15 [6.54, 7.82]"
         ],
         [
           "Δr best",
           "5",
           "5,984 ± 139",
           "18.562",
-          "4.993",
-          "431.368"
+          "105 / 2,103",
+          "4.99 [4.52, 5.51]"
         ],
         [
           "Δρ",
           "5 → 10",
           "6,281 ± 265",
           "7.750",
-          "4.274",
-          "161.880"
+          "231 / 5,405",
+          "4.27 [4.00, 4.57]"
         ]
       ],
       "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
@@ -2400,56 +6541,56 @@
           "5",
           "11.83 ± 0.80",
           "38.930",
-          "27.671",
-          "641.491"
+          "316 / 1,142",
+          "27.67 [26.32, 29.06]"
         ],
         [
           "Δ",
           "5",
           "10.85 ± 0.72",
           "39.440",
-          "25.426",
-          "640.890"
+          "239 / 940",
+          "25.43 [23.98, 26.93]"
         ],
         [
           "Δ folded",
           "5",
           "10.69 ± 0.52",
           "35.410",
-          "15.943",
-          "332.656"
+          "158 / 991",
+          "15.94 [14.77, 17.19]"
         ],
         [
           "Δr",
           "5",
           "11.85 ± 0.63",
           "38.610",
-          "19.551",
-          "795.414"
+          "183 / 936",
+          "19.55 [18.24, 20.93]"
         ],
         [
           "Δr folded",
           "5",
           "11.91 ± 0.44",
           "33.000",
-          "6.716",
-          "379.953"
+          "64 / 953",
+          "6.72 [5.90, 7.63]"
         ],
         [
           "Δr best",
           "5",
           "9.95 ± 0.37",
           "29.690",
-          "11.626",
-          "1,525.383"
+          "138 / 1,187",
+          "11.63 [10.69, 12.63]"
         ],
         [
           "Δρ",
           "5 → 10",
           "10.22 ± 0.23",
           "16.350",
-          "11.812",
-          "476.019"
+          "399 / 3,378",
+          "11.81 [11.25, 12.39]"
         ]
       ],
       "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",

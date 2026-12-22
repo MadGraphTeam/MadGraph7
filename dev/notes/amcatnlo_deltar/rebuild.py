@@ -51,6 +51,11 @@ def main():
         shutil.copyfile(SOURCE / src, root / src)
         for note in ('buffered_content.typ', 'buffered_benchmark.typ'):
             shutil.copyfile(SOURCE / note, root / note)
+        figure = 'buffered_spectra.svg'
+        for script in ('first_folding.py', 'buffered_spectra.py'):
+            shutil.copyfile(SOURCE / script, root / script)
+        subprocess.run([sys.executable, '-B', 'buffered_spectra.py'], cwd=root, env=env, check=True)
+        compare(catalogue(SOURCE, figure), catalogue(root, figure), 'current figure')
         subprocess.run(['typst', 'compile', '--jobs', '1', 'buffered_benchmark.typ',
                         'buffered_benchmark.pdf'], cwd=root, env=env, check=True)
         if args.check:

@@ -1,4 +1,4 @@
-#set document(title: "Jet thresholds, Δρ and corrected fixed-order results",
-  description: "Support, signed migration and the current 13 TeV benchmark",
+#set document(title: "NLO matching benchmark at 13 TeV",
+  description: "Matched, merged and fixed-order predictions with MC@NLO–Δr and Δρ",
   date: none)
 #include "buffered_content.typ"

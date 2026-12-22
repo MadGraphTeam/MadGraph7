@@ -6,35 +6,27 @@ and Python scripts in this directory accompany this edition.
 The clickable figure credits in the PDF refer to the development branch.
 For the exact files behind a downloaded PDF use the same Git commit throughout.
 
-## Matched jet selections and corrected fixed order
-
-Only the fixed-order processes in the dated table have passed the joint
-source and numerical checks. Exclude both earlier campaigns. The MINT
-counter at wraparound required revision `0dab4e7121`. The separate
-collinear Born guard in `816ddab0b8` prevents evaluating a missing
-projection and initializing an empty helicity mask. A sampler-only
-certificate is insufficient even for an earlier Higgs result.
-
-The independent analysis and scale checks certify consistency of the
-recorded estimates. Review the per-bin concentration diagnostics and
-the W⁺jj rare-tail test before interpreting statistical precision.
+## Current benchmark
 
 Start with the [current report](buffered_benchmark.pdf), which also opens
 the implementation note. Its [source](buffered_content.typ) reads the
-[dated aggregate tables](data/buffered_benchmark.json). The snapshot reports
-only available results. The proposed 5 GeV conventional generation cut and
-5 → 10 GeV Δρ selection require independent checks at the 20 GeV analysis
-edge. The 10–20 GeV panels are exploratory. With no required light Born
-jet, Δρ uses the same events as Δr best.
+[dated tables](data/buffered_benchmark.json) and the
+[merged spectra](data/buffered_spectra.csv). It covers 22 processes, the
+FxFx-merged W⁺ and tt̄ samples and the fixed-order references. Pending
+predictions stay visible as gaps. The later sections of the note are the
+historical study and keep their original numbers.
+
+- Light-jet processes require a 20 GeV jet. Dijets require strictly more
+  than 100 and 75 GeV.
+- With no required light Born jet, Δρ uses the same events as Δr best.
+- The 21 unmerged processes other than dijets use separate shower inputs.
+  The dijet and merged samples shower with the PDF of the hard process.
+- The W⁺W⁻bb̄ results are a frozen reference.
 
 For the NLO card and replay rules see the [options](../../../docs/source/nlo_delta_options.rst).
 The [combined measurement](outer_measurement.md) covers the signed estimator,
 audit and separate joint W⁺ FxFx study. The unmerged offsets do not apply
-to the merged calculation. The support note in the current report explains
-the weak-jet exemption and why the earlier ordinary W⁺j and W⁺jj hard samples
-are excluded. Use only the interim or corrected merged release when updating
-these data. An ordinary replacement requires a fresh manifest and new hard
-files for both affected multiplicities.
+to the merged calculation.
 
 To rebuild the two PDFs from the distributed files, run these commands here.
 
@@ -43,20 +35,31 @@ typst compile --jobs 1 buffered_benchmark.typ buffered_benchmark.pdf
 typst compile --jobs 1 amcatnlo_deltar.typ amcatnlo_deltar.pdf
 ~~~
 
-To update the tables, use the verified release directory, cache receipt,
-and the matching frozen `fo-guarded-1` snapshot with its adjacent
-`fo-snapshot.sha256`. Run the release verifier on the complete snapshot
-before rebuilding. The report also checks both source digests, certificate
-chain, combined rates, scale envelope and matched W⁺j signed allocations.
-The technical integration tests require the sealed controls within the
-snapshot. Keep the sibling `control-view` directory for signed showered
-counts and independent rates. Both sets of controls must match the
-released tables. Do not pool either with the primary predictions.
+To update the tables, use a release directory, the private receipts and the
+frozen `fo-guarded-1` snapshot with its adjacent `fo-snapshot.sha256`.
+Release w105 has its digests recorded in `current_benchmark.py`.
 
 ~~~sh
 python3 -B campaign_snapshot.py STAGE --cache CACHE --fo-snapshot SNAPSHOT
 python3 -B campaign_snapshot.py STAGE --cache CACHE --fo-snapshot SNAPSHOT --check
+python3 -B buffered_spectra.py
 ~~~
+
+Any other release needs its digests from an independent source, never from
+the release directory itself. Add `--approval-sha256` for a signed release.
+Without it the report is marked as an unsigned candidate. `STAGE` is either
+`stages/TAG` beside `manifests/TAG`, or an unregistered `web` directory
+beside `snap`. Use `--preflight` to validate without writing.
+
+~~~sh
+python3 -B campaign_snapshot.py STAGE --cache CACHE --fo-snapshot SNAPSHOT \
+  --revision REVISION --files-sha256 DIGEST --proof-sha256 DIGEST
+~~~
+
+The script compares every file with the sealed list. It accepts new dijet
+methods and stops if any of the other 21 processes, the W⁺W⁻bb̄ reference,
+the W⁺ merged samples or the fixed-order inputs differ. A change of input
+model needs new digests in `MODEL` together with a review of the text.
 
 The independent hard-only weighted controls do not supply a fixed-order
 coefficient or a showered result. The MC@NLO replay allocates signed

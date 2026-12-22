@@ -4,12 +4,16 @@ from hashlib import sha256
 from datetime import datetime, timezone
 import argparse
 import csv
+import io
 import json
 import math
 import re
 
+import current_benchmark
+
 HERE = Path(__file__).resolve().parent
 TARGET = HERE / 'data/buffered_benchmark.json'
+SPECTRA = HERE / 'data/buffered_spectra.csv'
 JETS = ('wpj','zj','hj','ttj','wwj','zzj','wpjj','zjj','hjj')
 OTHER = {'wp','z','h','tt','ww','zz','bb','wwz','zzz','bbz','ttz','wwbb'}
 TAGS = ('mc','d','df','r','rf','rb','rho')
@@ -364,10 +368,11 @@ def guarded_fo(root,folder,meta,receipt):
     active=m['processes']
     dominant=[]
     flags=[]
-    check(meta['fo_ready']==len(active) and
+    check(meta['fo_ready']==len(active)+1 and
           receipt['sources']['fo']=={k:x['aggregate'] for k,x in active.items()},'FO cache')
     rows=[]
     for k,p in meta['processes'].items():
+        if k==current_benchmark.DIJET:continue   # separate driver, pinned by current_benchmark
         if k in active:
             expected=dict(p['fo_metadata'])
             if k=='wpjj' and active[k].get('enriched'):
@@ -401,9 +406,8 @@ def guarded_fo(root,folder,meta,receipt):
     return pin,rows,flags,dominant,{k:dict(aggregate=v['aggregate'],correction=v['correction']) for k,v in active.items()}
 
 
-def pooled_migration(folder, wp, origin, old_rows):
+def pooled_migration(folder, manifest, wp, origin, old_rows):
     """The written-to-shower table uses all events. Only the earlier replay uses the first parent."""
-    manifest = folder.parent.parent / 'manifests' / folder.name
     metadata = json.loads((manifest / 'logical-samples.json').read_bytes())['wpj']
     cert_path = Path(metadata['path'])
     cert_data = cert_path.read_bytes()
@@ -521,62 +525,6 @@ def matched_windows(folder,wp):
     return result
 
 
-def merged_results(folder,meta):
-    """Use the native weak labels and the complete post-veto phase space."""
-    process=meta['merged_process']
-    archive=json.loads((folder/'fxfx.json').read_bytes())
-    views={}
-    receipts={}
-    ordinary=process.get('vanilla') or {}
-    joint=process.get('rho') or {}
-    if ordinary.get('corrected') is True:
-        check(not process.get('vanilla_pending'),'Inconsistent ordinary sample status')
-        check(re.fullmatch('[0-9a-f]{64}',ordinary['manifest']) and
-              ordinary['manifest']!='f6984430e25c7f7e5cc9fa351e7bad992d8b1b04f080ef9089e52da600dce06f',
-              'Missing corrected generation receipt')
-        views['mc']=ordinary
-        receipts['mc']=ordinary['manifest']
-        check(re.fullmatch('[0-9a-f]{64}',ordinary['phase_space_sha256']),'Missing phase-space proof')
-        receipts['phase_space']=ordinary['phase_space_sha256']
-    else:
-        check(process.get('vanilla_pending') and 'vanilla' not in meta['fxfx_pdf'] and not ordinary,
-              'Use an interim or corrected merged release')
-    views.update(df=archive,rb=archive)
-    if joint.get('state')=='complete':
-        check(joint['shared_zero'] and joint['settings']['inner']==5 and joint['settings']['outer']==10,
-              'Review joint generation')
-        views['rho']=joint
-        receipts['rho']=joint['manifest']
-    check(not receipts or set(meta['fxfx_pdf']['primary']['methods'])==set(views),'Stale merged PDF')
-    rows=[]
-    for q in ('20','30','45'):
-        for method,view in views.items():
-            r=view['totals'][q][method]
-            slices=r['slices']
-            check(len(slices)==3 and all(s['lost']==0 for s in slices),'Merged veto outcomes')
-            if method=='mc':
-                check(all(s['sha256'] not in {'41425c49a8aed27c8bc3f70fc4b39dded44a055e1a41feaefd14c17a5c8318b9',
-                        '54c3b409f4af0a5f322c1a6998da2211909ac6e5da4c3839329cdd947f69be88'} for s in slices[1:]),
-                      'Retired hard sample')
-            if method=='rho':
-                check(all(math.isclose(x,y,rel_tol=1e-8,abs_tol=1e-8) for x,y in
-                          zip(r['components'][0],archive['totals'][q]['rb']['components'][0],strict=True)),
-                      'Shared zero-jet mismatch')
-            weight=[s['pre_abs'][0]/s['events'] for s in slices]
-            total=math.fsum(w*(s['accepted']-2*s['negative']) for w,s in zip(weight,slices))
-            absolute=math.fsum(w*s['accepted'] for w,s in zip(weight,slices))
-            effective=total**2/math.fsum(w*w*s['accepted'] for w,s in zip(weight,slices))
-            check(math.isclose(total,r['post'][0]) and math.isclose(effective,r['effective']) and
-                  math.isclose(50*(1-total/absolute),r['post_neg_pct'][0],abs_tol=1e-9),'Merged signed normalization')
-            if method in ('df','rb'):
-                check(math.isclose(total,process['rows'][q][method]['signed'][0]),'Merged page mismatch')
-            def pm(triple,unit,dec):
-                v,a,b=triple
-                return pretty(v/unit,dec)+' ± '+pretty(math.hypot(a,b)/unit,dec)
-            rows.append([NAMES[TAGS.index(method)],q,pm(r['post'],1000,3),pm(r['post_neg_pct'],1,3),pretty(effective)])
-    return dict(rows=rows,receipts=receipts,ordinary='mc' in views,joint='rho' in views)
-
-
 def synopsis(g):
     # Keep the historic comparison separate from the current precision tests.
     text=g['diagnosis']
@@ -637,14 +585,34 @@ def verify_logical_samples(folder, inputs, processes):
     check(not parents, 'Unexpected contribution')
 
 
-def snapshot(folder,fo_checks,cache):
+def fixed_order_notes(meta):
+    """Published fixed-order caveats, grouped where processes share the same text."""
+    notes={}
+    for group in meta['groups']:
+        for k in group:
+            text=' '.join(meta['processes'][k]['fo'].get('caveats') or [])
+            if text:
+                notes.setdefault(text,[]).append(meta['processes'][k]['label'])
+    return [[', '.join(v),k] for k,v in notes.items()]
+
+
+def spreadsheet(rows):
+    out=io.StringIO()
+    writer=csv.DictWriter(out,list(rows[0]),lineterminator='\n')
+    writer.writeheader()
+    writer.writerows(rows)
+    return out.getvalue().encode()
+
+
+def snapshot(folder,fo_checks,cache,pins):
     rev,meta=release(folder)
-    receipt=json.loads((cache/(rev+'.json')).read_bytes())
-    check(receipt['release']==rev,'Wrong release receipt')
+    manifests,proof,status=current_benchmark.seal(folder,rev,pins)
+    receipt=current_benchmark.lineage(manifests,proof,cache)
+    current_benchmark.input_model(folder,meta)
     pin,fo_rows,flags,dominant,fo_proofs=guarded_fo(fo_checks,folder,meta,receipt)
     verify_logical_samples(folder, receipt['inputs'], meta['processes'])
     processes=meta['processes']
-    check(set(processes)==OTHER|set(JETS),'Process set')
+    check(set(processes)==OTHER|set(JETS)|{current_benchmark.DIJET},'Process set')
     for k in OTHER:
         p=processes[k]
         check(not p['fiducial'] and p['aliases']=={'rho':'rb'} and set(p['rows'])==set(TAGS),'Missing shared sample')
@@ -681,8 +649,7 @@ def snapshot(folder,fo_checks,cache):
             check(0<=neg<=sel<=r['all_events'] and math.isclose(r['fiducial_pb'],
                 r['J_pb']*(sel-2*neg)/r['all_events'],rel_tol=1e-10,abs_tol=1.e-10),'Selection normalization')
             items.append([name,'5 → 10' if m=='rho' else '5',measurement(r,'fiducial_pb','fiducial_se_pb'),
-                          pretty(r['all_rate_pct'],3),pretty(r['selected_neg_pct'],3) if sel else '—',
-                          pretty(r['cpu_per_effective_s'],3) if r.get('cpu_per_effective_s') is not None else '—'])
+                          pretty(r['all_rate_pct'],3),*current_benchmark.detail(r).values()])
         controls_jet=p['generation'].get('rates',[])
         check(all(r['kind'] in ('internal','outer','conventional','filter','closure','regulator','radius') for r in controls_jet),
               'Non-current comparison')
@@ -694,7 +661,7 @@ def snapshot(folder,fo_checks,cache):
             evidence.append([kind,str(len(tests))]+[str(sum(r['status']==s for r in tests))
                             for s in ('sensitive','stable','inconclusive')])
         details.append(dict(key=k,label=p['label'],rates=items,diagnosis=synopsis(p['generation']),coverage=coverage(p['generation']),tests=evidence))
-    check(meta['unique']==72+jet_count,'Coverage mismatch')
+    check(meta['unique']==72+jet_count+len(processes[current_benchmark.DIJET]['rows']),'Coverage mismatch')
     wp=processes['wpj']
     mc=wp['rows']['mc']
     bins=matched_windows(folder,wp)
@@ -703,7 +670,7 @@ def snapshot(folder,fo_checks,cache):
     if wp.get('migration_source',{}).get('mc'):
         origin = receipt['inputs']['wpj']['mc']
         check(wp['migration_source']['mc']['lhe']==origin['parents'][0]['lhe_sha256'], 'W+j first contribution')
-        moves=pooled_migration(folder,wp,origin,moves)
+        moves=pooled_migration(folder,manifests,wp,origin,moves)
     check(len(moves)==4 and sum(int(r['count']) for r in moves)==mc['all_events'],'Migration closure')
     check(math.isclose(sum(float(r['pb']) for r in moves if r['direction'] in ('in','pass')),mc['fiducial_pb']),'Migration rate')
     labels={'in':'Fail → pass','out':'Pass → fail','pass':'Pass → pass','fail':'Fail → fail'}
@@ -720,12 +687,13 @@ def snapshot(folder,fo_checks,cache):
     check(len(filters)==len(internal)==4,'Review W+j and Zj controls')
     tech,plan=technical(fo_checks,folder,meta)
     comparisons=precision(fo_checks,folder,meta)
-    return dict(technical=tech,control_plan=plan,precision=comparisons,ledger=migration_ledger(folder,wp),replayed=pretty(wp.get('migration_source',{}).get('mc',{}).get('events',mc['all_events'])),internal=internal,filters=filters,revision=rev,merged=merged_results(folder,meta),
+    return dict(technical=tech,control_plan=plan,precision=comparisons,ledger=migration_ledger(folder,wp),replayed=pretty(wp.get('migration_source',{}).get('mc',{}).get('events',mc['all_events'])),internal=internal,filters=filters,revision=rev,current=current_benchmark.current(folder,meta,manifests,status),
+                fo_notes=fixed_order_notes(meta),
                 fo_state=POLICY,fo_rows=fo_rows,concentration=flags,fo_dominant=dominant,fo_proofs=fo_proofs,manifest=pin,updated=datetime.fromtimestamp(meta['updated'],timezone.utc).strftime('%d %b %Y, %H:%M UTC'),
                 pdf_sha256=meta['pdf_hash'],fo_count=len(fo_rows),jets=jet_count,ready=ready,details=details,
                 bins=bins,migration=migration,events=pretty(mc['all_events']),negative=pretty(mc['all_neg']),
                 selected=pretty(mc['selected']),selected_neg=pretty(mc['selected_neg']),cpu=pretty(mc['cpu_s']),
-                effective=pretty(mc['effective']),diagnosis=synopsis(wp['generation']))
+                effective=pretty(mc['effective']),diagnosis=synopsis(wp['generation'])), current_benchmark.spectra(folder,meta)
 
 
 def main():
@@ -735,21 +703,29 @@ def main():
     cli.add_argument('--cache',type=Path,help='Private release receipts, defaults to sibling cache')
     cli.add_argument('--check',action='store_true')
     cli.add_argument('--preflight',action='store_true',help='Validate without writing')
+    for name,text in [('revision','Release revision'),('files','SHA-256 of files.sha256'),('proof','SHA-256 of jj-proof.json'),
+                      ('approval','SHA-256 of jj-approval.sha256, registered releases only')]:
+        cli.add_argument('--'+(name if name=='revision' else name+'-sha256'),dest=name,help=text+'. Required for a release without a recorded seal'
+                         if name!='approval' else text)
     a=cli.parse_args()
-    data=snapshot(a.stage,a.fo_snapshot,a.cache or a.stage.parent.parent/"cache")
-    blob=(json.dumps(data,ensure_ascii=False,allow_nan=False,indent=2)+'\n').encode()
-    check(not re.search(rb'/shared/|/home/|<event>|entry-token',blob),'Private material')
+    pins={k:getattr(a,k) for k in ('revision','files','proof','approval')}
+    data,spectra=snapshot(a.stage,a.fo_snapshot,a.cache or a.stage.parent.parent/"cache",pins)
+    blobs={TARGET:(json.dumps(data,ensure_ascii=False,allow_nan=False,indent=2)+'\n').encode(),SPECTRA:spreadsheet(spectra)}
+    for blob in blobs.values():
+        check(not re.search(rb'/shared/|/home/|<event>|entry-token',blob),'Private material')
+    state=data['current']['seal']
+    print(data['revision'],state['tag'],state['state'],data['current']['matched'],'of',data['current']['expected'],
+          'distinct matched samples and',data['current']['fixed_order'],'fixed-order predictions')
     if a.preflight:
-        print('Preflight',data['revision'],data['jets'],'matched jet samples and',data['fo_count'],'guarded FO')
         return
-    if a.check:
-        check(TARGET.read_bytes()==blob,'Snapshot changed')
-    else:
-        TARGET.parent.mkdir(exist_ok=True)
-        tmp=TARGET.with_suffix('.tmp')
-        tmp.write_bytes(blob)
-        tmp.replace(TARGET)
-    print(data['revision'],data['jets'],'separate matched jet samples and',data['fo_count'],'FO predictions')
+    for path,blob in blobs.items():
+        if a.check:
+            check(path.read_bytes()==blob,'Snapshot changed: '+path.name)
+        else:
+            path.parent.mkdir(exist_ok=True)
+            tmp=path.with_suffix('.tmp')
+            tmp.write_bytes(blob)
+            tmp.replace(path)
 
 if __name__=='__main__':
     main()
