@@ -1,0 +1,755 @@
+! The MadMatrix NLO Born libraries of the Born providers (Phase 3c,
+! dev/notes/nlo_madmatrix_born_phase3c.md).
+!
+! A provider whose Born has a MadMatrix library (the nlo_born_manifest.json
+! of its source P directory, PMM_B<born>_B) evaluates there its Born per
+! squared order, colour-linked and spin-correlated Borns, helicity weights,
+! colour flows and channel weights (UMAMI 1.6 draft outputs); its generated
+! mcb_provider_mm_<n> (adapter.f) maps them to the FKS sector of a request.
+!
+! The library is evaluated at unit couplings, with UMAMI_IN_G_STRONG and
+! UMAMI_IN_G_EW blocks of ones, as the NLO real bridge does: each squared
+! order then scales with g**qcd*e**qed, so one evaluation serves every FKS
+! sector of its flavour row and every alpha_s. Evaluations are cached per
+! provider, keyed by the momenta (in the frame of the request), the flavour
+! row and the model configuration epoch. The library reads the parameter
+! card once, so it serves only the configuration epoch of its first use.
+!
+! In record mode (fixed-order prefetch) the providers record their requests
+! instead of answering them; mmb_dispatch then evaluates them, one call per
+! library, and the requests of the evaluation pass find them in the cache.
+! The width of a call does not change its results (MadMatrix computes each
+! event alone), so a prefetched point gives the bytes of a point evaluated
+! alone.
+!
+! The library and parameter card are found as the real bridge finds them:
+! MG7_NLO_REAL_LIBRARY_DIR and MG7_NLO_REAL_PARAM_CARD, or next to this
+! library (lib/) and in ../Cards. MG7_NLO_BORN_BACKEND overrides the backend
+! compiled in (nlo_real_backend); MG7_NLO_BORN_BACKEND=fortran keeps the
+! Fortran Born.
+module mc_born_madmatrix
+  use iso_c_binding
+  use mc_born_types, only: born_cache_lanes, born_recording
+  implicit none
+  private
+  ! mmb_default_backend, mmb_fptype, mmb_libtag and mmb_rtld_local, written by
+  ! the makefile from Source/make_opts
+  include 'mc_born_madmatrix_build.inc'
+
+  ! UMAMI 1.6 (madspace/include/madspace/umami.h): the enumerators used here,
+  ! checked by tests/unit_tests/iolibs/test_nlo_real_offload_contract.py
+  integer(c_int), parameter :: umami_success = 0
+  integer(c_int), parameter :: umami_major = 1, umami_minor = 6
+  integer(c_int), parameter :: meta_particle_count = 1, meta_diagram_count = 2, &
+       meta_helicity_count = 3, meta_color_count = 4, meta_abi_major_version = 6, &
+       meta_abi_minor_version = 7, meta_process_fingerprint = 8, meta_squared_order_count = 9, &
+       meta_squared_order_powers = 10, meta_coupling_names = 11, &
+       meta_amplitude_order_count = 18, meta_amplitude_order_squares = 19, &
+       meta_diagram_amplitude_orders = 20, meta_color_link_count = 22, &
+       meta_color_links = 23, meta_spin_leg_count = 24, meta_spin_legs = 25, &
+       meta_color_basis = 26
+  integer(c_int), parameter :: in_momenta = 0, in_flavor_index = 2, &
+       in_g_strong = 17, in_g_ew = 18
+  integer(c_int), parameter :: out_diagram_amp2 = 1, out_squared_orders = 14, &
+       out_helicity_matrix_elements = 15, out_color_linked = 16, &
+       out_spin_correlated = 17, out_color_flow_weights = 18
+  integer(c_int), parameter :: rtld_now = 2
+
+  type, bind(C) :: DlInfo
+     type(c_ptr) :: fname, fbase, sname, saddr
+  end type DlInfo
+
+  abstract interface
+     function umami_get_meta_t(key, output) bind(C) result(status)
+       import :: c_int, c_ptr
+       integer(c_int), value :: key
+       type(c_ptr), value :: output
+       integer(c_int) :: status
+     end function umami_get_meta_t
+     function umami_initialize_t(handle, card) bind(C) result(status)
+       import :: c_int, c_ptr, c_char
+       type(c_ptr), intent(out) :: handle
+       character(kind=c_char), intent(in) :: card(*)
+       integer(c_int) :: status
+     end function umami_initialize_t
+     function umami_matrix_element_t(handle, count, stride, offset, input_count, &
+          input_keys, inputs, output_count, output_keys, outputs) bind(C) result(status)
+       import :: c_int, c_ptr, c_size_t
+       type(c_ptr), value :: handle
+       integer(c_size_t), value :: count, stride, offset, input_count, output_count
+       integer(c_int), intent(in) :: input_keys(*), output_keys(*)
+       type(c_ptr), intent(in) :: inputs(*), outputs(*)
+       integer(c_int) :: status
+     end function umami_matrix_element_t
+  end interface
+
+  interface
+     function c_dlopen(path, mode) bind(C, name='dlopen') result(handle)
+       import :: c_ptr, c_char, c_int
+       character(kind=c_char), intent(in) :: path(*)
+       integer(c_int), value :: mode
+       type(c_ptr) :: handle
+     end function c_dlopen
+     function c_dlsym(handle, name) bind(C, name='dlsym') result(symbol)
+       import :: c_ptr, c_funptr, c_char
+       type(c_ptr), value :: handle
+       character(kind=c_char), intent(in) :: name(*)
+       type(c_funptr) :: symbol
+     end function c_dlsym
+     function c_dlerror() bind(C, name='dlerror') result(message)
+       import :: c_ptr
+       type(c_ptr) :: message
+     end function c_dlerror
+     function c_dladdr(address, info) bind(C, name='dladdr') result(found)
+       import :: c_funptr, c_int, DlInfo
+       type(c_funptr), value :: address
+       type(DlInfo), intent(out) :: info
+       integer(c_int) :: found
+     end function c_dladdr
+     function c_strlen(string) bind(C, name='strlen') result(length)
+       import :: c_ptr, c_size_t
+       type(c_ptr), value :: string
+       integer(c_size_t) :: length
+     end function c_strlen
+  end interface
+
+  ! One Born provider and its library: the description comes from the
+  ! nlo_born_manifest.json of its source P directory (register_libraries)
+  type, public :: MMBornLibrary
+     logical :: present = .false.
+     character(len=:), allocatable :: process_id, model, fingerprint, couplings
+     ! of the colour basis, colour matrix and colour-link matrices
+     character(len=:), allocatable :: color_basis
+     integer :: npar = 0, nsq = 0, namp = 0, ncomb = 0, nlinks = 0, nspin = 0
+     integer :: ncolor = 0, ndiag = 0
+     ! as the UMAMI metadata: the powers (coupling-major), the squared order
+     ! of each amplitude order and the amplitude order of each diagram (both
+     ! 0-based), the legs of each colour link and the spin-correlated legs
+     integer, allocatable :: powers(:), amp_squares(:), diagram_orders(:)
+     integer, allocatable :: link_legs(:), spin_legs(:)
+     ! 0 not loaded, 1 ready, -1 unavailable (the Fortran Born serves)
+     integer :: status = 0
+     integer(8) :: epoch = -1
+     logical :: epoch_reported = .false.
+     character(len=:), allocatable :: path
+     type(c_ptr) :: library = c_null_ptr, handle = c_null_ptr
+     procedure(umami_get_meta_t), pointer, nopass :: get_meta => null()
+     procedure(umami_matrix_element_t), pointer, nopass :: evaluate => null()
+     ! The cache: entries 1:nentries, in a hash table of size mask+1; an entry
+     ! is pending between its record and its evaluation
+     integer :: nentries = 0, capacity = 0, mask = 0, last = 0
+     integer, allocatable :: table(:), flavour(:)
+     integer(8), allocatable :: key_epoch(:)
+     logical, allocatable :: pending(:), prefetched(:), used(:)
+     real(8), allocatable :: p(:,:,:)            ! (0:3,npar,entry)
+     ! the outputs at unit couplings, per entry
+     real(8), allocatable :: so(:,:)             ! (nsq,entry)
+     real(8), allocatable :: hel(:,:,:)          ! (namp,ncomb,entry)
+     real(8), allocatable :: links(:,:,:)        ! (nsq,nlinks,entry)
+     real(8), allocatable :: spin(:,:,:)         ! (nsq,2*nspin,entry): re, then im
+     real(8), allocatable :: flows(:,:,:)        ! (namp,ncolor,entry)
+     real(8), allocatable :: amp2(:,:)           ! (ndiag,entry), over their sum
+     ! entries recorded since the last dispatch
+     integer :: nrecorded = 0
+     integer, allocatable :: recorded(:)
+     ! counters
+     integer(8) :: n_lookups = 0, n_hits = 0, n_evaluated = 0, n_calls = 0
+     integer(8) :: n_prefetched = 0, n_prefetch_hits = 0, n_unused = 0
+  end type MMBornLibrary
+
+  type(MMBornLibrary), allocatable, target, public :: mmb_libraries(:)
+  logical, save :: registered = .false.
+
+  public :: mmb_ready, mmb_point, mmb_record, mmb_recording, mmb_set_recording
+  public :: mmb_begin, mmb_dispatch, mmb_report, mmb_disable
+
+contains
+
+  include 'mc_born_madmatrix_table.inc'
+
+  ! The address dladdr resolves to this library
+  subroutine mmb_anchor() bind(C, name='mc_born_madmatrix_anchor')
+  end subroutine mmb_anchor
+
+  logical function mmb_recording()
+    mmb_recording = born_recording
+  end function mmb_recording
+
+  subroutine mmb_set_recording(on)
+    logical, intent(in) :: on
+    born_recording = on
+  end subroutine mmb_set_recording
+
+  ! Can the library of provider pid serve a request of configuration epoch?
+  logical function mmb_ready(pid, epoch)
+    integer, intent(in) :: pid
+    integer(8), intent(in) :: epoch
+    type(MMBornLibrary), pointer :: lib
+    mmb_ready = .false.
+    if (.not. registered) call register()
+    if (pid < 1 .or. pid > size(mmb_libraries)) return
+    lib => mmb_libraries(pid)
+    if (.not. lib%present) return
+    if (lib%status == 0) call load(lib, pid, epoch)
+    if (lib%status /= 1) return
+    if (epoch /= lib%epoch) then
+       if (.not. lib%epoch_reported) write(*,'(a,i0,a)') &
+            'MG7 NLO Born Fortran fallback: provider ', pid, &
+            ', reason=model configuration differs from the parameter card of the library'
+       lib%epoch_reported = .true.
+       return
+    end if
+    mmb_ready = .true.
+  end function mmb_ready
+
+  subroutine mmb_disable(pid, reason)
+    integer, intent(in) :: pid
+    character(len=*), intent(in) :: reason
+    call disable(mmb_libraries(pid), pid, reason)
+  end subroutine mmb_disable
+
+  subroutine disable(lib, pid, reason)
+    type(MMBornLibrary), intent(inout) :: lib
+    integer, intent(in) :: pid
+    character(len=*), intent(in) :: reason
+    if (lib%status == -1) return
+    lib%status = -1
+    write(*,'(a,i0,2a)') 'MG7 NLO Born Fortran fallback: provider ', pid, ', reason=', reason
+  end subroutine disable
+
+  ! One provider's library, from register_libraries
+  subroutine describe(lib, process_id, model, fingerprint, couplings, color_basis, &
+       npar, nsq, namp, ncomb, nlinks, nspin, ncolor, ndiag, powers, amp_squares, &
+       diagram_orders, link_legs, spin_legs)
+    type(MMBornLibrary), intent(inout) :: lib
+    character(len=*), intent(in) :: process_id, model, fingerprint, couplings, color_basis
+    integer, intent(in) :: npar, nsq, namp, ncomb, nlinks, nspin, ncolor, ndiag
+    integer, intent(in) :: powers(:), amp_squares(:), diagram_orders(:), link_legs(:), spin_legs(:)
+    lib%present = .true.
+    lib%process_id = process_id
+    lib%model = model
+    lib%fingerprint = fingerprint
+    lib%couplings = couplings
+    lib%color_basis = color_basis
+    lib%npar = npar
+    lib%nsq = nsq
+    lib%namp = namp
+    lib%ncomb = ncomb
+    lib%nlinks = nlinks
+    lib%nspin = nspin
+    lib%ncolor = ncolor
+    lib%ndiag = ndiag
+    lib%powers = powers
+    lib%amp_squares = amp_squares
+    lib%diagram_orders = diagram_orders
+    lib%link_legs = link_legs
+    lib%spin_legs = spin_legs
+  end subroutine describe
+
+  subroutine register()
+    integer :: pid
+    call register_libraries()
+    registered = .true.
+    do pid = 1, size(mmb_libraries)
+       if (mmb_libraries(pid)%present) call size_cache(mmb_libraries(pid), 0)
+    end do
+  end subroutine register
+
+  ! The entry of a point, evaluated alone on a miss; 0 when the library
+  ! cannot evaluate it (it is then disabled: the Fortran Born serves).
+  integer function mmb_point(pid, p, flavour, epoch) result(entry)
+    integer, intent(in) :: pid, flavour
+    real(8), intent(in) :: p(:,:)
+    integer(8), intent(in) :: epoch
+    type(MMBornLibrary), pointer :: lib
+    integer :: batch(1)
+    lib => mmb_libraries(pid)
+    lib%n_lookups = lib%n_lookups + 1
+    entry = find(lib, p, flavour, epoch)
+    if (entry > 0) then
+       if (.not. lib%pending(entry)) then
+          lib%n_hits = lib%n_hits + 1
+          if (lib%prefetched(entry) .and. .not. lib%used(entry)) &
+               lib%n_prefetch_hits = lib%n_prefetch_hits + 1
+          lib%used(entry) = .true.
+          return
+       end if
+    else
+       entry = add(lib, p, flavour, epoch)
+    end if
+    batch(1) = entry
+    if (.not. evaluate(lib, pid, 1, batch)) then
+       entry = 0
+       return
+    end if
+    lib%n_evaluated = lib%n_evaluated + 1
+    lib%used(entry) = .true.
+  end function mmb_point
+
+  ! Record mode: remember a point for the next dispatch
+  subroutine mmb_record(pid, p, flavour, epoch)
+    integer, intent(in) :: pid, flavour
+    real(8), intent(in) :: p(:,:)
+    integer(8), intent(in) :: epoch
+    type(MMBornLibrary), pointer :: lib
+    integer :: entry
+    integer, allocatable :: grown(:)
+    lib => mmb_libraries(pid)
+    if (find(lib, p, flavour, epoch) > 0) return
+    ! The recorded points of a cohort stay until it is evaluated, with room
+    ! left for the points its evaluation pass evaluates alone
+    if (2*lib%nentries >= lib%capacity) call size_cache(lib, 2*lib%capacity)
+    entry = add(lib, p, flavour, epoch)
+    if (.not. allocated(lib%recorded)) allocate(lib%recorded(64))
+    if (lib%nrecorded >= size(lib%recorded)) then
+       allocate(grown(2*size(lib%recorded)))
+       grown(1:lib%nrecorded) = lib%recorded(1:lib%nrecorded)
+       call move_alloc(grown, lib%recorded)
+    end if
+    lib%nrecorded = lib%nrecorded + 1
+    lib%recorded(lib%nrecorded) = entry
+  end subroutine mmb_record
+
+  ! The start of a fixed-order cohort: the points of the last are not
+  ! needed again
+  subroutine mmb_begin()
+    integer :: pid
+    if (.not. registered) return
+    do pid = 1, size(mmb_libraries)
+       if (mmb_libraries(pid)%present) call clear(mmb_libraries(pid))
+    end do
+  end subroutine mmb_begin
+
+  ! Evaluate the recorded points, one library call per provider
+  subroutine mmb_dispatch()
+    integer :: pid
+    type(MMBornLibrary), pointer :: lib
+    if (.not. registered) return
+    do pid = 1, size(mmb_libraries)
+       lib => mmb_libraries(pid)
+       if (.not. lib%present .or. lib%nrecorded == 0) cycle
+       if (lib%status == 1) then
+          if (evaluate(lib, pid, lib%nrecorded, lib%recorded(1:lib%nrecorded))) then
+             lib%prefetched(lib%recorded(1:lib%nrecorded)) = .true.
+             lib%n_prefetched = lib%n_prefetched + lib%nrecorded
+          end if
+       end if
+       lib%nrecorded = 0
+    end do
+  end subroutine mmb_dispatch
+
+  subroutine mmb_report()
+    integer :: pid
+    type(MMBornLibrary), pointer :: lib
+    if (.not. registered) return
+    do pid = 1, size(mmb_libraries)
+       lib => mmb_libraries(pid)
+       if (.not. lib%present .or. lib%status /= 1) cycle
+       call count_unused(lib)
+       write(*,'(a,i0,7(a,i0))') 'MG7 NLO Born provider ', pid, ': lookups=', lib%n_lookups, &
+            ', hits=', lib%n_hits, ', evaluated alone=', lib%n_evaluated, &
+            ', prefetched=', lib%n_prefetched, ', prefetched and used=', lib%n_prefetch_hits, &
+            ', prefetched unused=', lib%n_unused, ', library calls=', lib%n_calls
+    end do
+  end subroutine mmb_report
+
+  ! ---- cache ----
+
+  subroutine size_cache(lib, wanted)
+    type(MMBornLibrary), intent(inout) :: lib
+    integer, intent(in) :: wanted
+    integer :: capacity, slots
+    capacity = max(wanted, 256, 16*born_cache_lanes)
+    if (capacity <= lib%capacity) return
+    ! The entries stay, in a larger table
+    call grow(lib, capacity)
+    slots = 1
+    do while (slots < 2*capacity)
+       slots = 2*slots
+    end do
+    if (allocated(lib%table)) deallocate(lib%table)
+    allocate(lib%table(slots))
+    lib%mask = slots - 1
+    call rehash(lib)
+  end subroutine size_cache
+
+  subroutine grow(lib, capacity)
+    type(MMBornLibrary), intent(inout) :: lib
+    integer, intent(in) :: capacity
+    integer :: n
+    integer, allocatable :: i1(:)
+    integer(8), allocatable :: i8(:)
+    logical, allocatable :: l1(:)
+    real(8), allocatable :: r2(:,:), r3(:,:,:)
+    n = lib%nentries
+    allocate(i1(capacity)); if (n > 0) i1(1:n) = lib%flavour(1:n); call move_alloc(i1, lib%flavour)
+    allocate(i8(capacity)); if (n > 0) i8(1:n) = lib%key_epoch(1:n); call move_alloc(i8, lib%key_epoch)
+    allocate(l1(capacity)); if (n > 0) l1(1:n) = lib%pending(1:n); call move_alloc(l1, lib%pending)
+    allocate(l1(capacity)); if (n > 0) l1(1:n) = lib%prefetched(1:n); call move_alloc(l1, lib%prefetched)
+    allocate(l1(capacity)); if (n > 0) l1(1:n) = lib%used(1:n); call move_alloc(l1, lib%used)
+    allocate(r3(0:3,lib%npar,capacity)); if (n > 0) r3(:,:,1:n) = lib%p(:,:,1:n); call move_alloc(r3, lib%p)
+    allocate(r2(lib%nsq,capacity)); if (n > 0) r2(:,1:n) = lib%so(:,1:n); call move_alloc(r2, lib%so)
+    allocate(r3(lib%namp,lib%ncomb,capacity)); if (n > 0) r3(:,:,1:n) = lib%hel(:,:,1:n); call move_alloc(r3, lib%hel)
+    allocate(r3(lib%nsq,max(1,lib%nlinks),capacity)); if (n > 0) r3(:,:,1:n) = lib%links(:,:,1:n); call move_alloc(r3, lib%links)
+    allocate(r3(lib%nsq,max(1,2*lib%nspin),capacity)); if (n > 0) r3(:,:,1:n) = lib%spin(:,:,1:n); call move_alloc(r3, lib%spin)
+    allocate(r3(lib%namp,lib%ncolor,capacity)); if (n > 0) r3(:,:,1:n) = lib%flows(:,:,1:n); call move_alloc(r3, lib%flows)
+    allocate(r2(max(1,lib%ndiag),capacity)); if (n > 0) r2(:,1:n) = lib%amp2(:,1:n); call move_alloc(r2, lib%amp2)
+    lib%capacity = capacity
+  end subroutine grow
+
+  subroutine rehash(lib)
+    type(MMBornLibrary), intent(inout) :: lib
+    integer :: entry, slot
+    lib%table = 0
+    do entry = 1, lib%nentries
+       slot = hash(lib, lib%p(:,:,entry), lib%flavour(entry), lib%key_epoch(entry))
+       do while (lib%table(slot) /= 0)
+          slot = iand(slot, lib%mask) + 1
+       end do
+       lib%table(slot) = entry
+    end do
+    lib%last = 0
+  end subroutine rehash
+
+  subroutine count_unused(lib)
+    type(MMBornLibrary), intent(inout) :: lib
+    integer :: entry
+    do entry = 1, lib%nentries
+       if (lib%prefetched(entry) .and. .not. lib%used(entry)) lib%n_unused = lib%n_unused + 1
+       lib%prefetched(entry) = .false.
+    end do
+  end subroutine count_unused
+
+  subroutine clear(lib)
+    type(MMBornLibrary), intent(inout) :: lib
+    call count_unused(lib)
+    lib%nentries = 0
+    lib%nrecorded = 0
+    lib%last = 0
+    if (allocated(lib%table)) lib%table = 0
+  end subroutine clear
+
+  integer function hash(lib, p, flavour, epoch) result(slot)
+    type(MMBornLibrary), intent(in) :: lib
+    real(8), intent(in) :: p(0:,:)
+    integer, intent(in) :: flavour
+    integer(8), intent(in) :: epoch
+    integer(8) :: h
+    integer :: i, j
+    h = ieor(epoch, int(flavour, 8))
+    do j = 1, size(p, 2)
+       do i = 0, 3
+          ! +0d0: the same slot for -0d0 and 0d0, which compare equal
+          h = ieor(ishftc(h, 9), transfer(p(i,j) + 0d0, 0_8))
+       end do
+    end do
+    h = ieor(h, ishft(h, -31))
+    h = ieor(h, ishft(h, -17))
+    slot = int(iand(h, int(lib%mask, 8))) + 1
+  end function hash
+
+  integer function find(lib, p, flavour, epoch) result(entry)
+    type(MMBornLibrary), intent(inout) :: lib
+    real(8), intent(in) :: p(0:,:)
+    integer, intent(in) :: flavour
+    integer(8), intent(in) :: epoch
+    integer :: slot
+    entry = lib%last
+    if (entry > 0) then
+       if (same(lib, entry, p, flavour, epoch)) return
+    end if
+    slot = hash(lib, p, flavour, epoch)
+    do
+       entry = lib%table(slot)
+       if (entry == 0) return
+       if (same(lib, entry, p, flavour, epoch)) then
+          lib%last = entry
+          return
+       end if
+       slot = iand(slot, lib%mask) + 1
+    end do
+  end function find
+
+  logical function same(lib, entry, p, flavour, epoch)
+    type(MMBornLibrary), intent(in) :: lib
+    integer, intent(in) :: entry, flavour
+    real(8), intent(in) :: p(0:,:)
+    integer(8), intent(in) :: epoch
+    same = lib%flavour(entry) == flavour .and. lib%key_epoch(entry) == epoch
+    if (same) same = all(lib%p(:,:,entry) == p)
+  end function same
+
+  ! A new pending entry; a full cache starts again (outside record mode)
+  integer function add(lib, p, flavour, epoch) result(entry)
+    type(MMBornLibrary), intent(inout) :: lib
+    real(8), intent(in) :: p(0:,:)
+    integer, intent(in) :: flavour
+    integer(8), intent(in) :: epoch
+    integer :: slot
+    if (lib%nentries >= lib%capacity) call clear(lib)
+    lib%nentries = lib%nentries + 1
+    entry = lib%nentries
+    lib%p(:,:,entry) = p
+    lib%flavour(entry) = flavour
+    lib%key_epoch(entry) = epoch
+    lib%pending(entry) = .true.
+    lib%prefetched(entry) = .false.
+    lib%used(entry) = .false.
+    slot = hash(lib, p, flavour, epoch)
+    do while (lib%table(slot) /= 0)
+       slot = iand(slot, lib%mask) + 1
+    end do
+    lib%table(slot) = entry
+    lib%last = entry
+  end function add
+
+  ! ---- library ----
+
+  ! Evaluate the pending entries batch(:) in one call at unit couplings
+  logical function evaluate(lib, pid, n, batch) result(ok)
+    type(MMBornLibrary), intent(inout) :: lib
+    integer, intent(in) :: pid, n, batch(n)
+    real(c_double), allocatable, target :: momenta(:,:,:), units(:), so(:,:), hel(:,:,:)
+    real(c_double), allocatable, target :: links(:,:,:), spin(:,:,:), flows(:,:,:), amp2(:,:)
+    integer(c_int32_t), allocatable, target :: flavours(:)
+    integer(c_int), target :: input_keys(4), output_keys(6)
+    type(c_ptr), target :: inputs(4), outputs(6)
+    integer :: k, entry, noutputs, mu
+    integer(c_int) :: status
+    character(len=24) :: code
+    ok = .false.
+    if (lib%status /= 1) return
+    allocate(momenta(n,lib%npar,0:3), flavours(n), units(n), so(n,lib%nsq))
+    allocate(hel(n,lib%namp,lib%ncomb), links(n,lib%nsq,max(1,lib%nlinks)))
+    allocate(spin(n,lib%nsq,max(1,2*lib%nspin)), flows(n,lib%namp,lib%ncolor))
+    allocate(amp2(n,max(1,lib%ndiag)))
+    do k = 1, n
+       entry = batch(k)
+       do mu = 0, 3
+          momenta(k,:,mu) = lib%p(mu,:,entry)
+       end do
+       flavours(k) = int(lib%flavour(entry), c_int32_t)
+    end do
+    units = 1d0
+    input_keys = [in_momenta, in_flavor_index, in_g_strong, in_g_ew]
+    inputs = [c_loc(momenta), c_loc(flavours), c_loc(units), c_loc(units)]
+    output_keys(1:4) = [out_squared_orders, out_helicity_matrix_elements, &
+         out_color_flow_weights, out_diagram_amp2]
+    outputs(1:4) = [c_loc(so), c_loc(hel), c_loc(flows), c_loc(amp2)]
+    noutputs = 4
+    if (lib%nlinks > 0) then
+       noutputs = noutputs + 1
+       output_keys(noutputs) = out_color_linked
+       outputs(noutputs) = c_loc(links)
+    end if
+    if (lib%nspin > 0) then
+       noutputs = noutputs + 1
+       output_keys(noutputs) = out_spin_correlated
+       outputs(noutputs) = c_loc(spin)
+    end if
+    status = lib%evaluate(lib%handle, int(n,c_size_t), int(n,c_size_t), 0_c_size_t, &
+         4_c_size_t, input_keys, inputs, int(noutputs,c_size_t), output_keys, outputs)
+    lib%n_calls = lib%n_calls + 1
+    if (status /= umami_success) then
+       write(code,'(i0)') status
+       call disable(lib, pid, 'UMAMI evaluation failed with status '//trim(code))
+       return
+    end if
+    do k = 1, n
+       entry = batch(k)
+       lib%so(:,entry) = so(k,:)
+       lib%hel(:,:,entry) = hel(k,:,:)
+       if (lib%nlinks > 0) lib%links(:,:,entry) = links(k,:,:)
+       if (lib%nspin > 0) lib%spin(:,:,entry) = spin(k,:,:)
+       lib%flows(:,:,entry) = flows(k,:,:)
+       if (lib%ndiag > 0) lib%amp2(:,entry) = amp2(k,:)
+       lib%pending(entry) = .false.
+    end do
+    ok = .true.
+  end function evaluate
+
+  subroutine load(lib, pid, epoch)
+    type(MMBornLibrary), intent(inout) :: lib
+    integer, intent(in) :: pid
+    integer(8), intent(in) :: epoch
+    character(len=:), allocatable :: backend, directory, card, reason
+    procedure(umami_initialize_t), pointer :: initialize
+    integer :: value
+    type(c_funptr) :: symbol
+    lib%status = -1
+    backend = environment('MG7_NLO_BORN_BACKEND', mmb_default_backend)
+    if (backend == 'auto') backend = 'scalar'
+    ! the backend of the reals is fortran: so is the Born, silently
+    if (backend == 'fortran') return
+    if (backend == 'cuda' .or. backend == 'hip') then
+       call fail('no GPU NLO Born library ('//backend//')')
+       return
+    end if
+    directory = environment('MG7_NLO_REAL_LIBRARY_DIR', 'auto')
+    if (directory == 'auto') directory = support_directory()
+    card = environment('MG7_NLO_REAL_PARAM_CARD', 'auto')
+    if (card == 'auto') card = support_directory()//'/../Cards/param_card.dat'
+    lib%path = directory//'/libmadmatrix'//mmb_libtag//'_'//lib%model//'_'// &
+         lib%process_id//'_'//backend//'_'//mmb_fptype//'.so'
+    lib%library = c_dlopen(lib%path//c_null_char, ior(rtld_now, mmb_rtld_local))
+    if (.not. c_associated(lib%library)) then
+       call fail('cannot load '//lib%path//': '//c_string(c_dlerror()))
+       return
+    end if
+    symbol = c_dlsym(lib%library, 'umami_get_meta'//c_null_char)
+    if (.not. c_associated(symbol)) then
+       call fail('no umami_get_meta in '//lib%path)
+       return
+    end if
+    call c_f_procpointer(symbol, lib%get_meta)
+    symbol = c_dlsym(lib%library, 'umami_matrix_element'//c_null_char)
+    if (.not. c_associated(symbol)) then
+       call fail('no umami_matrix_element in '//lib%path)
+       return
+    end if
+    call c_f_procpointer(symbol, lib%evaluate)
+    symbol = c_dlsym(lib%library, 'umami_initialize'//c_null_char)
+    if (.not. c_associated(symbol)) then
+       call fail('no umami_initialize in '//lib%path)
+       return
+    end if
+    call c_f_procpointer(symbol, initialize)
+    reason = ''
+    if (.not. meta_int(lib, meta_abi_major_version, value) .or. value /= umami_major) then
+       reason = 'UMAMI major version'
+    else if (.not. meta_int(lib, meta_abi_minor_version, value) .or. value < umami_minor) then
+       reason = 'UMAMI minor version below 6'
+    else if (meta_string(lib, meta_process_fingerprint) /= lib%fingerprint) then
+       reason = 'process fingerprint'
+    else if (meta_string(lib, meta_coupling_names) /= lib%couplings) then
+       reason = 'coupling order names'
+    else if (meta_string(lib, meta_color_basis) /= lib%color_basis) then
+       reason = 'colour basis or colour-link matrices'
+    else if (.not. same_int(lib, meta_particle_count, lib%npar) .or. &
+         .not. same_int(lib, meta_squared_order_count, lib%nsq) .or. &
+         .not. same_int(lib, meta_amplitude_order_count, lib%namp) .or. &
+         .not. same_int(lib, meta_helicity_count, lib%ncomb) .or. &
+         .not. same_int(lib, meta_color_count, lib%ncolor) .or. &
+         .not. same_int(lib, meta_diagram_count, lib%ndiag) .or. &
+         .not. same_int(lib, meta_color_link_count, lib%nlinks) .or. &
+         .not. same_int(lib, meta_spin_leg_count, lib%nspin)) then
+       reason = 'dimensions'
+    else if (.not. same_ints(lib, meta_squared_order_powers, lib%powers) .or. &
+         .not. same_ints(lib, meta_amplitude_order_squares, lib%amp_squares) .or. &
+         .not. same_ints(lib, meta_diagram_amplitude_orders, lib%diagram_orders) .or. &
+         .not. same_ints(lib, meta_color_links, lib%link_legs) .or. &
+         .not. same_ints(lib, meta_spin_legs, lib%spin_legs)) then
+       reason = 'order, diagram, colour-link or spin-leg tables'
+    end if
+    if (len(reason) > 0) then
+       call fail(lib%path//' does not match the Born of this output: '//reason)
+       return
+    end if
+    if (initialize(lib%handle, card//c_null_char) /= umami_success .or. &
+         .not. c_associated(lib%handle)) then
+       call fail('UMAMI initialization failed for '//lib%path//' with '//card)
+       return
+    end if
+    lib%status = 1
+    lib%epoch = epoch
+    write(*,'(a,i0,2a)') 'MG7 NLO Born: provider ', pid, ' uses ', lib%path
+  contains
+    subroutine fail(message)
+      character(len=*), intent(in) :: message
+      lib%status = 0
+      call disable(lib, pid, message)
+    end subroutine fail
+  end subroutine load
+
+  logical function meta_int(lib, key, value)
+    type(MMBornLibrary), intent(in) :: lib
+    integer(c_int), intent(in) :: key
+    integer, intent(out) :: value
+    integer(c_int), target :: buffer
+    buffer = 0
+    meta_int = lib%get_meta(key, c_loc(buffer)) == umami_success
+    value = buffer
+  end function meta_int
+
+  logical function same_int(lib, key, expected)
+    type(MMBornLibrary), intent(in) :: lib
+    integer(c_int), intent(in) :: key
+    integer, intent(in) :: expected
+    integer :: value
+    same_int = meta_int(lib, key, value)
+    if (same_int) same_int = value == expected
+  end function same_int
+
+  logical function same_ints(lib, key, expected)
+    type(MMBornLibrary), intent(in) :: lib
+    integer(c_int), intent(in) :: key
+    integer, intent(in) :: expected(:)
+    integer(c_int), allocatable, target :: buffer(:)
+    same_ints = .true.
+    if (size(expected) == 0) return
+    allocate(buffer(size(expected)))
+    buffer = -huge(1_c_int)
+    same_ints = lib%get_meta(key, c_loc(buffer)) == umami_success
+    if (same_ints) same_ints = all(buffer == expected)
+  end function same_ints
+
+  function meta_string(lib, key) result(string)
+    type(MMBornLibrary), intent(in) :: lib
+    integer(c_int), intent(in) :: key
+    character(len=:), allocatable :: string
+    type(c_ptr), target :: pointer
+    pointer = c_null_ptr
+    string = '?'
+    if (lib%get_meta(key, c_loc(pointer)) /= umami_success) return
+    string = c_string(pointer)
+  end function meta_string
+
+  function c_string(pointer) result(string)
+    type(c_ptr), intent(in) :: pointer
+    character(len=:), allocatable :: string
+    character(kind=c_char), pointer :: chars(:)
+    integer :: i, n
+    if (.not. c_associated(pointer)) then
+       string = ''
+       return
+    end if
+    n = int(c_strlen(pointer))
+    call c_f_pointer(pointer, chars, [n])
+    allocate(character(len=n) :: string)
+    do i = 1, n
+       string(i:i) = chars(i)
+    end do
+  end function c_string
+
+  function environment(name, default) result(value)
+    character(len=*), intent(in) :: name, default
+    character(len=:), allocatable :: value
+    integer :: length, status
+    call get_environment_variable(name, length=length, status=status)
+    if (status /= 0 .or. length == 0) then
+       value = default
+       return
+    end if
+    allocate(character(len=length) :: value)
+    call get_environment_variable(name, value)
+    value = trim(adjustl(value))
+    if (len(value) == 0) value = default
+  end function environment
+
+  ! The directory of this library (lib/ of the output)
+  function support_directory() result(directory)
+    character(len=:), allocatable :: directory
+    type(DlInfo) :: info
+    integer :: slash
+    directory = '.'
+    if (c_dladdr(c_funloc(mmb_anchor), info) == 0) return
+    directory = c_string(info%fname)
+    slash = index(directory, '/', back=.true.)
+    if (slash == 0) then
+       directory = '.'
+    else
+       directory = directory(1:slash-1)
+    end if
+  end function support_directory
+
+end module mc_born_madmatrix

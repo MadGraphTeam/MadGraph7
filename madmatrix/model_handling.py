@@ -2333,6 +2333,9 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         ###misc.sprint('Entering OneProcessExporterMadMatrix.__init__')
         physical_flavor_indices = kwargs.pop('physical_flavor_indices', False)
         self.nlo_real_order_blocks = kwargs.pop('nlo_real_order_blocks', False)
+        # The library of an NLO Born (madmatrix/nlo_born.py): the text of its
+        # NloBornData.h, None for any other library
+        self.nlo_born_data = kwargs.pop('nlo_born_data', None)
         super().__init__(*args, **kwargs)
         self.physical_flavor_indices = physical_flavor_indices
         if physical_flavor_indices:
@@ -3113,6 +3116,9 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         self.edit_processtables()
         self.edit_process_fingerprint()
         self.edit_crossing_demo() # per-process folded-crossing flavor ids for check_sa
+        if self.nlo_born_data:
+            with open(pjoin(self.path, 'NloBornData.h'), 'w') as stream:
+                stream.write(self.nlo_born_data)
         # The build rules live in SubProcesses/<p_makefile>; SubProcesses/makefile
         # itself is the dispatcher that fans out over all the P* directories.
         # NB: this symlink is overwritten by the madevent makefile if this exists (#480)
@@ -3313,6 +3319,13 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         }
         if self.nlo_real_order_blocks:
             payload['order_block_contract'] = 'nlo-real-all-local-umami15-v2'
+        if self.nlo_born_data:
+            # The outputs of an NLO Born (UMAMI 1.6 draft) and the colour data
+            # they are made of; the real libraries keep their identity
+            payload['umami_minor'] = 6
+            payload['nlo_born_contract'] = 'nlo-born-umami16-draft-v1'
+            payload['nlo_born_data'] = hashlib.sha256(
+                self.nlo_born_data.encode('utf-8')).hexdigest()
         encoded = json.dumps(payload, sort_keys=True,
                              separators=(',', ':')).encode('utf-8')
         return hashlib.sha256(encoded).hexdigest()

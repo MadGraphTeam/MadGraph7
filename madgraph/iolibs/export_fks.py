@@ -760,7 +760,8 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
         if second_exporter is not None:
             second_exporter.generate_real_processes(
                 matrix_element, second_helas, me_number, borndir,
-                amp_split_orders)
+                amp_split_orders,
+                born_registry=getattr(self, 'born_support_registry', None))
         self.proc_characteristic['ninitial'] = ninitial
         self.proc_characteristic['nexternal'] = max(self.proc_characteristic['nexternal'], nexternal)
         
@@ -6786,7 +6787,8 @@ class ProcessExporterEWSudakovSA(ProcessOptimizedExporterFortranFKS):
         if second_exporter is not None:
             second_exporter.generate_real_processes(
                 matrix_element, second_helas, me_number, borndir,
-                amp_split_orders)
+                amp_split_orders,
+                born_registry=getattr(self, 'born_support_registry', None))
         self.proc_characteristic['ninitial'] = ninitial
         self.proc_characteristic['nexternal'] = max(self.proc_characteristic['nexternal'], nexternal)
         

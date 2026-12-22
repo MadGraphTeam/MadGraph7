@@ -468,14 +468,16 @@ def _fks_build_inputs(export, directory, recipe_paths):
     _need((export / 'Source/MODEL/makefile').read_text() ==
           model.replace('madevent', 'aMCatNLO').replace('../vector.inc', ''),
           'Modified model build recipe')
-    # The Born support library (born_support.write_build): its objects, and
-    # the renamed copies of DHELAS and MODEL sources in deps, which are
-    # scanned with the other sources.
+    # The Born support library (born_support.write_build): its objects, the
+    # MadMatrix Born loader (a template, scanned with the other sources) when
+    # a provider has a MadMatrix library, and the renamed copies of DHELAS
+    # and MODEL sources in deps, which are scanned with the other sources.
     providers = export / 'Source/BornSupport/providers.mk'
     if providers.exists():
         objects = r'(?:[a-z][a-z0-9]*/)?[A-Za-z0-9_]+\.o'
         for line in providers.read_text().splitlines():
             _need(re.fullmatch(r'(?:PROVIDER|DEPENDENCY)_OBJECTS =(?: %s)*' % objects, line) or
+                  line == 'MADMATRIX_OBJECTS = mc_born_madmatrix.o' or
                   re.fullmatch(r'deps/(?:helas|model)_[A-Za-z0-9_]+\.f: refresh_dependency\.py'
                                r'(?: \.\./(?:DHELAS|MODEL)/[A-Za-z0-9_]+\.(?:f|inc))+', line) or
                   re.fullmatch(r'\t\$\(PYTHON\) refresh_dependency\.py \.\./(?:DHELAS|MODEL)/'

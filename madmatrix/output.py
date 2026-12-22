@@ -18,6 +18,7 @@ PLUGINDIR = os.path.dirname( __file__ )
 # AV - model_handling includes the custom FileWriter, ALOHAWriter, UFOModelConverter, OneProcessExporter and HelasCallWriter, plus additional patches
 from . import model_handling
 from . import hel_recycling_filter
+from . import nlo_born
 
 # AV - create a plugin-specific logger
 import logging
@@ -35,6 +36,9 @@ import madgraph.various.misc as misc
 
 
 NLO_REAL_MANIFEST_VERSION = 2
+# nlo_born_manifest.json, the NLO Born library of a Born provider
+# (ProcessExporterMadMatrixNLOReal.generate_born_process)
+NLO_BORN_MANIFEST_VERSION = 1
 NLO_REAL_MANIFEST_TOP_LEVEL_KEYS = (
     'version', 'library_model', 'process_id', 'nexternal', 'split_order_names',
     'global_squared_orders', 'real_matrix_elements', 'fks_rows')
@@ -518,8 +522,9 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                             dependencies.get('couplings', []))
 
     def _configure_nlo_process_exporter(self, matrix_element,
-                                        cpp_helas_call_writer):
-        """Create an NLO-real process writer with the production settings."""
+                                        cpp_helas_call_writer, **options):
+        """Create an NLO-real process writer with the production settings
+        (options: those of an NLO Born library, see generate_born_process)."""
         self.check_split_orders(matrix_element)
         cpp_helas_call_writer.use_flavor_mask = self.use_flavor_mask
         cpp_helas_call_writer.physical_flavor_indices = True
@@ -532,10 +537,11 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         return self.oneprocessclass(
             matrix_element, cpp_helas_call_writer,
             merge_same_topologies=self.opt.get('merge_same_topologies', True),
-            physical_flavor_indices=True, nlo_real_order_blocks=True)
+            physical_flavor_indices=True, nlo_real_order_blocks=True,
+            **options)
 
     def prime_nlo_tree_dependencies(self, fks_matrix_element,
-                                    cpp_helas_call_writer):
+                                    cpp_helas_call_writer, born_registry=None):
         """Preseed global coupling indices before low-memory workers fork.
 
         Every low-memory worker owns a copy of the HELAS writer. Without this
@@ -543,14 +549,20 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         first coupling from zero while the shared model library retains one
         global coupling table. Building the C++ replacement dictionary is
         sufficient to discover the exact production order and does not write a
-        second process tree.
+        second process tree. The Born libraries (generate_born_process) come
+        after the reals of their FKS matrix element, as when they are written.
         """
-        for fksreal in fks_matrix_element.real_processes:
-            matrix_element = fksreal.matrix_element
+        primed = [(fksreal.matrix_element, {})
+                  for fksreal in fks_matrix_element.real_processes]
+        born = self.nlo_born_library(fks_matrix_element, born_registry)
+        if born and born['data']:
+            primed.append((fks_matrix_element.born_me,
+                           dict(nlo_born_data=born['data']['header'])))
+        for matrix_element, options in primed:
             self._append_unique(self._wanted_lorentz,
                                 matrix_element.get_used_lorentz())
             process_exporter = self._configure_nlo_process_exporter(
-                matrix_element, cpp_helas_call_writer)
+                matrix_element, cpp_helas_call_writer, **options)
             try:
                 process_exporter.write_process_cc_file(False)
             finally:
@@ -563,17 +575,23 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                     getattr(cpp_helas_call_writer, attribute, []))
 
     def _generate_real_directory(self, matrix_element, cpp_helas_call_writer,
-                                 born_number, real_number):
+                                 born_number, real_number, **options):
+        """PMM_B<born>_R<real>, or with the options of an NLO Born library
+        (real_number None) PMM_B<born>_B."""
         process_exporter = self._configure_nlo_process_exporter(
-            matrix_element, cpp_helas_call_writer)
-        directory = 'PMM_B%d_R%d' % (born_number + 1, real_number)
+            matrix_element, cpp_helas_call_writer, **options)
+        if real_number is None:
+            directory = 'PMM_B%d_B' % (born_number + 1)
+        else:
+            directory = 'PMM_B%d_R%d' % (born_number + 1, real_number)
         dirpath = pjoin(self.dir_path, 'SubProcesses', directory)
         if os.path.exists(dirpath):
-            raise RuntimeError('duplicate MadMatrix NLO real directory %s' %
+            raise RuntimeError('duplicate MadMatrix NLO directory %s' %
                                dirpath)
         os.mkdir(dirpath)
         with misc.chdir(dirpath):
-            logger.info('Creating NLO real files in directory %s', dirpath)
+            logger.info('Creating NLO %s files in directory %s',
+                        'Born' if real_number is None else 'real', dirpath)
             process_exporter.path = dirpath
             process_exporter.generate_process_files()
             for name in self.to_link_in_P:
@@ -583,8 +601,11 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
 
     def generate_real_processes(self, fks_matrix_element,
                                 cpp_helas_call_writer, born_number,
-                                process_id, global_squared_orders):
-        """Write all distinct real MEs and the exact physical-row manifest."""
+                                process_id, global_squared_orders,
+                                born_registry=None):
+        """Write all distinct real MEs and the exact physical-row manifest,
+        then the NLO Born library of the P directory, if it writes one
+        (generate_born_process: born_registry is born_support's)."""
         reals = []
         local_orders = {}
         for real_number, fksreal in enumerate(
@@ -677,9 +698,190 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         with open(manifest_path, 'w') as stream:
             json.dump(manifest, stream, sort_keys=True, indent=2)
             stream.write('\n')
-        self._write_bridge_config(manifest, os.path.dirname(manifest_path))
-        self._write_fortran_routing(manifest, os.path.dirname(manifest_path))
+        born = self.generate_born_process(
+            fks_matrix_element, cpp_helas_call_writer, born_number,
+            process_id, born_registry)
+        # The P directory's build makes its Born library with its reals
+        born_directories = [born['library_process_id']] if born and \
+            born['library_process_id'] else []
+        self._write_bridge_config(manifest, os.path.dirname(manifest_path),
+                                  born_directories)
+        self._write_fortran_routing(manifest, os.path.dirname(manifest_path),
+                                    born_directories,
+                                    born_prefetch=born_registry is not None)
         return manifest
+
+    @staticmethod
+    def nlo_born_fortran_reason(fks_matrix_element):
+        """Why the Born provider of fks_matrix_element keeps the Fortran Born,
+        or None when its MadMatrix NLO Born library can serve it."""
+        born = fks_matrix_element.born_me
+        process = born.get('processes')[0]
+        legs = process.get('legs')
+        if fks_matrix_element.ewsudakov:
+            # The single-helicity Born reads the Fortran SAVEAMP
+            return 'EW Sudakov'
+        if any(leg.get('polarization') for leg in legs):
+            return 'polarised Born legs'
+        if process.get('decay_chains') or any(leg.get('onium') for leg in legs):
+            return 'decay chains or bound states in the Born'
+        # The library runs at unit couplings and the provider restores
+        # g^QCD e^QED, which a Born with running parameters (running.py) is
+        # not; its Fortran Born evaluates them at the event's extra scale.
+        # Checked on its own, not through scale_dependence: a library that
+        # evolves running parameters still needs g at that scale per event,
+        # which this Born path does not pass.
+        if process.get('model').get('running_elements'):
+            return 'running parameters of the model'
+        scale = ProcessExporterMadMatrixStandalone.scale_dependence(born)
+        if scale:
+            return 'scale dependence beyond alpha_s (%s)' % ', '.join(scale)
+        return None
+
+    def nlo_born_library(self, fks_matrix_element, born_registry):
+        """What the P directory of fks_matrix_element writes of the NLO Born
+        library of its Born provider: None when it writes nothing (no
+        born_support registry, or another P directory of the same provider
+        writes it), else dict(process_id, entry=its registry entry,
+        data=nlo_born.born_data or None, reason=why the provider keeps the
+        Fortran Born, or None)."""
+        if not born_registry:
+            return None
+        from madgraph.iolibs import export_fks
+        process_id = export_fks.born_dir_name(
+            fks_matrix_element.born_me.get('processes')[0])
+        entry = born_registry.get(process_id)
+        if entry is None or entry['source'] != process_id:
+            return None
+        reason = self.nlo_born_fortran_reason(fks_matrix_element)
+        data = None
+        if reason is None:
+            try:
+                data = nlo_born.born_data(fks_matrix_element)
+            except nlo_born.NloBornDataError as error:
+                reason = str(error)
+        return dict(process_id=process_id, entry=entry, data=data,
+                    reason=reason)
+
+    def generate_born_process(self, fks_matrix_element, cpp_helas_call_writer,
+                              born_number, process_id, born_registry):
+        """The MadMatrix library of the Born of a Born provider,
+        PMM_B<born>_B, and its nlo_born_manifest.json, in the P directory
+        that is the provider's source (born_support.prepare: P directories
+        with equal Born providers share one), from the Born matrix element of
+        born.f (dev/notes/nlo_madmatrix_born_phase3c.md). A Born that the
+        library cannot serve keeps the Fortran provider: no library, and the
+        manifest says why. Returns the manifest, None if the P directory
+        writes none."""
+        library = self.nlo_born_library(fks_matrix_element, born_registry)
+        if library is None:
+            return None
+        if library['process_id'] != process_id:
+            raise RuntimeError('NLO Born library of %s written for %s' %
+                               (library['process_id'], process_id))
+        entry = library['entry']
+        born = fks_matrix_element.born_me
+        process = born.get('processes')[0]
+        manifest = {
+            'version': NLO_BORN_MANIFEST_VERSION,
+            'library_model': self.lib_model_name,
+            'process_id': process_id,
+            'provider': entry['provider'],
+            'contexts': sorted(name for name, other in born_registry.items()
+                               if other['provider'] == entry['provider']),
+            'library_process_id': None,
+            'fortran_reason': library['reason'],
+        }
+        if library['reason']:
+            logger.warning('The NLO Born of %s keeps the Fortran matrix element:'
+                           ' %s.', process_id, library['reason'])
+        else:
+            data = library['data']
+            self._append_unique(self._wanted_lorentz, born.get_used_lorentz())
+            directory, process_exporter = self._generate_real_directory(
+                born, cpp_helas_call_writer, born_number, None,
+                nlo_born_data=data['header'])
+            for attribute in ('wanted_ordered_dep_couplings',
+                              'wanted_ordered_indep_couplings',
+                              'wanted_ordered_flv_couplings'):
+                self._append_unique(
+                    self._wanted_couplings,
+                    getattr(cpp_helas_call_writer, attribute, []))
+            squared_orders, amplitude_orders = born.get_split_orders_mapping()
+            # The rows of born.f's NHEL (FKS export, get_helicity_lines) in
+            # the order of the library's tHel
+            helicities = [list(h) for h in born.get_helicity_matrix(
+                allow_reverse=True)]
+            fortran_helicities = [list(h) for h in born.get_helicity_matrix()]
+            if sorted(map(tuple, helicities)) != sorted(map(tuple, fortran_helicities)):
+                raise RuntimeError('the helicities of the MadMatrix Born of %s '
+                                   'are not those of born.f' % process_id)
+            flavours = process_exporter.physical_flavor_rows()
+            manifest.update({
+                'library_process_id': directory,
+                'process_fingerprint': process_exporter.process_fingerprint(),
+                'color_basis_fingerprint': data['fingerprint'],
+                'nexternal': born.get_nexternal_ninitial()[0],
+                'nincoming': born.get_nexternal_ninitial()[1],
+                'ncolor': max(1, len(born.get('color_basis'))),
+                'ndiagrams': len(born.get('diagrams')),
+                # the amplitude order of each diagram (0-based), as
+                # UMAMI_META_DIAGRAM_AMPLITUDE_ORDERS
+                'diagram_amplitude_orders': data['diagram_orders'],
+                'split_order_names': list(process.get('split_orders') or []),
+                'squared_orders': [list(order) for order in squared_orders] or [[]],
+                'amplitude_orders': [list(order) for order, _ in amplitude_orders] or [[]],
+                'flavours': flavours,
+                'helicities': helicities,
+                'fortran_helicity_rows': [helicities.index(h) + 1
+                                          for h in fortran_helicities],
+                'links': data['links'],
+                'spin_legs': data['spin_legs'],
+                'sectors': self._nlo_born_sectors(fks_matrix_element, flavours,
+                                                  data['spin_legs']),
+                'backend_capabilities': {'scalar': True, 'simd': True,
+                                         'cuda': False, 'hip': False},
+            })
+        path = pjoin(self.dir_path, 'SubProcesses', process_id,
+                     'nlo_born_manifest.json')
+        with open(path, 'w') as stream:
+            json.dump(manifest, stream, sort_keys=True, indent=2)
+            stream.write('\n')
+        return manifest
+
+    @staticmethod
+    def _nlo_born_sectors(fks_matrix_element, flavours, spin_legs):
+        """For each FKS sector (born.f's NFKSPROCESS): its Born row (the
+        library's flavour index, 0-based, and the PDGs), the Born leg ij
+        (IJ_VALUES: 0 for a massive one) and the spin slot of ij (the index
+        of ij in spin_legs, -1 when the sector has no spin-correlated
+        Born: the FKS subtraction uses it for gluon and photon mothers
+        only)."""
+        from madgraph.fks import fks_common
+        born = fks_matrix_element.born_me
+        process = born.get('processes')[0]
+        sectors = []
+        for number, info in enumerate(fks_matrix_element.get_fks_info_list(), 1):
+            if 'flavor_class' in info:
+                index = info['flavor_class']['born_flavor_index'] - 1
+                pdgs = [leg['id'] for leg in fks_common.physical_fks_processes(
+                    born, info, 'born')[0].get_legs_with_decays()]
+            else:
+                index = 0
+                pdgs = [leg['id'] for leg in process.get_legs_with_decays()]
+            if not 0 <= index < len(flavours) or list(flavours[index]) != pdgs:
+                raise RuntimeError(
+                    'FKS sector %d of %s: its Born row %s is not flavour %d of '
+                    'the MadMatrix Born' % (number, process.shell_string(),
+                                            pdgs, index))
+            ij = info['fks_info']['ij']
+            if not process['legs'][ij-1]['massless']:
+                ij = 0
+            sectors.append({
+                'sector': number, 'madmatrix_flavour_index': index,
+                'born_pdgs': pdgs, 'ij': ij,
+                'spin_slot': spin_legs.index(ij) if ij in spin_legs else -1})
+        return sectors
 
     @staticmethod
     def check_manifest_rows(manifest):
@@ -706,8 +908,11 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                         row['fortran_flavour_index'], index,
                         real['library_process_id']))
 
-    def _write_bridge_config(self, manifest, process_path):
-        """Materialize checked compile-time identities for the generic bridge."""
+    def _write_bridge_config(self, manifest, process_path,
+                             born_directories=()):
+        """Materialize checked compile-time identities for the generic bridge
+        (and the build of the reals and of born_directories, the NLO Born
+        libraries the P directory writes: CPU backends only)."""
         lines = [
             '#ifndef MG7_NLO_REAL_BRIDGE_CONFIG_H',
             '#define MG7_NLO_REAL_BRIDGE_CONFIG_H 1',
@@ -740,8 +945,9 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             files.ln(pjoin(self.madmatrix_templates, name), process_path,
                      name=name)
         directories = ' '.join(
-            real['library_process_id']
-            for real in manifest['real_matrix_elements'])
+            [real['library_process_id']
+             for real in manifest['real_matrix_elements']] +
+            list(born_directories))
         gpu_directories = ' '.join(
             real['library_process_id']
             for real in manifest['real_matrix_elements']
@@ -823,8 +1029,18 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                 "\t@printf '%s\\n' "+quoted+' > $@.new',
                 '\t@cmp -s $@.new $@ || mv $@.new $@; rm -f $@.new']
 
-    def _write_fortran_routing(self, manifest, process_path):
-        """Route scalar Fortran real calls through the bridge with fallback."""
+    def _write_fortran_routing(self, manifest, process_path,
+                               born_directories=(), born_prefetch=False):
+        """Route scalar Fortran real calls through the bridge with fallback
+        (born_directories: see _write_bridge_config). born_prefetch: the
+        output has Born providers (born_support.f in every P directory),
+        whose MadMatrix NLO Born the fixed-order cohorts prefetch too."""
+        def born_use(name):
+            # A stage of the MadMatrix NLO Born prefetch (mc_born_support)
+            return ['  use mc_born_support, only: ' + name] if born_prefetch else []
+
+        def born_call(call):
+            return ['  call ' + call] if born_prefetch else []
         real_by_id = {
             real['id']: real for real in manifest['real_matrix_elements']}
         max_local = max(
@@ -1513,22 +1729,31 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '  mg7_fo_real_prefetch_mode = fo_mode',
             'end function',
             '',
+            '! The stages of the cohort drive the prefetch of the MadMatrix NLO',
+            '! Born too (born_prefetch_*, mc_born_support): its providers',
+            '! record the Born requests of the prefetch pass, and one library call',
+            '! per provider evaluates them before the real batches.',
             'subroutine mg7_fo_real_prefetch_begin()',
             '  use mg7_nlo_real_offload_state',
+            *born_use('born_prefetch_begin'),
             '  implicit none',
+            *born_call('born_prefetch_begin()'),
             '  if (fo_count > 0) fo_unused = fo_unused + count(fo_state(:fo_count) == 1)',
             '  fo_count = 0',
             '  fo_lane = 0',
             '  fo_recording = .false.',
             'end subroutine',
             '',
-            '! The prefetch pass of draw lane: mg7_nlo_real_try records its requests.',
+            '! The prefetch pass of draw lane: mg7_nlo_real_try records its requests,',
+            '! and the Born providers theirs.',
             'subroutine mg7_fo_real_prefetch_record(lane)',
             '  use mg7_nlo_real_offload_state',
+            *born_use('born_prefetch_recording'),
             '  implicit none',
             '  integer, intent(in) :: lane',
             '  fo_lane = lane',
             '  fo_recording = lane > 0',
+            *born_call('born_prefetch_recording(lane > 0)'),
             'end subroutine',
             '',
             '! The integrand of draw lane: mg7_nlo_real_try uses its prefetched',
@@ -1549,6 +1774,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '! falls back to Fortran, a later one stops the run.',
             'subroutine mg7_fo_real_prefetch_dispatch()',
             '  use mg7_nlo_real_offload_state',
+            *born_use('born_prefetch_dispatch'),
             '  implicit none',
             "  include 'nexternal.inc'",
             '  real(c_double), pointer, contiguous :: local(:,:)',
@@ -1557,6 +1783,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '  logical :: diagrams',
             '  fo_recording = .false.',
             '  fo_lane = 0',
+            *born_call('born_prefetch_dispatch()'),
             '  do i = 1, fo_count',
             '    if (fo_state(i) /= 0) cycle',
             '    real_me_id = fo_me(i)',
@@ -1644,10 +1871,14 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '  end do',
             'end subroutine',
             '',
+            '! Called in every mode: the NLO Born may use its library without',
+            '! prefetch.',
             'subroutine mg7_fo_real_prefetch_report()',
             '  use mg7_nlo_real_offload_state',
+            *born_use('born_prefetch_report'),
             '  implicit none',
             '  call mg7_fo_real_prefetch_begin()',
+            *born_call('born_prefetch_report()'),
             '  if (fo_mode <= 0) return',
             '  write(*,\'(A,7(A,I0))\') "MG7 FO real prefetch:", " mode=", fo_mode, &',
             '    ", requests=", fo_requests, ", batches=", fo_batches, ", hits=", fo_hits, &',
@@ -1791,13 +2022,17 @@ C     them per event
         with open(chooser_path, 'w') as stream:
             stream.write(chooser.rstrip() + wrappers)
 
-        self._write_nlo_build_fragment(manifest, process_path)
+        self._write_nlo_build_fragment(manifest, process_path,
+                                       born_directories, born_prefetch)
 
-    def _write_nlo_build_fragment(self, manifest, process_path):
-        """Bind the production build to its current selected library identity."""
+    def _write_nlo_build_fragment(self, manifest, process_path,
+                                  born_directories=(), born_prefetch=False):
+        """Bind the production build to its current selected library identity
+        (born_prefetch: the routing uses the Born providers' mc_born_support)."""
         directories = ' '.join(
-            real['library_process_id']
-            for real in manifest['real_matrix_elements'])
+            [real['library_process_id']
+             for real in manifest['real_matrix_elements']] +
+            list(born_directories))
         fragment = [
             '# Generated NLO-real production routing.',
             '# NLO_REAL_RUNTIME_BACKEND is the run-card nlo_real_backend',
@@ -1852,8 +2087,10 @@ C     them per event
             '\t@cmp -s $@.new $@ || mv $@.new $@; rm -f $@.new',
             '',
             'nlo_real_offload.o: nlo_real_offload.f90 $(NLO_REAL_STAMP) '
-            'nlo_real_backend.inc mc_batch_trace.o',
-            '\t$(FC) $(FFLAGS) -ffree-line-length-none -c $< -o $@',
+            'nlo_real_backend.inc mc_batch_trace.o' +
+            (' $(LIBDIR)mc_born_support.mod' if born_prefetch else ''),
+            '\t$(FC) $(FFLAGS) -ffree-line-length-none -c' +
+            (' -I$(LIBDIR)' if born_prefetch else '') + ' $< -o $@',
             '',
             '.PHONY: nlo_real_clean',
             'clean: nlo_real_clean',

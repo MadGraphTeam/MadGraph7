@@ -1280,7 +1280,9 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
             for ime, mefile in enumerate(matrix_elements):
                 me = fks_helas.load_matrix_element(mefile, ime + 1)
                 self._me_curr_exporter.prime_nlo_tree_dependencies(
-                    me, self._me_curr_helas_model)
+                    me, self._me_curr_helas_model,
+                    born_registry=getattr(self._curr_exporter,
+                                          'born_support_registry', None))
                 del me
         diroutputmap = fks_common.low_mem_map(generate_directories_fks_async,
                 [(self._curr_exporter, mefile, self._curr_helas_model, ime,

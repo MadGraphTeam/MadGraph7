@@ -14,9 +14,11 @@ from madmatrix.output import ProcessExporterMadMatrixNLOReal
 
 @unittest.skipUnless(shutil.which('gfortran') and shutil.which('cc'), 'requires Fortran and C')
 class TestProviderPacking(unittest.TestCase):
-    def run_probe(self, probe, scalar_me2=True):
+    def run_probe(self, probe, scalar_me2=True, born_prefetch=False):
         """Build the generated offload module against a fake provider and run
-        probe. Without scalar_me2, no backend may evaluate real ME 2."""
+        probe. Without scalar_me2, no backend may evaluate real ME 2. With
+        born_prefetch, the routing also drives the NLO Born prefetch of a fake
+        mc_born_support, which logs its stages in born_stages."""
         # rows 7 and 8 are two flavours of real ME 1, which share its order
         # map; row 9 is real ME 2
         manifest = dict(real_matrix_elements=[dict(id=1, library_process_id='PMM_R',
@@ -35,7 +37,7 @@ class TestProviderPacking(unittest.TestCase):
                 export_fks.ProcessExporterFortranFKS.write_real_wrappers(
                     None, chooser, lum, SimpleNamespace(real_processes=[]), None, None)
             exporter = object.__new__(ProcessExporterMadMatrixNLOReal)
-            exporter._write_fortran_routing(manifest, name)
+            exporter._write_fortran_routing(manifest, name, born_prefetch=born_prefetch)
             (root/'nexternal.inc').write_text('integer, parameter :: nexternal=2\n')
             (root/'orders.inc').write_text('integer, parameter :: amp_split_size=4, nsplitorders=1, nlo_orders(1)=[3]\n')
             (root/'nlo_real_backend.inc').write_text('character(*), parameter :: default_backend="scalar"\n')
@@ -91,10 +93,33 @@ subroutine amp_split_pos_to_orders(position, orders)
  orders(1)=position
 end subroutine
 """)
+            born = []
+            if born_prefetch:
+                born = ['born.f90']
+                (root/'born.f90').write_text("""
+module mc_born_support
+  implicit none
+  character(len=64) :: born_stages = ''
+contains
+  subroutine born_prefetch_begin()
+    born_stages = trim(born_stages)//'b'
+  end subroutine
+  subroutine born_prefetch_recording(on)
+    logical, intent(in) :: on
+    born_stages = trim(born_stages)//merge('r','s',on)
+  end subroutine
+  subroutine born_prefetch_dispatch()
+    born_stages = trim(born_stages)//'d'
+  end subroutine
+  subroutine born_prefetch_report()
+    born_stages = trim(born_stages)//'p'
+  end subroutine
+end module
+""")
             trace = Path(MG5DIR)/'Template/NLO/SubProcesses/mc_batch_trace.f90'
             env = {k: v for k, v in os.environ.items() if not k.startswith('MG7_')}
             for cmd in (['cc','-c','provider.c'],
-                        ['gfortran','-fcheck=all','-ffree-line-length-none',trace,
+                        ['gfortran','-fcheck=all','-ffree-line-length-none',trace,*born,
                          'nlo_real_offload.f90','probe.f90','provider.o','-o','probe'],
                         ['./probe']):
                 result = subprocess.run(cmd, cwd=root, capture_output=True, text=True, env=env)
@@ -399,3 +424,37 @@ end program
         self.assertIn('MG7 FO real prefetch: mode=2, requests=0, batches=0, hits=0, '
                       'misses=0, unused=0, failed=0', out)
 
+    def test_fixed_order_prefetch_drives_the_born_stages(self):
+        """The cohort stages begin, record, dispatch and report the Born
+        prefetch of mc_born_support too (Phase 3c), each after the real
+        prefetch has set its own state."""
+        out = self.run_probe("""
+program probe
+  use mc_born_support, only: born_stages
+  implicit none
+  call mg7_fo_real_prefetch_begin()
+  call mg7_fo_real_prefetch_record(1)
+  call mg7_fo_real_prefetch_record(2)
+  call mg7_fo_real_prefetch_record(0)
+  call mg7_fo_real_prefetch_dispatch()
+  call mg7_fo_real_prefetch_consume(1)
+  call mg7_fo_real_prefetch_consume(0)
+  call mg7_fo_real_prefetch_report()
+  print '(2a)', 'stages=', trim(born_stages)
+end program
+""", born_prefetch=True)
+        self.assertIn('stages=brrsdbp', out)
+
+    def test_born_prefetch_build_uses_the_born_modules(self):
+        manifest = dict(real_matrix_elements=[dict(id=1, library_process_id='PMM_R')])
+        exporter = object.__new__(ProcessExporterMadMatrixNLOReal)
+        with tempfile.TemporaryDirectory() as name:
+            rules = {}
+            for prefetch in (False, True):
+                exporter._write_nlo_build_fragment(manifest, name, born_prefetch=prefetch)
+                text = (Path(name)/'nlo_real_offload.mk').read_text()
+                rules[prefetch] = text[text.index('nlo_real_offload.o:'):].split('\n\n')[0]
+            self.assertNotIn('mc_born_support', rules[False])
+            self.assertNotIn('$(LIBDIR)', rules[False])
+            self.assertIn('$(LIBDIR)mc_born_support.mod', rules[True].splitlines()[0])
+            self.assertIn('-I$(LIBDIR) $<', rules[True])
