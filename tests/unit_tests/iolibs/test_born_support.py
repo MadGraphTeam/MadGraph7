@@ -281,6 +281,8 @@ class TestBornRegistry(unittest.TestCase):
         # contains the flavour-coupling accessors. Rejecting them dropped the
         # G-rescaling helicity predicate for every output, so each real
         # emission relearned its helicity mask whenever G changed.
+        # A flavour-grouped output also declares FLV_COUPLING records there,
+        # which its HELAS routines receive as arguments.
         model_object = ['module model_object', 'type coupptr  ! pointer array',
                         'sequence', 'double complex, pointer :: p', 'end type coupptr',
                         'type flv_coupling', 'sequence', 'integer :: partner(0)',
@@ -315,8 +317,7 @@ class TestBornRegistry(unittest.TestCase):
                 self.assertFalse(support.model_object_holds_only_types(root), hidden)
                 self.assertFalse(support.explicit_helas_dependencies(root), hidden)
             support.write_fortran(model, model_object)
-            # A helper reading a coupling through the accessor is not certified,
-            # nor is one declaring a flavour-coupling record.
+            # A helper reading a coupling through the accessor is not certified.
             for body in (['double complex function vertex(m)', 'use aloha_object',
                           'type(flv_coupling) m', 'vertex=get_flv_coupling_value(m,1,1)',
                           'end'],
@@ -324,6 +325,36 @@ class TestBornRegistry(unittest.TestCase):
                           'double complex c', 'c=get_flv_coupling_value(w,1,1)', 'end']):
                 support.write_fortran(path, module+helper+body)
                 self.assertFalse(support.explicit_helas_dependencies(root), body)
+            # A grouped vertex reads the record it receives, as ALOHA writes it.
+            records = model_object[:11]+['type(flv_coupling) :: flv_1, flv_2']+model_object[11:]
+            vertex = ['subroutine vertex(f1,f2,mcoup1,mcoup2,amp)', 'use aloha_object',
+                      'use model_object', 'implicit none', 'type(flv_coupling) mcoup1',
+                      'type(flv_coupling) mcoup2', 'type(aloha) f1', 'type(aloha) f2',
+                      'double complex coup1,coup2,amp', 'integer flv_index1,flv_index2',
+                      'flv_index1 = f1 %flv_index', 'flv_index2 = f2 %flv_index',
+                      'if(mcoup1 % partner(flv_index1).ne.flv_index2)then',
+                      'amp = (0d0,0d0)', 'return', 'endif',
+                      'coup1 = mcoup1 % val(flv_index1) % p', 'coup2 = (0d0,0d0)',
+                      'if(mcoup2 % partner(flv_index1).eq.flv_index2) coup2 = mcoup2 %'
+                      ' val(flv_index1) % p',
+                      'amp = coup1*f1%w(1)*f2%w(1)+coup2*f1%w(2)*f2%w(2)', 'end']
+            support.write_fortran(model, records)
+            self.assertEqual(support.model_object_records(root), {'flv_1', 'flv_2'})
+            self.assertFalse(support.model_object_holds_only_types(root))
+            support.write_fortran(path, module+helper+vertex)
+            self.assertTrue(support.explicit_helas_dependencies(root))
+            # It may neither name a module record, re-point one, nor write one.
+            for change in (('coup2 = (0d0,0d0)', 'coup2 = flv_2 % val(1) % p'),
+                           ('coup2 = (0d0,0d0)', 'mcoup2 % val(1) % p => coup1'),
+                           ('coup2 = (0d0,0d0)', 'mcoup2 % partner(1) = 2'),
+                           ('coup2 = (0d0,0d0)', 'if(flv_index1.eq.1) mcoup2 % val(1) % p = coup1')):
+                support.write_fortran(path, module+helper+[line.replace(*change) for line in vertex])
+                self.assertFalse(support.explicit_helas_dependencies(root), change)
+            # Records with an initializer or an attribute are not certified.
+            for declaration in ('type(flv_coupling) :: flv_1 = flv_coupling()',
+                                'type(flv_coupling), target :: flv_1'):
+                support.write_fortran(model, model_object[:11]+[declaration]+model_object[11:])
+                self.assertIsNone(support.model_object_records(root), declaration)
 
     def test_target_couplings_are_transferred_as_numeric_model_state(self):
         lines = ['double complex, target :: gc_10,gc_11',
@@ -774,6 +805,7 @@ class TestBornLibrary(unittest.TestCase):
                 ('dy','p p > e+ e- QED^2=4 QCD^2=0 [real=QCD]'),
                 ('ttbar','p p > t t~ QED^2=0 QCD^2=4 [real=QCD]'),
                 ('wjet','p p > w+ j QED^2=2 QCD^2=2 [real=QCD]'),
+                ('wlep','u d~ > e+ ve QED^2=4 QCD^2=0 [real=QCD]'),
                 ('extra','u u~ > jj jj QED^2=4 QCD^2=4 [real=QCD]'),
                 ('mixed','u u~ > d d~ QED^2=4 QCD^2=4 [real=QCD]'),
                 ('gluons','g g > g g QED^2=0 QCD^2=4 [real=QCD]'),
@@ -955,6 +987,15 @@ class TestBornLibrary(unittest.TestCase):
             # Rotate transverse momenta while leaving the old cache's E,pz key
             # unchanged. This was not caught by the legacy savemom check.
             'if(mod(iteration,2).eq.0)then', 'p(2,:)=p(1,:)', 'p(1,:)=0d0','endif',
+            # An unset counter-event has zero momenta. As the first call after
+            # a model change it reset the helicity mask and taught it that
+            # every helicity vanishes: every later Born of the sector was 0.
+            # A massless propagator makes that Born NaN instead, which taught
+            # every helicity: see test_zero_momentum_born_keeps_the_mask.
+            'if(iteration.eq.2)then', 'pother=0d0', 'request%sector=1',
+            'request%colour=.false.', 'request%charge=.false.', 'request%extra=0',
+            'call born_evaluate(%d,%d,pother,state,request,other,status)' % (r['provider'],r['context']),
+            'if(status.ne.0)stop 59', 'endif',
             'do sector=1,%d' % max(1,len(r['sectors'])),
             'nfksprocess=sector', 'request%sector=sector',
             'request%colour=.false.', 'request%charge=.false.', 'request%extra=0',
@@ -1174,8 +1215,8 @@ class TestBornLibrary(unittest.TestCase):
                 if signature['mode']=='homogeneous_G':
                     self.assertIsNotNone(signature['signature'])
                 else:
-                    # FLV_COUPLING graphs keep exact numeric target inputs
-                    # until their G homogeneity has a complete proof.
+                    # Graphs without a G homogeneity proof keep exact numeric
+                    # target inputs, FLV_COUPLING targets included.
                     layout=json.loads((self.outputs[name]/'Source/BornSupport/model_state_layout.json').read_text())
                     registry=json.loads((self.outputs[name]/'Source/BornSupport/registry.json').read_text())
                     inputs={coupling for record in registry['contexts']
@@ -1189,6 +1230,11 @@ class TestBornLibrary(unittest.TestCase):
 
     def test_wjet(self):
         self.compare(self.outputs['wjet'])
+
+    def test_zero_momentum_born_keeps_the_mask(self):
+        # Only a massive propagator, as in W+j's Born: at the zero momenta of
+        # an unset counter-event every amplitude is exactly 0, not NaN.
+        self.compare(self.outputs['wlep'])
 
     def test_extra_born(self):
         self.compare(self.outputs['extra'])
