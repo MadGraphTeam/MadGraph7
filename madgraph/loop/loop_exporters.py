@@ -2172,6 +2172,9 @@ C               ENDIF""")%replace_dict
         # treatment on the objects of the bornME to have border effects on
         # the content of the LoopHelasMatrixElement object.
         bornME = helas_objects.HelasMatrixElement()
+        # Same flavour rows as the virtual: an NLO virtual keeps both incoming
+        # orders (no mirror process), and GET_FLAVOR_INDEX must find them.
+        bornME.ordered_initial_flavors = matrix_element.ordered_initial_flavors
         for prop in bornME.keys():
             bornME.set(prop,copy.deepcopy(matrix_element.get(prop)))
         bornME.set('base_amplitude',None,force=True)

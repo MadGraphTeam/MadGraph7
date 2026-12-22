@@ -752,7 +752,10 @@ class FKSHelasProcess(object):
         self._fks_flavor_map_cache = {}
         self._fks_flavor_partition = None
         if fksproc != None:
-            self.born_me = helas_objects.HelasMatrixElement(fksproc.born_amp, **opts)
+            # The Born, virtual and extra-counterterm rows keep their initial
+            # legs in order: NLO has no mirror process (K17).
+            self.born_me = helas_objects.HelasMatrixElement(
+                fksproc.born_amp, **dict(opts, ordered_initial_flavors=True))
 
             self.real_processes = []
             self.extra_cnt_me_list = []
@@ -763,7 +766,8 @@ class FKSHelasProcess(object):
             real_amps_new = []
 
             for extra_cnt in fksproc.extra_cnt_amp_list:
-                self.extra_cnt_me_list.append(helas_objects.HelasMatrixElement(extra_cnt,gen_color=True))
+                self.extra_cnt_me_list.append(helas_objects.HelasMatrixElement(
+                    extra_cnt, gen_color=True, ordered_initial_flavors=True))
 
             # combine for example u u~ > t t~ and c c~ > t t~
             if fksproc.ncores_for_proc_gen:
@@ -798,7 +802,8 @@ class FKSHelasProcess(object):
             if fksproc.virt_amp:
                 self.virt_matrix_element = \
                   loop_helas_objects.LoopHelasMatrixElement(fksproc.virt_amp, 
-                          optimized_output = loop_optimized)
+                          optimized_output = loop_optimized,
+                          ordered_initial_flavors = True)
             else: 
                 self.virt_matrix_element = None
 
@@ -844,6 +849,73 @@ class FKSHelasProcess(object):
                                     self.born_me.get('base_amplitude')),
                                 color_links_info)
 
+    def physical_sector_key(self, real, info, real_pdgs):
+        """The physical FKS sector of one real row of a configuration.
+
+        Final legs are a multiset (their order is a relabelling); i and j are
+        identified by their physical leg, j by its position if it is initial.
+        Two configurations with one key are the same sector, as two merged
+        FKS pairs are in FKSProcess.find_reals_to_integrate.
+        """
+        ninit = self.born_me.get_nexternal_ninitial()[1]
+        process = real.matrix_element.get('processes')[0]
+        # HELAS strips the FKSLeg tags: take the saved ones
+        legs = [(pdg,) + fks_common.external_leg_identity(
+                    dict(leg, is_tagged=tag))[1:]
+                for pdg, leg, tag in zip(real_pdgs, process['legs'],
+                                         real.particle_tags)]
+        i, j = info['i'], info['j']
+        return (tuple(legs[:ninit]), tuple(sorted(legs[ninit:], key=repr)),
+                legs[i-1], ('initial', j) if j <= ninit else legs[j-1],
+                info['ij_id'], tuple(info['splitting_type']),
+                info['extra_cnt_index'])
+
+    def unique_physical_sectors(self, topologies, unmatched):
+        """One configuration per physical FKS sector (K17).
+
+        A configuration marked merged_symmetric is a merged-level duplicate of
+        another one that moves a leg between equal merged legs: drop its rows
+        whose sector another configuration has (d~ d~ > d~ d~ g). Then make
+        sure that no sector is counted twice and that the real rows without a
+        Born row (another order of equal final legs) lose no sector.
+        """
+        ninit = self.born_me.get_nexternal_ninitial()[1]
+        seen = {}
+        result = [None] * len(topologies)
+        order = sorted(range(len(topologies)), key=lambda n: bool(
+            topologies[n][1].get('merged_symmetric')))
+        for n in order:
+            real, info, entries = topologies[n]
+            kept = []
+            for entry in entries:
+                key = self.physical_sector_key(real, info, entry['real_pdgs'])
+                if key in seen:
+                    if info.get('merged_symmetric'):
+                        continue
+                    raise fks_common.FKSProcessError(
+                        'Physical FKS sector of %s (i=%d, j=%d) is counted '
+                        'twice' % (entry['real_pdgs'], info['i'], info['j']))
+                seen[key] = n
+                kept.append(entry)
+            if kept:
+                result[n] = (real, info, kept)
+
+        # A Born row up to the order of the incoming and of the final legs:
+        # the real row has a physical Born, and some configuration must have
+        # its sector (both incoming orders are Born rows at NLO).
+        def signature(row):
+            return (tuple(sorted(row[:ninit])), tuple(sorted(row[ninit:])))
+        born_signatures = set(signature(row) for row in
+            self.born_me.get_external_flavors(return_pdgs=True)[1])
+        for real, info, real_pdgs, born_pdgs in unmatched:
+            if signature(born_pdgs) not in born_signatures:
+                continue
+            if self.physical_sector_key(real, info, real_pdgs) not in seen:
+                raise fks_common.FKSProcessError(
+                    'Physical FKS sector of %s (i=%d, j=%d) has no '
+                    'configuration' % (list(real_pdgs), info['i'], info['j']))
+        return [topology for topology in result if topology is not None]
+
     def get_fks_info_list(self, resolve_virtual=True):
         """Returns the list of the fks infos for all processes in the format
         {n_me, pdgs, fks_info}, where n_me is the number of real_matrix_element the configuration
@@ -887,8 +959,10 @@ class FKSHelasProcess(object):
 
         A topology-level merged process can cover real rows that do not belong
         to every one of its FKS configurations.  Such rows are omitted when
-        they cannot map to a valid underlying Born row.  A configuration with
-        no physical rows is an error.
+        they cannot map to a valid underlying Born row: the Born keeps one
+        order of its equal final legs, and another order of the real row has
+        the sector. unique_physical_sectors checks that no sector is lost or
+        counted twice. A configuration with no physical rows is an error.
         """
         cache_key = bool(resolve_virtual)
         if cache_key in self._fks_flavor_map_cache:
@@ -896,6 +970,7 @@ class FKSHelasProcess(object):
 
         flavor_map = []
         topologies = []
+        unmatched = []
         topology_index = 0
         initial_born_color_basis = self.born_me.get('color_basis')
         merged = self.born_me.get('processes')[0].get('model').get(
@@ -943,7 +1018,13 @@ class FKSHelasProcess(object):
                         real_pdgs, from_pdgs=True)
                     born_index = self.born_me.get_external_flavor_index(
                         born_pdgs, from_pdgs=True)
-                    if real_index == 0 or born_index == 0:
+                    if real_index == 0:
+                        continue
+                    if born_index == 0:
+                        # The Born keeps one order of its equal final legs:
+                        # another order of this real row has this sector
+                        # (checked by unique_physical_sectors).
+                        unmatched.append((real, info, real_pdgs, born_pdgs))
                         continue
 
                     real_charges, real_colors = physical_properties(
@@ -1016,6 +1097,8 @@ class FKSHelasProcess(object):
                     # class and therefore must not enter generated tables.
                     continue
                 topologies.append((real, info, config_entries))
+
+        topologies = self.unique_physical_sectors(topologies, unmatched)
 
         # One FKS configuration per class of rows with identical matrix
         # elements (K13). The partition does not depend on resolve_virtual:
@@ -1517,12 +1600,14 @@ class FKSHelasRealProcess(object): #test written
         if (len(self.fks_infos) != len(other.fks_infos)):
             return False
 
-        tocheck_info = [k for k in self.fks_infos[0].keys() if k not in ['ij_id', 'underlying_born']]
         for selfinfo, otherinfo in zip(self.fks_infos, other.fks_infos):
             if len(selfinfo['underlying_born']) != len(otherinfo['underlying_born']):
                 return False
-            for key in tocheck_info:
-                if selfinfo[key] != otherinfo [key]:
+            # merged_symmetric is only present on some infos (K17)
+            for key in set(selfinfo) | set(otherinfo):
+                if key in ['ij_id', 'underlying_born']:
+                    continue
+                if selfinfo.get(key) != otherinfo.get(key):
                     return False
 
         if self.get_fks_flavor_signature() != \

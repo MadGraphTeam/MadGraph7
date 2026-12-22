@@ -279,6 +279,40 @@ class TestGroupedFKSMetadata(unittest.TestCase):
         self.assertIn('IF(HELFILTER_PER_VIRTUAL_FLAVOR.AND.NPOINTSCHECKED.LT.'
                       'NBORN_FLAVOR_CONFIGS)GOTO200', content)
 
+    def test_grouped_madloop_born_keeps_both_incoming_orders(self):
+        """MadLoop's Born has the flavour rows of its virtual (K17).
+
+        An NLO virtual keeps both incoming orders of two legs of one merged
+        particle (d~ s~ and s~ d~), as it has no mirror process. MadLoop
+        writes born_matrix.f from a copy of the virtual, whose
+        GET_FLAVOR_INDEX must find every virtual row: with the LO policy
+        (incoming legs sorted) it had 30 rows against 50, and check_poles
+        stopped on 'MadLoop: no Born row for virtual flavor'.
+        """
+        path = tempfile.mkdtemp('', 'TMPK17Test', None)
+        self.addCleanup(shutil.rmtree, path, True)
+        interface = MGCmd.MasterCmd()
+        interface.options['nlo_flavor_grouping'] = True
+        interface.no_notification()
+        for line in ['set low_mem_multicore_nlo_generation False --no_save',
+                     'import model loop_sm-no_b_mass',
+                     'define qb = d~ s~',
+                     'generate qb qb > e+ e- qb qb [QCD]',
+                     'output %s' % os.path.join(path, 'QB')]:
+            interface.exec_cmd(line, errorhandling=False, printcmd=False,
+                               precmd=True, postcmd=True)
+        virtual_dirs = glob.glob(os.path.join(path, 'QB', 'SubProcesses',
+                                              'P*', 'V*'))
+        self.assertEqual(len(virtual_dirs), 1)
+
+        def n_flavors(name):
+            with open(os.path.join(virtual_dirs[0], name)) as stream:
+                return set(int(n) for n in re.findall(
+                    r'PARAMETER \(NFLAV=(\d+)\)', stream.read()))
+
+        self.assertEqual(n_flavors('born_matrix.f'), {50})
+        self.assertEqual(n_flavors('loop_matrix.f'), {50})
+
     def test_grouped_virtual_rows_keep_their_own_madloop_filters(self):
         """MadLoop keeps filters for the virtual rows that a P directory uses.
 

@@ -4193,6 +4193,13 @@ class HelasMatrixElement(base_objects.PhysicsObject):
     # only genuinely unphysical diagrams (supporting no flavor at all, e.g.
     # charge-forbidden) are still trimmed.
     enumerate_all_flavors = False
+    # The representative of a permutation class sorts the initial legs too:
+    # at LO the mirror process restores the other order of two different
+    # incoming flavours of one merged particle. NLO has no mirror process,
+    # so FKS keeps the initial legs in their order (d~ s~ and s~ d~ are two
+    # rows of its Born, as in the physical output). Only the final legs are
+    # then permuted.
+    ordered_initial_flavors = False
 
     def default_setup(self):
         """Default values for all properties"""
@@ -4299,7 +4306,8 @@ class HelasMatrixElement(base_objects.PhysicsObject):
 
     # Customized constructor
     def __init__(self, amplitude=None, optimization=1,
-                 decay_ids=[], gen_color=True, enumerate_all_flavors=None):
+                 decay_ids=[], gen_color=True, enumerate_all_flavors=None,
+                 ordered_initial_flavors=None):
         """Constructor for the HelasMatrixElement. In particular allows
         generating a HelasMatrixElement from an Amplitude, with
         automatic generation of the necessary wavefunctions
@@ -4311,6 +4319,8 @@ class HelasMatrixElement(base_objects.PhysicsObject):
         # standalone/LO callers retain their existing class-level default.
         if enumerate_all_flavors is not None:
             self.enumerate_all_flavors = bool(enumerate_all_flavors)
+        if ordered_initial_flavors is not None:
+            self.ordered_initial_flavors = bool(ordered_initial_flavors)
 
         if amplitude != None:
             if isinstance(amplitude, diagram_generation.Amplitude):
@@ -6131,15 +6141,18 @@ class HelasMatrixElement(base_objects.PhysicsObject):
             itertools.product(*[to_map.get(abs(id), [abs(id)]) for id in pdgs]),
         ):
             candidate = self._flavor_candidate(one_flavor, one_flavor_pdg,
-                                    pdgs, pdg_signs, restrictions, ninit)
+                                    pdgs, pdg_signs, restrictions, ninit,
+                                    self.ordered_initial_flavors)
             if candidate is not None:
                 yield (one_flavor,) + candidate
 
     @staticmethod
     def _flavor_candidate(one_flavor, one_flavor_pdg, pdgs, pdg_signs,
-                          restrictions, ninit):
+                          restrictions, ninit, ordered_initial=False):
         """(signed_pdg, signature) of one external-flavor assignment, or None
-        if the per-leg restriction rejects it (see _iter_candidate_flavors)."""
+        if the per-leg restriction rejects it (see _iter_candidate_flavors).
+        With ordered_initial the signature keeps the initial legs in their
+        order (see ordered_initial_flavors)."""
 
         # actual pdg codes (with the sign), before the initial-state flip
         pdg = [one_flavor[i] if id > 0 else -one_flavor[i]
@@ -6157,7 +6170,8 @@ class HelasMatrixElement(base_objects.PhysicsObject):
         # dedup signature: flip initial states, then sort init/final apart
         for i in range(ninit):
             pdg[i] = -pdg[i]
-        signature = tuple(sorted(pdg[:ninit]) + sorted(pdg[ninit:]))
+        initial = pdg[:ninit] if ordered_initial else sorted(pdg[:ninit])
+        signature = tuple(list(initial) + sorted(pdg[ninit:]))
 
         return signed_pdg, signature
 
@@ -6481,7 +6495,8 @@ class HelasMatrixElement(base_objects.PhysicsObject):
                 one_flavor_pdg = tuple(value if abs(pdg) in to_map else abs(pdg)
                                        for value, pdg in zip(one_flavor, pdgs))
                 candidate = self._flavor_candidate(one_flavor, one_flavor_pdg,
-                                    pdgs, pdg_signs, restrictions, ninit)
+                                    pdgs, pdg_signs, restrictions, ninit,
+                                    self.ordered_initial_flavors)
                 if candidate is None:
                     continue
                 signed_pdg, signature = candidate

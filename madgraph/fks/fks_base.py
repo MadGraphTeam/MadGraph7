@@ -1126,7 +1126,29 @@ class FKSProcess(object):
         #find the initial number of real configurations
         ninit = len(self.real_amps)
         remove = self.remove_reals
-        
+
+        # Merged particles of several flavours (flavour grouping). Two
+        # configurations that differ by moving such a leg are the same only
+        # for the physical rows where the moved legs have equal flavours
+        # (d~ s~ > d~ s~ g: the gluon next to the final d~ or the final s~).
+        # Keep the second one too, marked merged_symmetric:
+        # get_fks_flavor_map drops its rows whose physical sector another
+        # configuration already has (K17).
+        merged = {}
+        if self.real_amps:
+            merged = self.real_amps[0].process.get('model').get(
+                'merged_particles') or {}
+        flavoured = set(abs(pdg) for pdg, members in merged.items()
+                        if len(set(abs(member) for member in members)) > 1)
+
+        def is_duplicate(dropped, kept, legs, positions):
+            """Set is_to_integrate, or mark a merged-level duplicate."""
+            if any(p != q and abs(legs[p-1][0]) in flavoured
+                   for p, q in positions):
+                self.real_amps[dropped].fks_infos[0]['merged_symmetric'] = True
+            else:
+                self.real_amps[dropped].is_to_integrate = False
+
         for m in range(ninit):
             for n in range(m + 1, ninit):
                 real_m = self.real_amps[m]
@@ -1171,16 +1193,18 @@ class FKSProcess(object):
                     if (ij_id_m != ij_id_n):
                         continue
                     if same_pair or reversed_pair:
+                        positions = ([(i_m, i_n), (j_m, j_n)] if same_pair
+                                     else [(i_m, j_n), (j_m, i_n)])
                         if i_m > i_n:
                             if real_m.get_leg_i()['id'] == -real_m.get_leg_j()['id']:
-                                self.real_amps[m].is_to_integrate = False
+                                is_duplicate(m, n, legs_m, positions)
                             else:
-                                self.real_amps[n].is_to_integrate = False
+                                is_duplicate(n, m, legs_m, positions)
                         elif i_m == i_n and j_m > j_n:
                             if real_m.get_leg_i()['id'] == -real_m.get_leg_j()['id']:
-                                self.real_amps[m].is_to_integrate = False
+                                is_duplicate(m, n, legs_m, positions)
                             else:
-                                self.real_amps[n].is_to_integrate = False
+                                is_duplicate(n, m, legs_m, positions)
                         # in case of g(a) > ffx splitting, keep the lowest ij
                         elif i_m == i_n and j_m == j_n and \
                           not real_m.get_leg_j()['self_antipart'] and \
@@ -1191,16 +1215,17 @@ class FKSProcess(object):
                                 real_n.is_to_integrate = False
                         else:
                             if real_m.get_leg_i()['id'] == -real_m.get_leg_j()['id']:
-                                self.real_amps[n].is_to_integrate = False
+                                is_duplicate(n, m, legs_m, positions)
                             else:
-                                self.real_amps[m].is_to_integrate = False
+                                is_duplicate(m, n, legs_m, positions)
                          # self.real_amps[m].is_to_integrate = False
                 elif j_m <= self.nincoming and j_n == j_m:
                     if same_pair:
+                        positions = [(i_m, i_n)]
                         if i_m > i_n:
-                            self.real_amps[n].is_to_integrate = False
+                            is_duplicate(n, m, legs_m, positions)
                         else:
-                            self.real_amps[m].is_to_integrate = False
+                            is_duplicate(m, n, legs_m, positions)
         if remove:
             newreal_amps = []
             for real in self.real_amps:

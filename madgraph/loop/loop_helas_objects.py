@@ -784,12 +784,14 @@ class LoopHelasMatrixElement(helas_objects.HelasMatrixElement):
 
     # Customized constructor
     def __init__(self, amplitude=None, optimization=1,
-                 decay_ids=[], gen_color=True, optimized_output=False):
+                 decay_ids=[], gen_color=True, optimized_output=False,
+                 ordered_initial_flavors=None):
         """Constructor for the LoopHelasMatrixElement. For now, it works exactly
            as for the HelasMatrixElement one."""
         self.optimized_output=optimized_output
         super(LoopHelasMatrixElement, self).__init__(amplitude, optimization,\
-                                                     decay_ids, gen_color)
+                                                     decay_ids, gen_color,
+                     ordered_initial_flavors=ordered_initial_flavors)
 
 
     # Comparison between different amplitudes, to allow check for

@@ -1202,6 +1202,85 @@ class testFKSHelasObjects(unittest.TestCase):
         self.assertTrue(all(len(info['flavor_class']['class_rows']) == 1
                             for info in infos))
 
+    def test_grouped_fks_sectors_with_two_flavours_of_one_merged_leg(self):
+        """Grouped FKS sectors are the ungrouped ones with mixed flavours (K17).
+
+        qb qb > e+ e- qb qb with qb = d~ s~ has two incoming and two final
+        legs of one merged particle. The NLO Born has no mirror process, so
+        it must keep both incoming orders (d~ s~ and s~ d~) as rows. The real
+        configurations with the gluon next to the first or the second final
+        qb are one merged FKS pair, but two physical ones for d~ s~ > d~ s~ g.
+        Without these, grouped lost 7 of the 22 ungrouped sectors; the LO
+        cross section was 0.1399 pb against 0.1839 pb.
+        """
+        def generate(grouped):
+            interface = MGCmd.MasterCmd()
+            interface.options['nlo_flavor_grouping'] = True
+            interface.no_notification()
+            for line in [
+                    'set apply_flavor_grouping %s --no_save' % grouped,
+                    'set low_mem_multicore_nlo_generation False --no_save',
+                    'import model loop_sm-no_b_mass',
+                    'define qb = d~ s~',
+                    'generate qb qb > e+ e- qb qb [QCD]']:
+                interface.exec_cmd(line, errorhandling=False)
+            return fks_helas.FKSHelasMultiProcess(
+                interface._fks_multi_proc).get_matrix_elements()
+
+        def sectors(elements):
+            found = []
+            for element in elements:
+                for info in element.get_fks_info_list():
+                    if 'flavor_class' in info:
+                        rows = [row['real_pdgs'] for row in
+                                info['flavor_class']['class_rows']]
+                    else:
+                        rows = [[leg['id'] for leg in proc['legs']]
+                                for proc in element.real_processes[
+                                    info['n_me'] - 1].matrix_element[
+                                        'processes']]
+                    i, j = info['fks_info']['i'], info['fks_info']['j']
+                    found.extend(((tuple(pdgs[:2]), tuple(sorted(pdgs[2:]))),
+                                  pdgs[i - 1], pdgs[j - 1], j <= 2)
+                                 for pdgs in rows)
+            return sorted(found)
+
+        ungrouped = sectors(generate(False))
+        self.assertEqual(len(ungrouped), 22)
+        grouped_elements = generate(True)
+        self.assertEqual(sectors(grouped_elements), ungrouped)
+        born_rows = [tuple(row[:2]) for element in grouped_elements
+                     for row in element.born_me.get_external_flavors(
+                         return_pdgs=True)[1]]
+        self.assertIn((-1, -3), born_rows)
+        self.assertIn((-3, -1), born_rows)
+        # Without merged_symmetric (the old merged-level dedup) or with the
+        # LO Born orientation, a sector has no configuration.
+        original = fks_base.FKSProcess.find_reals_to_integrate
+
+        def merged_dedup(process):
+            original(process)
+            process.real_amps = [
+                real for real in process.real_amps
+                if not real.fks_infos[0].get('merged_symmetric')]
+
+        with patch.object(fks_base.FKSProcess, 'find_reals_to_integrate',
+                          merged_dedup):
+            with self.assertRaisesRegex(fks_common.FKSProcessError,
+                                        'has no configuration'):
+                sectors(generate(True))
+        constructor = helas_objects.HelasMatrixElement.__init__
+
+        def lo_orientation(element, *args, **opts):
+            opts.pop('ordered_initial_flavors', None)
+            constructor(element, *args, **opts)
+
+        with patch.object(helas_objects.HelasMatrixElement, '__init__',
+                          lo_orientation):
+            with self.assertRaisesRegex(fks_common.FKSProcessError,
+                                        'has no configuration'):
+                sectors(generate(True))
+
     @patch.object(helas_objects.HelasMatrixElement,
                   'enumerate_all_flavors', False)
     def test_grouped_wj_runtime_preserves_fks_flavor_order(self):
