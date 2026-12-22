@@ -230,7 +230,13 @@ class LoopExporterFortran(object):
         return self.aloha_model
 
     def write_global_specs(self, matrix_element_list, output_path=None):
-        """Write loop dimensions shared by optimized and default output."""
+        """Write loop dimensions shared by optimized and default output.
+
+        MAXCOLLIERSLOTS is the largest number of COLLIER cache sets of one
+        process (collier_flavor_slots, set while its loop files are written,
+        so call this afterwards): COLLIER's cache system is shared by all the
+        processes of an executable and must be sized for all of them.
+        """
 
         if isinstance(matrix_element_list, (group_subprocs.SubProcessGroupList,
                                             loop_helas_objects.LoopHelasProcess)):
@@ -246,10 +252,13 @@ class LoopExporterFortran(object):
       integer OVERALLMAXRANK
       parameter(OVERALLMAXRANK=%d)
       integer NPROCS
-      parameter(NPROCS=%d)""" % (
+      parameter(NPROCS=%d)
+      integer MAXCOLLIERSLOTS
+      parameter(MAXCOLLIERSLOTS=%d)""" % (
               max(me.get_nexternal_ninitial()[0] for me in me_list),
               max(me.get_max_loop_rank() for me in me_list),
-              len(me_list)))
+              len(me_list),
+              max(getattr(me, 'collier_flavor_slots', 1) for me in me_list)))
 
     #===========================================================================
     # write the multiple-precision header files
@@ -2047,6 +2056,12 @@ C               ENDIF""")%replace_dict
 
         n_mask = len(masked_flavors) if non_trivial else 0
         active_mask = (1 << n_mask) - 1 if n_mask else 0
+        # COLLIER's global cache replays, in every event, the sequence of
+        # tensor-integral calls of the first one. The flavour mask makes that
+        # sequence depend on the virtual row, so each row gets its own caches
+        # (write_COLLIER_interface, write_global_specs). Without a mask all
+        # rows make the same calls, with the same masses, and share them.
+        matrix_element.collier_flavor_slots = n_flavors if n_mask else 1
         replace_dict['_virtual_n_mask'] = n_mask
         replace_dict['_virtual_active_mask'] = active_mask
         if n_mask:
@@ -3132,6 +3147,23 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
                  ','.join('%2r'%ind for ind in indices_list[k:k + chunk_size])))
 
         replace_dict['collier_coefmap'] = '\n'.join(map_definition) 
+
+        # One set of COLLIER caches per virtual flavour row when the row
+        # changes the calls (see set_virtual_flavor_replace_dict_entries).
+        if getattr(matrix_element, 'collier_flavor_slots', None) is None:
+            self.set_virtual_flavor_replace_dict_entries(
+                copy.copy(replace_dict), matrix_element)
+        n_slots = matrix_element.collier_flavor_slots
+        replace_dict['ncollier_flavor_slots'] = n_slots
+        if n_slots > 1:
+            replace_dict['collier_flavor_slot_decl'] = '\n'.join([
+                '      INTEGER ACTIVE_VIRTUAL_FLAVOR_INDEX',
+                '      COMMON/%sVIRTUAL_FLAVOR_MASK/ACTIVE_VIRTUAL_FLAVOR_INDEX'
+                % replace_dict['proc_prefix']])
+            replace_dict['collier_flavor_slot'] = 'ACTIVE_VIRTUAL_FLAVOR_INDEX'
+        else:
+            replace_dict['collier_flavor_slot_decl'] = ''
+            replace_dict['collier_flavor_slot'] = '1'
 
         if self.opt['vector_size']:
             replace_dict['include_vector'] = "include '../../Source/vector.inc'"

@@ -189,13 +189,19 @@ class LoopPoleFortranTest(unittest.TestCase):
     def test_collier_projection_and_mode_changes_invalidate_cached_tensors(self):
         # Compile the production wrapper against a deterministic COLLIER double.
         # Real-library numerical comparisons are separate integration tests.
-        source = (TEMPLATES / 'COLLIER_interface.inc').read_text().split(
+        template = (TEMPLATES / 'COLLIER_interface.inc').read_text()
+        source = template.split(
             '      SUBROUTINE %(proc_prefix)sSET_COLLIER_GLOBAL_CACHE', 1)[0]
+        # The cache-set selector, for an ungrouped virtual: one set.
+        source += template[template.index(
+            '      INTEGER FUNCTION %(proc_prefix)sCOLLIER_FLAVOR_SLOT()'):]
         replacements = {
             'proc_prefix': 'TEST_', 'info_lines': '', 'process_lines': '',
             'real_dp_format': 'REAL*8', 'complex_dp_format': 'COMPLEX*16',
             'mass_dp_format': 'COMPLEX*16', 'maxrank': 0, 'nloop_groups': 1,
             'include_vector': '',
+            'ncollier_flavor_slots': 1, 'collier_flavor_slot_decl': '',
+            'collier_flavor_slot': '1',
             'collier_coefmap': '\n'.join(
                 '      DATA COEFMAP_%s/0/' % name
                 for name in ('ZERO', 'ONE', 'TWO', 'THREE')),
@@ -210,8 +216,8 @@ class LoopPoleFortranTest(unittest.TestCase):
         (self.work / 'unique_id.inc').write_text(
             '      INTEGER UNIQUE_ID\n      PARAMETER(UNIQUE_ID=1)\n')
         (self.work / 'global_specs.inc').write_text(
-            '      INTEGER NPROCS,MAXNEXTERNAL\n'
-            '      PARAMETER(NPROCS=1,MAXNEXTERNAL=3)\n')
+            '      INTEGER NPROCS,MAXNEXTERNAL,MAXCOLLIERSLOTS\n'
+            '      PARAMETER(NPROCS=1,MAXNEXTERNAL=3,MAXCOLLIERSLOTS=1)\n')
         module = '''module collier
 implicit none
 real(8) :: uv=0,ir1=0,ir2=0
@@ -320,6 +326,161 @@ C     Legacy choices remain active after returning from an explicit mode.
         self.compile('collier.f90', 'wrapper.f', 'driver.f')
         result = self.run_command(str(self.work / 'check'))
         self.assertIn('COLLIER SELECTOR AND CACHE PASSED', result.stdout)
+
+    def collier_flavour_cache_sets(self, slot_expression):
+        """Run two virtual flavour rows through the COLLIER wrapper.
+
+        Return the driver result: it stops (31 to 36) when a row switches on
+        or starts events in the caches of the other one.
+        """
+        template = (TEMPLATES / 'COLLIER_interface.inc').read_text()
+        replacements = {
+            'proc_prefix': 'TEST_', 'info_lines': '', 'process_lines': '',
+            'real_dp_format': 'REAL*8', 'complex_dp_format': 'COMPLEX*16',
+            'mass_dp_format': 'COMPLEX*16', 'maxrank': 0, 'nloop_groups': 1,
+            'include_vector': '',
+            'collier_coefmap': '\n'.join(
+                '      DATA COEFMAP_%s/0/' % name
+                for name in ('ZERO', 'ONE', 'TWO', 'THREE')),
+            'ncollier_flavor_slots': 2,
+            'collier_flavor_slot_decl': (
+                '      INTEGER ACTIVE_VIRTUAL_FLAVOR_INDEX\n'
+                '      COMMON/TEST_VIRTUAL_FLAVOR_MASK/'
+                'ACTIVE_VIRTUAL_FLAVOR_INDEX'),
+            'collier_flavor_slot': slot_expression,
+        }
+        with FortranWriter(str(self.work / 'wrapper.f')) as writer:
+            writer.writelines(template % replacements,
+                              context={'AmplitudeReduction': True})
+        (self.work / 'loop_max_coefs.inc').write_text(
+            '      INTEGER LOOPMAXCOEFS\n      PARAMETER(LOOPMAXCOEFS=1)\n')
+        (self.work / 'coupl.inc').write_text(
+            '      REAL*8 MU_R\n      COMMON/TEST_COUPL/MU_R\n')
+        (self.work / 'unique_id.inc').write_text(
+            '      INTEGER UNIQUE_ID\n      PARAMETER(UNIQUE_ID=1)\n')
+        (self.work / 'global_specs.inc').write_text(
+            '      INTEGER NPROCS,MAXNEXTERNAL,MAXCOLLIERSLOTS\n'
+            '      PARAMETER(NPROCS=1,MAXNEXTERNAL=3,MAXCOLLIERSLOTS=2)\n')
+        module = """module collier
+implicit none
+integer :: nevents=0,events(8)=0
+logical :: cache_on(8)=.false.
+interface TNten_cll
+module procedure tensor,tadpole
+end interface
+contains
+subroutine tadpole(t,u,m,n,r,e)
+integer :: n,r
+complex(8) :: t(0:r,0:r,0:r,0:r),u(0:r,0:r,0:r,0:r),m(n)
+real(8) :: e(0:r)
+t=1d0
+u=0d0
+e=0d0
+end subroutine
+subroutine tensor(t,u,p,s,m,n,r,e)
+integer :: n,r
+complex(8) :: t(0:r,0:r,0:r,0:r),u(0:r,0:r,0:r,0:r),m(n)
+complex(8) :: p(0:3,n-1),s(n*(n-1)/2)
+real(8) :: e(0:r)
+call tadpole(t,u,m,n,r,e)
+end subroutine
+subroutine InitEvent_cll(i)
+integer,optional :: i
+nevents=nevents+1
+if (nevents.le.size(events)) events(nevents)=i
+end subroutine
+subroutine SwitchOnCache_cll(i)
+integer :: i
+cache_on(i)=.true.
+end subroutine
+subroutine SwitchOffCache_cll(i)
+integer :: i
+cache_on(i)=.false.
+end subroutine
+subroutine INITCACHESYSTEM_CLL(n,r)
+integer :: n,r
+end subroutine
+subroutine SwitchOffCacheSystem_cll()
+cache_on=.false.
+end subroutine
+"""
+        for name in ('SetMuUV2_cll', 'SetMuIR2_cll', 'SetDeltaUV_cll'):
+            module += 'subroutine %s(v)\nreal(8) :: v\nend subroutine\n' % name
+        module += ('subroutine SetDeltaIR_cll(v,w)\nreal(8) :: v,w\n'
+                   'end subroutine\nend module\n'
+                   'subroutine INITCOLLIER()\nend subroutine\n'
+                   'subroutine cite(a,b)\ncharacter(*) :: a,b\nend subroutine\n'
+                   'subroutine TEST_SWITCH_ORDER()\nend subroutine\n')
+        (self.work / 'collier.f90').write_text(module)
+        (self.work / 'driver.f').write_text("""
+      PROGRAM CHECK
+      USE COLLIER
+      IMPLICIT NONE
+      INCLUDE 'MadLoopParams.inc'
+      REAL*8 MU_R,P(0:3,1),PDEN(0:3,0)
+      COMMON/TEST_COUPL/MU_R
+      COMPLEX*16 M(1),T(0:0,3),E(0:0,3)
+      INTEGER ID,R,FLAV,PASS
+      COMMON/TEST_LOOP/ID,R
+      INTEGER ACTIVE_VIRTUAL_FLAVOR_INDEX
+      COMMON/TEST_VIRTUAL_FLAVOR_MASK/ACTIVE_VIRTUAL_FLAVOR_INDEX
+      LOGICAL CTINIT,TIRINIT,GOLEMINIT,SAMURAIINIT,NINJAINIT,CLINIT
+      COMMON/REDUCTIONCODEINIT/CTINIT,TIRINIT,GOLEMINIT,
+     &SAMURAIINIT,NINJAINIT,CLINIT
+      LOGICAL CHECKPHASE,HELDOUBLECHECKED
+      COMMON/TEST_INIT/CHECKPHASE,HELDOUBLECHECKED
+      INTEGER USERHEL,SQSO_TARGET
+      COMMON/TEST_USERCHOICE/USERHEL
+      COMMON/TEST_SOCHOICE/SQSO_TARGET
+      CALL DEFAULTPARAM()
+      MU_R=1D0
+      P=0D0
+      M=1D0
+      ID=1
+      R=0
+      CLINIT=.FALSE.
+      CHECKPHASE=.FALSE.
+      USERHEL=-1
+      SQSO_TARGET=-1
+      COLLIERGlobalCache=-1
+      COLLIERUseCacheForPoles=.TRUE.
+      LoopPoleMode=0
+C     Alternate the rows, as an NLO integration does from point to point:
+C     each row must keep its own four caches (main, UV, two IR).
+      DO PASS=1,2
+        DO FLAV=1,2
+          ACTIVE_VIRTUAL_FLAVOR_INDEX=FLAV
+          CALL TEST_CLEAR_COLLIER_CACHE()
+          CALL TEST_SET_COLLIER_GLOBAL_CACHE(.TRUE.)
+          IF(.NOT.CACHE_ON(4*FLAV-3)) STOP 31
+          IF(COUNT(CACHE_ON).NE.1) STOP 32
+          NEVENTS=0
+          CALL TEST_COLLIERLOOP(1,1,0,P,PDEN,M,T,E)
+          IF(NEVENTS.NE.4) STOP 33
+          IF(ANY(EVENTS(1:4).NE.(/1,2,3,4/)+4*(FLAV-1))) STOP 34
+          IF(.NOT.CACHE_ON(4*FLAV-3).OR.COUNT(CACHE_ON).NE.1) STOP 35
+          CALL TEST_SET_COLLIER_GLOBAL_CACHE(.FALSE.)
+          IF(ANY(CACHE_ON)) STOP 36
+        ENDDO
+      ENDDO
+      WRITE(*,*) 'COLLIER FLAVOUR CACHE SETS PASSED'
+      END
+""")
+        self.compile('collier.f90', 'wrapper.f', 'driver.f')
+        return self.run_command(str(self.work / 'check'), success=False)
+
+    def test_collier_cache_sets_follow_the_virtual_flavour_row(self):
+        # A grouped virtual switches loops on and off per flavour row, so the
+        # rows cannot share COLLIER's global cache: it replays the calls of
+        # its first event, and a different sequence corrupts its memory
+        # (grouped qb qb > e+ e- qb qb [QCD] crashed in COLLIER).
+        result = self.collier_flavour_cache_sets('ACTIVE_VIRTUAL_FLAVOR_INDEX')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('COLLIER FLAVOUR CACHE SETS PASSED', result.stdout)
+        # Mutation: every row in the same cache set, as before the fix.
+        shared = self.collier_flavour_cache_sets('1')
+        self.assertNotEqual(shared.returncode, 0, shared.stdout)
+        self.assertNotIn('PASSED', shared.stdout)
 
     def test_invalid_mode_rejected_by_card_and_public_setter(self):
         source = (TEMPLATES / 'loop_matrix_standalone.inc').read_text()
