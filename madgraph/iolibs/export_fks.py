@@ -840,7 +840,8 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
         if second_exporter is not None:
             manifest = second_exporter.generate_real_processes(
                 matrix_element, second_helas, me_number, borndir,
-                amp_split_orders)
+                amp_split_orders,
+                born_registry=getattr(self, 'born_support_registry', None))
             if manifest is not None:
                 self.check_real_channels_of(matrix_element, manifest, borndir)
         self.proc_characteristic['ninitial'] = ninitial
@@ -6933,7 +6934,8 @@ class ProcessExporterEWSudakovSA(ProcessOptimizedExporterFortranFKS):
         if second_exporter is not None:
             manifest = second_exporter.generate_real_processes(
                 matrix_element, second_helas, me_number, borndir,
-                amp_split_orders)
+                amp_split_orders,
+                born_registry=getattr(self, 'born_support_registry', None))
             if manifest is not None:
                 self.check_real_channels_of(matrix_element, manifest, borndir)
         self.proc_characteristic['ninitial'] = ninitial

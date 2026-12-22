@@ -31,7 +31,11 @@ extern "C" {
  * errors, devices, metadata, inputs and outputs can be added.
  * Version 1.5 extends the released 1.3 key layout. The unreleased NLO 1.4 draft
  * used colliding key values; its generated libraries must be regenerated.
- * Version 1.6 is a draft, not released: the keys it adds may still change.
+ * Version 1.6 (DRAFT, not released: the keys marked "1.6 draft" are provisional
+ * and may still change) appends the outputs of the NLO Born: per-helicity
+ * squares, colour-linked and spin-correlated Borns, colour-flow weights and the
+ * colour amplitudes, with the metadata that gives their shapes; and the input
+ * of the strong coupling at the extra scale of running parameters.
  */
 #define UMAMI_MINOR_VERSION 6
 
@@ -101,6 +105,31 @@ typedef enum {
     UMAMI_META_TAGGED_PHOTONS,
     /** bool[orders], components included in OUT_MATRIX_ELEMENT */
     UMAMI_META_SQUARED_ORDER_SELECTED,
+    /** 1.6 draft: `int`, number of amplitude orders (the amplitudes of one order
+     * share their coupling powers; 1 without split orders) */
+    UMAMI_META_AMPLITUDE_ORDER_COUNT,
+    /** 1.6 draft: int[amplitude-order count], the zero-based squared order of each
+     * amplitude order times itself */
+    UMAMI_META_AMPLITUDE_ORDER_SQUARES,
+    /** 1.6 draft: int[diagram count], the zero-based amplitude order of each diagram */
+    UMAMI_META_DIAGRAM_AMPLITUDE_ORDERS,
+    /** 1.6 draft: int[helicity count * particle count], the helicity table in the
+     * row order of the helicity outputs: helicity of particle i in row h at
+     * h * particle count + i */
+    UMAMI_META_HELICITIES,
+    /** 1.6 draft: `int`, number of colour links */
+    UMAMI_META_COLOR_LINK_COUNT,
+    /** 1.6 draft: int[link count * 2], the one-based particles (m, n) of each colour
+     * link, link l at 2 * l and 2 * l + 1 */
+    UMAMI_META_COLOR_LINKS,
+    /** 1.6 draft: `int`, number of particles with a spin-correlated output */
+    UMAMI_META_SPIN_LEG_COUNT,
+    /** 1.6 draft: int[spin-leg count], the one-based particles with a
+     * spin-correlated output (massless vector bosons) */
+    UMAMI_META_SPIN_LEGS,
+    /** 1.6 draft: implementation-owned null-terminated fingerprint (`char const*`)
+     * of the colour basis, of the colour matrix and of every colour-link matrix */
+    UMAMI_META_COLOR_BASIS,
 } UmamiMetaKey;
 
 typedef enum {
@@ -207,10 +236,36 @@ typedef enum {
     /** all local squared-order components, type: `double`, shape:
      * `(squared-order count)`. The order index is the outer (strided) dimension. */
     UMAMI_OUT_SQUARED_ORDERS,
+    /** 1.6 draft: colour-summed square of each amplitude order alone at each row of
+     * UMAMI_META_HELICITIES, normalised as the matrix element (0 for a row that
+     * does not contribute), type: `double`, shape:
+     * `(amplitude-order count, helicity count)` */
+    UMAMI_OUT_HELICITY_MATRIX_ELEMENTS,
+    /** 1.6 draft: colour-linked matrix element of each link of
+     * UMAMI_META_COLOR_LINKS, per squared order, normalised as the matrix element,
+     * type: `double`, shape: `(squared-order count, link count)` */
+    UMAMI_OUT_COLOR_LINKED,
+    /** 1.6 draft: spin-correlated matrix element of each particle k of
+     * UMAMI_META_SPIN_LEGS, per squared order: the sum over the helicity rows h
+     * whose helicity of k is that of the first row, of the colour-summed
+     * interference of the amplitude at h with k's helicity reversed and the
+     * conjugate amplitude at h, normalised as the matrix element. Real and
+     * imaginary parts, type: `double`, shape:
+     * `(squared-order count, spin-leg count, 2)` */
+    UMAMI_OUT_SPIN_CORRELATED,
+    /** 1.6 draft: sum over the helicity rows of the squared colour amplitudes, per
+     * amplitude order and colour flow, not normalised, type: `double`, shape:
+     * `(amplitude-order count, colour count)` */
+    UMAMI_OUT_COLOR_FLOW_WEIGHTS,
+    /** 1.6 draft: colour amplitudes of every helicity row and amplitude order on the
+     * colour basis of UMAMI_META_COLOR_BASIS, not normalised (0 for a row that does
+     * not contribute). Real and imaginary parts, type: `double`, shape:
+     * `(helicity count, amplitude-order count, colour count, 2)` */
+    UMAMI_OUT_COLOR_AMPLITUDES,
 } UmamiOutputKey;
 
 /** Number of values in `UmamiOutputKey` */
-#define UMAMI_OUTPUT_KEY_COUNT (UMAMI_OUT_SQUARED_ORDERS + 1)
+#define UMAMI_OUTPUT_KEY_COUNT (UMAMI_OUT_COLOR_AMPLITUDES + 1)
 
 /** Implementation-defined pointer to a matrix element instance */
 typedef void* UmamiHandle;

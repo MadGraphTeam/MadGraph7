@@ -1142,8 +1142,13 @@ class DPTerminalConsumerProofTest(unittest.TestCase):
                  'deps/helas_FFV1_0.f: refresh_dependency.py ../DHELAS/FFV1_0.f ../DHELAS/coef_specs.inc\n'
                  '\t$(PYTHON) refresh_dependency.py ../DHELAS/FFV1_0.f $@\n'
                  'p1/matrix.o: deps/helas_FFV1_0.o\n')
+        # A provider with a MadMatrix library adds the loader (a template)
+        madmatrix = 'MADMATRIX_OBJECTS = mc_born_madmatrix.o\n'
         for text, accepted in ((rules, True), (rules + 'EXTRA = $(shell true)\n', False),
-                               (rules + '\t$(FC) -c ../../MCatNLO/evil.f\n', False)):
+                               (rules + '\t$(FC) -c ../../MCatNLO/evil.f\n', False),
+                               (madmatrix + rules, True),
+                               (madmatrix.replace('mc_born_madmatrix', 'evil') + rules, False),
+                               ('MADMATRIX_OBJECTS = \n' + rules, False)):
             with self.subTest(accepted=accepted):
                 fixture = self.fks_fixture()
                 support = fixture[0].parents[2] / 'Source/BornSupport'

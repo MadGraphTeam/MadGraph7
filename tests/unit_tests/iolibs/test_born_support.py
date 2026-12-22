@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -1435,3 +1436,191 @@ class TestBornLibrary(unittest.TestCase):
         original.rename(moved)
         for executable in moved.glob('reference/P*/check'):
             self.assertIn('PASS Born provider',self.run_command(['./check'],executable.parent))
+
+
+class TestMadMatrixNLOBorn(unittest.TestCase):
+    """Phase 3c (dev/notes/nlo_madmatrix_born_phase3c.md): which providers use
+    their MadMatrix NLO Born library, and the table that describes them to
+    mc_born_madmatrix."""
+
+    @staticmethod
+    def record():
+        # A g g > t t~ provider: two colour flows, 16 helicities, 3 diagrams
+        def sector(types):
+            return {'fks': {'splitting_type': types}}
+        return {'provider': 2, 'orders': ['QCD', 'QED'], 'nexternal': 5,
+                'ncolor': 2, 'namps': 1, 'nsqamps': 1, 'nhelicity': 16,
+                'ngraphs': 3, 'links': [[1, 2], [3, 4]],
+                'sectors': [sector(['QCD']), sector(['QCD']), sector(['QCD'])]}
+
+    @staticmethod
+    def manifest():
+        return {'version': 1, 'provider': 2, 'fortran_reason': '',
+                'library_process_id': 'PMM_B2_B', 'library_model': 'loop_sm',
+                'process_fingerprint': 'gg_ttx', 'color_basis_fingerprint': 'colours',
+                'split_order_names': ['QCD', 'QED'],
+                'nexternal': 4, 'ncolor': 2, 'amplitude_orders': [[2, 0]],
+                'squared_orders': [[4, 0]],
+                'fortran_helicity_rows': list(range(1, 17)),
+                'helicities': [[1, 1, 1, 1]]*16, 'ndiagrams': 3,
+                'diagram_amplitude_orders': [0, 0, 0],
+                'links': [[1, 2], [1, 3], [3, 4]], 'spin_legs': [1, 2],
+                'sectors': [{'sector': 1, 'spin_slot': 0},
+                            {'sector': 2, 'spin_slot': -1},
+                            {'sector': 3, 'spin_slot': 1}]}
+
+    def test_matching_library_serves_the_provider(self):
+        self.assertIsNone(support.madmatrix_born_mismatch(self.record(), self.manifest()))
+
+    def test_a_mismatch_keeps_the_fortran_born(self):
+        def change(**updates):
+            manifest = self.manifest()
+            manifest.update(updates)
+            return manifest
+        cases = [
+            (change(fortran_reason='mu_R beyond alpha_s'), 'mu_R beyond alpha_s'),
+            (change(library_process_id=''), 'no MadMatrix library'),
+            (change(provider=3), 'another provider'),
+            (change(split_order_names=['QED', 'QCD']), 'coupling orders'),
+            (change(ncolor=3), 'dimensions'),
+            (change(fortran_helicity_rows=list(range(1, 9))), 'dimensions'),
+            (change(ndiagrams=4, diagram_amplitude_orders=[0]*4), 'dimensions'),
+            (change(diagram_amplitude_orders=[0, 0]), 'dimensions'),
+            (change(sectors=self.manifest()['sectors'][:2]), 'FKS sectors'),
+            (change(squared_orders=[[2, 2]]), 'squared order'),
+            (change(links=[[1, 2]]), 'colour links'),
+            (change(spin_legs=[1]), 'spin-correlated legs'),
+        ]
+        for manifest, reason in cases:
+            self.assertIn(reason, support.madmatrix_born_mismatch(self.record(), manifest))
+        record = self.record()
+        record['orders'] = ['QCD', 'QED', 'WEIGHTED']
+        manifest = change(split_order_names=['QCD', 'QED', 'WEIGHTED'])
+        self.assertIn('other than QCD and QED',
+                      support.madmatrix_born_mismatch(record, manifest))
+
+    def test_split_types_with_counterterms(self):
+        record = self.record()
+        self.assertEqual(support.split_types_used(record), [True, False])
+        record['sectors'][2]['fks']['splitting_type'] = ['QCD', 'QED']
+        self.assertEqual(support.split_types_used(record), [True, True])
+
+    def test_library_table_compiles_with_the_loader(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            providers = {1: {}, 2: self.record()}
+            support.write_madmatrix_table(work, {2: self.manifest()}, providers)
+            table = (work/'mc_born_madmatrix_table.inc').read_text()
+            self.assertIn('allocate(mmb_libraries(2))', table)
+            self.assertIn("call describe(mmb_libraries(2), 'PMM_B2_B', 'loop_sm', "
+                          "'gg_ttx', 'QCD,QED', &\n       'colours', &", table)
+            # powers coupling-major; links as pairs; spin legs
+            self.assertIn('[4,0], [0]', table)
+            self.assertIn('[1,2,1,3,3,4], [1,2])', table)
+            if shutil.which('gfortran'):
+                source = Path(support.__file__).resolve().parents[2]/'Template'/'NLO'/'Source'/'BornSupport'
+                (work/'mc_born_madmatrix_build.inc').write_text(
+                    "  character(len=*), parameter :: mmb_default_backend = 'simd_128'\n"
+                    "  character(len=*), parameter :: mmb_fptype = 'd'\n"
+                    "  character(len=*), parameter :: mmb_libtag = ''\n"
+                    "  integer(c_int), parameter :: mmb_rtld_local = 4\n")
+                for name in ('mc_born_types.f90', 'mc_born_madmatrix.f90'):
+                    compiled = subprocess.run(
+                        ['gfortran', '-c', '-Wall', '-Werror', '-ffree-line-length-none',
+                         '-I.', str(source/name)], cwd=work, capture_output=True, text=True)
+                    self.assertEqual(compiled.returncode, 0, compiled.stderr)
+            # No library: no table, and a stale one is removed
+            support.write_madmatrix_table(work, {}, providers)
+            self.assertFalse((work/'mc_born_madmatrix_table.inc').exists())
+
+    def test_running_born_keeps_the_fortran_born(self):
+        """A Born with running parameters is not a monomial in g: it keeps
+        the Fortran Born even when event_scale_dependence does not list them."""
+        import types
+        from madmatrix import output as madmatrix_output
+
+        class Born(dict):
+            def get_used_couplings(self):
+                return []
+
+            def get_all_wavefunctions(self):
+                return []
+
+        def provider(running):
+            model = {'couplings': {}, 'parameters': {}, 'running_elements': running}
+            legs = [{'polarization': [], 'onium': None} for _ in range(4)]
+            process = {'legs': legs, 'decay_chains': [], 'model': model}
+            return types.SimpleNamespace(born_me=Born(processes=[process]),
+                                         ewsudakov=False)
+
+        reason = madmatrix_output.ProcessExporterMadMatrixNLOReal.nlo_born_fortran_reason
+        self.assertIsNone(reason(provider([])))
+        self.assertEqual(reason(provider(['running block'])),
+                         'running parameters of the model')
+        with mock.patch.object(madmatrix_output.ProcessExporterMadMatrixStandalone,
+                               'event_scale_dependence', staticmethod(lambda born: [])):
+            self.assertEqual(reason(provider(['running block'])),
+                             'running parameters of the model')
+
+    def test_identity_change_rebuilds_loader_not_older_than_include(self):
+        """A new build identity rebuilds the loader and the library whatever
+        the timestamps.
+
+        make 3.81 (/usr/bin/make on macOS) compares mtimes to the whole
+        second, so an include rewritten in the second the loader was compiled
+        is not newer than the loader. The loader and the library moved into
+        the future reproduce that tie every time."""
+        if not shutil.which('make'):
+            self.skipTest('make is not available')
+        source = Path(support.__file__).resolve().parents[2]/'Template'/'NLO'/'Source'/'BornSupport'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            work = root/'Source'/'BornSupport'
+            work.mkdir(parents=True)
+            (root/'lib').mkdir()
+            (root/'Source'/'make_opts').write_text('FFLAGS = -O\n')
+            shutil.copy(source/'makefile', work/'makefile')
+            (work/'providers.mk').write_text('PROVIDER_OBJECTS = \nDEPENDENCY_OBJECTS = \n'
+                                             'MADMATRIX_OBJECTS = mc_born_madmatrix.o\n')
+            for name in ('mc_born_types.f90', 'mc_born_madmatrix.f90', 'mc_born_support.f90',
+                         'mc_born_madmatrix_table.inc', 'exports.map', 'exports.list'):
+                (work/name).write_text('')
+            # This "compiler" puts the build identity in the loader's object
+            # and links by concatenation.
+            (root/'fc.py').write_text(
+                'import sys\n'
+                'args = sys.argv[1:]\n'
+                'out = args[args.index("-o")+1]\n'
+                'if "-c" in args:\n'
+                '    source = [a for a in args if a.endswith(".f90")][0]\n'
+                '    text = open("mc_born_madmatrix_build.inc").read() '
+                'if source == "mc_born_madmatrix.f90" else ""\n'
+                '    open(out, "w").write(text)\n'
+                '    open(source[:-4]+".mod", "w").close()\n'
+                'else:\n'
+                '    open(out, "w").write("".join(open(a).read() for a in args if a.endswith(".o")))\n')
+            compiler = 'FC=%s %s' % (sys.executable, root/'fc.py')
+            library = root/'lib'/('libmc_born_support.%s' %
+                                  ('dylib' if sys.platform == 'darwin' else 'so'))
+            loader = work/'mc_born_madmatrix.o'
+
+            def build(backend, fptype, libtag):
+                built = subprocess.run(
+                    ['make', '-j1', compiler, 'NLO_REAL_RUNTIME_BACKEND='+backend,
+                     'NLO_REAL_FPTYPE='+fptype, 'NLO_REAL_LIBTAG='+libtag],
+                    cwd=work, text=True, capture_output=True)
+                self.assertEqual(built.returncode, 0, built.stdout+built.stderr)
+                return library.read_text()
+
+            future = time.time() + 30
+            for backend, fptype, libtag in (('simd_128', 'd', ''), ('simd_128', 'm', '_b'),
+                                            ('fortran', 'd', '')):
+                linked = build(backend, fptype, libtag)
+                self.assertIn("mmb_default_backend = '%s'" % backend, linked)
+                self.assertIn("mmb_fptype = '%s'" % fptype, linked)
+                self.assertIn("mmb_libtag = '%s'" % libtag, linked)
+                for path in (loader, library):
+                    os.utime(path, (future, future))
+            # The same identity keeps the loader.
+            build('fortran', 'd', '')
+            self.assertEqual(int(loader.stat().st_mtime), int(future))

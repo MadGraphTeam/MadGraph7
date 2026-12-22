@@ -361,12 +361,50 @@ _Static_assert(UMAMI_IN_G_EW==18,"optional EW coupling");
 _Static_assert(UMAMI_META_SQUARED_ORDER_POWERS==10,"coupling powers");
 _Static_assert(UMAMI_IN_G_STRONG_EXTRA_SCALE==19,"running.py extra scale");
 _Static_assert(UMAMI_MINOR_VERSION==6,"additive ABI");
+_Static_assert(UMAMI_META_SQUARED_ORDER_SELECTED==17,"released 1.5 metadata");
+_Static_assert(UMAMI_META_AMPLITUDE_ORDER_COUNT==18,"1.6 draft Born metadata");
+_Static_assert(UMAMI_META_COLOR_BASIS==26,"1.6 draft Born metadata");
+_Static_assert(UMAMI_OUT_HELICITY_MATRIX_ELEMENTS==15,"1.6 draft Born outputs");
+_Static_assert(UMAMI_OUT_COLOR_AMPLITUDES==19,"1.6 draft Born outputs");
+_Static_assert(UMAMI_OUTPUT_KEY_COUNT==20,"1.6 draft Born outputs");
 '''
         for path in self._umami_headers():
             compiled = subprocess.run(['gcc', '-std=c11', '-x', 'c',
                 '-I'+os.path.dirname(path), '-fsyntax-only', '-'],
                 input=source.replace('"umami.h"', json.dumps(os.path.basename(path))),
                 text=True, capture_output=True)
+            self.assertEqual(compiled.returncode, 0, compiled.stderr)
+
+    @unittest.skipUnless(shutil.which('gcc'), 'requires a C11 compiler')
+    def test_fortran_born_loader_uses_the_umami_enumerators(self):
+        """The NLO Born loader of libmc_born_support (mc_born_madmatrix.f90)
+        repeats the UMAMI enumerators it uses: each must be the header's."""
+        path = os.path.join(MG5DIR, 'Template', 'NLO', 'Source', 'BornSupport',
+                            'mc_born_madmatrix.f90')
+        with open(path) as stream:
+            source = re.sub(r'&\s*\n\s*', ' ', stream.read())
+        names = {'umami_success': 'UMAMI_SUCCESS',
+                 'umami_major': 'UMAMI_MAJOR_VERSION',
+                 'umami_minor': 'UMAMI_MINOR_VERSION', 'rtld_now': 'RTLD_NOW'}
+        values = {}
+        for statement in re.findall(
+                r'integer\(c_int\),\s*parameter\s*::([^\n]*)', source):
+            for name, value in re.findall(r'(\w+)\s*=\s*(\d+)', statement):
+                values[name] = int(value)
+        self.assertIn('out_spin_correlated', values)
+        asserts = []
+        for name, value in sorted(values.items()):
+            prefix = name.split('_', 1)[0]
+            symbol = names.get(name) or (
+                'UMAMI_' + name.upper() if prefix in ('meta', 'in', 'out')
+                else None)
+            self.assertIsNotNone(symbol, 'unknown constant %s' % name)
+            asserts.append('_Static_assert(%s==%d,"%s");' % (symbol, value, name))
+        program = '#include <dlfcn.h>\n#include "umami.h"\n' + '\n'.join(asserts)
+        for header in self._umami_headers()[:2]:
+            compiled = subprocess.run(['gcc', '-std=c11', '-x', 'c',
+                '-I'+os.path.dirname(header), '-fsyntax-only', '-'],
+                input=program, text=True, capture_output=True)
             self.assertEqual(compiled.returncode, 0, compiled.stderr)
 
     @unittest.skipUnless(shutil.which('g++'), 'requires a C++ compiler')

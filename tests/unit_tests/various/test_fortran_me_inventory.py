@@ -424,6 +424,16 @@ class TestGateG7(unittest.TestCase):
          'born_support'): MODEL_STATE,
         ('smatrix_real_native', 'SubProcesses/P*/native_real_me_chooser.f',
          'born_support'): MODEL_STATE,
+        # the stages of the fixed-order Born prefetch (3c), which the real
+        # prefetch drives
+        ('mg7_fo_real_prefetch_begin', 'SubProcesses/P*/nlo_real_offload.f90',
+         'born_support'): BORN_LIBRARY,
+        ('mg7_fo_real_prefetch_record', 'SubProcesses/P*/nlo_real_offload.f90',
+         'born_support'): BORN_LIBRARY,
+        ('mg7_fo_real_prefetch_dispatch',
+         'SubProcesses/P*/nlo_real_offload.f90', 'born_support'): BORN_LIBRARY,
+        ('mg7_fo_real_prefetch_report', 'SubProcesses/P*/nlo_real_offload.f90',
+         'born_support'): BORN_LIBRARY,
         ('extra_cnt_native', 'SubProcesses/P*/mc_native_runtime.f',
          'extra_cnt'): '3e: extra-counterterm matrix elements',
         ('binothlha', 'SubProcesses/P*/BinothLHA.f', 'virtual'): VIRTUAL,
