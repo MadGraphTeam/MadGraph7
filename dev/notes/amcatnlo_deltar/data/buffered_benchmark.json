@@ -782,7 +782,7 @@
       "inconclusive"
     ]
   ],
-  "revision": "8c8b4040de6f927ef1",
+  "revision": "92281f6da7e000f869",
   "merged": {
     "rows": [
       [
@@ -1528,10 +1528,10 @@
     }
   },
   "manifest": "53be606bc57ce61c6a83ffe225d90f90f11ec9fa11882a50760723d64457bae6",
-  "updated": "22 Dec 2026, 00:51 UTC",
-  "pdf_sha256": "5d3cc9adeb855d39bf33458f0d1bdba4440cfb7182e094a8f0c1c02b5278b94d",
+  "updated": "22 Dec 2026, 01:25 UTC",
+  "pdf_sha256": "f2a29a6c97a733ee079d66869b4fd96d3c7d24cc5366e81cb546c34024117126",
   "fo_count": 21,
-  "jets": 62,
+  "jets": 63,
   "ready": [
     [
       "W⁺ j",
@@ -1620,7 +1620,7 @@
       "yes",
       "yes",
       "yes",
-      "—",
+      "yes",
       "yes"
     ]
   ],
@@ -2436,6 +2436,14 @@
           "379.953"
         ],
         [
+          "Δr best",
+          "5",
+          "9.95 ± 0.37",
+          "29.690",
+          "11.626",
+          "1,525.383"
+        ],
+        [
           "Δρ",
           "5 → 10",
           "10.22 ± 0.23",
@@ -2444,8 +2452,8 @@
           "476.019"
         ]
       ],
-      "diagnosis": "Lowering the earlier generation threshold recovered a statistically resolved deficit in the 20–25 GeV bin in 5 of 5 prescriptions tested so far. Residual dependence must be checked at lower generator thresholds.",
-      "coverage": "2 of 5 planned full-event comparisons are available. Missing comparisons remain untested.",
+      "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
+      "coverage": "3 of 5 planned full-event comparisons are available. Missing comparisons remain untested.",
       "tests": [
         [
           "conventional",
@@ -2456,6 +2464,13 @@
         ],
         [
           "radius",
+          "2",
+          "0",
+          "0",
+          "2"
+        ],
+        [
+          "filter",
           "2",
           "0",
           "0",
