@@ -49,6 +49,17 @@ c unprojected weight, checked by include_density_weights).
          integer :: n_dens=-1, idens=0, dens_first=1, max_dens_contr=0
          integer :: n_dens_dropped=0, n_dens_trace_bad=0
          logical :: dens_rerun=.false., dens_saved_do_virt=.false.
+c Scale variations of the density weights (reweight_scale with
+c density_reweight_scale). For variation v of the current point,
+c dens_sv(1:4,v,icontr) are the luminosity, log(mu2_r/mu2_q),
+c log(mu2_f/mu2_q) and the coupling factor g**QCDpower *
+c rwgt_muR_dep_fac with which reweight_scale built the varied weight in
+c column dens_sv_col(v) of wgts; include_density_weights builds the
+c varied elements from them. n_dens_sv: number of variations of the
+c current point (0: none).
+         double precision, allocatable :: dens_sv(:,:,:)
+         integer, allocatable :: dens_sv_col(:)
+         integer :: n_dens_sv=0
 ! Transfer the live contribution store between the legacy evaluator and
 ! one point. Each allocatable retains its shape, lower bounds and optional
 ! allocation status. No momentum, flavour row or diagram is copied.
@@ -436,6 +447,22 @@ c Makes sure the density-matrix weights can hold n_contr contributions
       call move_alloc(temp1,dens_lum)
       call move_alloc(ltemp1,dens_used)
       max_dens_contr=n_contr
+      end
+
+
+      subroutine density_sv_ensure(n_var,n_contr)
+c Makes sure dens_sv and dens_sv_col can hold n_var scale variations of
+c n_contr contributions (their content is set per point)
+      use weight_lines
+      implicit none
+      integer n_var,n_contr
+      if (allocated(dens_sv)) then
+         if (size(dens_sv,2).ge.n_var .and. size(dens_sv,3).ge.n_contr)
+     $        return
+         deallocate(dens_sv,dens_sv_col)
+      endif
+      allocate(dens_sv(4,max(n_var,1),max(n_contr,1)))
+      allocate(dens_sv_col(max(n_var,1)))
       end
 
 

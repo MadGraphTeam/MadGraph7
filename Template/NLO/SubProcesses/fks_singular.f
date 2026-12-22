@@ -2704,20 +2704,29 @@ c and logs) and include_bias_wgt rescales it. Checks that the diagonal
 c elements sum to the central weight: to rounding, or to the accuracy of
 c MadLoop for the virtual (whose density uses the colour flows of the
 c reference evaluation of the stability test).
+c With density_reweight_scale (and reweight_scale: n_dens_sv variations,
+c set by reweight_scale for this point), then n_dens columns per
+c variation v, in the order of the scale columns: the elements of the
+c varied weight, built with the luminosity, logs and couplings
+c reweight_scale used for it (dens_sv). Their diagonal must sum to that
+c weight, in column dens_sv_col(v). Like the scale columns, they do not
+c include the bias weight.
       use weight_lines
       implicit none
       include 'nexternal.inc'
-      integer i,k,iwgt0
+      integer i,k,iwgt0,v,iw
       double precision diag,tol
       double precision mu2_q,mu2_r,mu2_f,rwgt_muR_dep_fac
       external rwgt_muR_dep_fac
       integer density_n_active
       external density_n_active
-      if (density_n_active().eq.0) return
-      if (icontr.eq.0) return
+      if (density_n_active().eq.0 .or. icontr.eq.0) then
+         n_dens_sv=0
+         return
+      endif
       call density_lines_ensure(icontr)
       iwgt0=iwgt
-      iwgt=iwgt+n_dens
+      iwgt=iwgt+n_dens*(1+n_dens_sv)
       call weight_lines_allocated(nexternal,max_contr,iwgt,max_iproc)
       do i=1,icontr
          mu2_q=scales2(1,i)
@@ -2745,7 +2754,28 @@ c reference evaluation of the stability test).
      $           /' weight (itype, nFKS, weight, sum):',itype(i),nFKS(i)
      $           ,wgts(1,i),diag
          endif
+c the scale variations
+         do v=1,n_dens_sv
+            iw=iwgt0+n_dens*v
+            diag=0d0
+            do k=1,n_dens
+               wgts(iw+k,i)=dens_sv(1,v,i)*(wgt_dens(1,k,i)
+     $              +wgt_dens(2,k,i)*dens_sv(2,v,i)+wgt_dens(3,k,i)
+     $              *dens_sv(3,v,i))*dens_sv(4,v,i)
+               if (dens_diag(k)) diag=diag+wgts(iw+k,i)
+            enddo
+            if (abs(diag-wgts(dens_sv_col(v),i)).gt.
+     $           tol*abs(wgts(dens_sv_col(v),i))) then
+               n_dens_trace_bad=n_dens_trace_bad+1
+               if (n_dens_trace_bad.le.10) write (*,*) 'WARNING: '/
+     $              /'density weights: the diagonal elements do not'/
+     $              /' sum to the scale-varied weight (itype, nFKS,'/
+     $              /' variation, weight, sum):',itype(i),nFKS(i),v
+     $              ,wgts(dens_sv_col(v),i),diag
+            endif
+         enddo
       enddo
+      n_dens_sv=0
       end
 
 
@@ -3382,7 +3412,7 @@ c wgts() array to include the weights.
       include 'run.inc'
       include 'timing_variables.inc'
       include 'genps.inc'
-      integer i,kr,kf,iwgt_save,dd
+      integer i,kr,kf,iwgt_save,dd,nvar
       double precision xlum(maxscales),dlum,pi,mu2_r(maxscales),c_mu2_r
      $     ,c_mu2_f,mu2_f(maxscales),mu2_q,alphas,g(maxscales)
      $     ,rwgt_muR_dep_fac,conv
@@ -3399,6 +3429,21 @@ c wgts() array to include the weights.
       if (icontr.eq.0) goto 9909
 c currently we have 'iwgt' weights in the wgts() array.
       iwgt_save=iwgt
+c with density_reweight_scale, the density weights get the same
+c variations (include_density_weights)
+      n_dens_sv=0
+      if (n_dens.gt.0 .and. density_reweight_scale) then
+         nvar=0
+         do dd=1,dyn_scale(0)
+            if (lscalevar(dd)) then
+               nvar=nvar+nint(scalevarR(0))*nint(scalevarF(0))
+            else
+               nvar=nvar+1
+            endif
+         enddo
+         call density_sv_ensure(nvar,icontr)
+         n_dens_sv=nvar
+      endif
 c loop over all the contributions in the weight lines module
       do i=1,icontr
          iwgt=iwgt_save
@@ -3447,6 +3492,15 @@ c add the weights to the array
      &                 /mu2_q))*g(kr)**QCDpower(i)
                   wgts(iwgt,i)=wgts(iwgt,i)*rwgt_muR_dep_fac(
      &                 sqrt(mu2_r(kr)),sqrt(scales2(2,i)),cpower(i))
+                  if (n_dens_sv.gt.0) then
+                     dens_sv_col(iwgt-iwgt_save)=iwgt
+                     dens_sv(1,iwgt-iwgt_save,i)=xlum(kf)
+                     dens_sv(2,iwgt-iwgt_save,i)=log(mu2_r(kr)/mu2_q)
+                     dens_sv(3,iwgt-iwgt_save,i)=log(mu2_f(kf)/mu2_q)
+                     dens_sv(4,iwgt-iwgt_save,i)=g(kr)**QCDpower(i)
+     &                    *rwgt_muR_dep_fac(sqrt(mu2_r(kr))
+     &                    ,sqrt(scales2(2,i)),cpower(i))
+                  endif
                enddo
             enddo
          enddo

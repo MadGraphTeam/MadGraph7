@@ -93,8 +93,9 @@ c
 c
 c     Spin-density matrix weights (output made with --density=i,j)
 c
-      logical density_weights, density_nrk
-      common/to_density_weights/density_weights, density_nrk
+      logical density_weights, density_nrk, density_reweight_scale
+      common/to_density_weights/density_weights, density_nrk,
+     &     density_reweight_scale
 c
 c    For FO run (with lhe type of analysis
 c

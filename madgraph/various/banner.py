@@ -6474,6 +6474,7 @@ class RunCardNLO(RunCard):
         # spin-density matrix weights of the --density legs (output ... --density=i,j):
         # dev/plans/nlo_density_usage_plan.md. Without --density there is nothing to compute.
         self.add_param('density_weights', False, hidden=True, comment='with an output made with --density=i,j: also compute, for each weight, the spin-density matrix of those legs (one weight per element)')
+        self.add_param('density_reweight_scale', False, hidden=True, comment='density weights with reweight_scale: also write the elements of the density matrix at each scale variation (columns dsv<v>), built from the same pieces as the varied weights; one set of elements per variation')
         self.add_param('density_nrk', False, hidden=True, comment='density weights: the density matrix in the helicity frame {n,r,k} of the first density leg (the frame of the matrix elements rotated so that this leg moves along +z, with the z axis in the (y,z) plane), as in the density mode of the reweight module')
         self.add_param('systematics_program', 'none', include=False, hidden=True, comment='Choose which program to use for systematics computation: none, systematics')
         self.add_param('systematics_arguments', [''], include=False, hidden=True, comment='Choose the arguments to pass to the systematics command, like --mur=0.25,1,4. Look at the help of the systematics function for more details.')
@@ -6713,6 +6714,10 @@ class RunCardNLO(RunCard):
             raise InvalidRunCard("'reweight_pdf' and 'lhaid' lists should have the same length")
         if len(self['reweight_scale']) != len(self['dynamical_scale_choice']):
             raise InvalidRunCard("'reweight_scale' and 'dynamical_scale_choice' lists should have the same length")
+        if self['density_reweight_scale'] and not (
+                self['density_weights'] and any(self['reweight_scale'])):
+            logger.warning("density_reweight_scale has no effect without "
+                           "density_weights and reweight_scale")
         if len(self['dynamical_scale_choice']) > 10 :
             raise InvalidRunCard("Length of list for 'dynamical_scale_choice' too long: max is 10.")
         if len(self['lhaid']) > 25 :
