@@ -9,17 +9,26 @@ consumer proof.  In particular, externally linked reduction libraries and the
 compiler are trusted, as they are for the dense program.
 
 Two layouts are known.  In a standalone export the loop directory is a
-SubProcesses/P* directory and every unit of SubProcesses, Source/MODEL and
-Source/DHELAS is checked in full.  In an MC@NLO (FKS) export the loop directory
-is the single SubProcesses/P*/V* directory of its process, built into the
-libMadLoop.a that only this P* directory links.  The loop directory, MODEL and
-DHELAS are then checked in full, and every other source that can be compiled
-or included into that program (the P* directory, the shared SubProcesses
-files, Source and FixedOrderAnalysis) must not name the loop storage or the
-protected routines at all.
+SubProcesses/P* directory.  Every unit of SubProcesses, Source/MODEL and
+Source/DHELAS is checked in full, and so are the build recipes that compile
+them.  In an MC@NLO (FKS) export the loop directory is the single
+SubProcesses/P*/V* directory of its process, built into the libMadLoop.a that
+only this P* directory links.  The loop directory, MODEL and DHELAS are then
+checked in full, with every file their units include, and nothing else.
+
+The MC@NLO exporter does not run this proof (dp_terminal_rendered_proof is
+False on ProcessOptimizedExporterFortranFKS).  The tests in test_export_fks
+(test_w_nlo_gen_qcd*) run it on generated exports instead, to catch a template
+or writer change that adds a reader of the loop storage.  The rest of the
+export is left out on purpose: its build recipes and its other sources (the P*
+directory, Source, FixedOrderAnalysis), including what --me_exporter=mg7 adds
+(MadMatrix C++ sources, make programs and links into the installation).  A
+generated export renders its recipes from the current templates, so comparing
+them with those templates cannot catch a template change.  Outside the loop
+directory, the generated code calls MadLoop's entry points and does not name
+its storage.
 """
 from collections import namedtuple
-from hashlib import sha256
 import functools
 from pathlib import Path
 import logging
@@ -99,24 +108,6 @@ def split_flavor_guard(text):
 # and the parameter values (MODEL makefile, treatcards param).  The links and
 # INCLUDE statements naming them exist from the output on.
 _LAUNCH_GENERATED = ('Source/run_card.inc', 'Source/param_card.inc')
-
-
-def _under(text, root):
-    """Path(text).is_relative_to(Path(root)) for normalized absolute path
-    strings: the same lexical test without building a Path per parent."""
-    return text == root or text.startswith(root.rstrip(os.sep) + os.sep)
-
-
-def _below(text, trees):
-    """Whether the normalized absolute path ``text`` is one of ``trees`` (a
-    set of such strings) or lies under one."""
-    while True:
-        if text in trees:
-            return True
-        parent = os.path.dirname(text)
-        if parent == text:
-            return False
-        text = parent
 
 
 def _launch_generated(path, export):
@@ -204,7 +195,8 @@ def _inventory(directory, source_manifest, include_roots):
             # all_matrix is generated C++ glue for Python, outside the private
             # Fortran call path; initially do not optimize those exports.
             # The model writer uses a .f90 suffix for this fixed-form module;
-            # the checked MODEL recipe compiles it with -ffixed-form.  Other
+            # the MODEL recipe compiles it with -ffixed-form (checked in a
+            # standalone export, see the module documentation).  Other
             # .f90 units still require a free-form parser and stay outside
             # this proof.
             fixed_module = (path == export / 'Source/MODEL/coupl.f90' and
@@ -236,163 +228,6 @@ def _inventory(directory, source_manifest, include_roots):
     return export, layout, list(units.values()), roots
 
 
-# Sources that the exporter copies into Source for output_dependencies=internal.
-# Like the linked reducer libraries in the other modes, they are trusted.
-_TRUSTED_SOURCE_TREES = ('CutTools', 'IREGI', 'StdHEP')
-_FOREIGN_ROOTS = ('SubProcesses', 'Source', 'FixedOrderAnalysis')
-_FOREIGN_SUFFIXES = {'.f', '.for', '.ftn', '.f77', '.f90', '.f95', '.f03', '.f08',
-                     '.fpp', '.inc', '.h', '.hh', '.hpp', '.hxx', '.c', '.cc',
-                     '.cpp', '.cxx', '.c++'}
-# Compilation units whose text a preprocessor can rewrite.
-_PREPROCESSED_SUFFIXES = ('.c', '.cc', '.cpp', '.cxx', '.c++', '.C', '.F', '.FOR',
-                          '.FTN', '.FPP', '.F90', '.F95', '.F03', '.F08', '.fpp')
-
-
-@functools.lru_cache(maxsize=None)
-def _template_digests():
-    repository = Path(__file__).resolve().parents[2]
-    digests = set()
-    for path in (repository / 'Template').rglob('*'):
-        if path.suffix in _PREPROCESSED_SUFFIXES and path.is_file() and not path.is_symlink():
-            digests.add(sha256(path.read_bytes()).hexdigest())
-    return digests
-
-
-# The other loop directories of an export share most foreign sources: keep
-# the INCLUDE names of each file whose text passed, keyed by its identity and
-# the process prefix (where the includes resolve depends on the reference).
-_FOREIGN_CLEAN = {}
-
-
-def _fixed_statements(text):
-    """Join fixed-form continuation lines (columns 1-6 of a continuation line
-    are not part of the statement)."""
-    joined = []
-    for raw in text.splitlines():
-        raw = _fixed(raw)
-        if (len(raw) > 6 and joined and raw[:1] not in 'C*!' and
-                not raw[:5].strip() and raw[5] not in ' 0'):
-            joined[-1] += raw[6:]
-        else:
-            joined.append(raw)
-    return '\n'.join(joined)
-
-
-_FKSFiles = namedtuple('_FKSFiles', 'recipes sources hidden')
-
-
-def _fks_files(export):
-    """List shared inputs of a completed FKS export. The finalizer only edits file contents."""
-    subprocesses = export / 'SubProcesses'
-    excluded = {export / 'Source' / name for name in _TRUSTED_SOURCE_TREES}
-    excluded.update(path for path in subprocesses.glob('P*/V*') if path.is_dir())
-    hidden = {path.resolve() for path in excluded}
-    roots = [(export / root).resolve() for root in _FOREIGN_ROOTS]
-    recipes, sources = [], []
-    for top in _FOREIGN_ROOTS:
-        for dirpath, dirnames, filenames in os.walk(export / top):
-            here = Path(dirpath)
-            # Recipes can be anywhere. Foreign sources exclude the vendored
-            # libraries and the V* directories checked by the loop proof.
-            foreign = here not in excluded and excluded.isdisjoint(here.parents)
-            if foreign:
-                for name in dirnames:
-                    path = here / name
-                    if path not in excluded and path.is_symlink():
-                        target = path.resolve()
-                        _need(any(target.is_relative_to(root) for root in roots)
-                              and hidden.isdisjoint((target, *target.parents)),
-                              'Aliased foreign source directory')
-            for name in filenames:
-                lower = name.lower()
-                suffix = Path(name).suffix.lower()
-                if (lower.startswith(('makefile', 'gnumakefile')) or
-                        lower in ('make_opts', 'cmakelists.txt') or suffix in ('.mk', '.cmake')):
-                    recipes.append(here / name)
-                if foreign and suffix in _FOREIGN_SUFFIXES:
-                    sources.append(here / name)
-    return _FKSFiles(recipes, sources, hidden)
-
-
-def _foreign_scan(export, directory, prefix, files):
-    """Every other source of the FKS program must not name the loop storage.
-
-    A unit outside the loop directory can reach the DP COMMON, the protected
-    routines or the private updaters only by naming them: in a COMMON, CALL,
-    USE or BIND(C) statement, or as a C symbol.  The names are searched in
-    every Fortran and C source and include file (also in comments and string
-    literals, across fixed- and free-form continuations), following INCLUDE
-    and #include into any file of the export.  C and C++ (and preprocessed
-    Fortran) units, whose macros could assemble a name, must in addition be
-    unmodified copies of generator templates.
-    """
-    subprocesses = export / 'SubProcesses'
-    names = [prefix + name for name in ('CREATE_LOOP_COEFS', 'MERGE_WL', 'UPDATE_WL_',
-                                        'DP_TERMINAL_WL_', 'POLYNOMIAL_CONSTANTS')]
-    common = '/' + prefix + 'WL/'
-    symbol = re.compile(r'(?<![A-Z0-9_$])_*' + re.escape(prefix) + r'WL_*(?![A-Z0-9_$])')
-    pending, seen = list(files.sources), set()
-    # Include lookup is stable during this read-only scan. Keep the folder in
-    # the key so the same spelling in two search directories is checked twice.
-    searched = set()
-    # Containment on resolved path strings: one Path per parent level, for
-    # every queued file and loop directory, dominated large exports.
-    inside, hidden = str(export), {str(tree) for tree in files.hidden}
-    while pending:
-        path = pending.pop()
-        target = path.resolve()
-        # Includes resolve relative to the referencing path as well.
-        if (target, path.parent) in seen:
-            continue
-        _need(_under(str(target), inside) and not _below(str(target), hidden),
-              'Foreign source outside the scanned program')
-        seen.add((target, path.parent))
-        if _launch_generated(target, export):
-            continue
-        _need(target.is_file(), 'Missing foreign source')
-        status = target.stat()
-        key = (str(target), status.st_size, status.st_mtime_ns, prefix,
-               path.suffix in _PREPROCESSED_SUFFIXES)
-        if key not in _FOREIGN_CLEAN:
-            _FOREIGN_CLEAN[key] = _foreign_text(target, path, names, common, symbol)
-        # Search every directory the FKS recipes pass with -I (the P*
-        # directory, lib, FixedOrderAnalysis) besides the including file's
-        # own; an include found in none of them is external to the export.
-        folders = {path.parent, target.parent, directory.parent, export / 'lib',
-                   export / 'FixedOrderAnalysis', export / 'Source', subprocesses}
-        for item in _FOREIGN_CLEAN[key]:
-            for folder in folders:
-                query = (folder, item)
-                if query in searched:
-                    continue
-                searched.add(query)
-                candidate = folder / item
-                if candidate.is_file():
-                    pending.append(candidate)
-
-
-def _foreign_text(target, path, names, common, symbol):
-    """Check one foreign file's text; return the names it includes."""
-    original = target.read_bytes().decode('latin-1')
-    text = original.upper()
-    spliced = re.sub(r'\\\r?\n|##', '', text)
-    compact = [re.sub(r'[\s&]+', '', spliced),
-               re.sub(r'\s+', '', _fixed_statements(text))]
-    _need(not any(name in variant for name in names for variant in compact) and
-          not any(common in variant for variant in compact) and
-          not symbol.search(spliced), 'Foreign reference to the loop storage or routines')
-    if path.suffix in _PREPROCESSED_SUFFIXES or target.suffix in _PREPROCESSED_SUFFIXES:
-        _need(sha256(target.read_bytes()).hexdigest() in _template_digests(),
-              'Foreign preprocessed unit is not a generator template')
-    # Included files can have any name and live anywhere in the export.
-    fortran = re.sub(r'[ \t]+', '', _fixed_statements(original))
-    includes = re.findall(r'(?im)^(?:\d*)include[\'"]([^\'"\n]+)[\'"]', fortran)
-    includes += re.findall(r'(?im)^[ \t]*#[ \t]*include[ \t]*"([^"\n]+)"', original)
-    for item in includes:
-        _need(not Path(item).is_absolute() and '\\' not in item, 'Unsafe foreign INCLUDE')
-    return includes
-
-
 def _make_value(value):
     """A generator-formatted value of a make variable: no shell, eval or
     call, and no other source or object (only the canonical references)."""
@@ -412,23 +247,6 @@ def _include_flags(value):
         if not re.fullmatch(r'-I(?:\$\(LIBDIR\)|[A-Za-z0-9_./+-]+)', token):
             return False
     return True
-
-
-def _rendered(template, actual, values):
-    """Match actual against template % values, where each value given as None
-    is free (any one-line text, returned for its own check)."""
-    marks = {key: '\x00%s\x00' % key for key, value in values.items() if value is None}
-    text = template % dict(values, **marks)
-    pattern, offset = '', 0
-    for token in re.finditer('\x00([a-z_]+)\x00', text):
-        pattern += re.escape(text[offset:token.start()]) + '([^\n]*)'
-        offset = token.end()
-    match = re.fullmatch(pattern + re.escape(text[offset:]), actual)
-    _need(match is not None, 'Modified build recipe')
-    found = {}
-    for key, value in zip(re.findall('\x00([a-z_]+)\x00', text), match.groups()):
-        _need(found.setdefault(key, value) == value, 'Inconsistent build recipe')
-    return found
 
 
 def _make_opts_variables(text, allowed):
@@ -467,109 +285,6 @@ def _object_lists(export):
                   'Missing compiled source')
             # Source enumeration is deliberately a superset (e.g. testprog).
             _need(all((root / (stem + '.f')).is_file() for stem in basic), 'Missing core source')
-
-
-@functools.lru_cache(maxsize=None)
-def _recipe_templates():
-    """Digests of every file the generator copies verbatim."""
-    repository = Path(__file__).resolve().parents[2]
-    digests = set()
-    for folder in ('Template', 'aloha/template_files', 'madgraph/models/template_files'):
-        for item in (repository / folder).rglob('*'):
-            if item.is_file() and not item.is_symlink():
-                digests.add(sha256(item.read_bytes()).hexdigest())
-    return digests
-
-
-def _fks_build_inputs(export, directory, recipe_paths):
-    """The MC@NLO recipes: the generator's templates, verbatim or rendered.
-
-    Every make input of the program's build tree must be a repository
-    template, except the files the exporter renders: makefile_loop (which
-    builds the loop directory), make_opts, the MODEL makefile and the object
-    lists.  These are compared with their templates, only the generator's
-    placeholders being free.
-    """
-    repository = Path(__file__).resolve().parents[2]
-    subprocesses = export / 'SubProcesses'
-    loop = subprocesses / 'makefile_loop'
-    _need((directory / 'makefile').resolve() == loop.resolve() and
-          (directory.parent / 'makefile').resolve() == (subprocesses / 'makefile_fks_dir').resolve(),
-          'Unknown FKS build entry point')
-    found = _rendered((repository / 'Template/NLO/SubProcesses/makefile_loop.inc').read_text(),
-                      loop.read_text(), dict(link_tir_libs=None, tir_libs=None, tir_include=None,
-                                             dotf='%.f', doto='%.o'))
-    _need(_make_value(found['link_tir_libs']) and _make_value(found['tir_libs']) and
-          _include_flags(found['tir_include']), 'Custom reducer build input')
-    model = (repository / 'madgraph/models/template_files/fortran/makefile_madevent').read_text()
-    rendered = {loop.resolve(), (export / 'Source/make_opts').resolve(),
-                (export / 'Source/MODEL/makefile').resolve()}
-    _need(all(path.is_relative_to(export) for path in rendered), 'External build recipe')
-    _need((export / 'Source/MODEL/makefile').read_text() ==
-          model.replace('madevent', 'aMCatNLO').replace('../vector.inc', ''),
-          'Modified model build recipe')
-    # The Born support library (born_support.write_build): its objects, and
-    # the renamed copies of DHELAS and MODEL sources in deps, which are
-    # scanned with the other sources.
-    providers = export / 'Source/BornSupport/providers.mk'
-    if providers.exists():
-        objects = r'(?:[a-z][a-z0-9]*/)?[A-Za-z0-9_]+\.o'
-        for line in providers.read_text().splitlines():
-            _need(re.fullmatch(r'(?:PROVIDER|DEPENDENCY)_OBJECTS =(?: %s)*' % objects, line) or
-                  re.fullmatch(r'deps/(?:helas|model)_[A-Za-z0-9_]+\.f: refresh_dependency\.py'
-                               r'(?: \.\./(?:DHELAS|MODEL)/[A-Za-z0-9_]+\.(?:f|inc))+', line) or
-                  re.fullmatch(r'\t\$\(PYTHON\) refresh_dependency\.py \.\./(?:DHELAS|MODEL)/'
-                               r'[A-Za-z0-9_]+\.f \$@', line) or
-                  re.fullmatch(r'%s:(?: %s)+' % (objects, objects), line),
-                  'Unknown Born support build input')
-        rendered.add(providers.resolve())
-    # _inside(path, tree), with each tree and the export resolved only once.
-    excluded = {str((export / 'Source' / name).resolve()) for name in _TRUSTED_SOURCE_TREES}
-    inside, verbatim = str(export.resolve()), set()
-    for path in recipe_paths:
-        target = path.resolve()
-        if _below(str(target), excluded) or not path.is_file():
-            continue
-        if target in rendered or target in verbatim:
-            continue
-        _need(_under(str(target), inside) and
-              sha256(path.read_bytes()).hexdigest() in _recipe_templates(),
-              'Modified build recipe')
-        # Links to one recipe (every P* makefile) are read once.
-        verbatim.add(target)
-    # The P* makefile includes proc_characteristics before make_opts; its
-    # generated settings must not assign any variable that the recipes read.
-    recipes = '\n'.join(text.read_text() for text in (subprocesses / 'makefile_fks_dir',
-                                                     export / 'Source/make_opts', loop))
-    read = set(re.findall(r'\$[({]([A-Za-z_][A-Za-z0-9_]*)[)}]', recipes))
-    read |= set(re.findall(r'(?m)^\s*(?:ifdef|ifndef)\s+([A-Za-z_][A-Za-z0-9_]*)', recipes))
-    characteristics = subprocesses / 'proc_characteristics'
-    for line in characteristics.read_text().splitlines() if characteristics.exists() else ():
-        if not line.strip() or line.lstrip().startswith('#'):
-            continue
-        match = re.fullmatch(r'\s*([a-z][a-z0-9_]*)\s*=([^$`;\\]*)', line)
-        _need(match and match[1] not in read, 'Process characteristics outside proof')
-    path = export / 'Source/make_opts'
-    marker = '#end_of_make_opts_variables'
-    actual = path.read_text().split(marker)
-    template = (repository / 'Template/NLO/Source/make_opts.inc').read_text()
-    standard = (template % dict(link_tir_libs='\x00', tir_libs='', dotf='%.f', doto='%.o')).split(marker)
-    _need(len(actual) == len(standard) == 2, 'Unknown make_opts structure')
-    _make_opts_variables(_normalize_make(actual[0]),
-                         {'DEFAULT_CPP_COMPILER', 'MACFLAG', 'STDLIB', 'STDLIB_FLAG',
-                          'DEFAULT_F_COMPILER', 'DEFAULT_F2PY_COMPILER'})
-    lines, wanted = _normalize_make(actual[1]), _normalize_make(standard[1])
-    _need(len(lines) == len(wanted), 'Modified compiler recipes')
-    for line, expected in zip(lines, wanted):
-        if '\x00' in expected:
-            head, tail = expected.split('\x00')
-            head = head.rstrip()
-            _need(line.startswith(head) and line.endswith(tail) and
-                  _make_value(line[len(head):len(line) - len(tail)]), 'Custom reducer link input')
-        else:
-            _need(line == expected, 'Modified compiler recipes')
-    _object_lists(export)
-
 
 
 def _standalone_build_inputs(export, directory):
@@ -1122,7 +837,7 @@ def _aloha_modules(expanded, prefix):
                   for name in protected), 'Active/aliased model object export')
 
 
-def _proof(directory, prefix, expected, source_manifest, include_roots, fks_inventories):
+def _proof(directory, prefix, expected, source_manifest, include_roots):
     directory = Path(directory).resolve()
     _need(directory.is_dir() and re.fullmatch(r'(?:[A-Za-z][A-Za-z0-9_]*)?', prefix), 'Invalid proof scope')
     prefix = prefix.upper()
@@ -1135,11 +850,10 @@ def _proof(directory, prefix, expected, source_manifest, include_roots, fks_inve
               'Unsupported terminal shape')
     export, layout, units, roots = _inventory(directory, source_manifest, include_roots)
     if layout == 'fks':
-        if export not in fks_inventories:
-            fks_inventories[export] = _fks_files(export)
-        files = fks_inventories[export]
-        _fks_build_inputs(export, directory, files.recipes)
-        _foreign_scan(export, directory, prefix, files)
+        # Every compiled MODEL and DHELAS object must come from a unit read
+        # here.  Nothing outside the loop directory, MODEL and DHELAS is read:
+        # see the module documentation.
+        _object_lists(export)
     else:
         _standalone_build_inputs(export, directory)
     expanded = {unit: _expanded(unit, export, roots) for unit in units}
@@ -1320,7 +1034,7 @@ def _proof(directory, prefix, expected, source_manifest, include_roots, fks_inve
 
 
 def validate_dp_terminal_wavefunctions(directory, prefix, expected,
-                                      source_manifest=None, include_roots=(), *, _fks_inventories=None):
+                                      source_manifest=None, include_roots=()):
     """Return whether a proposed DP rewrite has only diagonal consumers.
 
     ``directory`` is a standalone SubProcesses/P* directory or an MC@NLO
@@ -1338,8 +1052,7 @@ def validate_dp_terminal_wavefunctions(directory, prefix, expected,
     False.
     """
     try:
-        return _proof(directory, prefix, expected, source_manifest, include_roots,
-                      {} if _fks_inventories is None else _fks_inventories)
+        return _proof(directory, prefix, expected, source_manifest, include_roots)
     except _Unproved as error:
         logger.debug('DP terminal proof refused for %s: %s', directory, error)
         return False
