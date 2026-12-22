@@ -1082,15 +1082,20 @@ this note asked:
     (`test_model_library_without_evolution`).
   - *Two running.py terms on one matrix entry* kept only the last;
     the Fortran writer asserts. Now refused (`running_blocks`).
-  - *G² terms get the prefactor of aS terms* (4π), in the Fortran writer
-    (`export_v4.py`, `get_scales` and `write_one_running_block`, before
-    item 1) and in MadMatrix, which follows it. With the convention of
-    `running.py` (dC_i/d ln μ = value × the product of `run_objects`),
-    G·G = 4π aS, so a G² term should get 16π²: `[X, Y, G, G]` with value v
-    and `[X, Y, aS]` with value 4πv describe one RGE and evolve
-    differently. No local model has a G² term, and mg7 and Fortran agree,
-    so the comparisons cannot see it. Not changed: it is a question of the
-    UFO convention for the user (follow-up).
+  - *G² terms got the prefactor of aS terms* (4π), in the Fortran writer
+    (`export_v4.py`, since 2020, also in MG5aMC 3.8.x) and in MadMatrix,
+    which follows it. With the convention of `running.py` (UFO 2.0,
+    arXiv:2304.09883, eq. 13: dC_i/d ln μ = value × the product of the other
+    `run_objects`), G·G = 4π aS: M₂ multiplies r₂, of ln μ derivative
+    g²/(16π²), so a G² term needs 16π² and an aS term 4π. `[X, Y, G, G]`
+    with value v/(4π) and `[X, Y, aS]` with value v describe one RGE and
+    evolved differently (an anomalous dimension 4π too weak for the G²
+    form). No local model has a G² term, and mg7 and Fortran agreed, so the
+    comparisons could not see it. Fixed in both (16π²): on main in PR #689
+    (`write_one_running_block`; `get_scales`, dead, removed;
+    `RunningMatrixPrefactorTest`), here as well in `running_blocks`
+    (`test_forms`, `test_running_block_forms`). On main no G term reaches
+    the writer: `get_running_blocks` fails on G, which has no block.
   - *expm(M₁r₁ + M₂r₂) is exact only if M₁ and M₂ commute*; a model mixing
     G terms with aS or G² terms that do not commute is evolved
     approximately, by Fortran and MadMatrix alike. Not changed.
@@ -1156,7 +1161,8 @@ Of Phase 3e:
 - *The constant mg7/Fortran ratio at degenerate points* is unidentified.
 
 Pre-existing, met on the way:
-- G² terms of running.py get the prefactor of aS terms (item 1 review).
+- G² terms of running.py got the prefactor of aS terms (item 1 review;
+  fixed, PR #689 on main and here).
 - `UPDATE_AS_PARAM` computes the internal parameters before `C_RUNNING_k`
   (they use the previous event's values), and `UPDATE_AS_PARAM_VEC`
   includes `intparam_definition.inc` before setting `MDL_MUPRIME`.

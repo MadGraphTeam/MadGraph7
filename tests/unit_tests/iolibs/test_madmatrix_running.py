@@ -108,7 +108,7 @@ class TestRunningBlocks(unittest.TestCase):
                          {('mdl_cQq11', 'mdl_cQq13'): 2. * 16 * math.pi ** 2})
         expression = '%r * (MT/vev)' % (4 * math.pi)
         self.assertEqual(entries(block, 'm2'),
-                         {('mdl_cQq13', 'mdl_cQq13'): 3. * 4 * math.pi,
+                         {('mdl_cQq13', 'mdl_cQq13'): 3. * 16 * math.pi ** 2,
                           ('mdl_cQq13', 'mdl_cQq11'): expression})
         self.assertEqual(model_handling.running_matrix_entry(self.model, expression),
                          '%r*(parameters.mdl_MT/parameters.mdl_vev)' % (4 * math.pi))

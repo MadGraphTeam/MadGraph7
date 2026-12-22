@@ -218,7 +218,15 @@ def running_blocks(model, couplings):
                 raise InvalidCmd('running.py evolves %s with a term of the form %s, '
                                  'which MadMatrix does not evaluate: it evaluates a '
                                  'parameter times G, G**2 or aS.' % (', '.join(names), sparams))
-            matrix, prefactor = (m1, 16 * math.pi ** 2) if power == 1 else (m2, 4 * math.pi)
+            # dX/dlog(mu) = value * (the other run_objects) * Y (UFO 2.0,
+            # arXiv:2304.09883, eq. 13). The log(mu) derivatives of r1 and r2
+            # are g/(16 pi**2) and g**2/(16 pi**2) = aS/(4 pi) at one loop.
+            if power == 1:
+                matrix, prefactor = m1, 16 * math.pi ** 2
+            elif 'aS' in sparams:
+                matrix, prefactor = m2, 4 * math.pi
+            else:
+                matrix, prefactor = m2, 16 * math.pi ** 2
             row, column = index[rest[0]], index[rest[1]]
             if matrix[row][column] != 0.:
                 # as the Fortran writer (UFO_model_to_mg4.write_one_running_block)
