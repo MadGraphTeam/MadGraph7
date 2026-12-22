@@ -475,7 +475,10 @@ endif
 # LIBTAG (empty by default) goes into the name of every library of this output: the
 # dynamic loader identifies a library by its name, so two outputs loaded into one
 # process (MadSpin's production and decay matrix elements) need different ones.
-MADMATRIX_COMMONLIB = madmatrix_common$(LIBTAG)_%(model)s_$(BACKEND)_$(FPTYPE)
+# MADMATRIX_LIBID: the id of the sources of the common library, so that two outputs
+# of one model do not share it either (see madmatrix_src.mk).
+-include $(SRC)/madmatrix_libid.mk
+MADMATRIX_COMMONLIB = madmatrix_common$(LIBTAG)_%(model)s$(MADMATRIX_LIBID)_$(BACKEND)_$(FPTYPE)
 LIBFLAGS = -L$(LIBDIR) -l$(MADMATRIX_COMMONLIB)
 INCFLAGS += -I$(SRC) -I$(SRC)/rambo
 

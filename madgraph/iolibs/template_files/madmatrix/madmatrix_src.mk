@@ -76,7 +76,13 @@ endif
 # model's Parameters implementation. FPTYPE is appended too, purely for naming
 # consistency with MADMATRIX_LIB (SubProcesses/madmatrix.mk); FPTYPE is exported from
 # there, same as BACKEND. LIBTAG as well, see madmatrix.mk.
-MADMATRIX_COMMONLIB = madmatrix_common$(LIBTAG)_%(model)s_$(BACKEND)_$(FPTYPE)
+# MADMATRIX_LIBID (madmatrix_libid.mk, written by the output: common_library_id in
+# madmatrix/output.py) is a hash of the sources of this library. Two outputs of the
+# same model alias just as well (two launches in one session): each one's Parameters
+# class holds only the couplings of its own processes, so the second one's process
+# code would run on the first one's Parameters, and crash.
+-include madmatrix_libid.mk
+MADMATRIX_COMMONLIB = madmatrix_common$(LIBTAG)_%(model)s$(MADMATRIX_LIBID)_$(BACKEND)_$(FPTYPE)
 
 # Name recorded in the library itself, and hence in whatever links against it.
 # Without it the linker bakes in the absolute build path (LIBDIR), so the process

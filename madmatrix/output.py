@@ -11,6 +11,7 @@ import subprocess
 import json
 import copy
 import re
+import hashlib
 
 PLUGIN_NAME = __name__.rsplit('.',1)[0]
 PLUGINDIR = os.path.dirname( __file__ )
@@ -47,6 +48,38 @@ NLO_REAL_MANIFEST_FKS_ROW_KEYS = (
 
 def relative_path_list(relative_path, files_list):
     return list(map(lambda f: pjoin(relative_path, f), files_list))
+
+# src/madmatrix_libid.mk: MADMATRIX_LIBID, the id that goes into the name of
+# the common library (see madmatrix_src.mk), written once src/ is complete
+LIBID_FILE = 'madmatrix_libid.mk'
+
+def common_library_id(output_dir):
+    """The id of the common library of output_dir: a hash of the sources it is
+    built from (src/ and backend/, as the output wrote them). The dynamic
+    loader hands a process library the common library it names if one of that
+    name is loaded already, whichever output it comes from (dyld by install
+    name, glibc by soname). Each output's Parameters class holds only the
+    couplings of its own processes, so two outputs of one model loaded into
+    one program (two launches in one session) crash or compute with the wrong
+    parameters unless their common libraries have different names. Two
+    outputs share the name only if they share the code; the parameter values
+    are per process instance (CPPProcess::initProc), not in the library."""
+    digest = hashlib.sha256()
+    for top in ('src', 'backend'):
+        for dirpath, dirnames, filenames in os.walk(pjoin(output_dir, top)):
+            # not the build products of an output that was compiled already
+            dirnames[:] = sorted(d for d in dirnames if not d.startswith('build.'))
+            for name in sorted(filenames):
+                path = pjoin(dirpath, name)
+                if name == LIBID_FILE or name.startswith('.build.') or \
+                   name.endswith(('.o', '.so', '.pch')) or not os.path.isfile(path):
+                    continue
+                with open(path, 'rb') as stream:
+                    data = stream.read()
+                digest.update(os.path.relpath(path, output_dir).encode())
+                digest.update(b'\0%d\0' % len(data))
+                digest.update(data)
+    return digest.hexdigest()[:8]
 
 def template_sources(dirpath, extensions=('.h', '.cc')):
     """The C++ sources of a template directory, sorted. Only regular files with
@@ -380,10 +413,29 @@ class ProcessExporterMadMatrix(export_cpp.ProcessExporterMG7):
         return False, matrix_element
 
     def finalize(self, *args, **kwargs):
+        # src/ is complete (convert_model and write_aloha_library come first)
+        self.write_library_id()
         super().finalize(*args, **kwargs)
         # --hel_recycling: once every P* directory is complete, record it as
         # unmeasured (the launch measures it, CPU/SIMD only)
         self._hel_recycling_at_output()
+
+    # '_<id>' once write_library_id has run, as it goes into the library name
+    lib_id_suffix = ''
+
+    def write_library_id(self):
+        """src/madmatrix_libid.mk: the id of the common library of this output
+        (common_library_id), which its makefiles put into its name. To be
+        called once src/ is complete, before anything is built."""
+        src = pjoin(self.dir_path, 'src')
+        if not os.path.isdir(src):
+            # no madmatrix subprocess, no common library
+            return
+        self.lib_id_suffix = '_' + common_library_id(self.dir_path)
+        with open(pjoin(src, LIBID_FILE), 'w') as stream:
+            stream.write('# The id of the sources of the common library, in its name (written by\n'
+                         '# the output, see common_library_id in madmatrix/output.py)\n'
+                         'MADMATRIX_LIBID = %s\n' % self.lib_id_suffix)
 
     # The --hel_recycling probe runs through the standalone driver check_sa.exe,
     # which only `output standalone` ships. Any other output keeps a copy of it
@@ -1441,6 +1493,8 @@ C     component result does not carry this native scalar side effect.
                 tree_couplings.append(copy.deepcopy(coupling))
         self.convert_model(tree_model, self._wanted_lorentz,
                            tree_couplings)
+        # this tree has no finalize: src/ is complete here
+        self.write_library_id()
 
 
 MADMATRIX_EXPORTER_REGISTRY = {
@@ -1616,6 +1670,7 @@ class ProcessExporterMadMatrixStandalone(ProcessExporterMadMatrix):
         # directory is complete and buildable (measured here: a standalone
         # output is never launched), and the process table of the standalone
         # libraries
+        self.write_library_id()
         self._hel_recycling_at_output()
         self.write_processes_file()
 
@@ -1675,6 +1730,6 @@ class ProcessExporterMadMatrixStandalone(ProcessExporterMadMatrix):
                 'flavors': flavors,
                 'crossed_flavors': crossed_flavors})
         with open(pjoin(self.dir_path, 'SubProcesses', self.processes_file), 'w') as fsock:
-            json.dump({'common_library': 'libmadmatrix_common{libtag}_%s_{backend}_{fptype}.so'
-                                         % self.lib_model_name,
+            json.dump({'common_library': 'libmadmatrix_common{libtag}_%s%s_{backend}_{fptype}.so'
+                                         % (self.lib_model_name, self.lib_id_suffix),
                        'subprocesses': subprocesses}, fsock, indent=1)
