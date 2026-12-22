@@ -24,6 +24,7 @@ from madgraph import MadGraph5Error
 from madgraph.iolibs import export_cpp, export_mg7
 from madgraph.iolibs import file_writers as writers
 from madgraph.iolibs import jamp_optimiser
+from . import gpu_diagram_chunks
 
 import aloha
 from aloha import aloha_writers
@@ -2865,6 +2866,30 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         return self.write_recycled_recipe(self.path, self.write_hr_recipe(),
                                           good_hels, zero_perhel)
 
+    # 1/n of the helicity rows, evenly spread, with nothing vanishing: what the
+    # recycled block is sized at before the probe. Rows set its size, vanishing
+    # pairs barely (g g > t t~ g g g g, 128 rows: 1.64M statements without, 1.58M
+    # with). At 1/16 g g > t t~ g g g g is already past the default cap, while
+    # g g > t t~ g g g stays under it with all of its rows (107k).
+    HR_PREPROBE_ROW_FRACTION = 16
+
+    @classmethod
+    def hr_statements_before_probe(cls, recipe):
+        """(statements, rows): the recycled block of `recipe` at
+        1/HR_PREPROBE_ROW_FRACTION of its helicity rows, below what a filter of
+        an ordinary process builds, so that one over the cap here skips the probe."""
+        import tempfile
+        import shutil
+        ncomb = len(recipe['helicities'])
+        nrows = max(1, ncomb // cls.HR_PREPROBE_ROW_FRACTION)
+        rows = [1 + i * ncomb // nrows for i in range(nrows)]
+        scratch = tempfile.mkdtemp()
+        try:
+            _header, calls = cls.recycled_block(scratch, recipe, rows, [])
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        return cls.hr_count_statements(calls), nrows
+
     @classmethod
     def write_recycled_recipe(cls, path, recipe, good_hels, zero_perhel):
         """Run the recycler over the hr_orig calls of `recipe` (see hr_recipe)
@@ -2873,6 +2898,45 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         into the P* directory `path`. Returns the number of rows built, or None
         when the recycled block is declined for its size (hel_recycling_max_stmts):
         then nothing is written."""
+        kept = sorted(int(hel) for hel in good_hels)
+        post = recipe.get('post') or MadMatrixUFOHelasCallWriter.HR_POST_EMPTY
+        header, calls = cls.recycled_block(path, recipe, good_hels, zero_perhel)
+        nstmt = cls.hr_count_statements(calls)
+        limit = recipe['max_stmts']
+        if limit > 0 and nstmt > limit:
+            (logger.warning if recipe.get('explicit', True) else
+             logger.info)('hel_recycling: %s is written WITHOUT recycling: its '
+                'recycled block would be %d statements (%d helicity rows), more '
+                'than --hel_recycling_max=%d. Code that size no longer runs from the '
+                'caches and is slower than the plain build (2x at 22 MB of code). '
+                'Pass --hel_recycling_max=0 to build it anyway.',
+                os.path.basename(path), nstmt, len(kept), limit)
+            return None
+        decls, units, calls = cls.hr_chunk_calls_sized(
+            cls, calls.lstrip('\n'), lambda n: cls.hr_chunk_size(recipe.get('chunk'), n),
+            cls.HR_CHUNK_STATE + (cls.HR_CHUNK_STATE_CROSSING
+                                  if recipe.get('crossing_preamble') else []))
+        if recipe.get('crossing_preamble'):
+            # after the cut, so that it stays in calculate_all_jamps and the
+            # chunks get its arrays as arguments
+            calls = recipe['crossing_preamble'] + calls
+        for stale in glob.glob(pjoin(path, cls.HR_CHUNK_FILE.replace('%d', '*'))):
+            os.remove(stale)
+        for k, unit in enumerate(units):
+            with open(pjoin(path, cls.HR_CHUNK_FILE % k), 'w') as fsock:
+                fsock.write(unit)
+        with open(pjoin(path, 'HelRecycling.inc'), 'w') as fsock:
+            fsock.write(header + '\n' + decls)
+        with open(pjoin(path, 'HelRecyclingCalls.inc'), 'w') as fsock:
+            fsock.write(calls)
+        with open(pjoin(path, 'HelRecyclingJamps.inc'), 'w') as fsock:
+            fsock.write(cls.hr_jamps_inc(post))
+        return len(kept)
+
+    @classmethod
+    def recycled_block(cls, path, recipe, good_hels, zero_perhel):
+        """(header, calls) of the recycled block of `recipe` for the filter
+        (good_hels, zero_perhel), with the recycler's scratch files in `path`."""
         import madgraph.madevent.hel_recycle as hel_recycle
         all_hel = [tuple(hel) for hel in recipe['helicities']]
         ncomb = len(all_hel)
@@ -2936,38 +3000,18 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
                     os.remove(scratch)
                 except OSError:
                     pass
-        header, calls = text.split(cls.HR_CALLS_MARK, 1)
-        nstmt = cls.hr_count_statements(calls)
-        limit = recipe['max_stmts']
-        if limit > 0 and nstmt > limit:
-            (logger.warning if recipe.get('explicit', True) else
-             logger.info)('hel_recycling: %s is written WITHOUT recycling: its '
-                'recycled block would be %d statements (%d helicity rows), more '
-                'than --hel_recycling_max=%d. Code that size no longer runs from the '
-                'caches and is slower than the plain build (2x at 22 MB of code). '
-                'Pass --hel_recycling_max=0 to build it anyway.',
-                os.path.basename(path), nstmt, len(kept), limit)
-            return None
-        decls, units, calls = cls.hr_chunk_calls_sized(
-            cls, calls.lstrip('\n'), lambda n: cls.hr_chunk_size(recipe.get('chunk'), n),
-            cls.HR_CHUNK_STATE + (cls.HR_CHUNK_STATE_CROSSING
-                                  if recipe.get('crossing_preamble') else []))
-        if recipe.get('crossing_preamble'):
-            # after the cut, so that it stays in calculate_all_jamps and the
-            # chunks get its arrays as arguments
-            calls = recipe['crossing_preamble'] + calls
-        for stale in glob.glob(pjoin(path, cls.HR_CHUNK_FILE.replace('%d', '*'))):
-            os.remove(stale)
-        for k, unit in enumerate(units):
-            with open(pjoin(path, cls.HR_CHUNK_FILE % k), 'w') as fsock:
-                fsock.write(unit)
-        with open(pjoin(path, 'HelRecycling.inc'), 'w') as fsock:
-            fsock.write(header + '\n' + decls)
-        with open(pjoin(path, 'HelRecyclingCalls.inc'), 'w') as fsock:
-            fsock.write(calls)
-        with open(pjoin(path, 'HelRecyclingJamps.inc'), 'w') as fsock:
-            fsock.write(cls.hr_jamps_inc(post))
-        return len(kept)
+        return text.split(cls.HR_CALLS_MARK, 1)
+
+    def gpu_chunk_size(self):
+        """The size of code per GPU diagram function (--gpu_chunk_size), or 0 when
+        calculate_jamps keeps the diagrams inline (--gpu_chunk)."""
+        options = getattr(self.helas_call_writer, 'cmd_options', None) or {}
+        try:
+            threshold, size = gpu_diagram_chunks.options(options)
+        except ValueError as error:
+            raise MadGraph5Error(str(error))
+        namp = self.matrix_elements[0].get_number_of_amplitudes()
+        return size if gpu_diagram_chunks.wanted(namp, threshold) else 0
 
     # AV - modify export_cpp.OneProcessExporterCPP method (fix CPPProcess.cc)
     # backend_separation: calculate_jamps' prologue (signature, memory-access
@@ -2978,7 +3022,9 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
     # EvaluateDiagrams.inc, which SigmaKin.cc #includes (as it does the color
     # flows of ColorFlows.inc, see edit_colorflows).
     def get_all_sigmaKin_lines(self, color_amplitudes, class_name):
-        """Write EvaluateDiagrams.inc, the diagram calls backend/<variant>/SigmaKin.cc #includes"""
+        """Write EvaluateDiagrams.inc, the diagram calls backend/<variant>/SigmaKin.cc
+        #includes, and for a large subprocess its GPU diagram chunks (--gpu_chunk)"""
+        chunk_size = self.gpu_chunk_size()
         recycle = False
         if self.hel_recycling:
             refusal = self.hel_recycling_refusal()
@@ -3003,6 +3049,7 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         # every crossed lane of the recycled build would be the base process.
         self.helas_call_writer.use_crossing_ic = getattr(self, 'use_crossing', False)
         self.helas_call_writer.hr_probe = recycle
+        self.helas_call_writer.jamp_direct = chunk_size > 0
         try:
             if recycle:
                 self._hr_calls = self.hr_orig_calls(color_amplitudes[0])
@@ -3014,13 +3061,25 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         finally:
             self.helas_call_writer.use_crossing_ic = False
             self.helas_call_writer.hr_probe = False
+            self.helas_call_writer.jamp_direct = False
         self.couplings2order = self.helas_call_writer.couplings2order
         self.couporderflv = self.helas_call_writer.couporderflv
         self.couporderflv_dep = self.helas_call_writer.couporderflv_dep
         self.params2order = self.helas_call_writer.params2order
-        ff = open(pjoin(self.path, 'EvaluateDiagrams.inc'), 'w')
-        ff.write('\n'.join(helas_calls))
-        ff.close()
+        text = '\n'.join(helas_calls)
+        with open(pjoin(self.path, 'EvaluateDiagrams.inc'), 'w') as fsock:
+            fsock.write(text)
+        gpu_diagram_chunks.remove(self.path)
+        if chunk_size:
+            try:
+                nchunk = gpu_diagram_chunks.write(self.path, text, chunk_size)
+            except ValueError as error:
+                gpu_diagram_chunks.remove(self.path)
+                raise MadGraph5Error('%s: cannot cut the GPU diagrams (--gpu_chunk): %s'
+                                     % (os.path.basename(self.path), error))
+            logger.info('%s: %d amplitudes, GPU diagrams in %d device functions (--gpu_chunk)',
+                        os.path.basename(self.path),
+                        self.matrix_elements[0].get_number_of_amplitudes(), nchunk)
         return ''
 
     # AV - modify export_cpp.OneProcessExporterCPP method (replace '# Process' by '// Process')
@@ -4007,6 +4066,10 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
     # optimisation finds, instead of one line per (color flow, amplitude) pair
     # (see build_jamp_plan). Toggled by --jamp_optim=True|False.
     jamp_optim = True
+    # Set by the exporter for a subprocess whose GPU diagrams are cut into device
+    # functions (--gpu_chunk): the shared sub-expressions span all the diagrams,
+    # so its color flows are written one amplitude at a time
+    jamp_direct = False
     # Look for those sub-expressions by whole orbits of the permutations
     # leaving the color basis invariant (see JampOptimiser). Toggled by
     # --jamp_orbit=True|False.
@@ -4819,6 +4882,10 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
             return list(lines)
         return [self.flavour_guard(flavour_mask)] + \
             ['  ' + line for line in lines] + ['}']
+
+    def jamp_optim_enabled(self):
+        """JampOptimiser.jamp_optim_enabled, but never with jamp_direct."""
+        return not self.jamp_direct and super().jamp_optim_enabled()
 
     def cached_jamp_plan(self, matrix_element, color_amplitudes):
         """build_jamp_plan, once per matrix element: the hr_orig pass and the

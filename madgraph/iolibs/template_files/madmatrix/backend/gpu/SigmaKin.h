@@ -145,6 +145,37 @@ namespace madmatrix
             // evaluated for that helicity alone (and returns its contribution to the helicity-summed
             // |M|^2, see umami_matrix_element); nullptr, the default, sums over the good helicities
             const int* allihel = nullptr );
+
+  // Shared with the diagram chunks of a large subprocess (DiagramChunk.h)
+  // Multichannel numerators of the current event (CUDA thread), see numeratorsIndex.
+  template<typename Fp>
+  class DeviceNumerators
+  {
+  public:
+    __device__ explicit DeviceNumerators( Fp* buffer )
+      : m_event( buffer + numeratorsIndex( blockDim.x * blockIdx.x + threadIdx.x, 0 ) ) {}
+    __device__ Fp& operator[]( const int idiag ) const { return m_event[idiag * neppN]; }
+  private:
+    Fp* m_event;
+  };
+
+  // The mass an external leg marked off-shell ('*': MadSpin's decaying particles)
+  // is evaluated with: the invariant mass of its momentum, as in the Fortran
+  // standalone output (SQRT(P(0,i)**2-...)) and the C++ backends; one event per
+  // thread. The pole mass comes first only for the code generator, which maps
+  // it to its parameter.
+  template<class M_ACCESS>
+  __device__ inline fptype_amp
+  offshell_mass( const fptype_amp poleMass, const fptype_momenta* momenta, const int ipar )
+  {
+    (void)poleMass;
+    const fptype_momenta e = M_ACCESS::kernelAccessIp4IparConst( momenta, 0, ipar );
+    const fptype_momenta px = M_ACCESS::kernelAccessIp4IparConst( momenta, 1, ipar );
+    const fptype_momenta py = M_ACCESS::kernelAccessIp4IparConst( momenta, 2, ipar );
+    const fptype_momenta pz = M_ACCESS::kernelAccessIp4IparConst( momenta, 3, ipar );
+    const fptype_momenta m2 = e * e - px * px - py * py - pz * pz;
+    return static_cast<fptype_amp>( m2 > 0 ? sqrt( m2 ) : 0 );
+  }
 }
 
 #endif // SIGMAKIN_H
