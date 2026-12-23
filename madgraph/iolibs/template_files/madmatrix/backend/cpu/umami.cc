@@ -18,6 +18,7 @@
 #include "rambo.h" // the RAMBO points of choose_good_helicities
 
 #include <algorithm>
+#include <atomic>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
@@ -51,7 +52,7 @@ namespace
   // __host__ __device__ decoration in GPU builds. DBL_MIN is used rather than
   // std::numeric_limits<double>::min(), which is a host function and cannot be
   // called from device code.
-    // Unused for FPTYPE=dd (DW<double> overload in MadMatrixDouble.h).
+    // Unused for FPTYPE=dd (DW<double> overload in MadMatrixDouble.h) and DUAL=1 (MadMatrixDual.h).
     [[maybe_unused]] inline double
     channel_amp2( double numerator, double denominator )
   {
@@ -150,6 +151,25 @@ namespace
     instance->process.parameters().hrStale = false; // see hr_check_stale (SigmaKin.cc)
     instance->keep_every_helicity = no_phase_space( instance );
   }
+
+#ifdef MADMATRIX_DUAL
+  // Whether the matrix element has a derivative along the direction of the instance: not in
+  // the mass of an external particle that is massless at these parameters. The external
+  // wavefunctions of a massless particle are another branch of the code, in which the mass
+  // does not appear: the derivative would silently miss it.
+  bool derivative_defined( UmamiInstance* instance )
+  {
+    for( const fptype& mass : instance->process.getMasses() )
+      if( mass.val() == 0 && mass.tan() != 0 )
+      {
+        static std::atomic<bool> said{ false };
+        if( !said.exchange( true ) )
+          fprintf( stderr, "ERROR: madmatrix: no derivative of the matrix element in the mass of an external particle that is massless at these parameters\n" );
+        return false;
+      }
+    return true;
+  }
+#endif
 
     void
     transpose_momenta( const double* momenta_in, fptype_momenta* momenta_out, std::size_t i_event_in, std::size_t i_event_out, std::size_t stride )
@@ -553,7 +573,16 @@ extern "C"
   //   different leg assignments, so one base flow is a different flow of the
   //   crossed process under each. `output mg7` decodes through the base this
   //   way (export_mg7.py, get_crossed_subprocess_info).
+#ifndef MADMATRIX_DUAL
   UmamiStatus umami_matrix_element(
+#else
+  // DUAL=1: umami_matrix_element and madmatrix_matrix_element_derivative (below) in one.
+  // derivative_out and orders_derivative_out are laid out as the outputs
+  // UMAMI_OUT_MATRIX_ELEMENT and UMAMI_OUT_SQUARED_ORDERS, and null when not asked for.
+  static UmamiStatus matrix_element_and_derivative(
+    double* derivative_out,
+    double* orders_derivative_out,
+#endif
     UmamiHandle handle,
     size_t count,
     size_t stride,
@@ -682,7 +711,11 @@ extern "C"
     if( count == 0 ) return UMAMI_SUCCESS;
     // The component API rejects invalid rows. Ordinary matrix-element calls
     // keep the kernel's per-event sentinel for IDs outside the crossing table.
+#ifdef MADMATRIX_DUAL
+    if( ( squared_orders_out || orders_derivative_out ) && flavor_indices_in )
+#else
     if( squared_orders_out && flavor_indices_in )
+#endif
       for( std::size_t event = 0; event < count; ++event )
         if( flavor_indices_in[event + offset] >= ProcessTables::ncross * ProcessData::nmaxflavor ) return UMAMI_ERROR;
     // Components retain their physical helicity sum; the separate signed
@@ -694,6 +727,19 @@ extern "C"
     if( ( squared_orders_out || g_ew_in ) && ProcessData::nampso > 1 && random_helicity_in &&
         !helicity_in && !static_cast<UmamiInstance*>( handle )->summed_helicity )
       return UMAMI_ERROR_UNSUPPORTED_OUTPUT;
+#ifdef MADMATRIX_DUAL
+    if( derivative_out || orders_derivative_out )
+    {
+      UmamiInstance* seeded = static_cast<UmamiInstance*>( handle );
+      if( !derivative_defined( seeded ) ) return UMAMI_ERROR;
+      // UMAMI_IN_G_EW replaces the electric coupling of the card by the caller's, whose
+      // dependence on the parameters is not known here
+      if( g_ew_in ) return UMAMI_ERROR_UNSUPPORTED_INPUT;
+      // the signed helicity estimator of an interference is not the helicity sum
+      if( ProcessData::nampso > 1 && random_helicity_in && !helicity_in && !seeded->summed_helicity )
+        return UMAMI_ERROR_UNSUPPORTED_OUTPUT;
+    }
+#endif
     constexpr std::size_t vector_size = MemoryAccessMomentaBase::neppM;
     // The kernels run on one SIMD page of events at a time (neppM == neppV events,
     // a single event for the scalar backend), and on two pages at a time in mixed
@@ -752,7 +798,11 @@ extern "C"
     HostBufferBase<fptype, false> color_random( rounded_count );
     HostBufferBase<fptype, false> diagram_random( rounded_count );
     HostBufferBase<fptype, false> matrix_elements( rounded_count );
+#ifdef MADMATRIX_DUAL
+    const bool capture_squared_orders = ( squared_orders_out || orders_derivative_out || g_ew_in ) && ProcessData::nampso > 1;
+#else
     const bool capture_squared_orders = ( squared_orders_out || g_ew_in ) && ProcessData::nampso > 1;
+#endif
     HostBufferBase<fptype, false> squared_orders(
       capture_squared_orders ? rounded_count * ProcessData::nsqampso : 0 );
     HostBufferBase<unsigned int, false> diagram_index( rounded_count );
@@ -879,6 +929,18 @@ extern "C"
       }
     }
 
+#ifdef MADMATRIX_DUAL
+    for( std::size_t event = 0; event < count; ++event )
+    {
+      const std::size_t lane = sort_flavors ? permutation[event] : event;
+      if( derivative_out ) derivative_out[offset + event] = static_cast<double>( matrix_elements[lane].tan() );
+      if( orders_derivative_out )
+        for( int iso = 0; iso < ProcessData::nsqampso; ++iso )
+          orders_derivative_out[iso * stride + offset + event] =
+            static_cast<double>( ( capture_squared_orders ? squared_orders[iso * rounded_count + lane] : matrix_elements[lane] ).tan() );
+    }
+#endif
+
     if ( sort_flavors )
     {
       for( std::size_t i_event = 0; i_event < count; ++i_event )
@@ -948,6 +1010,79 @@ extern "C"
     }
     return UMAMI_SUCCESS;
   }
+
+#ifdef MADMATRIX_DUAL
+  UmamiStatus umami_matrix_element(
+    UmamiHandle handle,
+    size_t count,
+    size_t stride,
+    size_t offset,
+    size_t input_count,
+    UmamiInputKey const* input_keys,
+    void const* const* inputs,
+    size_t output_count,
+    UmamiOutputKey const* output_keys,
+    void* const* outputs )
+  {
+    return matrix_element_and_derivative( nullptr, nullptr, handle, count, stride, offset, input_count, input_keys, inputs,
+                                          output_count, output_keys, outputs );
+  }
+
+  // The derivative of the matrix element (DUAL=1, see dev/notes/madmatrix_dual_numbers.md).
+  // Madmatrix extensions, not part of UMAMI: provisional until the UMAMI keys are agreed.
+  //
+  // One evaluation gives the matrix element and its derivative along one direction in the
+  // parameters that umami_set_parameter sets, at fixed momenta and fixed strong coupling:
+  //   sum_i t_i d/dp_i, with t_i the value given here for the parameter p_i (0 for the others).
+  // Every parameter and coupling the model derives from the p_i follows. The direction
+  // belongs to the instance, as the parameters do, and is kept when they change. As a
+  // parameter does, it decides which helicities contribute: they are chosen again.
+  UmamiStatus madmatrix_set_parameter_derivative( UmamiHandle handle, char const* name, double derivative )
+  {
+    UmamiInstance* instance = static_cast<UmamiInstance*>( handle );
+    if( !instance->process.modelParameters().setDerivativeByName( name, derivative ) )
+      return UMAMI_ERROR_UNKNOWN_PARAMETER;
+    instance->process.refreshIndependentParams();
+    reset_good_helicities( instance );
+    return UMAMI_SUCCESS;
+  }
+
+  // The derivative of any parameter or coupling umami_get_parameter knows along that direction
+  UmamiStatus madmatrix_get_parameter_derivative(
+    UmamiHandle handle,
+    char const* name,
+    double* derivative_real,
+    double* derivative_imag )
+  {
+    if( !static_cast<UmamiInstance*>( handle )->process.modelParameters().getDerivativeByName( name, derivative_real, derivative_imag ) )
+      return UMAMI_ERROR_UNKNOWN_PARAMETER;
+    return UMAMI_SUCCESS;
+  }
+
+  // umami_matrix_element, and the derivatives of the outputs it calls
+  // UMAMI_OUT_MATRIX_ELEMENT (derivative) and UMAMI_OUT_SQUARED_ORDERS (orders_derivative),
+  // laid out as they are; either pointer may be null. With UMAMI_IN_HELICITY_INDEX they are
+  // those of the helicity of each event. Not with UMAMI_IN_G_EW, nor, for an interference of
+  // split orders, with UMAMI_IN_RANDOM_HELICITY (unless interference_helicity_summed).
+  // UMAMI_ERROR where the derivative is not defined (derivative_defined).
+  UmamiStatus madmatrix_matrix_element_derivative(
+    UmamiHandle handle,
+    size_t count,
+    size_t stride,
+    size_t offset,
+    size_t input_count,
+    UmamiInputKey const* input_keys,
+    void const* const* inputs,
+    size_t output_count,
+    UmamiOutputKey const* output_keys,
+    void* const* outputs,
+    double* derivative,
+    double* orders_derivative )
+  {
+    return matrix_element_and_derivative( derivative, orders_derivative, handle, count, stride, offset, input_count, input_keys, inputs,
+                                          output_count, output_keys, outputs );
+  }
+#endif
 
   UmamiStatus umami_free( UmamiHandle handle )
   {
@@ -1037,6 +1172,10 @@ extern "C"
   {
     UmamiInstance* instance = static_cast<UmamiInstance*>( handle );
     if( choice == nullptr || size < 1 ) return UMAMI_ERROR;
+#ifdef MADMATRIX_DUAL
+    // the choice of another instance did not look at the derivative along the direction of this one
+    return UMAMI_ERROR;
+#endif
     // flag 4: the rows of each flavor follow, as ncomb * ( 1 + iflavor ) + ihel
     const bool by_flavor = ( choice[0] & 4 ) != 0;
     const int nvalue = by_flavor ? ProcessData::ncomb * ( 1 + ProcessData::nmaxflavor ) : ProcessData::ncomb;
