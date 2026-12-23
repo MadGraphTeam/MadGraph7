@@ -568,6 +568,40 @@ class LoopCutFlavorTest(unittest.TestCase):
         self.assertEqual(ungrouped._loop_flavor_source(top),
                          ('LOOP_FLAVOR(0)', 1, 2))
 
+    def test_loop_numerator_cut_outside_the_merged_particles(self):
+        """The C++ loop numerator has the same rule (K19): its flavours count
+        from 0, and only a merged cut takes the flavour LF0 of its closings."""
+        from types import SimpleNamespace
+        from madmatrix import loop_numerator
+
+        wf = self.chain_wavefunction
+        z_boson, quark = wf(1, 3, 23, loop=False), wf(2, 2, 81, loop=False)
+        wtq = SimpleNamespace(get=dict(name='FLV_6').get)
+
+        def flavours(cut_pdg, model):
+            cut = wf(0, 2, cut_pdg)
+            first = wf(16, 2, cut_pdg, mothers=(cut, z_boson))
+            boson = wf(17, 3, 24, mothers=(first, quark))
+            writer = object.__new__(loop_numerator.LoopNumeratorWriter)
+            writer.model = model
+            writer.flv_index = {'FLV_6': 3}.get
+            writer.nodes = {
+                16: SimpleNamespace(number=16, wf=first, loop_leg=1, outgoing=2,
+                                    spin=2, flavour_couplings=[]),
+                17: SimpleNamespace(number=17, wf=boson, loop_leg=1, outgoing=3,
+                                    spin=3, flavour_couplings=[wtq])}
+            return [writer.node_flavours(writer.nodes[n]) for n in (16, 17)]
+
+        grouped = base_objects.Model({'merged_particles': {81: [1, 2, 5]}})
+        top = 'loop::flv_splat( 0 )'
+        self.assertEqual(flavours(-6, grouped), [
+            (top, top, top, False),
+            (top, 'partner1( 3, %s )' % top, '-1', False)])
+        for cut_pdg, model in ((-81, grouped), (-6, base_objects.Model())):
+            self.assertEqual(flavours(cut_pdg, model), [
+                ('LF0', 'LF0', 'LF0', True),
+                ('LF0', 'partner1( 3, LF0 )', '-1', True)])
+
     def test_unseeded_merged_cut_flavor_is_never_read(self):
         """A merged cut whose closing segment sets no seed keeps what an
         earlier amplitude left in its slot: a loop wavefunction carrying its

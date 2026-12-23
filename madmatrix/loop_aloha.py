@@ -1,0 +1,321 @@
+"""C++ loop-vertex routines for the MadMatrix port of MadLoop's numerator.
+
+dev/notes/nlo_madmatrix_virtual_phase3d.md, pieces 1 and 2. A loop-vertex
+routine (FFV1L1_2, VVV1L2P0_1, ...) gives the coefficients of the outgoing loop
+line as a polynomial in the loop momentum q, for each component of the
+incoming one: COEFF(j,m,k) of ALOHAWriterForFortranLoop, here COEFF[k][m][j]
+(see LoopPolynomial.h). The routines are written from the same ALOHA
+expressions as the Fortran ones, in terms of fptype and cxtype_sv, so the same
+source builds for every backend and with FPTYPE=dd.
+
+Each routine comes with two updaters of a loop wavefunction, which leave out
+the coefficients that are zero whatever the inputs:
+  <NAME>_UPDATE<RA, LCUT>: MadLoop's UPDATE_WL_<RA>_<RB> with this vertex;
+  <NAME>_TERMINAL<RA>: the last update of a loop and its trace in one step
+  (MadLoop's DP_TERMINAL_WL followed by the trace of MERGE_WL).
+loop::update_wl and loop::terminal_wl of LoopPolynomial.h are the dense
+versions they are checked against.
+"""
+
+from io import StringIO
+
+import aloha
+from aloha import aloha_writers
+from madgraph import MadGraph5Error
+import madgraph.various.q_polynomial as q_polynomial
+from madmatrix.model_handling import MadMatrixALOHAWriter
+
+
+class MadMatrixALOHALoopWriter(MadMatrixALOHAWriter):
+    """Write one loop-vertex routine and its updaters in C++."""
+
+    # WriterFactory hands the loop expressions (SplitCoefficient) to a writer
+    # class only when it says it writes them
+    loop_writer = True
+
+    def __init__(self, abstract_routine, dirpath, options=None):
+        super().__init__(abstract_routine, dirpath, options=options)
+        # the incoming loop line, as in ALOHAWriterForFortranLoop
+        self.l_id = [int(c[1:]) for c in abstract_routine.tag if c[0] == 'L'][0]
+        self.l_helas_id = self.l_id
+        if 'C%s' % ((self.l_id + 1) // 2) in abstract_routine.tag:
+            self.l_helas_id += self.l_id % 2 - (self.l_id + 1) % 2
+        self.rank = abstract_routine.expr.get_max_rank()
+        self.ncoef = q_polynomial.get_number_of_coefs_for_rank(self.rank)
+        self.in_size = self.type_to_size[self.particles[self.l_id - 1]] - 2
+        self.out_size = None
+        # (k, m, j) of the coefficients that are not identically zero
+        self.nonzero = None
+
+    # The coupling arrives as one complex number per event, resolved by the
+    # caller (flavour, sign): no Ccoeff sign carrier as in the tree routines.
+    def change_var_format(self, obj):
+        return aloha_writers.ALOHAWriterForCPP.change_var_format(self, obj)
+
+    def define_argument_list(self, couplings=None):
+        """The loop momentum in, the tree wavefunctions, the couplings, the
+        mass (and width) of the outgoing line: ALOHAWriterForFortranLoop's
+        order, without the outgoing momentum and the coefficients."""
+        call_arg = [('loop_momentum', 'P%d' % self.l_helas_id)]
+        for index, spin in enumerate(self.particles):
+            if index + 1 in (self.outgoing, self.l_helas_id):
+                continue
+            call_arg.append(('aloha%s' % spin, '%s%d' % (spin, index + 1)))
+        if couplings is None:
+            couplings = sorted((name for _, name in self.declaration if name.startswith('COUP')),
+                               key=lambda name: int(name[4:]) if name[4:] else 0) or ['COUP']
+        call_arg.extend(('coupling', name) for name in couplings)
+        if aloha.complex_mass:
+            call_arg.append(('complex_mass', 'M%d' % self.outgoing))
+        else:
+            call_arg.append(('mass', 'M%d' % self.outgoing))
+            call_arg.append(('mass', 'W%d' % self.outgoing))
+        self.call_arg = call_arg
+        return call_arg
+
+    def define_expression(self):
+        """The coefficients COEFF[(k*NB+m)*OUT+j], zeros included, and the set
+        of those that are not zero"""
+        out = StringIO()
+        for name in sorted(self.routine.contracted, key=lambda n: (len(n), n)):
+            out.write('    const cxtype_sv %s = %s;\n' % (name, self.write_obj(self.routine.contracted[name])))
+        for name in sorted(self.routine.fct, key=lambda n: (len(n), n)):
+            fct, objs = self.routine.fct[name]
+            args = [self.write_obj(obj) for obj in objs]
+            fmt = self.get_fct_format(fct)
+            try:
+                value = fmt % ','.join(args)
+            except TypeError:
+                value = fmt % tuple(args)
+            out.write('    const cxtype_sv %s = %s;\n' % (name, value))
+        global_coupling = 'Coup(1)' not in self.routine.infostr
+        polynomial = q_polynomial.Polynomial(self.rank)
+        # listindices yields one list, updated in place: copy each value
+        indices = [list(ind) for ind in list(self.routine.expr.values())[0].listindices()]
+        self.out_size = len(indices)
+        self.nonzero = set()
+        for k in range(self.in_size):
+            for m in range(self.ncoef):
+                powers = polynomial.get_coef_at_position(m)
+                key = tuple([powers.count(mu) for mu in range(4)] +
+                            [0] * k + [1] + [0] * (self.in_size - 1 - k))
+                expr = self.routine.expr.get(key)
+                for ind in indices:
+                    j = self.pass_to_HELAS(ind)
+                    position = (k * self.ncoef + m) * self.out_size + j
+                    data = expr.get_rep(ind) if expr else 0
+                    if data:
+                        value = self.write_obj(data)
+                        if global_coupling:
+                            value = 'COUP * %s' % value
+                        out.write('    COEFF[%d] = %s;\n' % (position, value))
+                        self.nonzero.add((k, m, j))
+                    else:
+                        out.write('    COEFF[%d] = cxzero_sv();\n' % position)
+        text = out.getvalue()
+        constants = StringIO()
+        for name, value in (('one', '1.'), ('two', '2.'), ('half', '1. / 2.'), ('quarter', '1. / 4.')):
+            if name in text:
+                constants.write('    constexpr fptype %s( %s );\n' % (name, value))
+        return constants.getvalue() + text
+
+    def get_header_txt(self, name=None, couplings=None, mode='', **opt):
+        if name is None:
+            name = self.name
+        args = []
+        for kind, argname in self.call_arg:
+            if kind == 'loop_momentum':
+                args.append('const fptype_sv %s[4]' % argname)
+            elif kind.startswith('aloha'):
+                args.append('const ALOHAOBJ& %s' % argname)
+            elif kind == 'coupling':
+                args.append('const cxtype_sv& %s' % argname)
+            elif kind == 'complex_mass':
+                args.append('const cxtype %s' % argname)
+            else:
+                args.append('[[maybe_unused]] const fptype %s' % argname)
+        args.append('fptype_sv P%d[4]' % self.outgoing)
+        args.append('cxtype_sv COEFF[]')
+        indent = ' ' * len('  %s( ' % name)
+        return ('  // The coefficients of the loop line %(lin)d -> %(lout)d, rank %(rank)d:'
+                ' COEFF[k][m][j], k < %(nin)d, m < %(nb)d, j < %(nout)d\n'
+                '  template<class W_ACCESS>\n'
+                '  __host__ __device__ inline void\n'
+                '  %(name)s( %(args)s )\n  {\n') % {
+                    'lin': self.l_helas_id, 'lout': self.outgoing, 'rank': self.rank,
+                    'nin': self.in_size, 'nb': self.ncoef, 'nout': self.out_size,
+                    'name': name, 'args': (',\n' + indent).join(args)}
+
+    def get_declaration_txt(self, add_i=True, **opt):
+        out = StringIO()
+        for kind, argname in self.call_arg:
+            if kind.startswith('aloha'):
+                out.write('    const cxtype_amp_sv* w%s = W_ACCESS::kernelAccessConst( %s.w );\n'
+                          % (argname, argname))
+        out.write('    [[maybe_unused]] const cxtype_sv cI = cxmake( fptype( 0 ), fptype( 1 ) );\n')
+        return out.getvalue()
+
+    def get_momenta_txt(self):
+        """The momentum of the outgoing line, P_out = P_in + the tree momenta,
+        and the tree momenta the expressions read"""
+        out = StringIO()
+        signs = self.get_momentum_conservation_sign()
+        terms = []
+        for i, spin in enumerate(self.particles):
+            leg = i + 1
+            if leg == self.outgoing:
+                continue
+            if leg == self.l_helas_id:
+                terms.append('%sP%d[%%(j)d]' % (signs[i], leg))
+                continue
+            terms.append('%s%s%d.pvec[%%(j)d]' % (signs[i], spin, leg))
+            if self.declaration.is_used('P%d' % leg):
+                sign = self.get_P_sign(leg) or '+'
+                out.write('    const fptype_sv P%d[4] = { %s };\n' % (
+                    leg, ', '.join('%s%s%d.pvec[%d]' % (sign, spin, leg, j) for j in range(4))))
+        for j in range(4):
+            out.write('    P%d[%d] = %s;\n' % (self.outgoing, j, ''.join(terms) % {'j': j}))
+        return out.getvalue()
+
+    def get_foot_txt(self, **opt):
+        return '  }\n\n'
+
+    def write(self, mode=None, **opt):
+        """The routine and its two updaters, as one text"""
+        self.mode = mode
+        core = self.define_expression()
+        unsupported = sorted(name for _, name in self.declaration if name.startswith(('OM', 'PSN')))
+        if unsupported:
+            raise MadGraph5Error('Loop routine %s reads %s, which its C++ writer does not define'
+                                 % (self.name, ', '.join(unsupported)))
+        self.define_argument_list()
+        out = StringIO()
+        out.write(self.get_header_txt())
+        out.write(self.get_declaration_txt())
+        out.write(self.get_momenta_txt())
+        out.write(core)
+        out.write(self.get_foot_txt())
+        out.write(self.write_update())
+        out.write(self.write_terminal())
+        return out.getvalue()
+
+    def _b(self, k, m, j):
+        return 'B[%d]' % ((k * self.ncoef + m) * self.out_size + j)
+
+    def write_update(self):
+        """<NAME>_UPDATE<RA, LCUT>(A, B, W): W[i][pos(l,m)][j] = sum_k
+        A[i][l][k] * B[k][m][j] over the nonzero B[k][m][j] only"""
+        nin, nout, rb = self.in_size, self.out_size, self.rank
+        out = StringIO()
+        out.write('  // %s_UPDATE<RA, LCUT>: loop::update_wl<RA, %d, LCUT, %d, %d> without the zeros of %s\n'
+                  % (self.name, rb, nin, nout, self.name))
+        out.write('  template<int RA, int LCUT>\n  __host__ __device__ inline void\n')
+        out.write('  %s_UPDATE( const cxtype_sv* __restrict__ A, const cxtype_sv* __restrict__ B, '
+                  'cxtype_sv* __restrict__ W )\n  {\n' % self.name)
+        out.write('    constexpr int NA = loop::ncoef( RA ), NW = loop::ncoef( RA + %d );\n' % rb)
+        out.write('    constexpr const loop::Product<RA, %d>& pos = loop::product<RA, %d>;\n' % (rb, rb))
+        out.write('    for( int n = 0; n < LCUT * NW * %d; n++ ) W[n] = cxzero_sv();\n' % nout)
+        out.write('    for( int i = 0; i < LCUT; i++ )\n      for( int l = 0; l < NA; l++ )\n      {\n')
+        out.write('        const cxtype_sv* a = A + ( i * NA + l ) * %d;\n' % nin)
+        out.write('        cxtype_sv* w = W + i * NW * %d;\n' % nout)
+        for m in range(self.ncoef):
+            lines = []
+            for j in range(nout):
+                terms = ['a[%d] * %s' % (k, self._b(k, m, j)) for k in range(nin)
+                         if (k, m, j) in self.nonzero]
+                if terms:
+                    lines.append('          w%d[%d] += %s;\n' % (m, j, ' + '.join(terms)))
+            if lines:
+                out.write('        {\n          cxtype_sv* w%d = w + pos.pos[l][%d] * %d;\n' % (m, m, nout))
+                out.write(''.join(lines))
+                out.write('        }\n')
+        out.write('      }\n  }\n\n')
+        return out.getvalue()
+
+    def write_terminal(self):
+        """<NAME>_TERMINAL<RA>(A, B, T): T[pos(l,m)] = sum_i sum_k A[i][l][k] *
+        B[k][m][i], the trace of the last update of a loop, which closes on the
+        cut particle (LCUT = the size of the outgoing line)"""
+        nin, nout, rb = self.in_size, self.out_size, self.rank
+        out = StringIO()
+        out.write('  // %s_TERMINAL<RA>: loop::terminal_wl<RA, %d, %d, %d> without the zeros of %s\n'
+                  % (self.name, rb, nout, nin, self.name))
+        out.write('  template<int RA>\n  __host__ __device__ inline void\n')
+        out.write('  %s_TERMINAL( const cxtype_sv* __restrict__ A, const cxtype_sv* __restrict__ B, '
+                  'cxtype_sv* __restrict__ T )\n  {\n' % self.name)
+        out.write('    constexpr int NA = loop::ncoef( RA ), NT = loop::ncoef( RA + %d );\n' % rb)
+        out.write('    constexpr const loop::Product<RA, %d>& pos = loop::product<RA, %d>;\n' % (rb, rb))
+        out.write('    for( int n = 0; n < NT; n++ ) T[n] = cxzero_sv();\n')
+        out.write('    for( int l = 0; l < NA; l++ )\n    {\n')
+        for i in range(nout):
+            out.write('      const cxtype_sv* a%d = A + ( %d * NA + l ) * %d;\n' % (i, i, nin))
+        for m in range(self.ncoef):
+            terms = ['a%d[%d] * %s' % (i, k, self._b(k, m, i)) for i in range(nout) for k in range(nin)
+                     if (k, m, i) in self.nonzero]
+            if terms:
+                out.write('      T[pos.pos[l][%d]] += %s;\n' % (m, ' + '.join(terms)))
+        out.write('    }\n  }\n\n')
+        return out.getvalue()
+
+
+def write_loop_routines(abstract_routines):
+    """The C++ loop-vertex routines and updaters of the given ALOHA loop
+    routines (computed with explicit_combine, the MadMatrix default), and the
+    shape of each: {name: (rank, in_size, out_size, nonzero)}"""
+    saved = aloha.loop_mode
+    texts, shapes = [], {}
+    try:
+        aloha.loop_mode = True
+        for routine in abstract_routines:
+            writer = MadMatrixALOHALoopWriter(routine, None)
+            texts.append(writer.write(mode='no_include'))
+            shapes[writer.name] = (writer.rank, writer.in_size, writer.out_size,
+                                   frozenset(writer.nonzero))
+    finally:
+        aloha.loop_mode = saved
+    return ''.join(texts), shapes
+
+
+LOOP_HELAMPS_HEADER = """// The C++ loop-vertex routines of model %(model)s and their updaters,
+// generated by madmatrix/loop_aloha.py from the ALOHA expressions of MadLoop's
+// loop routines (dev/notes/nlo_madmatrix_virtual_phase3d.md, pieces 1 and 2).
+
+#ifndef LoopHelAmps_%(model)s_H
+#define LoopHelAmps_%(model)s_H 1
+
+#include "HelAmps_%(model)s.h"
+#include "LoopFlavour.h"
+#include "LoopPolynomial.h"
+
+#include <type_traits>
+
+namespace madmatrix
+{
+  static_assert( std::is_same_v<fptype_amp, fptype>, "the loop numerator is written for fptype_amp == fptype" );
+
+  namespace loop
+  {
+    // The coupling access of the tree routines in the loop numerator: one
+    // complex coupling per event or page (cxtype_sv), resolved by the caller,
+    // as the loop routines take them
+    struct CouplingAccess
+    {
+      // a flavour coupling holds one complex coupling per flavour (FLV_COUPLING_VIEW)
+      static constexpr int flv_stride = sizeof( cxtype_sv ) / sizeof( fptype );
+      static __host__ __device__ inline const cxtype_sv& kernelAccessConst( const fptype* buffer )
+      {
+        return *reinterpret_cast<const cxtype_sv*>( buffer );
+      }
+    };
+  }
+
+%(routines)s} // end namespace madmatrix
+
+#endif // LoopHelAmps_%(model)s_H
+"""
+
+
+def write_loop_helamps_header(abstract_routines, model_name):
+    """The text of LoopHelAmps_<model>.h and the shapes of its routines"""
+    routines, shapes = write_loop_routines(abstract_routines)
+    return LOOP_HELAMPS_HEADER % {'model': model_name, 'routines': routines}, shapes
