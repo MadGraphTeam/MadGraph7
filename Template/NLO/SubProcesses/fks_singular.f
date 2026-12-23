@@ -8772,10 +8772,21 @@ c     reset the default dynamical_scale_choice
       function ran2()
 !     Wrapper for the random numbers; needed for the NLO stuff
       use mint_module
-      use mc_decision_ledger, only: decision_mode,decision_uniform
+      use mc_decision_ledger, only: decision_mode,decision_uniform,
+     $     private_draws,private_ready,private_seed,private_uniform
       implicit none
       double precision ran2,x,a,b
       integer ii,jconfig
+      double precision ranu(97),ranc,rancd,rancm
+      common /raset1/ ranu,ranc,rancd,rancm
+      if (private_draws) then
+! The state of the main stream names the job. It is read, not advanced.
+         if (.not.private_ready) call private_seed(ranu)
+         x=private_uniform()
+         if (decision_mode.ne.0) call decision_uniform(iconfig,x)
+         ran2=x
+         return
+      endif
       a=0d0                     ! min allowed value for x
       b=1d0                     ! max allowed value for x
       ii=0                      ! dummy argument of ntuple

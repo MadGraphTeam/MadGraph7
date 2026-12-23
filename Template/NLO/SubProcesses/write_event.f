@@ -82,6 +82,7 @@ c state exactly once. Only the immutable formatted event is queued.
       end
 
       subroutine write_header_init
+      use mint_module, only: hard_marker
       implicit none
       integer lunlhe
       character*10 MonteCarlo
@@ -104,8 +105,11 @@ c Scales
      #                         muF2_id_str,QES_id_str
       character*7 event_norm
       common /event_normalisation/event_norm
+      integer hard_header(4)
+      common /c_hard_header/ hard_header
 
       lunlhe=ifile
+      hard_header=hard_marker
 c get info on beam and PDFs
       call setrun
       call write_lhef_header(lunlhe,ievents,MonteCarlo)
@@ -123,7 +127,7 @@ c get info on beam and PDFs
       use scale_module
       use weight_lines, only: g_strong,picked_scale_contr,
      $     icontr_picked,iproc_picked,deltar_keep,deltar_ceiling,
-     $     first_scale,first_aux,ifold_cnt,outer_class
+     $     first_scale,first_type=>first_kind,first_term,first_label,outer_class
       implicit none
       include "nexternal.inc"
       include "coupl.inc"
@@ -137,7 +141,7 @@ c get info on beam and PDFs
       double precision aqcd,aqed
       character*1000 buff
       double precision predicted_cap
-      integer first_kind
+      integer first_kind,label(4)
       logical deltar_dipoles
       common /c_deltar_dipoles/ deltar_dipoles
       logical delta_scalar_h
@@ -217,10 +221,13 @@ c
          firsttime=.false.
       endif
 c
+      label=[ifks_lhe(nFKSprocess),jfks_lhe(nFKSprocess),fksfather_lhe(nFKSprocess),
+     $     ipartner_lhe(nFKSprocess)]
+      if (allocated(first_term)) then
+         if (first_term(icontr_picked).ne.0) label=[first_label,minval(first_label),0]
+      endif
       if(.not.doreweight)then
-         write(buff,201)'#aMCatNLO',iSorH_lhe,ifks_lhe(nFKSprocess)
-     &          ,jfks_lhe(nFKSprocess),fksfather_lhe(nFKSprocess)
-     &          ,ipartner_lhe(nFKSprocess),scale1_lhe(nFKSprocess)
+         write(buff,201)'#aMCatNLO',iSorH_lhe,label,scale1_lhe(nFKSprocess)
      &          ,scale2_lhe(nFKSprocess),izero,izero,izero,zero,zero
      &          ,zero,zero,zero
       else
@@ -231,16 +238,14 @@ c
             stop
          endif
          kwgtinfo= iwgtinfo
-         write(buff,201)'#aMCatNLO',iSorH_lhe,ifks_lhe(nFKSprocess)
-     &         ,jfks_lhe(nFKSprocess),fksfather_lhe(nFKSprocess)
-     &         ,ipartner_lhe(nFKSprocess),scale1_lhe(nFKSprocess)
+         write(buff,201)'#aMCatNLO',iSorH_lhe,label,scale1_lhe(nFKSprocess)
      &         ,scale2_lhe(nFKSprocess),kwgtinfo,nexternal,iwgtnumpartn
      &         ,zero,zero,zero,zero,zero
       endif
 ! DR3 0 = empty, 1 = H plus first S emission, 2 = hard complement.
       if (allocated(first_scale)) then
          first_kind=0
-         if (iSorH_lhe.eq.2) first_kind=merge(1,2,ifold_cnt(icontr_picked).gt.first_aux)
+         if (iSorH_lhe.eq.2) first_kind=first_type(icontr_picked)
          if (allocated(outer_class)) then
             i=outer_class(iproc_picked,icontr_picked)
             if (i.lt.1.or.i.gt.merge(4,3,fxfx_delta).or.((i.ge.3).neqv.(first_kind.eq.0)))

@@ -5,6 +5,7 @@ c**************************************************************************
       use extra_weights
       use deltar_mint, only: deltar_check,deltar_report
       use deltar_local, only: local_setup,local_enabled=>enabled,local_limit=>site_limit
+      use deltar_hard, only: hard_report
       use mc_batch_trace, only: mc_real_profile_open,mc_real_profile_close
       use mc_decision_ledger, only: decision_open,decision_close,
      $     decision_context,current_draw,stage_output,stage_setup
@@ -318,6 +319,7 @@ c     Prepare the MINT folding
       if ((MCVirtualInS.or.MCSumVirtualHelicities.or.history_options.or.MCSFoldCopies.gt.1).and.qed_matching)
      $     error stop 'Virtual, S-fold and history options require QCD matching'
       call deltar_check()
+      if (hard_law.ne.0.and.deltar_mode.ne.3) error stop 'hard_law=1 needs deltar_mode=3'
       if (deltar_mode.eq.3) call local_setup(native_mc_capacity,ini_fin_fks)
       call init_scale_module(nexternal,shower_scale_factor,fks_configs
      $     ,merge(local_limit,product(ifold(1:ndim)),local_enabled))
@@ -366,6 +368,7 @@ c*************************************************************
          open(unit=58,file='results.dat',status='unknown')
          write(58,*) ans(1,1),unc(2,1),0d0,0,0,0,0,0d0,0d0,ans(2,1)
          close(58)
+         call hard_report('hard_setup.dat',.false.)
 c*************************************************************
 c     computation of upper bounding envelope
 c*************************************************************
@@ -381,6 +384,7 @@ c*************************************************************
          write(58,*) ans(1,1)+ans(5,1),unc(2,1),0d0,0,0,0,0,0d0,0d0
      $        ,ans(2,1) 
          close(58)
+         call hard_report('hard_integral.dat',.true.)
 c*************************************************************
 c     event generation
 c*************************************************************
@@ -478,6 +482,7 @@ c Randomly pick the contribution that will be written in the event file
          call gen(sigintF,3,vn,x) ! print counters generation efficiencies
          write (lunlhe,'(a)') "</LesHouchesEvents>"
          close(lunlhe)
+         call hard_report('hard_generation.dat',.false.)
       endif
 
       if(rejected_born_flow_points.gt.0)write(*,*)
@@ -575,6 +580,7 @@ c Randomly pick the contribution that will be written in the event file
       if (local_enabled) chosen_granny=deltar_scale_owner(1)
       call pick_unweight_contr(sector,ifold_picked,chosen_granny)
       call update_fks_dir(sector)
+      call select_exported_label()
       weight=event_weight
       if (event_norm(1:4).eq.'bias') then
          call include_inverse_bias_wgt(inv_bias)
@@ -584,6 +590,55 @@ c Randomly pick the contribution that will be written in the event file
 ! nominal-only guard above forbids reweighting these merged records.
       if (.not.local_enabled.and..not.MCGroupHistoryRows.and.MCSFoldCopies.eq.1) call fill_rwgt_lines
       x(:ndim)=x_save(:ndim,ifold_picked)
+      end
+
+      subroutine select_exported_label()
+! A selected row of the shared hard term keeps the momenta and flavours
+! of its draw. The label, its colours and its start come from the
+! recorded history, the native ones for that underlying Born.
+      use deltar_hard, only: hard_active,hard_label,rows
+      use weight_lines, only: icontr_picked,iproc_picked,first_term,first_cell,
+     $     first_kind,first_scale,first_label
+      use scale_module, only: showerscaleH
+      use process_module, only: ndelH
+      use mc_decision_ledger, only: private_draws
+      implicit none
+      include 'nexternal.inc'
+      integer row,state,i,j
+      logical linked
+      double precision,external :: ran2
+      integer colour_connections(2,nexternal)
+      common /colour_connections_to_write/ colour_connections
+      first_label=0
+      if (.not.hard_active) return
+      if (first_term(icontr_picked).eq.0) return
+      private_draws=.true.
+      call hard_label(first_cell(icontr_picked),iproc_picked,ran2,row,state)
+      private_draws=.false.
+      first_label=[rows(row)%i,rows(row)%j]
+      first_kind(icontr_picked)=state
+      first_scale(icontr_picked)=rows(row)%start(state)
+      colour_connections=rows(row)%colours
+! Directed scales exist on colour lines and between the two daughters.
+! Mode 3 without dipole scales replaces each of them by the start.
+      if (ndelH.ne.nexternal) error stop 'Hard sum: unexpected scale matrix'
+      do j=1,nexternal
+         do i=1,nexternal
+            linked=.false.
+            if (i.ne.j) linked=joined(i,j).or.(any(i.eq.first_label).and.any(j.eq.first_label))
+            showerscaleH(i,j)=merge(first_scale(icontr_picked),-1d0,linked)
+         enddo
+      enddo
+      contains
+      logical function joined(a,b)
+      integer,intent(in) :: a,b
+      integer k
+      joined=.false.
+      do k=1,2
+         if (colour_connections(k,a).eq.0) cycle
+         joined=joined.or.any(colour_connections(:,b).eq.colour_connections(k,a))
+      enddo
+      end function
       end
 
       subroutine get_user_params(ncall,nitmax,
@@ -902,7 +957,9 @@ c     Older native event jobs continue directly with the integer pair.
       subroutine sigintF_advance(point,xx,vegas_wgt,ifl,f)
       use deltar_mint, only: deltar_apply
       use deltar_local, only: local_enabled=>enabled,local_site,local_born,local_combine,
-     $     nx_local=>naux,nt_local=>nfold,local_emitter,save_fx_outer
+     $     nx_local=>naux,nt_local=>nfold,local_emitter,save_fx_outer,local_open
+      use deltar_hard, only: hard_active,hard_invalidate,hard_tally,hard_change,hard_size
+      use mc_decision_ledger, only: private_draws
       use s_fold_copies, only: project_s_copies,copy_scale,reset_copy_scales
       use mc_native_points, only: native_mc_point,mc_wait_real,
      $     mc_fold_complete
@@ -1446,7 +1503,13 @@ c check if event or counter-event passes cuts
      $           abrv.eq.'real')goto 224
 ! Keep the original projected S+H, and sum only counterterms
 ! of histories that can contribute to the resolved real partition.
-            if (deltar_mode.eq.3) then
+            if (hard_active) then
+! Every label of this real point can receive hard weight, whatever the
+! scale of the owner. The histories do not enter the hazard.
+               if (.not.passcuts_n1body) goto 224
+               if (.not.local_open(nFKSprocess_now(),ifold_counter,first_native_H,passcuts_nbody)) goto 224
+               if (MC_HIST_COUNT.eq.0) error stop 'Hard sum without native histories'
+            elseif (deltar_mode.eq.3) then
                if (.not.local_enabled.or..not.passcuts_n1body) goto 224
                do kl_outer=first_native_H,icontr
                   if (itype(kl_outer).ne.1) cycle
@@ -1457,11 +1520,21 @@ c check if event or counter-event passes cuts
                if (MC_HIST_COUNT.eq.0) error stop 'DeltaR: KL requested without native histories'
             endif
  222        continue
+               private_draws=hard_active
                call advance_native_histories(point%history,point%flow,
      $              point%emission,first_native_H,p,p_lab,
      $              p_cms,jacPS,vegas_wgt,1d0/point%sample%group_probability,point%sample%flow_probability,
      $              point%outer,weights_valid)
+               private_draws=.false.
                if(point%emission%request%status.eq.real_waiting)goto 225
+               if (hard_active.and..not.weights_valid) then
+! An invalid inverse, Born flow or weight of any history, the own one
+! included, removes the shared term of this real point for every owner.
+! The native rows of the owner stay as they are.
+                  nonfinite_contribution=.false.
+                  icontr=hard_invalidate(nFKSprocess_now(),ifold_counter)
+                  weights_valid=.true.
+               endif
                if(.not.weights_valid)then
                   call mc_end_real_point()
                   goto 900
@@ -1570,6 +1643,7 @@ c Sum the contributions that can be summed before taking the ABS value
          if (MCSFoldCopies.gt.1.and.imode.ge.1)
      $      call project_s_copies(absolute=f(1))
          call fill_MC_integer(1,point%sample%group,n1body_wgt*point%sample%group_probability)
+         call hard_tally()
 c Use the final, finite PDF/bias weights of the complete point for the fit.
          call virt_surrogate_fit_point
       endif
@@ -1609,11 +1683,20 @@ c Use the final, finite PDF/bias weights of the complete point for the fit.
       virtual_over_born=0d0
       pass_cuts_check=.false.
       f=0d0
+      hard_change=0d0
+      hard_size=0d0
       if(ifl.eq.2)call fill_MC_integer(1,point%sample%group,0d0)
+      if(ifl.eq.2)call hard_tally()
       point%sample%fold_number=ifold_counter
       point%sample%born_flow=born_flow_picked
       return
       contains
+      integer function nFKSprocess_now()
+      integer nFKSprocess
+      common/c_nFKSprocess/nFKSprocess
+      nFKSprocess_now=nFKSprocess
+      end function nFKSprocess_now
+
       subroutine check_event_projection(sector_sum)
 c Folds must share their Born point, also in Born-only and virtual-only
 c runs. FKSExplicitSum only matters where sectors are summed: Born-only
@@ -1664,6 +1747,8 @@ c and virtual-only runs never reach the real-emission sector loop.
      $     prepare_mc_kinematics,mc_shower_scale_mass
       use scale_module
       use process_module,only:qed_matching
+      use deltar_hard, only: hard_active,hard_open,hard_own_rows
+      use deltar_local, only: local_history
       implicit none
       include 'nexternal.inc'
       include 'nFKSconfigs.inc'
@@ -1671,6 +1756,8 @@ c and virtual-only runs never reach the real-emission sector loop.
       include 'run.inc'
       include 'fks_symmetry.inc'
       include 'mc_histories.inc'
+      logical needed,endpoint,born_passes
+      double precision p_projected(0:3,nexternal)
       type(fks_phase_space_point),intent(in) :: outer_point
       logical,intent(out) :: weights_valid
       type(native_history_cursor),intent(inout) :: h
@@ -1766,6 +1853,7 @@ c and virtual-only runs never reach the real-emission sector loop.
          write (*,*) 'Missing native entry in MC history table',h%owner
          stop 1
       endif
+      if (hard_active) call hard_open(h%owner,ifold_counter,icontr)
       h%gfun=[gfactsf,gfactcl,gfactazi]
       h%flow=born_flow_picked
       h%called=MCcntcalled
@@ -1824,6 +1912,7 @@ c and virtual-only runs never reach the real-emission sector loop.
          else
             call native_recoil_groups(h%nrecoil,h%recoil_configs,h%group_of)
          endif
+         if (hard_active.and.h%nrecoil.ne.1) error stop 'hard_law=1 with several recoil histories is not supported'
          h%recoil=1
          h%scale_slice=0
  420     if(h%recoil.gt.h%nrecoil)goto 450
@@ -1920,6 +2009,30 @@ c and virtual-only runs never reach the real-emission sector loop.
             h%cuts_real=.false.
             if (deltar_mode.ne.3) h%cuts_real=passcuts(h%pn,rwgt)
             h%first_alt=icontr+1
+            if (hard_active) then
+! The own native term is that of the outer rows. The own inverse is
+! still made: all owners must agree on the validity of this point.
+! The second solution of a massive final-state map has no soft endpoint
+! and therefore no counterterm. Its Born is a normal one: test the cuts
+! on the Born momenta, as for the flow of the outer point.
+               endpoint=p1_cnt(0,1,0).gt.0d0
+               born_passes=h%cuts_born
+               p_projected=p1_cnt(:,:,0)
+               if (.not.endpoint) then
+                  p_projected(:,1:i_fks-1)=p_born(:,1:i_fks-1)
+                  p_projected(:,i_fks)=0d0
+                  p_projected(:,i_fks+1:nexternal)=p_born(:,i_fks:nexternal-1)
+                  born_passes=passcuts_native_born(p_projected,rwgt,native_born_ref_scale)
+                  call set_alphaS(p_projected)
+               endif
+               call local_history(h%ihist,h%sector,h%ii,h%jj,h%ihist.eq.MC_HIST_OWN(h%owner),
+     $              h%pn,p_projected,born_passes,endpoint,born_weight,born_flow_picked,needed)
+               if (h%ihist.eq.MC_HIST_OWN(h%owner)) needed=needed.and.hard_own_rows
+               if (.not.needed) then
+                  h%recoil=h%recoil+1
+                  goto 420
+               endif
+            endif
  430        continue
             call advance_native_flows(flow,emission,h%pn,h%pn_cms,h%cuts_born,
      $           h%cuts_real,probne_native,weights_valid)
@@ -1959,6 +2072,8 @@ c and virtual-only runs never reach the real-emission sector loop.
 ! Drop the COMPLETE folded point, including earlier S and H records.
 ! Do not keep a partial history sum when a native map is unreliable.
       weights_valid=.false.
+! The shared hard term is dropped instead, and counted by the caller.
+      if (hard_active) goto 900
       rejected_mc_kinematics_points=rejected_mc_kinematics_points+1
       if(rejected_mc_kinematics_points.le.5.or.
      $     mod(rejected_mc_kinematics_points,100).eq.0)then

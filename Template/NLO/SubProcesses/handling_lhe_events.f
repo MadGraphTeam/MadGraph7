@@ -4,6 +4,10 @@ c Utility routines for LHEF. Originally taken from collect_events.f
       integer event_id
       common /c_event_id/ event_id
       data event_id /-99/
+c Shared hard term of the events (version, law, survival, start), 0 = none
+      integer hard_header(4)
+      common /c_hard_header/ hard_header
+      data hard_header /4*0/
       integer nattr,npNLO,npLO
       common/event_attributes/nattr,npNLO,npLO
       data nattr,npNLO,npLO /0,-1,-1/
@@ -25,6 +29,8 @@ c Scales
       integer orderstags_glob(maxorders)
       common /c_orderstags_glob/n_orderstags, orderstags_glob
       double precision mcmass(-16:21)
+      integer hard_header(4)
+      common /c_hard_header/ hard_header
 c
       write(ifile,'(a)')
      #     '<LesHouchesEvents version="3.0">'
@@ -114,6 +120,8 @@ c MonteCarlo Masses
       write (ifile,'(2x,i6,3x,e12.6)')15,mcmass(15)
       write (ifile,'(2x,i6,3x,e12.6)')21,mcmass(21)
       write(ifile,'(a)') '  </MonteCarloMasses>'
+      if (hard_header(1).ne.0)
+     #     write(ifile,'(a,4(1x,i0))') '  MCHardLaw:',hard_header
       write(ifile,'(a)')
      #     MonteCarlo
       write(ifile,'(a)')

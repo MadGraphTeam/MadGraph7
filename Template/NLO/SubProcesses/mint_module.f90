@@ -218,6 +218,16 @@ module mint_module
   integer, private :: audit_unit=-1
   integer, private :: copy_audit_unit=-1, first_audit_unit=-1
   double precision, public :: first_norms(21)=0d0
+  ! Redistributed hard term of mode 3: sign, kind (first emission, hard),
+  ! outer class and part (native, import, native debit, export).
+  double precision, public :: hard_norms(2,2,2,4)=0d0
+  ! Its settings: version, law, reference survival, start. All zero
+  ! without it. Recorded as IDE 22, together with version 12 of IDE 18.
+  integer, public :: hard_marker(4)=0
+  ! Real points of this job, those with an invalid history and native terms
+  ! without a proposal at their point, recorded as IDE 23 (settings-free).
+  integer(8), public :: hard_counts(3)=0
+  integer, private :: hard_audit_unit=-1
   ! Outer jet partition. An inclusive tagging run uses the original grid.
   ! A restricted sample records version, sample, flavour limit and the
   ! int32 pairs of ptj, outer ptj, algorithm, radius and eta limit.
@@ -339,6 +349,9 @@ module mint_module
   ! (39) deltar_isr_control. Version 11 also allows MCExplicitKLSum=.true.
   ! (word 11, compared like every other word).
   integer, parameter, public :: deltar3_marker_len=39, deltar3_schema_version=11
+  ! With hard_law=1 the row has version 12 and IDE 22 and 23 follow, so that a
+  ! build without this law refuses the grid.
+  integer, parameter, public :: deltar3_schema_hard=12
   ! The mode-3 lattice is identified by the folding tuple and the flag
   ! (IDE 18 words 13:15 and 37). Keep the original 32-point rule. Each
   ! successive column doubles N and reduces to its predecessor modulo
@@ -2679,6 +2692,10 @@ contains
        if (MCSFoldCopies>1) write(12,'(a,4(1x,i0))') 'IDE 17',s_copy_marker()
        call deltar3_grid_marker(deltar3_active,deltar3_marker)
        if (deltar3_active) write(12,'(a,*(1x,i0))') 'IDE 18',deltar3_marker
+       if (deltar3_active.and.hard_marker(1)/=0) then
+          write(12,'(a,*(1x,i0))') 'IDE 22',hard_marker
+          write(12,'(a,*(1x,i0))') 'IDE 23',hard_counts
+       endif
        if (deltar3_active.and.outer_marker(1)/=0) write(12,'(a,*(1x,i0))') 'IDE 20',outer_marker
     endif
     ! Merged methods mark step 0 as well as the envelope.
@@ -2708,6 +2725,9 @@ contains
     integer :: saved_deltar_marker(deltar_marker_len)
     integer :: saved_deltar3_marker(deltar3_marker_len)
     integer :: saved_outer(size(outer_marker))
+    integer :: saved_hard(size(hard_marker))
+    integer(8) :: saved_counts(3)
+    logical :: has_hard,has_counts
     integer :: saved_native_fxfx(size(native_fxfx_marker))
     logical :: has_native_fxfx
     logical :: has_outer
@@ -2728,6 +2748,9 @@ contains
     saved_fxfx_delta=.false.
     saved_deltar3_marker=0
     saved_outer=0
+    saved_hard=0
+    has_hard=.false.
+    has_counts=.false.
     saved_native_fxfx=0
     has_native_fxfx=.false.
     has_outer=.false.
@@ -2771,6 +2794,29 @@ contains
        ! Validated at every imode; only generation compares it below.
        if (marker(1:7)=='IDE 18 ') &
             call read_deltar3_grid_marker(marker(8:),saved_deltar3,saved_deltar3_marker)
+       if (marker(:6)=='IDE 22') then
+          if (has_hard) error stop 'Duplicate hard sum marker in mint_grids'
+          has_hard=.true.
+          if (marker(7:7)/=' '.or.verify(marker(8:),' 0123456789+-'//achar(9))/=0) &
+               error stop 'Malformed hard sum marker (IDE 22) in mint_grids'
+          read(marker(8:),*,iostat=ios) saved_hard
+          if (ios/=0.or.saved_hard(1)/=1.or.saved_hard(2)/=1.or.any(saved_hard(3:4)<0).or.any(saved_hard(3:4)>2)) &
+               error stop 'Invalid hard sum marker (IDE 22) in mint_grids'
+          read(marker(8:),*,iostat=ios) saved_hard,extra_field
+          if (ios>=0) error stop 'Extra fields in hard sum marker (IDE 22) in mint_grids'
+       endif
+       if (marker(:6)=='IDE 23') then
+          if (has_counts) error stop 'Duplicate hard sum counts in mint_grids'
+          has_counts=.true.
+          if (marker(7:7)/=' '.or.verify(marker(8:),' 0123456789'//achar(9))/=0) &
+               error stop 'Malformed hard sum counts (IDE 23) in mint_grids'
+          read(marker(8:),*,iostat=ios) saved_counts
+          if (ios/=0) error stop 'Invalid hard sum counts (IDE 23) in mint_grids'
+          read(marker(8:),*,iostat=ios) saved_counts,extra_field
+          if (ios>=0) error stop 'Extra fields in hard sum counts (IDE 23) in mint_grids'
+          if (any(saved_counts(2:3)>0)) write(*,*) 'WARNING: grids of the hard sum with invalid', &
+               ' histories or uncovered terms (points, invalid, uncovered):',saved_counts
+       endif
        if (marker(:6)=='IDE 20') then
           if (has_outer) error stop 'Duplicate DeltaR outer marker in mint_grids'
           has_outer=.true.
@@ -2828,6 +2874,10 @@ contains
          error stop 'MCHistoryScaleFolds differs from mint_grids, rerun integration'
     ! The mode 3 guard runs first, so that a grid of the other DeltaR
     ! prescription is reported with its IDE 18 reason.
+    if ((has_hard.neqv.has_counts).or.(has_hard.neqv.(saved_deltar3.and.saved_deltar3_marker(1)==deltar3_schema_hard))) &
+         error stop 'Inconsistent hard sum markers (IDE 18, 22 and 23) in mint_grids'
+    if (imode==2.and.any(saved_hard/=hard_marker)) &
+         error stop 'hard_law, its survival or its start differ from mint_grids, rerun integration'
     if (imode==2.and..not.fixed_order) &
          call check_deltar3_grid_marker(saved_deltar3,saved_deltar3_marker)
     if (has_outer.and.((saved_outer(1)==3).neqv.saved_fxfx_delta)) &
@@ -2892,6 +2942,8 @@ contains
     if (saved_deltar) read(12,*) dummy
     if (copy_marker) read(12,*) dummy
     if (saved_deltar3) read(12,*) dummy
+    if (has_hard) read(12,*) dummy
+    if (has_counts) read(12,*) dummy
     if (has_outer) read(12,*) dummy
     if (saved_fxfx_delta) read(12,*) dummy
     if (has_native_fxfx) read(12,*) dummy
@@ -3041,7 +3093,7 @@ contains
     common /c_deltar_label_average/ deltar_label_average
     common /c_deltar_isr_control/ deltar_isr_control
     active=deltar_mode==3
-    values(1)=deltar3_schema_version
+    values(1)=merge(deltar3_schema_hard,deltar3_schema_version,hard_marker(1)/=0)
     ! One encoding for zero: a signed zero would otherwise compare unequal.
     values(2:3)=transfer(merge(0d0,deltar_qcut,deltar_qcut==0d0),words)
     values(4:5)=transfer(merge(0d0,deltar_ratio,deltar_ratio==0d0),words)
@@ -3093,7 +3145,7 @@ contains
     double precision :: x(6)
     integer :: k
     problem=''
-    if (values(1)/=deltar3_schema_version) then
+    if (values(1)/=deltar3_schema_version.and.values(1)/=deltar3_schema_hard) then
        problem='unsupported schema version'
        return
     endif
@@ -3201,7 +3253,7 @@ contains
          error stop 'Malformed DeltaR mode 3 (IDE 18) row in mint_grids, rerun integration'
     read(text,*,iostat=ios) version
     if (ios/=0) error stop 'Malformed DeltaR mode 3 (IDE 18) row in mint_grids, rerun integration'
-    if (version/=deltar3_schema_version) then
+    if (version/=deltar3_schema_version.and.version/=deltar3_schema_hard) then
        write(*,*) 'ERROR: mint_grids IDE 18 schema version ',version, &
             ', this build reads version ',deltar3_schema_version
        if (version==1) write(*,*) 'Version 1 grids do not record deltar_kernel,', &
@@ -3750,6 +3802,8 @@ contains
     if (deltar_mode==3) open(newunit=first_audit_unit,file='first_audit.dat',status='replace',action='write')
     if (deltar_mode==3.and.outer_active) &
          open(newunit=outer_audit_unit,file='outer_audit.dat',status='replace',action='write')
+    if (deltar_mode==3.and.hard_marker(1)/=0) &
+         open(newunit=hard_audit_unit,file='hard_audit.dat',status='replace',action='write')
     if (MCSFoldCopies>1) open(newunit=copy_audit_unit,file='s_copy_audit.dat',status='replace',action='write')
   end subroutine
 
@@ -3769,6 +3823,8 @@ contains
        first_audit_unit=-1
        if (outer_audit_unit/=-1) close(outer_audit_unit)
        outer_audit_unit=-1
+       if (hard_audit_unit/=-1) close(hard_audit_unit)
+       hard_audit_unit=-1
        if (copy_audit_unit/=-1) close(copy_audit_unit)
        copy_audit_unit=-1
        audit_unit=-1
@@ -3785,6 +3841,7 @@ contains
        endif
        if (first_audit_unit/=-1) first_norms=0d0
        if (outer_audit_unit/=-1) outer_norms=0d0
+       if (hard_audit_unit/=-1) hard_norms=0d0
        if (copy_audit_unit/=-1) copy_norms=0d0
        call compute_integrand(fun,x,vol)
        call increase_gen_counters_middle(vn)
@@ -3800,6 +3857,8 @@ contains
                f(1:2)/bound,first_norms/bound
           if (outer_audit_unit/=-1) write(outer_audit_unit,'(2(i0,1x),12(es26.17e3,1x))') &
                vn,merge(1,0,found_point),f(1:2)/bound,outer_norms/bound
+          if (hard_audit_unit/=-1) write(hard_audit_unit,'(5(i0,1x),34(es26.17e3,1x),3(i0,1x))') &
+               vn,merge(1,0,found_point),hard_marker(2:4),f(1:2)/bound,hard_norms/bound,hard_counts
        endif
        if (copy_audit_unit/=-1) then
           if (.not.(bound>0d0)) error stop 'Invalid bound in S copy audit'

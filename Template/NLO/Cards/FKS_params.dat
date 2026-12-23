@@ -293,6 +293,25 @@
 .false.
 ! Default :: .false.
 !
+! PROTOTYPE, unmerged DeltaR mode 3 with MCExplicitKLSum only.
+! 0: the native histories enter the first-emission hazard (see above).
+! 1: every history keeps its native first emission. Only the complete
+! hard remainder is summed over the histories and shared among the
+! labels with weights S_a. S0 and the total rate are those without sum.
+! The reference survival (0: zero, 1: one, 2: analytic) changes the
+! estimator only. The start selects the continuation of the shared term:
+! 0: native share of the label, 1: hard start, 2: first-emission start.
+! Regenerate grids after changing any of the three.
+#hard_law
+0
+! Default :: 0
+#hard_law_survival
+0
+! Default :: 0
+#hard_law_start
+0
+! Default :: 0
+!
 ! With MCExplicitKLSum, combine additional H rows if the native
 ! luminosity lists have a different order but specify the same event.
 ! Restricted to nominal unmerged pp PYTHIA8 Delta. Steps 1 and 2 only.

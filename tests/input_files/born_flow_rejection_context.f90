@@ -153,6 +153,21 @@ contains
   end subroutine
 end module
 
+! The hard sum of DeltaR mode 3 stays off here.
+module deltar_hard
+  implicit none
+  logical,parameter :: hard_active=.false.
+  double precision :: hard_change=0d0,hard_size=0d0
+contains
+  integer function hard_invalidate(owner,fold)
+    integer,intent(in) :: owner,fold
+    hard_invalidate=0
+    error stop 'unexpected hard sum in ordinary Born-flow fixture'
+  end function
+  subroutine hard_tally()
+  end subroutine
+end module
+
 ! The real driver imports these interfaces even for an ordinary fold.
 ! No extra emission sites, transfer or S copies are enabled in this fixture.
 module deltar_local
@@ -166,6 +181,12 @@ contains
     integer,intent(in) :: sector,fold
     error stop 'unexpected outer FxFx history in ordinary Born-flow fixture'
   end subroutine
+  logical function local_open(owner,fold,first,born)
+    integer,intent(in) :: owner,fold,first
+    logical,intent(in) :: born
+    local_open=.false.
+    error stop 'unexpected hard sum in ordinary Born-flow fixture'
+  end function
 end module
 
 module deltar_mint

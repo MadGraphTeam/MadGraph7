@@ -2818,12 +2818,23 @@ RESTART = %(mint_mode)s
                                 or len(floatsbyfile[0]) != 14
                                 or any(not value.is_integer() for value in floatsbyfile[0])):
                             raise aMCatNLOError('Inconsistent DeltaR outer jet partition (IDE 20) in split grids.')
+                    if any(values and values[0] == 22 for values in floatsbyfile):
+                        if (any(values != floatsbyfile[0] for values in floatsbyfile[1:])
+                                or len(floatsbyfile[0]) != 5 or floatsbyfile[0][1:3] != [1, 1]
+                                or any(not value.is_integer() for value in floatsbyfile[0])):
+                            raise aMCatNLOError('Inconsistent hard sum settings (IDE 22) in split grids.')
                     if any(values and values[0] == 21 for values in floatsbyfile):
                         if (any(values != floatsbyfile[0] for values in floatsbyfile[1:])
                                 or len(floatsbyfile[0]) != 5 or floatsbyfile[0][1] != 5
                                 or any(not value.is_integer() for value in floatsbyfile[0])):
                             raise aMCatNLOError('Inconsistent conventional FxFx support (IDE 21) in split grids.')
                     write_string = [int(round(floatgrp[0])) for floatgrp in floatgrps]
+                    if any(values and values[0] == 23 for values in floatsbyfile):
+                        # Points of the hard sum, with an invalid history and uncovered.
+                        if (any(values[:1] != [23] or len(values) != 4 for values in floatsbyfile)
+                                or any(v < 0 or not v.is_integer() for values in floatsbyfile for v in values)):
+                            raise aMCatNLOError('Malformed hard sum counts (IDE 23) in split grids.')
+                        write_string[1:] = [int(sum(floatgrp)) for floatgrp in floatgrps[1:]]
                 elif 'VSU' in action:
                     # A surrogate's choice and coefficients are not additive.
                     # Any fixed surrogate is exact; keep the first job's fit.
@@ -4244,7 +4255,8 @@ RESTART = %(mint_mode)s
             mcatnlo_shower.add_contract_to_banner_file(banner, contract)
             logger.debug('MC@NLO matching contract:\n%s' % contract.to_text())
         except Exception as error:
-            if self.run_card.get('fxfx_delta', False):
+            if self.run_card.get('fxfx_delta', False) or \
+                    isinstance(error, mcatnlo_shower.HardLawError):
                 raise
             logger.warning('Could not record the MC@NLO matching information '
                            'in the event file: %s' % error)

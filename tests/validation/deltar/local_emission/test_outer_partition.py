@@ -40,14 +40,25 @@ def partition(tmp_path_factory):
       double precision outer_norms(2,5),fx_passive(2,3,3)
       end module
       module weight_lines
-      integer,parameter :: icontr=3,first_aux=1
+      integer,parameter :: icontr=3
+      integer :: first_kind(3)=[1,2,0],first_term(3)=0
       integer niproc(3),parton_pdg(5,4,3),itype(3),ifold_cnt(3)
       integer,allocatable :: outer_class(:,:)
       integer parton_pdg_uborn(5,4,3),nFKS(3)
       double precision unwgt(4,3),wgts(1,3),momenta(0:3,5,3),y_bst(3)
       end module
+      module deltar_hard
+      logical,parameter :: hard_active=.false.
+      contains
+      subroutine hard_audit(term,flavour,row,kind,class,w)
+      integer,intent(in) :: term,flavour,row,kind,class
+      double precision,intent(in) :: w
+      error stop 'unexpected hard sum in the outer cut fixture'
+      end subroutine
+      end module
       module local
       use ieee_arithmetic
+      use deltar_hard, only: hard_active
       double precision first_norms(6),hard
       integer :: fx_projected=0
       integer,allocatable :: fx_real(:,:)

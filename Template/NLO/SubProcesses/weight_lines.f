@@ -45,6 +45,12 @@
          double precision, allocatable :: first_scale(:)
          integer, allocatable :: outer_class(:,:)
          integer :: first_aux=0
+! Mode 3: continuation class of each row (0 empty, 1 first emission,
+! 2 hard) and term (0 native owner, 1 hard term given to another label,
+! then first_cell is its real point). The label of a selected exported
+! row replaces the owner in the event, but not its momenta.
+         integer, allocatable :: first_kind(:),first_term(:),first_cell(:)
+         integer :: first_label(2)=0
          logical :: first_proposal=.false.
 ! Transfer the live contribution store between the legacy evaluator and
 ! one point. Each allocatable retains its shape, lower bounds and optional
@@ -509,6 +515,60 @@ c packed group lists, scale weights, and any optional legacy snapshots.
          born_spread_fold_capacity=0
          end subroutine release_born_spread_lines
       end module weight_lines
+
+      subroutine append_event_row(leader)
+! Copy one real carrier with zero weight: same momenta, owner, scales
+! and flavours. For the scalar first-emission mode only.
+      use weight_lines
+      implicit none
+      integer,intent(in) :: leader
+      integer n
+      if (allocated(icontr_sum).or.allocated(icolour_con).or.allocated(parton_pdf))
+     $     error stop 'Exported row with legacy weight snapshots'
+      n=icontr+1
+      call weight_lines_allocated(size(momenta,2),n,max_wgt,max_iproc)
+      icontr=n
+      H_event(n)=H_event(leader)
+      itype(n)=itype(leader)
+      nFKS(n)=nFKS(leader)
+      fks_flavor_class(n)=fks_flavor_class(leader)
+      born_flavor_class(n)=born_flavor_class(leader)
+      event_nFKS(n)=event_nFKS(leader)
+      native_ids(:,n)=native_ids(:,leader)
+      QCDpower(n)=QCDpower(leader)
+      pdg(:,n)=pdg(:,leader)
+      pdg_uborn(:,n)=pdg_uborn(:,leader)
+      parton_pdg_uborn(:,:,n)=parton_pdg_uborn(:,:,leader)
+      parton_pdg(:,:,n)=parton_pdg(:,:,leader)
+      plot_id(n)=plot_id(leader)
+      ifold_cnt(n)=ifold_cnt(leader)
+      niproc(n)=niproc(leader)
+      ipr(n)=ipr(leader)
+      orderstag(n)=orderstag(leader)
+      amppos(n)=amppos(leader)
+      vector_index(n)=vector_index(leader)
+      momenta(:,:,n)=momenta(:,:,leader)
+      momenta_m(:,:,:,n)=momenta_m(:,:,:,leader)
+      wgt(:,n)=0d0
+      wgt_ME_tree(:,n)=wgt_ME_tree(:,leader)
+      bjx(:,n)=bjx(:,leader)
+      scales2(:,n)=scales2(:,leader)
+      g_strong(n)=g_strong(leader)
+      y_bst(n)=y_bst(leader)
+      cpower(n)=cpower(leader)
+      bias_wgt(n)=bias_wgt(leader)
+      shower_scale(n)=shower_scale(leader)
+      need_match(:,n)=need_match(:,leader)
+      wgts(:,n)=0d0
+      plot_wgts(:,n)=0d0
+      parton_iproc(:,n)=0d0
+      unwgt(:,n)=0d0
+      group_size(n)=1
+      group_start(n)=n
+      group_members(n)=n
+      group_owner(n)=n
+      group_cursor(n)=n
+      end
 
       subroutine deallocate_born_spread_lines
       use weight_lines, only: release_born_spread_lines

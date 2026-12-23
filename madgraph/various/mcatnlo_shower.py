@@ -386,14 +386,20 @@ class MatchingContract(dict):
         ('npnlo_attribute', bool, False),
         ('scanned_events', int, 0),
         ('fks_params_md5', str, ''),
+        ('hard_law', int, 0),
+        ('hard_law_survival', int, 0),
+        ('hard_law_start', int, 0),
         ('legacy', bool, False),
     ]
     # Written only when they differ from their default, so that contracts
     # that do not need them are unchanged. deltar_mode is 3 when the events
     # carry the S0/W/F continuation labels of deltar_mode = 3 (the shower
     # continues them); modes 0, 1 and 2 are showered as MC@NLO-Delta and
-    # are recorded as 0.
-    optional = ('deltar_mode', 'fxfx_delta')
+    # are recorded as 0. hard_law = 1 marks one hard term shared among the
+    # kl labels with native first emissions; survival and start name its
+    # reference and its continuation.
+    optional = ('deltar_mode', 'fxfx_delta', 'hard_law', 'hard_law_survival',
+                'hard_law_start')
 
     def __init__(self, **values):
         dict.__init__(self)
@@ -508,6 +514,48 @@ class MatchingContract(dict):
         return text
 
 
+class HardLawError(ShowerInterfaceError):
+    """Event files of different or unknown hard_law. Never only a warning."""
+
+
+def hard_law_settings(fks_params, event_files=()):
+    """(hard_law, survival, start) of the generation.
+
+    Every event file states its own values in the first header. They must
+    agree with each other and with the card. Files without the line belong
+    to hard_law = 0."""
+    try:
+        card = tuple(int(read_fks_param(fks_params, name, '0')) for name in
+                     ('hard_law', 'hard_law_survival', 'hard_law_start'))
+    except ValueError:
+        raise HardLawError('Invalid hard_law, survival or start in %s.' % fks_params)
+    card = card if card[0] else (0, 0, 0)
+    if isinstance(event_files, (str, os.PathLike)):
+        event_files = [event_files]
+    for path in event_files:
+        if not os.path.isfile(path):
+            continue
+        found = []
+        with _open_text(os.fspath(path)) as stream:
+            for line in stream:
+                if '</header>' in line or '<event' in line:
+                    break
+                if line.strip().startswith('MCHardLaw:'):
+                    try:
+                        found.append(tuple(int(x) for x in line.split()[1:]))
+                    except ValueError:
+                        raise HardLawError('Malformed MCHardLaw line in %s.' % path)
+        if len(found) > 1 or (found and (len(found[0]) != 4 or found[0][0] != 1)):
+            raise HardLawError('Malformed MCHardLaw line in %s.' % path)
+        values = found[0][1:] if found else (0, 0, 0)
+        if values != card:
+            raise HardLawError(
+                'The events in %s have hard_law, survival, start = %s, but the '
+                'card says %s. Files of different laws cannot be combined.'
+                % (path, values, card))
+    return card
+
+
 def contract_from_generation(me_dir, run_card, proc_characteristics,
                              event_files=(), fks_params=None):
     """Build the contract from the cards used for the generation and the
@@ -556,6 +604,7 @@ def contract_from_generation(me_dir, run_card, proc_characteristics,
                            'the events (%s). The shower will refuse them.'
                            % '; '.join(problems))
 
+    hard = hard_law_settings(fks_params, event_files) if continuation else (0, 0, 0)
     contract = MatchingContract(
         parton_shower=shower,
         mcatnlo_delta=bool(value('mcatnlo_delta', False)),
@@ -577,6 +626,9 @@ def contract_from_generation(me_dir, run_card, proc_characteristics,
         npnlo_attribute=bool(scan.has_npnlo),
         scanned_events=scan.nevents,
         fks_params_md5=file_md5(fks_params),
+        hard_law=hard[0],
+        hard_law_survival=hard[1],
+        hard_law_start=hard[2],
     )
     return contract
 
@@ -968,6 +1020,11 @@ def deltar_continuation(contract, n_born):
             'The events were generated with deltar_mode = %s, which this '
             'version does not know how to shower.' % mode)
     problems = []
+    if contract['hard_law'] not in (0, 1):
+        problems.append('they have hard_law = %s, unknown to this version'
+                        % contract['hard_law'])
+    if contract['hard_law'] and contract['fxfx_delta']:
+        problems.append('hard_law = 1 exists for unmerged events only')
     if contract['parton_shower'] != 'PYTHIA8':
         problems.append('they were generated for parton_shower = %s, not '
                         'PYTHIA8' % (contract['parton_shower'] or '?'))

@@ -7,6 +7,7 @@ module mc_decision_ledger
   private
   public :: decision_open, decision_close, decision_uniform, decision_mode
   public :: decision_begin_draw, decision_context, current_draw, current_fold, current_stage
+  public :: private_seed, private_uniform
   public :: stage_setup, stage_coordinates, stage_physics, stage_closing, stage_hit, stage_output
 
   integer, parameter :: stage_setup=0, stage_coordinates=1, stage_physics=2
@@ -17,6 +18,14 @@ module mc_decision_ledger
   integer :: ledger_unit
   character(*), parameter :: version='MG7 MC decisions v1'
 
+  ! Independent numbers for work that must not move the main stream.
+  ! L'Ecuyer's MRG32k3a, seeded once per job from the state of the main
+  ! generator without consuming it.
+  logical, public :: private_draws=.false.
+  logical, protected, public :: private_ready=.false.
+  double precision, parameter :: mod1=4294967087d0, mod2=4294944443d0
+  double precision :: lag(3,2)=0d0
+
   type :: decision
     integer(int64) :: bits
     integer :: fold, stage, channel, following
@@ -25,6 +34,34 @@ module mc_decision_ledger
   integer, allocatable :: head(:)
 
 contains
+  subroutine private_seed(state)
+    ! state: fractions in [0,1), at least twelve.
+    double precision, intent(in) :: state(:)
+    double precision :: m,x
+    integer :: i,k
+    if (size(state)<12) error stop 'Private random stream: state too short'
+    do i=1,size(state)
+      k=mod(i-1,6)
+      m=merge(mod1,mod2,k<3)
+      x=lag(mod(k,3)+1,k/3+1)
+      lag(mod(k,3)+1,k/3+1)=mod(65539*x+aint(state(i)*4294967296d0),m)
+    enddo
+    if (all(lag(:,1)==0d0).or.all(lag(:,2)==0d0)) error stop 'Private random stream: degenerate seed'
+    private_ready=.true.
+    do i=1,20
+      x=private_uniform()
+    enddo
+  end subroutine
+
+  double precision function private_uniform()
+    double precision :: a,b
+    a=modulo(1403580d0*lag(2,1)-810728d0*lag(1,1),mod1)
+    b=modulo(527612d0*lag(3,2)-1370589d0*lag(1,2),mod2)
+    lag(:,1)=[lag(2,1),lag(3,1),a]
+    lag(:,2)=[lag(2,2),lag(3,2),b]
+    private_uniform=merge(a-b,a-b+mod1,a>b)/(mod1+1)
+  end function
+
   subroutine decision_context(draw,fold,stage)
     integer(int64), value :: draw
     integer, value :: fold,stage

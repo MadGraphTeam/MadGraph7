@@ -107,8 +107,8 @@ def instrument(orig):
     change("probe_pt0(probe_nv)=[0d0,0d0,2d0]", "probe_pt0(probe_nv)=[0d0,0d0" +
            ",2d0"*(len(NAMES)-2) + "]")
     change("      subroutine local_combine(", SPECTATOR+"      subroutine local_combine(")
-    change("      double precision,external :: alphas\n",
-           "      double precision testal,testmu\n      double precision,external :: alphas\n")
+    change("      double precision,external :: alphas\n! PROBE locals\n",
+           "      double precision testal,testmu\n      double precision,external :: alphas\n! PROBE locals\n")
     anchor = "                     fac(a)=fac(a)*evolution(fks_j_d(s),max(2d0,res(a)),i,j,is,jb)\n                  endif\n               enddo"
     change(anchor, anchor[:-len("               enddo")] + SCALE + "               enddo")
     change("y(lo:hi),fin(lo:hi),deltar_kernel,deltar_run_hard,\n     $                 deltar_screen",

@@ -300,7 +300,8 @@ def patch_local(text):
         raise SystemExit("already instrumented local source")
     w = 'deltar_local.f'
     text = once(text, '      type(proposal),allocatable :: law(:)', MODULE_DECL, w)
-    text = once(text, '      double precision,external :: alphas\n', DECL_LOCAL + '\n', w)
+    after = '\n! Shared folding (deltar_shared > 0)'
+    text = once(text, '      double precision,external :: alphas' + after, DECL_LOCAL + after, w)
     text = once(text, '      allocate(leader(fks_configs,nfold),q(fks_configs,nfold),ratio(fks_configs,nfold))',
                 ALLOC, w)
     if "mg7_deltar_alpha_v1" in text:
@@ -340,8 +341,8 @@ def patch_write(text):
       if (.false.) then
          SCALUP=first_scale(icontr_picked)"""
     text = once(text, old, new, w)
-    text = once(text, """     $     first_scale,first_aux,ifold_cnt""",
-                """     $     first_scale,first_aux,ifold_cnt,probe_hook""", w)
+    text = once(text, """     $     first_scale,first_type=>first_kind""",
+                """     $     probe_hook,first_scale,first_type=>first_kind""", w)
     old = """      if (allocated(first_scale)) then
          first_kind=0"""
     new = """! PAIRED-SUDAKOV PROBE: tag the event and dump the paired lists

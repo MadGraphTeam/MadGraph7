@@ -54,6 +54,8 @@ import sys
 
 TAG = 'IDE 18'
 VERSION = 11
+# The same row in a grid of the summed hard remainder, see test_grid22.py.
+HARD_VERSION = 12
 # Row length (integers after the tag) of every schema version so far.
 LENGTHS = {1: 15, 2: 18, 3: 25, 4: 30, 5: 31, 6: 34, 7: 35, 8: 36, 9: 37, 10: 38, 11: 39}
 LENGTH = LENGTHS[VERSION]
@@ -381,7 +383,7 @@ def altered(values, field):
     if field in DOUBLES:
         v[k:k + 2] = words(next_double(double(v[k], v[k + 1])))
     elif field == 'version':
-        v[0] += 1
+        v[0] = HARD_VERSION + 1
     elif field in LOGICALS:
         v[k] = 1 - v[k]
     elif field in CHOICES:
@@ -456,6 +458,8 @@ module mint_module
   integer :: polyfit_rows=-1
   integer :: outer_marker(13)=0
   integer :: native_fxfx_marker(4)=0
+  integer :: hard_marker(4)=0
+  integer(8) :: hard_counts(3)=0
 %(parameters)s
 contains
 %(procedures)s
@@ -592,7 +596,7 @@ def extract(source, name):
 
 def harness_source(mint=MINT):
     source = Path(mint).read_text()
-    parameters = '\n'.join(re.findall(r'(?m)^  integer, parameter, \w+ :: (?:deltar_marker_len|deltar3_marker_len|deltar_lattice_\w+).*$',
+    parameters = '\n'.join(re.findall(r'(?m)^  integer, parameter, \w+ :: (?:deltar_marker_len|deltar3_marker_len|deltar3_schema_hard|deltar_lattice_\w+).*$',
                                       source))
     parameters = re.sub(r', (?:private|public) ::', ' ::', parameters)
     procedures = PROCEDURES

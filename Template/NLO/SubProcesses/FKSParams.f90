@@ -24,6 +24,9 @@ module FKSParams
   double precision :: MCVirtualEnvelopeFactor=1d0
   double precision :: MCOrdinaryEnvelopeFactor=1d0
   logical :: MCExplicitKLSum=.false.
+  ! Role of the native histories in deltar_mode=3 (see FKS_params.dat):
+  ! law, reference survival and start of the redistributed hard term.
+  integer :: hard_law=0,hard_law_survival=0,hard_law_start=0
   logical :: MCGroupHistoryRows=.false.
   logical :: MCSumHistoryFlows=.false.
   integer :: MCHistoryScaleFolds=1
@@ -130,6 +133,15 @@ contains
              read(68,*,end=999) MCSumVirtualHelicities
           else if (buff .eq. '#MCExplicitKLSum') then
              read(68,*,end=999) MCExplicitKLSum
+          else if (buff .eq. '#hard_law') then
+             read(68,*,end=999) hard_law
+             if (hard_law<0.or.hard_law>1) error stop 'hard_law must be 0 or 1'
+          else if (buff .eq. '#hard_law_survival') then
+             read(68,*,end=999) hard_law_survival
+             if (hard_law_survival<0.or.hard_law_survival>2) error stop 'hard_law_survival must be 0, 1 or 2'
+          else if (buff .eq. '#hard_law_start') then
+             read(68,*,end=999) hard_law_start
+             if (hard_law_start<0.or.hard_law_start>2) error stop 'hard_law_start must be 0, 1 or 2'
           else if (buff .eq. '#MCGroupHistoryRows') then
              read(68,*,end=999) MCGroupHistoryRows
           else if (buff .eq. '#MCSumHistoryFlows') then
@@ -289,6 +301,7 @@ contains
        write(*,*) ' > MCVirtualInS              = ',MCVirtualInS
        write(*,*) ' > MCSumVirtualHelicities    = ',MCSumVirtualHelicities
        write(*,*) ' > MCExplicitKLSum           = ',MCExplicitKLSum
+       if (hard_law/=0) write(*,*) ' > hard_law, survival, start = ',hard_law,hard_law_survival,hard_law_start
        write(*,*) ' > MCGroupHistoryRows        = ',MCGroupHistoryRows
        write(*,*) ' > MCSumHistoryFlows         = ',MCSumHistoryFlows
        write(*,*) ' > MCHistoryScaleFolds       = ',MCHistoryScaleFolds
@@ -328,6 +341,9 @@ contains
     MCVirtualInS=.false.
     MCSumVirtualHelicities=.false.
     MCExplicitKLSum=.false.
+    hard_law=0
+    hard_law_survival=0
+    hard_law_start=0
     MCGroupHistoryRows=.false.
     MCSumHistoryFlows=.false.
     MCHistoryScaleFolds=1

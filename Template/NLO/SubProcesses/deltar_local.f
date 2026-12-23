@@ -8,10 +8,11 @@
       use deltar_first, only: proposal,split_real,combine_first,resolution,survival_above,
      $     ordered_debit,shower_ptorig,continuation_pt,restoration_profile
       use deltar_label, only: label_average
+      use deltar_hard, only: hard_active
       implicit none
       private
       public local_setup,local_reset,local_site,local_born,local_draw,local_combine,
-     $       enabled,naux,nfold,sites,local_emitter,site_limit
+     $       enabled,naux,nfold,sites,local_emitter,site_limit,local_history,local_open
       logical :: enabled=.false.
       integer :: naux=0,nfold=0,ends(0:2),site_limit=max_mint_folds
       double precision :: volume(max_fold),sites(3,max_fold)
@@ -103,7 +104,10 @@
       use iso_fortran_env, only: int32
       use fks_radiation_maps, only: set_isr_resolution
       use FKSParams,only: MCExplicitKLSum,FKSExplicitSum,MCVirtualInS,
-     $     MCSubtractionAtFixedFlow,MCSFoldCopies,separate_flavour_configs
+     $     MCSubtractionAtFixedFlow,MCSFoldCopies,separate_flavour_configs,
+     $     hard_law,hard_law_survival,hard_law_start
+      use deltar_hard, only: hard_u,hard_phi,hard_ratio,hard_restore
+      use mint_module, only: hard_marker
       implicit none
       include 'run.inc'
       include 'nexternal.inc'
@@ -168,6 +172,25 @@
       if (deltar_isr_control.ne.0.and.(deltar_kernel.ne.2.or.deltar_shared.ne.0d0.or.
      $    .not.deltar_isr_cover.or.deltar_isr_shape.ne.2.or.any(lpp.ne.1)))
      $    error stop 'DeltaR mode 3: ISR controls need pp, kernel 2, full ISR coverage, shape 2 and no sharing'
+      if (hard_law.ne.0) then
+! One hard sum with native first emissions. Every setting outside the
+! tested construction is refused, also at step 0.
+         if (.not.MCExplicitKLSum) error stop 'hard_law=1 needs MCExplicitKLSum'
+         if (ickkw.ne.0.or.fxfx_delta) error stop 'hard_law=1 is unmerged only'
+         if (deltar_kernel.ne.2.or.deltar_screen.ne.1.or.deltar_ordering.ne.2.or..not.deltar_sudakov_remnant.or.
+     $       .not.deltar_running)
+     $       error stop 'hard_law=1 needs kernel 2, screen 1, ordering 2, running and remnant survival'
+         if (deltar_project.or.deltar_ordered.or.deltar_shared.ne.0d0.or.deltar_fsr_ptmin.ne.0d0.or.
+     $       deltar_dipoles.or.deltar_born_scales.or.deltar_run_hard)
+     $       error stop 'hard_law=1: projection, ordered debit, sharing, FSR threshold, dipoles, Born scales or run_hard'
+      endif
+      hard_active=hard_law.ne.0.and.imode.ge.1
+      hard_u=hard_law_survival
+      hard_phi=hard_law_start
+      hard_ratio=deltar_ratio
+      hard_restore=deltar_isr_restore
+      hard_marker=0
+      if (hard_law.ne.0) hard_marker=[1,hard_law,hard_u,hard_phi]
       if (deltar_evolution.ne.0) call initialize_inputs()
       enabled=imode.ge.1
       call set_isr_resolution(merge(deltar_qcut,0d0,enabled.and.deltar_isr_cover))
@@ -185,7 +208,8 @@
       if (deltar_label_average) write(*,*) 'MG7_DR3 label_average:',deltar_label_average
       if (deltar_isr_shape.ne.0) write(*,*) 'MG7_DR3 isr_shape:',deltar_isr_shape
       if (deltar_isr_control.ne.0) write(*,*) 'MG7_DR3 isr_control:',deltar_isr_control
-      if (MCExplicitKLSum) write(*,*) 'MG7_DR3 explicit KL anchor'
+      if (MCExplicitKLSum.and.hard_law.eq.0) write(*,*) 'MG7_DR3 explicit KL anchor'
+      if (hard_law.ne.0) write(*,*) 'MG7_DR3 hard_law survival start:',hard_law,hard_u,hard_phi
       write(*,*) 'MG7_DR3 isr_restore hf_guard born_scales:',deltar_isr_restore,deltar_hf_guard,deltar_born_scales
       end subroutine
 
@@ -215,6 +239,8 @@
       end subroutine save_fx_outer
 
       subroutine local_reset()
+      use deltar_hard, only: hard_reset
+      call hard_reset()
       fx_projected=0
       if (allocated(fx_real)) fx_real=0
       nfold=naux
@@ -441,9 +467,175 @@
       enddo
       end function
 
+! Endpoint profile of the restored ISR term, as in local_combine.
+      double precision function local_profile(q,q0,ids,energy)
+      implicit none
+      include 'run.inc'
+      double precision,intent(in) :: q,q0,energy
+      integer,intent(in) :: ids(2)
+      double precision alpha
+      double precision,external :: alphas
+      local_profile=1d0
+      if (deltar_isr_shape.eq.0.or.q.ge.deltar_pt0) return
+      if (btest(deltar_evolution,0)) then
+         alpha=shower_alpha(.true.,deltar_pt0)
+      else
+         alpha=alphas(max(2d0,hypot(deltar_pt0,deltar_pt0)))
+      endif
+      local_profile=restoration_profile(q,q0,deltar_pt0,alpha,ids,energy,deltar_isr_shape)
+      end function
+
+! Is the hard sum of this outer cell needed? No label can receive
+! anything from an ineligible owner. A list site only carries the part
+! that continues from the first emission.
+      logical function local_open(owner,fold,first,born)
+      use weight_lines, only: icontr,itype,native_ids,wgt,H_event,momenta
+      use deltar_hard, only: hard_phi
+      implicit none
+      include 'nexternal.inc'
+      include 'nFKSconfigs.inc'
+      include 'fks_info.inc'
+      include 'run.inc'
+      integer,intent(in) :: owner,fold,first
+      logical,intent(in) :: born
+      integer i
+      logical real_row,mc_row
+      real_row=.false.
+      mc_row=.false.
+      local_open=.false.
+      do i=first,icontr
+         if (.not.H_event(i).or.native_ids(3,i).ne.0) cycle
+         if (all(wgt(:,i).eq.0d0)) cycle
+         if (itype(i).eq.1) then
+            real_row=.true.
+            if (fold.gt.naux) then
+               if (resolution(momenta(:,:,i),fks_i_d(owner),fks_j_d(owner),deltar_ordering).le.deltar_qcut) return
+            endif
+         else
+            mc_row=.true.
+         endif
+      enddo
+      local_open=real_row
+      if (fold.gt.naux) local_open=real_row.and.mc_row.and.born.and.hard_phi.ne.1
+      end function
+
+! Record one labelled history in its active native context, before its
+! counterterm is evaluated. The Born flow has just been drawn. The
+! record holds all that another owner needs: the native resolution and
+! limits, the reference survival and the final colours and start.
+      subroutine local_history(ihist,sector,i_outer,j_outer,own,p,p_projected,born,endpoint,weight,flow,needed)
+      use deltar_hard, only: hard_row,hard_append,reference_survival,hard_u,hard_phi,hard_uncut
+      use mc_native_context, only: history_permutations,history_flavours
+      use fks_phase_space_data, only: xi_i_fks_ev,y_ij_fks_ev,xbjrk_cnt,xbjrk_ev,
+     $     initial_recoil_leg
+      implicit none
+      include 'nexternal.inc'
+      include 'nFKSconfigs.inc'
+      include 'genps.inc'
+      include 'orders.inc'
+      include 'fks_info.inc'
+      include 'run.inc'
+      integer,intent(in) :: ihist,sector,i_outer,j_outer,flow
+! born: the physical Born passes the cuts. endpoint: it has a soft limit.
+! weight: Born matrix element of this history, just evaluated.
+      logical,intent(in) :: own,born,endpoint
+      double precision,intent(in) :: p(0:3,nexternal),p_projected(0:3,nexternal),weight
+      logical,intent(out) :: needed
+      integer idup_d(fks_configs,nexternal,maxproc)
+      common /c_leshouche_idup_d/ idup_d
+      integer i,j,k,f,n,t,id(2),jpart(7,-nexternal+3:2*nexternal-3),quarks,gluons
+      double precision energy,muf,back,lumi,pdf(2),x_born(2)
+      double precision,external :: fks_Sij,pdg2pdf
+      type(hard_row) :: y
+      i=fks_i_d(sector)
+      j=fks_j_d(sector)
+      if (.not.split_type_d(sector,qcd_pos)) error stop 'Hard sum: QCD splittings only'
+      y%ihist=ihist
+      y%flow=abs(flow)
+      y%i=i_outer
+      y%j=j_outer
+      y%isr=j.le.nincoming
+      y%born=born
+      y%endpoint=endpoint
+      x_born=xbjrk_cnt(:,0)
+      if (.not.endpoint) then
+! Final-state recoil: the beams of the Born are those of the real. The
+! initial-state Born of two massless partons can be too light for the
+! momentum check of its soft limit. Such a Born must fail the cuts.
+! It has no counterterm and nothing below depends on its beams.
+         if (y%isr.or.initial_recoil_leg.gt.0) then
+            if (born) error stop 'Hard sum: initial-state history without endpoint'
+            hard_uncut=hard_uncut+1
+         endif
+         x_born=xbjrk_ev
+      endif
+      y%s=fks_Sij(p,i,j,xi_i_fks_ev,y_ij_fks_ev)
+      y%q=resolution(p,i,j,deltar_ordering)
+      y%start(1)=max(deltar_qcut,continuation_pt(p,i,j,deltar_ordering,.false.,y%q))
+      y%start(2)=max(deltar_qcut,continuation_pt(p,i,j,deltar_ordering,.true.,y%q))
+      y%rho=1d0
+      if (y%isr.and.deltar_pt0.gt.0d0) y%rho=(y%q/hypot(y%q,deltar_pt0))**2
+      call fill_icolor_H(abs(flow),jpart,.false.)
+      do k=1,nexternal
+         y%colours(:,history_permutations(k,ihist))=jpart(4:5,k)
+      enddo
+      energy=2d0*sqrt(p_projected(0,1)*p_projected(0,2))
+! Colour charges of the underlying Born, for the reference only.
+      quarks=0
+      gluons=0
+      do k=1,nexternal
+         if (k.eq.i) cycle
+         t=abs(particle_type_d(sector,k))
+         if (k.eq.j) then
+            f=abs(particle_type_d(sector,i))
+            if (f.eq.3) t=merge(8,3,t.eq.3)
+         endif
+         quarks=quarks+merge(1,0,t.eq.3)
+         gluons=gluons+merge(1,0,t.eq.8)
+      enddo
+      y%u=reference_survival(y%q,energy,quarks,gluons)
+      muf=sqrt(q2fact(1))
+      do f=1,maxproc
+         n=history_flavours(f,ihist)
+         y%exists(f)=n.gt.0
+         y%positive(f)=.false.
+         y%open(f)=.false.
+         y%q0(f)=deltar_qcut
+         y%psi(f)=1d0
+         y%m(f)=0d0
+         if (n.le.0.or..not.born) cycle
+         do k=1,2
+            id(k)=idup_d(sector,k,n)
+            if (HAS_PHYSICAL_FKS_CLASSES) then
+               id(k)=BORN_PDG_TYPE_D(sector,k)
+            elseif (k.eq.j) then
+! The incoming parton of the Born: a gluon if both daughters are
+! (anti)quarks of one flavour, otherwise the fermion line continues.
+               t=idup_d(sector,i,n)
+               if (abs(t).ne.21) id(k)=merge(21,-t,abs(t).eq.abs(id(k)))
+            endif
+            pdf(k)=pdg2pdf(lpp(k),merge(0,id(k),id(k).eq.21),k,x_born(k),muf)
+         enddo
+         lumi=pdf(1)*pdf(2)
+         y%positive(f)=lumi*weight.gt.0d0
+         y%q0(f)=max(deltar_qcut,shower_floor(id))
+         y%open(f)=.true.
+         if (deltar_hf_guard) then
+            back=0d0
+            if (y%isr) back=backward_threshold(idup_d(sector,j,n))
+            y%open(f)=muf.gt.shower_floor(id).and.y%q.ge.back
+         endif
+         if (y%isr) y%psi(f)=local_profile(y%q,y%q0(f),id,energy)
+      enddo
+      call hard_append(y,own)
+! The counterterm is needed for the reference and for the start only.
+      needed=born.and.endpoint.and.y%q.gt.deltar_qcut.and.(hard_u.ne.0.or.hard_phi.ne.1)
+      end subroutine
+
       subroutine local_combine(history_flavours)
       use weight_lines
       use FKSParams,only: MCExplicitKLSum
+      use deltar_hard, only: hard_unit,hard_counterterm,cell_of
       implicit none
       integer,intent(in) :: history_flavours(:,:)
       include 'nexternal.inc'
@@ -481,6 +673,10 @@
       integer,allocatable :: xa(:),xf(:)
       double precision e0,empty_debit
       double precision,allocatable :: xcut(:),xraw(:),xres(:),xfin(:),sig(:)
+! hard_law=1: one unit per real carrier of an eligible label.
+      type(hard_unit),allocatable :: units(:)
+      integer nunit,unit0
+      double precision gval
 
       if (icontr.eq.0) return
       pi=4d0*atan(1d0)
@@ -514,6 +710,14 @@
       allocate(first_scale(icontr))
       first_scale=0d0
       first_aux=naux
+      if (allocated(first_kind)) deallocate(first_kind,first_term,first_cell)
+      allocate(first_kind(icontr),first_term(icontr),first_cell(icontr))
+      first_kind=0
+      first_term=0
+      first_cell=0
+      nunit=0
+      unit0=0
+      if (hard_active) allocate(units(nrow*fks_integrated*nfold))
 ! One outer event carrier per (fold, FKS map, real flavour).
 ! The native KL lines supply only the radiation kernel. The outer
 ! H records cancel the outer S records exactly in N_X and in rmc.
@@ -532,6 +736,11 @@
                if (parton_iproc(j,i).eq.0d0) cycle
                js=event_flavour(i,j,history_flavours)
                if (js.lt.1.or.js.gt.iproc_save(s)) error stop 'DeltaR: invalid KL flavour'
+! The hazard is that of the owner's native rows only.
+               if (hard_active) then
+                  call hard_counterterm(s,f,native_ids(3,i),js,-parton_iproc(j,i))
+                  cycle
+               endif
                mc(js,s,f)=mc(js,s,f)-parton_iproc(j,i)
             enddo
             cycle
@@ -588,6 +797,7 @@
 ! Keep q(s,f) and local_q unchanged in every integrand below.
                first_scale(i)=max(deltar_qcut,continuation_pt(momenta(:,:,i),fks_i_d(s),fks_j_d(s),
      $              deltar_ordering,f.le.naux,local_q))
+               first_kind(i)=merge(2,1,f.le.naux)
                if (deltar_running.and.local_q.gt.deltar_qcut) then
                   alpha=g_strong(i)**2/(4d0*pi)
                   if (alpha.le.0d0) error stop 'DeltaR: invalid coupling'
@@ -601,7 +811,7 @@
             endif
             rw(1:niproc(i),s,f)=rw(1:niproc(i),s,f)+parton_iproc(1:niproc(i),i)
          case (8,9,10,13)
-            if (.not.MCExplicitKLSum)
+            if (.not.MCExplicitKLSum.or.hard_active)
      $           mc(1:niproc(i),s,f)=mc(1:niproc(i),s,f)-parton_iproc(1:niproc(i),i)
          case default
             error stop 'DeltaR: unknown H contribution'
@@ -754,6 +964,12 @@
 ! alone: split_real is homogeneous of degree one in (flat, R, M), and
 ! flat = B vol(f) carries no other X or list dependence.
                if (share) fsite(ib,leg,f)=sum(fin(lo:hi))
+               if (hard_active) then
+                  gval=law(leg)%density(sites(:,f))
+                  do a=lo,hi
+                     call collect(a)
+                  enddo
+               endif
             enddo
             if (f.le.naux) then
 ! Integrate F in the native MINT measure. Do not add it again on
@@ -884,6 +1100,7 @@
             moved=moved+shift+0.5d0*(shared(1)+shared(2))
             first_norms(19)=first_norms(19)+0.5d0*sum(abs(shift+shared))
          endif
+         if (hard_active) call finish_units()
          if (average_labels) then
 ! Here base = nlo(ib) + shift (X rows deferred). Ends are irrelevant:
 ! the union in fold order fixes the compete tie rule.
@@ -950,16 +1167,177 @@
       norm=max(norm,abs(moved),sum(abs(wgts(1,1:icontr))),tiny(1d0))
       if (.not.ieee_is_finite(signed_w).or.abs(signed_w-reference-moved).gt.1d-9*norm)
      $    error stop 'DeltaR: lost signed weight'
+      if (hard_active) call transport()
 ! Eq. (36) of the generation-cuts note applies to the *combined* real
 ! records. Neither the X integral nor any term in the survival product
 ! or the restoration debit sees the outer measurement.
       if (deltar_outer_ptj.gt.0d0) call outer_partition(is,etoi)
+      contains
+
+      subroutine collect(a)
+! The native hard term of one eligible carrier before survival. The
+! difference of target and hazard is that of the generated marks.
+      use deltar_hard, only: hard_ratio,start_share,hard_phi
+      use mint_module, only: hard_counts
+      integer,intent(in) :: a
+      double precision rho,pt
+      logical passed
+      if (r(a).eq.0d0) return
+      passed=born(ib).gt.0d0
+      if (passed.and.res(a).le.q0) return
+      if (cell_of(sec(a),f).eq.0.and.f.gt.naux) return
+      nunit=nunit+1
+      associate(x=>units(nunit))
+      x%cell=cell_of(sec(a),f)
+      x%flavour=row(a)
+      x%carrier=leader(sec(a),f)
+      x%site=f
+      x%mark=max(0,f-naux)
+      x%r=r(a)
+      x%m=m(a)
+      x%q=res(a)
+      x%q0=q0
+      x%born=passed
+      x%open=.not.unavailable(a)
+      x%twice=projected(a)
+      x%once=fin(a)+flat*gval*(y(a)-k(a))
+      x%psi=1d0
+      x%e1=1d0
+      x%e2=1d0
+      rho=1d0
+      pt=merge(deltar_pt0,0d0,leg.le.nincoming)
+      if (pt.gt.0d0) rho=(res(a)/hypot(res(a),pt))**2
+      x%phi=start_share(r(a),m(a),passed,res(a),q0,rho,x%open)
+! No proposal at this point: the native term has no W part either.
+      if (x%phi.gt.0d0.and..not.gval.gt.0d0) then
+         x%phi=0d0
+         hard_counts(3)=hard_counts(3)+1
+      endif
+      x%cf=1d0
+      if (f.gt.naux) x%cf=0.5d0*deposit/(volume(f)*gval)
+      if (passed.and.projected(a).ne.0d0) x%psi=local_profile(res(a),q0,
+     $     parton_pdg_uborn(1:2,jb,is),2d0*sqrt(momenta(0,1,is)*momenta(0,2,is)))
+      if (f.gt.naux.and.x%phi.eq.0d0) nunit=nunit-1
+      end associate
+      end subroutine
+
+      subroutine finish_units()
+      use deltar_hard, only: hard_survival
+      if (nunit.gt.unit0) call hard_survival(units(unit0+1:nunit),t,hazard,ends,average_labels)
+      unit0=nunit
+      end subroutine
+
+      subroutine transport()
+! Add the shared hard remainder to the native rows and append one row
+! per real point for the part that belongs to other labels.
+      use deltar_hard, only: hard_transport,cells,ncell,exported,real_weight,hard_change,hard_size,
+     $     hard_split,hard_audit
+      use mint_module, only: hard_norms
+      integer n,c,row0,row1
+      double precision w(3),check,total,checked,scale
+      integer,allocatable :: carrier(:)
+      hard_norms=0d0
+      if (allocated(hard_split)) deallocate(hard_split)
+      allocate(hard_split(3,max_iproc,icontr))
+      hard_split=0d0
+      total=0d0
+      checked=0d0
+      scale=0d0
+      if (allocated(exported)) deallocate(exported,real_weight)
+      allocate(exported(nrow,ncell),real_weight(nrow,ncell),carrier(ncell))
+      exported=0d0
+      real_weight=0d0
+      carrier=0
+      do i=1,icontr
+         if (first_kind(i).eq.0) cycle
+         hard_split(1,1:niproc(i),i)=unwgt(1:niproc(i),i)
+      enddo
+      do n=1,nunit
+         associate(x=>units(n))
+         c=x%cell
+         if (c.eq.0) error stop 'Hard sum: eligible label without histories'
+         call hard_transport(x,w,check)
+         if (x%carrier.eq.0) error stop 'Hard sum: missing real carrier'
+         unwgt(x%flavour,x%carrier)=unwgt(x%flavour,x%carrier)+(w(1)+w(2))
+         exported(x%flavour,c)=exported(x%flavour,c)+w(3)
+         real_weight(x%flavour,c)=x%r
+         carrier(c)=x%carrier
+         hard_split(2:3,x%flavour,x%carrier)=hard_split(2:3,x%flavour,x%carrier)+w(1:2)
+         total=total+sum(w)
+         checked=checked+check
+! The own term cancels in check. If the other histories have almost no
+! share, its rounding is larger than their transport.
+         scale=scale+sum(abs(w))+1d-4*abs(x%cf)*(abs(x%r)+abs(x%m))
+         end associate
+      enddo
+      if (.not.ieee_is_finite(total).or.abs(total-checked).gt.1d-9*max(scale,tiny(1d0)))
+     $    error stop 'Hard sum: transport identity'
+      row0=icontr
+      do c=1,ncell
+         if (carrier(c).eq.0) cycle
+         if (all(exported(:,c).eq.0d0)) cycle
+         call append_event_row(carrier(c))
+         unwgt(1:niproc(icontr),icontr)=exported(1:niproc(icontr),c)
+      enddo
+      row1=icontr
+      if (row1.gt.row0) then
+         call extend(row1)
+         i=row0
+         do c=1,ncell
+            if (carrier(c).eq.0) cycle
+            if (all(exported(:,c).eq.0d0)) cycle
+            i=i+1
+            first_term(i)=1
+            first_cell(i)=c
+            first_kind(i)=first_kind(carrier(c))
+            first_scale(i)=first_scale(carrier(c))
+         enddo
+      endif
+      do i=1,icontr
+         wgts(1,i)=sum(unwgt(1:niproc(i),i))
+      enddo
+      hard_change=total
+      hard_size=scale
+      norm=max(norm,scale,sum(abs(wgts(1,1:icontr))))
+      if (abs(sum(wgts(1,1:icontr))-reference-moved-total).gt.1d-9*norm)
+     $    error stop 'Hard sum: lost transported weight'
+      if (deltar_outer_ptj.gt.0d0) return
+      do i=1,icontr
+         if (first_kind(i).eq.0) cycle
+         do j=1,niproc(i)
+            call hard_audit(first_term(i),j,i,first_kind(i),1,unwgt(j,i))
+         enddo
+      enddo
+      end subroutine
+
+      subroutine extend(n)
+      integer,intent(in) :: n
+      double precision,allocatable :: s(:)
+      integer,allocatable :: a1(:),a2(:),a3(:)
+      integer m0
+      m0=size(first_scale)
+      allocate(s(n),a1(n),a2(n),a3(n))
+      s=0d0
+      a1=0
+      a2=0
+      a3=0
+      s(:m0)=first_scale
+      a1(:m0)=first_kind
+      a2(:m0)=first_term
+      a3(:m0)=first_cell
+      call move_alloc(s,first_scale)
+      call move_alloc(a1,first_kind)
+      call move_alloc(a2,first_term)
+      call move_alloc(a3,first_cell)
+      end subroutine
+
       end subroutine
 
       subroutine outer_partition(empty_carrier,etoi)
       use mint_module, only: outer_norms,fx_passive
       use weight_lines, only: icontr,niproc,unwgt,wgts,parton_pdg,momenta,y_bst,itype,
-     $     ifold_cnt,first_aux,outer_class,parton_pdg_uborn,nFKS
+     $     ifold_cnt,first_kind,first_term,outer_class,parton_pdg_uborn,nFKS
+      use deltar_hard, only: hard_audit
       implicit none
       include 'nexternal.inc'
       include 'run.inc'
@@ -967,11 +1345,15 @@
       integer,intent(in) :: empty_carrier,etoi(:,:)
       integer i,j,jb,cl,slot,band,kind
       logical prev(nexternal),passed,keep
-      double precision w,check(6)
+      double precision w,check(6),final(6)
       if (allocated(outer_class)) deallocate(outer_class)
       allocate(outer_class(maxval(niproc(1:icontr)),icontr))
       outer_class=0
       outer_norms=0d0
+      final=first_norms(1:6)
+! The transported term belongs to the measured rows, not to the audit
+! of the native first emission.
+      if (hard_active) final(3:6)=0d0
       do i=1,icontr
          prev=.false.
          do j=1,niproc(i)
@@ -1001,7 +1383,11 @@
                endif
                cl=merge(1,2,passed)
 ! Slots are empty, W pass, F pass, W fail, F fail.
-               slot=2*cl+merge(0,1,ifold_cnt(i).gt.first_aux)
+               slot=2*cl+first_kind(i)-1
+               if (hard_active) then
+                  call hard_audit(first_term(i),j,i,first_kind(i),cl,w)
+                  final(2*first_kind(i)+1:2*first_kind(i)+2)=final(2*first_kind(i)+1:2*first_kind(i)+2)+[w,abs(w)]
+               endif
             endif
             outer_class(j,i)=cl
 ! For annotated FxFx draws distinguish failing S0 even in sample 0.
@@ -1012,7 +1398,7 @@
                   kind=1
                else
                   band=fx_real(nFKS(i),ifold_cnt(i))
-                  kind=merge(2,3,ifold_cnt(i).gt.first_aux)
+                  kind=1+first_kind(i)
                endif
                fx_passive(:,kind,band)=fx_passive(:,kind,band)+[w,abs(w)]
             endif
@@ -1028,7 +1414,7 @@
       enddo
 ! Check the two measures separately before the event selection.
       check=[outer_norms(:,1),outer_norms(:,2)+outer_norms(:,4),outer_norms(:,3)+outer_norms(:,5)]
-      if (.not.all(ieee_is_finite(check)).or.maxval(abs(first_norms(1:6)-check)).gt.
+      if (.not.all(ieee_is_finite(check)).or.maxval(abs(final-check)).gt.
      $    1d-10*max(sum(outer_norms(2,:)),tiny(1d0))) error stop 'DeltaR outer partition lost weight'
       contains
       subroutine measure(p,ids,extra)
