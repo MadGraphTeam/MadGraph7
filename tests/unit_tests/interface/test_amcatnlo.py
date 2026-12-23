@@ -443,11 +443,16 @@ class TestRealBackendCheck(unittest.TestCase):
                 '--me_exporter=mg7', self.check, 'simd_128', exe, False)
 
     def test_nocompile_needs_the_compiled_backend(self):
-        Path(self.p_dir, 'nlo_real_offload.mk').write_text('')
+        # an --me_exporter=mg7 output is known by its real manifest
+        Path(self.p_dir, 'nlo_real_manifest.json').write_text(
+            '{"real_matrix_elements": []}')
         Path(self.p_dir, 'nlo_real_backend.inc').write_text(
             'character(*), parameter :: default_backend="scalar"\n')
         for exe in ('madevent_mintFO', 'madevent_mintMC'):
             with self.subTest(exe=exe):
+                self.assertRaisesRegex(amcatnlo_run.aMCatNLOError,
+                    'no Fortran real matrix elements', self.check, 'fortran',
+                    exe, False)
                 # nothing compiled yet, or compiling anyway: no constraint
                 self.check('simd_128', exe, True)
                 Path(self.p_dir, exe).write_text('')

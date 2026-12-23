@@ -13,6 +13,10 @@
 #include "CPPProcess.h" // needed to construct/initProc the process object (umami_initialize)
 #include "SigmaKin.h" // sigmaKin_getGoodHel/setGoodHel
 #include "UmamiInstance.h"
+#if __has_include( "NloBornData.h" ) and !defined MADMATRIX_DOUBLEDOUBLE
+#include "NloBorn.h" // the library of an NLO Born: its colour links, spin correlations and helicities
+#define MADMATRIX_NLO_BORN 1
+#endif
 #include "MemoryAccessMomenta.h"
 #include "MemoryBuffers.h"
 #include "rambo.h" // the RAMBO points of choose_good_helicities
@@ -344,6 +348,13 @@ namespace
       keep_all_helicities( instance );
       return true;
     }
+#ifdef MADMATRIX_RUNNING_PROCESS
+    // A helicity that vanishes with the running parameters at their param card
+    // values need not at the extra scale of an event (a coefficient that is zero
+    // at the card scale is not at another one): the first events, which bring
+    // their extra scale, choose
+    return false;
+#endif
     std::vector<double> momenta;
     std::vector<unsigned int> flavor_indices;
     std::size_t count = 0;
@@ -362,7 +373,8 @@ namespace
     const void* inputs[] = { momenta.data(), flavor_indices.data() };
     const UmamiOutputKey output_keys[] = { UMAMI_OUT_MATRIX_ELEMENT };
     void* outputs[] = { matrix_elements.data() };
-    umami_matrix_element( instance, count, count, 0, 2, input_keys, inputs, 1, output_keys, outputs );
+    if( umami_matrix_element( instance, count, count, 0, 2, input_keys, inputs, 1, output_keys, outputs ) != UMAMI_SUCCESS )
+      return false;
     instance->learned = nlearn;
     return true;
   }
@@ -424,7 +436,11 @@ extern "C"
         *static_cast<int*>( result ) = ProcessData::ncomb;
         break;
       case UMAMI_META_COLOR_COUNT:
+#ifdef MADMATRIX_NLO_BORN
+        return nloBornMeta( meta_key, result );
+#else
         return UMAMI_ERROR_UNSUPPORTED_META;
+#endif
       case UMAMI_META_MASSES:
       {
         if( g_externalMasses.size() != (size_t)ProcessData::npar ) return UMAMI_ERROR_UNINITIALIZED_META;
@@ -446,7 +462,12 @@ extern "C"
         *static_cast<int*>( result ) = ProcessData::nsqampso;
         break;
       default:
+#ifdef MADMATRIX_NLO_BORN
+        if( orderMetadata( meta_key, result ) == UMAMI_SUCCESS ) return UMAMI_SUCCESS;
+        return nloBornMeta( meta_key, result );
+#else
         return orderMetadata( meta_key, result );
+#endif
     }
     return UMAMI_SUCCESS;
   }
@@ -460,6 +481,9 @@ extern "C"
                         UMAMI_IN_HELICITY_INDEX, UMAMI_IN_DIAGRAM_INDEX, UMAMI_IN_G_STRONG } )
         keys[key] = true;
       keys[UMAMI_IN_G_EW] = UmamiOrders::ewResolved;
+#ifdef MADMATRIX_RUNNING_PROCESS
+      keys[UMAMI_IN_G_STRONG_EXTRA_SCALE] = true;
+#endif
       return keys;
     }();
     *supported = data.data();
@@ -469,6 +493,8 @@ extern "C"
 
   UmamiStatus umami_required_inputs( bool const** required, int* count )
   {
+    // UMAMI_IN_G_STRONG_EXTRA_SCALE too is optional: without it, the parameters
+    // that running.py evolves keep their param card values
     static const bool data[UMAMI_INPUT_KEY_COUNT] = { true }; // MOMENTA only
     *required = data;
     *count = UMAMI_INPUT_KEY_COUNT;
@@ -483,6 +509,11 @@ extern "C"
                         UMAMI_OUT_COLOR_INDEX, UMAMI_OUT_HELICITY_INDEX, UMAMI_OUT_DIAGRAM_INDEX } )
         keys[key] = true;
       keys[UMAMI_OUT_SQUARED_ORDERS] = true;
+#ifdef MADMATRIX_NLO_BORN
+      for( auto key : { UMAMI_OUT_HELICITY_MATRIX_ELEMENTS, UMAMI_OUT_COLOR_LINKED, UMAMI_OUT_SPIN_CORRELATED,
+                        UMAMI_OUT_COLOR_FLOW_WEIGHTS, UMAMI_OUT_COLOR_AMPLITUDES } )
+        keys[key] = true;
+#endif
       return keys;
     }();
     *supported = data.data();
@@ -514,6 +545,12 @@ extern "C"
     double parameter_imag )
   {
     UmamiInstance* instance = static_cast<UmamiInstance*>( handle );
+#ifdef MADMATRIX_RUNNING_PROCESS
+    // The constants of the evolution to the extra scale (RunningConstants)
+    const int running_index = RunningConstants::index( name );
+    if( running_index >= 0 )
+      return instance->running.set( running_index, parameter_real ) ? UMAMI_SUCCESS : UMAMI_ERROR;
+#endif
     // The run card bw_cutoff (the $-excluded propagator window). Per instance, like
     // the model parameters read by umami_initialize.
     if( std::string( name ) == "bwcutoff" )
@@ -554,6 +591,17 @@ extern "C"
     double* parameter_real,
     double* parameter_imag )
   {
+#ifdef MADMATRIX_RUNNING_PROCESS
+    const RunningConstants& running = static_cast<UmamiInstance*>( handle )->running;
+    const int running_index = RunningConstants::index( name );
+    if( running_index >= 0 )
+    {
+      if( !running.given[running_index] ) return UMAMI_ERROR;
+      *parameter_real = running.value[running_index];
+      if( parameter_imag ) *parameter_imag = 0.;
+      return UMAMI_SUCCESS;
+    }
+#endif
     if( !static_cast<UmamiInstance*>( handle )->process.modelParameters().getParameterByName( name, parameter_real, parameter_imag ) )
       return UMAMI_ERROR_UNKNOWN_PARAMETER;
     return UMAMI_SUCCESS;
@@ -598,6 +646,9 @@ extern "C"
     const double* alpha_s_in = nullptr;
     const double* g_strong_in = nullptr;
     const double* g_ew_in = nullptr;
+#ifdef MADMATRIX_RUNNING_PROCESS
+    const double* g_extra_in = nullptr;
+#endif
     const unsigned int* flavor_indices_in = nullptr;
     const double* random_color_in = nullptr;
     const double* random_helicity_in = nullptr;
@@ -623,6 +674,11 @@ extern "C"
         case UMAMI_IN_G_STRONG:
           g_strong_in = static_cast<const double*>( input );
           break;
+#ifdef MADMATRIX_RUNNING_PROCESS
+        case UMAMI_IN_G_STRONG_EXTRA_SCALE:
+          g_extra_in = static_cast<const double*>( input );
+          break;
+#endif
         case UMAMI_IN_FLAVOR_INDEX:
           flavor_indices_in = static_cast<const unsigned int*>( input );
           break;
@@ -646,6 +702,13 @@ extern "C"
       }
     }
     if( !momenta_in ) return UMAMI_ERROR_MISSING_INPUT;
+#ifdef MADMATRIX_RUNNING_PROCESS
+    // The couplings use parameters that running.py evolves: to the extra scale of
+    // each event when it is given, which needs the constants of the evolution;
+    // otherwise they keep their param card values (the values at the scale of
+    // their blocks), as the Fortran does where nothing sets the extra scale
+    if( g_extra_in && !static_cast<UmamiInstance*>( handle )->running.ready() ) return UMAMI_ERROR;
+#endif
     if( alpha_s_in && g_strong_in ) return UMAMI_ERROR;
     if( diagram_in )
     {
@@ -678,6 +741,9 @@ extern "C"
     int* diagram_out = nullptr;
     int* color_out = nullptr;
     int* helicity_out = nullptr;
+#ifdef MADMATRIX_NLO_BORN
+    NloBornOutputs born_out;
+#endif
     for( std::size_t i = 0; i < output_count; ++i )
     {
       void* output = outputs[i];
@@ -701,10 +767,43 @@ extern "C"
         case UMAMI_OUT_DIAGRAM_INDEX:
           diagram_out = static_cast<int*>( output );
           break;
+#ifdef MADMATRIX_NLO_BORN
+        case UMAMI_OUT_HELICITY_MATRIX_ELEMENTS:
+          born_out.helicities = static_cast<double*>( output );
+          break;
+        case UMAMI_OUT_COLOR_LINKED:
+          born_out.links = static_cast<double*>( output );
+          break;
+        case UMAMI_OUT_SPIN_CORRELATED:
+          born_out.spin = static_cast<double*>( output );
+          break;
+        case UMAMI_OUT_COLOR_FLOW_WEIGHTS:
+          born_out.flows = static_cast<double*>( output );
+          break;
+        case UMAMI_OUT_COLOR_AMPLITUDES:
+          born_out.amplitudes = static_cast<double*>( output );
+          break;
+#endif
         default:
           return UMAMI_ERROR_UNSUPPORTED_OUTPUT;
       }
     }
+#ifdef MADMATRIX_NLO_BORN
+    // A call for an NLO Born output (NloBorn.h) gets every output from NloBorn.cc:
+    // sums over the helicities, colours and diagrams, none of them chosen or given.
+    const bool born_outputs = born_out.born();
+    if( born_outputs )
+    {
+      if( helicity_in || diagram_in || random_color_in || random_helicity_in || random_diagram_in )
+        return UMAMI_ERROR_UNSUPPORTED_INPUT;
+      if( color_out || helicity_out || diagram_out ) return UMAMI_ERROR_UNSUPPORTED_OUTPUT;
+      born_out.matrix_element = m2_out;
+      born_out.squared_orders = squared_orders_out;
+      born_out.diagram_amp2 = amp2_out;
+    }
+#else
+    constexpr bool born_outputs = false;
+#endif
 
     const double reference_ew = g_ew_in && UmamiOrders::hasQED ? static_cast<UmamiInstance*>( handle )->process.modelParameters().ewReference() : 1.;
     if( g_ew_in && !( reference_ew > 0. ) ) return UMAMI_ERROR_UNSUPPORTED_INPUT;
@@ -712,16 +811,16 @@ extern "C"
     // The component API rejects invalid rows. Ordinary matrix-element calls
     // keep the kernel's per-event sentinel for IDs outside the crossing table.
 #ifdef MADMATRIX_DUAL
-    if( ( squared_orders_out || orders_derivative_out ) && flavor_indices_in )
+    if( ( squared_orders_out || orders_derivative_out || born_outputs ) && flavor_indices_in )
 #else
-    if( squared_orders_out && flavor_indices_in )
+    if( ( squared_orders_out || born_outputs ) && flavor_indices_in )
 #endif
       for( std::size_t event = 0; event < count; ++event )
         if( flavor_indices_in[event + offset] >= ProcessTables::ncross * ProcessData::nmaxflavor ) return UMAMI_ERROR;
     // Components retain their physical helicity sum; the separate signed
     // interference-helicity estimator has no all-component output contract.
     // A change of relative order weights also changes sampling probabilities.
-    if( g_ew_in && ProcessData::nampso > 1 &&
+    if( !born_outputs && g_ew_in && ProcessData::nampso > 1 &&
         ( amp2_out || diagram_out || color_out || ( helicity_out && !helicity_in ) ) )
       return UMAMI_ERROR_UNSUPPORTED_OUTPUT;
     if( ( squared_orders_out || g_ew_in ) && ProcessData::nampso > 1 && random_helicity_in &&
@@ -730,6 +829,8 @@ extern "C"
 #ifdef MADMATRIX_DUAL
     if( derivative_out || orders_derivative_out )
     {
+      // NloBorn.cc returns the values of its outputs only
+      if( born_outputs ) return UMAMI_ERROR_UNSUPPORTED_OUTPUT;
       UmamiInstance* seeded = static_cast<UmamiInstance*>( handle );
       if( !derivative_defined( seeded ) ) return UMAMI_ERROR;
       // UMAMI_IN_G_EW replaces the electric coupling of the card by the caller's, whose
@@ -812,9 +913,9 @@ extern "C"
     HostBufferBase<fptype, false> diagram_random( rounded_count );
     HostBufferBase<fptype, false> matrix_elements( rounded_count );
 #ifdef MADMATRIX_DUAL
-    const bool capture_squared_orders = ( squared_orders_out || orders_derivative_out || g_ew_in ) && ProcessData::nampso > 1;
+    const bool capture_squared_orders = !born_outputs && ( squared_orders_out || orders_derivative_out || g_ew_in ) && ProcessData::nampso > 1;
 #else
-    const bool capture_squared_orders = ( squared_orders_out || g_ew_in ) && ProcessData::nampso > 1;
+    const bool capture_squared_orders = !born_outputs && ( squared_orders_out || g_ew_in ) && ProcessData::nampso > 1;
 #endif
     HostBufferBase<fptype, false> squared_orders(
       capture_squared_orders ? rounded_count * ProcessData::nsqampso : 0 );
@@ -859,11 +960,19 @@ extern "C"
     }
     UmamiInstance* instance = static_cast<UmamiInstance*>( handle );
     ProcessParameters& params = instance->process.parameters();
+#ifdef MADMATRIX_RUNNING_PROCESS
+    HostBufferBase<fptype, false> running( g_extra_in ? rounded_count * madmatrix::Parameters_dependentCouplings::nrunning : 0 );
+    if( g_extra_in && !evolveRunning( instance->running, instance->process.modelParameters(), &g_extra_in[offset], source.data(), rounded_count, running.data() ) )
+      return UMAMI_ERROR;
+    computeDependentCouplings( params, g_s.data(), couplings.data(), rounded_count, g_extra_in ? running.data() : nullptr );
+#else
     computeDependentCouplings( params, g_s.data(), couplings.data(), rounded_count );
+#endif
 
     // A selected total can vanish while individual orders remain nonzero.
-    // Component requests (including EW reweighting) need the complete sum.
-    if( capture_squared_orders && count > 0 )
+    // Component requests (including EW reweighting) and the NLO Born outputs,
+    // which hold every order, need the complete sum.
+    if( ( capture_squared_orders || ( born_outputs && ProcessData::nampso > 1 ) ) && count > 0 )
     {
       // A recycling table can have omitted amplitudes at helicities that
       // vanished in its selected total. Component evaluations already use the
@@ -894,6 +1003,16 @@ extern "C"
       }
     }
 
+#ifdef MADMATRIX_NLO_BORN
+    if( born_outputs )
+    {
+      nloBornEvaluate( params, momenta.data(), couplings.data(), flavor_indices.data(),
+                       numerators.data(), denominators.data(), rounded_count,
+                       sort_flavors ? permutation.data() : nullptr, count, stride, offset,
+                       g_ew_in, reference_ew, born_out );
+      return UMAMI_SUCCESS;
+    }
+#endif
     if( capture_squared_orders )
       std::fill( squared_orders.data(), squared_orders.data() + rounded_count * ProcessData::nsqampso, fptype( 0 ) );
 

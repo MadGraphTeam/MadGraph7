@@ -16,6 +16,9 @@
 
 #include "CPPProcess.h" // ProcessData.h, Parameters.h, HelAmps_<model>.h transitively
 #include "ProcessTables.h"
+#if __has_include( "RunningBlocks.h" )
+#include "RunningBlocks.h" // defines MADMATRIX_RUNNING_PROCESS
+#endif
 #include "CrossingBlend.h" // xblend, for the crossed externals
 
 #include "MemoryAccessAmplitudes.h"
@@ -494,7 +497,7 @@ namespace madmatrix
   //--------------------------------------------------------------------------
 
   __global__ void
-  computeDependentCouplings( const ProcessParameters& params, const fptype* allgs, fptype* allcouplings, const int nevt )
+  computeDependentCouplings( const ProcessParameters& params, const fptype* allgs, fptype* allcouplings, const int nevt, [[maybe_unused]] const fptype* allrunning )
   {
     using G_ACCESS = HostAccessGs;
     using C_ACCESS = HostAccessCouplings;
@@ -503,7 +506,12 @@ namespace madmatrix
       const int ievt0 = ipagV * neppV;
       const fptype* gs = MemoryAccessGs::ieventAccessRecordConst( allgs, ievt0 );
       fptype* couplings = MemoryAccessCouplings::ieventAccessRecord( allcouplings, ievt0 );
+#ifdef MADMATRIX_RUNNING_PROCESS
+      const fptype* running = allrunning ? allrunning + ievt0 * Parameters_dependentCouplings::nrunning : nullptr;
+      G2COUP<G_ACCESS, C_ACCESS>( gs, couplings, params.bsmIndepParam, running );
+#else
       G2COUP<G_ACCESS, C_ACCESS>( gs, couplings, params.bsmIndepParam );
+#endif
     }
   }
 

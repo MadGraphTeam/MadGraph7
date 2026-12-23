@@ -103,29 +103,31 @@ class TestSingleLanePreparation(unittest.TestCase):
       end
 ''')
 
-    def test_emitted_backend_query_ignores_bridge_initialization_and_fallback(self):
+    def test_emitted_backend_query(self):
+        """The single-lane preparation is for the Fortran reals: those of a
+        --me_exporter=fortran output, or of the fortran backend, which an mg7
+        output refuses at launch and whose bridge stops."""
         compiler = shutil.which('gfortran')
         if compiler is None:
             self.skipTest('gfortran is required for the emitted-query probe')
         manifest = dict(real_matrix_elements=[dict(id=1,
-            library_process_id='PMM_B1_R1', local_squared_orders=[[2]],
-            backend_capabilities=dict(cuda=True, hip=True))],
+            library_process_id='PMM_B1_R1', local_squared_orders=[[2]], diagram_count=1,
+            running=None, backend_capabilities=dict(cuda=True, hip=True))],
             fks_rows=[dict(fks_row=1, real_me_id=1, local_to_global=[1])])
         with tempfile.TemporaryDirectory(prefix='mg7_backend_query_') as tmp:
-            chooser_path = os.path.join(tmp, 'real_me_chooser.f')
-            with file_writers.FortranWriter(chooser_path) as chooser, \
+            # a Fortran output answers in its own chooser
+            fortran = os.path.join(tmp, 'fortran_chooser.f')
+            with file_writers.FortranWriter(fortran) as chooser, \
                     file_writers.FortranWriter(os.path.join(tmp, 'lum.f')) as lum:
                 export_fks.ProcessExporterFortranFKS.write_real_wrappers(
-                    None, chooser, lum, SimpleNamespace(real_processes=[]), None, None)
-            with open(chooser_path) as stream:
-                self.assertIn('MG7_NLO_REAL_IS_FORTRAN', stream.read())
+                    object.__new__(export_fks.ProcessExporterFortranFKS), chooser, lum,
+                    SimpleNamespace(real_processes=[]), None, None)
+            with open(fortran) as stream:
+                self.assertIn('MG7_NLO_REAL_IS_FORTRAN=.TRUE.', stream.read())
             exporter = object.__new__(madmatrix_output.ProcessExporterMadMatrixNLOReal)
             exporter._write_fortran_routing(manifest, tmp)
-            with open(chooser_path) as stream:
-                chooser = stream.read()
-            default = re.search(r'(?is)(logical function '
-                r'mg7_nlo_real_is_fortran_default\(\).*?\n\s*end\s*\n)', chooser)
-            self.assertIsNotNone(default)
+            with open(os.path.join(tmp, 'real_me_chooser.f')) as stream:
+                self.assertNotIn('IS_FORTRAN', stream.read().upper())
             with open(os.path.join(tmp, 'nlo_real_offload.f90')) as stream:
                 routing = stream.read()
             query = re.search(r'(?is)(logical function mg7_nlo_real_is_fortran'
@@ -134,21 +136,16 @@ class TestSingleLanePreparation(unittest.TestCase):
             program = '''module mg7_nlo_real_offload_state
 implicit none
 character(len=16) :: default_backend
-logical :: bridge_available,initialization_attempted
 end module
 program probe
 use mg7_nlo_real_offload_state
 implicit none
 logical, external :: mg7_nlo_real_is_fortran
-logical, external :: mg7_nlo_real_is_fortran_default
 '''
             for backend in ('fortran', 'scalar', 'avx2', 'cuda', 'hip'):
-                for attempted, available in ((False, False), (True, False), (True, True)):
-                    program += "default_backend='%s'\n" % backend
-                    program += 'initialization_attempted=.%s.\n' % str(attempted).lower()
-                    program += 'bridge_available=.%s.\n' % str(available).lower()
-                    program += 'print *, mg7_nlo_real_is_fortran(),mg7_nlo_real_is_fortran_default()\n'
-            program += 'end program\n' + query.group(1) + '\n' + default.group(1)
+                program += "default_backend='%s'\n" % backend
+                program += 'print *, mg7_nlo_real_is_fortran()\n'
+            program += 'end program\n' + query.group(1) + '\n'
             path = os.path.join(tmp, 'query.f90')
             binary = os.path.join(tmp, 'query')
             with open(path, 'w') as stream:
@@ -158,7 +155,7 @@ logical, external :: mg7_nlo_real_is_fortran_default
                 stderr=subprocess.STDOUT, text=True)
             self.assertEqual(compiled.returncode, 0, compiled.stdout)
             rows = [line.split() for line in subprocess.check_output([binary], text=True).splitlines()]
-        self.assertEqual(rows, [['T', 'T']]*3 + [['F', 'T']]*12)
+        self.assertEqual(rows, [['T']] + [['F']]*4)
 
     def test_cache_preparation_separates_born_and_selected_sector(self):
         compiler = shutil.which('gfortran')

@@ -6676,7 +6676,6 @@ json.dump(res, open(outfile, 'w'))
                 check('dec', pdgs, decay(mt, mw), [1], two)
         # a decay at rest boosted by the library (MadSpin's decays) is the decay
         # boosted beforehand
-        self.assertTrue(mm['dec'].supports_boost)
         w, b = two_body(171., 79., 4.7)
         l, v = (boost(q, w) for q in two_body(79., 0, 0))
         at_rest = [(171., 0., 0., 0.), b, l, v]

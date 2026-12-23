@@ -18,10 +18,12 @@ parallel compilations raced on the same objects and the link failed with
 'HelRecyclingScratch.o: file not recognized'.
 """
 
+import glob
 import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -34,6 +36,7 @@ def real(process_id, cuda):
             'process_fingerprint': 'fixture',
             'local_squared_orders': [[4, 2]],
             'local_flavours': [[1, -1, 21, 21]],
+            'running': None,
             'backend_capabilities': {'cuda': cuda}}
 
 
@@ -101,10 +104,88 @@ class TestNLORealCommonlibOnce(unittest.TestCase):
         # The flag set on the P* make reaches every process directory.
         built = subprocess.run(
             make + ['MADMATRIX_COMMONLIB_EXTERNAL=1', 'CXX=g++',
-                    '.nlo_real_avx512y_d_cpp.stamp'],
+                    '.nlo_real_avx512y_bornavx512y_d_cpp.stamp'],
             cwd=directory, capture_output=True, text=True)
         self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
         self.assertEqual(self.make_log()[1:], ['lib avx512y 1', 'lib avx512y 1'])
+
+    def born_directory(self):
+        """P0_c: a GPU-capable real and its Born library PMM_B3_B, whose
+        builds are logged with their directory."""
+        exporter = object.__new__(madmatrix_output.ProcessExporterMadMatrixNLOReal)
+        manifest = {'library_model': 'fixture_plus_model', 'nexternal': 4,
+                    'split_order_names': ['QCD', 'QED'],
+                    'real_matrix_elements': [real('PMM_B3_R1', True)]}
+        directory = os.path.join(self.subprocesses, 'P0_c')
+        os.makedirs(directory)
+        exporter._write_bridge_config(manifest, directory, ['PMM_B3_B'])
+        exporter._write_nlo_build_fragment(manifest, directory, ['PMM_B3_B'])
+        for process_id in ('PMM_B3_R1', 'PMM_B3_B'):
+            process = os.path.join(self.subprocesses, process_id)
+            os.makedirs(process)
+            with open(os.path.join(process, 'makefile'), 'w') as stream:
+                stream.write(PROCESS_MAKEFILE.replace(
+                    '"lib $(BACKEND)', '"lib $(notdir $(CURDIR)) $(BACKEND)'))
+        return directory
+
+    def test_gpu_reals_build_cpu_born_libraries(self):
+        """With a GPU backend the reals are built for it and the Born
+        libraries for the CPU backend of NLO_BORN_RUNTIME_BACKEND (auto
+        without it); with a CPU backend both take it."""
+        directory = self.born_directory()
+        self.assertEqual(amcatnlo_run_interface.nlo_born_dirs(
+            self.subprocesses, 'P0_c'), ['PMM_B3_B'])
+        self.assertEqual(amcatnlo_run_interface.nlo_born_dirs(
+            self.subprocesses, 'P0_a'), [])
+        self.assertEqual(amcatnlo_run_interface.resolve_nlo_born_backend(
+            self.subprocesses, ['P0_c'], 'avx2'), 'avx2')
+        make = ['make', '--no-print-directory', '-f', 'nlo_real_offload.mk',
+                'CXX=g++', 'MADMATRIX_COMMONLIB_EXTERNAL=1']
+        for options, stamp, expected in (
+                (['NLO_REAL_RUNTIME_BACKEND=cuda',
+                  'NLO_BORN_RUNTIME_BACKEND=avx2'], 'cuda_bornavx2',
+                 ['commonlib PMM_B3_R1 cuda d', 'commonlib PMM_B3_B avx2 d',
+                  'lib PMM_B3_R1 cuda 1', 'lib PMM_B3_B avx2 1']),
+                (['NLO_REAL_RUNTIME_BACKEND=hip'], 'hip_bornhip',
+                 ['commonlib PMM_B3_R1 hip d', 'commonlib PMM_B3_B auto d',
+                  'lib PMM_B3_R1 hip 1', 'lib PMM_B3_B auto 1']),
+                (['NLO_REAL_RUNTIME_BACKEND=avx512y'], 'avx512y_bornavx512y',
+                 ['commonlib PMM_B3_R1 avx512y d',
+                  'commonlib PMM_B3_B avx512y d',
+                  'lib PMM_B3_R1 avx512y 1', 'lib PMM_B3_B avx512y 1'])):
+            log = os.path.join(self.subprocesses, 'make.log')
+            if os.path.exists(log):
+                os.remove(log)
+            for target in ('nlo_real_commonlib',
+                           '.nlo_real_%s_d_cpp.stamp' % stamp):
+                built = subprocess.run(make + options + [target], cwd=directory,
+                                       capture_output=True, text=True)
+                self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            self.assertEqual(self.make_log(), expected)
+
+    def test_born_backend_change_rebuilds_born_libraries(self):
+        """With GPU reals, a new CPU backend of the Born libraries rebuilds
+        them, and so does going back to the first one (A -> B -> A: its
+        stamp still exists, nlo_real_build_identity.h changed)."""
+        directory = self.born_directory()
+        make = ['make', '--no-print-directory', '-f', 'nlo_real_offload.mk',
+                'CXX=g++', 'MADMATRIX_COMMONLIB_EXTERNAL=1',
+                'NLO_REAL_RUNTIME_BACKEND=cuda']
+        log = os.path.join(self.subprocesses, 'make.log')
+        for born in ('avx2', 'avx512y', 'avx2'):
+            if os.path.exists(log):
+                os.remove(log)
+            # Runs are minutes apart; here make 3.81 (macOS, whole-second
+            # mtimes) could see the rewritten identity header as old as a
+            # stamp of the same second
+            for stamp in glob.glob(os.path.join(directory, '.nlo_real_*.stamp')):
+                os.utime(stamp, (time.time() - 10, time.time() - 10))
+            built = subprocess.run(
+                make + ['NLO_BORN_RUNTIME_BACKEND=' + born,
+                        '.nlo_real_cuda_born%s_d_cpp.stamp' % born],
+                cwd=directory, capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            self.assertIn('lib PMM_B3_B %s 1' % born, self.make_log())
 
     def test_parallel_directory_builds_leave_commonlib_to_the_interface(self):
         me_dir = self.root

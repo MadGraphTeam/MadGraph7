@@ -15,6 +15,9 @@ module mc_born_types
   ! Lanes of the caller's native MC cohort. Each provider keeps an LRU of
   ! Born points per lane, up to born_cache_bytes of entries per provider.
   integer, save :: born_cache_lanes=1
+  ! Record mode of the fixed-order prefetch (mc_born_madmatrix): a provider
+  ! records the request of its MadMatrix library and answers nothing
+  logical, save :: born_recording=.false.
   integer(8), parameter :: born_cache_bytes=67108864_8
   ! A configured fixed snapshot is immutable; configure again after editing.
   type BornModelConfiguration
@@ -178,5 +181,52 @@ contains
     if (allocated(result%extra)) result%extra=(0d0,0d0)
     if (allocated(result%ewsudakov)) result%ewsudakov=(0d0,0d0)
     if (allocated(result%ewsudakov_lo2)) result%ewsudakov_lo2=(0d0,0d0)
+  end subroutine
+
+  ! The result of a request recorded by the fixed-order prefetch: nothing is
+  ! evaluated, but every array that the Born and linked-Born callers (sborn,
+  ! sborn_sf) copy has its shape and is zero; they evaluate the Born again
+  ! before using it
+  subroutine born_recorded_result(result,nsplit,norders,ndiagrams,ncolor,nampso)
+    type(BornResult),intent(inout) :: result
+    integer,intent(in) :: nsplit,norders,ndiagrams,ncolor,nampso
+    call born_reset_result(result)
+    if (allocated(result%amplitudes)) then
+      if (size(result%amplitudes).ne.nsplit) deallocate(result%amplitudes)
+    endif
+    if (.not.allocated(result%amplitudes)) allocate(result%amplitudes(nsplit))
+    if (allocated(result%soft)) then
+      if (size(result%soft).ne.nsplit) deallocate(result%soft)
+    endif
+    if (.not.allocated(result%soft)) allocate(result%soft(nsplit))
+    if (allocated(result%diagrams)) then
+      if (size(result%diagrams).ne.ndiagrams) deallocate(result%diagrams)
+    endif
+    if (.not.allocated(result%diagrams)) allocate(result%diagrams(ndiagrams))
+    if (allocated(result%flows)) then
+      if (size(result%flows).ne.ncolor) deallocate(result%flows)
+    endif
+    if (.not.allocated(result%flows)) allocate(result%flows(ncolor))
+    if (allocated(result%flow_orders)) then
+      if (any(shape(result%flow_orders).ne.[ncolor,nampso])) deallocate(result%flow_orders)
+    endif
+    if (.not.allocated(result%flow_orders)) allocate(result%flow_orders(ncolor,nampso))
+    if (allocated(result%counterterms)) then
+      if (any(shape(result%counterterms).ne.[2,norders])) deallocate(result%counterterms)
+    endif
+    if (.not.allocated(result%counterterms)) allocate(result%counterterms(2,norders))
+    if (allocated(result%split_counterterms)) then
+      if (any(shape(result%split_counterterms).ne.[nsplit,2,norders])) &
+        deallocate(result%split_counterterms)
+    endif
+    if (.not.allocated(result%split_counterterms)) &
+      allocate(result%split_counterterms(nsplit,2,norders))
+    result%amplitudes=0d0
+    result%soft=0d0
+    result%diagrams=0d0
+    result%flows=0d0
+    result%flow_orders=0d0
+    result%counterterms=(0d0,0d0)
+    result%split_counterterms=(0d0,0d0)
   end subroutine
 end module

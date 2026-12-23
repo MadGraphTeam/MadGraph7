@@ -12,11 +12,15 @@ from fractions import Fraction
 import inspect
 import itertools
 import json
+import shutil
+import logging
 import os
 from pathlib import Path
 import re
 
 from madgraph import MadGraph5Error
+
+logger = logging.getLogger('madgraph.born_support')
 from madgraph.core import helas_objects
 from madgraph.fks import fks_common
 
@@ -85,6 +89,38 @@ def prepare(exporter, records):
     exporter.born_support_registry = registry
 
 
+def pack_colour_matrix(entry, ncolor):
+    """The symmetric colour matrix entry(i, j) (a number or a Fraction) packed
+    as the CF of born.f: [[numerator, denominator]] over the colour pairs
+    i <= j, j fastest, each off-diagonal entry doubled (it stands for (i, j)
+    and (j, i))."""
+    packed = []
+    for i in range(ncolor):
+        for j in range(i, ncolor):
+            value = Fraction(entry(i, j)) * (1 if i == j else 2)
+            packed.append([value.numerator, value.denominator])
+    return packed
+
+
+def colour_link_matrices(me):
+    """The packed matrix of every colour link of the FKS matrix element me
+    (me.color_links, in that order), or None if one of them is not real."""
+    born = me.born_me
+    proc = born['processes'][0]
+    ncolor = max(1, len(born['color_basis']))
+    legs = fks_common.to_fks_legs(proc.get_legs_with_decays(), proc['model'])
+    matrices = []
+    for link in me.color_links:
+        m, n = link['link']
+        insertion = fks_common.legs_to_color_link_string(
+            legs[m-1], legs[n-1], pert=me.perturbation)
+        matrix = fks_common.born_color_insertion(born['color_basis'], insertion)
+        if any(imaginary for _, imaginary in matrix.values()):
+            return None
+        matrices.append(pack_colour_matrix(lambda i, j: matrix[i, j][0], ncolor))
+    return matrices
+
+
 def worker_record(exporter, me, amp_orders):
     """Write immutable native metadata alongside the worker's generated files."""
     name = Path.cwd().name
@@ -105,30 +141,33 @@ def worker_record(exporter, me, amp_orders):
                  born_orders=sq,
                  links=[link['link'] for link in me.color_links],
                  extra=len(me.extra_cnt_me_list),
+                 # the squared orders of each extra counterterm (born_cnt_<k>.f)
+                 extra_orders=[[list(o) for o in matrix.get_split_orders_mapping()[0]]
+                               for matrix in me.extra_cnt_me_list],
                  frame_map=list(getattr(me, 'user_leg_order', []) or
                                 range(1, len(proc.get_legs_with_decays())+1)),
                  born_identity=born['identical_particle_factor'], sectors=[],
-                 explicit_buffers=True,
-                 helicity_matrices=[helicity_matrix_metadata(matrix, proc['model'])
-                     for matrix in [born]+list(me.extra_cnt_me_list)+
-                     [real.matrix_element for real in me.real_processes]])
-    # Packed matrices follow the same (i,j), i <= j order as the Born colour
-    # sum. Off-diagonal entries include the second half of the symmetric sum.
-    entry['colour_matrices'] = []
-    legs = fks_common.to_fks_legs(proc.get_legs_with_decays(), proc['model'])
-    for link in me.color_links:
-        m, n = link['link']
-        insertion = fks_common.legs_to_color_link_string(
-            legs[m-1], legs[n-1], pert=me.perturbation)
-        matrix = fks_common.born_color_insertion(born['color_basis'], insertion)
-        if any(imaginary for _, imaginary in matrix.values()):
-            # The real density is only applicable to real symmetric links.
-            entry['colour_matrices'] = None
-            break
-        entry['colour_matrices'].append([
-            [value.numerator, value.denominator]
-            for i in range(entry['ncolor']) for j in range(i, entry['ncolor'])
-            for value in [matrix[i, j][0]*(1 if i == j else 2)]])
+                 explicit_buffers=True)
+    if exporter.opt.get('nlo_real_offload'):
+        # An mg7 output has no Fortran Born, extra counterterm or real: the
+        # MadMatrix Born libraries (mc_born_madmatrix) take G and GAL(1) from
+        # the model state of each request, the bridge gives the reals the
+        # same, and both take every other parameter from the param card.
+        # No Fortran evaluator reads the couplings, so there is no helicity
+        # matrix to certify (helicity_state_signature).
+        entry['born_model_inputs'] = ['g', 'gal']
+        entry['helicity_matrices'] = []
+        if me.real_processes:
+            entry['real_model_inputs'] = ['g', 'gal']
+    else:
+        entry['helicity_matrices'] = [
+            helicity_matrix_metadata(matrix, proc['model'])
+            for matrix in [born]+list(me.extra_cnt_me_list)+
+            [real.matrix_element for real in me.real_processes]]
+    # The real density is only applicable to real symmetric links (None
+    # otherwise). The MadMatrix Born library (madmatrix/nlo_born.py) has the
+    # same matrices.
+    entry['colour_matrices'] = colour_link_matrices(me)
     for sector, info in enumerate(me.get_fks_info_list(), 1):
         real = me.real_processes[info['n_me']-1]
         fks = info['fks_info']
@@ -459,6 +498,63 @@ def helicity_coupling_degrees(model):
     return result
 
 
+def coupling_names(coupling):
+    """The model coupling names of a HELAS or interaction coupling: a name
+    (with an optional sign), or the members of a flavour coupling
+    (FLV_Coupling)."""
+    if isinstance(coupling, str):
+        return [coupling.lstrip('-').lower()]
+    if isinstance(coupling, (list, tuple)):
+        return [name for member in coupling for name in coupling_names(member)]
+    return [name for member in coupling.get('flavors').values()
+            for name in coupling_names(member)]
+
+
+def couplings_scaling_as_qcd(model):
+    """The couplings of model that are g**QCD times a factor free of g, QCD
+    the order of every interaction that carries them. The power of g is
+    proven from the UFO expressions (helicity_coupling_degrees): declared
+    orders alone do not tell it (heft's G**2 Higgs couplings have order HIG
+    and no QCD)."""
+    degrees = helicity_coupling_degrees(model)
+    orders = {}
+    for interaction in model['interactions']:
+        qcd = interaction['orders'].get('QCD', 0)
+        for coupling in interaction['couplings'].values():
+            for name in coupling_names(coupling):
+                orders.setdefault(name, set()).add(qcd)
+    return frozenset(name for name, qcd in orders.items() if qcd == {degrees.get(name)})
+
+
+def scales_as_qcd(matrix, model, couplings=None):
+    """Is every squared order of the tree matrix element g**QCD times its
+    value at unit g? The MadMatrix NLO Born, extra-counterterm and real
+    libraries are evaluated at unit g and rescaled so (mc_born_madmatrix,
+    nlo_real_bridge.cc) unless they take the physical g. True when every
+    coupling it uses is in couplings (couplings_scaling_as_qcd of model,
+    computed when None), and no form factor, custom propagator, or mass or
+    width that depends on alpha_s can bring another power of g."""
+    if couplings is None:
+        couplings = couplings_scaling_as_qcd(model)
+    names = {name for coupling in matrix.get_used_couplings(output='set')
+             for name in coupling_names(coupling)}
+    if not names <= couplings:
+        return False
+    used_lorentz = {name for names_, _, _ in matrix.get_used_lorentz() for name in names_}
+    if any(getattr(lorentz, 'formfactors', None) for lorentz in model['lorentz']
+           if lorentz.name in used_lorentz):
+        return False
+    strong = {parameter.name.lower() for key, values in model['parameters'].items()
+              if key != ('external',) and any(str(d).lower() in ('as', 'g', 'mu_r') for d in key)
+              for parameter in values}
+    for wavefunction in matrix.get_all_wavefunctions():
+        if wavefunction['particle'].get('propagator') not in ('', None, 0):
+            return False
+        if any(str(wavefunction.get(key)).lower() in strong for key in ('mass', 'width')):
+            return False
+    return True
+
+
 def helicity_matrix_metadata(matrix, model):
     """Certify uniform G scaling in each actual squared-order component."""
     degrees = helicity_coupling_degrees(model)
@@ -728,7 +824,10 @@ def helicity_state_signature(root, records, model, members, fixed_members=()):
     gscale = re.compile(r'\s*(?:rg\s*=\s*g\s*/\s*saved_g|saved_g\s*=\s*g)\s*')
     for record in records:
         source = root/'SubProcesses'/record['directory']
-        for pattern in ('born.f', 'born_hel.f', 'born_cnt_*.f', 'matrix_*.f'):
+        patterns = ('born.f', 'born_hel.f', 'born_cnt_*.f')
+        if 'real_model_inputs' not in record:
+            patterns += ('matrix_*.f',)
+        for pattern in patterns:
             for path in source.glob(pattern):
                 lines = [line.lower() for line in statements(path.read_text())]
                 direct.update(re.findall(r'\b[a-zA-Z]\w*\b', '\n'.join(
@@ -1082,20 +1181,50 @@ def write_real_helicity_filter(path):
             temporary.unlink()
 
 
-def write_native_frame_bridge(path):
+def write_native_frame_bridge(path, mg7=False):
     """Route frame wrappers through native contexts without changing standalone.
 
     Each context owns the mapping from FKS-sorted legs to the original user
     order. A frame mask cached for another context must not survive a switch.
+
+    mg7: the output has no Fortran Born (write_wrappers), whose sborn_amp
+    facade answers from the provider without per-helicity amplitudes; the
+    wrappers that need those, or other Fortran Born routines, stop the run.
     """
     from madgraph.iolibs.native_histories import write
     path = Path(path)
     source = path.read_text()
     if re.search(r'(?i)\bframe_map_active\b', source):
         return
+    temporary = path.with_suffix('.frame.tmp')
+    if mg7:
+        # Frame wrappers of Fortran Born routines that an mg7 output does
+        # not have: the per-helicity amplitudes of the EW Sudakov, refused at
+        # output, and three wrappers that nothing calls (the vector Born of
+        # amplitudes_vec, which nothing calls either, and the buffered
+        # one-helicity and linked Borns). They stop the run.
+        for name, callee in (('sborn_amp_saved_frame', 'sborn_amp'),
+                             ('sborn_amp_vec_frame', 'sborn_amp_vec'),
+                             ('sborn_onehel_amp_frame', 'sborn_onehel_amp'),
+                             ('sborn_sf_amp_frame', 'sborn_sf_amp')):
+            body, calls = [], 0
+            for line in routine(source, name):
+                if re.match(r'(?i)\s*call\s+%s\s*\(' % callee, line):
+                    body += ["write(*,*)'%s needs the Fortran Born: use "
+                             "--me_exporter=fortran'" % name, 'stop 1']
+                    calls += 1
+                else:
+                    body.append(line)
+            if calls != 1:
+                raise MadGraph5Error('%s no longer calls %s once' % (name, callee))
+            write(temporary, body)
+            source, count = re.subn(
+                r'^\s{6}subroutine\s+'+name+r'\b[\s\S]*?^\s{6}end\s*$',
+                lambda _: temporary.read_text().rstrip('\n'), source, flags=re.I | re.M)
+            if count != 1:
+                raise MadGraph5Error('Missing frame wrapper: '+name)
     source = re.sub(r'(?i)\bcall\s+(sborn|sborn_sf|extra_cnt)\s*\(',
                     lambda match: 'call '+match[1]+'_native(', source)
-    temporary = path.with_suffix('.frame.tmp')
     for name in ('sborn_frame', 'sborn_onehel_frame', 'sborn_sf_frame',
                  'extra_cnt_frame', 'binothlha_frame'):
         result = []
@@ -1208,12 +1337,32 @@ def finalize(exporter):
     # A fixed-order output may intentionally omit a Born family required for
     # matching, or use splitting modes unsupported by MC@NLO. Preserve export,
     # but make the strict runtime query reject both missing and ambiguous sums.
+    providers = {}
+    for record in records:
+        if record['directory'] == record['source']:
+            providers[record['provider']] = record
+    # An mg7 output has no Fortran Born: every provider answers from its
+    # MadMatrix NLO Born library (dev/notes/nlo_mg7_fortran_free_phase3e.md,
+    # "The Born part"); a Fortran output has the Fortran providers only
+    mg7 = bool(exporter.opt.get('nlo_real_offload'))
+    madmatrix = madmatrix_born_manifests(root, providers) if mg7 else {}
+    if madmatrix:
+        assign_madmatrix_slots(madmatrix, providers)
+    running = madmatrix_running_blocks(madmatrix)
+    # A running Born (or extra counterterm) also reads g' (GOTHER of the
+    # couplings module), a dynamic input beside G
+    for record in records:
+        if madmatrix_running(madmatrix.get(record['provider'], {})):
+            record['born_model_inputs'] = record['born_model_inputs'] + ['gother']
     histories = resolve_histories(records, strict=False)
     (support/'registry.json').write_text(json.dumps(dict(version=1, contexts=records,
         histories=histories), indent=2, sort_keys=True)+'\n')
     model_lines = expand(root/'Source'/'MODEL'/'coupl.inc')
     model_lines += expand(root/'Source'/'MODEL'/'input.inc')
     model_members, full_sizes = common_members(model_lines)
+    if running:
+        full_sizes['real'] += 1
+        model_members.append(('gother', 'real', str(full_sizes['real'])))
     model_commons = {m.lower(): 'mcb_model_'+m.lower() for line in model_lines
                      for m in re.findall(r'(?i)common\s*/(\w+)/', line)}
     from madgraph.iolibs.model_state import build_model_state_layout
@@ -1226,40 +1375,52 @@ def finalize(exporter):
         manifest=model_layout['manifest']), indent=2, sort_keys=True)+'\n')
     signature = helicity_state_signature(root, records, exporter.model, dynamic_members,
                                          model_layout['fixed_members'])
-    providers = {}
-    for record in records:
-        if record['directory'] == record['source']:
-            providers[record['provider']] = record
+    staged = {}
     for provider, record in sorted(providers.items()):
-        write_provider(root, support, record, dynamic_members, model_commons,
-                       cache_model_installation=(signature is not None and
-                           not model_layout['manifest'].get('dynamic_writes')))
+        if mg7:
+            staged[provider] = write_madmatrix_provider(
+                root, support, record, dynamic_members, model_commons, madmatrix[provider])
+        else:
+            write_provider(root, support, record, dynamic_members, model_commons,
+                           cache_model_installation=(signature is not None and
+                               not model_layout['manifest'].get('dynamic_writes')))
+    write_madmatrix_table(support, madmatrix, providers)
     for record in records:
         write_metadata(root, support, record)
     write_api(support, records, providers, model_sizes, histories,
-              model_layout, model_lines, model_commons)
+              model_layout, model_lines, model_commons, madmatrix=bool(madmatrix),
+              running=bool(running))
     write_helicity_state_comparator(support/'mc_born_types.f90', dynamic_members, signature)
     write_amplitude_state_comparator(support/'mc_born_types.f90', dynamic_members, signature)
     (support/'helicity_signature.json').write_text(json.dumps(
         dict(mode='homogeneous_G' if signature else 'exact_compact_state', signature=signature),
         indent=2, sort_keys=True)+'\n')
-    write_build(root, support, providers, model_commons, records)
+    write_build(root, support, providers, model_commons, records, madmatrix=bool(madmatrix))
     write_model_revision_hook(root)
     for record in records:
-        write_wrappers(root, record, dynamic_members, model_layout, (model_members, full_sizes))
+        write_wrappers(root, record, dynamic_members, model_layout, (model_members, full_sizes),
+                       staged=staged[record['provider']] if mg7 else None, running=running)
     from madgraph.iolibs import native_histories
     native_histories.export(root, records, histories)
     for record in records:
         frame_bridge = root/'SubProcesses'/record['directory']/'boost_to_frame.f'
         if frame_bridge.exists():
-            write_native_frame_bridge(frame_bridge)
-        for source in (root/'SubProcesses'/record['directory']).glob('matrix_*.f'):
+            write_native_frame_bridge(frame_bridge, mg7=mg7)
+        reals = sorted((root/'SubProcesses'/record['directory']).glob('matrix_*.f'))
+        if 'real_model_inputs' in record:
+            if reals:
+                raise MadGraph5Error('%s has the MadMatrix reals of an mg7 output, and '
+                                     'Fortran reals %s, which nothing should have written.'
+                                     % (record['directory'], ', '.join(p.name for p in reals)))
+            continue
+        for source in reals:
             write_real_helicity_filter(source)
 
 
 def write_provider(root, support, record, model_members, model_commons,
                    cache_model_installation=False):
-    """Private provider implementation; no caller-sized Born COMMON is shared."""
+    """The Fortran provider of a Fortran output: a private copy of the P
+    directory's Born; no caller-sized Born COMMON is shared."""
     source = root/'SubProcesses'/record['directory']
     pid = record['provider']
     directory = support/('p%d' % pid)
@@ -1305,6 +1466,678 @@ def write_provider(root, support, record, model_members, model_commons,
     write_fortran(directory/'matrix.f', [rename(line, names) for line in lines])
     adapter = provider_adapter(record, source, model_members, cache_model_installation)
     write_fortran(directory/'adapter.f', [rename(line, names) for line in adapter])
+
+
+def write_madmatrix_provider(root, support, record, model_members, model_commons, manifest):
+    """The provider of an mg7 output: its adapter (madmatrix_provider), which
+    answers from the MadMatrix NLO Born library alone. Returns what the
+    facades of each context of the provider take from its source P
+    directory's Fortran Born before write_wrappers removes it: PickHelicityMC
+    and the Born order queries (pure tables), as lists of statements."""
+    source = root/'SubProcesses'/record['directory']
+    pid = record['provider']
+    directory = support/('p%d' % pid)
+    directory.mkdir(exist_ok=True)
+    born_source = (source/'born.f').read_text()
+    staged = dict(
+        sampler=routine((source/'born_hel.f').read_text(), 'pickhelicitymc'),
+        queries=sum((routine(born_source, name)
+                     for name in ('sqsoindexb', 'sqsoindexb_from_orders',
+                                  'getordpowfromindex_b', 'get_nsqso_b')), []))
+    lines = madmatrix_provider(record, manifest, source, model_members)
+    # The COMMONs of the includes are private to the provider, the model's
+    # are those of the DSO (born_install_configuration)
+    names = dict(model_commons)
+    for line in lines:
+        for name in re.findall(r'(?i)common\s*/(\w+)/', line):
+            names.setdefault(name.lower(), 'mcb%d_' % pid+name.lower())
+    write_fortran(directory/'adapter.f', [rename(line, names) for line in lines])
+    return staged
+
+
+def madmatrix_born_manifests(root, providers):
+    """The nlo_born_manifest.json of every provider of an mg7 output: the
+    MadMatrix NLO Born library of its Born (madmatrix/output.py), which
+    must match the provider's Born. An mg7 output has no Fortran Born, so a
+    missing or mismatched manifest stops the output.
+    """
+    found = {}
+    for pid, record in sorted(providers.items()):
+        path = root/'SubProcesses'/record['source']/'nlo_born_manifest.json'
+        if not path.is_file():
+            raise MadGraph5Error('The NLO Born of %s has no MadMatrix library '
+                                 '(no nlo_born_manifest.json): use '
+                                 '--me_exporter=fortran.' % record['source'])
+        manifest = json.loads(path.read_text())
+        reason = madmatrix_born_mismatch(record, manifest)
+        if reason:
+            raise MadGraph5Error('The MadMatrix library of the NLO Born of %s does not '
+                                 'match its Born (%s): use --me_exporter=fortran.'
+                                 % (record['source'], reason))
+        found[pid] = manifest
+    return found
+
+
+def madmatrix_born_mismatch(r, m):
+    """Why the Born of provider record r cannot use the MadMatrix library of
+    manifest m, or None."""
+    if m.get('fortran_reason'):
+        return m['fortran_reason']
+    if not m.get('library_process_id'):
+        return 'no MadMatrix library'
+    if m.get('version') != 1 or m.get('provider') != r['provider']:
+        return 'the manifest belongs to another provider'
+    names = m['split_order_names']
+    if names != r['orders']:
+        return 'coupling orders %s, not %s' % (names, r['orders'])
+    if m['squared_orders'] != ([list(orders) for orders in r['born_orders']] or [[]]):
+        return 'squared orders %s, not %s' % (m['squared_orders'], r['born_orders'])
+    if (m['nexternal'] != r['nexternal']-1 or m['ncolor'] != r['ncolor'] or
+            len(m['amplitude_orders']) != r['namps'] or
+            len(m['squared_orders']) != r['nsqamps'] or
+            len(m['fortran_helicity_rows']) != r['nhelicity'] or
+            not 0 < m['ndiagrams'] <= r['ngraphs'] or
+            len(m.get('diagram_amplitude_orders', ())) != m['ndiagrams'] or
+            len(m.get('diagram_amplitudes', ())) != m['ndiagrams'] or
+            not all(0 < a <= r['ngraphs'] for a in m['diagram_amplitudes'])):
+        return 'dimensions'
+    if [s['sector'] for s in sorted(m['sectors'], key=lambda s: s['sector'])] != \
+            list(range(1, len(r['sectors'])+1)):
+        return 'FKS sectors'
+    if not r['sectors'] and len(m['flavours']) != 1:
+        return 'a Born without FKS sector with several flavour rows'
+    squares = [[2*x for x in orders] for orders in m['amplitude_orders']]
+    if any(s not in m['squared_orders'] for s in squares):
+        return 'an amplitude order squared is not a squared order'
+    links = {frozenset(link) for link in m['links']}
+    if any(frozenset(link) not in links for link in r['links']):
+        return 'colour links'
+    if any(s['spin_slot'] is not None and s['spin_slot'] >= len(m['spin_legs'])
+           for s in m['sectors']):
+        return 'spin-correlated legs'
+    extras = m.get('extra_counterterms') or []
+    if len(extras) != r.get('extra', 0):
+        return '%d extra counterterms, not %d' % (len(extras), r.get('extra', 0))
+    for number, x in enumerate(extras, 1):
+        problem = madmatrix_extra_mismatch(r, x, number)
+        if problem:
+            return 'extra counterterm %d: %s' % (number, problem)
+    return None
+
+
+def madmatrix_extra_mismatch(r, x, number):
+    """Why the library x of extra counterterm number cannot serve provider
+    record r (madmatrix_born_mismatch), or None."""
+    if x.get('counterterm') != number or not x.get('library_process_id'):
+        return 'no library'
+    if x['split_order_names'] != r['orders']:
+        return 'coupling orders %s, not %s' % (x['split_order_names'], r['orders'])
+    orders = (r.get('extra_orders') or [None]*number)[number-1]
+    if orders is not None and x['squared_orders'] != ([list(o) for o in orders] or [[]]):
+        return 'squared orders %s, not %s' % (x['squared_orders'], orders)
+    if (x['nexternal'] != r['nexternal']-1 or x['links'] or
+            len(x.get('diagram_amplitude_orders', ())) != x['ndiagrams']):
+        return 'dimensions'
+    if any(not 1 <= s['sector'] <= len(r['sectors']) or
+           s['spin_slot'] >= len(x['spin_legs']) for s in x['sectors']):
+        return 'FKS sectors'
+    squares = [[2*v for v in orders] for orders in x['amplitude_orders']]
+    if any(square not in x['squared_orders'] for square in squares):
+        return 'an amplitude order squared is not a squared order'
+    return None
+
+
+def madmatrix_libraries(madmatrix):
+    """Every MadMatrix library of the manifests madmatrix (provider ->
+    nlo_born_manifest.json) with its slot in mmb_libraries: the Born of
+    provider n at n, then the extra counterterms (their 'slot', set by
+    assign_madmatrix_slots)."""
+    libraries = []
+    for pid, m in sorted(madmatrix.items()):
+        libraries.append((pid, m))
+        libraries += [(x['slot'], x) for x in m.get('extra_counterterms') or ()]
+    return sorted(libraries, key=lambda item: item[0])
+
+
+def assign_madmatrix_slots(madmatrix, providers):
+    """Give each extra counterterm library a slot in mmb_libraries, after
+    the providers' (madmatrix_libraries). Returns the number of slots."""
+    slot = max(providers)
+    for _, m in sorted(madmatrix.items()):
+        for x in m.get('extra_counterterms') or ():
+            slot += 1
+            x['slot'] = slot
+    return slot
+
+
+def madmatrix_physical_g(m):
+    """Is the library of manifest m (a Born or an extra counterterm)
+    evaluated at the physical g: running, or not g**QCD at unit g
+    (madmatrix/output.py, born_support.scales_as_qcd)?"""
+    return bool(m.get('physical_g') or m.get('running'))
+
+
+def madmatrix_running(m):
+    """Is the Born of manifest m, or one of its extra counterterms,
+    running (the g' of each request, GOTHER)?"""
+    return bool(m.get('running')) or any(
+        x.get('running') for x in m.get('extra_counterterms') or ())
+
+
+def split_types_used(r):
+    """The split types of provider record r that have counterterms (sborn)."""
+    return [any(o in s['fks']['splitting_type'] for s in r['sectors']) for o in r['orders']]
+
+
+def madmatrix_order_tables(r, m, source):
+    """The amp_split positions of the Born's squared orders, and which of
+    them each split type's counterterm keeps, as the Fortran Born computes
+    them (sborn_amp, sb_sf_density: firsttime_setup) from orders.inc and
+    amp_split_orders.inc: (positions, keep, counterterm positions), with
+    keep[i][j] and counterterm positions[i][j] for squared order i and split
+    type j (0 when not kept or without counterterm)."""
+    names = m['split_order_names']
+    text = '\n'.join(expand(source/'orders.inc'))
+    match = re.search(r'(?i)data\s+nlo_orders\s*/([^/]*)/', text)
+    if not match:
+        raise MadGraph5Error('No NLO_ORDERS in %s' % (source/'orders.inc'))
+    nlo = [int(x) for x in match[1].split(',')]
+    amp = [list(orders) for orders in r['amp_orders']]
+    used = split_types_used(r)
+    # Positions with +2 on a split type: those of its counterterms (sborn_amp)
+    # and, for QCD, of the colour links (sb_sf_density).
+    shifted_types = [u or (name == 'QCD' and bool(r['links'])) for name, u in zip(names, used)]
+
+    def position(orders):
+        if list(orders) not in amp:
+            raise MadGraph5Error('The squared order %s of the NLO Born of %s has no '
+                                 'amp_split position' % (orders, r['source']))
+        return amp.index(list(orders))+1
+    positions, keep, shifted = [], [], []
+    for orders in m['squared_orders']:
+        positions.append(position(orders))
+        # A Born without FKS sector ([LOonly]) has no counterterm (sborn_amp
+        # skips them)
+        keep.append([bool(r['sectors']) and
+                     all(orders[k] <= nlo[k]-(2 if k == j else 0) for k in range(len(names)))
+                     for j in range(len(names))])
+        shifted.append([position([o+(2 if k == j else 0) for k, o in enumerate(orders)])
+                        if keep[-1][j] and shifted_types[j] else 0
+                        for j in range(len(names))])
+    return positions, keep, shifted
+
+
+def madmatrix_provider(r, m, source, members):
+    """mcb_provider_<n> of an mg7 output: the result of a Born request from
+    the MadMatrix NLO Born library of provider n (mc_born_madmatrix). An mg7
+    output has no Fortran Born: a request the library cannot serve is an
+    error status, which the caller turns into a stop.
+
+    The library gives, per flavour row and at unit couplings, the Born per
+    squared order, its colour links and spin-correlated forms, the helicity
+    squares per amplitude order, the colour flows and the channel weights.
+    Scaled by g**qcd*e**qed per squared order, they go through the
+    post-processing of the Fortran Born (sborn_amp, sb_sf_density, sborn_sf,
+    sborn_hel): its thresholds, order tables and normalisations. The order
+    tables are computed here (madmatrix_order_tables).
+
+    A running Born (the manifest's running entry) is evaluated at the g and
+    g' (GOTHER, the dynamic member gother) of the request, which key its
+    cache, and is scaled by e**qed only.
+
+    result%diagrams holds the channel weight of diagram d (the square of
+    its first amplitude) at the number of its first amplitude, as the
+    Fortran Born accumulates them: the Born multi-channel reads it there
+    (mapconfig). The other entries, which the Fortran Born fills with its
+    other amplitudes, stay 0: they are no channel.
+    """
+    pid = r['provider']
+    n = r['nexternal']-1
+    names = m['split_order_names']
+    nsq, namp = len(m['squared_orders']), len(m['amplitude_orders'])
+    nh, nc, ng, nd = r['nhelicity'], r['ncolor'], r['ngraphs'], m['ndiagrams']
+    nsplit = len(names)
+    # A Born without FKS sector ([LOonly]) is requested as sector 1, its only
+    # flavour row
+    sectors = (sorted(m['sectors'], key=lambda s: s['sector']) or
+               [dict(sector=1, madmatrix_flavour_index=0, spin_slot=None)])
+    flavours = [s['madmatrix_flavour_index'] for s in sectors]
+    spins = [0 if s['spin_slot'] is None or s['spin_slot'] < 0 else s['spin_slot']+1
+             for s in sectors]
+    squares = [m['squared_orders'].index([2*x for x in orders])+1
+               for orders in m['amplitude_orders']]
+    link = [[0]*n for _ in range(n)]
+    for index, (a, b) in enumerate(m['links'], 1):
+        link[a-1][b-1] = link[b-1][a-1] = index
+    power = {name: [orders[k] for orders in m['squared_orders']] for k, name in enumerate(names)}
+    qcd, qed = power.get('QCD', [0]*nsq), power.get('QED', [0]*nsq)
+    used = split_types_used(r)
+    positions, keep, shifted = madmatrix_order_tables(r, m, source)
+    running = bool(m.get('running'))
+    physical = madmatrix_physical_g(m)
+    coupl, gs, e, gx = madmatrix_couplings(r, source, members, running, any(qed))
+
+    def ints(values):
+        values = list(values)
+        return '[%s]' % ','.join(str(int(v)) for v in values) if values else '[integer::]'
+
+    def logicals(values):
+        return '[%s]' % ','.join('.true.' if v else '.false.' for v in values)
+    lines = ['subroutine mcb_provider_%d(context,p,state,request,result,status)' % pid,
+             'use mc_born_types', 'use mc_born_madmatrix', 'implicit none']
+    lines += expand(source/'orders.inc')
+    lines += coupl
+    lines += ['integer context,status', 'type(BornModelState) state',
+              'type(BornRequest) request', 'type(BornResult) result',
+              'double precision p(0:3,%d)' % n,
+              'integer,parameter::mm_nsq=%d,mm_namp=%d,mm_nh=%d,mm_nc=%d,mm_ng=%d,mm_nd=%d'
+              % (nsq, namp, nh, nc, ng, nd),
+              'integer,parameter::mm_flavour(%d)=%s' % (len(sectors), ints(flavours)),
+              'integer,parameter::mm_spin(%d)=%s' % (len(sectors), ints(spins)),
+              'integer,parameter::mm_hel(mm_nh)=%s' % ints(m['fortran_helicity_rows']),
+              'integer,parameter::mm_square(mm_namp)=%s' % ints(squares),
+              'integer,parameter::mm_diagram_order(mm_nd)=%s'
+              % ints(o+1 for o in m['diagram_amplitude_orders']),
+              'integer,parameter::mm_diagram_amplitude(mm_nd)=%s'
+              % ints(m['diagram_amplitudes']),
+              'integer,parameter::mm_qcd(mm_nsq)=%s' % ints(qcd),
+              'integer,parameter::mm_qed(mm_nsq)=%s' % ints(qed),
+              'integer,parameter::mm_link(%d,%d)=reshape(%s,[%d,%d])'
+              % (n, n, ints(link[a][b] for b in range(n) for a in range(n)), n, n),
+              'logical,parameter::mm_split_used(nsplitorders)=%s' % logicals(used),
+              # The order tables of sborn_amp and sb_sf_density
+              # (madmatrix_order_tables)
+              'integer,parameter::mm_pos(mm_nsq)=%s' % ints(positions),
+              'logical,parameter::mm_keep(nsplitorders,mm_nsq)=reshape(%s,[nsplitorders,mm_nsq])'
+              % logicals(keep[i][j] for i in range(nsq) for j in range(nsplit)),
+              'integer,parameter::mm_pos_cnt(mm_nsq,nsplitorders)=reshape(%s,[mm_nsq,nsplitorders])'
+              % ints(shifted[i][j] for j in range(nsplit) for i in range(nsq)),
+              'double precision,parameter::mm_tiny=1d-12',
+              'integer mm_entry,mm_i,mm_j,mm_k,mm_l,mm_slot',
+              'double precision mm_w(mm_nsq),mm_gs,mm_gx,mm_e,mm_max,mm_sum,mm_charge',
+              'double precision mm_link_ans(mm_nsq)',
+              'double complex mm_ans(2,mm_nsq),mm_cnt(2,nsplitorders)',
+              'double precision mm_split(amp_split_size)',
+              'double complex mm_split_cnt(amp_split_size,2,nsplitorders)',
+              'double complex mm_link_cnt(amp_split_size,2,nsplitorders)',
+              'double precision mm_diagrams(mm_ng),mm_flows(mm_nc),mm_flow_orders(mm_nc,mm_namp)',
+              'double precision mm_hel_split(mm_nsq,mm_nh)',
+              'type(MMBornLibrary),pointer::mm_lib',
+              'status=0',
+              'if(request%%sector.lt.1.or.request%%sector.gt.%d)then' % len(sectors),
+              'status=2', 'return', 'endif']
+    if not r['sectors']:
+        # A Born without FKS sector has no colour or charge link
+        lines += ['if(request%colour.or.request%charge)then', 'status=4', 'return', 'endif']
+    if r['links']:
+        checks = ['((request%%m.eq.%d.and.request%%n.eq.%d).or.(request%%m.eq.%d.and.request%%n.eq.%d))' %
+                  (a, b, b, a) for a, b in r['links']]
+        lines += ['if(request%colour.and..not.(' + '.or.'.join(checks)+'))then',
+                  'status=4', 'return', 'endif']
+    else:
+        lines += ['if(request%colour)then', 'status=4', 'return', 'endif']
+    extras = m.get('extra_counterterms') or []
+    lines += [# The single-helicity Born of the EW Sudakov (refused at output)
+              # has no library
+              'if(request%single_helicity.gt.0)then',
+              'status=4', 'return', 'endif',
+              # An extra counterterm: its own library (madmatrix_extra)
+              'if(request%extra.gt.0)then',
+              'select case(request%extra)',
+              *[line for x in extras for line in
+                ('case(%d)' % x['counterterm'],
+                 'call mcb_extra_%d_%d(p,state,request,result,status)'
+                 % (pid, x['counterterm']))],
+              'case default', 'status=4', 'end select', 'return', 'endif',
+              # mmb_ready and mmb_point stop the run when the library cannot
+              # serve the request; mmb_ready checks that the e of the
+              # electroweak powers is that of the library's model
+              e,
+              'if(.not.mmb_ready(%d,state%%configuration_epoch,%s))'
+              'error stop "MG7 NLO Born: no MadMatrix library for provider %d"'
+              % (pid, 'mm_e' if any(qed) else '0d0', pid),
+              ]
+    # Fixed-order prefetch: record the point; the caller gets zeros of the
+    # shapes it copies (born_recorded_result). A Born evaluated at the
+    # physical g is not prefetched: the prefetch pass (fo_prefetch_draw) does
+    # not set the scales sigint evaluates it at, which its g (and g' if
+    # running) depend on. It is evaluated alone, with the g and g' of the
+    # request in its cache key.
+    lines += ['if(born_recording)then',
+              *([] if physical else
+                ['call mmb_record(%d,p,mm_flavour(request%%sector),state%%configuration_epoch,0d0,0d0)'
+                 % pid]),
+              'call born_recorded_result(result,amp_split_size,nsplitorders,%d,%d,%d)'
+              % (ng, nc, r['namps']),
+              'return', 'endif']
+    lines += [gs] + ([gx] if running else [])
+    key = ('mm_gs,mm_gx' if running else 'mm_gs,0d0') if physical else '0d0,0d0'
+    lines += [
+              'mm_entry=mmb_point(%d,p,mm_flavour(request%%sector),state%%configuration_epoch,%s)'
+              % (pid, key),
+              'mm_lib=>mmb_libraries(%d)' % pid,
+              'do mm_i=1,mm_nsq',
+              # a Born evaluated at the physical g is not rescaled by g
+              'mm_w(mm_i)=mm_e**mm_qed(mm_i)' if physical else
+              'mm_w(mm_i)=mm_gs**mm_qcd(mm_i)*mm_e**mm_qed(mm_i)',
+              'enddo',
+              # The Born and its spin-correlated form per squared order (sborn_amp)
+              'mm_slot=mm_spin(request%sector)',
+              'mm_max=0d0',
+              'do mm_i=1,mm_nsq',
+              'mm_ans(1,mm_i)=mm_lib%so(mm_i,mm_entry)*mm_w(mm_i)',
+              'mm_ans(2,mm_i)=(0d0,0d0)',
+              'if(mm_slot.gt.0)mm_ans(2,mm_i)=dcmplx(mm_lib%spin(mm_i,mm_slot,mm_entry),'
+              'mm_lib%spin(mm_i,mm_slot+mm_lib%nspin,mm_entry))*mm_w(mm_i)',
+              'mm_max=max(mm_max,abs(mm_ans(1,mm_i)))',
+              'enddo',
+              'mm_sum=0d0', 'mm_split=0d0', 'mm_split_cnt=(0d0,0d0)',
+              'do mm_i=1,mm_nsq',
+              'mm_sum=mm_sum+dble(mm_ans(1,mm_i))',
+              'if(abs(mm_ans(1,mm_i)).gt.mm_max*mm_tiny)mm_split(mm_pos(mm_i))=dble(mm_ans(1,mm_i))',
+              'enddo',
+              'if(abs(mm_sum).lt.mm_max*mm_tiny)mm_sum=0d0',
+              'do mm_j=1,nsplitorders',
+              'mm_cnt(1:2,mm_j)=(0d0,0d0)',
+              'if(.not.mm_split_used(mm_j))cycle',
+              'do mm_i=1,mm_nsq',
+              'if(.not.mm_keep(mm_j,mm_i))cycle',
+              'mm_cnt(1,mm_j)=mm_cnt(1,mm_j)+mm_ans(1,mm_i)',
+              'mm_cnt(2,mm_j)=mm_cnt(2,mm_j)+mm_ans(2,mm_i)',
+              'if(abs(mm_ans(1,mm_i)).gt.mm_max*mm_tiny)'
+              'mm_split_cnt(mm_pos_cnt(mm_i,mm_j),1,mm_j)=mm_ans(1,mm_i)',
+              'if(abs(mm_ans(2,mm_i)).gt.mm_max*mm_tiny)'
+              'mm_split_cnt(mm_pos_cnt(mm_i,mm_j),2,mm_j)=mm_ans(2,mm_i)',
+              'enddo',
+              'if(abs(mm_cnt(1,mm_j)).lt.mm_max*mm_tiny)mm_cnt(1,mm_j)=(0d0,0d0)',
+              'if(abs(mm_cnt(2,mm_j)).lt.mm_max*mm_tiny)mm_cnt(2,mm_j)=(0d0,0d0)',
+              'enddo',
+              'result%born=mm_sum', 'result%amplitudes=mm_split',
+              'result%counterterms=mm_cnt', 'result%split_counterterms=mm_split_cnt',
+              # Channel weights, each diagram with the couplings of its order
+              'mm_diagrams=0d0',
+              'do mm_i=1,mm_nd',
+              'mm_diagrams(mm_diagram_amplitude(mm_i))=mm_lib%amp2(mm_i,mm_entry)*'
+              'mm_w(mm_square(mm_diagram_order(mm_i)))',
+              'enddo',
+              'result%diagrams=mm_diagrams',
+              # Colour flows per amplitude order (jamp2b) and summed (jamp2)
+              'do mm_k=1,mm_nc',
+              'mm_flows(mm_k)=0d0',
+              'do mm_j=1,mm_namp',
+              'mm_flow_orders(mm_k,mm_j)=mm_lib%flows(mm_j,mm_k,mm_entry)*mm_w(mm_square(mm_j))',
+              'mm_flows(mm_k)=mm_flows(mm_k)+mm_flow_orders(mm_k,mm_j)',
+              'enddo', 'enddo',
+              'result%flows=mm_flows', 'result%flow_orders=mm_flow_orders',
+              # Helicity squares per squared order of an amplitude order with
+              # itself, in the rows of the Fortran Born (sborn_hel)
+              'if(request%helicities)then',
+              'result%has_helicities=.true.',
+              'mm_hel_split=0d0',
+              'do mm_k=1,mm_nh',
+              'do mm_j=1,mm_namp',
+              'mm_hel_split(mm_square(mm_j),mm_k)=mm_lib%hel(mm_j,mm_hel(mm_k),mm_entry)*mm_w(mm_square(mm_j))',
+              'enddo', 'enddo',
+              'result%helicities=sum(mm_hel_split,dim=1)',
+              'result%helicity_orders=mm_hel_split',
+              'endif',
+              # A colour link (sb_sf_density and sborn_sf)
+              'if(request%colour)then',
+              'result%has_soft=.true.',
+              'mm_l=mm_link(request%m,request%n)',
+              'mm_max=0d0',
+              'do mm_i=1,mm_nsq',
+              'mm_link_ans(mm_i)=mm_lib%links(mm_i,mm_l,mm_entry)*mm_w(mm_i)',
+              'mm_max=max(mm_max,abs(mm_link_ans(mm_i)))',
+              'enddo',
+              'mm_sum=0d0', 'mm_link_cnt=(0d0,0d0)',
+              'do mm_i=1,mm_nsq',
+              'if(.not.mm_keep(qcd_pos,mm_i))cycle',
+              'mm_sum=mm_sum+mm_link_ans(mm_i)',
+              'if(abs(mm_link_ans(mm_i)).gt.mm_max*mm_tiny)'
+              'mm_link_cnt(mm_pos_cnt(mm_i,qcd_pos),1,qcd_pos)=mm_link_ans(mm_i)',
+              'enddo',
+              'if(abs(mm_sum).lt.mm_max*mm_tiny)mm_sum=0d0',
+              'result%correlation=mm_sum*mm_gs**2',
+              'result%soft=dble(mm_link_cnt(:,1,qcd_pos))*mm_gs**2',
+              'result%split_counterterms=mm_link_cnt',
+              'endif',
+              # A charge link (sborn_sf), from the QED counterterm of the Born
+              'if(request%charge)then',
+              'result%has_soft=.true.',
+              'mm_charge=request%charges(request%m)*request%charges(request%n)',
+              'if((request%%m.le.%d.and.request%%n.gt.%d).or.(request%%n.le.%d.and.request%%m.gt.%d))'
+              'mm_charge=-mm_charge' % ((r['nincoming'],)*4),
+              'if(request%m.eq.request%n)mm_charge=mm_charge/2d0',
+              'result%correlation=dble(mm_cnt(1,qed_pos))*mm_charge*mm_e**2',
+              'result%soft=dble(mm_split_cnt(:,1,qed_pos))*mm_charge*mm_e**2',
+              'endif',
+              'status=0',
+              'end']
+    if 'QED' not in names:
+        # No QED split type: no charge links (sborn_sf would index QED_POS=-1)
+        start = lines.index('if(request%charge)then')
+        end = lines.index('endif', start)
+        lines[start:end+1] = ['if(request%charge)then', 'status=4', 'return', 'endif']
+    for x in extras:
+        lines += madmatrix_extra(r, x, source, members)
+    return lines
+
+
+def madmatrix_couplings(r, source, members, running, electroweak):
+    """The g, e (GAL(1), as the NLO reals) and g' of a request of provider
+    record r, for madmatrix_provider and madmatrix_extra: the model COMMONs
+    they read (the statements of coupl.inc, or none), and the assignments of
+    mm_gs, mm_e and mm_gx (None unless running). g and e come from the
+    request's state when they are dynamic, else from the model COMMONs of
+    the active configuration; g' (GOTHER) is dynamic."""
+    strong = next((index for name, kind, index in members if name == 'g' and kind == 'real'), None)
+    weak = next((index for name, kind, index in members if name == 'gal' and kind == 'complex'), None)
+    extra = next((index for name, kind, index in members if name == 'gother' and kind == 'real'), None)
+    if running and (strong is None or extra is None):
+        raise MadGraph5Error('The running NLO Born of %s needs g and gother in the '
+                             'dynamic model state' % r['source'])
+    coupl = expand(source/'coupl.inc')
+    has_gal = any(re.search(r'(?i)\bgal\s*\(', line) for line in coupl)
+    gs = 'mm_gs=state%%real_values(%s)' % strong if strong is not None else 'mm_gs=g'
+    if weak is not None:
+        e = 'mm_e=dble(state%%complex_values(%s))' % str(weak).split(':')[0]
+    elif has_gal:
+        e = 'mm_e=dble(gal(1))'
+    elif not electroweak:
+        e = 'mm_e=1d0'
+    else:
+        raise MadGraph5Error('No GAL for the electroweak powers of the NLO Born of %s'
+                             % r['source'])
+    gx = 'mm_gx=state%%real_values(%s)' % extra if running else None
+    needed = strong is None or e == 'mm_e=dble(gal(1))'
+    return (coupl if needed else []), gs, e, gx
+
+
+def madmatrix_extra_tables(r, x, source):
+    """For each squared order i of extra counterterm x and split type j:
+    whether its counterterm keeps it and its amp_split position (0 when not
+    kept), as born_cnt_<k>.f's SBORN_CNT<k> computes them (KEEP_ORDER_CNT,
+    ORDERS_TO_AMP_SPLIT_POS): every split type, its order lowered by 2."""
+    names = x['split_order_names']
+    text = '\n'.join(expand(source/'orders.inc'))
+    match = re.search(r'(?i)data\s+nlo_orders\s*/([^/]*)/', text)
+    if not match:
+        raise MadGraph5Error('No NLO_ORDERS in %s' % (source/'orders.inc'))
+    nlo = [int(v) for v in match[1].split(',')]
+    amp = [list(orders) for orders in r['amp_orders']]
+    keep, shifted = [], []
+    for orders in x['squared_orders']:
+        keep.append([all(orders[k] <= nlo[k]-(2 if k == j else 0) for k in range(len(names)))
+                     for j in range(len(names))])
+        positions = []
+        for j in range(len(names)):
+            target = [o+(2 if k == j else 0) for k, o in enumerate(orders)]
+            if keep[-1][j] and target not in amp:
+                raise MadGraph5Error(
+                    'The squared order %s of extra counterterm %d of the NLO Born of %s '
+                    'has no amp_split position' % (target, x['counterterm'], r['source']))
+            positions.append(amp.index(target)+1 if keep[-1][j] else 0)
+        shifted.append(positions)
+    return keep, shifted
+
+
+def madmatrix_extra(r, x, source, members):
+    """mcb_extra_<n>_<k>: extra counterterm k of provider n (extra_cnt) from
+    its MadMatrix library x (madmatrix/output.py, generate_extra_counterterm):
+    per split type j, the sum over the squared orders it keeps of the Born
+    and of its spin-correlated form at the sector's leg ij, and their
+    amp_split entries, with the thresholds of born_cnt_<k>.f's SBORN_CNT<k>.
+    The library's Born carries the average of its own process (IDEN of
+    born_cnt_<k>.f). Not prefetched: the extra counterterms are evaluated
+    alone."""
+    pid, number, slot = r['provider'], x['counterterm'], x['slot']
+    n = r['nexternal']-1
+    names = x['split_order_names']
+    nsq, nsplit, nsec = len(x['squared_orders']), len(names), len(r['sectors'])
+    flavours, spins = [-1]*nsec, [0]*nsec
+    for sector in x['sectors']:
+        flavours[sector['sector']-1] = sector['madmatrix_flavour_index']
+        spins[sector['sector']-1] = 0 if sector['spin_slot'] < 0 else sector['spin_slot']+1
+    power = {name: [orders[k] for orders in x['squared_orders']] for k, name in enumerate(names)}
+    qcd, qed = power.get('QCD', [0]*nsq), power.get('QED', [0]*nsq)
+    keep, shifted = madmatrix_extra_tables(r, x, source)
+    running = bool(x.get('running'))
+    physical = madmatrix_physical_g(x)
+    coupl, gs, e, gx = madmatrix_couplings(r, source, members, running, any(qed))
+
+    def ints(values):
+        values = list(values)
+        return '[%s]' % ','.join(str(int(v)) for v in values) if values else '[integer::]'
+
+    def logicals(values):
+        return '[%s]' % ','.join('.true.' if v else '.false.' for v in values)
+    lines = ['subroutine mcb_extra_%d_%d(p,state,request,result,status)' % (pid, number),
+             'use mc_born_types', 'use mc_born_madmatrix', 'implicit none']
+    lines += expand(source/'orders.inc')
+    lines += coupl
+    lines += ['integer status', 'type(BornModelState) state',
+              'type(BornRequest) request', 'type(BornResult) result',
+              'double precision p(0:3,%d)' % n,
+              'integer,parameter::mm_nsq=%d,mm_nsec=%d' % (nsq, nsec),
+              'integer,parameter::mm_flavour(mm_nsec)=%s' % ints(flavours),
+              'integer,parameter::mm_spin(mm_nsec)=%s' % ints(spins),
+              'integer,parameter::mm_qcd(mm_nsq)=%s' % ints(qcd),
+              'integer,parameter::mm_qed(mm_nsq)=%s' % ints(qed),
+              'logical,parameter::mm_keep(nsplitorders,mm_nsq)=reshape(%s,[nsplitorders,mm_nsq])'
+              % logicals(keep[i][j] for i in range(nsq) for j in range(nsplit)),
+              'integer,parameter::mm_pos_cnt(mm_nsq,nsplitorders)=reshape(%s,[mm_nsq,nsplitorders])'
+              % ints(shifted[i][j] for j in range(nsplit) for i in range(nsq)),
+              'double precision,parameter::mm_tiny=1d-12',
+              'integer mm_entry,mm_i,mm_j,mm_slot',
+              'double precision mm_w(mm_nsq),mm_gs,mm_gx,mm_e,mm_max',
+              'double complex mm_ans(2,mm_nsq),mm_cnt(2,nsplitorders)',
+              'double complex mm_split_cnt(amp_split_size,2,nsplitorders)',
+              'type(MMBornLibrary),pointer::mm_lib',
+              'status=0', 'result%has_extra=.true.',
+              # The prefetch pass records the Born only
+              'if(born_recording)then',
+              'result%extra=(0d0,0d0)', 'result%split_counterterms=(0d0,0d0)',
+              'return', 'endif',
+              'if(request%sector.lt.1.or.request%sector.gt.mm_nsec)then',
+              'status=4', 'return', 'endif',
+              'if(mm_flavour(request%sector).lt.0)then', 'status=4', 'return', 'endif',
+              e,
+              'if(.not.mmb_ready(%d,state%%configuration_epoch,%s))'
+              'error stop "MG7 NLO Born: no MadMatrix library for extra counterterm %d of provider %d"'
+              % (slot, 'mm_e' if any(qed) else '0d0', number, pid),
+              gs]
+    if running:
+        lines += [gx]
+    key = ('mm_gs,mm_gx' if running else 'mm_gs,0d0') if physical else '0d0,0d0'
+    lines += ['mm_entry=mmb_point(%d,p,mm_flavour(request%%sector),state%%configuration_epoch,%s)'
+              % (slot, key),
+              'mm_lib=>mmb_libraries(%d)' % slot,
+              'do mm_i=1,mm_nsq',
+              'mm_w(mm_i)=mm_e**mm_qed(mm_i)' if physical else
+              'mm_w(mm_i)=mm_gs**mm_qcd(mm_i)*mm_e**mm_qed(mm_i)',
+              'enddo',
+              'mm_slot=mm_spin(request%sector)',
+              'mm_max=0d0',
+              'do mm_i=1,mm_nsq',
+              'mm_ans(1,mm_i)=mm_lib%so(mm_i,mm_entry)*mm_w(mm_i)',
+              'mm_ans(2,mm_i)=(0d0,0d0)',
+              'if(mm_slot.gt.0)mm_ans(2,mm_i)=dcmplx(mm_lib%spin(mm_i,mm_slot,mm_entry),'
+              'mm_lib%spin(mm_i,mm_slot+mm_lib%nspin,mm_entry))*mm_w(mm_i)',
+              'mm_max=max(mm_max,abs(mm_ans(1,mm_i)))',
+              'enddo',
+              'mm_split_cnt=(0d0,0d0)',
+              'do mm_j=1,nsplitorders',
+              'mm_cnt(1:2,mm_j)=(0d0,0d0)',
+              'do mm_i=1,mm_nsq',
+              'if(.not.mm_keep(mm_j,mm_i))cycle',
+              'if(abs(mm_ans(1,mm_i)).gt.mm_max*mm_tiny)then',
+              'mm_cnt(1,mm_j)=mm_cnt(1,mm_j)+mm_ans(1,mm_i)',
+              'mm_cnt(2,mm_j)=mm_cnt(2,mm_j)+mm_ans(2,mm_i)',
+              'mm_split_cnt(mm_pos_cnt(mm_i,mm_j),1,mm_j)=mm_ans(1,mm_i)',
+              'endif',
+              'if(abs(mm_ans(2,mm_i)).gt.mm_max*mm_tiny)'
+              'mm_split_cnt(mm_pos_cnt(mm_i,mm_j),2,mm_j)=mm_ans(2,mm_i)',
+              'enddo',
+              'if(abs(mm_cnt(1,mm_j)).lt.mm_max*mm_tiny)mm_cnt(1,mm_j)=(0d0,0d0)',
+              'if(abs(mm_cnt(2,mm_j)).lt.mm_max*mm_tiny)mm_cnt(2,mm_j)=(0d0,0d0)',
+              'enddo',
+              'result%extra=mm_cnt', 'result%split_counterterms=mm_split_cnt',
+              'end']
+    return lines
+
+
+def madmatrix_running_blocks(madmatrix):
+    """The param_card blocks of the running Borns of an mg7 output (the
+    running entries of their manifests), each with the Fortran variable of
+    its scale, in the order of mmb_running_blocks."""
+    blocks = {}
+    for _, m in madmatrix_libraries(madmatrix):
+        for entry in m.get('running') or ():
+            blocks.setdefault(entry['block'], entry['scale'])
+    return blocks
+
+
+def write_madmatrix_table(support, madmatrix, providers):
+    """mc_born_madmatrix_table.inc: the library of each provider with one,
+    and the param_card blocks of the running Borns."""
+    path = support/'mc_born_madmatrix_table.inc'
+    if not madmatrix:
+        if path.exists():
+            path.unlink()
+        return
+    def ints(values):
+        values = list(values)
+        return '[%s]' % ','.join(str(int(v)) for v in values) if values else '[integer::]'
+    blocks = list(madmatrix_running_blocks(madmatrix))
+    libraries = madmatrix_libraries(madmatrix)
+    lines = ['subroutine register_libraries()',
+             'allocate(mmb_libraries(%d))' % max([max(providers)] +
+                                                  [slot for slot, _ in libraries]),
+             'mmb_running_blocks = [character(len=64) :: %s]'
+             % ', '.join("'%s'" % block for block in blocks)]
+    for pid, m in libraries:
+        nsq = len(m['squared_orders'])
+        names = m['split_order_names']
+        powers = [m['squared_orders'][i][k] for k in range(len(names)) for i in range(nsq)]
+        squares = [m['squared_orders'].index([2*x for x in orders])
+                   for orders in m['amplitude_orders']]
+        lines += ["call describe(mmb_libraries(%d), '%s', '%s', '%s', '%s', &" %
+                  (pid, m['library_process_id'], m['library_model'], m['process_fingerprint'],
+                   ','.join(names)),
+                  "     '%s', &" % m['color_basis_fingerprint'],
+                  '     %d, %d, %d, %d, %d, %d, %d, %d, &' %
+                  (m['nexternal'], nsq, len(m['amplitude_orders']), len(m['helicities']),
+                   len(m['links']), len(m['spin_legs']), m['ncolor'], m['ndiagrams']),
+                  '     %s, %s, &' % (ints(powers), ints(squares)),
+                  '     %s, &' % ints(m['diagram_amplitude_orders']),
+                  '     %s, %s, &' % (ints(leg for link in m['links'] for leg in link),
+                                       ints(m['spin_legs'])),
+                  '     %s, %s)' % (ints(blocks.index(entry['block'])+1
+                                        for entry in m.get('running') or ()),
+                                    '.true.' if madmatrix_physical_g(m) else '.false.')]
+    lines += ['end subroutine register_libraries']
+    path.write_text('\n'.join('  '+line for line in lines)+'\n')
 
 
 def color_density_declarations(record):
@@ -1553,6 +2386,13 @@ def provider_adapter(r, source, members, cache_model_installation=False):
                   'status=4','return','endif']
     else:
         lines += ['if(request%colour)then','status=4','return','endif']
+    # Record mode of the fixed-order prefetch: the Fortran Born evaluates
+    # nothing and caches nothing. The caller gets zeros of the shapes it
+    # copies.
+    lines += ['if(born_recording)then',
+              'call born_recorded_result(result,amp_split_size,nsplitorders,'
+              'size(amp2),%d,%d)' % (nc, na),
+              'status=0', 'return', 'endif']
     same_sector = ('.and.request%sector.eq.points(active_slot)%sector'
                    '.and.context.eq.points(active_slot)%context') if r.get('physical_fks_classes') else ''
     lines += ['model_changed=.not.born_model_state_equal(state,cached_state)',
@@ -1634,9 +2474,8 @@ def provider_adapter(r, source, members, cache_model_installation=False):
     lines += ['born_installed_provider=%d' % r['provider']]
     if cache_model_installation:
         lines += ['endif']
-    flags = [any(o in s['fks']['splitting_type'] for s in r['sectors']) for o in r['orders']]
     lines += ['split_type_used(%d)=%s' % (i, '.true.' if v else '.false.')
-              for i,v in enumerate(flags,1)]
+              for i,v in enumerate(split_types_used(r),1)]
     lines += ['need_color_links=request%colour', 'need_charge_links=request%charge',
               'charges=request%charges',
               # SBORN checks this legacy projection before reading SAVEAMP.
@@ -1726,7 +2565,7 @@ def provider_adapter(r, source, members, cache_model_installation=False):
 
 
 def write_api(support, records, providers, sizes, histories, model_layout=None,
-              model_lines=(), model_commons=None):
+              model_lines=(), model_commons=None, madmatrix=False, running=False):
     template = Path(__file__).resolve().parents[2]/'Template'/'NLO'/'Source'/'BornSupport'
     (support/'mc_born_types.f90').write_text((template/'mc_born_types.f90').read_text())
     fixed = model_layout['sizes']['fixed'] if model_layout else dict(real=0, complex=0)
@@ -1734,6 +2573,8 @@ def write_api(support, records, providers, sizes, histories, model_layout=None,
     lines = ['module mc_born_support', 'use mc_born_types', 'implicit none',
              'private', 'public :: born_query, born_evaluate, born_model_dimensions',
              'public :: born_configure_model,born_activate_model,born_model_configuration_dimensions',
+             'public :: born_prefetch_begin,born_prefetch_recording,born_prefetch_dispatch,born_prefetch_report',
+             *(['public :: born_set_running'] if running else []),
              'integer(8),save :: next_configuration_epoch=0',
              'contains', 'subroutine born_model_dimensions(nreal,ncomplex)',
              'integer,intent(out)::nreal,ncomplex',
@@ -1858,7 +2699,28 @@ def write_api(support, records, providers, sizes, histories, model_layout=None,
     for pid in sorted(providers):
         lines += ['case(%d)' % pid,
                   'call mcb_provider_%d(context,p,state,request,result,status)' % pid]
-    lines += ['case default', 'status=1', 'end select', 'end subroutine', 'end module']
+    lines += ['case default', 'status=1', 'end select', 'end subroutine']
+    # The fixed-order prefetch of the MadMatrix NLO Born libraries
+    # (mc_born_madmatrix): a cohort begins, its prefetch pass records the
+    # Born requests (the providers answer nothing), one library call per
+    # provider evaluates them, and the integrand finds them in the cache.
+    use = ['use mc_born_madmatrix'] if madmatrix else []
+    lines += ['subroutine born_prefetch_begin()', *use,
+              *(['call mmb_begin()'] if madmatrix else []), 'end subroutine',
+              'subroutine born_prefetch_recording(on)', 'logical,intent(in)::on',
+              'born_recording=on', 'end subroutine',
+              'subroutine born_prefetch_dispatch()', *use,
+              'born_recording=.false.',
+              *(['call mmb_dispatch()'] if madmatrix else []), 'end subroutine',
+              'subroutine born_prefetch_report()', *use,
+              *(['call mmb_report()'] if madmatrix else []), 'end subroutine']
+    if running:
+        # The constants of the evolution of the running Borns' parameters
+        # (mc_born_running_constants of the P directories)
+        lines += ['subroutine born_set_running(flavours,g0)', *use,
+                  'double precision,intent(in)::flavours,g0(:)',
+                  'call mmb_set_running(flavours,g0)', 'end subroutine']
+    lines += ['end module']
     (support/'mc_born_support.f90').write_text('\n'.join(lines)+'\n')
 
 
@@ -1939,12 +2801,37 @@ def provider_helicity_sampler(lines, r, directory):
             for line in sampler]
 
 
-def write_wrappers(root, r, members, model_layout=None, full_model=None):
+#: The Fortran Born of a P directory (export_fks.generate_born_fks_files),
+#: which an mg7 output does not keep (write_wrappers)
+FORTRAN_BORN_FILES = ('born.f', 'born_hel.f', 'sborn_sf.f', 'extra_cnt_wrapper.f',
+                      'b_sf_[0-9][0-9][0-9].f', 'born_cnt_*.f')
+
+
+def write_wrappers(root, r, members, model_layout=None, full_model=None, staged=None,
+                   running=None):
+    """born_support.f (the request and model-state glue of the P directory)
+    and the facades of the native Born: sborn, sborn_onehel, sborn_hel,
+    sborn_sf, extra_cnt, with PickHelicityMC and the Born order queries.
+
+    A Fortran output writes the facades into born.f, born_hel.f, sborn_sf.f
+    and extra_cnt_wrapper.f, after the explicit-buffer Fortran Born that
+    they keep. An mg7 output (staged: the provider's PickHelicityMC and order
+    queries, from write_madmatrix_provider) has no Fortran Born: the facades
+    go into born_facades.f, and the Fortran Born files are removed.
+
+    running: the param_card blocks of the running Borns of an mg7 output and
+    their scales (madmatrix_running_blocks). Their g' (GOTHER, of the
+    couplings module) is the model member gother, and
+    mc_born_running_constants gives the Born libraries the constants of the
+    evolution at each new model configuration."""
     directory = root/'SubProcesses'/r['directory']
+    mg7 = staged is not None
+    # g' of the running Borns, a module variable
+    use_gother = ['use couplings, only: gother'] if running else []
     # Keep the explicit-buffer executable routines beside the native scalar
     # facade. Fixed-order and standalone vector callers still use this API.
     original_born = (list(statements((directory/'born.f').read_text()))
-                     if (directory/'born.f').exists() else [])
+                     if (directory/'born.f').exists() and not mg7 else [])
     for name in ('sborn', 'sqsoindexb', 'sqsoindexb_from_orders',
                  'getordpowfromindex_b', 'get_nsqso_b'):
         original_born = without_routine(original_born, name)
@@ -1952,15 +2839,15 @@ def write_wrappers(root, r, members, model_layout=None, full_model=None):
                      for line in original_born]
     original_sf = ([re.sub(r'(?i)\bsborn_sf\b', 'sborn_sf_amp', line)
                     for line in statements((directory/'sborn_sf.f').read_text())]
-                   if (directory/'sborn_sf.f').exists() else [])
+                   if (directory/'sborn_sf.f').exists() and not mg7 else [])
     original_hel = (list(statements((directory/'born_hel.f').read_text()))
-                    if (directory/'born_hel.f').exists() else [])
+                    if (directory/'born_hel.f').exists() and not mg7 else [])
     original_hel = without_routine(original_hel, 'pickhelicitymc')
     original_hel = [re.sub(r'(?i)\bsborn_hel\b', 'sborn_hel_buffered', line)
                     for line in original_hel]
     for name in ('ewsudakov_wrapper.f', 'numder_born.f'):
         sudakov = directory/name
-        if sudakov.is_file():
+        if sudakov.is_file() and not mg7:
             # These callers use the explicit saved-amplitude kernel. The
             # four-argument native facade returns only scalar/common results.
             sudakov.write_text(explicit_onehel_calls(sudakov.read_text()))
@@ -1993,7 +2880,7 @@ def write_wrappers(root, r, members, model_layout=None, full_model=None):
               'if(status.ne.0)then', "write(*,*)'Born support evaluation failed',status", 'stop 1',
               'endif', 'if(timing_sampled)call timing_leave(timing_born)', 'end']
     capture = ['subroutine mc_capture_model_state(state)',
-               'use mc_born_support','use mc_born_types','implicit none',
+               'use mc_born_support','use mc_born_types',*use_gother,'implicit none',
                "include 'coupl.inc'",'type(BornModelState) state','integer nr,nc']
     capture += expand(root/'Source'/'MODEL'/'input.inc')
     capture += ['call mc_prepare_model_configuration(state%configuration_epoch)',
@@ -2034,7 +2921,8 @@ def write_wrappers(root, r, members, model_layout=None, full_model=None):
                 'configuration%complex_values=candidate%complex_values',
                 'call born_configure_model(configuration,status)',
                 'if(status.ne.0)stop "Invalid native Born model configuration"',
-                'endif', 'saved_revision=current_revision', 'endif',
+                'endif', 'saved_revision=current_revision',
+                *(['call mc_born_running_constants()'] if running else []), 'endif',
                 'if(configuration%epoch.ne.born_active_configuration_epoch)then',
                 'call born_activate_model(configuration,status)',
                 'if(status.ne.0)stop "Cannot reactivate native Born model configuration"',
@@ -2043,7 +2931,8 @@ def write_wrappers(root, r, members, model_layout=None, full_model=None):
     if full_model:
         all_members, sizes = full_model
         common_declarations = ['use mc_born_support', 'use mc_born_types', *config_import,
-                               'implicit none', "include 'coupl.inc'", *expand(root/'Source/MODEL/input.inc')]
+                               *use_gother, 'implicit none', "include 'coupl.inc'",
+                               *expand(root/'Source/MODEL/input.inc')]
         live_model_bytes = 8 * (sizes['real'] + fixed_sizes['real']) + 16 * (sizes['complex'] + fixed_sizes['complex'])
         full_transfer = ['integer(8) function mc_live_model_bytes()', 'implicit none',
                          'mc_live_model_bytes=%d_8' % live_model_bytes, 'end',
@@ -2065,7 +2954,19 @@ def write_wrappers(root, r, members, model_layout=None, full_model=None):
                           'saved_revision=mc_born_model_revision()', 'call born_activate_model(configuration,status)',
                           'if(status.ne.BORN_OK)error stop "Invalid restored native model configuration"',
                           'born_active_helicity_frame=state%helicity_frame', 'end']
-    write_fortran(directory/'born_support.f', config_module+lines+capture+['end']+prepare+full_transfer)
+    # The constants of the evolution of the running Borns' parameters, as
+    # the model computes them (C_RUNNING_*) and the NLO reals take them
+    # (nlo_real_running.f): nf of beta0, and g at the scale of each block
+    constants = (['subroutine mc_born_running_constants()',
+                  'use mc_born_support, only: born_set_running', 'implicit none',
+                  "include 'cuts.inc'", *expand(root/'Source/MODEL/input.inc'),
+                  'double precision pi', 'parameter (pi=3.141592653589793d0)',
+                  'double precision alphas', 'external alphas',
+                  'call born_set_running(dble(maxjetflavor),[%s])'
+                  % ','.join('sqrt(4d0*pi*alphas(%s))' % scale for scale in running.values()),
+                  'end'] if running else [])
+    write_fortran(directory/'born_support.f',
+                  config_module+lines+capture+['end']+prepare+full_transfer+constants)
     declarations = ['use mc_born_types', 'implicit none', "include 'nexternal.inc'",
                     "include 'orders.inc'", 'double precision p(0:3,nexternal-1),ans',
                     'type(BornRequest),save::request', 'type(BornResult),save::result']
@@ -2089,9 +2990,36 @@ def write_wrappers(root, r, members, model_layout=None, full_model=None):
         'call mc_born_local(p,request,result)', 'ans=result%single_helicity',
         'amp_split_ewsud=result%ewsudakov',
         'amp_split_ewsud_lo2=result%ewsudakov_lo2', 'end']
-    lines += list(statements((root/'Source/BornSupport'/('p%d' % r['provider'])/
-                              'order_queries.f').read_text()))
-    write_fortran(directory/'born.f', lines+original_born)
+    if mg7:
+        # The explicit-buffer Born of the Fortran output (sborn_amp), which
+        # the virtual's frame wrapper (binothlha_frame) and the EW Sudakov
+        # driver of the standalone (ewsudakov_f77) call: the provider's Born,
+        # without per-helicity amplitudes
+        lines += ['subroutine sborn_amp(p,amp2,jamp2,ret_amp_split,'
+                  'ret_amp_split_cnt,ans_summed,ans_cnt,ret_saveamp)',
+                  'implicit none', "include 'nexternal.inc'", "include 'genps.inc'",
+                  "include 'orders.inc'", "include 'born_nhel.inc'",
+                  'double precision p(0:3,nexternal-1),ans_summed',
+                  'double precision amp2(ngraphs),jamp2(0:ncolor)',
+                  'double precision ret_amp_split(amp_split_size)',
+                  'double complex ret_amp_split_cnt(amp_split_size,2,nsplitorders)',
+                  'double complex ans_cnt(2,nsplitorders)',
+                  'double complex ret_saveamp(ngraphs,max_bhel)',
+                  'double precision provider_amp2(ngraphs),provider_jamp2(0:ncolor)',
+                  'common/to_amps/provider_amp2,provider_jamp2',
+                  'double complex provider_ans_cnt(2,nsplitorders)',
+                  'common/c_born_cnt/provider_ans_cnt',
+                  'call sborn(p,ans_summed)',
+                  'amp2=provider_amp2', 'jamp2=provider_jamp2',
+                  'ret_amp_split=amp_split', 'ret_amp_split_cnt=amp_split_cnt',
+                  'ans_cnt=provider_ans_cnt', 'ret_saveamp=(0d0,0d0)', 'end']
+        lines += staged['queries']
+    else:
+        lines += list(statements((root/'Source/BornSupport'/('p%d' % r['provider'])/
+                                  'order_queries.f').read_text()))
+    facades = list(lines)
+    if not mg7:
+        write_fortran(directory/'born.f', lines+original_born)
     lines = ['subroutine sborn_hel(p,ans)']+declarations+[
         'double precision helicities(%d)' % r['nhelicity'],
         'common/c_born_hel/helicities',
@@ -2100,10 +3028,15 @@ def write_wrappers(root, r, members, model_layout=None, full_model=None):
         'request%helicities=.true.', 'call mc_born_local(p,request,result)',
         'helicities=result%helicities', 'helicity_orders=result%helicity_orders',
         'ans=sum(helicities)', 'end']
-    lines += list(statements((root/'Source/BornSupport'/('p%d' % r['provider'])/
-                              'helicity_sampler.f').read_text()))
+    if mg7:
+        lines += staged['sampler']
+    else:
+        lines += list(statements((root/'Source/BornSupport'/('p%d' % r['provider'])/
+                                  'helicity_sampler.f').read_text()))
     lines = provider_helicity_sampler(lines, r, directory)
-    write_fortran(directory/'born_hel.f', lines+original_hel)
+    facades += lines
+    if not mg7:
+        write_fortran(directory/'born_hel.f', lines+original_hel)
     lines = ['subroutine sborn_sf(p,m,n,ans)']+declarations+[
         'integer m,n', 'logical need_color_links,need_charge_links',
         'common/c_need_links/need_color_links,need_charge_links',
@@ -2116,7 +3049,8 @@ def write_wrappers(root, r, members, model_layout=None, full_model=None):
     # The buffered path's links come from the provider's helicity-summed
     # colour density (one contraction per link), not from per-link sums over
     # saved helicity amplitudes.
-    if any(re.match(r'(?i)\s*subroutine\s+sborn_sf_store\b', line) for line in original_sf):
+    if mg7 or any(re.match(r'(?i)\s*subroutine\s+sborn_sf_store\b', line)
+                  for line in original_sf):
         original_sf = without_routine(original_sf, 'sborn_sf_store') + [
             'subroutine sborn_sf_store(p_born,m,n,wgt,ans_cnt,ret_amp_split_cnt,'
             'loc_saveamp,amp_split_soft)',
@@ -2131,7 +3065,9 @@ def write_wrappers(root, r, members, model_layout=None, full_model=None):
             'common/to_amp_split_soft/provider_soft',
             'call sborn_sf_frame(p_born,m,n,wgt)',
             'amp_split_soft=provider_soft', 'end']
-    write_fortran(directory/'sborn_sf.f', lines+original_sf)
+    facades += lines+(original_sf if mg7 else [])
+    if not mg7:
+        write_fortran(directory/'sborn_sf.f', lines+original_sf)
     # The extra-counterterm metadata functions remain local compatibility
     # queries, but the matrix-element implementation is in the provider.
     extra_path = directory/'extra_cnt_wrapper.f'
@@ -2144,18 +3080,31 @@ def write_wrappers(root, r, members, model_layout=None, full_model=None):
         'amp_split_cnt=result%split_counterterms', 'end']
     for name in ('get_extra_cnt_color','get_extra_cnt_pdg','get_extra_cnt_charge'):
         body += routine(extra, name)
-    write_fortran(extra_path, body)
-    # b_sf and born_cnt remain executable dependencies of explicit buffers.
+    if not mg7:
+        write_fortran(extra_path, body)
+        # b_sf and born_cnt remain executable dependencies of explicit buffers.
+        return
+    write_fortran(directory/'born_facades.f', facades+body)
+    for pattern in FORTRAN_BORN_FILES:
+        for path in directory.glob(pattern):
+            path.unlink()
 
 
-def write_build(root, support, providers, model_commons, records):
+def write_build(root, support, providers, model_commons, records, madmatrix=False):
+    """The build of libmc_born_support. madmatrix: an mg7 output, whose
+    providers are adapters of MadMatrix NLO Born libraries, without HELAS
+    or model routines; a Fortran output's providers are private copies of
+    the Born with the HELAS and model functions they call (deps/)."""
     template = Path(__file__).resolve().parents[2]/'Template'/'NLO'/'Source'/'BornSupport'
     for name in ('makefile', 'exports.map', 'exports.list'):
         (support/name).write_text((template/name).read_text())
     # Only HELAS and model functions are needed. Couplings are transferred, never
     # initialized by opening a param card relative to the process working dir.
     deps = support/'deps'
-    deps.mkdir(exist_ok=True)
+    if madmatrix:
+        shutil.rmtree(deps, ignore_errors=True)
+    else:
+        deps.mkdir(exist_ok=True)
     dep_objects = []
     rules = []
     modules, module_uses = {}, {}
@@ -2164,9 +3113,10 @@ def write_build(root, support, providers, model_commons, records):
               '\nnames='+repr(model_commons)+'\n'+
               'write_fortran(sys.argv[2], [rename(line,names) for line in expand(sys.argv[1])])\n')
     (support/'refresh_dependency.py').write_text(script)
-    for kind, paths in [('helas', sorted((root/'Source'/'DHELAS').glob('*.f'))),
-                        ('model', [root/'Source'/'MODEL'/'model_functions.f',
-                                   root/'Source'/'MODEL'/'flavor_couplings.f'])]:
+    for kind, paths in ([] if madmatrix else
+                        [('helas', sorted((root/'Source'/'DHELAS').glob('*.f'))),
+                         ('model', [root/'Source'/'MODEL'/'model_functions.f',
+                                    root/'Source'/'MODEL'/'flavor_couplings.f'])]):
         for path in paths:
             if not path.exists():
                 continue
@@ -2181,7 +3131,7 @@ def write_build(root, support, providers, model_commons, records):
     # Model functions can be provided in a user file as well.
     # rw_para, couplings and param readers are intentionally not DSO dependencies.
     objects = ['p%d/%s.o' % (pid, name) for pid in sorted(providers)
-               for name in ('matrix','adapter')]
+               for name in (('adapter',) if madmatrix else ('matrix', 'adapter'))]
     objects += ['c%d/metadata.o' % r['context'] for r in records]
     # MG7 HELAS carries type(aloha) wavefunctions. Its module is defined in
     # aloha_functions.f; every generated HELAS/provider using it must wait
@@ -2191,6 +3141,14 @@ def write_build(root, support, providers, model_commons, records):
             match = re.match(r'(?i)\s*module\s+(?!procedure\b)(\w+)', line)
             if match:
                 modules[match[1].lower()] = obj
+    if madmatrix:
+        # The adapters of the providers with a MadMatrix NLO Born library
+        # use the loader module of Template/NLO/Source/BornSupport.
+        (support/'mc_born_madmatrix.f90').write_text(
+            (template/'mc_born_madmatrix.f90').read_text())
+        modules['mc_born_madmatrix'] = 'mc_born_madmatrix.o'
+    else:
+        (support/'mc_born_madmatrix.f90').unlink(missing_ok=True)
     for obj in objects:
         module_uses[obj] = list(statements((support/Path(obj).with_suffix('.f')).read_text()))
     for obj, lines in module_uses.items():
@@ -2203,4 +3161,6 @@ def write_build(root, support, providers, model_commons, records):
         if required:
             rules.append('%s: %s' % (obj, ' '.join(sorted(required))))
     (support/'providers.mk').write_text('PROVIDER_OBJECTS = '+' '.join(objects)+'\n'+
-        'DEPENDENCY_OBJECTS = '+' '.join(dep_objects)+'\n'+ '\n'.join(rules)+'\n')
+        'DEPENDENCY_OBJECTS = '+' '.join(dep_objects)+'\n'+
+        ('MADMATRIX_OBJECTS = mc_born_madmatrix.o\n' if madmatrix else '')+
+        '\n'.join(rules)+'\n')

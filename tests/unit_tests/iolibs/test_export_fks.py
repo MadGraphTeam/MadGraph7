@@ -163,7 +163,9 @@ class TestGroupedFKSMetadata(unittest.TestCase):
                 template_root, 'SubProcesses', 'makefile_fks_dir')) as stream:
             makefile = stream.read()
         self.assertIn('OPENMP_RECURSIVE_OBJS', makefile)
-        self.assertIn('driver_vec.o real_me_chooser.o born.o', makefile)
+        # born.o where the output has a Fortran Born (BORN_OBJECTS)
+        self.assertIn('driver_vec.o real_me_chooser.o $(filter born.o,$(BORN_OBJECTS))',
+                      makefile)
         self.assertIn('$(OMP_RECURSIVE_FFLAGS)', makefile)
 
         aloha_root = os.path.join(

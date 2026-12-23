@@ -25,6 +25,16 @@ except:
 
 pjoin = os.path.join 
     
+def fortran_double(value):
+    """The shortest Fortran double precision literal of float(value): the
+    compiler reads it back as the double the card gives (Python's repr is
+    the shortest decimal that round-trips). '%e' keeps 7 digits only."""
+    text = repr(float(value))
+    if 'e' in text:
+        return text.replace('e', 'd')
+    return text + 'd0'
+
+
 class InvalidParamCard(Exception):
     """ a class for invalid param_card """
     pass
@@ -779,7 +789,11 @@ class ParamCard(dict):
         return 91.188
 
     def write_inc_file(self, outpath, identpath, default, need_mp=False):
-        """ write a fortran file which hardcode the param value"""
+        """ write a fortran file which hardcode the param value, with every
+        digit of the card (fortran_double): the MadMatrix libraries of an mg7
+        output read the card itself, and the NLO real bridge and Born loader
+        require their e to be GAL(1) up to rounding
+        (dev/notes/nlo_mg7_fortran_free_phase3e.md)"""
 
         self.secure_slha2(identpath)
         input_inc = pjoin(os.path.dirname(outpath),'MODEL', 'input.inc')
@@ -836,7 +850,7 @@ class ParamCard(dict):
                 if self['mass'].get(tuple(lhaid)).value < 0:
                     value = '-%s' % value
 
-            fout.writelines(' %s = %s' % (variable, ('%e'%float(value)).replace('e','d')))
+            fout.writelines(' %s = %s' % (variable, fortran_double(value)))
             written.add(variable.lower())
             if need_mp:
                 fout.writelines(' mp__%s = %s_16' % (variable, value))
@@ -845,7 +859,7 @@ class ParamCard(dict):
             if ('mdl__%s__scale' % block).lower() in written:
                 continue
             value = self.get_block_scale(block, defaultcard)
-            fout.writelines(' mdl__%s__scale = %s' % (block, ('%e'%float(value)).replace('e','d')))
+            fout.writelines(' mdl__%s__scale = %s' % (block, fortran_double(value)))
 
         fout.close()
         # compare if we need to update the file (allowing to skip some recompilation)

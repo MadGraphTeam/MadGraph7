@@ -410,7 +410,6 @@ c without offloaded reals keep the one-draw loop.
             fo_cohort_time(1:2)=0d0
             call mint(sigint,capacity=fo_vector_size,
      $           fo_hook=fo_real_prefetch_hook)
-            call mg7_fo_real_prefetch_report()
             call fo_kin_report()
             write (*,'(a,f12.3,a,f12.3,a)') 'Fixed-order cohort time: '/
      $           /'prefetch passes',fo_cohort_time(1),' s, real batches',
@@ -420,6 +419,8 @@ c without offloaded reals keep the one-draw loop.
      $           fo_vector_size,' unused: no batched real matrix element'
             call mint(sigint)
          endif
+c The real prefetch counters, and those of the MadMatrix NLO Born
+         call mg7_fo_real_prefetch_report()
          call topout
          call deallocate_weight_lines
 c
@@ -1455,12 +1456,20 @@ c collect, every real matrix element sigint will evaluate for it, at the
 c same momenta and couplings. The bridge records these requests instead
 c of evaluating them. This repeats the selection of sigint (sum is always
 c false there): a request it misses is evaluated by sigint as before, one
-c it adds is wasted. The MadMatrix bridge counts both. The Born phase
-c space of sigint is not repeated: the real phase space builds the same
-c Born point when it has none. A real-channel job (real_channel_type 1)
-c has no FKS-sector pick: its prefetch pass is compute_hard_real_channels
-c in record mode.
+c it adds is wasted. The MadMatrix bridge counts both. The real phase
+c space builds the same Born point when it has none. A real-channel job
+c (real_channel_type 1) has no FKS-sector pick: its prefetch pass is
+c compute_hard_real_channels in record mode.
+c The Born requests of sigint are recorded in the same pass, for the
+c MadMatrix NLO Born (mc_born_madmatrix, which keys them by momenta and
+c flavour, not couplings): the n-body Born of each Born class, then for
+c each FKS configuration its Born at p_born and p_born_coll, and at the
+c projected p_born_ev and p_born_norad of an event that passes the cuts.
+c The colour- and charge-linked Borns of sigint are parts of the same
+c library result.
       use fks_phase_space, only: fks_phase_space_point
+      use fks_phase_space_data, only: p_born,p_born_coll,p_born_ev,
+     $     p_born_norad
       use mint_module
       implicit none
       include 'nexternal.inc'
@@ -1471,8 +1480,8 @@ c in record mode.
       double precision xx(ndimmax),vegas_wgt
       logical collect
       double precision x(99),vol,jac,p(0:3,nexternal),
-     $     real_amp_split(amp_split_size),fx_ev
-      integer nFKS_sector,iran_picked,i,j,n,iFKS
+     $     real_amp_split(amp_split_size),fx_ev,born
+      integer nFKS_sector,iran_picked,i,j,n,iFKS,nFKS_born
       logical grouped,valid,passcuts_nbody,passcuts_coll,
      $     passcuts_n1body
       type(fks_phase_space_point) phase_space
@@ -1490,6 +1499,8 @@ c in record mode.
       common/tosigint/nndim
       integer real_channel_type
       common /c_real_channel_type/ real_channel_type
+      character*4 abrv
+      common /to_abrv/ abrv
       if (real_channel_type.eq.1) then
          if (.not.collect) return
          call update_vegas_x(xx,x)
@@ -1511,6 +1522,18 @@ c in record mode.
       endif
       if (.not.collect) return
       call update_vegas_x(xx,x)
+      if (abrv.ne.'real') then
+         if (grouped) then
+            do i=1,NBORN_FLAVOR_CONFIGS
+               call fo_prefetch_born_nbody(BORN_FKS_CONFIG_D(i),x,
+     $              vegas_wgt)
+            enddo
+         else
+            call get_born_nFKSprocess(
+     $           ini_fin_fks_map(nFKS_sector,iran_picked),nFKS_born)
+            call fo_prefetch_born_nbody(nFKS_born,x,vegas_wgt)
+         endif
+      endif
       phase_space%born%valid=.false.
 c Every FKS configuration of the picked group, whatever its Born class
       do j=1,n
@@ -1524,12 +1547,51 @@ c Every FKS configuration of the picked group, whatever its Born class
          call fo_real_kinematics(iFKS,grouped,jac,x,vegas_wgt,
      $        phase_space,p,valid,passcuts_nbody,passcuts_coll,
      $        passcuts_n1body)
-         if (.not.(valid.and.passcuts_n1body)) cycle
+         if (.not.valid) cycle
+         if (passcuts_n1body.or.(abrv.ne.'real'.and.
+     $        (passcuts_nbody.or.passcuts_coll))) then
+            call sborn_frame(p_born,born)
+            call sborn_frame(p_born_coll,born)
+         endif
+         if (.not.passcuts_n1body) cycle
+         if (p_born_ev(0,1).gt.0d0) call sborn_frame(p_born_ev,born)
+         if (p_born_norad(0,1).gt.0d0)
+     $        call sborn_frame(p_born_norad,born)
          call fo_real_event_scale(p,grouped)
          if(timing_sampled)call timing_enter(timing_real)
          call smatrix_real_amp_frame(p,real_amp_split,fx_ev)
          if(timing_sampled)call timing_leave(timing_real)
       enddo
+      end
+
+
+      subroutine fo_prefetch_born_nbody(nFKS_born,x,vegas_wgt)
+c The n-body Born request of sigint for the Born of FKS configuration
+c nFKS_born, at the Born point it generates for it (its own phase-space
+c point: the real phase space of the prefetch pass builds its own Born).
+      use fks_phase_space, only: fks_phase_space_point,
+     $     generate_born_contribution
+      use fks_phase_space_data, only: p1_cnt,p_born
+      use mint_module, only: iconfig
+      implicit none
+      include 'nexternal.inc'
+      include 'run.inc'
+      integer nFKS_born,izero
+      parameter (izero=0)
+      double precision x(99),vegas_wgt,jac,rwgt,born
+      type(fks_phase_space_point) phase_space
+      logical passcuts
+      external passcuts
+      integer nndim
+      common/tosigint/nndim
+      call update_fks_dir_FO(nFKS_born)
+      jac=1d0
+      call generate_born_contribution(nndim,iconfig,jac,x,phase_space)
+      if (p_born(0,1).lt.0d0) return
+      call compute_prefactors_nbody(vegas_wgt)
+      call set_cms_stuff(izero)
+      if (ickkw.eq.3) call set_FxFx_scale(1,p1_cnt(0,1,0))
+      if (passcuts(p1_cnt(0,1,0),rwgt)) call sborn_frame(p_born,born)
       end
 
       subroutine update_fks_dir_FO(nFKS)

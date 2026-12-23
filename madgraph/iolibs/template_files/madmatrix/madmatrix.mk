@@ -903,6 +903,17 @@ objects_lib=$(BUILDDIR)/CPPProcess.o $(BUILDDIR)/color_sum.o $(BUILDDIR)/umami.o
 ifeq ($(DENSITY)$(GPUCC),1)
   objects_lib += $(BUILDDIR)/Density.o
 endif
+# The colour links, spin correlations and helicities of an NLO Born
+# (backend/common/NloBorn.h): C++ backends except FPTYPE=dd, in the libraries of
+# the P directories that hold NloBornData.h (the Born of an NLO output). umami.cc
+# tests for the same header and the same build.
+ifeq ($(GPUCC),)
+ifneq ($(FPTYPE),dd)
+ifneq ($(wildcard NloBornData.h),)
+  objects_lib += $(BUILDDIR)/NloBorn.o
+endif
+endif
+endif
 
 # --hel_recycling: the chunks of a big recycled block, in translation units of
 # their own so that they build in parallel (see HelRecyclingChunks.h). CPU only:

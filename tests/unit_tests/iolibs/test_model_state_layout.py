@@ -100,6 +100,19 @@ class TestModelStateLayout(unittest.TestCase):
         self.assertEqual(result['sizes'], dict(fixed=dict(real=0, complex=1),
                                                dynamic=dict(real=1, complex=0)))
 
+    def test_madmatrix_reals_read_the_bridge_inputs(self):
+        # an mg7 output: no Fortran real, whose inputs are those the bridge
+        # passes at each call (born_support.worker_record)
+        self.evaluator('born.f', 'dble(gc_weak)')
+        self.records = [dict(directory='P0_test', real_model_inputs=['g', 'gal', 'mdl_absent'])]
+        result = self.layout()
+        self.assertEqual(result['consumer_readsets']['P0_test']['real'], ['g', 'gal'])
+        self.assertEqual(self.names(result, 'fixed'), ['gc_weak', 'gal'])
+        self.assertEqual(self.names(result, 'dynamic'), ['g'])
+        # a stray Fortran real is not read: finalize refuses it
+        self.evaluator('matrix_1.f', 'dble(gc_s)')
+        self.assertEqual(self.layout()['consumer_readsets']['P0_test']['real'], ['g', 'gal'])
+
     def test_used_numeric_couplings_are_transferred_without_their_unused_roots(self):
         self.evaluator('born.f', 'dble(gc_weak*gc_s)')
         result = self.layout()

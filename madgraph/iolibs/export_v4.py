@@ -16795,6 +16795,12 @@ class UFO_model_to_mg4(object):
         else:
             raise MadGraph5Error('Unknown format')
 
+        if self.model['running_elements']:
+            # UPDATE_AS_PARAM(_VEC) of couplings.f use the couplings module
+            # (GOTHER), as couplings_vec*.f do
+            with open(pjoin(self.dir_path, 'makefile'), 'a') as fsock:
+                fsock.write('\ncouplings.o: | coupl.o\n')
+
         if self.opt['export_format'].startswith('standalone') or \
                                                 self.running_in_model_library():
             cp( MG5DIR + '/Template/LO/Source/alfas_functions.f',
@@ -17050,6 +17056,14 @@ C
             #     end subroutine deallocate_rscale
             #     """        
         fsock.writelines(header)
+        real_vectors = ['G_vec', 'MU_R_vec']
+        if self.model['running_elements']:
+            fsock.writelines("""c     strong coupling at the extra scale of the running parameters
+c     (running.py), set by UPDATE_AS_PARAM and UPDATE_AS_PARAM_VEC,
+c     zero until then
+                double precision :: GOTHER = 0d0
+                double precision, allocatable :: GOTHER_vec(:)""")
+            real_vectors.append('GOTHER_vec')
         
         # Write the Couplings (for now all of them and not just running ones)
         coupling_list1 = [coupl.name+'_vec(:)' for coupl in self.coups_dep]
@@ -17063,26 +17077,22 @@ C
         fsock.writelines('subroutine allocate_couplings(vector_size)')
         fsock.writelines('implicit none')
         fsock.writelines('integer, intent(in) :: vector_size')
-        fsock.writelines('allocate(G_vec(vector_size))')
-        fsock.writelines('allocate(MU_R_vec(vector_size))')
-        for coupl in coupling_list2:
-            fsock.writelines('allocate(%s(vector_size))' % coupl)
+        for vec in real_vectors + coupling_list2:
+            fsock.writelines('allocate(%s(vector_size))' % vec)
         fsock.writelines('couplings_is_allocated = .true.')
         fsock.writelines('end subroutine allocate_couplings')
         fsock.writelines('subroutine reset_couplings()')
         fsock.writelines('implicit none')
-        fsock.writelines('G_vec(:) = 0.d0')
-        fsock.writelines('MU_R_vec(:) = 0.d0')
+        for vec in real_vectors:
+            fsock.writelines('%s(:) = 0.d0' % vec)
         for coupl in coupling_list1:
             fsock.writelines('%s = (0.d0,0.d0)' % coupl)
         fsock.writelines('end subroutine reset_couplings')
         fsock.writelines('subroutine deallocate_couplings()')
         fsock.writelines('implicit none')
         fsock.writelines('couplings_is_allocated = .false.')
-        fsock.writelines('if(allocated(G_vec)) deallocate(G_vec)')
-        fsock.writelines('if(allocated(MU_R_vec)) deallocate(MU_R_vec)')
-        for coupl in coupling_list2:
-            fsock.writelines('if(allocated(%s)) deallocate(%s)' % (coupl, coupl))
+        for vec in real_vectors + coupling_list2:
+            fsock.writelines('if(allocated(%s)) deallocate(%s)' % (vec, vec))
         fsock.writelines('end subroutine deallocate_couplings')
         fsock.writelines('end module couplings\n')
         
@@ -17749,8 +17759,10 @@ C
 
         fsock.writelines('''\n return \n end\n''')
 
+        # Gother of a running model is GOTHER of the couplings module
+        running = self.model['running_elements']
         fsock.writelines("""subroutine update_as_param(%(args)s)
-                            use model_object
+                            use model_object%(use_gother)s
                             implicit none
                             %(args_dep)s
                             double precision PI, ZERO
@@ -17762,13 +17774,15 @@ C
                             logical updateloop
                             common /to_updateloop/updateloop
                             include \'model_functions.inc\'
-                            double precision Gother
+                            %(gother)s
                             
                             double precision model_scale
                             common /model_scale/model_scale
                             """ % \
                             {'args': 'vecid' if (self.vector_size) else '',
-                            'args_dep': ' integer vecid' if self.vector_size  else ''}
+                            'args_dep': ' integer vecid' if self.vector_size  else '',
+                            'use_gother': '\nuse couplings, only: gother' if running else '',
+                            'gother': '' if running else 'double precision Gother'}
                          )
         if self.model['running_elements'] and self.opt['mp']:
             # coupling used for the evolution of the running parameters in
@@ -17879,7 +17893,7 @@ C
 
 
         fsock.writelines("""subroutine update_as_param_vec(%(args)s)
-
+                            %(use_gother)s
                             implicit none
                             %(args_dep)s
                             double precision PI, ZERO
@@ -17897,9 +17911,12 @@ C
                             common /model_scale/model_scale
                             """ % \
                             {'args': 'vecid' ,
-                            'args_dep': ' integer vecid'}
+                            'args_dep': ' integer vecid',
+                            'use_gother': 'use couplings, only: gother_vec' if running else ''}
                          )
-
+        if running:
+            # a fixed extra scale computes Gother at the first call only
+            fsock.writelines('save Gother')
 
         if self.opt['export_format'] in ['madevent']:
             fsock.writelines("""
@@ -17970,6 +17987,7 @@ C
                 for i in range(len(running_block)):
                     fsock.writelines(" call C_RUNNING_%s(Gother) ! %s \n" % (i+1,list(running_block[i])))   
                 fsock.writelines('endif')
+                fsock.writelines('GOTHER_vec(vecid) = Gother')
 
         nb_coup_indep_noloop = 1 + len(self.coups_indep_noloop) // nb_def_by_file 
         nb_coup_indep_loop = 1 + len(self.coups_indep_loop) // nb_def_by_file 
@@ -18143,7 +18161,7 @@ C
          %(check_scale)s
          first = .false.
       endif
-      beta0 = 11. - 2./3. * maxjetflavor
+      beta0 = 11d0 - 2d0/3d0*maxjetflavor
       r1 = (1/GMU -1/G0)/ beta0
       r2 = DLOG(G0/GMU)/beta0
       do j=1,%(size)i
@@ -18199,7 +18217,7 @@ C
          %(check_scale)s
          first = .false.
       endif
-      beta0 = 11. - 2./3. * maxjetflavor
+      beta0 = 11d0 - 2d0/3d0*maxjetflavor
       r2 = DLOG(G0/GMU) / beta0 
       do j=1,%(size)i
          do i=1,%(size)i
@@ -18256,53 +18274,31 @@ C
       end
       """
     
-    def get_scales(self):
+    @staticmethod
+    def fortran_double(value):
+        """Shortest double precision literal that reads back to the double value."""
 
-        scales = set()
-        
-        for elements in self.model["running_elements"]:
-            for params in elements.run_objects:
-                sparams = [str(p) for p in params]
-                if not any(param in runparams for param in sparams):
-                    continue
-                if 'aS' in sparams or sparams.count('G') == 2:
-                    to_update = mat2
-                    prefact = 4*math.pi
-                    try:
-                        sparams.remove('aS')
-                    except:
-                        sparams.remove('G')
-                        sparams.remove('G')
-                else:
-                    to_update = mat1
-                    sparams.remove('G')
-                    prefact = 16*math.pi**2
-                    
-                if len(sparams) == 3:
-                    if len(set(sparams)) !=1:
-                        raise Exception( "Not supported type of running")
-                    mat3 = eval(elements.value)
-                    continue
-                elif len(sparams) !=2:
-                    raise Exception("Not supported type of running")
-                id1 = runparams.index(sparams[0])
-                id2 = runparams.index(sparams[1])
-                assert to_update[id1][id2] == 0
-                to_update[id1][id2] = eval(elements.value)*prefact
-                for param in params:
-                    scales.add(param.lhablock)
+        text = repr(float(value))
+        return text.replace('e', 'd') if 'e' in text else text + 'd0'
 
-        try:
-            scales.remove('SMINPUTS')
-        except Exception:
-            pass
+    def running_entry(self, prefactor, value):
+        """An entry of the matrices of a running block that is a function of
+        the parameters of the model (value, as running.py writes it): the
+        Fortran expression of prefactor times it, evaluated at the first call."""
 
-        return scales
-
+        names = set(p.name for params in self.model['parameters'].values()
+                    for p in params)
+        def model_name(match):
+            name = aloha.aloha_prefix + match.group(0)
+            return name if name in names else match.group(0)
+        expression = re.sub(r'(?<![\w.])[A-Za-z_]\w*', model_name, value)
+        return '%s*(%s)' % (self.fortran_double(prefactor),
+                            self.p_to_f.parse(expression))
 
     def write_one_running_block(self, block_nb, runparams):
                
-        runparams = list(runparams)
+        # get_running keeps G, the coupling of the M1 terms, among the parameters
+        runparams = [name for name in runparams if name != 'G']
         
         size = len(runparams) 
         mat1=[[0]*size for _ in range(size)]
@@ -18315,14 +18311,21 @@ C
                 sparams = [str(p) for p in params]
                 if not any(param in runparams for param in sparams):
                     continue
-                if 'aS' in sparams or sparams.count('G') == 2:
+                # running.py (UFO 2.0, arXiv:2304.09883, eq. 13):
+                # dX/dlog(mu) = value * (product of the other run_objects) * Y.
+                # MAT2 multiplies log(G0/G)/beta0 and MAT1 (1/G - 1/G0)/beta0,
+                # whose log(mu) derivatives are G**2/(16 pi**2) and G/(16 pi**2)
+                # at one loop. Hence the entries: 4 pi value for aS
+                # (= G**2/(4 pi)), 16 pi**2 value for G**2 and, in MAT1, for G.
+                if 'aS' in sparams:
                     to_update = mat2
                     prefact = 4*math.pi
-                    try:
-                        sparams.remove('aS')
-                    except:
-                        sparams.remove('G')
-                        sparams.remove('G')
+                    sparams.remove('aS')
+                elif sparams.count('G') == 2:
+                    to_update = mat2
+                    prefact = 16*math.pi**2
+                    sparams.remove('G')
+                    sparams.remove('G')
                 else:
                     to_update = mat1
                     sparams.remove('G')
@@ -18341,10 +18344,10 @@ C
                 try:
                     to_update[id1][id2] = eval(elements.value)*prefact
                 except Exception:
-                    to_update[id1][id2] = '%s *( %s)' % (prefact, elements.value) 
+                    to_update[id1][id2] = self.running_entry(prefact, elements.value)
 
-                for param in params:
-                    scales.add(param.lhablock)
+                scales.update(param.lhablock for param in params
+                              if param.name in runparams)
 
         try:
             scales.remove('SMINPUTS')
@@ -18397,29 +18400,23 @@ C
         
         
         
-        data['mat1'] = ",".join(["%e" % mat1[j][i] if not isinstance(mat1[j][i], str) else "%e" %0  for i in range(data['size']) for j in range(data['size'])])
-        data['mat2'] = ",".join(["%e" % mat2[j][i] if not isinstance(mat2[j][i], str) else "%e" %0 for i in range(data['size']) for j in range(data['size'])])
+        # column-major DATA values; an entry that is an expression is set at
+        # the first call (initc0 below)
+        for name, mat in [('mat1', mat1), ('mat2', mat2)]:
+            data[name] = ",".join(self.fortran_double(0 if isinstance(mat[j][i], str) else mat[j][i])
+                                  for i in range(size) for j in range(size))
         
-        # add initialization for parameter that have coupling parameter
-        for i in range(data['size']):
-            for j in range(data['size']):
-                if isinstance(mat1[i][j], str):
-                    towrite = mat1[i][j].replace('cmath.pi', 'pi')
-                    towrite = towrite.replace('cmath.sqrt(', 'SQRT(1d0*')
-                    towrite = towrite.replace('math.pi', 'pi')
-                    towrite = towrite.replace('math.sqrt(', 'SQRT(1d0*')
-                    data['initc0'] += "\n   MAT1(%i,%i) = %s" % (i+1, j+1, towrite)
-                if isinstance(mat2[i][j], str):
-                    towrite = mat2[i][j].replace('cmath.pi', 'pi')
-                    towrite = towrite.replace('cmath.sqrt(', 'SQRT(1d0*')
-                    towrite = towrite.replace('math.pi', 'pi')
-                    towrite = towrite.replace('math.sqrt(', 'SQRT(1d0*')
-                    data['initc0'] += "\n   MAT2(%i,%i) = %s" % (i+1, j+1, towrite)
+        # the entries that are functions of the parameters of the model
+        entries = "".join("\n   %s(%i,%i) = %s" % (name, i+1, j+1, mat[i][j])
+                          for name, mat in [('MAT1', mat1), ('MAT2', mat2)]
+                          for i in range(size) for j in range(size)
+                          if isinstance(mat[i][j], str))
+        data['initc0'] += entries
 
         data['mpinput'] =''
         # vector.inc only exists in the madevent output (not in aMC@NLO)
         data['include_vector'] = "include '../vector.inc'" if self.vector_size else ''
-        if any(mat1[i][j] for i,j in zip(range(size),range(size))):
+        if any(any(row) for row in mat1):
             template = self.template_running_gs_gs2
         else:
             template = self.template_running_gs2
@@ -18428,23 +18425,9 @@ C
         if self.opt['mp']:
             data['mp'] = 'MP_'
             data['mpinput']="INCLUDE 'mp_input.inc'"
+            # MP_C_RUNNING keeps the matrices in double precision
             data['initc0'] = "\n".join(["c0(%i) = MP__MDL_%s" % (i+1, name)
-                                    for i, name in enumerate(runparams)])
-            # add initialization for parameter that have coupling parameter
-            for i in range(data['size']):
-                for j in range(data['size']):
-                    if isinstance(mat1[i][j], str):
-                        towrite = mat1[i][j].replace('cmath.pi', 'MP__pi')
-                        towrite = towrite.replace('cmath.sqrt(', 'SQRT((1_E16*')
-                        towrite = towrite.replace('math.pi', 'MP__pi')
-                        towrite = towrite.replace('math.sqrt(', 'SQRT(1_E16*')
-                        data['initc0'] += "\n   MAT1(%i,%i) = %s" % (i+1, j+1, mat1[i][j].replace('MDL_', 'MP__MDL_'))
-                    if isinstance(mat2[i][j], str):
-                        towrite = mat2[i][j].replace('cmath.pi', 'MP__pi')
-                        towrite = towrite.replace('cmath.sqrt(', 'SQRT((1_E16*')
-                        towrite = towrite.replace('math.pi', 'MP__pi')
-                        towrite = towrite.replace('math.sqrt(', 'SQRT(1_E16*')
-                        data['initc0'] += "\n   MAT2(%i,%i) = %s" % (i+1, j+1, mat2[i][j].replace('MDL_', 'MP__MDL_'))
+                                    for i, name in enumerate(runparams)]) + entries
 
             data['assignc'] = "\n".join(["MP__MDL_%s = COUT(%i)" % (name,i+1)
                                     for i, name in enumerate(runparams)])

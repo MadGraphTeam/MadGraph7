@@ -126,7 +126,7 @@ class TestHostBlasBuild(unittest.TestCase):
                     'library_process_id': process.name,
                     'process_fingerprint': 'fixture',
                     'local_squared_orders': [[2]], 'local_flavours': [[2, -2]],
-                    'backend_capabilities': {'cuda': True},
+                    'running': None, 'backend_capabilities': {'cuda': True},
                 }],
             }, str(native))
             nlo = subprocess.run(command + ['-f', 'nlo_real.mk', 'libraries'],

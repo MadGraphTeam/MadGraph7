@@ -10,6 +10,23 @@ from madgraph import MG5DIR
 from tests.acceptance_tests import test_nlo_real_offload_contract as offload
 
 
+def _frame_point(vectors, masses):
+    energies = [math.sqrt(sum(x*x for x in v)+m*m) for v, m in zip(vectors, masses)]
+    beam = sum(energies)/2
+    return [[beam, 0, 0, beam], [beam, 0, 0, -beam]] + [[e, *v] for e, v in zip(energies, vectors)]
+
+
+def _frame_input():
+    """The real and Born momenta of the two events of the probe."""
+    momenta = []
+    for scale in (1., 1.4):
+        momenta += _frame_point([[scale*x for x in v] for v in
+                                 [[100,40,60], [-60,30,-20], [-40,-70,-40]]], [91.188,0,0])
+        momenta += _frame_point([[scale*x for x in v] for v in
+                                 [[100,40,60], [-100,-40,-60]]], [91.188,0])
+    return '\n'.join(' '.join('%.17e' % x for x in v) for v in momenta)+'\n'
+
+
 class TestNLOFrameRouting(unittest.TestCase):
     def setUp(self):
         self.tmpdir = tempfile.mkdtemp(prefix='mg7_frame_routing_')
@@ -24,25 +41,49 @@ class TestNLOFrameRouting(unittest.TestCase):
         self._check_production_lanes(backend='scalar')
 
     def _check_production_lanes(self, backend=None):
+        """The lanes agree with the scalar real ME of the same output, in the
+        frame of each event. An mg7 output (backend) has no Fortran real ME:
+        its lanes and its scalar real ME are compared with the Fortran ones
+        of a --me_exporter=fortran output of the same process as well."""
+        data = _frame_input()
+        if backend is None:
+            build = self._build_pipeline('process')
+            self._check_frame_result(self._run_pipeline(build, data))
+        else:
+            reference = self._check_frame_result(self._run_pipeline(
+                self._build_pipeline('reference'), data))
+            build = self._build_pipeline('process', backend)
+            result = self._run_pipeline(build, data)
+            self.assertIn('offload initialized: backend='+backend, result)
+            checks = self._check_frame_result(result)
+            for (actual, scalar), (_, fortran) in zip(checks, reference):
+                self.assertAlmostEqual(actual, fortran, delta=abs(fortran)*1e-12)
+                self.assertAlmostEqual(scalar, fortran, delta=abs(fortran)*1e-12)
+        sub, flags, native_objects, native_flags = build
+        self._check_isr_phase(sub, flags, data, native_objects, native_flags)
+
+    def _build_pipeline(self, name, backend=None):
+        """Output the process, with MadMatrix reals (--me_exporter=mg7) for
+        a backend and with Fortran ones (--me_exporter=fortran) otherwise,
+        and build the probe of its production lanes. The reference of the
+        lanes is the scalar real ME of the same output (SMATRIX_REAL)."""
         root = Path(MG5DIR)
-        output = Path(self.tmpdir)/'process'
+        output = Path(self.tmpdir)/name
         cmd = offload.TestNLORealFortranOracle._new_cmd()
         for line in ('set nb_core 2 --no_save',
                      'import model loop_sm',
                      'set apply_flavor_grouping False --no_save',
                      'generate u u~ > z{0} g [real=QCD]',
                      f'output standalone_fortran --fks --limits {output}'
-                     + (' --me_exporter=mg7' if backend else '')):
+                     f' --me_exporter={"mg7" if backend else "fortran"}'):
             offload.TestNLORealFortranOracle._run(cmd, line)
         # The FKS directory, not one of the PMM_* MadMatrix real directories
         # --me_exporter=mg7 adds next to it (glob order is arbitrary).
         sub = next(p for p in sorted((output/'SubProcesses').glob('P*'))
                    if not p.name.startswith('PMM_'))
         source = (root/'tests/input_files/nlo_frame_driver.f').read_text()
-        # The reference always uses native Fortran, also in the offloaded test.
         source = source.replace('call smatrix_real_frame(', 'call frame_native_real(')
-        native = 'smatrix_real_fortran' if backend else 'smatrix_real'
-        source += f'''
+        source += '''
       subroutine frame_native_real(p,wgt)
       implicit none
       include 'nexternal.inc'
@@ -53,11 +94,12 @@ class TestNLOFrameRouting(unittest.TestCase):
       common/c_nfksprocess/nfksprocess
       call get_frame_mask_real(nfksprocess,ids)
       call boost_to_me_frame(p,nexternal,ids,pf)
-      call {native}(pf,ret,wgt)
+      call smatrix_real(pf,ret,wgt)
       end
 '''
         (sub/'frame_pipeline.f').write_text(source)
         subprocess.check_call(['make', '-j1'], cwd=output/'Source')
+        # An mg7 output has no Fortran real ME (matrix_*.f).
         objects = [p.with_suffix('.o').name for p in sub.glob('matrix_*.f')]
         objects += [p.with_suffix('.o').name for p in sub.glob('b_sf_*.f')]
         objects += ['sborn_sf.o']
@@ -75,7 +117,7 @@ class TestNLOFrameRouting(unittest.TestCase):
             backend_options = ['NLO_REAL_RUNTIME_BACKEND='+backend]
             subprocess.check_call(['make', '-f', 'nlo_real.mk', 'BACKEND='+backend,
                                    'FPTYPE=d', '-j1'], cwd=sub)
-            objects += ['nlo_real_offload.o']
+            objects += offload.NLO_REAL_OFFLOAD_OBJECTS
             bridge_flags = offload.native_bridge_link_flags()
         subprocess.check_call(['make', '-j1', *objects, *backend_options], cwd=sub)
         flags = ['gfortran', '-O0', '-I../../lib', '-I../../Source/MODEL',
@@ -107,29 +149,22 @@ class TestNLOFrameRouting(unittest.TestCase):
                                'fks_phase_space_data.o', 'frame_lo2.o', 'frame_rest.o', 'frame_boost.o',
                                'frame_vec.o', *runtime_objects, '-L../../lib', '-ldhelas', '-lmodel',
                                *bridge_flags, *native_flags], cwd=sub)
+        return sub, flags, native_objects, native_flags
 
-        def point(vectors, masses):
-            energies = [math.sqrt(sum(x*x for x in v)+m*m) for v, m in zip(vectors, masses)]
-            beam = sum(energies)/2
-            return [[beam, 0, 0, beam], [beam, 0, 0, -beam]] + [[e, *v] for e, v in zip(energies, vectors)]
-
-        momenta = []
-        for scale in (1., 1.4):
-            momenta += point([[scale*x for x in v] for v in
-                              [[100,40,60], [-60,30,-20], [-40,-70,-40]]], [91.188,0,0])
-            momenta += point([[scale*x for x in v] for v in
-                              [[100,40,60], [-100,-40,-60]]], [91.188,0])
-        data = '\n'.join(' '.join('%.17e' % x for x in v) for v in momenta)+'\n'
+    def _run_pipeline(self, build, data):
+        sub = build[0]
         # Native scalar helicity identities are cached for the run's fixed frame.
         # Each frame needs a fresh process, initialized before helicity discovery.
         result = ''.join(subprocess.check_output(['./frame_pipeline'], cwd=sub,
                           input=str(frame)+'\n'+data, text=True,
                           stderr=subprocess.STDOUT) for frame in (6, 8))
-        (Path(self.tmpdir)/'frame_result.log').write_text(result)
-        if backend:
-            self.assertIn('offload initialized: backend='+backend, result)
-            self.assertNotIn('Fortran fallback', result)
-        checks = links = 0
+        (Path(self.tmpdir)/(sub.parent.parent.name+'_frame_result.log')).write_text(result)
+        return result
+
+    def _check_frame_result(self, result):
+        """Check a probe run; its (lane, scalar reference) pairs."""
+        checks = []
+        links = 0
         for line in result.splitlines():
             fields = line.split()
             if not fields:
@@ -138,7 +173,7 @@ class TestNLOFrameRouting(unittest.TestCase):
                 actual, reference = map(float, fields[3:])
                 self.assertTrue(math.isfinite(actual) and math.isfinite(reference))
                 self.assertAlmostEqual(actual, reference, delta=abs(reference)*1e-12)
-                checks += 1
+                checks.append((actual, reference))
             elif fields[0] in ('FRAME_ARRAYS', 'FRAME_COL'):
                 for error in map(float, fields[3:]):
                     self.assertTrue(math.isfinite(error))
@@ -149,9 +184,9 @@ class TestNLOFrameRouting(unittest.TestCase):
                 self.assertAlmostEqual(actual, reference, delta=abs(reference)*1e-12)
                 self.assertLessEqual(error, 1e-12)
                 links += 1
-        self.assertEqual(checks, 8)
+        self.assertEqual(len(checks), 8)
         self.assertEqual(links, 12)
-        self._check_isr_phase(sub, flags, data, native_objects, native_flags)
+        return checks
 
     def _check_isr_phase(self, sub, flags, data, native_objects, native_flags):
         """Compare the scalar ISR contraction with an independent tensor sum."""
