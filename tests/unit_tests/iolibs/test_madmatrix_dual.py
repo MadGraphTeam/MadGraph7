@@ -316,18 +316,21 @@ class Library(object):
     def seed(self, name, derivative):
         return self.lib.madmatrix_set_parameter_derivative(self.handle, name.encode(), c_double(derivative))
 
-    def __call__(self, points, helicity=None, derivative=False, status=False):
+    def __call__(self, points, helicity=None, derivative=False, status=False, flavors=None, orders_out=True):
         n = len(points)
         momenta = (c_double * (16 * n))(*[points[e][p][k] for k in range(4) for p in range(4) for e in range(n)])
         keys, inputs = [0, 1], [momenta, (c_double * n)(*[0.118] * n)]
         if helicity is not None:
             keys.append(6)
             inputs.append((c_int * n)(*[helicity] * n))
+        if flavors is not None:
+            keys.append(2)
+            inputs.append((c_int * n)(*flavors))
         me, orders = (c_double * n)(), (c_double * (n * self.norders))()
         dme, dorders = (c_double * n)(), (c_double * (n * self.norders))()
         pointers = lambda arrays: (c_void_p * len(arrays))(*[ctypes.cast(a, c_void_p).value for a in arrays])
         arguments = [self.handle, c_size_t(n), c_size_t(n), c_size_t(0), c_size_t(len(keys)),
-                     (c_int * len(keys))(*keys), pointers(inputs), c_size_t(2), (c_int * 2)(0, 14), pointers([me, orders])]
+                     (c_int * len(keys))(*keys), pointers(inputs), c_size_t(2 if orders_out else 1), (c_int * 2)(0, 14), pointers([me, orders])]
         if derivative:
             code = self.lib.madmatrix_matrix_element_derivative(*arguments, dme, dorders)
         else:
@@ -388,6 +391,10 @@ for name, direction in sorted(directions.items()):
         'helicity_difference': None if name != 'combined' else
             [difference(direction, lambda: plain(momenta, h)[0][:len(momenta)]) for h in range(plain.nhel)]}
 
+# a flavour that does not exist is refused where the derivatives by squared order are asked for,
+# whether or not the squared orders are
+report['flavors'] = [dual(momenta[:3], derivative=True, status=True, flavors=flavors, orders_out=orders_out)
+                     for flavors in ([0, 0, 0], [0, 999, 0]) for orders_out in (True, False)]
 report['unknown'] = [dual.seed(name, 1.) for name in ('no_such_parameter', 'mdl_MW', 'aS')]
 # An external mass that is zero has no derivative: the wavefunctions of a massless particle are others
 dual.set('mdl_MT', 0.)
@@ -495,6 +502,7 @@ class TestDualOutput(unittest.TestCase):
             powers.append(round(derivative / value))
         self.assertEqual(sorted(powers), [0, 1, 2])
 
+        self.assertEqual(report['flavors'], [0, 0, 1, 1]) # UMAMI_ERROR
         # UMAMI_ERROR_UNKNOWN_PARAMETER for what is no input of the param_card
         self.assertEqual(report['unknown'], [8, 8, 8])
         self.assertEqual((report['massless'], report['massless_constant']), (1, 0))

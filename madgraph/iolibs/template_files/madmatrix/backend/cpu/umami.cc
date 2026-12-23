@@ -711,7 +711,11 @@ extern "C"
     if( count == 0 ) return UMAMI_SUCCESS;
     // The component API rejects invalid rows. Ordinary matrix-element calls
     // keep the kernel's per-event sentinel for IDs outside the crossing table.
+#ifdef MADMATRIX_DUAL
+    if( ( squared_orders_out || orders_derivative_out ) && flavor_indices_in )
+#else
     if( squared_orders_out && flavor_indices_in )
+#endif
       for( std::size_t event = 0; event < count; ++event )
         if( flavor_indices_in[event + offset] >= ProcessTables::ncross * ProcessData::nmaxflavor ) return UMAMI_ERROR;
     // Components retain their physical helicity sum; the separate signed
