@@ -39,7 +39,7 @@
 
 #let c = d.current
 #let gap(body) = text(fill:orange,style:"italic",body)
-#let show-cell(x) = if type(x) == str {if x == "pending" {gap[pending]} else {x}} else if x.kind == "pending" {gap[pending]} else if x.kind == "shared" {text(fill:dim,"= Δr best")} else {x.text}
+#let show-cell(x) = if type(x) == str {if x in ("pending","withdrawn") {gap(x)} else {x}} else if x.kind in ("pending","withdrawn") {gap(x.kind)} else if x.kind == "shared" {text(fill:dim,"= Δr best")} else {x.text}
 #let dense(headers,rows,cols,size:8pt) = {
   show table.cell: set text(size:size)
   table(columns:cols,inset:(x:3pt,y:5pt),align:(x,y)=>if x==0 {left} else {right},
@@ -59,6 +59,10 @@
 
 #if c.seal.state != "approved" [
   #boxnote(warn:true)[*Unsigned candidate.* The digests of this release were checked against pins supplied by hand. It carries no recorded approval.]
+]
+// The tables of a new release have no "withdrawn" entry.
+#if "withdrawn" in d [
+  #boxnote(warn:true)[*All Δr best and Δρ numbers are withdrawn.* #d.withdrawn]
 ]
 #boxnote(warn:c.pending>0)[*#c.matched of #c.expected distinct matched samples and #c.fixed_order of 22 fixed-order predictions are available.* #if c.pending>0 [Pending for dijets: #c.dijet.pending.join(", "). Gaps are marked in every table.] The matched samples hold #c.events events.]
 
@@ -218,7 +222,7 @@ At fixed count a negative fraction $f$ dilutes the signed yield by $1-2f$. The e
 #sub[Open points]
 - #if c.dijet.pending.len()>0 [Dijet results for #c.dijet.pending.join(", ") are pending. ]The available matched dijet rates carry relative errors of #c.dijet.relative%.
 - About half of the written dijet events are negative, because the signed integral at the 40 GeV generation cut nearly cancels.#if c.dijet.seed.len()>0 [ An independent folded Δ seed gives #c.dijet.seed.at(1)% against #c.dijet.seed.at(0)% in the nominal sample.]
-#if c.top.pending.len()>0 [- tt̄ FxFx results for #c.top.pending.join(", ") are pending.] else [- For tt̄ FxFx, Δρ minus Δr best is #c.top.contrasts.last().at(1) pb at Q = 30 GeV. The difference sits in the one-jet sample. A single integration channel dominates its Δρ grid variance, and an independent check of this normalization is outstanding.]
+#if "withdrawn" in d [- Δr best and Δρ have no numbers until their replacement.] else if c.top.pending.len()>0 [- tt̄ FxFx results for #c.top.pending.join(", ") are pending.] else [- For tt̄ FxFx, Δρ minus Δr best is #c.top.contrasts.last().at(1) pb at Q = 30 GeV. The difference sits in the one-jet sample. A single integration channel dominates its Δρ grid variance, and an independent check of this normalization is outstanding.]
 - The 21 unmerged processes other than dijets use separate shower inputs. See #link(<now-inputs>)[the input table].
 - Fixed-order rare points and omitted channels are listed under #link(<now-fo-current>)[the reference predictions].
 
@@ -227,7 +231,7 @@ At fixed count a negative fraction $f$ dilutes the signed yield by $1-2f$. The e
 #heading(level:1,numbering:none,[Scope of the following pages]) <now-scope>
 #lead[The remaining pages document the threshold implementation, the fixed-order corrections and the control samples behind the 21 unmerged processes.]
 #boxnote[They start from the same samples as the tables above. They do not cover dijets or the merged samples.]
-#boxnote(warn:true)[*Historical study.* In the full implementation note, everything after this report describes the earlier study of 19 December 2026 and before. Its cuts, sample sizes and rates are superseded as predictions and are kept as a record of the method.]
+#boxnote(warn:true)[*Historical study.* In the full implementation note, everything after this report describes the earlier study of 19 December 2026 and before. Its cuts, sample sizes and rates are superseded as predictions and are kept as a record of the method. Runs with the explicit history sum use its earlier law, which has been removed.]
 #small[Release #d.revision, #c.seal.state. File list #raw(c.seal.files.slice(0,16)), proof #raw(c.seal.proof.slice(0,16)), fixed-order manifest #raw(d.manifest.slice(0,16)) (SHA-256 prefixes). The full digests are in the companion JSON.]
 
 #pagebreak()
@@ -342,7 +346,7 @@ auto = deltar_outer_ptj
 
 The three new inputs default to zero. Use all three finite and positive for unmerged mode 3, sample 4 or 5, with $0<c<h<T_"ref"$. Explicit cuts must agree. Reset both to `auto` before changing gaps on a saved card. Compile and inspect the resolved cuts. Disable the partition by zeroing the three design inputs, outer cut and sample, with numeric `ptj` (parser default 10 GeV).
 
-Δr best and Δρ share the 4 × 4 × 2 lattice, exact label averaging, both ISR controls and `MCExplicitKLSum = True`. The folded Δ and Δr controls use 2 × 2 × 1 and leave the explicit history sum disabled. Reintegrate after changing a cut or selected sample. Check IDE 18 and, for selected unmerged samples 4 and 5, IDE 20 version 2.
+Δr best and Δρ share the 4 × 4 × 2 lattice, exact label averaging and both ISR controls. The folded Δ and Δr controls use 2 × 2 × 1. Leave `MCExplicitKLSum` off for all methods. Reintegrate after changing a cut or selected sample. Check IDE 18 and, for selected unmerged samples 4 and 5, IDE 20 version 2.
 
 #sub[Joint W⁺ production]
 Joint mode uses absolute thresholds with the three gaps off. Its outer test preserves the weak-leg mask and tests the retained scales and exclusive jet resolution of each original FxFx history. Use sample 0, 4 or 5. Selected runs add IDE 20 version 3. Weak labels affect the hard clustering, weights and starting scales. In the merged results above, the shower veto treats weak-labelled jets as ordinary light jets.

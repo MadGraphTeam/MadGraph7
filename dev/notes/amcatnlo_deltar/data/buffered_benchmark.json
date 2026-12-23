@@ -726,60 +726,60 @@
     [
       "W⁺ j",
       "≥20",
-      "0.24",
-      "[−1.30, 1.78]",
-      "inconclusive"
+      "withdrawn",
+      "withdrawn",
+      "withdrawn"
     ],
     [
       "W⁺ j",
       "[20,25)",
-      "0.93",
-      "[−3.08, 4.95]",
-      "inconclusive"
+      "withdrawn",
+      "withdrawn",
+      "withdrawn"
     ],
     [
       "Z j",
       "≥20",
-      "−1.43",
-      "[−2.83, −0.02]",
-      "inconclusive"
+      "withdrawn",
+      "withdrawn",
+      "withdrawn"
     ],
     [
       "Z j",
       "[20,25)",
-      "−0.05",
-      "[−3.99, 3.89]",
-      "inconclusive"
+      "withdrawn",
+      "withdrawn",
+      "withdrawn"
     ]
   ],
   "filters": [
     [
       "W⁺ j",
       "≥20",
-      "0.49",
-      "[−1.28, 2.27]",
-      "inconclusive"
+      "withdrawn",
+      "withdrawn",
+      "withdrawn"
     ],
     [
       "W⁺ j",
       "[20,25)",
-      "1.10",
-      "[−3.08, 5.27]",
-      "inconclusive"
+      "withdrawn",
+      "withdrawn",
+      "withdrawn"
     ],
     [
       "Z j",
       "≥20",
-      "−0.83",
-      "[−2.43, 0.77]",
-      "inconclusive"
+      "withdrawn",
+      "withdrawn",
+      "withdrawn"
     ],
     [
       "Z j",
       "[20,25)",
-      "0.33",
-      "[−3.73, 4.38]",
-      "inconclusive"
+      "withdrawn",
+      "withdrawn",
+      "withdrawn"
     ]
   ],
   "revision": "ee7578e3f447ab1ab7",
@@ -824,8 +824,8 @@
             "text": "99.63 ± 0.31"
           },
           {
-            "kind": "yes",
-            "text": "99.63 ± 0.18"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -854,8 +854,8 @@
             "text": "0.047"
           },
           {
-            "kind": "yes",
-            "text": "0.002"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -884,8 +884,8 @@
             "text": "0.05"
           },
           {
-            "kind": "yes",
-            "text": "0.00"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -914,8 +914,8 @@
             "text": "2.05"
           },
           {
-            "kind": "yes",
-            "text": "7.95"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -944,8 +944,8 @@
             "text": "0.00741"
           },
           {
-            "kind": "yes",
-            "text": "0.0286"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -985,8 +985,8 @@
             "text": "53.11 ± 0.12"
           },
           {
-            "kind": "yes",
-            "text": "53.178 ± 0.066"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -1015,8 +1015,8 @@
             "text": "0.181"
           },
           {
-            "kind": "yes",
-            "text": "0.000"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -1045,8 +1045,8 @@
             "text": "0.18"
           },
           {
-            "kind": "yes",
-            "text": "0.00"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -1075,8 +1075,8 @@
             "text": "0.268"
           },
           {
-            "kind": "yes",
-            "text": "0.983"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -1105,8 +1105,8 @@
             "text": "0.00972"
           },
           {
-            "kind": "yes",
-            "text": "0.0354"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -1146,8 +1146,8 @@
             "text": "32.026 ± 0.078"
           },
           {
-            "kind": "yes",
-            "text": "32.141 ± 0.079"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -1176,8 +1176,8 @@
             "text": "0.000"
           },
           {
-            "kind": "yes",
-            "text": "0.000"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -1206,8 +1206,8 @@
             "text": "0.00"
           },
           {
-            "kind": "yes",
-            "text": "0.00"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -1236,8 +1236,8 @@
             "text": "0.922"
           },
           {
-            "kind": "yes",
-            "text": "3.86"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -1266,8 +1266,8 @@
             "text": "0.0332"
           },
           {
-            "kind": "yes",
-            "text": "0.139"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -1307,8 +1307,8 @@
             "text": "674.9 ± 1.7"
           },
           {
-            "kind": "yes",
-            "text": "676.3 ± 1.4"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -1337,8 +1337,8 @@
             "text": "0.007"
           },
           {
-            "kind": "yes",
-            "text": "0.001"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -1367,8 +1367,8 @@
             "text": "0.01"
           },
           {
-            "kind": "yes",
-            "text": "0.00"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -1397,8 +1397,8 @@
             "text": "3.49"
           },
           {
-            "kind": "yes",
-            "text": "17.0"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -1427,8 +1427,8 @@
             "text": "0.126"
           },
           {
-            "kind": "yes",
-            "text": "0.612"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -1468,12 +1468,12 @@
             "text": "28.53 ± 0.18"
           },
           {
-            "kind": "yes",
-            "text": "28.07 ± 0.16"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "27.95 ± 0.11"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "file": [
@@ -1498,12 +1498,12 @@
             "text": "13.743"
           },
           {
-            "kind": "yes",
-            "text": "6.146"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "0.507"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "selected": [
@@ -1528,12 +1528,12 @@
             "text": "1.42"
           },
           {
-            "kind": "yes",
-            "text": "0.23"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "0.21"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "cpu": [
@@ -1558,12 +1558,12 @@
             "text": "7.97"
           },
           {
-            "kind": "yes",
-            "text": "26.7"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "19.1"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "cost": [
@@ -1588,12 +1588,12 @@
             "text": "1.14"
           },
           {
-            "kind": "yes",
-            "text": "3.14"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "1.36"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ]
       },
@@ -1629,12 +1629,12 @@
             "text": "16.63 ± 0.14"
           },
           {
-            "kind": "yes",
-            "text": "16.52 ± 0.11"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "16.380 ± 0.075"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "file": [
@@ -1659,12 +1659,12 @@
             "text": "13.986"
           },
           {
-            "kind": "yes",
-            "text": "6.272"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "0.604"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "selected": [
@@ -1689,12 +1689,12 @@
             "text": "1.61"
           },
           {
-            "kind": "yes",
-            "text": "0.28"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "0.26"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "cpu": [
@@ -1719,12 +1719,12 @@
             "text": "6.12"
           },
           {
-            "kind": "yes",
-            "text": "25.8"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "16.4"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "cost": [
@@ -1749,12 +1749,12 @@
             "text": "1.69"
           },
           {
-            "kind": "yes",
-            "text": "5.76"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "2.28"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ]
       },
@@ -1790,8 +1790,8 @@
             "text": "14.013 ± 0.051"
           },
           {
-            "kind": "yes",
-            "text": "14.067 ± 0.041"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -1820,8 +1820,8 @@
             "text": "0.112"
           },
           {
-            "kind": "yes",
-            "text": "0.010"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -1850,8 +1850,8 @@
             "text": "0.11"
           },
           {
-            "kind": "yes",
-            "text": "0.01"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -1880,8 +1880,8 @@
             "text": "1.01"
           },
           {
-            "kind": "yes",
-            "text": "3.43"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -1910,8 +1910,8 @@
             "text": "0.0727"
           },
           {
-            "kind": "yes",
-            "text": "0.247"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -1951,8 +1951,8 @@
             "text": "107.76 ± 0.33"
           },
           {
-            "kind": "yes",
-            "text": "107.72 ± 0.28"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -1981,8 +1981,8 @@
             "text": "0.060"
           },
           {
-            "kind": "yes",
-            "text": "0.000"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -2011,8 +2011,8 @@
             "text": "0.06"
           },
           {
-            "kind": "yes",
-            "text": "0.00"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -2041,8 +2041,8 @@
             "text": "1.07"
           },
           {
-            "kind": "yes",
-            "text": "4.12"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -2071,8 +2071,8 @@
             "text": "0.0773"
           },
           {
-            "kind": "yes",
-            "text": "0.297"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -2112,12 +2112,12 @@
             "text": "21.95 ± 0.24"
           },
           {
-            "kind": "yes",
-            "text": "21.16 ± 0.20"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "21.29 ± 0.15"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "file": [
@@ -2142,12 +2142,12 @@
             "text": "26.540"
           },
           {
-            "kind": "yes",
-            "text": "18.323"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "7.394"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "selected": [
@@ -2172,12 +2172,12 @@
             "text": "4.37"
           },
           {
-            "kind": "yes",
-            "text": "2.45"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "2.55"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "cpu": [
@@ -2202,12 +2202,12 @@
             "text": "15.8"
           },
           {
-            "kind": "yes",
-            "text": "60.5"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "27.6"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "cost": [
@@ -2232,12 +2232,12 @@
             "text": "7.20"
           },
           {
-            "kind": "yes",
-            "text": "20.5"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "5.55"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ]
       },
@@ -2273,8 +2273,8 @@
             "text": "346.8 ± 1.7"
           },
           {
-            "kind": "yes",
-            "text": "346.78 ± 0.73"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -2303,8 +2303,8 @@
             "text": "7.917"
           },
           {
-            "kind": "yes",
-            "text": "0.003"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -2333,8 +2333,8 @@
             "text": "7.92"
           },
           {
-            "kind": "yes",
-            "text": "0.00"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -2363,8 +2363,8 @@
             "text": "1.73"
           },
           {
-            "kind": "yes",
-            "text": "7.96"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -2393,8 +2393,8 @@
             "text": "0.293"
           },
           {
-            "kind": "yes",
-            "text": "0.956"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -2434,12 +2434,12 @@
             "text": "628 ± 13"
           },
           {
-            "kind": "yes",
-            "text": "548.4 ± 9.0"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "540.8 ± 5.6"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "file": [
@@ -2464,12 +2464,12 @@
             "text": "35.400"
           },
           {
-            "kind": "yes",
-            "text": "29.958"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "15.392"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "selected": [
@@ -2494,12 +2494,12 @@
             "text": "7.11"
           },
           {
-            "kind": "yes",
-            "text": "7.33"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "6.64"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "cpu": [
@@ -2524,12 +2524,12 @@
             "text": "35.0"
           },
           {
-            "kind": "yes",
-            "text": "130"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "95.1"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "cost": [
@@ -2554,12 +2554,12 @@
             "text": "50.5"
           },
           {
-            "kind": "yes",
-            "text": "151"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "61.8"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ]
       },
@@ -2595,12 +2595,12 @@
             "text": "53.37 ± 0.57"
           },
           {
-            "kind": "yes",
-            "text": "52.80 ± 0.46"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "52.30 ± 0.32"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "file": [
@@ -2625,12 +2625,12 @@
             "text": "12.767"
           },
           {
-            "kind": "yes",
-            "text": "5.339"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "0.767"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "selected": [
@@ -2655,12 +2655,12 @@
             "text": "1.75"
           },
           {
-            "kind": "yes",
-            "text": "0.49"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "0.36"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "cpu": [
@@ -2685,12 +2685,12 @@
             "text": "34.7"
           },
           {
-            "kind": "yes",
-            "text": "107"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "107"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "cost": [
@@ -2715,12 +2715,12 @@
             "text": "19.3"
           },
           {
-            "kind": "yes",
-            "text": "47.7"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "34.0"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ]
       },
@@ -2756,12 +2756,12 @@
             "text": "7.038 ± 0.086"
           },
           {
-            "kind": "yes",
-            "text": "6.881 ± 0.092"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "6.925 ± 0.045"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "file": [
@@ -2786,12 +2786,12 @@
             "text": "15.922"
           },
           {
-            "kind": "yes",
-            "text": "7.172"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "1.133"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "selected": [
@@ -2816,12 +2816,12 @@
             "text": "2.10"
           },
           {
-            "kind": "yes",
-            "text": "0.43"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "0.52"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "cpu": [
@@ -2846,12 +2846,12 @@
             "text": "31.3"
           },
           {
-            "kind": "yes",
-            "text": "84.7"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "74.3"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "cost": [
@@ -2876,12 +2876,12 @@
             "text": "19.2"
           },
           {
-            "kind": "yes",
-            "text": "40.7"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "24.2"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ]
       },
@@ -2917,12 +2917,12 @@
             "text": "6.38 ± 0.17"
           },
           {
-            "kind": "yes",
-            "text": "5.98 ± 0.14"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "6.28 ± 0.27"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "file": [
@@ -2947,12 +2947,12 @@
             "text": "26.600"
           },
           {
-            "kind": "yes",
-            "text": "18.562"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "7.750"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "selected": [
@@ -2977,12 +2977,12 @@
             "text": "7.15"
           },
           {
-            "kind": "yes",
-            "text": "4.99"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "4.27"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "cpu": [
@@ -3007,12 +3007,12 @@
             "text": "51.6"
           },
           {
-            "kind": "yes",
-            "text": "204"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "203"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "cost": [
@@ -3037,12 +3037,12 @@
             "text": "142"
           },
           {
-            "kind": "yes",
-            "text": "431"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "162"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ]
       },
@@ -3078,12 +3078,12 @@
             "text": "11.33 ± 0.31"
           },
           {
-            "kind": "yes",
-            "text": "10.07 ± 0.24"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "10.08 ± 0.14"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "file": [
@@ -3108,12 +3108,12 @@
             "text": "26.150"
           },
           {
-            "kind": "yes",
-            "text": "18.156"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "8.150"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "selected": [
@@ -3138,12 +3138,12 @@
             "text": "5.92"
           },
           {
-            "kind": "yes",
-            "text": "5.08"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "4.92"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "cpu": [
@@ -3168,12 +3168,12 @@
             "text": "20.5"
           },
           {
-            "kind": "yes",
-            "text": "83.0"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "76.5"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "cost": [
@@ -3198,12 +3198,12 @@
             "text": "55.7"
           },
           {
-            "kind": "yes",
-            "text": "183"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "63.9"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ]
       },
@@ -3239,12 +3239,12 @@
             "text": "11.91 ± 0.44"
           },
           {
-            "kind": "yes",
-            "text": "9.95 ± 0.37"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "10.22 ± 0.23"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "file": [
@@ -3269,12 +3269,12 @@
             "text": "33.000"
           },
           {
-            "kind": "yes",
-            "text": "29.690"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "16.350"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "selected": [
@@ -3299,12 +3299,12 @@
             "text": "6.72"
           },
           {
-            "kind": "yes",
-            "text": "11.63"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "11.81"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "cpu": [
@@ -3329,12 +3329,12 @@
             "text": "75.4"
           },
           {
-            "kind": "yes",
-            "text": "296"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "261"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ],
         "cost": [
@@ -3359,12 +3359,12 @@
             "text": "380"
           },
           {
-            "kind": "yes",
-            "text": "1,525"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
-            "kind": "yes",
-            "text": "476"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           }
         ]
       },
@@ -3400,8 +3400,8 @@
             "text": "1,176 ± 10"
           },
           {
-            "kind": "yes",
-            "text": "1,173.9 ± 7.7"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -3430,8 +3430,8 @@
             "text": "6.440"
           },
           {
-            "kind": "yes",
-            "text": "0.740"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -3460,8 +3460,8 @@
             "text": "6.44"
           },
           {
-            "kind": "yes",
-            "text": "0.74"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -3490,8 +3490,8 @@
             "text": "16.0"
           },
           {
-            "kind": "yes",
-            "text": "43.1"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -3520,8 +3520,8 @@
             "text": "7.58"
           },
           {
-            "kind": "yes",
-            "text": "16.0"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -3561,8 +3561,8 @@
             "text": "174.27 ± 0.54"
           },
           {
-            "kind": "yes",
-            "text": "174.08 ± 0.49"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -3591,8 +3591,8 @@
             "text": "0.017"
           },
           {
-            "kind": "yes",
-            "text": "0.000"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -3621,8 +3621,8 @@
             "text": "0.02"
           },
           {
-            "kind": "yes",
-            "text": "0.00"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -3651,8 +3651,8 @@
             "text": "14.2"
           },
           {
-            "kind": "yes",
-            "text": "48.6"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -3681,8 +3681,8 @@
             "text": "4.27"
           },
           {
-            "kind": "yes",
-            "text": "14.6"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -3722,8 +3722,8 @@
             "text": "14.098 ± 0.063"
           },
           {
-            "kind": "yes",
-            "text": "14.200 ± 0.068"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -3752,8 +3752,8 @@
             "text": "0.025"
           },
           {
-            "kind": "yes",
-            "text": "0.000"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -3782,8 +3782,8 @@
             "text": "0.03"
           },
           {
-            "kind": "yes",
-            "text": "0.00"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -3812,8 +3812,8 @@
             "text": "4.54"
           },
           {
-            "kind": "yes",
-            "text": "15.9"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -3842,8 +3842,8 @@
             "text": "1.36"
           },
           {
-            "kind": "yes",
-            "text": "4.77"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -3883,8 +3883,8 @@
             "text": "749.4 ± 1.7"
           },
           {
-            "kind": "yes",
-            "text": "748.7 ± 1.5"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -3913,8 +3913,8 @@
             "text": "0.030"
           },
           {
-            "kind": "yes",
-            "text": "0.000"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -3943,8 +3943,8 @@
             "text": "0.03"
           },
           {
-            "kind": "yes",
-            "text": "0.00"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -3973,8 +3973,8 @@
             "text": "13.3"
           },
           {
-            "kind": "yes",
-            "text": "37.4"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -4003,8 +4003,8 @@
             "text": "4.80"
           },
           {
-            "kind": "yes",
-            "text": "13.4"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -4044,8 +4044,8 @@
             "text": "521 ± 45"
           },
           {
-            "kind": "yes",
-            "text": "561 ± 12"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -4074,8 +4074,8 @@
             "text": "30.971"
           },
           {
-            "kind": "yes",
-            "text": "19.657"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -4104,8 +4104,8 @@
             "text": "30.97"
           },
           {
-            "kind": "yes",
-            "text": "19.66"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -4134,8 +4134,8 @@
             "text": "211"
           },
           {
-            "kind": "yes",
-            "text": "334"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -4164,8 +4164,8 @@
             "text": "748"
           },
           {
-            "kind": "yes",
-            "text": "466"
+            "kind": "withdrawn",
+            "text": "withdrawn"
           },
           {
             "kind": "shared",
@@ -4335,11 +4335,11 @@
         ]
       }
     ],
-    "matched": 138,
+    "matched": 108,
     "expected": 142,
     "aliases": 12,
     "fixed_order": 22,
-    "events": "10,991,000",
+    "events": "8,960,000",
     "dijet": {
       "rates": [
         [
@@ -4502,20 +4502,20 @@
         [
           "Δr best",
           "20",
-          "109.05 ± 0.33",
-          "0.240 ± 0.032",
-          "0.097 ± 0.010",
-          "90.84",
-          "49,055"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δρ",
           "20",
-          "109.45 ± 0.29",
-          "0.195 ± 0.020",
-          "0.109 ± 0.011",
-          "91.05",
-          "57,515"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "MC@NLO",
@@ -4538,20 +4538,20 @@
         [
           "Δr best",
           "30",
-          "108.31 ± 0.29",
-          "0.069 ± 0.016",
-          "0.0303 ± 0.0055",
-          "90.76",
-          "51,653"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δρ",
           "30",
-          "108.53 ± 0.26",
-          "0.0322 ± 0.0081",
-          "0.0197 ± 0.0046",
-          "90.85",
-          "56,366"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "MC@NLO",
@@ -4574,20 +4574,20 @@
         [
           "Δr best",
           "45",
-          "106.50 ± 0.24",
-          "0.0200 ± 0.0087",
-          "0.0118 ± 0.0037",
-          "90.38",
-          "52,037"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δρ",
           "45",
-          "106.63 ± 0.23",
-          "0.0136 ± 0.0060",
-          "0.0081 ± 0.0035",
-          "90.42",
-          "54,126"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ]
       ],
       "parts": [
@@ -4605,15 +4605,15 @@
         ],
         [
           "Δr best",
-          "89.09 ± 0.21",
-          "13.475 ± 0.092",
-          "5.74 ± 0.17"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δρ",
-          "89.09 ± 0.21",
-          "13.643 ± 0.094",
-          "5.80 ± 0.12"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ]
       ],
       "contrasts": [
@@ -4625,33 +4625,33 @@
         ],
         [
           "Δr best − MC@NLO",
-          "+2.14 ± 0.69",
-          "1.0202 ± 0.0066",
-          "independent"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δρ − MC@NLO",
-          "+2.37 ± 0.68",
-          "1.0223 ± 0.0065",
-          "independent"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δr best − Δ folded",
-          "+1.28 ± 0.52",
-          "1.0119 ± 0.0049",
-          "independent"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δρ − Δ folded",
-          "+1.50 ± 0.50",
-          "1.0140 ± 0.0048",
-          "independent"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δρ − Δr best",
-          "+0.22 ± 0.25",
-          "1.0021 ± 0.0023",
-          "shared"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ]
       ],
       "cpu": [
@@ -4673,19 +4673,19 @@
         ],
         [
           "Δr best",
-          "7.06",
-          "55.0",
-          "24.4",
-          "0.274",
-          "86.7"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δρ",
-          "9.43",
-          "63.9",
-          "34.3",
-          "0.290",
-          "108"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ]
       ],
       "events": [
@@ -4703,15 +4703,15 @@
         ],
         [
           "Δr best",
-          "50,000",
-          "50,000",
-          "4,000"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δρ",
-          "50,000",
-          "50,000",
-          "8,000"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ]
       ],
       "labels": [
@@ -4744,20 +4744,20 @@
         [
           "Δr best",
           "20",
-          "685.5 ± 3.0",
-          "0.990 ± 0.071",
-          "0.680 ± 0.049",
-          "99.51",
-          "18,770"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δρ",
           "20",
-          "700.0 ± 4.6",
-          "1.078 ± 0.075",
-          "0.736 ± 0.051",
-          "99.52",
-          "18,651"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "MC@NLO",
@@ -4780,20 +4780,20 @@
         [
           "Δr best",
           "30",
-          "702.0 ± 3.2",
-          "0.468 ± 0.046",
-          "0.271 ± 0.027",
-          "99.60",
-          "21,447"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δρ",
           "30",
-          "716.9 ± 4.5",
-          "0.521 ± 0.050",
-          "0.299 ± 0.029",
-          "99.61",
-          "21,303"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "MC@NLO",
@@ -4816,20 +4816,20 @@
         [
           "Δr best",
           "45",
-          "712.8 ± 3.3",
-          "0.179 ± 0.028",
-          "0.087 ± 0.014",
-          "99.68",
-          "25,091"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δρ",
           "45",
-          "723.9 ± 4.1",
-          "0.135 ± 0.023",
-          "0.065 ± 0.011",
-          "99.67",
-          "24,903"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ]
       ],
       "parts": [
@@ -4845,13 +4845,13 @@
         ],
         [
           "Δr best",
-          "232.4 ± 1.5",
-          "469.7 ± 2.9"
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δρ",
-          "232.4 ± 1.5",
-          "484.5 ± 4.2"
+          "withdrawn",
+          "withdrawn"
         ]
       ],
       "contrasts": [
@@ -4863,33 +4863,33 @@
         ],
         [
           "Δr best − MC@NLO",
-          "−32 ± 12",
-          "0.956 ± 0.016",
-          "independent"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δρ − MC@NLO",
-          "−17 ± 13",
-          "0.977 ± 0.017",
-          "independent"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δr best − Δ folded",
-          "+9.7 ± 7.4",
-          "1.014 ± 0.011",
-          "independent"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δρ − Δ folded",
-          "+24.6 ± 8.1",
-          "1.036 ± 0.012",
-          "independent"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δρ − Δr best",
-          "+14.9 ± 5.1",
-          "1.0212 ± 0.0073",
-          "shared"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ]
       ],
       "cpu": [
@@ -4911,19 +4911,19 @@
         ],
         [
           "Δr best",
-          "1.44",
-          "80.1",
-          "68.4",
-          "0.425",
-          "150"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δρ",
-          "1.28",
-          "86.8",
-          "74.3",
-          "0.430",
-          "163"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ]
       ],
       "events": [
@@ -4939,13 +4939,13 @@
         ],
         [
           "Δr best",
-          "50,000",
-          "16,000"
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δρ",
-          "50,000",
-          "16,000"
+          "withdrawn",
+          "withdrawn"
         ]
       ],
       "labels": [
@@ -4960,19 +4960,19 @@
         "W⁺",
         "+19.1 ± 1.4",
         "+21.0 ± 1.2",
-        "−0.19 ± 0.47"
+        "withdrawn"
       ],
       [
         "Z",
         "+18.8 ± 1.5",
         "+18.3 ± 1.3",
-        "−0.82 ± 0.50"
+        "withdrawn"
       ],
       [
         "H",
         "−30.0 ± 2.9",
         "−22.3 ± 3.0",
-        "+3.6 ± 3.0"
+        "withdrawn"
       ]
     ],
     "method_names": [
@@ -5681,8 +5681,8 @@
       "yes",
       "yes",
       "yes",
-      "yes",
-      "yes"
+      "withdrawn",
+      "withdrawn"
     ],
     [
       "Z j",
@@ -5691,8 +5691,8 @@
       "yes",
       "yes",
       "yes",
-      "yes",
-      "yes"
+      "withdrawn",
+      "withdrawn"
     ],
     [
       "H j",
@@ -5701,8 +5701,8 @@
       "yes",
       "yes",
       "yes",
-      "yes",
-      "yes"
+      "withdrawn",
+      "withdrawn"
     ],
     [
       "tt̄ j",
@@ -5711,8 +5711,8 @@
       "yes",
       "yes",
       "yes",
-      "yes",
-      "yes"
+      "withdrawn",
+      "withdrawn"
     ],
     [
       "W⁺ W⁻ j",
@@ -5721,8 +5721,8 @@
       "yes",
       "yes",
       "yes",
-      "yes",
-      "yes"
+      "withdrawn",
+      "withdrawn"
     ],
     [
       "Z Z j",
@@ -5731,8 +5731,8 @@
       "yes",
       "yes",
       "yes",
-      "yes",
-      "yes"
+      "withdrawn",
+      "withdrawn"
     ],
     [
       "W⁺ j j",
@@ -5741,8 +5741,8 @@
       "yes",
       "yes",
       "yes",
-      "yes",
-      "yes"
+      "withdrawn",
+      "withdrawn"
     ],
     [
       "Z j j",
@@ -5751,8 +5751,8 @@
       "yes",
       "yes",
       "yes",
-      "yes",
-      "yes"
+      "withdrawn",
+      "withdrawn"
     ],
     [
       "H j j",
@@ -5761,8 +5761,8 @@
       "yes",
       "yes",
       "yes",
-      "yes",
-      "yes"
+      "withdrawn",
+      "withdrawn"
     ]
   ],
   "details": [
@@ -5813,18 +5813,18 @@
         [
           "Δr best",
           "5",
-          "28,074 ± 164",
-          "6.146",
-          "71 / 30,921",
-          "0.23 [0.20, 0.26]"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δρ",
           "5 → 10",
-          "27,953 ± 107",
-          "0.507",
-          "107 / 50,891",
-          "0.21 [0.19, 0.23]"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ]
       ],
       "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
@@ -5839,38 +5839,38 @@
         ],
         [
           "internal",
-          "2",
-          "0",
-          "0",
-          "2"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "outer",
-          "4",
-          "0",
-          "0",
-          "4"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "filter",
-          "2",
-          "0",
-          "0",
-          "2"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "regulator",
-          "2",
-          "0",
-          "0",
-          "2"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "closure",
-          "2",
-          "0",
-          "0",
-          "2"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ]
       ]
     },
@@ -5921,18 +5921,18 @@
         [
           "Δr best",
           "5",
-          "16,517 ± 113",
-          "6.272",
-          "45 / 16,340",
-          "0.28 [0.23, 0.32]"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δρ",
           "5 → 10",
-          "16,380 ± 75",
-          "0.604",
-          "67 / 26,177",
-          "0.26 [0.22, 0.29]"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ]
       ],
       "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
@@ -5947,38 +5947,38 @@
         ],
         [
           "internal",
-          "2",
-          "0",
-          "0",
-          "2"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "outer",
-          "4",
-          "0",
-          "0",
-          "4"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "filter",
-          "2",
-          "0",
-          "0",
-          "2"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "regulator",
-          "2",
-          "0",
-          "0",
-          "2"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "closure",
-          "2",
-          "0",
-          "0",
-          "2"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ]
       ]
     },
@@ -6029,18 +6029,18 @@
         [
           "Δr best",
           "5",
-          "21.16 ± 0.20",
-          "18.323",
-          "288 / 11,776",
-          "2.45 [2.30, 2.60]"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δρ",
           "5 → 10",
-          "21.29 ± 0.15",
-          "7.394",
-          "507 / 19,875",
-          "2.55 [2.44, 2.67]"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ]
       ],
       "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
@@ -6055,10 +6055,10 @@
         ],
         [
           "filter",
-          "2",
-          "0",
-          "0",
-          "2"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ]
       ]
     },
@@ -6109,18 +6109,18 @@
         [
           "Δr best",
           "5",
-          "548.4 ± 9.0",
-          "29.958",
-          "312 / 4,256",
-          "7.33 [6.93, 7.75]"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δρ",
           "5 → 10",
-          "540.8 ± 5.6",
-          "15.392",
-          "490 / 7,374",
-          "6.64 [6.35, 6.95]"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ]
       ],
       "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
@@ -6135,10 +6135,10 @@
         ],
         [
           "filter",
-          "2",
-          "0",
-          "0",
-          "2"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ]
       ]
     },
@@ -6189,18 +6189,18 @@
         [
           "Δr best",
           "5",
-          "52.80 ± 0.46",
-          "5.339",
-          "40 / 8,233",
-          "0.49 [0.41, 0.58]"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δρ",
           "5 → 10",
-          "52.30 ± 0.32",
-          "0.767",
-          "42 / 11,516",
-          "0.36 [0.31, 0.43]"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ]
       ],
       "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
@@ -6215,10 +6215,10 @@
         ],
         [
           "filter",
-          "2",
-          "0",
-          "0",
-          "2"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ]
       ]
     },
@@ -6269,18 +6269,18 @@
         [
           "Δr best",
           "5",
-          "6.881 ± 0.092",
-          "7.172",
-          "33 / 7,611",
-          "0.43 [0.36, 0.52]"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δρ",
           "5 → 10",
-          "6.925 ± 0.045",
-          "1.133",
-          "59 / 11,271",
-          "0.52 [0.46, 0.60]"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ]
       ],
       "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
@@ -6295,10 +6295,10 @@
         ],
         [
           "filter",
-          "2",
-          "0",
-          "0",
-          "2"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ]
       ]
     },
@@ -6349,18 +6349,18 @@
         [
           "Δr best",
           "5",
-          "10,065 ± 240",
-          "18.156",
-          "103 / 2,026",
-          "5.08 [4.59, 5.62]"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δρ",
           "5 → 10",
-          "10,084 ± 140",
-          "8.150",
-          "261 / 5,301",
-          "4.92 [4.63, 5.24]"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ]
       ],
       "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
@@ -6382,38 +6382,38 @@
         ],
         [
           "internal",
-          "2",
-          "0",
-          "0",
-          "2"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "outer",
-          "4",
-          "0",
-          "0",
-          "4"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "filter",
-          "2",
-          "0",
-          "0",
-          "2"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "regulator",
-          "2",
-          "0",
-          "0",
-          "2"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "closure",
-          "2",
-          "0",
-          "0",
-          "2"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ]
       ]
     },
@@ -6464,18 +6464,18 @@
         [
           "Δr best",
           "5",
-          "5,984 ± 139",
-          "18.562",
-          "105 / 2,103",
-          "4.99 [4.52, 5.51]"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δρ",
           "5 → 10",
-          "6,281 ± 265",
-          "7.750",
-          "231 / 5,405",
-          "4.27 [4.00, 4.57]"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ]
       ],
       "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
@@ -6497,38 +6497,38 @@
         ],
         [
           "internal",
-          "2",
-          "0",
-          "0",
-          "2"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "outer",
-          "4",
-          "0",
-          "0",
-          "4"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "filter",
-          "2",
-          "0",
-          "0",
-          "2"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "regulator",
-          "2",
-          "0",
-          "0",
-          "2"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "closure",
-          "2",
-          "0",
-          "0",
-          "2"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ]
       ]
     },
@@ -6579,18 +6579,18 @@
         [
           "Δr best",
           "5",
-          "9.95 ± 0.37",
-          "29.690",
-          "138 / 1,187",
-          "11.63 [10.69, 12.63]"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ],
         [
           "Δρ",
           "5 → 10",
-          "10.22 ± 0.23",
-          "16.350",
-          "399 / 3,378",
-          "11.81 [11.25, 12.39]"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ]
       ],
       "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
@@ -6612,10 +6612,10 @@
         ],
         [
           "filter",
-          "2",
-          "0",
-          "0",
-          "2"
+          "withdrawn",
+          "withdrawn",
+          "withdrawn",
+          "withdrawn"
         ]
       ]
     }
@@ -6625,64 +6625,64 @@
       "20–25",
       "6,432 ± 153",
       "6,286 ± 104",
-      "6,398 ± 77",
-      "6,356 ± 58"
+      "withdrawn",
+      "withdrawn"
     ],
     [
       "25–30",
       "4,674 ± 126",
       "4,442 ± 87",
-      "4,437 ± 64",
-      "4,606 ± 49"
+      "withdrawn",
+      "withdrawn"
     ],
     [
       "30–35",
       "3,300 ± 105",
       "3,548 ± 76",
-      "3,421 ± 56",
-      "3,331 ± 42"
+      "withdrawn",
+      "withdrawn"
     ],
     [
       "35–40",
       "2,394 ± 91",
       "2,509 ± 65",
-      "2,617 ± 49",
-      "2,586 ± 37"
+      "withdrawn",
+      "withdrawn"
     ],
     [
       "40–45",
       "1,875 ± 79",
       "2,034 ± 57",
-      "1,883 ± 42",
-      "1,969 ± 33"
+      "withdrawn",
+      "withdrawn"
     ],
     [
       "≥ 20",
       "27,621 ± 309",
       "28,003 ± 218",
-      "28,074 ± 164",
-      "27,953 ± 107"
+      "withdrawn",
+      "withdrawn"
     ],
     [
       "≥ 25",
       "21,189 ± 267",
       "21,717 ± 191",
-      "21,677 ± 143",
-      "21,597 ± 98"
+      "withdrawn",
+      "withdrawn"
     ],
     [
       "≥ 30",
       "16,515 ± 234",
       "17,274 ± 169",
-      "17,239 ± 127",
-      "16,991 ± 89"
+      "withdrawn",
+      "withdrawn"
     ],
     [
       "≥ 45",
       "8,945 ± 169",
       "9,183 ± 122",
-      "9,318 ± 93",
-      "9,105 ± 68"
+      "withdrawn",
+      "withdrawn"
     ]
   ],
   "migration": [
@@ -6717,5 +6717,6 @@
   "selected_neg": "5,671",
   "cpu": "3,129",
   "effective": "8,214",
-  "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below."
+  "diagnosis": "The earlier generation threshold was too restrictive. Lowering it within each of the six original matching prescriptions recovered events missing from the first 20–25 GeV bin. Residual cut sensitivity is tested separately below.",
+  "withdrawn": "Δr best and Δρ used an earlier law of the sum over shower histories. It moved rate between Born configurations and distorted the distance between the jet and the top quark in tt̄j. The samples are being replaced without the sum."
 }

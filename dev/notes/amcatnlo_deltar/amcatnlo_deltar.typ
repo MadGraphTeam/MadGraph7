@@ -2449,6 +2449,11 @@ outer FKS sector weights that sum. The resulting kernel enters both the
 first emission and its subtraction. The signed real coefficient survives
 at first order for unit leading evolution factor. Higher orders change.
 
+#panel(warn:true)[*This law of the sum has been removed.* It moved rate
+between Born configurations. #raw("MCExplicitKLSum") is off by default.
+With mode 3 it now shares only the hard remainder among the histories.
+All results with the history sum in this study use the earlier law.]
+
 #let foldpil = tabledata("folding_pilots")
 #let pilotrow(tag, label) = {
   let vals(k) = {

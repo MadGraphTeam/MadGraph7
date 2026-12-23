@@ -19,6 +19,10 @@ historical study and keep their original numbers.
 - Light-jet processes require a 20 GeV jet. Dijets require strictly more
   than 100 and 75 GeV.
 - With no required light Born jet, Δρ uses the same events as Δr best.
+- All Δr best and Δρ numbers are withdrawn. They used an earlier law of the
+  sum over shower histories, which moved rate between Born configurations.
+  The tables of release w105 mark them, so `--check` fails for this release.
+  The update command below puts in the numbers of the next release.
 - The 21 unmerged processes other than dijets use separate shower inputs.
   The dijet and merged samples shower with the PDF of the hard process.
 - The W⁺W⁻bb̄ results are a frozen reference.
@@ -101,7 +105,9 @@ fiducial predictions.
 ## The shared unmerged 32-site configuration
 
 For a fresh NLO process directory, copy the [technical card](data/first_mode3_fks.dat)
-to `Cards/FKS_params.dat` before integration. At the card-editing step of
+to `Cards/FKS_params.dat` before integration and set `#MCExplicitKLSum` to
+`.false.`. The earlier runs had it on, with a law that has been removed. At
+the card-editing step of
 an NLO+PS launch apply the [run-card commands](data/first_mode3.mg7). This
 fragment contains the 33 shared settings for the earlier Δr best runs.
 In the current study, apply the separate jet or offset inputs as appropriate. Supply the
@@ -113,7 +119,7 @@ shower continuation.
 Run `python3 first_setup.py` here to check the two files against the
 [IDE 18 record](data/first_mode3_grid.txt). Its 39 integers encode the
 version and integration settings, including the 4 × 4 × 2 lattice, exact
-label average, both ISR controls and explicit history sum. Generate fresh
+label average, both ISR controls and the earlier history sum. Generate fresh
 grids for a new prescription. A matching record alone says nothing about
 the choice of PDFs or generation cuts. The merged comparison in §§80–84f
 also uses `ickkw = 3`, `fxfx_delta = True` and an IDE 19 record of its own.
