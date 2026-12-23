@@ -2215,6 +2215,33 @@ def test_rust_remap_flags_uses_repository_toolchain_in_clean_environment(
     ) in flags
 
 
+def test_build_tool_path_prefers_rustup_over_interpreter_cargo(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    # An LCG view's bin holds python3 and an older cargo side by side.
+    view_bin = tmp_path / "view" / "bin"
+    view_bin.mkdir(parents=True)
+    interpreter = view_bin / "python3"
+    interpreter.touch()
+    rustup_bin = tmp_path / "rustup" / "bin"
+    rustup_bin.mkdir(parents=True)
+
+    def locate(executable: str, *, path: str) -> str | None:
+        if executable in {"cargo", "rustc"}:
+            return str(rustup_bin / executable)
+        return f"/usr/bin/{executable}"
+
+    monkeypatch.setattr(backend.sys, "executable", str(interpreter))
+    monkeypatch.setattr(backend.shutil, "which", locate)
+
+    result = backend._build_tool_path(
+        os.pathsep.join((str(rustup_bin), str(view_bin)))
+    ).split(os.pathsep)
+
+    assert result.index(str(rustup_bin)) < result.index(str(view_bin))
+
+
 def test_build_tool_path_does_not_expose_base_python_package_manager_tools(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

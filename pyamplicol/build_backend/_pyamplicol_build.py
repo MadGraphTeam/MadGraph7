@@ -1792,7 +1792,15 @@ def _build_tool_path(inherited: str) -> str:
     # available, but never expose the base interpreter's package-manager bin.
     # A venv Python may resolve into /opt/local or /opt/homebrew, where unrelated
     # compiler wrappers would otherwise leak non-relocatable RPATHs into wheels.
-    directories: list[Path] = [interpreter.parent]
+    # Rust first: an interpreter dir that ships its own older cargo (CERN LCG
+    # views) must not shadow the pinned rustup toolchain the installer selected.
+    directories: list[Path] = []
+    for executable in ("cargo", "rustc"):
+        located = shutil.which(executable, path=inherited)
+        if located is None:
+            raise RuntimeError(f"required build tool is unavailable: {executable}")
+        directories.append(Path(located).parent)
+    directories.append(interpreter.parent)
     maturin_script = _maturin_console_script()
     inherited_directories = {
         Path(os.path.abspath(directory))
@@ -1801,12 +1809,6 @@ def _build_tool_path(inherited: str) -> str:
     }
     if maturin_script is not None and maturin_script.parent in inherited_directories:
         directories.append(maturin_script.parent)
-    for executable in ("cargo", "rustc"):
-        located = shutil.which(executable, path=inherited)
-        if located is None:
-            raise RuntimeError(f"required build tool is unavailable: {executable}")
-        path = Path(located)
-        directories.append(path.parent)
 
     system_directories = (
         [Path(path) for path in ("/usr/bin", "/bin", "/usr/sbin", "/sbin")]
