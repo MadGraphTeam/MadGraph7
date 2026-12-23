@@ -202,9 +202,10 @@ generation use the existing ``ptj`` directly.
 Outer measurement in the joint W⁺ FxFx study
 ---------------------------------------------
 
-The opt-in W⁺ benchmark with ``ickkw = 3``, ``fxfx_delta = True``,
-``deltar_mode = 3`` and ``MCExplicitKLSum = True`` accepts the
-absolute ``ptj`` and ``deltar_outer_ptj`` in GeV. Use sample 0 for
+The opt-in W⁺ benchmark with ``ickkw = 3``, ``fxfx_delta = True`` and
+``deltar_mode = 3`` accepts the absolute ``ptj`` and
+``deltar_outer_ptj`` in GeV. ``MCExplicitKLSum`` must be off in all
+joint FxFx runs, which is the default. Use sample 0 for
 inclusive generation with optional annotations, 4 to keep passes or
 5 to keep failures. Set the three unmerged gap inputs to zero.
 The choice of outer cut must be checked against the shower veto for

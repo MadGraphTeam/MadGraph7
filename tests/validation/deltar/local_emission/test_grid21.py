@@ -38,7 +38,7 @@ def harness(tmp_path_factory):
         (directory / "support").write_text(" ".join(map(str, marker)) + "\n" +
             grid.fortran_logical(mode is not None) + " " + " ".join(map(str, joint)) + "\n")
         settings = dict(kernel=2, pt0=2., screen=1, ordering=2, evolution=evolution,
-                        pdf=True, kl_sum=True, isr_cover=True, isr_restore=True,
+                        pdf=True, isr_cover=True, isr_restore=True,
                         hf_guard=True, isr_shape=2, lattice=True, folds=(4, 4, 2),
                         label_average=True, isr_control=3) if mode == 3 else {}
         return grid.run_harness(work / "check", directory, action, imode, mode or 0, s=settings)

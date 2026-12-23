@@ -190,8 +190,9 @@ c Explicitly gate both the Delta control and mode 3, including step 0.
      $       separate_flavour_configs.or.ini_fin_fks.ne.0.or.born_spreading.or.
      $       native_mc_capacity.ne.1.or.event_norm.ne.'average')
      $      error stop 'FxFx Delta: need scalar fixed-flow explicit FKS sum, nominal weights and virtual in S'
-         if (MCExplicitKLSum.neqv.(deltar_mode.eq.3))
-     $      error stop 'FxFx Delta: require KL disabled for Delta, enabled for mode 3'
+! Every label keeps its native first emission and hard term. The sum
+! over histories (hard_law=1) exists for unmerged samples only.
+         if (MCExplicitKLSum) error stop 'FxFx Delta: MCExplicitKLSum must be off'
          if (imode.ge.1) then
             if (deltar_mode.eq.0.and.any([ixi_i,iy_ij,iphi_i].ne.[2,2,1]))
      $         error stop 'FxFx Delta: the control requires folding 2 2 1'
