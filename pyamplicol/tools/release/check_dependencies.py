@@ -14,6 +14,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+# The build backend runs this isolated (-I) and names where its own
+# interpreter imports packaging: LCG views provide it only on PYTHONPATH.
+if "--import-path" in sys.argv:
+    _at = sys.argv.index("--import-path")
+    sys.path.append(sys.argv[_at + 1])
+    del sys.argv[_at : _at + 2]
+
 try:
     from packaging.requirements import InvalidRequirement, Requirement
     from packaging.version import InvalidVersion, Version

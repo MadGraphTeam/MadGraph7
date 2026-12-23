@@ -2048,6 +2048,29 @@ def test_dependency_gate_subprocess_ignores_inherited_build_injection(
     assert not {"CARGO", "PYTHONPATH", "RUSTFLAGS"} & set(environment)
 
 
+def test_dependency_gate_finds_packaging_only_on_import_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # LCG views provide packaging through PYTHONPATH alone, which -I drops.
+    observed: dict[str, object] = {}
+
+    def fake_run(command, *, cwd, env, check):
+        observed.update(command=command)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(backend.subprocess, "run", fake_run)
+    backend._check_dependencies("candidate")
+    monkeypatch.undo()
+    command = observed["command"]
+    assert isinstance(command, list)
+    at = command.index("--import-path")
+    checker = [sys.executable, "-I", "-S", command[2]]
+    isolated = subprocess.run([*checker, "--help"], capture_output=True, text=True)
+    found = subprocess.run([*checker, *command[at : at + 2], "--help"], capture_output=True, text=True)
+    assert isolated.returncode != 0 and "packaging" in isolated.stderr
+    assert found.returncode == 0, found.stderr
+
+
 def test_build_tool_path_retains_isolated_interpreter_bin(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
