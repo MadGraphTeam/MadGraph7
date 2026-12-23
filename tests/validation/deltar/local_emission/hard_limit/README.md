@@ -313,7 +313,7 @@ M inferred from that LHE inherits it.
 ## 7. Reproduce
 
 ```bash
-cd /shared/vhirschi/t3code/mcatanlo_deltar && source env.sh
+cd "$WORKSPACE" && source env.sh    # the folder with MadGraph7/ and local_radiation/
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 H=MadGraph7/tests/validation/deltar/local_emission/hard_limit; W=local_radiation/hard_limit
 for p in top dy; do cp -a local_radiation/runs/${p}_d4 $W/$p; nice -n 18 python3 -I $H/make_private.py $W/$p --build; done

@@ -1,13 +1,13 @@
 code: MadGraph7 09e7045f0d; deltar_local.f and deltar_first.f90 are byte-identical at 431ce106f9
       and 9ff0daef56 (HEAD 2026-12-16 22:30 UTC), not in later uncommitted Template edits;
       instrument.py accepts only these hashes (KNOWN_V6), instrumented copy rebuilt in place
-source export: /shared/vhirschi/t3code/mcatanlo_deltar/local_radiation/runs/jet_anchor
+source export: <workspace>/local_radiation/runs/jet_anchor
 copied: 2026-12-16T21:36:58Z
 2fbe11851274a69a34f0928055dc1f0602f076a67f347bff3a1d8d95b365e30d  deltar_local.f
 8a62fa25c6aef581f612c51e7066a393598d21eefa29189ce90279114fcbf877  deltar_first.f90
 P dir: P0_gu_uemep
 imode-2 seed: GF_seed  nevents: 200
-imode-0 grids: production /shared/vhirschi/t3code/mcatanlo_deltar/local_radiation/runs/jet_anchor/SubProcesses/P0_gu_uemep/GF1.0
+imode-0 grids: production <workspace>/local_radiation/runs/jet_anchor/SubProcesses/P0_gu_uemep/GF1.0
 9caff4b4e4802d2a6955de968dfdca44f1e3e70312dde1980e417c12f6cdf4da  mint_grids
 c5c1bb60aee98a88978d14448f2ccab1c13a37e910b7f66655eda21b9bc34274  grid.MC_integer
 imode-1 envelope: private 800x2

@@ -1,5 +1,5 @@
-P dir: /shared/vhirschi/t3code/mcatanlo_deltar/local_radiation/pointwise6/dy/SubProcesses/P0_uxu_emep  seed: GF_prod  nevents: 300
-trained grids: /shared/vhirschi/t3code/mcatanlo_deltar/local_radiation/runs/dy_anchor/SubProcesses/P0_uxu_emep/GF2.0
+P dir: <workspace>/local_radiation/pointwise6/dy/SubProcesses/P0_uxu_emep  seed: GF_prod  nevents: 300
+trained grids: <workspace>/local_radiation/runs/dy_anchor/SubProcesses/P0_uxu_emep/GF2.0
 8a5f56ff7680b5b50c02ea30c6f658d7a684f825f6c2d83de319a485142d1604  mint_grids
 c5c1bb60aee98a88978d14448f2ccab1c13a37e910b7f66655eda21b9bc34274  grid.MC_integer
 events.lhe       ref vs off identical (3616 lines, sha256 f72829c40d578cf7)

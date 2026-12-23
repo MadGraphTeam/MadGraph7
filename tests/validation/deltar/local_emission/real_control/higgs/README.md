@@ -97,7 +97,7 @@ at the same order, but MG7 omits it. So:
 
 ## Reproduce
 
-Run from `/shared/vhirschi/t3code/mcatanlo_deltar`:
+Run from the folder with `MadGraph7/` and `local_radiation/`:
 
 ```
 source env.sh; export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1

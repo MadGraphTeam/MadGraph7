@@ -1,4 +1,4 @@
-P dir: /shared/vhirschi/t3code/mcatanlo_deltar/local_radiation/pointwise9/top/SubProcesses/P0_gg_ttx  cfg: t3  imode-1 points: 1500  imode-0 grids: /shared/vhirschi/t3code/mcatanlo_deltar/local_radiation/pointwise9/top/SubProcesses/P0_gg_ttx/GF_mint0/mint0 (6f40c97e693fe10c)
+P dir: <workspace>/local_radiation/pointwise9/top/SubProcesses/P0_gg_ttx  cfg: t3  imode-1 points: 1500  imode-0 grids: <workspace>/local_radiation/pointwise9/top/SubProcesses/P0_gg_ttx/GF_mint0/mint0 (6f40c97e693fe10c)
 mint_grids       ref vs off identical (98 lines)
 mint_grids       ref vs on  identical (98 lines)
 grid.MC_integer  ref vs off identical (50 lines)

@@ -265,7 +265,7 @@ switches off `deltar_guard` and `deltar_damping` explicitly to reproduce the his
   from the original single shower, plus paired transfer predictions
   and percentages with denominator covariance for diagnostic files.
   No ceiling is replayed. Re-running without `--generate` uses the saved
-  CSVs. The published runs used the gratis account on UBELIX.
+  CSVs. The published runs used a batch cluster.
 - `recoil.csv` tests two configurations of the same backend on three
   fixed Born states. It records first-branch threshold counts, FSR counts,
   retries, and the difference with common random seeds. Only this
