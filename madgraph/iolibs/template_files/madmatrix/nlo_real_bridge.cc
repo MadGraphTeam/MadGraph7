@@ -55,6 +55,10 @@ namespace
     std::vector<std::string> running_blocks;
     SetParameter set_parameter = nullptr;
     bool running_ready = false;
+    // Evaluated at the physical G (MG7NLORealConfig::physical_g): a running
+    // real, or one that is not g**QCD times its value at unit G (heft's
+    // G**2 Higgs couplings have order HIG).
+    bool physical_g = false;
   };
 
   struct BridgeContext
@@ -211,6 +215,7 @@ extern "C"
           }
           real.flavour_count = config.flavour_count;
           real.running_blocks = split_names( config.running_blocks );
+          real.physical_g = config.physical_g != 0 || !real.running_blocks.empty();
           if( !real.running_blocks.empty() )
             real.set_parameter = resolve<SetParameter>( real.library,
                                                         "umami_set_parameter" );
@@ -346,15 +351,18 @@ extern "C"
       }
       // Legacy callers provide physical G and take e from the parameter card.
       // The NLO workflow supplies both couplings and requests unit blocks,
-      // except G for a running real: it takes the physical G, as the Fortran
-      // matrix element does, and its squared orders are not rescaled by g.
+      // except G for a physical_g real (running, or not g**QCD at unit G):
+      // it takes the physical G, as the Fortran matrix element does, and its
+      // squared orders are not rescaled by g.
       auto& unit = context->units;
       if( g_ew ) unit.resize( event_count, 1. );
       // The Fortran GAL(1) and the e of the MadMatrix model are two formulas
       // for the e of the same param card: they agree up to rounding, but
       // not bit for bit (complex arithmetic in the complex-mass G_mu
-      // scheme). Anything else is a different coupling, which the diagram
-      // weights below could not follow.
+      // scheme). Both read every digit of the card (param_card.inc keeps
+      // them, check_param_card.fortran_double). Anything else is a
+      // different coupling, which the diagram weights below could not
+      // follow. The Born loader (mc_born_madmatrix.f90) checks the same.
       if( g_ew && real.has_qed &&
           !( real.ew_reference > 0. &&
              std::abs( *g_ew - real.ew_reference ) <= 1e-14 * real.ew_reference ) )
@@ -380,9 +388,13 @@ extern "C"
       // A library with several amplitude orders returns no diagram weights
       // with UMAMI_IN_G_EW (umami.cc): they are then computed at the e of
       // the model, which is GAL(1) up to rounding (checked above), and the
-      // squared orders are rescaled from it.
+      // squared orders are rescaled from it. Its diagrams have different
+      // coupling orders, so their weights are compared at the physical G
+      // too, as the Fortran real's (a weight at unit G would give the QCD
+      // diagrams the wrong share of the multi-channel). With UMAMI_IN_G_EW
+      // every coupling is unit and the squared orders are rescaled by both.
       bool pass_ew = g_ew && !( diagram_weights && !real.ew_with_diagrams );
-      const bool unit_g = g_ew && !running;
+      bool unit_g = pass_ew && !real.physical_g;
       UmamiInputKey input_keys[5] = {
         UMAMI_IN_MOMENTA, UMAMI_IN_G_STRONG, UMAMI_IN_FLAVOR_INDEX };
       const void* inputs[5] = { momenta, unit_g ? unit.data() : g_strong, local_flavour.data() };
@@ -406,6 +418,8 @@ extern "C"
       {
         real.ew_with_diagrams = false;
         pass_ew = false;
+        unit_g = false;
+        inputs[1] = g_strong;
         status = real.evaluate( real.handle, event_count, event_count, 0, input_count,
                                 input_keys, inputs, 2, output_keys, outputs );
       }

@@ -703,7 +703,7 @@ class TestReferenceFiles(unittest.TestCase):
                 self.assertTrue(line.startswith('      '), line)
                 name, value = line.split(' = ')
                 values[name.strip()] = value
-        # every digit of the card, where treatcards keeps 7
+        # every digit of the card, as treatcards writes it
         self.assertEqual(float(values['mdl_MZ'].replace('d', 'e')), 91.187654321)
         self.assertEqual(values['mp__mdl_MZ'], '91.187654321_16')
         self.assertEqual(float(values['mdl_WZ'].replace('d', 'e')), 2.441404)

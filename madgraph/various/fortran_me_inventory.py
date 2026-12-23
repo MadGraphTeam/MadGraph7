@@ -47,13 +47,16 @@ import tempfile
 #: ``virtual_glue`` holds no matrix-element arithmetic, but it is generated
 #: MadLoop code that Phase 3e lists (its "Reduction calls" row) until Phase
 #: 3d step 0 decides whether it stays.
-ME_KINDS = ('real', 'born', 'born_colour', 'born_support', 'extra_cnt',
+ME_KINDS = ('real', 'born', 'born_colour', 'extra_cnt',
             'ew_sudakov', 'virtual', 'virtual_glue', 'helas')
 
 #: Kinds reported beside them that are not matrix elements: the template
-#: HELAS wave functions and kinematic helpers (aloha_functions.f) and the
-#: model library, which also sets the parameters the driver needs.
-SUPPORT_KINDS = ('helas_functions', 'model')
+#: HELAS wave functions and kinematic helpers (aloha_functions.f), the
+#: model library, which also sets the parameters the driver needs, and the
+#: glue of the native Born library (``born_glue``: requests, model state,
+#: contexts, the Born facades of an mg7 output and the adapters of its
+#: MadMatrix Born libraries).
+SUPPORT_KINDS = ('helas_functions', 'model', 'born_glue')
 
 REPORTED_KINDS = ME_KINDS + SUPPORT_KINDS
 
@@ -83,14 +86,19 @@ CLASSIFICATION = (
     ('SubProcesses/P*/born_hel.f', 'born'),
     ('SubProcesses/P*/b_sf_[0-9][0-9][0-9].f', 'born_colour'),
     ('SubProcesses/P*/sborn_sf.f', 'born_colour'),
-    # The native Born library (libmc_born_support): one provider per Born
-    # (a copy of its matrix element and an adapter), the contexts, private
-    # copies of the HELAS and model routines, the dispatcher and its types,
-    # and the glue of each P directory that hands it the model state
-    ('Source/BornSupport/p*/*', 'born'),
-    ('Source/BornSupport/c*/*', 'born'),
-    ('Source/BornSupport/**', 'born_support'),
-    ('SubProcesses/P*/born_support.f', 'born_support'),
+    # The native Born library (libmc_born_support). A provider of an
+    # --me_exporter=fortran output has a private copy of its Born
+    # (matrix.f), with the HELAS and model routines it calls (deps/); one of
+    # an --me_exporter=mg7 output only the adapter of its MadMatrix Born
+    # library. The adapters, the helicity sampler and order tables, the
+    # contexts, the dispatcher, its types and library loader, and the glue
+    # of each P directory (born_support.f, and the Born facades of an mg7
+    # output, born_facades.f) are no matrix element.
+    ('Source/BornSupport/p*/matrix.f', 'born'),
+    ('Source/BornSupport/deps/**', 'born'),
+    ('Source/BornSupport/**', 'born_glue'),
+    ('SubProcesses/P*/born_support.f', 'born_glue'),
+    ('SubProcesses/P*/born_facades.f', 'born_glue'),
     # Extra counterterms
     ('SubProcesses/P*/born_cnt_*.f', 'extra_cnt'),
     ('SubProcesses/P*/extra_cnt_wrapper.f', 'extra_cnt'),

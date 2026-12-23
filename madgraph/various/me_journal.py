@@ -44,7 +44,8 @@ Command line::
    ``--work`` is reused only when the reference files it was made from (by
    content), the card and the flags are unchanged. The param card of the
    journal is compiled in, as
-   the reference's ``param_card.inc`` (but with every digit). All requests
+   the reference's ``param_card.inc`` (with every digit, as treatcards
+   writes it). All requests
    of a P directory go through one run of the program, in journal order, so
    that the helicity filter of the Fortran reals learns on the same points
    as in a run of the reference; the quadruple-precision run sums all
@@ -742,7 +743,7 @@ def running_parameter_names(model_dir):
 def write_param_card_inc(card_text, ident_card, input_inc, default_card, need_mp,
                          overrides=None):
     """The param_card.inc of the reference for this card, as treatcards
-    writes it but with every digit of the card (treatcards keeps 7).
+    writes it, with every digit of the card.
     overrides, {(block, lhaid): value}, are the entries the NLO run
     compiles differently from the card (nlo_card_overrides)."""
     from madgraph.models import check_param_card

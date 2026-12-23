@@ -115,6 +115,22 @@ def born_data(fks_matrix_element):
     return data
 
 
+def counterterm_data(matrix_element):
+    """born_data of an extra counterterm of an FKS matrix element (its
+    extra_cnt_me_list, born_cnt_<k>.f): the Born and its spin-correlated
+    forms, without colour links, which the FKS subtraction does not ask of
+    it (extra_cnt)."""
+
+    data = dict(born=born_matrix(matrix_element), links=[], link_matrices=[],
+                spin_legs=spin_legs(matrix_element.get('processes')[0]),
+                diagram_orders=diagram_amplitude_orders(matrix_element))
+    data['fingerprint'] = fingerprint(data['born'], [], [], data['spin_legs'],
+                                      data['diagram_orders'])
+    data['header'] = header_text(data['born'], [], [], data['spin_legs'],
+                                 data['diagram_orders'])
+    return data
+
+
 def header_text(born, links, matrices, legs, diagram_orders):
     """NloBornData.h."""
 

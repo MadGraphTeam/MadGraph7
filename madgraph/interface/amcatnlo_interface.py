@@ -1082,10 +1082,12 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
             # Make a Template Copy
             if self._export_format in ['NLO', 'ewsudsa', 'NLO_SA']:
                 self._curr_exporter.copy_fkstemplate(self._curr_model)
-            # a process without real emission ([LOonly]) has no MadMatrix real
-            # library, manifest or bridge (generate_real_processes)
-            if madmatrix_reals and any(born.real_amps for born in
-                                       self._fks_multi_proc['born_processes']):
+            # The MadMatrix real and Born libraries of an mg7 output. A
+            # process without real emission ([LOonly]) has no real library,
+            # manifest or bridge, but its NLO output has Born libraries
+            # (generate_real_processes)
+            if madmatrix_reals and (self._export_format == 'NLO' or any(
+                    born.real_amps for born in self._fks_multi_proc['born_processes'])):
                 from madmatrix import output as madmatrix_output
                 exporter_class = madmatrix_output.MadMatrixExporterFactory.\
                     get_exporter_class('nlo_real')

@@ -727,7 +727,9 @@ class FKSSALauncher(ExtLauncher):
         import madgraph.interface.common_run_interface as common_run_interface
         common_run_interface.CommonRunCmd.update_make_opts_full(
             pjoin(me_dir, 'Source', 'make_opts'),
-            {'NLO_REAL_RUNTIME_BACKEND': backend})
+            {'NLO_REAL_RUNTIME_BACKEND': backend,
+             'NLO_BORN_RUNTIME_BACKEND': amcatnlo_run.resolve_nlo_born_backend(
+                 subprocesses, p_dirs, backend)})
         logger.info('NLO real-emission backend (run_card nlo_real_backend): '
                     '%s' % backend)
 

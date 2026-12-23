@@ -10,7 +10,14 @@ reweighting and of the Fortran modes of MadSpin on mg7 outputs, and item 2b
 output now contains no generated Fortran real matrix element; the Born
 (3c) and the virtual (3d) are the other phases' (G7's allowed entries).
 DY and tt̄j FO runs agree with the Fortran output within statistics
-(item 2, "Cross sections after 2b").
+(item 2, "Cross sections after 2b"). Committed as `853861c6dc`.
+
+Status 2026-12-23, the Born part (on 3c, merged as `72cc5b4ebe`). It is
+built and validated but not committed. An mg7 NLO output now contains no
+generated Fortran Born, colour-linked Born or extra-counterterm matrix
+element either. What MadMatrix cannot evaluate is refused when the output
+is written. EW Sudakov is refused until Phase 3f. The virtual (3d) is now
+the only Fortran ME left. See "The Born part (on 3c)" → "As built".
 
 Plan: Phase 3e and gate G7 of
 `dev/plans/nlo_flavour_grouping_madmatrix_reactivation.md`. Goal (decided
@@ -511,9 +518,46 @@ rounding but not bit for bit, so bit-for-bit equality would stop every
 run of a real with a power of e. The alternative, scaling each diagram by
 its own coupling powers inside MadMatrix, is a change to the UMAMI backends.
 
+*Correction (review of the Born part).* "Agree to rounding" also requires
+that both formulas read the same inputs, and they did not. The MadMatrix
+library reads `Cards/param_card.dat` with every digit. The Fortran read
+`Source/param_card.inc`, which `ParamCard.write_inc_file` wrote with
+`'%e'`, so 7 significant digits (the MP parameters already had every
+digit). With aEWM1 = 137.035999, the Fortran had 1.370360d+02, and the
+two e differed by 3.6e-9. `test_ME` of grouped DY stopped with "GAL(1) =
+0.30282211985966434 is not the e of the model of real ME 1
+(0.30282212096456423)". `write_inc_file` now writes every digit
+(`check_param_card.fortran_double`, the shortest literal that reads back
+as the card's double), and the check stays at 10⁻¹⁴. The alternative was a
+tolerance wide enough for 7-digit inputs, about 10⁻⁶ in the G_F scheme. It
+would leave every other parameter (masses, widths, G_F) 10⁻⁹ apart between
+the Fortran and MadMatrix sides of one run, and would accept couplings
+that differ at that level.
+
+Consequences of the fix:
+- A default card, written by MadGraph with `'%e'`, compiles to the same
+  doubles as before.
+- A card with more digits now gives the Fortran exactly its values, in
+  LO madevent as well. Results move in the 8th digit, toward the card.
+
+The journal already compiled its reference with every digit; it now
+matches treatcards. With the fix, the 9-digit DY run passes `test_ME` and
+the FO run. `test_write_inc_file_keeps_every_digit` compiles the Fortran
+GAL(1) from the written card and compares it with the library's formula.
+
+*The Born has the same requirement.* Its provider evaluates the library at
+unit e and scales by GAL(1)^qed, while the library keeps its own e in
+masses and mixings. With the 7-digit card it did not stop, but used two
+e's 3.6e-9 apart. With `GAL(1) = 1d0` (below), it was off by (1/e)^qed
+with no message. `mmb_ready` now takes the e of the request (0 for a Born
+without a QED power). It checks e, once per value, against the library's
+`umami:ew_reference`, with the bridge's 10⁻¹⁴, and stops the run
+otherwise.
+
 In a model with neither `aEWM1` nor `Gf`, the Fortran sets `GAL(1) = 1d0`
 (a pre-existing bug), and the bridge used to rescale its reals by
-(1/e)^qed. The check now stops such a run, with the two values.
+(1/e)^qed. The check now stops such a run, with the two values, and so
+does the Born loader.
 
 **Removal (2b, built).** An mg7 output has no generated Fortran real
 matrix element left, and nothing in it or in its run executables refers to
@@ -953,6 +997,355 @@ hard-coded) evolves both to the event's G: the two backends differ there by
 design. Tests: `tests/unit_tests/madspin/test_madspin_running_density.py`
 (15).
 
+## The Born part (on 3c)
+
+Started 2026-12-23 on the merge of 3c (`64e77d9b2e` and its note commit)
+into this branch. Plan rows: the Born rows of the 3e table and 3c's "Phase
+3e hooks" (`dev/notes/nlo_madmatrix_born_phase3c.md`). Rule: an
+`--me_exporter=mg7` output has no Fortran Born to fall back to; what
+MadMatrix cannot evaluate is refused when the output is written, with a
+pointer to `--me_exporter=fortran`.
+
+### Step 0: what still reaches Fortran Born code
+
+The DY output (`p p > e+ e- [QCD]`, grouped, mg7) after the merge has 14
+`born`, 4 `born_colour`, 88 `born_support` and 2 `extra_cnt` files, and
+these run-time edges into them (G7's allowed list). Three code reads
+(2026-12-23) found which edges run Born arithmetic and which are facades:
+
+| Edge | What runs | Born part |
+|---|---|---|
+| `binothlha` → `pickhelicitymc` (`born_hel.f`) | the helicity pick of MC over helicities in the virtual. It already calls the facade `sborn_hel` (provider `helicity_orders`); one `ran2`; per-order weights normalised by their sums, so couplings and identical-particle factors cancel | move `PickHelicityMC` to the facade file |
+| `binothlha_frame` → `sborn_amp` (`born.f`) | **generated Born HELAS** at `p_f`, for `amp_split_born` (the tagged-photon α(0)/G_μ conversion) only; its SAVEAMP is unused since 3c | take `amp_split` of the `sborn_frame` call `fks_singular.f` makes at the same point |
+| `sborn_amp_saved_frame` → `sborn_amp` | generated Born HELAS with SAVEAMP, for EW Sudakov only (`compute_ewsudakov_buffered` returns before it without EW Sudakov) | EW Sudakov refused; a stop stub |
+| `bornsoftvirtual_buffered`, `sbornsoft_store_buffered` → `sborn_sf_store` (`sborn_sf.f`) | already the facade `sborn_sf_frame` → provider | move to the facade file |
+| `sborn_native`, `sborn_sf_native` | facades → provider (`mc_born_local`) | unchanged; the files they call lose the Fortran Born |
+| `extra_cnt_native` → `extra_cnt` | provider; MadMatrix declines `extra > 0`, so the provider's Fortran `extra_cnt` and `born_cnt_*` serve | MadMatrix libraries (below) |
+| provider `mcb_provider_<n>` (`Source/BornSupport/p<n>/matrix.f`, private HELAS in `deps/`) | the Fortran Born of every request MadMatrix declines or cannot load: extra counterterms, EW Sudakov single helicity, `fortran_reason` providers, a disabled library, `MG7_NLO_BORN_BACKEND=fortran`, GPU reals, a second configuration epoch | removed in mg7 outputs; each case is a refusal or a stop |
+
+Other run executables call facades only (gensym, `test_soft_col_limits`,
+`check_poles`, `montecarlocounter`); `reweight_xsec_events` links the Born
+objects but calls only `born_query`; `check_fks` (FKS standalone) calls
+the generated `SBORN`/`SBORN_SF` directly.
+
+**EW Sudakov is more than a single-helicity Born.** `--ewsudakov` (a
+process flag) writes, per P directory: `ewsudakov_goldstone_me_N.f`
+(Born with longitudinal W/Z replaced by Goldstones, one helicity row),
+`ewsudakov_me_N.f` (complex interference of the base's JAMPs with those of
+an SU(2) partner process at *reshuffled* momenta, through a rectangular
+two-basis colour matrix), and `numder_*.f` (central differences of the
+one-helicity Born in six model inputs, each with `COUP()` recomputed: 12
+extra evaluations per helicity). The plan row ("MadMatrix request at a
+given helicity per lane") covers only the first factor; the Goldstone
+Borns, the partner interferences and the parameter derivatives are
+generated Fortran too. A MadMatrix single-helicity Born alone would
+therefore leave Fortran ME code in every EW Sudakov output. MadMatrix can
+shift a model input at run time: `umami_set_parameter` sets it on one
+library instance (`setParameterByName`, `backend/cpu/umami.cc`) and
+recomputes that instance's derived parameters and couplings
+(`setIndependentParameters`, `setIndependentCouplings`,
+`refreshIndependentParams`), and the α_s-dependent couplings are recomputed
+for every batch. The derivatives can therefore be taken on a dedicated
+instance. (Corrected 2026-12-23. An earlier version of this note said that
+MadMatrix has no such way.) EW Sudakov moves to MadMatrix in its own phase,
+3f. Until then an mg7 output refuses it (As built, item 1).
+(Unverified, from the read: since `c7570d3c77` the wrapper no longer resets
+`calculatedBorn`, and `BORN` reuses SAVEAMP without a momentum check; the
+numerical derivatives may then come out zero. Not checked here.)
+
+**Extra counterterms** are FO only (`sborncol_fsr`/`_isr` stop with
+`nlo_ps`; launch refuses NLO+PS with EW corrections). Each is the tree ME
+of the Born with the splitting mother at leg ij exchanged for the other
+perturbation's mother (g ↔ γ), at the Born momenta, returning per split
+order j the Born summed over the squared orders allowed at `nlo_orders−2`
+in j and the azimuthal (spin-correlated) form of leg ij. Created in
+`fks_base.py:855-986`; smallest test process `g u > w+ d QED^2=4
+QCD^2=4 [real=QCD QED]` (LoopSMEWTest, `nlo_mixed_expansion`).
+
+**Configuration epochs** never change within a current run: every
+executable sets the card twice before its first Born, and the only
+mid-run `COUP` calls are EW Sudakov's derivatives. The 3c loader's
+"first epoch only" is latent.
+
+### Design
+
+1. **Refusals at output.** In an mg7 output a Born provider with a
+   `fortran_reason` is an error, not a Fortran provider: EW Sudakov,
+   polarised Born legs, decay chains and bound states, couplings that depend
+   on the scale beyond α_s (MU_R), coupling orders other than QCD and QED,
+   and a manifest that does not match its provider
+   (`madmatrix_born_mismatch`). The message names the reason and
+   `--me_exporter=fortran`. Running parameters are no longer a reason
+   (item 4).
+2. **Every Born has a library**, `[LOonly]` included (today
+   `generate_real_processes` returns before the Born for LOonly).
+3. **Provider without the Fortran Born.** In an mg7 output `finalize`
+   writes no `matrix.f`, `helicity_sampler.f` or private HELAS (`deps/`);
+   the adapter checks the request and calls `mcb_provider_mm_<n>`, and a
+   request it does not handle is an error status, which the caller turns
+   into a stop. The loader is compiled strict (`mmb_strict`): a failed
+   load, a mismatch, a failed evaluation, a second configuration epoch,
+   `MG7_NLO_BORN_BACKEND=fortran` and a GPU backend stop the run with the
+   reason instead of disabling the library. `order_queries.f` is written
+   from the manifest's order tables instead of being cut from `born.f`.
+4. **Running Borns** (3c hook): the library is built with
+   `evolves_running`; the loader passes the physical G and g′ (`GOTHER`)
+   per lane, sets `umami:running_flavours` and `umami:running_g0:<block>`
+   as the real bridge does, and the adapter rescales by e^QED only. g and
+   g′ join the cache key (bit patterns); the FO prefetch records them with
+   the point. The test is the manifest's per-ME `running` entry, as for
+   the reals.
+5. **Extra counterterms**: one MadMatrix library per distinct extra-
+   counterterm process of a provider (`PMM_B<born>_C<k>`), built like the
+   Born library with no colour links and the ij leg as spin leg, listed in
+   the provider's manifest with each sector's extra index, flavour row and
+   spin slot. `mcb_provider_mm_<n>` serves `request%extra`: the Born from
+   its own library and `result%extra`, `split_counterterms` from the extra
+   one, with the order selection of `born_cnt_*.f`.
+6. **P directory.** An mg7 output has no `born.f`, `born_hel.f`,
+   `sborn_sf.f`, `b_sf_*.f`, `born_cnt_*.f` or `extra_cnt_wrapper.f`. One
+   generated `born_facades.f` holds the facades (`sborn`, `sborn_sf`,
+   `sborn_hel`, `extra_cnt`, `sborn_onehel` for the EW Sudakov checkers),
+   `PickHelicityMC`, the `sborn_sf_store` wrapper and the
+   `GET_EXTRA_CNT_*` lookups; `makefile_fks_dir` names the Born objects
+   through one marked variable that the mg7 output rewrites.
+   `binothlha_frame` no longer calls `sborn_amp` (Step 0 table);
+   `sborn_amp_saved_frame` is a stop stub.
+7. **G7.** `Source/BornSupport/**` (but `p*/matrix.f`,
+   `p*/helicity_sampler.f`, `deps/`), `P*/born_support.f` and
+   `P*/born_facades.f` become one non-ME kind, `born_glue`: the
+   dispatcher, the loader, the adapters and the model-state glue hold no
+   HELAS call, and any call from them into HELAS or the model is still an
+   edge G7 reports. The Born entries of `ALLOWED` go; the virtual's (3d)
+   remain.
+8. **GPU reals.** The Born libraries are built with a CPU backend (the
+   SIMD width `auto` resolves to) next to cuda or hip reals.
+9. **FKS standalone** (`output standalone --fks`) with
+   `--me_exporter=mg7` follows the same rules: its `check_fks` calls the
+   facades.
+
+MC@NLO Born waves stay deferred (3c "6. MC@NLO"): an MC@NLO Born is
+evaluated alone, at width 1.
+
+Validation: pointwise through the ME journal against a
+`--me_exporter=fortran` output at the G2 tolerances (Born, colour and
+charge links, spin-correlated, helicity weights, extra counterterms); FO
+and MC@NLO cross sections of DY, tt̄, `p p > e+ ve j` and tt̄j, grouped and
+physical, against the Fortran output; an extra-counterterm process (FO)
+and the SMEFT tt̄ running Born (FO) pointwise; G7 with no Born entry; the
+IOTest drift listed.
+
+### As built (2026-12-23)
+
+The design above, with these choices and deviations.
+
+1. **Refusals.** An mg7 output stops with an `InvalidCmd` that names the
+   reason and `--me_exporter=fortran` for: a Born with a
+   `fortran_reason` (`nlo_born_fortran_reason`: EW Sudakov, polarised
+   legs, decay chains or bound states, scale dependence beyond running.py);
+   a Born or extra counterterm whose couplings follow MU_R or μ′ in any
+   other way than running.py (`real_running_blocks`, shared with the
+   reals); a missing or mismatched manifest (`madmatrix_born_manifests`);
+   Born channel diagrams that are no channel of the library
+   (`born_channel_diagrams`). *Deviations:* coupling orders other than QCD
+   and QED are not refused, since MadMatrix evaluates them (the SMEFT tt̄
+   check below has NP). What matters is the power of G of each coupling,
+   not its order's name (item 11). EW Sudakov is refused as a whole rather than
+   given a MadMatrix single-helicity Born, because the Goldstone Borns, the
+   partner interferences and the parameter derivatives (Step 0) are
+   generated Fortran too. Moving EW Sudakov is its own phase.
+2. **Strict loader.** In an mg7 output `mc_born_madmatrix.f90` has no
+   disable path: a failed load, mismatch or evaluation, a second
+   configuration epoch, `MG7_NLO_BORN_BACKEND=fortran` and a GPU backend
+   stop the run with the library's name.
+3. **Facades.** `born_support.py` writes `P*/born_facades.f`: `sborn`,
+   `sborn_sf`, `sborn_hel`, `extra_cnt`, `PickHelicityMC`, the
+   `sborn_sf_store` wrapper and the `GET_EXTRA_CNT_*` lookups.
+   `makefile_fks_dir` picks `BORN_OBJECTS`, `BORN_HEL_OBJECTS`,
+   `BORN_SUD_OBJECTS` and `BORN_SA_OBJECTS` by whether `born_facades.f`
+   exists. The frame routines that read the Fortran Born's amplitudes
+   (`sborn_amp_saved_frame`, `sborn_amp_vec_frame`,
+   `sborn_onehel_amp_frame`, `sborn_sf_amp_frame`) are stop stubs, and the
+   provider (`Source/BornSupport/p<n>/adapter.f`) has no `matrix.f`,
+   `helicity_sampler.f` or `deps/`.
+4. **`[LOonly]`** processes get their Born libraries (and no real library).
+5. **Running Borns** are built with `evolves_running`. The loader passes
+   the physical G and g′ per lane, `umami:running_flavours` and
+   `umami:running_g0:<block>`, and the adapter rescales by e^QED only.
+   *Deviation:* the FO prefetch does not record a running Born, because the
+   prefetch pass does not set the scales of the requests. It is evaluated
+   on its own, on demand.
+6. **Channel weights.** `result%diagrams` holds the weight of diagram d
+   (the square of its first amplitude) at the number of that amplitude
+   (`mm_diagram_amplitude`), which is where the Fortran Born accumulates it
+   and where the multi-channel reads it (`mapconfig`). Before this fix, a
+   diagram with several amplitudes shifted the channels. The SMEFT tt̄
+   channel fractions were wrong; after the fix they agree to 4.3e-16.
+7. **Extra counterterms.** `generate_extra_counterterm` writes one
+   library `PMM_B<born>_C<k>` per distinct extra-counterterm process, with
+   leg ij as spin leg and no colour links. `madmatrix_extra` writes
+   `mcb_extra_<pid>_<k>`, `assign_madmatrix_slots` gives it a loader slot,
+   and `madmatrix_extra_tables` gives the SBORN_CNT order tables.
+8. **GPU reals.** `nlo_real.mk` builds the Born directories
+   (`NLO_BORN_DIRS`) with `NLO_BORN_BUILD_BACKEND`: `NLO_BORN_BACKEND`, or
+   `auto` when that is cuda or hip. The run interface
+   (`resolve_nlo_born_backend`) and the FKS standalone launcher write
+   `NLO_BORN_RUNTIME_BACKEND` to make_opts. On a CPU it is the real
+   backend; with cuda or hip reals it is the best SIMD detected on the
+   first Born library. It becomes the loader's `mmb_default_backend`.
+   The build stamp (`.nlo_real_<real>_born<born>_…stamp`) and
+   `nlo_real_build_identity.h` include `NLO_BORN_BACKEND`. A new Born
+   backend therefore rebuilds the Born libraries of every P directory,
+   and so does a return to an earlier one
+   (`test_born_backend_change_rebuilds_born_libraries`; review fix). The
+   P directories without reals (`_write_nlo_born_build`) got the identity
+   header too.
+9. **Bridge fix (reals, found here).** Some mixed-order reals have a
+   library that refuses diagram weights together with `UMAMI_IN_G_EW`. For
+   those, `nlo_real_bridge.cc` (853861c6dc) ran the retry at unit G, so the
+   diagram weights were those at G = 1 and gave the QCD diagrams the wrong
+   share of the multi-channel. The retry now runs at the physical G
+   (`test_bridge_mixed_order_diagram_weights_use_physical_g`). The
+   extra-counterterm process found it: before the fix, its FO channel G6
+   gave 277 against Fortran's 58990.
+10. **FKS standalone** (`output standalone_fortran --fks
+    --me_exporter=mg7`, with or without `--limits`): `check_fks` calls the
+    facades. For DY with `--limits`, the Born of each P directory agrees
+    with the Fortran output to 3e-16, and the soft/collinear limit tests
+    pass (16 checks per P directory). *Review fix:* without `--limits`,
+    `trim_born_dir` used to cut an mg7 P directory down to the Fortran
+    Born. It removed `born_support.json` before `born_support.finalize`,
+    so the output kept and evaluated `born.f`, and wrote its MadMatrix
+    libraries for nothing. An mg7 P directory now drops only its virtuals,
+    as with `--limits` (`write_born_dirs`). A Fortran output is still
+    trimmed. For DY without `--limits`, the MadMatrix Born of each P
+    directory now agrees with the Fortran Born to 7e-16.
+11. **Unit G or the physical G (review fix).** The Born, extra-counterterm
+    and real libraries are evaluated at unit G and rescaled by g^QCD. That
+    holds only when each squared order is g^QCD times its value at unit G.
+    heft's Higgs-gluon couplings are G² with order HIG, not QCD. For
+    `d d~ > h g QCD^2<=2 HIG^2<=2 QED^2<=0 HIW^2<=0 [real=QCD]`, the mg7
+    Born was 1.1594e-4 against Fortran's 2.5493e-4, short by g⁴.
+    `born_support.scales_as_qcd` proves the scaling from the UFO
+    expressions (`couplings_scaling_as_qcd`, from
+    `helicity_coupling_degrees`). It requires every coupling used to be
+    g^QCD, with QCD the order of every interaction that carries it. It
+    also requires no form factor, no custom propagator, and no mass or
+    width that depends on alpha_s. A matrix element that fails the proof
+    is not refused. It takes the physical G, as a running one does:
+    - the `physical_g` entry of its manifest;
+    - for a Born or an extra counterterm: g in the loader's cache key,
+      rescaled by e^QED only, not recorded by the FO prefetch;
+    - for a real: `MG7NLORealConfig::physical_g` in the bridge.
+
+    A failed proof therefore costs only the prefetch, never a wrong value
+    or a refusal. sm is proven entirely; loop_sm fails only on UV
+    counterterm couplings, which no tree matrix element uses. For the heft
+    process, the Born and the five reals take the physical G. The FKS
+    standalone Born is then 2.5493402141759270e-4 in both outputs, and the
+    limit tests pass (28 checks). An FO run at `vector_size=1` (2000
+    points, one iteration) gives 11.08 pb in both outputs. Its three
+    channels agree to 6.0e-9, the level of DY and tt̄. Tests: `test_couplings_scaling_as_qcd`,
+    `test_physical_g_provider`, `TestPhysicalG` (the heft output, skipped
+    when heft is not installed locally).
+
+**Comparing FO channels: run at `vector_size=1`.** At `vector_size` 16 the
+FO cohorts draw their random numbers in a different order from the Fortran
+MINT, which runs one point at a time. The channel results then differ within
+their errors (this is the case on HEAD as well). With `vector_size=1`,
+`NITERS_FO_GRID=1` and `NITERS_FO=1`, mg7 and Fortran visit the same points,
+and a channel agrees to the digits printed unless its integrand differs.
+
+**The Fortran Born's channel weights depend on its helicity filter.**
+Take a sector whose FKS leg ij is a quark (`IJ_VALUES`). The Fortran SBORN
+pairs each helicity with leg ij's flip, so a helicity that `GOODHEL` drops is
+missing from AMP2 even when its diagrams are not zero. For `g u > w+ d`, the
+helicity (g−, u−, W0, d−) has two diagrams of |amp|² = 1.0167 each, and they
+cancel exactly (sum 5.7e-33). At that Born point the channel weight of
+`include_multichannel_enhance_buffered` in sector 2 is:
+- Fortran in the run: 0.1387/(0.1387+5.829) = 0.0232;
+- mg7, and the standalone Born of both outputs: 1.1554/8.0011 = 0.1444.
+
+Both are partitions of unity, so the integral is unchanged; only the
+per-channel split and variance differ. mg7's weights depend on neither the
+filter nor the sector. Channel G1 is compatible (mg7 19457 ± 2192, Fortran
+18831 ± 1811), and G2–G9 agree to about 1e-12.
+
+**Pointwise checks** (the dumps call the facades of both outputs at the
+same points; the reals are compared by replaying the ME journal):
+
+| Check | Worst relative difference |
+|---|---|
+| DY, running DY, SMEFT 4f tt̄ (running): born, cnt, amp, hel, flow, links | 3.2e-15 |
+| Running and SMEFT: channel fractions | 4.3e-16 |
+| `g u > w+ d [real=QCD QED]`: born / cnt / xcnt, xsplit | 8e-16 / 2.3e-14 / 1.5e-13 |
+| same: colour and charge links (4680 keys), channel fractions | 8e-16, 3.4e-16 |
+| same: reals, journal G5 (1263 requests) | 3.7e-13 |
+| same: reals, journal G1 (1663 requests, `--quad`) | 70 above 1e-12 (max 3.45e-9), all explained: 55 conditioning, 15 fortran-off |
+
+**Cross sections**, mg7 output against a `--me_exporter=fortran` output.
+The Fortran references were made from a copy of this tree with PR #690
+applied, since the grouped W+j reference needs that fix. Settings: pdlabel
+nn23nlo, seed 4242, `vector_size=1`. FO: 2000 points, `NITERS_FO_GRID=1`,
+`NITERS_FO=1`. MC@NLO: 1000 events, no shower. "Grouped" means
+`nlo_flavor_grouping True`. The totals are as printed (four digits); the
+channel columns give the worst relative difference of a channel result.
+
+| Process | FO total (pb) | MC@NLO total (pb) | worst FO channel | worst MC@NLO channel (pull) |
+|---|---|---|---|---|
+| DY `p p > e+ e- [QCD]`, grouped | 2.132e3 both | 2.081e3 both | 1.7e-10 | 7.1e-7 (0.00) |
+| DY, physical | 2.126e3 both | 2.097e3 both | 5.1e-9 | 2.6e-5 (0.00) |
+| tt̄ `p p > t t~ [QCD]`, grouped | 6.915e2 both | 6.836e2 both | 3.6e-8 | 2.1e-5 (0.00) |
+| tt̄, physical | 7.030e2 both | 6.836e2 both | 1.4e-9 | 9.9e-7 (0.00) |
+| W+j `p p > e+ ve j [QCD]`, grouped | 6.910e3 both | 5.780e3 both | 1.1e-6 | 5.5e-4 (0.02) |
+| W+j, physical | 4.283e3 both | 5.729e3 both | 6.1e-7 | 4.4e-4 (0.01) |
+| tt̄j `p p > t t~ j [QCD]`, grouped | 8.559e2 / 8.561e2 | 7.098e2 both | 3.7e-4 (0.00) | 6.8e-4 (0.02) |
+| tt̄j, physical | 6.406e2 / 6.404e2 | 7.121e2 both | 3.4e-4 (0.00) | 1.7e-3 (0.12) |
+
+Every difference was traced to the reals' rounding:
+- **FO, tt̄j.** The only FO channel off by more than 2e-6 is `P0_gg_ttxg`
+  G2, in both outputs. In the grouped output its difference comes from one
+  point (point 1354 of 2000). There every contribution agrees to 1e-15
+  except the real of sector 5 (3.9e-7). The real and its counterterms
+  cancel to 1e-6 of their size, so the point changes from 55.7 to 41.4.
+  The quad replay classes that real (request #1130, |M|² = 4.7e8) as
+  fortran-off: Fortran is 3.9e-7 from the quad value, mg7 1e-12.
+- **MC@NLO.** Iteration 1 of the grid setup agrees point by point:
+  - DY: the helicity picks of the virtual are equal, and the per-helicity
+    Born weights agree to 2e-14;
+  - W+j: the channel weights agree to 1e-12 on all 29757 calls, and over
+    the iteration Σ|Δf| / Σ|f| = 3.9e-9;
+  - in both, every real-ME difference above 1e-12 is explained by the
+    quad replay (DY: 3921 of 58884; W+j: 685 of 10082).
+
+  Grid adaptation then carries these rounding-level differences into the
+  later iterations. A rerun of the Fortran output reproduces it bit for
+  bit. The largest pull is in tt̄j physical: `P0_uxu_ttxg` GF1, a
+  0.045 pb channel, has a pull of 0.12. Its grid setup (res_0) agrees to
+  5e-6, and iteration 1 of the integration step agrees to four digits.
+  The difference grows only in the later iterations.
+
+**G7** on the eight mg7 outputs of the cross-section table: no file of
+kind real, born, born_colour, extra_cnt or ew_sudakov. The only ME edges an
+executable reaches are the virtual's (Phase 3d). Outside the Born glue
+itself, the Born glue calls only the model state (`born_support.f` →
+`mc_born_model_revision`, a support kind).
+
+**IOTests** (CI groups `IOtest_fks`, the EW Sudakov pair,
+`testIO_Loop_sqso_uux_ddx` and `testIO_UnitProcOutputIOTests`; read-only, in
+verbose mode so that every differing file is listed). The Born part adds no
+drift:
+- HEAD (`72cc5b4ebe`) and this tree list the same 484 differing golden
+  checks in the six FKS and two EW Sudakov IOTests, which already fail on
+  HEAD;
+- the two others pass in both.
+
+A grouped W+j `--me_exporter=fortran` output made from HEAD and from this
+tree differs only in `makefile_fks_dir` (the `BORN_OBJECTS` block) and in
+`Source/BornSupport/makefile` (`NLO_BORN_RUNTIME_BACKEND`). Its loop HELAS
+files also differ in the order of their declarations, which changes from one
+generation to the next.
+
 ## Decisions
 
 Agreed with the user on 2026-12-22 ("Agree, build it"), on the questions
@@ -965,7 +1358,12 @@ this note asked:
    lane.
 2. **UMAMI 1.6**: one 1.5 → 1.6 bump shared with 3c. It is a draft, not
    released, until both have landed: 3c adds the Born metadata and outputs,
-   3e the extra-scale input.
+   3e the extra-scale input. Its key numbers are not final. On
+   `origin/madspace-fks` the provisional keys give these numbers other
+   meanings: outputs 15 to 19, metadata 18 and input 19 (there
+   `UMAMI_IN_SPIN_LEGS`). `UMAMI_OUT_COLOR_FLOW_WEIGHTS` is number 22 there,
+   and the Phase 3f session reports that its shape differs too. The two
+   numberings must be reconciled before 1.6 is released.
 3. **`--me_exporter=fortran` at NLO** now; `auto` is the `nlo_real_backend`
    default of mg7 outputs until Phase 5; `fortran` is refused for them.
 4. **GPU and several amplitude orders**: cuda and hip are refused at launch.
@@ -1159,6 +1557,34 @@ Of Phase 3e:
   γ ≫ 10, which costs digits in both evaluators ("Findings while
   building").
 - *The constant mg7/Fortran ratio at degenerate points* is unidentified.
+
+Of the Born part:
+- *Move EW Sudakov to MadMatrix* (Phase 3f, decided by the user on
+  2026-12-23): the single-helicity Born, the Goldstone Borns, the
+  SU(2)-partner interferences at reshuffled momenta, and the parameter
+  derivatives (`umami_set_parameter` on a dedicated instance). Until then an
+  NLO output with `--ewsudakov` needs `--me_exporter=fortran`. The refusal
+  is one reason, `'EW Sudakov'` in `nlo_born_fortran_reason`
+  (`madmatrix/output.py`), raised by `nlo_born_library`. The EW Sudakov
+  standalone (`output ewsudakovsa --me_exporter=mg7`) is not refused: it
+  silently keeps its Fortran Born, as
+  `test_nlo_mg7_no_fortran_reals.test_ewsudakovsa_loonly` (853861c6dc)
+  checks. Phase 3f has to settle it too.
+- *A scale-aware FO prefetch for running Borns*: record g and g′ with the
+  request, so that a running Born is evaluated in the batch.
+- *Dead code*: `amplitudes_vec` and the `sborn_*_amp*_frame` stubs, which
+  nothing calls in an mg7 output.
+- *MC@NLO Born waves* (3c "6. MC@NLO"): an MC@NLO Born is still evaluated
+  alone, at width 1.
+- *FO cohorts vs MINT's draw order*: at `vector_size` > 1 a channel visits
+  other points than the Fortran one does, so channels can only be compared
+  at V=1.
+- *The Fortran Born's AMP2 leaves out filtered helicities in quark-ij
+  sectors* (As built). This is a convention of the reference, not an error;
+  it matters only if someone compares channels with Fortran.
+- *PR #690* (Fortran helicity filter learning from zero-momentum points)
+  is needed by the grouped W+j Fortran reference. It is not in this branch
+  yet: take it in at the rebase.
 
 Pre-existing, met on the way:
 - G² terms of running.py got the prefactor of aS terms (item 1 review;

@@ -37,6 +37,7 @@ import unittest
 
 import madgraph.interface.master_interface as master_cmd
 import madgraph.iolibs.export_fks as export_fks
+import madgraph.models.import_ufo as import_ufo
 from madgraph import InvalidCmd
 
 pjoin = os.path.join
@@ -52,7 +53,19 @@ OUTPUTS = {
                'output %s --me_exporter=mg7 -nojpeg', False),
     'ewsudsa_lo_mg7': (False, 'sm', 'u u~ > t t~ QED^2=0 QCD^2=4 [LOonly=QCD] --ewsudakov',
                        'output ewsudakovsa %s -f -nojpeg --me_exporter=mg7', False),
+    # heft's Higgs-gluon couplings are G**2 with order HIG, not QCD
+    'heft_mg7': (False, 'heft', 'd d~ > h g QCD^2<=2 HIG^2<=2 QED^2<=0 HIW^2<=0 [real=QCD]',
+                 'output %s --me_exporter=mg7 -nojpeg', False),
 }
+
+
+def local_model(name):
+    """Is the model name importable without a download?"""
+    try:
+        import_ufo.find_ufo_path(name, web_search=False)
+    except Exception:
+        return False
+    return True
 
 _TMP = []
 _OUTPUTS = {}
@@ -103,23 +116,46 @@ def characteristic(path, key):
 
 class TestZeroReals(unittest.TestCase):
     """An output whose processes have no real emission ([LOonly]) has no
-    MadMatrix real library, manifest or bridge."""
+    MadMatrix real library, manifest or bridge. Its NLO output has the
+    MadMatrix Born libraries, which its P directories build without bridge
+    (dev/notes/nlo_mg7_fortran_free_phase3e.md, "The Born part")."""
 
     def check_no_bridge(self, path):
         self.assertTrue(pdirs(path))
         for pdir in pdirs(path):
-            for name in ('nlo_real_manifest.json', 'nlo_real_offload.mk',
-                         'nlo_real_offload.f90'):
+            for name in ('nlo_real_manifest.json', 'nlo_real_offload.f90',
+                         'nlo_real_bridge.cc'):
                 self.assertFalse(os.path.exists(pjoin(pdir, name)), (pdir, name))
             self.assertEqual(glob.glob(pjoin(pdir, 'matrix_[0-9]*.f')), [])
-        self.assertEqual(glob.glob(pjoin(path, 'SubProcesses', 'PMM_*')), [])
+        self.assertEqual(glob.glob(pjoin(path, 'SubProcesses', 'PMM_*_R*')), [])
 
     def test_loonly(self):
-        self.check_no_bridge(output('lo_mg7'))
+        path = output('lo_mg7')
+        self.check_no_bridge(path)
+        libraries = []
+        for pdir in pdirs(path):
+            self.assertFalse(os.path.exists(pjoin(pdir, 'born.f')), pdir)
+            self.assertTrue(os.path.exists(pjoin(pdir, 'born_facades.f')), pdir)
+            manifest = pjoin(pdir, 'nlo_born_manifest.json')
+            if not os.path.exists(manifest):
+                continue
+            library = json.loads(read(manifest))['library_process_id']
+            libraries.append(library)
+            dispatcher = read(pjoin(pdir, 'nlo_real.mk'))
+            self.assertIn('NLO_REAL_DIRS := %s\n' % library, dispatcher)
+            self.assertIn('all: libraries\n', dispatcher)
+            self.assertNotIn('NLO_REAL_LINKLIBS', read(pjoin(pdir, 'nlo_real_offload.mk')))
+        self.assertTrue(libraries)
+        self.assertEqual(sorted(libraries), sorted(
+            os.path.basename(p) for p in glob.glob(pjoin(path, 'SubProcesses', 'PMM_*'))))
 
     def test_ewsudakovsa_loonly(self):
+        """The EW Sudakov standalone keeps its Fortran Born."""
         path = output('ewsudsa_lo_mg7')
         self.check_no_bridge(path)
+        self.assertEqual(glob.glob(pjoin(path, 'SubProcesses', 'PMM_*')), [])
+        for pdir in pdirs(path):
+            self.assertFalse(os.path.exists(pjoin(pdir, 'nlo_real_offload.mk')), pdir)
         for pdir in pdirs(path):
             result = subprocess.run(['make', 'born.o', 'ewsudakov_functions.o',
                                      'ewsudakov_wrapper.o'], cwd=pdir,
@@ -187,28 +223,33 @@ class TestRealFiles(unittest.TestCase):
                         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_model_state_and_signature(self):
-        """The model-state layout and the helicity signature do not change
-        without the Fortran reals."""
-        for mg7, ref in (('dy_mg7', 'dy_ref'), ('tt_mg7', 'tt_ref')):
+        """The model state of an mg7 output is G and GAL: the MadMatrix
+        Born libraries and the reals read the other parameters from the
+        param card (born_support.worker_record). G changes from point to
+        point, GAL does not. There is no Fortran helicity matrix to certify,
+        so no helicity signature (its readers, the amplitude cache of a
+        Fortran provider and the helicity filter of a Fortran real, are not
+        in the output)."""
+        for mg7 in ('dy_mg7', 'tt_mg7'):
             with self.subTest(output=mg7):
-                for name, keys in (('model_state_layout.json', ('used', 'fixed', 'dynamic')),
-                                   ('helicity_signature.json', ('mode',))):
-                    files = [glob.glob(pjoin(output(path), 'Source', '*', name)) +
-                             glob.glob(pjoin(output(path), 'SubProcesses', 'P*', name))
-                             for path in (mg7, ref)]
-                    self.assertTrue(files[0] and len(files[0]) == len(files[1]), files)
-                    for one, other in zip(*[sorted(f) for f in files]):
-                        one, other = json.loads(read(one)), json.loads(read(other))
-                        # the layout keeps its lists under 'manifest'
-                        one, other = one.get('manifest', one), other.get('manifest', other)
-                        for key in keys:
-                            self.assertIsNotNone(one.get(key), (name, key))
-                            self.assertEqual(one.get(key), other.get(key), (name, key))
-                # the reals read the inputs of the bridge (born_support.worker_record)
-                readsets = json.loads(read(glob.glob(pjoin(
-                    output(mg7), 'Source', '*', 'model_state_layout.json'))[0]))['manifest']
-                for readset in readsets['consumer_readsets'].values():
-                    self.assertEqual(readset['real'], ['g', 'gal'])
+                layout = glob.glob(pjoin(output(mg7), 'Source', '*',
+                                         'model_state_layout.json'))
+                self.assertEqual(len(layout), 1, layout)
+                manifest = json.loads(read(layout[0]))['manifest']
+                self.assertEqual(manifest['used'], ['g', 'gal'])
+                self.assertEqual(manifest['fixed'], ['gal'])
+                self.assertEqual(manifest['dynamic'], ['g'])
+                for readset in manifest['consumer_readsets'].values():
+                    for category in ('born', 'correlation', 'extra', 'real'):
+                        self.assertEqual(readset[category], ['g', 'gal'], category)
+                signature = glob.glob(pjoin(output(mg7), 'Source', '*',
+                                            'helicity_signature.json'))
+                self.assertEqual(len(signature), 1, signature)
+                self.assertEqual(json.loads(read(signature[0])),
+                                 dict(mode='exact_compact_state', signature=None))
+                for path in glob.glob(pjoin(output(mg7), 'SubProcesses', 'P*',
+                                            'born_facades.f')):
+                    self.assertNotIn('born_helicity_state_equal', read(path))
 
 
 class TestEWSudakovWrapper(unittest.TestCase):
@@ -226,6 +267,33 @@ class TestEWSudakovWrapper(unittest.TestCase):
         for pdir in pdirs(output('dy_ref')):
             self.assertTrue(os.path.exists(pjoin(pdir, 'ewsudakov_wrapper.f')))
             self.assertFalse(os.path.exists(pjoin(pdir, self.STUB)))
+
+    def test_mg7_refuses_ewsudakov(self):
+        """An NLO output with --ewsudakov needs the Fortran Born until EW
+        Sudakov moves to MadMatrix (Phase 3f, dev/notes/
+        nlo_mg7_fortran_free_phase3e.md): --me_exporter=mg7 is refused when
+        the output is written, with a pointer to --me_exporter=fortran."""
+        tmp = tempfile.mkdtemp(prefix='nlo_mg7_ewsudakov_')
+        # The refusal comes while the exporter works inside the output; the
+        # interface's error handling (bypassed here) returns to the start
+        cwd = os.getcwd()
+        try:
+            interface = master_cmd.MasterCmd()
+            interface.no_notification()
+            for line in ['set low_mem_multicore_nlo_generation False --no_save',
+                         'set automatic_html_opening False --no_save',
+                         'import model sm',
+                         'generate u u~ > t t~ QED^2=0 QCD^2=4 [LOonly=QCD] --ewsudakov']:
+                interface.exec_cmd(line, errorhandling=False, printcmd=False,
+                                   precmd=True, postcmd=True)
+            with self.assertRaisesRegex(InvalidCmd, 'EW Sudakov') as context:
+                interface.exec_cmd('output %s --me_exporter=mg7 -nojpeg'
+                                   % pjoin(tmp, 'ewsud_mg7'), errorhandling=False,
+                                   printcmd=False, precmd=True, postcmd=True)
+            self.assertIn('--me_exporter=fortran', str(context.exception))
+        finally:
+            os.chdir(cwd)
+            shutil.rmtree(tmp, True)
 
     @unittest.skipUnless(shutil.which('gfortran'), 'requires gfortran')
     def test_stub_compiles_alone(self):
@@ -266,8 +334,8 @@ class TestOpenMPRules(unittest.TestCase):
     def test_mg7_has_neither(self):
         path = output('dy_mg7')
         makefile = read(pjoin(path, 'SubProcesses', 'makefile_fks_dir'))
-        self.assertIn('OPENMP_RECURSIVE_OBJS = driver_vec.o real_me_chooser.o born.o\n',
-                      makefile)
+        self.assertIn('OPENMP_RECURSIVE_OBJS = driver_vec.o real_me_chooser.o '
+                      '$(filter born.o,$(BORN_OBJECTS))\n', makefile)
         self.assertNotIn('matrix_', makefile.split('ifeq ($(openmp),true)')[1].split('endif')[0])
         self.assertNotIn('REAL_ME_OBJS', makefile)
         self.assertNotIn('Fortran real matrix elements', makefile)
@@ -336,6 +404,54 @@ class TestChannelNumbering(unittest.TestCase):
         # a diagram with two amplitudes that is no channel does not matter
         export_fks.check_real_channel_numbering(
             'P0_test', manifest, [dict(good[0], amplitudes={1: 1, 2: 2, 3: 1})])
+
+
+class TestPhysicalG(unittest.TestCase):
+    """The MadMatrix NLO libraries are evaluated at unit G and rescaled by
+    g**QCD, unless that is not their value: a matrix element with a coupling
+    whose power of G is not its QCD order (born_support.scales_as_qcd) takes
+    the physical G, its Born in mc_born_madmatrix, its reals in
+    nlo_real_bridge.cc (review of the Born part,
+    dev/notes/nlo_mg7_fortran_free_phase3e.md)."""
+
+    @staticmethod
+    def libraries(path):
+        borns, reals, configs = [], [], []
+        for pdir in pdirs(path):
+            born = pjoin(pdir, 'nlo_born_manifest.json')
+            if os.path.exists(born):
+                manifest = json.loads(read(born))
+                borns.append(manifest['physical_g'])
+                borns += [x['physical_g'] for x in manifest['extra_counterterms']]
+            real = pjoin(pdir, 'nlo_real_manifest.json')
+            if os.path.exists(real):
+                reals += [r['physical_g'] for r in
+                          json.loads(read(real))['real_matrix_elements']]
+                configs += re.findall(r'\{"PMM_B\d+_R\d+", "\w+", \d+, \d+, "[^"]*", (\d)\},',
+                                      read(pjoin(pdir, 'nlo_real_bridge_config.h')))
+        return borns, reals, configs
+
+    def test_sm_at_unit_g(self):
+        borns, reals, configs = self.libraries(output('dy_mg7'))
+        self.assertTrue(borns and reals)
+        self.assertFalse(any(borns) or any(reals))
+        self.assertEqual(set(configs), {'0'})
+        self.assertNotIn('.true.)', read(pjoin(output('dy_mg7'), 'Source', 'BornSupport',
+                                                'mc_born_madmatrix_table.inc')))
+
+    @unittest.skipUnless(local_model('heft'), 'requires the heft model')
+    def test_heft_at_physical_g(self):
+        path = output('heft_mg7')
+        borns, reals, configs = self.libraries(path)
+        self.assertTrue(borns and reals)
+        self.assertTrue(all(borns) and all(reals))
+        self.assertEqual(set(configs), {'1'})
+        support = pjoin(path, 'Source', 'BornSupport')
+        self.assertIn('[integer::], .true.)', read(pjoin(support, 'mc_born_madmatrix_table.inc')))
+        adapters = ''.join(read(f) for f in glob.glob(pjoin(support, 'p*', 'adapter.f')))
+        self.assertIn('state%configuration_epoch,mm_gs,0d0)', adapters)
+        self.assertIn('mm_w(mm_i)=mm_e**mm_qed(mm_i)', adapters)
+        self.assertNotIn('mm_gs**mm_qcd', adapters)
 
 
 class TestInfoHtml(unittest.TestCase):

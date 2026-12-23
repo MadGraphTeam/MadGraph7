@@ -666,10 +666,13 @@ def build_model_state_layout(root, records, model, members):
         directory = root/'SubProcesses'/record['directory']
         consumers = {}
         for category, patterns in _ROOTS.items():
-            if category == 'real' and 'real_model_inputs' in record:
-                # MadMatrix reals (born_support.worker_record): no Fortran
-                # source, the inputs the bridge passes at each call
-                consumers[category] = sorted(set(record['real_model_inputs']) & names)
+            inputs = (record.get('real_model_inputs') if category == 'real' else
+                      record.get('born_model_inputs'))
+            if inputs is not None:
+                # MadMatrix reals and Borns of an mg7 output
+                # (born_support.worker_record): no Fortran source, the inputs
+                # the bridge and the Born libraries take at each call
+                consumers[category] = sorted(set(inputs) & names)
                 used.update(consumers[category])
                 continue
             paths = {path for pattern in patterns for path in directory.glob(pattern)}

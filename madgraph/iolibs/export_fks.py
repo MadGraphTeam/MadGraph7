@@ -7052,9 +7052,13 @@ class _ProcessExporterFortranFKSSAMixin(object):
         super(_ProcessExporterFortranFKSSAMixin, self).write_born_dirs(borndirs)
         for borndir in borndirs:
             born_path = os.path.join(self.dir_path, 'SubProcesses', borndir)
-            if self.opt.get('fks_limits'):
+            if self.opt.get('fks_limits') or self.opt.get('nlo_real_offload'):
                 # keep the real-emission / counterterm chain that
-                # test_soft_col_limits links; only the virtuals are never used
+                # test_soft_col_limits links; only the virtuals are never used.
+                # An mg7 output (--me_exporter=mg7) keeps it too: it has no
+                # Fortran Born, and check_fks evaluates its MadMatrix Born
+                # through the facades and the Born support glue
+                # (dev/notes/nlo_mg7_fortran_free_phase3e.md)
                 self.drop_virtuals(born_path)
             else:
                 # strip the Born directory down to just what 'check_fks' needs

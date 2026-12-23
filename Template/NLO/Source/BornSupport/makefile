@@ -37,9 +37,11 @@ $(MODULE_TARGETS): $(TARGET)
 $(PROVIDER_OBJECTS) mc_born_support.o: mc_born_types.o
 mc_born_support.o: $(MADMATRIX_OBJECTS)
 
-# The MadMatrix NLO Born libraries (mc_born_madmatrix.f90) are those of the
-# NLO reals: their backend is the run-card nlo_real_backend (fortran keeps the
-# Fortran Born), then their floating-point type and library tag.
+# The MadMatrix NLO Born libraries (mc_born_madmatrix.f90) are built with the
+# NLO reals: their backend is NLO_BORN_RUNTIME_BACKEND, the run-card
+# nlo_real_backend but a CPU one for a GPU backend (set by the run interface;
+# fortran keeps the Fortran Born), then their floating-point type and library
+# tag.
 # A new identity removes the loader and the library before the include is
 # replaced. A newer include alone is not enough: make 3.81 (/usr/bin/make on
 # macOS) compares mtimes to the whole second, so an include rewritten in the
@@ -47,6 +49,7 @@ mc_born_support.o: $(MADMATRIX_OBJECTS)
 # the library of the previous identity. `all` updates the include before it
 # reads their mtimes (as the NLO real bridge's identity rule does).
 NLO_REAL_RUNTIME_BACKEND ?= fortran
+NLO_BORN_RUNTIME_BACKEND ?= $(NLO_REAL_RUNTIME_BACKEND)
 NLO_REAL_FPTYPE ?= d
 NLO_REAL_LIBTAG ?= $(LIBTAG)
 ifeq ($(UNAME_S),Darwin)
@@ -57,7 +60,7 @@ endif
 
 .PHONY: mc_born_madmatrix_force
 mc_born_madmatrix_build.inc: mc_born_madmatrix_force
-	@printf '%s\n' "  character(len=*), parameter :: mmb_default_backend = '$(NLO_REAL_RUNTIME_BACKEND)'" "  character(len=*), parameter :: mmb_fptype = '$(NLO_REAL_FPTYPE)'" "  character(len=*), parameter :: mmb_libtag = '$(NLO_REAL_LIBTAG)'" "  integer(c_int), parameter :: mmb_rtld_local = $(MMB_RTLD_LOCAL)" > $@.new
+	@printf '%s\n' "  character(len=*), parameter :: mmb_default_backend = '$(NLO_BORN_RUNTIME_BACKEND)'" "  character(len=*), parameter :: mmb_fptype = '$(NLO_REAL_FPTYPE)'" "  character(len=*), parameter :: mmb_libtag = '$(NLO_REAL_LIBTAG)'" "  integer(c_int), parameter :: mmb_rtld_local = $(MMB_RTLD_LOCAL)" > $@.new
 	@if cmp -s $@.new $@; then rm -f $@.new; else \
 	  rm -f mc_born_madmatrix.o $(TARGET); mv $@.new $@; fi
 

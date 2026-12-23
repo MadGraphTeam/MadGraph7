@@ -173,11 +173,15 @@ class TestClassification(unittest.TestCase):
             'SubProcesses/P0_uux_emep/born_hel.f': 'born',
             'SubProcesses/P0_uux_emep/b_sf_001.f': 'born_colour',
             'SubProcesses/P0_uux_emep/sborn_sf.f': 'born_colour',
-            'SubProcesses/P0_uux_emep/born_support.f': 'born_support',
+            'SubProcesses/P0_uux_emep/born_support.f': 'born_glue',
+            'SubProcesses/P0_uux_emep/born_facades.f': 'born_glue',
             'Source/BornSupport/p1/matrix.f': 'born',
-            'Source/BornSupport/c1/metadata.f': 'born',
-            'Source/BornSupport/deps/helas_FFV1_0.f': 'born_support',
-            'Source/BornSupport/mc_born_support.f90': 'born_support',
+            'Source/BornSupport/p1/adapter.f': 'born_glue',
+            'Source/BornSupport/p1/helicity_sampler.f': 'born_glue',
+            'Source/BornSupport/c1/metadata.f': 'born_glue',
+            'Source/BornSupport/deps/helas_FFV1_0.f': 'born',
+            'Source/BornSupport/mc_born_support.f90': 'born_glue',
+            'Source/BornSupport/mc_born_madmatrix.f90': 'born_glue',
             'SubProcesses/P0_uux_emep/born_cnt_1.f': 'extra_cnt',
             'SubProcesses/P0_uux_emep/extra_cnt_wrapper.f': 'extra_cnt',
             'SubProcesses/P0_uux_emep/ewsudakov_wrapper.f': 'ew_sudakov',
@@ -341,16 +345,17 @@ class TestInventoryOfATree(unittest.TestCase):
             inventory.gated_signatures(result),
             {('smatrix_real', 'SubProcesses/P*/chooser.f', 'real'):
              ['madevent_mintFO'],
-             ('driver', 'SubProcesses/P*/driver_mintFO.f', 'born_support'):
+             # the Fortran provider's adapter calls its copy of the Born
+             ('mcb_provider_1', 'Source/BornSupport/p1/adapter.f', 'born'):
              ['madevent_mintFO'],
              ('driver', 'SubProcesses/P*/driver_mintFO.f', 'virtual'):
              ['madevent_mintFO']})
         self.assertEqual(result['reached'], {
             'real': ['SubProcesses/P0_test/matrix_1.f'],
             'helas': ['Source/DHELAS/FFV1_0.f'],
-            'born_support': ['Source/BornSupport/mc_born_support.f90'],
-            'born': ['Source/BornSupport/p1/adapter.f',
-                     'Source/BornSupport/p1/matrix.f'],
+            'born_glue': ['Source/BornSupport/mc_born_support.f90',
+                          'Source/BornSupport/p1/adapter.f'],
+            'born': ['Source/BornSupport/p1/matrix.f'],
             'virtual': ['SubProcesses/P0_test/V0_test/loop_matrix.f']})
         # dot resolves to the object, before the library and never to the
         # check program
@@ -383,59 +388,12 @@ class TestGateG7(unittest.TestCase):
     that is gone as on a new one.
     """
 
-    BORN = '3c: Born'
-    BORN_COLOUR = '3c: Born colour- and spin-linked forms (born_support.py)'
-    BORN_LIBRARY = '3c: native Born library (libmc_born_support)'
-    MODEL_STATE = ('3c: model-state glue of the native Born library; it '
-                   'also keys the MC real cache')
     VIRTUAL = '3d: virtual numerator (and the 3e rescue row)'
+    # The Born, its linked forms and its extra counterterms are evaluated by
+    # the MadMatrix NLO Born libraries, through glue that is no matrix
+    # element (Phase 3e, "The Born part": born_facades.f and the adapters of
+    # libmc_born_support)
     ALLOWED = {
-        # the Born helicity pick of MC over helicities in the virtual
-        ('binothlha', 'SubProcesses/P*/BinothLHA.f', 'born'): BORN,
-        ('binothlha_frame', 'SubProcesses/P*/boost_to_frame.f', 'born'):
-            BORN,
-        ('sborn_amp_saved_frame', 'SubProcesses/P*/boost_to_frame.f',
-         'born'): BORN,
-        ('sborn_native', 'SubProcesses/P*/mc_native_runtime.f', 'born'):
-            BORN,
-        ('bornsoftvirtual_buffered', 'SubProcesses/P*/fks_buffered.f',
-         'born_colour'): BORN_COLOUR,
-        ('sbornsoft_store_buffered', 'SubProcesses/P*/fks_buffered.f',
-         'born_colour'): BORN_COLOUR,
-        ('sborn_sf_native', 'SubProcesses/P*/mc_native_runtime.f',
-         'born_colour'): BORN_COLOUR,
-        ('driver', 'SubProcesses/P*/driver_mintMC.f', 'born_support'):
-            BORN_LIBRARY,
-        ('add_wgt', 'SubProcesses/P*/fks_singular.f', 'born_support'):
-            BORN_LIBRARY,
-        ('activate_native_context', 'SubProcesses/P*/mc_native_context.f90',
-         'born_support'): BORN_LIBRARY,
-        ('mc_capture_provider_point',
-         'SubProcesses/P*/mc_native_context.f90', 'born_support'):
-            BORN_LIBRARY,
-        ('mc_restore_provider_model',
-         'SubProcesses/P*/mc_native_context.f90', 'born_support'):
-            BORN_LIBRARY,
-        ('mc_native_evaluate', 'SubProcesses/P*/mc_native_runtime.f',
-         'born_support'): BORN_LIBRARY,
-        ('mc_real_cache_lookup', 'SubProcesses/P*/mc_native_context.f90',
-         'born_support'): MODEL_STATE,
-        ('mc_prepare_local_real', 'SubProcesses/P*/mc_provider_worker.f',
-         'born_support'): MODEL_STATE,
-        ('smatrix_real_native', 'SubProcesses/P*/native_real_me_chooser.f',
-         'born_support'): MODEL_STATE,
-        # the stages of the fixed-order Born prefetch (3c), which the real
-        # prefetch drives
-        ('mg7_fo_real_prefetch_begin', 'SubProcesses/P*/nlo_real_offload.f90',
-         'born_support'): BORN_LIBRARY,
-        ('mg7_fo_real_prefetch_record', 'SubProcesses/P*/nlo_real_offload.f90',
-         'born_support'): BORN_LIBRARY,
-        ('mg7_fo_real_prefetch_dispatch',
-         'SubProcesses/P*/nlo_real_offload.f90', 'born_support'): BORN_LIBRARY,
-        ('mg7_fo_real_prefetch_report', 'SubProcesses/P*/nlo_real_offload.f90',
-         'born_support'): BORN_LIBRARY,
-        ('extra_cnt_native', 'SubProcesses/P*/mc_native_runtime.f',
-         'extra_cnt'): '3e: extra-counterterm matrix elements',
         ('binothlha', 'SubProcesses/P*/BinothLHA.f', 'virtual'): VIRTUAL,
         ('driver', 'SubProcesses/P*/check_poles.f', 'virtual'): VIRTUAL,
         # MadLoop's return codes and helicity double check
@@ -513,6 +471,24 @@ class TestGateG7(unittest.TestCase):
         self.assertNotIn('REAL_ME_OBJS', makefile)
         self.assertEqual(sorted(path for path, kind in self.result['files'].items()
                                 if kind in ('real', 'ew_sudakov')), [])
+
+    def test_no_fortran_born_files(self):
+        """Phase 3e, the Born part: no Fortran Born, linked Born or extra
+        counterterm, in the P directories or in the providers of the native
+        Born library, which only adapt the MadMatrix Born libraries."""
+        found = []
+        for pattern in ('born.f', 'born_hel.f', 'sborn_sf.f', 'b_sf_*.f',
+                        'born_cnt_*.f', 'extra_cnt_wrapper.f'):
+            found += glob.glob(os.path.join(self.output, 'SubProcesses', 'P*',
+                                            pattern))
+        support = os.path.join(self.output, 'Source', 'BornSupport')
+        found += glob.glob(os.path.join(support, 'p*', 'matrix.f'))
+        found += glob.glob(os.path.join(support, 'deps'))
+        self.assertEqual(found, [])
+        self.assertTrue(glob.glob(os.path.join(
+            self.output, 'SubProcesses', 'P*', 'born_facades.f')))
+        self.assertEqual(sorted(path for path, kind in self.result['files'].items()
+                                if kind in ('born', 'born_colour', 'extra_cnt')), [])
 
     def test_allowed_entries_are_current(self):
         observed = inventory.gated_signatures(self.result)

@@ -171,20 +171,44 @@ def check_pythia8_fxfx_plugin(pythia8_path, reference_header):
                            'See http://cern.ch/amcatnlo/FxFx_merging.htm')
 
 
+def nlo_library_dirs(subprocesses, p_dir, backend):
+    """The MadMatrix NLO libraries (real emission, and the Born libraries
+    of an mg7 output) that the P* directory p_dir builds for this run-card
+    backend (GPU backends build only the GPU-capable ones), from its
+    nlo_real.mk."""
+    key = 'NLO_REAL_GPU_DIRS' if backend in ('cuda', 'hip') else 'NLO_REAL_DIRS'
+    path = pjoin(subprocesses, p_dir, 'nlo_real.mk')
+    if not os.path.isfile(path):
+        return []
+    with open(path) as stream:
+        for line in stream:
+            name, separator, value = line.partition(':=')
+            if separator and name.strip() == key:
+                return value.split()
+    return []
+
+
+def nlo_born_dirs(subprocesses, p_dir):
+    """The MadMatrix NLO Born libraries that the P* directory p_dir of an
+    mg7 output builds, from its nlo_real.mk (NLO_BORN_DIRS)."""
+    path = pjoin(subprocesses, p_dir, 'nlo_real.mk')
+    if not os.path.isfile(path):
+        return []
+    with open(path) as stream:
+        for line in stream:
+            name, separator, value = line.partition(':=')
+            if separator and name.strip() == 'NLO_BORN_DIRS':
+                return value.split()
+    return []
+
+
 def nlo_real_commonlib_dir(subprocesses, p_dirs, backend):
     """The first P* directory of a --me_exporter=mg7 output that builds a
-    MadMatrix real-emission library for this run-card backend (GPU backends
-    build only the GPU-capable ones), or None if no directory builds one."""
-    key = 'NLO_REAL_GPU_DIRS' if backend in ('cuda', 'hip') else 'NLO_REAL_DIRS'
+    MadMatrix NLO library for this run-card backend (nlo_library_dirs), or
+    None if no directory builds one."""
     for p_dir in p_dirs:
-        path = pjoin(subprocesses, p_dir, 'nlo_real.mk')
-        if not os.path.isfile(path):
-            continue
-        with open(path) as stream:
-            for line in stream:
-                name, separator, value = line.partition(':=')
-                if separator and name.strip() == key and value.split():
-                    return p_dir
+        if nlo_library_dirs(subprocesses, p_dir, backend):
+            return p_dir
     return None
 
 
@@ -224,27 +248,46 @@ def gpu_refusal(manifest, backend, p_dir):
         backend, '; '.join(reasons))
 
 
+def detect_cpu_backend(build):
+    """The best CPU backend of this machine, as the MadMatrix makefile of
+    the library directory build detects it (madmatrix.mk, detect-backend)."""
+    result = subprocess.run(
+        ['make', '-n', 'BACKEND=auto', 'detect-backend'], cwd=build,
+        capture_output=True, text=True)
+    match = re.search(r'^BACKEND=(\S+) \(was auto\)$', result.stdout,
+                      re.MULTILINE)
+    if result.returncode or not match or match.group(1) == 'auto':
+        raise aMCatNLOError(
+            'Cannot resolve nlo_real_backend = auto in %s:\n%s'
+            % (build, (result.stdout + result.stderr).strip()))
+    return match.group(1)
+
+
 def resolve_nlo_real_backend(subprocesses, p_dirs, backend):
     """The MadMatrix backend that the real-emission libraries are built for:
     the run-card nlo_real_backend, with auto the best CPU backend of this
     machine as the MadMatrix makefile detects it (madmatrix.mk,
-    detect-backend), as for a leading-order mg7 output."""
+    detect-backend), as for a leading-order mg7 output. An output without
+    real emission ([LOonly]) resolves it with its Born libraries."""
     if backend != 'auto':
         return backend
-    for manifest in nlo_real_manifests(subprocesses, p_dirs).values():
-        for real in manifest['real_matrix_elements']:
-            build = pjoin(subprocesses, real['library_process_id'])
-            result = subprocess.run(
-                ['make', '-n', 'BACKEND=auto', 'detect-backend'], cwd=build,
-                capture_output=True, text=True)
-            match = re.search(r'^BACKEND=(\S+) \(was auto\)$', result.stdout,
-                              re.MULTILINE)
-            if result.returncode or not match or match.group(1) == 'auto':
-                raise aMCatNLOError(
-                    'Cannot resolve nlo_real_backend = auto in %s:\n%s'
-                    % (build, (result.stdout + result.stderr).strip()))
-            return match.group(1)
+    for p_dir in p_dirs:
+        for library in nlo_library_dirs(subprocesses, p_dir, backend):
+            return detect_cpu_backend(pjoin(subprocesses, library))
     return backend
+
+
+def resolve_nlo_born_backend(subprocesses, p_dirs, real_backend):
+    """The MadMatrix backend of the NLO Born libraries of an mg7 output
+    (NLO_BORN_RUNTIME_BACKEND): the resolved real backend real_backend, but
+    for a GPU one the best CPU backend of this machine. The Born is
+    evaluated on the CPU, one point at a time (mc_born_madmatrix)."""
+    if real_backend not in ('cuda', 'hip'):
+        return real_backend
+    for p_dir in p_dirs:
+        for library in nlo_born_dirs(subprocesses, p_dir):
+            return detect_cpu_backend(pjoin(subprocesses, library))
+    return 'scalar'
 
 
 def max_fks_configs(subprocesses, default=50):
@@ -2290,6 +2333,20 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
             self._nlo_real_auto_backend = resolved
         return resolved
 
+    def nlo_born_backend(self):
+        """The MadMatrix backend of the NLO Born libraries of a
+        --me_exporter=mg7 output (resolve_nlo_born_backend), once per run."""
+        resolved = getattr(self, '_nlo_born_backend', None)
+        real = self.nlo_real_backend()
+        if resolved is None or resolved[0] != real:
+            subprocesses = pjoin(self.me_dir, 'SubProcesses')
+            p_dirs = [os.path.basename(path)
+                      for path in misc.glob('P*', subprocesses)]
+            resolved = (real, resolve_nlo_born_backend(subprocesses, p_dirs,
+                                                       real))
+            self._nlo_born_backend = resolved
+        return resolved[1]
+
     def check_real_backend(self, p_dirs, exe, nocompile):
         """An output made with --me_exporter=mg7 evaluates its real matrix
         elements with MadMatrix only: nlo_real_backend selects the backend
@@ -2306,6 +2363,17 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                                        p_dirs)
         for p_dir in p_dirs:
             directory = pjoin(self.me_dir, 'SubProcesses', p_dir)
+            if p_dir not in manifests and os.path.isfile(
+                    pjoin(directory, 'nlo_real_offload.mk')):
+                # An mg7 output without real emission ([LOonly]): only the
+                # MadMatrix Born libraries, on a CPU backend
+                if requested == 'fortran' or requested in ('cuda', 'hip'):
+                    raise aMCatNLOError(
+                        'nlo_real_backend = %s: the MadMatrix Born libraries of '
+                        '%s run on a CPU backend. Choose one (auto by default), '
+                        'or make the output with --me_exporter=fortran.'
+                        % (requested, p_dir))
+                continue
             if p_dir not in manifests:
                 if requested not in ('auto', 'fortran'):
                     raise aMCatNLOError(
@@ -2407,7 +2475,9 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                 raise aMCatNLOError('Native integration width changed. Start a fresh integration.')
             directory = pjoin(self.me_dir, 'SubProcesses', job['p_dir'])
             backend = self.run_card['nlo_real_backend']
-            if os.path.isfile(pjoin(directory, 'nlo_real_backend.inc')):
+            if os.path.isfile(pjoin(directory, 'nlo_real_offload.mk')):
+                # the MadMatrix libraries of an mg7 output, Born libraries
+                # included
                 backend = self.nlo_real_backend()
             grid = job['dirname']
             paths = [pjoin(directory, 'madevent_mintMC'), pjoin(grid, 'mint_grids'),
@@ -6191,11 +6261,14 @@ RESTART = %(mint_mode)s
                           not os.path.exists(pjoin(self.me_dir,'OLP_virtuals')):
             self.make_opts_var['madloop'] = 'true'
         # Outputs made with --me_exporter=mg7: the run-card real-ME backend
-        # selects the MadMatrix libraries built and the wrapper default.
+        # selects the MadMatrix libraries built and the wrapper default; the
+        # Born libraries take the same one, but a CPU one for a GPU backend.
         if misc.glob(pjoin(self.me_dir, 'SubProcesses', 'P*',
                            'nlo_real_offload.mk')):
             self.make_opts_var['NLO_REAL_RUNTIME_BACKEND'] = \
                 self.nlo_real_backend()
+            self.make_opts_var['NLO_BORN_RUNTIME_BACKEND'] = \
+                self.nlo_born_backend()
 
         self.update_status('Compiling the code', level=None, update_results=True)
 

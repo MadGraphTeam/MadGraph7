@@ -555,7 +555,7 @@ UmamiStatus umami_free(UmamiHandle) { return UMAMI_SUCCESS; }
                         '-DFIXTURE_VALUE=%d' % value, 'fixture.cc', '-o', library],
                        cwd=directory, check=True, capture_output=True)
         command = ['make', '-f', 'nlo_real_offload.mk',
-                   '.nlo_real_scalar_%s%s_cpp.stamp' % (fptype, tag),
+                   '.nlo_real_scalar_bornscalar_%s%s_cpp.stamp' % (fptype, tag),
                    'CXX=g++', 'NLO_REAL_FPTYPE='+fptype,
                    'NLO_REAL_LIBTAG='+tag]
         built = subprocess.run(command, cwd=directory, text=True,
@@ -635,6 +635,67 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
                 subprocess.run(command, cwd=directory, check=True,
                                capture_output=True)
                 self.assertEqual(os.stat(bridge_path).st_mtime_ns, previous)
+
+    @unittest.skipUnless(shutil.which('g++') and shutil.which('make'),
+                         'requires C++ and make')
+    def test_bridge_mixed_order_diagram_weights_use_physical_g(self):
+        """A library with several amplitude orders gives no diagram weights
+        with UMAMI_IN_G_EW (umami.cc). The bridge then evaluates it at the
+        e of the model, and at the physical G too: its diagrams have
+        different coupling orders, so weights at unit G give the QCD
+        diagrams the wrong share of the multi-channel. Here diagram 1 goes
+        as G**2 and diagram 2 does not depend on G."""
+        with tempfile.TemporaryDirectory() as root:
+            directory = self.fixture_directory(root, '')
+            library = TestNLORealOffloadContract.FIXTURE_LIBRARY.replace(
+                '    default: return UMAMI_ERROR_UNSUPPORTED_META;',
+                '    case UMAMI_META_DIAGRAM_COUNT: *static_cast<int*>(value)=2; break;\n'
+                '    default: return UMAMI_ERROR_UNSUPPORTED_META;')
+            self.assertNotEqual(library, TestNLORealOffloadContract.FIXTURE_LIBRARY)
+            with open(os.path.join(directory, 'fixture.cc'), 'w') as stream:
+                stream.write(library + '''
+UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
+  size_t n_inputs, const UmamiInputKey* keys, const void* const* inputs,
+  size_t n_outputs, const UmamiOutputKey*, void* const* outputs) {
+  const bool with_e = keys[n_inputs-1] == UMAMI_IN_G_EW;
+  if (with_e && n_outputs == 2) return UMAMI_ERROR_UNSUPPORTED_OUTPUT;
+  const double g = *static_cast<const double*>(inputs[1]);
+  const double e = with_e ? 1. : 3.;
+  *static_cast<double*>(outputs[0]) = g*g*g*g*e*e;
+  if (n_outputs == 2) {
+    static_cast<double*>(outputs[1])[0] = g*g;
+    static_cast<double*>(outputs[1])[1] = 1.;
+  }
+  return UMAMI_SUCCESS;
+}
+}
+''')
+            _, bridge = self.build_bridge(directory, 'd', '_m', 'mixed.so')
+            double_p = ctypes.POINTER(ctypes.c_double)
+            bridge.mg7_nlo_real_evaluate_ew_diagrams.argtypes = [
+                ctypes.c_void_p, ctypes.c_int, ctypes.c_size_t, double_p, double_p,
+                double_p, ctypes.c_double, ctypes.POINTER(ctypes.c_int32), double_p,
+                double_p]
+            context = ctypes.c_void_p()
+            self.assertEqual(bridge.mg7_nlo_real_initialize(
+                ctypes.byref(context), b'unused', directory.encode(), b'scalar'), 0)
+            try:
+                momenta = (ctypes.c_double * 16)()
+                g = (ctypes.c_double * 1)(2.)
+                flavour = (ctypes.c_int32 * 1)(0)
+                result = (ctypes.c_double * 1)()
+                weights = (ctypes.c_double * 2)()
+                self.assertEqual(bridge.mg7_nlo_real_evaluate_ew_diagrams(
+                    context, 1, 1, momenta, g, None, 3., flavour, result, weights),
+                    0, bridge.mg7_nlo_real_last_error(context))
+                self.assertEqual(list(weights), [4., 1.])
+                self.assertEqual(result[0], 2.**4 * 3.**2)
+                # without diagram weights, unit couplings and rescaling
+                self.assertEqual(bridge.mg7_nlo_real_evaluate_ew(
+                    context, 1, 1, momenta, g, None, 3., flavour, result), 0)
+                self.assertEqual(result[0], 2.**4 * 3.**2)
+            finally:
+                self.assertEqual(bridge.mg7_nlo_real_finalize(ctypes.byref(context)), 0)
 
     @unittest.skipUnless(shutil.which('g++') and shutil.which('make'),
                          'requires C++ and make')
@@ -768,6 +829,8 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
             with open(make_opts) as stream:
                 content = stream.read()
             self.assertIn('NLO_REAL_RUNTIME_BACKEND=avx512y', content)
+            # the Born libraries take the real backend on a CPU
+            self.assertIn('NLO_BORN_RUNTIME_BACKEND=avx512y', content)
             self.assertIn('FC=$(DEFAULT_F_COMPILER)', content)
         finally:
             shutil.rmtree(root, ignore_errors=True)
