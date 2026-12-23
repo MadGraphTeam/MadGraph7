@@ -222,8 +222,47 @@ real(8) :: ymax_virt(0:2),ans(10,0:2),unc(10,0:2),virtual_fraction(2),average_vi
 logical :: use_poly_virtual=.false.,fixed_order=.false.
 real(8) :: channel_moment(2)=0d0
 integer(kind=8) :: channel_moment_calls(2)=0
+! Settings recorded in the grids: all off here, only the surrogate is tested.
+logical :: MCVirtualInS=.false.,MCSumVirtualHelicities=.false.
+logical :: MCGroupHistoryRows=.false.,MCSumHistoryFlows=.false.
+integer :: MCHistoryScaleFolds=1,MCSFoldCopies=1
+integer,parameter :: deltar_marker_len=10,deltar3_marker_len=39,deltar3_schema_hard=12
+integer :: hard_marker(4)=0,outer_marker(13)=0,native_fxfx_marker(4)=0
+integer(8) :: hard_counts(3)=0
 contains
 ''' + routines + '''
+function s_copy_marker()
+integer :: s_copy_marker(4)
+s_copy_marker=1
+end function
+subroutine require_valid_deltar3_settings
+end subroutine
+subroutine deltar_grid_marker(active,values)
+logical,intent(out) :: active
+integer,intent(out) :: values(:)
+active=.false.;values=0
+end subroutine
+subroutine deltar3_grid_marker(active,values)
+logical,intent(out) :: active
+integer,intent(out) :: values(:)
+active=.false.;values=0
+end subroutine
+subroutine read_deltar3_grid_marker(text,active,values)
+character(*),intent(in) :: text
+logical,intent(inout) :: active
+integer,intent(inout) :: values(:)
+error stop 'unexpected DeltaR row'
+end subroutine
+subroutine check_deltar_grid_marker(active,values)
+logical,intent(in) :: active
+integer,intent(in) :: values(:)
+if (active) error stop 'unexpected DeltaR row'
+end subroutine
+subroutine check_deltar3_grid_marker(active,values)
+logical,intent(in) :: active
+integer,intent(in) :: values(:)
+if (active) error stop 'unexpected DeltaR row'
+end subroutine
 subroutine close_run_zero_res
 error stop 'unexpected zero result'
 end subroutine
