@@ -2802,7 +2802,10 @@ RESTART = %(mint_mode)s
                 elif 'IDE' in action:
                     if any(values and values[0] == 19 for values in floatsbyfile):
                         if (any(values != floatsbyfile[0] for values in floatsbyfile[1:])
-                                or len(floatsbyfile[0]) != 6 or floatsbyfile[0][1] != 7
+                                or len(floatsbyfile[0]) != 6
+                                or floatsbyfile[0][1] not in (7, 8)
+                                or floatsbyfile[0][2] not in (0, 3)
+                                or floatsbyfile[0][3] not in (range(3) if floatsbyfile[0][1] == 7 else range(2))
                                 or any(not value.is_integer() for value in floatsbyfile[0])):
                             raise aMCatNLOError('Inconsistent FxFx Delta settings (IDE 19) in split grids.')
                     # IDE 18 records the local first-emission distribution.
@@ -2825,7 +2828,9 @@ RESTART = %(mint_mode)s
                             raise aMCatNLOError('Inconsistent hard sum settings (IDE 22) in split grids.')
                     if any(values and values[0] == 21 for values in floatsbyfile):
                         if (any(values != floatsbyfile[0] for values in floatsbyfile[1:])
-                                or len(floatsbyfile[0]) != 5 or floatsbyfile[0][1] != 5
+                                or len(floatsbyfile[0]) != 5
+                                or floatsbyfile[0][1] not in (5, 6)
+                                or (floatsbyfile[0][1] == 6 and floatsbyfile[0][2] not in (5, 6))
                                 or any(not value.is_integer() for value in floatsbyfile[0])):
                             raise aMCatNLOError('Inconsistent conventional FxFx support (IDE 21) in split grids.')
                     write_string = [int(round(floatgrp[0])) for floatgrp in floatgrps]

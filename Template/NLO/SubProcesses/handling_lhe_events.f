@@ -760,6 +760,7 @@ c
       character*20 event_type_str
       logical do_rwgt, printed_real, do_print, match_real
       logical wrote_cluster
+      integer fxfx_stable_core
       logical is_fxfx_ptclusstring
 c Matching scales also encode which FxFx partons need jet matching.
 c Check before writing any part of the event; an omitted or truncated
@@ -774,7 +775,7 @@ c record would silently lose that information in the shower interface.
             stop 1
          endif
       endif
-      if (fxfx_delta) call check_fxfx_delta_event(.false.,nup,idup,istup,mothup,icolup,
+      if (fxfx_delta) call check_fxfx_delta_event(.false.,nup,idup,istup,mothup,icolup,pup,
      $     scalup,scalup_a,buff)
 c     if event_id is zero or positive (that means that there was a call
 c     to write_lhef_header_banner) update it and write it
@@ -1010,7 +1011,9 @@ c event_type and nFKS attributes are added when absent.
                                        ipos2 = ipos2+ipos_evt+11+qend_evt
                                     endif
                                  endif
-                                 if (fxfx_delta) ipos2=ipos2-1
+c Preserve the separating blank before step_1 in both direct
+c top-pair paths. Leave other conventional records unchanged.
+                                 if (fxfx_delta.or.fxfx_stable_core(nup,idup).eq.6) ipos2=ipos2-1
                                  tmpstr = tmpstr(1:ipos2)//
      &                                 ' nFKS="'//trim(adjustl(nFKSstr))//'"'//
      &                                 tmpstr(ipos2+1:)
@@ -1073,7 +1076,36 @@ c
       end
 
 
-c Joint FxFx/Delta interface for direct W+ production. Keep the raw
+c Identify only supported direct final states, in arbitrary leg order.
+c Return zero for any other core, flavour or initial state.
+      integer function fxfx_stable_core(n,id)
+      implicit none
+      integer n,id(*),i,nw,nt,na
+      fxfx_stable_core=0
+      if (n.lt.3.or.n.gt.6) return
+      nw=0
+      nt=0
+      na=0
+      do i=1,n
+         select case(id(i))
+         case(-5:-1,1:5,21)
+            cycle
+         case(24)
+            nw=nw+1
+         case(6)
+            nt=nt+1
+         case(-6)
+            na=na+1
+         case default
+            return
+         end select
+         if (i.le.2) return
+      enddo
+      if (nw.eq.1.and.nt+na.eq.0) fxfx_stable_core=24
+      if (nw.eq.0.and.nt.eq.1.and.na.eq.1) fxfx_stable_core=6
+      end
+
+c Joint FxFx/Delta interface for direct production. Keep the raw
 c directed starts and encode matching flags relative to the *serialized*
 c scalar reference. Never infer these flags from shower starting scales.
       logical function fxfx_delta_connected(i,j,col)
@@ -1142,7 +1174,7 @@ c scalar reference. Never infer these flags from shower starting scales.
 c Both native readers and the writer use the same strict single-tag
 c contract. Parsing keys in writer order also rejects missing, unknown,
 c duplicate and out-of-range entries. Reading never changes the labels.
-      subroutine check_fxfx_delta_event(reading,n,id,st,mother,col,reference,starts,buff)
+      subroutine check_fxfx_delta_event(reading,n,id,st,mother,col,pup,reference,starts,buff)
       use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
       implicit none
       include 'run.inc'
@@ -1150,7 +1182,8 @@ c duplicate and out-of-range entries. Reading never changes the labels.
       integer n,id(*),st(*),mother(2,*),col(2,*),i,j,k,typ,kind,ios,ptr
       integer nattr,npNLO,npLO
       common/event_attributes/nattr,npNLO,npLO
-      double precision reference,starts(500,*),v,ref,hi,fxfx_delta_header
+      integer core,fxfx_stable_core
+      double precision pup(5,*),mt,reference,starts(500,*),v,ref,hi,fxfx_delta_header
       character*(*) buff
       character*1000 labels,s
       common /c_ptclusstring/ labels
@@ -1165,23 +1198,31 @@ c duplicate and out-of-range entries. Reading never changes the labels.
       read(buff,*,iostat=ios) info,typ
       if (ios.ne.0.or.info.ne.'#aMCatNLO'.or.(typ.ne.1.and.typ.ne.2))
      $     error stop 'FxFx Delta: invalid event type'
-      if (n.ne.npNLO+typ+2) error stop 'FxFx Delta: inconsistent event multiplicity'
+      core=fxfx_stable_core(n,id)
+      if (core.eq.0.or.n.ne.npNLO+typ+merge(3,2,core.eq.6).or.(core.eq.6.and.npNLO.gt.1))
+     $     error stop 'FxFx Delta: inconsistent core or event multiplicity'
       if (any(st(1:2).ne.-1).or.any(st(3:n).ne.1).or.any(mother(:,1:2).ne.0)
-     $    .or.any(mother(1,3:n).ne.1).or.any(mother(2,3:n).ne.2).or.count(id(3:n).eq.24).ne.1)
-     $     error stop 'FxFx Delta: need direct stable W+ production'
+     $    .or.any(mother(1,3:n).ne.1).or.any(mother(2,3:n).ne.2))
+     $     error stop 'FxFx Delta: need direct stable production'
+      mt=0d0
       do i=1,n
          select case (id(i))
          case (24)
             if (i.le.2.or.any(col(:,i).ne.0)) error stop 'FxFx Delta: invalid W+'
-         case (1:5)
+         case (1:6)
             if (col(1,i).le.0.or.col(2,i).ne.0) error stop 'FxFx Delta: invalid quark'
-         case (-5:-1)
+         case (-6:-1)
             if (col(2,i).le.0.or.col(1,i).ne.0) error stop 'FxFx Delta: invalid antiquark'
          case (21)
             if (any(col(:,i).le.0).or.col(1,i).eq.col(2,i)) error stop 'FxFx Delta: invalid gluon'
          case default
             error stop 'FxFx Delta: unsupported particle'
          end select
+         if (abs(id(i)).eq.6) then
+            if (.not.ieee_is_finite(pup(5,i)).or.pup(5,i).le.0d0.or.(mt.gt.0d0.and.pup(5,i).ne.mt))
+     $         error stop 'FxFx Delta: invalid top pair masses'
+            mt=pup(5,i)
+         endif
          do k=1,2
             if (col(k,i).eq.0) cycle
             if (count(col(:,1:n).eq.col(k,i)).ne.2.or.
@@ -1210,6 +1251,9 @@ c duplicate and out-of-range entries. Reading never changes the labels.
          write(key,'(a,i1,a)') ' pt_clust_',i,'="'
          call number(trim(key),v)
          if (min(abs(v-ref),abs(v-ref+1d-3)).gt.1d-8) error stop 'FxFx Delta: invalid matching label'
+c Massive coloured legs carry the lower label. They still radiate.
+         if (abs(id(i)).eq.6.and.abs(v-ref+1d-3).gt.1d-8)
+     $      error stop 'FxFx Delta: top cannot be a matched light jet'
       enddo
       if (reading) starts(:n,:n)=-1d0
       hi=-1d0
@@ -1442,7 +1486,7 @@ c
              else if (fxfx_delta) then
                 error stop 'FxFx Delta: missing scales record'
              endif
-             if (fxfx_delta) call check_fxfx_delta_event(.true.,nup,idup,istup,mothup,icolup,
+             if (fxfx_delta) call check_fxfx_delta_event(.true.,nup,idup,istup,mothup,icolup,pup,
      $            scalup,scalup_a,buff)
              ! Consume one or more <clustering ...> lines
              do i=0,FKS_CONFIGS
@@ -1711,7 +1755,7 @@ c
              else if (fxfx_delta) then
                 error stop 'FxFx Delta: missing scales record'
              endif
-             if (fxfx_delta) call check_fxfx_delta_event(.true.,nup,idup,istup,mothup,icolup,
+             if (fxfx_delta) call check_fxfx_delta_event(.true.,nup,idup,istup,mothup,icolup,pup,
      $            scalup,scalup_a,buff)
              ! Consume one or more <clustering ...> lines
              do i=0,fks_configs

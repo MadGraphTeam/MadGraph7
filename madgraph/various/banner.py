@@ -6445,7 +6445,7 @@ class RunCardNLO(RunCard):
         self.add_param('shower_scale_factor',1.0)
         self.add_param('mcatnlo_delta', False)
         self.add_param('fxfx_delta', False, hidden=True,
-                       comment='Experimental joint W+ FxFx with Delta or regulated mode 3')
+                       comment='Experimental direct W+ or stable top-pair FxFx with Delta or regulated mode 3')
         self.add_param('delta_scalar_h', False,
                        comment='Unmerged MC@NLO-Delta only. True uses the ordinary '
                                'MC@NLO scalar H-event shower start. False keeps the '
@@ -7193,7 +7193,7 @@ class RunCardNLO(RunCard):
         return True
 
     def check_fxfx_delta(self):
-        """Small opt-in domain for the joint W+ MC@NLO benchmark."""
+        """Opt in for direct W+ with 0-2 jets or stable top pairs with 0-1 jets."""
         if not self['fxfx_delta']:
             if self['mcatnlo_delta'] and self['ickkw'] == 3 and not self['deltar_mode']:
                 raise InvalidRunCard('MC@NLO-Delta with ickkw = 3 requires the explicit fxfx_delta benchmark')

@@ -2640,7 +2640,7 @@ contains
     integer :: deltar3_marker(deltar3_marker_len)
     logical :: deltar_active,deltar3_active
     logical :: fxfx_delta
-    integer :: fxfx_marker(4)
+    integer :: fxfx_marker(5)
     common /c_fxfx_delta/ fxfx_delta
     common /c_fxfx_delta_marker/ fxfx_marker
     ! Refuse settings that the IDE 18 schema cannot represent before the
@@ -2700,7 +2700,9 @@ contains
     endif
     ! Merged methods mark step 0 as well as the envelope.
     ! IDE 19 v7 and IDE 21 v5 also use balanced beam distances.
-    if (fxfx_delta.and..not.fixed_order) write(12,'(a,4(1x,i0))') 'IDE 19 7',fxfx_marker
+    ! v8 and v6 distinguish a massive top pair with the same jet
+    ! count (IDE 19) or external multiplicity (IDE 21).
+    if (fxfx_delta.and..not.fixed_order) write(12,'(a,5(1x,i0))') 'IDE 19',fxfx_marker
     if (native_fxfx_marker(1)/=0) write(12,'(a,4(1x,i0))') 'IDE 21',native_fxfx_marker
     if (use_poly_virtual) call save_polyfit(12)
     if (VirtTrickSurrogate.ge.1) call vs_write_grids(12,nchans)
@@ -2719,7 +2721,7 @@ contains
     logical :: saved_surrogate,saved_virtual_in_s,saved_hel_sum,saved_group_rows,saved_flow_sum
     logical :: saved_deltar,saved_deltar3
     logical :: fxfx_delta,saved_fxfx_delta
-    integer :: fxfx_marker(4),saved_fxfx_marker(5)
+    integer :: fxfx_marker(5),saved_fxfx_marker(5)
     common /c_fxfx_delta/ fxfx_delta
     common /c_fxfx_delta_marker/ fxfx_marker
     integer :: saved_deltar_marker(deltar_marker_len)
@@ -2859,8 +2861,8 @@ contains
     if (saved_fxfx_delta.neqv.(fxfx_delta.and..not.fixed_order)) &
          error stop 'FxFx Delta (IDE 19) differs from mint_grids, rerun integration'
     if (saved_fxfx_delta) then
-       if (any(saved_fxfx_marker/=[7,fxfx_marker])) &
-            error stop 'FxFx Delta mode, multiplicity or jet cut changed since integration'
+       if (any(saved_fxfx_marker/=fxfx_marker)) &
+            error stop 'FxFx Delta core, mode, multiplicity or jet cut changed since integration'
     endif
     if (imode.eq.2.and..not.fixed_order.and.(saved_virtual_in_s.neqv.MCVirtualInS)) &
          error stop 'MCVirtualInS differs from mint_grids, rerun integration'

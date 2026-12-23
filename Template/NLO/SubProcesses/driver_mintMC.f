@@ -154,7 +154,6 @@ c
       TIRUST_QP_USAGE=0
 
       call setrun                !Sets up run parameters
-      if (ickkw.eq.3.and..not.fxfx_delta) call set_native_fxfx_grid_marker
       if ((deltar_outer_ptj.ne.0d0.or.deltar_outer_sample.ne.0).and.
      $    (deltar_mode.ne.3.or..not.((ickkw.eq.0.and..not.fxfx_delta).or.(ickkw.eq.3.and.fxfx_delta))))
      $    error stop 'DeltaR outer jet partition requires unmerged or joint mode 3'
@@ -179,7 +178,7 @@ c
       history_options=MCGroupHistoryRows.or.MCSumHistoryFlows.or.MCHistoryScaleFolds.gt.1
 c Explicitly gate both the Delta control and mode 3, including step 0.
       if (mcatnlo_delta.and.ickkw.eq.3.and..not.fxfx_delta)
-     $     error stop 'FxFx Delta: set fxfx_delta only for the W+ benchmark'
+     $     error stop 'FxFx Delta: set fxfx_delta for supported direct production'
       if (fxfx_delta) then
          if (.not.mcatnlo_delta.or.ickkw.ne.3.or.delta_scalar_h.or.
      $      (deltar_mode.ne.0.and.deltar_mode.ne.3).or..not.nlo_ps)
@@ -317,6 +316,9 @@ c     Prepare the MINT folding
       ! Also put all the n-body process dependent stuff here. It does
       ! not depend on PS point or FKS config, so all global information.
       call init_process_module_nbody_wrapper()
+c The nominal Born table is available now, before any grid read.
+c Never infer the jet count from the total coloured multiplicity.
+      if (ickkw.eq.3) call set_fxfx_grid_marker()
       if ((MCVirtualInS.or.MCSumVirtualHelicities.or.history_options.or.MCSFoldCopies.gt.1).and.qed_matching)
      $     error stop 'Virtual, S-fold and history options require QCD matching'
       call deltar_check()
@@ -2718,17 +2720,53 @@ c 1/(proc_map(0,0)*vol1) is one and each real sector also has unit weight.
 c
 
 
-      subroutine set_native_fxfx_grid_marker
-c Conventional FxFx used to raise the kinematic floor before
-c clustering. v1 expanded the support. v2 also uses the partonic
-c CM consistently for real and Born clustering decisions.
-c v4 aligns momenta with the coloured daughters of each vertex.
-c v5 resolves balanced massless beam distances after clustering.
+      subroutine set_fxfx_grid_marker()
+c The NLO LHE label counts light Born partons. Stable massive
+c triplets are coloured radiators but do not count as matched jets.
       use mint_module, only: native_fxfx_marker
+      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
       implicit none
       include 'nexternal.inc'
+      include 'genps.inc'
+      include 'born_nhel.inc'
       include 'cuts.inc'
-      native_fxfx_marker=[5,nexternal,transfer(ptj,[0,0])]
+      include 'run.inc'
+      integer idup(nexternal-1,maxproc),mothup(2,nexternal-1,maxproc)
+      integer icolup(2,nexternal-1,max_bcol)
+      include 'born_leshouche.inc'
+      integer i,core,jets,marker(5),fxfx_stable_core,get_color,get_spin
+      double precision mt,get_mass_from_id
+      common /c_fxfx_delta_marker/ marker
+      core=0
+      if (iproc_born.ge.1.and.iproc_born.le.maxproc)
+     $    core=fxfx_stable_core(nexternal-1,idup(:,1))
+      if (.not.fxfx_delta) then
+c Native v5 uses the full weak-jet support, partonic CM, aligned
+c daughters and balanced beam distances. Reserve v6 for the direct
+c massive pair, so a W+ grid with the same nexternal cannot be used.
+         native_fxfx_marker=[5,nexternal,transfer(ptj,[0,0])]
+         if (core.eq.6.and.nexternal.le.6) native_fxfx_marker(1)=6
+         return
+      endif
+      if (core.eq.0.or.nexternal.gt.6)
+     $     error stop 'FxFx Delta: need a direct W+ or a stable top pair and light QCD partons'
+      do i=2,iproc_born
+         if (fxfx_stable_core(nexternal-1,idup(:,i)).ne.core)
+     $        error stop 'FxFx Delta: mixed Born cores'
+      enddo
+      jets=nexternal-merge(5,4,core.eq.6)
+      if (core.eq.6) then
+         mt=get_mass_from_id(6)
+         if (.not.ieee_is_finite(mt).or.mt.le.0d0.or.mt.ne.get_mass_from_id(-6).or.
+     $       abs(get_color(6)).ne.3.or.abs(get_color(-6)).ne.3.or.get_spin(6).ne.2.or.get_spin(-6).ne.2)
+     $        error stop 'FxFx Delta: need a massive fermion triplet pair'
+         do i=1,5
+            if (get_mass_from_id(i).ne.0d0.or.get_mass_from_id(-i).ne.0d0)
+     $           error stop 'FxFx Delta: need five massless quark flavours'
+         enddo
+      endif
+      marker=[merge(8,7,core.eq.6),deltar_mode,jets,transfer(ptj,[0,0])]
+      write(*,*) 'MG7_FXFX_DELTA mode, Born jets, ptj:',marker(2:3),ptj
       end
 
       subroutine check_fxfx_delta_settings()
@@ -2738,11 +2776,9 @@ c v5 resolves balanced massless beam distances after clustering.
       include 'cuts.inc'
       include 'nexternal.inc'
       include 'nFKSconfigs.inc'
-      integer marker(4)
-      common /c_fxfx_delta_marker/ marker
       if (pdlabel.ne.'nn23nlo') error stop 'FxFx Delta: require nn23nlo'
       if (nincoming.ne.2.or.nexternal.lt.4.or.nexternal.gt.6.or.fks_configs.gt.512)
-     $    error stop 'FxFx Delta: need W+ and zero, one or two Born partons'
+     $    error stop 'FxFx Delta: need W+ plus 0-2 or a top pair plus 0-1 Born jets'
       if (fixed_ren_scale.or.fixed_fac_scale.or.fixed_QES_scale.or.dynamical_scale_choice.ne.-1.or.
      $    jetalgo.ne.1d0.or.jetradius.ne.1d0.or.maxjetflavor.ne.5.or..not.(ptj.gt.0d0.and.ptj.le.10d0).or.
      $    shower_scale_factor.ne.1d0.or.any(ebeam.ne.6500d0))
@@ -2758,8 +2794,6 @@ c v5 resolves balanced massless beam distances after clustering.
      $       (deltar_evolution.ne.1.and.deltar_evolution.ne.3).or.deltar_isr_shape.ne.2)
      $       error stop 'FxFx Delta: mode 3 requires the v11 regulated D2 lattice, label average and ISR control 3'
       endif
-      marker=[deltar_mode,nexternal-4,transfer(ptj,[0,0])]
-      write(*,*) 'MG7_FXFX_DELTA mode, Born jets, ptj:',marker(1:2),ptj
       end
 
       subroutine setup_event_attributes
@@ -2772,7 +2806,9 @@ c "npNLO".
       include 'nexternal.inc'
       include 'run.inc'
       include 'genps.inc'
-      integer i
+      include 'nFKSconfigs.inc'
+      integer i,k,core,marker(5),fxfx_stable_core
+      common /c_fxfx_delta_marker/ marker
       integer                 nattr,npNLO,npLO
       common/event_attributes/nattr,npNLO,npLO
       integer              nFKSprocess
@@ -2788,6 +2824,8 @@ c "npNLO".
          nFKSprocess=1          ! just pick one
          call fks_inc_chooser()
          call leshouche_inc_chooser()
+         if (fxfx_delta.and.(niprocs.lt.1.or.niprocs.gt.maxproc))
+     $       error stop 'FxFx Delta: invalid real process count'
          npNLO=0
          npLO=-1
          do i=nincoming+1,nexternal
@@ -2797,13 +2835,19 @@ c     include all quarks (except top quark) and the gluon.
          enddo
          npNLO=npNLO-1
          if (fxfx_delta) then
-            if (npNLO.ne.nexternal-4.or.niprocs.lt.1)
-     $         error stop 'FxFx Delta: incorrect Born multiplicity'
-            do i=1,niprocs
-               if (count(idup(3:nexternal,i).eq.24).ne.1.or.
-     $            any((abs(idup(:,i)).lt.1.or.abs(idup(:,i)).gt.5).and.
-     $            idup(:,i).ne.21.and.idup(:,i).ne.24))
-     $            error stop 'FxFx Delta: need one stable W+ and QCD partons'
+            if (npNLO.ne.marker(3)) error stop 'FxFx Delta: incorrect Born jet multiplicity'
+            core=merge(6,24,marker(1).eq.8)
+c Validate all exported real flavours, including auxiliary KL sectors.
+c Reading the Les Houches table does not activate a native FKS context.
+c End in sector one as in the conventional setup above.
+            do k=fks_configs,1,-1
+               nFKSprocess=k
+               call leshouche_inc_chooser()
+               if (niprocs.lt.1.or.niprocs.gt.maxproc) error stop 'FxFx Delta: invalid real process count'
+               do i=1,niprocs
+                  if (fxfx_stable_core(nexternal,idup(:,i)).ne.core)
+     $               error stop 'FxFx Delta: inconsistent real flavours'
+               enddo
             enddo
          endif
          if (npNLO.gt.99) then

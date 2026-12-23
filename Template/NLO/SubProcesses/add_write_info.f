@@ -594,7 +594,7 @@ c
 ! considered in the MLM-like matching
 
       if (fxfx_delta) then
-c Stable W+ plus partons only. No resonance insertions or permutations.
+c Direct stable W+ or top pair. No resonance insertions or permutations.
 c Keep the selected matching labels in LHE order. write_events_lhe sets
 c the scalar reference only after deciding the continuation scales.
          if (nincoming.ne.2.or.nres.ne.0.or.nexpart.gt.6)

@@ -249,6 +249,29 @@ class TestFxFxDeltaV11(unittest.TestCase):
        enddo
       enddo
       if (leak.lt.1d-2.or.gate.lt.1d-2) error stop 'weak negative controls'
+! A coloured, massive pair close to the light jet cut must not
+! contribute to the recoil window. Check sensitivity by removing the
+! mass veto at the same momenta and colours.
+      do nj=0,1
+         do leg=1,2
+            p=0d0
+            m=0d0
+            p(1,3:4)=[10.25d0,10.35d0]
+            p(0,3:4)=sqrt(173d0**2+p(1,3:4)**2)
+            p(1,5)=nj*10.03d0
+            p(0,5)=p(1,5)
+            v=.07d0
+            a=amin+(2d0-amin)*v*v
+            colour=[3,8,1,1,8,8]
+            c=isr_control(3,leg,6,6,p,m,colour,4d5,16d5,xi,mu2,0d0,a,amin,d,v,q0,cut)
+            colour(3:4)=[3,-3]
+            e=isr_control(3,leg,6,6,p,m,colour,4d5,16d5,xi,mu2,0d0,a,amin,d,v,q0,cut)
+            if (abs(c-e).lt.1d-6) error stop 'insensitive heavy recoil check'
+            m(3:4)=173d0
+            e=isr_control(3,leg,6,6,p,m,colour,4d5,16d5,xi,mu2,0d0,a,amin,d,v,q0,cut)
+            if (c.ne.e) error stop 'massive recoil in light jet window'
+         enddo
+      enddo
       print *, 'centred cases, residual, H-profile bias, H-cut bias',n,err,leak,gate
       contains
 ''' + src[start:stop] + '      end function isr_control\n      end\n'

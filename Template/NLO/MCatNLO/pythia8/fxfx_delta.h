@@ -38,12 +38,19 @@ public:
 
   bool initAfterBeams() override {
     auto& s = *settingsPtr;
-    nBorn = s.mode("TimeShower:nPartonsInBorn");
+    // The shower counts every outgoing coloured Born particle, while
+    // npNLO and the merging veto count only light partons.  In the two
+    // supported families the settings disambiguate these counts. Check
+    // the corresponding particle content on *each* record below.
+    const int nColoured = s.mode("TimeShower:nPartonsInBorn");
+    const int nMax = s.mode("JetMatching:nJetMax");
+    nHeavy = (nMax == 1 && nColoured >= 2) ? 2 : 0;
+    nBorn = nColoured - nHeavy;
     mode = s.mode("Main:spareMode2");
     matchWeakJets = s.isFlag("MG7:matchWeakJets") && s.flag("MG7:matchWeakJets");
-    if (nBorn < 0 || s.mode("JetMatching:nJetMax") < nBorn
+    if (nBorn < 0 || nMax < nBorn
         || (mode != 0 && mode != 3)
-        || s.flag("TimeShower:globalRecoil") != (mode != 3 || nBorn != 0)
+        || s.flag("TimeShower:globalRecoil") != (mode != 3 || nColoured != 0)
         || s.mode("TimeShower:globalRecoilMode") != 2
         || s.mode("PartonShowers:model") != 1 || !s.flag("PartonLevel:all")
         || !s.flag("Beams:setDipoleShowerStartingScalesFromLHEF")
@@ -84,7 +91,7 @@ public:
     if (count < 4) fail("missing LHE particles");
     weak.assign(count, false);
     size_t fields = 0;
-    int singlets = 0;
+    int singlets = 0, tops = 0, antiTops = 0;
     double largest = 0.;
     for (int i = 1; i < count; ++i) {
       auto& p = part[i];
@@ -96,7 +103,14 @@ public:
       const bool quark = id >= 1 && id <= 5;
       const bool light = quark || p.idPart == 21;
       const int c = p.col1Part, a = p.col2Part;
-      if (quark) {
+      const bool top = id == 6;
+      if (top) {
+        if (beam || !nHeavy || !(p.mPart > 0.) || !std::isfinite(p.mPart))
+          fail("unexpected or massless top quark");
+        if (p.idPart == 6) ++tops;
+        else ++antiTops;
+      }
+      if (quark || top) {
         if (p.idPart > 0 ? c <= 0 || a != 0 : a <= 0 || c != 0)
           fail("invalid quark colours");
       } else if (light) {
@@ -123,6 +137,9 @@ public:
         // ES24.16 relative to the serialized header scale. A W can
         // also carry the lower label but never counts as a weak jet.
         const bool lower = std::abs(diff - 0.001) <= 1.e-8;
+        // A top has a directed shower scale and the lower clustering
+        // tag. It remains a heavy hard leg in both matching options.
+        if (top && !lower) fail("expected lower top clustering tag");
         // Only the matching copy sees this variation. Keep the input label
         // count for the observer and validate all original tags and starts.
         weak[i] = light && lower && !matchWeakJets;
@@ -133,7 +150,7 @@ public:
         if (light && lower) ++trial.weak;
       }
       p.scalePart = -1.;
-      if (!light) continue;
+      if (!light && !top) continue;
       for (int j = 1; j < count; ++j) {
         if (i == j || !connected(p, part[j])) continue;
         const std::string key = "scalup_" + std::to_string(i) + "_" + std::to_string(j);
@@ -150,7 +167,8 @@ public:
     if (fields != info.scales->attributes.size() || largest != trial.scale)
       fail("unexpected scale key or inconsistent maximum directed start");
     const bool real = trial.kind != 'S' && trial.kind != '0';
-    if (singlets != 1 || trial.light != nBorn + int(real))
+    if (singlets != (nHeavy ? 0 : 1) || tops != nHeavy / 2
+        || antiTops != nHeavy / 2 || trial.light != nBorn + int(real))
       fail("inconsistent hard multiplicity and event class");
     scale = trial.scale;
     original = part;
@@ -174,7 +192,7 @@ public:
           || (i > 2 && (!c.isFinal() || c.mother1() != 3 || c.mother2() != 4))
           || (p.scalePart > 0. && c.scale() != p.scalePart))
         fail("particle or shower start changed at LHE leg " + std::to_string(i));
-      if (i > 2 && c.colType() != 0)
+      if (i > 2 && c.colType() != 0 && c.idAbs() != 6)
         c.scale(weak[i] ? (std::trunc(1000. * trial.scale) - 0.5) * 0.001
                         : trial.scale);
     }
@@ -185,6 +203,30 @@ public:
     sorted = true;
     if (veto) finish(Outcome::processVeto);
     return veto;
+  }
+
+  // Light partons radiated by the tops enter the clustering of the light
+  // jets with the beam distance, like the same partons in the matrix
+  // elements and in explicit real records. The tops stay out. Pythia's
+  // separate measure for heavy legs would keep collinear radiation in
+  // one multiplicity that the next one also contains.
+  void jetAlgorithmInput(const Pythia8::Event& event, int type) override {
+    JetMatchingMadgraph::jetAlgorithmInput(event, type);
+    if (!nHeavy || type != 0) return;
+    for (int i = 0; i < workEventJet.size(); ++i) {
+      auto& p = workEventJet[i];
+      if (p.status() >= 0 || !workEvent[i].isFinal()
+          || !(p.isGluon() || p.idAbs() <= 5)) continue;
+      // The first labelled ancestor decides, as in Pythia.
+      for (int k = p.daughter1(); k > 0; k = event[k].mother1()) {
+        if (typeSet[2].count(k)) break;
+        if (typeSet[1].count(k)) { p.statusPos(); break; }
+      }
+    }
+  }
+
+  int matchPartonsToJetsHeavy() override {
+    return nHeavy ? 0 : JetMatchingMadgraph::matchPartonsToJetsHeavy();
   }
 
   bool doVetoPartonLevelEarly(const Pythia8::Event& event) override {
@@ -211,7 +253,7 @@ public:
   long nRead = 0, nAccepted = 0, nProcessVeto = 0, nPartonVeto = 0, nLost = 0;
 
 private:
-  int nBorn = -1, mode = -1;
+  int nBorn = -1, nHeavy = 0, mode = -1;
   bool matchWeakJets = false;
   int excluded() const { return matchWeakJets ? 0 : trial.weak; }
   bool pending = false, sorted = false, checked = false;
@@ -258,11 +300,13 @@ private:
 
   void checkLabels() const {
     if (int(typeSet[0].size()) != trial.light - excluded()
-        || int(typeSet[2].size()) != excluded() || !typeSet[1].empty())
+        || int(typeSet[2].size()) != excluded() || int(typeSet[1].size()) != nHeavy)
       fail("wrong number of light, weak or heavy matching partons");
-    for (int i = 3; i < int(original.size()); ++i)
-      if (original[i].scalePart > 0. && !typeSet[weak[i] ? 2 : 0].count(i + 2))
+    for (int i = 3; i < int(original.size()); ++i) {
+      const int type = std::abs(original[i].idPart) == 6 ? 1 : (weak[i] ? 2 : 0);
+      if (original[i].scalePart > 0. && !typeSet[type].count(i + 2))
         fail("matching label changed at LHE leg " + std::to_string(i));
+    }
   }
 
   void finish(Outcome result) {

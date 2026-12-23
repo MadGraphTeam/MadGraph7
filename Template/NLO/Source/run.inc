@@ -72,7 +72,7 @@ c
 
       logical                 mcatnlo_delta
       common /cMCatNLO_Delta/ mcatnlo_delta
-c Opt in only for direct W+ FxFx production with Delta or mode 3.
+c Opt in only for direct W+ or stable top-pair FxFx with Delta or mode 3.
       logical                 fxfx_delta
       common /c_fxfx_delta/ fxfx_delta
 c Optional ordinary H shower start with unmodified Delta weights.

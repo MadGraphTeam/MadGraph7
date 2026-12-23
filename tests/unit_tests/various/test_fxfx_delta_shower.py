@@ -411,6 +411,19 @@ class TestJointVeto(unittest.TestCase):
                               for k in classes]
                     self.driver(n, mode, events, live=True)
 
+    def test_radiation_from_tops_follows_the_light_jet_rule(self):
+        config = subprocess.run([self.installation.config, '--cxxflags', '--libs', '--xmldoc'],
+                                stdout=subprocess.PIPE, text=True, check=True).stdout.split()
+        source = HERE.parents[3] / 'tests/input_files/check_fxfx_top_veto.cc'
+        build = subprocess.run([self.installation.cxx_compiler(), '-O0', '-I' + str(HERE), str(source),
+                                *config[:-1], '-o', 'top_veto'], cwd=self.work,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.assertEqual(build.returncode, 0, build.stdout[-3000:])
+        result = subprocess.run(['./top_veto', config[-1]], cwd=self.work, timeout=60,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout[-1500:])
+        self.assertIn('PASS', result.stdout)
+
     @unittest.skipUnless(os.environ.get('FXFX_OBSERVER_EXE'),
                          'set FXFX_OBSERVER_EXE to test the optional CSV observer')
     def test_observer(self):

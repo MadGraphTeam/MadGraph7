@@ -199,15 +199,21 @@ Launch with compilation enabled when using the gaps. The option is
 unavailable for FxFx and fixed-order calculations. For ordinary
 generation use the existing ``ptj`` directly.
 
-Outer measurement in the joint W⁺ FxFx study
----------------------------------------------
+Outer measurement in the joint FxFx study
+-----------------------------------------
 
-The opt-in W⁺ benchmark with ``ickkw = 3``, ``fxfx_delta = True`` and
-``deltar_mode = 3`` accepts the absolute ``ptj`` and
-``deltar_outer_ptj`` in GeV. ``MCExplicitKLSum`` must be off in all
-joint FxFx runs, which is the default. Use sample 0 for
-inclusive generation with optional annotations, 4 to keep passes or
-5 to keep failures. Set the three unmerged gap inputs to zero.
+Joint FxFx runs support direct W⁺ production with zero to two jets and
+stable top pairs with zero or one jet, both with five light flavours.
+Set the maximum multiplicity in the shower card to two or one. The
+shower clusters light partons radiated by the top quarks together with
+the light jets, as the matrix elements do. Ordinary FxFx runs with top
+pairs keep PYTHIA's separate treatment of this radiation.
+
+With ``ickkw = 3``, ``fxfx_delta = True`` and ``deltar_mode = 3`` the
+NLO run card accepts the absolute ``ptj`` and ``deltar_outer_ptj`` in
+GeV. ``MCExplicitKLSum`` must be off in all joint FxFx runs, which is
+the default. Use sample 0 for inclusive generation with optional
+annotations, 4 to keep passes or 5 to keep failures. Set the three unmerged gap inputs to zero.
 The choice of outer cut must be checked against the shower veto for
 every merging scale and hard multiplicity.
 

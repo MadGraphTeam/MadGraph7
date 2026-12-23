@@ -17,7 +17,7 @@ def harness(tmp_path_factory):
     work = tmp_path_factory.mktemp("grid21")
     source = grid.harness_source().replace("  deltar_qfactor=2.5d0", """
   logical :: merged
-  integer :: support(4)
+  integer :: support(5)
   common /c_fxfx_delta/ merged
   common /c_fxfx_delta_marker/ support
   deltar_qfactor=2.5d0""")
@@ -31,10 +31,10 @@ def harness(tmp_path_factory):
     subprocess.run(["gfortran", "-fcheck=all", "check.f90", "-o", "check"],
                    check=True, cwd=work)
 
-    def run(directory, n, cut=10., action="read", imode=2, mode=None, evolution=3):
+    def run(directory, n, cut=10., action="read", imode=2, mode=None, evolution=3, top=False):
         directory.mkdir(exist_ok=True)
-        marker = [5, n, *grid.words(cut)] if n and mode is None else [0]*4
-        joint = [mode or 0, n-4, *grid.words(cut)]
+        marker = [6 if top else 5, n, *grid.words(cut)] if n and mode is None else [0]*4
+        joint = [8 if top else 7, mode or 0, n-(5 if top else 4), *grid.words(cut)]
         (directory / "support").write_text(" ".join(map(str, marker)) + "\n" +
             grid.fortran_logical(mode is not None) + " " + " ".join(map(str, joint)) + "\n")
         settings = dict(kernel=2, pt0=2., screen=1, ordering=2, evolution=evolution,
@@ -141,3 +141,38 @@ def test_fxfx_evolution_envelopes_do_not_mix(harness, tmp_path, selector):
     for order in ([a, b], [b, a]):
         with pytest.raises(aMCatNLOError, match="IDE 18"):
             grid.combine(order, c)
+
+
+@pytest.mark.parametrize("mode", [None, 0, 3])
+@pytest.mark.parametrize("imode", [0, 1])
+@pytest.mark.parametrize("jets", [0, 1])
+def test_stable_top_pair_grids(harness, tmp_path, jets, imode, mode):
+    """A W+ job may have either the same nexternal or the same npNLO."""
+    grid.combiner()
+    from madgraph.interface.amcatnlo_run_interface import aMCatNLOError
+
+    a, b, c = [tmp_path / name for name in ("all_G1_1", "all_G1_2", "all_G1")]
+    n = 5 + jets
+    for f in (a, b):
+        accepted(harness(f, n, action="write", imode=imode, mode=mode, top=True))
+    data = grid.combine([a, b], c)
+    marker = [21, 6, n] if mode is None else [19, 8, mode, jets]
+    expected = "IDE " + " ".join(map(str, marker + grid.words(10.)))
+    assert data.splitlines().count(expected) == 1
+    accepted(harness(c, n, imode=imode+1, mode=mode, top=True))
+    rejected(harness(c, n, cut=5., imode=imode+1, mode=mode, top=True))
+    rejected(harness(c, 11-n, imode=imode+1, mode=mode, top=True))
+    for w in (n-1, n):
+        rejected(harness(c, w, imode=imode+1, mode=mode))
+        accepted(harness(b, w, action="write", imode=imode, mode=mode))
+        for order in ([a, b], [b, a]):
+            with pytest.raises(aMCatNLOError):
+                grid.combine(order, c)
+    for wrong in (marker[:-1] + [7 if mode is None else 2],
+                  [marker[0], 99, *marker[2:]]):
+        for file in (a, b):
+            (file / "mint_grids").write_text(data.replace(expected,
+                "IDE " + " ".join(map(str, wrong + grid.words(10.)))))
+        with pytest.raises(aMCatNLOError):
+            grid.combine([a, b], c)
+        rejected(harness(a, n, imode=imode+1, mode=mode, top=True))

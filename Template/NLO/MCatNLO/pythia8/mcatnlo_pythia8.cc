@@ -196,6 +196,16 @@ static bool checkSetting(Pythia& pythia, const std::string& key,
       && k.find_first_not_of("-0123456789") == colon) {
     int id = std::atoi(k.substr(0, colon).c_str());
     std::string prop = k.substr(colon + 1);
+    if (prop == "maydecay") {
+      if (!pythia.particleData.isParticle(id)) {
+        actual = "unknown particle";
+        return false;
+      }
+      const bool got = pythia.particleData.mayDecay(id);
+      actual = got ? "on" : "off";
+      bool want;
+      return asFlag(value, want) && want == got;
+    }
     double got;
     if (prop == "m0") got = pythia.particleData.m0(id);
     else if (prop == "mwidth") got = pythia.particleData.mWidth(id);
