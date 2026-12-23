@@ -24,9 +24,10 @@ module FKSParams
   double precision :: MCVirtualEnvelopeFactor=1d0
   double precision :: MCOrdinaryEnvelopeFactor=1d0
   logical :: MCExplicitKLSum=.false.
-  ! Role of the native histories in deltar_mode=3 (see FKS_params.dat):
-  ! law, reference survival and start of the redistributed hard term.
-  integer :: hard_law=0,hard_law_survival=0,hard_law_start=0
+  ! Sum over histories in deltar_mode=3 (see FKS_params.dat): law,
+  ! reference survival and start of the redistributed hard term. The law
+  ! follows MCExplicitKLSum (set_hard_law), -1 before that.
+  integer :: hard_law=-1,hard_law_survival=0,hard_law_start=0
   logical :: MCGroupHistoryRows=.false.
   logical :: MCSumHistoryFlows=.false.
   integer :: MCHistoryScaleFolds=1
@@ -301,7 +302,7 @@ contains
        write(*,*) ' > MCVirtualInS              = ',MCVirtualInS
        write(*,*) ' > MCSumVirtualHelicities    = ',MCSumVirtualHelicities
        write(*,*) ' > MCExplicitKLSum           = ',MCExplicitKLSum
-       if (hard_law/=0) write(*,*) ' > hard_law, survival, start = ',hard_law,hard_law_survival,hard_law_start
+       write(*,*) ' > hard_law_survival, start  = ',hard_law_survival,hard_law_start
        write(*,*) ' > MCGroupHistoryRows        = ',MCGroupHistoryRows
        write(*,*) ' > MCSumHistoryFlows         = ',MCSumHistoryFlows
        write(*,*) ' > MCHistoryScaleFolds       = ',MCHistoryScaleFolds
@@ -341,7 +342,7 @@ contains
     MCVirtualInS=.false.
     MCSumVirtualHelicities=.false.
     MCExplicitKLSum=.false.
-    hard_law=0
+    hard_law=-1
     hard_law_survival=0
     hard_law_start=0
     MCGroupHistoryRows=.false.
@@ -368,6 +369,18 @@ contains
     enddo
   end subroutine DefaultFKSParam
 
+
+  subroutine set_hard_law(mode3)
+    ! MCExplicitKLSum alone selects the law of deltar_mode=3. An earlier law,
+    ! hard_law=0 with the sum on, moved rate between Born configurations.
+    ! Refuse a card that still asks for it.
+    logical,intent(in) :: mode3
+    integer :: law
+    law=merge(1,0,mode3.and.MCExplicitKLSum)
+    if (hard_law/=-1.and.hard_law/=law) &
+         error stop 'hard_law contradicts MCExplicitKLSum: remove it from FKS_params.dat'
+    hard_law=law
+  end subroutine set_hard_law
 
   subroutine configure_fxfx_sudakov(ickkw,nlo_ps,shower,printParam)
     ! The run context is separate from the card so a later card read cannot

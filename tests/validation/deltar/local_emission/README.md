@@ -20,9 +20,10 @@ Sections 56–79b of the physics note document the 32-site calculation.
 Use the shared [run-card commands](../../../../dev/notes/amcatnlo_deltar/data/first_mode3.mg7)
 and [FKS card](../../../../dev/notes/amcatnlo_deltar/data/first_mode3_fks.dat)
 following the [setup guide](../../../../dev/notes/amcatnlo_deltar/README.md).
-It uses the shifted (4, 4, 2) lattice, the exact list-label average,
-both centred ISR controls and `MCExplicitKLSum = True`. The first three
-reduce sampling noise. The history sum changes the first-emission law.
+It uses the shifted (4, 4, 2) lattice, the exact list-label average
+and both centred ISR controls, which reduce sampling noise. These runs
+also had `MCExplicitKLSum = True` with an earlier law, which changed the
+first emission. That law has been removed. Keep the sum off.
 Kernel 2 removes the 1.5 R cap on the positive native subtraction.
 The separate rate screen remains active. Only the merged W⁺ study
 enables `fxfx_delta` and requires the additional IDE 19 version 3 record.

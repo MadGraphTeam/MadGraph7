@@ -14,7 +14,8 @@ rows of the same settings (as older builds wrote them) and changed
 fold counts must stop generation with the matching message, and the unchanged
 grid must generate. For other modes a valid foreign IDE 18 row must stop
 generation. MCExplicitKLSum (row word 11, free from version 11) is read
-from the FKS_params.dat the channel uses (default .false.). With --integrate, steps 0 and 1 are first rerun in a temporary
+from the FKS_params.dat the channel uses (default .false.). Grids made with
+that sum have version 12 and are covered by test_grid22.py. With --integrate, steps 0 and 1 are first rerun in a temporary
 directory.
 """
 import argparse

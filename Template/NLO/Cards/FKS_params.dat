@@ -284,27 +284,22 @@
 ! Use the refactored MC@NLO construction.  In this mode the complete
 ! explicit sum over native (kl) histories is formed before multiplying
 ! H-event subtraction terms by the outer S_ij function.
-! In DeltaR mode 3 only the first-emission subtraction and hazard
-! use the repartitioned MC counterterm. The NLO projection keeps the
-! outer real, S and H terms. This can change the Sudakov and the
-! showered distributions. Leave the history options below at default.
+! Keep it off (default) for all processes, also for DeltaR mode 3 with
+! or without the outer jet cut (DeltaRho). In mode 3 it is a check for
+! unmerged samples: every history keeps its native first emission, and
+! only the complete hard remainder is summed over the histories and
+! shared among the FKS labels. S0 events and the total rate do not
+! change. Regenerate grids after a change.
 ! Set .false. to use the standard native-sector MC@NLO matching.
 #MCExplicitKLSum
 .false.
 ! Default :: .false.
 !
-! PROTOTYPE, unmerged DeltaR mode 3 with MCExplicitKLSum only.
-! 0: the native histories enter the first-emission hazard (see above).
-! 1: every history keeps its native first emission. Only the complete
-! hard remainder is summed over the histories and shared among the
-! labels with weights S_a. S0 and the total rate are those without sum.
+! Settings of this sum in DeltaR mode 3, without effect if it is off.
 ! The reference survival (0: zero, 1: one, 2: analytic) changes the
 ! estimator only. The start selects the continuation of the shared term:
 ! 0: native share of the label, 1: hard start, 2: first-emission start.
-! Regenerate grids after changing any of the three.
-#hard_law
-0
-! Default :: 0
+! Regenerate grids after changing either of them.
 #hard_law_survival
 0
 ! Default :: 0

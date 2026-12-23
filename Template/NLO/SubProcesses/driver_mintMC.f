@@ -319,7 +319,7 @@ c     Prepare the MINT folding
       if ((MCVirtualInS.or.MCSumVirtualHelicities.or.history_options.or.MCSFoldCopies.gt.1).and.qed_matching)
      $     error stop 'Virtual, S-fold and history options require QCD matching'
       call deltar_check()
-      if (hard_law.ne.0.and.deltar_mode.ne.3) error stop 'hard_law=1 needs deltar_mode=3'
+      call set_hard_law(deltar_mode.eq.3)
       if (deltar_mode.eq.3) call local_setup(native_mc_capacity,ini_fin_fks)
       call init_scale_module(nexternal,shower_scale_factor,fks_configs
      $     ,merge(local_limit,product(ifold(1:ndim)),local_enabled))

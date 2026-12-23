@@ -316,6 +316,38 @@ class TestContinuationContract(unittest.TestCase):
                 self.root, run_card, None, [path], fks_params=fks)
         self.assertEqual(contract['born_coloured_partons'], -1)
 
+    def test_law_of_the_history_sum_follows_the_card(self):
+        def events(name, law=''):
+            path = self.write(name, [lhe_event(2, TT_REAL, dr3=1)] * 3)
+            with open(path) as stream:
+                text = stream.read()
+            with open(path, 'w') as stream:
+                stream.write(text.replace('</header>', law + '</header>', 1))
+            return path
+
+        def card(text):
+            path = pjoin(self.root, 'FKS_params.dat')
+            with open(path, 'w') as stream:
+                stream.write(text)
+            return path
+        run_card = {'parton_shower': 'PYTHIA8', 'mcatnlo_delta': True, 'deltar_mode': 3}
+        plain, summed = events('plain.lhe'), events('summed.lhe', 'MCHardLaw: 1 1 0 2\n')
+        off = card('#MCExplicitKLSum\n.false.\n')
+        self.assertEqual(mcatnlo_shower.hard_law_settings(off, [plain]), (0, 0, 0))
+        with self.assertRaises(mcatnlo_shower.HardLawError):
+            mcatnlo_shower.hard_law_settings(off, [plain, summed])
+        on = card('#MCExplicitKLSum\n.true.\n#hard_law_start\n2\n')
+        contract = mcatnlo_shower.contract_from_generation(
+            self.root, run_card, None, [summed], fks_params=on)
+        self.assertEqual([contract[x] for x in ('hard_law', 'hard_law_survival', 'hard_law_start')], [1, 0, 2])
+        self.assertEqual(mcatnlo_shower.MatchingContract.from_text(contract.to_text()), contract)
+        # Events made with the sum before this law carry no record of it.
+        with self.assertRaises(mcatnlo_shower.HardLawError):
+            mcatnlo_shower.hard_law_settings(on, [plain])
+        for text in ('#MCExplicitKLSum\n.true.\n#hard_law\n0\n', '#hard_law\n1\n'):
+            with self.assertRaises(mcatnlo_shower.HardLawError):
+                mcatnlo_shower.hard_law_settings(card(text))
+
 
 class FakePythia8(object):
     """Stands for a Pythia8 installation knowing the given settings."""

@@ -175,8 +175,7 @@
       if (hard_law.ne.0) then
 ! One hard sum with native first emissions. Every setting outside the
 ! tested construction is refused, also at step 0.
-         if (.not.MCExplicitKLSum) error stop 'hard_law=1 needs MCExplicitKLSum'
-         if (ickkw.ne.0.or.fxfx_delta) error stop 'hard_law=1 is unmerged only'
+         if (ickkw.ne.0.or.fxfx_delta) error stop 'MCExplicitKLSum in mode 3 is unmerged only'
          if (deltar_kernel.ne.2.or.deltar_screen.ne.1.or.deltar_ordering.ne.2.or..not.deltar_sudakov_remnant.or.
      $       .not.deltar_running)
      $       error stop 'hard_law=1 needs kernel 2, screen 1, ordering 2, running and remnant survival'
@@ -208,7 +207,6 @@
       if (deltar_label_average) write(*,*) 'MG7_DR3 label_average:',deltar_label_average
       if (deltar_isr_shape.ne.0) write(*,*) 'MG7_DR3 isr_shape:',deltar_isr_shape
       if (deltar_isr_control.ne.0) write(*,*) 'MG7_DR3 isr_control:',deltar_isr_control
-      if (MCExplicitKLSum.and.hard_law.eq.0) write(*,*) 'MG7_DR3 explicit KL anchor'
       if (hard_law.ne.0) write(*,*) 'MG7_DR3 hard_law survival start:',hard_law,hard_u,hard_phi
       write(*,*) 'MG7_DR3 isr_restore hf_guard born_scales:',deltar_isr_restore,deltar_hf_guard,deltar_born_scales
       end subroutine

@@ -146,6 +146,19 @@ end program check
 '''
 
 
+LAW = '''
+program check
+  use FKSParams
+  implicit none
+  integer :: mode
+  read(*,*) mode
+  call FKSParamReader('card.dat',.false.,.true.)
+  call set_hard_law(mode.eq.3)
+  write(*,'(a,3(1x,i0))') 'law',hard_law,hard_law_survival,hard_law_start
+end program check
+'''
+
+
 @unittest.skipUnless(shutil.which('gfortran'), 'requires gfortran')
 class TestHardSum(unittest.TestCase):
     def setUp(self):
@@ -180,3 +193,24 @@ class TestHardSum(unittest.TestCase):
         result = self.run_check()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('PASS', result.stdout)
+
+    def test_the_sum_alone_selects_the_law(self):
+        (self.work / 'check.f90').write_text(LAW)
+        self.build('check.f90')
+        card = self.work / 'card.dat'
+        template = (TEMPLATE.parent / 'Cards/FKS_params.dat').read_text()
+        self.assertNotIn('#hard_law\n', template)
+        summed = template.replace('#MCExplicitKLSum\n.false.', '#MCExplicitKLSum\n.true.')
+        for text, mode, law in ((template, 3, 0), (template, 0, 0), (summed, 3, 1), (summed, 0, 0)):
+            card.write_text(text)
+            result = self.run_check('%d\n' % mode)
+            self.assertEqual(result.stdout.split(), ['law', str(law), '0', '0'], result.stderr)
+            # An older card states the law. It must agree.
+            for old in (0, 1):
+                card.write_text(text + '#hard_law\n%d\n' % old)
+                result = self.run_check('%d\n' % mode)
+                if old == law:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('hard_law contradicts MCExplicitKLSum', result.stderr)

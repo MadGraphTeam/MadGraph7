@@ -61,6 +61,40 @@ hard-process merging prescription. A closer agreement of two curves
 under this variation alone cannot establish the accuracy of either
 prediction.
 
+Sum over shower histories
+-------------------------
+
+A real event can come from several shower histories. The parameter
+``MCExplicitKLSum`` in ``Cards/FKS_params.dat`` sums the matching terms
+over these histories. It is off by default. Keep it off for all
+processes, with and without the second jet cut described below.
+
+With ``deltar_mode = 3`` the sum serves as a check of unmerged samples.
+Each history keeps its own first emission. Only the complete hard
+remainder is summed over the histories and shared among the FKS
+labels. Events without a first emission and the total rate do not
+change. Two parameters apply only when the sum is on.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 28 72
+
+   * - Parameter
+     - Meaning
+   * - ``hard_law_survival``
+     - Reference survival: 0 zero (default), 1 one, 2 analytic. It
+       changes the statistical fluctuations, not the prediction.
+   * - ``hard_law_start``
+     - Continuation of the shared term: 0 native share of the label
+       (default), 1 hard start, 2 first-emission start.
+
+An earlier version used the sum in the first emission itself. It moved
+rate between different Born configurations and distorted the distance
+between the jet and the top quark in :math:`t\bar tj` production. That
+law can no longer be selected. A card with ``hard_law = 0`` and the sum
+switched on is refused, and so are grids and events made with it.
+Regenerate grids after changing any of these parameters.
+
 A second jet cut on hard event records
 ---------------------------------------
 
@@ -75,6 +109,10 @@ of 20 GeV and retain the records that pass 30 GeV.
    20.0 = ptj
    30.0 = deltar_outer_ptj
       4 = deltar_outer_sample
+
+Mode 3 with ``deltar_outer_sample = 4`` is called Δρ. It is the
+recommended DeltaR method for processes with Born jets. Without them
+use mode 3 without the second cut.
 
 The usual ``ptj`` cut still regulates the integration. The outer cut
 uses the same light flavours, jet algorithm, radius and rapidity

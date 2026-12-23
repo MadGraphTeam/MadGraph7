@@ -519,17 +519,21 @@ class HardLawError(ShowerInterfaceError):
 
 
 def hard_law_settings(fks_params, event_files=()):
-    """(hard_law, survival, start) of the generation.
+    """(hard_law, survival, start) of the generation with deltar_mode = 3.
 
-    Every event file states its own values in the first header. They must
-    agree with each other and with the card. Files without the line belong
-    to hard_law = 0."""
+    MCExplicitKLSum selects the law. Every event file states its own
+    values in the first header. They must agree with each other and with
+    the card. Files without the line were made without the sum, or with
+    its earlier law, which is no longer supported."""
+    law = int(read_fks_param(fks_params, 'MCExplicitKLSum', 'F').strip('.')[:1].upper() == 'T')
     try:
-        card = tuple(int(read_fks_param(fks_params, name, '0')) for name in
-                     ('hard_law', 'hard_law_survival', 'hard_law_start'))
+        card = tuple(int(read_fks_param(fks_params, name, default)) for name, default in
+                     (('hard_law', law), ('hard_law_survival', 0), ('hard_law_start', 0)))
     except ValueError:
         raise HardLawError('Invalid hard_law, survival or start in %s.' % fks_params)
-    card = card if card[0] else (0, 0, 0)
+    if card[0] != law:
+        raise HardLawError('hard_law contradicts MCExplicitKLSum in %s.' % fks_params)
+    card = card if law else (0, 0, 0)
     if isinstance(event_files, (str, os.PathLike)):
         event_files = [event_files]
     for path in event_files:
