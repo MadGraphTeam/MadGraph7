@@ -114,6 +114,43 @@ Mode 3 with ``deltar_outer_sample = 4`` is called Δρ. It is the
 recommended DeltaR method for processes with Born jets. Without them
 use mode 3 without the second cut.
 
+The defaults of the other ``deltar_`` parameters are not the settings of
+the validated Δρ samples. For jets above 20 GeV these used the values
+below in ``Cards/run_card.dat``, for all processes.
+
+.. code-block:: text
+
+   pythia8 = parton_shower
+   True = mcatnlo_delta
+   4, 4, 2 = folding
+   5.0 = ptj
+   3 = deltar_mode
+   2 = deltar_kernel
+   2.0 = deltar_pt0
+   False = deltar_dipoles
+   2 = deltar_ordering
+   True = deltar_isr_cover
+   True = deltar_isr_restore
+   True = deltar_hf_guard
+   3 = deltar_evolution
+   2 = deltar_isr_shape
+   True = deltar_lattice
+   True = deltar_label_average
+   3 = deltar_isr_control
+   10.0 = deltar_outer_ptj
+   4 = deltar_outer_sample
+
+They also set ``MCVirtualInS`` and ``MCSumVirtualHelicities`` to
+``.true.`` and ``MCOrdinaryEnvelopeFactor`` to ``2.0d0`` in
+``Cards/FKS_params.dat``.
+
+With ``deltar_evolution`` above zero the integration reads the cutoffs,
+couplings and beam PDFs of the shower. This needs the
+`PYTHIA 8 version with the DeltaR hooks
+<https://github.com/ValentinHirschi/pythia8/tree/mcatnlo_deltar>`_.
+Set the environment variable ``DELTAR_PYTHIA8`` to its directory before
+the process is compiled, and use the same installation for the shower.
+
 The usual ``ptj`` cut still regulates the integration. The outer cut
 uses the same light flavours, jet algorithm, radius and rapidity
 acceptance. For a process with *m* light Born partons it requires
