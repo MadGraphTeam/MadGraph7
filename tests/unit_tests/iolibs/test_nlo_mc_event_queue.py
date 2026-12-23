@@ -29,6 +29,10 @@ class TestMCEventQueue(unittest.TestCase):
                 expected.extend(['  <event>', f'{draw} {100*draw} {700+draw}   ',
                                  'x' * 1024, str(draw % 10) * 3000, '  </event>'])
             self.assertEqual((work/'served.lhe').read_text(), '\n'.join(expected)+'\n')
+            # The factor of each written event, in the order of the file.
+            self.assertEqual((work/'factors.dat').read_text().split(),
+                             [str(value) for vn, draw in zip((2, 1, 2, 2, 1, 3), (4, 7, 11, 6, 8, 13))
+                              for value in (vn, 1000 + draw)])
             self.assertIn('SURPLUS 9', result.stdout)
             self.assertIn('SURPLUS 15', result.stdout)
 
@@ -41,9 +45,15 @@ module mint_module
   integer,parameter :: ndimmax=3
   type mint_draw
      integer(int64) :: id
+     double precision :: overweight = 1d0
   end type
-  integer :: wave=0,requests(3)=0,outputs(3)=0
+  integer :: wave=0,requests(3)=0,outputs(3)=0,factors
 contains
+  subroutine write_overweight(vn,factor)
+    integer,intent(in) :: vn
+    double precision,intent(in) :: factor
+    write(factors,'(i0,1x,i0)') vn,nint(factor)
+  end subroutine
   subroutine increase_gen_counters_before(vn)
     integer vn
     requests(vn)=requests(vn)+1
@@ -70,6 +80,7 @@ contains
     wave=wave+1
     do lane=1,3
        draws(lane)%id=3*(wave-1)+lane
+       draws(lane)%overweight=1000d0+draws(lane)%id
     enddo
     call evaluate(draws)
     select case(wave)
@@ -145,18 +156,20 @@ subroutine capture_event_record(record,x,w,putonshell,p_label)
 end subroutine
 
 program check
-  use mint_module, only: wave,requests,outputs
+  use mint_module, only: wave,requests,outputs,factors
   use mc_native_generation
   implicit none
   integer unit,i
   character(4),parameter :: kind(6)=['novi','virt','virt','novi','virt','born']
   integer,parameter :: vn(6)=[2,1,2,2,1,3]
   open(newunit=unit,file='served.lhe',status='new')
+  open(newunit=factors,file='factors.dat',status='new')
   do i=1,6
      call write_requested_event(kind(i),vn(i),3,1d0,.true.,4,unit)
   enddo
   call finish_native_generation()
   close(unit)
+  close(factors)
   if (wave/=5.or.any(outputs/=[2,3,1]).or.any(outputs/=requests)) error stop 'wrong number of events'
 end program
 """

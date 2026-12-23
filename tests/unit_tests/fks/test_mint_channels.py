@@ -1,11 +1,14 @@
 """Exercise MINT channel allocation and integration with controlled integrands."""
 
+import math
+import os
 import pathlib
 import shutil
 import subprocess
 import tempfile
 import unittest
 
+from madgraph.various.collect_events import _read_overweights
 from tests.unit_tests.fks.mint_fixture import mint_runtime_modules
 
 
@@ -86,8 +89,73 @@ class TestMintChannels(unittest.TestCase):
     def test_interleaved_folds_keep_their_cells_and_generation_envelope(self):
         self.run_case('fold_and_hit')
 
+    def generate(self, case, keep, directory):
+        """Events (stream, coordinates, factor) of a generation with bounds
+        that the integrand exceeds, and the lines of overweight.dat. A file
+        of an earlier generation is replaced, or deleted without the setting."""
+        (pathlib.Path(directory) / 'overweight.dat').write_text('2   9.00000000000000000E+000\n')
+        result = subprocess.run([str(self.path / 'check'), case, 'keep' if keep else 'drop'],
+                                cwd=directory, capture_output=True, text=True,
+                                env=dict(os.environ, MG7_MINT_AUDIT='1' if case == 'over_scalar' else '0'))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        events = [line.split() for line in (pathlib.Path(directory) / 'events.txt').read_text().splitlines()]
+        factors = pathlib.Path(directory) / 'overweight.dat'
+        self.assertEqual(factors.exists(), keep)
+        return events, [line.split() for line in factors.read_text().splitlines()] if keep else None
+
+    def assertSameRows(self, first, second):
+        """assertEqual for long lists: a full comparison takes minutes."""
+        self.assertEqual(next(((i, a, b) for i, (a, b) in enumerate(zip(first, second)) if a != b), None), None)
+        self.assertEqual(len(first), len(second))
+
+    def test_overweight_factors_restore_the_integrand(self):
+        for case in ('over_scalar', 'over_batch'):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory, \
+                    tempfile.TemporaryDirectory() as reference:
+                events, factors = self.generate(case, True, directory)
+                # Same draws and same events without the setting.
+                self.assertSameRows(self.generate(case, False, reference)[0], events)
+                self.assertSameRows([[int(row[0]), float(row[1])] for row in factors],
+                                    [[int(event[0]), float(event[-1])] for event in events])
+                self.assertSameRows(list(zip(*_read_overweights(pathlib.Path(directory) / 'overweight.dat'))),
+                                    [(int(event[0]), float(event[-1])) for event in events])
+                if case == 'over_scalar':
+                    audit = [line.split() for line in
+                             (pathlib.Path(directory) / 'mint_audit.dat').read_text().splitlines()]
+                    self.assertSameRows([[row[0], max(1., float(row[1]))] for row in audit],
+                                        [[row[0], float(row[1])] for row in factors])
+                # Three of the 32 cells of the first coordinate each: stream, first
+                # cell, share of the integrand, share cut at the bound, factor.
+                for stream, cell, share, cut, factor in (
+                        ('2', 6, 3.75 / 25.75, 3 / 22, 1.25), ('2', 29, 9 / 25.75, 6 / 22, 1.5),
+                        ('1', 0, 24 / 82, 12 / 70, 2.), ('3', 29, 3 / 32, 3 / 32, 1.)):
+                    weights = [(cell <= 32 * float(event[1]) < cell + 3, float(event[-1]))
+                               for event in events if event[0] == stream]
+                    inside = [c for hit, c in weights if hit]
+                    self.assertTrue(all(math.isclose(c, factor, rel_tol=1e-14) for c in inside))
+                    error = .5 * factor / math.sqrt(len(weights))
+                    plain = len(inside) / len(weights)
+                    restored = sum(inside) / sum(c for _, c in weights)
+                    self.assertLess(abs(plain - cut), 5 * error)
+                    self.assertLess(abs(restored - share), 5 * error)
+                    if factor >= 1.5:
+                        self.assertGreater(abs(plain - share), 5 * error)
+
+    def test_kept_overweight_needs_a_finite_bound(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run([str(self.path / 'check'), 'over_nobound', 'keep'], cwd=directory,
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('event without a finite bound', result.stderr)
+
     def test_modern_and_legacy_native_job_headers(self):
         self.run_case('job_headers')
+
+    def test_last_line_of_an_event_job(self):
+        self.run_case('job_end')
+        result = subprocess.run([str(self.path / 'check'), 'job_end', 'typo'], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Unknown line at the end of the event job input', result.stderr)
 
     def test_zero_moments_give_uniform_exploration(self):
         probability, = self.run_case('zero')
@@ -155,6 +223,8 @@ logical :: envelope_case=.false.,virtual_point=.false.
 integer :: virtual_calls=0
 logical :: saw_three=.false., saw_tail=.false.
 double precision :: virtual_share=0d0
+integer :: stream=0
+double precision :: folds=0d0
 end module
 
 program check_mint
@@ -169,8 +239,11 @@ type(mint_draw) :: trials(3)
 logical :: hits(3)
 integer, allocatable :: seed(:)
 double precision :: estimate,total,total2,weight,point,error,u
-double precision, external :: integrand
+double precision, external :: integrand,spiky
+character(len=4) :: setting
+double precision :: point_x(ndimmax)
 call get_command_argument(1,mode)
+call get_command_argument(2,setting)
 call random_seed(size=nseed)
 allocate(seed(nseed))
 seed=12345
@@ -212,6 +285,20 @@ case('job_headers')
  call read_mc_job_header(unit,0,width,label,events)
  if (width/=1) error stop 'legacy integration'
  close(unit)
+case('job_end')
+ ! Row of <init>, then the setting, an empty line or nothing at all.
+ do i=1,4
+  open(newunit=unit,status='scratch')
+  write(unit,'(a)') '0 1.0e+00 1.0e-01 ! row of <init>'
+  if (i==2) write(unit,'(a)') 'keep_overweight ! events above the maximum weight keep their true weight'
+  if (i==3) write(unit,'(a)') ''
+  if (i==4.and.setting=='typo') write(unit,'(a)') 'keep_overweigh ! typo'
+  rewind(unit)
+  read(unit,*) label,error
+  call read_keep_overweight(unit)
+  if (keep_overweight.neqv.i==2) error stop 'wrong setting'
+  close(unit)
+ enddo
 case('virtual_envelope')
  imode=1
  ichan=1
@@ -349,6 +436,47 @@ case('fold_and_hit')
    if (any(hits.neqv.[.true.,.false.,.true.])) error stop 'wrong trial accepted'
  enddo
  if (any(gen_counters(3:10)/=[9,3,3,6,2,2,2,3])) error stop 'wrong generation accounting'
+case('over_scalar','over_batch','over_nobound')
+ ! Bounds below the integrand in some cells. Two folds, three streams.
+ fixed_order=.false.
+ nlo_ps=.true.
+ nchans=1
+ imode=2
+ ifold(ndim)=2
+ do i=0,nintervals
+   xgrid(i,:ndim,1)=dble(i)/nintervals
+ enddo
+ ave_virt=0d0
+ ymax=1d0
+ if (nintervals/=32) error stop 'spiky needs 32 cells'
+ ymax(30:,1,1)=2d0
+ ymax_virt(1)=merge(0d0,4d0,mode=='over_nobound')
+ call gen(spiky,0,-1,point_x)
+ call open_mint_audit(merge(1,3,mode/='over_batch'))
+ open(newunit=unit,status='scratch')
+ if (setting=='keep') write(unit,'(a)') 'keep_overweight'
+ rewind(unit)
+ call read_keep_overweight(unit)
+ close(unit)
+ call open_overweights()
+ open(newunit=unit,file='events.txt',status='replace')
+ do i=1,merge(30000,10000,mode/='over_batch')
+   stream=1+mod(i,3)
+   if (mode=='over_batch') then
+     call generate_mc_trials(trials,spiky_cohort,stream,hits)
+     do j=1,3
+       if (.not.hits(j)) cycle
+       write(unit,'(i0,10(1x,es26.17e3))') stream,trials(j)%coordinates(:ndim),trials(j)%overweight
+       call write_overweight(stream,trials(j)%overweight)
+     enddo
+   else
+     call gen(spiky,1,stream,point_x)
+     write(unit,'(i0,10(1x,es26.17e3))') stream,point_x(:ndim),overweight
+     call write_overweight(stream,overweight)
+   endif
+ enddo
+ close(unit)
+ call gen(spiky,3,-1,point_x)
 case('draw_scalar','draw_cohort')
  fixed_order=.false.
  nlo_ps=.true.
@@ -383,6 +511,18 @@ case('seed','recover','automatic')
  write(*,*) 'CHECK ',channel_moment(1:2)
 end select
 contains
+subroutine spiky_cohort(draws)
+ type(mint_draw),intent(inout) :: draws(:)
+ integer lane
+ do lane=1,size(draws)
+   call activate_mint_draw(draws(lane))
+   call compute_integrand(spiky,draws(lane)%coordinates,draws(lane)%volume)
+   draws(lane)%integrals=f
+   draws(lane)%complete=.true.
+   call park_mint_draw(draws(lane))
+ enddo
+end subroutine
+
 subroutine fold_and_hit(draws)
  type(mint_draw),intent(inout) :: draws(:)
  integer lane,step
@@ -436,6 +576,29 @@ subroutine run_cohort(draws)
  enddo
 end subroutine
 end program
+
+double precision function spiky(x,vol,ifl,f)
+use mint_module, only: ndimmax,nintegrals,pass_cuts_check
+use integrand_state
+implicit none
+integer :: ifl
+double precision :: x(ndimmax),vol,f(nintegrals),value
+if(ifl.eq.0) folds=0d0
+value=0.7d0
+if(stream.eq.1) value=merge(8d0,2d0,x(1).lt.3d0/32d0)
+if(stream.eq.2) then
+ value=0.5d0
+ if(x(1).ge.6d0/32d0.and.x(1).lt.9d0/32d0) value=1.25d0
+ if(x(1).ge.29d0/32d0) value=3d0
+endif
+! The two folds share the value unevenly. Only their sum meets the bound.
+if(ifl.lt.2) folds=folds+value*merge(0.25d0,0.75d0,ifl.eq.0)
+f=0d0
+f(1)=folds
+f(2)=folds
+pass_cuts_check=.true.
+spiky=f(1)
+end function
 
 double precision function integrand(x,vol,ifl,f)
 use mint_module, only: ndimmax,nintegrals,ichan,pass_cuts_check,imode,virtual_fraction

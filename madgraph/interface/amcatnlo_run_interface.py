@@ -2057,7 +2057,14 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                 logger.info('Generating events without running the shower.')
             elif options['only_generation']:
                 logger.info('Generating events starting from existing results')
-            
+            if self.run_card['keep_overweight'] and \
+                    self.run_card['event_norm'].lower() in ['sum', 'unity']:
+                logger.warning('keep_overweight with event_norm = %s: the event weights do not '
+                               'average to the cross section, although the event file has '
+                               'IDWTUP = -4. Use event_norm = average for programs that take '
+                               'the cross section from the mean weight.'
+                               % self.run_card['event_norm'])
+
             jobs_to_run,jobs_to_collect,integration_step = self.create_jobs_to_run(options,p_dirs, \
                                             req_acc,mode_dict[mode],1,mode,fixed_order=False)
             # Make sure to update all the jobs to be ready for the event generation step
@@ -2247,7 +2254,8 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
         operational = {'iseed', 'nevents', 'nevt_job', 'run_tag', 'req_acc',
                        'req_acc_fo', 'npoints_fo_grid', 'niters_fo_grid', 'npoints_fo',
                        'niters_fo', 'fo_lhe_weight_ratio', 'fo_lhe_postprocessing',
-                       'vector_size', 'nlo_gen_vector_size', 'nlo_real_backend'}
+                       'vector_size', 'nlo_gen_vector_size', 'nlo_real_backend',
+                       'keep_overweight'}
         # The two effective jet thresholds already bind the checkpoint.
         # Preserve compatibility with equivalent absolute and older cards.
         operational.update(banner_mod.RunCardNLO.DELTAR_BUFFERS)
@@ -2468,6 +2476,12 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
             if not os.path.isdir(dirname):
                 os.makedirs(dirname)
             self.write_input_file(job,fixed_order)
+            if job['mint_mode'] == 2:
+                # A file left by an earlier generation would be taken for one
+                # of this generation if the job stops before it writes its own.
+                files.rm([pjoin(dirname, name) for name in ('events.lhe', 'events.lhe.rwgt',
+                                                            collect_events.OVERWEIGHT_FILE,
+                                                            collect_events.OVERWEIGHT_DONE)])
             # link or copy the grids from the base directory to the split directory:
             if not fixed_order:
                 if job['split'] != 0:
@@ -2545,6 +2559,10 @@ RESTART = %(mint_mode)s
                     content=content+\
 """%(p_label)s %(xseca)10.8e %(erra)6.4e %(xsect)10.8e %(errt)6.4e ! nevents, xsecABS, errABS, xsec, err
 """ % self.cross_sect_dict[p_label]
+                if self.run_card.get('keep_overweight', False):
+                    content=content+\
+"""keep_overweight ! events above the maximum weight keep their true weight
+"""
 
         with open(pjoin(job['dirname'], 'input_app.txt'), 'w') as input_file:
             input_file.write(content)
@@ -3691,6 +3709,8 @@ RESTART = %(mint_mode)s
             message = message + \
                       '\n      %(xsec_string)s: %(xsect)8.3e +- %(errt)6.1e %(unit)s' % \
                       self.cross_sect_dict
+            if mode not in ['LO', 'NLO'] and getattr(self, 'overweight_message', ''):
+                message = message + '\n      ' + self.overweight_message
             message = message + \
                       '\n   --------------------------------------------------------------'
             if scale_pdf_info and (self.run_card['nevents']>=10000 or mode in ['NLO', 'LO']):
@@ -4235,6 +4255,8 @@ RESTART = %(mint_mode)s
         """this function calls the reweighting routines and creates the event file in the 
         Event dir. Return the name of the event file created
         """
+        # Before the reweighting: the scale and PDF weights follow the event weight.
+        self.restore_overweights(options)
         if any(self.run_card['reweight_scale']) or any(self.run_card['reweight_PDF']) or \
            len(self.run_card['dynamical_scale_choice']) > 1 or len(self.run_card['lhaid']) > 1\
            or self.run_card['store_rwgt_info']:
@@ -4291,6 +4313,29 @@ RESTART = %(mint_mode)s
         self.results.add_detail('nb_event', nevents)
         self.update_status('Events generated', level='parton', update_results=True)
         return evt_file[:-3]
+
+
+    def restore_overweights(self, options):
+        """With keep_overweight, give the events above the bound of the
+        generator their true weight (see collect_events.restore_overweights)."""
+        self.overweight_message = ''
+        keep = bool(self.run_card.get('keep_overweight', False))
+        with open(pjoin(self.me_dir, 'SubProcesses', 'nevents_unweighted')) as file:
+            lines = [line.split() for line in file if line.strip()]
+        evt_files = [pjoin(self.me_dir, 'SubProcesses', line[0])
+                     for line in lines if line[1] != '0']
+        found = [os.path.exists(pjoin(os.path.dirname(path), collect_events.OVERWEIGHT_FILE))
+                 for path in evt_files]
+        if any(present != keep for present in found):
+            raise aMCatNLOError(
+                'keep_overweight = %s, but %d of the %d event files in SubProcesses were '
+                'generated with keep_overweight = %s. Generate the events again, or set '
+                'keep_overweight back.' % (keep, sum(p != keep for p in found), len(found), not keep))
+        if not keep:
+            return
+        self.overweight_message = str(collect_events.restore_overweights(evt_files))
+        if options['reweightonly']:
+            logger.info(self.overweight_message)
 
 
     def collect_shower_logs(self, rundir):

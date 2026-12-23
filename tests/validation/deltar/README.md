@@ -825,5 +825,10 @@ typst compile "$D/amcatnlo_deltar.typ" "$W/amcatnlo_deltar.pdf"
 The loop and the Typst command rebuild the published figures and PDF using the
 archived tables in `$D/data`. To report a new campaign, replace the
 tables with your results and update the numerical discussion in the source.
+The scripts here were written for event files in which all events have the
+same |weight|. `analyse_boundary.py`, `local_emission/distributions.py` and
+`local_emission/benchmark_signs.py` count negative events and do not add up
+their weights. Do not use these numbers for event files made with
+`keep_overweight = True`.
 The v009 toy model is an unpublished working note outside this repository.
 The two-leg prescription and quadrature are self-contained in `toy.py`.

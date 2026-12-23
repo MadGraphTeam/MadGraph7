@@ -266,3 +266,74 @@ checking the inclusive result. Verify both pre-veto and post-veto
 rates and distributions. Reuse an unchanged zero-jet sample only
 after verifying identical support, and retain its statistical
 correlation between the predictions.
+
+True weights for events above the bound
+---------------------------------------
+
+The event generation of an NLO or LO run with parton shower accepts a
+point with probability *f/b*, where *f* is the size of its weight and
+*b* the bound of its phase-space cell from the integration. In a few
+cells the bound is too small. Such an event is accepted, but the part
+of its weight above the bound is lost when all events get the same
+size of weight. With the following line in ``Cards/run_card.dat`` these
+events keep their true weight.
+
+.. code-block:: text
+
+   True = keep_overweight
+
+The default is ``False``. The setting acts on the generation and on the
+collection of the events. The grids and the executables do not depend on
+it: ``launch --only_generation`` accepts finished grids after a change
+of the setting. This holds for grids from an executable that knows the
+setting. Older grids need a new integration, with a new output of the
+process.
+
+* The random numbers and the events are the same with and without the
+  setting. Only the weights differ.
+* Each event has the factor *c* = max(1, *f/b*), divided by the mean of
+  *c* over all events of its integration channel. The separate virtual
+  contribution has its own bound and its own mean. The number of events
+  and the sum of \|weight\| of each channel therefore stay the same. All
+  other events of a channel with such an event become a little lighter.
+  With ``event_norm = bias`` the weights already differ. Then the sum of
+  the factors is kept, but not the sum of \|weight\|.
+* The mean comes from the events themselves. In a channel with only a few
+  events it follows a large factor, and less of the weight above the
+  bound is restored. An event that is alone in its channel has the factor
+  one. The lost part of the excess is about *c/n* for *n* events in the
+  channel. It is the same in every run, so an average over many small
+  runs does not remove it. Generate more events in one run instead, or
+  use one common mean of *c* for all runs from the same grids.
+* The signed event weights then add up to the integrated cross section
+  within the statistical errors, also when many events lie above the
+  bound. The cross section in the summary comes from the integration
+  and does not change.
+* Scale and PDF weights in the event file follow the weight of their
+  event.
+* The summary of the run gives the number of events above the bound,
+  the part of the sum of \|weight\| that is restored, and the largest
+  factor.
+
+Few events with a large factor increase the statistical fluctuations.
+Raise ``MCOrdinaryEnvelopeFactor`` (or ``MCVirtualEnvelopeFactor`` for
+the separate virtual contribution) in ``Cards/FKS_params.dat`` to get
+fewer of them, at the price of a longer generation. The two settings
+can be combined.
+
+The events no longer have the same \|weight\|. The file therefore uses
+the weighting strategy ``-4`` of the Les Houches format (``IDWTUP``) for
+every ``event_norm``, with ``-1`` as the maximum weight (``XMAXUP``), as for
+``event_norm = bias``. Every analysis must use the weight of each event.
+The interfaces to PYTHIA 6 and 8, HERWIG 6 and Herwig 7, MadSpin and the
+reweighting tools do so. For HERWIG 6 and Herwig 7 this was checked by
+reading the code only. An analysis that only counts events, or that uses
+only the sign of the weight, does not. This includes the numbers of
+negative events of the scripts in ``tests/validation/deltar``. With ``event_norm = sum`` or
+``unity`` the mean weight is not the cross section, although ``-4`` says
+so, and the run gives a warning. Use ``average`` (the default) if a
+program takes the cross section from the mean weight.
+
+The files of a run must agree with the card. After a change of the
+setting generate the events again. A mixture is refused. Fixed-order
+runs ignore the setting.
