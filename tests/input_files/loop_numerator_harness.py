@@ -14,16 +14,22 @@ harness
     amplitudes and their colour sum, then the loop coefficients from its own
     tree part, and compares each with MadLoop's. The coefficients are compared
     per loop group and squared order in the group norm of the note's
-    "Validation" (see the driver for the two criteria).
+    "Validation" (see the driver for the two criteria). A NaN or an infinity
+    among the numbers compared fails the check.
+
+With --fptype dd (step 3), the double-double coefficients and counterterm sums
+are compared with those of MadLoop's quadruple-precision rescue instead.
 
 The matrix element is the LoopHelasMatrixElement of that output, pickled by
 the script that wrote it (ME.pkl next to the output), so that the numbering
 is the output's.
 """
 
+import fractions
 import glob
 import os
 import pickle
+import platform
 import re
 import shutil
 import subprocess
@@ -112,6 +118,7 @@ C     the parameters, as check_sa.f reads them (Cards/param_card.dat)
      $ BIND(C, NAME='ml_harness_helicity')
       USE ISO_C_BINDING
       USE ALOHA_OBJECT
+      USE, INTRINSIC :: IEEE_ARITHMETIC
       IMPLICIT NONE
       INTEGER NEXTERNAL, NCOMB, NWAVEFUNCS, NBORNAMPS, NCTAMPS
       PARAMETER (NEXTERNAL=%(NEXTERNAL)d, NCOMB=%(NCOMB)d)
@@ -132,12 +139,9 @@ C     the parameters, as check_sa.f reads them (Cards/param_card.dat)
       INCLUDE 'coupl.inc'
       INTEGER FLAVOR(NEXTERNAL)
       COMMON/%(PREFIX)sACTIVE_VIRTUAL_FLAVOR/FLAVOR
-C     the colour factors of the counterterm amplitudes, read as loop_matrix.f
-C     reads them, and the counterterm colour sum of loop_matrix.f
+C     the colour factors of the counterterm amplitudes (ML_HARNESS_CF), and
+C     the counterterm colour sum of loop_matrix.f
       INTEGER CF_N(NCTAMPS,NBORNAMPS), CF_D(NCTAMPS,NBORNAMPS), J, K
-      LOGICAL READ_CF
-      DATA READ_CF/.FALSE./
-      SAVE CF_N, CF_D, READ_CF
       INTEGER %(PREFIX)sML5SQSOINDEX, %(PREFIX)sML5SOINDEX_FOR_LOOP_AMP
       INTEGER %(PREFIX)sML5SOINDEX_FOR_BORN_AMP, ITEMP
       COMPLEX*16 CFTOT, CTEMP
@@ -179,6 +183,11 @@ C     One helicity: CREATE_LOOP_COEFS applies no helicity multiplicity
         NHEL(I) = HELC(I,H)
         IC(I) = 1
       ENDDO
+C     the wavefunctions that the row skips stay NaN (not compared)
+      DO I=1,NWAVEFUNCS
+        W(I)%%W(:) = DCMPLX(IEEE_VALUE(0D0,IEEE_QUIET_NAN),0D0)
+        W(I)%%P(:) = IEEE_VALUE(0D0,IEEE_QUIET_NAN)
+      ENDDO
 %(calls)s
       DO I=1,NWAVEFUNCS
         WOUT(:,I) = W(I)%%W(:)
@@ -189,21 +198,7 @@ C     One helicity: CREATE_LOOP_COEFS applies no helicity multiplicity
       AMPLOUT(:,:) = AMPL(:,:)
       FLVOUT(:) = FLAVOR(:)
       HELOUT(:) = NHEL(:)
-      IF (.NOT.READ_CF) THEN
-        OPEN(1, FILE='MadLoop5_resources/%(PREFIX)sColorNumFactors.dat',
-     $   STATUS='OLD', ACTION='READ')
-        DO I=1,NCTAMPS
-          READ(1,*) (CF_N(I,J),J=1,NBORNAMPS)
-        ENDDO
-        CLOSE(1)
-        OPEN(1, FILE='MadLoop5_resources/%(PREFIX)sColorDenomFactors.dat',
-     $   STATUS='OLD', ACTION='READ')
-        DO I=1,NCTAMPS
-          READ(1,*) (CF_D(I,J),J=1,NBORNAMPS)
-        ENDDO
-        CLOSE(1)
-        READ_CF = .TRUE.
-      ENDIF
+      CALL ML_HARNESS_CF(CF_N, CF_D)
       ANSOUT(:,:) = 0D0
       DO J=1,NBORNAMPS
         CTEMP = 2.0D0*DCONJG(AMP(J))
@@ -221,6 +216,284 @@ C     One helicity: CREATE_LOOP_COEFS applies no helicity multiplicity
       ENDDO
 %(inputs)s
       HELPICKED = SAVED
+      END
+
+      SUBROUTINE ML_HARNESS_TIME(P, FLAV_IDX, NREP, SINK)
+     $ BIND(C, NAME='ml_harness_time')
+C     MadLoop's work of one point for the timing: NREP times, the coefficients
+C     zeroed, then for every helicity what loop_matrix.f does for it (Born and
+C     counterterm amplitudes, their colour sum, the loop coefficients)
+      USE ISO_C_BINDING
+      USE ALOHA_OBJECT
+      IMPLICIT NONE
+      INTEGER NEXTERNAL, NCOMB, NWAVEFUNCS, NBORNAMPS, NCTAMPS
+      PARAMETER (NEXTERNAL=%(NEXTERNAL)d, NCOMB=%(NCOMB)d)
+      PARAMETER (NWAVEFUNCS=%(NWAVEFUNCS)d, NBORNAMPS=%(NBORNAMPS)d)
+      PARAMETER (NCTAMPS=%(NCTAMPS)d)
+      INTEGER NLOOPGROUPS, NSQUAREDSO
+      PARAMETER (NLOOPGROUPS=%(NLOOPGROUPS)d, NSQUAREDSO=%(NSQUAREDSO)d)
+      INCLUDE 'loop_max_coefs.inc'
+      REAL(C_DOUBLE) P(0:3,NEXTERNAL), SINK
+      INTEGER(C_INT), VALUE :: FLAV_IDX, NREP
+      INCLUDE 'coupl.inc'
+      INTEGER FLAVOR(NEXTERNAL)
+      COMMON/%(PREFIX)sACTIVE_VIRTUAL_FLAVOR/FLAVOR
+      INTEGER CF_N(NCTAMPS,NBORNAMPS), CF_D(NCTAMPS,NBORNAMPS), J, K
+      INTEGER %(PREFIX)sML5SQSOINDEX, %(PREFIX)sML5SOINDEX_FOR_LOOP_AMP
+      INTEGER %(PREFIX)sML5SOINDEX_FOR_BORN_AMP, ITEMP
+      COMPLEX*16 CFTOT, CTEMP
+      REAL*8 TEMP2, ANSCT(3,0:NSQUAREDSO)
+      COMPLEX*16 AMP(NBORNAMPS)
+      COMMON/%(PREFIX)sAMPS/AMP
+      COMPLEX*16 AMPL(3,NCTAMPS)
+      COMMON/%(PREFIX)sAMPL/AMPL
+      COMPLEX*16 LOOPCOEFS(0:LOOPMAXCOEFS-1,NSQUAREDSO,NLOOPGROUPS)
+      COMMON/%(PREFIX)sLCOEFS/LOOPCOEFS
+      INTEGER HELC(NEXTERNAL,NCOMB)
+      COMMON/%(PREFIX)sHELCONFIGS/HELC
+      INTEGER HELPICKED
+      COMMON/%(PREFIX)sHELCHOICE/HELPICKED
+      LOGICAL UVCT_REQ_SO_DONE,MP_UVCT_REQ_SO_DONE,CT_REQ_SO_DONE
+     $ ,MP_CT_REQ_SO_DONE,LOOP_REQ_SO_DONE,MP_LOOP_REQ_SO_DONE
+     $ ,CTCALL_REQ_SO_DONE,FILTER_SO
+      COMMON/%(PREFIX)sSO_REQS/UVCT_REQ_SO_DONE,MP_UVCT_REQ_SO_DONE
+     $ ,CT_REQ_SO_DONE,MP_CT_REQ_SO_DONE,LOOP_REQ_SO_DONE
+     $ ,MP_LOOP_REQ_SO_DONE,CTCALL_REQ_SO_DONE,FILTER_SO
+      INTEGER NHEL(NEXTERNAL), IC(NEXTERNAL), I, H, IREP, SAVED
+%(mask_decl)s
+      CALL ML_HARNESS_CF(CF_N, CF_D)
+      SAVED = HELPICKED
+      CALL %(PREFIX)sGET_VIRTUAL_FLAVOR(FLAV_IDX, FLAVOR)
+%(mask_set)s
+      FILTER_SO = .FALSE.
+      DO I=1,NEXTERNAL
+        IC(I) = 1
+      ENDDO
+      DO IREP=1,NREP
+        LOOPCOEFS(:,:,:) = (0D0,0D0)
+        ANSCT(:,:) = 0D0
+        DO H=1,NCOMB
+          HELPICKED = H
+          UVCT_REQ_SO_DONE = .FALSE.
+          CT_REQ_SO_DONE = .FALSE.
+          LOOP_REQ_SO_DONE = .FALSE.
+          AMP(:) = (0D0,0D0)
+          AMPL(:,:) = (0D0,0D0)
+          DO I=1,NEXTERNAL
+            NHEL(I) = HELC(I,H)
+          ENDDO
+%(calls)s
+          DO J=1,NBORNAMPS
+            CTEMP = 2.0D0*DCONJG(AMP(J))
+            DO I=1,NCTAMPS
+              CFTOT=DCMPLX(CF_N(I,J)/DBLE(ABS(CF_D(I,J))),0.0D0)
+              IF(CF_D(I,J).LT.0) CFTOT=CFTOT*(0D0,1D0)
+              ITEMP = %(PREFIX)sML5SQSOINDEX(
+     $         %(PREFIX)sML5SOINDEX_FOR_LOOP_AMP(I),
+     $         %(PREFIX)sML5SOINDEX_FOR_BORN_AMP(J))
+              DO K=1,3
+                TEMP2 = DBLE(CFTOT*AMPL(K,I)*CTEMP)
+                ANSCT(K,ITEMP)=ANSCT(K,ITEMP)+TEMP2
+                ANSCT(K,0)=ANSCT(K,0)+TEMP2
+              ENDDO
+            ENDDO
+          ENDDO
+        ENDDO
+        SINK = SINK + ANSCT(1,0) + DBLE(LOOPCOEFS(0,1,1))
+      ENDDO
+      HELPICKED = SAVED
+      END
+
+      SUBROUTINE ML_SPLIT(X, HL)
+C     A quadruple-precision number as the double nearest to it and the double
+C     nearest to the remainder
+      IMPLICIT NONE
+      REAL*16 X
+      REAL*8 HL(2)
+      HL(1) = REAL(X, KIND=8)
+      HL(2) = REAL(X - REAL(HL(1), KIND=16), KIND=8)
+      END
+
+      SUBROUTINE ML_HARNESS_CF(CFN, CFD)
+C     The colour factors of the counterterm amplitudes, read once as
+C     loop_matrix.f reads them
+      IMPLICIT NONE
+      INTEGER NBORNAMPS, NCTAMPS
+      PARAMETER (NBORNAMPS=%(NBORNAMPS)d, NCTAMPS=%(NCTAMPS)d)
+      INTEGER CFN(NCTAMPS,NBORNAMPS), CFD(NCTAMPS,NBORNAMPS)
+      INTEGER CF_N(NCTAMPS,NBORNAMPS), CF_D(NCTAMPS,NBORNAMPS), I, J
+      LOGICAL READ_CF
+      DATA READ_CF/.FALSE./
+      SAVE CF_N, CF_D, READ_CF
+      IF (.NOT.READ_CF) THEN
+        OPEN(1, FILE='MadLoop5_resources/%(PREFIX)sColorNumFactors.dat',
+     $   STATUS='OLD', ACTION='READ')
+        DO I=1,NCTAMPS
+          READ(1,*) (CF_N(I,J),J=1,NBORNAMPS)
+        ENDDO
+        CLOSE(1)
+        OPEN(1, FILE='MadLoop5_resources/%(PREFIX)sColorDenomFactors.dat',
+     $   STATUS='OLD', ACTION='READ')
+        DO I=1,NCTAMPS
+          READ(1,*) (CF_D(I,J),J=1,NBORNAMPS)
+        ENDDO
+        CLOSE(1)
+        READ_CF = .TRUE.
+      ENDIF
+      CFN(:,:) = CF_N(:,:)
+      CFD(:,:) = CF_D(:,:)
+      END
+
+      SUBROUTINE ML_HARNESS_MP(P, H, FLAV_IDX, PQOUT, LCOUT, COUPOUT,
+     $ PARAMOUT, FLVOUT, HELOUT) BIND(C, NAME='ml_harness_mp')
+C     MadLoop's rescue in quadruple precision for one helicity: the momenta
+C     put on shell again from P (SET_MP_PS), its couplings and parameters and
+C     the coefficients (MP_COMPUTE_LOOP_COEFS), each real number as a pair of
+C     doubles (ML_SPLIT)
+      USE ISO_C_BINDING
+      IMPLICIT NONE
+      INTEGER NEXTERNAL, NCOMB, NLOOPGROUPS, NSQUAREDSO
+      PARAMETER (NEXTERNAL=%(NEXTERNAL)d, NCOMB=%(NCOMB)d)
+      PARAMETER (NLOOPGROUPS=%(NLOOPGROUPS)d, NSQUAREDSO=%(NSQUAREDSO)d)
+      INCLUDE 'loop_max_coefs.inc'
+      REAL(C_DOUBLE) P(0:3,NEXTERNAL)
+      INTEGER(C_INT), VALUE :: H, FLAV_IDX
+      REAL(C_DOUBLE) PQOUT(2,0:3,NEXTERNAL)
+      REAL(C_DOUBLE) LCOUT(2,2,0:LOOPMAXCOEFS-1,NSQUAREDSO,NLOOPGROUPS)
+      REAL(C_DOUBLE) COUPOUT(2,2,*), PARAMOUT(2,*)
+      INTEGER(C_INT) FLVOUT(NEXTERNAL), HELOUT(NEXTERNAL)
+      INCLUDE 'mp_coupl.inc'
+      INTEGER FLAVOR(NEXTERNAL)
+      COMMON/%(PREFIX)sACTIVE_VIRTUAL_FLAVOR/FLAVOR
+%(mask_decl)s
+      COMPLEX*32 MPLC(0:LOOPMAXCOEFS-1,NSQUAREDSO,NLOOPGROUPS)
+      COMMON/%(PREFIX)sMP_LCOEFS/MPLC
+      REAL*16 MP_PS(0:3,NEXTERNAL), MP_P(0:3,NEXTERNAL)
+      COMMON/%(PREFIX)sMP_PSPOINT/MP_PS,MP_P
+      INTEGER HELPICKED
+      COMMON/%(PREFIX)sHELCHOICE/HELPICKED
+      INTEGER HELC(NEXTERNAL,NCOMB)
+      COMMON/%(PREFIX)sHELCONFIGS/HELC
+      REAL*8 PD(0:3,NEXTERNAL), ANSDP(3,0:NSQUAREDSO)
+      INTEGER SAVED, I, J, K, G
+      INTEGER LIBINDEX, SAVEDLIB, ML_HARNESS_RESCUE_LIBRARY
+      COMMON/%(PREFIX)sI_LIB/LIBINDEX
+      SAVED = HELPICKED
+      HELPICKED = H
+      CALL %(PREFIX)sGET_VIRTUAL_FLAVOR(FLAV_IDX, FLAVOR)
+%(mask_set)s
+      PD(:,:) = P(:,:)
+      CALL %(PREFIX)sSET_MP_PS(PD)
+      SAVEDLIB = LIBINDEX
+      LIBINDEX = ML_HARNESS_RESCUE_LIBRARY()
+      CALL %(PREFIX)sMP_COMPUTE_LOOP_COEFS(MP_P, ANSDP)
+      LIBINDEX = SAVEDLIB
+      DO I=1,NEXTERNAL
+        DO J=0,3
+          CALL ML_SPLIT(MP_P(J,I), PQOUT(1,J,I))
+        ENDDO
+        FLVOUT(I) = FLAVOR(I)
+        HELOUT(I) = HELC(I,H)
+      ENDDO
+      DO G=1,NLOOPGROUPS
+        DO K=1,NSQUAREDSO
+          DO J=0,LOOPMAXCOEFS-1
+            CALL ML_SPLIT(REAL(MPLC(J,K,G),KIND=16), LCOUT(1,1,J,K,G))
+            CALL ML_SPLIT(AIMAG(MPLC(J,K,G)), LCOUT(1,2,J,K,G))
+          ENDDO
+        ENDDO
+      ENDDO
+%(mp_inputs)s
+      HELPICKED = SAVED
+      END
+
+      SUBROUTINE ML_HARNESS_MP_ANS(ANSOUT) BIND(C, NAME='ml_harness_mp_ans')
+C     The counterterm sum of the last ML_HARNESS_MP, which MP_COMPUTE_LOOP_COEFS
+C     forms in quadruple precision from the Born and counterterm amplitudes of
+C     the rescue and returns rounded to double: formed here as it forms it
+C     (one helicity: no multiplicity), ANSOUT(pair, order+1, squared split
+C     order), 0 their sum. Apart from ML_HARNESS_MP, so as not to add to the
+C     time of MadLoop's rescue.
+      USE ISO_C_BINDING
+      IMPLICIT NONE
+      INTEGER NSQUAREDSO, NBORNAMPS, NCTAMPS
+      PARAMETER (NSQUAREDSO=%(NSQUAREDSO)d)
+      PARAMETER (NBORNAMPS=%(NBORNAMPS)d, NCTAMPS=%(NCTAMPS)d)
+      REAL(C_DOUBLE) ANSOUT(2,3,0:NSQUAREDSO)
+      COMPLEX*32 MPAMP(NBORNAMPS)
+      COMMON/%(PREFIX)sMP_AMPS/MPAMP
+      COMPLEX*32 MPAMPL(3,NCTAMPS)
+      COMMON/%(PREFIX)sMP_AMPL/MPAMPL
+      INTEGER CF_N(NCTAMPS,NBORNAMPS), CF_D(NCTAMPS,NBORNAMPS)
+      INTEGER I, J, K, ITEMP
+      INTEGER %(PREFIX)sML5SQSOINDEX, %(PREFIX)sML5SOINDEX_FOR_LOOP_AMP
+      INTEGER %(PREFIX)sML5SOINDEX_FOR_BORN_AMP
+      COMPLEX*32 CFTOT, CTEMP
+      REAL*16 TEMP2, QANS(3,0:NSQUAREDSO)
+      CALL ML_HARNESS_CF(CF_N, CF_D)
+      QANS(:,:) = 0.0E0_16
+      DO J=1,NBORNAMPS
+        CTEMP = 2.0E0_16*CONJG(MPAMP(J))
+        DO I=1,NCTAMPS
+          CFTOT = CMPLX(CF_N(I,J)/REAL(ABS(CF_D(I,J)),KIND=16),
+     $     0.0E0_16,KIND=16)
+          IF (CF_D(I,J).LT.0) CFTOT = CFTOT*CMPLX(0.0E0_16,1.0E0_16,
+     $     KIND=16)
+          ITEMP = %(PREFIX)sML5SQSOINDEX(%(PREFIX)sML5SOINDEX_FOR_LOOP_AMP(I)
+     $     ,%(PREFIX)sML5SOINDEX_FOR_BORN_AMP(J))
+          DO K=1,3
+            TEMP2 = REAL(CFTOT*MPAMPL(K,I)*CTEMP,KIND=16)
+            QANS(K,ITEMP) = QANS(K,ITEMP)+TEMP2
+            QANS(K,0) = QANS(K,0)+TEMP2
+          ENDDO
+        ENDDO
+      ENDDO
+      DO J=0,NSQUAREDSO
+        DO K=1,3
+          CALL ML_SPLIT(QANS(K,J), ANSOUT(1,K,J))
+        ENDDO
+      ENDDO
+      END
+
+      INTEGER FUNCTION ML_HARNESS_RESCUE_LIBRARY()
+C     The library of MadLoop's quadruple-precision rescue: the first one of
+C     MLReductionLib that runs in quadruple precision (loop_matrix.f sets
+C     I_LIB=INDEX_QP_TOOLS(1)). MP_COMPUTE_LOOP_COEFS computes the integrand
+C     in quadruple precision only for such a library (COMPUTE_INTEGRAND_IN_QP):
+C     called with LIBINDEX at another one, such as COLLIER, which comes first
+C     in the outputs that have a loop-induced virtual, it copies the
+C     double-precision integrand instead
+      IMPLICIT NONE
+      INCLUDE 'MadLoopParams.inc'
+%(qp_tools_decl)s
+      LOGICAL QP_TOOLS_AVAILABLE
+      INTEGER INDEX_QP_TOOLS(QP_NLOOPLIB+1)
+      COMMON/%(PREFIX)sLOOP_TOOLS/QP_TOOLS_AVAILABLE,INDEX_QP_TOOLS
+      INTEGER LIB
+      IF (.NOT.QP_TOOLS_AVAILABLE) THEN
+        WRITE(*,*) 'no reduction library in quadruple precision'
+        STOP 1
+      ENDIF
+      ML_HARNESS_RESCUE_LIBRARY = INDEX_QP_TOOLS(1)
+      LIB = MLREDUCTIONLIB(INDEX_QP_TOOLS(1))
+      IF ((LIB.EQ.6.AND.USEQPINTEGRANDFORNINJA).OR.
+     $ (LIB.EQ.1.AND.USEQPINTEGRANDFORCUTTOOLS).OR.
+     $ (LIB.EQ.8.AND.USEQPINTEGRANDFORNINJARS).OR.
+     $ (LIB.EQ.9.AND.USEQPINTEGRANDFORTIRUST)) RETURN
+      WRITE(*,*) 'MadLoop''s rescue copies the double-precision',
+     $ ' integrand with reduction library', LIB
+      STOP 1
+      END
+
+      SUBROUTINE ML_HARNESS_COUPDP(COUPOUT)
+     $ BIND(C, NAME='ml_harness_coupdp')
+C     MadLoop's double couplings: its quadruple-precision rescue reads its
+C     flavour couplings at these values (MP_GET_FLV_COUPLING_VALUE)
+      USE ISO_C_BINDING
+      IMPLICIT NONE
+      COMPLEX(C_DOUBLE_COMPLEX) COUPOUT(*)
+      INCLUDE 'coupl.inc'
+%(dp_inputs)s
       END
 
       SUBROUTINE ML_HARNESS_THRES(P, FLAV_IDX, ANS, PREC, RET)
@@ -348,10 +621,11 @@ C     its own in their place, for MadLoop's reduction
       NREC = 0
       END
 
-      SUBROUTINE ML_HARNESS_QP(P, H, FLAV_IDX, LCOUT)
+      SUBROUTINE ML_HARNESS_QP(P, H, FLAV_IDX, LCOUT, ANSOUT)
      $ BIND(C, NAME='ml_harness_qp')
-C     MadLoop's coefficients in quadruple precision, for one helicity, rounded
-C     to double: the reference of both double-precision computations
+C     MadLoop's coefficients and counterterm sum (ANSOUT(order+1, squared
+C     split order), 0 their sum) in quadruple precision, for one helicity,
+C     rounded to double: the reference of both double-precision computations
       USE ISO_C_BINDING
       IMPLICIT NONE
       INTEGER NEXTERNAL, NLOOPGROUPS, NSQUAREDSO
@@ -362,6 +636,7 @@ C     to double: the reference of both double-precision computations
       INTEGER(C_INT), VALUE :: H, FLAV_IDX
       COMPLEX(C_DOUBLE_COMPLEX) LCOUT(0:LOOPMAXCOEFS-1,NSQUAREDSO,
      $ NLOOPGROUPS)
+      REAL(C_DOUBLE) ANSOUT(3,0:NSQUAREDSO)
       INTEGER FLAVOR(NEXTERNAL)
       COMMON/%(PREFIX)sACTIVE_VIRTUAL_FLAVOR/FLAVOR
 %(mask_decl)s
@@ -372,13 +647,19 @@ C     to double: the reference of both double-precision computations
       REAL*16 PQ(0:3,NEXTERNAL)
       REAL*8 ANSDP(3,0:NSQUAREDSO)
       INTEGER SAVED
+      INTEGER LIBINDEX, SAVEDLIB, ML_HARNESS_RESCUE_LIBRARY
+      COMMON/%(PREFIX)sI_LIB/LIBINDEX
       SAVED = HELPICKED
       HELPICKED = H
       CALL %(PREFIX)sGET_VIRTUAL_FLAVOR(FLAV_IDX, FLAVOR)
 %(mask_set)s
       PQ(:,:) = REAL(P(:,:),KIND=16)
+      SAVEDLIB = LIBINDEX
+      LIBINDEX = ML_HARNESS_RESCUE_LIBRARY()
       CALL %(PREFIX)sMP_COMPUTE_LOOP_COEFS(PQ, ANSDP)
+      LIBINDEX = SAVEDLIB
       LCOUT(:,:,:) = CMPLX(MPLC(:,:,:),KIND=8)
+      ANSOUT(:,:) = ANSDP(:,:)
       HELPICKED = SAVED
       END
 """
@@ -389,10 +670,32 @@ def write_fortran_harness(pdir, sizes, writer):
     for stem in ('HELAS_CALLS_AMPB', 'HELAS_CALLS_UVCT', 'COEF_CONSTRUCTION'):
         for n in numbered(pdir, stem.lower()):
             calls.append('      CALL %s%s_%d(P,NHEL,H,IC)' % (sizes['PREFIX'], stem, n))
+    if any(len(c) > 72 for c in calls):
+        raise RuntimeError('a call does not fit in fixed form: %s' % max(calls, key=len))
     inputs = ['      COUPOUT(%d) = %s' % (i + 1, name) for i, name in enumerate(writer.coupling_names)]
     inputs += ['      PARAMOUT(%d) = %s' % (i + 1, name) for i, name in enumerate(writer.parameter_names)]
+    # the same in quadruple precision (mp_coupl.inc), as pairs of doubles
+    mp_inputs = []
+    for i, name in enumerate(writer.coupling_names):
+        mp_inputs += ['      CALL ML_SPLIT(REAL(MP__%s,KIND=16), COUPOUT(1,1,%d))' % (name, i + 1),
+                      '      CALL ML_SPLIT(AIMAG(MP__%s), COUPOUT(1,2,%d))' % (name, i + 1)]
+    for i, name in enumerate(writer.parameter_names):
+        cms = re.match(r'(DBLE|DIMAG)\(CMASS_(\w+)\)$', name)
+        if cms:
+            part = 'REAL(MP__CMASS_%s,KIND=16)' if cms.group(1) == 'DBLE' else 'AIMAG(MP__CMASS_%s)'
+            value = part % cms.group(2)
+        else:
+            value = 'MP__%s' % name
+        mp_inputs.append('      CALL ML_SPLIT(%s, PARAMOUT(1,%d))' % (value, i + 1))
     values = dict(sizes)
-    values.update(calls='\n'.join(calls), inputs='\n'.join(inputs),
+    dp_inputs = ['      COUPOUT(%d) = %s' % (i + 1, name) for i, name in enumerate(writer.coupling_names)]
+    # the size of loop_matrix.f's common of the libraries in quadruple precision, as it declares it
+    qp_tools_decl = re.findall(r'^ +(?:INTEGER QP_NLOOPLIB\b.*|PARAMETER *\((?:TIRUST_QP_COUNT|QP_NLOOPLIB)=.*\))$',
+                               open(pjoin(pdir, 'loop_matrix.f')).read(), re.M)
+    if not any('QP_NLOOPLIB=' in line for line in qp_tools_decl):
+        raise RuntimeError('loop_matrix.f: no QP_NLOOPLIB (found %s)' % qp_tools_decl)
+    values.update(calls='\n'.join(calls), inputs='\n'.join(inputs), mp_inputs='\n'.join(mp_inputs),
+                  dp_inputs='\n'.join(dp_inputs), qp_tools_decl='\n'.join(qp_tools_decl),
                   NCOUPLINGS=len(writer.coupling_names) + 1, NPARAMETERS=len(writer.parameter_names) + 1)
     # the row of the flavour masks, where the virtual has them
     if 'VIRTUAL_FLAVOR_MASK/' in open(pjoin(pdir, 'loop_matrix.f')).read():
@@ -430,6 +733,10 @@ def write_loop_matrix_hook(pdir):
 
 
 DRIVER = r"""// Generated by tests/input_files/loop_numerator_harness.py
+#ifdef MADMATRIX_DOUBLEDOUBLE
+// the flavour table of the kernel reads a second block of couplings (generate())
+#define HARNESS_QP_FLAVOUR_COUPLINGS 1
+#endif
 #include "LoopNumerator.h"
 #include "MemoryAccessAmplitudes.h"
 #include "MemoryAccessWavefunctions.h"
@@ -438,6 +745,8 @@ DRIVER = r"""// Generated by tests/input_files/loop_numerator_harness.py
 #include <complex>
 #include <cstdio>
 #include <cstdlib>
+#include <chrono>
+#include <cstring>
 #include <random>
 #include <string>
 #include <vector>
@@ -455,8 +764,29 @@ extern "C"
   void ml_harness_pmass( double* pm );
   void ml_harness_helicity( const double* p, int h, int flav_idx, cplx* w, double* pw, cplx* amp, cplx* lc, cplx* coup,
                             double* param, cplx* ampl, int* flv, int* hel, double* ans );
-  void ml_harness_qp( const double* p, int h, int flav_idx, cplx* lc );
+  void ml_harness_qp( const double* p, int h, int flav_idx, cplx* lc, double* ans );
+  void ml_harness_time( const double* p, int flav_idx, int nrep, double* sink );
+  // pairs of doubles (value, remainder): pq[ipar][ip4][2], lc[group][sqso][coefficient][re/im][2],
+  // coup[n][re/im][2], param[n][2], ans[sqso][order][2]
+  void ml_harness_mp( const double* p, int h, int flav_idx, double* pq, double* lc, double* coup, double* param,
+                      int* flv, int* hel );
+  void ml_harness_mp_ans( double* ans ); // of the last ml_harness_mp
+  void ml_harness_coupdp( cplx* coup );
+  // finite_check.cc, compiled without -ffast-math (FINITE_CHECK): the number of NaN and infinities
+  // among n doubles, and whether one is NaN
+  long harness_nonfinite( const double* x, long n );
+  int harness_isnan( double x );
 }
+
+// A NaN or an infinity in a value fails the check: the comparisons below take maxima, and
+// std::max( x, NaN ) is x. The test is in a file of its own, as the driver's -ffast-math
+// lets the compiler fold std::isnan and std::isfinite away.
+static long nonfinite( const double* v, const long n ) { return harness_nonfinite( v, n ); }
+static long nonfinite( const cplx* v, const long n ) { return harness_nonfinite( reinterpret_cast<const double*>( v ), 2 * n ); }
+
+#ifdef MADMATRIX_DOUBLEDOUBLE
+#define DRIVER_DOUBLEDOUBLE 1
+#endif
 
 constexpr int NEXTERNAL = %(NEXTERNAL)d, NINITIAL = %(NINITIAL)d, NCOMB = %(NCOMB)d, LOOPMAXCOEFS = %(LOOPMAXCOEFS)d;
 constexpr double SMALL = 1e-6; // see the group norm below
@@ -465,33 +795,146 @@ static_assert( Kernel::loopmaxcoefs == LOOPMAXCOEFS && Kernel::nloopgroups == NG
 constexpr int NCT = %(NCTAMPS)d, NWC = Kernel::nwavefuncs, NW6 = ALOHAOBJ::nw6, NROWS = %(NROWS)d;
 static_assert( Kernel::nrows == 0 || Kernel::nrows == NROWS );
 static_assert( Kernel::nbornamps == NBORN && Kernel::nwavefuncs <= NWF && Kernel::nctamps == NCT && Kernel::nexternal == NEXTERNAL );
-// The momenta of one event, p[ipar][ip4] (the backends' MemoryAccessMomenta reads the process's ProcessData.h)
-struct OneEventMomenta
+constexpr int NLC = LOOPMAXCOEFS * NSQSO * NGROUPS, NANS = 3 * ( NSQSO + 1 );
+// the components of each Born wavefunction: one for a scalar, four otherwise
+// (both sides leave the others at their NaN)
+constexpr int WCOMP[NWC] = { %(WCOMP)s };
+
+#ifndef DRIVER_DOUBLEDOUBLE
+// The lanes of a page: neppV events on the SIMD backend, one on the scalar
+// backend. Every lane of a page has the same helicity (MadLoop computes one
+// helicity at a time) and its own flavour row; lane l of page k is point
+// k NL + l.
+#ifdef MADMATRIX_SIMD
+constexpr int NL = neppV;
+inline cplx lane( const cxtype_sv& c, const int l ) { return cplx( c.real()[l], c.imag()[l] ); }
+inline double lane( const fptype_sv& f, const int l ) { return f[l]; }
+// the complex numbers v[l * stride + n] of the lanes l
+inline cxtype_sv lanes_cx( const cplx* v, const int stride, const int n )
+{
+  fptype_sv r{}, i{};
+  for( int l = 0; l < NL; l++ )
+  {
+    r[l] = v[l * stride + n].real();
+    i[l] = v[l * stride + n].imag();
+  }
+  return cxmake( r, i );
+}
+#else
+constexpr int NL = 1;
+inline cplx lane( const cxtype_sv& c, const int ) { return cplx( cxreal( c ), cximag( c ) ); }
+inline double lane( const fptype_sv& f, const int ) { return f; }
+inline cxtype_sv lanes_cx( const cplx* v, const int, const int n ) { return cxmake( v[n].real(), v[n].imag() ); }
+#endif
+
+#endif // not DRIVER_DOUBLEDOUBLE
+#ifdef MADMATRIX_SIMD
+constexpr int NLANES = neppV;
+#else
+constexpr int NLANES = 1;
+#endif
+// The momenta of one page, buffer[( ipar * 4 + ip4 ) * NLANES + lane] (the backends' MemoryAccessMomenta reads the process's ProcessData.h)
+struct PageMomenta
 {
   static fptype_momenta_sv kernelAccessIp4IparConst( const fptype_momenta* buffer, const int ip4, const int ipar )
   {
-    return buffer[ipar * 4 + ip4];
+    static_assert( sizeof( fptype_momenta_sv ) == NLANES * sizeof( fptype_momenta ) );
+    fptype_momenta_sv v;
+    std::memcpy( static_cast<void*>( &v ), buffer + ( ipar * 4 + ip4 ) * NLANES, sizeof( v ) );
+    return v;
+  }
+};
+#ifndef DRIVER_DOUBLEDOUBLE
+static void fill_page( const double ( *p )[NEXTERNAL][4], std::vector<fptype_momenta>& page )
+{
+  page.resize( NEXTERNAL * 4 * NL );
+  for( int l = 0; l < NL; l++ )
+    for( int i = 0; i < NEXTERNAL; i++ )
+      for( int k = 0; k < 4; k++ ) page[( i * 4 + k ) * NL + l] = p[l][i][k];
+}
+
+// The values of one helicity and row for one event: MadLoop's, or the C++
+// ones of the event's lane. w holds the four components of each Born
+// wavefunction; a wavefunction that the C++ leaves alone (the row skips it)
+// is NaN there.
+struct Values
+{
+  std::vector<cplx> w, amp, ampl, lc, qp;
+  std::vector<double> pw, ans, qpans;
+  void resize()
+  {
+    w.resize( 4 * NWF );
+    pw.resize( 4 * NWF );
+    amp.resize( NBORN );
+    ampl.resize( 3 * NCT );
+    lc.resize( NLC );
+    ans.resize( NANS );
   }
 };
 
+// The C++ tree part, counterterm sum and coefficients of one helicity for a
+// page, flv[l * NEXTERNAL + i] the flavour of leg i in lane l and rows[l] the
+// lane's row, both weighted by mult and added to cans and lc (the hook sums
+// them over helicities).
+struct Page
+{
+  std::vector<cxtype_sv> cw, camp, campl, ccoup;
+  std::vector<fptype_momenta_sv> cpw;
+  std::vector<fptype_sv> cans;
+  std::vector<ALOHAOBJ> W;
+  Page() : cw( NW6 * NWC ), camp( NBORN ), campl( 3 * NCT ), ccoup( Kernel::ncouplings + 1 ), cpw( 4 * NWC ), cans( NANS ), W( NWC )
+  {
+    for( int n = 0; n < NWC; n++ ) W[n] = ALOHAOBJ( &cpw[4 * n], &cw[NW6 * n] );
+  }
+  void run( const fptype_momenta* momenta, const int* hel, const int* flv, const int* rows, const double* param,
+            const fptype mult, std::vector<cxtype_sv>& lc )
+  {
+    // a wavefunction that the row skips keeps its value, in MadLoop the one of
+    // an earlier call: NaN marks those the C++ leaves alone, which are not compared
+    const double nan = std::nan( "" );
+    for( auto& c: cw ) c = cxmake( fptype_sv{} + nan, fptype_sv{} + nan );
+    for( auto& f: cpw ) f = fptype_momenta_sv{} + nan;
+    Kernel::tree_amplitudes<PageMomenta, HostAccessWavefunctions, HostAccessAmplitudes>(
+      momenta, hel, flv, rows, ccoup.data(), param, W.data(), camp.data(), campl.data() );
+    Kernel::counterterm_sum( camp.data(), campl.data(), mult, cans.data() );
+    std::vector<cxtype_sv> one( NLC, cxzero_sv() );
+    Kernel::loop_coefficients<HostAccessWavefunctions>( W.data(), camp.data(), rows, ccoup.data(), param, one.data() );
+    for( int n = 0; n < NLC; n++ ) lc[n] += mult * one[n];
+  }
+  // the counterterm sum adds to cans
+  void clear_ans()
+  {
+    for( auto& f: cans ) f = fptype_sv{};
+  }
+  void extract( const int l, const std::vector<cxtype_sv>& lc, Values& v ) const
+  {
+    v.resize();
+    for( int n = 0; n < NWC; n++ )
+      for( int k = 0; k < 4; k++ )
+      {
+        v.w[4 * n + k] = lane( cw[NW6 * n + k], l );
+        v.pw[4 * n + k] = lane( cpw[4 * n + k], l );
+      }
+    for( int n = 0; n < NBORN; n++ ) v.amp[n] = lane( camp[n], l );
+    for( int n = 0; n < 3 * NCT; n++ ) v.ampl[n] = lane( campl[n], l );
+    for( int n = 0; n < NANS; n++ ) v.ans[n] = lane( cans[n], l );
+    for( int n = 0; n < NLC; n++ ) v.lc[n] = lane( lc[n], l );
+  }
+};
+
+#endif // not DRIVER_DOUBLEDOUBLE
+
 // The largest |a - b| over n numbers and the largest |b|
-template<class A, class B>
-static void distance( const A* a, const B* b, int n, double& diff, double& size )
+static void distance( const cplx* a, const cplx* b, int n, double& diff, double& size )
 {
   diff = 0;
   size = 0;
   for( int i = 0; i < n; i++ )
   {
-    const cplx ca( cxreal( a[i] ), cximag( a[i] ) );
-    const cplx cb( std::real( b[i] ), std::imag( b[i] ) );
-    diff = std::max( diff, std::abs( ca - cb ) );
-    size = std::max( size, std::abs( cb ) );
+    diff = std::max( diff, std::abs( a[i] - b[i] ) );
+    size = std::max( size, std::abs( b[i] ) );
   }
 }
-
-#ifdef MADMATRIX_SIMD
-#error "the step-2 harness runs the scalar backend"
-#endif
 
 // Flat phase space (RAMBO, Kleiss, Stirling, Ellis) for the final state, in the partonic centre of mass
 static void rambo( double energy, const double* pm, std::mt19937_64& rng, double p[][4] )
@@ -559,7 +1002,7 @@ static int monomial_rank( int pos )
 
 // The group norm of the coefficients of one call (summed over its
 // helicities), with the two criteria of the per-helicity comparison below
-static void compare_groups( const cplx* ml, const cxtype_sv* cpp, double energy, double& worst, double& worst_small )
+static void compare_groups( const cplx* ml, const cplx* cpp, double energy, double& worst, double& worst_small )
 {
   for( int s = 0; s < NSQSO; s++ )
   {
@@ -575,7 +1018,7 @@ static void compare_groups( const cplx* ml, const cxtype_sv* cpp, double energy,
       {
         const int n = ( g * NSQSO + s ) * LOOPMAXCOEFS + c;
         const double scale = std::pow( energy, monomial_rank( c ) );
-        num = std::max( num, std::abs( cplx( cxreal( cpp[n] ), cximag( cpp[n] ) ) - ml[n] ) * scale );
+        num = std::max( num, std::abs( cpp[n] - ml[n] ) * scale );
         den = std::max( den, std::abs( ml[n] ) * scale );
       }
       const double to_amplitude = std::pow( energy, -2 * Kernel::group_denominators[g] );
@@ -587,45 +1030,50 @@ static void compare_groups( const cplx* ml, const cxtype_sv* cpp, double energy,
   }
 }
 
+#ifndef DRIVER_DOUBLEDOUBLE
 // The hook of loop_matrix_hook.f: the counterterms and coefficients of the
 // helicities MadLoop computed, with its weights, compared with MadLoop's and
-// put in their place
+// put in their place. The point is the last lane of a page whose other lanes
+// hold the points of the previous calls, with their flavour rows, so that a
+// lane that leaks into another shows.
 static int hook_calls = 0;
 static double hook_worst = 0, hook_worst_small = 0, hook_ct = 0;
+static long hook_nonfinite = 0; // NaN and infinities among the numbers the hook compares and hands to MadLoop
 extern "C" void cpp_hook( const double* p, int nrec, int row, const int* hrows, const int* mults, const int* flv,
                           const cplx* coup, const double* param, cplx* lc, double* ansct )
 {
-  int flv0[NEXTERNAL]; // MadMatrix's flavour indices are 0-based
-  for( int i = 0; i < NEXTERNAL; i++ ) flv0[i] = flv[i] - 1;
-  constexpr int NLC = LOOPMAXCOEFS * NSQSO * NGROUPS, NANS = 3 * ( NSQSO + 1 );
-  std::vector<cxtype_sv> ccoup( Kernel::ncouplings + 1 ), sum( NLC ), one( NLC );
-  for( int n = 0; n < Kernel::ncouplings; n++ ) ccoup[n] = cxmake( coup[n].real(), coup[n].imag() );
-  for( auto& c: sum ) c = cxzero_sv();
-  std::vector<fptype_sv> cans( NANS );
-  std::vector<cxtype_sv> cw( NW6 * NWC ), camp( NBORN ), campl( 3 * NCT );
-  std::vector<fptype_sv> cpw( 4 * NWC );
-  std::vector<ALOHAOBJ> W( NWC );
-  for( int n = 0; n < NWC; n++ ) W[n] = ALOHAOBJ( &cpw[4 * n], &cw[NW6 * n] );
-  for( int r = 0; r < nrec; r++ )
+  static double history[NL][NEXTERNAL][4];
+  static int hflv[NL * NEXTERNAL], hrow[NL];
+  for( int l = 0; l < NL; l++ )
   {
-    Kernel::tree_amplitudes<OneEventMomenta, HostAccessWavefunctions, HostAccessAmplitudes>(
-      p, hrows + r * NEXTERNAL, flv0, row, ccoup.data(), param, W.data(), camp.data(), campl.data() );
-    Kernel::counterterm_sum( camp.data(), campl.data(), mults[r], cans.data() );
-    for( auto& c: one ) c = cxzero_sv();
-    Kernel::loop_coefficients<HostAccessWavefunctions>( W.data(), camp.data(), row, ccoup.data(), param, one.data() );
-    for( int n = 0; n < NLC; n++ ) sum[n] += fptype( mults[r] ) * one[n];
+    const bool now = hook_calls == 0 || l == NL - 1;
+    std::memcpy( history[l], now ? p : &history[l + 1][0][0], sizeof( history[l] ) );
+    for( int i = 0; i < NEXTERNAL; i++ ) hflv[l * NEXTERNAL + i] = now ? flv[i] - 1 : hflv[( l + 1 ) * NEXTERNAL + i]; // 0-based
+    hrow[l] = now ? row : hrow[l + 1];
   }
+  std::vector<fptype_momenta> momenta;
+  fill_page( history, momenta );
+  Page page;
+  // the couplings of this point in every lane (fixed in a standalone output)
+  for( int n = 0; n < Kernel::ncouplings; n++ ) page.ccoup[n] = lanes_cx( coup, 0, n );
+  page.clear_ans();
+  std::vector<cxtype_sv> sum( NLC, cxzero_sv() );
+  for( int r = 0; r < nrec; r++ )
+    page.run( momenta.data(), hrows + r * NEXTERNAL, hflv, hrow, param, fptype( mults[r] ), sum );
+  Values v;
+  page.extract( NL - 1, sum, v );
+  hook_nonfinite += nonfinite( v.lc.data(), NLC ) + nonfinite( v.ans.data(), NANS ) + nonfinite( lc, NLC ) + nonfinite( ansct, NANS );
   const double e = p[0] + p[4], z = p[3] + p[7], x = p[1] + p[5], y = p[2] + p[6];
-  compare_groups( lc, sum.data(), std::sqrt( e * e - x * x - y * y - z * z ), hook_worst, hook_worst_small );
+  compare_groups( lc, v.lc.data(), std::sqrt( e * e - x * x - y * y - z * z ), hook_worst, hook_worst_small );
   double size = 0, diff = 0;
   for( int n = 0; n < NANS; n++ )
   {
     size = std::max( size, std::abs( ansct[n] ) );
-    diff = std::max( diff, std::abs( cans[n] - ansct[n] ) );
+    diff = std::max( diff, std::abs( v.ans[n] - ansct[n] ) );
   }
   if( size > 0 ) hook_ct = std::max( hook_ct, diff / size );
-  for( int n = 0; n < NLC; n++ ) lc[n] = cplx( cxreal( sum[n] ), cximag( sum[n] ) );
-  for( int n = 0; n < NANS; n++ ) ansct[n] = cans[n];
+  for( int n = 0; n < NLC; n++ ) lc[n] = v.lc[n];
+  for( int n = 0; n < NANS; n++ ) ansct[n] = v.ans[n];
   hook_calls++;
 }
 
@@ -640,6 +1088,7 @@ static int finite_check( int npoints, double energy, const double* pm, std::mt19
   int unstable_ml = 0, unstable_cpp = 0, compared = 0, ret_differ = 0;
   double prec_ml_max = 0, prec_cpp_max = 0, worst_over_estimate = 0;
   int above = 0, above_estimate = 0, multi_hook = 0;
+  long nonfinite_results = 0;
   for( int point = 0; point < npoints; point++ )
   {
     rambo( energy, pm, rng, p );
@@ -668,6 +1117,8 @@ static int finite_check( int npoints, double energy, const double* pm, std::mt19
     }
     if( ret_ml / 100 >= 3 || ret_cpp / 100 >= 3 ) continue;
     compared++;
+    // the Born, the finite part and the poles, and MadLoop's accuracy estimates, finite
+    nonfinite_results += nonfinite( a_ml, 4 ) + nonfinite( a_cpp, 4 ) + nonfinite( &prec_ml, 1 ) + nonfinite( &prec_cpp, 1 );
     prec_ml_max = std::max( prec_ml_max, prec_ml );
     prec_cpp_max = std::max( prec_cpp_max, prec_cpp );
     double point_worst = 0;
@@ -709,11 +1160,331 @@ static int finite_check( int npoints, double energy, const double* pm, std::mt19
                unstable_ml, unstable_cpp, npoints, ret_differ );
   std::printf( "MadLoop's accuracy estimate, worst: %%.3e own, %%.3e with the C++ numerator\n", prec_ml_max, prec_cpp_max );
   std::printf( "points above 1e-9: %%d, of which %%d above MadLoop's accuracy estimate\n", above, above_estimate );
+  std::printf( "NaN or infinite numbers: %%ld in the hook's coefficients and counterterm sums (C++ and MadLoop), %%ld in the results compared\n",
+               hook_nonfinite, nonfinite_results );
   // passed when every point is within its bound (1e-9, or MadLoop's accuracy estimate where larger)
-  const bool ok = worst_over_estimate <= 1 && hook_calls > 0 && compared > 0;
+  // and every number finite
+  const bool ok = worst_over_estimate <= 1 && hook_calls > 0 && compared > 0 && hook_nonfinite == 0 && nonfinite_results == 0;
   std::printf( "%%s finite part and poles, %%d points, each within 1e-9 or MadLoop's accuracy estimate where larger (worst difference over that bound %%.3e): worst relative difference finite %%.3e, 1/eps %%.3e, 1/eps^2 %%.3e\n",
                ok ? "PASSED" : "FAILED", compared, worst_over_estimate, worst[0], worst[1], worst[2] );
   return ok ? 0 : 1;
+}
+
+// The worst differences of the coefficient check, over points, rows, helicities and groups
+struct Stats
+{
+  double worst = 0, worst_group[NGROUPS] = {}, worst_small = 0;
+  int compared = 0, zero_groups = 0, vanishing = 0;
+  // the tree part: wavefunctions, their momenta, the Born and counterterm amplitudes and the counterterm sums
+  double tree_w = 0, tree_w_small = 0, tree_p = 0, tree_amp = 0, tree_ampl = 0, tree_amp_small = 0, tree_ans = 0;
+  double qp_worst_cpp = 0, qp_worst_ml = 0, qp_worst_ratio = 0, qp_sum_log_c = 0, qp_sum_log_f = 0;
+  double qp_ct_cpp = 0, qp_ct_ml = 0; // the counterterm sums over helicities against quadruple precision
+  double qp_small_cpp = 0, qp_small_ml = 0; // the small groups against quadruple precision, of the largest
+  int qp_n = 0, qp_cpp_above = 0, qp_ml_above = 0;
+  // NaN and infinities among the C++ and MadLoop numbers compared, and the wavefunctions
+  // that MadLoop computes and the C++ leaves alone (NaN, as the page starts them)
+  long nonfinite_cpp = 0, nonfinite_ml = 0;
+  int lost_w = 0;
+};
+
+// One event (point) and row: MadLoop's values ml[h] and the C++ ones cpp[h] of each helicity
+static void compare_point( const int point, const int row, const std::vector<Values>& ml, const std::vector<Values>& cpp,
+                           const double energy, const bool qp, Stats& st )
+{
+  // every number compared finite (the wavefunctions below)
+  for( int h = 1; h <= NCOMB; h++ )
+  {
+    st.nonfinite_cpp += nonfinite( cpp[h].amp.data(), NBORN ) + nonfinite( cpp[h].ampl.data(), 3 * NCT ) +
+                        nonfinite( cpp[h].lc.data(), NLC ) + nonfinite( cpp[h].ans.data(), NANS );
+    st.nonfinite_ml += nonfinite( ml[h].amp.data(), NBORN ) + nonfinite( ml[h].ampl.data(), 3 * NCT ) +
+                       nonfinite( ml[h].lc.data(), NLC ) + nonfinite( ml[h].ans.data(), NANS );
+    if( qp ) st.nonfinite_ml += nonfinite( ml[h].qp.data(), NLC ) + nonfinite( ml[h].qpans.data(), NANS );
+  }
+  // the tree part: a wavefunction, the Born amplitudes and each order of
+  // the counterterm amplitudes against the largest of the point (SMALL of
+  // it at least), so that a helicity that vanishes compares its rounding
+  {
+    std::vector<double> wsize( NWC );
+    std::vector<std::vector<double>> wdiff( NCOMB + 1, std::vector<double>( NWC ) ), wnorm( NCOMB + 1, std::vector<double>( NWC ) );
+    std::vector<double> ans_sum( NANS ), cans_sum( NANS ), ans_abs( NANS );
+    double amp_point = 0, ampl_point[3] = { 0, 0, 0 };
+    for( int h = 1; h <= NCOMB; h++ )
+    {
+      for( int n = 0; n < NANS; n++ )
+      {
+        ans_sum[n] += ml[h].ans[n];
+        cans_sum[n] += cpp[h].ans[n];
+        ans_abs[n] += std::abs( ml[h].ans[n] );
+      }
+      for( int n = 0; n < NWC; n++ )
+      {
+        // skipped by the row in MadLoop, by every lane's row in the C++, or not a Born
+        // wavefunction; one that MadLoop computes and the C++ leaves alone fails
+        const bool ml_left = harness_isnan( ml[h].pw[4 * n] ), cpp_left = harness_isnan( cpp[h].pw[4 * n] );
+        if( cpp_left && !ml_left && ( st.lost_w++ ) < 4 )
+          std::printf( "point %%d row %%d h %%d: MadLoop computes wavefunction %%d, the C++ leaves it alone\n", point, row, h, n + 1 );
+        if( ml_left || cpp_left ) continue;
+        st.nonfinite_cpp += nonfinite( &cpp[h].w[4 * n], WCOMP[n] ) + nonfinite( &cpp[h].pw[4 * n], 4 );
+        st.nonfinite_ml += nonfinite( &ml[h].w[4 * n], WCOMP[n] ) + nonfinite( &ml[h].pw[4 * n], 4 );
+        double d, sz;
+        distance( &cpp[h].w[4 * n], &ml[h].w[4 * n], WCOMP[n], d, sz );
+        wdiff[h][n] = d;
+        wnorm[h][n] = sz;
+        wsize[n] = std::max( wsize[n], sz );
+        double pd = 0, ps = 0;
+        for( int k = 0; k < 4; k++ )
+        {
+          pd = std::max( pd, std::abs( cpp[h].pw[4 * n + k] - ml[h].pw[4 * n + k] ) );
+          ps = std::max( ps, std::abs( ml[h].pw[4 * n + k] ) );
+        }
+        if( ps > 0 ) st.tree_p = std::max( st.tree_p, pd / ps );
+      }
+      for( int n = 0; n < NBORN; n++ ) amp_point = std::max( amp_point, std::abs( ml[h].amp[n] ) );
+      for( int n = 0; n < 3 * NCT; n++ ) ampl_point[n %% 3] = std::max( ampl_point[n %% 3], std::abs( ml[h].ampl[n] ) );
+    }
+    for( int h = 1; h <= NCOMB; h++ )
+    {
+      for( int n = 0; n < NWC; n++ )
+        if( wsize[n] > 0 )
+        {
+          // as the loop groups: relative where it is at least SMALL of its
+          // largest over helicities, against that largest where it is smaller
+          const bool large = wnorm[h][n] >= SMALL * wsize[n];
+          const double e = large ? wdiff[h][n] / wnorm[h][n] : wdiff[h][n] / wsize[n];
+          if( e > ( large ? 1e-13 : 1e-14 ) && std::getenv( "SHOW_WORST" ) )
+            std::printf( "point %%d row %%d h %%d wavefunction %%d: difference %%.3e, size %%.3e, largest over helicities %%.3e\n",
+                         point, row, h, n + 1, wdiff[h][n], wnorm[h][n], wsize[n] );
+          if( large )
+            st.tree_w = std::max( st.tree_w, e );
+          else
+            st.tree_w_small = std::max( st.tree_w_small, e );
+        }
+      // a helicity's amplitudes against their largest, or, where that is
+      // below SMALL of the point's largest (they vanish), against the point's
+      double d, sz;
+      distance( cpp[h].amp.data(), ml[h].amp.data(), NBORN, d, sz );
+      if( amp_point > 0 )
+      {
+        if( sz >= SMALL * amp_point )
+          st.tree_amp = std::max( st.tree_amp, d / sz );
+        else
+          st.tree_amp_small = std::max( st.tree_amp_small, d / amp_point );
+      }
+      for( int k = 0; k < 3; k++ )
+      {
+        double dk = 0, sk = 0;
+        for( int n = 0; n < NCT; n++ )
+        {
+          dk = std::max( dk, std::abs( cpp[h].ampl[3 * n + k] - ml[h].ampl[3 * n + k] ) );
+          sk = std::max( sk, std::abs( ml[h].ampl[3 * n + k] ) );
+        }
+        if( ampl_point[k] > 0 )
+        {
+          if( sk >= SMALL * ampl_point[k] )
+            st.tree_ampl = std::max( st.tree_ampl, dk / sk );
+          else
+            st.tree_amp_small = std::max( st.tree_amp_small, dk / ampl_point[k] );
+        }
+      }
+    }
+    // the counterterm sums over helicities, against the largest
+    double ans_size = 0, ans_diff = 0;
+    for( int n = 0; n < NANS; n++ )
+    {
+      ans_size = std::max( ans_size, std::abs( ans_sum[n] ) );
+      ans_diff = std::max( ans_diff, std::abs( cans_sum[n] - ans_sum[n] ) );
+    }
+    if( ans_size > 0 ) st.tree_ans = std::max( st.tree_ans, ans_diff / ans_size );
+    if( qp && ans_size > 0 )
+    {
+      double dc = 0, df = 0;
+      for( int n = 0; n < NANS; n++ )
+      {
+        double q = 0;
+        for( int h = 1; h <= NCOMB; h++ ) q += ml[h].qpans[n];
+        dc = std::max( dc, std::abs( cans_sum[n] - q ) );
+        df = std::max( df, std::abs( ans_sum[n] - q ) );
+      }
+      st.qp_ct_cpp = std::max( st.qp_ct_cpp, dc / ans_size );
+      st.qp_ct_ml = std::max( st.qp_ct_ml, df / ans_size );
+    }
+    if( std::getenv( "SHOW_WORST" ) && ans_size > 0 && ans_diff / ans_size > 1e-13 )
+      for( int n = 0; n < NANS; n++ )
+        std::printf( "point %%d row %%d counterterm sum %%d: MadLoop %%+.15e, C++ %%+.15e, sum of |helicity values| %%.6e\n", point, row, n,
+                     ans_sum[n], cans_sum[n], ans_abs[n] );
+    if( point == 0 && row == 0 )
+      std::printf( "counterterms of the first point, summed over helicities: finite %%.10e, 1/eps %%.10e, 1/eps^2 %%.10e (C++ %%.10e, %%.10e, %%.10e)\n",
+                   ans_sum[0], ans_sum[NSQSO + 1], ans_sum[2 * ( NSQSO + 1 )], cans_sum[0], cans_sum[NSQSO + 1], cans_sum[2 * ( NSQSO + 1 )] );
+  }
+  // the scale of the point: its largest scaled coefficient, over helicities and groups
+  double point_scale = 0;
+  for( int h = 1; h <= NCOMB; h++ )
+    for( int n = 0; n < NLC; n++ )
+      point_scale = std::max( point_scale, std::abs( ml[h].lc[n] ) * std::pow( energy, monomial_rank( n %% LOOPMAXCOEFS ) - 2 * Kernel::group_denominators[n / ( NSQSO * LOOPMAXCOEFS )] ) );
+  for( int h = 1; h <= NCOMB; h++ )
+  {
+    const std::vector<cplx>& lc = ml[h].lc;
+    const std::vector<cplx>& clc = cpp[h].lc;
+    // debug: the coefficients of one group (DUMP_GROUP=<group>) at the first point
+    if( std::getenv( "DUMP_GROUP" ) && point == 0 && row == 0 )
+    {
+      const int g = std::atoi( std::getenv( "DUMP_GROUP" ) ) - 1;
+      for( int c = 0; c < LOOPMAXCOEFS; c++ )
+      {
+        const int n = g * NSQSO * LOOPMAXCOEFS + c;
+        if( lc[n] != cplx( 0 ) || clc[n] != cplx( 0 ) )
+          std::printf( "h %%2d c %%3d MadLoop ( %%+.6e, %%+.6e ) C++ ( %%+.6e, %%+.6e )\n", h, c, lc[n].real(), lc[n].imag(), clc[n].real(), clc[n].imag() );
+      }
+    }
+    // Two criteria (dev/notes/nlo_madmatrix_virtual_phase3d.md, "Validation").
+    // Groups are compared with each other in amplitude units: the numerator
+    // over sqrt(s)^(2n), n the group's loop propagators. A group at least
+    // SMALL of the helicity's largest one is compared in the group norm (to
+    // 1e-12). A smaller one is the remainder of cancellations (zero, often,
+    // by colour or helicity), whose rounding is relative to the terms that
+    // cancel: its difference is compared with the largest group (to 1e-14,
+    // about 100 rounding units). A helicity whose largest group is below SMALL
+    // of the point's (a zero Born) takes the point's largest instead.
+    for( int s = 0; s < NSQSO; s++ )
+    {
+      double all = 0;
+      for( int g = 0; g < NGROUPS; g++ )
+        for( int c = 0; c < LOOPMAXCOEFS; c++ )
+          all = std::max( all, std::abs( lc[( g * NSQSO + s ) * LOOPMAXCOEFS + c] ) * std::pow( energy, monomial_rank( c ) - 2 * Kernel::group_denominators[g] ) );
+      // a helicity that vanishes (its largest group below SMALL of the point's) takes the point's largest
+      const double reference = all >= SMALL * point_scale ? all : point_scale;
+      for( int g = 0; g < NGROUPS; g++ )
+      {
+        double num = 0, den = 0;
+        for( int c = 0; c < LOOPMAXCOEFS; c++ )
+        {
+          const int n = ( g * NSQSO + s ) * LOOPMAXCOEFS + c;
+          const double scale = std::pow( energy, monomial_rank( c ) );
+          num = std::max( num, std::abs( clc[n] - lc[n] ) * scale );
+          den = std::max( den, std::abs( lc[n] ) * scale );
+        }
+        if( den == 0 && num == 0 )
+        {
+          st.zero_groups++;
+          continue;
+        }
+        if( qp )
+        {
+          // each double computation against quadruple precision, with the
+          // same two criteria as below (a small group against the largest)
+          double dc = 0, df = 0, dq = 0;
+          for( int c = 0; c < LOOPMAXCOEFS; c++ )
+          {
+            const int n = ( g * NSQSO + s ) * LOOPMAXCOEFS + c;
+            const double scale = std::pow( energy, monomial_rank( c ) );
+            const cplx q = ml[h].qp[n];
+            dc = std::max( dc, std::abs( clc[n] - q ) * scale );
+            df = std::max( df, std::abs( lc[n] - q ) * scale );
+            dq = std::max( dq, std::abs( q ) * scale );
+          }
+          const double amp = std::pow( energy, -2 * Kernel::group_denominators[g] );
+          const double norm = dq * amp >= SMALL * reference ? dq : reference / amp;
+          const double ec = dc / norm, ef = df / norm;
+          if( dq * amp < SMALL * reference )
+          {
+            st.qp_small_cpp = std::max( st.qp_small_cpp, ec );
+            st.qp_small_ml = std::max( st.qp_small_ml, ef );
+          }
+          st.qp_worst_cpp = std::max( st.qp_worst_cpp, ec );
+          st.qp_worst_ml = std::max( st.qp_worst_ml, ef );
+          st.qp_sum_log_c += std::log10( std::max( ec, 1e-20 ) );
+          st.qp_sum_log_f += std::log10( std::max( ef, 1e-20 ) );
+          st.qp_n++;
+          if( ec > 1e-12 ) st.qp_cpp_above++;
+          if( ef > 1e-12 ) st.qp_ml_above++;
+          // where either is off by more than 1e-13: how much worse the C++ is
+          if( std::max( ec, ef ) > 1e-13 ) st.qp_worst_ratio = std::max( st.qp_worst_ratio, ec / std::max( ef, 1e-17 ) );
+        }
+        const double to_amplitude = std::pow( energy, -2 * Kernel::group_denominators[g] );
+        double err;
+        if( den * to_amplitude >= SMALL * reference )
+        {
+          err = num / den;
+          if( err > 1e-12 && std::getenv( "SHOW_WORST" ) )
+            std::printf( "point %%d h %%d group %%d: group norm %%.3e, group %%.3e of the largest\n", point, h, g + 1, err, den * to_amplitude / reference );
+          st.worst = std::max( st.worst, err );
+        }
+        else
+        {
+          st.vanishing++;
+          err = num * to_amplitude / reference;
+          st.worst_small = std::max( st.worst_small, err );
+          if( err > 1e-14 && std::getenv( "SHOW_WORST" ) )
+            std::printf( "point %%d h %%d group %%d: small group, difference %%.3e of the largest\n", point, h, g + 1, err );
+        }
+        st.compared++;
+        st.worst = std::max( st.worst, err );
+        st.worst_group[g] = std::max( st.worst_group[g], err );
+      }
+    }
+  }
+}
+
+// The time of MadLoop's and of the C++ work per point and helicity (the
+// tree and counterterm amplitudes, their colour sum, the loop coefficients),
+// on one page of points, each lane with its row (rows[l]), repeated nrep times
+static int time_check( const double energy, const double* pm, std::mt19937_64& rng, const int nrep, const int* rows )
+{
+  double pl[NL][NEXTERNAL][4];
+  for( int l = 0; l < NL; l++ ) rambo( energy, pm, rng, pl[l] );
+  std::vector<fptype_momenta> momenta;
+  fill_page( pl, momenta );
+  // the inputs of the C++, from MadLoop's first helicity
+  Page page;
+  std::vector<cplx> coup( NL * ( Kernel::ncouplings + 1 ) );
+  std::vector<double> param( Kernel::nparameters + 1 );
+  int flv[NL * NEXTERNAL];
+  std::vector<int> hels( NCOMB * NEXTERNAL );
+  for( int l = 0; l < NL; l++ )
+    for( int h = 1; h <= NCOMB; h++ )
+    {
+      Values v;
+      v.resize();
+      int f[NEXTERNAL], hl[NEXTERNAL];
+      ml_harness_helicity( &pl[l][0][0], h, rows[l] + 1, v.w.data(), v.pw.data(), v.amp.data(), v.lc.data(),
+                           &coup[l * ( Kernel::ncouplings + 1 )], param.data(), v.ampl.data(), f, hl, v.ans.data() );
+      for( int i = 0; i < NEXTERNAL; i++ )
+      {
+        flv[l * NEXTERNAL + i] = f[i] - 1;
+        hels[( h - 1 ) * NEXTERNAL + i] = hl[i];
+      }
+    }
+  for( int n = 0; n < Kernel::ncouplings; n++ ) page.ccoup[n] = lanes_cx( coup.data(), Kernel::ncouplings + 1, n );
+  typedef std::chrono::steady_clock clock;
+  double sink = 0;
+  // MadLoop, point by point
+  const auto f0 = clock::now();
+  for( int l = 0; l < NL; l++ ) ml_harness_time( &pl[l][0][0], rows[l] + 1, nrep, &sink );
+  const double tf = std::chrono::duration<double>( clock::now() - f0 ).count();
+  // the C++, page by page
+  std::vector<cxtype_sv> lc( NLC );
+  const auto c0 = clock::now();
+  for( int r = 0; r < nrep; r++ )
+  {
+    for( auto& c: lc ) c = cxzero_sv();
+    page.clear_ans();
+    for( int h = 1; h <= NCOMB; h++ )
+    {
+      Kernel::tree_amplitudes<PageMomenta, HostAccessWavefunctions, HostAccessAmplitudes>(
+        momenta.data(), &hels[( h - 1 ) * NEXTERNAL], flv, rows, page.ccoup.data(), param.data(), page.W.data(),
+        page.camp.data(), page.campl.data() );
+      Kernel::counterterm_sum( page.camp.data(), page.campl.data(), fptype( 1 ), page.cans.data() );
+      Kernel::loop_coefficients<HostAccessWavefunctions>( page.W.data(), page.camp.data(), rows, page.ccoup.data(),
+                                                          param.data(), lc.data() );
+    }
+    sink += lane( page.cans[0], 0 ) + lane( lc[0], NL - 1 ).real();
+  }
+  const double tc = std::chrono::duration<double>( clock::now() - c0 ).count();
+  const double per = 1e6 / ( double( nrep ) * NCOMB * NL );
+  std::printf( "time per point and helicity (%%d lanes, %%d helicities, %%d repetitions, rows", NL, NCOMB, nrep );
+  for( int l = 0; l < NL; l++ ) std::printf( " %%d", rows[l] );
+  std::printf( "): MadLoop %%.3f us, C++ %%.3f us, ratio %%.2f (sink %%g)\n", tf * per, tc * per, tf / tc, sink );
+  return 0;
 }
 
 int main( int argc, char** argv )
@@ -731,270 +1502,388 @@ int main( int argc, char** argv )
   std::fflush( stdout );
   ml_harness_init( &p[0][0], ans );
   std::printf( "MadLoop on the first point: born %%.10e finite %%.10e\n", ans[0], ans[1] );
+  // MIXED_ROWS=1: lane l of a page takes the row ( r + l ) %% NROWS, lane 0's row r
+  const bool mixed = std::getenv( "MIXED_ROWS" ) && std::atoi( std::getenv( "MIXED_ROWS" ) );
+  std::printf( "%%d lanes per page, %%s\n", NL, mixed ? "a row per lane" : "one row per page" );
   if( argc > 3 && std::string( argv[3] ) == "finite" ) return finite_check( npoints, energy, pm, rng );
-  double worst = 0, worst_group[NGROUPS] = {};
-  int compared = 0, zero_groups = 0, vanishing = 0;
-  double worst_small = 0;
-  // the tree part: worst relative differences of the wavefunctions, their momenta, the Born and counterterm amplitudes and the counterterm sums
-  double tree_w = 0, tree_w_small = 0, tree_p = 0, tree_amp = 0, tree_ampl = 0, tree_amp_small = 0, tree_ans = 0;
-  double qp_worst_cpp = 0, qp_worst_ml = 0, qp_worst_ratio = 0, qp_sum_log_c = 0, qp_sum_log_f = 0;
-  int qp_n = 0, qp_cpp_above = 0, qp_ml_above = 0;
-  for( int point = 0; point < npoints; point++ )
+  if( argc > 3 && std::string( argv[3] ) == "time" )
   {
-    rambo( energy, pm, rng, p );
+    // time <repetitions> [row of lane 0 [row of lane 1 ...]]: the other lanes take the last row given
+    const int nrep = argc > 4 ? std::atoi( argv[4] ) : 100;
+    int rows[NL];
+    for( int l = 0; l < NL; l++ ) rows[l] = argc > 5 ? std::atoi( argv[std::min( 5 + l, argc - 1 )] ) : 0;
+    return time_check( energy, pm, rng, nrep, rows );
+  }
+  Stats st;
+  Page page;
+  const int npages = ( npoints + NL - 1 ) / NL;
+  for( int k = 0; k < npages; k++ )
+  {
+    double pl[NL][NEXTERNAL][4];
+    for( int l = 0; l < NL; l++ ) rambo( energy, pm, rng, pl[l] );
+    std::vector<fptype_momenta> momenta;
+    fill_page( pl, momenta );
     for( int row = 0; row < NROWS; row++ )
     {
-    std::vector<std::vector<cplx>> lcs( NCOMB + 1 ), qps( NCOMB + 1 ), amps( NCOMB + 1 ), ampls( NCOMB + 1 );
-    std::vector<std::vector<cxtype_sv>> clcs( NCOMB + 1 ), camps( NCOMB + 1 ), campls( NCOMB + 1 );
-    std::vector<double> ans_sum( 3 * ( NSQSO + 1 ) ), cans_sum( 3 * ( NSQSO + 1 ) );
-    std::vector<double> wsize( NWC ), psize( NWC );
-    std::vector<std::vector<double>> wdiff( NCOMB + 1, std::vector<double>( NWC ) ), wnorm( NCOMB + 1, std::vector<double>( NWC ) );
-    for( int h = 1; h <= NCOMB; h++ )
-    {
-      std::vector<cplx> w( 4 * NWF ), amp( NBORN ), lc( LOOPMAXCOEFS * NSQSO * NGROUPS ), coup( Kernel::ncouplings + 1 ), ampl( 3 * NCT );
-      std::vector<double> pw( 4 * NWF ), param( Kernel::nparameters + 1 ), ans( 3 * ( NSQSO + 1 ) );
-      int flv[NEXTERNAL], hel[NEXTERNAL];
-      ml_harness_helicity( &p[0][0], h, row + 1, w.data(), pw.data(), amp.data(), lc.data(), coup.data(), param.data(),
-                           ampl.data(), flv, hel, ans.data() );
-      for( int i = 0; i < NEXTERNAL; i++ ) flv[i] -= 1; // MadMatrix's flavour indices are 0-based
-      // the tree part in C++, from the momenta, the helicity and the flavours
-      std::vector<cxtype_sv> ccoup( Kernel::ncouplings + 1 ), clc( LOOPMAXCOEFS * NSQSO * NGROUPS );
-      for( int n = 0; n < Kernel::ncouplings; n++ ) ccoup[n] = cxmake( coup[n].real(), coup[n].imag() );
-      // a wavefunction that the row skips keeps its value, in MadLoop the one of an earlier call:
-      // NaN marks those the C++ leaves alone, which are not compared
-      const double nan = std::nan( "" );
-      std::vector<cxtype_sv> cw( NW6 * NWC, cxmake( nan, nan ) ), camp( NBORN ), campl( 3 * NCT );
-      std::vector<fptype_sv> cpw( 4 * NWC, nan );
-      std::vector<ALOHAOBJ> W( NWC );
-      for( int n = 0; n < NWC; n++ ) W[n] = ALOHAOBJ( &cpw[4 * n], &cw[NW6 * n] );
-      Kernel::tree_amplitudes<OneEventMomenta, HostAccessWavefunctions, HostAccessAmplitudes>(
-        &p[0][0], hel, flv, row, ccoup.data(), param.data(), W.data(), camp.data(), campl.data() );
-      std::vector<fptype_sv> cans( 3 * ( NSQSO + 1 ) );
-      Kernel::counterterm_sum( camp.data(), campl.data(), 1., cans.data() );
-      for( int n = 0; n < 3 * ( NSQSO + 1 ); n++ )
-      {
-        ans_sum[n] += ans[n];
-        cans_sum[n] += cans[n];
-      }
-      for( int n = 0; n < NWC; n++ )
-      {
-        if( std::isnan( cpw[4 * n] ) ) continue; // skipped by the row (or not a Born wavefunction)
-        double d, sz;
-        distance( &cw[NW6 * n], &w[4 * n], 4, d, sz );
-        wdiff[h][n] = d;
-        wnorm[h][n] = sz;
-        wsize[n] = std::max( wsize[n], sz );
-        double pd = 0, ps = 0;
-        for( int k = 0; k < 4; k++ )
-        {
-          pd = std::max( pd, std::abs( cpw[4 * n + k] - pw[4 * n + k] ) );
-          ps = std::max( ps, std::abs( pw[4 * n + k] ) );
-        }
-        if( ps > 0 ) tree_p = std::max( tree_p, pd / ps );
-      }
-      amps[h] = amp;
-      camps[h] = camp;
-      ampls[h] = ampl;
-      campls[h] = campl;
-      // the loop coefficients, from the C++ tree part
-      for( auto& c: clc ) c = cxzero_sv();
-      Kernel::loop_coefficients<HostAccessWavefunctions>( W.data(), camp.data(), row, ccoup.data(), param.data(), clc.data() );
-      lcs[h] = lc;
-      clcs[h] = clc;
-      if( qp )
-      {
-        qps[h].resize( lc.size() );
-        ml_harness_qp( &p[0][0], h, row + 1, qps[h].data() );
-      }
-    }
-    // the tree part: a wavefunction, the Born amplitudes and each order of
-    // the counterterm amplitudes against the largest of the point (SMALL of
-    // it at least), so that a helicity that vanishes compares its rounding
-    {
-      double amp_point = 0, ampl_point[3] = { 0, 0, 0 };
+      int rows[NL];
+      for( int l = 0; l < NL; l++ ) rows[l] = mixed ? ( row + l ) %% NROWS : row;
+      // ml[l][h], cpp[l][h]: the values of lane l and helicity h
+      std::vector<std::vector<Values>> ml( NL, std::vector<Values>( NCOMB + 1 ) ), cpp( NL, std::vector<Values>( NCOMB + 1 ) );
       for( int h = 1; h <= NCOMB; h++ )
       {
-        for( int n = 0; n < NBORN; n++ ) amp_point = std::max( amp_point, std::abs( amps[h][n] ) );
-        for( int n = 0; n < 3 * NCT; n++ ) ampl_point[n %% 3] = std::max( ampl_point[n %% 3], std::abs( ampls[h][n] ) );
-      }
-      for( int h = 1; h <= NCOMB; h++ )
-      {
-        for( int n = 0; n < NWC; n++ )
-          if( wsize[n] > 0 )
-          {
-            // as the loop groups: relative where it is at least SMALL of its
-            // largest over helicities, against that largest where it is smaller
-            const bool large = wnorm[h][n] >= SMALL * wsize[n];
-            const double e = large ? wdiff[h][n] / wnorm[h][n] : wdiff[h][n] / wsize[n];
-            if( e > ( large ? 1e-13 : 1e-14 ) && std::getenv( "SHOW_WORST" ) )
-              std::printf( "point %%d row %%d h %%d wavefunction %%d: difference %%.3e, size %%.3e, largest over helicities %%.3e\n",
-                           point, row, h, n + 1, wdiff[h][n], wnorm[h][n], wsize[n] );
-            if( large )
-              tree_w = std::max( tree_w, e );
-            else
-              tree_w_small = std::max( tree_w_small, e );
-          }
-        // a helicity's amplitudes against their largest, or, where that is
-        // below SMALL of the point's largest (they vanish), against the point's
-        double d, sz;
-        distance( camps[h].data(), amps[h].data(), NBORN, d, sz );
-        if( amp_point > 0 )
+        // MadLoop, lane by lane: the same helicity in every lane, each lane's row
+        std::vector<cplx> coup( NL * ( Kernel::ncouplings + 1 ) );
+        std::vector<double> param( Kernel::nparameters + 1 );
+        int flv[NL * NEXTERNAL], hel[NEXTERNAL];
+        for( int l = 0; l < NL; l++ )
         {
-          if( sz >= SMALL * amp_point )
-            tree_amp = std::max( tree_amp, d / sz );
-          else
-            tree_amp_small = std::max( tree_amp_small, d / amp_point );
-        }
-        for( int k = 0; k < 3; k++ )
-        {
-          double dk = 0, sk = 0;
-          for( int n = 0; n < NCT; n++ )
+          Values& v = ml[l][h];
+          v.resize();
+          int f[NEXTERNAL], hl[NEXTERNAL];
+          ml_harness_helicity( &pl[l][0][0], h, rows[l] + 1, v.w.data(), v.pw.data(), v.amp.data(), v.lc.data(),
+                               &coup[l * ( Kernel::ncouplings + 1 )], param.data(), v.ampl.data(), f, hl, v.ans.data() );
+          for( int i = 0; i < NEXTERNAL; i++ )
           {
-            const cxtype_sv& c = campls[h][3 * n + k];
-            dk = std::max( dk, std::abs( cplx( cxreal( c ), cximag( c ) ) - ampls[h][3 * n + k] ) );
-            sk = std::max( sk, std::abs( ampls[h][3 * n + k] ) );
-          }
-          if( ampl_point[k] > 0 )
-          {
-            if( sk >= SMALL * ampl_point[k] )
-              tree_ampl = std::max( tree_ampl, dk / sk );
-            else
-              tree_amp_small = std::max( tree_amp_small, dk / ampl_point[k] );
-          }
-        }
-      }
-      // the counterterm sums over helicities, against the largest
-      double ans_size = 0, ans_diff = 0;
-      for( int n = 0; n < 3 * ( NSQSO + 1 ); n++ )
-      {
-        ans_size = std::max( ans_size, std::abs( ans_sum[n] ) );
-        ans_diff = std::max( ans_diff, std::abs( cans_sum[n] - ans_sum[n] ) );
-      }
-      if( ans_size > 0 ) tree_ans = std::max( tree_ans, ans_diff / ans_size );
-      if( point == 0 && row == 0 )
-        std::printf( "counterterms of the first point, summed over helicities: finite %%.10e, 1/eps %%.10e, 1/eps^2 %%.10e (C++ %%.10e, %%.10e, %%.10e)\n",
-                     ans_sum[0], ans_sum[NSQSO + 1], ans_sum[2 * ( NSQSO + 1 )], cans_sum[0], cans_sum[NSQSO + 1], cans_sum[2 * ( NSQSO + 1 )] );
-    }
-    // the scale of the point: its largest scaled coefficient, over helicities and groups
-    double point_scale = 0;
-    for( int h = 1; h <= NCOMB; h++ )
-      for( int n = 0; n < LOOPMAXCOEFS * NSQSO * NGROUPS; n++ )
-        point_scale = std::max( point_scale, std::abs( lcs[h][n] ) * std::pow( energy, monomial_rank( n %% LOOPMAXCOEFS ) - 2 * Kernel::group_denominators[n / ( NSQSO * LOOPMAXCOEFS )] ) );
-    for( int h = 1; h <= NCOMB; h++ )
-    {
-      const std::vector<cplx>& lc = lcs[h];
-      const std::vector<cxtype_sv>& clc = clcs[h];
-      // debug: the coefficients of one group (DUMP_GROUP=<group>) at the first point
-      if( std::getenv( "DUMP_GROUP" ) && point == 0 && row == 0 )
-      {
-        const int g = std::atoi( std::getenv( "DUMP_GROUP" ) ) - 1;
-        for( int c = 0; c < LOOPMAXCOEFS; c++ )
-        {
-          const int n = g * NSQSO * LOOPMAXCOEFS + c;
-          if( lc[n] != cplx( 0 ) || clc[n].real() != 0 || clc[n].imag() != 0 )
-            std::printf( "h %%2d c %%3d MadLoop ( %%+.6e, %%+.6e ) C++ ( %%+.6e, %%+.6e )\n", h, c, lc[n].real(), lc[n].imag(), clc[n].real(), clc[n].imag() );
-        }
-      }
-      // Two criteria (dev/notes/nlo_madmatrix_virtual_phase3d.md, "Validation").
-      // Groups are compared with each other in amplitude units: the numerator
-      // over sqrt(s)^(2n), n the group's loop propagators. A group at least
-      // SMALL of the helicity's largest one is compared in the group norm (to
-      // 1e-12). A smaller one is the remainder of cancellations (zero, often,
-      // by colour or helicity), whose rounding is relative to the terms that
-      // cancel: its difference is compared with the largest group (to 1e-14,
-      // about 100 rounding units). A helicity whose largest group is below SMALL
-      // of the point's (a zero Born) takes the point's largest instead.
-      for( int s = 0; s < NSQSO; s++ )
-      {
-        double all = 0;
-        for( int g = 0; g < NGROUPS; g++ )
-          for( int c = 0; c < LOOPMAXCOEFS; c++ )
-            all = std::max( all, std::abs( lc[( g * NSQSO + s ) * LOOPMAXCOEFS + c] ) * std::pow( energy, monomial_rank( c ) - 2 * Kernel::group_denominators[g] ) );
-        // a helicity that vanishes (its largest group below SMALL of the point's) takes the point's largest
-        const double reference = all >= SMALL * point_scale ? all : point_scale;
-        for( int g = 0; g < NGROUPS; g++ )
-        {
-          double num = 0, den = 0;
-          for( int c = 0; c < LOOPMAXCOEFS; c++ )
-          {
-            const int n = ( g * NSQSO + s ) * LOOPMAXCOEFS + c;
-            const double scale = std::pow( energy, monomial_rank( c ) );
-            const cplx cc( clc[n].real(), clc[n].imag() );
-            num = std::max( num, std::abs( cc - lc[n] ) * scale );
-            den = std::max( den, std::abs( lc[n] ) * scale );
-          }
-          if( den == 0 && num == 0 )
-          {
-            zero_groups++;
-            continue;
+            if( l > 0 && hl[i] != hel[i] )
+            {
+              std::printf( "FAILED: lane %%d of page %%d has another helicity\n", l, k );
+              return 1;
+            }
+            flv[l * NEXTERNAL + i] = f[i] - 1; // MadMatrix's flavour indices are 0-based
+            hel[i] = hl[i];
           }
           if( qp )
           {
-            // each double computation against quadruple precision, with the
-            // same two criteria as below (a small group against the largest)
-            double dc = 0, df = 0, dq = 0;
-            for( int c = 0; c < LOOPMAXCOEFS; c++ )
-            {
-              const int n = ( g * NSQSO + s ) * LOOPMAXCOEFS + c;
-              const double scale = std::pow( energy, monomial_rank( c ) );
-              const cplx cc( clc[n].real(), clc[n].imag() ), q = qps[h][n];
-              dc = std::max( dc, std::abs( cc - q ) * scale );
-              df = std::max( df, std::abs( lc[n] - q ) * scale );
-              dq = std::max( dq, std::abs( q ) * scale );
-            }
-            const double amp = std::pow( energy, -2 * Kernel::group_denominators[g] );
-            const double norm = dq * amp >= SMALL * reference ? dq : reference / amp;
-            const double ec = dc / norm, ef = df / norm;
-            qp_worst_cpp = std::max( qp_worst_cpp, ec );
-            qp_worst_ml = std::max( qp_worst_ml, ef );
-            qp_sum_log_c += std::log10( std::max( ec, 1e-20 ) );
-            qp_sum_log_f += std::log10( std::max( ef, 1e-20 ) );
-            qp_n++;
-            if( ec > 1e-12 ) qp_cpp_above++;
-            if( ef > 1e-12 ) qp_ml_above++;
-            // where either is off by more than 1e-13: how much worse the C++ is
-            if( std::max( ec, ef ) > 1e-13 ) qp_worst_ratio = std::max( qp_worst_ratio, ec / std::max( ef, 1e-17 ) );
+            v.qp.resize( NLC );
+            // MadLoop's ANSDP(order, split order): the layout of ans is [order][split order]
+            std::vector<double> qa( NANS );
+            ml_harness_qp( &pl[l][0][0], h, rows[l] + 1, v.qp.data(), qa.data() );
+            v.qpans.resize( NANS );
+            for( int i = 0; i <= NSQSO; i++ )
+              for( int o = 0; o < 3; o++ ) v.qpans[o * ( NSQSO + 1 ) + i] = qa[i * 3 + o];
           }
-          const double to_amplitude = std::pow( energy, -2 * Kernel::group_denominators[g] );
-          double err;
-          if( den * to_amplitude >= SMALL * reference )
-          {
-            err = num / den;
-            worst = std::max( worst, err );
-            worst_group[g] = std::max( worst_group[g], err );
-            if( err > 1e-12 && std::getenv( "SHOW_WORST" ) )
-              std::printf( "point %%d h %%d group %%d: group norm %%.3e, group %%.3e of the largest\n", point, h, g + 1, err, den * to_amplitude / reference );
-          }
-          else
-          {
-            vanishing++;
-            err = num * to_amplitude / reference;
-            worst_small = std::max( worst_small, err );
-            if( err > 1e-14 && std::getenv( "SHOW_WORST" ) )
-              std::printf( "point %%d h %%d group %%d: small group, difference %%.3e of the largest\n", point, h, g + 1, err );
-          }
-          compared++;
-          worst = std::max( worst, err );
-          worst_group[g] = std::max( worst_group[g], err );
         }
+        // the C++, once for the page
+        for( int n = 0; n < Kernel::ncouplings; n++ ) page.ccoup[n] = lanes_cx( coup.data(), Kernel::ncouplings + 1, n );
+        page.clear_ans();
+        std::vector<cxtype_sv> lc( NLC, cxzero_sv() );
+        page.run( momenta.data(), hel, flv, rows, param.data(), fptype( 1 ), lc );
+        for( int l = 0; l < NL; l++ ) page.extract( l, lc, cpp[l][h] );
+      }
+      for( int l = 0; l < NL; l++ )
+        if( k * NL + l < npoints ) compare_point( k * NL + l, rows[l], ml[l], cpp[l], energy, qp, st );
+    }
+  }
+  for( int g = 0; g < NGROUPS; g++ ) std::printf( "group %%3d: worst %%.3e\n", g + 1, st.worst_group[g] );
+  if( qp )
+    std::printf( "against quadruple precision (group norm, %%d groups): C++ worst %%.3e, mean log10 %%.2f, %%d above 1e-12; MadLoop double worst %%.3e, mean log10 %%.2f, %%d above 1e-12; worst C++/MadLoop ratio where either is above 1e-13: %%.2f\n",
+                 st.qp_n, st.qp_worst_cpp, st.qp_sum_log_c / std::max( st.qp_n, 1 ), st.qp_cpp_above, st.qp_worst_ml,
+                 st.qp_sum_log_f / std::max( st.qp_n, 1 ), st.qp_ml_above, st.qp_worst_ratio );
+  if( qp )
+    std::printf( "counterterm sums against quadruple precision: C++ %%.3e, MadLoop double %%.3e\n", st.qp_ct_cpp, st.qp_ct_ml );
+  if( qp )
+    std::printf( "small groups against quadruple precision, of the largest: C++ %%.3e, MadLoop double %%.3e\n", st.qp_small_cpp, st.qp_small_ml );
+  // the counterterm sums: within 1e-12 of MadLoop's, or, with QP=1, of quadruple precision (MadLoop's own
+  // rounding reaches 1e-12 where the Born amplitudes cancel: u d~ > w+{0} g)
+  const bool ct_ok = st.tree_ans <= 1e-12 || ( qp && st.qp_ct_cpp <= 1e-12 );
+  const bool tree_ok = st.tree_w <= 1e-13 && st.tree_w_small <= 1e-14 && st.tree_p <= 1e-14 && st.tree_amp <= 1e-13 &&
+                       st.tree_ampl <= 1e-13 && st.tree_amp_small <= 1e-14 && ct_ok;
+  std::printf( "%%s tree part: wavefunctions %%.3e (small ones %%.3e of their largest), their momenta %%.3e, Born amplitudes %%.3e, counterterm amplitudes %%.3e (of vanishing helicities %%.3e of the point's largest), counterterm sums %%.3e\n",
+               tree_ok ? "PASSED" : "FAILED", st.tree_w, st.tree_w_small, st.tree_p, st.tree_amp, st.tree_ampl, st.tree_amp_small, st.tree_ans );
+  const bool finite_ok = st.nonfinite_cpp == 0 && st.nonfinite_ml == 0 && st.lost_w == 0;
+  std::printf( "%%s finite values: %%ld NaN or infinite numbers in the C++, %%ld in MadLoop; %%d wavefunctions that MadLoop computes and the C++ leaves alone\n",
+               finite_ok ? "PASSED" : "FAILED", st.nonfinite_cpp, st.nonfinite_ml, st.lost_w );
+  const bool ok = st.worst <= 1e-12 && st.worst_small <= 1e-14 && tree_ok && finite_ok;
+  std::printf( "%%s: %%d (point, helicity, group, order) compared: worst group norm %%.3e; %%d groups below %%.0e of the largest, worst difference %%.3e of the largest; %%d zero in both\n",
+               ok ? "PASSED" : "FAILED", st.compared, st.worst, st.vanishing, SMALL, st.worst_small, st.zero_groups );
+  return ok ? 0 : 1;
+}
+#else // DRIVER_DOUBLEDOUBLE
+
+// The double-double numerator on MadLoop's quadruple-precision momenta, couplings
+// and parameters (those of its rescue) against MadLoop's quadruple-precision
+// coefficients, per lane, helicity, row and loop group, in the group norm of the
+// double check. Each real number of MadLoop's comes as a pair of doubles.
+constexpr int NL = NLANES;
+extern "C" void cpp_hook( const double*, int, int, const int*, const int*, const int*, const cplx*, const double*, cplx*, double* )
+{
+  std::abort(); // the double-double build has no hook
+}
+static inline fptype dd( const double* pair ) { return fptype( pair[0], pair[1] ); }
+#ifdef MADMATRIX_SIMD
+static inline fptype lane_re( const cxtype_sv& c, const int l ) { return c.real()[l]; }
+static inline fptype lane_im( const cxtype_sv& c, const int l ) { return c.imag()[l]; }
+static inline fptype lane_f( const fptype_sv& f, const int l ) { return f[l]; }
+#else
+static inline fptype lane_re( const cxtype_sv& c, const int ) { return cxreal( c ); }
+static inline fptype lane_im( const cxtype_sv& c, const int ) { return cximag( c ); }
+static inline fptype lane_f( const fptype_sv& f, const int ) { return f; }
+#endif
+// the NaN and infinities among the two parts of n double-doubles
+static long nonfinite_dd( const fptype* x, const int n )
+{
+  std::vector<double> parts( 2 * n );
+  for( int i = 0; i < n; i++ )
+  {
+    parts[2 * i] = x[i].hi();
+    parts[2 * i + 1] = x[i].lo();
+  }
+  return nonfinite( parts.data(), 2 * n );
+}
+// x - ( q[0] + q[1] ) in double: the difference of the leading parts is exact when they are close
+static inline double minus( const fptype& x, const double* q ) { return ( x.hi() - q[0] ) + ( x.lo() - q[1] ); }
+
+int main( int argc, char** argv )
+{
+  const int npoints = argc > 1 ? std::atoi( argv[1] ) : 20;
+  const double energy = argc > 2 ? std::atof( argv[2] ) : 1000.;
+  const bool mixed = std::getenv( "MIXED_ROWS" ) && std::atoi( std::getenv( "MIXED_ROWS" ) );
+  std::mt19937_64 rng( 20261222 );
+  double pm[NEXTERNAL], p[NEXTERNAL][4], ans[4];
+  ml_harness_pmass( pm );
+  rambo( energy, pm, rng, p );
+  ml_harness_init( &p[0][0], ans );
+  std::printf( "MadLoop on the first point: born %%.10e finite %%.10e\n", ans[0], ans[1] );
+  std::printf( "double-double, %%d lanes per page, %%s\n", NL, mixed ? "a row per lane" : "one row per page" );
+  // the second block of couplings, which the flavour table reads: MadLoop's double values, as its
+  // rescue reads its flavour couplings; DD_FLAVOUR_COUPLINGS=quadruple gives the MP__ values
+  const bool qp_flavour = std::getenv( "DD_FLAVOUR_COUPLINGS" ) && std::string( std::getenv( "DD_FLAVOUR_COUPLINGS" ) ) == "quadruple";
+#ifdef HARNESS_FLAVOUR_TABLE
+  std::printf( "the flavour couplings at %%s\n", qp_flavour ? "their quadruple-precision values (DD_FLAVOUR_COUPLINGS=quadruple), not those of MadLoop's rescue" : "MadLoop's double values, as its rescue reads them (MP_GET_FLV_COUPLING_VALUE)" );
+#endif
+  constexpr int NCP = Kernel::ncouplings + 1, NPM = Kernel::nparameters + 1;
+  std::vector<cxtype_sv> cw( NW6 * NWC ), camp( NBORN ), campl( 3 * NCT ), ccoup( NCP + Kernel::ncouplings ), lc( NLC );
+  std::vector<cplx> coupdp( NCP );
+  std::vector<fptype_momenta_sv> cpw( 4 * NWC );
+  std::vector<ALOHAOBJ> W( NWC );
+  for( int n = 0; n < NWC; n++ ) W[n] = ALOHAOBJ( &cpw[4 * n], &cw[NW6 * n] );
+  std::vector<fptype> param( NPM );
+  std::vector<fptype_momenta> momenta( NEXTERNAL * 4 * NL );
+  double worst = 0, worst_small = 0, worst_group[NGROUPS] = {};
+  int compared = 0, vanishing = 0, zero_groups = 0;
+  double tkernel = 0, tct = 0, tqp = 0;
+  int nkernel = 0, nqp = 0;
+  // the counterterm sums over helicities: the C++ ones (cans, which counterterm_sum adds to) and
+  // MadLoop's (mlans[l * NANS + n], in the C++ layout ANS[order * ( NSQSO + 1 ) + split order])
+  std::vector<fptype_sv> cans( NANS );
+  std::vector<fptype> mlans( NL * NANS );
+  std::vector<double> qa( 2 * NANS );
+  double ct_worst = 0;
+  int ct_compared = 0;
+  long nonfinite_cpp = 0, nonfinite_ml = 0;
+  const int npages = ( npoints + NL - 1 ) / NL;
+  for( int k = 0; k < npages; k++ )
+  {
+    double pl[NL][NEXTERNAL][4];
+    for( int l = 0; l < NL; l++ ) rambo( energy, pm, rng, pl[l] );
+    for( int row = 0; row < NROWS; row++ )
+    {
+      int rows[NL];
+      for( int l = 0; l < NL; l++ ) rows[l] = mixed ? ( row + l ) %% NROWS : row;
+      for( auto& c: cans ) c = fptype_sv( 0. );
+      for( auto& m: mlans ) m = fptype( 0. );
+      // per lane and helicity: MadLoop's quadruple-precision coefficients (pairs)
+      std::vector<std::vector<std::vector<double>>> q( NL, std::vector<std::vector<double>>( NCOMB + 1 ) );
+      std::vector<std::vector<std::vector<double>>> cq( NL, std::vector<std::vector<double>>( NCOMB + 1 ) );
+      double point_scale[NL] = {};
+      for( int h = 1; h <= NCOMB; h++ )
+      {
+        std::vector<double> pq( NL * NEXTERNAL * 8 ), coup( NL * NCP * 4 ), pmp( NPM * 2 );
+        int flv[NL * NEXTERNAL], hel[NEXTERNAL];
+        for( int l = 0; l < NL; l++ )
+        {
+          q[l][h].resize( NLC * 4 );
+          int f[NEXTERNAL], hl[NEXTERNAL];
+          const auto m0 = std::chrono::steady_clock::now();
+          ml_harness_mp( &pl[l][0][0], h, rows[l] + 1, &pq[l * NEXTERNAL * 8], q[l][h].data(), &coup[l * NCP * 4], pmp.data(), f, hl );
+          tqp += std::chrono::duration<double>( std::chrono::steady_clock::now() - m0 ).count();
+          nqp++;
+          nonfinite_ml += nonfinite( q[l][h].data(), NLC * 4 );
+          ml_harness_mp_ans( qa.data() );
+          nonfinite_ml += nonfinite( qa.data(), 2 * NANS );
+          // qa[( split order * 3 + order ) * 2 + pair]
+          for( int i = 0; i <= NSQSO; i++ )
+            for( int o = 0; o < 3; o++ )
+            {
+              fptype& m = mlans[l * NANS + o * ( NSQSO + 1 ) + i];
+              m = m + dd( &qa[( i * 3 + o ) * 2] );
+            }
+          for( int i = 0; i < NEXTERNAL; i++ )
+          {
+            flv[l * NEXTERNAL + i] = f[i] - 1;
+            hel[i] = hl[i];
+            for( int c = 0; c < 4; c++ ) momenta[( i * 4 + c ) * NL + l] = dd( &pq[( l * NEXTERNAL + i ) * 8 + c * 2] );
+          }
+        }
+        for( int n = 0; n < Kernel::nparameters; n++ ) param[n] = dd( &pmp[n * 2] );
+        for( int n = 0; n < Kernel::ncouplings; n++ )
+        {
+#ifdef MADMATRIX_SIMD
+          fptype_sv re{}, im{};
+          for( int l = 0; l < NL; l++ )
+          {
+            re[l] = dd( &coup[( l * NCP + n ) * 4] );
+            im[l] = dd( &coup[( l * NCP + n ) * 4 + 2] );
+          }
+          ccoup[n] = cxmake( re, im );
+#else
+          ccoup[n] = cxmake( dd( &coup[n * 4] ), dd( &coup[n * 4 + 2] ) );
+#endif
+        }
+        ml_harness_coupdp( coupdp.data() );
+        for( int n = 0; n < Kernel::ncouplings; n++ )
+        {
+          if( qp_flavour )
+          {
+            ccoup[Kernel::ncouplings + n] = ccoup[n];
+            continue;
+          }
+#ifdef MADMATRIX_SIMD
+          fptype_sv re{}, im{};
+          for( int l = 0; l < NL; l++ )
+          {
+            re[l] = fptype( coupdp[n].real(), 0. );
+            im[l] = fptype( coupdp[n].imag(), 0. );
+          }
+          ccoup[Kernel::ncouplings + n] = cxmake( re, im );
+#else
+          ccoup[Kernel::ncouplings + n] = cxmake( fptype( coupdp[n].real(), 0. ), fptype( coupdp[n].imag(), 0. ) );
+#endif
+        }
+        for( auto& c: lc ) c = cxzero_sv();
+        const auto t0 = std::chrono::steady_clock::now();
+        Kernel::tree_amplitudes<PageMomenta, HostAccessWavefunctions, HostAccessAmplitudes>(
+          momenta.data(), hel, flv, rows, ccoup.data(), param.data(), W.data(), camp.data(), campl.data() );
+        const auto c0 = std::chrono::steady_clock::now();
+        Kernel::counterterm_sum( camp.data(), campl.data(), fptype( 1 ), cans.data() );
+        tct += std::chrono::duration<double>( std::chrono::steady_clock::now() - c0 ).count();
+        Kernel::loop_coefficients<HostAccessWavefunctions>( W.data(), camp.data(), rows, ccoup.data(), param.data(), lc.data() );
+        tkernel += std::chrono::duration<double>( std::chrono::steady_clock::now() - t0 ).count();
+        nkernel++;
+        for( int l = 0; l < NL; l++ )
+        {
+          // the C++ coefficients of the lane, as differences from MadLoop's (re, im) and MadLoop's size
+          cq[l][h].resize( NLC * 2 );
+          std::vector<fptype> parts( 2 * NLC );
+          for( int n = 0; n < NLC; n++ )
+          {
+            parts[2 * n] = lane_re( lc[n], l );
+            parts[2 * n + 1] = lane_im( lc[n], l );
+          }
+          nonfinite_cpp += nonfinite_dd( parts.data(), 2 * NLC );
+          for( int n = 0; n < NLC; n++ )
+          {
+            const double* qn = &q[l][h][n * 4];
+            const double dre = minus( lane_re( lc[n], l ), qn ), dim = minus( lane_im( lc[n], l ), qn + 2 );
+            cq[l][h][n * 2] = std::hypot( dre, dim );
+            cq[l][h][n * 2 + 1] = std::hypot( qn[0], qn[2] );
+            point_scale[l] = std::max( point_scale[l], cq[l][h][n * 2 + 1] * std::pow( energy, monomial_rank( n %% LOOPMAXCOEFS ) - 2 * Kernel::group_denominators[n / ( NSQSO * LOOPMAXCOEFS )] ) );
+          }
+        }
+      }
+      // the counterterm sums over helicities against MadLoop's, as the double check compares them:
+      // the largest difference against the largest sum
+      for( int l = 0; l < NL; l++ )
+      {
+        if( k * NL + l >= npoints ) continue;
+        std::vector<fptype> c( NANS );
+        double size = 0, diff = 0;
+        for( int n = 0; n < NANS; n++ )
+        {
+          c[n] = lane_f( cans[n], l );
+          const fptype& m = mlans[l * NANS + n];
+          size = std::max( size, std::abs( m.hi() ) );
+          diff = std::max( diff, std::abs( ( c[n] - m ).hi() ) );
+        }
+        nonfinite_cpp += nonfinite_dd( c.data(), NANS );
+        if( size > 0 )
+        {
+          ct_worst = std::max( ct_worst, diff / size );
+          ct_compared++;
+        }
+        if( std::getenv( "SHOW_WORST" ) && size > 0 && diff / size > 1e-28 )
+          std::printf( "point %%d row %%d: counterterm sums %%.3e of the largest\n", k * NL + l, rows[l], diff / size );
+      }
+      // the two criteria of the double check, against MadLoop's quadruple precision
+      for( int l = 0; l < NL; l++ )
+      {
+        if( k * NL + l >= npoints ) continue;
+        for( int h = 1; h <= NCOMB; h++ )
+          for( int s = 0; s < NSQSO; s++ )
+          {
+            double all = 0;
+            for( int g = 0; g < NGROUPS; g++ )
+              for( int c = 0; c < LOOPMAXCOEFS; c++ )
+                all = std::max( all, cq[l][h][( ( g * NSQSO + s ) * LOOPMAXCOEFS + c ) * 2 + 1] * std::pow( energy, monomial_rank( c ) - 2 * Kernel::group_denominators[g] ) );
+            const double reference = all >= SMALL * point_scale[l] ? all : point_scale[l];
+            for( int g = 0; g < NGROUPS; g++ )
+            {
+              double num = 0, den = 0;
+              for( int c = 0; c < LOOPMAXCOEFS; c++ )
+              {
+                const int n = ( g * NSQSO + s ) * LOOPMAXCOEFS + c;
+                const double scale = std::pow( energy, monomial_rank( c ) );
+                num = std::max( num, cq[l][h][n * 2] * scale );
+                den = std::max( den, cq[l][h][n * 2 + 1] * scale );
+              }
+              if( den == 0 && num == 0 )
+              {
+                zero_groups++;
+                continue;
+              }
+              const double to_amplitude = std::pow( energy, -2 * Kernel::group_denominators[g] );
+              double err;
+              if( den * to_amplitude >= SMALL * reference )
+                err = num / den;
+              else
+              {
+                vanishing++;
+                err = num * to_amplitude / reference;
+                worst_small = std::max( worst_small, err );
+              }
+              if( std::getenv( "SHOW_WORST" ) && err > 1e-27 )
+                std::printf( "point %%d row %%d h %%d group %%d: %%.3e\n", k * NL + l, rows[l], h, g + 1, err );
+              compared++;
+              worst = std::max( worst, err );
+              worst_group[g] = std::max( worst_group[g], err );
+            }
+          }
       }
     }
   }
-  }
   for( int g = 0; g < NGROUPS; g++ ) std::printf( "group %%3d: worst %%.3e\n", g + 1, worst_group[g] );
-  if( qp )
-    std::printf( "against quadruple precision (group norm, %%d groups): C++ worst %%.3e, mean log10 %%.2f, %%d above 1e-12; MadLoop double worst %%.3e, mean log10 %%.2f, %%d above 1e-12; worst C++/MadLoop ratio where either is above 1e-13: %%.2f\n",
-                 qp_n, qp_worst_cpp, qp_sum_log_c / std::max( qp_n, 1 ), qp_cpp_above, qp_worst_ml, qp_sum_log_f / std::max( qp_n, 1 ), qp_ml_above, qp_worst_ratio );
-  const bool tree_ok = tree_w <= 1e-13 && tree_w_small <= 1e-14 && tree_p <= 1e-14 && tree_amp <= 1e-13 && tree_ampl <= 1e-13 &&
-                       tree_amp_small <= 1e-14 && tree_ans <= 1e-12;
-  std::printf( "%%s tree part: wavefunctions %%.3e (small ones %%.3e of their largest), their momenta %%.3e, Born amplitudes %%.3e, counterterm amplitudes %%.3e (of vanishing helicities %%.3e of the point's largest), counterterm sums %%.3e\n",
-               tree_ok ? "PASSED" : "FAILED", tree_w, tree_w_small, tree_p, tree_amp, tree_ampl, tree_amp_small, tree_ans );
-  const bool ok = worst <= 1e-12 && worst_small <= 1e-14 && tree_ok;
-  std::printf( "%%s: %%d (point, helicity, group, order) compared: worst group norm %%.3e; %%d groups below %%.0e of the largest, worst difference %%.3e of the largest; %%d zero in both\n",
-               ok ? "PASSED" : "FAILED", compared, worst, vanishing, SMALL, worst_small, zero_groups );
+  std::printf( "time per point and helicity: the double-double kernel %%.3f us, of which the counterterm sum %%.3f us (%%d lanes per page), MadLoop's quadruple-precision rescue %%.3f us (its momenta made precise, the coefficients, the output split into pairs)\n",
+               1e6 * tkernel / std::max( nkernel * NL, 1 ), 1e6 * tct / std::max( nkernel * NL, 1 ), NL, 1e6 * tqp / std::max( nqp, 1 ) );
+  // the double criteria (1e-12, 1e-14) scaled by the ratio of the rounding units, 2^-53
+  const double unit = std::ldexp( 1., -53 );
+  const bool ct_ok = ct_worst <= 1e-12 * unit, finite_ok = nonfinite_cpp == 0 && nonfinite_ml == 0;
+  std::printf( "%%s counterterm sums over helicities against quadruple precision: %%d (point, row) compared, worst difference %%.3e of the largest sum (bound %%.1e)\n",
+               ct_ok ? "PASSED" : "FAILED", ct_compared, ct_worst, 1e-12 * unit );
+  std::printf( "%%s finite values: %%ld NaN or infinite numbers in the C++, %%ld in MadLoop\n", finite_ok ? "PASSED" : "FAILED",
+               nonfinite_cpp, nonfinite_ml );
+  const bool ok = worst <= 1e-12 * unit && worst_small <= 1e-14 * unit && compared > 0 && ct_ok && finite_ok;
+  std::printf( "%%s double-double against quadruple precision: %%d (point, helicity, group, order) compared: worst group norm %%.3e (bound %%.1e); %%d groups below %%.0e of the largest, worst difference %%.3e of the largest (bound %%.1e); %%d zero in both\n",
+               ok ? "PASSED" : "FAILED", compared, worst, 1e-12 * unit, vanishing, SMALL, worst_small, 1e-14 * unit, zero_groups );
   return ok ? 0 : 1;
 }
+#endif // DRIVER_DOUBLEDOUBLE
 """
+
+
+def exact_quotients(text):
+    """text with each quotient of two integer literals that a double does not
+    hold (93./17.) written as a quotient in fptype_amp: the MadMatrix ALOHA
+    writer writes the rational constants of a Lorentz structure as quotients of
+    double literals, which the compiler folds in double, so that under FPTYPE=dd
+    such a routine is exact to 1e-17 only (HEFT's R2 vertex VVS10_3_0). The
+    same value in double. Applied to the harness's copies of the tree and loop
+    routines: the generator's fix waits for the dd library (step 4)."""
+    def quotient(match):
+        n, m = int(match.group(1)), int(match.group(2))
+        if fractions.Fraction(n, m) == fractions.Fraction(n / m):
+            return match.group(0)
+        return '( fptype_amp( %d. ) / fptype_amp( %d. ) )' % (n, m)
+    return re.sub(r'(?<![\w.])(\d+)\./(\d+)\.(?![\w.])', quotient, text)
 
 
 def model_tag(model):
@@ -1092,14 +1981,41 @@ def generate(directory, output, pname, mg_root, madmatrix_output, model_name=Non
         shutil.rmtree(cdir)
     shutil.copytree(pjoin(madmatrix_output, 'src'), pjoin(cdir, 'src'))
     shutil.copytree(pjoin(madmatrix_output, 'backend'), pjoin(cdir, 'backend'))
+    # FPTYPE=dd: MadMatrix's vxxxxx takes sqrt( 1/2 ) in double (fpsqrt( 0.5 ) picks the double
+    # overload, aloha/template_files/madmatrix/helas.h and helas_fd.h), which would cap the dd check of
+    # every process with an external vector boson at 1e-17; the copy takes it in fptype (the same
+    # value in double). Its rational constants are written exactly too (exact_quotients).
+    tree_header = pjoin(cdir, 'src', 'HelAmps_%s.h' % model_tag(model))
+    helamps_text = open(tree_header).read()
+    patched = exact_quotients(helamps_text.replace('fpsqrt( 0.5 )', 'fpsqrt( fptype_amp( 0.5 ) )'))
+    if patched != helamps_text:
+        with open(tree_header, 'w') as stream:
+            stream.write(patched)
+    # the loop headers of this tree (the MadMatrix output may predate them)
+    for header in ('LoopPolynomial.h', 'LoopFlavour.h'):
+        shutil.copy(pjoin(mg_root, 'madgraph', 'iolibs', 'template_files', 'madmatrix', 'backend', 'common', header),
+                    pjoin(cdir, 'backend', 'common', header))
     with open(pjoin(cdir, 'src', 'LoopHelAmps_%s.h' % model_tag(model)), 'w') as stream:
-        stream.write(helamps)
+        stream.write(exact_quotients(helamps))
     # the tree routines of the Born and counterterm calls that the MadMatrix
     # output's header lacks (R2 vertices, say), written as MadMatrix writes them
     tree_text = write_missing_tree_routines(me, model, pjoin(cdir, 'src', 'HelAmps_%s.h' % model_tag(model)),
                                             writer.used_tree_routines())
     with open(pjoin(cdir, 'src', 'LoopTreeHelAmps_%s.h' % model_tag(model)), 'w') as stream:
-        stream.write(tree_text)
+        stream.write(exact_quotients(tree_text))
+    # MadLoop's quadruple-precision rescue reads every flavour coupling at its double value
+    # (MP_GET_FLV_COUPLING_VALUE and the MP_*M_* vertices promote the DOUBLE COMPLEX that
+    # FLV_COUPLING points to) and the other couplings at their MP__ values. The double-double
+    # check gives the kernel the same inputs: this copy reads its flavour table from a second
+    # block of couplings, COUP[ncouplings + n], which the double-double driver fills
+    ncouplings = len(writer.coupling_names)
+
+    def second_block(match):
+        shifted = re.sub(r'-?\d+', lambda m: m.group(0) if int(m.group(0)) < 0 else str(int(m.group(0)) + ncouplings),
+                         match.group(2))
+        return ('#ifdef HARNESS_QP_FLAVOUR_COUPLINGS\n#define HARNESS_FLAVOUR_TABLE 1\n%s%s\n#else\n%s\n#endif'
+                % (match.group(1), shifted, match.group(0)))
+    text = re.sub(r'^(  static constexpr int flv_coupling\[\d+\]\[\d+\] = )(.*;)$', second_block, text, flags=re.M)
     with open(pjoin(cdir, 'LoopNumerator.h'), 'w') as stream:
         stream.write('#include "LoopHelAmps_%s.h"\n#include "LoopTreeHelAmps_%s.h"\n\nnamespace madmatrix\n{\n'
                      % (model_tag(model), model_tag(model)))
@@ -1107,15 +2023,68 @@ def generate(directory, output, pname, mg_root, madmatrix_output, model_name=Non
         stream.write('}\n')
     values = dict(sizes)
     values['name'] = pname
+    # the components of each Born wavefunction that both sides compute
+    components = [4] * writer.nwavefuncs
+    for call in writer.tree_calls:
+        if call.kind in ('external', 'wavefunction'):
+            components[call.number - 1] = 1 if call.obj.get('spin') == 1 else 4
+    values['WCOMP'] = ', '.join(str(c) for c in components)
     with open(pjoin(cdir, 'driver.cc'), 'w') as stream:
         stream.write(DRIVER % values)
     write_fortran_harness(pdir, sizes, writer)
     return writer
 
 
-def build(directory, output, pname, cxxflags=('-O3', '-ffast-math')):
+# The finiteness test of the driver (harness_nonfinite, harness_isnan), in a file of its own that is
+# compiled without -ffast-math: the driver's -ffinite-math-only lets the compiler fold std::isnan and
+# std::isfinite away. It reads the exponent bits, which no floating-point option assumes anything about.
+FINITE_CHECK = r"""// Generated by tests/input_files/loop_numerator_harness.py
+#include <cstdint>
+#include <cstring>
+static std::uint64_t bits( const double x )
+{
+  std::uint64_t u;
+  std::memcpy( &u, &x, sizeof( u ) );
+  return u;
+}
+// the exponent all ones: an infinity (fraction zero) or NaN
+static bool special( const std::uint64_t u ) { return ( ( u >> 52 ) & 0x7ff ) == 0x7ff; }
+extern "C" long harness_nonfinite( const double* x, const long n )
+{
+  long bad = 0;
+  for( long i = 0; i < n; i++ )
+    if( special( bits( x[i] ) ) ) bad++;
+  return bad;
+}
+extern "C" int harness_isnan( const double x )
+{
+  const std::uint64_t u = bits( x );
+  return special( u ) && ( u & 0xfffffffffffffULL ) != 0;
+}
+"""
+
+
+# FPTYPE=dd as the virtual's dd library is to be built (dev/notes/nlo_madmatrix_virtual_phase3d.md, plan
+# change 12): CompleXDW's error-free transforms need strict arithmetic (no fast-math, no contraction), and
+# its operations are not forced inline, unlike madmatrix.mk's dd builds (-DXDW_FORCE_INLINE, which
+# --extra-cxxflags can add back): with it GCC 13 takes over an hour to compile one grouped e+e-jj
+# class, without it 30 s. At -O2, GCC's fastest SIMD dd build. clang's scalar dd build also goes
+# without the SLP vectorizer (build): with it, Apple clang 21 compiles the scalar dd kernel of grouped
+# g g > t t~ g in 1475 s instead of 63 s, for the same kernel speed (its SIMD dd build takes 49 s).
+DD_FLAGS = ['-fno-fast-math', '-ffp-contract=off', '-DMADMATRIX_FPTYPE_DOUBLE', '-DMADMATRIX_FPTYPE2_DOUBLE',
+            '-DMADMATRIX_DOUBLEDOUBLE']
+
+
+def build(directory, output, pname, cxxflags=('-O3', '-ffast-math'), backend='cpu', fptype='d', xdw='S,U,2',
+          extra=()):
     """Compile MadLoop (make check in the P directory), the Fortran entry
-    points and the C++ driver, and link them"""
+    points, the C++ driver and its finiteness test (FINITE_CHECK), and link
+    them. backend: 'cpu' (one event per
+    page) or 'simd' (neppV events per page, -march=native except on ARM);
+    fptype: 'd' or 'dd' (at -O2, DD_FLAGS, and without clang's SLP
+    vectorizer on the cpu backend; xdw: CompleXDW's add, normalisation and
+    division modes, madmatrix.mk's S,U,2 by default);
+    extra: more compiler flags, after the others"""
     pdir = pjoin(output, 'SubProcesses', pname)
     run(['make', 'check'], pdir)
     link = [line for line in run(['make', '-B', '-n', 'check'], pdir).splitlines() if '-o check ' in line][-1]
@@ -1124,17 +2093,33 @@ def build(directory, output, pname, cxxflags=('-O3', '-ffast-math')):
          '-c', 'ml_harness.f', '-o', 'ml_harness.o'], pdir)
     cdir = pjoin(directory, 'cpp')
     cxx = os.environ.get('CXX', 'c++')
-    includes = ['-I', cdir, '-I', pjoin(cdir, 'src'), '-I', pjoin(cdir, 'backend', 'cpu'), '-I',
+    includes = ['-I', cdir, '-I', pjoin(cdir, 'src'), '-I', pjoin(cdir, 'backend', backend), '-I',
                 pjoin(cdir, 'backend', 'common')]
+    arch = []
+    if backend == 'simd' and platform.machine() not in ('arm64', 'aarch64'):
+        arch = ['-march=native']
+    tag = backend + ('_dd' if fptype == 'dd' else '')
+    if fptype == 'dd':
+        add, norm, div = xdw.split(',')
+        cxxflags = ['-O2' if f == '-O3' else f for f in cxxflags if f != '-ffast-math'] + DD_FLAGS + [
+            '-DXDW_ADD_MODE=%s' % add, '-DXDW_NORM_MODE=%s' % norm, '-DXDW_DIV_MODE=%s' % div]
+        if backend == 'cpu' and 'clang' in run([cxx, '--version'], cdir):
+            cxxflags.append('-fno-slp-vectorize')
+    cxxflags = list(cxxflags) + list(extra)
+    obj = pjoin(cdir, 'driver_%s.o' % tag)
     start = time.time()
-    run([cxx, '-std=c++20'] + list(cxxflags) + includes + ['-c', pjoin(cdir, 'driver.cc'), '-o',
-                                                           pjoin(cdir, 'driver.o')], cdir)
-    print('C++ compile time (driver with the kernel, %s): %.1f s' % (' '.join(cxxflags), time.time() - start))
+    run([cxx, '-std=c++20'] + list(cxxflags) + arch + includes + ['-c', pjoin(cdir, 'driver.cc'), '-o', obj], cdir)
+    print('C++ compile time (driver with the kernel, %s backend, FPTYPE=%s, %s): %.1f s'
+          % (backend, fptype, ' '.join(list(cxxflags) + arch), time.time() - start))
+    with open(pjoin(cdir, 'finite_check.cc'), 'w') as stream:
+        stream.write(FINITE_CHECK)
+    finite_obj = pjoin(cdir, 'finite_check.o')
+    run([cxx, '-std=c++20', '-O2', '-fno-fast-math', '-c', pjoin(cdir, 'finite_check.cc'), '-o', finite_obj], cdir)
     # MadLoop's link line, with the driver in place of check_sa.o
     # (without MadLoop's -mmacosx-version-min=10.8, whose libSystem lacks the
     # stack probe that the kernel's frame needs)
     words = [w for w in link.split() if not w.startswith('-mmacosx-version-min')]
-    words = [pjoin(cdir, 'driver.o') if w == 'check_sa.o' else w for w in words]
+    words = [obj if w == 'check_sa.o' else w for w in words]
     # the hooked loop_matrix.f, compiled as make compiles loop_matrix.f
     compile_line = [line for line in run(['make', '-B', '-n', 'check'], pdir).splitlines()
                     if ' -c loop_matrix.f ' in line][-1].split()
@@ -1145,8 +2130,10 @@ def build(directory, output, pname, cxxflags=('-O3', '-ffast-math')):
         raise RuntimeError('loop_matrix.o is not in the link line once: %s' % link)
     words = ['loop_matrix_hook.o' if w == 'loop_matrix.o' else w for w in words]
     out = words.index('-o')
-    words[out + 1] = pjoin(directory, 'numerator_check')
+    exe = pjoin(directory, 'numerator_check' if tag == 'cpu' else 'numerator_check_%s' % tag)
+    words[out + 1] = exe
     words.insert(out, 'ml_harness.o')
+    words.insert(out, finite_obj)
     # the shared reduction libraries (COLLIER) are found where MadLoop links them
     words += ['-Wl,-rpath,%s' % w[2:] for w in words if w.startswith('-L') and os.path.isdir(w[2:])]
     words += ['-Wl,-rpath,%s' % pjoin(output, 'lib', 'collier_lib')]
@@ -1154,7 +2141,7 @@ def build(directory, output, pname, cxxflags=('-O3', '-ffast-math')):
     if stdlib not in words:
         words.append(stdlib)
     run(words, pdir)
-    return pjoin(directory, 'numerator_check')
+    return exe
 
 
 if __name__ == '__main__':
@@ -1169,14 +2156,39 @@ if __name__ == '__main__':
     parser.add_argument('--model', help='the UFO model, when the pickle needs its directory on the path')
     parser.add_argument('--points', type=int, default=20)
     parser.add_argument('--energy', type=float, default=1000.)
+    parser.add_argument('--backend', choices=('cpu', 'simd'), default='cpu',
+                        help='the MadMatrix backend of the C++: one event per page (cpu) or neppV (simd)')
+    parser.add_argument('--fptype', choices=('d', 'dd'), default='d',
+                        help='double, or double-double against MadLoop\'s quadruple-precision rescue')
+    parser.add_argument('--xdw', default='S,U,2', help='CompleXDW\'s add, normalisation and division modes (dd)')
+    parser.add_argument('--extra-cxxflags', default='', help='more C++ flags (-DMADMATRIX_PVW512, say)')
+    parser.add_argument('--skip-generate', action='store_true', help='build and run what is generated')
+    parser.add_argument('--time', type=int, default=0, metavar='N',
+                        help='time MadLoop and the C++ per point and helicity, N repetitions of one page')
     parser.add_argument('--finite', action='store_true',
                         help='compare MadLoop\'s finite part and poles from its own and from the C++ coefficients')
     options = parser.parse_args()
     sys.path.insert(0, options.mg_root)
-    generate(options.directory, options.output, options.pname, options.mg_root, options.madmatrix_output, options.model)
-    exe = build(options.directory, options.output, options.pname)
+    if not options.skip_generate:
+        generate(options.directory, options.output, options.pname, options.mg_root, options.madmatrix_output,
+                 options.model)
+    exe = build(options.directory, options.output, options.pname, backend=options.backend, fptype=options.fptype,
+                xdw=options.xdw, extra=options.extra_cxxflags.split())
     pdir = pjoin(options.output, 'SubProcesses', options.pname)
-    result = subprocess.run([exe, str(options.points), str(options.energy)] + (['finite'] if options.finite else []),
+    if options.fptype == 'dd':
+        # MadLoop's quadruple-precision flavour vertices (Source/DHELAS/MP_*M_*.f) hold their couplings
+        # in DOUBLE COMPLEX, and those that combine several (MP_FFV2_3_5M_0, say) add them in double
+        # before the quadruple-precision product: where the virtual calls one, its rescue, and so this
+        # reference, is rounded to double (dev/notes/nlo_madmatrix_virtual_phase3d.md, step 3)
+        called = set(re.findall(r'CALL (MP_\w+M_\d)\(', ''.join(open(f).read() for f in glob.glob(pjoin(pdir, 'mp_*.f')))))
+        combined = sorted(name for name in called
+                          if re.search(r'^ +DOUBLE COMPLEX COUP2\b',
+                                       open(pjoin(options.output, 'Source', 'DHELAS', name + '.f')).read(), re.M))
+        if combined:
+            print('note: MadLoop\'s rescue adds the flavour couplings of %s in double (DOUBLE COMPLEX COUP2): '
+                  'the quadruple-precision reference is rounded to double there' % ', '.join(combined))
+    mode = ['finite'] if options.finite else (['time', str(options.time)] if options.time else [])
+    result = subprocess.run([exe, str(options.points), str(options.energy)] + mode,
                             cwd=pdir, capture_output=True, text=True)
     print(result.stdout[-6000:], result.stderr[-3000:])
     sys.exit(result.returncode)

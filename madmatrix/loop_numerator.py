@@ -44,10 +44,13 @@ MadLoop has it (helas_call_writers.FortranUFOHelasCallWriterOptimized):
   - the row masks guard the same calls as MadLoop's, a loop wavefunction with
     its whole subtree (MadLoop guards its vertex; the update then reads stale
     coefficients that nothing uses, which the generator checks).
-The flavour indices are 0-based, -1 for none (MadLoop: 1-based, 0). One page
-shares one flavour row (the row argument and W[i].flv_index); the per-lane
-flavour follows with the SIMD backends (step 3 of the note's order of work).
-Majorana conjugation is not ported.
+The flavour indices are 0-based, -1 for none (MadLoop: 1-based, 0). Each
+lane of a page has its own flavour row (rows[lane]) and leg flavours
+(flavors[lane * nexternal + leg]); every lane has the same helicity
+(LoopFlavour.h): a row mask is evaluated once per call, a guarded call runs
+when it keeps a lane, and its results are zeroed on the others. The kernel
+does not check the rows and flavour indices, which index its tables: its
+caller does (the note's plan change 15). Majorana conjugation is not ported.
 """
 
 import collections
@@ -77,6 +80,30 @@ def overall_split_order_basis(matrix_element, amps_orders, split_orders):
     if set(hierarchy.keys()).union(set(split_orders)) == set(hierarchy.keys()):
         basis.sort(key=lambda so: sum(hierarchy[split_orders[i]] * power for i, power in enumerate(so)))
     return basis
+
+
+def exact_constant(value):
+    """A rational constant of the numerator (a Fraction) in C++, exact in every
+    precision: fptype( x ) where it is a double x, else loop::constant( hi, lo )
+    with hi the double nearest to it and lo the double nearest to the remainder
+    (FPTYPE=dd takes both, double takes hi: no arithmetic at run time)"""
+    hi = float(value)
+    lo = float(value - fractions.Fraction(hi))
+    if lo == 0:
+        return 'fptype( %r )' % hi
+    return 'loop::constant( %r, %r )' % (hi, lo)
+
+
+def colour_term(factor, imaginary, born):
+    """factor (a Fraction, times i where imaginary) times conj( AMP[born - 1] ),
+    the constant written exactly (MadLoop's quadruple-precision colour sums take
+    CF_N / CF_D exactly too)"""
+    amp = 'cxconj( AMP[%d] )' % (born - 1)
+    if imaginary:
+        return 'cxmake( fptype( 0 ), %s ) * %s' % (exact_constant(factor), amp)
+    if factor == 1:
+        return amp
+    return '%s * %s' % (amp, exact_constant(factor))
 
 
 def loop_color_factors(matrix_element):
@@ -115,20 +142,10 @@ def loop_leg(tags):
     return next((int(tag[1:]) for tag in tags if tag.startswith('L') and tag[1:].isdigit()), None)
 
 
-def mask_condition(mask, nrows, row='row'):
-    """The C++ test of the 0-based row against a row mask (bit r for row r),
-    as MadLoop's direct guard"""
-    conditions = []
-    for word in range((nrows + 63) // 64):
-        bits = (mask >> (64 * word)) & ((1 << 64) - 1)
-        if not bits:
-            continue
-        if nrows <= 64:
-            conditions.append('( ( 0x%xULL >> %s ) & 1 )' % (bits, row))
-        else:
-            conditions.append('( %s >= %d && %s < %d && ( ( 0x%xULL >> ( %s - %d ) ) & 1 ) )'
-                              % (row, 64 * word, row, 64 * (word + 1), bits, row, 64 * word))
-    return ' || '.join(conditions) if conditions else 'false'
+def mask_words(mask, nrows):
+    """A row mask (bit r for row r, as MadLoop's direct guard) as the C++
+    literals of its 64-bit words (LoopFlavour.h's rows_keep)"""
+    return ['0x%xULL' % ((mask >> (64 * word)) & ((1 << 64) - 1)) for word in range((nrows + 63) // 64)]
 
 
 def mask_contains(outer, inner):
@@ -397,6 +414,10 @@ class LoopNumeratorWriter(object):
         for closing, lamp in zip(self.closings, lamps):
             closing['seed'] = self.closing_seed(lamp)
         self.check_masks()
+        # the distinct row masks: the kernels turn each into the lanes it keeps once per call
+        self.masks = misc.make_unique([m for m in [c.mask for c in self.tree_calls] +
+                                       [self.nodes[n].mask for n in sorted(self.nodes)] +
+                                       [c['mask'] for c in self.closings] if m is not None])
         if self.complex_mass:
             # the complex mass of each massive loop line, as its real and
             # imaginary parts (Fortran expressions of MadLoop's CMASS_<mass>)
@@ -451,7 +472,7 @@ class LoopNumeratorWriter(object):
         if wf.get('spin') != 2:
             return None
         if not wf.get('is_loop'):
-            return 'W[%d].flv_index' % (wf.get('number') - 1)
+            return 'loop::flv_of( W[%d] )' % (wf.get('number') - 1)
         if not wf.get('mothers'):
             return None
         mother = loop_flavor_mother(wf)
@@ -500,7 +521,7 @@ class LoopNumeratorWriter(object):
                     unused, unused, source, cut = self.node_flavours(self.nodes[source_wf.get('number')])
                 leg = node.loop_leg
             else:
-                source = 'W[%d].flv_index' % (source_wf.get('number') - 1)
+                source = 'loop::flv_of( W[%d] )' % (source_wf.get('number') - 1)
                 if node.outgoing in (1, 2):
                     leg = 3 - node.outgoing
                 else:
@@ -519,7 +540,7 @@ class LoopNumeratorWriter(object):
         elif node.spin == 2 and source is not None:
             output = source
         else:
-            output = '-1'
+            output = 'loop::flv_splat( -1 )'
         memo[node.number] = (k1, k2, output, cut)
         return memo[node.number]
 
@@ -537,8 +558,9 @@ class LoopNumeratorWriter(object):
             if indices and leg in (1, 2):
                 flavour = k1 if leg == 1 else k2
                 if flavour is not None:
-                    conditions.extend('%s != %d' % (flavour, index) for index in indices)
-        return ' && '.join(misc.make_unique(conditions))
+                    conditions.extend('( %s != %d )' % (flavour, index) for index in indices)
+        # a mask of the lanes (flv_sv comparisons), an int on the scalar backend
+        return ' & '.join(misc.make_unique(conditions))
 
     def node_reads_cut(self, node):
         """Whether the values of a loop vertex depend on the cut's flavour"""
@@ -574,12 +596,37 @@ class LoopNumeratorWriter(object):
                                                  % (closing['color_id'], mother))
                 number = node.mother
 
+    def mask_any(self, mask):
+        """whether the mask keeps a lane of the page"""
+        return 'row_any[%d]' % self.masks.index(mask)
+
+    def mask_keep(self, mask):
+        """the lanes of the page that the mask keeps"""
+        return 'row_keep[%d]' % self.masks.index(mask)
+
     def guard(self, mask, lines, indent):
-        """lines, run on the rows of mask only"""
+        """lines, run when a lane's row is in mask"""
         if mask is None:
             return [indent + line for line in lines]
-        return ([indent + 'if( %s )' % mask_condition(mask, self.n_mask), indent + '{'] +
+        return ([indent + 'if( %s )' % self.mask_any(mask), indent + '{'] +
                 [indent + '  ' + line for line in lines] + [indent + '}'])
+
+    def mask_preamble(self, masks, indent):
+        """the lanes that each row mask keeps, at the start of a kernel"""
+        if not masks:
+            return []
+        lines = ['// the lanes that each row mask keeps (LoopFlavour.h)',
+                 '[[maybe_unused]] bool_sv row_keep[nmasks];',
+                 '[[maybe_unused]] bool row_any[nmasks];',
+                 '{',
+                 '  const loop::flv_sv R = loop::flv_load( rows );',
+                 '  for( int m = 0; m < nmasks; m++ )',
+                 '  {',
+                 '    row_keep[m] = loop::rows_keep( R, row_masks[m] );',
+                 '    row_any[m] = loop::any_lane( row_keep[m] );',
+                 '  }',
+                 '}']
+        return [indent + line for line in lines]
 
     def used_routines(self):
         return sorted(set(n.routine for n in self.nodes.values()))
@@ -611,7 +658,9 @@ class LoopNumeratorWriter(object):
                 args += [self.parameter(call.mass), 'hel_sv[%d]' % (call.leg - 1)]
             args += ['%+d' % call.nsf, 'flavors[%d]' % (call.leg - 1), 'W[%d]' % (call.number - 1),
                      '%d' % (call.leg - 1)]
-            return self.guard(call.mask, ['%s<M_ACCESS, W_ACCESS>( %s );' % (call.routine, ', '.join(args))], '')
+            return self.guard(call.mask, ['%s<M_ACCESS, W_ACCESS>( %s );' % (call.routine, ', '.join(args)),
+                                          'loop::flv_external( W[%d], flavors, %d, nexternal );'
+                                          % (call.number - 1, call.leg - 1)], '')
         args = ['W[%d]' % (m - 1) for m in call.mothers] + self.coupling_arguments(call.couplings)
         if call.kind == 'wavefunction':
             args += [self.parameter(call.mass), self.parameter(call.width), 'W[%d]' % (call.number - 1)]
@@ -629,6 +678,9 @@ class LoopNumeratorWriter(object):
                       'fptype( %d ) * COUP[%d]' % (n, self.coupling_names.index(name)))
                      for name, n in call.uv_factor]
             lines.append('%s = %s * ( %s );' % (target, target, ' + '.join(terms)))
+        if call.mask is not None:
+            # zero on the lanes whose row skips it, as MadLoop leaves it
+            lines.append('%s = loop::flv_select( %s, %s );' % (target, self.mask_keep(call.mask), target))
         return self.guard(call.mask, lines, '')
 
     def counterterm_sum_lines(self, indent):
@@ -645,11 +697,7 @@ class LoopNumeratorWriter(object):
                     per_so[self.born_so[born]].append((born, factor, imaginary))
             for so, terms in sorted(per_so.items()):
                 target = self.sqso_index(so, self.loop_so[number])
-                expr = []
-                for born, factor, imaginary in terms:
-                    value = '%r' % float(factor)
-                    cf = 'cxmake( 0., %s )' % value if imaginary else 'cxmake( %s, 0. )' % value
-                    expr.append('%s * conj( AMP[%d] )' % (cf, born - 1))
+                expr = [colour_term(factor, imaginary, born) for born, factor, imaginary in terms]
                 lines.append('{')
                 lines.append('  const cxtype_sv cst = %s; // counterterm amplitude %d' % (' + '.join(expr), number))
                 lines.append('  for( int k = 0; k < 3; k++ )')
@@ -676,15 +724,15 @@ class LoopNumeratorWriter(object):
         lines = []
         for so, terms in sorted(per_so.items()):
             target = self.sqso_index(so, self.loop_so[closing['color_id']])
-            expr = []
-            for born, factor, imaginary in terms:
-                value = '%r' % float(factor)
-                cf = 'cxmake( 0., %s )' % value if imaginary else 'cxmake( %s, 0. )' % value
-                expr.append('%s * conj( AMP[%d] )' % (cf, born - 1))
+            # the loop's multiplier over its symmetry factor, folded into each colour factor
+            weight = fractions.Fraction(closing['multiplier'], closing['symfact'])
+            value = ' + '.join(colour_term(factor * weight, imaginary, born) for born, factor, imaginary in terms)
+            if closing['mask'] is not None:
+                # nothing on the lanes whose row skips the loop
+                value = 'loop::flv_select( %s, %s )' % (self.mask_keep(closing['mask']), value)
             lines.append('{')
-            lines.append('  const cxtype_sv cst = ( %s ) * fptype( %d ) / fptype( %d ); // loop amplitude %d, group %d'
-                         % (' + '.join(expr), closing['multiplier'], closing['symfact'], closing['color_id'],
-                            closing['group']))
+            lines.append('  const cxtype_sv cst = %s; // loop amplitude %d, group %d'
+                         % (value, closing['color_id'], closing['group']))
             lines.append('  loop::add_coefs<%d>( LOOPCOEFS + %d, %s, cst );'
                          % (NW, ((closing['group'] - 1) * len(self.sqso) + target - 1) * self.loop_max_coefs, T))
             lines.append('}')
@@ -701,7 +749,7 @@ class LoopNumeratorWriter(object):
             else:
                 value = 'COUP[%d]' % self.coupling_names.index(name)
             if condition:
-                value = '( ( %s ) ? %s : cxzero_sv() )' % (condition, value)
+                value = 'loop::flv_select( %s, %s )' % (condition, value)
             args.append(('-' if sign else '') + value)
         if self.complex_mass:
             if node.mass.upper() == 'ZERO':
@@ -731,7 +779,7 @@ class LoopNumeratorWriter(object):
                                          % number)
             lines = []
             for value in seeds:
-                lines += [indent + '{', indent + '  const int LF0 = %s; // the flavour of the cut' % value]
+                lines += [indent + '{', indent + '  const loop::flv_sv LF0 = %s; // the flavour of the cut' % value]
                 lines += self.node_lines(number, indent + '  ', value)
                 lines.append(indent + '}')
             return lines
@@ -772,7 +820,7 @@ class LoopNumeratorWriter(object):
         lines.append('}')
         if node.mask is not None:
             # MadLoop guards the vertex; the rest of the block reads it only
-            lines = ['if( %s )' % mask_condition(node.mask, self.n_mask)] + lines
+            lines = ['if( %s )' % self.mask_any(node.mask)] + lines
         return [indent + line for line in lines]
 
     def write(self):
@@ -800,6 +848,13 @@ class LoopNumeratorWriter(object):
                       ', '.join('"%s"' % n for n in self.parameter_names) or 'nullptr'))
         out.append('  // the flavour rows the masks below test (0: no masks)')
         out.append('  static constexpr int nrows = %d;' % self.n_mask)
+        if self.masks:
+            words = (self.n_mask + 63) // 64
+            out.append('  // the row masks of the guarded calls and loops: bit r %% 64 of word r / 64 for row r')
+            out.append('  static constexpr int nmasks = %d, nmaskwords = %d;' % (len(self.masks), words))
+            out.append('  static constexpr unsigned long long row_masks[%d][%d] = { %s };'
+                       % (len(self.masks), words,
+                          ', '.join('{ %s }' % ', '.join(mask_words(m, self.n_mask)) for m in self.masks)))
         tables = self.flavour_tables()
         if tables:
             def table(index):
@@ -813,34 +868,37 @@ class LoopNumeratorWriter(object):
             out.append('  static constexpr int flv_partner1[%d][%d] = %s;' % (len(tables), self.nmaxflavor, table(0)))
             out.append('  static constexpr int flv_partner2[%d][%d] = %s;' % (len(tables), self.nmaxflavor, table(1)))
             out.append('  static constexpr int flv_coupling[%d][%d] = %s;' % (len(tables), self.nmaxflavor, table(2)))
-            out.append('  static inline int partner1( const int i, const int k )')
+            out.append('  // lane by lane (LoopFlavour.h)')
+            out.append('  static inline loop::flv_sv partner1( const int i, const loop::flv_sv& k )')
             out.append('  {')
-            out.append('    return k < 0 || k >= nmaxflavor ? -1 : flv_partner1[i][k];')
+            out.append('    return loop::flv_lookup( flv_partner1[i], k );')
             out.append('  }')
-            out.append('  static inline int partner2( const int i, const int k )')
+            out.append('  static inline loop::flv_sv partner2( const int i, const loop::flv_sv& k )')
             out.append('  {')
-            out.append('    return k < 0 || k >= nmaxflavor ? -1 : flv_partner2[i][k];')
+            out.append('    return loop::flv_lookup( flv_partner2[i], k );')
             out.append('  }')
             out.append('  // the coupling of the flavours k1, k2 of the first and second fermion: 0 unless partners')
-            out.append('  static inline cxtype_sv flv_value( const cxtype_sv* COUP, const int i, const int k1, const int k2 )')
+            out.append('  static inline cxtype_sv flv_value( const cxtype_sv* COUP, const int i, const loop::flv_sv& k1,')
+            out.append('                                     const loop::flv_sv& k2 )')
             out.append('  {')
-            out.append('    if( k1 < 0 || k1 >= nmaxflavor || k2 < 0 || flv_partner1[i][k1] != k2 || flv_coupling[i][k1] < 0 )')
-            out.append('      return cxzero_sv();')
-            out.append('    return COUP[flv_coupling[i][k1]];')
+            out.append('    return loop::flv_coupling( COUP, flv_partner1[i], flv_coupling[i], k1, k2 );')
             out.append('  }')
         out.append('')
         out.append('  // The Born wavefunctions W[n-1] (MadLoop\'s W(n)), the Born amplitudes AMP and the counterterm')
-        out.append('  // amplitudes AMPL[3 * (n - 1) + order in epsilon] (MadLoop\'s AMPL(order + 1, n)) of one helicity')
-        out.append('  // and one flavour row, the same in every lane: hel[i] the helicity of leg i, flavors[i] its')
-        out.append('  // 0-based flavour index, row the 0-based flavour row of the masks. W holds nwavefuncs objects')
-        out.append('  // with their storage (a wavefunction that the row skips keeps its value); AMP and AMPL, with')
-        out.append('  // nbornamps and 3 * nctamps amplitudes, are zeroed here.')
+        out.append('  // amplitudes AMPL[3 * (n - 1) + order in epsilon] (MadLoop\'s AMPL(order + 1, n)) of one helicity,')
+        out.append('  // the same in every lane, and the flavour row of each lane: hel[i] the helicity of leg i,')
+        out.append('  // flavors[l * nexternal + i] the 0-based flavour index of leg i in lane l, rows[l] the 0-based')
+        out.append('  // flavour row of lane l, which the masks test (neither is checked: the caller keeps them in')
+        out.append('  // range). W holds nwavefuncs objects with their storage (a')
+        out.append('  // wavefunction that no lane\'s row needs keeps its value); AMP and AMPL, with nbornamps and')
+        out.append('  // 3 * nctamps amplitudes, are zeroed here.')
         out.append('  template<class M_ACCESS, class W_ACCESS, class A_ACCESS>')
         out.append('  static void tree_amplitudes( const fptype_momenta* momenta, const int* hel, const int* flavors,')
-        out.append('                               [[maybe_unused]] const int row, [[maybe_unused]] const cxtype_sv* COUP,')
+        out.append('                               [[maybe_unused]] const int* rows, [[maybe_unused]] const cxtype_sv* COUP,')
         out.append('                               [[maybe_unused]] const fptype* PARAM, ALOHAOBJ* W, cxtype_sv* AMP,')
         out.append('                               cxtype_sv* AMPL )')
         out.append('  {')
+        out += self.mask_preamble([c.mask for c in self.tree_calls if c.mask is not None], '    ')
         out.append('    using C_ACCESS = loop::CouplingAccess;')
         out.append('    [[maybe_unused]] const auto C = [COUP]( int i ) { return reinterpret_cast<const fptype*>( COUP + i ); };')
         out.append('    const auto A = []( cxtype_sv& a ) { return reinterpret_cast<fptype_amp*>( &a ); };')
@@ -872,13 +930,15 @@ class LoopNumeratorWriter(object):
         out.append('')
         out.append('  // LOOPCOEFS[group][squared order][coefficient] += the coefficients of one helicity and row')
         out.append('  // W: the Born wavefunctions (W[n-1] is MadLoop\'s W(n), with their flavours), AMP: the Born')
-        out.append('  // amplitudes, row: the 0-based flavour row, COUP: the couplings of coupling_names, PARAM: the')
-        out.append('  // masses and widths of parameter_names')
+        out.append('  // amplitudes, rows[l]: the 0-based flavour row of lane l, COUP: the couplings of coupling_names,')
+        out.append('  // PARAM: the masses and widths of parameter_names')
         out.append('  template<class W_ACCESS>')
-        out.append('  static void loop_coefficients( const ALOHAOBJ* W, const cxtype_sv* AMP, [[maybe_unused]] const int row,')
+        out.append('  static void loop_coefficients( const ALOHAOBJ* W, const cxtype_sv* AMP, [[maybe_unused]] const int* rows,')
         out.append('                                 const cxtype_sv* COUP, [[maybe_unused]] const fptype* PARAM,')
         out.append('                                 cxtype_sv* LOOPCOEFS )')
         out.append('  {')
+        out += self.mask_preamble([n.mask for n in self.nodes.values() if n.mask is not None] +
+                                  [c['mask'] for c in self.closings if c['mask'] is not None], '    ')
         out.append('    const fptype_sv PL0[4] = { fptype_sv{}, fptype_sv{}, fptype_sv{}, fptype_sv{} };')
         for root in self.roots:
             out += self.node_lines(root, '    ')

@@ -284,6 +284,7 @@ LOOP_HELAMPS_HEADER = """// The C++ loop-vertex routines of model %(model)s and 
 #define LoopHelAmps_%(model)s_H 1
 
 #include "HelAmps_%(model)s.h"
+#include "LoopFlavour.h"
 #include "LoopPolynomial.h"
 
 #include <type_traits>

@@ -207,6 +207,23 @@ namespace madmatrix
     }
 
     //--------------------------------------------------------------------------
+    // Constants
+
+    // A rational constant of the numerator (a colour factor), which the
+    // generator writes as the double nearest to it (hi) and the double nearest
+    // to the remainder (lo): exact in every precision with no arithmetic at run
+    // time (FPTYPE=dd takes both parts, double takes hi)
+    __host__ __device__ inline fptype
+    constant( const double hi, [[maybe_unused]] const double lo )
+    {
+#ifdef MADMATRIX_DOUBLEDOUBLE
+      return fptype( hi, lo );
+#else
+      return fptype( hi );
+#endif
+    }
+
+    //--------------------------------------------------------------------------
     // Operations on loop polynomials
 
     // C[l] += factor * T[l] for the N coefficients of T (MERGE_WL, once the

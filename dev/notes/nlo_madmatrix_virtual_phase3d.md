@@ -1,6 +1,6 @@
-# Phase 3d: the MadLoop virtual numerator in MadMatrix (step 0, design, steps 1 and 2)
+# Phase 3d: the MadLoop virtual numerator in MadMatrix (step 0, design, steps 1 to 3)
 
-Dec 22, 2026 · branch `claude/nlo-phase3d-virtual-numerator-7120fd`, based on `c15f9b2768`
+Dec 22–23, 2026 · branch `claude/nlo-phase3d-virtual-numerator-7120fd`, based on `c15f9b2768`
 (`claude/nlo-flavour-madmatrix-reactivation-5757c9`). Plan section: "Phase 3d: virtual numerator in
 MadMatrix" of `dev/plans/nlo_flavour_grouping_madmatrix_reactivation.md`.
 
@@ -17,14 +17,22 @@ they are not ported with the driver in step 4.
 Decided by the user on 2026-12-22, before step 2: the C++ numerator computes one helicity per call, the
 same in every SIMD lane, as MadLoop does.
 
-Status on 2026-12-22: steps 1 and 2 are done ("Steps 1 and 2: results"). The C++ numerator matches MadLoop
-for t t~ j and e⁺e⁻jj, grouped and ungrouped, for grouped e⁺e⁻j and W⁺j with every flavour row, and for a
-polarised W. It matches the
-coefficients per loop group to MadLoop's own double-precision accuracy, and the finite part and poles per
-point to 1e-9 or MadLoop's own accuracy estimate where larger. At the default threshold no point went to
-the rescue. With the threshold lowered to 1e-13, three points of 100 changed their verdict, each within
-10 % of the threshold. EW and mixed loops, the complex-mass scheme and HEFT (rank N + 1) pass too. Step
-3 (SIMD and the dd numerator) is next.
+Status on 2026-12-23: steps 1 to 3 are done ("Steps 1 and 2: results", "Step 3: results"), with the
+changes that the parent's review of step 3 asked for ("The parent's review of step 3"). The C++
+numerator matches MadLoop for t t~ j and e⁺e⁻jj, grouped and ungrouped, for grouped e⁺e⁻j and W⁺j with
+every flavour row, and for a polarised W. It matches the coefficients per loop group to MadLoop's own
+double-precision accuracy, and the finite part and poles per point to 1e-9 or MadLoop's own accuracy
+estimate where larger. At the default threshold no point went to the rescue. With the threshold lowered
+to 1e-13, three points of 100 changed their verdict, each within 10 % of the threshold. EW and mixed
+loops, the complex-mass scheme and HEFT (rank N + 1) pass too. The SIMD backends, with a flavour row per
+lane, give the same results, and the harness fails on any NaN or infinity among the numbers it compares.
+Built in double-double, the numerator matches MadLoop's quadruple-precision coefficients to 1e-28 of each
+group, and its counterterm sums to 3.4e-30 of the largest. In grouped virtuals this needs two roundings
+of MadLoop's rescue to be reproduced or removed. In HEFT it needs the rational constants of an R2 vertex,
+which the ALOHA writer rounds to double, written exactly (plan change 16). On manneback the SIMD
+numerator is 9 to 13 times faster than MadLoop's in double, and the dd one 11 to 18 times faster than
+MadLoop's quadruple precision, once built without CompleXDW's forced inlining (with it, GCC takes over an
+hour per kernel). Step 4 (the C++ driver) waits for Phase 3c.
 
 ## Summary: findings and the decisions asked
 
@@ -1248,7 +1256,7 @@ The UMAMI keys, the bridge, the prefetch and the FO and MC@NLO integration wait 
 
 ## Steps 1 and 2: results (2026-12-22)
 
-The code, not committed yet:
+The code (commit `bb268f5607`):
 
 - `madmatrix/loop_aloha.py`: the C++ loop vertices, written by the `SplitCoefficient` branch of
   `aloha/aloha_writers.py`, which now also takes the C++ loop writer;
@@ -1436,8 +1444,337 @@ Three details of the runs:
   The Fortran that the header replaces for g g > t t~ g takes 6.0 s at `-O` with gfortran on the same
   machine: `coef_construction_1.f`, `helas_calls_ampb_1.f` and `helas_calls_uvct_1.f` 2.2 s, and
   `polynomial.f` 3.8 s. The quadruple-precision files take another 2.1 s. So the C++ compile is about 9
-  times longer, and each SIMD backend and the dd build compile it again. Step 3 measures those builds;
-  splitting the header into several translation units, by loop group, is the likely remedy.
+  times longer, and each SIMD backend and the dd build compile it again. Step 3 measures those builds
+  ("Timing on manneback"); splitting the header into several translation units, by loop group, is the
+  likely remedy.
+
+## Step 3: results (2026-12-22)
+
+The code, on top of `bb268f5607` (steps 1 and 2), committed after the parent's review of 2026-12-23:
+
+- `madmatrix/loop_numerator.py`: flavour rows per lane, and colour constants written exactly;
+- `madgraph/iolibs/template_files/madmatrix/backend/common/LoopFlavour.h` (new): the flavour helpers
+  per lane;
+- `madgraph/iolibs/template_files/madmatrix/backend/common/LoopPolynomial.h`: `loop::constant( hi, lo )`,
+  a constant with its low word under `FPTYPE=dd`;
+- `tests/input_files/loop_numerator_harness.py`: the SIMD and dd drivers (`--backend simd`,
+  `--fptype dd`, `--xdw`), a timing mode (`--time N`), and the settings that make MadLoop's quadruple
+  precision a reference (below). It builds dd at `-O2` without CompleXDW's forced inlining ("Timing on
+  manneback"); the accuracy figures below came from forced builds, which give the same values. It fails
+  on a NaN or an infinity among the numbers it compares, in dd mode also compares the counterterm sums,
+  and writes the rational constants of its copies of the HELAS routines exactly ("The parent's review of
+  step 3", below).
+
+### SIMD backends and flavour rows per lane
+
+The kernel computes one helicity per call, the same in every lane, as decided. Each lane has its own
+flavour row:
+
+- **Interface.** `flavors[l * nexternal + i]` is the flavour of leg i in lane l, and `rows[l]` the row
+  of lane l. A scalar page and a GPU thread hold one event, so these hold one row there.
+- **Flavours.** A flavour index is a `loop::flv_sv`: a vector of neppV ints on the SIMD backend, an int
+  otherwise. The generated code reads the flavour of a Born wavefunction per lane (`flv_of`), looks up
+  the partner tables per lane (`flv_lookup`), and builds each lane's coupling (`flv_coupling`: zero
+  unless the two flavours are partners). The loop flavour of a per-seed block (`LF0`) is per lane too.
+- **Row masks.** Once per call, each mask gives the lanes it keeps (`rows_keep`). A guarded call or loop
+  runs when it keeps any lane (`any_lane`), and its amplitudes and its contributions to the coefficients
+  are zeroed on the other lanes (`flv_select`), where MadLoop leaves them at zero. A wavefunction that it
+  computes on the other lanes is read only by guarded calls, whose results are zeroed there too. A page
+  of mixed rows therefore does the work of all its rows.
+
+On the Mac (NEON, 2 lanes, `-O3 -ffast-math`), the 29 virtuals of steps 1 and 2 pass on the SIMD
+backend. Each was run twice: with one row per page, and with the rows cycled over the lanes
+(`MIXED_ROWS=1`). Both runs give the same worst values in every virtual.
+
+- **Coefficients.** The worst group norms are those of the scalar backend, to rounding: 6e-16 to
+  2.4e-13, and 6.8e-13 for g g > t t~ g (6.0e-13 scalar).
+- **Finite part and poles.** 9 of the 29 virtuals were checked, with 20 to 100 points each: u u~ > t t~,
+  g g > t t~ g (ungrouped and grouped), u u~ > e⁺e⁻ g g, grouped W⁺j, grouped e⁺e⁻j, two grouped e⁺e⁻jj
+  classes, and the EW loops. All pass, with mixed rows too, and no point went to the rescue.
+
+### The dd numerator against MadLoop's quadruple precision
+
+In dd mode (`--fptype dd`), MadLoop and the C++ work on the same quadruple-precision inputs:
+
+- MadLoop's `SET_MP_PS` makes the momenta precise in quadruple precision
+  (`MP_IMPROVE_PS_POINT_PRECISION`), and `MP_COMPUTE_LOOP_COEFS` computes the coefficients from them.
+- The C++ kernel, built with `FPTYPE=dd`, gets the same momenta and MadLoop's `MP__` couplings and
+  parameters, each split into a pair of doubles.
+- The bounds are those of double precision scaled by 2⁻⁵³: 1.1e-28 for the group norm, and 1.1e-30 of
+  the largest group for the small groups. That is tighter than the 1e-27 that "Validation" proposed.
+
+Making MadLoop's quadruple precision a reference took one fix in the C++ and two settings in the harness:
+
+- **Colour constants (C++).** The colour factors of the counterterm sums and of the closings were double
+  literals: a factor such as 1/3 was rounded to double, and the dd kernel agreed with quadruple precision
+  to 5.6e-17 only. The generator now writes each factor as an exact fraction: two words under dd
+  (`loop::constant( hi, lo )`), the same double as before otherwise. u u~ > t t~ then agrees to 9e-32.
+- **The library of the rescue (harness).**
+  - `MP_COMPUTE_LOOP_COEFS` computes in quadruple precision only when the current reduction library
+    takes a quadruple-precision integrand: CutTools, Ninja, NinjaRS or TIRust, each with its
+    `UseQPIntegrandFor*` option. Otherwise it computes the coefficients in double precision and copies
+    them.
+  - Before the rescue, `loop_matrix.f` selects the first library that has quadruple-precision tools
+    (`I_LIB = INDEX_QP_TOOLS(1)`).
+  - The harness called it with the first library of the card instead. In outputs that contain a
+    loop-induced virtual (grouped e⁺e⁻j and e⁺e⁻jj, "Steps 1 and 2"), that library is COLLIER, so the
+    "quadruple-precision" coefficients were double ones: dd differed by 6.5e-14.
+  - The harness now selects the library as the rescue does. It stops if no library computes the
+    integrand in quadruple precision.
+- **Flavour couplings at their double values (harness, after MadLoop).**
+  - `MP_GET_FLV_COUPLING_VALUE` (`aloha_functions.f:64`) returns
+    `CMPLX(MCOUP%VAL(K1)%P,KIND=16)`. Its pointer `P` points to the double-precision coupling `GC_x`
+    (`FLV_COUPLING`, `Source/MODEL/flavor_couplings.f`).
+  - So MadLoop's rescue reads every flavour coupling at its double value, and every other coupling at
+    its quadruple-precision `MP__` value.
+  - The harness gives the dd kernel the same values: a second coupling table for the flavour couplings,
+    filled with MadLoop's double values (`HARNESS_QP_FLAVOUR_COUPLINGS`).
+    `DD_FLAVOUR_COUPLINGS=quadruple` gives the `MP__` values instead.
+  - Grouped W⁺j: 4.4e-16 with the `MP__` values, 4.5e-30 with MadLoop's.
+
+A second rounding in MadLoop remains, which the harness reports instead of reproducing:
+
+- **Couplings added in double precision.**
+  - The quadruple-precision flavour vertices `Source/DHELAS/MP_*M_*.f` declare their couplings
+    `DOUBLE COMPLEX COUP1, COUP2, …`. A vertex that combines several couplings adds them in double
+    precision before the quadruple-precision product, as in `MP_FFV2_3_5M_0`:
+    `(-CI*(COUP2+COUP1+COUP3))`.
+  - In grouped e⁺e⁻j, only the two Born amplitudes through such a vertex differ (6.6e-17); the
+    wavefunctions agree to 1e-31.
+  - A scratch copy of the output had its 24 `MP_*M_*.f` declare `COMPLEX*32` couplings. Against it the
+    C++ agrees to 3.2e-30 (grouped e⁺e⁻j) and 9.0e-31 (grouped e⁺e⁻jj, q q class).
+  - The harness prints a note when the virtual calls such a vertex.
+
+Both roundings are made in every call alike. MadLoop's grouped rescue therefore computes, in quadruple
+precision, the virtual of couplings rounded to double. For the rescue's own purpose that is harmless: the
+double-precision path uses the same rounded couplings, and the instability that the rescue removes comes
+from the reduction. It only stops MadLoop's grouped rescue from being a reference beyond 1e-16 relative.
+D1's dd library computes its parameters and couplings in dd from the card's inputs, so it rounds
+neither. Its rescued values will therefore differ from MadLoop's grouped ones by about 1e-16 relative,
+times the conditioning of the point (plan change 13).
+
+**Results.** Scalar dd, with CompleXDW's sloppy add (`S,U,2`). The "Counterterm sums" column, added
+after the parent's review, gives the worst difference of the counterterm sums over helicities, relative to
+the largest sum (bound 1.1e-28). The review's rerun, with plain `-O2` builds, gave the coefficient figures
+of the forced builds. It also ran every virtual with the SIMD dd build (2 lanes on the Mac; 4 on Rome
+before) and, where grouped, with a row per lane. These gave the scalar values, except for the small
+groups of W⁺j at 4 points (below):
+
+| Virtual | Points | Group norm | Small groups | Counterterm sums |
+|---|---|---|---|---|
+| u u~ > t t~ | 4 | 9.0e-32 | — | 1.4e-31 |
+| g g > t t~ g | 2 | 2.4e-29 | 2.7e-33 | 8.2e-31 |
+| grouped t t~ j: g g > t t~ g, g q > t t~ q | 2 | 2.4e-29, 8.5e-31 | 2.7e-33, 4.4e-33 | 8.2e-31, 9.7e-32 |
+| grouped W⁺j, g q class | 4 (20) | 4.5e-30 (7.8e-29) | 1.2e-30 (2.2e-30), over the bound | 9.0e-32 |
+| grouped e⁺e⁻j, g q class, patched copy | 4 | 3.2e-30 | 1.2e-31 | 4.1e-31 |
+| grouped e⁺e⁻jj, q q class, patched copy | 2 | 9.0e-31 | 4.1e-32 | 2.3e-31 |
+| polarised W | 4 | 3.6e-30 | — | 3.4e-30 |
+| EW and mixed loops | 4 | 6.8e-30 | — | 9.9e-32 |
+| complex-mass scheme | 4 | 1.3e-31 | — | 4.2e-32 |
+| HEFT, rank 5 | 4 | 4.7e-29 | 1.6e-33 | 6.4e-32 (2.5e-17 before the fix) |
+
+The accurate add (`A,N,3`) gives the same figures to within a factor 1.8.
+
+**W⁺j and the small-group margin.** Grouped W⁺j misses the small-group margin of 1.1e-30, so the dd
+check reports FAILED for it, at every number of points tried:
+
+| Points | Group norm | Small groups, scalar | Small groups, SIMD (both lane modes) |
+|---|---|---|---|
+| 2 | 2.2e-30 | 1.24e-30 | 1.24e-30 |
+| 4 | 4.5e-30 | 1.24e-30 | 1.58e-30 |
+| 20 | 7.8e-29 | 2.18e-30 | 2.18e-30 |
+
+The SIMD build gives the scalar values except for the small groups at 4 points. In double, W⁺j passes at
+the 2 points of the coverage runs only (small groups 4.9e-15 scalar, 8.7e-15 SIMD). It misses the margin
+of 1e-14 at 4 points (1.37e-14, on the scalar backend, the SIMD one and with a row per lane) and at 20
+points (the same 1.37e-14, "Steps 1 and 2"): the worst point is among the first four. The groups concerned belong to the longitudinal W helicity and
+are about 1e-17 of the point's largest group: what is left of a cancellation. On the same 20 points,
+against quadruple precision, each result is given below in units of its own epsilon (2⁻⁵² for double,
+2⁻¹⁰⁴ for dd):
+
+| Result | Group norm | In epsilons | Small groups | In epsilons |
+|---|---|---|---|---|
+| C++, dd | 7.8e-29 | 1 600 | 2.2e-30 | 44 |
+| C++, double | 3.1e-13 | 1 400 | 1.2e-14 | 54 |
+| MadLoop, double | 8.7e-13 | 3 900 | 1.8e-14 | 79 |
+
+The dd kernel is as accurate as the double one in its own unit, and more accurate than MadLoop's double
+precision. MadLoop itself misses the margin (1.8e-14 against 1e-14), so the margin is too tight for
+these groups. The bounds stay as they are, and this note records the miss. The harness's `QP=1` mode now
+also prints the small groups against quadruple precision.
+
+**HELAS under dd.** In the MadMatrix HELAS template, `vxxxxx` computes `fpsqrt( 0.5 )` in double even
+under dd, because the double overload is chosen (`aloha/template_files/madmatrix/helas.h:536`,
+`helas_fd.h:515`). The harness patches its own copy to `fpsqrt( fptype_amp( 0.5 ) )`. The template fix
+changes the IOTest golden `IOTestFDGauge/FDgauge_madmatrix/%FD_madmatrix%src%HelAmps_sm.h`, so it waits
+for the user's OK (plan change 14). The rational constants of the ALOHA routines are rounded to double
+under dd too ("The parent's review of step 3", plan change 16).
+
+### Timing on manneback
+
+Jobs 12411911 (Rome, AMD EPYC 7452) and 12411912 (CascadeLake, Xeon Silver 4214), one exclusive node each,
+GCC 13.3. Both ran into the time limit in the dd builds (below); the CascadeLake job was cancelled there.
+
+**The numerator in double precision.** Time per point and helicity of what MadLoop does for each
+helicity: the Born and counterterm amplitudes, their colour sum and the loop coefficients. MadLoop is
+built as its output builds it (gfortran `-O`), the C++ at `-O3 -ffast-math`, with `-march=native` for
+SIMD. In brackets, MadLoop's time over the C++'s:
+
+| Virtual | Node | MadLoop | C++ scalar | SIMD, 4 lanes (AVX2) | SIMD, 8 lanes (AVX-512) |
+|---|---|---|---|---|---|
+| u u~ > t t~ | Rome | 29.4 µs | 13.2 µs (2.2) | 3.2 µs (9.2) | |
+| | CascadeLake | 31.4 µs | 16.1 µs (2.0) | 3.6 µs (9.1) | 4.8 µs (6.7) |
+| grouped e⁺e⁻jj, q q class | Rome | 1008 µs | 325 µs (3.1) | 78.5 µs (12.8) | |
+| | CascadeLake | 1221 µs | 405 µs (3.0) | 94.0 µs (13.0) | 116 µs (10.6) |
+| g g > t t~ g | Rome | 2147 µs | 918 µs (2.3) | 211 µs (10.1) | |
+
+- **A row per lane.** e⁺e⁻jj with rows 0 to 3 in the lanes (0 to 7 with AVX-512) takes the time of row
+  0, the row with the most work: 78.6 µs on Rome, 94.9 µs and 116.7 µs on CascadeLake.
+- **AVX-512.** Eight lanes are slower than four with AVX2 on this Xeon Silver.
+- **What it means for a call.** Step 0 put the numerator at 21 % of a one-helicity virtual call in
+  t t~ j and 45 % in grouped e⁺e⁻jj. A numerator 10 to 13 times faster makes those calls about 1.23 and
+  1.7 times faster, close to the bounds of 1.27 and 1.80 that step 0 gave for a free numerator. The
+  reduction is the rest (change 7).
+
+**Compile times in double precision** (Rome). MadLoop's `make check` builds the whole P directory from
+clean, including its quadruple-precision files; the C++ is the kernel with its driver, one translation
+unit:
+
+| Virtual | MadLoop `make check` | C++ scalar | C++ SIMD |
+|---|---|---|---|
+| u u~ > t t~ | 5.2 s | 6.1 s | 5.6 s |
+| grouped e⁺e⁻jj, q q class | 16.3 s | 39.7 s | 46.4 s |
+| g g > t t~ g | 24.1 s | 80.9 s | 88.1 s |
+
+**The dd kernel as `madmatrix.mk` builds dd,** with CompleXDW's operations forced inline
+(`-DXDW_FORCE_INLINE`). MadLoop's rescue time is that of its quadruple-precision numerator (the momenta
+made precise and the coefficients), without the reduction. On Rome:
+
+| Virtual | Build | Compile time | Kernel | MadLoop's rescue |
+|---|---|---|---|---|
+| u u~ > t t~ | scalar `-O1` | 86 s | 477 µs | 1872 µs |
+| | scalar `-O1`, XDW `A,N,3` | 28 s | 459 µs | |
+| | scalar `-O3` | 216 s | 652 µs | |
+| | SIMD `-O1` | 183 s | 1124 µs | |
+| | SIMD `-O3` | 299 s | 72 µs | |
+| grouped e⁺e⁻jj, q q class | scalar `-O1` | 89 min | 9087 µs | 38150 µs |
+| | scalar `-O1`, XDW `A,N,3` | 38 min | 7814 µs | |
+| | SIMD `-O1` | 2 h | 21537 µs | |
+| g g > t t~ g | scalar `-O1` | over 1 h (stopped) | | |
+
+CascadeLake gives the same picture: u u~ > t t~ 747 µs scalar at `-O1`, 147 µs SIMD at `-O3`, against
+2300 µs for MadLoop; e⁺e⁻jj 88 and 37 min to compile at `-O1`.
+
+**The dd kernel without forced inlining** (`-UXDW_FORCE_INLINE`; `madmatrix.mk` does not define
+`NDEBUG`, so CompleXDW's operations become plain `inline`). Job 12419753, on Rome with the same CPU:
+
+| Virtual | Build | Compile time | Kernel | MadLoop's rescue |
+|---|---|---|---|---|
+| u u~ > t t~ | scalar `-O1` | 4.6 s | 836 µs | 1881 µs |
+| | scalar `-O2` | 6.9 s | 667 µs | |
+| | SIMD `-O2` | 6.8 s | 177 µs | |
+| | SIMD `-O3` | 7.7 s | 249 µs | |
+| grouped e⁺e⁻jj, q q class | scalar `-O1` | 30 s | 11546 µs | 37557 µs |
+| | scalar `-O2` | 42 s | 12014 µs | |
+| | SIMD `-O2` | 46 s | 2125 µs | |
+| | SIMD `-O3` | 63 s | 2310 µs | |
+| g g > t t~ g | scalar `-O1` | 47 s | 46543 µs | 137456 µs |
+| | scalar `-O2` | 74 s | 48051 µs | |
+| | SIMD `-O2` | 73 s | 8563 µs | |
+| | SIMD `-O3` | 104 s | 11295 µs | |
+
+Every build agrees with MadLoop as before: 9.0e-32 for u u~ > t t~, 2.4e-29 for g g > t t~ g. The
+e⁺e⁻jj class gives the figures of the forced build to the last digit printed; its reference is MadLoop's
+rounded one.
+
+- **GCC and forced inlining.** Forced inlining makes each dd kernel one huge function, and GCC's compile
+  time grows faster than its size: 1.5 minutes for u u~ > t t~, 1.5 hours for an e⁺e⁻jj class, over an
+  hour for g g > t t~ g. Without it, GCC needs 5 to 104 s, as long as the double builds. Clang copes
+  better: on the Mac it compiles the forced e⁺e⁻jj and g g > t t~ g kernels in 29 s and 70 s at `-O1`,
+  though it needs 32 minutes for g g > t t~ g at `-O3`, for a kernel only 1.9 times faster. Without
+  forced inlining, clang compiles e⁺e⁻jj in 25 s instead of 46 s, at about the same speed.
+- **The best build.** Without forced inlining, GCC's fastest build is SIMD at `-O2`: 10.6 (u u~ > t t~),
+  17.7 (e⁺e⁻jj) and 16.0 (g g > t t~ g) times faster than MadLoop's rescue numerator, and compiled about
+  as fast as the double SIMD build (6.8, 46 and 73 s, against 5.6, 46 and 88 s). Forced inlining gives
+  a faster kernel where GCC manages to build it: 1.3 to 1.75 times in scalar at `-O1`, and 2.5 times for
+  u u~ > t t~ in SIMD at `-O3` (72 µs, against 177 µs). That build took 5 minutes for the smallest
+  virtual, and none was made at `-O3` for the others. The one forced SIMD build of e⁺e⁻jj, at `-O1`,
+  took 2 hours for a kernel 10 times slower than the plain `-O2` one.
+- **The kernel's speed matters less than its compile time.** The dd library serves only the rescued
+  points: once in 3.09 M calls in the grouped e⁺e⁻jj production runs of step 0, never in t t~ j.
+- **The harness** now builds dd that way by default: `-O2`, without forced inlining, and with clang its
+  scalar build without the SLP vectorizer ("The parent's review of step 3").
+  `--extra-cxxflags=-DXDW_FORCE_INLINE` brings back `madmatrix.mk`'s flags.
+
+### The parent's review of step 3 (2026-12-23)
+
+The parent session reviewed step 3 before its commit and found no defect in the generated numerator. It
+asked for five changes, all made. Three findings came out of the reruns.
+
+- **A NaN passed the checks.** Each check keeps its largest difference with `std::max`, which returns
+  its first argument when the second is NaN. A kernel that returned NaN therefore passed, and the
+  driver's `-ffast-math` lets the compiler fold `std::isnan` and `std::isfinite` away. The harness now
+  counts the NaN and infinite numbers among everything it compares, and fails on any:
+  - the wavefunctions, amplitudes, coefficients and counterterm sums of the double check;
+  - the hook's coefficients and counterterm sums, and the finite part, poles and accuracy estimates, in
+    `--finite` mode;
+  - the coefficients and counterterm sums in dd.
+
+  The test reads the exponent bits, in a file of its own built without `-ffast-math`
+  (`finite_check.cc`). A wavefunction that MadLoop computes and the C++ leaves at its NaN fails too.
+  Injected into scratch builds of u u~ > t t~, a NaN fails every mode:
+  - in one coefficient, or in one counterterm sum, it fails the double check (32 numbers counted), where
+    the old verdict line still read 7.4e-16 for the group norm;
+  - in one coefficient, it fails `--finite` mode (4 counted in the hook);
+  - in one dd coefficient, or in the low word of one dd counterterm sum, it fails the dd check.
+
+  An injected NaN must come from a `volatile`: under `-ffast-math`, clang folds a constant NaN away.
+- **The dd check never ran `counterterm_sum`.** It now compares the counterterm sums over helicities
+  with MadLoop's in quadruple precision. The bound is 1e-12 × 2⁻⁵³ = 1.1e-28 of the largest sum.
+  - `MP_COMPUTE_LOOP_COEFS` computes its sum in quadruple precision but returns only its double value.
+    The harness recomputes the sum as that routine does (`ML_HARNESS_MP_ANS`, after the rescue's timer),
+    from the rescue's quadruple-precision amplitudes (`MP_AMPS`, `MP_AMPL`) and the colour factors.
+  - The dd kernel's time now includes `counterterm_sum`: 1.8 of 558 µs for u u~ > t t~ and 33 of
+    2730 µs for grouped e⁺e⁻j (Mac, scalar). The manneback dd times above leave it out, so they are 0.3
+    to 1.2 % low.
+- **HEFT's R2 vertex under dd (found by the new check).** The counterterm sums of g g > x0 g were first
+  2.5e-17 off.
+  - The MadMatrix ALOHA writer writes the rational constants of a Lorentz structure as quotients of
+    double literals (`93./17.`, `madmatrix/model_handling.py:219`), which the compiler folds in double.
+    MadLoop's `MP_VVS10_3_0` writes `93Q0/17Q0`.
+  - `VVS10_3_0`, the R2 vertex g g x0 of HEFT, is the only routine of these virtuals with such constants.
+    The coefficients do not use it.
+  - The harness writes these constants exactly in its copies of the tree and loop routines
+    (`exact_quotients`, the same double value), as it does for `vxxxxx`'s square root. The sums then
+    agree to 6.4e-32. The product needs the fix in the writer (plan change 16).
+- **The scalar wavefunction of HEFT (found by the rerun).** The first rerun of the double coverage
+  failed g g > x0 g on the new test: 192 NaN in the C++ and 96 in MadLoop. These were the three
+  components that a scalar wavefunction does not have, which both sides leave at their NaN. The harness
+  now compares the components each wavefunction has: one for a scalar, four otherwise (`WCOMP`). The
+  values compared are the same as before.
+- **clang's SLP vectorizer and the scalar dd build (found by the rerun).** On the Mac (Apple clang 21),
+  the scalar dd build of grouped g g > t t~ g at `-O2` took 1475 s. The SIMD dd build of the same kernel
+  took 49 s, and GCC's scalar `-O2` build of the ungrouped kernel 74 s on Rome. Without clang's SLP
+  vectorizer (`-fno-slp-vectorize`) the scalar build takes 63 s, and the kernel is as fast (22525 µs per
+  point and helicity, against 22521 µs). `counterterm_sum`, which the dd driver now calls, is not the
+  cause: the build without it was still running after 12 minutes. The harness now builds clang's scalar
+  dd without the SLP vectorizer (plan change 12), which also cuts HEFT's scalar dd build from 40 s to
+  6.5 s.
+- **The note.** Forced inlining is faster in SIMD too, where GCC can build it ("The best build",
+  plan change 12). W⁺j passes in double at 2 points only, and its dd SIMD figure differs from the scalar
+  one at 4 points ("W⁺j and the small-group margin").
+- **The docstring** of `madmatrix/loop_numerator.py` described one flavour row per page; it now describes
+  a row per lane, and says that the caller checks the rows and flavour indices.
+- **Range checks.** They are a requirement of the step-4 driver (plan change 15).
+
+**Reruns with these changes** (Mac):
+
+- The 29 double virtuals of steps 1 and 2 pass: on the SIMD backend with one row per page and with a row
+  per lane, and on the scalar backend. They count no NaN or infinity, and no wavefunction left out.
+  g g > x0 g was rerun on the SIMD backend after the `WCOMP` fix.
+- The finite part and poles of the 9 virtuals pass, with no NaN or infinity.
+- The dd virtuals: the "Results" table above, now with the counterterm sums.
+- Not rerun: the manneback timing jobs.
 
 ## Changes to the plan's Phase 3d
 
@@ -1533,4 +1870,58 @@ rescued), design point 6 and the "Order" line:
 11. **One helicity per call (the user's decision of 2026-12-22).** The C++ numerator computes one helicity
     per call, the same in every SIMD lane, as MadLoop does: no per-lane helicity. A helicity sum is one
     call per helicity, accumulated, then reduced once. Under MC over helicities the queue therefore fills
-    pages by drawn helicity (piece 3); the plan's design point on batching can say so.
+    pages by drawn helicity (piece 3); the plan's design point on batching can say so. The flavour rows
+    of a page may differ (step 3): a page needs one helicity, not one row, though a page of mixed rows
+    does the work of all its rows.
+12. **The dd library's build (design point 6, D1).** Build it without CompleXDW's forced inlining, which
+    `madmatrix.mk` sets for every dd build (`-DXDW_FORCE_INLINE`, `madmatrix.mk:698-699`), SIMD at `-O2`.
+    With the forced inlining, GCC 13 takes 38 to 89 minutes to compile one grouped e⁺e⁻jj class at
+    `-O1` (2 hours for SIMD), and more than an hour for g g > t t~ g. Without it, the SIMD build at `-O2`
+    compiles as fast as the double one (46 s and 73 s) and is 11 to 18 times faster than MadLoop's rescue
+    numerator ("Timing on manneback"). Forced inlining would give a faster kernel (2.5 times for
+    u u~ > t t~ in SIMD at `-O3`), but GCC cannot build it for the larger virtuals in a usable time.
+    With clang, the scalar dd build also needs `-fno-slp-vectorize`: clang's SLP vectorizer takes 25
+    minutes on the scalar dd kernel of grouped g g > t t~ g, for no gain in speed ("The parent's review of
+    step 3"). Whether the Born's dd builds should keep the forced inlining was not measured here; the
+    virtual's dd library at least needs its own flags. Splitting the generated
+    header by loop group would still shorten every build, and belongs with the GPU build (step 5).
+13. **MadLoop's grouped rescue rounds couplings to double (Validation, Phase 3e).** In grouped virtuals,
+    MadLoop's quadruple-precision path reads the flavour couplings at their double values, and its
+    `MP_*M_*` vertices add combined couplings in double ("Step 3: results"). This is harmless for
+    MadLoop's own runs. But D1's rescue then differs from MadLoop's grouped one by about 1e-16 relative,
+    times the conditioning of the point. The validation of the rescued values in step 4 should therefore
+    use the bound of the double path for grouped virtuals, or a fixed Fortran. Fixing the Fortran
+    (flavour tables of `MP__` couplings for `MP_GET_FLV_COUPLING_VALUE`, and `COMPLEX*32` couplings in
+    the `MP_*M_*` routines) is optional. It belongs on the grouping branch, with item 8, if it is done
+    at all. Phase 3e removes those files from mg7 outputs anyway.
+14. **HELAS under dd (with the dd library, step 4).** `vxxxxx` computes `fpsqrt( 0.5 )` in double under
+    dd (`aloha/template_files/madmatrix/helas.h:536`, `helas_fd.h:515`). The fix,
+    `fpsqrt( fptype_amp( 0.5 ) )`, changes no double result. It does change one IOTest golden
+    (`FDgauge_madmatrix`), so it needs the user's OK.
+15. **Range checks in the C++ driver (step 4).** The kernel takes the flavour row of each lane
+    (`rows[l]`) and the flavour of each leg in each lane (`flavors[l * nexternal + i]`) as given:
+    - a row out of range reads outside the row masks (`loop::rows_keep`), which is undefined behaviour;
+    - a flavour index out of range, or not the one its row gives that leg, is not an error: the loop
+      vertices then take a zero coupling (`loop::flv_lookup` and `loop::flv_coupling` map it to none), and
+      the numerator is silently wrong.
+
+    The driver must therefore check both once per page, before the first kernel call, and stop on a bad
+    value: each row in [0, `nrows`), and each leg's flavour the one its row gives (-1 or in
+    [0, `nmaxflavor`)). Taking the legs' flavours from the virtual's flavour table by row, as MadLoop's
+    `GET_VIRTUAL_FLAVOR` does, leaves only the rows to check. The harness takes both from MadLoop, so they
+    were always in range there.
+16. **Rational constants under dd (with the dd library, step 4).** The MadMatrix ALOHA writer writes the
+    rational constants of a Lorentz structure as quotients of double literals, such as `93./17.`
+    (`madmatrix/model_handling.py:219`, used for the tree and loop routines alike). The compiler folds
+    them in double, so under `FPTYPE=dd` such a routine is exact to 1e-17 only. In these virtuals only
+    HEFT's R2 vertex `VVS10_3_0` has them; it put the counterterm sums of g g > x0 g 2.5e-17 off
+    ("The parent's review of step 3").
+    - The writer should write each constant that a double does not hold as a pair of words, as the
+      generator does for the colour factors (`loop::constant( hi, lo )`). The helper then has to move
+      where tree routines can include it. A quotient in `fptype` would also be exact, but costs a division
+      per call unless the compiler folds it.
+    - It changes no double result, but it changes the text of any IOTest golden that has such a constant.
+      So it needs the user's OK, as plan change 14 does.
+    - The same function writes any other constant, irrational or with a denominator above 100, with nine
+      decimals (`'%.9f'`, line 214), in double too. The Fortran writer keeps every digit. None of these
+      virtuals has such a constant.
