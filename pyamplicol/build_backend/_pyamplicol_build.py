@@ -524,11 +524,25 @@ def _release_wheel_config_settings(
     return settings
 
 
+def _packaging_path() -> list[str]:
+    """Where this interpreter imports packaging (or pip, which vendors it).
+
+    The checker runs isolated (-I), which drops PYTHONPATH; environment
+    modules such as CERN LCG views provide their packages only through it.
+    """
+    for name in ("packaging", "pip"):
+        spec = importlib.util.find_spec(name)
+        if spec is not None and spec.submodule_search_locations:
+            return ["--import-path", str(Path(next(iter(spec.submodule_search_locations))).parent)]
+    return []
+
+
 def _check_dependencies(mode: str) -> None:
     command = [
         sys.executable,
         "-I",
         str(ROOT / "tools" / "release" / "check_dependencies.py"),
+        *_packaging_path(),
     ]
     if mode == "candidate":
         command.append("--candidate")
