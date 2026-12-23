@@ -240,6 +240,22 @@ class ProcessExporterMadMatrix(export_cpp.ProcessExporterMG7):
         # finalize) must never be recorded for this one
         del model_handling.OneProcessExporterMadMatrix._hr_warmups[:]
 
+    @property
+    def derivatives(self):
+        """--derivatives=True (see model_handling.derivatives_requested)"""
+        return model_handling.derivatives_requested(
+                                            self.opt.get('output_options'))
+
+    def arithmetics_headers(self):
+        """The headers of Arithmetics/ this output needs, besides CompleXDW."""
+        headers = ['Invariant.h', 'MadMatrixDouble.h', 'MadMatrixDoubleSIMD.h']
+        if self.derivatives:
+            headers += ['MadMatrixDual.h', 'MadMatrixDualSIMD.h']
+        return headers
+
+    def configure_model_builder(self, model_builder):
+        model_builder.derivatives = self.derivatives
+
     def _parse_flavor_mask_option(self):
         """Read --mask=True|False from the output command line (default True)."""
         out_opts = self.opt.get('output_options', {}) if hasattr(self, 'opt') else {}
@@ -281,7 +297,7 @@ class ProcessExporterMadMatrix(export_cpp.ProcessExporterMG7):
                 os.makedirs(arithmetics_dst, exist_ok=True)
             except os.error:
                 pass
-            for f in ['Invariant.h', 'MadMatrixDouble.h', 'MadMatrixDoubleSIMD.h']:
+            for f in self.arithmetics_headers():
                 files.cp(pjoin(arithmetics_src, f), arithmetics_dst)
             shutil.copytree(pjoin(arithmetics_src, 'CompleXDW'), pjoin(arithmetics_dst, 'CompleXDW'), dirs_exist_ok=True)
 
@@ -495,7 +511,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         arithmetics_dst = pjoin(self.dir_path, 'src', 'Arithmetics')
         if os.path.isdir(arithmetics_src):
             os.makedirs(arithmetics_dst, exist_ok=True)
-            for name in ('Invariant.h', 'MadMatrixDouble.h', 'MadMatrixDoubleSIMD.h'):
+            for name in self.arithmetics_headers():
                 files.cp(pjoin(arithmetics_src, name),
                          pjoin(arithmetics_dst, name))
             shutil.copytree(pjoin(arithmetics_src, 'CompleXDW'), pjoin(arithmetics_dst, 'CompleXDW'), dirs_exist_ok=True)

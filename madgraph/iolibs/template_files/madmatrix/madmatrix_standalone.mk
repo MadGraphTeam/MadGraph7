@@ -30,8 +30,8 @@ override standalone_objects = $(BUILDDIR)/RamboSamplingKernels.o \
 CHECK_SA_BACKEND_MARKER = .check_sa_backend
 check_sa.exe: $(CHECK_SA_BACKEND_MARKER)
 $(CHECK_SA_BACKEND_MARKER): FORCE
-	@if [ ! -f $(CHECK_SA_BACKEND_MARKER) ] || [ "$$(cat $(CHECK_SA_BACKEND_MARKER) 2>/dev/null)" != "$(BACKEND)_$(FPTYPE)" ]; then \
-		echo $(BACKEND)_$(FPTYPE) > $(CHECK_SA_BACKEND_MARKER); \
+	@if [ ! -f $(CHECK_SA_BACKEND_MARKER) ] || [ "$$(cat $(CHECK_SA_BACKEND_MARKER) 2>/dev/null)" != "$(BACKEND)_$(FPTYPE)$(DUALTAG)" ]; then \
+		echo $(BACKEND)_$(FPTYPE)$(DUALTAG) > $(CHECK_SA_BACKEND_MARKER); \
 	fi
 .PHONY: FORCE
 FORCE:

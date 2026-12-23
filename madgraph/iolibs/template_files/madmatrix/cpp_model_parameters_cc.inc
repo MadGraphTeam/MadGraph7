@@ -88,10 +88,10 @@ Parameters::getParameterByName( std::string name, double* real, double* imag )
 {
   std::string resolved;
   if( resolveSlhaKey( name, resolved ) ) name = resolved;
-  std::map<std::string, double*>::iterator real_it = m_real_params.find( name );
+  std::map<std::string, %(fpmodel)s*>::iterator real_it = m_real_params.find( name );
   if( real_it != m_real_params.end() )
   {
-    *real = *( real_it->second );
+    *real = %(to_double)s*( real_it->second );
     if( imag ) *imag = 0.;
     return true;
   }
@@ -110,12 +110,12 @@ Parameters::getParameterByName( std::string name, double* real, double* imag )
   // above) -- see m_complex_model_params' own declaration comment for why
   // this is a second, separate map/type rather than sharing
   // m_complex_params.
-  std::map<std::string, cxsmpl<double>*>::iterator complex_model_it =
+  std::map<std::string, cxsmpl<%(fpmodel)s>*>::iterator complex_model_it =
       m_complex_model_params.find( name );
   if( complex_model_it != m_complex_model_params.end() )
   {
-    *real = complex_model_it->second->real();
-    if( imag ) *imag = complex_model_it->second->imag();
+    *real = %(to_double)scomplex_model_it->second->real();
+    if( imag ) *imag = %(to_double)scomplex_model_it->second->imag();
     return true;
   }
   return false;
@@ -124,9 +124,9 @@ Parameters::getParameterByName( std::string name, double* real, double* imag )
 void
 Parameters::resetParameterOverrides()
 {
-  m_param_overrides.clear();
+  m_param_overrides.clear();%(derivative_reset)s
 }
-
+%(derivative_functions)s
 // Routines for printing out parameters
 void
 Parameters::printIndependentParameters()

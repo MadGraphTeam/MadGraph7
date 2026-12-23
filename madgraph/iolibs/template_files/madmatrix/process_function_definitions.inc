@@ -84,7 +84,7 @@ namespace madmatrix
   }
 
   void
-  CPPProcess::setBsmIndepParam( const double* values, int n )
+  CPPProcess::setBsmIndepParam( const %(fpmodel)s* values, int n )
   {
     for( int i = 0; i < n; i++ ) m_params.bsmIndepParam[i] = values[i];
   }

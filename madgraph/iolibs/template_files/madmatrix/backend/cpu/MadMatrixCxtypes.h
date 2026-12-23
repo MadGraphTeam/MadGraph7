@@ -48,6 +48,13 @@ namespace madmatrix /* clang-format off */
     cxsmpl( cxsmpl&& ) = default;
     __host__ __device__ constexpr cxsmpl( const FP& r, const FP& i = 0 ) : m_real( r ), m_imag( i ) {}
     __host__ __device__ constexpr cxsmpl( const std::complex<FP>& c ) : m_real( c.real() ), m_imag( c.imag() ) {}
+#ifdef MADMATRIX_DUAL
+    // a plain number, or a Dual of another precision, too: two conversions, to a FP and
+    // then to a complex, are not implicit
+    template<typename X>
+      requires( !std::is_arithmetic_v<FP> && !std::is_same_v<X, FP> && ( dualnum::Arithmetic<X> || dualnum::IsDual<X> ) )
+    __host__ __device__ constexpr cxsmpl( const X& r ) : m_real( r ), m_imag( 0 ) {}
+#endif
     cxsmpl& operator=( const cxsmpl& ) = default;
     cxsmpl& operator=( cxsmpl&& ) = default;
     __host__ __device__ constexpr cxsmpl& operator+=( const cxsmpl& c ) { m_real += c.real(); m_imag += c.imag(); return *this; }
@@ -268,7 +275,11 @@ namespace madmatrix
   typedef cxdd cxtype_colour;
 #else
   typedef cxsmpl<fptype_momenta> cxtype_momenta;
+#ifdef MADMATRIX_DUAL
+  typedef cxsmpl<fptype_denom> cxtype_denom;
+#else
   typedef cxtype_momenta cxtype_denom;
+#endif
   typedef cxsmpl<fptype_amp> cxtype_amp;
   typedef cxsmpl<fptype_colour> cxtype_colour;
 #endif
@@ -549,6 +560,9 @@ namespace madmatrix
 
   // narrowing/casting operators for unification
   inline __host__ __device__ fptype_amp_sv fpamp_of_mom( const fptype_momenta_sv& p ) { return static_cast<fptype_amp_sv>( p ); }
+#ifdef MADMATRIX_DUAL
+  inline __host__ __device__ fptype_amp_sv fpamp_of_mom( const fptype_denom_sv& p ) { return static_cast<fptype_amp_sv>( p ); } // P^2 - M^2
+#endif
   inline fptype_denom_sv fpdenom_bcast( fptype_denom s ) { return fptype_denom_sv{} + s; }
   template<typename T>
   inline __host__ __device__ fptype_amp fpamp_scalar( const T& x ) { return static_cast<fptype_amp>( x ); }

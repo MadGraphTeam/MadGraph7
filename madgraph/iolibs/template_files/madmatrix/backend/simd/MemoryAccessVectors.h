@@ -48,11 +48,11 @@ namespace madmatrix // this is only needed for CPU SIMD vectorization
                      *( &ref + 1 ) };
   }
 
-#ifdef MADMATRIX_SIMD_DENOM64
+#if defined MADMATRIX_SIMD_DENOM64 or defined MADMATRIX_DUAL // momenta are not a fptype_v
   // assume load from one page return high and low
-  inline fptype_denom_sv momvFromContiguousArray( const fptype_momenta& ref )
+  inline fptype_momenta_sv momvFromContiguousArray( const fptype_momenta& ref )
   {
-    fptype_denom_sv out;
+    fptype_momenta_sv out;
     __builtin_memcpy( &out, &ref, sizeof( out ) );
     return out;
   }

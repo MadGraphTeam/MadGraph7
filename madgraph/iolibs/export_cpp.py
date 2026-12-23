@@ -2561,7 +2561,11 @@ class ProcessExporterCPP(VirtualExporter):
                                          os.path.join(self.dir_path, 'src'),
                                          wanted_lorentz,
                                          wanted_couplings)
+        self.configure_model_builder(model_builder)
         model_builder.write_files()
+
+    def configure_model_builder(self, model_builder):
+        """Hook for the options of the output that the model files depend on."""
     
     def compile_model(self):
         make_model_cpp(self.dir_path)
