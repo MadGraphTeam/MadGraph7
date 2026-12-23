@@ -123,8 +123,11 @@ int main() {
     const D x( v, t );
 %s
   }
-  // A constant has no derivative, also where the slope is infinite
-  std::cout << sqrt( D( 0. ) ).tan() << " " << pow( D( 0. ), 0.5 ).tan() << "\\n";
+  // A constant has no derivative, also where the slope is infinite; a number that varies does
+  volatile double input = 0;
+  const double zero = input;
+  std::cout << sqrt( D( zero ) ).tan() << " " << pow( D( zero ), 0.5 ).tan() << " "
+            << sqrt( D( zero, 1. ) ).tan() << "\\n";
 }
 ''' % lines
         rng = random.Random(5)
@@ -143,7 +146,9 @@ int main() {
                 expected = reference(complex(x, 1e-100)).imag / 1e-100 * slope
                 self.assertAlmostEqual(value, reference(complex(x)).real, delta=1e-13 * max(1, abs(value)), msg=name)
                 self.assertAlmostEqual(derivative, expected, delta=1e-13 * max(1, abs(expected)), msg=name)
-            self.assertEqual(result[-1], '0 0')
+            constant, constant_pow, varying = [float(x) for x in result[-1].split()]
+            self.assertEqual((constant, constant_pow), (0., 0.))
+            self.assertFalse(math.isfinite(varying))
 
     def test_vectors_written_lane_by_lane(self):
         """A vector built one lane at a time and then used whole, and a buffer of numbers written
@@ -213,7 +218,8 @@ int main() {
 
     def test_complex_arithmetic_of_the_backends(self):
         """A propagator-like expression mixing every type the generated code mixes, against exact
-        rational arithmetic, each SIMD lane with its own numbers."""
+        rational arithmetic, each SIMD lane with its own numbers. A second expression has the value
+        zero and a derivative, by a coupling and by numbers of the event that are zero."""
         text = '''#include "MadMatrixConfig.h"
 #ifdef MADMATRIX_HAS_VECTORS_H
 #include "MadMatrixVectors.h"
@@ -232,29 +238,35 @@ int main() {
   cxsmpl<fptype> G;
   G = Dual<double>( coupling[0], coupling[1] ); // a real coupling, computed in double precision
   G += cxsmpl<fptype>( 0., fptype( coupling[2], coupling[3] ) );
-  const cxsmpl<fptype> I( 0., 1. );
+  const cxsmpl<fptype> I( 0., 1. ), noG( fptype( 0., coupling[1] ), 0. );
 #ifdef MADMATRIX_SIMD
   constexpr int lanes = neppV;
-  fptype_sv a, b, c, d, p, q;
-  const auto fill = [&]( fptype_sv& x, const double* v ) { for( int k = 0; k < lanes; ++k ) x[k] = fptype( v[k], v[k] / 3 ); };
+  fptype_sv a, b, c, d, p, q, z;
+  const auto fill = [&]( fptype_sv& x, const double* v, double one = 1 ) { for( int k = 0; k < lanes; ++k ) x[k] = fptype( one * v[k], v[k] / 3 ); };
 #else
   constexpr int lanes = 1;
-  fptype a, b, c, d, p, q;
-  const auto fill = [&]( fptype& x, const double* v ) { x = fptype( v[0], v[0] / 3 ); };
+  fptype a, b, c, d, p, q, z;
+  const auto fill = [&]( fptype& x, const double* v, double one = 1 ) { x = fptype( one * v[0], v[0] / 3 ); };
 #endif
   fill( a, in[0] ); fill( b, in[1] ); fill( c, in[2] ); fill( d, in[3] ); fill( p, in[4] ); fill( q, in[5] );
+  volatile double none = 0; // read at run time, as a card is: clang folds a slope at a literal 0 to 0
+  fill( z, in[0], none );
   const cxtype_sv f = cxmake( a, b ), g = cxmake( c, d );
   const cxtype_sv denominator = G / ( p * p - q * q - M * ( M - I * W ) );
   const cxtype_sv result = denominator * ( f * g - 2. * cxconj( g ) * p ) + f / g - I * q * f;
   const fptype_sv modulus = cxreal( result ) * cxreal( result ) + cximag( result ) * cximag( result );
+  const cxtype_sv zero = noG * f * g + cxmake( z, z ) / g - z * f + z * z;
+  const fptype_sv root = fpsqrt( z ), noroot = fpsqrt( a * 0. - a * 0. );
   std::cout << std::setprecision( 17 );
   for( int k = 0; k < lanes; ++k ) {
 #ifdef MADMATRIX_SIMD
     const auto r = cxreal( result )[k], i = cximag( result )[k], m = modulus[k];
+    const auto zr = cxreal( zero )[k], zi = cximag( zero )[k], s = root[k], s0 = noroot[k];
 #else
     const auto r = cxreal( result ), i = cximag( result ), m = modulus;
+    const auto zr = cxreal( zero ), zi = cximag( zero ), s = root, s0 = noroot;
 #endif
-    for( const auto& x: { r, i, m } ) std::cout << (double)x.val() << " " << (double)x.tan() << " ";
+    for( const auto& x: { r, i, m, zr, zi, s, s0 } ) std::cout << (double)x.val() << " " << (double)x.tan() << " ";
     std::cout << "\\n";
   }
 }
@@ -263,13 +275,15 @@ int main() {
         def reference(eps, mass, width, coupling, row):
             number = lambda pair: Rational(Fraction(pair[0]) + eps * Fraction(pair[1]))
             i, two = Rational(0, 1), Rational(2)
-            mass, width = number(mass), number(width)
+            mass, width, slope_of_zero = number(mass), number(width), Fraction(coupling[1])
             coupling = number(coupling[:2]) + i * number(coupling[2:])
             a, b, c, d, p, q = [Rational(Fraction(x) * (1 + eps / 3)) for x in row]
             f, g = a + i * b, c + i * d
             result = coupling / (p * p - q * q - mass * (mass - i * width)) * (f * g - two * (c - i * d) * p) \
                 + f / g - i * q * f
-            return result.re, result.im, result.re**2 + result.im**2
+            z = Rational(eps * Fraction(row[0]) / 3)
+            zero = Rational(eps * slope_of_zero) * f * g + (z + i * z) / g - z * f + z * z
+            return result.re, result.im, result.re**2 + result.im**2, zero.re, zero.im
 
         rng = random.Random(11)
         # exactly representable in single precision: the reference takes the same inputs
@@ -295,11 +309,16 @@ int main() {
                             value = reference(0, *args)
                             above, below = reference(step, *args), reference(-step, *args)
                             size = max(1., *[abs(float(x)) for x in value])
-                            for k in range(3):
+                            for k in range(5):
                                 slope = float((above[k] - below[k]) / (2 * step))
                                 self.assertLess(abs(observed[2 * k] - float(value[k])), tolerance * size, (lane, k))
                                 self.assertLess(abs(observed[2 * k + 1] - slope),
                                                 tolerance * max(size, abs(slope)), (lane, k))
+                            self.assertEqual(observed[6:10:2], [0., 0.])
+                            # the slope of a square root is infinite at 0, but a constant has none
+                            self.assertEqual(observed[10::2], [0., 0.])
+                            self.assertFalse(math.isfinite(observed[11]))
+                            self.assertEqual(observed[13], 0.)
 
 
 @unittest.skipUnless(shutil.which('make'), 'requires make')

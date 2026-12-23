@@ -388,7 +388,8 @@ namespace madmatrix
     return cxDual<V>( c.real(), -c.imag() );
   }
 
-  // 0 in the lanes with v <= 0, as the plain fpsqrt of a volatile (#736)
+  // 0 in the lanes with v <= 0, as the plain fpsqrt of a volatile (#736). There a constant has
+  // no derivative and any other number an infinite one, as in the scalar sqrt
   template<typename X>
     requires( dualnum::IsDual<dualnum::arithmetic_t<X>> && dualnum::RealVector<X> )
   DUAL_INLINE auto
@@ -400,7 +401,8 @@ namespace madmatrix
     const V safe = positive ? d.val() : V{} + 1;
     V s = {};
     for( int i = 0; i < dualnum::nlane<V>; i++ ) s[i] = std::sqrt( safe[i] );
-    return Dual<V>( positive ? s : V{}, positive ? d.tan() / ( 2 * s ) : V{} );
+    const V root = positive ? s : V{};
+    return Dual<V>( root, d.tan() / ( d.tan() == 0 ? V{} + 1 : 2 * root ) );
   }
 
   template<typename X>

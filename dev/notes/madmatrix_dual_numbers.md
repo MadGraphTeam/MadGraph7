@@ -33,8 +33,9 @@ let `umami.cc` read the tangents. Nothing else assumes that momenta have none, e
 parameter; `setIndependentParameters` and `setIndependentCouplings` run in Duals, so derived
 masses, widths and couplings follow by the chain rule. This needs the model code to use
 `fpmodel` instead of `double`, which is what `--derivatives=True` changes in the generated
-files (`Parameters.{h,cc}`, `HelAmps_*.h`, a few declarations of `CPPProcess.*`). Without the option the generated
-code does not contain it. alpha_s is an input of each event and has no tangent.
+files: `Parameters.{h,cc}` and a few declarations of `CPPProcess.{h,cc}`. The HELAS routines
+(`HelAmps_*.h`) and the diagrams are the same. Without the option the generated code does not
+contain it. alpha_s is an input of each event and has no tangent.
 
 **One direction, not several.** In `get_par_ren_gmu` and `get_par_ren_alphamz`
 (`Template/NLO/SubProcesses/ewsudakov_functions.f`) the shifts of the six inputs are constants
@@ -86,12 +87,21 @@ SIMD.
 Helicity recycling is accepted at output time but a `DUAL=1` build does not use it: the warm-up
 that decides which amplitudes vanish looks at values only. This is the main cost left (below).
 
-Refused, with a message: `cuda`/`hip`, `FPTYPE=dd`, `DENSITY=1`, and an output written without
-the option (all by make); `UMAMI_IN_G_EW` (the dependence of the caller's coupling on the inputs
-is unknown); `UMAMI_IN_RANDOM_HELICITY` for an interference of split orders; a tangent on the
-mass of an external particle that is massless at the card (its wavefunctions are other
-functions); a tangent on alpha_s, on a derived parameter or on one that the restriction card
-removed; `madmatrix_set_helicity_choice` (a choice made elsewhere did not look at tangents).
+Refused by make, with a message: `cuda`/`hip`, `FPTYPE=dd`, `DENSITY=1`, and an output written
+without the option.
+
+Refused at run time, by the status the call returns:
+
+- a tangent on the mass of an external particle that is massless at the card (its wavefunctions
+  are other functions): `UMAMI_ERROR`, the only one that also prints a message, once;
+- `UMAMI_IN_G_EW` (the dependence of the caller's coupling on the inputs is unknown):
+  `UMAMI_ERROR_UNSUPPORTED_INPUT`;
+- `UMAMI_IN_RANDOM_HELICITY` for an interference of split orders:
+  `UMAMI_ERROR_UNSUPPORTED_OUTPUT`;
+- a tangent on alpha_s, on a derived parameter or on one that the restriction card removed:
+  `UMAMI_ERROR_UNKNOWN_PARAMETER`;
+- `madmatrix_set_helicity_choice` (a choice made elsewhere did not look at tangents):
+  `UMAMI_ERROR`.
 
 ## Interface
 
@@ -207,15 +217,16 @@ from `u u~ > z z` to `g g > t t~ g g`, and 12.5 against 14.8 s for `g g > g g h`
 The process-dependent files are byte-identical to those of the base commit (six processes). The
 static headers and makefiles differ by `#ifdef MADMATRIX_DUAL` blocks, by type names that mean
 the same there, and by loops over the components of a number (one). The
-machine code of the plain libraries is the same with clang (scalar and SIMD; `d`, `m`, `v`, `dd`)
-up to the line numbers passed to `assert`; with gcc the good-helicity scan, which runs once, gets
+machine code of the plain libraries is the same with clang (scalar `d`; `simd_128` `m`, `v`)
+up to the line numbers passed to `assert`. In `simd_128` `dd` two registers are also exchanged in
+`SigmaKin.o`, without effect. With gcc the good-helicity scan, which runs once, gets
 other registers, and the event loop is unchanged.
 
 ## Open questions
 
 - Should `fpmodel` always be written, so that any output can be built with `DUAL=1` and the
-  option disappears? The plain machine code would be the same, but every generated
-  `Parameters.*` and `HelAmps_*.h` changes, with their goldens.
+  option disappears? The plain machine code would be the same. Every generated `Parameters.*` and
+  `CPPProcess.*` would change, but no golden: the only one of MadMatrix is a `HelAmps_sm.h`.
 - Helicity recycling: the warm-up would have to test tangents too, at the direction of the user
   or for every input. It is worth a factor of about two to three on a helicity sum, nothing on
   single helicities.
