@@ -593,7 +593,7 @@ c Generate radiation from supplied Born CM momenta, without any Born
 c chart, beam sampling or recoil selection. The active sector/recoiler
 c must already be installed. The immutable Born measures never include
 c the caller weight: apply it once to real and counterevent Jacobians.
-      use fks_phase_space_helpers, only: boost_n1_to_its_cms,boost_n1_to_lab
+      use fks_phase_space_helpers, only: boost_generated_momenta
       implicit none
       include 'timing_variables.inc'
       type(fks_born_point),intent(in) :: born
@@ -602,7 +602,7 @@ c the caller weight: apply it once to real and counterevent Jacobians.
       logical use_evpr
       double precision rad(3),wgt,p(0:3,nexternal),
      $     p_lab(0:3,nexternal),p_cms(0:3,nexternal),
-     $     xjac,jac,dummy
+     $     xjac,jac
       double precision omx(2)
       common/to_ee_omx1/omx
       common/to_use_evpr/use_evpr
@@ -636,8 +636,8 @@ c the caller weight: apply it once to real and counterevent Jacobians.
       jac_cnt=jac_cnt*wgt
       wgt=wgt*jac
       if(p(0,1).gt.0d0)then
-         call boost_n1_to_its_cms(p,p_cms,dummy)
-         call boost_n1_to_lab(p,p_lab,-born%ycm)
+         call boost_generated_momenta(p,born%external_mass,
+     $        born%ycm,p_lab,p_cms)
       endif
  900  continue
       if(timing_sampled)call timing_leave(timing_phase_space)
