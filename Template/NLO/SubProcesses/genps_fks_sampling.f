@@ -15,6 +15,9 @@ c It is independent of the masses/momenta of each sampled point.
       integer :: born_tree(2,-max_branch:-1)=0
       integer :: ns_channel=0,nt_channel=0,ionebody=0,nbranch=0
       logical :: one_body=.false.
+c s-channels sampled flat (no lower limit) at the last point generated
+c with the matrix-element masses. See generate_si.
+      logical,save :: flat_s_channel(-nexternal:-1)=.false.
 
       contains
 
@@ -441,6 +444,7 @@ c
 
       subroutine generate_si(i,smin,smax,s,cBW,cBW_width,cBW_mass,qmass
      $     ,qwidth,x,xjac0,s_mass)
+      use fks_phase_space_data, only: shower_mass_replay
       implicit none
       integer i
       double precision smin,smax,s(-max_branch:max_particles),qwidth(
@@ -471,7 +475,13 @@ c     normal BW
          endif
       else
 c not a Breit Wigner
-         if (smin.eq.0d0 .and. s_mass(i).eq.0d0) then
+c Shower masses turn smin=0 into a tiny positive number. Selecting the
+c 1/x map below for the same x(-i) would then move the invariant mass
+c from anywhere in the spectrum to threshold. Keep the flat map, which
+c shifts it by at most smin.
+         if (.not.shower_mass_replay)
+     $        flat_s_channel(i)=smin.eq.0d0 .and. s_mass(i).eq.0d0
+         if (flat_s_channel(i)) then
 c     no lower limit on invariant mass from cuts or final state masses:
 c     use flat distribution
             call trans_x(1,-i,x(-i),smin,smax,s_mass(i),qmass(i)
