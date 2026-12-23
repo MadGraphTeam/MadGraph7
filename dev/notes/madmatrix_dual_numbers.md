@@ -71,6 +71,11 @@ is visible with clang:
   `DualLanes` stores two vectors of the register width, not an array of Duals and never one
   vector of twice the width.
 
+A third one costs correctness: `DualLanes` is also read and written as `Dual<S>` (`operator[]`, and
+the buffers of `fptype` viewed as vectors), which gcc takes for another object. It then drops the
+lane writes of a vector that is copied whole afterwards. The class is `may_alias` for that reason, at
+no cost in time; `test_vectors_written_lane_by_lane` fails without it.
+
 ## What works, what is refused
 
 Derivatives per helicity (`UMAMI_IN_HELICITY_INDEX`) and per squared split order

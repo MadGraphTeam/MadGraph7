@@ -145,6 +145,72 @@ int main() {
                 self.assertAlmostEqual(derivative, expected, delta=1e-13 * max(1, abs(expected)), msg=name)
             self.assertEqual(result[-1], '0 0')
 
+    def test_vectors_written_lane_by_lane(self):
+        """A vector built one lane at a time and then used whole, and a buffer of numbers written
+        as a vector: gcc may drop the first writes when it takes the two for different objects"""
+        text = '''#include "MadMatrixConfig.h"
+#include "MadMatrixVectors.h"
+#include <iostream>
+using namespace madmatrix;
+inline fptype_sv mask( const int* id ) {
+  fptype_sv keep{};
+  for( int k = 0; k < neppV; ++k ) keep[k] = id[k] != -1 ? 1 : 0;
+  return keep;
+}
+inline cxtype_sv select( const int* id, const cxtype_sv& x ) {
+  fptype_sv re{}, im{};
+  for( int k = 0; k < neppV; ++k ) {
+    if( id[k] == -1 ) continue;
+    re[k] = cxreal( x )[k];
+    im[k] = cximag( x )[k];
+  }
+  return cxmake( re, im );
+}
+__attribute__(( noinline )) void run_mask( fptype_sv& out, const int* id, const fptype_sv& x ) {
+  const fptype_sv keep = mask( id );
+  out = keep * x;
+}
+__attribute__(( noinline )) void run_select( fptype_sv* out, const int* id, const cxtype_sv& x ) {
+  const cxtype_sv y = select( id, x );
+  out[0] = cxreal( y );
+  out[1] = cximag( y );
+}
+__attribute__(( noinline )) fptype run_buffer( fptype* buffer, const fptype_sv& x ) {
+  for( int k = 0; k < neppV; ++k ) buffer[k] = fptype( 7, 7 );
+  reinterpret_cast<fptype_sv&>( buffer[0] ) = x;
+  fptype sum = 0;
+  for( int k = 0; k < neppV; ++k ) sum += buffer[k];
+  return sum;
+}
+int main() {
+  fptype_sv x, out[3];
+  alignas( 128 ) fptype buffer[neppV];
+  int id[neppV];
+  for( int k = 0; k < neppV; ++k ) { x[k] = fptype( k + 1, 10 * k + 10 ); id[k] = k ? k : -1; }
+  run_mask( out[0], id, x );
+  run_select( out + 1, id, cxmake( x, x ) );
+  int wrong = 0;
+  for( const fptype_sv& y: out )
+    for( int k = 0; k < neppV; ++k )
+      wrong += (double)y[k].val() != ( k ? k + 1 : 0 ) || (double)y[k].tan() != ( k ? 10 * k + 10 : 0 );
+  const fptype sum = run_buffer( buffer, x );
+  wrong += (double)sum.val() != neppV * ( neppV + 1 ) / 2 || (double)sum.tan() != 5 * neppV * ( neppV + 1 );
+  std::cout << neppV << " " << wrong << "\\n";
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            for backend, include, flags in cpu_backends():
+                if include != 'simd':
+                    continue
+                for precision, defines, _ in PRECISIONS:
+                    with self.subTest(backend=backend, precision=precision):
+                        program = self.compile(directory, 'lanes_' + precision, text,
+                                               backend, include, flags, defines)
+                        lanes, wrong = subprocess.run([str(program)], capture_output=True, text=True,
+                                                      check=True).stdout.split()
+                        self.assertGreater(int(lanes), 1)
+                        self.assertEqual(wrong, '0')
+
     def test_complex_arithmetic_of_the_backends(self):
         """A propagator-like expression mixing every type the generated code mixes, against exact
         rational arithmetic, each SIMD lane with its own numbers."""

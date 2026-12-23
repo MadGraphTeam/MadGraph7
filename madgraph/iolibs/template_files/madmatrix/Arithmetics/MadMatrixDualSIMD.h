@@ -147,8 +147,10 @@ namespace madmatrix
 
   //--------------------------------------------------------------------------
 
+  // may_alias: the lanes are also read and written as Dual<S> (operator[] below, and the
+  // buffers of fptype that MemoryAccess*.h views as vectors), which gcc takes for another object.
   template<typename S, int N>
-  class DualLanes
+  class __attribute__( ( may_alias ) ) DualLanes
   {
   public:
     typedef dualnum::native_t<S, N> V;
@@ -183,7 +185,6 @@ namespace madmatrix
       return Dual<V>( dualnum::pick<V, 0, 2>( m_half[0], m_half[1], std::make_index_sequence<N>{} ),
                       dualnum::pick<V, 1, 2>( m_half[0], m_half[1], std::make_index_sequence<N>{} ) );
     }
-    // (gcc and clang let an access to a native vector alias one to its elements)
     Dual<S>& operator[]( int i ) { return reinterpret_cast<Dual<S>*>( m_half )[i]; }
     const Dual<S>& operator[]( int i ) const { return reinterpret_cast<const Dual<S>*>( m_half )[i]; }
     template<typename X>
