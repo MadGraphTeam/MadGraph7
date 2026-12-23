@@ -1059,4 +1059,46 @@ The first two have exact model-state keys, so a new α_s still flushes the cache
 
 **Checked at random requests** (review of the merge): the generated DY+j, tt̄ and W+j providers give the Born, colour links, charge links and helicity weights of a provider that evaluates every request, bit for bit at fixed g and within 1e-13 when g changes (DY+j repeated with the added line: 24000 requests, 1 and 4 lanes). Without the row in the key the Born is wrong by up to 74 %, so the row is needed. The row table equals `BORN_FLAVOR_INDEX_D` of the provider's own `matrix.f` in every grouped output at hand.
 
-**PR #690 is also needed for safety.** Without it, a sector whose helicity filter is learned at an unset point (a counter-event without momenta) keeps an empty filter and returns a zero Born. That bug is on main too. With the row key the zero amplitudes of that sector can be reused by the other sectors of its row, where the sector key kept them to one sector. It needs a particular order of requests, shown by calling the W+j provider directly; it did not happen in 360000 fixed-order W+j points nor in a replay of the 331708 requests of one of those runs. With PR #690 the same orders of requests give the right Born in every sector. `born_support.py` will conflict when main comes in: both sides add the same `coupling_names`.
+**PR #690 is also needed for safety.** Without it, a sector whose helicity filter is learned at an unset point (a counter-event without momenta) keeps an empty filter and returns a zero Born. That bug is on main too. With the row key the zero amplitudes of that sector can be reused by the other sectors of its row, where the sector key kept them to one sector. It needs a particular order of requests, shown by calling the W+j provider directly; it did not happen in 360000 fixed-order W+j points nor in a replay of the 331708 requests of one of those runs. With PR #690 the same orders of requests give the right Born in every sector.
+
+### PR #690 merged here: the Fortran helicity filters and K20 steps 1 and 2 (2026-12-23)
+
+The branch of PR #690 (`0415aeb1c5`, one commit on main `985f4e3d5d`, still open against main) is merged here, ahead of main. It brings:
+- the FKS Born, Born-counterterm and real templates learn their helicity filter only from a point where every energy is positive, and learn again when the filter came out empty;
+- K20 steps 1 and 2: grouped matrices whose flavour-mapped couplings share one power of g are certified `homogeneous_G`.
+
+The only conflict was `coupling_names` in `born_support.py`, which both sides had added. The version of the PR is kept; `couplings_scaling_as_qcd` (3e) uses it unchanged.
+
+**The certificate.** `helicity_signature.json` of grouped Fortran outputs, before → after: DY, W+j, DY+j, and EE+2j (`[real=QCD]`) go from `exact_compact_state` to `homogeneous_G`. tt̄ and ungrouped W+j were `homogeneous_G` already.
+
+**Same seed, code before and after the merge** (macOS, short local runs on a shared machine):
+
+| Output (Fortran) | Run | Result | CPU s, Born | CPU s, whole run |
+|---|---|---|---|---|
+| DY grouped | MC@NLO, 500 events | event file byte-identical | 6.6 → 1.2 | 18.7 → 9.6 |
+| tt̄ grouped | MC@NLO, 500 events | event file byte-identical | 2.4 → 2.4 | 16.9 → 16.5 |
+| DY+j grouped | MC@NLO, 500 events | same cross section to the printed digits, 1100 ± 8.6 pb | 387 → 41 | 1120 → 346 |
+| W+j ungrouped | fixed order | every job result identical | | |
+| W+j grouped | fixed order | changes in two channels: the bug, below | | |
+
+**The bug of the Fortran Born, seen and gone.** Grouped `p p > e+ ve j [QCD]`, fixed order, seed 4242, one lane, one iteration of 20000 points for each channel. Integrals in pb:
+
+| Channel | Fortran Born, before | Fortran Born, after | MadMatrix Born |
+|---|---|---|---|
+| P0_gQ_Qveep | 1124 ± 358 | 1276 ± 347 | 1276 ± 347 |
+| P0_gQx_Qxveep | 379 ± 159 | 480 ± 144 | 480 ± 144 |
+| the other four | unchanged | agree with MadMatrix | |
+
+After the merge the job results of the Fortran Born agree with those of the MadMatrix Born within 2.8e-6 in every channel. Before it, the two `g q` channels were 12 and 21 % too low, each through a few points only: with 2000 points per iteration, most iterations show nothing. A grouped Fortran W+j result made before this merge can contain such points.
+
+**The certified cache at random requests.** The generated providers were driven with random sequences of requests (provider, sector, point, g, 1 to 4 lanes, frame, model configuration, zero-momentum points, links, helicity weights, extra counterterms), each compared with the same request on an emptied cache. No mismatch at 1e-9 in grouped DY+j (75000 requests), W+j, `e+ ve j`, tt̄ and DY (6000 each), EE+2j (15000), and three cases the outputs above do not cover: mixed amplitude degrees (`q q~ > q q~ QED^2=4 QCD^2=4`, 48000), extra counterterms (`q q~ > w+ g/a [real=QCD QED]`, 22000), and two contexts on one provider (18000). Borns and links agree within 5e-13. The driver does see errors: without the row in the key, or without one of the rescalings, it reports more than a thousand wrong values.
+
+**mg7 outputs do not change.** DY grouped, DY with a running Z coupling, `h j` in heft and tt̄ in SMEFTatNLO with running, generated with `--me_exporter=mg7` before and after: every generated source and manifest is byte-identical.
+
+**Found by the review: a filter can change the channel weights (K21, open, also on main).** The equal-helicity amplitudes of `q q~ > a g` vanish by cancellation between diagrams. At the learning point their squared sum is rounding noise (helicity kept) or exactly 0 (dropped). The Born does not change, but `AMP2` loses the diagrams of a dropped helicity, and with it the channel weight `AMP2(config)/sum`. In NLO+PS each channel is a job with its own filter, so the weights of two jobs need not add up to 1.
+- 3000 simulated pairs of jobs for photon + jet, learning at random points: 8.6 % have wrong weights, |w1 + w2 − 1| up to 0.119. In a 500-event run the two channel jobs of P0_QxQ_ag kept different filters in half of the sectors.
+- `u u~ > a g` generated with main (`985f4e3d5d`) and with PR #690 gives the same, 8.2 %: an ungrouped output is `homogeneous_G` there and keeps its filter for the whole job. Grouped outputs escaped it with a running scale, because each new α_s made them learn again; since this merge they behave like the ungrouped ones.
+- The error is odd in cos θ: it cancels in the total rate, and is a few per mille at most on a photon rapidity shape (estimated, not measured in a cross section).
+- Learning from the amplitudes (`RET_SAVEAMP`) instead of their sum removes it in that test: 0 of 3000.
+
+**Unit tests.** Every module of `tests/unit_tests`, before and after: the same tests fail, no new one. Two tests are new, and both pass (`test_born_support` 51, `test_real_helicity_filter` 13). The IOTests that compare the three changed templates were failing before the merge (golden drift) and now also miss the new filter lines: `test_pptt_fks_loonly`, `test_pptt_fksreal`, `test_pptt_fksrealew`, `test_ppw_fksall`, `test_tdecay_fksreal`, `test_wprod_fksew`, `test_pptt_ewsudakovSA` and `test_ppzz_ewsudakov`. The goldens were not touched.

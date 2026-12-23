@@ -460,7 +460,7 @@ The W+j differences do not come from the MadMatrix Born:
   - With one integration iteration, the other jobs agree within 5e-5 (grouped) and 2.4e-4 (physical).
   - Scaling the MadMatrix Born alone by (1 + 1e-14) moves a job by up to 2.8e-6 after one iteration.
   - Job-level differences after three iterations are therefore statistical; the totals agree within 0.3 σ.
-- **Confirmed with the fix of the Fortran Born** (PR #690, against `main`; not in this base, so it was checked on this commit with the fix applied). After one iteration, with the same seed:
+- **Confirmed with the fix of the Fortran Born** (PR #690, against `main`; not in this base, so it was checked on this commit with the fix applied; merged into the NLO grouping branch on 2026-12-23). After one iteration, with the same seed:
   - grouped W+j: the Fortran Born agrees with MadMatrix to −3.1e-7 in total, worst job 2.9e-6 (before: 4.5e-2 and 0.26);
   - P0_gQ_Qveep: 974.07379 pb with both Borns, against 1228.22 with the unfixed Fortran Born;
   - physical W+j is unchanged (−4.9e-5, worst job 2.4e-4): adaptive divergence only.
