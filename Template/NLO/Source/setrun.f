@@ -73,6 +73,7 @@ c only selected explicitly, never by a missing line.
       deltar_hf_guard=.false.
       deltar_born_scales=.false.
       deltar_evolution=0
+      deltar_shower_pdf=0
       deltar_isr_shape=0
       deltar_lattice=.false.
       fxfx_delta=.false.

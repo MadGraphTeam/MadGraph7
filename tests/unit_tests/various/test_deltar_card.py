@@ -60,6 +60,7 @@ SETTINGS = {'deltar_mode': ('integer', 0),
             'deltar_hf_guard': ('logical', False),
             'deltar_born_scales': ('logical', False),
             'deltar_evolution': ('integer', 0),
+            'deltar_shower_pdf': ('integer', 0),
             'deltar_isr_shape': ('integer', 0),
             'deltar_lattice': ('logical', False),
             'deltar_label_average': ('logical', False),
@@ -83,8 +84,11 @@ MODE3 = {'deltar_qcut': 2.5, 'deltar_ratio': 1.0, 'deltar_density': 4.0,
          'deltar_ordered': True, 'deltar_fsr_ptmin': 5.0,
          'deltar_isr_cover': True, 'deltar_isr_restore': True,
          'deltar_hf_guard': True, 'deltar_born_scales': True, 'deltar_evolution': 3,
+         'deltar_shower_pdf': 2,
          'deltar_isr_shape': 2, 'deltar_lattice': True, 'deltar_label_average': True,
          'deltar_isr_control': 3}
+# With the evolution selector in one word of the version 11 grid marker
+MODE3_V12 = ('deltar_shower_pdf',)
 MODE3_V11 = ('deltar_isr_control',)
 MODE3_V10 = ('deltar_label_average',)
 MODE3_V9 = ('deltar_lattice',)
@@ -106,6 +110,7 @@ STRICT = {'deltar_mode': (4, 5, -1, 10),
           'deltar_kernel': (3, -1, 7),
           'deltar_screen': (3, -1),
           'deltar_ordering': (3, -1), 'deltar_evolution': (4, -1),
+          'deltar_shower_pdf': (3, -1),
           'deltar_isr_shape': (3, -1), 'deltar_isr_control': (4, -1, 9),
           'deltar_outer_sample': (-1, 6)}
 # the settings added afterwards for the Eq. 49 controls of deltar_mode = 3
@@ -144,7 +149,7 @@ LABEL_AVERAGE_NEEDS = (('deltar_screen', (1,)), ('deltar_sudakov_remnant', (True
 ISR_CONTROL_NEEDS = (('deltar_kernel', (2,)), ('deltar_shared', (0.0,)),
                      ('deltar_isr_cover', (True,)), ('deltar_isr_shape', (2,)))
 # settings with several DELTAR_MODE3_NEEDS entries
-MULTI_NEEDS = ('deltar_label_average', 'deltar_isr_control')
+MULTI_NEEDS = ('deltar_label_average', 'deltar_isr_control', 'deltar_shower_pdf')
 # the ISR control values and a valid mode 3 card meeting their needs
 ISR_CONTROLS = (0, 1, 2, 3)
 ISR_CONTROL_SETUP = dict(deltar_kernel=2, deltar_shared=0.0, deltar_isr_cover=True,
@@ -156,7 +161,7 @@ ISR_CONTROL_SETUP = dict(deltar_kernel=2, deltar_shared=0.0, deltar_isr_cover=Tr
 # conflict with screen 1, the survival and no ordered debit
 LABEL_AVERAGE_ODD = dict(MODE3, deltar_screen=1, deltar_sudakov_remnant=True,
                          deltar_ordered=False, deltar_project=False,
-                         deltar_running=True, deltar_pdf=True,
+                         deltar_running=True, deltar_pdf=True, deltar_shower_pdf=0,
                          deltar_isr_control=0, folding=[4, 4, 2])
 # The original lattice, its nested extensions and unsupported tuples.
 LATTICE_FOLDING = [4, 4, 2]
@@ -194,6 +199,7 @@ def mode3_card(**changes):
     card['deltar_ordered'] = False
     card['deltar_isr_restore'] = False
     card['deltar_evolution'] = 0
+    card['deltar_shower_pdf'] = 0
     card['deltar_isr_shape'] = 0
     card['deltar_lattice'] = False
     card['deltar_label_average'] = False
@@ -716,7 +722,7 @@ class TestDeltarRunCard(unittest.TestCase):
         card = enabled_card(3)
         card.update(dict((name, MODE3[name]) for name in MODE3
                          if name not in MODE3_NEXT + MODE3_V6 + MODE3_V7 + MODE3_V8 + MODE3_V9 + MODE3_V10
-                         + MODE3_V11))
+                         + MODE3_V11 + MODE3_V12))
         output = io.StringIO()
         card.write(output)
         text = '\n'.join(l for l in output.getvalue().split('\n')
@@ -730,7 +736,7 @@ class TestDeltarRunCard(unittest.TestCase):
             self.assertIs(type(card2[name]), type(value), name)
         for name in MODE3:
             if name not in MODE3_NEXT + MODE3_V6 + MODE3_V7 + MODE3_V8 + MODE3_V9 + MODE3_V10 \
-                    + MODE3_V11:
+                    + MODE3_V11 + MODE3_V12:
                 self.assertEqual(card2[name], MODE3[name], name)
         self.assertEqual(card2['deltar_mode'], 3)
         card2.check_validity()
@@ -919,7 +925,7 @@ class TestDeltarRunCard(unittest.TestCase):
         those of the previous variant included."""
         # such a card predates the MODE3_V4 settings as well
         missing = MODE3_EQ49 + MODE3_V4 + MODE3_V6 + MODE3_V7 + MODE3_V8 + MODE3_V9 + MODE3_V10 \
-            + MODE3_V11
+            + MODE3_V11 + MODE3_V12
         card = enabled_card(3)
         card.update(dict((name, MODE3[name]) for name in MODE3
                          if name not in missing))
@@ -1113,7 +1119,7 @@ class TestDeltarRunCard(unittest.TestCase):
         and name each changed one in their warning, and an invalid value
         is refused in every mode like the other mode 3 settings."""
         logger = bannermod.logger
-        for name in MODE3_NEXT + MODE3_EQ49 + MODE3_V4 + MODE3_V6 + MODE3_V7 + MODE3_V8 + MODE3_V9 + MODE3_V10:
+        for name in MODE3_NEXT + MODE3_EQ49 + MODE3_V4 + MODE3_V6 + MODE3_V7 + MODE3_V8 + MODE3_V9 + MODE3_V10 + MODE3_V12:
             for mode in (1, 2):
                 with self.subTest(name=name, mode=mode):
                     card = enabled_card(mode)
@@ -1212,6 +1218,8 @@ class TestDeltarRunCard(unittest.TestCase):
                           ('deltar_born_scales', 1), ('deltar_born_scales', 'F'),
                           ('deltar_evolution', True), ('deltar_evolution', 2.0),
                           ('deltar_evolution', '1'), ('deltar_evolution', None),
+                          ('deltar_shower_pdf', True), ('deltar_shower_pdf', 2.0),
+                          ('deltar_shower_pdf', '1'), ('deltar_shower_pdf', None),
                           ('deltar_isr_shape', 3), ('deltar_isr_shape', -1),
                           ('deltar_isr_shape', True), ('deltar_isr_shape', False),
                           ('deltar_isr_shape', 1.0), ('deltar_isr_shape', '1'),
@@ -1505,6 +1513,45 @@ class TestDeltarRunCard(unittest.TestCase):
                 with self.assertRaisesRegex(bannermod.InvalidRunCard, 'proton beams'):
                     card.check_validity()
 
+    def test_shower_pdf(self):
+        """The density ratio of the shower in the first emission needs the
+        shower PDFs, a hard part without the running factor and an unmerged
+        sample. A card without the line keeps the evolved hard ratio."""
+        key = 'deltar_shower_pdf'
+        self.assertEqual(enabled_card(3).allowed_value[key], [0, 1, 2])
+        valid = dict(deltar_evolution=3, deltar_ordering=2, deltar_running=True,
+                     deltar_pdf=True, deltar_run_hard=False, deltar_pt0=2.)
+        for choice in (0, 1, 2):
+            card = enabled_card(3)
+            card.update(valid, **{key: choice})
+            for evolution in (3, 2):
+                card['deltar_evolution'] = evolution
+                card.check_validity()
+                card.check_deltar_run('aMC@NLO', ProcCharac())
+            output = io.StringIO()
+            card.write(output)
+            current = output.getvalue()
+            old = '\n'.join(l for l in current.splitlines() if '= ' + key not in l)
+            for source, expected in ((current, choice), (old, 0)):
+                parsed = bannermod.RunCardNLO(source, consistency=False)
+                parsed.check_validity()
+                self.assertIs(type(parsed[key]), int)
+                self.assertEqual(parsed[key], expected)
+                self.assertEqual(include_lines(parsed)[key], str(expected))
+            for name, value in (('deltar_evolution', 0), ('deltar_evolution', 1),
+                                ('deltar_run_hard', True), ('ickkw', 3),
+                                ('fxfx_delta', True)):
+                with self.subTest(choice=choice, name=name, value=value):
+                    wrong = enabled_card(3)
+                    wrong.update(valid, **{key: choice, name: value})
+                    if choice:
+                        with self.assertRaises(bannermod.InvalidRunCard):
+                            wrong.check_validity()
+                    if choice and name.startswith('deltar'):
+                        with self.assertRaisesRegex(bannermod.InvalidRunCard,
+                                                    key + '.*' + name):
+                            wrong.check_validity()
+
     def test_isr_shape_needs_restoration(self):
         """Only mode 3 requires a restored weight for either profile."""
         key = 'deltar_isr_shape'
@@ -1789,7 +1836,7 @@ class TestDeltarRunCard(unittest.TestCase):
             if name not in ('deltar_mode', 'deltar_screen', 'deltar_sudakov_remnant',
                             'deltar_ordered', 'deltar_project', 'deltar_running',
                             'deltar_pdf', 'deltar_isr_control', 'deltar_outer_ptj',
-                            'deltar_outer_sample') and name not in FORWARD:
+                            'deltar_outer_sample', 'deltar_shower_pdf') and name not in FORWARD:
                 self.assertNotEqual(card[name], SETTINGS[name][1], name)
         card.check_validity()
         card.check_deltar_run('aMC@NLO', ProcCharac())
@@ -2132,11 +2179,12 @@ class TestDeltarRunCard(unittest.TestCase):
         include file and writing again, and keeps the other requirements
         of mode 3."""
         # deltar_ordered excludes the label average (see
-        # test_label_average_non_default_combination_round_trip)
+        # test_label_average_non_default_combination_round_trip) and
+        # deltar_run_hard excludes deltar_shower_pdf (see test_shower_pdf)
         setting = dict(MODE3, deltar_sudakov_remnant=True, deltar_isr_restore=False,
                        deltar_isr_shape=0, deltar_running=True, deltar_pdf=True,
                        folding=LATTICE_FOLDING, deltar_label_average=False,
-                       deltar_isr_control=0)
+                       deltar_isr_control=0, deltar_shower_pdf=0)
         card = enabled_card(3)
         card.update(setting)
         card.check_validity()
@@ -2188,7 +2236,7 @@ class TestDeltarRunCard(unittest.TestCase):
         ordering), and for mode 0 and 2 cards, which stay silent."""
         v3 = dict((name, MODE3[name]) for name in MODE3
                   if name not in MODE3_V4 + MODE3_V6 + MODE3_V7 + MODE3_V8 + MODE3_V9 + MODE3_V10
-                  + MODE3_V11)
+                  + MODE3_V11 + MODE3_V12)
         cases = [('default', 3, {}), ('mode3', 3, v3),
                  ('mode3 beam pT', 3, dict(v3, deltar_ordering=0)),
                  ('mode3 survival', 3, dict(v3, deltar_sudakov_remnant=True)),

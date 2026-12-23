@@ -352,7 +352,8 @@ module mint_module
   ! (25) deltar_ordering, (26:27) deltar_shared as two words,
   ! (28) deltar_ordered, (29:30) deltar_fsr_ptmin as two words,
   ! (31) deltar_isr_cover, (32) deltar_isr_restore, (33) deltar_hf_guard,
-  ! (34) deltar_born_scales, (35) deltar_evolution (two input selection bits),
+  ! (34) deltar_born_scales, (35) deltar_evolution (two input selection bits)
+  ! plus 4*deltar_shower_pdf, so that builds without the latter refuse the grid,
   ! (36) deltar_isr_shape, (37) deltar_lattice, (38) deltar_label_average,
   ! (39) deltar_isr_control. Version 11 also allows MCExplicitKLSum=.true.
   ! (word 11, compared like every other word).
@@ -3073,7 +3074,7 @@ contains
     logical :: deltar_running,deltar_sudakov_remnant,deltar_run_hard
     logical :: deltar_project,deltar_dipoles,deltar_pdf,deltar_ordered,deltar_isr_cover
     logical :: deltar_isr_restore,deltar_hf_guard,deltar_born_scales
-    integer :: deltar_evolution,deltar_isr_shape,deltar_isr_control
+    integer :: deltar_evolution,deltar_shower_pdf,deltar_isr_shape,deltar_isr_control
     logical :: deltar_lattice,deltar_label_average
     integer(int32) :: words(2)
     common /c_deltar_mode/ deltar_mode
@@ -3098,6 +3099,7 @@ contains
     common /c_deltar_hf_guard/ deltar_hf_guard
     common /c_deltar_born_scales/ deltar_born_scales
     common /c_deltar_evolution/ deltar_evolution
+    common /c_deltar_shower_pdf/ deltar_shower_pdf
     common /c_deltar_isr_shape/ deltar_isr_shape
     common /c_deltar_lattice/ deltar_lattice
     common /c_deltar_label_average/ deltar_label_average
@@ -3133,7 +3135,7 @@ contains
     values(32)=merge(1,0,deltar_isr_restore)
     values(33)=merge(1,0,deltar_hf_guard)
     values(34)=merge(1,0,deltar_born_scales)
-    values(35)=deltar_evolution
+    values(35)=deltar_evolution+4*deltar_shower_pdf
     values(36)=deltar_isr_shape
     values(37)=merge(1,0,deltar_lattice)
     values(38)=merge(1,0,deltar_label_average)
@@ -3198,8 +3200,10 @@ contains
        problem='deltar_fsr_ptmin > 0 requires deltar_ordering=1 or 2'
     elseif (values(32)==1.and.(x(4)<=0d0.or.values(22)==1.or.values(17)==0)) then
        problem='invalid deltar_isr_restore combination'
-    elseif (values(35)<0.or.values(35)>3) then
-       problem='deltar_evolution is not 0, 1, 2 or 3'
+    elseif (values(35)<0.or.values(35)>11) then
+       problem='deltar_evolution is not 0, 1, 2 or 3, or deltar_shower_pdf not 0, 1 or 2'
+    elseif (values(35)>3.and.(.not.btest(values(35),1).or.values(18)==1.or.values(11)==1)) then
+       problem='deltar_shower_pdf requires deltar_evolution 2 or 3, no run_hard and no history sum'
     elseif (values(35)>0.and.(values(8)==0.or.values(25)==0)) then
        problem='shower inputs require running and evolution ordering'
     elseif (btest(values(35),1).and.values(24)==0) then

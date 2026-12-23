@@ -220,6 +220,18 @@ $ion_pdf
                     ! or both (3). Nonzero needs the DeltaREvolution plugin,
                     ! pp beams, running and ordering 1 or 2. For 1 or 3
                     ! set the ISR regulator to the shower value.
+ %(deltar_shower_pdf)s = deltar_shower_pdf ! mode 3 only. Parton densities
+                    ! in the rate of the matched first emission.
+                    ! 0 the ratio of the hard set, evolved (default).
+                    ! 1 emitting leg: the ratio of the shower set at the
+                    ! emission scale q. 2 also no ratio on the other leg,
+                    ! exactly as in the shower. NLO accuracy and total
+                    ! rate do not change. At q near the hard scale the
+                    ! ratio of the two sets remains, as in MC@NLO: 1 and 2
+                    ! give up the common luminosity of first emission and
+                    ! hard process for that of the shower. Needs
+                    ! deltar_evolution 2 or 3, deltar_run_hard False, no
+                    ! merging.
  %(deltar_isr_shape)s = deltar_isr_shape ! mode 3 only. Applies just to
                     ! the restored ISR weight C and its ordered debit.
                     ! 0 keeps C unchanged (default). 1 uses a local double

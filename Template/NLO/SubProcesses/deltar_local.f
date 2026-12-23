@@ -12,7 +12,7 @@
       implicit none
       private
       public local_setup,local_reset,local_site,local_born,local_draw,local_combine,
-     $       enabled,naux,nfold,sites,local_emitter,site_limit,local_history,local_open
+     $       enabled,naux,nfold,sites,local_emitter,site_limit,local_history,local_open,local_report
       logical :: enabled=.false.
       integer :: naux=0,nfold=0,ends(0:2),site_limit=max_mint_folds
       double precision :: volume(max_fold),sites(3,max_fold)
@@ -23,6 +23,13 @@
       integer :: fx_projected=0
       integer,allocatable :: fx_real(:,:)
       type(proposal),allocatable :: law(:)
+! deltar_shower_pdf: numbers and real weights of the resolved histories.
+! 1 shower densities used. 2 no shower density of the mother, 3 a density
+! of the hard set is not positive: both have no hazard and stay in F.
+! 4 is the part of 1 with the daughter at the floor of PYTHIA. The last
+! weight is the hazard removed by the cap.
+      integer(8) :: pdf_number(4)=0
+      double precision :: pdf_weight(5)=0d0
 ! The shower supplies perturbative inputs only. No random numbers or
 ! kinematic histories cross this interface. All scales are in GeV.
       interface
@@ -66,6 +73,38 @@
       if (abs(scales(4)-shower_floor([4,0])).gt.1d-10.or.abs(scales(5)-shower_floor([5,0])).gt.1d-10)
      $    error stop 'DeltaR: inconsistent heavy-flavour thresholds'
       write(*,*) 'MG7_DR3 evolution, pt0, ISR/FSR floors and heavy thresholds:',deltar_evolution,scales
+      if (deltar_shower_pdf.ne.0) call print_shower_pdf()
+      end subroutine
+
+! The provider accepts PYTHIA set 13 only and stops on any other. The
+! table allows a comparison with an independent copy of both sets.
+      subroutine print_shower_pdf()
+      implicit none
+      include 'run.inc'
+      integer k,n
+      integer,parameter :: id(4)=[2,-1,21,4]
+      double precision,parameter :: x(3)=[1d-3,1d-2,2d-1],q(3)=[1.5d0,5d0,40d0]
+      double precision,external :: pdg2pdf
+      write(*,*) 'MG7_DR3 shower_pdf, PYTHIA set of both beams:',deltar_shower_pdf,' 13'
+      do k=1,4
+         do n=1,3
+            write(*,'(a,i4,2f8.4,2es24.15)') ' MG7_DR3 shower_pdf id x q, x*f of the shower and of the hard set:',
+     $           id(k),x(n),q(n),x(n)*shower_pdf(1,merge(0,id(k),id(k).eq.21),x(n),q(n)),
+     $           x(n)*pdg2pdf(lpp(1),merge(0,id(k),id(k).eq.21),1,x(n),max(2d0,q(n)))
+         enddo
+      enddo
+      end subroutine
+
+! End of the job. The shares are fractions of the real weight of these
+! histories, as sampled in this job (an integral in step 1).
+      subroutine local_report()
+      implicit none
+      include 'run.inc'
+      double precision norm
+      if (deltar_shower_pdf.eq.0.or.imode.lt.1) return
+      norm=max(sum(pdf_weight(1:3)),tiny(1d0))
+      write(*,*) 'MG7_DR3 shower_pdf histories: used, no shower density, no hard density, daughter at floor:',pdf_number
+      write(*,*) 'MG7_DR3 shower_pdf shares of R of the last three, and capped hazard over R:',pdf_weight(2:5)/norm
       end subroutine
 
       double precision function shower_alpha(is_isr,q)
@@ -182,6 +221,13 @@
          if (deltar_project.or.deltar_ordered.or.deltar_shared.ne.0d0.or.deltar_fsr_ptmin.ne.0d0.or.
      $       deltar_dipoles.or.deltar_born_scales.or.deltar_run_hard)
      $       error stop 'hard_law=1: projection, ordered debit, sharing, FSR threshold, dipoles, Born scales or run_hard'
+      endif
+      if (deltar_shower_pdf.lt.0.or.deltar_shower_pdf.gt.2) error stop 'DeltaR: deltar_shower_pdf is 0, 1 or 2'
+      if (deltar_shower_pdf.ne.0) then
+         if (.not.deltar_running.or..not.deltar_pdf.or..not.btest(deltar_evolution,1).or.deltar_run_hard)
+     $       error stop 'deltar_shower_pdf needs running, pdf and shower evolution 2 or 3, without run_hard'
+         if (ickkw.ne.0.or.fxfx_delta.or.MCExplicitKLSum)
+     $       error stop 'deltar_shower_pdf is unmerged only, without the history sum'
       endif
       hard_active=hard_law.ne.0.and.imode.ge.1
       hard_u=hard_law_survival
@@ -439,6 +485,60 @@
       if (.not.ieee_is_finite(evolution)) error stop 'DeltaR: invalid PDF evolution'
       end function
 
+! deltar_shower_pdf. The matched first emission of the shower has the
+! density ratio f_S(x_R,q)/f_S(x_B,q) of the emitting leg and nothing
+! else, with the shower set S. The native row carries the ratio of the
+! hard set H instead: f_H(x_R,mu_R)/f_H(x_B,mu_B) on every incoming leg.
+! Return the first ratio over the second. x, flavours and scales come
+! from the rows themselves. The MC kernel has those of the real row.
+! Mode 1 leaves the native ratio on the legs that do not emit, mode 2
+! removes it there too. FSR has no emitting beam. As in PYTHIA, x*f_S of
+! the daughter is at least 1d-10 (cause 4 if this acts). There is no
+! ratio if the shower has no density of the mother (cause 2) or if a
+! density of the hard set is not positive (cause 3).
+      double precision function shower_ratio(beam,q,ir,jr,ib,jb,cause)
+      use weight_lines, only: bjx,parton_pdg,parton_pdg_uborn,scales2
+      implicit none
+      include 'nexternal.inc'
+      include 'run.inc'
+      integer,intent(in) :: beam,ir,jr,ib,jb
+      double precision,intent(in) :: q
+      integer,intent(out) :: cause
+      integer k,fr,fb
+      double precision xr,xb,hr,hb,sr,sb
+      double precision,external :: pdg2pdf
+      shower_ratio=1d0
+      cause=1
+      do k=1,nincoming
+         if (k.ne.beam.and.deltar_shower_pdf.lt.2) cycle
+         fr=parton_pdg(k,jr,ir)
+         fb=parton_pdg_uborn(k,jb,ib)
+         if (fr.eq.21) fr=0
+         if (fb.eq.21) fb=0
+         if (k.ne.beam.and.fr.ne.fb) error stop 'DeltaR: flavour of the spectator changes'
+         xr=bjx(k,ir)
+         xb=bjx(k,ib)
+         hr=pdg2pdf(lpp(k),fr,k,xr,sqrt(scales2(3,ir)))
+         hb=pdg2pdf(lpp(k),fb,k,xb,sqrt(scales2(3,ib)))
+         if (min(hr,hb).le.0d0) then
+            cause=3
+            return
+         endif
+         shower_ratio=shower_ratio*(hb/hr)
+         if (k.ne.beam) cycle
+         sr=shower_pdf(k,fr,xr,q)
+         sb=shower_pdf(k,fb,xb,q)
+         if (sr.le.0d0) then
+            cause=2
+            return
+         endif
+         if (xb*sb.lt.1d-10) cause=4
+         shower_ratio=shower_ratio*(sr/max(sb,1d-10/xb))
+      enddo
+      if (.not.(ieee_is_finite(shower_ratio).and.shower_ratio.gt.0d0))
+     $    error stop 'DeltaR: invalid shower PDF ratio'
+      end function
+
 ! Shift only the non-emitting luminosity to the underlying Born
 ! factorization scale. In FSR both beams are spectators. Keep the real
 ! momentum fraction and the native hard difference on their own lines.
@@ -648,7 +748,8 @@
       integer jb,nrow,idx,emitter,radiated
       type(ordered_debit) :: ordered
       double precision fx1,fx2,half_diff,pt0,shortfall,neg_survival
-      double precision v1,v2,credit
+      double precision v1,v2,credit,pdf_factor
+      integer cause
       logical no_history
       logical,allocatable :: unavailable(:)
       double precision,allocatable :: projected(:)
@@ -895,6 +996,11 @@
                m(a)=mc(j,s,f)
                res(a)=q(s,f)
                fac(a)=ratio(s,f)
+               if (deltar_shower_pdf.ne.0.and.f.le.naux.and.r(a).lt.0d0.and.res(a).gt.q0) then
+! A negative density of the hard set in R. No hazard, as before.
+                  pdf_number(3)=pdf_number(3)+1
+                  pdf_weight(3)=pdf_weight(3)-r(a)
+               endif
                if (r(a).le.0d0.or.res(a).le.q0.or.born(ib).le.0d0) cycle
                i=leader(s,f)
 ! Optional resolution variation on massive Q -> Q g. Exclude only
@@ -929,13 +1035,22 @@
                if (deltar_running.and.deltar_born_scales) then
                   if (QCDpower(i).ne.QCDpower(is)+2) error stop 'DeltaR: inconsistent power of the coupling'
                   fac(a)=fac(a)*(g_strong(is)/g_strong(i))**QCDpower(is)
-                  if (deltar_pdf) fac(a)=fac(a)*spectator_factor(fks_j_d(s),i,j,is)
+                  if (deltar_pdf.and.deltar_shower_pdf.lt.2) fac(a)=fac(a)*spectator_factor(fks_j_d(s),i,j,is)
                endif
 ! Only the underlying Born sets the first-step cutoff. A flavour
 ! change may leave a heavy incoming real leg below its threshold.
 ! Keep that real point. The continuation may freeze that leg, but
 ! projecting it here would remove a resolved first-order term.
-               if (deltar_running.and.deltar_pdf.and.fks_j_d(s).le.nincoming) then
+               if (deltar_shower_pdf.ne.0) then
+! Without a ratio the history has no hazard and stays entirely in F.
+                  pdf_factor=shower_ratio(fks_j_d(s),res(a),i,j,is,jb,cause)
+                  if (f.le.naux.and.(fks_j_d(s).le.nincoming.or.deltar_shower_pdf.eq.2)) then
+                     pdf_number(cause)=pdf_number(cause)+1
+                     pdf_weight(cause)=pdf_weight(cause)+r(a)
+                  endif
+                  unavailable(a)=any(cause.eq.[2,3])
+                  if (.not.unavailable(a)) fac(a)=fac(a)*pdf_factor
+               else if (deltar_running.and.deltar_pdf.and.fks_j_d(s).le.nincoming) then
                   fac(a)=fac(a)*evolution(fks_j_d(s),res(a),i,j,is,jb)
                endif
             enddo
@@ -958,6 +1073,7 @@
 ! In X units, the hazard removed by the cap. Save the mass before
 ! any survival factor is attached. This diagnostic is never an event.
                if (f.le.naux) first_norms(15)=first_norms(15)+shortfall
+               if (f.le.naux) pdf_weight(5)=pdf_weight(5)+shortfall
 ! The complement before any Sudakov weight is a function of the site
 ! alone: split_real is homogeneous of degree one in (flat, R, M), and
 ! flat = B vol(f) carries no other X or list dependence.

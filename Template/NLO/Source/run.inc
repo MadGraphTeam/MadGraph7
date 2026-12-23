@@ -211,6 +211,12 @@ c alpha_s, bit 1 the ISR PDF evolution between hard and shower
 c scales. The hard cross section always uses the original PDFs.
       integer                   deltar_evolution
       common /c_deltar_evolution/ deltar_evolution
+c Parton densities in the hazard of the first emission. 0 evolves
+c the ratio of the hard set. 1 uses the ratio of the shower set at
+c the emission scale on the emitting leg. 2 also removes the ratio
+c of the hard set between mu_R and mu_B on the other legs.
+      integer                   deltar_shower_pdf
+      common /c_deltar_shower_pdf/ deltar_shower_pdf
 c Shape only the restored ISR weight C and its ordered debit.
 c 0 leaves C unchanged. 1 uses a local double logarithm of the
 c distance to the Born floor. 2 also uses the available Born rapidity

@@ -6468,7 +6468,7 @@ class RunCardNLO(RunCard):
         # deltar_run_hard, deltar_screen, deltar_pt0, deltar_project,
         # deltar_dipoles, deltar_pdf, deltar_ordering, deltar_shared,
         # deltar_ordered, deltar_fsr_ptmin, deltar_isr_cover, deltar_isr_restore,
-        # deltar_hf_guard, deltar_born_scales, deltar_evolution,
+        # deltar_hf_guard, deltar_born_scales, deltar_evolution, deltar_shower_pdf,
         # deltar_isr_shape, deltar_lattice, deltar_label_average and
         # deltar_isr_control, which modes 0, 1 and 2 ignore in turn.
         # See check_deltar_mode3 for dependencies between settings.
@@ -6490,7 +6490,8 @@ class RunCardNLO(RunCard):
                                'deltar_ordering, deltar_shared, '
                                'deltar_ordered, deltar_fsr_ptmin, deltar_isr_cover, '
                                'deltar_isr_restore, deltar_hf_guard, deltar_born_scales, '
-                               'deltar_evolution, deltar_isr_shape, deltar_lattice, '
+                               'deltar_evolution, deltar_shower_pdf, '
+                               'deltar_isr_shape, deltar_lattice, '
                                'deltar_label_average, deltar_isr_control)')
         self.add_param('deltar_strength', 1.0,
                        comment='MC@NLO-Delta-r: fraction r in [0,1] of the '
@@ -6637,6 +6638,15 @@ class RunCardNLO(RunCard):
                                'DeltaREvolution, proton beams, running and '
                                'evolution-pT ordering. Match deltar_pt0 to the '
                                'shower when using its coupling.')
+        self.add_param('deltar_shower_pdf', 0, allowed=[0, 1, 2],
+                       comment='MC@NLO-Delta-r mode 3: parton densities in the '
+                               'rate of the matched first emission. 0 evolves '
+                               'the ratio of the hard set. 1 uses the ratio of '
+                               'the shower set at the emission scale on the '
+                               'emitting leg. 2 also removes the ratio of the '
+                               'hard set on the other leg, exactly as in the '
+                               'shower. Needs deltar_evolution = 2 or 3, '
+                               'deltar_run_hard = False and no merging.')
         self.add_param('deltar_isr_shape', 0, allowed=[0, 1, 2],
                        comment='In MC@NLO-Delta-r mode 3, shape only the restored '
                                'ISR weight C and its ordered debit. 0 leaves C '
@@ -7081,6 +7091,7 @@ class RunCardNLO(RunCard):
                              ('deltar_hf_guard', False),
                              ('deltar_born_scales', False),
                              ('deltar_evolution', 0),
+                             ('deltar_shower_pdf', 0),
                              ('deltar_isr_shape', 0),
                              ('deltar_lattice', False),
                              ('deltar_label_average', False),
@@ -7106,6 +7117,10 @@ class RunCardNLO(RunCard):
     DELTAR_MODE3_NEEDS = (('deltar_ordered', False,
                            'deltar_sudakov_remnant', (True,)),
                           ('deltar_fsr_ptmin', 0.0, 'deltar_ordering', (1, 2)),
+                          ('deltar_shower_pdf', 0, 'deltar_evolution', (2, 3)),
+                          ('deltar_shower_pdf', 0, 'deltar_run_hard', (False,)),
+                          ('deltar_shower_pdf', 0, 'ickkw', (0,)),
+                          ('deltar_shower_pdf', 0, 'fxfx_delta', (False,)),
                           ('deltar_isr_shape', 0, 'deltar_isr_restore', (True,)),
                           ('deltar_lattice', False, 'folding', DELTAR_LATTICE_FOLDS),
                           ('deltar_label_average', False, 'deltar_screen', (1,)),
@@ -7144,6 +7159,7 @@ class RunCardNLO(RunCard):
     # silently run another prescription or variant (see __setitem__).
     DELTAR_STRICT_CHOICES = ('deltar_mode', 'deltar_kernel',
                              'deltar_screen', 'deltar_ordering', 'deltar_evolution',
+                             'deltar_shower_pdf',
                              'deltar_isr_shape', 'deltar_isr_control',
                              'deltar_outer_sample')
 
@@ -7394,6 +7410,11 @@ class RunCardNLO(RunCard):
             raise InvalidRunCard("'deltar_evolution' must be 0 (hard inputs), "
                                  "1 (shower coupling), 2 (ISR PDF evolution) "
                                  "or 3 (both)")
+        if not choice('deltar_shower_pdf', (0, 1, 2)):
+            raise InvalidRunCard("'deltar_shower_pdf' must be 0 (evolved ratio "
+                                 "of the hard set), 1 (shower set on the "
+                                 "emitting leg) or 2 (also no ratio on the "
+                                 "other leg)")
         if not choice('deltar_isr_shape', (0, 1, 2)):
             raise InvalidRunCard("'deltar_isr_shape' must be 0 (unchanged), "
                                  "1 (local double logarithm) or 2 (also use "

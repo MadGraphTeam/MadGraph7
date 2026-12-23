@@ -52,6 +52,7 @@ def run_card_settings(text):
             'fsr_ptmin': real('fsr_ptmin', '0'),
             'isr_cover': logical('isr_cover', '.FALSE.'),
             'evolution': int(found.get('evolution', '0')),
+            'shower_pdf': int(found.get('shower_pdf', '0')),
             'isr_shape': int(found.get('isr_shape', '0')),
             'lattice': logical('lattice', '.FALSE.'),
             'label_average': logical('label_average', '.FALSE.'),

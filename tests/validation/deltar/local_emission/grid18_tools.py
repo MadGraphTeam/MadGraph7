@@ -92,6 +92,9 @@ ORDERINGS = (0, 1, 2)
 CHOICES = {'kernel': KERNELS, 'screen': SCREENS, 'ordering': ORDERINGS,
            'evolution': (0, 1, 2, 3), 'isr_shape': (0, 1, 2),
            'isr_control': (0, 1, 2, 3)}
+# Word 34 is evolution + 4*shower_pdf. A build without deltar_shower_pdf
+# refuses a grid that has it on.
+SHOWER_PDFS = (0, 1, 2)
 # Settings each version adds to the previous one.
 ADDED = {2: ('kernel', 'sudakov_remnant', 'run_hard'),
          3: ('screen', 'pt0', 'project', 'dipoles', 'pdf', 'ordering'),
@@ -135,7 +138,7 @@ INPUTS = ('deltar_mode', 'deltar_qcut', 'deltar_ratio', 'deltar_density', 'delta
           'deltar_screen', 'deltar_pt0', 'deltar_project', 'deltar_dipoles', 'deltar_pdf',
           'deltar_ordering', 'deltar_shared', 'deltar_ordered', 'deltar_fsr_ptmin',
           'deltar_isr_cover', 'deltar_isr_restore', 'deltar_hf_guard', 'deltar_born_scales',
-          'deltar_evolution', 'deltar_isr_shape', 'deltar_lattice',
+          'deltar_evolution', 'deltar_shower_pdf', 'deltar_isr_shape', 'deltar_lattice',
           'deltar_label_average', 'deltar_isr_control')
 
 # The settings of versions 2 to 11 (kernel to isr_control) at their run card
@@ -146,12 +149,12 @@ SETTINGS = {'qcut': 1.0, 'ratio': 1.5, 'density': 1.0, 'running': True,
             'screen': 1, 'pt0': 0.0, 'project': False, 'dipoles': True, 'pdf': True,
             'ordering': 0, 'shared': 0.0, 'ordered': False, 'fsr_ptmin': 0.0,
             'isr_cover': False, 'isr_restore': False, 'hf_guard': False, 'born_scales': False,
-            'evolution': 0, 'isr_shape': 0, 'lattice': False, 'label_average': False,
+            'evolution': 0, 'shower_pdf': 0, 'isr_shape': 0, 'lattice': False, 'label_average': False,
             'isr_control': 0}
 # Settings the run card sets (the others come from FKS_params.dat and the
 # channel's folds).
 CARD = ('qcut', 'ratio', 'density', 'running', *ADDED[2], *ADDED[3], *ADDED[4],
-        *ADDED[5], *ADDED[6], *ADDED[7], *ADDED[8], *ADDED[9], *ADDED[10], *ADDED[11])
+        *ADDED[5], *ADDED[6], *ADDED[7], 'shower_pdf', *ADDED[8], *ADDED[9], *ADDED[10], *ADDED[11])
 
 
 def words(x):
@@ -188,7 +191,7 @@ def encode(s, version=VERSION):
     if version >= 6:
         row.extend(int(s[name]) for name in ADDED[6])
     if version >= 7:
-        row.append(s['evolution'])
+        row.append(s['evolution'] + 4*s['shower_pdf'])
     if version >= 8:
         row.append(s['isr_shape'])
     if version >= 9:
@@ -225,7 +228,7 @@ def decode(values):
     if v[0] >= 6:
         s.update({k: bool(v[POSITIONS[k]]) for k in ADDED[6]})
     if v[0] >= 7:
-        s['evolution'] = v[34]
+        s['shower_pdf'], s['evolution'] = divmod(v[34], 4)
     if v[0] >= 8:
         s['isr_shape'] = v[35]
     if v[0] >= 9:
@@ -242,7 +245,8 @@ def decode(values):
 # version 4 through 11 settings are implied (all off; an older row thus
 # decodes offline with isr_control=0). Versions 1 and 2 also
 # lack settings whose earlier behaviour no single later value reproduces.
-IMPLIED = {v: {k: SETTINGS[k] for j in range(v+1, VERSION+1) for k in ADDED[j]}
+IMPLIED = {v: {**{k: SETTINGS[k] for j in range(v+1, VERSION+1) for k in ADDED[j]},
+               **({'shower_pdf': 0} if v < 7 else {})}
            for v in range(3, VERSION)}
 
 
@@ -290,7 +294,7 @@ def problem(values, current=False):
     for name, allowed in CHOICES.items():
         if name == 'ordering' and version == 3:
             allowed = (0, 1)
-        if name in fields and values[POSITIONS[name]] not in allowed:
+        if name in fields and s[name] not in allowed:
             return f'{name} not ' + ', '.join(map(str, allowed[:-1])) + f' or {allowed[-1]}'
     if version >= 4:
         if s['ordered'] and not s['sudakov_remnant']:
@@ -300,6 +304,11 @@ def problem(values, current=False):
     if version >= 6 and s['isr_restore'] and (
             s['pt0'] <= 0. or s['project'] or not s['sudakov_remnant']):
         return 'invalid isr_restore combination'
+    if version >= 7 and s['shower_pdf']:
+        if s['shower_pdf'] not in SHOWER_PDFS:
+            return 'shower_pdf not 0, 1 or 2'
+        if not s['evolution'] & 2 or s['run_hard'] or s['kl_sum']:
+            return 'shower_pdf requires evolution=2 or 3, not run_hard, not kl_sum'
     if version >= 7 and s['evolution']:
         if not s['running'] or not s['ordering']:
             return 'shower inputs require running and evolution ordering'
@@ -510,14 +519,14 @@ program grid18_harness
 !        strength cap kernel sudakov_remnant run_hard
 !        screen pt0 project dipoles pdf ordering shared ordered fsr_ptmin isr_cover
 !        isr_restore hf_guard born_scales evolution isr_shape lattice label_average
-!        isr_control
+!        isr_control shower_pdf
 ! (older mint_module.f90 versions ignore the settings they do not know)
   use mint_module
   implicit none
   character(len=8) :: action
   integer :: deltar_mode,deltar_trials,deltar_profile,folds(3),deltar_kernel
   integer :: deltar_screen,deltar_ordering,deltar_evolution,deltar_isr_shape
-  integer :: deltar_isr_control
+  integer :: deltar_isr_control,deltar_shower_pdf
   double precision :: deltar_strength,deltar_cap,deltar_qfactor
   double precision :: deltar_qcut,deltar_ratio,deltar_density,deltar_pt0
   double precision :: deltar_shared,deltar_fsr_ptmin
@@ -555,6 +564,7 @@ program grid18_harness
   common /c_deltar_hf_guard/ deltar_hf_guard
   common /c_deltar_born_scales/ deltar_born_scales
   common /c_deltar_evolution/ deltar_evolution
+  common /c_deltar_shower_pdf/ deltar_shower_pdf
   common /c_deltar_isr_shape/ deltar_isr_shape
   common /c_deltar_lattice/ deltar_lattice
   common /c_deltar_label_average/ deltar_label_average
@@ -570,7 +580,7 @@ program grid18_harness
        deltar_screen,deltar_pt0,deltar_project,deltar_dipoles,deltar_pdf,deltar_ordering, &
        deltar_shared,deltar_ordered,deltar_fsr_ptmin,deltar_isr_cover, &
        deltar_isr_restore,deltar_hf_guard,deltar_born_scales,deltar_evolution,deltar_isr_shape, &
-       deltar_lattice,deltar_label_average,deltar_isr_control
+       deltar_lattice,deltar_label_average,deltar_isr_control,deltar_shower_pdf
   ifold(ndim-2)=folds(1)*MCSFoldCopies
   ifold(ndim-1)=folds(2)
   ifold(ndim)=folds(3)
@@ -639,7 +649,7 @@ def run_harness(binary, directory, action, imode, mode, s=SETTINGS, fixed_order=
               repr(float(s['fsr_ptmin'])), fortran_logical(s['isr_cover']),
               *(fortran_logical(s[k]) for k in ADDED[6]), s['evolution'], s['isr_shape'],
               fortran_logical(s['lattice']), fortran_logical(s['label_average']),
-              s['isr_control']]
+              s['isr_control'], s['shower_pdf']]
     text = ' '.join(str(f) for f in fields) + '\n'
     return subprocess.run([str(binary)], cwd=directory, input=text, capture_output=True,
                           text=True, timeout=60)

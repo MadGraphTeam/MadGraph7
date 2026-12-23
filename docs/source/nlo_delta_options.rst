@@ -151,6 +151,16 @@ couplings and beam PDFs of the shower. This needs the
 Set the environment variable ``DELTAR_PYTHIA8`` to its directory before
 the process is compiled, and use the same installation for the shower.
 
+The matched first emission then follows the coupling and the PDF evolution
+of the shower, but its normalisation contains the parton densities of the
+hard process. ``deltar_shower_pdf = 2`` uses the density ratio of the
+shower at the emission scale instead, exactly as in the shower. ``1`` does
+so on the emitting leg only, ``0`` (default) not at all. NLO accuracy and
+the total rate are the same. If the PDF sets of hard process and shower
+differ, spectra at low transverse momentum change by the ratio of the two
+sets, as in MC@NLO. The setting needs ``deltar_evolution`` 2 or 3 and an
+unmerged sample.
+
 The usual ``ptj`` cut still regulates the integration. The outer cut
 uses the same light flavours, jet algorithm, radius and rapidity
 acceptance. For a process with *m* light Born partons it requires

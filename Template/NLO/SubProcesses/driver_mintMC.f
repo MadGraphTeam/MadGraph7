@@ -4,7 +4,7 @@ c     This is the driver for the whole calculation
 c**************************************************************************
       use extra_weights
       use deltar_mint, only: deltar_check,deltar_report
-      use deltar_local, only: local_setup,local_enabled=>enabled,local_limit=>site_limit
+      use deltar_local, only: local_setup,local_report,local_enabled=>enabled,local_limit=>site_limit
       use deltar_hard, only: hard_report
       use mc_batch_trace, only: mc_real_profile_open,mc_real_profile_close
       use mc_decision_ledger, only: decision_open,decision_close,
@@ -547,6 +547,7 @@ c Randomly pick the contribution that will be written in the event file
       tTot=job_finished-job_started
       call timing_report(tTot)
       if (deltar_mode.eq.1.or.deltar_mode.eq.2) call deltar_report()
+      if (deltar_mode.eq.3) call local_report()
       if (MCGroupHistoryRows.and.imode.ge.1) write(*,'(a,2(1x,i0))')
      $     'MG7_HIST matches opposite',history_matches,history_opposite
       call report_native_draws()

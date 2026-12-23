@@ -162,6 +162,35 @@ thresholds before using the interface. The nominal plugin uses PDF set
 the shower card cannot retroactively change a generated emission.
 Varying the shower separately is a different experiment.
 
+`deltar_shower_pdf` takes the density ratio of the matched first emission
+from the shower. PYTHIA evolves the emitting leg with
+f_S(x_R,q)/f_S(x_B,q), where S is its own PDF set, and has no density
+factor on the other leg. MC over Born contains instead the ratio of the
+hard set H between the real and the Born state, on every incoming leg.
+
+- 0 (default) keeps the ratio of H and evolves it from the hard scales to q.
+- 1 replaces it by f_S(x_R,q)/f_S(x_B,q) on the emitting leg.
+- 2 also removes f_H(x,mu_R)/f_H(x,mu_B) on the legs that do not emit. The
+  density factor of the emission is then that of the shower. In final-state
+  radiation both beams are such legs.
+
+R - MC, F, H, the cap at `deltar_ratio` times MC and MC itself keep the
+hard set. The changed factor multiplies MC, which is already of order
+alpha_s, and every emission is debited by the same Sudakov factor. NLO
+accuracy and total rate therefore do not change. At q near the hard scale
+the factor is not one but the ratio of the two sets, as in MC@NLO: 1 and 2
+give up the common luminosity of first emission and hard process for that
+of the shower.
+
+A history without a density of the mother in S, or with a density of H
+that is not positive, has no hazard and stays entirely in F. The density of
+the daughter has the floor of PYTHIA, x f = 1e-10. The log prints the PDF
+set, some values of both sets, and at the end of the job the number and
+share of these histories. The setting needs `deltar_evolution` 2 or 3 and
+`deltar_run_hard` false. Merging and the history sum are refused.
+So far 1 and 2 are checked at fixed points of W production only. Processes
+with final-state radiation are not tested yet.
+
 The tests in [continuation](continuation/test_evolution.py) compare the
 input snapshot and C interface to Pythia, including a second injected
 beam PDF. [The channel replay](integrand/evolution_replay.py) starts

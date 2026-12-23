@@ -115,6 +115,8 @@ def consistent(s):
     """Cross-setting rules through the current schema."""
     return ((not s['ordered'] or s['sudakov_remnant'])
             and (s['fsr_ptmin'] == 0 or s['ordering'] in (1, 2))
+            and (not s.get('shower_pdf') or
+                 (s['evolution'] in (2, 3) and not s['run_hard'] and not s.get('kl_sum')))
             and (not s.get('isr_shape') or s.get('isr_restore'))
             and (not s.get('lattice') or s.get('folds') in g.LATTICE_RULES)
             and (not s.get('label_average') or
@@ -140,6 +142,10 @@ V6_SETTINGS = [dict(pt0=PT0, project=False, sudakov_remnant=True,
                for r, h, b in itertools.product((False, True), repeat=3)]
 V7_SETTINGS = [dict(evolution=e, running=True, pdf=True, ordering=o)
                for e, o in itertools.product(range(4), (1, 2))]
+# The density ratio of the shower shares the word of evolution.
+SHOWER_SETTINGS = [dict(evolution=e, shower_pdf=p, running=True, pdf=True, ordering=2,
+                        run_hard=False)
+                   for e, p in itertools.product((2, 3), (1, 2))]
 V8_SETTINGS = [dict(pt0=PT0, project=False, sudakov_remnant=True,
                     isr_restore=True, isr_shape=shape)
                for shape in g.CHOICES['isr_shape']]
@@ -169,7 +175,7 @@ V11_GUARDS = [(dict(CONTROL, isr_control=c, **{k: BROKEN[k] for k in broken}),
               for n in range(len(BROKEN) + 1)
               for broken in itertools.combinations(BROKEN, n)]
 ALL_NEW = (NEW_SETTINGS + V3_SETTINGS + V4_SETTINGS + V5_SETTINGS + V6_SETTINGS
-           + V7_SETTINGS + V8_SETTINGS + V9_SETTINGS + V10_SETTINGS + V11_SETTINGS)
+           + V7_SETTINGS + SHOWER_SETTINGS + V8_SETTINGS + V9_SETTINGS + V10_SETTINGS + V11_SETTINGS)
 
 
 @pytest.fixture(scope='module')
@@ -204,6 +210,8 @@ def old_harness(request, harness, tmp_path_factory):
 def kept(s, version):
     """The settings a row of the given version stores."""
     later = {name for v, names in g.ADDED.items() if v > version for name in names}
+    if version < 7:
+        later.add('shower_pdf')
     return {k: v for k, v in s.items() if k not in later}
 
 
@@ -358,7 +366,7 @@ def test_each_version_appends_to_the_previous_layout():
         v6 = g.encode(s, version=6)
         assert v6 == [6, *v5[1:], *(int(s[k]) for k in g.ADDED[6])]
         v7 = g.encode(s, version=7)
-        assert v7 == [7, *v6[1:], s['evolution']]
+        assert v7 == [7, *v6[1:], s['evolution'] + 4*s['shower_pdf']]
         v8 = g.encode(s, version=8)
         assert v8 == [8, *v7[1:], s['isr_shape']]
         v9 = g.encode(s, version=9)
@@ -371,7 +379,7 @@ def test_each_version_appends_to_the_previous_layout():
     assert {k: g.SETTINGS[k] for k in g.ADDED[4]} == {'shared': 0.0, 'ordered': False,
                                                        'fsr_ptmin': 0.0}
     for new in (NEW_SETTINGS, V3_SETTINGS, V4_SETTINGS, V5_SETTINGS, V6_SETTINGS,
-                V7_SETTINGS, V8_SETTINGS, V9_SETTINGS, V10_SETTINGS, V11_SETTINGS):
+                V7_SETTINGS, SHOWER_SETTINGS, V8_SETTINGS, V9_SETTINGS, V10_SETTINGS, V11_SETTINGS):
         assert len({tuple(g.encode({**g.SETTINGS, **n})) for n in new}) == len(new)
 
 
@@ -694,6 +702,7 @@ def away(field):
     an unprojected, regulated ISR target."""
     odd = {'ordered': ODD_ORDERED, 'ordering': {**ODD, 'fsr_ptmin': 0.0},
            'evolution': {**ODD, 'running': True, 'pdf': True, 'evolution': 3},
+           'shower_pdf': {**ODD, **SHOWER_SETTINGS[-1]},
            'isr_shape': {**ODD, **V8_SETTINGS[-1]},
            'lattice': {**ODD, **LATTICE},
            'label_average': {**ODD, **AVERAGE},
@@ -931,6 +940,13 @@ def guard_cases(grid):
         ('isr_shape 3', row(g.encode(dict(V8_SETTINGS[0], isr_shape=3))), 3, s, g.INVALID),
         ('isr_shape without restoration', row(g.encode(dict(s, isr_shape=2))), 3, s, g.INVALID),
         ('evolution 4', row(v[:34] + [4] + v[35:]), 3, s, g.INVALID),
+        ('shower_pdf 3', row(g.encode({**s, **SHOWER_SETTINGS[-1], 'shower_pdf': 3})), 3, s, g.INVALID),
+        ('shower_pdf without shower PDF', row(g.encode({**s, **SHOWER_SETTINGS[-1], 'evolution': 1})),
+         3, s, g.INVALID),
+        ('shower_pdf and run_hard', row(g.encode({**s, **SHOWER_SETTINGS[-1], 'run_hard': True})),
+         3, s, g.INVALID),
+        ('shower_pdf and kl_sum', row(g.encode({**s, **SHOWER_SETTINGS[-1], 'kl_sum': True})),
+         3, s, g.INVALID),
         ('evolution -1', row(v[:34] + [-1] + v[35:]), 3, s, g.INVALID),
         ('evolution and fixed scales', row(g.encode(dict(s, evolution=1, running=False, ordering=2))),
          3, s, g.INVALID),
@@ -1355,6 +1371,7 @@ settings.update(shared=real('shared') if 'shared' in card else 0.0,
                 isr_cover=logical('isr_cover') if 'isr_cover' in card else False)
 settings.update({{k: logical(k) for k in g.ADDED[6] if k in card}})
 settings.update(evolution=int(card.get('evolution', '0')),
+                shower_pdf=int(card.get('shower_pdf', '0')),
                 isr_shape=int(card.get('isr_shape', '0')),
                 lattice=logical('lattice') if 'lattice' in card else False,
                 label_average=logical('label_average') if 'label_average' in card else False,
@@ -1479,7 +1496,7 @@ def test_card_parser_reads_every_setting():
     cross-setting rules), and its defaults for a card written before the
     version 3 to 11 settings existed."""
     import grid18_check
-    every = {**CARD_ODD, 'ordered': True, 'isr_restore': True, 'evolution': 3, 'isr_shape': 2,
+    every = {**CARD_ODD, 'ordered': True, 'isr_restore': True, 'evolution': 3, 'shower_pdf': 2, 'isr_shape': 2,
              'lattice': True, 'label_average': True, 'isr_control': 3}
     card = ''.join(f'      DELTAR_{k.upper()} = {card_value(v)}\n' for k, v in every.items())
     parsed = grid18_check.run_card_settings('      DELTAR_MODE = 3\n' + card)
