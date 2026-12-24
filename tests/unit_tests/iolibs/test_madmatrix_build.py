@@ -1,7 +1,9 @@
 """Host colour-sum defaults and incompatible-build protection."""
 from pathlib import Path
 import os
+import platform
 import shlex
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -198,3 +200,45 @@ class TestHostBlasBuild(unittest.TestCase):
                 stale = self.make(process, 'build.scalar_d/CPPProcess.o', question=True)
                 self.assertEqual(stale.returncode, 1, (header, stale.stderr))
                 os.utime(header, (1600000000, 1600000000))
+
+
+@unittest.skipUnless(shutil.which('g++'), 'requires a C++ compiler')
+class TestVectorLoads(unittest.TestCase):
+    """The loads of a SIMD vector from memory that has not its alignment"""
+
+    SOURCE = """
+#include "MemoryAccessVectors.h"
+#include <cstdio>
+int main()
+{
+  using namespace madmatrix;
+  alignas( cppAlign ) fptype values[2 * neppV + 1];
+  for( int i = 0; i < 2 * neppV + 1; i++ ) values[i] = fptype( i + 1 );
+  const fptype_v unaligned = fptypevFromUnalignedArray( values[1] );
+  const fptype_v arbitrary = fptypevFromArbitraryArray( [&]( int i ) -> const fptype& { return values[2 * i]; } );
+  for( int i = 0; i < neppV; i++ ) printf( "%d %d ", (int)unaligned[i], (int)arbitrary[i] );
+  return 0;
+}
+"""
+
+    def test_every_lane_is_loaded(self):
+        """More than two lanes: every machine has four or more of FPTYPE=f"""
+        backend = Path(__file__).resolve().parents[3] / 'madgraph/iolibs/template_files/madmatrix/backend'
+        flags = ['-march=native'] if platform.machine() in ('x86_64', 'AMD64') else []
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'loads.cc'
+            source.write_text(self.SOURCE)
+            for precision, least in (('DOUBLE', 2), ('FLOAT', 4)):
+                program = Path(directory) / precision
+                built = subprocess.run(
+                    ['g++', '-std=c++20', '-O1'] + flags +
+                    ['-DMADMATRIX_FPTYPE_' + precision, '-DMADMATRIX_FPTYPE2_' + precision,
+                     '-I%s' % (backend / 'simd'), '-I%s' % (backend / 'common'), str(source), '-o', str(program)],
+                    capture_output=True, text=True, timeout=120)
+                self.assertEqual(built.returncode, 0, built.stderr[-3000:])
+                loaded = subprocess.run([str(program)], capture_output=True, text=True, timeout=30)
+                values = [int(value) for value in loaded.stdout.split()]
+                lanes = len(values) // 2
+                self.assertGreaterEqual(lanes, least)
+                self.assertEqual(values[::2], [i + 2 for i in range(lanes)])
+                self.assertEqual(values[1::2], [2 * i + 1 for i in range(lanes)])

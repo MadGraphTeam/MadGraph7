@@ -44,8 +44,9 @@ namespace madmatrix // this is only needed for CPU SIMD vectorization
   // assuming that "pointer(evt#0)+1" indicates "pointer(evt#1)", but that the arrays are not aligned
   inline fptype_v fptypevFromUnalignedArray( const fptype& ref )
   {
-    return fptype_v{ *( &ref ), // explicit initialization of all array elements (2)
-                     *( &ref + 1 ) };
+    fptype_v out;
+    __builtin_memcpy( &out, &ref, sizeof( out ) );
+    return out;
   }
 
 #if defined MADMATRIX_SIMD_DENOM64 or defined MADMATRIX_DUAL // momenta are not a fptype_v
@@ -63,8 +64,9 @@ namespace madmatrix // this is only needed for CPU SIMD vectorization
   template<typename Functor>
   inline fptype_v fptypevFromArbitraryArray( Functor decoderIeppv )
   {
-    return fptype_v{ decoderIeppv( 0 ), // explicit initialization of all array elements (2)
-                     decoderIeppv( 1 ) };
+    fptype_v out = {};
+    for( int ieppV = 0; ieppV < neppV; ieppV++ ) out[ieppV] = decoderIeppv( ieppV );
+    return out;
   }
 
   //--------------------------------------------------------------------------
