@@ -192,6 +192,9 @@ c        Look for matches
                   diff=abs((amp2(mapconfig(j))-saveamp(mapconfig(k)))
      &                 /(amp2(mapconfig(j))+1d-99))
                   if (diff .gt. 1d-8 ) cycle
+c Both vanish for the flavours of the first FKS configuration. For other
+c flavours of a grouped directory they may be different channels.
+                  if (saveamp(mapconfig(k)).eq.0d0) cycle
                   if (use_config(j) .lt. 0 ) exit ! already found
                   nmatch=nmatch+1
                   if (use_config(k) .gt. 0) then !Match is real config
