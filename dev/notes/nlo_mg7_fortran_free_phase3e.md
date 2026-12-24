@@ -1188,6 +1188,17 @@ The design above, with these choices and deviations.
    leg ij as spin leg and no colour links. `madmatrix_extra` writes
    `mcb_extra_<pid>_<k>`, `assign_madmatrix_slots` gives it a loader slot,
    and `madmatrix_extra_tables` gives the SBORN_CNT order tables.
+   *Fix (2026-12-24):* `born_cnt_<k>.f` averages with the identical-particle
+   factor of the sector's Born (`export_fks.get_den_factor_lines` with
+   `born_me`: IDEN 72 for `u u~ > a g` in the `u u~ > g g` directory), the
+   library with its own (36). For `u u~ > jj jj QED^2=4 QCD^2=4
+   [real=QCD]` (`jj = g a`) the mg7 extra counterterm was twice the
+   Fortran one, and the collinear tests of the sectors whose q q~ pair
+   comes from a photon failed (fraction 1.00 at QCD 2, QED 4). Each
+   sector now records the factors of its counterterm row and of its Born
+   row (`identical`, `_nlo_extra_sectors`), and `mcb_extra_<pid>_<k>`
+   scales by their ratio (`mm_sym`;
+   `test_extra_counterterm_takes_the_born_identical_factor`).
 8. **GPU reals.** `nlo_real.mk` builds the Born directories
    (`NLO_BORN_DIRS`) with `NLO_BORN_BUILD_BACKEND`: `NLO_BORN_BACKEND`, or
    `auto` when that is cuda or hip. The run interface

@@ -1637,7 +1637,7 @@ def madmatrix_extra_mismatch(r, x, number):
     if (x['nexternal'] != r['nexternal']-1 or x['color_pairs'] or
             len(x.get('diagram_amplitude_orders', ())) != x['ndiagrams']):
         return 'dimensions'
-    if any(not 1 <= s['sector'] <= len(r['sectors']) or
+    if any(not 1 <= s['sector'] <= len(r['sectors']) or 'identical' not in s or
            s['spin_slot'] >= len(x['spin_legs']) for s in x['sectors']):
         return 'FKS sectors'
     squares = [[2*v for v in orders] for orders in x['amplitude_orders']]
@@ -2037,6 +2037,22 @@ def madmatrix_couplings(r, source, members, running, electroweak):
     return (coupl if needed else []), gs, e, gx
 
 
+def identical_particle_factor(process, pdgs):
+    """Process.identical_particle_factor of process with the leg PDGs pdgs
+    (in the order of get_legs_with_decays), as
+    export_fks.get_flavor_denominator_factors rebuilds a physical row."""
+    counts = {}
+    for leg, pdg in zip(process.get_legs_with_decays(), pdgs):
+        if leg.get('state'):
+            key = (pdg, tuple(leg.get('polarization')))
+            counts[key] = counts.get(key, 0)+1
+    factor = 1
+    for count in counts.values():
+        for k in range(2, count+1):
+            factor *= k
+    return factor
+
+
 def madmatrix_extra_tables(r, x, source):
     """For each squared order i of extra counterterm x and split type j:
     whether its counterterm keeps it and its amp_split position (0 when not
@@ -2071,17 +2087,22 @@ def madmatrix_extra(r, x, source, members):
     per split type j, the sum over the squared orders it keeps of the Born
     and of its spin-correlated form at the sector's leg ij, and their
     amp_split entries, with the thresholds of born_cnt_<k>.f's SBORN_CNT<k>.
-    The library's Born carries the average of its own process (IDEN of
-    born_cnt_<k>.f). Not prefetched: the extra counterterms are evaluated
-    alone."""
+    The library averages with the identical-particle factor of its own
+    row, born_cnt_<k>.f (IDEN_VALUES) with that of the sector's Born row:
+    mm_sym, the first over the second (the sector's 'identical'). Not
+    prefetched: the extra counterterms are evaluated alone."""
     pid, number, slot = r['provider'], x['counterterm'], x['slot']
     n = r['nexternal']-1
     names = x['split_order_names']
     nsq, nsplit, nsec = len(x['squared_orders']), len(names), len(r['sectors'])
     flavours, spins = [-1]*nsec, [0]*nsec
+    symmetry = ['1d0']*nsec
     for sector in x['sectors']:
         flavours[sector['sector']-1] = sector['madmatrix_flavour_index']
         spins[sector['sector']-1] = 0 if sector['spin_slot'] < 0 else sector['spin_slot']+1
+        own, born = sector['identical']
+        if own != born:
+            symmetry[sector['sector']-1] = '%dd0/%dd0' % (own, born)
     power = {name: [orders[k] for orders in x['squared_orders']] for k, name in enumerate(names)}
     qcd, qed = power.get('QCD', [0]*nsq), power.get('QED', [0]*nsq)
     keep, shifted = madmatrix_extra_tables(r, x, source)
@@ -2105,6 +2126,7 @@ def madmatrix_extra(r, x, source, members):
               'integer,parameter::mm_nsq=%d,mm_nsec=%d' % (nsq, nsec),
               'integer,parameter::mm_flavour(mm_nsec)=%s' % ints(flavours),
               'integer,parameter::mm_spin(mm_nsec)=%s' % ints(spins),
+              'double precision,parameter::mm_sym(mm_nsec)=[%s]' % ','.join(symmetry),
               'integer,parameter::mm_qcd(mm_nsq)=%s' % ints(qcd),
               'integer,parameter::mm_qed(mm_nsq)=%s' % ints(qed),
               'logical,parameter::mm_keep(nsplitorders,mm_nsq)=reshape(%s,[nsplitorders,mm_nsq])'
@@ -2137,8 +2159,8 @@ def madmatrix_extra(r, x, source, members):
               % (slot, key),
               'mm_lib=>mmb_libraries(%d)' % slot,
               'do mm_i=1,mm_nsq',
-              'mm_w(mm_i)=mm_e**mm_qed(mm_i)' if physical else
-              'mm_w(mm_i)=mm_gs**mm_qcd(mm_i)*mm_e**mm_qed(mm_i)',
+              'mm_w(mm_i)=mm_e**mm_qed(mm_i)*mm_sym(request%sector)' if physical else
+              'mm_w(mm_i)=mm_gs**mm_qcd(mm_i)*mm_e**mm_qed(mm_i)*mm_sym(request%sector)',
               'enddo',
               'mm_slot=mm_spin(request%sector)',
               'mm_max=0d0',

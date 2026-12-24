@@ -1939,7 +1939,8 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
                  'flavours': [[22, 21, 6, -6]], 'helicities': [[1, 1, 1, 1]]*16,
                  'colors': [1, 8, 3, -3], 'color_pairs': [], 'spin_legs': [1], 'running': None,
                  'sectors': [{'sector': 2, 'madmatrix_flavour_index': 0,
-                              'pdgs': [22, 21, 6, -6], 'ij': 1, 'spin_slot': 0}]}
+                              'pdgs': [22, 21, 6, -6], 'ij': 1, 'spin_slot': 0,
+                              'identical': [1, 1]}]}
         extra.update(updates)
         return extra
 
@@ -2052,6 +2053,69 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
             record['amp_orders'] = [[4, 0], [4, 2]]
             with self.assertRaisesRegex(MadGraph5Error, 'extra counterterm 1.*no amp_split'):
                 support.madmatrix_extra_tables(record, extra, source)
+
+    def test_extra_counterterm_takes_the_born_identical_factor(self):
+        """born_cnt_<k>.f averages an extra counterterm with the identical-
+        particle factor of the sector's Born (export_fks.get_den_factor_lines),
+        its MadMatrix library with its own. For u u~ > d d~ g, whose d d~ pair
+        comes from a photon in u u~ > a g (factor 1) but whose Born is
+        u u~ > g g (factor 2), the library is twice born_cnt_1.f: the
+        collinear test of the mg7 output failed in those sectors."""
+        from madmatrix.output import ProcessExporterMadMatrixNLOReal as exporter
+
+        class Process(dict):
+            def get_legs_with_decays(self):
+                return self['legs']
+
+            def shell_string(self):
+                return '_'.join(str(leg['id']) for leg in self['legs'])
+
+        def process(*pdgs):
+            return Process(legs=[{'id': pdg, 'state': k > 1, 'polarization': [],
+                                  'massless': True} for k, pdg in enumerate(pdgs)])
+        born, extra = process(2, -2, 21, 21), process(2, -2, 22, 21)
+        self.assertEqual(support.identical_particle_factor(born, [2, -2, 21, 21]), 2)
+        self.assertEqual(support.identical_particle_factor(born, [2, -2, 22, 21]), 1)
+        self.assertEqual(support.identical_particle_factor(born, [21, 21, 21, 21]), 2)
+        fks = mock.Mock(extra_cnt_me_list=[{'processes': [extra]}],
+                        born_me={'processes': [born]})
+        fks.get_fks_info_list.return_value = [
+            {'fks_info': {'extra_cnt_index': -1, 'ij': 1}},
+            {'fks_info': {'extra_cnt_index': 0, 'ij': 3}},
+            # a flavour class: the factors of its own rows
+            {'fks_info': {'extra_cnt_index': 0, 'ij': 3},
+             'flavor_class': {'extra_cnt_flavor_index': 1, 'extra_cnt_pdgs': [2, -2, 22, 21],
+                              'born_pdgs': [2, -2, 21, 22]}}]
+        sectors = exporter._nlo_extra_sectors(fks, 1, [[2, -2, 22, 21]], [3])
+        self.assertEqual([(s['sector'], s['identical']) for s in sectors],
+                         [(2, [1, 2]), (3, [1, 1])])
+
+        sector = dict(self.extra_counterterm()['sectors'][0], identical=[1, 2])
+        extra = self.extra_counterterm(slot=4, sectors=[sector])
+        manifest = dict(self.manifest(), extra_counterterms=[extra],
+                        sectors=[dict(s, madmatrix_flavour_index=0)
+                                 for s in self.manifest()['sectors']])
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)
+            (source/'orders.inc').write_text(
+                '      INTEGER NSPLITORDERS\n      PARAMETER (NSPLITORDERS=2)\n'
+                '      INTEGER BORN_ORDERS(NSPLITORDERS), NLO_ORDERS(NSPLITORDERS)\n'
+                '      DATA BORN_ORDERS / 4, 0 /\n      DATA NLO_ORDERS / 4, 4 /\n')
+            (source/'coupl.inc').write_text(
+                '      DOUBLE PRECISION G\n      COMMON/STRONG/ G\n')
+            record = dict(self.record(), source='P2_gg_ttx', nincoming=2, extra=1,
+                          extra_orders=[[[2, 2]]], amp_orders=[[4, 0], [4, 2], [2, 4]])
+            self.assertIsNone(support.madmatrix_born_mismatch(record, manifest))
+            members = [('g', 'real', '1'), ('gal', 'complex', '1')]
+            lines = support.madmatrix_provider(record, manifest, source, members)
+            self.assertIn('double precision,parameter::mm_sym(mm_nsec)=[1d0,1d0/2d0,1d0]',
+                          lines)
+            self.assertIn('mm_w(mm_i)=mm_gs**mm_qcd(mm_i)*mm_e**mm_qed(mm_i)'
+                          '*mm_sym(request%sector)', lines)
+            # a library whose sectors do not say their factors is refused
+            del sector['identical']
+            self.assertRegex(support.madmatrix_born_mismatch(record, manifest),
+                             '^extra counterterm 1: FKS sectors')
 
     def test_identity_change_rebuilds_loader_not_older_than_include(self):
         """A new build identity rebuilds the loader and the library whatever

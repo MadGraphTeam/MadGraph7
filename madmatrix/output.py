@@ -1082,9 +1082,15 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         """The FKS sectors that subtract extra counterterm number (their
         extra_cnt_index), as _nlo_born_sectors: the library's flavour row of
         the counterterm (EXTRA_CNT_FLAVOR_INDEX_D) and the spin slot of the
-        sector's leg ij (IJ_VALUES, born_cnt_<k>.f's GLU_IJ)."""
+        sector's leg ij (IJ_VALUES, born_cnt_<k>.f's GLU_IJ), and the
+        identical-particle factors of the counterterm's row and of the
+        sector's Born row ('identical'). born_cnt_<k>.f averages with the
+        Born's factor (export_fks.get_den_factor_lines with born_me), the
+        library with its own: for u u~ > d d~ g, whose d d~ pair comes from
+        a gluon (Born u u~ > g g, factor 2) or a photon (u u~ > a g, 1)."""
         extra = fks_matrix_element.extra_cnt_me_list[number - 1]
         process = extra.get('processes')[0]
+        born = fks_matrix_element.born_me.get('processes')[0]
         sectors = []
         for sector, info in enumerate(fks_matrix_element.get_fks_info_list(), 1):
             if info['fks_info']['extra_cnt_index'] + 1 != number:
@@ -1092,9 +1098,11 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             if 'flavor_class' in info:
                 index = info['flavor_class']['extra_cnt_flavor_index'] - 1
                 pdgs = list(info['flavor_class']['extra_cnt_pdgs'])
+                born_pdgs = list(info['flavor_class']['born_pdgs'])
             else:
                 index = 0
                 pdgs = [leg['id'] for leg in process.get_legs_with_decays()]
+                born_pdgs = [leg['id'] for leg in born.get_legs_with_decays()]
             if not 0 <= index < len(flavours) or list(flavours[index]) != pdgs:
                 raise RuntimeError(
                     'FKS sector %d of %s: its extra counterterm %d %s is not '
@@ -1105,7 +1113,9 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                 ij = 0
             sectors.append({
                 'sector': sector, 'madmatrix_flavour_index': index, 'pdgs': pdgs,
-                'ij': ij, 'spin_slot': spin_legs.index(ij) if ij in spin_legs else -1})
+                'ij': ij, 'spin_slot': spin_legs.index(ij) if ij in spin_legs else -1,
+                'identical': [born_support.identical_particle_factor(process, pdgs),
+                              born_support.identical_particle_factor(born, born_pdgs)]})
         if not sectors:
             raise RuntimeError('No FKS sector of %s subtracts its extra counterterm %d'
                                % (process.shell_string(), number))
