@@ -22,6 +22,7 @@ import madgraph.interface.extended_cmd as ext_cmd
 import madgraph.interface.madevent_interface as mecmd
 import madgraph.interface.common_run_interface as runcmd
 import madgraph.iolibs.files as files
+import madgraph.various.banner as banner_mod
 import madgraph.various.misc as misc
 import os
 import re
@@ -1246,3 +1247,18 @@ class TestMadSpinSpinmodeShortcut(unittest.TestCase):
                         'PA|madspin|onshell|none|full|madspin_v1|onshell_v1. '))
                 question.do_set('spinmode madspin_v1')
                 self.assertEqual(self.spinmodes(), ['madspin_v1'])
+
+
+class TestNLOCardsOutsideARun(unittest.TestCase):
+    """'launch' of an 'output standalone_fortran --fks --limits' edits a
+    run_card without the interface of the output nor its switch."""
+
+    def test_no_switch_and_no_process_characteristics(self):
+        question = object.__new__(runcmd.AskforEditCard)
+        question.run_card = banner_mod.RunCardNLO()
+        question.opt = {}
+        question.cards = ['param_card.dat', 'run_card.dat']
+        question.allow_arg = ['param', 'run_card']
+        question.has_shower = question.writting_card = False
+        question.mother_interface = object()
+        question.check_card_consistency()

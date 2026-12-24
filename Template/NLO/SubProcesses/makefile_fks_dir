@@ -220,7 +220,8 @@ ewsudakov_sa: $(EWSUDSA)
 	$(FC) -o ewsudakov_sa $(EWSUDSA) $(LINKLIBS)  $(LDFLAGS)
 	strip ewsudakov_sa
 
-check_fks: $(FKSSA) $(BORN_SUPPORT_LIB)
+# libmodel.a holds the parameters of the card: link again when it changes
+check_fks: $(FKSSA) $(BORN_SUPPORT_LIB) $(wildcard $(LIBDIR)libmodel.a)
 	$(FC) $(FFLAGS) -o check_fks $(FKSSA) $(LINKLIBSSUD) $(BORN_SUPPORT_LINK) $(LDFLAGS) $(BORN_SUPPORT_GC)
 
 $(LIBDIR)/libdhelas.$(dylibext):

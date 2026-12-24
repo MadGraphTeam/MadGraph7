@@ -7856,12 +7856,14 @@ class AskforEditCard(cmd.OneLinePathCompletion):
                       "You can NOT run with FxFx matching/merging. Please check if merging outside MadGraph7 are suitable or refrain to use merging with this model")
             
             # FxFx requires shower matching, so it cannot be used at fixed order.
-            if 'shower_cards' not in self.cards and self.opt['switch']['fixed_order'] == 'ON':
+            # (The FKS standalone launch has no such switch, and no proc_charac.)
+            if 'shower_cards' not in self.cards and \
+               self.opt.get('switch', {}).get('fixed_order') == 'ON':
                 if self.run_card['ickkw'] == 3:
                     raise Exception("You are running in fixed order mode but ICKKW is set to 3 (FxFx). This does not make sense. Please fix and retry")
 
 
-            if 'fix_scale' in proc_charac['limitations']:
+            if proc_charac and 'fix_scale' in proc_charac['limitations']:
                 raise Exception( "Your model is identified as not fully supported within MadGraph7.\n" +\
                                  "Your model does not have a SM like running of the strong coupling.")
                         
