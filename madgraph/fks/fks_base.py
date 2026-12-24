@@ -795,11 +795,11 @@ class FKSProcess(object):
 
         no_diags_amps = []
         for amp in self.real_amps:
-            identity = fks_common.external_process_identity(amp.process)
+            identity = fks_common.real_amplitude_identity(amp.process)
             try:
                 index = next(index for index, pdgs in enumerate(pdg_list)
                              if pdgs == amp.pdgs_pols and
-                             fks_common.external_process_identity(
+                             fks_common.real_amplitude_identity(
                                  real_amp_list[index]['process']) == identity)
                 amp.amplitude = real_amp_list[index]
             except StopIteration:
@@ -821,7 +821,7 @@ class FKSProcess(object):
         real_amps = []
         old_real_amps = copy.copy(self.real_amps)
         for amp in old_real_amps:
-            identity = fks_common.external_process_identity(amp.process)
+            identity = fks_common.real_amplitude_identity(amp.process)
             try:
                 real_amps[identities.index(identity)].fks_infos.extend(amp.fks_infos)
             except ValueError:

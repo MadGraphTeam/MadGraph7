@@ -1206,6 +1206,27 @@ class testFKSHelasObjects(unittest.TestCase):
         self.assertTrue(all(len(info['flavor_class']['class_rows']) == 1
                             for info in infos))
 
+    def test_grouped_reals_with_incomplete_labels(self):
+        """Labels that leave out members of a merged group lose no real (K25).
+
+        A leg of a real has the flavours of its label when it comes from the
+        Born, and every flavour when it comes from a splitting. The reals of
+        u g > z u, with any antiquark in the initial state, and of u u~ > z g
+        are both Q Q~ > z Q Q~: one took the amplitude of the other, and
+        u d~ > z u d~ had no configuration.
+        """
+        commands = ['import model loop_sm-no_b_mass',
+                    'define p = g u c u~ c~',
+                    'define j = p',
+                    'generate p p > z j [real=QCD]']
+        rows = dict((grouped, sorted(
+                        row for configuration in
+                        self.fks_configurations(commands, grouped)
+                        for row in configuration))
+                    for grouped in (False, True))
+        self.assertEqual(len(rows[False]), 152)
+        self.assertEqual(rows[True], rows[False])
+
     def test_grouped_ew_virtual_splits_rows_with_equal_borns(self):
         """A row whose EW virtual differs keeps its own configurations (K13).
 

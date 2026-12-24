@@ -196,6 +196,21 @@ def external_process_identity(process, particle_tags=None):
     return (constraints, decays), tuple(states)
 
 
+def real_amplitude_identity(process):
+    """Key deciding whether two real processes may share one amplitude, and
+    its matrix element: their identity and, for the merged particles (flavour
+    grouping), the flavours that the multiparticle labels leave to each leg.
+
+    A leg that comes from a splitting has every flavour, one that the Born has
+    from a label only those of the label. With p = g u c d s and massless b,
+    the b~ of u b~ > z u b~, from the Born u g > z u, has no place in the real
+    of u u~ > z g, although both are Q Q~ > z Q Q~.
+    """
+    return (external_process_identity(process),
+            tuple(tuple(sorted(leg.get('flavor')))
+                  for leg in process.get_legs_with_decays()))
+
+
 def physical_fks_processes(matrix_element, info, role='real'):
     """Return the native PDF list for this physical FKS sector.
 

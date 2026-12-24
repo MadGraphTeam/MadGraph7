@@ -233,7 +233,7 @@ def async_generate_real(args):
 
 def async_generate_born(args):
     # realfiles: the files of the real amplitudes of the process definition
-    # of the born, by external_process_identity
+    # of the born, by real_amplitude_identity
     born, realfiles, loop_optimized, tmpdir = args
 
     logger.info('Generating born %s' % \
@@ -245,7 +245,7 @@ def async_generate_born(args):
         # If the complete state identity is absent, it has been removed
         # because there are no diagrams
         try:
-            infilename = realfiles[fks_common.external_process_identity(amp.process)]
+            infilename = realfiles[fks_common.real_amplitude_identity(amp.process)]
         except KeyError:
             logger.debug('Removing amplitude: %s' % amp.process.nice_string())
             amp_to_remove.append(amp)
@@ -443,7 +443,7 @@ class FKSHelasMultiProcess(helas_objects.HelasMultiProcess):
         for born, definition in zip(born_procs, definitions):
             for amp in born.real_amps:
                 reals.setdefault((definition,
-                        fks_common.external_process_identity(amp.process)), amp)
+                        fks_common.real_amplitude_identity(amp.process)), amp)
 
         self['tmpdir'] = tempfile.mkdtemp(prefix='nlo_low_mem_')
         tmpdir = self['tmpdir']
@@ -518,7 +518,7 @@ class FKSHelasMultiProcess(helas_objects.HelasMultiProcess):
         for born, definition in zip(born_procs, definitions):
             born.update_radiation_flags([
                 real for real in born.real_amps
-                if fks_common.external_process_identity(real.process)
+                if fks_common.real_amplitude_identity(real.process)
                 in realfiles[definition]])
         fksmulti['has_isr'] = any(born.isr for born in born_procs)
         fksmulti['has_fsr'] = any(born.fsr for born in born_procs)
