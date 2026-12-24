@@ -661,9 +661,8 @@ class TestCompiledCardOfEachExecutable(unittest.TestCase):
         self.assertEqual(self.compile(path, 'NLO', 'card 3', nocompile=True), 'card 5')
 
     def test_failed_rebuild(self):
-        """It may leave executables of both cards: an mg7 output refuses to
-        reuse them, also if only the run_card is another one. The Fortran matrix
-        elements read no card at run time."""
+        """It may leave executables of both cards, which are not reused, also if
+        only the run_card is another one: every executable has it compiled in."""
         for mg7, card in ((True, 'card 3'), (True, 'card 1'), (False, 'card 3')):
             with self.subTest(mg7=mg7, card=card):
                 path = self.output(mg7)
@@ -671,11 +670,8 @@ class TestCompiledCardOfEachExecutable(unittest.TestCase):
                 self.compile(path, 'aMC@NLO', 'card 2')
                 self.assertRaises(amcatnlo_run_interface.aMCatNLOError, self.compile,
                                   path, 'NLO', card, fail=True)
-                if mg7:
-                    self.assertRaisesRegex(InvalidCmd, 'not all rebuilt by the last compilation',
-                                           self.compile, path, 'NLO', 'card 1', nocompile=True)
-                else:
-                    self.compile(path, 'NLO', 'card 1', nocompile=True)
+                self.assertRaisesRegex(InvalidCmd, 'not all rebuilt by the last compilation',
+                                       self.compile, path, 'NLO', 'card 1', nocompile=True)
                 self.assertEqual(self.compile(path, 'aMC@NLO', 'card 3', nocompile=True),
                                  'card 2')
                 self.assertEqual(self.compile(path, 'NLO', 'card 4'), 'card 4')

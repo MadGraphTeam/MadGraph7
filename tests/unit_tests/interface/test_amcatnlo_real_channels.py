@@ -378,6 +378,24 @@ class TestRealChannelJobs(unittest.TestCase):
         with self.assertRaisesRegex(amcatnlo.aMCatNLOError, 'cross section is zero'):
             self.command.update_jobs_to_run(-1, 0, jobs, fixed_order=False)
 
+    def test_zero_total_has_no_results_to_collect(self):
+        """a fixed-order run without any cross section ends with 0: its jobs
+        wrote no scale_pdf_dependence.dat"""
+        self.command.results = mock.Mock()
+        self.command.cross_sect_dict = {}
+        self.assertTrue(any(self.command.run_card['reweight_scale']))
+        job = dict(p_dir='P0_test', channel='1', split=0, dirname=self.subprocess,
+                   resultABS=0., errorABS=0., result=0., error=0., wgt_frac=1.)
+        summary = dict(xsect=0., errt=0., xseca=0., erra=0.)
+        for req_acc in (-1, .01):
+            with mock.patch.object(self.command, 'append_the_results'), \
+                    mock.patch.object(self.command, 'write_res_txt_file', return_value=summary), \
+                    mock.patch.object(self.command, 'make_make_all_html_results', return_value=(0., 0.)), \
+                    mock.patch.object(self.command, 'print_summary') as print_summary:
+                self.assertEqual(self.command.collect_the_results(
+                    {}, req_acc, [job], [job], 0, 'NLO', 'all'), ([], []))
+            self.assertTrue(print_summary.call_args[1]['done'])
+
     def test_mixed_grid_group_rejected_before_files_are_read(self):
         common = dict(p_dir='P0_test', channel='1', configs='1', real_channels_x0=0.1)
         jobs = [dict(common, channel_type=0), dict(common, channel_type=1)]

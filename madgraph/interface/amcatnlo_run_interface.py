@@ -2458,7 +2458,8 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
         or event generation, with another card. The makefile of a P* directory
         keeps the card of each executable that it links, by hand or not.
         compile() removes it before it rebuilds the executables: one is missing
-        after a compilation that did not finish."""
+        after a compilation that did not finish. That matters for Fortran
+        outputs too: every executable has the run_card compiled in."""
         cards = set()
         for p_dir in p_dirs:
             try:
@@ -2472,8 +2473,7 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
             with open(compiled + '.tmp', 'w') as stream:
                 stream.write(cards.pop())
             os.replace(compiled + '.tmp', compiled)
-        elif any(os.path.isfile(pjoin(self.me_dir, 'SubProcesses', p_dir,
-                                      'nlo_real_offload.mk')) for p_dir in p_dirs):
+        else:
             raise self.InvalidCmd('Cannot reuse %s: its P* directories were not all %s. '
                                   'Rerun without --nocompile.' % (exe,
                                   'rebuilt by the last compilation' if None in cards else
@@ -2876,6 +2876,8 @@ RESTART = %(mint_mode)s
                 pickle.dump(jobs_to_collect,f)
 # Print summary
         if (not jobs_to_run_new) and fixed_order:
+            # a job without cross section has no results to collect
+            jobs_to_collect=[job for job in jobs_to_collect if job['resultABS']!=0]
             # print final summary of results (for fixed order)
             scale_pdf_info=self.collect_scale_pdf_info(options,jobs_to_collect)
             self.print_summary(options,integration_step,mode,scale_pdf_info,done=True,
