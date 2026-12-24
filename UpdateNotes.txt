@@ -5,6 +5,12 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: flavor grouping (the default), madevent and mg7 outputs: in a vertex where the quark and
+       lepton flavors are independent (leptoquarks), the coupling of a flavor was looked up
+       with one of the two flavors, compared at the wrong position of the vertex. Flavors with
+       different couplings could then share one matrix element, which gave a wrong rate and
+       wrong flavors in the events (e.g. V2 leptoquark exchange in q q~ > l- l+ with e, mu and
+       tau massless). The classes of the SM and MSSM processes checked do not change.
    TH: pyamplicol: the pre-compiled wheels of a release were refused by the [amplicol] output
        ("source hash mismatch"), since they recorded the hash of the sdist they are built
        from, where maturin rewrites Cargo.toml files. The sdist now carries the hash of the

@@ -1819,17 +1819,7 @@ class HelasWavefunction(base_objects.PhysicsObject):
             # but the combination of the input might just be impossible
 
             vertex = model.get('interaction_dict')[self.get('interaction_id')]
-            map = {}
-            pdg_in = [w.get_pdg_code() for w in self.get('mothers')]
-            flav = [w[tag_name] for w in self.get('mothers')]
-            #misc.sprint(flav, [w['flavor'] for w in self.get('mothers')])
-
-            for pdg, flavor in zip(pdg_in,flav):
-                if pdg in map:
-                    map[pdg].append(flavor)
-                else:
-                    map[pdg] = [flavor]
-            map[pdg_out] = [1]
+            map = self.get('mothers').get_flavor_map(tag_name)
 
             #careful check_flavor empty the list of the map!
             status = vertex.check_flavor(map, model)
@@ -1919,24 +1909,17 @@ class HelasWavefunction(base_objects.PhysicsObject):
         if not self[tag_name]:
             return None
         
+        # The flavors of all the merged particles are needed: they are
+        # independent in a vertex like quark-lepton-leptoquark.
+        flavor_map = self.get('mothers').get_flavor_map(tag_name)
         pdg_out = self.get('pdg_code')
         if abs(pdg_out) in model.get('merged_particles'):
-            pdg_vertex = [p.get_pdg_code() for  p in vertex.get('particles')]             
-            index_merge, merge_pdg = [(i,pdg) for i, pdg in enumerate(pdg_vertex) if abs(pdg) in model.get('merged_particles')][0]
-            merge_flavor = self[tag_name]
-            pos_merge = pdg_vertex.index(merge_pdg)
-            for key in coup.get('flavors'):
-                if key[pos_merge] == merge_flavor:
-                    return coup.get('flavors')[key]
-        else:
-            pos_first, pdg, first_flavor = [(i, w.get_pdg_code(),w[tag_name]) for i,w in enumerate(self.get('mothers')) if abs(w.get_pdg_code()) in model.get('merged_particles')][0]
-            for key in coup.get('flavors'):
-                if key[pos_first] == first_flavor:
-                    return coup.get('flavors')[key]
-        
-        # no valid coupling found
-        return None
-    
+            # the vertex holds the antiparticle of the outgoing wavefunction
+            flavor_map.setdefault(-pdg_out, []).append(self[tag_name])
+        # None if there is no valid coupling
+        return coup.get('flavors').get(
+                              vertex.get_flavor_assignment(flavor_map, model))
+
     def get_external_helas_call_dict(self):
         """ Returns a dictionary for formatting this external wavefunction
         helas call """
@@ -2881,6 +2864,15 @@ class HelasWavefunctionList(base_objects.PhysicsObjectList):
 
         return res
 
+    def get_flavor_map(self, tag_name='flavortag'):
+        """{signed pdg code: [flavor index of each wavefunction]}: the
+        map_flavor of Interaction.check_flavor and get_flavor_assignment."""
+
+        flavor_map = {}
+        for wf in self:
+            flavor_map.setdefault(wf.get_pdg_code(), []).append(wf[tag_name])
+        return flavor_map
+
     def sort_by_pdg_codes(self, pdg_codes, my_pdg_code = 0):
         """Sort this HelasWavefunctionList according to the cyclic
         order of the pdg codes given. my_pdg_code is the pdg code of
@@ -3333,8 +3325,7 @@ class HelasAmplitude(base_objects.PhysicsObject):
             self[tag_name] = 1
             return True
 
-        # pdg and flavor from previous wfct
-        pdg_in = [w.get_pdg_code() for w in self.get('mothers')]
+        # flavor from previous wfct
         flav = [w[tag_name] if hasattr(w,tag_name) else None for w in self.get('mothers') ]
         
         if debug: misc.sprint(flav, [id(w) for w in self.get('mothers')])
@@ -3354,12 +3345,7 @@ class HelasAmplitude(base_objects.PhysicsObject):
                 misc.sprint(wf.nice_string(tag_name))
 
         vertex = model.get('interaction_dict')[self.get('interaction_id')]
-        map= {}
-        for pdg, flavor in zip(pdg_in,flav):
-                if pdg in map:
-                    map[pdg].append(flavor)
-                else:
-                    map[pdg] = [flavor]
+        map = self.get('mothers').get_flavor_map(tag_name)
         if debug: misc.sprint(map)
         # careful check_flavor empty the list of the map!
         status = vertex.check_flavor(map, model)
@@ -3565,14 +3551,10 @@ class HelasAmplitude(base_objects.PhysicsObject):
         if isinstance(coup, str):
             return coup
 
-        
-        pos_first, pdg, first_flavor = [(i, w.get_pdg_code(),w[tag_name]) for i,w in enumerate(self.get('mothers')) if abs(w.get_pdg_code()) in model.get('merged_particles')][0]
-        for key in coup.get('flavors'):
-            if key[pos_first] == first_flavor:
-                return coup.get('flavors')[key]
-
-        return 'ZERO'     
-        raise Exception
+        # 'ZERO' if only another structure of the vertex couples to this flavor
+        flavor = vertex.get_flavor_assignment(
+                      self.get('mothers').get_flavor_map(tag_name), model)
+        return coup.get('flavors').get(flavor, 'ZERO')
 
 
     def get_aloha_info(self, optimized_output=True):

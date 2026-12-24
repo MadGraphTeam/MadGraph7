@@ -1227,14 +1227,8 @@ class Interaction(PhysicsObject):
            """
         
         pdgs = [p.get_pdg_code() for p in self.get('particles')]
-        # 'merged_particles' is keyed by the positive merged code only
-        # ({81: [1,2,3,4], 82: [11,13], ...}) while pdgs holds the *signed* code:
-        # a leg that is an antiparticle instance reports -82, not 82. Membership
-        # must therefore always be tested through abs() -- a bare `pdg in ...`
-        # silently misses an interaction whose merged legs are all antiparticles
-        # (e.g. the l+ pair of a lepton-number-violating H-- l+ l+ vertex).
         positions = [i for i in range(len(pdgs)) if abs(pdgs[i]) in model.get('merged_particles')]
-        flavor = [map_flavor[pdg].pop() if abs(pdg) in model.get('merged_particles') else 0 for pdg in pdgs]
+        flavor = self.get_flavor_assignment(map_flavor, model)
         for coupling in self.get('couplings').values():
             if isinstance(coupling, str):
                 # if no PDG in merge range -> return True
@@ -1246,17 +1240,36 @@ class Interaction(PhysicsObject):
                     # continue in case another coupling does define it
                     #else:
                     #    return False
-                elif flavor == [0]*len(pdgs):
+                elif not any(flavor):
                     return True
                 else:
                     raise Exception
             else:
-                if tuple(flavor) in coupling.get('flavors'):
+                if flavor in coupling.get('flavors'):
                     return True
                 # continue in case another coupling does define it
                 #else:
                 #    return False  
         return False       
+
+    def get_flavor_assignment(self, map_flavor, model):
+        """The key of FLV_Coupling 'flavors' for the flavors of map_flavor (see
+        check_flavor): the flavor index of each particle of this interaction,
+        in its order, 0 for the ones that are not merged.
+
+        WARNING: map_flavor is modified/destroy in the process!!
+        """
+
+        # 'merged_particles' is keyed by the positive merged code only
+        # ({81: [1,2,3,4], 82: [11,13], ...}) while the pdg is the *signed* code:
+        # a leg that is an antiparticle instance reports -82, not 82. Membership
+        # must therefore always be tested through abs() -- a bare `pdg in ...`
+        # silently misses an interaction whose merged legs are all antiparticles
+        # (e.g. the l+ pair of a lepton-number-violating H-- l+ l+ vertex).
+        merged = model.get('merged_particles')
+        pdgs = [p.get_pdg_code() for p in self.get('particles')]
+        return tuple([map_flavor[pdg].pop() if abs(pdg) in merged else 0
+                      for pdg in pdgs])
 
 
 
