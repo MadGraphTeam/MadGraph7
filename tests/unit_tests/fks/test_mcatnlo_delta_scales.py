@@ -121,6 +121,23 @@ class TestMCatNLODeltaMatching(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('PASS native Delta matching and starting-scale veto', result.stdout)
 
+    def test_table_with_zero_at_the_starting_scale(self):
+        for case, warnings in (('zero', 1), ('one', 1), ('both', 0), ('gluon', 1), ('first', 1)):
+            with self.subTest(case=case):
+                result = subprocess.run([str(self.executable), 'table_' + case],
+                                        capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('PASS table_' + case, result.stdout)
+                self.assertEqual(result.stdout.count('WARNING: Sudakov table is zero'), warnings)
+
+    def test_invalid_value_of_the_table_is_fatal(self):
+        for case in ('negative', 'large'):
+            with self.subTest(case=case):
+                result = subprocess.run([str(self.executable), 'table_' + case],
+                                        capture_output=True, text=True, timeout=15)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('Denominator is zero in Sudakov', result.stdout)
+
     def test_reconstruction_error_is_fatal(self):
         result = subprocess.run([str(self.executable), 'invalid'],
                                 capture_output=True, text=True)

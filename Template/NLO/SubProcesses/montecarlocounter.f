@@ -1626,6 +1626,7 @@ c     Keep the PDF flavour average and the order of Sudakov-table calls.
       double precision pdfnum,pdfden,PIk,gl_sum
       double precision pdg2pdf
       external pdg2pdf
+      integer,save :: nwarn=0
 
       delta_leg_probability=1d0
       if (connections%count.eq.0) return
@@ -1680,6 +1681,22 @@ c     An empty interval has unit no-emission probability.
      $           connections%mass(in_con),pdg,isudtype,mcmass)
             if (deltaden.eq.0d0) then
                if (deltanum.ne.0d0) then
+c     The tabulated Sudakov factor can vanish at the starting scale
+c     although it is positive at the lower stopping scale. The ratio is
+c     then undefined, and this interval gets no suppression.
+                  if (deltanum.gt.0d0.and.deltanum.le.1d0) then
+                     if (nwarn.lt.10) write (*,*)
+     $                    'WARNING: Sudakov table is zero at'//
+     $                    ' the starting scale. Factor set to one.',
+     $                    ipart,pdg,isudtype,connections%stop(out_con),
+     $                    connections%start(in_con),
+     $                    connections%mass(in_con),deltanum
+                     nwarn=nwarn+1
+                     if (nwarn.eq.10) write (*,*)
+     $                    'Further warnings of this kind are left out.'
+                     delta(out_con,in_con)=1d0
+                     cycle
+                  endif
                   write (*,*) 'Denominator is zero in Sudakov'
                   write (*,*) deltanum,deltaden
                   write (*,*) connections%stop(out_con),
