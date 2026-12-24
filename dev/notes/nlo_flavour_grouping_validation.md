@@ -792,7 +792,7 @@ The results are identical to every digit.
 
 **Cost per point, a hint only.** In the grid step, the grouped directory took 555 µs per point. The two ungrouped directories took 88 and 45 µs per point, 133 µs together. A grouped point covers what one point of each ungrouped directory covers, plus the s~ d~ > d~ s~ Born row, which is its own class in the grouped output but a copy of d~ s~ > d~ s~ in the ungrouped one. Per point, the grouped Born cost 10 times more and the reals 4.5 times more; the virtual, phase space, cuts and PDFs cost no more. But MC_integer picks FKS sectors by their weight, and in a divergent integrand the two outputs spend their points on different sectors. So these figures are not a benchmark. The K13 cost check on the infrared-safe jet rows measures it, now with the real category timed.
 
-**Not related: `test_fxfx_fixed_order` fails.** It fails on this branch and on main: its fixture does not provide `genps.inc` or `born_nhel.inc`, which `sigint` has included since PR #527.
+**Not related: `test_fxfx_fixed_order` failed** (repaired 2026-12-24, and in CI again). It failed on this branch and on main: its fixture does not provide `genps.inc` or `born_nhel.inc`, which `sigint` has included since PR #527.
 
 ## K1: shared loop-wavefunction prefixes and guarded updates (2026-12-22)
 
@@ -1207,7 +1207,7 @@ The fix (`4cf541352a`) adds the allowed flavours of each leg to the key, in both
 
 Unit test: `test_grouped_ew_virtual_splits_rows_with_equal_borns` (`8a60f17c0d`).
 
-**A grouped process that stops (K26, open).** `u d > u d [QCD]` ends with "No virtual flavor row for physical Born [2, 1, 2, 1]". The virtual process loses the flavours that its legs allow (`fks_common.to_leg`), so it has all 25 rows of the group, in its own order of the final legs. `d u > d u`, `u u > u u`, `u d~ > u d~` and labels work.
+**A grouped process that stops (K26, a fix waits for a decision).** `u d > u d [QCD]` ends with "No virtual flavor row for physical Born [2, 1, 2, 1]". The virtual process loses the flavours that its legs allow, so it has all 25 rows of the group, in its own order of the final legs. `d u > d u`, `u u > u u`, `u d~ > u d~` and labels work. With the fix (`b551c6e6a8`) it has the rows of the Born, and the poles agree at 20 of 20 points. Do not compare the NLO rate of `u d > u d` alone: the limits of `g d > u d u~` have no Born in the process, so the rate grows with the statistics (13, 33 nb; 19, 34 nb ungrouped).
 
 ## K27 to K31: grouped cases found by the review (2026-12-24)
 
@@ -1264,7 +1264,11 @@ Physical FKS configurations (`pairs2.py` of the 4a kit; both generation modes wh
 
 Here q = u c d s b, qx its antiquarks, bb = b b~, x = g b, jb the partons without b~.
 
-Still open: K39 (fixed-order FxFx, refused by the interface), K40 (`MCExplicitKLSum`), K41 (an extra counterterm with another order of the legs, a stop). See the plan.
+Fixed after the review: K39 (fixed-order FxFx, a rate 30 % too low through `bin/calculate_xsect NLO -f`), K40 (`MCExplicitKLSum`), K42 (the MadMatrix library of an extra counterterm had not the identical-particle factor of the Born: a wrong counterterm with `--me_exporter=mg7`, with and without grouping), K43 (a label with a part of a group on one beam), K44 (a second `[QED]` process) and K45 (fixed order: a collinear counterevent that passes the cuts alone). The density matrix of a grouped loop-induced process now has the identical-particle factor of its flavour row: `g g > e+ e- mu+ mu- / h [noborn=QCD]` had a trace 4 times smaller than the matrix element. Still open: K41 (an extra counterterm with another order of the legs, a stop). See the plan.
+
+With K39, the grouped fixed-order FxFx rate of `p p > e+ e- j [real=QCD]` is 1.0018 ± 0.0025 of the ungrouped one (it was 24 % too low).
+
+There is no rate for K33. `e+ e- > q qx b b~ [real=QCD]` was tried, but it is not infrared safe: a collinear q qx pair needs the Born `e+ e- > g g b b~`, which is not in the process. Its total grows from step to step, from 0.07 to 0.14 pb, grouped and ungrouped. Use full labels (`e+ e- > j j j j`), or compare the FKS sectors (10 in both).
 
 **A related LO problem on main, v0.4.0, v0.9.9 and v1.0.0.** `get_coupling_for_flavor` reads the first coupling of a vertex only. Two flavours whose couplings differ in a later colour or Lorentz structure count as identical. The SM has no such vertex. With a toy SM whose right-handed Z couplings of u and d are equal, `p p > e+ e- / a` gives 902.3 ± 3.1 pb grouped and 800.3 ± 2.7 ungrouped. Effective theories with four-fermion operators may have it. A session of its own works on it; the NLO configurations use the same function.
 
@@ -1303,13 +1307,13 @@ Fixed because of the review:
 | `158d2f7b23` | the MadMatrix Born also added the squared orders beyond `BORN_ORDERS`: `p p > t t~ QCD^2=4 QED^2=0 [LOonly=QCD QED]` 646.2 ± 3.3 pb, now 640.0, Fortran 639.9 |
 | `a3aad855bc` | `launch -x` after a rebuild that did not finish, with the same param_card, mixed old and new executables (2254 pb instead of 1167). Also stale `channels.txt`, and lepton beams in the card question of an FKS standalone output |
 
-**Not merged:** the fix for zero MadLoop poles of loop-induced processes in standalone (`claude/serene-torvalds-2e5d7f`, uncommitted). Its review confirmed four problems:
-- the symmetry factor of a virtual with one flavour row that holds two flavours is 2 to 4 times too small (`BROKEN_SYM` is written only for several rows);
-- leg combinations without any allowed flavour stop the output, or get a row of ones when they are loop-induced;
-- `p p > mu+ mu-` after `p p > e+ e-` is dropped as a duplicate, because the comparison ignores the allowed flavours;
-- grouped loop-induced madevent outputs with several rows do not work and have to be refused.
+**Merged after them:** the fix for zero MadLoop poles in standalone outputs that hold loop-induced and ordinary virtuals (from `claude/serene-torvalds-2e5d7f`), with what its review asked for:
+- the symmetry factor of a virtual with one flavour row that holds two flavours (it was 2 to 4 times too small);
+- leg combinations without any allowed flavour are left out;
+- `p p > mu+ mu-` after `p p > e+ e-` is no longer dropped as a duplicate;
+- grouped loop-induced madevent outputs with several rows are refused.
 
-None of them concerns Phase 4a. K26 needs the first.
+Not fixed: `create_loop_induced` has the same duplicate test without the flavours (`g g > mu+ mu- g` after `g g > e+ e- g [noborn=QCD]`).
 
 **Tests.** The full unit-test run of the merged tree (332 modules, tree `4cf541352a`, on a Mac) has no failure that this branch did not have before. The reference files of the FKS IOTests drift as before, and one of them more: `test_pptt_fks_loonly` was recorded with grouped flavours, and since K24 an `[LOonly=]` output has physical ones, so its directories have other names.
 
