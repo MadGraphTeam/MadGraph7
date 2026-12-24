@@ -2870,7 +2870,8 @@ RESTART = %(mint_mode)s
         if (not jobs_to_run_new) and fixed_order:
             # print final summary of results (for fixed order)
             scale_pdf_info=self.collect_scale_pdf_info(options,jobs_to_collect)
-            self.print_summary(options,integration_step,mode,scale_pdf_info,done=True)
+            self.print_summary(options,integration_step,mode,scale_pdf_info,done=True,
+                               jobs=jobs_to_collect)
             return jobs_to_run_new,jobs_to_collect
         elif jobs_to_run_new:
             # print intermediate summary of results
@@ -3857,10 +3858,56 @@ RESTART = %(mint_mode)s
         return
 
 
-    def print_summary(self, options, step, mode, scale_pdf_info=[], done=True):
+    def nonfinite_points_summary(self, jobs):
+        """Lines of the fixed-order run summary about the phase-space points that
+        driver_mintFO.f rejected because a weight was NaN or infinite ('' if there
+        are none). These points count as zero. The missing cross section is not
+        known; its scale is the average weight of the other points of the same
+        job. The lines are a WARNING unless this is below a tenth of the
+        integration error. A job without any valid point stops the run."""
+
+        finder = re.compile(
+            r"points rejected for nonfinite weights:\s*(\d+)\s+of\s+(\d+)\s+"
+            r"First rejected contribution type, sector, native history:"
+            r"\s*(-?\d+)\s+(-?\d+)")
+        step = lambda log: int(re.search(r'log_MINT(\d+)\.txt$', log).group(1))
+        nrejected, njobs, missing, worst = 0, 0, 0., (0.,)
+        for job in jobs:
+            # the result of a job is the one of its last integration step
+            logs = misc.glob('log_MINT*.txt', job['dirname'])
+            if not logs:
+                continue
+            log = max(logs, key=step)
+            with open(log) as stream:
+                found = finder.search(stream.read())
+            if not found:
+                continue
+            rejected, points, contribution, sector = map(int, found.groups())
+            nrejected += rejected
+            njobs += 1
+            missing += job['resultABS']*job['wgt_frac']*rejected/max(points-rejected, 1)
+            worst = max(worst, (100.*rejected/points, contribution, sector,
+                                pjoin(job['p_dir'], *log.split(os.sep)[-2:])))
+        if not nrejected:
+            return ''
+        error = self.cross_sect_dict['errt']
+        percent = 100./(abs(self.cross_sect_dict['xsect']) or 1e-99)
+        return ('\n      %s: %d phase-space points had a NaN or infinite weight and were rejected'
+                '\n          (in %d of the %d integration jobs). They count as zero. If their weight'
+                '\n          is average, %.1e %s are missing: %.2g%% of the total cross section'
+                '\n          (integration error: %.2g%%). Points in a singular region can weigh more.'
+                '\n          Largest fraction in a job: %.2g%%, first for contribution type %d of'
+                '\n          FKS sector %d; see SubProcesses/%s'
+                '\n   --------------------------------------------------------------') % \
+                (('WARNING' if missing > 0.1*error else 'Note', nrejected, njobs, len(jobs),
+                  missing, self.cross_sect_dict['unit'], missing*percent, error*percent) + worst)
+
+
+    def print_summary(self, options, step, mode, scale_pdf_info=[], done=True, jobs=[]):
         """print a summary of the results contained in self.cross_sect_dict.
         step corresponds to the mintMC step, if =2 (i.e. after event generation)
-        some additional infos are printed"""
+        some additional infos are printed. jobs is the list of the jobs in the
+        final result of a fixed-order run."""
         # find process name
         # ProcCard joins the lines older versions wrapped at 70 characters
         proc_card_lines = banner_mod.ProcCard(pjoin(self.me_dir, 'Cards', 'proc_card_mg5.dat'))
@@ -3965,6 +4012,8 @@ RESTART = %(mint_mode)s
            (mode in ['aMC@NLO', 'aMC@LO', 'noshower', 'noshowerLO'] and step!=2):
             logger.info(message+'\n')
             return
+
+        message = message + self.nonfinite_points_summary(jobs)
 
         # Some advanced general statistics are shown in the debug message at the
         # end of the run
