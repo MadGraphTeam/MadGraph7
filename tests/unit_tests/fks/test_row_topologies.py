@@ -242,6 +242,204 @@ class TestRowTopologies(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which('gfortran'), 'requires gfortran')
+class TestReadRowTopologies(unittest.TestCase):
+    """The run time reads the topologies of the rows (U and V lines of
+    configs_and_props_info.dat, common block of row_topologies.inc), and the S
+    events take the propagators of their Born row from them."""
+
+    # The Borns u u~ > e+ e- g (row 1) and d d~ > mu+ mu- g (row 2) with the
+    # quark propagator -2, whose code is 81 in the merged process. The second
+    # diagram vanishes for row 2.
+    info = """# C -> MAPCONFIG_D
+C      1      1      3
+F      1     -1      1      2
+D      5
+D      4
+S      1     -1      1           23
+T      1     -2      1            2
+M      1     -1      1           23
+P      1     -1      1      2
+C      1      0      2
+# Underlying Born of nFKSprocess 1
+U      1     -1      1           22
+U      1     -2      1            2
+U      1     -1      2           23
+U      1     -2      2           -2
+V      2      1      1
+U      2     -1      1           22
+U      2     -2      1            1
+V      2      0      2
+V      3      1      2
+U      3     -1      1           22
+U      3     -2      1            2
+U      3     -1      2           23
+U      3     -2      2           -2
+"""
+    driver = """      program check_topologies
+      implicit none
+      include 'genps.inc'
+      include 'nexternal.inc'
+      include 'nFKSconfigs.inc'
+      include 'configs_and_props_decl.inc'
+      include 'row_topologies.inc'
+      double precision pmass(-nexternal:0,lmaxconfigs,0:fks_configs)
+      double precision pwidth(-nexternal:0,lmaxconfigs,0:fks_configs)
+      integer iforest(2,-max_branch:-1,lmaxconfigs,0:fks_configs)
+      integer sprop(-max_branch:-1,lmaxconfigs,0:fks_configs)
+      integer tprid(-max_branch:-1,lmaxconfigs,0:fks_configs)
+      integer mapconfig(0:lmaxconfigs,0:fks_configs)
+      common /c_configurations/pmass,pwidth,iforest,sprop,tprid
+     $     ,mapconfig
+      integer nfksprocess
+      common/c_nfksprocess/nfksprocess
+      integer itree(2,-max_branch:-1),codes(-max_branch:-1)
+      double precision pmass_tree(-nexternal:0)
+      double precision pwidth_tree(-nexternal:0)
+      integer i,j,k,uborn_row
+      external uborn_row
+c     all that the reader has to reset
+      uborn_prop=99
+      vanishing=.true.
+      uborn_vanishing=.true.
+      call read_configs_and_props_info(mapconfig_d,iforest_d,sprop_d,
+     $     tprid_d,pmass_d,pwidth_d,pow_d)
+      print '(a,3i4)','mapconfig',mapconfig_d(1,0:2)
+      print '(a,4i4)','real',iforest_d(1,:,-1,1),sprop_d(1,-1,1),
+     $     tprid_d(1,-2,1)
+      print '(a,2f6.1,i4)','props',pmass_d(1,-1,1),pwidth_d(1,-1,1),
+     $     pow_d(1,-1,1)
+      do i=1,fks_configs
+         print '(a,i2,4l2)','vanishing',i,vanishing(:,i),
+     $        uborn_vanishing(:,i)
+         print '(a,i2,6i4)','uborn_prop',i,uborn_prop(:,:,i)
+      enddo
+      print '(a,3i4)','uborn_row',(uborn_row(i),i=1,fks_configs)
+c     The propagators of the S events. The merged codes of the Born are
+c     those of c_configurations.
+      sprop=81
+      do k=0,fks_configs
+         do j=1,lmaxconfigs
+            do i=-max_branch,-1
+               iforest(:,i,j,k)=(/100*k+10*j-i,-i/)
+               pmass(i,j,k)=100*k+10*j-i
+               pwidth(i,j,k)=-pmass(i,j,k)
+            enddo
+         enddo
+      enddo
+      do i=1,fks_configs
+         nfksprocess=i
+         do j=1,lmaxconfigs
+            codes=0
+            call set_itree(j,.false.,itree,codes,pmass_tree,pwidth_tree)
+            print '(a,2i2,3i4)','S',i,j,codes
+            do k=-2,-1
+               if (any(itree(:,k).ne.(/10*j-k,-k/)).or.
+     $              pmass_tree(k).ne.10*j-k.or.
+     $              pwidth_tree(k).ne.k-10*j) stop 1
+            enddo
+c     the H events have the codes of the reals, in the diagrams that
+c     correspond to those of the Born (here in the inverse order)
+            sprop(:,:,i)=200+i
+            call set_itree(j,.true.,itree,codes,pmass_tree,pwidth_tree)
+            print '(a,2i2,3i4)','H',i,j,codes
+            if (itree(1,-1).ne.100*i+10*(3-j)+1) stop 2
+         enddo
+      enddo
+      end
+
+      double precision function get_mass_from_id(id)
+      integer id
+      get_mass_from_id=id+0.5d0
+      end
+
+      double precision function get_width_from_id(id)
+      integer id
+      get_width_from_id=id/10d0
+      end
+"""
+    includes = {
+        'nexternal.inc': ['integer nexternal,nincoming', 'parameter(nexternal=6,nincoming=2)'],
+        'maxparticles.inc': ['integer max_branch', 'parameter(max_branch=3)'],
+        'maxconfigs.inc': ['integer lmaxconfigs', 'parameter(lmaxconfigs=2)'],
+        'genps.inc': ["include 'maxparticles.inc'", "include 'maxconfigs.inc'"],
+        'nFKSconfigs.inc': ['integer fks_configs', 'parameter(fks_configs=3)'],
+        'coupl.inc': [],
+        'fks_info.inc': ['logical HAS_PHYSICAL_FKS_CLASSES',
+                         'parameter(HAS_PHYSICAL_FKS_CLASSES=%s)',
+                         'integer BORN_FKS_MAP_D(3)', 'data BORN_FKS_MAP_D/1,2,1/'],
+        'real_from_born_configs.inc': ['integer real_from_born_conf(2,3)',
+                                       'data real_from_born_conf/2,1,2,1,2,1/'],
+        # as written by write_configs_and_props_info_declarations
+        'configs_and_props_decl.inc': [
+            'integer lmaxconfigs_used,max_branch_used',
+            'parameter(lmaxconfigs_used=2,max_branch_used=3)',
+            'integer mapconfig_d(3,0:lmaxconfigs_used)',
+            'integer iforest_d(3,2,-max_branch_used:-1,lmaxconfigs_used)'] + [
+                '%s %s_d(3,-max_branch_used:-1,lmaxconfigs_used)' % declaration
+                for declaration in [
+                    ('integer', 'sprop'), ('integer', 'tprid'), ('integer', 'pow'),
+                    ('double precision', 'pmass'), ('double precision', 'pwidth')]]}
+
+    def run_check(self, info, grouped):
+        """The output lines of the driver, as lists of fields by their first one."""
+        template = pathlib.Path(madgraph.MG5DIR, 'Template', 'NLO', 'SubProcesses')
+        with tempfile.TemporaryDirectory() as path:
+            files = dict((name, ''.join('      %s\n' % line for line in lines))
+                         for name, lines in self.includes.items())
+            files['fks_info.inc'] %= '.true.' if grouped else '.false.'
+            files['configs_and_props_info.dat'] = info
+            files['check.f'] = self.driver + ''.join(
+                fortran_routine(template / source, name) for source, name in [
+                    ('chooser_functions.f', 'read_configs_and_props_info'),
+                    ('chooser_functions.f', 'uborn_row'),
+                    ('add_write_info.f', 'set_itree')])
+            for name, text in files.items():
+                with open(os.path.join(path, name), 'w') as stream:
+                    stream.write(text)
+            shutil.copy(template / 'row_topologies.inc', path)
+            build = subprocess.run(['gfortran', '-std=legacy', '-fcheck=all', 'check.f',
+                                    '-o', 'check'], cwd=path, capture_output=True, text=True)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            result = subprocess.run([os.path.join(path, 'check')], cwd=path,
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        found = collections.defaultdict(list)
+        for line in result.stdout.splitlines():
+            found[line.split()[0]].append(' '.join(line.split()[1:]))
+        # the other lines of the file are read as before
+        self.assertEqual(found['mapconfig'], ['2 3 0'])
+        self.assertEqual(found['real'], ['5 4 23 2'])
+        self.assertEqual(found['props'], ['23.5 2.3 2'])
+        # the H events: sprop(-3:-1) of the real
+        self.assertEqual(found['H'], ['%d %d %s' % (i, j, ' '.join([str(200 + i)]*3))
+                                      for i in (1, 2, 3) for j in (1, 2)])
+        return found
+
+    def test_born_rows(self):
+        found = self.run_check(self.info, True)
+        # FKS configuration, real diagrams 1 and 2, Born diagrams 1 and 2
+        self.assertEqual(found['vanishing'], ['1 F F F F', '2 T F F T', '3 F T F F'])
+        # propagators -3, -2 and -1 of the Born diagram 1, then of 2
+        self.assertEqual(found['uborn_prop'], ['1 0 2 22 0 -2 23', '2 0 1 22 0 0 0',
+                                               '3 0 2 22 0 -2 23'])
+        self.assertEqual(found['uborn_row'], ['1 2 1'])
+        # FKS configuration, diagram, propagators -3 (not set), -2 and -1: the
+        # vanishing diagram keeps its merged codes
+        self.assertEqual(found['S'], ['1 1 0 2 22', '1 2 0 -2 23',
+                                      '2 1 0 1 22', '2 2 0 81 81',
+                                      '3 1 0 2 22', '3 2 0 -2 23'])
+
+    def test_output_without_rows(self):
+        info = ''.join(line for line in self.info.splitlines(True) if line[0] not in 'UV')
+        found = self.run_check(info, False)
+        self.assertEqual(found['vanishing'], ['%d F F F F' % i for i in (1, 2, 3)])
+        self.assertEqual(found['uborn_prop'], ['%d 0 0 0 0 0 0' % i for i in (1, 2, 3)])
+        self.assertEqual(found['uborn_row'], ['0 0 0'])
+        self.assertEqual(found['S'], ['%d %d 0 81 81' % (i, j)
+                                      for i in (1, 2, 3) for j in (1, 2)])
+
+
+@unittest.skipUnless(shutil.which('gfortran'), 'requires gfortran')
 class TestSymmetryOfTheRows(unittest.TestCase):
     """gensym drops an integration channel that is another one with identical
     particles swapped, and counts the other one twice. In a grouped output,

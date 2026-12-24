@@ -620,13 +620,17 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
         helicity configurations (g g > h and g g > h g [noborn=QCD]). A
         repeated id becomes the uid of the matrix element, or the next free
         id when the uid is taken (p p > e+ e- j [virt=QCD] @3)."""
+        processes = [me.get('processes')[0] for me in matrix_elements]
+        # an id that the user chose stays with its process
+        reserved = set(process.get('id') for process in processes)
         ids = set()
-        for matrix_element in matrix_elements:
-            process = matrix_element.get('processes')[0]
+        for process in processes:
             if process.get('id') in ids:
-                process.set('id', process.get('uid'))
-            while process.get('id') in ids:
-                process.set('id', process.get('id') + 1)
+                new_id = process.get('uid')
+                while new_id in reserved:
+                    new_id += 1
+                process.set('id', new_id)
+                reserved.add(new_id)
             ids.add(process.get('id'))
 
     def get_ME_identifier(self, matrix_element, 
@@ -3803,6 +3807,17 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         # Averaging initial state color, spin, and identical FS particles
         den_factor_line = self.get_den_factor_line(matrix_element)
         replace_dict['den_factor_line'] = den_factor_line
+        # The density matrix has the normalisation of the matrix element, with
+        # the identical particles of the flavour row
+        self.set_virtual_flavor_replace_dict_entries(replace_dict,
+                                                     matrix_element)
+        replace_dict['density_broken_sym_decl'] = ''
+        if replace_dict['virtual_iden_broken_sym']:
+            replace_dict['density_broken_sym_decl'] = (
+                '\n      INTEGER FLAVOR(%d),%sBROKEN_SYM'
+                '\n      COMMON/%sACTIVE_VIRTUAL_FLAVOR/FLAVOR') % (
+                    matrix_element.get_nexternal_ninitial()[0],
+                    replace_dict['proc_prefix'], replace_dict['proc_prefix'])
 
         # Helicity offset convention
         # For a given helicity, the attached integer 'i' means

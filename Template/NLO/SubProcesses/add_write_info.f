@@ -688,8 +688,10 @@ c t-channels around
             enddo
             sprop_tree(j)=sprop(j,iconfig,0)
 c The Born topologies of a grouped output are shared by its flavour rows
-            if (irow.ne.0 .and. .not.uborn_vanishing(iconfig,irow))
-     $           sprop_tree(j)=uborn_prop(j,iconfig,irow)
+            if (irow.ne.0) then
+               if (.not.uborn_vanishing(iconfig,irow))
+     $              sprop_tree(j)=uborn_prop(j,iconfig,irow)
+            endif
             pmass_tree(j)=pmass(j,iconfig,0)
             pwidth_tree(j)=pwidth(j,iconfig,0)
          enddo

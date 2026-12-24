@@ -1061,6 +1061,41 @@ class testFKSHelasObjects(unittest.TestCase):
         self.assertTrue(all(entry['born_pdgs'] == [2, -2, 24, -24]
                             for entry in matrix_element.get_fks_flavor_map()))
 
+    def test_loonly_and_ewsudakov_use_physical_flavours(self):
+        """[LOonly=] and --ewsudakov have no grouped output: they use physical
+        flavours with nlo_flavor_grouping True too, and are refused after a
+        process with merged ones (K24, K40)."""
+        def generate(*processes):
+            interface = MGCmd.MasterCmd()
+            interface.options['nlo_flavor_grouping'] = True
+            interface.no_notification()
+            for line in ['set apply_flavor_grouping True --no_save',
+                         'set low_mem_multicore_nlo_generation False --no_save',
+                         'import model sm'] + [
+                             'add process ' + process for process in processes]:
+                interface.exec_cmd(line, errorhandling=False)
+            elements = fks_helas.FKSHelasMultiProcess(
+                interface._fks_multi_proc).get_matrix_elements()
+            return (interface._curr_model.merged_particles,
+                    [[leg['id'] for leg in process['legs']] for element in elements
+                     for process in element.born_me['processes']])
+
+        grouped = 'u u~ > e+ e- [real=QCD]'
+        merged, legs = generate(grouped)
+        self.assertTrue(merged)
+        self.assertTrue(all(abs(pdg) in merged for pdg in legs[0]))
+        for process, option in [
+                ('%s %s > e+ e- [real=QCD] --ewsudakov', '--ewsudakov'),
+                ('%s %s > e+ e- [LOonly=QCD]', r'\[LOonly=\]')]:
+            with self.subTest(process=process):
+                merged, legs = generate(process % ('u', 'u~'))
+                self.assertFalse(merged)
+                self.assertEqual(legs, [[2, -2, 11, -11]])
+                self.assertRaisesRegex(
+                    InvalidCmd, option + ' needs physical flavours, and the '
+                    'processes generated so far have merged ones',
+                    generate, grouped, process % ('d', 'd~'))
+
     @patch.object(helas_objects.HelasMatrixElement,
                   'enumerate_all_flavors', False)
     def test_grouped_fks_pairs_are_those_of_the_physical_row(self):

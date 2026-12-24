@@ -370,6 +370,10 @@ class MadLoopPrefixTest(unittest.TestCase):
         self.assertEqual(self.ids_after([0, 0, 0]), [0, 2, 3])
         self.assertEqual(self.ids_after([1, 2, 7]), [1, 2, 7])
 
+    def test_an_id_of_the_user_is_kept(self):
+        """g g > z h, g g > h h, and g g > h @2: the last one stays P2_."""
+        self.assertEqual(self.ids_after([0, 0, 2]), [0, 3, 2])
+
     def test_a_taken_uid_gives_the_next_free_id(self):
         """p p > e+ e- j [virt=QCD] @3: the uid 3 of the third subprocess is
         the id of the first one."""
