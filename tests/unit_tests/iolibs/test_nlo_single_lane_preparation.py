@@ -119,8 +119,9 @@ class TestSingleLanePreparation(unittest.TestCase):
             fortran = os.path.join(tmp, 'fortran_chooser.f')
             with file_writers.FortranWriter(fortran) as chooser, \
                     file_writers.FortranWriter(os.path.join(tmp, 'lum.f')) as lum:
-                export_fks.ProcessExporterFortranFKS.write_real_wrappers(
-                    object.__new__(export_fks.ProcessExporterFortranFKS), chooser, lum,
+                fks_exporter = object.__new__(export_fks.ProcessExporterFortranFKS)
+                fks_exporter.opt = {}
+                fks_exporter.write_real_wrappers(chooser, lum,
                     SimpleNamespace(real_processes=[]), None, None)
             with open(fortran) as stream:
                 self.assertIn('MG7_NLO_REAL_IS_FORTRAN=.TRUE.', stream.read())

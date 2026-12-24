@@ -42,7 +42,8 @@ class TestFxFxFixedOrder(unittest.TestCase):
                         'data born_fks_map_d/1,2,1,1/\n'
                         'data born_flavor_index_d/1,2,1,1/\n'
                         'data born_fks_config_d/1,2/',
-        'has_ewsudakov.inc': '',
+        'has_ewsudakov.inc': 'logical has_ewsudakov\n'
+                             'parameter(has_ewsudakov=.false.)',
     }
     routines = {
         'driver_mintFO.f': ('sigint', 'fo_setup_fks_maps', 'fo_real_kinematics',
@@ -61,6 +62,7 @@ class TestFxFxFixedOrder(unittest.TestCase):
              'compute_prefactors_n1body', 'init_process_module_n1body_wrapper',
              'sborn_amp_frame',
              'sborn_frame', 'compute_ewsudakov_buffered',
+             'sudakov_wrapper_frame',
              'bornsoftvirtual_buffered', 'sreal_store_buffered',
              'sreal_deg_buffered', 'include_PDF_and_alphas', 'include_bias_wgt',
              'reweight_scale', 'reweight_pdf', 'fill_pineappl_weights',
