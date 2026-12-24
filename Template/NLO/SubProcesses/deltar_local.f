@@ -187,6 +187,8 @@
       if (deltar_isr_control.ne.0.and.(deltar_kernel.ne.2.or.deltar_shared.ne.0d0.or.
      $    .not.deltar_isr_cover.or.deltar_isr_shape.ne.2.or.any(lpp.ne.1)))
      $    error stop 'deltar_isr_control needs pp, kernel 2, isr_cover, isr_shape 2 and shared 0'
+      if (deltar_shower_start.lt.0.or.deltar_shower_start.gt.1)
+     $    error stop 'invalid deltar_shower_start'
       if (hard_law.ne.0) then
          if (ickkw.ne.0.or.fxfx_delta) error stop 'MCExplicitKLSum with deltar_mode=3 is for unmerged samples only'
          if (deltar_kernel.ne.2.or.deltar_screen.ne.1.or.deltar_ordering.ne.2.or..not.deltar_sudakov_remnant.or.
@@ -226,7 +228,7 @@
      $           deltar_isr_cover,deltar_isr_restore,deltar_isr_shape,deltar_isr_control
       write(*,*) '  hf_guard born_scales evolution shower_pdf:',
      $           deltar_hf_guard,deltar_born_scales,deltar_evolution,deltar_shower_pdf
-      write(*,*) '  lattice label_average:',deltar_lattice,deltar_label_average
+      write(*,*) '  lattice label_average shower_start:',deltar_lattice,deltar_label_average,deltar_shower_start
       if (hard_law.ne.0) write(*,*) '  MCExplicitKLSum, hard_law_survival, hard_law_start:',.true.,hard_u,hard_phi
       end subroutine
 

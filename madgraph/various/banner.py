@@ -6381,6 +6381,10 @@ template_on = \
                     ! bounded by the transverse momentum of the emission
  %(deltar_dipoles)s = deltar_dipoles ! True: keep dipole starting scales below the scale of the
                     ! first emission. False: one starting scale
+ %(deltar_shower_start)s = deltar_shower_start ! shower start of the hard remainder: 1 not above the
+                    ! softest light parton, i.e. the smallest pT to the beams
+                    ! or to another parton, 0 the scale of the FKS pair (as
+                    ! in the paper). No difference below two light partons
  %(deltar_pt0)s = deltar_pt0 ! regulator pt0 in GeV of the first emission from the initial
                     ! state, a factor q^2/(q^2+pt0^2), 0 for none. With
                     ! deltar_evolution 1 or 3 use pT0 of the shower (2 GeV)
@@ -6677,6 +6681,10 @@ class RunCardNLO(RunCard):
                                ' 3 both. Needs proton beams, deltar_kernel = 2, '
                                'deltar_shared = 0, deltar_isr_cover = True and '
                                'deltar_isr_shape = 2.')
+        self.add_param('deltar_shower_start', 1, allowed=[0, 1], hidden=True,
+                       comment='MC@NLO-rho: start of the shower for the hard remainder. 1 '
+                               'not above the softest light parton of the event, 0 the '
+                               'scale of the FKS pair. The weights are the same.')
         for key, description in zip(self.DELTAR_BUFFERS, (
                 'Jet threshold T of the analysis',
                 'T minus the cut deltar_outer_ptj',
@@ -7072,7 +7080,8 @@ class RunCardNLO(RunCard):
                              ('deltar_isr_shape', 0),
                              ('deltar_lattice', False),
                              ('deltar_label_average', False),
-                             ('deltar_isr_control', 0))
+                             ('deltar_isr_control', 0),
+                             ('deltar_shower_start', 1))
     # The values recommended in nlo_delta_options.rst
     DELTAR_RECOMMENDED = dict(DELTAR_MODE3_SETTINGS, deltar_kernel=2, deltar_pt0=2.0,
                               deltar_dipoles=False, deltar_ordering=2,
@@ -7104,7 +7113,7 @@ class RunCardNLO(RunCard):
                              'deltar_screen', 'deltar_ordering', 'deltar_evolution',
                              'deltar_shower_pdf',
                              'deltar_isr_shape', 'deltar_isr_control',
-                             'deltar_outer_sample')
+                             'deltar_shower_start', 'deltar_outer_sample')
 
     JET_CUT_DEFAULTS = {'ptj': 10., 'deltar_outer_ptj': 0.}
     DELTAR_BUFFERS = ('deltar_reference_ptj', 'deltar_outer_buffer',
@@ -7183,7 +7192,7 @@ class RunCardNLO(RunCard):
             if self['deltar_evolution'] not in (1, 3):
                 raise InvalidRunCard('fxfx_delta with deltar_mode = 3 requires deltar_evolution = 1 or 3')
             required.update(self.DELTAR_RECOMMENDED)
-            del required['deltar_evolution']
+            del required['deltar_evolution'], required['deltar_shower_start']
         wrong = ['%s = %s' % (k, value) for k, value in required.items()
                  if self[k] != value]
         if wrong:
@@ -7290,6 +7299,7 @@ class RunCardNLO(RunCard):
                               ('deltar_shower_pdf', (0, 1, 2)),
                               ('deltar_isr_shape', (0, 1, 2)),
                               ('deltar_isr_control', (0, 1, 2, 3)),
+                              ('deltar_shower_start', (0, 1)),
                               ('deltar_outer_sample', (0, 1, 2, 3, 4, 5))):
             value = self[name]
             if isinstance(value, bool) or not isinstance(value, int) or \

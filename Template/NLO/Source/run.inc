@@ -203,6 +203,12 @@ c not change. Needs deltar_kernel=2, deltar_shared=0, deltar_isr_cover
 c and deltar_isr_shape=2.
       integer                  deltar_isr_control
       common /c_deltar_isr_control/ deltar_isr_control
+c Start of the shower for events of the hard remainder: 0 scale of the
+c FKS pair, 1 not above the smallest transverse momentum of the light
+c partons with respect to the beams and to each other. It acts only on
+c the scales in the event file, so that the grids do not depend on it.
+      integer                  deltar_shower_start
+      common /c_deltar_shower_start/ deltar_shower_start
 c Jet cut in GeV on the final events before the unweighting (0 for
 c none), and the part of the events to generate: 0 all, 1 real events
 c above the cut, 2 real events below it, 3 events without emission, 4

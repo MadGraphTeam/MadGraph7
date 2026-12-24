@@ -99,7 +99,7 @@ FILESSUD= driver.o fks_phase_space_data.o \
 # Files needed for mintFO & mintMC
 RUN= $(FO_ANALYSE) $(FILES) cuts.o dummy_fct.o 		\
 	fill_MC_mshell.o born_hel.o open_output_files.o mc_context_memory.o mc_event_records.o	\
-	add_write_info.o madfks_plot.o
+	add_write_info.o madfks_plot.o deltar_first.o
 
 # Files for mintFO
 MINTFO= $(RUN) driver_mintFO.o handling_lhe_events.o write_event.o BinothLHA.o
@@ -113,7 +113,7 @@ else
 endif
 MINTMC= $(RUN) native_mc_point.o mc_native_cohort.o mc_event_queues.o mc_native_generation.o \
 	driver_mintMC.o handling_lhe_events.o write_event.o BinothLHA.o \
-	deltar_first.o deltar_hard.o deltar_local.o s_fold_copies.o $(DELTAR_BACKEND)
+	deltar_hard.o deltar_local.o s_fold_copies.o $(DELTAR_BACKEND)
 
 # Files for check_poles
 POLES= $(RUN) check_poles.o BinothLHA.o write_event.o handling_lhe_events.o
@@ -321,7 +321,7 @@ resonance_histories.o: mc_native_context.o mint_module.o
 symmetry_fks_v3.o: mint_module.o
 test_soft_col_limits.o: mint_module.o
 madfks_plot.o: mint_module.o
-write_event.o: mint_module.o weight_lines.o
+write_event.o: mint_module.o weight_lines.o deltar_first.o
 check_poles.o: mint_module.o
 genps_fks_sampling.o: mint_module.o
 
