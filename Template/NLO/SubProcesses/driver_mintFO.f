@@ -800,6 +800,8 @@ c The prefetch pass (fo_prefetch_draw) repeats this selection.
                   if (passcuts_nbody .and. abrv.ne.'real') then
                      pass_cuts_check=.true.
                      call set_cms_stuff(izero)
+                     if (ickkw.eq.3)
+     $                  call set_FxFx_scale(-2,p1_cnt(0,1,0))
                      call set_alphaS(p1_cnt(0,1,0))
                       call sborn_amp_frame(p_born,born_amp2,
      $                     born_jamp2,real_amp_split,
@@ -867,6 +869,8 @@ c counterterm hook may modify model/cache state, so retain its refresh.
      $                     amp_split_wgtpsch_d)
                   endif
                   if (passcuts_coll .and. abrv.ne.'real') then
+                     if (ickkw.eq.3)
+     $                  call set_FxFx_scale(-2,p1_cnt(0,1,0))
                      call set_alphaS(p1_cnt(0,1,1))
                      call set_cms_stuff(ione)
                       storeCalculatedBorn=calculatedBorn
@@ -1469,6 +1473,9 @@ c prefactors and frames are computed again.
       if (.not.grouped) call init_process_module_n1body_wrapper(dum)
       call compute_prefactors_n1body(vegas_wgt,jac)
       call set_cms_stuff(izero)
+c Reset the clustering cache: it compares momenta only, and the rows of a
+c grouped output cluster in different ways at the same momenta.
+      if (ickkw.eq.3) call set_FxFx_scale(0,p)
       if (ickkw.eq.3) call set_FxFx_scale(2,p1_cnt(0,1,0))
       passcuts_nbody=passcuts(p1_cnt(0,1,0),rwgt)
 c Needed for the mapping without event projection
@@ -1492,7 +1499,7 @@ c the real matrix element of an event that passes the cuts.
       logical grouped
       double precision p(0:3,nexternal)
       call set_cms_stuff(mohdr)
-      if (.not.grouped.and.ickkw.eq.3) call set_FxFx_scale(-3,p)
+      if (ickkw.eq.3) call set_FxFx_scale(-3,p)
       call set_alphaS(p)
       end
 
