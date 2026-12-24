@@ -53,23 +53,38 @@ MERGE_IDENTICAL_FLAVOR_ROWS = True
 
 
 def tree_coupling_key(matrix_element, flavor, model):
-    """Couplings of a tree matrix element for one flavour row, per diagram.
+    """Couplings of a tree matrix element for one flavour row: for each
+    amplitude those of all its vertices, or None if the row forbids one of
+    them. Rows with the same key have identical matrix elements.
 
-    get_coupling_for_flv lists the coupling of each vertex of a diagram, up
-    to and including the first vertex the row forbids (None, or 'ZERO' for
-    the amplitude). Such a diagram vanishes for the row; the couplings before
-    that vertex do not enter the matrix element and are dropped here, so
-    that u d~ > w+ s s~ and u d~ > w+ c c~, whose diagram with a c s w
-    vertex vanishes at different vertices, compare equal.
+    get_coupling_for_flv lists the coupling of a wavefunction only in the
+    diagram that computes it. The key cannot be read from that list: this
+    diagram may vanish for the row (e+ e- > u u~ b b~ has no exchange of the
+    two quarks) and another one use the wavefunction. Its couplings do not
+    enter when the diagram vanishes, so that u d~ > w+ s s~ and
+    u d~ > w+ c c~, whose diagram with a c s w vertex vanishes at different
+    vertices, compare equal.
     """
-    key = []
-    for couplings in matrix_element.get_coupling_for_flv(flavor, model):
-        if couplings is None or any(c is None or c == 'ZERO'
-                                    for c in couplings):
-            key.append(None)
-        else:
-            key.append(couplings)
-    return tuple(key)
+    # this gives every wavefunction its flavour in this row
+    matrix_element.get_coupling_for_flv(flavor, model)
+    known = {}
+
+    def couplings(vertex):
+        """of the tree that ends at this wavefunction or amplitude"""
+        if not vertex.get('mothers'):
+            return ()
+        if id(vertex) not in known:
+            result = (vertex.get_coupling_for_flavor(model),)
+            for mother in vertex.get('mothers'):
+                tree = couplings(mother)
+                result += (None,) if tree is None else tree
+            known[id(vertex)] = None if None in result or 'ZERO' in result \
+                else result
+        return known[id(vertex)]
+
+    return tuple(couplings(amplitude)
+                 for diagram in matrix_element.get('diagrams')
+                 for amplitude in diagram.get('amplitudes'))
 
 
 def physical_identical_factor(process, pdgs):

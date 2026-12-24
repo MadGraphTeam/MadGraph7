@@ -1190,7 +1190,9 @@ class testFKSHelasObjects(unittest.TestCase):
         soft configuration has the Born class order, which the event code
         (iproc_map.f) relies on.
 
-        For p = g u c u~,
+        A u and a d quark have different couplings to the Z and the photon.
+        In q q~ > z b b~ some first enter in a diagram that vanishes for the
+        row, and u u~ and d d~ shared a configuration (K33). For p = g u c u~,
         the reals g g > z u u~ and g g > z c c~ have different pairs, hence
         the Borns g u > z u and g c > z c different configurations.
         """
@@ -1204,6 +1206,8 @@ class testFKSHelasObjects(unittest.TestCase):
         self.assertEqual(found[True], found[False])
 
         for labels, process, number in [
+                (['define q = u d c s b', 'define qx = u~ d~ c~ s~ b~'],
+                 'q qx > z b b~ [real=QCD]', 18),
                 (['define p = g u c u~', 'define j = p'],
                  'p p > z j [real=QCD]', 76)]:
             pair = [self.fks_configurations(
