@@ -1689,18 +1689,22 @@ def split_types_used(r):
 
 
 def madmatrix_order_tables(r, m, source):
-    """The amp_split positions of the Born's squared orders, and which of
-    them each split type's counterterm keeps, as the Fortran Born computes
-    them (sborn_amp, sb_sf_density: firsttime_setup) from orders.inc and
-    amp_split_orders.inc: (positions, keep, counterterm positions), with
-    keep[i][j] and counterterm positions[i][j] for squared order i and split
-    type j (0 when not kept or without counterterm)."""
+    """The amp_split positions of the Born's squared orders (0 for one that
+    BORN_ORDERS leaves out of the cross section), and which of them each split
+    type's counterterm keeps, as the Fortran Born computes them (sborn_amp,
+    sb_sf_density: firsttime_setup) from orders.inc and amp_split_orders.inc:
+    (positions, keep, counterterm positions), with keep[i][j] and counterterm
+    positions[i][j] for squared order i and split type j (0 when not kept or
+    without counterterm)."""
     names = m['split_order_names']
     text = '\n'.join(expand(source/'orders.inc'))
-    match = re.search(r'(?i)data\s+nlo_orders\s*/([^/]*)/', text)
-    if not match:
-        raise MadGraph5Error('No NLO_ORDERS in %s' % (source/'orders.inc'))
-    nlo = [int(x) for x in match[1].split(',')]
+
+    def limits(name):
+        match = re.search(r'(?i)data\s+%s\s*/([^/]*)/' % name, text)
+        if not match:
+            raise MadGraph5Error('No %s in %s' % (name.upper(), source/'orders.inc'))
+        return [int(x) for x in match[1].split(',')]
+    born, nlo = limits('born_orders'), limits('nlo_orders')
     amp = [list(orders) for orders in r['amp_orders']]
     used = split_types_used(r)
     # Positions with +2 on a split type: those of its counterterms (sborn_amp)
@@ -1714,7 +1718,8 @@ def madmatrix_order_tables(r, m, source):
         return amp.index(list(orders))+1
     positions, keep, shifted = [], [], []
     for orders in m['squared_orders']:
-        positions.append(position(orders))
+        positions.append(position(orders) if all(x <= limit for x, limit in zip(orders, born))
+                         else 0)
         # A Born without FKS sector ([LOonly]) has no counterterm (sborn_amp
         # skips them)
         keep.append([bool(r['sectors']) and
@@ -1901,6 +1906,7 @@ def madmatrix_provider(r, m, source, members):
               'enddo',
               'mm_sum=0d0', 'mm_split=0d0', 'mm_split_cnt=(0d0,0d0)',
               'do mm_i=1,mm_nsq',
+              'if(mm_pos(mm_i).eq.0)cycle',
               'mm_sum=mm_sum+dble(mm_ans(1,mm_i))',
               'if(abs(mm_ans(1,mm_i)).gt.mm_max*mm_tiny)mm_split(mm_pos(mm_i))=dble(mm_ans(1,mm_i))',
               'enddo',

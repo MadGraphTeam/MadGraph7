@@ -1644,7 +1644,8 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
     def test_order_tables(self):
         """The amp_split positions of the Born and of its counterterms, as
         sborn_amp computes them from orders.inc and amp_split_orders.inc;
-        none for a Born without FKS sector ([LOonly])."""
+        none for a Born without FKS sector ([LOonly]) nor for a squared order
+        beyond BORN_ORDERS, which only enters the counterterms."""
         record = dict(self.record(), orders=['QCD', 'QED'], source='P2_gg_ttx',
                       amp_orders=[[0, 4], [2, 4], [0, 6]], born_orders=[[0, 4]])
         manifest = dict(self.manifest(), squared_orders=[[0, 4]])
@@ -1655,6 +1656,14 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
                 '      DATA BORN_ORDERS / 0, 4 /\n      DATA NLO_ORDERS / 2, 4 /\n')
             self.assertEqual(support.madmatrix_order_tables(record, manifest, source),
                              ([1], [[True, False]], [[2, 0]]))
+            # LO1 = (0, 2) is asked for, not LO2 = (2, 0)
+            mixed = dict(record, amp_orders=[[0, 2], [2, 2], [4, 0]])
+            orders = dict(manifest, squared_orders=[[0, 2], [2, 0]])
+            text = (source/'orders.inc').read_text()
+            (source/'orders.inc').write_text(text.replace('0, 4', '0, 2'))
+            self.assertEqual(support.madmatrix_order_tables(mixed, orders, source),
+                             ([1, 0], [[True, True], [False, True]], [[2, 0], [0, 0]]))
+            (source/'orders.inc').write_text(text)
             record['sectors'] = []
             record['links'] = []
             self.assertEqual(support.madmatrix_order_tables(record, manifest, source),
@@ -1876,6 +1885,13 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
         manifest = dict(self.manifest(), colors=[3, -3, 1, 1], color_pairs=[[1, 2]])
         self.assertEqual(support.madmatrix_colour_links(record, manifest), [[1, 2]])
         self.assertIsNone(support.madmatrix_born_mismatch(record, manifest))
+
+    def test_provider_orders_beyond_the_born(self):
+        """The Born leaves out a squared order without amp_split position
+        (test_order_tables)."""
+        lines = self.provider_lines(self.manifest(), [('g', 'real', '1')])
+        self.assertEqual(lines[lines.index('if(mm_pos(mm_i).eq.0)cycle') + 1],
+                         'mm_sum=mm_sum+dble(mm_ans(1,mm_i))')
 
     def test_provider_diagram_weights_at_first_amplitudes(self):
         """The channel weight of library diagram d goes to the number of its
