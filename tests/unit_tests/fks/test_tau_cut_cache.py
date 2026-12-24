@@ -85,7 +85,7 @@ class TestTauCutCache(unittest.TestCase):
     def test_mapping_modes_and_common_born_chart(self):
         self.check_cache('mapping')
 
-    def test_joint_fxfx_keeps_the_weak_jet_soft_endpoint(self):
+    def test_fxfx_delta_keeps_the_weak_jet_soft_endpoint(self):
         self.check_cache('fxfx')
 
     def test_conventional_fxfx_keeps_the_same_soft_endpoint(self):

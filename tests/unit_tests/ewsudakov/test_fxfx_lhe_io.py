@@ -62,7 +62,7 @@ class TestFxFxLheIO(unittest.TestCase):
         if result.returncode:
             raise AssertionError(result.stdout + result.stderr)
 
-    def test_joint_fxfx_delta_contract(self):
+    def test_fxfx_delta_contract(self):
         """The physical scalar, labels, directed starts and picked history survive I/O."""
         from xml.etree import ElementTree
         for n in range(3):

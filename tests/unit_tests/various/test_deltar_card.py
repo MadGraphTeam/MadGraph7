@@ -209,6 +209,13 @@ class TestSettings(unittest.TestCase):
         card.check_deltar_run('aMC@NLO', process())
         with self.assertRaisesRegex(InvalidRunCard, r'NLO\+PS'):
             card.check_deltar_run('NLO', process())
+        text = re.sub(r'(?m)^.*= deltar_ratio\b', ' scan:[1.2,0.5] = deltar_ratio',
+                      written(make_card(**RECOMMENDED)))
+        with mock.patch.object(bannermod.RunCard, 'allow_scan', True):
+            card = bannermod.RunCardNLO(text)
+        self.assertIn('deltar_ratio', card.scan_set)
+        card.set('deltar_ratio', 0.5, user=True)
+        self.refused(card, 'deltar_ratio')
 
     def test_values_reach_the_code(self):
         for name, (_, _, value) in SETTINGS.items():

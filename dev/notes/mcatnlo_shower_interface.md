@@ -40,7 +40,7 @@ short-distance cross section. User documentation is in
 | `max_n_matched_jets` | FxFx: largest number of matched jets, with the jet of the real emission, from `proc_characteristics`; -1 if unknown in older files |
 | `max_npnlo` | FxFx: largest `npNLO` (number of Born jets) of the scanned events; -1 if unknown |
 | `fxfx_delta` | FxFx merging of MC@NLO-Delta or MC@NLO-rho |
-| `fxfx_heavy_coloured` | number of stable top quarks in the Born process of an FxFx sample |
+| `fxfx_heavy_coloured` | number of stable top quarks in the Born process of an `fxfx_delta` sample, 0 otherwise |
 | `qed_matching` | QED splittings are matched (`splitting_types` contains QED) |
 | `pythia8_mmaxgamma` | `#Pythia8MMaxGamma` of `FKS_params.dat` |
 | `fxfx_pythia8_finite_terms` | FxFx Sudakov finite terms (forced for PYTHIA8) |
@@ -52,7 +52,8 @@ short-distance cross section. User documentation is in
 | `fks_params_md5` | to notice cards changed after the generation |
 | `legacy` | rebuilt for an old event file |
 
-The last three event-dependent entries come from `scan_events`, which reads
+The entries `max_npnlo`, `fxfx_heavy_coloured`, `born_coloured_partons`,
+`nlo_resonance_decays` and `npnlo_attribute` come from `scan_events`, which reads
 the beginning of every event file produced by the integration channels.
 
 Labels at the end of the `#aMCatNLO` line of an event:

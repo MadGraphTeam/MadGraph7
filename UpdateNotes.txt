@@ -18,8 +18,7 @@ ANNOUNCEMENT:
        of the accepted iterations, and only them.
    VH: FxFx: the real emission is clustered like its Born process, in the partonic frame. The cut
        ptj no longer limits the invariant mass of the event, which removed allowed points. Old
-       integration grids are refused. A blank was missing in the <clustering> lines of the event
-       file. The shower accepts the largest number of Born jets for njmax.
+       integration grids are refused. The shower accepts the largest number of Born jets for njmax.
    VH: PYTHIA8 analysis of p p > V (py8an_HwU_pp_V.f): the labels of the weights were one place
        too high.
    VH: run card: after an NLO card had been read, an LO card did not update dependent settings

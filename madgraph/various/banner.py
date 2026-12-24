@@ -7056,7 +7056,9 @@ class RunCardNLO(RunCard):
                                        self['deltar_mode'] or self['ickkw']):
             raise InvalidRunCard('delta_scalar_h requires unmerged MC@NLO-Delta '
                                  '(mcatnlo_delta = True, deltar_mode = 0, ickkw = 0)')
-        self.check_deltar()
+        if not self.scan_set:
+            # With a scan, each point is checked
+            self.check_deltar()
 
     # check that the flavour_bias is consistent
         if len(self['flavour_bias']) != 2:
@@ -7126,8 +7128,8 @@ class RunCardNLO(RunCard):
                               deltar_isr_shape=2, deltar_hf_guard=True,
                               deltar_evolution=3, deltar_lattice=True,
                               deltar_label_average=True, deltar_isr_control=3)
-    # (setting, value that switches it off, needed setting, its values)
     DELTAR_LATTICE_FOLDS = ([4, 4, 2], [4, 4, 4], [8, 4, 4], [8, 8, 4])
+    # (setting, value that switches it off, needed setting, its values)
     DELTAR_MODE3_NEEDS = (('deltar_ordered', False,
                            'deltar_sudakov_remnant', (True,)),
                           ('deltar_fsr_ptmin', 0.0, 'deltar_ordering', (1, 2)),

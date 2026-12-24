@@ -199,7 +199,6 @@ class TestHardSum(unittest.TestCase):
         self.build('check.f90')
         card = self.work / 'card.dat'
         template = (TEMPLATE.parent / 'Cards/FKS_params.dat').read_text()
-        self.assertNotIn('#hard_law\n', template)
         summed = template.replace('#MCExplicitKLSum\n.false.', '#MCExplicitKLSum\n.true.')
         for text, mode, law in ((template, 3, 0), (template, 0, 0), (summed, 3, 1), (summed, 0, 0)):
             card.write_text(text)

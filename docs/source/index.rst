@@ -27,7 +27,6 @@ The previous major version, MadGraph5_aMC@NLO, remains available from the
    installation
    first_steps
    run_card
-   nlo_delta_options
    madevent_to_mg7
    gridpacks
    cluster
@@ -41,6 +40,7 @@ The previous major version, MadGraph5_aMC@NLO, remains available from the
    :caption: NLO and MadLoop
    :hidden:
 
+   nlo_delta_options
    real_channels
    loop_pole_selection
    madloop_return_codes

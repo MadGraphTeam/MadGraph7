@@ -251,10 +251,13 @@ scales of FxFx.
 
 In the shower card, set ``Qcut`` to the merging scale and ``njmax`` to the
 largest number of Born jets (2 for W⁺, 1 for top pairs). Without these two
-values the run is refused. Keep ``pdfcode = 1``,
-which needs LHAPDF in MadGraph7 and PYTHIA (see above). Generate every
-multiplicity in its own process directory. Shower them all with the same
-values, and add the results.
+values the run is refused, with ``launch -f`` only at the shower step. Use
+``pdfcode = 1`` for MC@NLO-Δ and for MC@NLO-ρ with ``deltar_evolution = 1``,
+as in the paper. This needs LHAPDF in MadGraph7 and PYTHIA (see above). With
+``deltar_evolution = 3`` use ``pdfcode = 0``.
+
+Generate every multiplicity in its own process directory. Shower them all
+with the same values, and add the results.
 
 Partons from weak clusterings
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

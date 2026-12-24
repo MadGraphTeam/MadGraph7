@@ -2148,7 +2148,8 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
     def check_deltar_mode(self, mode):
         """Refuse deltar_mode > 0 and fxfx_delta for anything but NLO+PS
         event generation of a process with QCD corrections only, and without
-        the settings of FKS_params.dat that the Fortran code requires."""
+        the main settings of FKS_params.dat that the Fortran code requires.
+        It checks the others itself."""
         if not (self.run_card.get('deltar_mode', 0) or
                 self.run_card.get('fxfx_delta', False)):
             return
