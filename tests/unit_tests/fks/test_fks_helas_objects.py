@@ -1075,7 +1075,7 @@ class testFKSHelasObjects(unittest.TestCase):
         have the pairs of its ungrouped output.
 
         A pair must also have a physical Born (K32). For p p > t j $$ w+ w-,
-        g u > t d b~ has no pair (d, g), because u b~ > t d has no diagram:
+        g u > t d b~ has no pair (d, g), because d~ u > t b~ has no diagram:
         the merged Q Q~ > t Q~ has some, and the NLO rate was 1.8% low. With
         labels that leave out members of a merged group, the Born may not
         have been asked for.
@@ -1208,6 +1208,8 @@ class testFKSHelasObjects(unittest.TestCase):
         for labels, process, number in [
                 (['define q = u d c s b', 'define qx = u~ d~ c~ s~ b~'],
                  'q qx > z b b~ [real=QCD]', 18),
+                (['define q = u d c s b', 'define qx = u~ d~ c~ s~ b~'],
+                 'e+ e- > q qx b b~ [real=QCD]', 10),
                 (['define p = g u c u~', 'define j = p'],
                  'p p > z j [real=QCD]', 76)]:
             pair = [self.fks_configurations(
@@ -1271,7 +1273,8 @@ class testFKSHelasObjects(unittest.TestCase):
         (z > b b~ and z > b~ b, whose directories have different names: the
         width was twice the ungrouped one), and a Born may have complete
         labels: in g q > x jb with x = g b, g b > b g is also in g q > g q
-        (K35). A second process line may repeat flavours too (K36).
+        (K35). A second process line may repeat flavours too (K36), with its
+        orders or forbidden particles written in another way.
 
         The antiquark of the label aa can only be b~. Its quark had b~ among
         its flavours, and e+ e- > aa qall lost the other quarks (K34).
@@ -1294,7 +1297,9 @@ class testFKSHelasObjects(unittest.TestCase):
                 (['g d > bb d j [real=QCD]'], 16),
                 (['g q > x j [real=QCD]'], 100),
                 (['e+ e- > aa qall [real=QCD]'], 10),
-                (['e+ e- > j j [real=QCD]', 'e+ e- > b b~ [real=QCD]'], 10)]:
+                (['e+ e- > j j [real=QCD]', 'e+ e- > b b~ [real=QCD]'], 10),
+                (['e+ e- > j j QED=2 QCD=0 [real=QCD]', 'e+ e- > b b~ [real=QCD]'], 10),
+                (['e+ e- > j j / h a [real=QCD]', 'e+ e- > b b~ / a h [real=QCD]'], 10)]:
             commands = labels + ['add process ' + process for process in processes]
             rows = dict((grouped, sorted(
                             row for configuration in self.fks_configurations(commands, grouped)
@@ -1311,6 +1316,14 @@ class testFKSHelasObjects(unittest.TestCase):
                     InvalidCmd, 'physical flavours of .* are those of a process before it',
                     self.fks_configurations,
                     labels + ['add process ' + process for process in processes], True)
+        # other flavours of the same groups: one directory name for both
+        self.assertRaisesRegex(
+            InvalidCmd, 'in the same merged groups',
+            self.fks_configurations,
+            labels + ['define q1 = u d', 'define q2 = u~ d~',
+                      'define q3 = c s', 'define q4 = c~ s~',
+                      'add process e+ e- > q1 q2 [real=QCD]',
+                      'add process e+ e- > q3 q4 [real=QCD]'], True)
 
     def test_grouped_links_number_the_diagrams_of_the_rows(self):
         """The Born and real configurations are linked with the numbers of the

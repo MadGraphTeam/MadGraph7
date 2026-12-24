@@ -252,7 +252,7 @@ def physical_fks_j_from_i(real, info):
 
     A pair of a physical row has a physical Born, as an ungrouped pair has:
     in p p > t j $$ w+ w-, g u > t d b~ has no pair (d, g), because the Born
-    u b~ > t d has no diagram, although Q Q~ > t Q~ has some.
+    d~ u > t b~ has no diagram, although Q Q~ > t Q~ has some.
     Without merged particles the list is already the physical one.
     """
     process = real.matrix_element.get('processes')[0]

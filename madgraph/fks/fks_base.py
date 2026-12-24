@@ -404,13 +404,26 @@ class FKSMultiProcess(diagram_generation.MultiProcess): #test written
         if born.flavor_rows is None:
             return True
         process = born.born_amp['process']
-        # orders, forbidden particles...
-        constraints = fks_common.external_process_identity(process)[0]
+
+        def constraints(amplitude):
+            """What the orders, forbidden particles... of amplitude select,
+            however they are written. The squared orders are in the identity."""
+            process = copy.copy(amplitude['process'])
+            process['orders'] = {}
+            for key in ('forbidden_particles', 'forbidden_s_channels',
+                        'forbidden_onsh_s_channels'):
+                process[key] = sorted(process[key] or [])
+            return (fks_common.external_process_identity(process)[0],
+                    set(tuple(sorted((order, power) for order, power
+                                     in diagram.get('orders').items()
+                                     if power and order != 'WEIGHTED'))
+                        for diagram in amplitude['diagrams']))
+
+        same = [other for other in self['born_processes']
+                if constraints(other.born_amp) == constraints(born.born_amp)]
         known = set()
-        for other in self['born_processes']:
-            if fks_common.external_process_identity(
-                    other.born_amp['process'])[0] == constraints:
-                known |= other.flavor_rows or set()
+        for other in same:
+            known |= other.flavor_rows or set()
         if born.flavor_rows <= known:
             logger.info('Its physical flavours are those of the processes before it' \
                         if born.flavor_rows else 'It has no physical flavours')
@@ -419,6 +432,13 @@ class FKSMultiProcess(diagram_generation.MultiProcess): #test written
             raise InvalidCmd('Some of the physical flavours of%s are those of a process before ' \
                 'it: this is not supported with grouped flavours. Use "set nlo_flavor_grouping ' \
                 'False" before the first process.' % \
+                process.nice_string(print_weighted=False).replace('Process:', ''))
+        if any(other.born_amp['process'].shell_string() == process.shell_string()
+               for other in same):
+            # both would be written in one directory
+            raise InvalidCmd('The flavours of%s are in the same merged groups as those of a ' \
+                'process before it: ask for all of them with one multiparticle label, or use ' \
+                '"set nlo_flavor_grouping False" before the first process.' % \
                 process.nice_string(print_weighted=False).replace('Process:', ''))
         return True
 
