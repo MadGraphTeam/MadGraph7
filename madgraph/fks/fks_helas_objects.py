@@ -134,8 +134,20 @@ def find_real_amplitude(real_amp_list, amplitude):
 
 def get_initial_states(me):
     """The initial states of the born and real processes of the
-    FKSHelasProcess me, for the initial_states_map.dat"""
+    FKSHelasProcess me, for the initial_states_map.dat. The processes of one
+    entry have the same matrix element: in a grouped model, whose processes
+    have merged particles, these are the physical rows of each class (one FKS
+    configuration) and their underlying Borns."""
     initial_states = []
+    if me.real_processes and \
+            me.born_me.get('processes')[0].get('model').get('merged_particles'):
+        ninitial = me.get_nexternal_ninitial()[1]
+        for pdgs in ['born_pdgs', 'real_pdgs']:
+            for info in me.get_fks_info_list(resolve_virtual=False):
+                initial_states.append(sorted(set(
+                    (row[pdgs][0], row[pdgs][1] if ninitial == 2 else None)
+                    for row in info['flavor_class']['class_rows'])))
+        return initial_states
     for processes in [me.born_me.get('processes')] + \
             [fksreal.matrix_element.get('processes') for fksreal in me.real_processes]:
         # Pick out all initial state particles for the two beams (None for

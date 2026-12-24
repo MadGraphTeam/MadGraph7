@@ -164,7 +164,9 @@ class TestRowTopologies(unittest.TestCase):
         ungrouped one with the same external particles. Returns the numbers
         of vanishing (real, Born) diagrams."""
         ungrouped = collections.defaultdict(list)
+        initial_states = {False: [], True: []}
         for element, lines in self.write_topologies(commands, False):
+            initial_states[False].append(fks_helas.get_initial_states(element))
             self.assertFalse([line for line in lines if line[0] in 'UV'])
             for configuration in self.topologies(element, lines):
                 for rows, pair, trees in configuration:
@@ -172,6 +174,7 @@ class TestRowTopologies(unittest.TestCase):
                         ungrouped[row, pair].append(translate(trees, rows[0], row))
         vanishing = [0, 0]
         for element, lines in self.write_topologies(commands, True):
+            initial_states[True].append(fks_helas.get_initial_states(element))
             merged = element.born_me.get('processes')[0].get('model').get(
                 'merged_particles')
             for line in lines:
@@ -188,6 +191,16 @@ class TestRowTopologies(unittest.TestCase):
                             final_state_orders(rows[0], pair, trees)),
                         'external particles %s, FKS pair %s: %s' % (
                             rows[0], pair, sorted(trees)))
+        # initial_states_map.dat gives PineAPPL the initial states that share a
+        # matrix element: physical partons, and all of them
+        combinations = dict((grouped, [set(states) for states in
+                                       fks_helas.merge_initial_states(found)])
+                            for grouped, found in initial_states.items())
+        self.assertEqual(set.union(*combinations[True]),
+                         set.union(*combinations[False]))
+        for states in combinations[True]:
+            self.assertTrue(any(states <= other for other in combinations[False]),
+                            states)
         return vanishing
 
     def test_charged_current_rows(self):
@@ -195,7 +208,7 @@ class TestRowTopologies(unittest.TestCase):
         four-quark reals have diagrams that vanish for some rows."""
         vanishing = self.check_process([
             'import model loop_sm-no_b_mass',
-            'define p = g u c d s u~ c~ d~ s~',
+            'define p = g u c d s b u~ c~ d~ s~ b~',
             'define j = p',
             'generate p p > w+ j [real=QCD]'])
         self.assertTrue(vanishing[0])
