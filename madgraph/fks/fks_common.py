@@ -988,6 +988,9 @@ def find_pert_particles_interactions(model, pert_order = 'QCD'): #test written
         # without any other orders
         # and of "base" type
         if ii.get('type') != 'base': continue
+        # Not the vertices of physical flavours that the loops of an earlier
+        # process registered next to the merged ones (register_loop_interaction)
+        if i in getattr(model, '_loop_interactions', {}): continue
 
         if ii.get('orders') == {pert_order:1} and len(ii['particles']) == 3 :
             masslist = [p.get('mass').lower() for p in ii['particles']]

@@ -1457,6 +1457,27 @@ class testFKSHelasObjects(unittest.TestCase):
                           if abs(flavor) != 22)
             self.assertIn(flavors, ({1, 3}, {2, 4}, {5}))
 
+    def test_grouped_qed_corrections_of_two_processes(self):
+        """The loops of the first process register the vertices of physical
+        flavours in the model. The FKS splittings of the second one mixed them
+        with the merged vertices and stopped with TypeError."""
+        interface = MGCmd.MasterCmd()
+        interface.options['nlo_flavor_grouping'] = True
+        interface.no_notification()
+        for line in ['set low_mem_multicore_nlo_generation False --no_save',
+                     'import model loop_qcd_qed_sm_Gmu-no_widths',
+                     'generate u u~ > e+ e- [QED]']:
+            interface.exec_cmd(line, errorhandling=False)
+        model = interface._curr_model
+        self.assertTrue(model._loop_interactions)
+        found = fks_common.find_pert_particles_interactions(model, 'QED')
+        self.assertFalse([inter['id'] for inter in found['interactions']
+                          if inter['id'] in model._loop_interactions])
+        interface.exec_cmd('add process d d~ > e+ e- [QED]',
+                           errorhandling=False)
+        self.assertEqual(
+            len(interface._fks_multi_proc['born_processes']), 2)
+
     def test_grouped_fks_sectors_with_two_flavours_of_one_merged_leg(self):
         """Grouped FKS sectors are the ungrouped ones with mixed flavours (K17).
 
@@ -1468,16 +1489,15 @@ class testFKSHelasObjects(unittest.TestCase):
         Without these, grouped lost 7 of the 22 ungrouped sectors; the LO
         cross section was 0.1399 pb against 0.1839 pb.
         """
-        def generate(grouped):
+        def generate(grouped, process=['define qb = d~ s~',
+                                       'generate qb qb > e+ e- qb qb [QCD]']):
             interface = MGCmd.MasterCmd()
             interface.options['nlo_flavor_grouping'] = True
             interface.no_notification()
             for line in [
                     'set apply_flavor_grouping %s --no_save' % grouped,
                     'set low_mem_multicore_nlo_generation False --no_save',
-                    'import model loop_sm-no_b_mass',
-                    'define qb = d~ s~',
-                    'generate qb qb > e+ e- qb qb [QCD]']:
+                    'import model loop_sm-no_b_mass'] + process:
                 interface.exec_cmd(line, errorhandling=False)
             return fks_helas.FKSHelasMultiProcess(
                 interface._fks_multi_proc).get_matrix_elements()
@@ -1499,6 +1519,12 @@ class testFKSHelasObjects(unittest.TestCase):
                                   pdgs[i - 1], pdgs[j - 1], j <= 2)
                                  for pdgs in rows)
             return sorted(found)
+
+        # One incoming leg with a part of the merged particle: q u > q u asks
+        # for d u, not for u d, whose sectors are not missing.
+        partial = ['define q = u d', 'generate q u > q u [QCD]']
+        self.assertEqual(sectors(generate(True, partial)),
+                         sectors(generate(False, partial)))
 
         ungrouped = sectors(generate(False))
         self.assertEqual(len(ungrouped), 22)

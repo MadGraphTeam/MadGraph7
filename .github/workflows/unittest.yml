@@ -1068,7 +1068,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_grouped_fks_configurations_are_the_ungrouped_ones test_grouped_fks_pairs_are_those_of_the_physical_row test_grouped_fks_sectors_with_two_flavours_of_one_merged_leg test_loonly_and_ewsudakov_use_physical_flavours test_fo_kinematics_reuse test_amcatnlo_test_input TestNLOCardsOutsideARun test_check_param_card test_toy_running_model test_wrapper_born_evaluation -t0
+            ./tests/test_manager.py test_grouped_fks_configurations_are_the_ungrouped_ones test_grouped_fks_pairs_are_those_of_the_physical_row test_grouped_fks_sectors_with_two_flavours_of_one_merged_leg test_grouped_qed_corrections_of_two_processes test_loonly_and_ewsudakov_use_physical_flavours test_fo_kinematics_reuse test_amcatnlo_test_input TestNLOCardsOutsideARun test_check_param_card test_toy_running_model test_wrapper_born_evaluation -t0
 
       - name: "unittest_nlo_grouping_iolibs"
         if: ${{ !cancelled() }}

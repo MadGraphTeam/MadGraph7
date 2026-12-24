@@ -975,8 +975,18 @@ class FKSHelasProcess(object):
             return (tuple(sorted(row[:ninit])), tuple(sorted(row[ninit:])))
         born_signatures = set(signature(row) for row in
             self.born_me.get_external_flavors(return_pdgs=True)[1])
+        # An incoming order that no process asks for has no sector: q u > q u
+        # with q = u d has the Born row d u, not u d. The flavours of the
+        # initial legs in the processes are those of the crossed legs.
+        restrictions = [self.born_me.get_process_flavor_restriction(process)
+                        for process in self.born_me.get('processes')]
+        def requested(born_pdgs):
+            return any(all(not flavors or -pdg in flavors for pdg, flavors
+                           in zip(born_pdgs[:ninit], restriction))
+                       for restriction in restrictions)
         for real, info, real_pdgs, born_pdgs in unmatched:
-            if signature(born_pdgs) not in born_signatures:
+            if signature(born_pdgs) not in born_signatures or \
+                    not requested(born_pdgs):
                 continue
             if self.physical_sector_key(real, info, real_pdgs) not in seen:
                 raise fks_common.FKSProcessError(
