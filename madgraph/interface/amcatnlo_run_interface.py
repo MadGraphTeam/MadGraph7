@@ -188,7 +188,7 @@ def nlo_library_dirs(subprocesses, p_dir, backend):
     return []
 
 
-def nlo_born_dirs(subprocesses, p_dir):
+def nlo_born_dirs(subprocesses, p_dir, variable='NLO_BORN_DIRS'):
     """The MadMatrix NLO Born libraries that the P* directory p_dir of an
     mg7 output builds, from its nlo_real.mk (NLO_BORN_DIRS)."""
     path = pjoin(subprocesses, p_dir, 'nlo_real.mk')
@@ -197,7 +197,7 @@ def nlo_born_dirs(subprocesses, p_dir):
     with open(path) as stream:
         for line in stream:
             name, separator, value = line.partition(':=')
-            if separator and name.strip() == 'NLO_BORN_DIRS':
+            if separator and name.strip() == variable:
                 return value.split()
     return []
 
@@ -221,6 +221,19 @@ def nlo_real_commonlib_dir(subprocesses, p_dirs, backend):
         if nlo_library_dirs(subprocesses, p_dir, backend):
             return p_dir
     return None
+
+
+def nlo_commonlib_dirs(subprocesses, p_dirs, backend):
+    """The P* directories whose nlo_real_commonlib target builds, together,
+    every MadMatrix common library of the output: nlo_real_commonlib_dir,
+    and the first one with EW Sudakov amplitudes. Only its target builds the
+    library with derivatives (DUAL=1), which the other processes of the
+    output may not need."""
+    sudakov = [p_dir for p_dir in p_dirs
+               if nlo_born_dirs(subprocesses, p_dir, 'NLO_SUDAKOV_DIRS')]
+    first = nlo_real_commonlib_dir(subprocesses, p_dirs, backend)
+    dirs = [first] if first else []
+    return dirs + [p_dir for p_dir in sudakov[:1] if p_dir != first]
 
 
 def nlo_real_manifests(subprocesses, p_dirs):
@@ -2381,14 +2394,17 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
         madevent_mintMC call the real matrix elements through the same
         bridge."""
         requested = self.run_card['nlo_real_backend']
-        manifests = nlo_real_manifests(pjoin(self.me_dir, 'SubProcesses'),
-                                       p_dirs)
+        subprocesses = pjoin(self.me_dir, 'SubProcesses')
+        manifests = nlo_real_manifests(subprocesses, p_dirs)
+        has_born_library = any(nlo_born_dirs(subprocesses, p_dir)
+                               for p_dir in p_dirs)
         for p_dir in p_dirs:
-            directory = pjoin(self.me_dir, 'SubProcesses', p_dir)
-            if p_dir not in manifests and os.path.isfile(
-                    pjoin(directory, 'nlo_real_offload.mk')):
+            directory = pjoin(subprocesses, p_dir)
+            if p_dir not in manifests and (has_born_library or os.path.isfile(
+                    pjoin(directory, 'nlo_real_offload.mk'))):
                 # An mg7 output without real emission ([LOonly]): only the
-                # MadMatrix Born libraries, on a CPU backend
+                # MadMatrix Born libraries, on a CPU backend. A directory that
+                # loads the library of another one has no fragment.
                 if requested == 'fortran' or requested in ('cuda', 'hip'):
                     raise aMCatNLOError(
                         'nlo_real_backend = %s: the MadMatrix Born libraries of '
@@ -6645,10 +6661,9 @@ RESTART = %(mint_mode)s
         # MadMatrix common library (src/). Build it once here: the P*
         # directories compiled in parallel below would otherwise all rebuild
         # it at the same time and link half-written objects.
-        commonlib_dir = nlo_real_commonlib_dir(
-            pjoin(self.me_dir, 'SubProcesses'), p_dirs,
-            self.nlo_real_backend())
-        if commonlib_dir:
+        for commonlib_dir in nlo_commonlib_dirs(
+                pjoin(self.me_dir, 'SubProcesses'), p_dirs,
+                self.nlo_real_backend()):
             logger.info('Compiling the MadMatrix common library...')
             misc.compile(['nlo_real_commonlib'],
                          cwd=pjoin(self.me_dir, 'SubProcesses', commonlib_dir))

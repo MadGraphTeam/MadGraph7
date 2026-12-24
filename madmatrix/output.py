@@ -971,6 +971,11 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             running = self.real_running_blocks(born, directory, kind='Born')
             self._append_unique(self._wanted_lorentz, born.get_used_lorentz())
             sudakov = library['sudakov']
+            if sudakov and running:
+                raise InvalidCmd(
+                    'The EW Sudakov amplitudes of an NLO Born with parameters '
+                    'that running.py evolves are not available in MadMatrix: '
+                    'use --me_exporter=fortran.')
             process_exporter = self._generate_real_directory(
                 born, cpp_helas_call_writer, directory,
                 nlo_born_data=data['header'],

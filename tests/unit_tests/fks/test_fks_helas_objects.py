@@ -1072,6 +1072,7 @@ class testFKSHelasObjects(unittest.TestCase):
             for line in ['set apply_flavor_grouping True --no_save',
                          'set low_mem_multicore_nlo_generation False --no_save',
                          'import model sm'] + [
+                             process if process.startswith('import') else
                              'add process ' + process for process in processes]:
                 interface.exec_cmd(line, errorhandling=False)
             elements = fks_helas.FKSHelasMultiProcess(
@@ -1095,6 +1096,11 @@ class testFKSHelasObjects(unittest.TestCase):
                     InvalidCmd, option + ' needs physical flavours, and the '
                     'processes generated so far have merged ones',
                     generate, grouped, process % ('d', 'd~'))
+                # a new import gives the model its merged particles back, but
+                # the process before it has physical flavours
+                _, legs = generate(process % ('u', 'u~'), 'import model sm',
+                                   process % ('d', 'd~'))
+                self.assertEqual(sorted(legs), [[1, -1, 11, -11], [2, -2, 11, -11]])
 
     @patch.object(helas_objects.HelasMatrixElement,
                   'enumerate_all_flavors', False)

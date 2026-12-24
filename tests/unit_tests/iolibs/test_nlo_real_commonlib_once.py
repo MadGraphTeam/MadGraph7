@@ -92,6 +92,24 @@ class TestNLORealCommonlibOnce(unittest.TestCase):
         self.assertEqual(find(self.subprocesses, p_dirs, 'cuda'), 'P0_b')
         self.assertIsNone(find(self.subprocesses, ['P0_fortran'], 'avx512y'))
 
+    def test_library_with_derivatives_of_a_later_directory(self):
+        """Only the target of a directory with EW Sudakov amplitudes builds
+        the common library with derivatives (DUAL=1). It was missing when
+        another process came first in the output."""
+        p_dirs = ['P0_fortran', 'P0_a', 'P0_b', 'P0_c', 'P0_d']
+        for p_dir in p_dirs[3:]:
+            directory = os.path.join(self.subprocesses, p_dir)
+            os.makedirs(directory)
+            with open(os.path.join(directory, 'nlo_real.mk'), 'w') as stream:
+                stream.write('NLO_BORN_DIRS := PMM_B3_B\n'
+                             'NLO_SUDAKOV_DIRS := PMM_B3_B\n')
+        find = amcatnlo_run_interface.nlo_commonlib_dirs
+        self.assertEqual(find(self.subprocesses, p_dirs[:3], 'avx512y'), ['P0_a'])
+        self.assertEqual(find(self.subprocesses, p_dirs, 'avx512y'), ['P0_a', 'P0_c'])
+        self.assertEqual(find(self.subprocesses, p_dirs, 'cuda')[0], 'P0_b')
+        self.assertEqual(find(self.subprocesses, ['P0_c', 'P0_d'], 'avx512y'), ['P0_c'])
+        self.assertEqual(find(self.subprocesses, ['P0_fortran'], 'avx512y'), [])
+
     def test_generated_targets_build_commonlib_once_then_skip_it(self):
         directory = os.path.join(self.subprocesses, 'P0_b')
         make = ['make', '--no-print-directory', '-f', 'nlo_real_offload.mk',

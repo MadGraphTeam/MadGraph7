@@ -327,7 +327,10 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
                    '--ewsudakov' if getattr(self, 'ewsudakov', False) else None
         if physical:
             previous = getattr(self, '_fks_multi_proc', None)
-            if previous and previous.get('born_processes'):
+            merged = self._curr_model.merged_particles if self._curr_model else {}
+            if previous and any(abs(leg.get('id')) in merged
+                                for born in previous.get('born_processes')
+                                for leg in born.born_amp['process']['legs']):
                 raise self.InvalidCmd(
                     '%s needs physical flavours, and the processes generated so '
                     'far have merged ones: use "set nlo_flavor_grouping False" '
