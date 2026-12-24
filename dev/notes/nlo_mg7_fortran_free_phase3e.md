@@ -650,8 +650,10 @@ K13 (37bffff2b8) merges grouped `P0_QQx_ttx` to 6 FKS rows, and the
 oracle holds 24. With the merge switched off in a scratch runner, the
 qcd real-components, fortran-vector, madmatrix-scalar, production-and-stops
 and mixed W+j production tests pass. Not run: the SIMD, low-memory and
-mixed W+j MadMatrix variants, and CUDA. The oracle needs re-recording for
-the merged rows (follow-up).
+mixed W+j MadMatrix variants, and CUDA. Repaired on 2026-12-24 without
+re-recording: `_case_for_output` binds each stored record to its FKS
+configuration and flavour index by (real ME, topology, PDGs), and the tests
+compare every row of a class, not its representative only.
 
 **IOTest drift** (reported, goldens not regenerated). `test_manager.py -R`
 on the eight FKS and EW Sudakov IOTests (`IOExportFKSTest`,
@@ -1534,9 +1536,9 @@ Of Phase 3e:
   the LHE file so that MadSpin can follow `mue_over_ref ≠ 1`.
 - *The bridge reads the card as written*, not the card the Fortran compiles
   ("Findings while building").
-- *Re-record `nlo_real_amplitudes_oracle.json`* for K13's merged rows
-  (6 in grouped `P0_QQx_ttx`, 24 in the oracle): the oracle tests of
-  `test_nlo_real_offload_contract.py` fail on the base commit already.
+- *`nlo_real_amplitudes_oracle.json` after K13* (6 merged rows in grouped
+  `P0_QQx_ttx`, 24 in the oracle): done on 2026-12-24 by rebinding the
+  records in `test_nlo_real_offload_contract.py`; the file is unchanged.
 - *Re-record the MC trace fixtures* of `tests/input_files/nlo_mc_batch_reference`
   from `--me_exporter=fortran` outputs: they hold `fortran` provider and
   `CANCEL` lines, which the checker now refuses; the trace callbacks also
