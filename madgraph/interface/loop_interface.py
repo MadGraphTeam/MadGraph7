@@ -309,17 +309,29 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
 
 
 
-    def nlo_flavor_grouping_kept(self):
+    def nlo_flavor_grouping_kept(self, loop_type='virtual'):
         """Whether NLO, [virt=] and [noborn=] processes keep the merged
         flavours of the current model (set nlo_flavor_grouping True)."""
         if not (self.options.get('nlo_flavor_grouping', False) and
                 self.options.get('apply_flavor_grouping', True)):
             return False
+        if self._curr_model and not self._curr_model.merged_particles:
+            return False
+        if loop_type == 'LOonly':
+            # The physical flavour rows of a P directory come from its real
+            # emission processes: here it has a single, fake FKS configuration
+            previous = getattr(self, '_fks_multi_proc', None)
+            if previous and previous.get('born_processes'):
+                raise self.InvalidCmd(
+                    '[LOonly=] needs physical flavours, and the processes '
+                    'generated so far have merged ones: use "set '
+                    'nlo_flavor_grouping False" before the first process.')
+            logger.info('Flavor grouping is not supported for [LOonly=]: '
+                        'using physical flavours.')
+            return False
         if not self._curr_model:
             # _validate_loop_model imports sm, which keeps its grouping
             return True
-        if not self._curr_model.merged_particles:
-            return False
         reason = self._curr_model.get_flavor_grouping_unsupported_reason()
         if reason:
             logger.info('Flavor grouping is not supported at NLO for model '
@@ -331,7 +343,7 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
     def validate_model(self, loop_type='virtual', coupling_type='QCD', stop=True):
         """Use physical flavours for NLO, including any automatic model upgrade,
         unless nlo_flavor_grouping keeps the merged flavours."""
-        if self.nlo_flavor_grouping_kept():
+        if self.nlo_flavor_grouping_kept(loop_type):
             return self._validate_loop_model(loop_type, coupling_type, stop)
 
         with misc.TMP_variable(self.options, 'apply_flavor_grouping', False):
