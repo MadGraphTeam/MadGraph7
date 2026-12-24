@@ -593,6 +593,92 @@ class TestDualOutput(unittest.TestCase):
         self.assertEqual((report['massless'], report['massless_constant']), (1, 0))
 
 
+# |M|^2 of e+ e- > a > mu+ mu- and its derivatives along each input, and alpha(G_F)
+EVALUATE_COMPLEX_MASS = EVALUATE.split('def points(')[0] + r'''
+dual, plain = Library(backend + '_d_dual'), Library(backend + '_d')
+event = [[250., 0., 0., 250.], [250., 0., 0., -250.], [250., 200., 0., 150.], [250., -200., 0., -150.]]
+names = ('mdl_Gf', 'mdl_MW', 'mdl_WW', 'mdl_MZ', 'mdl_WZ')
+report = {'inputs': dict((name, plain.get(name)) for name in names), 'derivatives': {}}
+for library in (plain, dual):
+    real, imag = c_double(), c_double()
+    assert library.lib.umami_get_parameter(library.handle, b'mdl_aEW', byref(real), byref(imag)) == 0
+    report.setdefault('alpha', []).append((real.value, imag.value))
+    report.setdefault('value', []).append(library([event])[0][0])
+for name in names:
+    assert dual.seed(name, 1.) == 0
+    report['derivatives'][name] = dual([event], derivative=True)[1][0]
+    assert dual.seed(name, 0.) == 0
+print('REPORT' + json.dumps(report))
+'''
+
+# What makes a G_F scheme of the sm model: alpha is then a modulus of complex masses
+# squared in the complex-mass scheme, and the inverse of alpha a parameter that follows from it
+GF_SCHEME = """
+MW.nature, MW.value, MW.lhablock, MW.lhacode = 'external', 80.419, 'MASS', [24]
+aEW.value = ('cmath.sqrt(2)*Gf/cmath.pi*abs(MW**2*(1 - MW**2/MZ**2))'
+             '*(re(MW**2) + complex(0,1)*im(MW**2))/MW**2')
+aEWM1.nature, aEWM1.value = 'internal', '1/aEW'
+del aEWM1.lhablock, aEWM1.lhacode
+all_parameters.append(all_parameters.pop(all_parameters.index(aEWM1)))
+"""
+
+
+@unittest.skipUnless(shutil.which('g++') and shutil.which('make'), 'requires a C++ compiler')
+class TestComplexMassParameters(unittest.TestCase):
+    """The complex-mass scheme of a model that takes re, im and abs of complex parameters"""
+
+    def test_alpha_from_complex_masses(self):
+        """As loop_qcd_qed_sm_Gmu does, which did not compile. The process has no other
+        parameter than alpha: its value and its derivatives are known."""
+        import aloha
+        from madgraph.interface.master_interface import MasterCmd
+        with mock.patch.object(aloha, 'complex_mass', aloha.complex_mass), \
+             tempfile.TemporaryDirectory() as directory:
+            root, model = Path(directory), Path(directory) / 'sm_gf'
+            shutil.copytree(TEMPLATES.parents[3] / 'models/sm', model,
+                            ignore=shutil.ignore_patterns('*.pkl', '*.log', '__pycache__'))
+            with (model / 'parameters.py').open('a') as stream:
+                stream.write(GF_SCHEME)
+            card = model / 'restrict_default.dat'
+            card.write_text(card.read_text().replace('Block MASS', 'Block MASS\n   24 80.419 # MW'))
+            interface = MasterCmd()
+            for command in ('set automatic_html_opening False --no_save',
+                            'set complex_mass_scheme True --no_save',
+                            'import model %s' % model,
+                            'generate e+ e- > mu+ mu- / z h',
+                            'output standalone %s --derivatives=True' % (root / 'output')):
+                interface.exec_cmd(command, errorhandling=False, printcmd=False,
+                                   precmd=True, postcmd=True)
+            process, = (root / 'output/SubProcesses').glob('P1_*')
+            backend = [name for name, _, _ in cpu_backends()][-1]
+            for dual in ('0', '1'):
+                built = subprocess.run(['make', 'lib', '-j4', 'BACKEND=' + backend, 'FPTYPE=d', 'DUAL=' + dual],
+                                       cwd=process, capture_output=True, text=True, timeout=600)
+                self.assertEqual(built.returncode, 0, built.stdout[-2000:] + built.stderr[-4000:])
+            result = subprocess.run([sys.executable, '-c', EVALUATE_COMPLEX_MASS, str(root / 'output'), backend],
+                                    capture_output=True, text=True, timeout=300)
+            self.assertEqual(result.returncode, 0, result.stdout[-2000:] + result.stderr[-4000:])
+        report = json.loads(result.stdout.split('REPORT')[1])
+        gf, mw, ww, mz, wz = [report['inputs']['mdl_' + name] for name in ('Gf', 'MW', 'WW', 'MZ', 'WZ')]
+        self.assertGreater(min(ww, wz), 1.)
+        w2, z2 = complex(mw**2, -mw * ww), complex(mz**2, -mz * wz)
+        square = w2 * (1 - w2 / z2)
+        alpha = math.sqrt(2) * gf * abs(square) / math.pi
+        # massless fermions, at cos(theta) = 0.6
+        value = (4 * math.pi * alpha)**2 * (1 + 0.6**2)
+        # d ln|square| = Re( d square / square ), by the complex mass squared that moves
+        by_w2, by_z2 = (1 - 2 * w2 / z2) / square, (w2 / z2)**2 / square
+        slopes = {'mdl_Gf': 1 / gf, 'mdl_MW': (by_w2 * complex(2 * mw, -ww)).real, 'mdl_WW': (by_w2 * -1j * mw).real,
+                  'mdl_MZ': (by_z2 * complex(2 * mz, -wz)).real, 'mdl_WZ': (by_z2 * -1j * mz).real}
+        for (real, imag), observed in zip(report['alpha'], report['value']):
+            self.assertAlmostEqual(real / alpha, 1., delta=1e-13)
+            self.assertAlmostEqual(imag / alpha, 0., delta=1e-13)
+            self.assertAlmostEqual(observed / value, 1., delta=1e-12)
+        for name, slope in slopes.items():
+            scale = report['inputs'][name]
+            self.assertAlmostEqual(report['derivatives'][name] / value * scale, 2 * slope * scale, delta=1e-12, msg=name)
+
+
 # The outputs of an NLO Born library at one point of d d~ > t t~: keys are those of umami.h
 EVALUATE_BORN = r'''
 import ctypes, json, re, sys

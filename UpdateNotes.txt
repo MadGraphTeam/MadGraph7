@@ -5,6 +5,8 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: MadMatrix: models that take abs, re or im of a complex parameter now compile, such as
+       loop_qcd_qed_sm_Gmu in the complex-mass scheme (its alpha comes from G_F).
    OM: NLO flavour grouping is now an opt-in session option: "set nlo_flavor_grouping True"
        keeps the merged flavours of the model (apply_flavor_grouping) for NLO, [virt=] and
        [noborn=] processes, instead of reloading the model with physical flavours (default
