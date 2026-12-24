@@ -340,7 +340,7 @@ Built differently from the design: there is no C++ bridge and there are no `mg7_
   - the Born requests of every P directory already arrive in that one library (an MC@NLO history can query any provider);
   - the provider is Fortran, and the UMAMI C ABI can be called from Fortran directly;
   - a C++ bridge would add a layer and a second queue.
-- Locating the library and card: as the real bridge does. `MG7_NLO_REAL_LIBRARY_DIR` and `MG7_NLO_REAL_PARAM_CARD`, or else `lib/` next to `libmc_born_support` and `../Cards`. The library name carries the reals' backend, floating-point type and library tag, which the makefile writes from `make_opts` into `mc_born_madmatrix_build.inc`.
+- Locating the library and card: as the real bridge does. `MG7_NLO_REAL_LIBRARY_DIR` and `MG7_NLO_REAL_PARAM_CARD`, or else `lib/` next to `libmc_born_support` and the compiled card in `../Source`. The library name carries the reals' backend, floating-point type and library tag, which the makefile writes from `make_opts` into `mc_born_madmatrix_build.inc`.
 - Checks at load:
   - UMAMI major version 1, minor version at least 6;
   - the process fingerprint, the coupling names and the colour-basis fingerprint;

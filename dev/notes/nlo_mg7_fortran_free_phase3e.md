@@ -351,7 +351,7 @@ MG7 ME journal 1
 META exporter=mg7 period=1 pid=<pid> cwd=<job directory>
 META MANIFEST-FILE=../nlo_real_manifest.json
 MANIFEST <each line of nlo_real_manifest.json>
-META CARD-FILE=../../Cards/param_card.dat
+META CARD-FILE=../../Source/param_card_compiled.dat
 CARD <each line of the param card the bridge reads>
 PARAM <UMAMI name> <hex>
 REQ 1 kind=real row=<FKS row> real=<real ME> flav=<flavour, from 0> g=<hex> e=<hex> [mur=<hex>] [ge=<hex>] p=<4n hex>
@@ -1469,8 +1469,9 @@ this note asked:
   rule makes the same change (the widths of coloured Born particles), but
   not elsewhere: the EW Sudakov approximation zeroes every width, and
   `launch -x` keeps a compiled card that the user may have edited since.
-  Not changed here (follow-up): the bridge should read the card the
-  Fortran compiles, e.g. written next to `param_card.inc` by `treatcards`.
+  Fixed later (2026-12-23, `dev/notes/nlo_madmatrix_ewsudakov_phase3f.md`,
+  section 7): `treatcards` writes the card it compiles to
+  `Source/param_card_compiled.dat`, and the libraries read that one.
 - **A review of item 1** (independent reader, 2026-12-22) found no bug on
   the validated paths, and these:
   - *`output mg7` (LO) of a running model was refused* for running.py terms

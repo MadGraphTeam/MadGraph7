@@ -1209,6 +1209,14 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
                                 self.proc_characteristics)
 
             param_card.write_inc_file(outfile, ident_card, default)
+            if amcatnlo:
+                # The card the Fortran compiles, with every digit: the
+                # MadMatrix libraries of an mg7 output read this one, and not
+                # Cards/param_card.dat, which has other widths (see above) and
+                # may have been edited since the compilation (launch -x).
+                compiled = pjoin(opt['output_dir'], 'param_card_compiled.dat')
+                param_card.write(compiled + '.tmp', precision=17)
+                os.replace(compiled + '.tmp', compiled)
 
     def get_model(self):
         """return the model related to this process"""

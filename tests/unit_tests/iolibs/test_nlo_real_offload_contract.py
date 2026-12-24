@@ -982,6 +982,16 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
             with self.assertRaisesRegex(error, 'checkpoint differs'):
                 command.bind_native_mint_checkpoint([job], verify=True)
 
+            # the card the MadMatrix libraries read (treatcards)
+            compiled = root / 'Source' / 'param_card_compiled.dat'
+            compiled.parent.mkdir()
+            compiled.write_text('compiled card')
+            command.bind_native_mint_checkpoint([job])
+            command.bind_native_mint_checkpoint([job], verify=True)
+            compiled.write_text('another compiled card')
+            with self.assertRaisesRegex(error, 'checkpoint differs'):
+                command.bind_native_mint_checkpoint([job], verify=True)
+
             (pdir/'nlo_real_backend.inc').write_text('scalar')
             command.run_card['nlo_real_backend'] = 'scalar'
             custom = grid/'custom'
