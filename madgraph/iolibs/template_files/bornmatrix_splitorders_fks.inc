@@ -103,9 +103,8 @@ C
       integer nord_integrated_born
       COMPLEX*16 ANS(2,0:NSQAMPSO)
       LOGICAL KEEP_ORDER(NSQAMPSO), KEEP_ORDER_CNT(NSPLITORDERS, NSQAMPSO), FIRSTTIME
-      data keep_order / NSQAMPSO * .TRUE. /
-      logical keep_order_born(NSQAMPSO)
-      common /c_keep_order_B/ keep_order_born
+C both filters are filled by FIRSTTIME_SETUP
+      common /c_keep_order_B/ keep_order
       common /c_keep_order_cnt/ keep_order_cnt 
       integer ord_subtract
       data firsttime / .TRUE. /
@@ -247,9 +246,8 @@ C
       integer nord_integrated_born
       COMPLEX*16 ANS(2,0:NSQAMPSO)
       LOGICAL KEEP_ORDER(NSQAMPSO), KEEP_ORDER_CNT(NSPLITORDERS, NSQAMPSO), FIRSTTIME
-      data keep_order / NSQAMPSO * .TRUE. /
-      logical keep_order_born(NSQAMPSO)
-      common /c_keep_order_B/ keep_order_born
+C both filters are filled by FIRSTTIME_SETUP
+      common /c_keep_order_B/ keep_order
       common /c_keep_order_cnt/ keep_order_cnt 
       integer ord_subtract
       data firsttime / .TRUE. /
