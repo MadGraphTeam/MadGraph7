@@ -56,6 +56,7 @@ c statistics for MadLoop
 
       double precision virtual_over_born
       common/c_vob/virtual_over_born
+      include 'orders.inc'
 
 c timing statistics
       double precision job_started,job_finished,tTot
