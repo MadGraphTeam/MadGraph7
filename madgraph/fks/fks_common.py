@@ -913,6 +913,16 @@ def map_real_to_born_pdgs(real_pdgs, fks_info, model,
         physical_member = daughter_flavors.pop()
         mother_pdg = physical_member if mother_id > 0 else -physical_member
     else:
+        # g > u c~ or a > d s~ do not exist. A real with a flavour-changing
+        # W vertex (CKM) has such a pair next to the ones that do split.
+        daughter_flavors = set(abs(real_pdgs[position - 1])
+                               for position in (i_fks, j_fks))
+        if len(daughter_flavors) == 2 and any(
+                daughter_flavors <= set(abs(member) for member in group)
+                for group in merged.values()):
+            raise FKSFlavorNotInTopology(
+                'Unmerged mother %s cannot split into %s and %s'
+                % (mother_id, real_pdgs[i_fks - 1], real_pdgs[j_fks - 1]))
         mother_pdg = mother_id
 
     born_pdgs = [pdg for position, pdg in enumerate(real_pdgs, start=1)

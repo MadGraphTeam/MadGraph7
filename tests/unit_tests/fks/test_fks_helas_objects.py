@@ -1316,6 +1316,18 @@ class testFKSHelasObjects(unittest.TestCase):
         for result in results[1:]:
             self.assertEqual(result, results[0])
 
+    def test_grouped_reals_with_a_ckm_matrix(self):
+        """g u > w+ d has the real u~ u > w+ d c~, but its initial u~ does not
+        split into that c~ and the gluon of the Born: no FKS sector has it."""
+        rows = dict((grouped, sorted(
+                        row for configuration in self.fks_configurations(
+                            ['import model loop_sm-ckm', 'define j = d s',
+                             'generate g u > w+ j [real=QCD]'], grouped)
+                        for row in configuration))
+                    for grouped in (False, True))
+        self.assertEqual(len(rows[False]), 24)
+        self.assertEqual(rows[True], rows[False])
+
     def test_grouped_ew_virtual_splits_rows_with_equal_borns(self):
         """A row whose EW virtual differs keeps its own configurations (K13).
 
