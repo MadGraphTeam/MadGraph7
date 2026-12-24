@@ -5,6 +5,14 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: vertices of two Dirac fermions that violate fermion number (leptoquarks, diquarks,
+       charginos): the charge-conjugated vertex was used even when the two fermions already
+       are in the order of the Lorentz structure. With flavor grouping (the default) the
+       flavor was then read from the wrong leg: leptoquark processes lost or mixed lepton
+       flavors (u u~ > e+ e- or u e- > u e- by S1 exchange gave 0), and some chargino
+       processes of the MSSM were wrong (s s~ > x1+ x1-, mu+ mu- > x1+ x1-, c s~ > x1+ n2).
+       Vertices with a vector particle also had the left- and right-handed couplings
+       exchanged, with and without flavor grouping (u e- > u e- by V2 exchange).
    TH: pyamplicol: the pre-compiled wheels of a release were refused by the [amplicol] output
        ("source hash mismatch"), since they recorded the hash of the sdist they are built
        from, where maturin rewrites Cargo.toml files. The sdist now carries the hash of the

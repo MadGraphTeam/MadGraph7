@@ -2614,10 +2614,8 @@ class HelasWavefunction(base_objects.PhysicsObject):
         indices = fermions.majorana_conjugates()
 
         # Check for fermions with negative fermion flow
-        for i in range(0,len(fermions), 2):
-            if fermions[i].get('fermionflow') < 0 or \
-               fermions[i+1].get('fermionflow') < 0:
-                indices.append(i//2 + 1)
+        indices.extend(fermions.negative_flow_conjugates())
+
         return tuple(sorted(indices))
 
     def get_vertex_leg_numbers(self, 
@@ -2951,6 +2949,36 @@ class HelasWavefunctionList(base_objects.PhysicsObjectList):
 
         # Return list 1,2,... for which indices are needed
         conjugates = [i+1 for (i,c) in enumerate(conjugates) if c]
+
+        return conjugates
+
+    def negative_flow_conjugates(self):
+        """Returns a list [1,2,...] of fermion lines that need
+         conjugate wfs due to a fermion with negative fermion flow.
+
+         The first fermion of a line is the incoming (I) spinor of the
+         Lorentz structure and the second one the outgoing (O) spinor, so
+         the conjugate is needed when the line ends up in O, I order. A
+         flip gives that order, except in a fermion number violating vertex
+         of two Dirac fermions with the same state (e.g. the leptoquark
+         vertex u e- S1~, where both are O): there exactly one of the two
+         is flipped, and flipping the first O (or the second I) gives the
+         I, O order of the Lorentz structure."""
+
+        conjugates = []
+
+        for i in range(0, len(self), 2):
+            first, second = self[i], self[i+1]
+            if first.get('fermionflow') >= 0 and \
+               second.get('fermionflow') >= 0:
+                continue
+            if not first.is_majorana() and not second.is_majorana() and \
+               first.get('state') == second.get('state') and \
+               first.get_spin_state_number() < 0 and \
+               second.get_spin_state_number() > 0:
+                # Already in I, O order
+                continue
+            conjugates.append(i//2 + 1)
 
         return conjugates
 
@@ -3701,11 +3729,8 @@ class HelasAmplitude(base_objects.PhysicsObject):
         indices = fermions.majorana_conjugates()
 
         # Check for fermions with negative fermion flow
-        for i in range(0,len(fermions), 2):
-            if fermions[i].get('fermionflow') < 0 or \
-               fermions[i+1].get('fermionflow') < 0:
-                indices.append(i//2 + 1)
-                
+        indices.extend(fermions.negative_flow_conjugates())
+
         return tuple(sorted(indices))
 
     def get_nb_t_channel(self):
