@@ -12,6 +12,12 @@ ANNOUNCEMENT:
        physical flavours. proc_characteristics records whether an NLO output is grouped.
        MC@NLO runs of a grouped output no longer stop with "FKSExplicitSum requires one
        physical Born class": the explicit FKS sum runs within each Born flavour class.
+   OM: MadLoop with COLLIER: a phase-space point that failed the stability test and was redone
+       with the next reduction library (or by the NinjaRS compensated retry) sent more loops
+       to COLLIER than its global cache had recorded for that point, and COLLIER read past the
+       end of its cache: check_poles of p p > t t~ QCD^2=99 QED^2=99 [QCD] stopped with a
+       SIGSEGV/SIGBUS in P0_uxu_ttx and P0_ddx_ttx. The COLLIER global cache is now switched
+       off for the rest of such a point.
    TH: pyamplicol: the pre-compiled wheels of a release were refused by the [amplicol] output
        ("source hash mismatch"), since they recorded the hash of the sdist they are built
        from, where maturin rewrites Cargo.toml files. The sdist now carries the hash of the
