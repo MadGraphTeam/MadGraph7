@@ -1016,6 +1016,8 @@ class FKSProcess(object):
                     cnt_process['legs'][i]['id'] = mom_cnt
                     cnt_process['legs'] = fks_common.to_fks_legs(
                             cnt_process['legs'], cnt_process['model'])
+                    # not the legs of the Born, if it has cached them
+                    cnt_process['legs_with_decays'] = MG.LegList()
                     cnt_process['squared_orders'] = \
                             copy.copy(born_proc['squared_orders'])
 

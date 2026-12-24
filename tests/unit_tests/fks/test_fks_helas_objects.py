@@ -1463,6 +1463,28 @@ class testFKSHelasObjects(unittest.TestCase):
                           if abs(flavor) != 22)
             self.assertIn(flavors, ({1, 3}, {2, 4}, {5}))
 
+    def test_grouped_extra_counterterm_has_its_own_legs(self):
+        """The process of an extra counterterm is a copy of the Born with
+        another mother (q q~ > a a for the Born q q~ > a g). It kept the
+        legs_with_decays that a grouped Born has cached: the mg7 output
+        stopped with a ColorBasisError."""
+        interface = MGCmd.MasterCmd()
+        interface.options['nlo_flavor_grouping'] = True
+        interface.no_notification()
+        for line in ['set low_mem_multicore_nlo_generation False --no_save',
+                     'import model sm', 'define q = u c', 'define qx = u~ c~',
+                     'define jj = g a',
+                     'generate q qx > a jj QED^2=6 QCD^2=2 [real=QCD]']:
+            interface.exec_cmd(line, errorhandling=False)
+        legs = []
+        for born in interface._fks_multi_proc['born_processes']:
+            for amplitude in born.extra_cnt_amp_list:
+                process = amplitude['process']
+                legs.append([leg['id'] for leg in process['legs']])
+                self.assertEqual(
+                    [leg['id'] for leg in process.get_legs_with_decays()], legs[-1])
+        self.assertTrue(any(row[2:] == [22, 22] for row in legs), legs)
+
     def test_grouped_qed_corrections_of_two_processes(self):
         """The loops of the first process register the vertices of physical
         flavours in the model. The FKS splittings of the second one mixed them
