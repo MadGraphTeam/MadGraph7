@@ -30,6 +30,14 @@ ANNOUNCEMENT:
        elements (new output option --color_links of standalone/standalone_rw). The remaining
        fallbacks to the ratio of the Borns (decays, a user 'change boost', a library without
        colour-linked Borns) are now logged and counted.
+   VD+OM: density mode of the reweighting: Average_density_matrix_*.txt and the Quantum
+       Information library (madgraph/various/Density_functions.py) held the complex conjugate
+       of the density matrix rho_ij = M_i M_j^*, which gave the wrong sign to the spin
+       coefficients odd in r (sigma_y, or lambda_2,5,7 for a spin 1): B_r, C_rk, C_kr, C_rn,
+       C_nr. They now hold rho_ij itself. Unchanged: the <density> tags of the events, the
+       other coefficients, and purity, entropy, concurrence, negativity, CHSH, magic, discord.
+       For a matrix given in square form, Partial_Transpose transposed the other particle and
+       add_phase_density applied the opposite phases; both are corrected.
    VH: loop_sm: the seven R2 couplings R2_GGGpGm_* of the g g G+ G- vertex were four times
        too large (their Vector_/Axial_ parameters are twice the q q' G+ couplings) and are
        divided by 4, the G G G0 G0 normalisation. Only Feynman-gauge processes with two

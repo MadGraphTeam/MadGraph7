@@ -710,7 +710,127 @@ class TestDensityLibrary(unittest.TestCase):
         Mana = rho33_ref_instance.Get_Mana()
         Mana_ref = 1.1717878855241677
         self.assertAlmostEqual(Mana_ref, Mana, places=7)
-    
-    
-    
-    
+
+
+class TestDensityConvention(unittest.TestCase):
+    """The packed line of the fortran code is read as the standard density matrix
+    rho[i][k] = M_i conj(M_k). The expected values are all computed from the
+    helicity amplitudes M, so that they carry the sign of the entries odd in
+    sigma_y, which the transposed matrix would flip."""
+
+    all_types = [['fermion', 'fermion'], ['fermion', 'boson'],
+                 ['boson', 'fermion'], ['boson', 'boson']]
+    dimension = {'fermion': 2, 'boson': 3}
+
+    @staticmethod
+    def random_amplitudes(seed, dim, nb_color=2):
+        """nb_color color flows of dim random helicity amplitudes"""
+        import numpy as np
+        rng = np.random.default_rng(seed)
+        return rng.normal(size=(nb_color, dim)) + 1j * rng.normal(size=(nb_color, dim))
+
+    @staticmethod
+    def packed_line(amplitudes):
+        """the interferences sum_color M_i conj(M_k) in the order of
+        GET_ALL_INTER (matrix_standalone_v4.inc): i <= k, row by row"""
+        dim = len(amplitudes[0])
+        line = []
+        for i in range(dim):
+            for k in range(i, dim):
+                line.append(sum(complex(M[i]) * complex(M[k]).conjugate() for M in amplitudes))
+        return line
+
+    @staticmethod
+    def observables(rho_input, types):
+        """the density matrix, and the argument that its spin observables take"""
+        rho = dens.DensityMatrixObservables(rho_input)
+        if types[0] != types[1]: # only the qubit-qutrit class asks for the types
+            return rho, [types]
+        return rho, []
+
+    def test_square_matrix(self):
+        """square_matrix is the outer product of the amplitudes, not its transpose"""
+        import numpy as np
+
+        for dim in (2, 3, 4, 6, 9):
+            M = self.random_amplitudes(dim, dim, nb_color=1)
+            solution = np.outer(M[0], M[0].conj())
+            square = dens.DensityMatrixObservables(self.packed_line(M)).square_matrix()
+            np.testing.assert_allclose(square, solution, rtol=0, atol=1e-12)
+            self.assertGreater(np.abs(square - solution.T).max(), 0.1)
+
+    def test_state_polarised_along_y(self):
+        """the sign of sigma_y: first particle along +z, second one along +y"""
+        import numpy as np
+
+        spin = {'fermion': 0.5, 'boson': 1.}
+        along_z = {'fermion': [1, 0], 'boson': [1, 0, 0]}
+        # eigenvectors of S_y for the eigenvalue +spin, helicities (+, -) and (+, 0, -)
+        along_y = {'fermion': np.array([1, 1j]) / np.sqrt(2),
+                   'boson': np.array([1, 1j * np.sqrt(2), -1]) / 2}
+
+        for types in self.all_types:
+            M = np.kron(along_z[types[0]], along_y[types[1]])
+            rho, args = self.observables(self.packed_line([M]), types)
+            solution = np.zeros((3, 3))
+            solution[2][1] = spin[types[0]] * spin[types[1]]
+            np.testing.assert_allclose(rho.spinspin_expectation(*args), solution,
+                                       rtol=0, atol=1e-12, err_msg=str(types))
+
+        M = np.kron(along_z['fermion'], along_y['fermion'])
+        rho = dens.DensityMatrixObservables(self.packed_line([M]))
+        self.assertAlmostEqual(rho.Get_Correlations()[0][2][1], 1., places=12)
+        np.testing.assert_allclose(rho.Get_Polarisations(), [[0, 0, 1], [0, 1, 0]],
+                                   rtol=0, atol=1e-12)
+
+    def test_correlations_from_amplitudes(self):
+        """Get_Correlations is <M|O1 x O2|M> for random amplitudes"""
+        import numpy as np
+
+        # the generators of each particle and the normalisation used by the library
+        generators = {'fermion': dens.sigma, 'boson': [0.5 * op for op in dens.Lambda]}
+        for seed, types in enumerate(self.all_types):
+            M = self.random_amplitudes(seed, self.dimension[types[0]] * self.dimension[types[1]])
+            rho, args = self.observables(self.packed_line(M), types)
+            solution = [[sum(np.vdot(m, np.kron(op1, op2).dot(m)).real for m in M)
+                         for op2 in generators[types[1]]] for op1 in generators[types[0]]]
+            np.testing.assert_allclose(rho.Get_Correlations(*args)[0], solution,
+                                       rtol=0, atol=1e-12, err_msg=str(types))
+            # C_zy, odd in sigma_y (lambda_2 for a boson), is not zero by accident
+            self.assertGreater(abs(solution[2][1]), 0.1)
+
+    def test_partial_transpose(self):
+        """index 1 (2) transposes the first (second) particle, whatever the input"""
+        import numpy as np
+
+        for seed, types in enumerate(self.all_types):
+            d1, d2 = [self.dimension[particle] for particle in types]
+            M = self.random_amplitudes(seed, d1 * d2)
+            square = M.T.dot(M.conj())
+            tensor = square.reshape(d1, d2, d1, d2) # rho[i, j][k, l]
+            solution = {0: square,
+                        1: tensor.transpose(2, 1, 0, 3).reshape(d1 * d2, d1 * d2),
+                        2: tensor.transpose(0, 3, 2, 1).reshape(d1 * d2, d1 * d2)}
+            for rho_input in (self.packed_line(M), square):
+                rho = dens.DensityMatrixObservables(rho_input)
+                for index in solution:
+                    np.testing.assert_allclose(rho.Partial_Transpose(index, types), solution[index],
+                                               rtol=0, atol=1e-12, err_msg='%s %s' % (types, index))
+
+    def test_add_phase_density(self):
+        """add_phase_density is the density matrix of exp(i phi_i) M_i"""
+        import numpy as np
+
+        alpha, beta, gamma, delta, epsilon, tau = 0.3, 1.1, -0.4, 0.8, 0.25, -0.9
+        # argument of add_phase_density, phases of the first and of the second particle
+        for phases, phi1, phi2 in [
+                ([alpha, beta, gamma, delta], [alpha, beta], [delta, gamma]),
+                ([alpha, beta, gamma, delta, epsilon, tau], [alpha, beta, gamma], [tau, epsilon, delta])]:
+            M = self.random_amplitudes(len(phases), len(phi1) * len(phi2))
+            rotated = M * np.exp(1j * np.add.outer(phi1, phi2).ravel())
+            for rho_input in (self.packed_line(M), M.T.dot(M.conj())):
+                rho = dens.DensityMatrixObservables(rho_input)
+                result = rho.add_phase_density(phases)
+                if result is None: # the qubit-qubit class modifies the instance instead
+                    result = rho.square_matrix()
+                np.testing.assert_allclose(result, rotated.T.dot(rotated.conj()), rtol=0, atol=1e-12)

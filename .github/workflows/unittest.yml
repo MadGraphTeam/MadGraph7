@@ -803,13 +803,15 @@ jobs:
 
       # TestAverageDensityMatrix: the average-density-matrix helpers shared by
       # DensityInterface and do_reweight's multicore recombination.
+      # TestDensityConvention: Density_functions reads the packed line of the
+      # fortran code as rho[i][k] = M_i conj(M_k) (sign of the sigma_y entries).
       # TestPdgForMeCall: merged-particle labels, both signs, resolved to the
       # event's concrete PDGs before the fortran call. Pure python.
       - name: reweight density / merged-label unit tests
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py TestAverageDensityMatrix TestPdgForMeCall -t0
+            ./tests/test_manager.py TestAverageDensityMatrix TestDensityConvention TestPdgForMeCall -t0
 
       # Crossing on by default: the reweight folds the crossed subprocesses
       # (and keys their helicity on the crossed process's own code), the

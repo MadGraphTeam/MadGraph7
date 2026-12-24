@@ -511,20 +511,20 @@ class DensityMatrixObservables(list):
                 for j in range(len(Basis2)):
                     for k in range(len(Basis1)):
                         for l in range(len(Basis2)):
-                            rho_line.append(np.dot(np.kron(Basis1[i], Basis2[j]), np.dot(rho, np.kron(Basis1[k], Basis2[l]))))  # exchanging j and l is transpose over A
-                                                                                                                                # exchanging i and k is transpose over B
+                            rho_line.append(np.dot(np.kron(Basis1[i], Basis2[j]), np.dot(rho, np.kron(Basis1[k], Basis2[l]))))  # exchanging i and k is transpose over the first subspace
+                                                                                                                                # exchanging j and l is transpose over the second subspace
         elif index == 1: #transpose over first subspace
             for i in range(len(Basis1)):
                 for j in range(len(Basis2)):
                     for k in range(len(Basis1)):
                         for l in range(len(Basis2)):
-                            rho_line.append(np.dot(np.kron(Basis1[i], Basis2[l]), np.dot(rho, np.kron(Basis1[k], Basis2[j]))))
-        elif index == 2:
+                            rho_line.append(np.dot(np.kron(Basis1[k], Basis2[j]), np.dot(rho, np.kron(Basis1[i], Basis2[l]))))
+        elif index == 2: #transpose over second subspace
             for i in range(len(Basis1)):
                 for j in range(len(Basis2)):
                     for k in range(len(Basis1)):
                         for l in range(len(Basis2)):
-                            rho_line.append(np.dot(np.kron(Basis1[k], Basis2[j]), np.dot(rho, np.kron(Basis1[i], Basis2[l]))))
+                            rho_line.append(np.dot(np.kron(Basis1[i], Basis2[l]), np.dot(rho, np.kron(Basis1[k], Basis2[j]))))
         else:
             raise ValueError("The value of index is wrong, please use 1 to transpose over the first subspace or 2 to transpose over the second.")                   
 
