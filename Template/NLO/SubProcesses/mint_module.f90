@@ -2712,7 +2712,7 @@ contains
     
   subroutine nextlexi(iii,kkk,iret)
 ! kkk: array of integers 1 <= kkk(j) <= iii(j), j=1,ndim
-! at each call iii is increased lexicographycally.
+! each call advances kkk lexicographically, wrapping to all ones.
 ! for example, starting from ndim=3, kkk=(1,1,1), iii=(2,3,2)
 ! subsequent calls to nextlexi return
 !         kkk(1)      kkk(2)      kkk(3)    iret
@@ -2728,7 +2728,7 @@ contains
 ! 9         2           2           2       0
 ! 10        2           3           1       0
 ! 11        2           3           2       0
-! 12        2           3           2       1
+! 12        1           1           1       1
     implicit none
     integer :: k,iret
     integer,dimension(ndimmax) :: kkk,iii
@@ -3011,12 +3011,10 @@ contains
     current_dim=mod(current_dim,ndim)+1
 ! This is the random number in the hypercube 'k' for current_dim
     get_ran=dng*(ran2()+dble(kkk(current_dim)-1))
-! Got random numbers for all dimensions, update kkk() for the next call
+! Advance once per point. On wrap nextlexi already resets every
+! coordinate to 1. A second advance would skip the first hypercube.
     if (current_dim.eq.ndim) then
        call nextlexi(iii,kkk,iret)
-       if (iret.eq.1) then
-          call nextlexi(iii,kkk,iret)
-       endif
     endif
   end function get_ran
 
