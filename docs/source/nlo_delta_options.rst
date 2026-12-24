@@ -27,8 +27,8 @@ rate and the NLO accuracy are those of MC@NLO.
 This page describes the settings of MC@NLO-ρ, the merging of the three
 methods, and some options for all of them. The settings belong to the
 cards in ``Cards/`` of an NLO process directory: ``run_card.dat``,
-``FKS_params.dat`` and ``shower_card.dat``. All of them are off by
-default. The comments in the cards explain every single value. The
+``FKS_params.dat`` and ``shower_card.dat``. The methods and options are off
+by default. The comments in the cards explain every single value. The
 settings ``deltar_…`` appear in ``run_card.dat`` after ``update deltar`` or
 ``set deltar_mode 3`` at the prompt for the cards. You can also add
 their lines by hand.
@@ -51,7 +51,12 @@ keep it with ``save options pythia8_path``. The generation and the shower
 both use it. The environment variable ``DELTAR_PYTHIA8`` selects another
 installation for the generation. Add ``--with-lhapdf6=DIR`` to
 ``./configure`` if the shower must use the parton densities of the hard
-process (see below), and the usual options for HepMC output.
+process (see below).
+
+The shower also needs HepMC, unless ``shower_card.dat`` names an analysis
+(``ANALYSE``). Type ``install hepmc3`` at the MadGraph7 prompt before you
+output the process. Without HepMC the run stops at the shower, after the
+generation of the events.
 
 Generate and output the process as usual, for example
 
@@ -115,6 +120,14 @@ The method works for QCD corrections, two proton beams and PYTHIA 8. Only
 the central weight is available: no scale and PDF variations and no
 biased events. A card that does not fulfil a condition is refused, and the
 message names the setting to change.
+
+``launch --only_generation`` generates more events with a finished
+integration. Keep ``0 = iseed`` in ``run_card.dat`` for this, from the first
+run on. Each run then takes new random numbers, and you can add the samples.
+If the first run used your own ``iseed``, MadGraph7 sets it back to 0 in the
+card afterwards. ``--only_generation`` then accepts only the same number again,
+and many events are the same as in the first run. Do not add these two samples.
+For an independent sample start a complete run with another ``iseed``.
 
 Parton densities
 ----------------
@@ -335,12 +348,16 @@ Settings of the paper
 ---------------------
 
 The samples of the paper (S. Frixione and V. Hirschi, in preparation) use
-the settings above, for proton beams at 13 TeV. MC@NLO-Δ and MC@NLO use the
-same process definitions, parton densities and ``pdfcode``. MC@NLO-Δ also
-uses the three lines of ``FKS_params.dat`` above, and so does MC@NLO without
-merging. With ``MCVirtualInS`` or ``MCSumVirtualHelicities`` only the central
-weight is available, so set also ``False = reweight_scale``,
-``False = reweight_pdf`` and ``False = store_rwgt_info``.
+the settings above and those of this section, for proton beams at 13 TeV. The
+`cards of all samples
+<https://mcatnlo-rho.pages.dev/papers/MCatNLO-rho-cards.tar.gz>`_ are public.
+
+MC@NLO-Δ and MC@NLO use the same process definitions, parton densities and
+``pdfcode``. MC@NLO-Δ also uses the three lines of ``FKS_params.dat`` above, and
+so does MC@NLO without merging. With ``MCVirtualInS`` or
+``MCSumVirtualHelicities`` only the central weight is available, so set also
+``False = reweight_scale``, ``False = reweight_pdf`` and
+``False = store_rwgt_info``.
 
 .. code-block:: text
 
@@ -351,6 +368,29 @@ warning that recommends the value 1. Ignore it to repeat the paper. The
 default 1 gives other results than the paper only for processes with light
 partons at the Born level. Some figures of the paper also show the effect of
 the value 1, as lines named "ρ (lowered shower-scale)".
+
+The paper also shows two variants of MC@NLO-ρ without merging, one with
+``1,1,1 = folding`` and one with ``2,2,1 = folding``. Both have
+``False = deltar_lattice``, ``False = deltar_label_average``,
+``0 = deltar_isr_control`` and no second jet cut (``0 = deltar_outer_ptj`` and
+``0 = deltar_outer_sample``). MC@NLO-Δ is shown with the same two foldings, and
+merged only with ``2,2,1``.
+
+In all samples events above the maximum weight keep their true weight
+(``True = keep_overweight`` in ``run_card.dat``, see the last section). The
+showers have no hadronisation and no QED radiation, and top quarks and bosons
+are stable:
+
+.. code-block:: text
+   :caption: Cards/shower_card.dat
+
+   hadronize  = F
+   qed_shower = F
+   wp_stable  = T
+   wm_stable  = T
+   z_stable   = T
+   h_stable   = T
+   pythia8_options = {'HadronLevel:all': 'off', '6:mayDecay': 'off'}
 
 .. list-table::
    :header-rows: 1
@@ -371,6 +411,17 @@ the value 1, as lines named "ρ (lowered shower-scale)".
 ``nn23nlo`` is the built-in set NNPDF2.3 NLO with QED and αs(mZ) = 0.119, number
 244800 of LHAPDF. The set 334700 is NNPDF4.0 NLO with four flavours.
 
+Higgs production with 0, 1 and 2 jets and dijets have additional coupling
+orders. For all other processes ``[QCD]`` after the particles is enough, as in
+the example above.
+
+.. code-block:: text
+
+   generate p p > x0 / t a QNP=1 [QCD]
+   generate p p > x0 j / t a QCD=3 QED=0 QNP=1 [QCD]
+   generate p p > x0 j j / t a QCD=4 QED=0 QNP=1 [QCD]
+   generate p p > j j QCD=2 QED=0 [QCD]
+
 .. list-table::
    :header-rows: 1
    :widths: 34 12 18 14 12 10
@@ -387,18 +438,12 @@ the value 1, as lines named "ρ (lowered shower-scale)".
      - 0
      - 3
      - 0
-   * - light partons, jets above 20 GeV
+   * - light partons at the Born level, except dijets
      - 5
      - 10
      - 4
      - 3
      - 0
-   * - the same, jets above 75 GeV
-     - 25
-     - 40
-     - 4
-     - 1
-     - 1
    * - dijets
      - 40
      - 50
@@ -418,13 +463,15 @@ the value 1, as lines named "ρ (lowered shower-scale)".
      - 1
      - 1
 
-The columns ``deltar_`` apply to MC@NLO-ρ only. The merged samples of MC@NLO-Δ
+The columns ``deltar_`` apply to MC@NLO-ρ only. In the public cards ``pdfcode``
+is 244800 instead of 1, which is the same set. The merged samples of MC@NLO-Δ
 and MC@NLO use ``10.0 = ptj`` for every multiplicity. MC@NLO events have no
 folding. For merged MC@NLO samples, and only for them, ``MCVirtualInS`` and
 ``MCSumVirtualHelicities`` are off, because they are not available there. Some
-merged samples use a larger
-``MCOrdinaryEnvelopeFactor``, up to 32, which changes only the generation
-time and the number of events above the maximum weight.
+merged samples use a larger ``MCOrdinaryEnvelopeFactor``, up to 32, and merged
+W⁺ + 2 jets with MC@NLO also 16 for ``MCVirtualEnvelopeFactor``. These factors
+change only the generation time and the number of events above the maximum
+weight.
 
 The MC@NLO-ρ samples of ZZ, W⁺W⁻, ZZZ, W⁺W⁻Z and tt̄Z were produced with a
 corrected reference scale for the shower. With this version the rates and the
@@ -436,11 +483,12 @@ The showers with ``pdfcode = 1`` for dijets and for merged samples use three
 more settings of the PYTHIA version above, for all methods. The first one
 takes the light parton densities at a scale of at least 2 GeV. The other two
 increase the number of trial emissions, because some acceptance weights are
-larger than one otherwise.
+larger than one otherwise. For these samples use this line instead of the
+shorter one above:
 
 .. code-block:: text
 
-   pythia8_options = {'SpaceShower:lightPDFScaleMin': '2', 'SpaceShower:QCDtrialFactor': '8', 'SpaceShower:thresholdTrialFactor': '8'}
+   pythia8_options = {'HadronLevel:all': 'off', '6:mayDecay': 'off', 'SpaceShower:lightPDFScaleMin': '2', 'SpaceShower:QCDtrialFactor': '8', 'SpaceShower:thresholdTrialFactor': '8'}
 
 Sum over shower histories
 -------------------------
