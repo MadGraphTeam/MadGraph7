@@ -23,6 +23,9 @@ diagrams that vanish for it, instead of the merged particles of the diagrams.
 import collections
 import itertools
 import os
+import pathlib
+import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -31,6 +34,7 @@ import madgraph
 import madgraph.fks.fks_helas_objects as fks_helas
 import madgraph.interface.master_interface as MGCmd
 import madgraph.iolibs.export_fks as export_fks
+from tests.unit_tests.fks.test_momentum_maps import fortran_routine
 
 
 def translate(trees, first, process):
@@ -235,3 +239,83 @@ class TestRowTopologies(unittest.TestCase):
                     'define q = u c',
                     'define qx = u~ c~',
                     'generate q qx > z [real=QCD]'], True)
+
+
+@unittest.skipUnless(shutil.which('gfortran'), 'requires gfortran')
+class TestSymmetryOfTheRows(unittest.TestCase):
+    """gensym drops an integration channel that is another one with identical
+    particles swapped, and counts the other one twice. In a grouped output,
+    e+ e- e+ e- shares the channels with e+ e- mu+ mu-, where it is not."""
+
+    driver = """      program check_rows
+      implicit none
+      include 'nexternal.inc'
+      include 'genps.inc'
+      include 'nFKSconfigs.inc'
+      integer nfksprocess,rows(nexternal,maxproc,fks_configs),nrows
+      common/c_nfksprocess/nfksprocess
+      common/c_rows/rows,nrows
+      logical check_swap
+      external check_swap
+      integer electrons(nexternal),muons(nexternal),same(nexternal-1),
+     &     swap(nexternal-1)
+      data electrons/2,-2,-11,-11,11,11,21/,muons/2,-2,-11,-13,11,13,21/
+      data same/1,2,3,4,5,6/,swap/1,2,4,3,6,5/
+      nrows=2
+      rows=spread(spread(electrons,2,maxproc),3,fks_configs)
+      nfksprocess=1
+      if (.not.check_swap(same).or..not.check_swap(swap)) stop 1
+c     in another FKS configuration, in the second row of one, and in one
+c     that is not integrated (its rows are those of the histories)
+      rows(:,1,2)=muons
+      if (.not.check_swap(same).or.check_swap(swap)) stop 2
+      rows(:,1,2)=electrons
+      rows(:,2,2)=muons
+      if (check_swap(swap)) stop 3
+      rows(:,2,2)=electrons
+      rows(:,1,3)=muons
+      if (.not.check_swap(swap)) stop 4
+c     the configuration that gensym has selected stays so
+      if (nfksprocess.ne.1) stop 5
+      print *,'PASS'
+      end
+
+      subroutine leshouche_inc_chooser()
+      implicit none
+      include 'nexternal.inc'
+      include 'genps.inc'
+      include 'nFKSconfigs.inc'
+      integer nfksprocess,rows(nexternal,maxproc,fks_configs),nrows
+      common/c_nfksprocess/nfksprocess
+      common/c_rows/rows,nrows
+      integer idup(nexternal,maxproc),mothup(2,nexternal,maxproc),
+     &     icolup(2,nexternal,maxflow),niprocs
+      common /c_leshouche_inc/idup,mothup,icolup,niprocs
+      idup=rows(:,:,nfksprocess)
+      niprocs=nrows
+      end
+"""
+    includes = {
+        'nexternal.inc': ['integer nexternal,nincoming', 'parameter(nexternal=7,nincoming=2)'],
+        'genps.inc': ['integer maxproc,maxflow', 'parameter(maxproc=2,maxflow=1)'],
+        'nFKSconfigs.inc': ['integer fks_configs,fks_integrated',
+                            'parameter(fks_configs=3,fks_integrated=2)'],
+        'fks_info.inc': ['integer fks_i_d(3),fks_j_d(3)',
+                         'data fks_i_d/7,7,7/,fks_j_d/1,2,1/']}
+
+    def test_identical_particles_in_every_row(self):
+        source = pathlib.Path(madgraph.MG5DIR, 'Template', 'NLO', 'SubProcesses',
+                              'symmetry_fks_v3.f')
+        with tempfile.TemporaryDirectory() as path:
+            files = dict((name, ''.join('      %s\n' % line for line in lines))
+                         for name, lines in self.includes.items())
+            files['check.f'] = self.driver + fortran_routine(source, 'check_swap')
+            for name, text in files.items():
+                with open(os.path.join(path, name), 'w') as stream:
+                    stream.write(text)
+            build = subprocess.run(['gfortran', '-std=legacy', '-fcheck=all', 'check.f',
+                                    '-o', 'check'], cwd=path, capture_output=True, text=True)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            result = subprocess.run([os.path.join(path, 'check')], capture_output=True, text=True)
+            self.assertEqual((result.returncode, result.stdout.strip()), (0, 'PASS'),
+                             result.stderr)
