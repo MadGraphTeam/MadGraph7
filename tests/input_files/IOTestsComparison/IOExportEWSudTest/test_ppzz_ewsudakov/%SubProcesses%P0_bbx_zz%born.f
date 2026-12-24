@@ -929,12 +929,8 @@
               ANS(1,I)=ANS(1,I)+T(1,I)
               ANS(2,I)=ANS(2,I)+T(2,I)
             ENDDO
-            IF ( BORNS(1,0).NE.0D0 .AND. .NOT. GOODHEL(IHEL        ,NFKSPROCESS) ) THEN
-              GOODHEL(IHEL,NFKSPROCESS)=.TRUE.
-            ENDIF
-            IF ( BORNS(2,0).NE.0D0 .AND. .NOT. GOODHEL(IHEL        +SKIP(NFKSPROCESS),NFKSPROCESS) ) THEN
-              GOODHEL(IHEL+SKIP(NFKSPROCESS),NFKSPROCESS)=.TRUE.
-            ENDIF
+            IF (BORNS(1,0).NE.0D0.OR.ANY(RET_SAVEAMP(:,IHEL).NE.(0D0        ,0D0)))            GOODHEL(IHEL,nFKSprocess)=.TRUE.
+            IF (BORNS(2,0).NE.0D0.OR.ANY(RET_SAVEAMP(:,IHEL        +SKIP(NFKSPROCESS)).NE.(0D0,0D0)))            GOODHEL(IHEL+SKIP(nFKSprocess),nFKSprocess)=.TRUE.
           ENDIF
         ENDIF
       ENDDO
@@ -1063,12 +1059,8 @@
               ANS(1,I)=ANS(1,I)+T(1,I)
               ANS(2,I)=ANS(2,I)+T(2,I)
             ENDDO
-            IF ( BORNS(1,0).NE.0D0 .AND. .NOT. GOODHEL(IHEL,IFKS) )         THEN
-              GOODHEL(IHEL,IFKS)=.TRUE.
-            ENDIF
-            IF ( BORNS(2,0).NE.0D0 .AND. .NOT. GOODHEL(IHEL+SKIP(IFKS)        ,IFKS) ) THEN
-              GOODHEL(IHEL+SKIP(IFKS),IFKS)=.TRUE.
-            ENDIF
+            IF (BORNS(1,0).NE.0D0.OR.ANY(RET_SAVEAMP(:,IHEL).NE.(0D0        ,0D0)))            GOODHEL(IHEL,ifks)=.TRUE.
+            IF (BORNS(2,0).NE.0D0.OR.ANY(RET_SAVEAMP(:,IHEL+SKIP(IFKS))        .NE.(0D0,0D0)))            GOODHEL(IHEL+SKIP(ifks),ifks)=.TRUE.
           ENDIF
         ENDIF
       ENDDO

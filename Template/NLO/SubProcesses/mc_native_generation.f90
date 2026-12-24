@@ -1,6 +1,6 @@
 module mc_native_generation
   use mint_module, only: ndimmax, mint_draw, generate_mc_trials, trace_mc_draw, &
-       increase_gen_counters_before, increase_gen_counters_end
+       increase_gen_counters_before, increase_gen_counters_end, write_overweight
   use mc_native_cohort, only: evaluate_native_cohort, restore_generation_draw, park_generation_draw, release_native_cohort
   use mc_event_queues, only: event_queue, generation_stream, append_event, take_event, discard_surplus
   use mc_event_records, only: native_event_record, capture_event_record, write_event_record
@@ -33,6 +33,7 @@ contains
           allocate(record)
           call capture_event_record(record,x,weight,putonshell,p_label)
           record%draw_id=draws(lane)%id
+          record%overweight=draws(lane)%overweight
           call append_event(queues(stream),record,capacity)
           call park_generation_draw(lane)
        enddo
@@ -40,6 +41,7 @@ contains
     enddo
     call take_event(queues(stream),record)
     call write_event_record(record,lunlhe)
+    call write_overweight(vn,record%overweight)
     call trace_mc_draw('WRITE')
     call increase_gen_counters_end(vn)
   end subroutine

@@ -3,6 +3,8 @@ c**************************************************************************
 c     This is the driver for the whole calculation
 c**************************************************************************
       use extra_weights
+      use deltar_local, only: local_setup,local_enabled=>enabled,local_limit=>site_limit
+      use deltar_hard, only: hard_report
       use mc_batch_trace, only: mc_real_profile_open,mc_real_profile_close
       use mc_decision_ledger, only: decision_open,decision_close,
      $     decision_context,current_draw,stage_output,stage_setup
@@ -32,6 +34,9 @@ C
       include 'genps.inc'
       include 'nFKSconfigs.inc'
       integer ncall_virt,ncall_novi
+      integer ini_fin_fks
+      common/fks_channels/ini_fin_fks
+      logical history_options
       character*4 abrv
       common /to_abrv/ abrv
 C
@@ -98,6 +103,7 @@ c timing statistics
       double precision job_started,job_finished,tTot
 c general MadFKS parameters
       include 'born_nhel.inc'
+      include 'has_ewsudakov.inc'
 C-----
 C  BEGIN CODE
 C-----  
@@ -144,6 +150,12 @@ c
       TIRUST_QP_USAGE=0
 
       call setrun                !Sets up run parameters
+      if ((deltar_outer_ptj.ne.0d0.or.deltar_outer_sample.ne.0).and.
+     $    (deltar_mode.ne.3.or..not.((ickkw.eq.0.and..not.fxfx_delta).or.(ickkw.eq.3.and.fxfx_delta))))
+     $    error stop 'deltar_outer_ptj needs deltar_mode=3, unmerged or with fxfx_delta'
+      if (delta_scalar_h.and.(.not.mcatnlo_delta.or.deltar_mode.ne.0.or.
+     $     ickkw.ne.0.or.shower_mc.ne.'PYTHIA8'))
+     $     error stop 'delta_scalar_h requires unmerged MC@NLO-Delta with PYTHIA8 and deltar_mode=0'
       call configure_fxfx_sudakov(ickkw,nlo_ps,shower_mc,.true.)
       call print_fks_isr_mapping(nlo_ps,shower_mc)
       call setpara('param_card.dat')   !Sets up couplings and masses
@@ -159,6 +171,74 @@ c
       call get_user_params(ncalls0,itmax,
      &     ixi_i,iphi_i,iy_ij,SHsep,nevts,p_label,event_weight)
       call mc_real_profile_open(imode)
+      history_options=MCGroupHistoryRows.or.MCSumHistoryFlows.or.MCHistoryScaleFolds.gt.1
+c FxFx merging of MC@NLO-Delta (deltar_mode 0) and MC@NLO-rho (3).
+      if (mcatnlo_delta.and.ickkw.eq.3.and..not.fxfx_delta)
+     $     error stop 'mcatnlo_delta with ickkw=3 needs fxfx_delta'
+      if (fxfx_delta) then
+         if (.not.mcatnlo_delta.or.ickkw.ne.3.or.delta_scalar_h.or.
+     $      (deltar_mode.ne.0.and.deltar_mode.ne.3).or..not.nlo_ps)
+     $      error stop 'fxfx_delta needs NLO+PS, mcatnlo_delta, ickkw=3 and deltar_mode 0 or 3'
+         if (.not.MCVirtualInS.or..not.MCSumVirtualHelicities.or.
+     $       .not.FKSExplicitSum.or..not.MCSubtractionAtFixedFlow.or.
+     $       history_options.or.MCSFoldCopies.ne.1.or.
+     $       separate_flavour_configs.or.ini_fin_fks.ne.0.or.born_spreading.or.
+     $       native_mc_capacity.ne.1.or.event_norm.ne.'average')
+     $      error stop 'fxfx_delta needs MCVirtualInS, MCSumVirtualHelicities and the settings of nlo_delta_options.rst'
+         if (MCExplicitKLSum) error stop 'fxfx_delta: MCExplicitKLSum must be off'
+         if (imode.ge.1) then
+            if (deltar_mode.eq.0.and.any([ixi_i,iy_ij,iphi_i].ne.[2,2,1]))
+     $         error stop 'fxfx_delta with deltar_mode=0 needs folding 2 2 1'
+            if (deltar_mode.eq.3.and.deltar_lattice_rule([ixi_i,iy_ij,iphi_i]).eq.0)
+     $         error stop 'fxfx_delta with deltar_mode=3 needs a folding of deltar_lattice'
+         endif
+         call check_fxfx_delta_settings()
+      endif
+      if (history_options.and.deltar_mode.eq.3)
+     $     error stop 'deltar_mode=3 excludes MCGroupHistoryRows, MCSumHistoryFlows, MCHistoryScaleFolds'
+      if (history_options.and..not.MCExplicitKLSum)
+     $     error stop 'MCGroupHistoryRows, MCSumHistoryFlows, MCHistoryScaleFolds need MCExplicitKLSum'
+      if (history_options.and.separate_flavour_configs)
+     $     error stop 'MCExplicitKLSum options need combined flavour configurations'
+      if (MCSumHistoryFlows.and..not.MCSubtractionAtFixedFlow)
+     $     error stop 'MCSumHistoryFlows needs MCSubtractionAtFixedFlow'
+      if (MCSFoldCopies.gt.1) then
+         if (.not.FKSExplicitSum)
+     $     error stop 'MCSFoldCopies requires FKSExplicitSum'
+         if (deltar_mode.ne.0.or.separate_flavour_configs.or.
+     $       .not.MCSubtractionAtFixedFlow)
+     $     error stop 'MCSFoldCopies needs deltar_mode=0, combined flavours, MCSubtractionAtFixedFlow'
+         if (ixi_i.lt.1.or.ixi_i.gt.8/MCSFoldCopies)
+     $     error stop 'MCSFoldCopies times energy folds must divide 8'
+         if (mod(8,ixi_i*MCSFoldCopies).ne.0)
+     $     error stop 'MCSFoldCopies times energy folds must divide 8'
+      endif
+      if (MCVirtualInS.or.MCSumVirtualHelicities.or.history_options.or.MCSFoldCopies.gt.1) then
+c The two options of the virtual act on the Born only and are also
+c available for MC@NLO without Sudakov factors in the matching.
+         if (.not.mcatnlo_delta.and.(history_options.or.MCSFoldCopies.gt.1.or.deltar_mode.ne.0))
+     $       error stop 'deltar_mode, MCSFoldCopies and the history options need mcatnlo_delta'
+         if (abrv.ne.'all'.or.(ickkw.ne.0.and..not.fxfx_delta).or.
+     $       shower_mc.ne.'PYTHIA8'.or.store_rwgt_info.or.
+     $       any(lpp.ne.1).or.any(nb_proton.ne.1).or.
+     $       any(nb_neutron.ne.0).or.has_ewsudakov.or.
+     $       event_norm.eq.'bias'.or.flavour_bias(2).ne.1.or.
+     $       do_rwgt_scale.or.do_rwgt_pdf.or.
+     $       QCD_squared_selected.ne.-1.or.QED_squared_selected.ne.-1.or.
+     $       SelectedCouplingOrders(1,0).ne.0.or.
+     $       VetoedContributionTypes(0).ne.0.or.
+     $       SelectedContributionTypes(0).ne.0)
+     $       error stop 'MCVirtualInS, MCSumVirtualHelicities, MCSFoldCopies and the history options need PYTHIA8, '//
+     $       'proton beams, QCD corrections, no merging (except fxfx_delta) and no scale, PDF or store_rwgt_info reweighting'
+      endif
+c Step 0 trains the fit of the virtual with sampled helicities. BinothLHA
+c reads this threshold when it initialises a loop flavour.
+      if (MCSumVirtualHelicities.and.imode.ge.1) then
+         NHelForMCoverHels=-1
+         write(*,*) 'MCSumVirtualHelicities: sum over the helicities of the virtual'
+      endif
+      if (deltar_mode.ne.0.and.(do_rwgt_scale.or.do_rwgt_pdf))
+     $    error stop 'deltar_mode: switch off scale and PDF reweighting'
 c Only do the reweighting when actually generating the events
       if (imode.eq.2) then
          doreweight=do_rwgt_scale.or.do_rwgt_pdf.or.store_rwgt_info
@@ -215,6 +295,13 @@ c     Prepare the MINT folding
       ifold(ifold_energy)=ixi_i
       ifold(ifold_phi)=iphi_i
       ifold(ifold_yij)=iy_ij
+! MCSFoldCopies multiplies the folds of the energy variable. The measure
+! of the folds already contains the factor 1/MCSFoldCopies.
+      if (MCSFoldCopies.gt.1.and.imode.ge.1) then
+         ifold(ifold_energy)=ixi_i*MCSFoldCopies
+         if (product(int(ifold(1:ndim),int64)).gt.max_mint_folds)
+     $      error stop 'MCSFoldCopies exceeds maximum number of folds'
+      endif
 
       ! initialise the global, but process dependent, information in the process module.
       call init_process_module_global(shower_mc,abrv,nexternal,nincoming
@@ -222,8 +309,14 @@ c     Prepare the MINT folding
       ! Also put all the n-body process dependent stuff here. It does
       ! not depend on PS point or FKS config, so all global information.
       call init_process_module_nbody_wrapper()
+      if (ickkw.eq.3) call set_fxfx_grid_marker()
+      if ((MCVirtualInS.or.MCSumVirtualHelicities.or.history_options.or.MCSFoldCopies.gt.1).and.qed_matching)
+     $     error stop 'virtual, S-fold and history options need QCD matching'
+      if (deltar_mode.ne.0.and.deltar_mode.ne.3) error stop 'deltar_mode must be 0 or 3'
+      call set_hard_law(deltar_mode.eq.3)
+      if (deltar_mode.eq.3) call local_setup(native_mc_capacity,ini_fin_fks,qed_matching)
       call init_scale_module(nexternal,shower_scale_factor,fks_configs
-     $     ,product(ifold(1:ndim)))
+     $     ,merge(local_limit,product(ifold(1:ndim)),local_enabled))
       if(native_mc_capacity.gt.1)then
 c The cohort interleaves its lanes between real-emission waves. Give
 c each lane its own Born cache slots so a resumed lane finds its Born.
@@ -249,6 +342,8 @@ c history and flow cursors, plus resumed timer stack.
      $       +4_int64*(timing_stack_size+1+fks_configs+2*lmaxconfigs)
      $       +12_int64*max_bcol
      $       +8_int64*(fks_configs+2_int64)*ndelH*ndelH
+         if (MCSFoldCopies.gt.1.and.imode.ge.1)
+     $      bytes=bytes+8_int64*(fks_configs+1)*nfolds/MCSFoldCopies
          call configure_context_memory(native_mc_capacity,bytes)
       endif
          
@@ -303,6 +398,8 @@ c Mass-shell stuff. This is MC-dependent
 c     to restore grids:
 
          call read_grids_from_file
+         if (MCVirtualInS.and.ans(5,1).ne.0d0)
+     $       error stop 'MCVirtualInS: mint_grids has separate virtual events, rerun integration'
 
 c determine how many events for the virtual and how many for the no-virt
          ncall_virt=int(ans(5,1)/(ans(1,1)+ans(5,1)) * ncalls0)
@@ -329,6 +426,7 @@ c fill the information for the write_header_init common block
 
          write (*,*) 'imode is ',imode
          vn=-1
+         call open_overweights()
          call gen(sigintF,0,vn,x)
          do j=1,ncalls0
             call decision_context(0_int64,j,stage_setup)
@@ -353,6 +451,7 @@ c Randomly pick the contribution that will be written in the event file
                call decision_context(current_draw,0,stage_output)
                call select_native_event(event_weight,x,weight)
                call finalize_event(x,weight,lunlhe,putonshell,p_label)
+               call write_overweight(vn,overweight)
                call trace_mc_draw('WRITE')
             else
                call write_requested_event(abrv,vn,native_mc_capacity,
@@ -423,6 +522,7 @@ c Randomly pick the contribution that will be written in the event file
       call cpu_time(job_finished)
       tTot=job_finished-job_started
       call timing_report(tTot)
+      call hard_report()
       call report_native_draws()
       call report_context_memory()
 
@@ -442,23 +542,82 @@ c Randomly pick the contribution that will be written in the event file
 
 
       subroutine select_native_event(event_weight,x,weight)
+      use deltar_local, only: local_enabled=>enabled
+      use weight_lines, only: deltar_scale_owner
       use mint_module, only: ndim,ndimmax,max_fold
+      use FKSParams, only: MCGroupHistoryRows,MCSFoldCopies
+      use s_fold_copies, only: project_s_copies
       implicit none
       double precision event_weight,x(ndimmax),weight,inv_bias
       double precision x_save(ndimmax,max_fold)
-      integer sector,ifold_picked
+      integer sector,ifold_picked,chosen_granny
       character*7 event_norm
       common /event_normalisation/event_norm
       common /c_vegas_x_fold/x_save,ifold_picked
-      call pick_unweight_contr(sector,ifold_picked)
+      chosen_granny=0
+      if (MCSFoldCopies.gt.1) call project_s_copies(granny=chosen_granny)
+      if (local_enabled) chosen_granny=deltar_scale_owner(1)
+      call pick_unweight_contr(sector,ifold_picked,chosen_granny)
       call update_fks_dir(sector)
+      call select_exported_label()
       weight=event_weight
       if (event_norm(1:4).eq.'bias') then
          call include_inverse_bias_wgt(inv_bias)
          weight=event_weight*inv_bias
       endif
-      call fill_rwgt_lines
+! These options are for nominal weights only, and their event rows cannot
+! be reweighted.
+      if (.not.local_enabled.and..not.MCGroupHistoryRows.and.MCSFoldCopies.eq.1) call fill_rwgt_lines
       x(:ndim)=x_save(:ndim,ifold_picked)
+      end
+
+      subroutine select_exported_label()
+! MCExplicitKLSum with deltar_mode=3: an event of the shared hard term
+! that belongs to another sector keeps its momenta and flavours. The
+! colours and the shower start come from the history of this sector.
+      use deltar_hard, only: hard_active,hard_label,rows
+      use weight_lines, only: icontr_picked,iproc_picked,first_term,first_cell,
+     $     first_kind,first_scale,first_label
+      use scale_module, only: showerscaleH
+      use process_module, only: ndelH
+      use mc_decision_ledger, only: private_draws
+      implicit none
+      include 'nexternal.inc'
+      integer row,state,i,j
+      logical linked
+      double precision,external :: ran2
+      integer colour_connections(2,nexternal)
+      common /colour_connections_to_write/ colour_connections
+      first_label=0
+      if (.not.hard_active) return
+      if (first_term(icontr_picked).eq.0) return
+      private_draws=.true.
+      call hard_label(first_cell(icontr_picked),iproc_picked,ran2,row,state)
+      private_draws=.false.
+      first_label=[rows(row)%i,rows(row)%j]
+      first_kind(icontr_picked)=state
+      first_scale(icontr_picked)=rows(row)%start(state)
+      colour_connections=rows(row)%colours
+! The start applies to all pairs connected by a colour line and to the
+! two daughters.
+      if (ndelH.ne.nexternal) error stop 'MCExplicitKLSum: unexpected size of the scale matrix'
+      do j=1,nexternal
+         do i=1,nexternal
+            linked=.false.
+            if (i.ne.j) linked=joined(i,j).or.(any(i.eq.first_label).and.any(j.eq.first_label))
+            showerscaleH(i,j)=merge(first_scale(icontr_picked),-1d0,linked)
+         enddo
+      enddo
+      contains
+      logical function joined(a,b)
+      integer,intent(in) :: a,b
+      integer k
+      joined=.false.
+      do k=1,2
+         if (colour_connections(k,a).eq.0) cycle
+         joined=joined.or.any(colour_connections(:,b).eq.colour_connections(k,a))
+      enddo
+      end function
       end
 
       subroutine get_user_params(ncall,nitmax,
@@ -710,6 +869,7 @@ c     Older native event jobs continue directly with the integer pair.
          do i=1,NPRUP
             read(*,*)LPRUP(i),dum1,dum2,XSECUP(i),XERRUP(i)
          enddo
+         call read_keep_overweight(input_unit)
       endif
       if (event_norm(1:5).eq.'unity'.or.event_norm(1:3).eq.'sum') then
          IDWTUP=-3
@@ -726,6 +886,12 @@ c     Older native event jobs continue directly with the integer pair.
             XMAXUP(1:NPRUP)=event_weight
          endif
       endif
+c The weights now differ from event to event. With strategy 3 the shower
+c would read their sign only.
+      if (keep_overweight) then
+         IDWTUP=-4
+         XMAXUP(1:NPRUP)=-1d0
+      endif
       if (event_norm(1:5).eq.'unity') then
          event_weight=1d0
       elseif(event_norm(1:3).eq.'sum') then
@@ -737,12 +903,35 @@ c     Older native event jobs continue directly with the integer pair.
 
       function sigintF(xx,vegas_wgt,ifl,f)
       use mc_native_points, only: native_mc_point,mc_wait_real
-      use mint_module, only: ndimmax,nintegrals
+      use mint_module, only: ndim,ndimmax,nintegrals
+      use deltar_local, only: local_enabled=>enabled,local_reset,local_draw,naux,nfold,sites
+      use weight_lines, only: first_proposal
+      use mc_decision_ledger, only: decision_context,current_draw,stage_physics,stage_closing
       implicit none
-      double precision sigintF,xx(ndimmax),vegas_wgt,f(nintegrals)
-      integer ifl
+      double precision sigintF,xx(ndimmax),vegas_wgt,f(nintegrals),z(ndimmax)
+      integer ifl,site
       type(native_mc_point),save :: point
       point%batched=.false.
+      if (local_enabled.and.ifl.eq.0) call local_reset()
+! deltar_mode=3: evaluate the real emission at the sites of the two
+! Poisson lists, at the same Born and with unit integration volume.
+      if (local_enabled.and.ifl.eq.2.and..not.point%sample%rejected) then
+         call local_draw()
+         first_proposal=.true.
+         z(1:ndim-3)=xx(1:ndim-3)
+         do site=naux+1,nfold
+            call decision_context(current_draw,site,stage_physics)
+            z(ndim-2:ndim)=sites(:,site)
+            do
+               call sigintF_advance(point,z,1d0,1,f)
+               if (point%status.ne.mc_wait_real) exit
+               call resolve_native_real_scalar(point%emission%request)
+            enddo
+            if (point%sample%rejected) exit
+         enddo
+         first_proposal=.false.
+         call decision_context(current_draw,nfold,stage_closing)
+      endif
       do
          call sigintF_advance(point,xx,vegas_wgt,ifl,f)
          if(point%status.ne.mc_wait_real)exit
@@ -752,6 +941,11 @@ c     Older native event jobs continue directly with the integer pair.
       end
 
       subroutine sigintF_advance(point,xx,vegas_wgt,ifl,f)
+      use deltar_local, only: local_enabled=>enabled,local_site,local_born,local_combine,
+     $     nx_local=>naux,nt_local=>nfold,local_emitter,save_fx_outer,local_open
+      use deltar_hard, only: hard_active,hard_invalidate
+      use mc_decision_ledger, only: private_draws
+      use s_fold_copies, only: project_s_copies,copy_scale,reset_copy_scales
       use mc_native_points, only: native_mc_point,mc_wait_real,
      $     mc_fold_complete
       use mc_point_state, only: real_waiting,complete_native_real
@@ -762,7 +956,8 @@ c     Older native event jobs continue directly with the integer pair.
       use fks_phase_space, only: fks_phase_space_point,
      $     generate_born_contribution,generate_real_phase_space
       use mc_native_context, only: mc_begin_real_point,mc_end_real_point
-      use FKSParams, only: MCSubtractionAtFixedFlow
+      use mc_native_context, only: history_flavours
+      use FKSParams, only: MCSubtractionAtFixedFlow,MCGroupHistoryRows,MCSFoldCopies
       use weight_lines
       use mint_module
       use mc_counterterms, only: fksfather,gfactsf,gfactcl,
@@ -783,6 +978,8 @@ c     Older native event jobs continue directly with the integer pair.
      $     calibrating_spread,folded
       save folded
       double precision raw_total,raw_split(amp_split_size)
+      logical have_projection
+      common /c_fxfx_delta_projection/ have_projection
       integer i,ifl,proc_map(0:fks_configs,0:fks_configs),nFKS_picked_nbody,nFKS_in,nFKS_out,izero,mohdr,iFKS,sum,
      $     first_native_H,
      $     born_group_count,igroup
@@ -878,8 +1075,12 @@ c "npNLO".
       endif
       if (ifl.eq.0) then
          point%sequence=0
+         point%shared_born=.false.
          ifold_counter=1
          point%sample%rejected=.false.
+         deltar_scale_owner=0
+         if (MCSFoldCopies.gt.1.and.imode.ge.1)
+     $      call reset_copy_scales(point%sample,fks_configs)
          nonfinite_contribution=.false.
          nonfinite_type=0
          nonfinite_sector=0
@@ -927,6 +1128,7 @@ c "npNLO".
             born_wgt_mint(0:amp_split_size)=0d0
             virtual_over_born=0d0
             call vs_begin_point
+            if (fxfx_delta) have_projection=.false.
             call reset_folded_virtual
             born_flow_picked=0
          endif
@@ -935,6 +1137,7 @@ c "npNLO".
          wgt_me_born=0d0
          if (ickkw.eq.3) call set_FxFx_scale(0,p)
          call update_vegas_x(xx,x_local)
+         if (local_enabled) call local_site(ifold_counter,vegas_wgt,x_local(ndim-2:ndim))
          do i=1,nndim
             x_save(i,ifold_counter)=x_local(i)
          enddo
@@ -988,20 +1191,46 @@ c 1/proc_map(0,0)*point%sample%group_probability)
          p_cms=point%outer%p_cms
          if (p_born(0,1).lt.0d0) goto 12
          call check_event_projection(.false.)
+         if (MCSFoldCopies.gt.1.and.imode.ge.1) then
+            if (.not.point%outer%born%event_projection)
+     $         error stop 'MCSFoldCopies requires a common projected Born'
+            if (point%shared_born) then
+               if (any(point%outer%born%p.ne.point%sum_born).or.
+     $             any(point%outer%born%xbjrk.ne.point%sum_xbjrk))
+     $           error stop 'MCSFoldCopies encountered different Born momenta'
+            else
+               point%sum_born=point%outer%born%p
+               point%sum_xbjrk=point%outer%born%xbjrk
+               point%shared_born=.true.
+            endif
+         endif
          if (FKSExplicitSum) then
             sum_born=point%outer%born%p
             sum_xbjrk=point%outer%born%xbjrk
             have_sum_born=.true.
          endif
+         if (local_enabled) then
+            if (.not.point%outer%born%event_projection) error stop 'deltar_mode=3: no projected Born'
+            if (point%shared_born) then
+               if (any(point%outer%born%p.ne.point%sum_born).or.
+     $             any(point%outer%born%xbjrk.ne.point%sum_xbjrk))
+     $            error stop 'deltar_mode=3: the folds have different Born momenta'
+            endif
+! The sites of the lists have real and MC lines only.
+            if (ifold_counter.gt.nx_local) goto 11
+         endif
          call compute_prefactors_nbody(vegas_wgt)
          call set_cms_stuff(izero)
          if (ickkw.eq.3) call set_FxFx_scale(1,p1_cnt(0,1,0))
          passcuts_nbody=passcuts(p1_cnt(0,1,0),rwgt)
-            
+         if (local_enabled.and.fxfx_delta.and.deltar_outer_ptj.gt.0d0.and.passcuts_nbody)
+     $      call save_fx_outer(0,ifold_counter)
+
          if (passcuts_nbody) then
             pass_cuts_check=.true.
             call set_born_spread_point(x_local(ndim-2),
      $           x_local(ndim-1),ifold_counter)
+            if (local_enabled) call local_born(point%outer%born,nFKS_picked_nbody,ifold_counter)
             call set_alphaS(p1_cnt(0,1,0))
             call include_multichannel_enhance(1)
             if (abrv.eq.'born') then
@@ -1022,8 +1251,8 @@ c 1/proc_map(0,0)*point%sample%group_probability)
                   call get_born_flow(born_flow_picked,point%sample%flow_probability)
                   if(born_flow_picked.eq.0)goto 900
                endif
-               call compute_shower_scale_nbody(p_born,born_flow_picked,
-     $              mc_shower_scale_mass())
+               call copy_scale(point%sample,0,ifold_counter,
+     $              p_born,born_flow_picked,mc_shower_scale_mass())
                call save_shower_scale_nbody(nFKS_picked_nbody,
      $              ifold_counter,fksfather)
             else
@@ -1041,8 +1270,8 @@ c 1/proc_map(0,0)*point%sample%group_probability)
                ! will be used if we are in the dead-zone. If we are not
                ! in the dead-zone, this will not be used (or
                ! overwritten).
-               call compute_shower_scale_nbody(p_born,born_flow_picked,
-     $              mc_shower_scale_mass())
+               call copy_scale(point%sample,0,ifold_counter,
+     $              p_born,born_flow_picked,mc_shower_scale_mass())
                call save_shower_scale_nbody(nFKS_picked_nbody,
      $              ifold_counter,fksfather)
             endif
@@ -1081,6 +1310,9 @@ c The n+1-body contributions (including counter terms)
             wgt_me_real=0d0
             wgt_me_born=0d0
             iFKS=proc_map(point%sample%group,point%sector_index)
+            if (local_enabled.and.ifold_counter.gt.nx_local) then
+               if (local_emitter(ifold_counter).ne.min(fks_i_d(iFKS),fks_j_d(iFKS))) goto 230
+            endif
             call update_fks_dir(iFKS)
             if (qed_matching) call init_process_module_nbody_wrapper()
             if (FKSExplicitSum.and.have_sum_born) then
@@ -1093,8 +1325,8 @@ c the active Born. Starting scales still belong to the shared sample.
 !     Consider all flows for the shower scale assignment (with
 !     assignements only needed for the dipoles where the fks-mother is
 !     one end of the dipole line)
-               call compute_shower_scale_nbody(p_born,-fks_father,
-     $              mc_shower_scale_mass())
+               call copy_scale(point%sample,iFKS,ifold_counter,
+     $              p_born,-fks_father,mc_shower_scale_mass())
 !     assign emsca_S: we know flow (from driver_mintMC) and the
 !     father. Therefore the partner is fixed (except when father is a gluon
 !     (then there is a two-fold ambiguity)). Determine the partner:
@@ -1148,8 +1380,12 @@ c Check the sampled Born before native H histories change active data.
 
 ! fill the valid_dipole array and fill the H-event shower scale array            
             call init_process_module_n1body_wrapper(born_flow_picked)
-            call compute_shower_scale_n1body(p,i_fks,j_fks,
-     $           mc_shower_scale_mass())
+            if (fxfx_delta.and.p(0,1).le.0d0) then
+               shower_scale_n1body=-1d0
+            else
+               call compute_shower_scale_n1body(p,i_fks,j_fks,
+     $              mc_shower_scale_mass())
+            endif
 ! The shower scale to be used in the event file (if it's an H-event and
 ! fks_picked will be iFKS). If the emission is hard, we take the dipole
 ! scale as upper boundary for the next emissions. On the other hand, to
@@ -1158,7 +1394,7 @@ c Check the sampled Born before native H histories change active data.
 ! scale related to the underlying S-event.
             if (born_flow_picked.gt.0) then
                ! TODO: maybe we should also go here when the n-body does not pass the cuts. CHECK.
-               if (.not.mcatnlo_delta) then
+               if (.not.mcatnlo_delta.or.delta_scalar_h) then
                   emsca_H(iFKS,ifold_counter,1:ndelH,1:ndelH)
      $                 =max(shower_scale_n1body(i_fks,j_fks),
      $                 shower_scale_nbody(fks_father
@@ -1172,7 +1408,7 @@ c Check the sampled Born before native H histories change active data.
                endif
             else ! we have no Born, so take the n+1-body dipole(s) as
                  ! starting scale.
-               if (.not.mcatnlo_delta) then
+               if (.not.mcatnlo_delta.or.delta_scalar_h) then
                   emsca_H(iFKS,ifold_counter,1:ndelH,1:ndelH)
      $                 =shower_scale_n1body(i_fks,j_fks)
                else
@@ -1191,7 +1427,7 @@ c Include the FxFx Sudakovs into the prefactors
                call set_FxFx_scale(0,p) ! reset the FxFx scales
                call set_cms_stuff(izero)
                call set_FxFx_scale(2,p1_cnt(0,1,0))
-               call set_cms_stuff(mohdr)
+               if (.not.fxfx_delta.or.p(0,1).gt.0d0) call set_cms_stuff(mohdr)
                if (p(0,1).gt.0d0) call set_FxFx_scale(3,p)
 c Keep this fold's real clustering record with its owner (as the H
 c colours): the common one is overwritten by later folds.
@@ -1202,6 +1438,8 @@ c check if event or counter-event passes cuts
             call set_cms_stuff(izero)
             if (ickkw.eq.3) call set_FxFx_scale(-2,p1_cnt(0,1,0))
             passcuts_nbody=passcuts(p1_cnt(0,1,0),rwgt)
+            if (local_enabled.and.fxfx_delta.and.deltar_outer_ptj.gt.0d0.and.passcuts_nbody)
+     $         call save_fx_outer(0,ifold_counter)
             if (passcuts_nbody .and. (born_flow_picked .le.0)) then
                write (*,*) 'something funny is going on: passing cuts,'
      $              //' but no born_flow assigned.'
@@ -1209,9 +1447,15 @@ c check if event or counter-event passes cuts
                stop 1
             endif
             
-            call set_cms_stuff(mohdr)
-            if (ickkw.eq.3) call set_FxFx_scale(-3,p)
-            passcuts_n1body=passcuts(p,rwgt)
+            if (fxfx_delta.and.p(0,1).le.0d0) then
+               passcuts_n1body=.false.
+            else
+               call set_cms_stuff(mohdr)
+               if (ickkw.eq.3) call set_FxFx_scale(-3,p)
+               passcuts_n1body=passcuts(p,rwgt)
+               if (local_enabled.and.fxfx_delta.and.deltar_outer_ptj.gt.0d0.and.passcuts_n1body)
+     $            call save_fx_outer(iFKS,ifold_counter)
+            endif
 ! Another native Born projection can pass cuts even if this one does
 ! not. The complete H sum must still be evaluated in that case.
             if (.not.(passcuts_nbody.or.passcuts_n1body) .and.
@@ -1225,7 +1469,7 @@ c check if event or counter-event passes cuts
 ! replacements, but omit H records and the complete inner H-history sum.
 ! Outside calibration, suppress outer H only when it will be rebuilt.
             mc_S_only=calibrating_spread.or.
-     $           (MCExplicitKLSum.and.abrv.ne.'real'.and.
+     $           (MCExplicitKLSum.and.deltar_mode.ne.3.and.abrv.ne.'real'.and.
      $           p(0,1).gt.0d0.and.jacPS.gt.0d0.and.MC_HIST_COUNT.gt.0)
  218        continue
             call advance_native_flows(point%flow,point%emission,p,p_cms,
@@ -1239,12 +1483,30 @@ c check if event or counter-event passes cuts
             endif
             if(.not.MCExplicitKLSum.or.calibrating_spread.or.
      $           abrv.eq.'real')goto 224
+! deltar_mode=3 needs the counterterms of the other histories only where
+! the real emission can contribute.
+            if (hard_active) then
+               if (.not.passcuts_n1body) goto 224
+               if (.not.local_open(nFKSprocess_now(),ifold_counter,first_native_H,passcuts_nbody)) goto 224
+               if (MC_HIST_COUNT.eq.0) error stop 'MCExplicitKLSum: no histories'
+            elseif (deltar_mode.eq.3) then
+               goto 224
+            endif
  222        continue
+               private_draws=hard_active
                call advance_native_histories(point%history,point%flow,
      $              point%emission,first_native_H,p,p_lab,
      $              p_cms,jacPS,vegas_wgt,1d0/point%sample%group_probability,point%sample%flow_probability,
      $              point%outer,weights_valid)
+               private_draws=.false.
                if(point%emission%request%status.eq.real_waiting)goto 225
+               if (hard_active.and..not.weights_valid) then
+! A history is invalid: no sharing at this real point, for all sectors.
+! The rows of the sector itself stay.
+                  nonfinite_contribution=.false.
+                  icontr=hard_invalidate(nFKSprocess_now(),ifold_counter)
+                  weights_valid=.true.
+               endif
                if(.not.weights_valid)then
                   call mc_end_real_point()
                   goto 900
@@ -1277,6 +1539,19 @@ c check if event or counter-event passes cuts
  240     continue
          call apply_born_spread_weight(ifold_counter)
  12      continue
+! Keep the Born even if the radiation map failed.
+         if (deltar_mode.ne.0) then
+            if (have_sum_born) then
+               point%shared_born=.true.
+               point%sum_born=sum_born
+               point%sum_xbjrk=sum_xbjrk
+            elseif (point%outer%born%valid.and.
+     $              point%outer%born%event_projection) then
+               point%shared_born=.true.
+               point%sum_born=point%outer%born%p
+               point%sum_xbjrk=point%outer%born%xbjrk
+            endif
+         endif
 ! Also catch overflow in history/flow rescaling after add_wgt returned.
          if (icontr.gt.0) then
             if (.not.all(ieee_is_finite(wgt(:,1:icontr))))
@@ -1285,7 +1560,7 @@ c check if event or counter-event passes cuts
          if(nonfinite_contribution)goto 900
       elseif(ifl.eq.2) then
          if (ifold_counter .ne.
-     $       ifold(ifold_energy)*ifold(ifold_yij)*ifold(ifold_phi)) then
+     $       merge(nt_local,ifold(ifold_energy)*ifold(ifold_yij)*ifold(ifold_phi),local_enabled)) then
             write (*,*) "ERROR in folding parameters (driver_mintMC.f)"
      $           ,ifold_counter,ifold_energy,ifold_yij,ifold_phi
             write (*,*) ifold(:)
@@ -1312,10 +1587,21 @@ c Include the weight from the bias_function
      $           nonfinite_contribution=.true.
          enddo
          if(nonfinite_contribution)goto 900
+         if (fxfx_delta) call check_fxfx_delta_rows()
 c Sum the contributions that can be summed before taking the ABS value
-         call sum_identical_contributions
+         if (local_enabled) then
+            call local_combine(history_flavours)
+         else
+            call sum_identical_contributions
+         endif
+         if (MCGroupHistoryRows.and.imode.ge.1)
+     $        call combine_history_rows(nexternal,history_flavours)
          call fill_mint_function_NLOPS(f,n1body_wgt)
          if(nonfinite_contribution)goto 900
+! MCSFoldCopies changes the absolute integral and the choice of the
+! event. The signed integral keeps all lines.
+         if (MCSFoldCopies.gt.1.and.imode.ge.1)
+     $      call project_s_copies(absolute=f(1))
          call fill_MC_integer(1,point%sample%group,n1body_wgt*point%sample%group_probability)
 c Use the final, finite PDF/bias weights of the complete point for the fit.
          call virt_surrogate_fit_point
@@ -1342,6 +1628,8 @@ c Use the final, finite PDF/bias weights of the complete point for the fit.
          endif
       endif
       point%sample%rejected=.true.
+      deltar_scale_owner=0
+      if (allocated(deltar_ceiling)) deallocate(deltar_ceiling)
       call vs_begin_point
       call mc_set_history(0)
       icontr=0
@@ -1357,6 +1645,12 @@ c Use the final, finite PDF/bias weights of the complete point for the fit.
       point%sample%born_flow=born_flow_picked
       return
       contains
+      integer function nFKSprocess_now()
+      integer nFKSprocess
+      common/c_nFKSprocess/nFKSprocess
+      nFKSprocess_now=nFKSprocess
+      end function nFKSprocess_now
+
       subroutine check_event_projection(sector_sum)
 c Folds must share their Born point, also in Born-only and virtual-only
 c runs. FKSExplicitSum only matters where sectors are summed: Born-only
@@ -1380,7 +1674,8 @@ c and virtual-only runs never reach the real-emission sector loop.
       use mc_native_points, only: native_history_cursor,native_flow_cursor
       use mc_point_state, only: native_real_emission,real_waiting
       use fks_phase_space_data,only: p_born,xi_i_fks_ev,y_ij_fks_ev,xinorm_ev,p1_cnt,ybst_til_tolab
-      use FKSParams, only: MCSubtractionAtFixedFlow
+      use FKSParams, only: MCSubtractionAtFixedFlow,MCSumHistoryFlows,
+     $     MCHistoryScaleFolds
 ! At a fixed real point form Hhat_a = S_a sum_b P_b (S_b R - M_b).
 ! The ordinary S records have already been made and are not changed.
 ! Each M_b includes its native G replacement, luminosities and Born map.
@@ -1398,13 +1693,16 @@ c and virtual-only runs never reach the real-emission sector loop.
       use weight_lines, only: icontr,H_event,wgt,event_nFKS,momenta,
      $     momenta_m,y_bst,need_match,mc_H_only,
      $     rejected_mc_kinematics_points
-      use mint_module, only: iconfig
+      use mint_module, only: iconfig,imode
       use process_module, only: ndelH
       use fks_phase_space_helpers, only: apply_momentum_permutation,
      $     boost_n1_to_lab
       use mc_counterterms, only: fksfather,gfactsf,gfactcl,gfactazi,
      $     prepare_mc_kinematics,mc_shower_scale_mass
       use scale_module
+      use process_module,only:qed_matching
+      use deltar_hard, only: hard_active,hard_open
+      use deltar_local, only: local_history
       implicit none
       include 'nexternal.inc'
       include 'nFKSconfigs.inc'
@@ -1412,6 +1710,8 @@ c and virtual-only runs never reach the real-emission sector loop.
       include 'run.inc'
       include 'fks_symmetry.inc'
       include 'mc_histories.inc'
+      logical needed,endpoint,born_passes
+      double precision p_projected(0:3,nexternal)
       type(fks_phase_space_point),intent(in) :: outer_point
       logical,intent(out) :: weights_valid
       type(native_history_cursor),intent(inout) :: h
@@ -1431,10 +1731,12 @@ c and virtual-only runs never reach the real-emission sector loop.
       common/factor_pdfsch/pdf_factors
       logical passcuts,passcuts_native_born,
      $     native_valid
+      logical kl_scalar
       character(len=48) rejection_reason
       double precision fks_Sij
       external fks_Sij,passcuts,passcuts_native_born
       double precision born_weight
+      double precision, external :: ran2
       external mc_outer_channel_weight
       integer nFKSprocess,i_fks,j_fks
       common/c_nFKSprocess/nFKSprocess
@@ -1457,9 +1759,15 @@ c and virtual-only runs never reach the real-emission sector loop.
       common/colour_connections/icolup_s,icolup_h
 
       weights_valid=.true.
+! In unmerged runs with deltar_mode=3 the other histories only give their
+! counterterms. The recoil partition of the sector itself can be used.
+      kl_scalar=deltar_mode.eq.3.and.imode.ge.1.and.ickkw.eq.0.and.
+     $  mcatnlo_delta.and.MCSubtractionAtFixedFlow.and..not.MCSumHistoryFlows.and.
+     $  MCHistoryScaleFolds.eq.1.and.pythia8_S_scales().and..not.qed_matching
       if(h%waiting)goto 430
       if (p(0,1).le.0d0 .or. jacPS.le.0d0) return
       if (MC_HIST_COUNT.eq.0) return
+      h%scale_count=merge(MCHistoryScaleFolds,1,imode.ge.1)
       call set_cms_stuff(-100)
       h%owner=nFKSprocess
       if (.not.MC_HIST_COMPLETE(h%owner)) then
@@ -1478,7 +1786,7 @@ c and virtual-only runs never reach the real-emission sector loop.
       h%sector_weight=fks_Sij(p,i_fks,j_fks,xi_i_fks_ev,y_ij_fks_ev)
       last_native=icontr
       do ict=first_native,last_native
-         if (H_event(ict)) wgt(:,ict)=0d0
+         if (deltar_mode.ne.3.and.H_event(ict)) wgt(:,ict)=0d0
       enddo
       if (h%sector_weight.eq.0d0) return
 
@@ -1498,6 +1806,7 @@ c and virtual-only runs never reach the real-emission sector loop.
          write (*,*) 'Missing native entry in MC history table',h%owner
          stop 1
       endif
+      if (hard_active) call hard_open(h%owner,ifold_counter,icontr)
       h%gfun=[gfactsf,gfactcl,gfactazi]
       h%flow=born_flow_picked
       h%called=MCcntcalled
@@ -1551,9 +1860,14 @@ c and virtual-only runs never reach the real-emission sector loop.
 ! Sum the recoil histories as well as the FKS histories. A native FKS
 ! sector may have both production and decay Born diagrams; its own
 ! diagram partition supplies their weights at their Born projections.
-         call native_recoil_groups(h%nrecoil,h%recoil_configs,
-     $        h%group_of)
+         if(kl_scalar)then
+            call kl_recoil_groups(h%sector,j_fks,h%nrecoil,h%recoil_configs,h%group_of)
+         else
+            call native_recoil_groups(h%nrecoil,h%recoil_configs,h%group_of)
+         endif
+         if (hard_active.and.h%nrecoil.ne.1) error stop 'MCExplicitKLSum with deltar_mode=3: several recoil groups'
          h%recoil=1
+         h%scale_slice=0
  420     if(h%recoil.gt.h%nrecoil)goto 450
             iconfig=h%recoil_configs(h%recoil)
             call select_native_recoil(iconfig)
@@ -1580,6 +1894,7 @@ c and virtual-only runs never reach the real-emission sector loop.
 ! the G replacement, however, must be retained. The inner orbit factor
 ! cancels too, since the labelled histories are explicitly enumerated.
             h%factor=h%sector_weight*h%outer_measure/native_measure
+            if (h%scale_count.gt.1) h%factor=h%factor/h%scale_count
             MCcntcalled=0
             call prepare_mc_kinematics(h%pn_cms,i_fks,j_fks,
      $           xi_i_fks_ev,y_ij_fks_ev,pmass(j_fks),.false.)
@@ -1606,11 +1921,14 @@ c and virtual-only runs never reach the real-emission sector loop.
                weights_valid=.false.
                goto 900
             endif
-            if (MCSubtractionAtFixedFlow)
+            if (MCSubtractionAtFixedFlow.and.
+     $          .not.(MCSumHistoryFlows.and.imode.ge.1))
      $           call include_born_flow_weight(flow_factor_native,
      $           flow_factor_native)
-            call init_process_module_n1body_wrapper(born_flow_picked)
-            if (ickkw.eq.3) then
+            if(.not.kl_scalar)call init_process_module_n1body_wrapper(born_flow_picked)
+            if(kl_scalar)then
+               call compute_shower_scale_nbody(p_born,-fksfather,mc_shower_scale_mass())
+            else if(ickkw.eq.3)then
 ! Keep the common H event's dipole scales with its labels permuted.
 ! The native Born starting scale and damping bounds are set below from
 ! the same Born clustering that supplies the subtraction cuts.
@@ -1620,6 +1938,15 @@ c and virtual-only runs never reach the real-emission sector loop.
      $                    MC_HIST_PERM(i,h%ihist),MC_HIST_PERM(j,h%ihist))
                   enddo
                enddo
+            else if (h%scale_count.gt.1) then
+! MCHistoryScaleFolds=K: average over the starting scale. For one random
+! number U the arguments (slice+U)/K cover K intervals of equal
+! probability.
+               if (h%scale_slice.eq.0) h%scale_offset=ran2()
+               call compute_shower_scale_nbody(p_born,-fksfather,
+     $              mc_shower_scale_mass(),(h%scale_slice+h%scale_offset)/h%scale_count)
+               call compute_shower_scale_n1body(h%pn,i_fks,j_fks,
+     $              mc_shower_scale_mass())
             else
                call compute_shower_scale_nbody(p_born,-fksfather,
      $              mc_shower_scale_mass())
@@ -1632,8 +1959,32 @@ c and virtual-only runs never reach the real-emission sector loop.
      $           native_born_ref_scale)
             call set_cms_stuff(-100)
             if (ickkw.eq.3) call set_FxFx_scale(-3,h%pn)
-            h%cuts_real=passcuts(h%pn,rwgt)
+            h%cuts_real=.false.
+            if (deltar_mode.ne.3) h%cuts_real=passcuts(h%pn,rwgt)
             h%first_alt=icontr+1
+            if (hard_active) then
+! The second solution of the map of a massive final-state emitter has no
+! soft limit and no counterterm. Apply the cuts to its Born momenta.
+! The history of the sector itself is recorded too, because all sectors
+! must agree on the validity of this point. Its counterterm is known.
+               endpoint=p1_cnt(0,1,0).gt.0d0
+               born_passes=h%cuts_born
+               p_projected=p1_cnt(:,:,0)
+               if (.not.endpoint) then
+                  p_projected(:,1:i_fks-1)=p_born(:,1:i_fks-1)
+                  p_projected(:,i_fks)=0d0
+                  p_projected(:,i_fks+1:nexternal)=p_born(:,i_fks:nexternal-1)
+                  born_passes=passcuts_native_born(p_projected,rwgt,native_born_ref_scale)
+                  call set_alphaS(p_projected)
+               endif
+               call local_history(h%ihist,h%sector,h%ii,h%jj,h%ihist.eq.MC_HIST_OWN(h%owner),
+     $              h%pn,p_projected,born_passes,endpoint,born_weight,born_flow_picked,needed)
+               if (h%ihist.eq.MC_HIST_OWN(h%owner)) needed=.false.
+               if (.not.needed) then
+                  h%recoil=h%recoil+1
+                  goto 420
+               endif
+            endif
  430        continue
             call advance_native_flows(flow,emission,h%pn,h%pn_cms,h%cuts_born,
      $           h%cuts_real,probne_native,weights_valid)
@@ -1662,6 +2013,9 @@ c and virtual-only runs never reach the real-emission sector loop.
                y_bst(ict)=h%outer_boost
                need_match(:,ict)=h%owner_match
             enddo
+            h%scale_slice=h%scale_slice+1
+            if (h%scale_slice.lt.h%scale_count) goto 420
+            h%scale_slice=0
             h%recoil=h%recoil+1
             goto 420
  450     h%ihist=h%ihist+1
@@ -1670,6 +2024,8 @@ c and virtual-only runs never reach the real-emission sector loop.
 ! Drop the COMPLETE folded point, including earlier S and H records.
 ! Do not keep a partial history sum when a native map is unreliable.
       weights_valid=.false.
+! The caller drops the shared term of this point.
+      if (hard_active) goto 900
       rejected_mc_kinematics_points=rejected_mc_kinematics_points+1
       if(rejected_mc_kinematics_points.le.5.or.
      $     mod(rejected_mc_kinematics_points,100).eq.0)then
@@ -1870,7 +2226,8 @@ c and virtual-only runs never reach the real-emission sector loop.
 ! flow-dependent G replacement and Delta/real H-S split. The sampled
 ! outer flow remains the event colour and shower-scale owner. Native
 ! inner histories use their own Born colour flows.
-      use FKSParams, only: MCSubtractionAtFixedFlow
+      use FKSParams, only: MCSubtractionAtFixedFlow,MCSumHistoryFlows
+      use mint_module, only: imode
       use fks_phase_space_data, only: p_born,p1_cnt
       use scale_module, only: born_flow_picked,shower_scale_n1body,
      $     emsca_H,compute_shower_scale_n1body
@@ -1886,7 +2243,7 @@ c and virtual-only runs never reach the real-emission sector loop.
       type(native_real_emission),intent(inout) :: emission
       double precision p(0:3,nexternal),p_cms(0:3,nexternal),probne,
      $     born_weight
-      logical passcuts_nbody,passcuts_n1body,weights_valid
+      logical passcuts_nbody,passcuts_n1body,weights_valid,sum_inner
       integer num_leading_cflows
       logical is_leading_cflow(max_bcol)
       common/c_leading_cflows/is_leading_cflow,num_leading_cflows
@@ -1908,9 +2265,10 @@ c and virtual-only runs never reach the real-emission sector loop.
       common/colour_connections/icolup_s,icolup_h
 
       weights_valid=.true.
+      sum_inner=mc_H_only.and.MCSumHistoryFlows.and.imode.ge.1
       if(state%stage.eq.1)goto 310
       if(state%stage.eq.2)goto 330
-      if (MCSubtractionAtFixedFlow.or..not.passcuts_nbody.or.
+      if ((MCSubtractionAtFixedFlow.and..not.sum_inner).or..not.passcuts_nbody.or.
      $     abrv.eq.'real') then
          call prepare_native_NLOPS_weights(p,p_cms,passcuts_nbody,
      $        passcuts_n1body,state%probability,emission)
@@ -1965,9 +2323,11 @@ c and virtual-only runs never reach the real-emission sector loop.
       state%flow=1
  320  if(state%flow.gt.max_bcol)goto 350
          if (.not.state%leading(state%flow)) goto 340
-! Include even zero-p_c flows: their MC Born fraction can differ at
-! the real coupling scale in processes with mixed Born orders.
+! MCSumHistoryFlows sums over the flows that can be sampled. The sum over
+! all flows (MCSubtractionAtFixedFlow off) also contains flows that vanish
+! at the Born scale but not at the real scale.
          state%flow_fraction=state%flow_weights(state%flow)/state%sumborn
+         if (sum_inner.and.state%flow_fraction.eq.0d0) goto 340
          born_flow_picked=state%flow
          factors=state%factors
          mc_factors=state%mc_factors
@@ -2309,6 +2669,82 @@ c 1/(proc_map(0,0)*vol1) is one and each real sector also has unit weight.
 c
 
 
+      subroutine set_fxfx_grid_marker()
+c Settings of the merging that a grid must share with the generation
+c (rows IDE 19 and IDE 21 of mint_grids): layout, mode, number of light
+c Born partons or of external particles, and the bits of ptj. The first
+c word distinguishes W+ and top-pair production. Massive partons do not
+c count as jets.
+      use mint_module, only: native_fxfx_marker
+      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+      implicit none
+      include 'nexternal.inc'
+      include 'genps.inc'
+      include 'born_nhel.inc'
+      include 'cuts.inc'
+      include 'run.inc'
+      integer idup(nexternal-1,maxproc),mothup(2,nexternal-1,maxproc)
+      integer icolup(2,nexternal-1,max_bcol)
+      include 'born_leshouche.inc'
+      integer i,core,jets,marker(5),fxfx_stable_core,get_color,get_spin
+      double precision mt,get_mass_from_id
+      common /c_fxfx_delta_marker/ marker
+      core=0
+      if (iproc_born.ge.1.and.iproc_born.le.maxproc)
+     $    core=fxfx_stable_core(nexternal-1,idup(:,1))
+      if (.not.fxfx_delta) then
+         native_fxfx_marker=[5,nexternal,transfer(ptj,[0,0])]
+         if (core.eq.6.and.nexternal.le.6) native_fxfx_marker(1)=6
+         return
+      endif
+      if (core.eq.0.or.nexternal.gt.6)
+     $     error stop 'fxfx_delta: only W+ or top-pair production with light partons is supported'
+      do i=2,iproc_born
+         if (fxfx_stable_core(nexternal-1,idup(:,i)).ne.core)
+     $        error stop 'fxfx_delta: Born processes with different final states'
+      enddo
+      jets=nexternal-merge(5,4,core.eq.6)
+      if (core.eq.6) then
+         mt=get_mass_from_id(6)
+         if (.not.ieee_is_finite(mt).or.mt.le.0d0.or.mt.ne.get_mass_from_id(-6).or.
+     $       abs(get_color(6)).ne.3.or.abs(get_color(-6)).ne.3.or.get_spin(6).ne.2.or.get_spin(-6).ne.2)
+     $        error stop 'fxfx_delta: the top quark must be a massive colour triplet'
+         do i=1,5
+            if (get_mass_from_id(i).ne.0d0.or.get_mass_from_id(-i).ne.0d0)
+     $           error stop 'fxfx_delta: five massless quark flavours are needed'
+         enddo
+      endif
+      marker=[merge(8,7,core.eq.6),deltar_mode,jets,transfer(ptj,[0,0])]
+      write(*,*) 'fxfx_delta: deltar_mode, Born jets, ptj:',marker(2:3),ptj
+      end
+
+      subroutine check_fxfx_delta_settings()
+      implicit none
+      include 'run.inc'
+      include '../../Source/PDF/pdf.inc'
+      include 'cuts.inc'
+      include 'nexternal.inc'
+      include 'nFKSconfigs.inc'
+      if (pdlabel.ne.'nn23nlo') error stop 'fxfx_delta needs pdlabel=nn23nlo'
+      if (nincoming.ne.2.or.nexternal.lt.4.or.nexternal.gt.6.or.fks_configs.gt.512)
+     $    error stop 'fxfx_delta: W+ with up to 2 or a top pair with up to 1 Born jet'
+      if (fixed_ren_scale.or.fixed_fac_scale.or.fixed_QES_scale.or.dynamical_scale_choice.ne.-1.or.
+     $    jetalgo.ne.1d0.or.jetradius.ne.1d0.or.maxjetflavor.ne.5.or..not.(ptj.gt.0d0.and.ptj.le.10d0).or.
+     $    shower_scale_factor.ne.1d0.or.any(ebeam.ne.6500d0))
+     $    error stop 'fxfx_delta: need 13 TeV pp, five flavours, kT jets R=1, ptj <= 10 and default scales'
+      if (deltar_mode.eq.3) then
+         if (.not.deltar_lattice.or..not.deltar_label_average.or.deltar_isr_control.ne.3.or.deltar_kernel.ne.2.or.
+     $       deltar_ratio.ne.1.5d0.or.deltar_qcut.ne.1d0.or.deltar_density.ne.1d0.or.
+     $       deltar_run_hard.or..not.deltar_running.or..not.deltar_sudakov_remnant.or.
+     $       deltar_screen.ne.1.or.deltar_pt0.ne.2d0.or.deltar_project.or.deltar_dipoles.or.
+     $       .not.deltar_pdf.or.deltar_ordering.ne.2.or.deltar_shared.ne.0d0.or.
+     $       deltar_ordered.or.deltar_fsr_ptmin.ne.0d0.or..not.deltar_isr_cover.or.
+     $       .not.deltar_isr_restore.or..not.deltar_hf_guard.or.deltar_born_scales.or.
+     $       (deltar_evolution.ne.1.and.deltar_evolution.ne.3).or.deltar_isr_shape.ne.2)
+     $       error stop 'fxfx_delta: deltar_mode=3 needs the settings of the MC@NLO-rho documentation'
+      endif
+      end
+
       subroutine setup_event_attributes
 c For FxFx matching with pythia8, set the correct attributes
 c for the <event> tag in the LHEF file. "npNLO" are the number of Born
@@ -2319,7 +2755,9 @@ c "npNLO".
       include 'nexternal.inc'
       include 'run.inc'
       include 'genps.inc'
-      integer i
+      include 'nFKSconfigs.inc'
+      integer i,k,core,marker(5),fxfx_stable_core
+      common /c_fxfx_delta_marker/ marker
       integer                 nattr,npNLO,npLO
       common/event_attributes/nattr,npNLO,npLO
       integer              nFKSprocess
@@ -2335,6 +2773,8 @@ c "npNLO".
          nFKSprocess=1          ! just pick one
          call fks_inc_chooser()
          call leshouche_inc_chooser()
+         if (fxfx_delta.and.(niprocs.lt.1.or.niprocs.gt.maxproc))
+     $       error stop 'fxfx_delta: invalid number of real processes'
          npNLO=0
          npLO=-1
          do i=nincoming+1,nexternal
@@ -2343,6 +2783,20 @@ c     include all quarks (except top quark) and the gluon.
      &           npNLO=npNLO+1
          enddo
          npNLO=npNLO-1
+         if (fxfx_delta) then
+            if (npNLO.ne.marker(3)) error stop 'fxfx_delta: inconsistent number of Born jets'
+            core=merge(6,24,marker(1).eq.8)
+c Check the flavours of all real processes. End in sector 1, as above.
+            do k=fks_configs,1,-1
+               nFKSprocess=k
+               call leshouche_inc_chooser()
+               if (niprocs.lt.1.or.niprocs.gt.maxproc) error stop 'fxfx_delta: invalid number of real processes'
+               do i=1,niprocs
+                  if (fxfx_stable_core(nexternal,idup(:,i)).ne.core)
+     $               error stop 'fxfx_delta: real processes with different final states'
+               enddo
+            enddo
+         endif
          if (npNLO.gt.99) then
             write (*,*) 'Too many partons',npNLO
             stop

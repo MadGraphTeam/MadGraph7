@@ -5,6 +5,11 @@ module cut_fixture
   integer :: need_matching_S(7),need_matching_H(7),need_matching_cuts(7)
   double precision :: FxFx_fac_scale(2),FxFx_ren_scales(0:7)
   common /test_run/ickkw
+  double precision :: deltar_outer_ptj
+  logical :: fxfx_delta
+  integer :: fx_outer_result
+  common /test_fx_outer/deltar_outer_ptj,fxfx_delta
+  common /dr3_fx_outer/ fx_outer_result
   common /fks_indices/i_fks,j_fks
   common /c_nFKSprocess/nFKSprocess
   common /c_need_matching/need_matching_S,need_matching_H,need_matching_cuts
@@ -15,6 +20,31 @@ module cut_fixture
   integer :: native_matching(7),pdg(7),cluster_calls=0
   double precision :: native_scales(0:2)=[100d0,30d0,40d0]
 contains
+  subroutine check_outer()
+    double precision :: q(0:3,nexternal),saved(0:nexternal)
+    logical, external :: passcuts_fxfx
+    saved=FxFx_ren_scales
+    q=0d0
+    q(:,1)=[24d0,24d0,0d0,0d0]
+    ! The second momentum is the FKS zero slot of the Born state.
+    deltar_outer_ptj=20d0
+    fxfx_delta=.true.
+    if(.not.passcuts_fxfx(q,2))error stop 'event above both cuts rejected'
+    if(fx_outer_result.ne.1)error stop 'event above deltar_outer_ptj not recognised'
+    FxFx_ren_scales(1)=14d0
+    if(.not.passcuts_fxfx(q,2))error stop 'scale between the cuts rejected'
+    if(fx_outer_result.ne.2)error stop 'scale below deltar_outer_ptj not recognised'
+    FxFx_ren_scales=saved
+    q(:,1)=[10d0,10d0,0d0,0d0]
+    if(.not.passcuts_fxfx(q,2))error stop 'jet between the cuts rejected'
+    if(fx_outer_result.ne.2)error stop 'jet below deltar_outer_ptj not recognised'
+    FxFx_ren_scales(1)=7d0
+    if(passcuts_fxfx(q,2))error stop 'scale below ptj accepted'
+    if(fx_outer_result.ne.0)error stop 'fx_outer_result not reset after a failed cut'
+    FxFx_ren_scales=saved
+    deltar_outer_ptj=0d0
+    fxfx_delta=.false.
+  end subroutine
   subroutine check_restored()
     if(any(need_matching_S.ne.77))error stop 'changed outer Born labels'
     if(any(need_matching_cuts.ne.need_matching_H))error stop 'changed real cut labels'
@@ -37,6 +67,8 @@ program check_mc_born_cuts
   logical :: passcuts,passcuts_native_born,passed
   external passcuts,passcuts_native_born
   ickkw=3
+  fxfx_delta=.false.
+  deltar_outer_ptj=0d0
   ptj=8d0
   ptgmin=0d0
   gamma_is_j=.false.
@@ -76,6 +108,7 @@ program check_mc_born_cuts
 
   p(:,4)=[30d0,30d0,0d0,0d0]
   if(.not.passcuts_native_born(p,rwgt,born_ref_scale))error stop 'rejected resolved native Born'
+  if(fx_outer_result.ne.0)error stop 'fx_outer_result set without deltar_outer_ptj'
   call check_restored()
   native_scales(1)=7d0
   if(passcuts_native_born(p,rwgt,born_ref_scale))error stop 'ignored native Born clustering scale'
@@ -99,6 +132,9 @@ program check_mc_born_cuts
   if(passcuts_native_born(p,rwgt,born_ref_scale))error stop 'wrong zero-slot insertion'
   call check_restored()
   if(cluster_calls.ne.6)error stop 'incorrect number of native clusterings'
+
+  ! deltar_outer_ptj acts on the same scales and does not change the cut ptj
+  call check_outer()
 
   ickkw=0
   if(.not.passcuts_native_born(p,rwgt,born_ref_scale))error stop 'changed non-FxFx cut path'

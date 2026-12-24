@@ -3,6 +3,9 @@
 module fks_phase_space_data
   implicit none
   double precision :: p1_cnt(0:3,7,0:2)=1d0,jac_cnt(0:2)=1d0,p_born(0:3,6)=1d0
+  double precision :: p_born_ev(0:3,6)=1d0,p_born_norad(0:3,6)=1d0,p_born_coll(0:3,6)=1d0
+  double precision :: p_i_fks_ev(0:3)=0d0,p_i_fks_cnt(0:3,-2:2)=0d0
+  double precision :: xi_i_fks_cnt(-2:2)=0.1d0,xi_i_fks_ev=0.1d0,y_ij_fks_ev=0.5d0
 end module
 
 module fo_fixture
@@ -58,7 +61,8 @@ end module
 
 module mint_module
   implicit none
-  integer,parameter :: ndimmax=5,nintegrals=1
+  integer,parameter :: ndimmax=5,nintegrals=38
+  logical :: vs_vcomp=.false.,vs_ratio_set=.false.
   integer :: iconfig=1,ichan=1
   logical :: new_point=.true.,pass_cuts_check=.false.
   double precision :: virt_wgt_mint(0:1)=0d0,born_wgt_mint(0:1)=0d0
@@ -79,7 +83,7 @@ program check_fo_scales
   logical :: pineappl,use_evpr
   common/for_pineappl/pineappl
   common/to_use_evpr/use_evpr
-  double precision :: sigint,answer,f(1),xx(ndimmax),expected
+  double precision :: sigint,answer,f(nintegrals),xx(ndimmax),expected
   external sigint
   ini_fin_fks=1
   nndim=5
@@ -118,6 +122,12 @@ program check_fo_scales
           n_expected=4*merge(1,0,born_cuts)+merge(1,0,real_cuts) &
                      +merge(1,0,coll_cuts.or.(use_evpr.and.born_cuts))
           if (nrecords.ne.n_expected) error stop 'wrong records'
+          do i=1,6
+            n_expected=merge(1,0,born_cuts)
+            if (i.eq.5) n_expected=merge(1,0,coll_cuts.or.(use_evpr.and.born_cuts))
+            if (i.eq.6) n_expected=merge(1,0,real_cuts)
+            if (count(record_kind(1:nrecords).eq.i).ne.n_expected) error stop 'wrong contribution kind'
+          enddo
         enddo
       enddo
     enddo
@@ -174,32 +184,34 @@ logical function passcuts(p,rwgt)
   if (active_cms.eq.1) passcuts=coll_cuts
 end function
 
-subroutine compute_born
+subroutine compute_born_buffered(amp,wgt)
   use fo_fixture
+  double precision :: amp(1),wgt
   call record(1)
 end subroutine
-subroutine compute_nbody_noborn
+subroutine compute_nbody_noborn_buffered(p,bsv,virt,born,va,bva,avv,ns,nf,nr,amp,wgt)
   use fo_fixture
+  double precision :: p(0:3,7),bsv,virt,born,va(1),bva(1),avv(1),ns(1),nf(1),nr(1),amp(1),wgt
   call record(2)
 end subroutine
-subroutine compute_soft_counter_term(replace)
+subroutine compute_soft_counter_term_buffered(replace,amp,fx)
   use fo_fixture
-  double precision :: replace
+  double precision :: replace,amp(1),fx
   call record(3)
 end subroutine
-subroutine compute_soft_collinear_counter_term(replace)
+subroutine compute_soft_collinear_counter_term_buffered(replace,amp,fx,xi,lxi,muf,pp,pl,pd)
   use fo_fixture
-  double precision :: replace
+  double precision :: replace,amp(1),fx,xi(1),lxi(1),muf(1),pp(1),pl(1),pd(1)
   call record(4)
 end subroutine
-subroutine compute_collinear_counter_term(replace)
+subroutine compute_collinear_counter_term_buffered(replace,amp,fx,xi,lxi,muf,pp,pl,pd)
   use fo_fixture
-  double precision :: replace
+  double precision :: replace,amp(1),fx,xi(1),lxi(1),muf(1),pp(1),pl(1),pd(1)
   call record(5)
 end subroutine
-subroutine compute_real_emission(p,prob)
+subroutine compute_real_emission_buffered(p,prob,amp,fx)
   use fo_fixture
-  double precision :: p(0:3,7),prob
+  double precision :: p(0:3,7),prob,amp(1),fx
   call record(6)
 end subroutine
 
@@ -230,6 +242,7 @@ subroutine get_wgt_no_nbody(sig)
   sig=1d0
 end subroutine
 subroutine fill_mint_function(f)
-  double precision :: f(1)
+  use mint_module,only: nintegrals
+  double precision :: f(nintegrals)
   f=1d0
 end subroutine

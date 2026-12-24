@@ -14,14 +14,16 @@ import madgraph.various.mcatnlo_shower as mcatnlo_shower
 pjoin = os.path.join
 
 
-def lhe_event(isorh, particles, attributes=''):
-    """particles: list of (pdg, status, mother1, col1, col2)."""
+def lhe_event(isorh, particles, attributes='', dr3=None):
+    """particles: list of (pdg, status, mother1, col1, col2); dr3: kind
+    of an MC@NLO-rho event (0 no emission, 1 first emission, 2 hard remainder)."""
     lines = ['<event%s>' % attributes,
              ' %d 1 +1.0e+00 1.0e+02 7.8e-03 1.1e-01' % len(particles)]
     for pdg, status, mother, col1, col2 in particles:
         lines.append(' %d %d %d %d %d %d 0 0 0 0 0 0 9' %
                      (pdg, status, mother, mother if mother else 0, col1, col2))
-    lines.append('#aMCatNLO %d 5 4 4 4 0.1E+03 0.1E+03 9 0 0 1.0 1.0 1.0 1.0 1.0' % isorh)
+    lines.append('#aMCatNLO %d 5 4 4 4 0.1E+03 0.1E+03 9 0 0 1.0 1.0 1.0 1.0 1.0' % isorh
+                 + ('' if dr3 is None else ' DR3 %d   1.0E+01' % dr3))
     lines.append('</event>')
     return '\n'.join(lines) + '\n'
 
@@ -188,6 +190,149 @@ class TestMatchingContract(unittest.TestCase):
         self.assertEqual(contract['born_coloured_partons'], 0)
         self.assertTrue(contract['fks_params_md5'])
         self.assertEqual(contract['max_n_matched_jets'], 2)
+        self.assertEqual(contract['deltar_mode'], 0)
+        # These events have no npNLO
+        self.assertEqual(contract['max_npnlo'], -1)
+        self.assertNotIn('max_npnlo', contract.to_text())
+
+    def test_largest_number_of_born_jets(self):
+        """FxFx merging of several multiplicities, one of them with tops."""
+        run_card = {'parton_shower': 'PYTHIA8', 'ickkw': 3, 'ptj': 10.}
+        files = [self.write('events_%d.lhe' % i, [
+                     lhe_event(1, event, " npLO=' -1 ' npNLO=' %d '" % jets)])
+                 for i, (event, jets) in enumerate([(DY_BORN, 0), (TT_BORN, 2), (DY_BORN, 1)])]
+        contract = mcatnlo_shower.contract_from_generation(self.root, run_card, {}, files)
+        self.assertEqual(contract['max_npnlo'], 2)
+        self.assertEqual(contract['born_coloured_partons'], -1)
+        banner = {'mcatnlomatching': contract.to_text()}
+        self.assertEqual(mcatnlo_shower.MatchingContract.from_banner(banner), contract)
+        # MadSpin keeps the header. Decayed events are not compared with it.
+        decayed = self.write('decayed.lhe', [lhe_event(1, TT_BORN[:2] + [
+            (6, 2, 1, 501, 0), (-6, 2, 1, 0, 502), (24, 1, 3, 0, 0), (5, 1, 3, 501, 0),
+            (-24, 1, 4, 0, 0), (-5, 1, 4, 0, 502)], " npLO=' -1 ' npNLO=' 0 '")])
+        self.assertEqual(mcatnlo_shower.MatchingContract.from_banner(banner, decayed), contract)
+
+
+# Events without (S) and with (H) a real emission: u u~ > e+ e- and u u~ > t t~.
+DY_BORN = [(2, -1, 0, 501, 0), (-2, -1, 0, 0, 501), (11, 1, 1, 0, 0),
+         (-11, 1, 1, 0, 0)]
+DY_REAL = [(2, -1, 0, 501, 0), (-2, -1, 0, 0, 502), (11, 1, 1, 0, 0),
+           (-11, 1, 1, 0, 0), (21, 1, 1, 501, 502)]
+TT_BORN = [(2, -1, 0, 501, 0), (-2, -1, 0, 0, 502), (6, 1, 1, 501, 0),
+         (-6, 1, 1, 0, 502)]
+TT_REAL = [(2, -1, 0, 501, 0), (-2, -1, 0, 0, 503), (6, 1, 1, 501, 0),
+           (-6, 1, 1, 0, 502), (21, 1, 1, 502, 503)]
+
+
+class TestRhoContract(unittest.TestCase):
+    """MC@NLO-rho events (deltar_mode = 3) in the contract."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory(prefix='mg5_contract_')
+        self.addCleanup(self.directory.cleanup)
+        self.root = self.directory.name
+
+    def write(self, name, events, run_card=''):
+        path = pjoin(self.root, name)
+        header = HEADER.replace('</MGRunCard>', run_card + '</MGRunCard>')
+        with open(path, 'w') as stream:
+            stream.write(header + ''.join(events) + '</LesHouchesEvents>\n')
+        return path
+
+    def scan(self, *events):
+        return mcatnlo_shower.scan_events(self.write('events.lhe', list(events)))
+
+    def test_mode_is_written_only_for_rho(self):
+        plain = mcatnlo_shower.MatchingContract(parton_shower='PYTHIA8')
+        self.assertNotIn('deltar_mode', plain.to_text())
+        self.assertEqual(mcatnlo_shower.MatchingContract.from_text(
+            plain.to_text())['deltar_mode'], 0)
+        contract = mcatnlo_shower.MatchingContract(
+            parton_shower='PYTHIA8', mcatnlo_delta=True, deltar_mode=3)
+        self.assertIn('deltar_mode = 3\n', contract.to_text())
+        self.assertEqual(mcatnlo_shower.MatchingContract.from_text(
+            contract.to_text()), contract)
+        self.assertIn('deltar_mode = 3', contract.summary())
+
+    def test_born_multiplicity_from_the_labels(self):
+        # Files without S events are possible for a small deltar_qcut
+        scan = self.scan(lhe_event(2, DY_REAL, dr3=1), lhe_event(2, DY_REAL, dr3=2))
+        self.assertEqual(scan.born_multiplicity(), -1)
+        self.assertEqual(scan.rho_born_multiplicity(), (0, []))
+        scan = self.scan(lhe_event(2, TT_REAL, dr3=2))
+        self.assertEqual(scan.rho_born_multiplicity(), (2, []))
+        scan = self.scan(lhe_event(1, TT_BORN, dr3=0), lhe_event(2, TT_REAL, dr3=1))
+        self.assertEqual(scan.rho_born_multiplicity(), (2, []))
+
+    def test_inconsistent_labels(self):
+        for events, problem in [
+                ([lhe_event(2, DY_REAL, dr3=0)], 'kind 0 on an event tagged H'),
+                ([lhe_event(1, DY_BORN, dr3=1)], 'kind 1 on an event tagged S'),
+                ([lhe_event(2, DY_REAL)], 'kind missing'),
+                ([lhe_event(1, DY_BORN, dr3=0), lhe_event(2, TT_REAL, dr3=1)],
+                 'do not agree: [0, 2]'),
+                ([lhe_event(2, DY_REAL, dr3=1), lhe_event(2, TT_REAL, dr3=2)],
+                 'do not agree'),
+                ([], 'no events')]:
+            with self.subTest(problem=problem):
+                born, problems = self.scan(*events).rho_born_multiplicity()
+                self.assertEqual(born, -1)
+                self.assertTrue(any(problem in p for p in problems), problems)
+
+    def test_contract_from_generation(self):
+        run_card = {'parton_shower': 'PYTHIA8', 'mcatnlo_delta': True,
+                    'deltar_mode': 3}
+        path = self.write('events.lhe', [lhe_event(2, TT_REAL, dr3=1)] * 3)
+        fks = pjoin(self.root, 'FKS_params.dat')
+        contract = mcatnlo_shower.contract_from_generation(
+            self.root, run_card, None, [path], fks_params=fks)
+        self.assertEqual(contract['deltar_mode'], 3)
+        self.assertEqual(contract['born_coloured_partons'], 2)
+        # The other modes determine the multiplicity from the S events
+        for mode in (0, 1, 2):
+            run_card['deltar_mode'] = mode
+            contract = mcatnlo_shower.contract_from_generation(
+                self.root, run_card, None, [path], fks_params=fks)
+            self.assertEqual(contract['deltar_mode'], 0)
+            self.assertEqual(contract['born_coloured_partons'], -1)
+        # Inconsistent labels: unknown multiplicity, refused by the shower.
+        run_card['deltar_mode'] = 3
+        path = self.write('bad.lhe', [lhe_event(2, TT_REAL, dr3=0)])
+        with self.assertLogs('madgraph.mcatnlo_shower', 'WARNING'):
+            contract = mcatnlo_shower.contract_from_generation(
+                self.root, run_card, None, [path], fks_params=fks)
+        self.assertEqual(contract['born_coloured_partons'], -1)
+
+    def test_settings_of_the_history_sum(self):
+        def events(name, law=''):
+            path = self.write(name, [lhe_event(2, TT_REAL, dr3=1)] * 3)
+            with open(path) as stream:
+                text = stream.read()
+            with open(path, 'w') as stream:
+                stream.write(text.replace('</header>', law + '</header>', 1))
+            return path
+
+        def card(text):
+            path = pjoin(self.root, 'FKS_params.dat')
+            with open(path, 'w') as stream:
+                stream.write(text)
+            return path
+        run_card = {'parton_shower': 'PYTHIA8', 'mcatnlo_delta': True, 'deltar_mode': 3}
+        plain, summed = events('plain.lhe'), events('summed.lhe', 'MCHardLaw: 1 1 0 2\n')
+        off = card('#MCExplicitKLSum\n.false.\n')
+        self.assertEqual(mcatnlo_shower.hard_law_settings(off, [plain]), (0, 0, 0))
+        with self.assertRaises(mcatnlo_shower.HardLawError):
+            mcatnlo_shower.hard_law_settings(off, [plain, summed])
+        on = card('#MCExplicitKLSum\n.true.\n#hard_law_start\n2\n')
+        contract = mcatnlo_shower.contract_from_generation(
+            self.root, run_card, None, [summed], fks_params=on)
+        self.assertEqual([contract[x] for x in ('hard_law', 'hard_law_survival', 'hard_law_start')], [1, 0, 2])
+        self.assertEqual(mcatnlo_shower.MatchingContract.from_text(contract.to_text()), contract)
+        # The events must be made with the settings of the card
+        with self.assertRaises(mcatnlo_shower.HardLawError):
+            mcatnlo_shower.hard_law_settings(on, [plain])
+        with self.assertRaises(mcatnlo_shower.HardLawError):
+            mcatnlo_shower.hard_law_settings(card('#hard_law_start\n1.5\n'))
 
 
 class FakePythia8(object):
@@ -296,7 +441,7 @@ class TestPythia8Settings(unittest.TestCase):
         self.assertEqual(self.locked(s)['TimeShower:MEcorrections'], 'off')
         self.assertTrue(any('23' in note for note in s.notes))
 
-    def test_delta_fxfx_qed_and_beams(self):
+    def test_fxfx_delta_qed_and_beams(self):
         contract = mcatnlo_shower.MatchingContract(
             parton_shower='PYTHIA8', mcatnlo_delta=True, qed_matching=True,
             pythia8_mmaxgamma=2.5, lpp1=0, lpp2=0)
@@ -343,6 +488,46 @@ class TestPythia8Settings(unittest.TestCase):
                 with self.assertRaisesRegex(mcatnlo_shower.ShowerInterfaceError,
                                             'at least max_n_matched_jets = 2'):
                     self.settings(contract, qcut=30., njmax=njmax)
+
+    def test_fxfx_njmax_counts_the_born_jets(self):
+        """max_n_matched_jets includes the jet of the real emission."""
+        known = dict(parton_shower='PYTHIA8', ickkw=3, ptj=10., npnlo_attribute=True,
+                     fxfx_pythia8_finite_terms=True)
+        for born in (0, 1, 2):
+            contract = mcatnlo_shower.MatchingContract(
+                born_coloured_partons=born, max_n_matched_jets=born + 1, **known)
+            for njmax in (-1, born, born + 1, born + 2):
+                settings = self.settings(contract, qcut=30., njmax=njmax)
+                self.assertEqual(settings.get('JetMatching:nJetMax').value,
+                                 str(born + 1 if njmax == -1 else njmax))
+                self.assertEqual('number of Born jets' in ' '.join(settings.notes),
+                                 njmax == born)
+            # Several multiplicities in one directory, or other coloured
+            # particles. max_npnlo is recorded at the event generation.
+            for partons in (-1, born, born + 2):
+                more = dict(contract, born_coloured_partons=partons)
+                settings = self.settings(mcatnlo_shower.MatchingContract(
+                    **dict(more, max_npnlo=born)), qcut=30., njmax=born)
+                self.assertEqual(settings.get('JetMatching:nJetMax').value, str(born))
+                self.assertIn('largest number of Born jets', ' '.join(settings.notes))
+                with self.assertRaisesRegex(mcatnlo_shower.ShowerInterfaceError,
+                                            'at least max_n_matched_jets'):
+                    self.settings(mcatnlo_shower.MatchingContract(
+                        **dict(more, max_npnlo=born + 1)), qcut=30., njmax=born)
+            settings = self.settings(contract, qcut=30., njmax=born + 1,
+                                     pythia8_options={'JetMatching:nJetMax': born})
+            self.assertIn('JetMatching:nJetMax = %d' % born, settings.render())
+            self.card.set_param('pythia8_options', {})
+            for change, njmax in (({}, born - 1), ({'born_coloured_partons': -1}, born),
+                                  ({'max_n_matched_jets': born + 2}, born + 1),
+                                  ({'npnlo_attribute': False}, born), ({'legacy': True}, born)):
+                if njmax == -1:
+                    continue
+                with self.subTest(born=born, njmax=njmax, change=change):
+                    with self.assertRaisesRegex(mcatnlo_shower.ShowerInterfaceError,
+                                                'at least max_n_matched_jets'):
+                        self.settings(mcatnlo_shower.MatchingContract(**dict(contract, **change)),
+                                      qcut=30., njmax=njmax)
 
     def test_fxfx_njmax_checks_effective_pythia8_option(self):
         contract = mcatnlo_shower.MatchingContract(
@@ -413,6 +598,28 @@ class TestPythia8Settings(unittest.TestCase):
         self.assertIsNone(s.get('PDF:extrapolate'))
         self.assertTrue(any('internal PDF' in n for n in s.notes))
 
+    def test_pdf_of_the_first_emission(self):
+        """The shower uses the PDF of the first emission: the internal one of
+        Pythia8 for deltar_evolution = 2 and 3, that of the hard process else."""
+        def warnings(evolution, pdf, fallback=False, lhapdf6=True, **contract):
+            self.run.update(pdf=pdf, pdf_fallback=fallback, deltar_evolution=evolution)
+            notes = self.settings(self.rho_contract(2, **contract),
+                                  FakePythia8(lhapdf6=lhapdf6)).notes
+            return [n for n in notes if n.startswith('WARNING:') and 'internal PDF' in n]
+        hard, internal = ('lhapdf6', 'NNPDF31_nlo_as_0118', False), ('internal', None, False)
+        for evolution, pdf in ((3, internal), (2, internal), (1, hard), (0, hard)):
+            self.assertEqual(warnings(evolution, pdf, deltar_mode=3), [])
+        self.assertIn('Set pdfcode = 0', warnings(3, hard, deltar_mode=3)[0])
+        self.assertIn('Set pdfcode = 1', warnings(1, internal, deltar_mode=3)[0])
+        # pdfcode = 1 without LHAPDF in MG7 or in Pythia8
+        self.assertEqual(warnings(3, internal, True, deltar_mode=3), [])
+        self.assertEqual(warnings(3, hard, True, False, deltar_mode=3), [])
+        for pdf, lhapdf6 in ((internal, True), (hard, False)):
+            with self.assertRaisesRegex(mcatnlo_shower.ShowerInterfaceError, 'Install LHAPDF'):
+                warnings(1, pdf, True, lhapdf6, deltar_mode=3)
+        # MC@NLO-Delta without merging does not depend on it
+        self.assertEqual(warnings(0, internal, True), [])
+
     def test_qed_shower_off_switches_off_all_photon_radiation(self):
         s = self.settings(qed_shower='F')
         for key in ('TimeShower:QEDshowerByQ', 'TimeShower:QEDshowerByL',
@@ -430,6 +637,54 @@ class TestPythia8Settings(unittest.TestCase):
         self.assertEqual(self.locked(s)['TimeShower:QEDshowerByL'], 'on')
         self.assertTrue(any(n.startswith('WARNING: qed_shower = F is ignored')
                             for n in s.notes))
+
+    def rho_contract(self, n_born, **values):
+        values.setdefault('mcatnlo_delta', True)
+        return mcatnlo_shower.MatchingContract(
+            parton_shower='PYTHIA8', born_coloured_partons=n_born, **values)
+
+    def test_recoil_of_rho_events(self):
+        for n_born in (0, 1, 2):
+            with self.subTest(n_born=n_born):
+                delta = self.settings(self.rho_contract(n_born))
+                mode3 = self.settings(self.rho_contract(n_born, deltar_mode=3))
+                expected = self.locked(delta)
+                self.assertEqual(expected['TimeShower:globalRecoil'], 'on')
+                if n_born == 0:
+                    # Only events with an emission have a coloured parton
+                    expected['TimeShower:globalRecoil'] = 'off'
+                # Pythia8 uses the local recoil for n_born + 1 coloured
+                # partons, so that the other settings are the same
+                self.assertEqual(self.locked(mode3), expected)
+                self.assertEqual(self.locked(mode3)['TimeShower:nPartonsInBorn'],
+                                 str(n_born))
+                self.assertIn('deltar_mode = 3',
+                              mode3.get('TimeShower:globalRecoil').reason
+                              if n_born == 0 else
+                              mode3.get('TimeShower:nPartonsInBorn').reason)
+        with self.assertRaisesRegex(mcatnlo_shower.ShowerInterfaceError,
+                                    'allow_unsafe_shower_options'):
+            self.settings(self.rho_contract(0, deltar_mode=3),
+                          pythia8_options="{'TimeShower:globalRecoil': 'on'}")
+
+    def test_inconsistent_rho_contracts_are_refused(self):
+        for values, message in [
+                (dict(born_coloured_partons=-1), 'Born process is not known'),
+                (dict(mcatnlo_delta=False), 'mcatnlo_delta is off'),
+                (dict(ickkw=3, ptj=20.), 'FxFx merging'),
+                (dict(npnlo_attribute=True), 'npNLO'),
+                (dict(qed_matching=True), 'QED'),
+                (dict(parton_shower='HERWIG7'), 'not PYTHIA8')]:
+            with self.subTest(values=values):
+                contract = self.rho_contract(0, deltar_mode=3)
+                for key, value in values.items():
+                    contract[key] = value
+                with self.assertRaisesRegex(mcatnlo_shower.ShowerInterfaceError,
+                                            message):
+                    self.settings(contract, qcut=30.)
+        with self.assertRaisesRegex(mcatnlo_shower.ShowerInterfaceError,
+                                    'deltar_mode = 4'):
+            self.settings(self.rho_contract(0, deltar_mode=4))
 
     def test_unknown_settings(self):
         with self.assertRaisesRegex(mcatnlo_shower.ShowerInterfaceError,

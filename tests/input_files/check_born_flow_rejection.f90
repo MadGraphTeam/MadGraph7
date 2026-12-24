@@ -15,6 +15,8 @@ program check_born_flow_rejection
   common/test_fks_classes/class_labels,physical
   common/cnbody/nbody
   logical :: leading(3),mcatnlo_delta
+  logical :: delta_scalar_h
+  common/c_delta_scalar_h/delta_scalar_h
   integer :: nleading
   common/c_leading_cflows/leading,nleading
   common/cfl/fold,ifold_counter
@@ -26,6 +28,7 @@ program check_born_flow_rejection
   common/to_abrv/abrv
   external sigintF
   call get_command_argument(1,mode)
+  delta_scalar_h=.false.
   ! The cases below select their matching construction independently of
   ! the run-card defaults; individual cases override these settings.
   MCExplicitKLSum=.true.
@@ -178,6 +181,37 @@ program check_born_flow_rejection
         if(icontr.ne.3*(3+flow).or.any(answer.ne.18d0+12d0*flow)) &
              error stop 'production weights changed after calibration'
       enddo
+    enddo
+    call deallocate_weight_lines()
+  elseif(mode=='directed_h'.or.index(mode,'scalar_h')==1)then
+    ! Test the actual driver before the Delta calculation. The fixture's
+    ! scale routines preserve the per-fold inputs specified here.
+    nndim=5
+    ickkw=0
+    mcatnlo_delta=.true.
+    delta_scalar_h=mode/='directed_h'
+    born_cuts=mode/='scalar_h_cut'
+    ifks=5
+    jfks=3
+    abrv='all'
+    x=0.5d0
+    MCExplicitKLSum=.false.
+    call weight_lines_allocated(5,32,1,1)
+    shower_scale_nbody(3,1)=41d0
+    do i=1,3
+      shower_scale_n1body(5,3)=20d0*i
+      dummy=sigintF(x,1d0,min(i-1,1),answer)
+    enddo
+    dummy=sigintF(x,1d0,2,answer)
+    do i=1,3
+      shower_scale_n1body(5,3)=20d0*i
+      if(delta_scalar_h)then
+        factor=20d0*i
+        if(born_cuts)factor=max(factor,41d0)
+        if(any(emsca_H(1,i,:,:)/=factor))error stop 'incorrect scalar H start'
+      else
+        if(any(emsca_H(1,i,:,:)/=shower_scale_n1body))error stop 'incorrect directed H starts'
+      endif
     enddo
     call deallocate_weight_lines()
   elseif(trim(mode).eq.'fxfx_records')then

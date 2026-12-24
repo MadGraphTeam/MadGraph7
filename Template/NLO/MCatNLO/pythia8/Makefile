@@ -89,7 +89,7 @@ endif
 %.o: %.cc
 	$(CXX) $(PY8_CXXFLAGS) $(CXXSTD) $(EXTRA_CXXFLAGS) -I$(MCATNLO)/include -c $< -o $@
 
-mcatnlo_pythia8.o: $(SRCDIR)/mcatnlo_pythia8.cc
+mcatnlo_pythia8.o: $(SRCDIR)/mcatnlo_pythia8.cc $(wildcard $(SRCDIR)/fxfx_delta.h)
 	$(CXX) $(PY8_CXXFLAGS) $(CXXSTD) $(DEFS) $(HEPMC_FLAGS) $(EXTRA_CXXFLAGS) \
 	  -I$(MCATNLO)/include -c $< -o $@
 

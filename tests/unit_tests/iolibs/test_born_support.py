@@ -433,6 +433,48 @@ class TestBornRegistry(unittest.TestCase):
                          "call mcb1_born(p,result%born) ! 'born'")
 
     @unittest.skipUnless(shutil.which('gfortran'), 'requires gfortran')
+    def test_cancelled_diagrams_stay_in_the_channel_partition(self):
+        # A longitudinal W in qg -> Wq can have two nonzero diagrams
+        # with opposite amplitudes. Dropping this helicity on an exact zero
+        # changes the multichannel partition in a seed-dependent way.
+        template = Path(support.__file__).parent/'template_files'/'bornmatrix_splitorders_fks.inc'
+        statements = list(support.statements(template.read_text()))
+        for variant, sector in (('','nfksprocess'), ('_vec','ifks')):
+            name = 'sborn_splitorders_ntry'+variant+'('
+            first = next(i for i,s in enumerate(statements)
+                         if 'subroutine '+name in s.lower())
+            last = next(i for i in range(first+1,len(statements))
+                        if statements[i].strip().lower() == 'end')
+            learner = statements[first:last+1]
+            variants = [learner]
+            if not variant:
+                variants.append(support.model_aware_helicity_filter(learner))
+            for routine in variants:
+                call = next(i for i,s in enumerate(routine)
+                            if 'call born'+variant+'(' in s.lower())
+                start = next(i for i in range(call,len(routine))
+                             if routine[i].strip().lower() == 'enddo') + 1
+                # End of the helicity selection and the paired-gluon guard.
+                stop = next(i for i in range(start,len(routine))
+                            if routine[i].strip().lower() == 'enddo') - 2
+                code = ['program check','implicit none',
+                        'integer,parameter::nfksprocess=1,ifks=1,nsqampso=2',
+                        'integer ihel,skip(1),member','logical goodhel(2,1)',
+                        'complex(8) ret_saveamp(2,2)','real(8) borns(2,0:nsqampso)',
+                        'do member=0,2', 'skip(1)=min(1,member)', 'ihel=1',
+                        'borns=0d0', 'ret_saveamp=0d0', 'goodhel=.false.',
+                        'ret_saveamp(:,max(1,member))=[(1d0,0d0),(-1d0,0d0)]',
+                        *routine[start:stop],
+                        'if(.not.goodhel(max(1,member),1))stop 1',
+                        'if(count(goodhel).ne.1)stop 2', 'enddo','end']
+                with self.subTest(sector=sector,provider=routine is not learner), \
+                        tempfile.TemporaryDirectory() as tmp:
+                    support.write_fortran(Path(tmp)/'check.f',code)
+                    TestBornLibrary.run_command(['gfortran','-fcheck=all','-ffixed-line-length-none',
+                                                 'check.f','-o','check'],tmp)
+                    TestBornLibrary.run_command(['./check'],tmp)
+
+    @unittest.skipUnless(shutil.which('gfortran'), 'requires gfortran')
     def test_extra_helicity_filter_tracks_sector_and_model(self):
         # The extra-counterterm template has one NTRY/SKIP, unlike the main
         # Born's per-sector arrays. Its mother may change between sectors.

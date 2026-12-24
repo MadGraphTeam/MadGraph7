@@ -72,6 +72,151 @@ c
 
       logical                 mcatnlo_delta
       common /cMCatNLO_Delta/ mcatnlo_delta
+c FxFx merging of W+ or top-pair production with MC@NLO-Delta or
+c MC@NLO-rho.
+      logical                  fxfx_delta
+      common /c_fxfx_delta/ fxfx_delta
+c MC@NLO-Delta with the scalar starting scale of MC@NLO for the shower
+c of the H events. The weights do not change.
+      logical                  delta_scalar_h
+      common /c_delta_scalar_h/ delta_scalar_h
+c 3 for MC@NLO-rho: the first emission is generated together with the
+c hard process, from two independent Poisson lists with the same rates.
+c 0 otherwise.
+      integer                  deltar_mode
+      common /c_deltar_mode/ deltar_mode
+
+c Settings of deltar_mode 3 (MC@NLO-rho)
+c Resolution q0 in GeV (positive). Emissions below it are projected
+c onto the Born process.
+      double precision         deltar_qcut
+      common /c_deltar_qcut/ deltar_qcut
+c Bound r (at least 1) between the first-emission term and the real
+c emission R, see deltar_kernel.
+      double precision         deltar_ratio
+      common /c_deltar_ratio/ deltar_ratio
+c Factor (at least 1) on the density of the proposed emissions.
+      double precision         deltar_density
+      common /c_deltar_density/ deltar_density
+c Running coupling and parton densities in the rate of the first
+c emission.
+      logical                  deltar_running
+      common /c_deltar_running/ deltar_running
+c First-emission term: 2 the positive MC@NLO subtraction term M, 1 the
+c smaller of M and r R, 0 from R at small scales to M within the
+c factor r of R at large ones.
+      integer                  deltar_kernel
+      common /c_deltar_kernel/ deltar_kernel
+c Multiply the hard remainder F by the survival probability above its
+c own scale.
+      logical                  deltar_sudakov_remnant
+      common /c_deltar_sudakov_remnant/ deltar_sudakov_remnant
+c Apply the running coupling and densities also to the finite
+c difference between real emission and first-emission term.
+      logical                  deltar_run_hard
+      common /c_deltar_run_hard/ deltar_run_hard
+c Bound of the total rate at a proposed emission: 1 the density of the
+c proposal, 2 twice this density (weights of both signs), 0 none.
+      integer                  deltar_screen
+      common /c_deltar_screen/ deltar_screen
+c Regulator pt0 in GeV of the initial-state first emission, a factor
+c q^2/(q^2+pt0^2). 0 for none.
+      double precision         deltar_pt0
+      common /c_deltar_pt0/ deltar_pt0
+c The part removed by pt0 is kept as a real emission (.false.) or
+c projected onto the Born process (.true.).
+      logical                  deltar_project
+      common /c_deltar_project/ deltar_project
+c Keep the starting scale of each colour dipole if it is lower than
+c the scale of the first emission.
+      logical                  deltar_dipoles
+      common /c_deltar_dipoles/ deltar_dipoles
+c With deltar_running: evolve the ratio of the parton densities with
+c the emission scale.
+      logical                  deltar_pdf
+      common /c_deltar_pdf/ deltar_pdf
+c Ordering variable: 0 transverse momentum to the beam and Durham
+c distance, 1 the evolution variable of PYTHIA8, 2 the same with the
+c shower start of the hard remainder also bounded by the transverse
+c momentum of the emitted parton.
+      integer                  deltar_ordering
+      common /c_deltar_ordering/ deltar_ordering
+c Share the subtracted real emission between the radiation folds and
+c the second list, a fraction g/(g+deltar_shared) on the list. 0 for
+c none. The mean does not change.
+      double precision         deltar_shared
+      common /c_deltar_shared/ deltar_shared
+c Compensate the hard remainder only by emissions below its scale and
+c by the events without emission. Needs deltar_sudakov_remnant.
+      logical                  deltar_ordered
+      common /c_deltar_ordered/ deltar_ordered
+c Project gluon emissions from massive final-state partons with a
+c shower transverse momentum below this value (GeV) onto the Born
+c process, 0 for none. Needs deltar_ordering 1 or 2.
+      double precision         deltar_fsr_ptmin
+      common /c_deltar_fsr_ptmin/ deltar_fsr_ptmin
+c Extend the angular range of the initial-state map to all resolved
+c emissions.
+      logical                  deltar_isr_cover
+      common /c_deltar_isr_cover/ deltar_isr_cover
+c Restore the initial-state emissions removed by pt0 at their real
+c momenta, with two survival factors. Needs pt0>0.
+      logical                  deltar_isr_restore
+      common /c_deltar_isr_restore/ deltar_isr_restore
+c No first emission where the backward evolution of the shower is near
+c or below a heavy-quark threshold. The real emission stays in the
+c hard remainder.
+      logical                  deltar_hf_guard
+      common /c_deltar_hf_guard/ deltar_hf_guard
+c Rate of the first emission with the Born scales for the coupling
+c powers of the Born process and for the other parton density.
+      logical                  deltar_born_scales
+      common /c_deltar_born_scales/ deltar_born_scales
+c Rate of the first emission with inputs of the shower: 0 none, 1 its
+c coupling, 2 the evolution of its parton densities, 3 both. The hard
+c process always uses the densities of the run card.
+      integer                  deltar_evolution
+      common /c_deltar_evolution/ deltar_evolution
+c Ratio of parton densities in the rate of the first emission: 0 of
+c the hard process, evolved, 1 of the shower for the emitting leg, 2
+c in addition no ratio for the other leg.
+      integer                  deltar_shower_pdf
+      common /c_deltar_shower_pdf/ deltar_shower_pdf
+c Profile of the restored initial-state emissions: 0 none, 1 a double
+c logarithm of the distance to the lowest scale of the Born process, 2
+c in addition its rapidity range. Needs deltar_isr_restore.
+      integer                  deltar_isr_shape
+      common /c_deltar_isr_shape/ deltar_isr_shape
+c Shifted rank-one lattice instead of the product of the folds, with
+c 32, 64, 128 or 256 points for the foldings 4 4 2, 4 4 4, 8 4 4 and
+c 8 8 4 in (xi,y,phi).
+      logical                  deltar_lattice
+      common /c_deltar_lattice/ deltar_lattice
+c Average the event weights over all assignments of the emissions to
+c the two lists. Needs deltar_screen=1, deltar_sudakov_remnant and not
+c deltar_ordered.
+      logical                  deltar_label_average
+      common /c_deltar_label_average/ deltar_label_average
+c Centred collinear counterterms of the initial state: 0 none, 1 in
+c the angle, 2 for the recoil across the jet cut, 3 both. The mean does
+c not change. Needs deltar_kernel=2, deltar_shared=0, deltar_isr_cover
+c and deltar_isr_shape=2.
+      integer                  deltar_isr_control
+      common /c_deltar_isr_control/ deltar_isr_control
+c Start of the shower for events of the hard remainder: 0 scale of the
+c FKS pair, 1 not above the smallest transverse momentum of the light
+c partons with respect to the beams and to each other. It acts only on
+c the scales in the event file, so that the grids do not depend on it.
+      integer                  deltar_shower_start
+      common /c_deltar_shower_start/ deltar_shower_start
+c Jet cut in GeV on the final events before the unweighting (0 for
+c none), and the part of the events to generate: 0 all, 1 real events
+c above the cut, 2 real events below it, 3 events without emission, 4
+c and 5 all events above and below the cut.
+      double precision         deltar_outer_ptj
+      common /c_deltar_outer_ptj/ deltar_outer_ptj
+      integer                  deltar_outer_sample
+      common /c_deltar_outer_sample/ deltar_outer_sample
 
 c Born spreading of the Born contribution in S events
       logical                 born_spreading

@@ -318,7 +318,8 @@ contains
           endif
           nleft=6
           do step=1,3
-             call cluster_one_step(nleft,p,imap,3,nconf,valid_words,config_masks,bw,wi,wj,win,scale,is_bw,ctype,ptypes)
+             call cluster_one_step(nleft,p,imap,3,nconf,valid_words,config_masks,bw,wi,wj,win,scale,is_bw,ctype,ptypes, &
+                  [(1d0,i=1,nleft)])
              expected_scale=99d99
              ei=-1
              do i=3,nleft

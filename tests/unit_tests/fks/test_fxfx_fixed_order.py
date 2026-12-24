@@ -19,11 +19,17 @@ class TestFxFxFixedOrder(unittest.TestCase):
                                  'parameter(nexternal=7,nincoming=2)',
                 'nFKSconfigs.inc': 'integer fks_configs\nparameter(fks_configs=1)',
                 'run.inc': 'integer ickkw,ktscheme\n'
+                           'logical,parameter :: fxfx_delta=.false.\n'
                            'logical do_rwgt_scale,do_rwgt_pdf\n'
                            'common/test_run/ickkw,ktscheme,do_rwgt_scale,do_rwgt_pdf',
                 'orders.inc': 'integer amp_split_size,maxchannels\n'
-                              'parameter(amp_split_size=1,maxchannels=1)',
-                'fks_info.inc': '',
+                              'parameter(amp_split_size=1,maxchannels=1)\n'
+                              'integer,parameter :: nsplitorders=1',
+                'genps.inc': 'integer,parameter :: ngraphs=1,ncolor=1',
+                'born_nhel.inc': 'integer,parameter :: max_bhel=1',
+                'fks_info.inc': 'logical,parameter :: has_physical_fks_classes=.false.\n'
+                                'integer,parameter :: nborn_flavor_configs=1\n'
+                                'integer,parameter :: born_fks_config_d(1)=[1],born_flavor_index_d(1)=[1]',
                 'has_ewsudakov.inc': '',
             }
             for name, source in includes.items():
@@ -34,14 +40,18 @@ class TestFxFxFixedOrder(unittest.TestCase):
             (work / 'driver.f').write_text(fortran_routine(
                 TEMPLATE / 'driver_mintFO.f', 'sigint'))
             (work / 'fxfx.f').write_text(fortran_routine(
-                TEMPLATE / 'fks_singular.f', 'set_FxFx_scale'))
+                TEMPLATE / 'fks_singular.f', 'set_FxFx_scale') + fortran_routine(
+                TEMPLATE / 'fks_singular.f', 'check_fxfx_delta_projection'))
             # These operations do not participate in selecting the scales.
             # The fixture supplies Born/real process metadata and records the
             # scales received by every contribution, including counterevents
             # that pass collinear cuts while their Born point fails cuts.
-            noops = ('update_fks_dir', 'compute_prefactors_nbody',
-                     'compute_prefactors_n1body', 'include_multichannel_enhance',
-                     'compute_ewsudakov', 'init_process_module_n1body_wrapper',
+            noops = ('update_fks_dir_FO', 'fks_inc_chooser', 'leshouche_inc_chooser',
+                     'refresh_born_cache', 'sborn_amp', 'sborn_amp_frame',
+                     'bornsoftvirtual_buffered', 'sreal_store_buffered', 'sreal_deg_buffered',
+                     'smatrix_real_amp_frame', 'compute_prefactors_nbody',
+                     'compute_prefactors_n1body', 'include_multichannel_enhance_buffered',
+                     'compute_ewsudakov_buffered', 'init_process_module_n1body_wrapper',
                      'include_PDF_and_alphas',
                      'include_bias_wgt', 'reweight_scale',
                      'reweight_pdf', 'fill_pineappl_weights', 'fill_MC_integer',

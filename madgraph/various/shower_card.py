@@ -45,7 +45,7 @@ class ShowerCard(banner.RunCard):
     logical_vars = ['ue_enabled', 'hadronize', 'b_stable', 'pi_stable', 'wp_stable', 
                     'wm_stable', 'z_stable', 'h_stable', 'tap_stable', 'tam_stable', 
                     'mup_stable', 'mum_stable', 'is_4lep', 'is_bbar', 'combine_td', 
-                    'qed_shower', 'primordialkt',
+                    'qed_shower', 'primordialkt', 'deltar_fxfx_match_weak',
                     'space_shower_me_corrections', 'time_shower_me_corrections',
                     'time_shower_me_extended', 'time_shower_me_after_first',
                     'allow_unsafe_shower_options']
@@ -180,8 +180,10 @@ class ShowerCard(banner.RunCard):
         # FxFx merging parameters 
         self.add_param("Qcut",  -1.0, comment="Merging scale", 
                        py8='qcut')
-        self.add_param("njmax", -1, comment="Maximal multiplicity in the merging, at least max_n_matched_jets of the generation. -1 uses that value; larger values may cover separately generated samples",
+        self.add_param("njmax", -1, comment="Maximal multiplicity in the merging: the largest number of Born jets of all merged samples, not smaller than in the sample to shower. -1 uses max_n_matched_jets of the generation, which also counts the jet of the real emission. With fxfx_delta set Qcut and njmax to a value",
                        py8='njmax')
+        self.add_param("deltar_fxfx_match_weak", False,
+                       comment="FxFx merging (PYTHIA8): match the light partons from weak clusterings to jets like all others. Use the same value for all multiplicities and methods.")
 
         # DECAY
         for i in range(1, 100):

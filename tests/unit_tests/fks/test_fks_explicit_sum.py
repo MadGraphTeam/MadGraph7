@@ -77,7 +77,8 @@ class TestFKSExplicitSum(unittest.TestCase):
                              'parameter(lmaxconfigs=1,max_branch=2,maxproc=1,maxflow=1)',
                 'nFKSconfigs.inc': 'integer fks_configs,fks_integrated\n'
                                    'parameter(fks_configs=3,fks_integrated=2)',
-                'run.inc': 'double precision ebeam(2)\nparameter(ebeam=[6500d0,6500d0])',
+                'run.inc': 'double precision ebeam(2)\nparameter(ebeam=[6500d0,6500d0])\n'
+                           'integer,parameter :: ickkw=0',
                 'cuts.inc': 'double precision ptj,ptgmin,ptl,mll,mll_sf\n'
                             'parameter(ptj=30d0,ptgmin=0d0,ptl=0d0,mll=0d0,mll_sf=0d0)',
                 'orders.inc': 'integer nsplitorders\nparameter(nsplitorders=1)',
@@ -123,7 +124,7 @@ class TestFKSExplicitSum(unittest.TestCase):
                 'nexternal.inc': 'integer nexternal,nincoming\nparameter(nexternal=5,nincoming=2)',
                 'genps.inc': 'integer maxproc\nparameter(maxproc=1)',
                 'nFKSconfigs.inc': 'integer fks_configs\nparameter(fks_configs=2)',
-                'orders.inc': 'integer amp_split_size\nparameter(amp_split_size=1)',
+                'orders.inc': 'integer amp_split_size,nsplitorders\nparameter(amp_split_size=1,nsplitorders=1)',
                 'fks_info.inc': 'logical,parameter :: has_physical_fks_classes=.false.\n'
                                 'integer pdg_type_d(2,5),fks_i_d(2)\n'
                                 'common/test_fks_info/pdg_type_d,fks_i_d',
@@ -142,7 +143,7 @@ class TestFKSExplicitSum(unittest.TestCase):
                  'pdg_equal', 'momenta_equal', 'momentum_component_equal')))
             result = subprocess.run([
                 shutil.which('gfortran'), '-O2', '-fcheck=all',
-                '-ffixed-line-length-132', *support, str(work / 'contexts.f90'),
+                '-ffixed-line-length-132', '-I', str(work), *support, str(work / 'contexts.f90'),
                 str(TEMPLATE / 'mc_context_memory.f90'), str(TEMPLATE / 'weight_lines.f'), str(work / 'weights.f'),
                 str(ROOT / 'tests/input_files/check_fks_sum_weights.f90'),
                 '-o', str(work / 'check')], cwd=work, capture_output=True, text=True)

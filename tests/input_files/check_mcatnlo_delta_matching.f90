@@ -15,6 +15,8 @@ program check_mcatnlo_delta_matching
   common /c_MCcntcalled/ mccntcalled
   common /cfl/ fold,ifold_counter
   common /test_lpp/ lpp
+  logical :: delta_scalar_h
+  common /c_delta_scalar_h/ delta_scalar_h
   double precision :: seen_scales(4,4)
   logical*1 :: seen_dead(4,4)
   common /test_stopping/ seen_scales,seen_dead
@@ -22,6 +24,8 @@ program check_mcatnlo_delta_matching
   common /test_table_calls/ table_calls
   integer :: table_mode
   common /test_table_mode/ table_mode
+  double precision :: zero_den_num
+  common /test_zero_den/ zero_den_num
   integer :: mass_calls(4:5)
   common /test_mass_calls/ mass_calls
   double precision :: p(0:3,5),prob,expected,t34,t43
@@ -31,6 +35,7 @@ program check_mcatnlo_delta_matching
   call init_process_module_global('PYTHIA8   ','born',5,2,.true.,1000d0,1,1,0)
   call init_scale_module(5,1d0,1,1)
   table_mode=0
+  delta_scalar_h=.false.
   if(mode.eq.'cross'.or.mode.eq.'zero')then
     call check_connection_probabilities(mode)
     stop
@@ -76,6 +81,11 @@ program check_mcatnlo_delta_matching
   call require(mccntcalled == 8 .and. table_calls == 5,'Delta table calls and bookkeeping')
   call require(all(mass_calls == 1),'charm and bottom model masses both requested')
 
+  if (index(mode,'table_') == 1) then
+    call check_zero_denominator()
+    stop
+  endif
+
   ! Lowering the starting scale vetoes both dipoles before the Sudakov calls.
   shower_scale_nbody=1d0
   mccntcalled=0
@@ -83,8 +93,56 @@ program check_mcatnlo_delta_matching
   call require(logical(seen_dead(3,4) .and. seen_dead(4,3)),'starting-scale veto preserved')
   call require(prob == 1d0 .and. table_calls == 5,'dead dipoles do not enter Sudakov product')
   call require(all(mass_calls == 2),'model masses requested for each Delta calculation')
+  ! delta_scalar_h keeps the scale of the H events, with the same Delta
+  delta_scalar_h=.true.
+  shower_scale_nbody=50d0
+  emsca_H(1,1,:,:)=67d0
+  mccntcalled=0
+  call compute_delta(p,prob)
+  call require(all(emsca_H(1,1,:,:)==67d0),'preserve scalar H start')
+  call require(abs(prob-expected)<1d-12,'same Delta with scalar H start')
+  ! Four lookups per live pair, plus one initialisation on the first call.
+  call require(mccntcalled==8.and.table_calls==9,'same Delta bookkeeping')
   print *, 'PASS native Delta matching and starting-scale veto'
 contains
+  subroutine check_zero_denominator()
+    ! The table vanishes at a starting scale. zero_den_num is its value at
+    ! the stopping scale of the same line.
+    type(delta_connections) :: gluon
+    double precision :: masses(21)
+    table_mode=4
+    mccntcalled=0
+    select case(mode)
+    case('table_zero','table_one','table_both')
+      zero_den_num=.15578062853244026d0
+      if (mode == 'table_one') zero_den_num=1d0
+      if (mode == 'table_both') zero_den_num=0d0
+      call compute_delta(p,prob)
+      ! Factor one for the first line, the usual factor for the second one
+      expected=merge(0d0,t43/50d0,mode == 'table_both')
+      call require(abs(prob-expected) < 1d-12,'factor of the other line')
+    case('table_negative','table_large')
+      zero_den_num=merge(-.1d0,1.01d0,mode == 'table_negative')
+      call compute_delta(p,prob)
+      error stop 'invalid value of the table accepted'
+    case('table_gluon','table_first')
+      zero_den_num=.15578062853244026d0
+      masses=0d0
+      gluon%count=2
+      gluon%partner=[1,2]
+      gluon%sudakov_type=2
+      gluon%mass=[493.00712908338113d0,50d0]
+      gluon%start=[3.615295946034299d0,10d0]
+      gluon%stop=[gluon%start(1),3.1330254459706048d0]
+      if (mode == 'table_first') gluon%stop=[gluon%stop(2),5d0]
+      prob=delta_leg_probability(3,21,[21],0,.1d0,gluon,masses)
+      call require(abs(prob-gluon%stop(2)/10d0) < 1d-13,'factor of the second line of a gluon')
+    case default
+      error stop 'unknown case'
+    end select
+    print *, 'PASS ',trim(mode)
+  end subroutine check_zero_denominator
+
   subroutine check_connection_probabilities(mode)
     character(len=*),intent(in) :: mode
     type(delta_connections) :: connection,clipped(4)
@@ -229,6 +287,15 @@ double precision function pysudakov_safe(scale,mass,id,kind,mcmass)
   common /test_table_calls/ table_calls
   integer :: table_mode
   common /test_table_mode/ table_mode
+  double precision :: zero_den_num
+  common /test_zero_den/ zero_den_num
+  if (table_mode==4) then
+    table_calls=table_calls+1
+    pysudakov_safe=scale/1000d0
+    if (id==1) pysudakov_safe=merge(0d0,zero_den_num,scale==50d0)
+    if (id==21.and.mass>400d0) pysudakov_safe=merge(0d0,zero_den_num,scale==3.615295946034299d0)
+    return
+  endif
   if(table_mode.ne.0)then
     if(table_mode.eq.1.and.scale.eq.50d0.and.mass.eq.2d0.and.kind.eq.3) &
          error stop 'empty cross interval evaluated in Sudakov table'
