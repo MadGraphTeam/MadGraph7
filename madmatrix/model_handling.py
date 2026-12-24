@@ -2650,6 +2650,49 @@ Parameters::getDerivativeByName( std::string, double*, double* )
                         changed = True
             self.params_dep = [parameter for parameter in self.params_dep
                                if parameter.name in selected]
+            used = self.used_independent_parameters()
+            self.params_indep = [parameter for parameter in self.params_indep
+                                 if parameter.name in used]
+
+    def used_independent_parameters(self):
+        """The names of the aS-independent parameters to write: those of the
+        param card, which are set and read by name at run time, and those that
+        the couplings, the aS-dependent parameters, the masses, the widths and
+        the custom propagators need, directly or through one another.
+
+        The others would only be computed for nothing, and break the build when
+        they call a UFO function that the generated code does not define: a
+        model with EW loops computes counterterms here with recms, reglog or
+        grreglog, which no tree-level amplitude reads."""
+        identifier = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+        by_name = dict((param.name, param) for param in self.params_indep)
+        # the electric charge that UMAMI_IN_G_EW is relative to (ew_reference)
+        todo = [name for name in by_name if name.lower() in ('aewm1', 'mdl_ee')]
+        todo += self.params_ext_names
+        for param in (self.coups_indep + list(self.coups_dep.values()) +
+                      self.params_dep):
+            todo += identifier.findall(param.expr)
+        propagators = set()
+        for particle in self.model['particles']:
+            mass = particle.get('mass')
+            # CMASS_*: the complex-mass scheme (Model.change_mass_to_complex_scheme)
+            todo += [mass, 'CMASS_' + mass, particle.get('width')]
+            if isinstance(particle.get('propagator'), str) and particle.get('propagator'):
+                propagators.add(particle.get('propagator'))
+        if propagators:
+            from aloha.create_aloha import AbstractALOHAModel
+            ufo = AbstractALOHAModel.from_model(self.model).model
+            parameters = custom_propagator_parameters(ufo)
+            todo += [model_parameter_name(name) for propagator in propagators
+                     for name in parameters.get(propagator, [])]
+        used = set()
+        while todo:
+            name = todo.pop()
+            if name in used or name not in by_name:
+                continue
+            used.add(name)
+            todo += identifier.findall(by_name[name].expr)
+        return used
 
     def get_mg5_info_lines(self):
         return super().get_mg5_info_lines().replace('# ', '//')

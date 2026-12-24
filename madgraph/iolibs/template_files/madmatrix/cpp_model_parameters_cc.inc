@@ -21,6 +21,14 @@
 
 using namespace madmatrix;
 
+namespace
+{
+  // UFO expressions also take re() and im() of real parameters
+  // (those of complex parameters come with cxsmpl)
+  [[maybe_unused]] inline %(fpmodel)s real( const %(fpmodel)s& x ) { return x; }
+  [[maybe_unused]] inline %(fpmodel)s imag( const %(fpmodel)s& ) { return %(fpmodel)s( 0. ); }
+}
+
 void
 Parameters::setIndependentParameters( SLHAReader& slha )
 {
