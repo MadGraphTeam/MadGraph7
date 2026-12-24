@@ -30,6 +30,10 @@ ANNOUNCEMENT:
        elements (new output option --color_links of standalone/standalone_rw). The remaining
        fallbacks to the ratio of the Borns (decays, a user 'change boost', a library without
        colour-linked Borns) are now logged and counted.
+   OM: MadMatrix outputs (standalone, mg7): Parameters.cc did not compile for a UFO model that
+       takes the complex conjugate of an external parameter of type 'complex' ("no matching
+       function for call to 'conj'"). Such a parameter is read as a real number from the
+       param_card, so its conjugate is now written as the parameter itself.
    VH: loop_sm: the seven R2 couplings R2_GGGpGm_* of the g g G+ G- vertex were four times
        too large (their Vector_/Axial_ parameters are twice the q q' G+ couplings) and are
        divided by 4, the G G G0 G0 normalisation. Only Feynman-gauge processes with two
