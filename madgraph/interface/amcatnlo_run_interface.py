@@ -2445,26 +2445,31 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                                           'in %s. Rerun without --nocompile to update the '
                                           'executable and integration channels.' % p_dir)
 
-    def compiled_card_of(self, exe):
-        """Where compile() keeps the card (Source/param_card_compiled.dat, see
-        do_treatcards) that the executables exe of every P* directory were
-        compiled with. The other mode, fixed order or event generation, may
-        since have been compiled with another card."""
-        return pjoin(self.me_dir, 'Source', 'param_card_compiled.%s.dat' % exe)
-
     def restore_compiled_card(self, p_dirs, exe):
         """--nocompile: give the MadMatrix libraries the card that the
-        executables exe were compiled with."""
-        card = self.compiled_card_of(exe)
-        if os.path.exists(card):
+        executables exe were compiled with.
+
+        The last compilation may have been that of the other mode, fixed order
+        or event generation, with another card. The makefile of a P* directory
+        keeps the card of each executable that it links, by hand or not."""
+        cards = set()
+        for p_dir in p_dirs:
+            try:
+                with open(pjoin(self.me_dir, 'SubProcesses', p_dir,
+                                exe + '.param_card.dat')) as stream:
+                    cards.add(stream.read())
+            except FileNotFoundError:
+                cards.add(None)
+        if len(cards) == 1 and None not in cards:
             compiled = pjoin(self.me_dir, 'Source', 'param_card_compiled.dat')
-            shutil.copyfile(card, compiled + '.tmp')
+            with open(compiled + '.tmp', 'w') as stream:
+                stream.write(cards.pop())
             os.replace(compiled + '.tmp', compiled)
         elif any(os.path.isfile(pjoin(self.me_dir, 'SubProcesses', p_dir,
                                       'nlo_real_offload.mk')) for p_dir in p_dirs):
-            raise self.InvalidCmd('Cannot determine the param_card that %s was '
-                                  'compiled with: its last compilation did not '
-                                  'finish. Rerun without --nocompile.' % exe)
+            raise self.InvalidCmd('Cannot reuse %s: its P* directories were not all '
+                                  'compiled with the same param_card. Rerun without '
+                                  '--nocompile.' % exe)
 
     def native_mint_widths(self, integration=None):
         if integration is None:
@@ -6425,10 +6430,6 @@ RESTART = %(mint_mode)s
 
             self.make_opts_var['lhapdf'] = ""
 
-        # A rebuild that fails may leave executables of both cards: --nocompile
-        # must not reuse them. --reweightonly does not rebuild them.
-        if not options['reweightonly']:
-            files.rm(self.compiled_card_of(exe))
         # create param_card.inc and run_card.inc
         self.do_treatcards('', amcatnlo=True, mode=mode)
 
@@ -6612,9 +6613,6 @@ RESTART = %(mint_mode)s
                 logger.warning("Compilation of the Subprocesses failed")
                 compile_cluster.remove()
                 raise aMCatNLOError(error)
-        compiled_card = pjoin(sourcedir, 'param_card_compiled.dat')
-        if os.path.exists(compiled_card) and not options['reweightonly']:
-            shutil.copyfile(compiled_card, self.compiled_card_of(exe))
 
         logger.info('Checking test output:')
         for p_dir in p_dirs:

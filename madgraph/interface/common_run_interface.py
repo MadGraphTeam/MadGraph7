@@ -1214,9 +1214,14 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
                 # MadMatrix libraries of an mg7 output read this one, and not
                 # Cards/param_card.dat, which has other widths (see above) and
                 # may have been edited since the compilation (launch -x).
-                compiled = pjoin(opt['output_dir'], 'param_card_compiled.dat')
-                param_card.write(compiled + '.tmp', precision=17)
-                os.replace(compiled + '.tmp', compiled)
+                # param_card_linked.dat always goes with param_card.inc: each
+                # executable linked from now on keeps a copy of it, which
+                # launch -x gives back to the libraries (see
+                # restore_compiled_card).
+                for name in ('param_card_linked.dat', 'param_card_compiled.dat'):
+                    compiled = pjoin(opt['output_dir'], name)
+                    param_card.write(compiled + '.tmp', precision=17)
+                    os.replace(compiled + '.tmp', compiled)
 
     def get_model(self):
         """return the model related to this process"""

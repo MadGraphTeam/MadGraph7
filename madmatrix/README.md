@@ -47,9 +47,10 @@ keeps a moved generated tree usable. The default card is
 `Source/param_card_compiled.dat`, not `Cards/param_card.dat`: `treatcards` writes
 it with `param_card.inc`, so it has the values the Fortran compiles (an NLO run
 sets some widths to zero, and all of them with `--ewsudakov`). A run with
-`--nocompile` first puts back the card its executable was compiled with
-(`Source/param_card_compiled.<executable>.dat`). `MG7_NLO_REAL_TRACE=1` prints the
-selected backend and each physical-row batch size. The ordinary subprocess `make clean`
+`--nocompile` first puts back the card its executable was compiled with: the
+makefile of a `P*` directory keeps it with each executable that it links
+(`<executable>.param_card.dat`). `MG7_NLO_REAL_TRACE=1` prints the selected
+backend and each physical-row batch size. The ordinary subprocess `make clean`
 target removes the bridge, stamps, objects, and process libraries for every built
 backend.
 

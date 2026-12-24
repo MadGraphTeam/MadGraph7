@@ -493,7 +493,11 @@ class TestCompiledCard(unittest.TestCase):
                 mock.patch.object(common_run_interface, 'import_internal_ufo'), \
                 mock.patch.object(command, 'get_pid_final_initial_states', create=True):
             command.do_treatcards('param', **options)
-        compiled = pjoin(path, 'Source', 'param_card_compiled.dat')
+        compiled, linked = [pjoin(path, 'Source', 'param_card_%s.dat' % name)
+                            for name in ('compiled', 'linked')]
+        self.assertEqual(os.path.exists(compiled), os.path.exists(linked))
+        if os.path.exists(compiled):
+            self.assertEqual(read(compiled), read(linked))
         return (read(pjoin(path, 'Source', 'param_card.inc')),
                 check_param_card.ParamCard(compiled) if os.path.exists(compiled) else None)
 
@@ -536,7 +540,7 @@ class TestCompiledCardOfEachExecutable(unittest.TestCase):
     p_dirs = ['P0_dxd_epem', 'P0_uxu_epem']
 
     def output(self, mg7):
-        """A compiled output: only the files that compile() looks for."""
+        """An output: only the files that compile() looks for."""
         path = tempfile.mkdtemp(prefix='card_of_executable_')
         self.addCleanup(shutil.rmtree, path)
         names = ['lib/' + name for name in ('libdhelas.a', 'libgeneric.a', 'libmodel.a',
@@ -552,9 +556,30 @@ class TestCompiledCardOfEachExecutable(unittest.TestCase):
             stream.write('\n'.join(self.p_dirs) + '\n')
         return path
 
+    def treatcards(self, path, card):
+        for name in ('param_card_compiled.dat', 'param_card_linked.dat'):
+            with open(pjoin(path, 'Source', name), 'w') as stream:
+                stream.write(card)
+
+    def link(self, path, exe, p_dirs=p_dirs):
+        """The makefile of a P* directory makes exe, but for the link itself."""
+        text = read(pjoin(MG5DIR, 'Template', 'NLO', 'SubProcesses', 'makefile_fks_dir'))
+        variable = re.search(r'^KEEP_CARD = .*\\\n.*\n', text, re.M).group(0)
+        recipe = re.search(r'^%s: .*\n((?:\t.*\n)+)' % exe, text, re.M).group(1)
+        recipe = ''.join(line for line in recipe.splitlines(True)
+                         if not re.match(r'\t(\$\(FC\)|rm|strip) ', line))
+        with open(pjoin(path, 'link.mk'), 'w') as stream:
+            stream.write('%s\n.PHONY: %s\n%s:\n%s' % (variable, exe, exe, recipe))
+        for p_dir in p_dirs:
+            subprocess.check_call(['make', '-s', '-f', pjoin(path, 'link.mk'), exe],
+                                  cwd=pjoin(path, 'SubProcesses', p_dir))
+
     def compile(self, path, mode, card, fail=False, **options):
         """Run compile() with card as the param_card, and return the card that
-        the libraries read afterwards."""
+        the libraries read afterwards. If it fails, only the first P* directory
+        is compiled."""
+        test = self
+
         class Command(amcatnlo_run_interface.aMCatNLOCmd):
             nothing = lambda self, *args, **opts: None
             __init__ = __del__ = nothing
@@ -563,17 +588,20 @@ class TestCompiledCardOfEachExecutable(unittest.TestCase):
             nlo_real_backend = nlo_born_backend = lambda self: 'scalar'
 
             def do_treatcards(self, line, **opts):
-                with open(compiled, 'w') as stream:
-                    stream.write(card)
+                test.treatcards(path, card)
 
         class Cluster(object):
-            __init__ = submit = remove = Command.nothing
+            __init__ = remove = Command.nothing
+
+            def submit(self, prog, argument):
+                p_dir, exe = argument[1], argument[5]
+                if not options.get('reweightonly') and not (fail and p_dir != test.p_dirs[0]):
+                    test.link(path, exe, [p_dir])
 
             def wait(self, *args):
                 if fail:
                     raise RuntimeError('a compilation that fails')
 
-        compiled = pjoin(path, 'Source', 'param_card_compiled.dat')
         command = Command()
         command.me_dir, command.run_name, command.run_tag = path, 'run_01', 'tag_1'
         command.banner = mock.Mock(**{'get_detail.return_value': 1})
@@ -588,7 +616,7 @@ class TestCompiledCardOfEachExecutable(unittest.TestCase):
                 mock.patch.object(amcatnlo_run_interface, 'nlo_real_commonlib_dir',
                                   return_value=None):
             command.compile(mode, dict({'nocompile': False, 'reweightonly': False}, **options))
-        return read(compiled)
+        return read(pjoin(path, 'Source', 'param_card_compiled.dat'))
 
     def test_card_of_the_reused_executables(self):
         path = self.output(mg7=True)
@@ -600,6 +628,26 @@ class TestCompiledCardOfEachExecutable(unittest.TestCase):
         # does not rebuild madevent_mintMC
         self.assertEqual(self.compile(path, 'aMC@NLO', 'card 3', reweightonly=True), 'card 3')
         self.assertEqual(self.compile(path, 'aMC@NLO', 'card 3', nocompile=True), 'card 2')
+
+    def test_executables_made_by_hand(self):
+        """They have the card of the last treatcards, whatever the executables
+        before them had, and whatever card --nocompile has put back."""
+        path = self.output(mg7=True)
+        self.compile(path, 'NLO', 'card 1')
+        self.treatcards(path, 'card 2')
+        self.link(path, 'madevent_mintFO')
+        self.assertEqual(self.compile(path, 'NLO', 'card 3', nocompile=True), 'card 2')
+        self.compile(path, 'aMC@NLO', 'card 4')
+        self.assertEqual(self.compile(path, 'NLO', 'card 3', nocompile=True), 'card 2')
+        # card 4 is that of the libraries it is linked with
+        self.link(path, 'madevent_mintFO')
+        self.assertEqual(self.compile(path, 'NLO', 'card 3', nocompile=True), 'card 4')
+        self.treatcards(path, 'card 5')
+        self.link(path, 'madevent_mintFO', self.p_dirs[:1])
+        self.assertRaisesRegex(InvalidCmd, 'without --nocompile', self.compile,
+                               path, 'NLO', 'card 5', nocompile=True)
+        self.link(path, 'madevent_mintFO', self.p_dirs[1:])
+        self.assertEqual(self.compile(path, 'NLO', 'card 3', nocompile=True), 'card 5')
 
     def test_failed_rebuild(self):
         """It may leave executables of both cards: an mg7 output refuses to

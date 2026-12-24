@@ -133,7 +133,7 @@ libdhelas: $(LIBDIR)libdhelas.a
 clean:
 	if [ -f BornSupport/providers.mk ]; then $(MAKE) -C BornSupport clean; fi
 	rm -f *.o
-	rm -f param_card.inc param_card_compiled*.dat run_card.inc
+	rm -f param_card.inc param_card_compiled.dat param_card_linked.dat run_card.inc
 	cd MODEL; make clean; cd ..
 	cd CERNLIB; make clean; cd ..
 	cd FJCORE; make clean; cd ..
