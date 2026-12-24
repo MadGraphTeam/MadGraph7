@@ -19,6 +19,7 @@ import unittest
 import copy
 import json
 import shutil
+import subprocess
 from unittest import mock
 import tempfile
 import madgraph.various.banner as bannermod
@@ -752,6 +753,27 @@ class TestProcCardWrappedLines(unittest.TestCase):
         raw, card = self.write_and_reread(['import model %s' % model])
         self.assertNotIn('-modelname', raw)
         self.assertIn('-modelname', card.get('full_model_line'))
+
+
+class TestRunCardBlocks(unittest.TestCase):
+    """The blocks of the LO and of the NLO run card are independent."""
+
+    def test_both_orders(self):
+        code = """
+import sys
+import madgraph.various.banner as banner
+cards = {name: getattr(banner, 'RunCard' + name)() for name in sys.argv[1:]}
+card = cards['LO']
+card.set('fixed_fac_scale', True, user=True)
+assert card['fixed_fac_scale1'] and card['fixed_fac_scale2']
+assert 'fixed_fac_scale1' in card.parameter_in_block
+assert 'fixed_fac_scale1' not in cards['NLO'].parameter_in_block
+"""
+        for order in (['LO', 'NLO'], ['NLO', 'LO']):
+            with self.subTest(order=order):
+                run = subprocess.run([sys.executable, '-c', code] + order,
+                                     cwd=MG5DIR, capture_output=True, text=True)
+                self.assertEqual(run.returncode, 0, run.stderr)
 
 
 import re
@@ -1963,6 +1985,16 @@ c
         self.assertIn('mlm_hardest_shower = .false.', f.getvalue().lower())
         with self.assertRaises(Exception):
             run_card.set('mlm_shower_start', 'softest_scale', user=True, raiseerror=True)
+
+    def test_independent_lo_and_nlo_block_registration(self):
+        nlo = bannermod.RunCardNLO()
+        lo = bannermod.RunCardLO()
+        self.assertIsNot(nlo.parameter_in_block, lo.parameter_in_block)
+        self.assertIn('fixed_fac_scale', lo.parameter_in_block)
+        self.assertNotIn('fixed_fac_scale', nlo.parameter_in_block)
+        for card in (lo, nlo):
+            self.assertEqual(set(card.parameter_in_block),
+                             {k for block in card.blocks for k in block.fields})
 
     def test_fixed_fac_scale_block(self):
 

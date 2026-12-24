@@ -3125,6 +3125,9 @@ class RunCard(ConfigFile):
         """set the post_set function for any parameter defined in a run_block"""
 
         if not cls.parameter_in_block and cls.blocks:
+            # One index for each card class, so that the blocks of the LO and
+            # of the NLO card do not depend on which card is read first
+            cls.parameter_in_block = {}
             for block in cls.blocks:
                 for parameter in block.fields:
                     if hasattr(block, 'post_set_%s' % parameter):
