@@ -1389,7 +1389,9 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             'NLO_REAL_STRICT=1; \\',
             '\tdone',
             '',
-            *(['bridge: $(NLO_REAL_BRIDGE)',
+            *(['# The identity header first: a serial make then removes a bridge',
+               '# of another identity before it reads the bridge timestamp.',
+               'bridge: nlo_real_build_identity.h $(NLO_REAL_BRIDGE)',
                '',
                *self._bridge_build_identity_rules(),
                '',
@@ -1415,6 +1417,12 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         # fixed-name bridge and process DSOs currently implement A. The Born
         # libraries are built for NLO_BORN_BACKEND (a CPU backend when the
         # reals run on a GPU), which both makefiles define.
+        # So a new identity removes the fixed-name bridge and every
+        # per-identity stamp before the header is replaced. A newer header
+        # alone is not enough: make 3.81 (/usr/bin/make on macOS) compares
+        # mtimes to the whole second, so a header rewritten in the second the
+        # bridge was linked looked up to date, and the bridge kept loading
+        # the library of the previous identity.
         definitions = [
             '#define MG7_NLO_REAL_FPTYPE "'+fptype+'"',
             '#define MG7_NLO_REAL_LIBTAG "'+libtag+'"',
@@ -1424,7 +1432,9 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         return ['.PHONY: nlo_real_identity_force',
                 'nlo_real_build_identity.h: nlo_real_identity_force',
                 "\t@printf '%s\\n' "+quoted+' > $@.new',
-                '\t@cmp -s $@.new $@ || mv $@.new $@; rm -f $@.new']
+                '\t@if cmp -s $@.new $@; then rm -f $@.new; else \\',
+                '\t  rm -f libnlo_real_bridge.so .nlo_real_*.stamp; '
+                'mv $@.new $@; fi']
 
     def _write_fortran_routing(self, manifest, process_path,
                                born_directories=(), born_prefetch=False):
