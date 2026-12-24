@@ -1482,6 +1482,26 @@ def pythia8_settings(contract, card, run, installation):
             '--with-lhapdf6, or set pdfcode = 0 in the shower card (internal '
             'Pythia8 PDF).' % (pdf_name, installation.path))
 
+    # The parton densities of the matching (fxfx_delta) and of the first
+    # emission (deltar_mode = 3) must be those of the shower
+    internal = pdf_kind == 'internal' or not installation.has_lhapdf6()
+    if contract['deltar_mode'] == 3 and run.get('deltar_evolution', 0) >= 2:
+        if not internal:
+            notes.append('WARNING: the first emission of the events used the internal '
+                         'PDF of Pythia8 (deltar_evolution = %s), but the shower uses '
+                         '%s. Set pdfcode = 0 in the shower card to use the same PDF.'
+                         % (run['deltar_evolution'], pdf_name))
+    elif internal and (contract['deltar_mode'] == 3 or contract['fxfx_delta']):
+        message = ('the events need the PDF of the hard process in the shower, which '
+                   'would use the internal PDF of Pythia8. ')
+        if run.get('pdf_fallback'):
+            raise ShowerInterfaceError(
+                'With pdfcode = 1, ' + message + 'Install LHAPDF for MG7 and '
+                'configure Pythia8 with --with-lhapdf6. Or set pdfcode = 0 in the '
+                'shower card to accept the difference.')
+        notes.append('WARNING: ' + message + 'Set pdfcode = 1 in the shower card to '
+                     'use the same PDF.')
+
     # --- user options ----------------------------------------------------
     from_card = []
     if card['space_shower_me_corrections']:

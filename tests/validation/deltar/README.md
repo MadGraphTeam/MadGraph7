@@ -18,7 +18,6 @@ The release history is imported directly from GitLab.
 ```sh
 git clone -b mcatnlo_deltar https://github.com/ValentinHirschi/pythia8.git
 cd pythia8
-git checkout e277118794c67c3542ac2fb8ac55e21d8e3f633e
 ./configure
 make -j8
 export PYTHIA8="$PWD"

@@ -1,223 +1,208 @@
-MC@NLO matching options
-=======================
+MC@NLO-ρ and other matching options
+===================================
 
-The following options apply to NLO process directories. They use the
-NLO run and shower cards in ``Cards/``. Leave them at their defaults to
-reproduce the original matching choice.
-
-Weak jets in FxFx
------------------
-
-For all FxFx runs (``ickkw = 3``), the generator applies the physical
-``ptj`` requirement to the clustering history. A weak jet may be exempt,
-so assigning a minimum transverse momentum of ``ptj`` to each light
-parton when computing the minimum partonic energy can remove allowed
-events. The joint calculation already included this region.
-
-Generate **fresh grids, unweighting envelopes and hard events** for
-all FxFx multiplicities. Real and Born states use the partonic
-centre-of-mass frame to choose histories in hadronic collisions.
-At a vertex with a coloured parent and one coloured daughter,
-the Sudakov scale uses the momenta of those two coloured legs in
-the selected diagram, independently of their order in the event.
-After recoil, the last two nominally massless jets can balance
-in the transverse plane. In that case the beam ranking resolves
-the tie by beam direction and then by the scalar sum of the
-original transverse momenta. This prevents a vanishingly small
-recombination mass from selecting a different history. The selected
-distance retains the actual transverse mass. This rule can also
-change histories at finite virtuality.
-
-Changing shower settings cannot correct an earlier integration.
-Conventional grids require ``IDE 21`` version 5 and joint
-``fxfx_delta = True`` grids require ``IDE 19`` version 7.
-
-Use ``deltar_fxfx_match_weak`` in ``Cards/shower_card.dat`` to choose the
-jet matching of FxFx runs (``ickkw = 3``) with PYTHIA 8.318 or later. It
-works for ordinary MC@NLO events and for events generated with
-``fxfx_delta = True``. Unmerged events and other showers do not support it.
-
-In some clustering histories a light parton belongs to a weak branch
-of the hard process. The LHE file labels this parton separately. The
-default (``F``) excludes such partons from the QCD matching subset.
-They can still contribute to physical jets. With the following setting
-the veto treats them as ordinary light partons instead.
-
-.. code-block:: text
-
-   deltar_fxfx_match_weak = T
-
-For ordinary FxFx events the setting also clusters the light partons
-radiated by top quarks with the other light partons. PYTHIA would use
-another measure for them. Events generated with ``fxfx_delta = True``
-always follow this rule, so that the setting gives all methods the same
-jet matching. Without top quarks it makes no difference.
-
-All merged samples of the paper (W⁺ + 0, 1, 2 jets and tt̄ + 0, 1 jet)
-were showered with this setting, for MC@NLO, MC@NLO-Δ and MC@NLO-ρ. To
-repeat them, set it to ``T`` in the shower card of every multiplicity and
-method.
-
-Re-shower the same hard events with this choice at **every** Born
-multiplicity. For example, in a merged W + 0, 1, 2 jets sample change
-all three shower cards together. Use the same merging scale in each
-sample. The variation changes which events pass the veto, so recompute
-the accepted cross sections as well as the shapes.
-
-The setting changes the veto only. The weak labels in the event file, the
-weights of the events, the clustering in the hard calculation and the
-starting scales of the shower stay the same.
-
-Sum over shower histories
--------------------------
-
-A real event can come from several shower histories. The parameter
-``MCExplicitKLSum`` in ``Cards/FKS_params.dat`` sums the matching terms
-over these histories. It is off by default. Keep it off for all
-processes, with and without the second jet cut described below.
-
-With ``deltar_mode = 3`` the sum serves as a check of unmerged samples.
-Each history keeps its own first emission. Only the complete hard
-remainder is summed over the histories and shared among the FKS
-labels. Events without a first emission and the total rate do not
-change. Two parameters apply only when the sum is on.
+NLO events for PYTHIA 8 can be generated with three matching methods.
 
 .. list-table::
    :header-rows: 1
-   :widths: 28 72
+   :widths: 24 40 36
 
-   * - Parameter
-     - Meaning
-   * - ``hard_law_survival``
-     - Reference survival: 0 zero (default), 1 one, 2 analytic. It
-       changes the statistical fluctuations, not the prediction.
-   * - ``hard_law_start``
-     - Continuation of the shared term: 0 native share of the label
-       (default), 1 hard start, 2 first-emission start.
+   * - Method
+     - Run card
+     - First emission
+   * - MC@NLO
+     - ``False = mcatnlo_delta``
+     - from the shower
+   * - MC@NLO-Δ (`arXiv:2002.12716 <https://arxiv.org/abs/2002.12716>`_)
+     - ``True = mcatnlo_delta``
+     - from the shower, below one scale for each dipole
+   * - MC@NLO-ρ (S. Frixione and V. Hirschi, in preparation)
+     - ``True = mcatnlo_delta``, ``3 = deltar_mode``
+     - generated together with the hard process
 
-An earlier version used the sum in the first emission itself. It moved
-rate between different Born configurations and distorted the distance
-between the jet and the top quark in :math:`t\bar tj` production. That
-law can no longer be selected. A card with ``hard_law = 0`` and the sum
-switched on is refused, and so are grids and events made with it.
-Regenerate grids after changing any of these parameters.
+In MC@NLO-ρ the shower continues below the scale of the first emission.
+The method reduces the number of events with a negative weight. The total
+rate and the NLO accuracy are those of MC@NLO.
 
-A second jet cut on hard event records
----------------------------------------
+This page describes the settings of MC@NLO-ρ, the merging of the three
+methods, and some options for all of them. The settings belong to the
+cards in ``Cards/`` of an NLO process directory: ``run_card.dat``,
+``FKS_params.dat`` and ``shower_card.dat``. All of them are off by
+default. The comments in the cards explain every single value.
 
-In an unmerged MC@NLO-Δr run with ``deltar_mode = 3`` and at least one
-light Born jet, you can apply a second jet cut after combining the
-weights for each hard event, before unweighting and showering. For
-example, the following NLO run-card settings use an internal threshold
-of 20 GeV and retain the records that pass 30 GeV.
+Running MC@NLO-ρ
+----------------
+
+MC@NLO-ρ reads the coupling, the parton densities and the thresholds of
+the first emission from the shower. This needs `PYTHIA 8.318 with the
+hooks for MC@NLO-ρ
+<https://github.com/ValentinHirschi/pythia8/tree/mcatnlo_deltar>`_.
+
+.. code-block:: bash
+
+   git clone -b mcatnlo_deltar https://github.com/ValentinHirschi/pythia8
+   cd pythia8 && ./configure && make
+
+Then set ``pythia8_path`` to this directory at the MadGraph7 prompt, and
+keep it with ``save options pythia8_path``. The generation and the shower
+both use it. The environment variable ``DELTAR_PYTHIA8`` selects another
+installation for the generation. Add ``--with-lhapdf6=DIR`` to
+``./configure`` if the shower must use the parton densities of the hard
+process (see below), and the usual options for HepMC output.
+
+Generate and output the process as usual, for example
 
 .. code-block:: text
 
-   20.0 = ptj
-   30.0 = deltar_outer_ptj
+   import model loop_sm-no_b_mass
+   define p = g u d s c b u~ d~ s~ c~ b~
+   define j = p
+   generate p p > t t~ [QCD]
+   output
+
+Then change the following lines of the cards. ``deltar_mode = 3`` alone is
+not enough, because the defaults of the other settings are not the
+recommended values.
+
+.. code-block:: text
+   :caption: Cards/run_card.dat
+
+   nn23nlo = pdlabel
+   PYTHIA8 = parton_shower
+   True    = mcatnlo_delta
+   3       = deltar_mode
+   4,4,2   = folding
+   2       = deltar_kernel
+   2.0     = deltar_pt0
+   False   = deltar_dipoles
+   2       = deltar_ordering
+   True    = deltar_isr_cover
+   True    = deltar_isr_restore
+   2       = deltar_isr_shape
+   True    = deltar_hf_guard
+   3       = deltar_evolution
+   True    = deltar_lattice
+   True    = deltar_label_average
+   3       = deltar_isr_control
+   False   = reweight_scale
+   False   = reweight_pdf
+   False   = store_rwgt_info
+   none    = systematics_program
+
+.. code-block:: text
+   :caption: Cards/FKS_params.dat
+
+   #MCVirtualInS
+   .true.
+   #MCSumVirtualHelicities
+   .true.
+   #MCOrdinaryEnvelopeFactor
+   2.0d0
+
+.. code-block:: text
+   :caption: Cards/shower_card.dat
+
+   pdfcode = 0
+
+Edit ``FKS_params.dat`` in a text editor, since ``set`` does not change it.
+For processes with light jets at the Born level, and only for them, set
+also the two jet cuts of the next section.
+
+The method works for QCD corrections, two proton beams and PYTHIA 8. Only
+the central weight is available: no scale and PDF variations and no
+biased events. A card that does not fulfil a condition is refused, and the
+message names the setting to change.
+
+Parton densities
+----------------
+
+The hard process, the first emission and the shower can use different
+parton densities. Two combinations are consistent:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 20 14 26
+
+   * - First emission and shower
+     - ``deltar_evolution``
+     - ``pdfcode``
+     - LHAPDF
+   * - the internal set of PYTHIA (NNPDF2.3 LO)
+     - 3
+     - 0
+     - not needed
+   * - the set of the hard process
+     - 1
+     - 1 (default)
+     - needed by MadGraph7 and PYTHIA
+
+``pdfcode`` is a setting of the shower card. ``deltar_evolution = 1`` takes
+only the coupling from PYTHIA. For the second line install LHAPDF, set
+``lhapdf`` in MadGraph7 and configure PYTHIA with ``--with-lhapdf6``. This
+is also necessary for a built-in set of MadGraph7 like ``nn23nlo``.
+Other combinations give a warning or an error before the shower.
+
+The rate of the first emission follows the evolution of the parton
+densities in the shower, but its normalisation contains the densities of
+the hard process. With ``deltar_shower_pdf = 2`` it uses the ratio of the
+shower densities at the scale of the emission instead, exactly as the
+shower does. With ``1`` this applies only to the parton that emits. The
+total rate and the NLO accuracy are the same. If the hard process and the
+shower use different densities, spectra at low transverse momentum change
+by the ratio of the two sets, as in MC@NLO. The setting needs
+``deltar_evolution`` 2 or 3 and no merging.
+
+Processes with jets
+-------------------
+
+For *m* > 0 light partons at the Born level, MC@NLO-ρ uses two jet cuts.
+The usual cut ``ptj`` regulates the integration. The second cut,
+``deltar_outer_ptj``, acts on the final events, after the weights of an
+event are combined and before the unweighting. An event passes if it has at
+least *m* jets above the cut, where the real emission counts as a parton.
+Both cuts use the same jet algorithm, radius and rapidity range.
+
+.. code-block:: text
+
+    5.0 = ptj
+   10.0 = deltar_outer_ptj
       4 = deltar_outer_sample
 
-Mode 3 with ``deltar_outer_sample = 4`` is called Δρ. It is the
-recommended DeltaR method for processes with Born jets. Without them
-use mode 3 without the second cut.
+These values are suitable for jets above 20 GeV in the analysis. For
+dijets above 75 GeV use 40 GeV and 50 GeV. The cuts must be well
+below the threshold of the analysis, because the shower moves events
+across the cut. Check other choices by varying both cuts. Without light
+partons at the Born level, for example for W⁺ or top-pair production, do
+not use the two ``deltar_outer`` settings. They stay at zero.
 
-The defaults of the other ``deltar_`` parameters are not the settings of
-the validated Δρ samples. For jets above 20 GeV these used the values
-below in ``Cards/run_card.dat``, for all processes.
-
-.. code-block:: text
-
-   pythia8 = parton_shower
-   True = mcatnlo_delta
-   4, 4, 2 = folding
-   5.0 = ptj
-   3 = deltar_mode
-   2 = deltar_kernel
-   2.0 = deltar_pt0
-   False = deltar_dipoles
-   2 = deltar_ordering
-   True = deltar_isr_cover
-   True = deltar_isr_restore
-   True = deltar_hf_guard
-   3 = deltar_evolution
-   2 = deltar_isr_shape
-   True = deltar_lattice
-   True = deltar_label_average
-   3 = deltar_isr_control
-   10.0 = deltar_outer_ptj
-   4 = deltar_outer_sample
-
-They also set ``MCVirtualInS`` and ``MCSumVirtualHelicities`` to
-``.true.`` and ``MCOrdinaryEnvelopeFactor`` to ``2.0d0`` in
-``Cards/FKS_params.dat``.
-
-With ``deltar_evolution`` above zero the integration reads the cutoffs,
-couplings and beam PDFs of the shower. This needs the
-`PYTHIA 8 version with the DeltaR hooks
-<https://github.com/ValentinHirschi/pythia8/tree/mcatnlo_deltar>`_.
-Set the environment variable ``DELTAR_PYTHIA8`` to its directory before
-the process is compiled, and use the same installation for the shower.
-
-The matched first emission then follows the coupling and the PDF evolution
-of the shower, but its normalisation contains the parton densities of the
-hard process. ``deltar_shower_pdf = 2`` uses the density ratio of the
-shower at the emission scale instead, exactly as in the shower. ``1`` does
-so on the emitting leg only, ``0`` (default) not at all. NLO accuracy and
-the total rate are the same. If the PDF sets of hard process and shower
-differ, spectra at low transverse momentum change by the ratio of the two
-sets, as in MC@NLO. The setting needs ``deltar_evolution`` 2 or 3 and an
-unmerged sample.
-
-The usual ``ptj`` cut still regulates the integration. The outer cut
-uses the same light flavours, jet algorithm, radius and rapidity
-acceptance. For a process with *m* light Born partons it requires
-at least *m* jets, also on real records with one additional parton.
-The measurement precedes any reassignment of shower masses. A jet
-reconstructed from the final file can move across this cut.
-
-Set both outer parameters to zero to disable the feature. A positive
-``deltar_outer_ptj`` must be at least as large as a positive ``ptj``.
-Choose one of the following values for ``deltar_outer_sample``.
+``deltar_outer_sample`` selects the events to generate.
 
 .. list-table::
    :header-rows: 1
    :widths: 16 84
 
    * - Value
-     - Records retained
+     - Events
    * - 0
-     - All. When the outer threshold is positive, annotate the real
-       records without restricting the generated sample.
+     - all, without a second cut on them
    * - 1
-     - Real records passing the outer cut.
+     - with a real emission, above the cut
    * - 2
-     - Real records failing the outer cut.
+     - with a real emission, below the cut
    * - 3
-     - All Born records without a resolved first emission.
+     - without a real emission
    * - 4
-     - Real and Born records passing the same outer cut.
+     - all events above the cut
    * - 5
-     - Real and Born records failing that cut.
+     - all events below the cut
 
-Use a strictly higher outer threshold for samples 2 and 5. Integrate
-each selected sample separately to obtain its own cross section and
-unweighting grid. For the inclusive prediction at the internal cut,
-add the independently normalised distributions of samples 4 and 5,
-or those of 1, 2 and 3. The two decompositions overlap. Do not add
-one to the other.
+The sum of the samples 4 and 5 is the complete result for the cut ``ptj``,
+and so is the sum of 1, 2 and 3. Integrate each sample separately. The
+samples 2 and 5 need ``deltar_outer_ptj`` larger than ``ptj``. Sample 5
+shows how many events below the cut pass the analysis after the shower.
 
-A selected sample on its own defines a different prediction. In
-particular, an event failing the hard cut can pass a jet analysis
-after showering. Check this migration with the complementary sample
-or a fully inclusive control and vary the internal threshold before
-drawing conclusions from a smaller negative-weight fraction.
-
-Specifying the two gaps (Δρ)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-For unmerged mode 3 with sample 4 or 5, you can derive both cuts from
-a declared reference threshold and two independent positive gaps.
-Replace the corresponding lines in the NLO run card, for example
+Instead of the two cuts you can give the threshold of the analysis and two
+distances. In this example the cuts are again 10 GeV and 5 GeV.
 
 .. code-block:: text
 
@@ -228,129 +213,211 @@ Replace the corresponding lines in the NLO run card, for example
    10.0 = deltar_outer_buffer
     5.0 = deltar_inner_buffer
 
-All three inputs are in GeV. Subtract ``deltar_outer_buffer`` from
-``deltar_reference_ptj`` to obtain ``deltar_outer_ptj`` (10 GeV).
-Subtract ``deltar_inner_buffer`` from that hard-record cut to obtain
-``ptj`` (5 GeV). The example illustrates the arithmetic. Validate
-both gaps independently for the intended observables. The reference
-does not impose a fiducial cut or inspect the analysis.
+The cut on the events is ``deltar_reference_ptj`` minus
+``deltar_outer_buffer``, and ``ptj`` is this cut minus
+``deltar_inner_buffer``. The run writes the two resulting cuts to the card.
+To change the distances later, set both cuts to ``auto`` again. The three
+values are zero by default, which means that they are not used.
 
-All three inputs default to zero, leaving the ordinary absolute
-settings in force. To enable the calculation, supply all three as
-finite positive numbers and require a strictly positive internal
-cut. Omit each absolute entry or use ``auto``. Numeric entries,
-including those in an exported card, must agree with the result.
-The launch writes both resolved thresholds to the card and banner.
-To change the gaps on a saved card, reset both cuts to ``auto``.
-To return to absolute inputs, zero the three inputs and specify both
-cuts numerically. To disable the partition, also set the outer cut
-and sample to zero.
+FxFx merging
+------------
 
-The compiled card and restart checks use the effective absolute cuts.
-An equivalent absolute card gives the same measurement and grid
-identity. Reintegrate when either cut or the selected sample changes.
-Launch with compilation enabled when using the gaps. The option is
-unavailable for FxFx and fixed-order calculations. For ordinary
-generation use the existing ``ptj`` directly.
+FxFx merging (``ickkw = 3``) is available with all three methods. For
+MC@NLO-Δ and MC@NLO-ρ add this line to ``run_card.dat``:
 
-Outer measurement in the joint FxFx study
------------------------------------------
+.. code-block:: text
 
-Joint FxFx runs support direct W⁺ production with zero to two jets and
-stable top pairs with zero or one jet, both with five light flavours.
-Set the maximum multiplicity in the shower card to two or one. The
-shower clusters light partons radiated by the top quarks together with
-the light jets, as the matrix elements do. Ordinary FxFx runs with top
-pairs keep PYTHIA's separate treatment of this radiation.
+   True = fxfx_delta
 
-With ``ickkw = 3``, ``fxfx_delta = True`` and ``deltar_mode = 3`` the
-NLO run card accepts the absolute ``ptj`` and ``deltar_outer_ptj`` in
-GeV. ``MCExplicitKLSum`` must be off in all joint FxFx runs, which is
-the default. Use sample 0 for inclusive generation with optional
-annotations, 4 to keep passes or 5 to keep failures. Set the three unmerged gap inputs to zero.
-The choice of outer cut must be checked against the shower veto for
-every merging scale and hard multiplicity.
+It supports the production of a W⁺ boson with 0, 1 and 2 jets and of
+stable top pairs with 0 and 1 jet, with five light flavours. It is
+available for the settings of the example above with
+``deltar_evolution = 1`` or ``3`` (MC@NLO-ρ) or with
+``2,2,1 = folding`` and ``0 = deltar_mode`` (MC@NLO-Δ), for beams of
+6500 GeV, ``pdlabel = nn23nlo``, and the default scales. ``ptj`` must not
+be larger than 10 GeV and must be below the merging scale. For MC@NLO-ρ
+with jets use ``5.0 = ptj``, ``10.0 = deltar_outer_ptj`` and
+``4 = deltar_outer_sample``. Here the second cut acts on the clustering
+scales of FxFx.
 
-Each real or projected hard history uses the retained clustering
-scales and the exclusive jet resolution of its original FxFx cut,
-with the same weak-leg mask. The outer test raises the threshold on
-those quantities. It does not impose a new inclusive jet selection
-or change the merging scale. The shower still applies its matching
-veto. A real state that fails the outer test contributes to sample 5
-with its own history. Its weight is never reassigned to a passing
-Born state. Add independently normalised complementary samples when
-checking the inclusive result. Verify both pre-veto and post-veto
-rates and distributions. Reuse an unchanged zero-jet sample only
-after verifying identical support, and retain its statistical
-correlation between the predictions.
+In the shower card, set ``Qcut`` to the merging scale and ``njmax`` to the
+largest number of jets (2 for W⁺, 1 for top pairs). Keep ``pdfcode = 1``,
+which needs LHAPDF in MadGraph7 and PYTHIA (see above). Generate every
+multiplicity in its own process directory. Shower them all with the same
+values, and add the results.
 
-True weights for events above the bound
----------------------------------------
+Partons from weak clusterings
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The event generation of an NLO or LO run with parton shower accepts a
-point with probability *f/b*, where *f* is the size of its weight and
-*b* the bound of its phase-space cell from the integration. In a few
-cells the bound is too small. Such an event is accepted, but the part
-of its weight above the bound is lost when all events get the same
-size of weight. With the following line in ``Cards/run_card.dat`` these
-events keep their true weight.
+In some clustering histories a light parton is part of a weak splitting,
+for example a quark next to the W boson. The event file marks this parton.
+By default PYTHIA leaves such partons out of the matching of partons and
+jets. The following line in ``shower_card.dat`` treats them like all other
+light partons.
+
+.. code-block:: text
+
+   deltar_fxfx_match_weak = T
+
+The setting is available for ordinary MC@NLO, MC@NLO-Δ and MC@NLO-ρ
+events, with FxFx merging and PYTHIA 8.318 or later. For ordinary MC@NLO
+events it also clusters the light partons that top quarks radiate with the
+other light partons. PYTHIA would use another measure for them. Events
+generated with ``fxfx_delta`` always follow this rule. With the setting,
+the jet matching is therefore the same for all methods.
+
+All merged samples of the paper (W⁺ with 0, 1 and 2 jets, top pairs with 0
+and 1 jet) were showered with this setting, for all three methods. To
+repeat them, use it for every multiplicity and method.
+
+The setting changes which events pass the matching. It does not change the
+events, their weights or the starting scales of the shower. The hard events
+can be showered again with the other choice, always for all multiplicities
+together.
+
+Settings of the paper
+---------------------
+
+The samples of the paper (S. Frixione and V. Hirschi, in preparation) use
+the settings above, for proton beams at 13 TeV. MC@NLO-Δ and MC@NLO use the
+same process definitions, parton densities and ``pdfcode``.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 28 72
+
+   * - Processes
+     - Model and parton densities
+   * - Higgs production in gluon fusion
+     - the public UFO model ``HC_NLO_X0_UFO-heft`` with the same ``p`` and
+       ``j`` and ``nn23nlo``
+   * - bb̄, bb̄Z, W⁺W⁻, W⁺W⁻Z, W⁺W⁻j
+     - ``import model loop_sm``, ``p`` and ``j`` without b quarks,
+       ``4 = maxjetflavor``, ``lhapdf = pdlabel``, ``334700 = lhaid``
+   * - all others
+     - ``import model loop_sm-no_b_mass``, five flavours in ``p`` and ``j``
+       as above, ``nn23nlo = pdlabel``
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 12 18 14 12 10
+
+   * - Samples
+     - ``ptj``
+     - ``deltar_outer_ptj``
+     - ``deltar_outer_sample``
+     - ``deltar_evolution``
+     - ``pdfcode``
+   * - no light parton at the Born level
+     - not used
+     - 0
+     - 0
+     - 3
+     - 0
+   * - light partons, jets above 20 GeV
+     - 5
+     - 10
+     - 4
+     - 3
+     - 0
+   * - the same, jets above 75 GeV
+     - 25
+     - 40
+     - 4
+     - 1
+     - 1
+   * - dijets
+     - 40
+     - 50
+     - 4
+     - 1
+     - 1
+   * - FxFx merging, no jet
+     - 10
+     - 0
+     - 0
+     - 1
+     - 1
+   * - FxFx merging, with jets
+     - 5
+     - 10
+     - 4
+     - 1
+     - 1
+
+The merged samples of MC@NLO-Δ and MC@NLO use ``10.0 = ptj`` for every
+multiplicity. The columns ``deltar_`` apply to MC@NLO-ρ only.
+
+Sum over shower histories
+-------------------------
+
+A real emission can come from several shower histories. The parameter
+``MCExplicitKLSum`` in ``FKS_params.dat`` sums the MC@NLO subtraction terms
+over these histories for each event. It is off by default. Keep it off
+for all processes.
+
+With MC@NLO-ρ the sum is a check of the method, without merging. Only the
+hard remainder is summed over the histories and shared among the FKS
+sectors. The first emission of each history, the events without an emission
+and the total rate do not change. Two more parameters control this sum:
+
+* ``hard_law_survival`` is the reference for the survival probability: 0 for
+  zero, 1 for one, 2 for an analytic estimate. It changes the statistical
+  fluctuations and not the mean.
+* ``hard_law_start`` is the starting scale of the shower for these events:
+  0 for that of the FKS sector, 1 for the hard scale, 2 for the scale of the
+  first emission.
+
+Repeat the integration after a change of these parameters.
+
+True weights for events above the maximum weight
+------------------------------------------------
+
+The generator accepts a point with the probability *f/b*, where *f* is the
+size of its weight and *b* the maximum weight that the integration found
+for this region. For a few points *f* is larger than *b*. All events get the
+same size of weight, so that the part above the maximum is lost. With the
+following line in ``run_card.dat`` these events keep their true weight. It
+works for NLO and LO runs with a parton shower and for all methods.
 
 .. code-block:: text
 
    True = keep_overweight
 
-The default is ``False``. The setting acts on the generation and on the
-collection of the events. The grids and the executables do not depend on
-it: ``launch --only_generation`` accepts finished grids after a change
-of the setting. This holds for grids from an executable that knows the
-setting. Older grids need a new integration, with a new output of the
-process.
+* The events are the same with and without the setting. Only their weights
+  differ.
+* Each event gets the factor *c* = max(1, *f/b*), divided by the mean of *c*
+  over all events of its integration channel. Virtual events that are
+  generated separately have their own mean. The number of events and the
+  sum of \|weight\| of each channel stay the same, and all other events of a
+  channel become a little lighter. For ``event_norm = bias``, the sum of the
+  factors stays the same instead.
+* The sum of the event weights agrees with the integrated cross section
+  within the statistical errors, also with many events above the maximum.
+  The cross section in the summary comes from the integration and does not
+  change.
+* Scale and PDF weights follow the weight of their event.
+* The summary of the run gives the number of events above the maximum, the
+  part of the sum of \|weight\| that is restored, and the largest factor.
+* The mean comes from the events themselves. In a channel with *n* events, a
+  part of about *c/n* of the excess is still missing. An average over many
+  small runs does not remove it, more events in one run do.
 
-* The random numbers and the events are the same with and without the
-  setting. Only the weights differ.
-* Each event has the factor *c* = max(1, *f/b*), divided by the mean of
-  *c* over all events of its integration channel. The separate virtual
-  contribution has its own bound and its own mean. The number of events
-  and the sum of \|weight\| of each channel therefore stay the same. All
-  other events of a channel with such an event become a little lighter.
-  With ``event_norm = bias`` the weights already differ. Then the sum of
-  the factors is kept, but not the sum of \|weight\|.
-* The mean comes from the events themselves. In a channel with only a few
-  events it follows a large factor, and less of the weight above the
-  bound is restored. An event that is alone in its channel has the factor
-  one. The lost part of the excess is about *c/n* for *n* events in the
-  channel. It is the same in every run, so an average over many small
-  runs does not remove it. Generate more events in one run instead, or
-  use one common mean of *c* for all runs from the same grids.
-* The signed event weights then add up to the integrated cross section
-  within the statistical errors, also when many events lie above the
-  bound. The cross section in the summary comes from the integration
-  and does not change.
-* Scale and PDF weights in the event file follow the weight of their
-  event.
-* The summary of the run gives the number of events above the bound,
-  the part of the sum of \|weight\| that is restored, and the largest
-  factor.
+A few events with a large factor increase the statistical fluctuations. A
+larger ``MCOrdinaryEnvelopeFactor`` in ``FKS_params.dat`` (or
+``MCVirtualEnvelopeFactor`` for separate virtual events) makes them rare,
+at the price of a longer generation. The two settings can be combined.
 
-Few events with a large factor increase the statistical fluctuations.
-Raise ``MCOrdinaryEnvelopeFactor`` (or ``MCVirtualEnvelopeFactor`` for
-the separate virtual contribution) in ``Cards/FKS_params.dat`` to get
-fewer of them, at the price of a longer generation. The two settings
-can be combined.
+The setting acts on the generation and the collection of the events. It
+does not change the integration, so ``launch --only_generation`` can use
+finished grids. Generate all events of a run again after a change: a
+mixture is refused. Fixed-order runs ignore the setting.
 
-The events no longer have the same \|weight\|. The file therefore uses
-the weighting strategy ``-4`` of the Les Houches format (``IDWTUP``) for
-every ``event_norm``, with ``-1`` as the maximum weight (``XMAXUP``), as for
-``event_norm = bias``. Every analysis must use the weight of each event.
-The interfaces to PYTHIA 6 and 8, HERWIG 6 and Herwig 7, MadSpin and the
-reweighting tools do so. For HERWIG 6 and Herwig 7 this was checked by
-reading the code only. An analysis that only counts events, or that uses
-only the sign of the weight, does not. This includes the numbers of
-negative events of the scripts in ``tests/validation/deltar``. With ``event_norm = sum`` or
-``unity`` the mean weight is not the cross section, although ``-4`` says
-so, and the run gives a warning. Use ``average`` (the default) if a
-program takes the cross section from the mean weight.
-
-The files of a run must agree with the card. After a change of the
-setting generate the events again. A mixture is refused. Fixed-order
-runs ignore the setting.
+The events have different weights, which every analysis must use. The file
+has the weighting strategy ``-4`` of the Les Houches format (``IDWTUP``), as
+for ``event_norm = bias``. The interfaces to PYTHIA, HERWIG and Herwig,
+MadSpin and the reweighting tools read the weights. With
+``event_norm = sum`` or ``unity`` the mean weight is not the cross
+section, contrary to the meaning of ``-4``, and the run gives a warning. Use
+``average`` (the default) if a program takes the cross section from the mean
+weight.

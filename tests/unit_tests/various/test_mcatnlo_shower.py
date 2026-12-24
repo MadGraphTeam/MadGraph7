@@ -572,6 +572,28 @@ class TestPythia8Settings(unittest.TestCase):
         self.assertIsNone(s.get('PDF:extrapolate'))
         self.assertTrue(any('internal PDF' in n for n in s.notes))
 
+    def test_pdf_of_the_first_emission(self):
+        """The shower uses the PDF of the first emission: the internal one of
+        Pythia8 for deltar_evolution = 2 and 3, that of the hard process else."""
+        def warnings(evolution, pdf, fallback=False, lhapdf6=True, **contract):
+            self.run.update(pdf=pdf, pdf_fallback=fallback, deltar_evolution=evolution)
+            notes = self.settings(self.continuation(2, **contract),
+                                  FakePythia8(lhapdf6=lhapdf6)).notes
+            return [n for n in notes if n.startswith('WARNING:') and 'internal PDF' in n]
+        hard, internal = ('lhapdf6', 'NNPDF31_nlo_as_0118', False), ('internal', None, False)
+        for evolution, pdf in ((3, internal), (2, internal), (1, hard), (0, hard)):
+            self.assertEqual(warnings(evolution, pdf, deltar_mode=3), [])
+        self.assertIn('Set pdfcode = 0', warnings(3, hard, deltar_mode=3)[0])
+        self.assertIn('Set pdfcode = 1', warnings(1, internal, deltar_mode=3)[0])
+        # pdfcode = 1 without LHAPDF in MG7 or in Pythia8
+        self.assertEqual(warnings(3, internal, True, deltar_mode=3), [])
+        self.assertEqual(warnings(3, hard, True, False, deltar_mode=3), [])
+        for pdf, lhapdf6 in ((internal, True), (hard, False)):
+            with self.assertRaisesRegex(mcatnlo_shower.ShowerInterfaceError, 'Install LHAPDF'):
+                warnings(1, pdf, True, lhapdf6, deltar_mode=3)
+        # MC@NLO-Delta without merging does not depend on it
+        self.assertEqual(warnings(0, internal, True), [])
+
     def test_qed_shower_off_switches_off_all_photon_radiation(self):
         s = self.settings(qed_shower='F')
         for key in ('TimeShower:QEDshowerByQ', 'TimeShower:QEDshowerByL',

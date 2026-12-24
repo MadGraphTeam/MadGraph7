@@ -19,8 +19,13 @@ import itertools
 import math
 import os
 import re
+import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
+import madgraph.interface.amcatnlo_run_interface as run_interface
 import madgraph.various.banner as bannermod
 from madgraph import MG5DIR, InvalidCmd
 
@@ -2451,3 +2456,37 @@ class TestDeltarInterfaceHook(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def make_card(mode=3, **changes):
+    card = bannermod.RunCardNLO()
+    card.update(mcatnlo_delta=True, parton_shower='PYTHIA8', deltar_mode=mode)
+    card.update(changes)
+    return card
+
+
+class TestPythia8OfTheFirstEmission(unittest.TestCase):
+    def test_pythia8_for_the_first_emission(self):
+        """DELTAR_PYTHIA8 is by default the installation of the shower."""
+        def variable(old=None, path=None, nocompile=False, **changes):
+            card = make_card(**changes)
+            cmd = SimpleNamespace(run_card=card, options={'pythia8_path': path})
+            with mock.patch.dict(os.environ):
+                os.environ.pop('DELTAR_PYTHIA8', None)
+                if old:
+                    os.environ['DELTAR_PYTHIA8'] = old
+                run_interface.aMCatNLOCmd.set_deltar_pythia8(cmd, {'nocompile': nocompile})
+                return os.environ.get('DELTAR_PYTHIA8')
+        with tempfile.TemporaryDirectory() as path:
+            plugins = Path(path, 'include', 'Pythia8Plugins')
+            plugins.mkdir(parents=True)
+            for changes in (dict(mode=1), dict(mode=2), dict(mode=3, deltar_evolution=3)):
+                with self.assertRaisesRegex(run_interface.aMCatNLOError, 'pythia8_path'):
+                    variable(path=path, **changes)
+                self.assertIsNone(variable(path=path, nocompile=True, **changes))
+                self.assertEqual(variable('other', path, **changes), 'other')
+            (plugins / 'DeltaREvolution.h').touch()
+            for changes in (dict(mode=1), dict(mode=2), dict(mode=3, deltar_evolution=1)):
+                self.assertEqual(variable(path=path, **changes), path)
+            for changes in (dict(mode=0), dict(mode=3)):
+                self.assertIsNone(variable(path=path, **changes))

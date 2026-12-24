@@ -2156,6 +2156,25 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
         except banner_mod.InvalidRunCard as error:
             raise self.InvalidCmd(str(error))
 
+    def set_deltar_pythia8(self, options):
+        """The first emission of MC@NLO-rho (deltar_mode = 3) reads its inputs
+        from Pythia8 if deltar_evolution > 0, and deltar_mode = 1 and 2 use
+        Pythia8 for trial emissions. The makefile takes the installation from
+        the variable DELTAR_PYTHIA8. The default is pythia8_path."""
+        mode = self.run_card.get('deltar_mode', 0)
+        if not mode or (mode == 3 and not self.run_card['deltar_evolution']) or \
+                os.environ.get('DELTAR_PYTHIA8') or options.get('nocompile'):
+            return
+        path = self.options['pythia8_path']
+        if not path or not os.path.exists(pjoin(path, 'include', 'Pythia8Plugins',
+                                                'DeltaREvolution.h')):
+            raise aMCatNLOError(
+                'deltar_mode = %s with these settings needs the Pythia8 version '
+                'https://github.com/ValentinHirschi/pythia8/tree/mcatnlo_deltar. '
+                'Set pythia8_path or the environment variable DELTAR_PYTHIA8 to '
+                'its directory.' % mode)
+        os.environ['DELTAR_PYTHIA8'] = os.path.abspath(path)
+
     def prepare_deltar_buffers(self, options):
         """Store both effective cuts before the Fortran LHE writer
         copies Cards/run_card.dat verbatim. Leave unrelated lines alone."""
@@ -5385,6 +5404,8 @@ RESTART = %(mint_mode)s
                'mc_masses': mc_masses, 'masses': masses, 'widths': widths,
                'pdf': self.get_shower_pdf(evt_file),
                'pdf_fallback': abs(int(card['pdfcode'])) == 1,
+               'deltar_evolution': int(self.banner.get_detail(
+                   'run_card', 'deltar_evolution', default=0) or 0),
                'seed': card['rnd_seed'] or derive_shower_seed(0)}
         settings = mcatnlo_shower.pythia8_settings(contract, card, run, installation)
         for note in settings.notes:
@@ -6112,6 +6133,7 @@ RESTART = %(mint_mode)s
         self.get_characteristics(pjoin(self.me_dir,
                                       'SubProcesses', 'proc_characteristics'))
         self.check_shower_compatibility(mode, options)
+        self.set_deltar_pythia8(options)
         # the run directory may already exist (e.g. created by
         # setup_citation_tracking for Events/<run>/citations)
         if not os.path.exists(pjoin(self.me_dir, 'Events', self.run_name)):
