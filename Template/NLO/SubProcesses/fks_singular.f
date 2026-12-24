@@ -2438,8 +2438,9 @@ C Secondly, the more advanced filter
       endif
 
       
-c Report invalid weights to the NLOPS driver, which rejects all folds
-c after restoring the native state. A partial subtraction is not valid.
+c Report invalid weights to the driver, which rejects the complete point
+c (NLOPS: all folds, after restoring the native state). A partial
+c subtraction is not valid.
       if (.not.born_is_finite(wgt1).or.
      $     .not.born_is_finite(wgt2).or.
      $     .not.born_is_finite(wgt3)) then
