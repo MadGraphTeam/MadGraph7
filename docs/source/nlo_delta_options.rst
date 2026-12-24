@@ -241,7 +241,7 @@ with jets use ``5.0 = ptj``, ``10.0 = deltar_outer_ptj`` and
 scales of FxFx.
 
 In the shower card, set ``Qcut`` to the merging scale and ``njmax`` to the
-largest number of jets (2 for W⁺, 1 for top pairs). Keep ``pdfcode = 1``,
+largest number of Born jets (2 for W⁺, 1 for top pairs). Keep ``pdfcode = 1``,
 which needs LHAPDF in MadGraph7 and PYTHIA (see above). Generate every
 multiplicity in its own process directory. Shower them all with the same
 values, and add the results.
@@ -280,7 +280,8 @@ Settings of the paper
 
 The samples of the paper (S. Frixione and V. Hirschi, in preparation) use
 the settings above, for proton beams at 13 TeV. MC@NLO-Δ and MC@NLO use the
-same process definitions, parton densities and ``pdfcode``.
+same process definitions, parton densities and ``pdfcode``. Without merging
+they also use the three lines of ``FKS_params.dat`` above.
 
 .. list-table::
    :header-rows: 1
@@ -297,6 +298,9 @@ same process definitions, parton densities and ``pdfcode``.
    * - all others
      - ``import model loop_sm-no_b_mass``, five flavours in ``p`` and ``j``
        as above, ``nn23nlo = pdlabel``
+
+``nn23nlo`` is the built-in set NNPDF2.3 NLO with QED and αs(mZ) = 0.119, number
+244800 of LHAPDF. The set 334700 is NNPDF4.0 NLO with four flavours.
 
 .. list-table::
    :header-rows: 1
@@ -345,8 +349,22 @@ same process definitions, parton densities and ``pdfcode``.
      - 1
      - 1
 
-The merged samples of MC@NLO-Δ and MC@NLO use ``10.0 = ptj`` for every
-multiplicity. The columns ``deltar_`` apply to MC@NLO-ρ only.
+The columns ``deltar_`` apply to MC@NLO-ρ only. The merged samples of MC@NLO-Δ
+and MC@NLO use ``10.0 = ptj`` for every multiplicity. MC@NLO events have no
+folding, and in the merged samples ``MCVirtualInS`` and
+``MCSumVirtualHelicities`` are off. Some merged samples use a larger
+``MCOrdinaryEnvelopeFactor``, up to 32, which changes only the generation
+time and the number of events above the maximum weight.
+
+The showers with ``pdfcode = 1`` for dijets and for merged samples use three
+more settings of the PYTHIA version above, for all methods. The first one
+takes the light parton densities at a scale of at least 2 GeV. The other two
+increase the number of trial emissions, because some acceptance weights are
+larger than one otherwise.
+
+.. code-block:: text
+
+   pythia8_options = {'SpaceShower:lightPDFScaleMin': '2', 'SpaceShower:QCDtrialFactor': '8', 'SpaceShower:thresholdTrialFactor': '8'}
 
 Sum over shower histories
 -------------------------

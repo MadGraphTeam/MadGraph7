@@ -1557,19 +1557,26 @@ def pythia8_settings(contract, card, run, installation):
             raise ShowerInterfaceError('FxFx/Delta needs njmax >= npNLO = %d.' % n_light)
         if joint and heavy and njmax != 1:
             raise ShowerInterfaceError('FxFx/Delta top pairs require njmax = 1.')
-        # MadFKS includes the real matrix elements when accumulating
-        # max_n_matched_jets. For a fixed-n FxFx/Delta file this can be
-        # npNLO + 1, even though nJetMax counts Born jets. The joint
-        # reader checks npNLO across the entire file. Keep the original
-        # guard outside fully validated fixed-n inputs.
+        # max_n_matched_jets also counts the jet of the real emission. If all
+        # events have max_n_matched_jets - 1 Born jets, njmax may therefore be
+        # one less.
+        born_jets = contract['max_n_matched_jets'] - 1
         real_leg = ((joint or (native_fixed_top and njmax == 1))
-                    and contract['max_n_matched_jets'] == n_light + 1)
+                    and born_jets == n_light)
+        if (njmax == n_light == born_jets and njmax >= 0 and not heavy and not joint
+                and contract['parton_shower'] == 'PYTHIA8' and not contract['mcatnlo_delta']
+                and contract['npnlo_attribute'] and not contract['legacy']):
+            real_leg = True
+            notes.append('njmax = %d is the number of Born jets of these events. '
+                         'max_n_matched_jets = %d also counts the jet of the real '
+                         'emission.' % (njmax, contract['max_n_matched_jets']))
         if not real_leg and njmax < contract['max_n_matched_jets']:
             raise ShowerInterfaceError(
                 'FxFx merging: njmax (JetMatching:nJetMax = %s) must be at least '
                 'max_n_matched_jets = %s, recorded from proc_characteristics at '
                 'event generation. Larger values are allowed for samples '
-                'generated in separate process directories.'
+                'generated in separate process directories. One less is allowed '
+                'if all events have this number of Born jets.'
                 % (njmax, contract['max_n_matched_jets']))
     for setting in s.overridden:
         notes.append('UNSAFE: %s = %s overrides a setting required by the '

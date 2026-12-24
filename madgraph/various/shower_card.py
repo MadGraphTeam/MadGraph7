@@ -180,7 +180,7 @@ class ShowerCard(banner.RunCard):
         # FxFx merging parameters 
         self.add_param("Qcut",  -1.0, comment="Merging scale", 
                        py8='qcut')
-        self.add_param("njmax", -1, comment="Maximal multiplicity in the merging, at least max_n_matched_jets of the generation. -1 uses that value; larger values may cover separately generated samples",
+        self.add_param("njmax", -1, comment="Maximal multiplicity in the merging: the largest number of Born jets of all merged samples. -1 uses max_n_matched_jets of the generation, which also counts the jet of the real emission",
                        py8='njmax')
         self.add_param("deltar_fxfx_match_weak", False,
                        comment="FxFx merging (PYTHIA8): match the light partons from weak clusterings to jets like all others. Use the same value for all multiplicities and methods.")

@@ -503,6 +503,34 @@ class TestPythia8Settings(unittest.TestCase):
                                             'at least max_n_matched_jets = 2'):
                     self.settings(contract, qcut=30., njmax=njmax)
 
+    def test_fxfx_njmax_counts_the_born_jets(self):
+        """max_n_matched_jets includes the jet of the real emission."""
+        known = dict(parton_shower='PYTHIA8', ickkw=3, ptj=10., npnlo_attribute=True,
+                     fxfx_pythia8_finite_terms=True)
+        for born in (0, 1, 2):
+            contract = mcatnlo_shower.MatchingContract(
+                born_coloured_partons=born, max_n_matched_jets=born + 1, **known)
+            for njmax in (-1, born, born + 1, born + 2):
+                settings = self.settings(contract, qcut=30., njmax=njmax)
+                self.assertEqual(settings.get('JetMatching:nJetMax').value,
+                                 str(born + 1 if njmax == -1 else njmax))
+                self.assertEqual('number of Born jets' in ' '.join(settings.notes),
+                                 njmax == born)
+            settings = self.settings(contract, qcut=30., njmax=born + 1,
+                                     pythia8_options={'JetMatching:nJetMax': born})
+            self.assertIn('JetMatching:nJetMax = %d' % born, settings.render())
+            self.card.set_param('pythia8_options', {})
+            for change, njmax in (({}, born - 1), ({'born_coloured_partons': -1}, born),
+                                  ({'max_n_matched_jets': born + 2}, born + 1),
+                                  ({'npnlo_attribute': False}, born), ({'legacy': True}, born)):
+                if njmax == -1:
+                    continue
+                with self.subTest(born=born, njmax=njmax, change=change):
+                    with self.assertRaisesRegex(mcatnlo_shower.ShowerInterfaceError,
+                                                'at least max_n_matched_jets'):
+                        self.settings(mcatnlo_shower.MatchingContract(**dict(contract, **change)),
+                                      qcut=30., njmax=njmax)
+
     def test_fxfx_njmax_checks_effective_pythia8_option(self):
         contract = mcatnlo_shower.MatchingContract(
             parton_shower='PYTHIA8', ickkw=3, ptj=20., max_n_matched_jets=2)
