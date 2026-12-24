@@ -4206,6 +4206,9 @@ RESTART = %(mint_mode)s
             mcatnlo_shower.add_contract_to_banner_file(banner, contract)
             logger.debug('MC@NLO matching contract:\n%s' % contract.to_text())
         except Exception as error:
+            if self.run_card.get('fxfx_delta', False) or \
+                    isinstance(error, mcatnlo_shower.HardLawError):
+                raise
             logger.warning('Could not record the MC@NLO matching information '
                            'in the event file: %s' % error)
 
@@ -5161,7 +5164,7 @@ RESTART = %(mint_mode)s
 
         Event files written before these were recorded get a reconstruction
         from the current cards, with a warning."""
-        contract = mcatnlo_shower.MatchingContract.from_banner(self.banner)
+        contract = mcatnlo_shower.MatchingContract.from_banner(self.banner, evt_file)
         if contract is None:
             contract = mcatnlo_shower.legacy_contract(self.banner, self.me_dir, evt_file)
             logger.warning(
@@ -5306,6 +5309,8 @@ RESTART = %(mint_mode)s
                'mc_masses': mc_masses, 'masses': masses, 'widths': widths,
                'pdf': self.get_shower_pdf(evt_file),
                'pdf_fallback': abs(int(card['pdfcode'])) == 1,
+               'deltar_evolution': int(self.banner.get_detail(
+                   'run_card', 'deltar_evolution', default=0) or 0),
                'seed': card['rnd_seed'] or derive_shower_seed(0)}
         settings = mcatnlo_shower.pythia8_settings(contract, card, run, installation)
         for note in settings.notes:

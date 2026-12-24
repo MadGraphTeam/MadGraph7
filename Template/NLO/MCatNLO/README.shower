@@ -50,13 +50,16 @@ Settings unknown to the installed Pythia8 version are refused; a required
 setting missing in an old version (for example the per-dipole starting
 scales needed by MC@NLO-Delta) stops the run.
 
-For FxFx, njmax remains a user choice: it may cover +0, +1, +2, ... samples
-generated in separate process directories. It must be at least
-max_n_matched_jets of the current sample, recorded from proc_characteristics
-in the event file. njmax = -1 uses this recorded value. The same lower bound
-applies to JetMatching:nJetMax in pythia8_options. Older event files that do
-not record the bound use proc_characteristics when reconstructing a legacy
-contract, if available.
+For FxFx, njmax is the largest number of Born jets of all merged samples:
+2 for W+ production with 0, 1 and 2 jets, 1 for top pairs with 0 and 1 jet.
+The samples may come from separate process directories. The event file records
+max_n_matched_jets from proc_characteristics, which also counts the jet of the
+real emission. njmax must be at least this value, or one less if this is the
+largest number of Born jets in the event file (npNLO). Lower values are
+refused. njmax = -1 uses max_n_matched_jets. For events of fxfx_delta njmax and
+Qcut have no default. The same applies to JetMatching:nJetMax in
+pythia8_options. Older event files that do not record the value use
+proc_characteristics when reconstructing a legacy contract, if available.
 
 When NLO QED corrections are matched, qed_shower = F gives a warning and
 the QED shower stays on, as required by the matching.
