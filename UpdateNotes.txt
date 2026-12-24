@@ -18,6 +18,15 @@ ANNOUNCEMENT:
        end of its cache: check_poles of p p > t t~ QCD^2=99 QED^2=99 [QCD] stopped with a
        SIGSEGV/SIGBUS in P0_uxu_ttx and P0_ddx_ttx. The COLLIER global cache is now switched
        off for the rest of such a point.
+   OM: aMC@NLO outputs whose Born has several squared orders ([LOonly=QCD QED], [QCD QED],
+       [real=QCD QED], ...): the Born is again limited to the orders that were asked for. In
+       v0.4.0, v0.9.9 and v1.0.0 all of them (LO2, LO3, ...) were added to the cross section,
+       at fixed order and in event generation: p p > t t~ [LOonly=QCD QED] at 13 TeV gave
+       LO1+LO2+LO3 = 506.8 pb instead of LO1 = 500.4 pb. Outputs with a single squared
+       order, such as p p > t t~ [QCD], were not affected. A subprocess left without any Born
+       (g a > t t~ in this example) no longer stops the run with a ZeroDivisionError.
+   OM: EW Sudakov at fixed order: an [LOonly=QCD QED] --ewsudakov output with both LO1 and LO2
+       stopped with "orders_to_amp_split_pos: Could not find orders 6 0".
    TH: pyamplicol: the pre-compiled wheels of a release were refused by the [amplicol] output
        ("source hash mismatch"), since they recorded the hash of the sdist they are built
        from, where maturin rewrites Cargo.toml files. The sdist now carries the hash of the
