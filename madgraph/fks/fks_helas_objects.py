@@ -309,7 +309,7 @@ def async_finalize_matrix_elements(args):
         else:
             cannot_combine.append(othermefile)
         
-    me.set_color_links()    
+    me.finalize()
         
     # the born processes, without the copy of the model which each matrix
     # element unpickled here brings (the parent has the model)
@@ -734,7 +734,7 @@ class FKSHelasMultiProcess(helas_objects.HelasMultiProcess):
                     other.add_process(matrix_element)
 
         for me in matrix_elements:
-            me.set_color_links()
+            me.finalize()
         return matrix_elements    
 
 
@@ -773,6 +773,8 @@ class FKSHelasProcess(object):
             self.extra_cnt_me_list = []
             self.perturbation = fksproc.perturbation
             self.charges_born = fksproc.get_charges()
+            # the number of diagrams when the rb_links were made, see finalize
+            self.n_linked_diagrams = len(fksproc.born_amp['diagrams'])
             # user numbering of the born legs, for me_frame (frame_info.inc)
             self.user_leg_order = fksproc.user_leg_order
             real_amps_new = []
@@ -845,6 +847,44 @@ class FKSHelasProcess(object):
 
             self.color_links = []
 
+
+
+    def finalize(self):
+        """To call once the processes with the same matrix elements are
+        combined and the born has its color basis, before the matrix element
+        is exported or written to a file.
+
+        In a grouped model, the born and real matrix elements drop the
+        diagrams which none of their physical rows has: of the 48 ones of
+        u u~ > l+ l- l+ l-, u u~ > e+ e- mu+ mu- keeps 24. This is done here,
+        not when an exporter first asks for the rows, so that every part of
+        the output numbers the same diagrams. The links between the born and
+        real configurations were made at the generation, with all diagrams:
+        make them again if some were dropped.
+        """
+        self.set_color_links()
+        if not self.born_me.get('processes')[0].get('model').get(
+                'merged_particles'):
+            return
+        self.get_fks_flavor_map(resolve_virtual=False)
+        born_amp = self.born_me.get('base_amplitude')
+        renewed = False
+        for real in self.real_processes:
+            real_amp = real.matrix_element.get('base_amplitude')
+            if len(born_amp['diagrams']) == self.n_linked_diagrams and \
+                    len(real_amp['diagrams']) == real.n_linked_diagrams:
+                continue
+            # (new dictionaries: the FKSRealProcess has the present ones)
+            real.fks_infos = [
+                info if info.get('rb_links') is None else
+                dict(info, rb_links=fks_common.link_rb_configs(
+                    born_amp, real_amp, info['i'], info['j'], info['ij']))
+                for info in real.fks_infos]
+            real.n_linked_diagrams = len(real_amp['diagrams'])
+            renewed = True
+        self.n_linked_diagrams = len(born_amp['diagrams'])
+        if renewed:
+            self.clear_fks_flavor_map_cache()
 
 
     def set_color_links(self, force=False):
@@ -1520,6 +1560,9 @@ class FKSHelasRealProcess(object): #test written
             self.charges = fksrealproc.charges
             self.fks_infos = fksrealproc.fks_infos
             self.is_to_integrate = fksrealproc.is_to_integrate
+            # the number of diagrams when the rb_links were made, see
+            # FKSHelasProcess.finalize
+            self.n_linked_diagrams = len(fksrealproc.amplitude['diagrams'])
 
             # real_me_list is a list in the old NLO generation mode;
             # in the new one it is a matrix element

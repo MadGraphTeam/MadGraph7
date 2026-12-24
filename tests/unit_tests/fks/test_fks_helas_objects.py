@@ -1227,6 +1227,69 @@ class testFKSHelasObjects(unittest.TestCase):
         self.assertEqual(len(rows[False]), 152)
         self.assertEqual(rows[True], rows[False])
 
+    def test_grouped_links_number_the_diagrams_of_the_rows(self):
+        """The Born and real configurations are linked with the numbers of the
+        diagrams that the physical rows keep (K27).
+
+        u d > d u has one of the two diagrams of Q Q > Q Q. The links had the
+        numbers of all diagrams: the H events took the resonances of another
+        diagram, and u u~ > e+ e- mu+ mu- stopped. The matrix elements in the
+        files of the low-memory mode still had all diagrams.
+        """
+        def matrix_elements(multi):
+            elements = multi.get_matrix_elements()
+            if isinstance(elements[0], str):
+                elements = [fks_helas.load_tmpfile(path) for path in elements]
+            return elements
+
+        def summary(element):
+            """The numbers of diagrams, and the links of each configuration"""
+            born = element.born_me.get('base_amplitude')
+            found = []
+            for info in element.get_fks_info_list():
+                real = element.real_processes[info['n_me'] - 1].matrix_element
+                self.assertEqual(len(real.get('diagrams')),
+                                 len(real.get('base_amplitude')['diagrams']))
+                fks_info = info['fks_info']
+                self.assertEqual(
+                    fks_info['rb_links'],
+                    fks_common.link_rb_configs(
+                        born, real.get('base_amplitude'),
+                        fks_info['i'], fks_info['j'], fks_info['ij']))
+                found.append((len(real.get('diagrams')),
+                              [link['real_conf'] for link in fks_info['rb_links']]))
+            return len(element.born_me.get('diagrams')), len(born['diagrams']), found
+
+        results = []
+        for low_mem in (False, True):
+            interface = MGCmd.MasterCmd()
+            interface.options['nlo_flavor_grouping'] = True
+            interface.no_notification()
+            for line in [
+                    'set apply_flavor_grouping True --no_save',
+                    'set nb_core 2 --no_save',
+                    'set low_mem_multicore_nlo_generation %s --no_save' % low_mem,
+                    'import model loop_sm',
+                    'generate u d > d u QED=0 [real=QCD]']:
+                interface.exec_cmd(line, errorhandling=False)
+            # a second output starts again from the same generation
+            for output in range(2):
+                multi = fks_helas.FKSHelasMultiProcess(interface._fks_multi_proc)
+                try:
+                    element, = matrix_elements(multi)
+                    results.append(summary(element))
+                finally:
+                    if low_mem:
+                        multi.remove_tmpdir()
+        n_helas, n_born, configurations = results[0]
+        self.assertEqual((n_helas, n_born), (1, 1))
+        self.assertEqual(len(configurations), 6)
+        for n_real, links in configurations:
+            self.assertEqual(len(links), 1)
+            self.assertLess(links[0], n_real)
+        for result in results[1:]:
+            self.assertEqual(result, results[0])
+
     def test_grouped_ew_virtual_splits_rows_with_equal_borns(self):
         """A row whose EW virtual differs keeps its own configurations (K13).
 
