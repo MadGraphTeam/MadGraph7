@@ -3189,7 +3189,7 @@ RESTART = %(mint_mode)s
         if error_found:
             raise aMCatNLOError('An error occurred during the collection of results.\n' + 
                    'Please check the .log files inside the directories which failed:\n' +
-                                '\n'.join(error_log)+'\n')
+                                '\n'.join(error_log)+'\n'+self.error_stop(error_log))
 
 
     def getSysSummaryFromLog(self, kpath=None,knext_name=None):
@@ -5780,9 +5780,34 @@ RESTART = %(mint_mode)s
                       starttime=starttime, level='parton', update_results=True)
         try:
             self.cluster.wait(self.me_dir, update_status)
-        except:
+        except BaseException as error:
             self.cluster.remove()
+            if isinstance(error, Exception):
+                logs = misc.glob(pjoin('SubProcesses', 'P*', 'G*', 'log.txt'), self.me_dir)
+                reason = self.error_stop(logs, since=starttime - 60)
+                if reason:
+                    logger.error(reason)
             raise
+
+    @staticmethod
+    def error_stop(logs, since=0):
+        """Why the integration or generation code stopped (Fortran ERROR STOP).
+        It writes the reason only in the log file of the channel. Return the
+        reason of the newest log file written after since, or ''."""
+        found = []
+        for path in logs:
+            try:
+                time_stamp = os.path.getmtime(path)
+                if time_stamp < since:
+                    continue
+                with open(path, errors='replace') as log:
+                    reasons = [line.strip() for line in log
+                               if line.lstrip().startswith('ERROR STOP')]
+            except OSError:
+                continue
+            if reasons:
+                found.append((time_stamp, '%s\n(from %s)' % (reasons[-1], path)))
+        return max(found)[1] if found else ''
 
     def run_all(self, job_dict, arg_list, run_type='monitor', split_jobs = False):
         """runs the jobs in job_dict (organized as folder: [job_list]), with arguments args"""
