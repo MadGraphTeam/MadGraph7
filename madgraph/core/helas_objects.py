@@ -6641,6 +6641,64 @@ class HelasMatrixElement(base_objects.PhysicsObject):
             return None
         return source[index - 1]
 
+    def get_physical_propagators(self, flavor):
+        """The propagators of every diagram for one row of external flavors.
+
+        A propagator of a merged particle stands for several physical
+        particles: the external flavors fix which one, along its fermion
+        line. ``flavor`` is a row of get_external_flavors(). Returns a list
+        with one entry per diagram: None if the diagram vanishes for these
+        flavors, otherwise {external legs: PDG code} over the internal
+        wavefunctions of its first amplitude. The legs (a frozenset of leg
+        numbers) are those the wavefunction is built from, and the PDG code
+        is the one of get_pdg_code(), with the physical particle in place of
+        the merged one.
+        """
+        model = self.get('processes')[0].get('model')
+        merged = model.get('merged_particles')
+        if not self._flavor_is_populated():
+            self.populate_flavor_validity()
+
+        legs = {}        # id(wavefunction) -> its external legs
+        pdgs = {}        # id(wavefunction) -> its physical PDG code
+        tagged = []      # wavefunctions whose 'flavortag' is dropped at the end
+
+        def tag(wf):
+            if id(wf) in legs:
+                return
+            tagged.append(wf)
+            mothers = wf.get('mothers')
+            if not mothers:
+                wf.tag_external_flavor(flavor, model)
+                legs[id(wf)] = frozenset([wf.get('number_external')])
+                return
+            for mother in mothers:
+                tag(mother)
+            wf.propagate_flavor_tag(model)
+            legs[id(wf)] = frozenset().union(*[legs[id(m)] for m in mothers])
+            pdg = wf.get_pdg_code()
+            if abs(pdg) in merged:
+                physical = merged[abs(pdg)][wf['flavortag'] - 1]
+                pdg = physical if pdg > 0 else -physical
+            pdgs[id(wf)] = pdg
+
+        def collect(wfs, propagators):
+            for wf in wfs:
+                tag(wf)
+                if wf.get('mothers'):
+                    propagators[legs[id(wf)]] = pdgs[id(wf)]
+                    collect(wf.get('mothers'), propagators)
+            return propagators
+
+        # a tag left by an earlier computation belongs to other flavors
+        self._clear_flavor_tags(self.get_all_wavefunctions())
+        try:
+            return [collect(diag.get('amplitudes')[0].get('mothers'), {})
+                    if diag.has_flavor(flavor) else None
+                    for diag in self.get('diagrams')]
+        finally:
+            self._clear_flavor_tags(tagged)
+
     def get_external_flavors_with_iden(self, return_pdgs=False):
         if self['allowed_flavors_with_iden']:
             if return_pdgs:

@@ -177,7 +177,7 @@ contains
              cpdg=-777
              iord=-777
              call make_cluster_config_masks(3,0,2,empty,config_masks)
-             call cluster(3,p,2,0,empty,config_masks,cpdg,qcd_mask,tree,ipdg,mass,width,2,sp,conf,scales,ij,iord,ctype,qcd_count)
+             call cluster(3,p,2,0,empty,config_masks,cpdg,qcd_mask,tree,ipdg,mass,width,2,sp,[.false.,.false.],conf,scales,ij,iord,ctype,qcd_count)
              if (conf.ne.2) error stop '2->1 lost configuration selection'
              if (iord(0).ne.0) error stop '2->1 core ordering'
              if (any(cpdg(:,0,conf).ne.[ipdg(3),ipdg(1),ipdg(2)])) error stop '2->1 core PDGs'
@@ -206,12 +206,12 @@ contains
     mass=0d0
     width=0d0
     ctype=0
-    call iforest_to_list(4,2,1,tree,sp,tp,ipdg,lst,cpdg,ctype)
+    call iforest_to_list(4,2,1,tree,sp,tp,.false.,ipdg,lst,cpdg,ctype)
     call make_cluster_config_masks(4,1,1,lst,config_masks)
     do i=1,2
        qcd_mask(i,1)=qcd_vertex_mask(cpdg(:,i,1))
     enddo
-    call cluster(4,p,1,1,lst,config_masks,cpdg,qcd_mask,tree,ipdg,mass,width,1,sp,conf,scales,ij,iord,ctype,qcd_count)
+    call cluster(4,p,1,1,lst,config_masks,cpdg,qcd_mask,tree,ipdg,mass,width,1,sp,[.false.],conf,scales,ij,iord,ctype,qcd_count)
     if (any(qcd_count.ne.3)) error stop 'QCD vertex classification'
     if (conf.ne.1.or.ij(1).ne.12.or.iord(1).ne.1) error stop 'QCD core clustering'
     if (any(cpdg(:,0,1).ne.[21,2,-2])) error stop 'QCD core PDGs'
@@ -245,7 +245,7 @@ contains
        p(:,3)=p(:,1)+p(:,2)
        ctype=0
        cpdg=-777
-       call cluster(3,p,1,0,empty,config_masks,cpdg,qcd_mask,tree,ipdg,mass,width,1,sp,conf, &
+       call cluster(3,p,1,0,empty,config_masks,cpdg,qcd_mask,tree,ipdg,mass,width,1,sp,[.false.],conf, &
             scales,ij,iord,ctype,qcd_count)
        if (qcd_count(0).ne.2) error stop 'quark core colour count'
        if (.not.btest(qcd_mask(0,1),0)) error stop 'quark core mother is not coloured'
@@ -291,12 +291,12 @@ contains
        mass=80.4d0
        width=0d0
        ctype=0
-       call iforest_to_list(4,2,1,tree,sp,tp,ipdg,lst,cpdg,ctype)
+       call iforest_to_list(4,2,1,tree,sp,tp,.false.,ipdg,lst,cpdg,ctype)
        call make_cluster_config_masks(4,1,1,lst,config_masks)
        do i=1,2
           qcd_mask(i,1)=qcd_vertex_mask(cpdg(:,i,1))
        enddo
-       call cluster(4,p,1,1,lst,config_masks,cpdg,qcd_mask,tree,ipdg,mass,width,1,sp,conf, &
+       call cluster(4,p,1,1,lst,config_masks,cpdg,qcd_mask,tree,ipdg,mass,width,1,sp,[.false.],conf, &
             scales,ij,iord,ctype,qcd_count)
        if (any(qcd_count.ne.2)) error stop 'single-top electroweak colour count'
        if (cpdg(0,0,1).ne.6) error stop 'single-top core mother is not top'
@@ -337,6 +337,12 @@ double precision function get_mass_from_id(id)
   if (id.eq.25) get_mass_from_id=125d0
   if (abs(id).eq.6) get_mass_from_id=173d0
   if (abs(id).eq.24) get_mass_from_id=80.4d0
+end function
+
+integer function uborn_row(process)
+  implicit none
+  integer :: process
+  uborn_row=0 ! an output without grouped flavour rows
 end function
 
 subroutine set_pdg(dummy,iproc)

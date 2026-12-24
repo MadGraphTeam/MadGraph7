@@ -658,9 +658,11 @@ c
       integer mapconfig(0:lmaxconfigs,0:fks_configs)
       common /c_configurations/pmass,pwidth,iforest,sprop,tprid
      $     ,mapconfig
+      include 'row_topologies.inc'
       integer itree(2,-max_branch:-1)
       integer sprop_tree(-max_branch:-1)
-      integer i,j
+      integer i,j,irow,uborn_row
+      external uborn_row
       double precision pmass_tree(-nexternal:0)
       double precision pwidth_tree(-nexternal:0)
       INTEGER NFKSPROCESS
@@ -679,11 +681,15 @@ c t-channels around
             pwidth_tree(j)=pwidth(j,iconf,nFKSprocess)
          enddo
       else
+         irow=uborn_row(nFKSprocess)
          do j=-(nexternal-4),-1
             do i=1,2
                itree(i,j)=iforest(i,j,iconfig,0)
             enddo
             sprop_tree(j)=sprop(j,iconfig,0)
+c The Born topologies of a grouped output are shared by its flavour rows
+            if (irow.ne.0 .and. .not.uborn_vanishing(iconfig,irow))
+     $           sprop_tree(j)=uborn_prop(j,iconfig,irow)
             pmass_tree(j)=pmass(j,iconfig,0)
             pwidth_tree(j)=pwidth(j,iconfig,0)
          enddo

@@ -1,8 +1,19 @@
+! g q > q g h (g): the quark of each FKS process, 0 for the processes of the
+! other checks, and whether the two processes are the rows of a grouped output
+module flavour_rows
+  integer :: quark(2)=0
+  logical :: grouped=.false.
+end module
+
 program check_cluster_optimization
   use fks_phase_space_data
   use mc_native_context
+  use flavour_rows
   implicit none
   include 'maxconfigs.inc'
+  include 'maxparticles.inc'
+  include 'nFKSconfigs.inc'
+  include 'row_topologies.inc'
   integer :: lpp(2),builds(2),sudakov_calls,this_config,nFKSprocess
   double precision :: bwcutoff,d,bmass,gmass,hmass
   double precision :: pmass(-6:0,lmaxconfigs,0:2),pwidth(-6:0,lmaxconfigs,0:2)
@@ -36,6 +47,9 @@ program check_cluster_optimization
   sprop=0
   tprid=0
   mapconfig=0
+  uborn_prop=0
+  vanishing=.false.
+  uborn_vanishing=.false.
   mapconfig(0,:)=2
   call real_tables(1)
   call real_tables(2)
@@ -113,6 +127,8 @@ program check_cluster_optimization
      call check_many_configurations()
   case ('vertices')
      call check_vertices()
+  case ('rows')
+     call check_rows()
   case default
      error stop 'unknown clustering test mode'
   end select
@@ -238,6 +254,133 @@ contains
     enddo
   end subroutine
 
+  subroutine check_rows()
+    ! The rows of a grouped output, g b > b g h and g d > d g h, share their
+    ! topologies. Each row must cluster like the output of that row alone,
+    ! whatever the row before it.
+    integer :: i,row,channel,channel_alone,step
+    integer,parameter :: rows(4)=[1,2,1,2]
+    double precision :: ren(0:6),fac,ren_alone(0:6),fac_alone,sud,expanded
+    integer :: nren,matching(6),nren_alone,matching_alone(6)
+    quark=[5,1]
+    do i=1,4
+       row=rows(i)
+       nFKSprocess=row
+       do channel=1,2
+          do step=1,4
+             ! the n-body and the real contribution, for the event weight and
+             ! for the shower scale
+             call row_tables(row,.false.)
+             call row_momenta(row)
+             ! the second channel of a grouped output is no channel of row 2
+             channel_alone=channel
+             if (row.eq.2) then
+                channel_alone=1
+                if (step.gt.2) channel_alone=2 ! see real_from_born_configs.inc
+             endif
+             this_config=channel_alone
+             call cluster_and_reweight_fresh(merge(-row,row,step.le.2),sud,expanded, &
+                  nren_alone,ren_alone,fac_alone,matching_alone,mod(step,2).eq.0)
+             call row_tables(row,.true.)
+             this_config=channel
+             call evaluate(merge(-row,row,step.le.2),mod(step,2).eq.0,ren,fac,nren,matching)
+             call same(ren,fac,nren,matching,ren_alone,fac_alone,nren_alone,matching_alone)
+             if (step.le.2) then
+                call evaluate(0,mod(step,2).eq.0,ren,fac,nren,matching)
+                call same(ren,fac,nren,matching,ren_alone,fac_alone,nren_alone,matching_alone)
+                ! The check is void if row 1 has the same scales with the merged
+                ! codes, or row 2 with the diagram that vanishes for it.
+                if (row.eq.1) then
+                   grouped=.false.
+                else
+                   uborn_vanishing=.false.
+                   uborn_prop(:,2,2)=quark(2)
+                endif
+                call cluster_and_reweight_fresh(-row,sud,expanded,nren,ren,fac,matching,.true.)
+                if (nren.eq.nren_alone) error stop 'the fixture does not distinguish the rows'
+             endif
+          enddo
+       enddo
+    enddo
+    ! A resonance of the integration channel is none of the row if the diagram
+    ! vanishes for it.
+    nFKSprocess=2
+    call row_tables(2,.false.)
+    call row_momenta(2)
+    this_config=1
+    call cluster_and_reweight_fresh(-2,sud,expanded,nren_alone,ren_alone,fac_alone,matching_alone,.false.)
+    call row_tables(2,.true.)
+    this_config=2
+    pwidth(-1,2,0)=1d0
+    pmass(-1,2,0)=sqrt((p_born(0,3)+p_born(0,4))**2-sum((p_born(1:3,3)+p_born(1:3,4))**2))
+    call evaluate(-2,.false.,ren,fac,nren,matching)
+    call same(ren,fac,nren,matching,ren_alone,fac_alone,nren_alone,matching_alone)
+  end subroutine
+
+  subroutine row_tables(row,as_grouped)
+    ! Configuration 1 is g* > g h, configuration 2 is q > q h, which vanishes
+    ! for a massless quark: the output of row 2 alone does not have it.
+    integer, intent(in) :: row
+    logical, intent(in) :: as_grouped
+    integer :: q
+    grouped=as_grouped
+    active_context=1
+    native_epoch=native_epoch+1
+    q=quark(row)
+    mapconfig(0,0)=2
+    if (row.eq.2.and..not.as_grouped) mapconfig(0,0)=1
+    mapconfig(0,row)=mapconfig(0,0)
+    iforest(:,-1,1,0)=[4,5]
+    iforest(:,-2,1,0)=[3,-1]
+    iforest(:,-3,1,0)=[1,2]
+    iforest(:,-1,2,0)=[3,4]
+    iforest(:,-2,2,0)=[-1,5]
+    iforest(:,-3,2,0)=[1,2]
+    iforest(:,-2:-1,1:2,row)=iforest(:,-2:-1,1:2,0)
+    iforest(:,-3,1:2,row)=reshape([-2,6,-2,6],[2,2])
+    iforest(:,-4,1:2,row)=reshape([1,2,1,2],[2,2])
+    ! the real has the codes of its row, the shared Born the merged ones
+    sprop(:,:,row)=q
+    sprop(-1,1,row)=21
+    sprop(:,:,0)=merge(81,q,as_grouped)
+    sprop(-1,1,0)=21
+    uborn_prop(:,:,row)=q
+    uborn_prop(-1,1,row)=21
+    if (row.eq.2) then
+       uborn_vanishing(2,row)=.true.
+       vanishing(2,row)=.true.
+       uborn_prop(:,2,row)=0
+       if (as_grouped) sprop(:,2,row)=81
+    endif
+    if (.not.as_grouped) then
+       vanishing=.false.
+       uborn_vanishing=.false.
+    endif
+    pwidth=0d0
+    pmass=0d0
+  end subroutine
+
+  subroutine row_momenta(row)
+    ! The quark (3) and the gluon (4) are close to each other: a row that has
+    ! q > q g followed by q > q h clusters them first.
+    integer, intent(in) :: row
+    double precision :: m
+    m=0d0
+    if (quark(row).eq.5) m=bmass
+    call momenta(1,1d0)
+    p_ev(0:3,4)=[sqrt(1400d0),20d0,10d0,30d0]
+    p_ev(0,3)=sqrt(sum(p_ev(1:3,3)**2)+m**2)
+    p_born=p_ev(:,1:5)
+    p_born(1:3,5)=-sum(p_born(1:3,3:4),dim=2)
+    p_ev(1:3,5)=p_born(1:3,5)-p_ev(1:3,6)
+    p_born(0,5)=sqrt(sum(p_born(1:3,5)**2)+hmass**2)
+    p_ev(0,5)=sqrt(sum(p_ev(1:3,5)**2)+hmass**2)
+    p_born(0,1:2)=sum(p_born(0,3:5))/2d0
+    p_ev(0,1:2)=sum(p_ev(0,3:6))/2d0
+    p_born(3,1:2)=[1d0,-1d0]*p_born(0,1:2)
+    p_ev(3,1:2)=[1d0,-1d0]*p_ev(0,1:2)
+  end subroutine
+
   subroutine check_many_configurations()
     integer :: lst(6,70),cpdg(0:2,0:6,70),qcd_mask(0:6,70),tree(2,-4:-1)
     integer :: ids(6),ctype(63),sp(-3:-1),conf,ij(3),iord(0:3),qcd_count(0:3),k
@@ -268,7 +411,7 @@ contains
     mass=0d0
     width=0d0
     call make_cluster_config_masks(6,3,70,lst,masks)
-    call cluster(6,p,70,3,lst,masks,cpdg,qcd_mask,tree,ids,mass,width,68,sp, &
+    call cluster(6,p,70,3,lst,masks,cpdg,qcd_mask,tree,ids,mass,width,68,sp,spread(.false.,1,70), &
          conf,scales,ij,iord,ctype,qcd_count)
     if (conf.ne.68.or.any(qcd_count.ne.3)) error stop 'lost configuration beyond first word'
   end subroutine
@@ -366,6 +509,7 @@ end subroutine
 subroutine set_pdg(dummy,proc)
   use mc_native_context, only: active_context
   use weight_lines
+  use flavour_rows
   implicit none
   integer :: dummy,proc
   if (dummy.ne.0.or.proc.lt.1.or.proc.gt.2) error stop 'unexpected process lookup'
@@ -373,13 +517,25 @@ subroutine set_pdg(dummy,proc)
   if (proc.eq.2) pdg(:,0)=[2,-2,5,-5,25,21]
   pdg_uborn(:,0)=[21,21,21,21,25,21]
   if (active_context.eq.2) pdg_uborn(:,0)=[2,-2,5,-5,25,21]
+  if (quark(proc).ne.0) then
+     pdg(:,0)=[21,quark(proc),quark(proc),21,25,21]
+     pdg_uborn(:,0)=pdg(:,0)
+  endif
 end subroutine
+
+integer function uborn_row(process)
+  use flavour_rows
+  implicit none
+  integer :: process
+  uborn_row=0
+  if (grouped) uborn_row=process
+end function
 
 integer function get_color(id)
   implicit none
   integer :: id
   get_color=1
-  if (abs(id).le.6.and.id.ne.0) get_color=3
+  if (abs(id).le.6.and.id.ne.0.or.abs(id).eq.81) get_color=3
   if (id.eq.21) get_color=8
 end function
 

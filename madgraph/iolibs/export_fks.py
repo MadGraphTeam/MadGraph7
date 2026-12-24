@@ -955,6 +955,7 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                      'write_event.f',
                      'fill_MC_mshell.f',
                      'cluster.f',
+                     'row_topologies.inc',
                      'randinit',
                      'pineappl_maxproc.inc',
                      'pineappl_maxproc.h',
@@ -1725,10 +1726,79 @@ As a result, the default card will not be tailored to the process generated.""")
         writer.writelines(lines)
 
 
+    @staticmethod
+    def get_configurations(me):
+        """The configurations of a matrix element: its diagrams with the
+        smallest vertices only, as a list of (index of the diagram, s-channel
+        vertices, t-channel vertices)."""
+        ninitial = me.get_nexternal_ninitial()[1]
+        diagrams = me.get('base_amplitude').get('diagrams')
+        model = me.get('base_amplitude').get('process').get('model')
+        sizes = [max([len(vert.get('legs')) for vert in diag.get('vertices')])
+                 for diag in diagrams]
+        return [(idiag,) + tuple(
+                    me.get('diagrams')[idiag].get('amplitudes')[0].\
+                    get_s_and_t_channels(ninitial, model, 990))
+                for idiag, size in enumerate(sizes) if size == min(sizes)]
+
+    @staticmethod
+    def get_row_propagator_ids(me, configurations, flavor):
+        """The PDG codes of the propagators in the configurations of a matrix
+        element (get_configurations) for one row of external flavors.
+
+        In a grouped model the propagators carry the code of a merged
+        particle, while the clustering of the run time compares them with the
+        physical external particles of a row. Returns one entry per
+        configuration: None if its diagram vanishes for the row, otherwise
+        {leg number: PDG code}, without sign for the t-channels (as in SPROP
+        and TPRID)."""
+        legs = frozenset(range(1, me.get_nexternal_ninitial()[0] + 1))
+        merged = me.get('processes')[0].get('model').get('merged_particles')
+        propagators = me.get_physical_propagators(flavor)
+        rows = []
+        for idiag, schannels, tchannels in configurations:
+            if propagators[idiag] is None:
+                rows.append(None)
+                continue
+            below = dict((leg, frozenset([leg])) for leg in legs)
+            ids = {}
+            for i, vertex in enumerate(schannels + tchannels[:-1]):
+                last_leg = vertex.get('legs')[-1]
+                number, pdg = last_leg.get('number'), last_leg.get('id')
+                below[number] = frozenset().union(
+                    *[below[leg.get('number')]
+                      for leg in vertex.get('legs')[:-1]])
+                particle = abs(pdg)
+                if particle in merged:
+                    # the wavefunction of this propagator is built from the
+                    # legs on either of its sides
+                    below_or_above = below[number]
+                    if below_or_above not in propagators[idiag]:
+                        below_or_above = legs - below_or_above
+                    particle = abs(propagators[idiag][below_or_above])
+                ids[number] = -particle if pdg < 0 and i < len(schannels) \
+                    else particle
+            rows.append(ids)
+        if all(ids is None for ids in rows):
+            # The integration channels are the configurations: such a row
+            # would silently be left out of the cross section.
+            raise MadGraph5Error(
+                'Flavor grouping: none of the integration channels of %s '
+                'exists for the external particles %s. Generate this process '
+                'with "set nlo_flavor_grouping False".' %
+                (me.get('processes')[0].nice_string().replace('Process: ', ''),
+                 list(flavor)))
+        return rows
+
     def write_configs_and_props_info_file(self, filename, matrix_element):
         """writes the configs_and_props_info.inc file that contains
         all the (real-emission) configurations (IFOREST) as well as
-        the masses and widths of intermediate particles"""
+        the masses and widths of intermediate particles. For a grouped
+        model, the particles are those of the physical row of each FKS
+        configuration (get_row_propagator_ids), and the file also has the
+        propagators of its underlying Born, whose topologies are written
+        once for all rows (write_born_conf_file), and the configurations of
+        both that vanish for the row (row_topologies.inc)."""
         lines = []
         lines.append("# C -> MAPCONFIG_D") 
         lines.append("# F/D -> IFOREST_D") 
@@ -1742,6 +1812,23 @@ As a result, the default card will not be tailored to the process generated.""")
         max_iconfig=0
         max_leg_number=0
 
+        # the configurations of each real matrix element and of the Born, and
+        # their propagators for each row of external flavors
+        configurations = {}
+        row_ids = {}
+        def get_row_ids(key, me, flavor):
+            if key not in configurations:
+                configurations[key] = self.get_configurations(me)
+            if (key, tuple(flavor)) not in row_ids:
+                row_ids[key, tuple(flavor)] = self.get_row_propagator_ids(
+                    me, configurations[key], flavor)
+            return row_ids[key, tuple(flavor)]
+
+        if any('flavor_class' in conf
+               for conf in matrix_element.get_fks_info_list()):
+            lines.append("# U -> UBORN_PROP")
+            lines.append("# V -> VANISHING/UBORN_VANISHING")
+
         ########################################################
         # this is for standard processes with [(real=)XXX]
         ########################################################
@@ -1751,18 +1838,20 @@ As a result, the default card will not be tailored to the process generated.""")
             s_and_t_channels = []
             mapconfigs = []
             fks_matrix_element=matrix_element.real_processes[conf['n_me'] - 1].matrix_element
-            base_diagrams = fks_matrix_element.get('base_amplitude').get('diagrams')
-            model = fks_matrix_element.get('base_amplitude').get('process').get('model')
-            minvert = min([max([len(vert.get('legs')) for vert in \
-                                    diag.get('vertices')]) for diag in base_diagrams])
+            if conf['n_me'] not in configurations:
+                configurations[conf['n_me']] = \
+                    self.get_configurations(fks_matrix_element)
+            flavor_class = conf.get('flavor_class')
+            if flavor_class:
+                real_ids = get_row_ids(conf['n_me'], fks_matrix_element,
+                                       flavor_class['real_flavor'])
+            else:
+                real_ids = [{}] * len(configurations[conf['n_me']])
     
             lines.append("# ")
             lines.append("# nFKSprocess %d" % iFKS)
-            for idiag, diag in enumerate(base_diagrams):
-                if any([len(vert.get('legs')) > minvert for vert in
-                        diag.get('vertices')]):
-                # Only 3-vertices allowed in configs.inc
-                    continue
+            for (idiag, schannels, tchannels), ids in zip(
+                                    configurations[conf['n_me']], real_ids):
                 iconfig = iconfig + 1
                 helas_diag = fks_matrix_element.get('diagrams')[idiag]
                 mapconfigs.append(helas_diag.get('number'))
@@ -1772,12 +1861,14 @@ As a result, the default card will not be tailored to the process generated.""")
                 lines.append("C   %4d   %4d   %4d " % (iFKS,iconfig,
                                                            helas_diag.get('number')))
     
-                # Need to reorganize the topology so that we start with all
-                # final state external particles and work our way inwards
-                schannels, tchannels = helas_diag.get('amplitudes')[0].\
-                    get_s_and_t_channels(ninitial, model, 990)
-    
-                s_and_t_channels.append([schannels, tchannels])
+                # The topology is reorganized (get_configurations) so that we
+                # start with all final state external particles and work our
+                # way inwards
+                if ids is None:
+                    # the diagram vanishes for the flavors of this row
+                    lines.append("V   %4d   %4d   %4d" % (iFKS,1,iconfig))
+                    ids = {}
+                s_and_t_channels.append([schannels, tchannels, ids])
     
                 # Write out propagators for s-channel and t-channel vertices
                 allchannels = schannels
@@ -1788,6 +1879,7 @@ As a result, the default card will not be tailored to the process generated.""")
                 for vert in allchannels:
                     daughters = [leg.get('number') for leg in vert.get('legs')[:-1]]
                     last_leg = vert.get('legs')[-1]
+                    pdg = ids.get(last_leg.get('number'), last_leg.get('id'))
                     lines.append("F   %4d   %4d   %4d   %4d" % \
                                      (iFKS,last_leg.get('number'), iconfig, len(daughters)))
                     for d in daughters:
@@ -1795,11 +1887,11 @@ As a result, the default card will not be tailored to the process generated.""")
                     if vert in schannels:
                         lines.append("S   %4d   %4d   %4d   %10d" % \
                                          (iFKS,last_leg.get('number'), iconfig,
-                                          last_leg.get('id')))
+                                          pdg))
                     elif vert in tchannels[:-1]:
                         lines.append("T   %4d   %4d   %4d   %10d" % \
                                          (iFKS,last_leg.get('number'), iconfig,
-                                          abs(last_leg.get('id'))))
+                                          abs(pdg)))
 
                 # update what the array sizes (mapconfig,iforest,etc) will be
                     max_leg_number = min(max_leg_number,last_leg.get('number'))
@@ -1808,6 +1900,18 @@ As a result, the default card will not be tailored to the process generated.""")
             # Write out number of configs
             lines.append("# Number of configs for nFKSprocess %d" % iFKS)
             lines.append("C   %4d   %4d   %4d" % (iFKS,0,iconfig))
+
+            if flavor_class:
+                lines.append("# Underlying Born of nFKSprocess %d" % iFKS)
+                for iconf, ids in enumerate(get_row_ids(
+                        'born', matrix_element.born_me,
+                        flavor_class['born_flavor']), 1):
+                    if ids is None:
+                        lines.append("V   %4d   %4d   %4d" % (iFKS,0,iconf))
+                        continue
+                    for number, pdg in ids.items():
+                        lines.append("U   %4d   %4d   %4d   %10d" % \
+                                         (iFKS,number,iconf,pdg))
             
             # write the props.inc information
             lines2.append("# ")
@@ -1826,7 +1930,9 @@ As a result, the default card will not be tailored to the process generated.""")
                         pow_part = 1 + int(particle.is_boson())
     
                     lines2.append("M   %4d   %4d   %4d   %10d " % \
-                                     (iFKS,leg.get('number'), iconf + 1, leg.get('id')))
+                                     (iFKS,leg.get('number'), iconf + 1,
+                                      configs[2].get(leg.get('number'),
+                                                     leg.get('id'))))
                     lines2.append("P   %4d   %4d   %4d   %4d " % \
                                      (iFKS,leg.get('number'), iconf + 1, pow_part))
 
