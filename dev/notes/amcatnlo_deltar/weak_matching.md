@@ -1,10 +1,39 @@
 # Weak labels in the FxFx shower
 
-The public switch is `deltar_fxfx_match_weak` in the NLO shower card.
-The shower interface locks the private command `MG7:matchWeakJets`
-only for an enabled variation. The direct driver registers that flag
+The public switch is `deltar_fxfx_match_weak` in the NLO shower card. It
+applies to all FxFx events (`ickkw = 3`), generated with or without
+`fxfx_delta`. The shower interface locks the private command
+`MG7:matchWeakJets` only if it is on. The driver registers that flag
 before reading commands. The default command file and the hard
 generation are unchanged.
+
+## Samples of the paper
+
+The switch was on for every merged sample of the paper: W⁺ + 0, 1, 2 jets
+and tt̄ + 0, 1 jet, with MC@NLO, MC@NLO-Δ and MC@NLO-ρ. To repeat them,
+set `deltar_fxfx_match_weak = T` for all multiplicities and methods.
+
+For ordinary MC@NLO events the switch does two things in the driver
+(`LightMatching` in `fxfx_delta.h`):
+
+1. Every light parton of the hard process enters the jet matching at
+   SCALUP, also those with a weak label.
+2. Light partons radiated by the top quarks are clustered with the other
+   light partons. The veto for heavy quarks of Pythia is not used.
+   `fxfx_delta` events always follow this rule. It changes nothing in W⁺.
+
+The published MC@NLO showers ran with separate drivers for W⁺ and tt̄ that
+contain these rules. Two of them were repeated with the driver of this
+branch, with the same events, settings and random numbers, at a merging
+scale of 30 GeV:
+
+| Sample | Events | Accepted | Weak label | Decisions, digest of the accepted events |
+| --- | --- | --- | --- | --- |
+| W⁺ + 2 jets, MC@NLO | 4,000 | 627 | 707 | identical |
+| tt̄ + 1 jet, MC@NLO | 16,000 | 9,253 | 1 | identical |
+
+The digest covers all particles of all accepted events. In the tt̄ sample
+Pythia's own rule for heavy quarks would decide 128 events differently.
 
 The file supplies one clustering label for each final leg. On a
 light coloured leg a label lower than the serialized scale by

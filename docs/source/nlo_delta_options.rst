@@ -32,11 +32,10 @@ Changing shower settings cannot correct an earlier integration.
 Conventional grids require ``IDE 21`` version 5 and joint
 ``fxfx_delta = True`` grids require ``IDE 19`` version 7.
 
-Use ``deltar_fxfx_match_weak`` in ``Cards/shower_card.dat`` to study the
-jet-matching veto in a joint FxFx and MC@NLO-Δ or MC@NLO-Δr run with
-PYTHIA 8. These runs use ``ickkw = 3`` and ``fxfx_delta = True`` in the
-NLO run card. Ordinary MC@NLO and unmerged showers do not support the
-variation.
+Use ``deltar_fxfx_match_weak`` in ``Cards/shower_card.dat`` to choose the
+jet matching of FxFx runs (``ickkw = 3``) with PYTHIA 8.318 or later. It
+works for ordinary MC@NLO events and for events generated with
+``fxfx_delta = True``. Unmerged events and other showers do not support it.
 
 In some clustering histories a light parton belongs to a weak branch
 of the hard process. The LHE file labels this parton separately. The
@@ -48,18 +47,26 @@ the veto treats them as ordinary light partons instead.
 
    deltar_fxfx_match_weak = T
 
+For ordinary FxFx events the setting also clusters the light partons
+radiated by top quarks with the other light partons. PYTHIA would use
+another measure for them. Events generated with ``fxfx_delta = True``
+always follow this rule, so that the setting gives all methods the same
+jet matching. Without top quarks it makes no difference.
+
+All merged samples of the paper (W⁺ + 0, 1, 2 jets and tt̄ + 0, 1 jet)
+were showered with this setting, for MC@NLO, MC@NLO-Δ and MC@NLO-ρ. To
+repeat them, set it to ``T`` in the shower card of every multiplicity and
+method.
+
 Re-shower the same hard events with this choice at **every** Born
 multiplicity. For example, in a merged W + 0, 1, 2 jets sample change
 all three shower cards together. Use the same merging scale in each
 sample. The variation changes which events pass the veto, so recompute
 the accepted cross sections as well as the shapes.
 
-This is a diagnostic. It keeps the weak labels in the input file,
-the hard-event weights, the clustering used for the hard calculation
-and the shower starting scales fixed. It does not implement a new
-hard-process merging prescription. A closer agreement of two curves
-under this variation alone cannot establish the accuracy of either
-prediction.
+The setting changes the veto only. The weak labels in the event file, the
+weights of the events, the clustering in the hard calculation and the
+starting scales of the shower stay the same.
 
 Sum over shower histories
 -------------------------

@@ -42,7 +42,7 @@
   %(event_norm)s =  event_norm       ! average/sum/bias. Normalization of the weight in the LHEF
   %(keep_overweight)s = keep_overweight ! True: the few events above the maximum weight of the
                  !  generator keep their true weight. The weights then differ from event to
-                 !  event, with the same sum (not for event_norm = bias, where only the sum
+                 !  event, with the same sum (for biased events only the sum
                  !  of the factors is kept). False: all events have the same |weight|
 #***********************************************************************
 # Number of points per integration channel (ignored for aMC@NLO runs)   *

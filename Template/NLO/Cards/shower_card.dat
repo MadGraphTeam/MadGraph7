@@ -62,10 +62,11 @@ njmax      = XXX       # Maximal multiplicity in the merging (fxFx).
 #                     # -1 uses max_n_matched_jets from the generation.
 #                     # Must be at least that value; larger values can cover
 #                     # samples generated in separate process directories.
-deltar_fxfx_match_weak = XXX  # FxFx/Delta or Delta-r, PYTHIA8 only. Default F.
-#                     # T includes weak-labelled light partons in ordinary
-#                     # jet matching. Use the same choice for all multiplicities.
-#                     # Diagnostic only. The hard FxFx weights stay fixed.
+deltar_fxfx_match_weak = XXX  # FxFx merging, with and without fxfx_delta
+#                     # (PYTHIA8 only). T matches the light partons from weak
+#                     # clusterings to jets like all others, and clusters the
+#                     # light partons radiated by top quarks with them. Use
+#                     # the same value for all multiplicities and methods.
 qed_shower   = XXX      # T = enable the QED shower (photon emission by quarks,
 #                       # top included, leptons, W and other charged resonances,
 #                       # and photon splittings); always on if NLO QED

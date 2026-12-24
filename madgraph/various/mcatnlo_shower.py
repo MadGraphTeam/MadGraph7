@@ -1236,8 +1236,13 @@ def pythia8_settings(contract, card, run, installation):
                         and contract['max_n_matched_jets'] == 2 and int(card['njmax']) == 1)
     match_weak = _as_bool(card.get('deltar_fxfx_match_weak', False))
     if match_weak and not joint:
-        raise ShowerInterfaceError('deltar_fxfx_match_weak requires the joint '
-                                   'FxFx/Delta or FxFx/Delta-r shower.')
+        # Ordinary FxFx merging, without the starting scales of fxfx_delta
+        if (contract['ickkw'] != 3 or contract['mcatnlo_delta']
+                or contract['parton_shower'] != 'PYTHIA8'):
+            raise ShowerInterfaceError('deltar_fxfx_match_weak requires FxFx events '
+                                       '(ickkw = 3) for PYTHIA8. Set it to F otherwise.')
+        if tuple(map(int, installation.version.split('.')[:2])) < (8, 318):
+            raise ShowerInterfaceError('deltar_fxfx_match_weak requires Pythia 8.318 or later.')
     if joint:
         if (contract['ickkw'] != 3 or not contract['mcatnlo_delta']
                 or contract['parton_shower'] != 'PYTHIA8' or lpp != (1, 1)
@@ -1351,7 +1356,7 @@ def pythia8_settings(contract, card, run, installation):
         s.lock('merging', 'JetMatching:etaJetMax', 1000.0, reason=why_fxfx)
         s.lock('merging', 'JetMatching:scheme', 1, reason=why_fxfx)
         s.lock('merging', 'JetMatching:setMad', False, reason=why_fxfx)
-        if joint:
+        if joint or match_weak:
             s.lock('merging', 'PartonLevel:all', True, reason=why_fxfx)
             s.lock('merging', 'JetMatching:doVeto', True, reason=why_fxfx)
             s.lock('merging', 'JetMatching:doShowerKt', False, reason=why_fxfx)
@@ -1495,10 +1500,10 @@ def pythia8_settings(contract, card, run, installation):
         raise ShowerInterfaceError('Use deltar_fxfx_match_weak in the shower card.')
     if match_weak:
         s.lock('merging', 'MG7:matchWeakJets', True,
-               reason='deltar_fxfx_match_weak matching variation')
-        notes.append('WARNING: deltar_fxfx_match_weak uses ordinary jet matching '
-                     'for weak-labelled light partons. Apply to all multiplicities. '
-                     'This diagnostic leaves the hard FxFx weights unchanged.')
+               reason='deltar_fxfx_match_weak')
+        notes.append('deltar_fxfx_match_weak: light partons from weak clusterings '
+                     'are matched to jets like all others. Use the same value for '
+                     'all multiplicities.')
     s.apply_user_options(options, allow_unsafe=bool(
         card['allow_unsafe_shower_options']))
     if joint or native_fixed_top:

@@ -1,22 +1,24 @@
-// Fixed top-pair records through the matching class of the joint FxFx
-// shower driver. Pythia supplies settings and particle data only: no init(),
+// Fixed top-pair records through the matching classes of the FxFx shower
+// driver. Pythia supplies settings and particle data only: no init(),
 // no next(), no shower. A gluon near a top must get the same decision as a
-// hard parton of a real record and as a daughter of the top.
+// hard parton of a real record and as a daughter of the top, in events with
+// fxfx_delta (DeltaMatching) and without (LightMatching).
 #include "Pythia8/Pythia.h"
 #include "fxfx_delta.h"
 #include <iostream>
 #include <map>
+#include <type_traits>
 using namespace Pythia8;
 
 const double SCALE = 120., MT = 172.5, CUT = 30.;
 
-struct Matching : mg5fxfx::DeltaMatching {
+template <class Hook> struct Matching : Hook {
   PartonSystems systems;
   Matching(Pythia& p, Info& i) {
-    infoPtr = &i; settingsPtr = &p.settings; particleDataPtr = &p.particleData;
-    partonSystemsPtr = &systems; loggerPtr = &p.logger;
-    workEvent.init("trimmed", particleDataPtr);
-    if (!initAfterBeams()) throw std::runtime_error("initAfterBeams");
+    this->infoPtr = &i; this->settingsPtr = &p.settings; this->particleDataPtr = &p.particleData;
+    this->partonSystemsPtr = &systems; this->loggerPtr = &p.logger;
+    this->workEvent.init("trimmed", &p.particleData);
+    if (!this->initAfterBeams()) throw std::runtime_error("initAfterBeams");
   }
 };
 
@@ -25,11 +27,15 @@ static Vec4 leg(double pt, double y, double phi, double m) {
   return Vec4(pt * std::cos(phi), pt * std::sin(phi), mt * std::sinh(y), mt * std::cosh(y));
 }
 
-// n light Born jets with this pt. kind S/0 or W/F. The gluon at (pt, distance
+// n light Born jets with this pt. kind S/H or 0/W/F. The gluon at (pt, distance
 // in rapidity from the top) is a hard leg or, for S and 0, radiated by the top.
-static bool accepted(Pythia& p, int n, char kind, double pt, double distance, bool daughter) {
-  const bool real = kind == 'W' || kind == 'F';
-  const int mode = kind == 'S' ? 0 : 3;
+// weak: the light partons carry the label of a weak clustering.
+template <class Hook>
+static bool accepted(Pythia& p, int n, char kind, double pt, double distance, bool daughter,
+                     bool weak = false) {
+  constexpr bool delta = std::is_same<Hook, mg5fxfx::DeltaMatching>::value;
+  const bool real = kind == 'H' || kind == 'W' || kind == 'F';
+  const int mode = kind == 'S' || kind == 'H' ? 0 : 3;
   p.settings.mode("TimeShower:nPartonsInBorn", n + 2);
   p.settings.mode("Main:spareMode2", mode);
   std::vector<Vec4> jets;
@@ -55,7 +61,10 @@ static bool accepted(Pythia& p, int n, char kind, double pt, double distance, bo
   LHAscales scales;
   scales.SCALUP = SCALE;
   for (int i = 1; i <= 4 + k; ++i) {
-    if (i > 2) scales.attributes["pt_clust_" + std::to_string(i)] = SCALE - (i < 5 ? .001 : 0.);
+    if (i > 2) {
+      part[i].scalePart = SCALE - (i < 5 || weak ? .001 : 0.);
+      scales.attributes["pt_clust_" + std::to_string(i)] = part[i].scalePart;
+    }
     for (int j = 1; j <= 4 + k; ++j) {
       const auto &x = part[i], &y = part[j];
       if (i != j && ((x.col1Part && (x.col1Part == y.col1Part || x.col1Part == y.col2Part))
@@ -70,9 +79,9 @@ static bool accepted(Pythia& p, int n, char kind, double pt, double distance, bo
   info.LHEFversionSave = 3;
   info.setLHEF3EventInfo(&tags, nullptr, nullptr, &scales, nullptr, nullptr, {}, {}, comment + "\n", 1.);
   info.setScalup(0, SCALE);
-  Matching matching(p, info);
+  Matching<Hook> matching(p, info);
   double scale = -1.;
-  matching.read(info, part, scale, 1.);
+  if constexpr (delta) matching.read(info, part, scale, 1.);
   Event process;
   process.init("process", &p.particleData);
   process.reset();
@@ -99,9 +108,12 @@ static bool accepted(Pythia& p, int n, char kind, double pt, double distance, bo
       matching.systems.addOut(0, event.append(21, 51, 5, 0, 0, 0, 601, 602, gluon, 0., 10.));
     veto = matching.doVetoPartonLevelEarly(event);
   }
-  matching.result(!veto);
+  if constexpr (delta) matching.result(!veto);
   return !veto;
 }
+
+using mg5fxfx::DeltaMatching;
+using mg5fxfx::LightMatching;
 
 int main(int, char** argv) {
   Pythia p(argv[1], false);
@@ -120,11 +132,22 @@ int main(int, char** argv) {
   };
   for (double distance : {.2, .6, 3.}) for (double pt : {20., 40.}) {
     // Zero-jet sample: resolved radiation belongs to the one-jet sample.
-    for (char kind : {'W', 'F'}) check("real record", accepted(p, 0, kind, pt, distance, false), pt < CUT);
-    for (char kind : {'S', '0'}) check("top daughter", accepted(p, 0, kind, pt, distance, true), pt < CUT);
+    for (char kind : {'H', 'W', 'F'})
+      check("real record", accepted<DeltaMatching>(p, 0, kind, pt, distance, false), pt < CUT);
+    for (char kind : {'S', '0'})
+      check("top daughter", accepted<DeltaMatching>(p, 0, kind, pt, distance, true), pt < CUT);
+    for (bool weak : {false, true})
+      check("real record without fxfx_delta",
+            accepted<LightMatching>(p, 0, 'H', pt, distance, false, weak), pt < CUT);
+    check("top daughter without fxfx_delta",
+          accepted<LightMatching>(p, 0, 'S', pt, distance, true), pt < CUT);
     // The highest multiplicity keeps emissions softer than its jet.
-    check("one-jet daughter", accepted(p, 1, '0', pt, distance, true), true);
+    check("one-jet daughter", accepted<DeltaMatching>(p, 1, '0', pt, distance, true), true);
+    check("one-jet daughter without fxfx_delta",
+          accepted<LightMatching>(p, 1, 'S', pt, distance, true), true);
   }
-  for (char kind : {'S', '0'}) check("Born record", accepted(p, 0, kind, 0., 0., false), true);
+  for (char kind : {'S', '0'})
+    check("Born record", accepted<DeltaMatching>(p, 0, kind, 0., 0., false), true);
+  check("Born record without fxfx_delta", accepted<LightMatching>(p, 0, 'S', 0., 0., false), true);
   std::cout << "PASS" << std::endl;
 }

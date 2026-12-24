@@ -183,7 +183,7 @@ class ShowerCard(banner.RunCard):
         self.add_param("njmax", -1, comment="Maximal multiplicity in the merging, at least max_n_matched_jets of the generation. -1 uses that value; larger values may cover separately generated samples",
                        py8='njmax')
         self.add_param("deltar_fxfx_match_weak", False,
-                       comment="FxFx/Delta diagnostic. Include weak-labelled light partons in jet matching at every multiplicity.")
+                       comment="FxFx merging (PYTHIA8): match the light partons from weak clusterings to jets like all others. Use the same value for all multiplicities and methods.")
 
         # DECAY
         for i in range(1, 100):

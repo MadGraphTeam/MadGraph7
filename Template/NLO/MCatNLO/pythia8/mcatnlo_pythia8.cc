@@ -320,8 +320,9 @@ int main(int argc, char* argv[]) try {
   bool isFxFx = pythia.flag("JetMatching:doFxFx");
   const bool useDipoles = pythia.settings.isFlag("Beams:setDipoleShowerStartingScalesFromLHEF")
     && pythia.flag("Beams:setDipoleShowerStartingScalesFromLHEF");
-  if (pythia.flag("MG7:matchWeakJets") && !(isFxFx && useDipoles))
-    throw mg5fxfx::Error("MG7:matchWeakJets requires the joint FxFx/Delta shower");
+  const bool matchWeakJets = pythia.flag("MG7:matchWeakJets");
+  if (matchWeakJets && !isFxFx)
+    throw mg5fxfx::Error("MG7:matchWeakJets requires FxFx merging");
 #if PYTHIA_VERSION_INTEGER >= 8318
   std::shared_ptr<mg5fxfx::DeltaMatching> joint;
 #endif
@@ -349,6 +350,12 @@ int main(int argc, char* argv[]) try {
       pythia.setUserHooksPtr(joint);
 #else
       throw mg5fxfx::Error("FxFx/Delta requires Pythia 8.318 or later");
+#endif
+    } else if (matchWeakJets) {
+#if PYTHIA_VERSION_INTEGER >= 8318
+      pythia.setUserHooksPtr(std::make_shared<mg5fxfx::LightMatching>());
+#else
+      throw mg5fxfx::Error("MG7:matchWeakJets requires Pythia 8.318 or later");
 #endif
     } else {
 #if PYTHIA_VERSION_INTEGER >= 8300

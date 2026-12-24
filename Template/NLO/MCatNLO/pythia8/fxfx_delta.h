@@ -22,7 +22,47 @@ struct Error : std::runtime_error { using std::runtime_error::runtime_error; };
 
 namespace mg5fxfx {
 
-class DeltaMatching : public Pythia8::JetMatchingMadgraph {
+// FxFx merging that matches every light parton of the hard process to a jet,
+// also those from weak clusterings, and that clusters the light partons
+// radiated by top quarks with the other light partons (option
+// MG7:matchWeakJets for events generated without fxfx_delta).
+class LightMatching : public Pythia8::JetMatchingMadgraph {
+public:
+  bool doVetoProcessLevel(Pythia8::Event& process) override {
+    // Pythia recognises partons from weak clusterings by a scale below
+    // SCALUP. Set all scales to SCALUP in a copy, so that the starts of the
+    // shower do not change.
+    Pythia8::Event copy = process;
+    for (int i = 0; i < copy.size(); ++i)
+      if (copy[i].isFinal() && (copy[i].isGluon() || copy[i].idAbs() <= 5))
+        copy[i].scale(infoPtr->scalup());
+    return JetMatchingMadgraph::doVetoProcessLevel(copy);
+  }
+
+  // Light partons radiated by the top quarks enter the clustering of the
+  // light jets, like the same partons in the matrix elements. Pythia would
+  // use another measure for them, and the multiplicities would overlap.
+  void jetAlgorithmInput(const Pythia8::Event& event, int type) override {
+    JetMatchingMadgraph::jetAlgorithmInput(event, type);
+    if (typeSet[1].empty() || type != 0) return;
+    for (int i = 0; i < workEventJet.size(); ++i) {
+      auto& p = workEventJet[i];
+      if (p.status() >= 0 || !workEvent[i].isFinal()
+          || !(p.isGluon() || p.idAbs() <= 5)) continue;
+      // The first ancestor among the hard partons decides, as in Pythia
+      for (int k = p.daughter1(); k > 0; k = event[k].mother1()) {
+        if (typeSet[2].count(k)) break;
+        if (typeSet[1].count(k)) { p.statusPos(); break; }
+      }
+    }
+  }
+
+  int matchPartonsToJetsHeavy() override {
+    return typeSet[1].empty() ? JetMatchingMadgraph::matchPartonsToJetsHeavy() : 0;
+  }
+};
+
+class DeltaMatching : public LightMatching {
 public:
   enum class Outcome { accepted, processVeto, partonVeto, lost };
   struct Trial {
@@ -203,30 +243,6 @@ public:
     sorted = true;
     if (veto) finish(Outcome::processVeto);
     return veto;
-  }
-
-  // Light partons radiated by the tops enter the clustering of the light
-  // jets with the beam distance, like the same partons in the matrix
-  // elements and in explicit real records. The tops stay out. Pythia's
-  // separate measure for heavy legs would keep collinear radiation in
-  // one multiplicity that the next one also contains.
-  void jetAlgorithmInput(const Pythia8::Event& event, int type) override {
-    JetMatchingMadgraph::jetAlgorithmInput(event, type);
-    if (!nHeavy || type != 0) return;
-    for (int i = 0; i < workEventJet.size(); ++i) {
-      auto& p = workEventJet[i];
-      if (p.status() >= 0 || !workEvent[i].isFinal()
-          || !(p.isGluon() || p.idAbs() <= 5)) continue;
-      // The first labelled ancestor decides, as in Pythia.
-      for (int k = p.daughter1(); k > 0; k = event[k].mother1()) {
-        if (typeSet[2].count(k)) break;
-        if (typeSet[1].count(k)) { p.statusPos(); break; }
-      }
-    }
-  }
-
-  int matchPartonsToJetsHeavy() override {
-    return nHeavy ? 0 : JetMatchingMadgraph::matchPartonsToJetsHeavy();
   }
 
   bool doVetoPartonLevelEarly(const Pythia8::Event& event) override {

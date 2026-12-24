@@ -32,6 +32,14 @@ The [combined measurement](outer_measurement.md) covers the signed estimator,
 audit and separate joint W⁺ FxFx study. The unmerged offsets do not apply
 to the merged calculation.
 
+## Fixed-order runs of this branch
+
+Commit d03c93b6ca removed `include 'orders.inc'` from `driver_mintFO.f`, so
+that the program for fixed-order runs did not compile. NLO+PS event
+generation was not affected. Commit bca773b102 repairs it, and
+`tests/unit_tests/fks/test_compile_drivers.py` compiles both programs now.
+Do not use a commit between the two for fixed order.
+
 To rebuild the two PDFs from the distributed files, run these commands here.
 
 ~~~sh

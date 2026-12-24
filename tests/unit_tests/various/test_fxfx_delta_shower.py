@@ -55,7 +55,8 @@ def record(n, kind, pts, weight=1, scale=80., weak=False, scalar=False,
         mothers = '-1 0 0' if i <= 2 else '1 1 2'
         lines.append(f'{pid} {mothers} {c} {a} {x} {y} {z} {e} {m} 0 9')
         if i > 2:
-            label = float(q) - .001 * (i == 3 or (weak and i == 4))
+            # Without fxfx_delta Pythia takes the largest label for SCALUP.
+            label = float(q) - .001 * ((i == 3 and not scalar) or (weak and i == 4))
             labels.append(f'pt_clust_{i}="{label:.16E}"')
         if scalar:
             continue
@@ -257,18 +258,31 @@ class TestJointContract(unittest.TestCase):
                 with self.assertRaises(shower.ShowerInterfaceError):
                     settings(dict(con, **{key: value}))
 
-    def test_matching_weak_is_opt_in_and_joint_only(self):
+    def test_matching_of_weak_clusterings(self):
+        """Off by default, for FxFx events with and without fxfx_delta."""
         self.path.write_text(record(0, 'W', [35], weak=True))
         con = contract(self.path, 0, 3)
-        self.assertNotIn('MG7:matchWeakJets', settings(con).render())
-        varied = settings(con, deltar_fxfx_match_weak=True)
-        self.assertIn('MG7:matchWeakJets = on', varied.render())
-        self.assertIn('MG7:matchWeakJets = on', varied.render_locked())
-        with self.assertRaisesRegex(shower.ShowerInterfaceError, 'deltar_fxfx_match_weak'):
-            settings(dict(con, fxfx_delta=False), deltar_fxfx_match_weak=True)
-        with self.assertRaisesRegex(shower.ShowerInterfaceError, 'deltar_fxfx_match_weak'):
-            settings(con, pythia8_options={'mg7:matchweakjets': 'on'})
-
+        change = lambda contract, **values: shower.MatchingContract(**dict(contract, **values))
+        ordinary = change(con, fxfx_delta=False, mcatnlo_delta=False, deltar_mode=0)
+        for events in (con, ordinary):
+            self.assertNotIn('MG7:matchWeakJets', settings(events).render())
+            varied = settings(events, deltar_fxfx_match_weak=True)
+            self.assertIn('MG7:matchWeakJets = on', varied.render())
+            for line in ('MG7:matchWeakJets = on', 'JetMatching:doVeto = on',
+                         'JetMatching:exclusive = 2', 'JetMatching:nQmatch = 5'):
+                self.assertIn(line, varied.render_locked())
+        self.assertNotIn('setDipoleShowerStartingScalesFromLHEF = on', varied.render())
+        old = Installation()
+        old.version = '8.317'
+        for events, options in ((change(ordinary, ickkw=0), {}),
+                                (change(ordinary, parton_shower='HERWIG7'), {}),
+                                (change(con, fxfx_delta=False), {}),
+                                (ordinary, {'installation': old})):
+            with self.assertRaisesRegex(shower.ShowerInterfaceError, 'deltar_fxfx_match_weak'):
+                settings(events, deltar_fxfx_match_weak=True, **options)
+        for events in (con, ordinary):
+            with self.assertRaisesRegex(shower.ShowerInterfaceError, 'deltar_fxfx_match_weak'):
+                settings(events, pythia8_options={'mg7:matchweakjets': 'on'})
 
     def test_missing_original_banner(self):
         class Legacy(dict):
@@ -366,13 +380,15 @@ class TestJointVeto(unittest.TestCase):
     def test_weak_ownership_across_adjacent_multiplicities(self):
         # Freeze the shower. The same weak quark must be vetoed in exactly
         # one of the zero-jet real and the one-jet Born contributions.
-        for mode, real, born in [(3, 'W', '0'), (3, 'F', '0'), (0, 'H', 'S')]:
+        # Events without fxfx_delta (joint = False) follow the same rule.
+        for mode, real, born, joint in [(3, 'W', '0', True), (3, 'F', '0', True),
+                                        (0, 'H', 'S', True), (0, 'H', 'S', False)]:
             for cut in (30., 45.):
                 for varied in (False, True):
-                    with self.subTest(real=real, cut=cut, varied=varied):
+                    with self.subTest(real=real, cut=cut, varied=varied, joint=joint):
                         nums = [self.driver(n, mode,
-                                [record(n, k, [37.95], weak=True, scale=51.18)],
-                                cut=cut, match_weak=varied)[0]
+                                [record(n, k, [37.95], weak=True, scale=51.18, scalar=not joint)],
+                                cut=cut, match_weak=varied, joint=joint)[0]
                                 for n, k in enumerate((real, born))]
                         self.assertEqual(nums, [1, 0] if varied and cut == 45. else [0, 1])
         self.driver(0, 3, [record(0, 'W', [37.95], weak=True)], live=True, match_weak=True)
