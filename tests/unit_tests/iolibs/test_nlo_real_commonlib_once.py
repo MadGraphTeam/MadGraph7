@@ -128,6 +128,17 @@ class TestNLORealCommonlibOnce(unittest.TestCase):
                     '"lib $(BACKEND)', '"lib $(notdir $(CURDIR)) $(BACKEND)'))
         return directory
 
+    def test_directories_that_build_a_born_library_come_first(self):
+        """Another directory with the same Born only loads the library."""
+        self.born_directory()
+        batches = amcatnlo_run_interface.compilation_batches
+        self.assertEqual(batches(self.subprocesses, ['P0_a', 'P0_c', 'P0_b']),
+                         [['P0_c'], ['P0_a', 'P0_b']])
+        self.assertEqual(batches(self.subprocesses, ['P0_c']), [['P0_c']])
+        # a Fortran output: all of them together
+        self.assertEqual(batches(self.subprocesses, ['P0_fortran']),
+                         [['P0_fortran']])
+
     def test_gpu_reals_build_cpu_born_libraries(self):
         """With a GPU backend the reals are built for it and the Born
         libraries for the CPU backend of NLO_BORN_RUNTIME_BACKEND (auto

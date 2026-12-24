@@ -240,6 +240,16 @@ class TestRealChannelJobs(unittest.TestCase):
                                     {'reweightonly': False}, ['test_MC'],
                                     'madevent_mintFO', 0)
 
+    def test_crashed_gensym_does_not_drop_the_directory(self):
+        """Without channels.txt the run goes on without this contribution."""
+        with mock.patch.object(amcatnlo.misc, 'compile'), \
+                mock.patch.object(amcatnlo.misc, 'call', return_value=1):
+            with self.assertRaisesRegex(amcatnlo.aMCatNLOError,
+                                        'gensym stopped with exit status 1 in P0_test'):
+                amcatnlo.compile_dir(self.directory.name, 'P0_test', 'NLO',
+                                    {'reweightonly': False}, [],
+                                    'madevent_mintFO', 0)
+
     def test_reweight_only_preserves_compiled_markers(self):
         self.write_compiled_setting('0.1')
         with mock.patch.object(amcatnlo.misc, 'compile') as compile, \
@@ -252,7 +262,7 @@ class TestRealChannelJobs(unittest.TestCase):
 
     def test_legacy_rebuild_does_not_create_incomplete_markers(self):
         with mock.patch.object(amcatnlo.misc, 'compile'), \
-                mock.patch.object(amcatnlo.misc, 'call'):
+                mock.patch.object(amcatnlo.misc, 'call', return_value=0):
             amcatnlo.compile_dir(self.directory.name, 'P0_test', 'NLO',
                                 {'reweightonly': False}, [], 'madevent_mintFO', 0)
         self.command.run_card['real_channels_x0'] = -1.

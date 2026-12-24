@@ -202,6 +202,17 @@ def nlo_born_dirs(subprocesses, p_dir):
     return []
 
 
+def compilation_batches(subprocesses, p_dirs):
+    """p_dirs, in the groups to compile one after the other. P* directories
+    with the same Born (the same process under two process numbers) share its
+    MadMatrix library, which only one of them builds: the directories that
+    build one come first. The tests, gensym and the integrands of the others
+    load it."""
+    builders = [p_dir for p_dir in p_dirs if nlo_born_dirs(subprocesses, p_dir)]
+    others = [p_dir for p_dir in p_dirs if p_dir not in builders]
+    return [batch for batch in (builders, others) if batch]
+
+
 def nlo_real_commonlib_dir(subprocesses, p_dirs, backend):
     """The first P* directory of a --me_exporter=mg7 output that builds a
     MadMatrix NLO library for this run-card backend (nlo_library_dirs), or
@@ -375,9 +386,15 @@ def compile_dir(*arguments):
             misc.compile(['gensym'] + external, cwd=this_dir, job_specs = False)
             #compile madevent_mintMC/mintFO
             misc.compile([exe] + external, cwd=this_dir, job_specs = False)
-            misc.call(['./gensym', mode],cwd= this_dir,
-                     stdout=open(pjoin(this_dir, 'gensym.log'), 'w'),
-                     close_fds=True) 
+            log = pjoin(this_dir, 'gensym.log')
+            with open(log, 'w') as stdout:
+                status = misc.call(['./gensym', mode], cwd=this_dir,
+                                   stdout=stdout, close_fds=True)
+            # It writes the integration channels. Without them this directory
+            # would be left out of the cross section, with only a warning.
+            if status:
+                raise aMCatNLOError('gensym stopped with exit status %s in %s; see %s'
+                                    % (status, p_dir, log))
             if has_real_channels:
                 shutil.copyfile(marker, executable_marker)
         if mode in ['aMC@NLO', 'aMC@LO', 'noshower', 'noshowerLO']:
@@ -6584,16 +6601,17 @@ RESTART = %(mint_mode)s
         logger.info('Compiling on %d cores' % self.nb_core)
 
         update_status = lambda i, r, f: self.donothing(i,r,f)
-        for p_dir in p_dirs:
-            compile_cluster.submit(prog = compile_dir, 
+        for batch in compilation_batches(pjoin(self.me_dir, 'SubProcesses'), p_dirs):
+            for p_dir in batch:
+                compile_cluster.submit(prog = compile_dir, 
                                argument = [self.me_dir, p_dir, mode, options, 
                     tests, exe, self.options['run_mode']])
-        try:
-            compile_cluster.wait(self.me_dir, update_status)
-        except Exception as  error:
-            logger.warning("Compilation of the Subprocesses failed")
-            compile_cluster.remove()
-            raise aMCatNLOError(error)
+            try:
+                compile_cluster.wait(self.me_dir, update_status)
+            except Exception as  error:
+                logger.warning("Compilation of the Subprocesses failed")
+                compile_cluster.remove()
+                raise aMCatNLOError(error)
         compiled_card = pjoin(sourcedir, 'param_card_compiled.dat')
         if os.path.exists(compiled_card) and not options['reweightonly']:
             shutil.copyfile(compiled_card, self.compiled_card_of(exe))
