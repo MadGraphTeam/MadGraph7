@@ -490,9 +490,9 @@ extern "C"
         keys[key] = true;
       keys[UMAMI_OUT_SQUARED_ORDERS] = true;
 #ifdef MADMATRIX_NLO_BORN
-      for( auto key : { UMAMI_OUT_HELICITY_MATRIX_ELEMENTS, UMAMI_OUT_COLOR_LINKED, UMAMI_OUT_SPIN_CORRELATED,
-                        UMAMI_OUT_COLOR_FLOW_WEIGHTS, UMAMI_OUT_COLOR_AMPLITUDES } )
-        keys[key] = true;
+      for( auto key : { UMAMI_OUT_COLOR_CORRELATED, UMAMI_OUT_COLOR_FLOW_WEIGHTS, UMAMI_OUT_HELICITY_MATRIX_ELEMENTS,
+                        UMAMI_OUT_HELICITY_FLIP, UMAMI_OUT_COLOR_AMPLITUDES } )
+        keys[key] = nloBornOutput( key );
 #endif
       return keys;
     }();
@@ -739,17 +739,19 @@ extern "C"
           diagram_out = static_cast<int*>( output );
           break;
 #ifdef MADMATRIX_NLO_BORN
-        case UMAMI_OUT_HELICITY_MATRIX_ELEMENTS:
-          born_out.helicities = static_cast<double*>( output );
-          break;
-        case UMAMI_OUT_COLOR_LINKED:
-          born_out.links = static_cast<double*>( output );
-          break;
-        case UMAMI_OUT_SPIN_CORRELATED:
-          born_out.spin = static_cast<double*>( output );
+        case UMAMI_OUT_COLOR_CORRELATED:
+          // not that of an extra counterterm (no colour correlations)
+          if( !nloBornOutput( UMAMI_OUT_COLOR_CORRELATED ) ) return UMAMI_ERROR_UNSUPPORTED_OUTPUT;
+          born_out.correlated = static_cast<double*>( output );
           break;
         case UMAMI_OUT_COLOR_FLOW_WEIGHTS:
           born_out.flows = static_cast<double*>( output );
+          break;
+        case UMAMI_OUT_HELICITY_MATRIX_ELEMENTS:
+          born_out.helicities = static_cast<double*>( output );
+          break;
+        case UMAMI_OUT_HELICITY_FLIP:
+          born_out.flip = static_cast<double*>( output );
           break;
         case UMAMI_OUT_COLOR_AMPLITUDES:
           born_out.amplitudes = static_cast<double*>( output );

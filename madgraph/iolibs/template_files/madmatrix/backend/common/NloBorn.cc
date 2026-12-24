@@ -11,16 +11,20 @@
 //  - the colour density D(s, p): for every helicity row and every ordered pair
 //    (m, n) of amplitude orders of squared order s, Re(A_m,j A*_n,i) for the
 //    colour pair p = (i <= j);
-//  - the Born of squared order s and its colour links: a packed colour matrix
-//    (the Born's, or the link's) on D(s, .), the off-diagonal entries doubled;
-//  - the spin-correlated Born of a massless vector leg k: over the rows h whose
-//    helicity of k is that of the first row, sum_ij C_ij A_m,j(h') A*_n,i(h),
-//    h' being h with the helicity of k reversed;
+//  - the Born of squared order s and its colour correlations <T_m . T_n>, every
+//    leg taken as outgoing, of every pair m < n of coloured legs: a packed
+//    colour matrix (the Born's, or that of the pair, which is the colour link
+//    of MadFKS) on D(s, .), the off-diagonal entries doubled;
+//  - the helicity-flip interference of a massless vector leg k (the
+//    spin-correlated Born of MadFKS): over the rows h whose helicity of k is
+//    that of the first row, sum_ij C_ij A_m,j(h') A*_n,i(h), h' being h with the
+//    helicity of k reversed;
 //  - the square of amplitude order m at row h, sum_ij C_ij A_m,j(h) A*_m,i(h);
-//  - the colour-flow weights, the sum over the rows of |A_m,i(h)|^2.
-// The Born, its links, its spin-correlated form and the helicity squares are
-// normalised as the matrix element of sigmaKin (the identical-particle factor of
-// the flavor over the spin and colour average); the flows are not.
+//  - the colour-flow weight of flow i, the sum over the rows and over the
+//    amplitude orders m of |A_m,i(h)|^2.
+// All of them are normalised as the matrix element of sigmaKin (the
+// identical-particle factor of the flavor over the spin and colour average),
+// except the colour amplitudes.
 
 #include "NloBorn.h"
 
@@ -80,6 +84,27 @@ namespace madmatrix
     static_assert( bornMatchesColorData(), "NloBornData.h has another Born colour matrix than ColorData.h" );
     constexpr int nlinks = NloBornData::nlinks;
     constexpr int nspin = NloBornData::nspinlegs;
+    static_assert( NloBornData::nlegs == npar, "NloBornData.h was written for other legs" );
+
+    // The pairs of UMAMI_OUT_COLOR_CORRELATED are those of the coloured legs of
+    // NloBornData::colors, in its order: (1, 2), (1, 3), ..., (2, 3), ...
+    constexpr bool colorPairsInOrder()
+    {
+      if( !NloBornData::colorCorrelated ) return nlinks == 0;
+      int l = 0;
+      for( int m = 1; m <= npar; m++ )
+      {
+        if( NloBornData::colors[m - 1] == 1 ) continue;
+        for( int n = m + 1; n <= npar; n++ )
+        {
+          if( NloBornData::colors[n - 1] == 1 ) continue;
+          if( l >= nlinks || NloBornData::links[l][0] != m || NloBornData::links[l][1] != n ) return false;
+          l++;
+        }
+      }
+      return l == nlinks;
+    }
+    static_assert( colorPairsInOrder(), "NloBornData.h has other colour pairs than its coloured legs" );
     constexpr int nlinkRows = nlinks > 0 ? nlinks : 1;
     constexpr int nspinRows = nspin > 0 ? nspin : 1;
 
@@ -121,7 +146,7 @@ namespace madmatrix
 
     // The helicity rows, from the table of ProcessData.h: the C-parity mirror of
     // each row (every helicity reversed), and for every spin leg whether a row is
-    // one of those the spin-correlated sum runs over (its helicity of the leg is
+    // one of those the helicity-flip sum runs over (its helicity of the leg is
     // that of the first row) and its partner (that helicity reversed, -1 if the
     // table has no such row)
     struct RowTables
@@ -197,8 +222,8 @@ namespace madmatrix
 
     // The rows to evaluate: the good helicities of the parameters and, where the
     // C-parity de-duplication kept one row of a mirror pair, its mirror (as
-    // sigmaKin does when it captures the squared orders). The spin-correlated
-    // Born needs every row, not representatives, and a row that is not good
+    // sigmaKin does when it captures the squared orders). The helicity-flip
+    // interference needs every row, not representatives, and a row that is not good
     // contributes nothing: its amplitudes vanish.
     void select_rows( const ProcessParameters& params, Scratch& s )
     {
@@ -304,9 +329,10 @@ namespace madmatrix
   {
     switch( key )
     {
+      case UMAMI_OUT_COLOR_CORRELATED:
+        return NloBornData::colorCorrelated;
       case UMAMI_OUT_HELICITY_MATRIX_ELEMENTS:
-      case UMAMI_OUT_COLOR_LINKED:
-      case UMAMI_OUT_SPIN_CORRELATED:
+      case UMAMI_OUT_HELICITY_FLIP:
       case UMAMI_OUT_COLOR_FLOW_WEIGHTS:
       case UMAMI_OUT_COLOR_AMPLITUDES:
         return true;
@@ -321,6 +347,9 @@ namespace madmatrix
     {
       case UMAMI_META_COLOR_COUNT:
         *static_cast<int*>( result ) = ncolor;
+        break;
+      case UMAMI_META_COLOR_REPRESENTATIONS:
+        for( int k = 0; k < npar; k++ ) static_cast<int*>( result )[k] = NloBornData::colors[k];
         break;
       case UMAMI_META_AMPLITUDE_ORDER_COUNT:
         *static_cast<int*>( result ) = nampso;
@@ -427,19 +456,23 @@ namespace madmatrix
             const double born = r.born[so] * norm * ew[so];
             if( UmamiOrders::selected[so] ) total += born;
             if( out.squared_orders ) out.squared_orders[so * stride + e] = born;
-            if( out.links )
-              for( int l = 0; l < nlinks; l++ ) out.links[( so + nsqampso * l ) * stride + e] = r.links[so][l] * norm * ew[so];
-            if( out.spin )
+            if( out.correlated )
+              for( int l = 0; l < nlinks; l++ ) out.correlated[( so + nsqampso * l ) * stride + e] = r.links[so][l] * norm * ew[so];
+            if( out.flip )
               for( int k = 0; k < nspin; k++ )
               {
-                out.spin[( so + nsqampso * k ) * stride + e] = std::real( r.spin[so][k] ) * norm * ew[so];
-                out.spin[( so + nsqampso * ( k + nspin ) ) * stride + e] = std::imag( r.spin[so][k] ) * norm * ew[so];
+                out.flip[( so + nsqampso * k ) * stride + e] = std::real( r.spin[so][k] ) * norm * ew[so];
+                out.flip[( so + nsqampso * ( k + nspin ) ) * stride + e] = std::imag( r.spin[so][k] ) * norm * ew[so];
               }
           }
           if( out.matrix_element ) out.matrix_element[e] = total;
           if( out.flows )
-            for( int m = 0; m < nampso; m++ )
-              for( int c = 0; c < ncolor; c++ ) out.flows[( m + nampso * c ) * stride + e] = r.flows[m][c] * ew[sqSoIndex[m][m]];
+            for( int c = 0; c < ncolor; c++ )
+            {
+              double flow = 0.;
+              for( int m = 0; m < nampso; m++ ) flow += r.flows[m][c] * ew[sqSoIndex[m][m]];
+              out.flows[c * stride + e] = flow * norm;
+            }
           if( out.helicities )
           {
             for( int h = 0; h < ncomb; h++ )

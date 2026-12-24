@@ -89,6 +89,12 @@ def prepare(exporter, records):
     exporter.born_support_registry = registry
 
 
+# The quadratic Casimir C of the colour representations (absolute values of
+# get_color) whose colour links MadFKS writes: the link of a massive leg with
+# itself is C/2 times the Born (fks_common.legs_to_color_link_string)
+CASIMIRS = {3: Fraction(4, 3), 8: Fraction(3)}
+
+
 def pack_colour_matrix(entry, ncolor):
     """The symmetric colour matrix entry(i, j) (a number or a Fraction) packed
     as the CF of born.f: [[numerator, denominator]] over the colour pairs
@@ -1533,6 +1539,7 @@ def madmatrix_born_mismatch(r, m):
     if m['squared_orders'] != ([list(orders) for orders in r['born_orders']] or [[]]):
         return 'squared orders %s, not %s' % (m['squared_orders'], r['born_orders'])
     if (m['nexternal'] != r['nexternal']-1 or m['ncolor'] != r['ncolor'] or
+            len(m.get('colors', ())) != m['nexternal'] or
             len(m['amplitude_orders']) != r['namps'] or
             len(m['squared_orders']) != r['nsqamps'] or
             len(m['fortran_helicity_rows']) != r['nhelicity'] or
@@ -1549,8 +1556,10 @@ def madmatrix_born_mismatch(r, m):
     squares = [[2*x for x in orders] for orders in m['amplitude_orders']]
     if any(s not in m['squared_orders'] for s in squares):
         return 'an amplitude order squared is not a squared order'
-    links = {frozenset(link) for link in m['links']}
-    if any(frozenset(link) not in links for link in r['links']):
+    pairs = {frozenset(pair) for pair in m['color_pairs']}
+    if any((a != b and frozenset((a, b)) not in pairs) or
+           (a == b and abs(m['colors'][a-1]) not in CASIMIRS)
+           for a, b in madmatrix_colour_links(r, m)):
         return 'colour links'
     if any(s['spin_slot'] is not None and s['spin_slot'] >= len(m['spin_legs'])
            for s in m['sectors']):
@@ -1565,6 +1574,17 @@ def madmatrix_born_mismatch(r, m):
     return None
 
 
+def madmatrix_colour_links(r, m):
+    """The colour links (a, b) of provider record r that the library of
+    manifest m serves: those of two coloured legs, either a pair of
+    UMAMI_OUT_COLOR_CORRELATED or a massive leg with itself (C/2 times the
+    Born). A correction without QCD registers its charge links there
+    (me.color_links): those with a leg without colour have no colour request,
+    and the provider takes its charge links from the charges."""
+    colours = m['colors']
+    return [[a, b] for a, b in r['links'] if colours[a-1] != 1 and colours[b-1] != 1]
+
+
 def madmatrix_extra_mismatch(r, x, number):
     """Why the library x of extra counterterm number cannot serve provider
     record r (madmatrix_born_mismatch), or None."""
@@ -1575,7 +1595,7 @@ def madmatrix_extra_mismatch(r, x, number):
     orders = (r.get('extra_orders') or [None]*number)[number-1]
     if orders is not None and x['squared_orders'] != ([list(o) for o in orders] or [[]]):
         return 'squared orders %s, not %s' % (x['squared_orders'], orders)
-    if (x['nexternal'] != r['nexternal']-1 or x['links'] or
+    if (x['nexternal'] != r['nexternal']-1 or x['color_pairs'] or
             len(x.get('diagram_amplitude_orders', ())) != x['ndiagrams']):
         return 'dimensions'
     if any(not 1 <= s['sector'] <= len(r['sectors']) or
@@ -1674,12 +1694,15 @@ def madmatrix_provider(r, m, source, members):
     error status, which the caller turns into a stop.
 
     The library gives, per flavour row and at unit couplings, the Born per
-    squared order, its colour links and spin-correlated forms, the helicity
-    squares per amplitude order, the colour flows and the channel weights.
-    Scaled by g**qcd*e**qed per squared order, they go through the
-    post-processing of the Fortran Born (sborn_amp, sb_sf_density, sborn_sf,
-    sborn_hel): its thresholds, order tables and normalisations. The order
-    tables are computed here (madmatrix_order_tables).
+    squared order, its colour correlations and helicity-flip interferences,
+    the helicity squares per amplitude order, the colour flows and the
+    channel weights. Scaled by g**qcd*e**qed per squared order, they go
+    through the post-processing of the Fortran Born (sborn_amp,
+    sb_sf_density, sborn_sf, sborn_hel): its thresholds, order tables and
+    normalisations. The order tables are computed here
+    (madmatrix_order_tables). The colour link (m, n) of MadFKS is the colour
+    correlation <T_m . T_n> of its pair, every leg taken as outgoing; that of
+    a massive leg with itself is C/2 times the Born.
 
     A running Born (the manifest's running entry) is evaluated at the g and
     g' (GOTHER, the dynamic member gother) of the request, which key its
@@ -1706,9 +1729,13 @@ def madmatrix_provider(r, m, source, members):
              for s in sectors]
     squares = [m['squared_orders'].index([2*x for x in orders])+1
                for orders in m['amplitude_orders']]
+    # The pair of UMAMI_OUT_COLOR_CORRELATED of two legs (0 for a leg with
+    # itself) and C/2 of every leg
     link = [[0]*n for _ in range(n)]
-    for index, (a, b) in enumerate(m['links'], 1):
+    for index, (a, b) in enumerate(m['color_pairs'], 1):
         link[a-1][b-1] = link[b-1][a-1] = index
+    halves = [CASIMIRS.get(abs(colour), Fraction(0))/2 for colour in m['colors']]
+    links = madmatrix_colour_links(r, m)
     power = {name: [orders[k] for orders in m['squared_orders']] for k, name in enumerate(names)}
     qcd, qed = power.get('QCD', [0]*nsq), power.get('QED', [0]*nsq)
     used = split_types_used(r)
@@ -1744,6 +1771,8 @@ def madmatrix_provider(r, m, source, members):
               'integer,parameter::mm_qed(mm_nsq)=%s' % ints(qed),
               'integer,parameter::mm_link(%d,%d)=reshape(%s,[%d,%d])'
               % (n, n, ints(link[a][b] for b in range(n) for a in range(n)), n, n),
+              'double precision,parameter::mm_half_casimir(%d)=[%s]'
+              % (n, ','.join('%dd0/%dd0' % (h.numerator, h.denominator) for h in halves)),
               'logical,parameter::mm_split_used(nsplitorders)=%s' % logicals(used),
               # The order tables of sborn_amp and sb_sf_density
               # (madmatrix_order_tables)
@@ -1769,9 +1798,9 @@ def madmatrix_provider(r, m, source, members):
     if not r['sectors']:
         # A Born without FKS sector has no colour or charge link
         lines += ['if(request%colour.or.request%charge)then', 'status=4', 'return', 'endif']
-    if r['links']:
+    if links:
         checks = ['((request%%m.eq.%d.and.request%%n.eq.%d).or.(request%%m.eq.%d.and.request%%n.eq.%d))' %
-                  (a, b, b, a) for a, b in r['links']]
+                  (a, b, b, a) for a, b in links]
         lines += ['if(request%colour.and..not.(' + '.or.'.join(checks)+'))then',
                   'status=4', 'return', 'endif']
     else:
@@ -1861,7 +1890,10 @@ def madmatrix_provider(r, m, source, members):
               'mm_w(mm_square(mm_diagram_order(mm_i)))',
               'enddo',
               'result%diagrams=mm_diagrams',
-              # Colour flows per amplitude order (jamp2b) and summed (jamp2)
+              # Colour flows per amplitude order (jamp2b) and summed (jamp2),
+              # up to a positive factor of the point (mc_born_madmatrix
+              # averages those of one amplitude order as the Born), which
+              # their users divide out (get_born_flow_weights)
               'do mm_k=1,mm_nc',
               'mm_flows(mm_k)=0d0',
               'do mm_j=1,mm_namp',
@@ -1881,13 +1913,19 @@ def madmatrix_provider(r, m, source, members):
               'result%helicities=sum(mm_hel_split,dim=1)',
               'result%helicity_orders=mm_hel_split',
               'endif',
-              # A colour link (sb_sf_density and sborn_sf)
+              # A colour link (sb_sf_density and sborn_sf): the colour
+              # correlation of its pair, or C/2 times the Born for a massive
+              # leg with itself
               'if(request%colour)then',
               'result%has_soft=.true.',
               'mm_l=mm_link(request%m,request%n)',
               'mm_max=0d0',
               'do mm_i=1,mm_nsq',
+              'if(mm_l.gt.0)then',
               'mm_link_ans(mm_i)=mm_lib%links(mm_i,mm_l,mm_entry)*mm_w(mm_i)',
+              'else',
+              'mm_link_ans(mm_i)=mm_half_casimir(request%m)*mm_lib%so(mm_i,mm_entry)*mm_w(mm_i)',
+              'endif',
               'mm_max=max(mm_max,abs(mm_link_ans(mm_i)))',
               'enddo',
               'mm_sum=0d0', 'mm_link_cnt=(0d0,0d0)',
@@ -2128,10 +2166,10 @@ def write_madmatrix_table(support, madmatrix, providers):
                   "     '%s', &" % m['color_basis_fingerprint'],
                   '     %d, %d, %d, %d, %d, %d, %d, %d, &' %
                   (m['nexternal'], nsq, len(m['amplitude_orders']), len(m['helicities']),
-                   len(m['links']), len(m['spin_legs']), m['ncolor'], m['ndiagrams']),
+                   len(m['color_pairs']), len(m['spin_legs']), m['ncolor'], m['ndiagrams']),
                   '     %s, %s, &' % (ints(powers), ints(squares)),
                   '     %s, &' % ints(m['diagram_amplitude_orders']),
-                  '     %s, %s, &' % (ints(leg for link in m['links'] for leg in link),
+                  '     %s, %s, &' % (ints(leg for pair in m['color_pairs'] for leg in pair),
                                        ints(m['spin_legs'])),
                   '     %s, %s)' % (ints(blocks.index(entry['block'])+1
                                         for entry in m.get('running') or ()),

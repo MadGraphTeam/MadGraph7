@@ -1450,9 +1450,11 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
         # A g g > t t~ provider: two colour flows, 16 helicities, 3 diagrams
         def sector(types):
             return {'fks': {'splitting_type': types}}
+        # and its MadFKS colour links (a massive top with itself too)
         return {'provider': 2, 'orders': ['QCD', 'QED'], 'nexternal': 5,
                 'ncolor': 2, 'namps': 1, 'nsqamps': 1, 'nhelicity': 16,
-                'ngraphs': 3, 'links': [[1, 2], [3, 4]], 'born_orders': [[4, 0]],
+                'ngraphs': 3, 'born_orders': [[4, 0]],
+                'links': [[1, 2], [1, 3], [1, 4], [2, 3], [2, 4], [3, 3], [3, 4], [4, 4]],
                 'sectors': [sector(['QCD']), sector(['QCD']), sector(['QCD'])]}
 
     @staticmethod
@@ -1467,7 +1469,9 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
                 'helicities': [[1, 1, 1, 1]]*16, 'ndiagrams': 3,
                 'diagram_amplitude_orders': [0, 0, 0],
                 'diagram_amplitudes': [1, 2, 3], 'channel_diagrams': [1, 2, 3],
-                'links': [[1, 2], [1, 3], [3, 4]], 'spin_legs': [1, 2],
+                'colors': [8, 8, 3, -3],
+                'color_pairs': [[1, 2], [1, 3], [1, 4], [2, 3], [2, 4], [3, 4]],
+                'spin_legs': [1, 2],
                 'sectors': [{'sector': 1, 'spin_slot': 0},
                             {'sector': 2, 'spin_slot': -1},
                             {'sector': 3, 'spin_slot': 1}]}
@@ -1494,7 +1498,10 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
             (change(diagram_amplitudes=[1, 2, 4]), 'dimensions'),
             (change(sectors=self.manifest()['sectors'][:2]), 'FKS sectors'),
             (change(squared_orders=[[2, 2]]), 'squared order'),
-            (change(links=[[1, 2]]), 'colour links'),
+            (change(colors=[8, 8, 3]), 'dimensions'),
+            (change(color_pairs=[[1, 2], [1, 3], [1, 4], [2, 3], [2, 4]]), 'colour links'),
+            # no Casimir for the self-link of a massive sextet
+            (change(colors=[8, 8, 6, -6]), 'colour links'),
             (change(spin_legs=[1]), 'spin-correlated legs'),
         ]
         for manifest, reason in cases:
@@ -1557,9 +1564,9 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
             self.assertIn('allocate(mmb_libraries(2))', table)
             self.assertIn("call describe(mmb_libraries(2), 'PMM_B2_B', 'loop_sm', "
                           "'gg_ttx', 'QCD,QED', &\n       'colours', &", table)
-            # powers coupling-major; links as pairs; spin legs
+            # powers coupling-major; colour pairs as pairs; spin legs
             self.assertIn('[4,0], [0]', table)
-            self.assertIn('[1,2,1,3,3,4], [1,2], &\n       [integer::], .false.)', table)
+            self.assertIn('[1,2,1,3,1,4,2,3,2,4,3,4], [1,2], &\n       [integer::], .false.)', table)
             self.assertIn('mmb_running_blocks = [character(len=64) :: ]', table)
             if shutil.which('gfortran'):
                 source = Path(support.__file__).resolve().parents[2]/'Template'/'NLO'/'Source'/'BornSupport'
@@ -1579,7 +1586,7 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
             support.write_madmatrix_table(work, {2: running}, providers)
             table = (work/'mc_born_madmatrix_table.inc').read_text()
             self.assertIn("mmb_running_blocks = [character(len=64) :: 'runtoy']", table)
-            self.assertIn('[1,2,1,3,3,4], [1,2], &\n       [1], .true.)', table)
+            self.assertIn('[1,2,1,3,1,4,2,3,2,4,3,4], [1,2], &\n       [1], .true.)', table)
             if shutil.which('gfortran'):
                 compiled = subprocess.run(
                     ['gfortran', '-c', '-Wall', '-Werror', '-ffree-line-length-none',
@@ -1590,7 +1597,7 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
             support.write_madmatrix_table(work, {2: dict(self.manifest(), physical_g=True)},
                                           providers)
             table = (work/'mc_born_madmatrix_table.inc').read_text()
-            self.assertIn('[1,2,1,3,3,4], [1,2], &\n       [integer::], .true.)', table)
+            self.assertIn('[1,2,1,3,1,4,2,3,2,4,3,4], [1,2], &\n       [integer::], .true.)', table)
             if shutil.which('gfortran'):
                 compiled = subprocess.run(
                     ['gfortran', '-c', '-Wall', '-Werror', '-ffree-line-length-none',
@@ -1736,6 +1743,26 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
                                                for s in manifest['sectors']])
             return support.madmatrix_provider(record, manifest, source, members)
 
+    def test_provider_colour_links(self):
+        """A colour link of a sector is the colour correlation of its pair of
+        legs (UMAMI_OUT_COLOR_CORRELATED, in the order of color_pairs), or C/2
+        times the Born for a massive leg with itself, as MadFKS writes it
+        (fks_common.legs_to_color_link_string). The charge links of a QED
+        correction are colour links only between coloured legs."""
+        lines = self.provider_lines(self.manifest(), [('g', 'real', '1')])
+        self.assertIn('integer,parameter::mm_link(4,4)='
+                      'reshape([0,1,2,3,1,0,4,5,2,4,0,6,3,5,6,0],[4,4])', lines)
+        self.assertIn('double precision,parameter::mm_half_casimir(4)='
+                      '[3d0/2d0,3d0/2d0,2d0/3d0,2d0/3d0]', lines)
+        self.assertIn('mm_link_ans(mm_i)=mm_half_casimir(request%m)*'
+                      'mm_lib%so(mm_i,mm_entry)*mm_w(mm_i)', lines)
+        # u u~ > e+ e- with QED corrections: a link between every two
+        # charged legs, of which only (1, 2) has colour
+        record = dict(self.record(), links=[[1, 2], [1, 3], [1, 4], [2, 3], [2, 4], [3, 4]])
+        manifest = dict(self.manifest(), colors=[3, -3, 1, 1], color_pairs=[[1, 2]])
+        self.assertEqual(support.madmatrix_colour_links(record, manifest), [[1, 2]])
+        self.assertIsNone(support.madmatrix_born_mismatch(record, manifest))
+
     def test_provider_diagram_weights_at_first_amplitudes(self):
         """The channel weight of library diagram d goes to the number of its
         first amplitude, which born_conf.inc's mapconfig holds: a diagram
@@ -1780,7 +1807,7 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
                  'ndiagrams': 2, 'diagram_amplitude_orders': [0, 0],
                  'squared_orders': [[2, 2]], 'amplitude_orders': [[1, 1]],
                  'flavours': [[22, 21, 6, -6]], 'helicities': [[1, 1, 1, 1]]*16,
-                 'links': [], 'spin_legs': [1], 'running': None,
+                 'colors': [1, 8, 3, -3], 'color_pairs': [], 'spin_legs': [1], 'running': None,
                  'sectors': [{'sector': 2, 'madmatrix_flavour_index': 0,
                               'pdgs': [22, 21, 6, -6], 'ij': 1, 'spin_slot': 0}]}
         extra.update(updates)
@@ -1795,7 +1822,7 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
         for change, reason in [
                 (dict(squared_orders=[[4, 0]]), 'squared orders'),
                 (dict(split_order_names=['QED', 'QCD']), 'coupling orders'),
-                (dict(links=[[1, 2]]), 'dimensions'),
+                (dict(color_pairs=[[2, 3]]), 'dimensions'),
                 (dict(counterterm=2), 'no library'),
                 (dict(sectors=[dict(self.extra_counterterm()['sectors'][0], sector=4)]),
                  'FKS sectors'),
@@ -1958,3 +1985,72 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
             # The same identity keeps the loader.
             build('fortran', 'd', '')
             self.assertEqual(int(loader.stat().st_mtime), int(future))
+
+class TestNloBornColourCorrelations(unittest.TestCase):
+    """The colour data of an NLO Born library (madmatrix/nlo_born.py), in
+    exact arithmetic: the matrices of <T_m . T_n> of UMAMI_OUT_COLOR_CORRELATED
+    conserve colour, the sum over n != m of T_m . T_n being -C_m (so that the
+    correlation of the two tops of t t~ > a a is -C_F times the Born); and the
+    MadFKS colour link of a massive leg with itself is C_m/2 times the Born,
+    which the provider computes from the Born (mm_half_casimir). The light
+    quarks are the merged quark of the model (81), which has only QCD
+    couplings."""
+
+    @classmethod
+    def setUpClass(cls):
+        from madgraph.models import import_ufo
+        cls.model = import_ufo.import_model('sm')
+
+    def born(self, ids, orders):
+        from madgraph.core import base_objects, diagram_generation, helas_objects
+        legs = base_objects.LegList([base_objects.Leg(dict(id=pdg, number=i, state=i > 2))
+                                     for i, pdg in enumerate(ids, 1)])
+        process = base_objects.Process(dict(legs=legs, model=self.model, orders=orders))
+        return helas_objects.HelasMatrixElement(diagram_generation.Amplitude(process))
+
+    def test_colour_conservation_and_massive_self_links(self):
+        from fractions import Fraction
+        from madgraph.fks import fks_common
+        from madmatrix import nlo_born
+
+        def exact(packed):
+            return [Fraction(a, b) for a, b in packed]
+        massive = 0
+        for ids, orders in [((6, -6, 22, 22), {'QCD': 0, 'QED': 2}),
+                            ((81, 21, 81, 21), {'QCD': 2, 'QED': 0}),
+                            ((81, -81, 21, 21), {'QCD': 2, 'QED': 0}),
+                            ((21, 21, 21, 21), {'QCD': 2, 'QED': 0}),
+                            ((81, -81, 6, -6), {'QCD': 2, 'QED': 0}),
+                            ((21, 21, 6, -6), {'QCD': 2, 'QED': 0})]:
+            with self.subTest(ids=ids):
+                me = self.born(ids, orders)
+                self.assertTrue(me.get('diagrams'))
+                process = me.get('processes')[0]
+                colours = nlo_born.leg_colours(process)
+                coloured = [m for m in range(1, 5) if colours[m-1] != 1]
+                pairs = nlo_born.colour_pairs(colours)
+                self.assertEqual(pairs, [[m, n] for m in coloured for n in coloured if m < n])
+                born = exact(nlo_born.born_matrix(me))
+                matrices = {tuple(pair): exact(matrix) for pair, matrix in
+                            zip(pairs, nlo_born.colour_correlation_matrices(me, pairs))}
+                for m in coloured:
+                    casimir = support.CASIMIRS[abs(colours[m-1])]
+                    total = [sum(entries) for entries in zip(
+                        *(matrices[min(m, n), max(m, n)] for n in coloured if n != m))]
+                    self.assertEqual(total, [-casimir*b for b in born])
+                basis = me.get('color_basis')
+                legs = fks_common.to_fks_legs(process.get_legs_with_decays(), self.model)
+                for m in coloured:
+                    leg = legs[m-1]
+                    if leg.get('massless'):
+                        continue
+                    massive += 1
+                    insertion = fks_common.legs_to_color_link_string(leg, leg, pert='QCD')
+                    matrix = fks_common.born_color_insertion(basis, insertion)
+                    self.assertFalse(any(imaginary for _, imaginary in matrix.values()))
+                    self.assertEqual(
+                        exact(support.pack_colour_matrix(lambda i, j: matrix[i, j][0],
+                                                         len(basis))),
+                        [support.CASIMIRS[abs(colours[m-1])]/2*b for b in born])
+        self.assertEqual(massive, 6)
+

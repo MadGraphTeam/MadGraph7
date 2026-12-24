@@ -265,17 +265,23 @@ The six items of the plan, as built. Where the build departs from the approved d
 
 ### 1. UMAMI 1.6 (draft, local, not published)
 
-`madspace/include/madspace/umami.h` sets `UMAMI_MINOR_VERSION` to 6. A unit test keeps the generated copies of the header in step with it. New keys are appended after the last 1.5 value of each enum, so every 1.5 key keeps its value. A 1.5 caller is unaffected. A 1.6 caller sees a 1.5 library's missing outputs as unsupported (the `umami_supported_outputs` count).
+`madspace/include/madspace/umami.h` sets `UMAMI_MINOR_VERSION` to 6. A unit test keeps the generated copies of the header in step with it. Every 1.5 key keeps its value. A 1.5 caller is unaffected. A 1.6 caller sees a 1.5 library's missing outputs as unsupported (the `umami_supported_outputs` count).
+
+The keys follow the rule the user set on 2026-12-23 (`dev/notes/nlo_madmatrix_ewsudakov_phase3f.md`, section 8): every key of the `madspace-fks` branch keeps its name, number and shape; where both sides have the same object, we use theirs; our other keys come after theirs. `madspace-fks` itself stays at 1.5, with provisional keys: META 18 (`EW_SUDAKOV_INTERFERENCE_COUNT`), IN 19–20 (`SPIN_LEGS`, `SPIN_VECTORS`) and OUT 15–22 (`COLOR_CORRELATED`, `SPIN_CORRELATED`, `LOOP`, four EW Sudakov outputs, `COLOR_FLOW_WEIGHTS`). The header carries them verbatim. Two are objects of the Born, and the Born returns them:
+- `UMAMI_OUT_COLOR_CORRELATED`: ⟨T_m·T_n⟩ for the pairs m < n of coloured legs, every leg taken as outgoing. This is the MadFKS colour link of m ≠ n (`fks_common.legs_to_color_link_string`; for q q̄ → ℓ⁺ℓ⁻ the link is −C_F times the Born), so it replaces 3c's own colour-linked output with the same matrices, in another order. The link of a massive leg with itself, which MadFKS also writes, is C_m/2 times the Born, and the provider computes it from the Born (`mm_half_casimir`). The links of a QED correction are charge links: only those between two coloured legs can be colour requests (`born_support.madmatrix_colour_links`).
+- `UMAMI_OUT_COLOR_FLOW_WEIGHTS`: shape (colour count), summed over the amplitude orders. The library averages it as the matrix element; its users take only ratios (`get_born_flow_weights`, `flow_fraction` of the MC counterterms). The provider needs the flows of each amplitude order, so for a Born with several the loader computes them from `UMAMI_OUT_COLOR_AMPLITUDES` (Σ_h |J_m,i(h)|²).
+
+Their `UMAMI_OUT_SPIN_CORRELATED` contracts the Born with given spin vectors (`UMAMI_IN_SPIN_LEGS`, `UMAMI_IN_SPIN_VECTORS`). It is not 3c's spin-correlated output, which is renamed `UMAMI_OUT_HELICITY_FLIP`.
 
 Output keys, all `double`. The event index is contiguous, then the dimensions of the shape in order (Fortran `(n, …)`):
 
 | Key | Value | Shape | Meaning |
 |---|---|---|---|
-| `UMAMI_OUT_HELICITY_MATRIX_ELEMENTS` | 15 | (amplitude-order count, helicity count) | colour-summed square of each amplitude order alone, at each row of `UMAMI_META_HELICITIES`, normalised as the matrix element; 0 for a row that does not contribute |
-| `UMAMI_OUT_COLOR_LINKED` | 16 | (squared-order count, link count) | colour-linked Born of each link of `UMAMI_META_COLOR_LINKS`, normalised as the matrix element (the Fortran `sb_sf` Borns without their g²) |
-| `UMAMI_OUT_SPIN_CORRELATED` | 17 | (squared-order count, spin-leg count, 2) | real and imaginary parts, for each leg k of `UMAMI_META_SPIN_LEGS`, of the Fortran `ANS(2)`: the sum, over the helicity rows h whose λ_k is that of the first row, of Σ_ij C_ij J_j(h with λ_k reversed) J_i(h)*, normalised as the matrix element |
-| `UMAMI_OUT_COLOR_FLOW_WEIGHTS` | 18 | (amplitude-order count, colour count) | the `jamp2` of the Fortran Born, summed over helicities, not normalised |
-| `UMAMI_OUT_COLOR_AMPLITUDES` | 19 | (helicity count, amplitude-order count, colour count, 2) | the JAMPs, not normalised; for validation and for Phase 3e, never in production |
+| `UMAMI_OUT_COLOR_CORRELATED` (madspace-fks) | 15 | (squared-order count, pair count) | ⟨T_m·T_n⟩ times the Born of each pair of `UMAMI_META_COLOR_LINKS`, normalised as the matrix element (the Fortran `sb_sf` Borns of m ≠ n without their g²); unsupported for an extra counterterm |
+| `UMAMI_OUT_COLOR_FLOW_WEIGHTS` (madspace-fks) | 22 | (colour count) | Σ_h Σ_m \|J_m,i(h)\|², the `jamp2` of the Fortran Born summed over helicities, averaged as the matrix element |
+| `UMAMI_OUT_HELICITY_MATRIX_ELEMENTS` | 23 | (amplitude-order count, helicity count) | colour-summed square of each amplitude order alone, at each row of `UMAMI_META_HELICITIES`, normalised as the matrix element; 0 for a row that does not contribute |
+| `UMAMI_OUT_HELICITY_FLIP` | 24 | (squared-order count, spin-leg count, 2) | real and imaginary parts, for each leg k of `UMAMI_META_SPIN_LEGS`, of the Fortran `ANS(2)`: the sum, over the helicity rows h whose λ_k is that of the first row, of Σ_ij C_ij J_j(h with λ_k reversed) J_i(h)*, normalised as the matrix element |
+| `UMAMI_OUT_COLOR_AMPLITUDES` | 25 | (helicity count, amplitude-order count, colour count, 2) | the JAMPs, not normalised: the loader's flows per amplitude order when there are several, and validation |
 
 The diagram weights are the existing `UMAMI_OUT_DIAGRAM_AMP2`, and the Born per squared order is the existing `UMAMI_OUT_SQUARED_ORDERS`.
 
@@ -283,34 +289,37 @@ Meta keys:
 
 | Key | Value | Type | Meaning |
 |---|---|---|---|
-| `UMAMI_META_AMPLITUDE_ORDER_COUNT` | 18 | `int` | number of amplitude orders (1 without split orders) |
-| `UMAMI_META_AMPLITUDE_ORDER_SQUARES` | 19 | `int[amplitude-order count]` | 0-based squared order of each amplitude order times itself |
-| `UMAMI_META_DIAGRAM_AMPLITUDE_ORDERS` | 20 | `int[diagram count]` | 0-based amplitude order of each diagram |
-| `UMAMI_META_HELICITIES` | 21 | `int[helicity count × particle count]` | the helicity table, in the row order of the outputs |
-| `UMAMI_META_COLOR_LINK_COUNT`, `UMAMI_META_COLOR_LINKS` | 22, 23 | `int`, `int[link count × 2]` | the 1-based legs (m, n) of each link, in physical leg order |
-| `UMAMI_META_SPIN_LEG_COUNT`, `UMAMI_META_SPIN_LEGS` | 24, 25 | `int`, `int[spin-leg count]` | the massless vector legs (gluons, photons) that have a spin-correlated output |
-| `UMAMI_META_COLOR_BASIS` | 26 | `const char*` | fingerprint of the colour basis, the colour matrix and every link matrix |
+| `UMAMI_META_AMPLITUDE_ORDER_COUNT` | 19 | `int` | number of amplitude orders (1 without split orders) |
+| `UMAMI_META_AMPLITUDE_ORDER_SQUARES` | 20 | `int[amplitude-order count]` | 0-based squared order of each amplitude order times itself |
+| `UMAMI_META_DIAGRAM_AMPLITUDE_ORDERS` | 21 | `int[diagram count]` | 0-based amplitude order of each diagram |
+| `UMAMI_META_HELICITIES` | 22 | `int[helicity count × particle count]` | the helicity table, in the row order of the outputs |
+| `UMAMI_META_COLOR_LINK_COUNT`, `UMAMI_META_COLOR_LINKS` | 23, 24 | `int`, `int[pair count × 2]` | the 1-based legs (m, n), m < n, of each pair of `UMAMI_OUT_COLOR_CORRELATED`, in its order; 0 pairs for a library without it |
+| `UMAMI_META_SPIN_LEG_COUNT`, `UMAMI_META_SPIN_LEGS` | 25, 26 | `int`, `int[spin-leg count]` | the massless vector legs (gluons, photons) that have a helicity-flip output |
+| `UMAMI_META_COLOR_BASIS` | 27 | `const char*` | fingerprint of the colour basis, the colour matrix and every colour-correlation matrix |
+
+An NLO Born library also answers the released `UMAMI_META_COLOR_REPRESENTATIONS`, which every flavour row of a grouped library shares: with `UMAMI_META_COLOR_LINKS` it describes the pairs without the manifest.
 
 Changes from the approved design:
 - The first three meta keys are new. The helicity squares, the flows and the diagram weights belong to amplitude orders. A library evaluated at unit couplings must say which order each belongs to, so that the caller can restore its coupling powers.
 - `UMAMI_OUT_HELICITY_MATRIX_ELEMENTS` is per amplitude order, not per squared order. It feeds the Fortran `helicity_orders`, which is per amplitude order.
+- The keys were renumbered to the `madspace-fks` list on 2026-12-24 (above). Before, 3c had META 18–26 and OUT 15–19, with its own colour-linked output (MadFKS links, self-links included) and flows per amplitude order. Pointwise dumps of every `BornResult` field, before and after, on the Born providers of 42 P directories (Drell–Yan, tt̄, W+j and tt̄+j, flavour-grouped or not; u ū → d d̄ with two amplitude orders; u ū → jj jj, jj = g a, with an extra counterterm) agree: the links of two distinct legs are bit-identical, the self-links of massive legs and the flow fractions differ at 4·10⁻¹⁶, everything else is identical.
 
-Inputs: no new key. The Born uses `MOMENTA`, `FLAVOR_INDEX`, `G_STRONG` and `G_EW` (blocks of ones, as the real bridge), and later `HELICITY_INDEX` (Phase 3e). Charge links need no key: they are Q_m Q_n times the Born, and the charges of each flavour row are already in the provider's request (`BornRequest%charges`).
+Inputs: the Born uses `MOMENTA`, `FLAVOR_INDEX`, `G_STRONG` and `G_EW` (blocks of ones, as the real bridge), later `HELICITY_INDEX` (Phase 3e), and `UMAMI_IN_G_STRONG_EXTRA_SCALE` = 21, the 1.6 draft input of running parameters (Phase 3e item 1). Charge links need no key: they are Q_m Q_n times the Born, and the charges of each flavour row are already in the provider's request (`BornRequest%charges`).
 
 `test_fortran_born_loader_uses_the_umami_enumerators` (`tests/unit_tests/iolibs/test_nlo_real_offload_contract.py`) checks the Fortran loader's constants against the header.
 
-Coordination: the Phase 3e work proposes a per-lane input for the running-coefficient reals (K4) in the same 1.5 → 1.6 bump, and an ME journal whose kinds `born`, `born_colour`, `born_spin` and `born_hel` correspond to `UMAMI_OUT_SQUARED_ORDERS`, `UMAMI_OUT_COLOR_LINKED`, `UMAMI_OUT_SPIN_CORRELATED` and `UMAMI_OUT_HELICITY_MATRIX_ELEMENTS`. One bump for both, agreed once with the #512 author.
+Coordination: the Phase 3e work proposes a per-lane input for the running-coefficient reals (K4) in the same 1.5 → 1.6 bump, and an ME journal whose kinds `born`, `born_colour`, `born_spin` and `born_hel` correspond to `UMAMI_OUT_SQUARED_ORDERS`, `UMAMI_OUT_COLOR_CORRELATED`, `UMAMI_OUT_HELICITY_FLIP` and `UMAMI_OUT_HELICITY_MATRIX_ELEMENTS`. One bump for both, agreed once with the #512 author.
 
 ### 2. Output: one MadMatrix Born library per Born provider
 
 - `madmatrix/nlo_born.py` writes `NloBornData.h` for the Born of each provider's source P directory:
-  - the Born colour matrix and the matrix of every colour link, as exact fractions, packed as the `CF` of `born.f` (colour pairs i ≤ j, off-diagonal entries doubled);
+  - the Born colour matrix and the matrix of ⟨T_m·T_n⟩ of every pair of coloured legs, as exact fractions, packed as the `CF` of `born.f` (colour pairs i ≤ j, off-diagonal entries doubled), and the colour representation of every leg;
   - the spin legs: the massless vector bosons, the only mothers whose spin correlation the FKS subtraction uses (`sborncol_fsr`, `sborncol_isr`);
   - the amplitude order of each diagram;
   - a fingerprint of all of it.
 - `generate_born_process` (`madmatrix/output.py`) writes:
   - the library `PMM_B<born>_B`, built with the reals (its directory is in `NLO_REAL_DIRS` of the P directory's `nlo_real_offload.mk`);
-  - `nlo_born_manifest.json` in the source P directory. It holds the provider, the library id, the process and colour-basis fingerprints, the dimensions, the squared and amplitude orders, the diagram orders, the links and the spin legs. It also holds the rows of `born.f`'s `NHEL` in the library's order, and for each sector its flavour row and spin-leg slot. Output stops if the library's helicity set is not that of `born.f`.
+  - `nlo_born_manifest.json` in the source P directory. It holds the provider, the library id, the process and colour-basis fingerprints, the dimensions, the squared and amplitude orders, the diagram orders, the colour of every leg, the colour pairs and the spin legs. It also holds the rows of `born.f`'s `NHEL` in the library's order, and for each sector its flavour row and spin-leg slot. Output stops if the library's helicity set is not that of `born.f`.
 - `backend/common/NloBorn.{h,cc}` compute the outputs from the backend's `calculate_jamps`, one page at a time, over every good helicity row and its C-parity mirror. The C-parity dedup does not apply: the spin term needs every row.
 - `cpu/umami.cc` and `simd/umami.cc` answer the new keys when `NloBornData.h` is present. `madmatrix.mk` then adds `NloBorn.o`, for the C++ backends except `FPTYPE=dd`.
 - The process fingerprint covers `NloBornData.h` (its SHA-256) and UMAMI minor version 6.
@@ -395,7 +404,7 @@ Changes to any of the three are agreed between the 3c and 3d work first, so that
 ### Merging with Phase 3e item 1 (running parameters)
 
 Item 1 (not in this base) touches the same places:
-- `madspace/include/madspace/umami.h`: both bump to 1.6. 3c appends META 18–26 and OUT 15–19; item 1 appends one input, `UMAMI_IN_G_STRONG_EXTRA_SCALE` = 19. Keep both.
+- `madspace/include/madspace/umami.h`: both bump to 1.6. 3c appended META 18–26 and OUT 15–19; item 1 appended one input, `UMAMI_IN_G_STRONG_EXTRA_SCALE` = 19. Both kept, then renumbered after the `madspace-fks` keys (item 1 above): META 19–27, OUT 15, 22–25, IN 21.
 - `backend/{cpu,simd}/umami.cc`, near `computeDependentCouplings` in `umami_matrix_element`: 3c adds the Born outputs; item 1 passes the evolved parameters there.
 - `madmatrix/output.py`: item 1 removes "running elements of the model" from `scale_dependence`. `nlo_born_fortran_reason` therefore checks running parameters itself (see "2. Output"), so the merge cannot send running Borns to MadMatrix.
 
