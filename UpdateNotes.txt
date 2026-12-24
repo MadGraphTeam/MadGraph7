@@ -17,6 +17,12 @@ ANNOUNCEMENT:
        one weight over the other. The weight-file name is now a one-to-one encoding of the
        weight name, from MadtRex itself (madtrex.weight_file_path()), and the weight keeps
        its name in events.npy and in the header. Needs 'install madtrex' again.
+   OM: NLO+PS: event generation could stop with "Error #1 in put_on_MC_mshell_Hevin" when the
+       initial-state radiation takes nearly all of the energy (1-xi of order 1e-8, e.g. in
+       u u~ > a g [QCD]). The boost to the event c.m. frame lost precision like 1/(1-xi); it
+       is now computed from light-cone components and the mass shell, and the check is
+       relative to the energy. The boost of the written events to the lab frame had the same
+       loss: they now conserve energy and momentum to a few 1e-12 relative (was up to 1e-7).
    OM: beamstrahlung split of dressed-lepton beams (<beamstrahlung> in the LHE): madevent
        drew it from the unseeded, single-precision ran1, which biased x_BS (6.57% instead
        of 6.81% of the beams radiate at FCC-ee 240 GeV). It now has its own double-precision
