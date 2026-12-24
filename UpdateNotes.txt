@@ -37,6 +37,12 @@ ANNOUNCEMENT:
        helicity configurations in MadLoop5_resources (wrong values or a crash). Each process
        now has its own prefix, the one that its SubProcesses folder now also carries
        (e.g. P2_gg_h).
+   OM: EW Sudakov (--ewsudakov): in the terms where a longitudinal W becomes a photon, the
+       photon had helicity 0, for which HELAS returns the average of the two helicity vectors.
+       These terms are now zero. They contributed in processes without a Goldstone amplitude:
+       for u d~ > w+ g at 500 GeV the correction goes from -2.265 % to -2.314 % of the Born.
+   OM: MadMatrix: models that take abs, re or im of a complex parameter now compile, such as
+       loop_qcd_qed_sm_Gmu in the complex-mass scheme (its alpha comes from G_F).
    OM: NLO flavour grouping is now an opt-in session option: "set nlo_flavor_grouping True"
        keeps the merged flavours of the model (apply_flavor_grouping) for NLO, [virt=] and
        [noborn=] processes, instead of reloading the model with physical flavours (default

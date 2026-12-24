@@ -461,9 +461,17 @@ extern "C"
       case UMAMI_META_SQUARED_ORDER_COUNT:
         *static_cast<int*>( result ) = ProcessData::nsqampso;
         break;
+#ifdef MADMATRIX_DUAL
+      case UMAMI_META_PARAMETER_DERIVATIVES:
+        *static_cast<int*>( result ) = 1;
+        break;
+#endif
       default:
 #ifdef MADMATRIX_NLO_BORN
         if( orderMetadata( meta_key, result ) == UMAMI_SUCCESS ) return UMAMI_SUCCESS;
+#ifdef MADMATRIX_EWSUDAKOV
+        if( EWSudakov::meta( meta_key, result ) == UMAMI_SUCCESS ) return UMAMI_SUCCESS;
+#endif
         return nloBornMeta( meta_key, result );
 #else
         return orderMetadata( meta_key, result );
@@ -514,6 +522,19 @@ extern "C"
                         UMAMI_OUT_HELICITY_FLIP, UMAMI_OUT_COLOR_AMPLITUDES } )
         keys[key] = nloBornOutput( key );
 #endif
+#ifdef MADMATRIX_DUAL
+      for( auto key : { UMAMI_OUT_MATRIX_ELEMENT_DERIVATIVE, UMAMI_OUT_SQUARED_ORDERS_DERIVATIVE } )
+        keys[key] = true;
+#endif
+#ifdef MADMATRIX_EWSUDAKOV
+      keys[UMAMI_OUT_EW_SUDAKOV_DIAGONAL] = true;
+      keys[UMAMI_OUT_EW_SUDAKOV_LO2] = true;
+#ifdef MADMATRIX_DUAL
+      keys[UMAMI_OUT_EW_SUDAKOV_DERIVATIVE] = true;
+#else
+      keys[UMAMI_OUT_EW_SUDAKOV_INTERFERENCE] = true;
+#endif
+#endif
       return keys;
     }();
     *supported = data.data();
@@ -530,6 +551,9 @@ extern "C"
     g_externalMasses.clear();
     for( const fptype& mass : masses ) g_externalMasses.push_back( static_cast<double>( mass ) );
     reset_good_helicities( instance.get() ); // keep_every_helicity
+#ifdef MADMATRIX_EWSUDAKOV
+    instance->sudakov = std::make_unique<EWSudakov>( instance->process.sharedModelParameters() );
+#endif
 
 #ifdef MG_HR_PROBE
     choose_good_helicities_for_probe( instance.get() );
@@ -579,6 +603,9 @@ extern "C"
     for( const fptype& mass : masses ) g_externalMasses.push_back( static_cast<double>( mass ) );
     // A helicity may vanish with some parameters and not with others: choose again
     reset_good_helicities( instance );
+#ifdef MADMATRIX_EWSUDAKOV
+    instance->sudakov->refresh();
+#endif
 #ifdef MG_HR_PROBE
     choose_good_helicities_for_probe( instance );
 #endif
@@ -621,16 +648,7 @@ extern "C"
   //   different leg assignments, so one base flow is a different flow of the
   //   crossed process under each. `output mg7` decodes through the base this
   //   way (export_mg7.py, get_crossed_subprocess_info).
-#ifndef MADMATRIX_DUAL
   UmamiStatus umami_matrix_element(
-#else
-  // DUAL=1: umami_matrix_element and madmatrix_matrix_element_derivative (below) in one.
-  // derivative_out and orders_derivative_out are laid out as the outputs
-  // UMAMI_OUT_MATRIX_ELEMENT and UMAMI_OUT_SQUARED_ORDERS, and null when not asked for.
-  static UmamiStatus matrix_element_and_derivative(
-    double* derivative_out,
-    double* orders_derivative_out,
-#endif
     UmamiHandle handle,
     size_t count,
     size_t stride,
@@ -741,6 +759,13 @@ extern "C"
     int* diagram_out = nullptr;
     int* color_out = nullptr;
     int* helicity_out = nullptr;
+#ifdef MADMATRIX_DUAL
+    double* derivative_out = nullptr;
+    double* orders_derivative_out = nullptr;
+#endif
+#ifdef MADMATRIX_EWSUDAKOV
+    EWSudakovOutputs sudakov_out;
+#endif
 #ifdef MADMATRIX_NLO_BORN
     NloBornOutputs born_out;
 #endif
@@ -786,6 +811,31 @@ extern "C"
           born_out.amplitudes = static_cast<double*>( output );
           break;
 #endif
+#ifdef MADMATRIX_DUAL
+        case UMAMI_OUT_MATRIX_ELEMENT_DERIVATIVE:
+          derivative_out = static_cast<double*>( output );
+          break;
+        case UMAMI_OUT_SQUARED_ORDERS_DERIVATIVE:
+          orders_derivative_out = static_cast<double*>( output );
+          break;
+#endif
+#ifdef MADMATRIX_EWSUDAKOV
+        case UMAMI_OUT_EW_SUDAKOV_DIAGONAL:
+          sudakov_out.diagonal = static_cast<double*>( output );
+          break;
+        case UMAMI_OUT_EW_SUDAKOV_LO2:
+          sudakov_out.lo2 = static_cast<double*>( output );
+          break;
+#ifdef MADMATRIX_DUAL
+        case UMAMI_OUT_EW_SUDAKOV_DERIVATIVE:
+          sudakov_out.derivative = static_cast<double*>( output );
+          break;
+#else
+        case UMAMI_OUT_EW_SUDAKOV_INTERFERENCE:
+          sudakov_out.interference = static_cast<double*>( output );
+          break;
+#endif
+#endif
         default:
           return UMAMI_ERROR_UNSUPPORTED_OUTPUT;
       }
@@ -793,7 +843,12 @@ extern "C"
 #ifdef MADMATRIX_NLO_BORN
     // A call for an NLO Born output (NloBorn.h) gets every output from NloBorn.cc:
     // sums over the helicities, colours and diagrams, none of them chosen or given.
+    // So does one for the EW Sudakov outputs, which EWSudakov.cc computes.
+#ifdef MADMATRIX_EWSUDAKOV
+    const bool born_outputs = born_out.born() || sudakov_out.any();
+#else
     const bool born_outputs = born_out.born();
+#endif
     if( born_outputs )
     {
       if( helicity_in || diagram_in || random_color_in || random_helicity_in || random_diagram_in )
@@ -829,10 +884,14 @@ extern "C"
         !helicity_in && !static_cast<UmamiInstance*>( handle )->summed_helicity )
       return UMAMI_ERROR_UNSUPPORTED_OUTPUT;
 #ifdef MADMATRIX_DUAL
+#ifdef MADMATRIX_EWSUDAKOV
+    if( derivative_out || orders_derivative_out || sudakov_out.derivative )
+#else
     if( derivative_out || orders_derivative_out )
+#endif
     {
       // NloBorn.cc returns the values of its outputs only
-      if( born_outputs ) return UMAMI_ERROR_UNSUPPORTED_OUTPUT;
+      if( born_outputs && ( derivative_out || orders_derivative_out ) ) return UMAMI_ERROR_UNSUPPORTED_OUTPUT;
       UmamiInstance* seeded = static_cast<UmamiInstance*>( handle );
       if( !derivative_defined( seeded ) ) return UMAMI_ERROR;
       // UMAMI_IN_G_EW replaces the electric coupling of the card by the caller's, whose
@@ -969,6 +1028,17 @@ extern "C"
     computeDependentCouplings( params, g_s.data(), couplings.data(), rounded_count, g_extra_in ? running.data() : nullptr );
 #else
     computeDependentCouplings( params, g_s.data(), couplings.data(), rounded_count );
+#endif
+
+#ifdef MADMATRIX_EWSUDAKOV
+    if( sudakov_out.any() )
+    {
+      instance->sudakov->evaluate( params, momenta.data(), couplings.data(), flavor_indices.data(), rounded_count,
+                                   sort_flavors ? permutation.data() : nullptr, count, stride, offset,
+                                   g_ew_in, reference_ew, sudakov_out );
+      // the Born outputs of the call, if there are some, need the good helicities
+      if( !born_out.any() ) return UMAMI_SUCCESS;
+    }
 #endif
 
     // A selected total can vanish while individual orders remain nonzero.
@@ -1146,24 +1216,8 @@ extern "C"
   }
 
 #ifdef MADMATRIX_DUAL
-  UmamiStatus umami_matrix_element(
-    UmamiHandle handle,
-    size_t count,
-    size_t stride,
-    size_t offset,
-    size_t input_count,
-    UmamiInputKey const* input_keys,
-    void const* const* inputs,
-    size_t output_count,
-    UmamiOutputKey const* output_keys,
-    void* const* outputs )
-  {
-    return matrix_element_and_derivative( nullptr, nullptr, handle, count, stride, offset, input_count, input_keys, inputs,
-                                          output_count, output_keys, outputs );
-  }
-
-  // The derivative of the matrix element (DUAL=1, see dev/notes/madmatrix_dual_numbers.md).
-  // Madmatrix extensions, not part of UMAMI: provisional until the UMAMI keys are agreed.
+  // The derivatives of the matrix element (DUAL=1, see dev/notes/madmatrix_dual_numbers.md
+  // and UMAMI_META_PARAMETER_DERIVATIVES).
   //
   // One evaluation gives the matrix element and its derivative along one direction in the
   // parameters that umami_set_parameter sets, at fixed momenta and fixed strong coupling:
@@ -1171,17 +1225,27 @@ extern "C"
   // Every parameter and coupling the model derives from the p_i follows. The direction
   // belongs to the instance, as the parameters do, and is kept when they change. As a
   // parameter does, it decides which helicities contribute: they are chosen again.
-  UmamiStatus madmatrix_set_parameter_derivative( UmamiHandle handle, char const* name, double derivative )
+  //
+  // The outputs UMAMI_OUT_MATRIX_ELEMENT_DERIVATIVE and UMAMI_OUT_SQUARED_ORDERS_DERIVATIVE
+  // of umami_matrix_element are those derivatives; with UMAMI_IN_HELICITY_INDEX they are those
+  // of the helicity of each event. Not with UMAMI_IN_G_EW, nor, for an interference of split
+  // orders, with UMAMI_IN_RANDOM_HELICITY (unless interference_helicity_summed). UMAMI_ERROR
+  // where the derivative is not defined (derivative_defined).
+  UmamiStatus umami_set_parameter_derivative( UmamiHandle handle, char const* name, double derivative )
   {
     UmamiInstance* instance = static_cast<UmamiInstance*>( handle );
     if( !instance->process.modelParameters().setDerivativeByName( name, derivative ) )
       return UMAMI_ERROR_UNKNOWN_PARAMETER;
     instance->process.refreshIndependentParams();
     reset_good_helicities( instance );
+#ifdef MADMATRIX_EWSUDAKOV
+    instance->sudakov->refresh();
+#endif
     return UMAMI_SUCCESS;
   }
 
-  // The derivative of any parameter or coupling umami_get_parameter knows along that direction
+  // A madmatrix extension, not part of UMAMI: the derivative of any parameter or coupling
+  // umami_get_parameter knows along that direction
   UmamiStatus madmatrix_get_parameter_derivative(
     UmamiHandle handle,
     char const* name,
@@ -1191,30 +1255,6 @@ extern "C"
     if( !static_cast<UmamiInstance*>( handle )->process.modelParameters().getDerivativeByName( name, derivative_real, derivative_imag ) )
       return UMAMI_ERROR_UNKNOWN_PARAMETER;
     return UMAMI_SUCCESS;
-  }
-
-  // umami_matrix_element, and the derivatives of the outputs it calls
-  // UMAMI_OUT_MATRIX_ELEMENT (derivative) and UMAMI_OUT_SQUARED_ORDERS (orders_derivative),
-  // laid out as they are; either pointer may be null. With UMAMI_IN_HELICITY_INDEX they are
-  // those of the helicity of each event. Not with UMAMI_IN_G_EW, nor, for an interference of
-  // split orders, with UMAMI_IN_RANDOM_HELICITY (unless interference_helicity_summed).
-  // UMAMI_ERROR where the derivative is not defined (derivative_defined).
-  UmamiStatus madmatrix_matrix_element_derivative(
-    UmamiHandle handle,
-    size_t count,
-    size_t stride,
-    size_t offset,
-    size_t input_count,
-    UmamiInputKey const* input_keys,
-    void const* const* inputs,
-    size_t output_count,
-    UmamiOutputKey const* output_keys,
-    void* const* outputs,
-    double* derivative,
-    double* orders_derivative )
-  {
-    return matrix_element_and_derivative( derivative, orders_derivative, handle, count, stride, offset, input_count, input_keys, inputs,
-                                          output_count, output_keys, outputs );
   }
 #endif
 

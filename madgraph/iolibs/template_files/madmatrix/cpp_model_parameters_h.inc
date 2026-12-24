@@ -32,9 +32,23 @@
 
 #include "read_slha.h"
 
+#include <cmath>
 #include <map>
 #include <set>
 #include <string>
+
+namespace std
+{
+  // std::abs is written out in the expressions of the parameters, here and in
+  // Parameters.cc. In the complex-mass scheme they can be complex: alpha(G_F)
+  // of loop_qcd_qed_sm_Gmu has the modulus of a product of masses squared
+  template<typename FP>
+  inline __host__ FP
+  abs( const madmatrix::cxsmpl<FP>& c )
+  {
+    return sqrt( c.real() * c.real() + c.imag() * c.imag() );
+  }
+}
 
 namespace madmatrix
 {

@@ -113,26 +113,28 @@ Refused at run time, by the status the call returns:
 
 ## Interface
 
-Madmatrix extensions, in `DUAL=1` libraries only, provisional:
+In `DUAL=1` libraries only, provisional (UMAMI 1.6 draft, see `umami.h`):
 
-- `madmatrix_set_parameter_derivative(handle, name, t)`: component of the direction, 0 at first,
+- `UMAMI_META_PARAMETER_DERIVATIVES`: 1, unsupported in any other library;
+- `umami_set_parameter_derivative(handle, name, t)`: component of the direction, 0 at first,
   kept when a parameter changes; the good helicities are chosen again;
-- `madmatrix_get_parameter_derivative(handle, name, &re, &im)`: of any parameter or coupling;
-- `madmatrix_matrix_element_derivative(<arguments of umami_matrix_element>, derivative,
-  orders_derivative)`.
+- `UMAMI_OUT_MATRIX_ELEMENT_DERIVATIVE` and `UMAMI_OUT_SQUARED_ORDERS_DERIVATIVE`: outputs of
+  `umami_matrix_element`;
+- `madmatrix_get_parameter_derivative(handle, name, &re, &im)`: of any parameter or coupling, a
+  madmatrix extension.
+
+(They replaced `madmatrix_set_parameter_derivative` and `madmatrix_matrix_element_derivative` with
+phase 3f, which also adds `UMAMI_OUT_EW_SUDAKOV_DERIVATIVE`.)
 
 Every helicity from one call: `UMAMI_IN_HELICITY_INDEX` is per event, so the caller passes the
-same momenta once per helicity row, with the row in that input. The `derivative` and
-`orders_derivative` arrays are then (helicity) and (squared order, helicity), averaged as the
+same momenta once per helicity row, with the row in that input. The two outputs are then (helicity) and (squared order, helicity), averaged as the
 matrix element is: the rows add up to it. Rows with a zero value and a zero derivative can be
 left out. This costs as much as one helicity-summed call, against about four times that for one
 call per row at a single phase-space point, and in SIMD the rows fill the lanes that a single
 point leaves empty (Apple M5 Pro, `u u~ > z z`, one point, 18 rows: 5.0 us in `simd_128` `d` and
 3.5 us in `v`; summed 8.0 and 8.4; one call per row 27).
 
-For UMAMI itself, names without key numbers (the numbers are to be agreed with the other
-authors): `UMAMI_META_PARAMETER_DERIVATIVES`, `umami_set_parameter_derivative`,
-`UMAMI_OUT_MATRIX_ELEMENT_DERIVATIVE`, `UMAMI_OUT_SQUARED_ORDERS_DERIVATIVE`. This differs from
+The key numbers are to be agreed with the other authors of UMAMI. This differs from
 the draft `UMAMI_OUT_EW_SUDAKOV_DERIVATIVES` of `origin/madspace-fks`, of shape (helicities, 6):
 here the caller contracts the six inputs into one direction before the call. If the
 `UMAMI_OUT_HELICITY_MATRIX_ELEMENTS` drafted for the NLO Born (another branch) is accepted, a

@@ -1,10 +1,131 @@
-# EW Sudakov on MadMatrix (Phase 3f): step 0, measurements and design
+# EW Sudakov on MadMatrix (Phase 3f)
 
 Phase 3f of `dev/plans/nlo_flavour_grouping_madmatrix_reactivation.md`: move the matrix elements of `--ewsudakov` from generated Fortran to MadMatrix, so that an `--me_exporter=mg7` NLO output can support it.
 
-Status (2026-12-23): step 0 is complete and the user has taken the five decisions at the end of this note. The two prerequisites are written: the filter of the constant parameters and the compiled card (sections "Prerequisite" and 7). The rest of the design is not started. The measurements were made on `72cc5b4ebe`; the code is on `ce17d8931e`, which has the Born part of Phase 3e and the dual numbers.
+Status (2026-12-24): **built for physical-flavour outputs**. An mg7 NLO output with `--ewsudakov` generates, compiles and runs with no generated Fortran matrix element of the Sudakov, at fixed order and in event generation, and agrees with the Fortran output. Left in 3f: one set of amplitudes per flavour class for grouped outputs (decision 3). "As built" below describes the code and its validation. The sections after it are step 0 (2026-12-23): the measurements, made on `72cc5b4ebe` with a prototype, and the design. Where the two differ, "As built" holds.
 
-## Summary
+## As built (2026-12-24)
+
+### The code
+
+| Piece | Where |
+|---|---|
+| Amplitudes and tables of each Born | `madmatrix/nlo_ewsudakov.py` writes `EWSudakov/<unit>/` (one directory per Goldstone or partner amplitude) and `EWSudakovData.h` into the P directory of the Born library |
+| One compile unit per amplitude | `backend/common/EWSudakovUnit.{h,cc}`, compiled once per directory; `CalculateJamps.h` is the `calculate_jamps` of the two CPU backends, moved out of `SigmaKin.cc` so that the units compile the same text |
+| Evaluation, reshuffling, contraction | `backend/common/EWSudakov.{h,cc}`, `EWSudakovReshuffling.h`, `EWSudakovTables.h`; `EventPage.h` is shared with `NloBorn.cc` |
+| Loader | `mc_born_madmatrix.f90`: the Sudakov amplitudes of a Born are a second slot, with its own cache |
+| Coefficients | `Template/NLO/SubProcesses/ewsudakov_madmatrix.f`, called by the generated `ewsudakov_wrapper.f` (`ewsudakov_wrapper_madmatrix.inc`) |
+| Fixed-order batches | `fo_prefetch_born_nbody` (`driver_mintFO.f`), and `nlo_born_prefetch.f` for a `[LOonly]` directory, which has no real bridge |
+
+- **Tabulated coefficients.** Every coefficient is a sum of run constants times the logarithms L and l of s, and two functions per pair of legs. `ewsudakov_madmatrix.f` finds the constants once, by calling `get_lsc_*`, `get_ssc_*` and `get_xxc_*` at chosen invariants, and stops if the sum does not reproduce the functions at the first point to 1e-10. The formulae stay in one place, `ewsudakov_functions.f`. The loader multiplies the blocks with the constants as it stores them, so the cache holds a few sums per point instead of (1 + 2·partners)·helicities blocks.
+- **Derivative.** One direction, set once, on the `DUAL=1` library of the Born and Goldstone units. An output with `--ewsudakov` is written with `derivatives=True`.
+- **A row that vanishes** at 16 events in a row is skipped until the parameters change.
+- **Equal Borns share a library** only if their partner amplitudes are the same too (`born_support.sudakov_signature`): dd̄→tt̄ and cc̄→tt̄ do, bb̄→tt̄ does not.
+- **The helicity-0 photon** is dropped in `ewsudakov_functions.f` too, so in Fortran outputs.
+- **Grouping** falls back to physical flavours with a message. Adding a Sudakov process after merged ones is refused.
+- **No quiet fallback.** `sud_mod` 2 (only `check_sudakov` uses it), a failed evaluation and a non-finite amplitude stop the run with a message. A Born that 3e refuses (polarised legs, decay chains, scale dependence outside `running.py`) is still refused.
+
+### UMAMI keys
+
+As in section 8. The Born returns the `COLOR_CORRELATED` and `COLOR_FLOW_WEIGHTS` of `madspace-fks` since `2e4d3dd932` (3c); the two outputs that this phase had added in their place (29, 30) are gone. This phase adds meta 28 and 29, outputs 26 to 28 and `umami_set_parameter_derivative`, all after the keys of 3c.
+
+### A bug that only x86 shows
+
+In batches, `simd_256` and `simd_512` first gave wrong cross sections: +3.6 % and +5.4 % for uū→ZZ, +2 % for uū→W⁺W⁻ (`simd_512`). `simd_128`, the only backend of the Mac, was right, and so was every run of one point at a time.
+
+- `fptypevFromUnalignedArray` (`MemoryAccessVectors.h`) loaded two lanes, whatever the width, and left the others at zero. It is an old function, on main too. Nothing reached it before: `umami.cc` copies the momenta to aligned buffers. The reshuffled momenta of the partners were the first unaligned ones.
+- Lanes 2 and up then had zero momenta and NaN interferences. `add_wgt` drops a non-finite contribution. The NLO+PS driver then rejects the point; the fixed-order driver never looks at the flag. So the Sudakov weight was lost at up to three points out of four, without a word.
+- My comparisons had not seen it, because `abs(a - b) > tolerance` and `max(0., x)` are both blind to NaN. All stored comparisons were read again for non-finite values: there are none.
+
+Fixed: both loads fill every lane, the page buffers of `EWSudakov.cc` are aligned, and the loader stops on a non-finite sum. `test_madmatrix_build.TestVectorLoads` fails with the old load on any machine. The library test now runs the vector units too, in double and single precision; on the Mac it passes with the old load, because `malloc` happens to align that buffer there.
+
+**Validate batches on x86, with NaN-safe comparisons.**
+
+### Validation
+
+Against `--me_exporter=fortran` from a tree with the derivative fix (`8f940722a9`) and without the helicity-0 photon. Fortran runs have `sud_mc_hel` off where the comparison is exact.
+
+| What | Processes | Result |
+|---|---|---|
+| Blocks per helicity, 20 points | the six of step 0, uū→dd̄, ud̄→W⁺g | `d` 4.2e-14, `m` 2.9e-15, `v` 1.5e-5, `f` 1e-6 |
+| Derivatives | the same | `d` 2.6e-8, `v` 5.3e-5 (the central difference is the limit) |
+| Commons of `sudakov_wrapper` at 20 points | those, uū→tt̄Z, and e⁺e⁻→tt̄ in the α(M_Z) scheme | LSC, SSC, XXC 2.5e-15; parameter renormalisation 4.8e-9 |
+| The same in a multi-directory output | every P directory of `p p > z z` and `p p > t t~` | 8.5e-15; 1.8e-9 |
+| Fixed-order runs, same random numbers | EETT, UUWW, UDWZ, GGTT, and uū→tt̄ `[QCD]` and `[real=QCD QED]` | 1e-9 to 1e-12 |
+| Events of `[QCD] --ewsudakov`, 200, with their stored contributions (`store_rwgt_info`: the Sudakov ones have type 20 and 21, and are nowhere else in an event) | uū→tt̄ | the same events; every contribution to 1e-4 (Sudakov 1.4e-5, Born 2.5e-6), the momenta to 3e-5: the adaptive grids amplify rounding |
+| `launch -x` after M_Z was changed in the card | uū→dd̄ | the result of the card the executable was compiled with, to the last digit |
+| Every precision on `simd_256` and `simd_512` against `d` on `simd_512`, 48 points | UUZZ, UDWZ | blocks and derivatives finite in every lane; `m` 1.3e-14, `v` 1.2e-5, `f` 1.5e-5 |
+| Prefetched against one at a time | GGTT, UUZZ, UDWZ, UUWW on `simd_256` and `simd_512`; UUZZ on `simd_128`; uū→dd̄ on `simd_512`, on the shared base | the cross section and its error are identical to every digit (20,000 points) |
+| Every output of the Born library on the shared base against `scalar`, 9 points, batch, strided and one at a time: `simd_128`, `simd_256` and `simd_512` with GCC 13.3 (lemaitre4), with fast math and with the strict arithmetic of the NLO build, `simd_256` with clang (Mac, under Rosetta) | GGTT, uū→dd̄ with its three squared orders | `d` and `m` 2e-15, `v` 3e-6 |
+
+lemaitre4 (AMD EPYC 9534, GCC 13.3, `simd_512`), `[LOonly]`, 400,000 points per iteration, each run with its own random numbers, pb. The Fortran samples the helicity (`sud_mc_hel` on), as by default:
+
+| | Fortran | mg7, one at a time | mg7, batches of 64 | mg7, batches of 256 |
+|---|---|---|---|---|
+| gg→tt̄ | 351.0 ± 0.3 | 350.9 ± 0.3 | 350.8 ± 0.3 | 350.9 ± 0.3 |
+| uū→ZZ | 1.756 ± 0.002 | 1.755 ± 0.002 | 1.757 ± 0.002 | 1.757 ± 0.002 |
+| ud̄→W⁺Z | 7.828 ± 0.017 | 7.815 ± 0.013 | 7.833 ± 0.014 | 7.816 ± 0.014 |
+| uū→W⁺W⁻ | 18.31 ± 0.03 | 18.31 ± 0.02 | 18.31 ± 0.03 | 18.30 ± 0.03 |
+
+### Speed
+
+Total time of the refining job of these runs, seconds, one run each. The Fortran samples one helicity, MadMatrix sums them all:
+
+| | Fortran | mg7, one at a time | mg7, batches of 64 | mg7, batches of 256 |
+|---|---|---|---|---|
+| gg→tt̄ | 32.4 | 52.9 | 21.1 | 21.1 |
+| uū→ZZ | 38.4 | 98.6 | 27.1 | 27.3 |
+| ud̄→W⁺Z | 36.3 | 60.8 | 21.9 | 22.1 |
+| uū→W⁺W⁻ | 39.1 | 79.5 | 24.5 | 24.6 |
+
+Compare totals only: the prefetch of a batch runs outside the "EW Sudakov" timer.
+
+**In batches mg7 takes 29 to 40 % less time than the Fortran; one point at a time it takes 1.6 to 2.6 times as long.** The hidden run-card default is `vector_size = 1`. So by default an mg7 fixed-order run with `--ewsudakov` is slower than the Fortran one. The choice of the default is left to Phase 5 (`nlo_mg7_fortran_free_phase3e.md`); this is one more reason to raise it for mg7 outputs. Event generation evaluates the Born, and so the Sudakov, one point at a time whatever the vector size.
+
+### Tests
+
+- `tests/unit_tests/ewsudakov/test_madmatrix_sudakov.py`: the tables, and the libraries of uū→tt̄ and uū→dd̄ against exact relations (rows sum to the Born, dd̄→tt̄ interference equals the squared Born, dual against shifted derivative), scalar, vector and strided.
+- `test_madmatrix_build.TestVectorLoads`: above.
+- `test_nlo_mg7_no_fortran_reals`: an mg7 output with `--ewsudakov` has no Fortran matrix element of it; a `[LOonly]` output whose directories share a Born links the prefetch.
+- `test_cmd_amcatnlo.test_ewsudakov_mg7_matches_fortran` (acceptance, in `acceptancetest.yml`): uū→W⁺W⁻ with both exporters to 1e-7. It needs `8f940722a9`: without it the derivatives of the Fortran are zero and the ratio is 0.948.
+- `test_born_support.test_born_orders_filter`: the order table of a Born with orders above `BORN_ORDERS`.
+- These tests, and the unit tests of the NLO export and of MadMatrix, pass on Linux too (lemaitre4, GCC 13.3). It found what the Mac does not: with `-Wall -Werror`, GCC 13 stops on a private module procedure that nothing calls (`describe_sudakov` in an output without `--ewsudakov`, now public); gfortran 16 accepts it.
+- In CI, the unit tests of this phase are in the EW Sudakov step of `unittest.yml`, those outside `tests/unit_tests/ewsudakov` by name: no workflow runs all of `test_madmatrix_dual` or `test_nlo_mg7_no_fortran_reals`.
+- IOTests: the six of `test_export_fks` (`pptt_fks_loonly`, `pptt_fksreal`, `pptt_fksrealew`, `ppw_fksall`, `tdecay_fksreal`, `wprod_fksew`) and the two of `test_ewsudakov` (`ppzz_ewsudakov`, `pptt_ewsudakovSA`) fail on the shared base already, and with the same text with this change. An IOTest stops at its first difference, but no golden covers a file that this change touches. No golden was touched.
+- Fortran outputs of `p p > z z [LOonly=QCD] --ewsudakov` and `p p > w+ [QCD]`, on the shared base with and without this change: only common files differ (`driver_mintFO.f`, `ewsudakov_functions.f`, `makefile_fks_dir`, `mc_born_types.f90`; `ewsudakov_madmatrix.f` and `nlo_born_prefetch.f` are new). Compare with a fixed `PYTHONHASHSEED`: ALOHA orders its declarations by it.
+
+### Complex masses
+
+`loop_qcd_qed_sm_Gmu*` did not compile for MadMatrix in the complex-mass scheme, at leading order either, and it does not on main: α(G_F) takes `abs` and `re` of complex parameters, which `Parameters.cc` had for real ones only. It has both now, with their derivatives. uū→W⁺W⁻ agrees with the Fortran to 1e-14, and its derivatives with central differences to 6e-12; `d`, `m`, `v`, `f`, `dd`, `DUAL=1` and the GPU code in the host emulator all build. `test_madmatrix_dual.TestComplexMassParameters` compares with the closed form of e⁺e⁻→γ→μ⁺μ⁻.
+
+With `--ewsudakov` the scheme needs zero widths in the card, as in the Fortran. The top Yukawa is then no input of the library, so the direction of the derivative leaves it out (`shifted_parameters`). uū→ZZ agrees with the Fortran to 3e-10.
+
+### Several Born orders: LO1 and LO2
+
+Two bugs of the Fortran, both on main and shared by the mg7 output:
+
+- `[LOonly=QCD QED] --ewsudakov` stopped with `Could not find orders 6 0`: `compute_ewsudakov` booked the EW and the QCD logarithms at every order of the Born instead of LO1 and LO2 only. Fixed in `a62b729342`.
+- The Born no longer dropped the orders above `BORN_ORDERS` (since `ca12c1ebfe`), in any NLO output that has some. Fixed in `9b92488ed1`. The mg7 Born had copied this; it now drops the same orders (`madmatrix_order_tables`: position 0), and still uses them for the counterterms.
+
+| Same random numbers, 2 TeV, pb | Fortran | Largest relative difference of mg7 |
+|---|---|---|
+| uū→dd̄ `[LOonly=QCD QED] --ewsudakov`, p_T > 300 GeV, LO | 1.6155e-3 (1.352e-3 before the fixes) | 7e-16 |
+| the same with EW Sudakov | 1.5506e-3 | 3e-16 |
+| bb̄→tt̄ `QCD^2<=4 QED^2<=2 [real=QCD QED]` in pp, LO | -1.0640e-4 | 2e-14 |
+| the same at NLO, 8 channels | | 1.2e-10 per channel |
+| gg, gγ, γg→tt̄ `[LOonly=QCD QED] --ewsudakov` in pp, LO | 0.2339, 0, 0 | 2e-16 |
+| the same with EW Sudakov | 0.2140, 1.1e-5, 1.2e-5 | 5e-12 per channel |
+
+The bb̄ case is the sharp one: its LO3 is dropped from the Born and still enters the QCD counterterm. The gγ Born has none of the integrated orders: it is zero, and its Sudakov term, the QCD logarithms of LO2, is not. Such a leading-order run needs `186a7a4b5f` to end, and enough points for it (`npoints_FO_grid` above 80 times the dimension).
+
+### Left
+
+1. **Grouped outputs**: one set of amplitudes per flavour class. `[LOonly=]` is never grouped since `cde0508f9e`, so this is for `--ewsudakov` with `[QCD]` or `[real=QCD]`: with grouping on, these give `KeyError: 81`, hence the fallback.
+2. `output ewsudakovsa`, `check_sudakov` and `sud_mod` 2 keep their Fortran.
+3. In event generation `compute_ewsudakov` calls the wrapper without the boost to `me_frame` that the fixed-order path has. No effect in the default frame; both exporters do it.
+4. The fixed-order driver ignores `nonfinite_contribution` (above), on main too. Fixed on its own in `4e24e82c45`: such points are rejected and reported. With that commit, the `[LOonly=QCD QED] --ewsudakov` run of uū→dd̄ gives the same cross section, error and histograms to every digit.
+
+## Summary of step 0
 
 - **Go, with one change to the starting proposal.** MadMatrix reproduces every block of the Fortran, helicity by helicity: base amplitudes and partner interferences to 3e-15, derivatives to the accuracy of the central difference.
 - **One derivative instead of six.** For `sud_mod` 0 and 1 the six parameter shifts are run constants times one logarithm. One derivative along that direction gives the whole parameter renormalisation: 2 shifted evaluations instead of 12, or one evaluation with dual numbers.
@@ -247,12 +368,12 @@ Ours, after them:
 
 What this means for our code:
 
-- `COLOR_CORRELATED` returns every pair i < j of coloured legs, both taken as outgoing, without g_s² and without a factor 1/2. The colour links of 3c use another list and another convention, so the switch needs a pointwise check. The diagonal is not returned: it is C_i times the matrix element.
-- `COLOR_FLOW_WEIGHTS` has no axis for the amplitude order. Where MadFKS needs the orders apart, it sums `COLOR_AMPLITUDES`.
+- `COLOR_CORRELATED` returns every pair i < j of coloured legs, both taken as outgoing, without g_s² and without a factor 1/2. The diagonal is not returned: it is C_i times the matrix element. The colour links of 3c use another list and another convention: they keep their own key ("As built").
+- `COLOR_FLOW_WEIGHTS` has no axis for the amplitude order. The one of 3c has: it keeps its own key too.
 - `EW_SUDAKOV_DERIVATIVES` stays available: six evaluations, one direction each. MadFKS uses `EW_SUDAKOV_DERIVATIVE`, one evaluation. Nothing in madspace has to change.
 - The Sudakov outputs follow the conventions of `madspace-fks`: averaged, with the identical-particle factor, in the partonic centre-of-mass frame.
 
-The numbers of 3c in `umami.h` (three copies) and the names in its code still have to follow this list. Not done here.
+`umami.h` and the code follow this list since 2026-12-24, with the two outputs added in "As built".
 
 ## Design
 
@@ -296,39 +417,20 @@ Against `--me_exporter=fortran` with the derivative fix. First the cheap referen
 
 Tests to flip when the refusal goes: `test_born_support.TestMadMatrixNLOBorn.test_running_born_is_served` and `test_nlo_mg7_no_fortran_reals.TestEWSudakovWrapper.test_mg7_refuses_ewsudakov`. No IOTest drift is expected from an mg7-only change. If the helicity-0 photon goes from the Fortran too, no generated file changes: the coefficient is in a template.
 
-## Effort
-
-About 3,100 lines remain, tests included. The Born part of 3e was about 2,000 lines and took one session of roughly 5 to 6 hours including validation, so I expect 7 to 9 hours of session time here, most of it builds and validation runs. Review and the agreement on the keys come on top.
-
-| Item | Lines | Depends on |
-|---|---|---|
-| Filter of the independent parameters | done | |
-| The card the Fortran compiles | done | |
-| Units, `EWSudakovData.h`, makefile | 600 | 3e's Born part |
-| `EWSudakov.{h,cc}`, outputs, `umami.h` | 700 | the keys |
-| `DUAL=1` library of the Born and Goldstone units | 150 | the dual-number branch |
-| Bridge, Fortran facade, refusal | 400 | the items above |
-| Tabulated coefficients | 300 | the bridge |
-| Prefetch | 250 | the bridge |
-| Grouped classes | 250 | the bridge |
-| Tests | 500 | |
-
 ## Found on the way
 
-Not fixed here.
+Not fixed in step 0.
 
 1. **The printed cross section contains the Sudakov weights, of both `sud_mod` values added up.** `fill_mint_function` sums every weight, while `get_wgt_no_nbody` skips types 20 and above "to exclude the ew sudakov". For ud̄→W⁺Z, before the derivative reset: Born 7.654 ± 0.050 pb, printed 8.393 ± 0.047 pb, and 7.738 ± 0.044 pb when the types are skipped. Main has the same code. The two values are alternative approximations, so their sum has no meaning. The sampling is also adapted to it.
-2. **Missing symbols at link**: a P directory that borrows another one's Born has no `sborn_onehel_amp`, which `numder_born.f` calls. `p p > z z [LOonly=QCD] --ewsudakov` does not link. Same on main, known to the session of the derivative fix and not fixed there. An mg7 output is not affected once 3f removes `numder_born.f`.
-3. **The helicity-0 photon**, above.
+2. **Missing symbols at link**: a P directory that borrows another one's Born has no `sborn_onehel_amp`, which `numder_born.f` calls. `p p > z z [LOonly=QCD] --ewsudakov` does not link. Same on main, known to the session of the derivative fix and not fixed there. An mg7 output has no `numder_born.f` and links.
+3. **The helicity-0 photon**, above. Dropped since.
 4. **`KeyError: 81`** for grouped outputs, section 5.
 5. **The parameter filter**, a prerequisite, above. Fixed.
 
-## Not done
+## Not done in step 0
 
-- The α(M_Z) scheme, `sud_mod` 2 and 2→3 processes: read in the code, not run.
-- The combined library per Born: estimated, not built.
+- `sud_mod` 2: read in the code, not run.
 - The share of EW Sudakov in event generation: main hangs there without the fix.
-- The tabulated coefficients: designed, not written or timed.
 - The two fixes were run on macOS with the scalar backend, not on a cluster or a GPU.
 - Six `testIO_*` of `test_export_fks` fail on `ce17d8931e`, with and without the two fixes, on the same lines. The goldens were not touched.
 

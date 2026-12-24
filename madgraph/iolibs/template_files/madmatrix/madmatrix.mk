@@ -912,6 +912,14 @@ ifneq ($(FPTYPE),dd)
 ifneq ($(wildcard NloBornData.h),)
   objects_lib += $(BUILDDIR)/NloBorn.o
 endif
+# The EW Sudakov amplitudes of an NLO Born (backend/common/EWSudakov.h), in the
+# libraries of the P directories that hold EWSudakovData.h: their evaluation, and
+# one unit for each directory EWSudakov/<unit>. DUAL=1 has the derivative of the
+# base amplitudes, and none of the partner amplitudes.
+ifneq ($(wildcard EWSudakovData.h),)
+  ewsudakov_units = $(notdir $(patsubst %%/,%%,$(wildcard EWSudakov/$(if $(DUALTAG),base*,*)/)))
+  objects_lib += $(BUILDDIR)/EWSudakov.o $(patsubst %%,$(BUILDDIR)/EWSudakovUnit_%%.o,$(ewsudakov_units))
+endif
 endif
 endif
 
@@ -1010,6 +1018,15 @@ else
 $(BUILDDIR)/%%.o : %%.cc *.h ../../backend/$(BACKENDDIR)/*.h ../../backend/common/*.h $(SRC)/*.h $(wildcard $(SRC)/Arithmetics/*.h $(SRC)/Arithmetics/CompleXDW/*.h $(SRC)/Arithmetics/CompleXDW/src/*.h) $(SRC)/rambo/*.h $(BUILDDIR)/.build.$(TAG)
 	@if [ ! -d $(BUILDDIR) ]; then echo "mkdir -p $(BUILDDIR)"; mkdir -p $(BUILDDIR); fi
 	$(GPUCC) $(CPPFLAGS) $(INCFLAGS) $(GPUFLAGS) -c -x $(GPULANGUAGE) $< -o $@
+endif
+
+# One EW Sudakov amplitude (backend/common/EWSudakovUnit.cc). The directory of the
+# unit takes the place of this one in the include path: a file that it lacks must
+# not be taken from the Born.
+ifeq ($(GPUCC),)
+$(BUILDDIR)/EWSudakovUnit_%%.o : ../../backend/common/EWSudakovUnit.cc EWSudakov/%%/CPPProcess.cc *.h EWSudakov/*/*.h EWSudakov/*/*.inc ../../backend/$(BACKENDDIR)/*.h ../../backend/common/*.h $(SRC)/*.h $(wildcard $(SRC)/Arithmetics/*.h $(SRC)/Arithmetics/CompleXDW/*.h $(SRC)/Arithmetics/CompleXDW/src/*.h) $(BUILDDIR)/.build.$(TAG) $(PCHFILE)
+	@if [ ! -d $(BUILDDIR) ]; then echo "mkdir -p $(BUILDDIR)"; mkdir -p $(BUILDDIR); fi
+	$(CXX) $(CPPFLAGS) -IEWSudakov/$* $(filter-out -I.,$(INCFLAGS)) $(CXXFLAGS) $(PCHFLAGS) -DMADMATRIX_EWSUDAKOV_UNIT=$* -c $< -o $@
 endif
 
 #-------------------------------------------------------------------------------

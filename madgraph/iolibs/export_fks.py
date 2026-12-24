@@ -49,7 +49,8 @@ import madgraph.iolibs.ufo_expression_parsers as parsers
 import madgraph.iolibs.export_v4 as export_v4
 import madgraph.iolibs.born_support as born_support
 from madgraph.iolibs.export_ewsud_density import (colour_matrix,
-    DensityExporter, sudakov_term_expressions)
+    DensityExporter, sudakov_gmu_scheme, sudakov_lo_orders,
+    sudakov_term_expressions)
 import madgraph.loop.loop_exporters as loop_exporters
 import madgraph.various.q_polynomial as q_polynomial
 import madgraph.various.banner as banner_mod
@@ -970,12 +971,18 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
 
         if matrix_element.ewsudakov:
             linkfiles.append('ewsudakov_functions.f')
+            if self.has_madmatrix_born():
+                # what the ewsudakov_wrapper.f of an mg7 output calls
+                linkfiles.append('ewsudakov_madmatrix.f')
         else:
             linkfiles.append('ewsudakov_functions_dummy.f')
-            if self.opt.get('nlo_real_offload'):
+            if self.has_madmatrix_born():
                 # instead of an ewsudakov_wrapper.f, which calls the Fortran
                 # Born (generate_ewsudakov_fks_files)
                 linkfiles.append('ewsudakov_wrapper_absent.f')
+
+        if self.has_madmatrix_born() and not matrix_element.real_processes:
+            linkfiles.append('nlo_born_prefetch.f')
 
         for file in linkfiles:
             ln('../' + file , '.')
@@ -2315,8 +2322,11 @@ c read it from the model.
               implicit none
               mg7_nlo_real_is_fortran=.true.
               end
-
-c Fixed-order real prefetch: available only with --me_exporter=mg7
+              """)
+        # An mg7 output without real emission has nlo_born_prefetch.f instead
+        # (generate_directories_fks)
+        if not self.has_madmatrix_born():
+            writer_me.writelines("""c Fixed-order real prefetch: available only with --me_exporter=mg7
               integer function mg7_fo_real_prefetch_mode()
               implicit none
               mg7_fo_real_prefetch_mode=0
@@ -3091,6 +3101,13 @@ c Fixed-order real prefetch: available only with --me_exporter=mg7
 
         self.generate_ewsudakov_fks_files(matrix_element, fortran_model)
 
+    def has_madmatrix_born(self):
+        """Are the Born amplitudes of the output in MadMatrix libraries, with
+        those of the EW Sudakov approximation: an NLO output with
+        --me_exporter=mg7. The EW Sudakov standalone, which has no Born
+        provider, keeps its Fortran ones."""
+        return bool(self.opt.get('nlo_real_offload')) and self.born_support_record is not None
+
     def generate_ewsudakov_fks_files(self, matrix_element, fortran_model):
         """Write context-local EW files, also for a reused Born provider."""
         if matrix_element.ewsudakov:
@@ -3104,6 +3121,16 @@ c Fixed-order real prefetch: available only with --me_exporter=mg7
 
         filename = 'ewsudakov_haslo.inc'
         has_lo = self.write_ewsud_has_lo(writers.FortranWriter(filename), matrix_element)
+
+        if self.has_madmatrix_born():
+            # An mg7 output has these amplitudes and their derivatives in the
+            # MadMatrix library of the Born (madmatrix/nlo_ewsudakov.py), and
+            # links ewsudakov_wrapper_absent.f without them
+            # (generate_directories_fks)
+            if matrix_element.ewsudakov:
+                self.write_sudakov_wrapper_madmatrix(
+                    writers.FortranWriter('ewsudakov_wrapper.f'), matrix_element)
+            return
 
         for j, sud_me in enumerate([me for me in matrix_element.sudakov_matrix_elements if me['type'] == 'goldstone']):
             filename = "ewsudakov_goldstone_me_%d.f" % (j + 1)
@@ -3137,13 +3164,10 @@ c Fixed-order real prefetch: available only with --me_exporter=mg7
                          base_me, sud_me, j, fortran_model, color_matrices)
 
         # finally, the wrapper for all matrix elements needed
-        # for the Sudakov approximation. An mg7 output without them links
-        # ewsudakov_wrapper_absent.f instead (generate_directories_fks), which
-        # does not call the Fortran Born.
-        if matrix_element.ewsudakov or not self.opt.get('nlo_real_offload'):
-            filename = "ewsudakov_wrapper.f"
-            self.write_sudakov_wrapper(writers.FortranWriter(filename),
-                                       matrix_element,has_lo,fortran_model)
+        # for the Sudakov approximation
+        filename = "ewsudakov_wrapper.f"
+        self.write_sudakov_wrapper(writers.FortranWriter(filename),
+                                   matrix_element,has_lo,fortran_model)
 
         # full spin-interference kernel for the spin-correlated reweighting,
         # which only the reweighting library links
@@ -4155,6 +4179,43 @@ Parameters              %(params)s\n\
         return
 
 
+    def write_sudakov_wrapper_madmatrix(self, writer, matrix_element):
+        """Write the ewsudakov_wrapper.f of an mg7 output: the description of
+        the Sudakov amplitudes, for the routine that takes them from the
+        MadMatrix library of the Born (ewsudakov_madmatrix.f)."""
+        from madmatrix import nlo_ewsudakov
+        process = matrix_element.born_me['processes'][0]
+        bases, partners = nlo_ewsudakov.amplitudes(matrix_element)
+        nlegs = len(process['legs'])
+        name = born_dir_name(process)
+
+        def data(array, rows):
+            """A DATA statement for each column of a table"""
+            return '\n'.join('data (%s(i,%d),i=1,%d) /%s/' % (
+                array, column, len(row), ','.join(map(str, row)))
+                for column, row in enumerate(rows, 1))
+
+        template = open(os.path.join(
+            _file_path, 'iolibs/template_files/ewsudakov_wrapper_madmatrix.inc')).read()
+        writer.writelines(template % {
+            'provider': self.born_support_registry[name]['provider'],
+            'nbases': len(bases), 'npartners': len(partners),
+            # an array has at least one column
+            'partner_columns': max(1, len(partners)),
+            'iflist': ','.join('1' if leg['state'] else '-1' for leg in process['legs']),
+            'base_ids': data('base_ids', [
+                [leg['id'] for leg in base['matrix_element']['processes'][0]['legs']]
+                for base in bases]),
+            'base_legs': data('base_legs', [
+                [int(leg in base['legs']) for leg in range(1, nlegs + 1)] for base in bases]),
+            'partners': data('partners', [
+                [nlo_ewsudakov.PARTNER_TYPES.index(partner['type']) + 1, partner['base'] + 1] +
+                [value for leg in zip(partner['legs'], *partner['pdgs']) for value in leg] +
+                [0] * (6 - 3 * len(partner['legs']))
+                for partner in partners] or [[0] * 8]),
+            'gmu_scheme': '.true.' if sudakov_gmu_scheme(process['model']) else '.false.'})
+
+
     def check_sudakov_beams(self, matrix_element):
         """Stop the export of EW Sudakov corrections for a massive beam.
 
@@ -4210,7 +4271,7 @@ Parameters              %(params)s\n\
                 '      DOUBLE COMPLEX SAVED_AMPLITUDES(NGRAPHS,MAX_BHEL)')
             replace_dict['saved_amplitude_argument'] = ',SAVED_AMPLITUDES'
 
-        if not 'Gmu' in  self.model.get('name'):
+        if not sudakov_gmu_scheme(self.model):
             logger.warning('Warning, the parameter renormalisation should be done in the alpha(MZ) scheme')
             file = open(os.path.join(_file_path, \
                               'iolibs/template_files/ewsudakov_numder_me_alphamz.inc')).read()
@@ -4249,53 +4310,16 @@ Parameters              %(params)s\n\
         position (iamp)
         """
 
+        has_lo1 = has_lo2 = False
+        lo1_pos = lo2_pos = -100
         if matrix_element.ewsudakov:
-            # get the coupling combination of the born
-            squared_orders_born, amp_orders = matrix_element.born_me.get_split_orders_mapping()
-            split_orders = \
-                    matrix_element.born_me['processes'][0]['split_orders']
-
-            # compute the born orders
-            born_orders = []
-            split_orders = matrix_element.born_me['processes'][0]['split_orders'] 
-            for ordd in split_orders:
-                born_orders.append(matrix_element.born_me['processes'][0]['born_sq_orders'][ordd])
-
-            # check that there is at most one coupling combination
-            # that satisfies the born_orders constraints 
-            # (this is a limitation of the current implementation of the EW sudakov
-            nborn = 0
-            for orders in squared_orders_born:
-                if all([orders[i] <= born_orders[i] for i in range(len(born_orders))]):
-                    nborn += 1
-
-            if nborn > 1:
-                raise MadGraph5Error("ERROR: Sudakov approximation does not support cases where" + \
-                        " the Born has more than one coupling combination, found %d)" % nborn)
-
-            # now we can see if the process has a LO1
-            has_lo1 = bool(nborn)
+            squared_orders_born, _ = matrix_element.born_me.get_split_orders_mapping()
+            lo1, lo2 = sudakov_lo_orders(matrix_element.born_me)
+            has_lo1, has_lo2 = lo1 is not None, lo2 is not None
             if has_lo1:
-                lo1_pos = squared_orders_born.index(tuple(born_orders)) + 1
-            else:
-                lo1_pos = -100
-
-            # now determine the LO2 orders
-            lo2_orders = born_orders
-            lo2_orders[split_orders.index('QCD')] += -2
-            lo2_orders[split_orders.index('QED')] += 2
-
-            has_lo2 = tuple(lo2_orders) in squared_orders_born
-
+                lo1_pos = squared_orders_born.index(lo1) + 1
             if has_lo2:
-                lo2_pos = squared_orders_born.index(tuple(lo2_orders)) + 1
-            else:
-                lo2_pos = -100
-        else:
-            has_lo1 = False
-            has_lo2 = False
-            lo1_pos = -100
-            lo2_pos = -100
+                lo2_pos = squared_orders_born.index(lo2) + 1
 
         bool_dict = {True: '.true.', False: '.false.'}
 

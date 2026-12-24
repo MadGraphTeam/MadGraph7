@@ -67,6 +67,8 @@ module mc_born_types
     integer :: single_helicity=0
     integer, allocatable :: helicity(:)
     logical :: helicities=.false., colour=.false., charge=.false.
+    ! The EW Sudakov sums of an mg7 output (ewsudakov_madmatrix.f)
+    logical :: sudakov=.false.
     real(8), allocatable :: charges(:)
   end type
   type BornResult
@@ -76,6 +78,11 @@ module mc_born_types
     logical :: has_helicities=.false., has_soft=.false.
     logical :: has_extra=.false., has_single_helicity=.false.
     complex(8), allocatable :: ewsudakov(:), ewsudakov_lo2(:)
+    ! Of a sudakov request: the sums over the helicities and the interferences
+    ! of the LO1 terms that mmb_sudakov_configure lists, and those over the
+    ! helicities of the LO2 and of the derivative of the LO1
+    real(8), allocatable :: sudakov(:)
+    real(8) :: sudakov_lo2=0d0, sudakov_derivative=0d0
     real(8), allocatable :: amplitudes(:), diagrams(:), flows(:), flow_orders(:,:)
     real(8), allocatable :: helicities(:), helicity_orders(:,:), soft(:)
     complex(8), allocatable :: counterterms(:,:), split_counterterms(:,:,:), extra(:,:)
@@ -170,6 +177,8 @@ contains
     result%born=0d0
     result%correlation=0d0
     result%single_helicity=0d0
+    result%sudakov_lo2=0d0
+    result%sudakov_derivative=0d0
     result%has_helicities=.false.
     result%has_soft=.false.
     result%has_extra=.false.
@@ -181,6 +190,7 @@ contains
     if (allocated(result%extra)) result%extra=(0d0,0d0)
     if (allocated(result%ewsudakov)) result%ewsudakov=(0d0,0d0)
     if (allocated(result%ewsudakov_lo2)) result%ewsudakov_lo2=(0d0,0d0)
+    if (allocated(result%sudakov)) result%sudakov=0d0
   end subroutine
 
   ! The result of a request recorded by the fixed-order prefetch: nothing is

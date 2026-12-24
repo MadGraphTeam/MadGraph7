@@ -16,7 +16,8 @@ Status 2026-12-23, the Born part (on 3c, merged as `72cc5b4ebe`). It is
 built and validated but not committed. An mg7 NLO output now contains no
 generated Fortran Born, colour-linked Born or extra-counterterm matrix
 element either. What MadMatrix cannot evaluate is refused when the output
-is written. EW Sudakov is refused until Phase 3f. The virtual (3d) is now
+is written. EW Sudakov was refused until Phase 3f (2026-12-24,
+`dev/notes/nlo_madmatrix_ewsudakov_phase3f.md`). The virtual (3d) is now
 the only Fortran ME left. See "The Born part (on 3c)" → "As built".
 
 Plan: Phase 3e and gate G7 of
@@ -1575,7 +1576,8 @@ Of Phase 3e:
 
 Of the Born part:
 - *Move EW Sudakov to MadMatrix* (Phase 3f, decided by the user on
-  2026-12-23): the single-helicity Born, the Goldstone Borns, the
+  2026-12-23; done on 2026-12-24 for physical flavours,
+  `dev/notes/nlo_madmatrix_ewsudakov_phase3f.md`, except the standalone): the single-helicity Born, the Goldstone Borns, the
   SU(2)-partner interferences at reshuffled momenta, and the parameter
   derivatives (`umami_set_parameter` on a dedicated instance). Until then an
   NLO output with `--ewsudakov` needs `--me_exporter=fortran`. The refusal

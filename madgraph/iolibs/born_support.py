@@ -57,7 +57,7 @@ def context_record(exporter, me):
         tuple(t.get_external_numbers() for t in tag[-1]),
         freeze(proc['split_orders']), freeze(proc['born_sq_orders']),
         freeze(proc['squared_orders']),
-        me.ewsudakov,
+        me.ewsudakov, sudakov_signature(exporter, me),
         tuple(exporter.get_den_factor_lines(me)),
         tuple(exporter.get_ij_lines(me)),
         freeze([i['fks_info'] for i in me.get_fks_info_list()]),
@@ -65,6 +65,20 @@ def context_record(exporter, me):
         tuple(evaluator_tag(e['base_amplitude'])
               for e in me.extra_cnt_me_list))
     return (tag, signature)
+
+
+def sudakov_signature(exporter, me):
+    """The EW Sudakov amplitudes that the provider of the FKSHelasProcess me
+    serves: those of an mg7 output are in the MadMatrix library of the Born
+    (madmatrix/nlo_ewsudakov.py), so directories with other ones (u u~ and
+    d d~ have the same Born diagrams, not the same SU(2) partners) cannot
+    share it. A Fortran output has them in each P directory."""
+    if not exporter.opt.get('nlo_real_offload'):
+        return ()
+    return tuple(
+        (m['type'], m['base_amp'], tuple(leg['number'] for leg in m['legs']),
+         evaluator_tag(m['matrix_element']['base_amplitude']))
+        for m in me.sudakov_matrix_elements)
 
 
 def prepare(exporter, records):
@@ -1244,12 +1258,12 @@ def write_native_frame_bridge(path, mg7=False):
     temporary = path.with_suffix('.frame.tmp')
     if mg7:
         # Frame wrappers of Fortran Born routines that an mg7 output does
-        # not have: the per-helicity amplitudes of the EW Sudakov, refused at
-        # output, and three wrappers that nothing calls (the vector Born of
-        # amplitudes_vec, which nothing calls either, and the buffered
-        # one-helicity and linked Borns). They stop the run.
-        for name, callee in (('sborn_amp_saved_frame', 'sborn_amp'),
-                             ('sborn_amp_vec_frame', 'sborn_amp_vec'),
+        # not have, and that nothing calls: the vector Born of amplitudes_vec,
+        # which nothing calls either, and the buffered one-helicity and linked
+        # Borns. They stop the run. sborn_amp_saved_frame stays: it is for the
+        # EW Sudakov, which needs no per-helicity amplitudes in an mg7 output
+        # (ewsudakov_madmatrix.f).
+        for name, callee in (('sborn_amp_vec_frame', 'sborn_amp_vec'),
                              ('sborn_onehel_amp_frame', 'sborn_onehel_amp'),
                              ('sborn_sf_amp_frame', 'sborn_sf_amp')):
             body, calls = [], 0
@@ -1434,7 +1448,7 @@ def finalize(exporter):
         write_metadata(root, support, record)
     write_api(support, records, providers, model_sizes, histories,
               model_layout, model_lines, model_commons, madmatrix=bool(madmatrix),
-              running=bool(running))
+              running=bool(running), sudakovs=madmatrix_sudakovs(madmatrix))
     write_helicity_state_comparator(support/'mc_born_types.f90', dynamic_members, signature)
     write_amplitude_state_comparator(support/'mc_born_types.f90', dynamic_members, signature)
     (support/'helicity_signature.json').write_text(json.dumps(
@@ -1587,6 +1601,9 @@ def madmatrix_born_mismatch(r, m):
             len(m.get('diagram_amplitudes', ())) != m['ndiagrams'] or
             not all(0 < a <= r['ngraphs'] for a in m['diagram_amplitudes'])):
         return 'dimensions'
+    if m.get('ewsudakov') and madmatrix_physical_g(m):
+        # they are evaluated at unit couplings (mc_born_madmatrix)
+        return 'the EW Sudakov amplitudes need a Born that scales with g'
     if [s['sector'] for s in sorted(m['sectors'], key=lambda s: s['sector'])] != \
             list(range(1, len(r['sectors'])+1)):
         return 'FKS sectors'
@@ -1659,14 +1676,24 @@ def madmatrix_libraries(madmatrix):
 
 
 def assign_madmatrix_slots(madmatrix, providers):
-    """Give each extra counterterm library a slot in mmb_libraries, after
-    the providers' (madmatrix_libraries). Returns the number of slots."""
+    """Give each extra counterterm library, and the EW Sudakov amplitudes of
+    each Born, a slot in mmb_libraries, after the providers'
+    (madmatrix_libraries, madmatrix_sudakovs). Returns the number of slots."""
     slot = max(providers)
     for _, m in sorted(madmatrix.items()):
-        for x in m.get('extra_counterterms') or ():
+        for x in (m.get('extra_counterterms') or []) + (
+                [m['ewsudakov']] if m.get('ewsudakov') else []):
             slot += 1
             x['slot'] = slot
     return slot
+
+
+def madmatrix_sudakovs(madmatrix):
+    """(provider, ewsudakov entry) of each manifest of madmatrix with EW
+    Sudakov amplitudes: they are in the library of the Born, with a slot of
+    their own ('slot') for their results."""
+    return [(pid, m['ewsudakov']) for pid, m in sorted(madmatrix.items())
+            if m.get('ewsudakov')]
 
 
 def madmatrix_physical_g(m):
@@ -1850,10 +1877,12 @@ def madmatrix_provider(r, m, source, members):
     else:
         lines += ['if(request%colour)then', 'status=4', 'return', 'endif']
     extras = m.get('extra_counterterms') or []
-    lines += [# The single-helicity Born of the EW Sudakov (refused at output)
-              # has no library
+    lines += [# The single-helicity Born of the Fortran EW Sudakov: an mg7
+              # output has request%sudakov instead
               'if(request%single_helicity.gt.0)then',
               'status=4', 'return', 'endif',
+              *(madmatrix_sudakov(pid, m, e, gs) if m.get('ewsudakov') else
+                ['if(request%sudakov)then', 'status=4', 'return', 'endif']),
               # An extra counterterm: its own library (madmatrix_extra)
               'if(request%extra.gt.0)then',
               'select case(request%extra)',
@@ -2005,6 +2034,36 @@ def madmatrix_provider(r, m, source, members):
     for x in extras:
         lines += madmatrix_extra(r, x, source, members)
     return lines
+
+
+def madmatrix_sudakov(pid, m, e, gs):
+    """The statements of mcb_provider_<pid> that answer an EW Sudakov request
+    (request%sudakov), from the slot of its amplitudes (mc_born_madmatrix):
+    the sums of the LO1 blocks and the derivative of the LO1, and the LO2,
+    scaled by the couplings of their squared orders. The derivative is
+    already at the e of the card."""
+    sudakov = m['ewsudakov']
+    slot = sudakov['slot']
+
+    def scale(key, electroweak=True):
+        orders = dict(zip(m['split_order_names'], sudakov[key] or ()))
+        return '*mm_gs**%d' % orders.get('QCD', 0) + (
+            '*mm_e**%d' % orders.get('QED', 0) if electroweak else '')
+    return ['if(request%sudakov)then', e,
+            'if(.not.mmb_ready(%d,state%%configuration_epoch,mm_e))'
+            'error stop "MG7 NLO Born: no EW Sudakov amplitudes for provider %d"' % (slot, pid),
+            'if(born_recording)then',
+            'call mmb_record(%d,p,mm_flavour(request%%sector),state%%configuration_epoch,0d0,0d0)'
+            % slot,
+            'return', 'endif', gs,
+            'mm_entry=mmb_point(%d,p,mm_flavour(request%%sector),state%%configuration_epoch,0d0,0d0)'
+            % slot,
+            'mm_lib=>mmb_libraries(%d)' % slot,
+            'mm_i=mm_lib%nsums',
+            'result%%sudakov=mm_lib%%sums(:mm_i,mm_entry)%s' % scale('lo1'),
+            'result%%sudakov_lo2=mm_lib%%sums(mm_i+1,mm_entry)%s' % scale('lo2'),
+            'result%%sudakov_derivative=mm_lib%%sums(mm_i+2,mm_entry)%s' % scale('lo1', False),
+            'return', 'endif']
 
 
 def madmatrix_couplings(r, source, members, running, electroweak):
@@ -2217,8 +2276,9 @@ def write_madmatrix_table(support, madmatrix, providers):
     blocks = list(madmatrix_running_blocks(madmatrix))
     libraries = madmatrix_libraries(madmatrix)
     lines = ['subroutine register_libraries()',
-             'allocate(mmb_libraries(%d))' % max([max(providers)] +
-                                                  [slot for slot, _ in libraries]),
+             'allocate(mmb_libraries(%d))' % max(
+                 [max(providers)] + [slot for slot, _ in libraries] +
+                 [sudakov['slot'] for _, sudakov in madmatrix_sudakovs(madmatrix)]),
              'mmb_running_blocks = [character(len=64) :: %s]'
              % ', '.join("'%s'" % block for block in blocks)]
     for pid, m in libraries:
@@ -2241,6 +2301,12 @@ def write_madmatrix_table(support, madmatrix, providers):
                   '     %s, %s)' % (ints(blocks.index(entry['block'])+1
                                         for entry in m.get('running') or ()),
                                     '.true.' if madmatrix_physical_g(m) else '.false.')]
+    for pid, sudakov in madmatrix_sudakovs(madmatrix):
+        # After its Born, whose description it takes
+        lines += ['call describe_sudakov(mmb_libraries(%d), %d, &' % (sudakov['slot'], pid),
+                  '     [character(len=16) :: %s], &' % ', '.join(
+                      "'%s'" % name for name, _ in sudakov['parameters']),
+                  '     %s)' % ints(component for _, component in sudakov['parameters'])]
     lines += ['end subroutine register_libraries']
     path.write_text('\n'.join('  '+line for line in lines)+'\n')
 
@@ -2685,7 +2751,8 @@ def provider_adapter(r, source, members, cache_model_installation=False):
 
 
 def write_api(support, records, providers, sizes, histories, model_layout=None,
-              model_lines=(), model_commons=None, madmatrix=False, running=False):
+              model_lines=(), model_commons=None, madmatrix=False, running=False,
+              sudakovs=()):
     template = Path(__file__).resolve().parents[2]/'Template'/'NLO'/'Source'/'BornSupport'
     (support/'mc_born_types.f90').write_text((template/'mc_born_types.f90').read_text())
     fixed = model_layout['sizes']['fixed'] if model_layout else dict(real=0, complex=0)
@@ -2695,6 +2762,7 @@ def write_api(support, records, providers, sizes, histories, model_layout=None,
              'public :: born_configure_model,born_activate_model,born_model_configuration_dimensions',
              'public :: born_prefetch_begin,born_prefetch_recording,born_prefetch_dispatch,born_prefetch_report',
              *(['public :: born_set_running'] if running else []),
+             *(['public :: born_sudakov_tables,born_sudakov_configure'] if sudakovs else []),
              'integer(8),save :: next_configuration_epoch=0',
              'contains', 'subroutine born_model_dimensions(nreal,ncomplex)',
              'integer,intent(out)::nreal,ncomplex',
@@ -2840,6 +2908,29 @@ def write_api(support, records, providers, sizes, histories, model_layout=None,
         lines += ['subroutine born_set_running(flavours,g0)', *use,
                   'double precision,intent(in)::flavours,g0(:)',
                   'call mmb_set_running(flavours,g0)', 'end subroutine']
+    if sudakovs:
+        # The EW Sudakov amplitudes of an mg7 output: what
+        # ewsudakov_madmatrix.f tells their slots before the first request
+        slot = ['integer::slot', 'select case(provider)',
+                *[line for pid, sudakov in sudakovs
+                  for line in ('case(%d)' % pid, 'slot=%d' % sudakov['slot'])],
+                'case default', 'error stop "MG7 NLO Born: no EW Sudakov amplitudes"',
+                'end select']
+        lines += ['subroutine born_sudakov_tables(provider,epoch,e,helicities,interferences)', *use,
+                  'integer,intent(in)::provider', 'integer(8),intent(in)::epoch',
+                  'real(8),intent(in)::e',
+                  'integer,allocatable,intent(out)::helicities(:,:),interferences(:,:)',
+                  'integer::nlegs,nhelicity,ninterference', *slot,
+                  'if(.not.mmb_ready(slot,epoch,e))error stop "MG7 NLO Born: no EW Sudakov amplitudes"',
+                  'call mmb_sudakov_size(slot,nlegs,nhelicity,ninterference)',
+                  'allocate(helicities(nlegs,nhelicity),interferences(6,ninterference))',
+                  'call mmb_sudakov_tables(slot,helicities,interferences)', 'end subroutine',
+                  'subroutine born_sudakov_configure(provider,direction,nsums,term_block,'
+                  'term_sum,coefficient)', *use,
+                  'integer,intent(in)::provider,nsums,term_block(:),term_sum(:)',
+                  'real(8),intent(in)::direction(:),coefficient(:)', *slot,
+                  'call mmb_sudakov_configure(slot,direction,nsums,term_block,term_sum,'
+                  'coefficient)', 'end subroutine']
     lines += ['end module']
     (support/'mc_born_support.f90').write_text('\n'.join(lines)+'\n')
 

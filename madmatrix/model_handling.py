@@ -2770,6 +2770,12 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         # The library of an NLO Born (madmatrix/nlo_born.py): the text of its
         # NloBornData.h, None for any other library
         self.nlo_born_data = kwargs.pop('nlo_born_data', None)
+        # The same for EWSudakovData.h (madmatrix/nlo_ewsudakov.py), of an NLO Born
+        # with the EW Sudakov approximation of its corrections
+        self.nlo_ewsudakov_data = kwargs.pop('nlo_ewsudakov_data', None)
+        # Whether the process is compiled into the library of another one, whose
+        # directory holds the one of this process (backend/common/EWSudakovUnit.cc)
+        self.library_unit = kwargs.pop('library_unit', False)
         super().__init__(*args, **kwargs)
         self.physical_flavor_indices = physical_flavor_indices
         if physical_flavor_indices:
@@ -3567,6 +3573,11 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         if self.nlo_born_data:
             with open(pjoin(self.path, 'NloBornData.h'), 'w') as stream:
                 stream.write(self.nlo_born_data)
+        if self.nlo_ewsudakov_data:
+            with open(pjoin(self.path, 'EWSudakovData.h'), 'w') as stream:
+                stream.write(self.nlo_ewsudakov_data)
+        if self.library_unit:
+            return # built by the makefile of its library
         # The build rules live in SubProcesses/<p_makefile>; SubProcesses/makefile
         # itself is the dispatcher that fans out over all the P* directories.
         # NB: this symlink is overwritten by the madevent makefile if this exists (#480)
@@ -3823,6 +3834,9 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
             payload['nlo_born_contract'] = 'nlo-born-umami16-draft-v2'
             payload['nlo_born_data'] = hashlib.sha256(
                 self.nlo_born_data.encode('utf-8')).hexdigest()
+        if self.nlo_ewsudakov_data:
+            payload['nlo_ewsudakov_data'] = hashlib.sha256(
+                self.nlo_ewsudakov_data.encode('utf-8')).hexdigest()
         encoded = json.dumps(payload, sort_keys=True,
                              separators=(',', ':')).encode('utf-8')
         return hashlib.sha256(encoded).hexdigest()

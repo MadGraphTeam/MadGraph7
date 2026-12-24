@@ -196,6 +196,7 @@ c     Vegas stuff
       integer fo_vector_size,fo_mode,mg7_fo_real_prefetch_mode
       common /c_fo_vector_size/fo_vector_size
       external fo_real_prefetch_hook,mg7_fo_real_prefetch_mode
+      include 'has_ewsudakov.inc'
       integer real_channel_type
       common /c_real_channel_type/ real_channel_type
       double precision fo_cohort_time(2)
@@ -399,12 +400,13 @@ c PineAPPL needs the coupling orders before the analysis books its grids.
          endif
          call initplot
 c A fixed-order cohort batches the real matrix elements of vector_size
-c draws (fo_real_prefetch_hook), in the real-channel jobs too; runs
-c without offloaded reals keep the one-draw loop.
+c draws (fo_real_prefetch_hook), in the real-channel jobs too, and the
+c EW Sudakov amplitudes; runs without either keep the one-draw loop.
          fo_mode=0
          if (fo_vector_size.gt.1.and.
      $        abrv(1:4).ne.'born'.and.abrv(1:4).ne.'bovi'.and.
-     $        abrv(1:4).ne.'bosk'.and.abrv(1:2).ne.'vi')
+     $        (abrv(1:4).ne.'bosk'.or.has_ewsudakov).and.
+     $        abrv(1:2).ne.'vi')
      $        fo_mode=mg7_fo_real_prefetch_mode()
          if (fo_mode.gt.0) then
             write (*,*) 'Fixed-order cohorts of',fo_vector_size,
@@ -1578,7 +1580,8 @@ c (real_channel_type 1) has no FKS-sector pick: its prefetch pass is
 c compute_hard_real_channels in record mode.
 c The Born requests of sigint are recorded in the same pass, for the
 c MadMatrix NLO Born (mc_born_madmatrix, which keys them by momenta and
-c flavour, not couplings): the n-body Born of each Born class, then for
+c flavour, not couplings): the n-body Born of each Born class (and its EW
+c Sudakov amplitudes), then for
 c each FKS configuration its Born at p_born and p_born_coll, and at the
 c projected p_born_ev and p_born_norad of an event that passes the cuts.
 c The colour- and charge-linked Borns of sigint are parts of the same
@@ -1650,6 +1653,9 @@ c library result.
             call fo_prefetch_born_nbody(nFKS_born,x,vegas_wgt)
          endif
       endif
+c sigint has no n+1-body contributions either (the other modes without
+c them have no prefetch pass)
+      if (abrv.eq.'bosk') return
       phase_space%born%valid=.false.
 c Every FKS configuration of the picked group, whatever its Born class
       do j=1,n
@@ -1694,12 +1700,20 @@ c point: the real phase space of the prefetch pass builds its own Born).
       include 'run.inc'
       integer nFKS_born,izero
       parameter (izero=0)
+      include 'genps.inc'
+      include 'born_nhel.inc'
+      include 'has_ewsudakov.inc'
       double precision x(99),vegas_wgt,jac,rwgt,born
+      double complex saveamp(ngraphs,max_bhel)
       type(fks_phase_space_point) phase_space
       logical passcuts
       external passcuts
       integer nndim
       common/tosigint/nndim
+      integer sud_mod
+      common /to_sud_mod/sud_mod
+      character*4 abrv
+      common /to_abrv/ abrv
       call update_fks_dir_FO(nFKS_born)
       jac=1d0
       call generate_born_contribution(nndim,iconfig,jac,x,phase_space)
@@ -1707,7 +1721,15 @@ c point: the real phase space of the prefetch pass builds its own Born).
       call compute_prefactors_nbody(vegas_wgt)
       call set_cms_stuff(izero)
       if (ickkw.eq.3) call set_FxFx_scale(1,p1_cnt(0,1,0))
-      if (passcuts(p1_cnt(0,1,0),rwgt)) call sborn_frame(p_born,born)
+      if (.not.passcuts(p1_cnt(0,1,0),rwgt)) return
+      call sborn_frame(p_born,born)
+c The EW Sudakov amplitudes at the same point (compute_ewsudakov_buffered):
+c one evaluation gives both values of sud_mod
+      if (has_ewsudakov.and.abrv.ne.'born'.and.abrv.ne.'bovi'.and.
+     $     abrv(1:2).ne.'vi') then
+         sud_mod=0
+         call sudakov_wrapper_frame(p_born,saveamp)
+      endif
       end
 
       subroutine update_fks_dir_FO(nFKS)

@@ -1093,6 +1093,11 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
                     get_exporter_class('nlo_real')
                 exporter_options = dict(self.options)
                 exporter_options['output_options'] = output_options
+                if self._fks_multi_proc['ewsudakov']:
+                    # the parameter renormalisation of the EW Sudakov
+                    # approximation needs derivatives (DUAL=1)
+                    exporter_options['output_options'] = dict(
+                        output_options, derivatives='True')
                 self._me_curr_exporter = exporter_class(
                     self._export_dir, exporter_options)
                 self._me_curr_exporter.pass_information_from_cmd(self)

@@ -18,6 +18,7 @@ PLUGINDIR = os.path.dirname( __file__ )
 from . import model_handling
 from . import hel_recycling_filter
 from . import nlo_born
+from . import nlo_ewsudakov
 
 # AV - create a plugin-specific logger
 import logging
@@ -509,6 +510,15 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             if value not in destination:
                 destination.append(value)
 
+    def _collect_couplings(self, cpp_helas_call_writer):
+        """Add the couplings of the matrix element that the HELAS writer has
+        just written to those of the shared model library."""
+        for attribute in ('wanted_ordered_dep_couplings',
+                          'wanted_ordered_indep_couplings',
+                          'wanted_ordered_flv_couplings'):
+            self._append_unique(self._wanted_couplings,
+                                getattr(cpp_helas_call_writer, attribute, []))
+
     def prepare_nlo_tree(self, model):
         """Install only the common files required by generated real MEs."""
         if self._nlo_model_prepared:
@@ -599,6 +609,9 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         if born and born['data']:
             primed.append((fks_matrix_element.born_me,
                            dict(nlo_born_data=born['data']['header'])))
+            # its EW Sudakov amplitudes (_generate_ewsudakov_units)
+            primed += [(entry['matrix_element'], {})
+                       for entry in nlo_ewsudakov.units(born['sudakov'])]
             # its extra counterterms (generate_extra_counterterm)
             for extra in fks_matrix_element.extra_cnt_me_list:
                 try:
@@ -615,12 +628,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                 process_exporter.write_process_cc_file(False)
             finally:
                 process_exporter.restore_original_numbering()
-            for attribute in ('wanted_ordered_dep_couplings',
-                              'wanted_ordered_indep_couplings',
-                              'wanted_ordered_flv_couplings'):
-                self._append_unique(
-                    self._wanted_couplings,
-                    getattr(cpp_helas_call_writer, attribute, []))
+            self._collect_couplings(cpp_helas_call_writer)
 
     def _generate_real_directory(self, matrix_element, cpp_helas_call_writer,
                                  directory, **options):
@@ -632,16 +640,38 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         if os.path.exists(dirpath):
             raise RuntimeError('duplicate MadMatrix NLO directory %s' %
                                dirpath)
-        os.mkdir(dirpath)
+        os.makedirs(dirpath)
+        unit = options.get('library_unit', False)
         with misc.chdir(dirpath):
             logger.info('Creating NLO %s files in directory %s',
+                        'EW Sudakov' if unit else
                         'Born' if 'nlo_born_data' in options else 'real', dirpath)
             process_exporter.path = dirpath
             process_exporter.generate_process_files()
-            for name in self.to_link_in_P:
+            # a unit is built by the makefile of the library it belongs to
+            for name in self.to_link_in_P if not unit else ():
                 files.ln(pjoin(self.dir_path, 'SubProcesses', name), '.',
                          name=name)
         return process_exporter
+
+    def _generate_ewsudakov_units(self, sudakov, cpp_helas_call_writer, directory):
+        """The amplitudes of the EW Sudakov approximation of the Born whose
+        library is directory (sudakov: its nlo_ewsudakov.ewsudakov_data), each
+        in directory/EWSudakov/<name>: units of that library
+        (backend/common/EWSudakovUnit.cc)."""
+        for entry in nlo_ewsudakov.units(sudakov):
+            matrix_element = entry['matrix_element']
+            name = '%s/EWSudakov/%s' % (directory, entry['name'])
+            if self.real_running_blocks(matrix_element, name, kind='EW Sudakov amplitude'):
+                raise InvalidCmd(
+                    'The EW Sudakov amplitudes of an NLO Born with parameters that '
+                    'running.py evolves are not available in MadMatrix: use '
+                    '--me_exporter=fortran.')
+            self._append_unique(self._wanted_lorentz,
+                                matrix_element.get_used_lorentz())
+            self._generate_real_directory(matrix_element, cpp_helas_call_writer,
+                                          name, library_unit=True)
+            self._collect_couplings(cpp_helas_call_writer)
 
     def generate_real_processes(self, fks_matrix_element,
                                 cpp_helas_call_writer, born_number,
@@ -660,7 +690,8 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             if born and born['library_process_id']:
                 self._write_nlo_born_build(
                     pjoin(self.dir_path, 'SubProcesses', process_id),
-                    self.born_library_directories(born))
+                    self.born_library_directories(born),
+                    self.sudakov_library_directories(born))
             return None
         reals = []
         local_orders = {}
@@ -676,12 +707,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                                 matrix_element.get_used_lorentz())
             process_exporter = self._generate_real_directory(
                 matrix_element, cpp_helas_call_writer, directory)
-            for attribute in ('wanted_ordered_dep_couplings',
-                              'wanted_ordered_indep_couplings',
-                              'wanted_ordered_flv_couplings'):
-                self._append_unique(
-                    self._wanted_couplings,
-                    getattr(cpp_helas_call_writer, attribute, []))
+            self._collect_couplings(cpp_helas_call_writer)
             squared_orders = [list(order) for order in
                               matrix_element.get_split_orders_mapping()[0]]
             if not squared_orders:
@@ -761,7 +787,8 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         # The P directory's build makes its Born libraries with its reals
         born_directories = self.born_library_directories(born)
         self._write_bridge_config(manifest, os.path.dirname(manifest_path),
-                                  born_directories)
+                                  born_directories,
+                                  self.sudakov_library_directories(born))
         self._write_fortran_routing(manifest, os.path.dirname(manifest_path),
                                     born_directories,
                                     born_prefetch=born_registry is not None)
@@ -861,9 +888,6 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         born = fks_matrix_element.born_me
         process = born.get('processes')[0]
         legs = process.get('legs')
-        if fks_matrix_element.ewsudakov:
-            # The single-helicity Born reads the Fortran SAVEAMP
-            return 'EW Sudakov'
         if any(leg.get('polarization') for leg in legs):
             return 'polarised Born legs'
         if process.get('decay_chains') or any(leg.get('onium') for leg in legs):
@@ -882,7 +906,8 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         born_support registry, or another P directory of the same provider
         writes it), else dict(process_id, entry=its registry entry,
         data=nlo_born.born_data or None, reason=why the provider keeps the
-        Fortran Born, or None)."""
+        Fortran Born, or None, sudakov=nlo_ewsudakov.ewsudakov_data of its
+        EW Sudakov amplitudes, None without them)."""
         if not born_registry:
             return None
         from madgraph.iolibs import export_fks
@@ -892,14 +917,16 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         if entry is None or entry['source'] != process_id:
             return None
         reason = self.nlo_born_fortran_reason(fks_matrix_element)
-        data = None
+        data = sudakov = None
         if reason is None:
             try:
                 data = nlo_born.born_data(fks_matrix_element)
-            except nlo_born.NloBornDataError as error:
-                reason = str(error)
+                if fks_matrix_element.ewsudakov:
+                    sudakov = nlo_ewsudakov.ewsudakov_data(fks_matrix_element)
+            except (nlo_born.NloBornDataError, nlo_ewsudakov.NloEwSudakovError) as error:
+                data, reason = None, str(error)
         return dict(process_id=process_id, entry=entry, data=data,
-                    reason=reason)
+                    sudakov=sudakov, reason=reason)
 
     def generate_born_process(self, fks_matrix_element, cpp_helas_call_writer,
                               born_number, process_id, born_registry):
@@ -943,15 +970,14 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             # extra scale of each event (mc_born_madmatrix)
             running = self.real_running_blocks(born, directory, kind='Born')
             self._append_unique(self._wanted_lorentz, born.get_used_lorentz())
+            sudakov = library['sudakov']
             process_exporter = self._generate_real_directory(
                 born, cpp_helas_call_writer, directory,
-                nlo_born_data=data['header'])
-            for attribute in ('wanted_ordered_dep_couplings',
-                              'wanted_ordered_indep_couplings',
-                              'wanted_ordered_flv_couplings'):
-                self._append_unique(
-                    self._wanted_couplings,
-                    getattr(cpp_helas_call_writer, attribute, []))
+                nlo_born_data=data['header'],
+                nlo_ewsudakov_data=sudakov and sudakov['header'])
+            self._collect_couplings(cpp_helas_call_writer)
+            if sudakov:
+                self._generate_ewsudakov_units(sudakov, cpp_helas_call_writer, directory)
             squared_orders, amplitude_orders = born.get_split_orders_mapping()
             # The rows of born.f's NHEL (FKS export, get_helicity_lines) in
             # the order of the library's tHel
@@ -997,6 +1023,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                                                   data['spin_legs']),
                 'running': self.running_entry(running),
                 'physical_g': self.physical_g(born, running),
+                'ewsudakov': sudakov and nlo_ewsudakov.manifest_entry(sudakov),
                 'backend_capabilities': {'scalar': True, 'simd': True,
                                          'cuda': False, 'hip': False},
             })
@@ -1035,11 +1062,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         self._append_unique(self._wanted_lorentz, extra.get_used_lorentz())
         process_exporter = self._generate_real_directory(
             extra, cpp_helas_call_writer, directory, nlo_born_data=data['header'])
-        for attribute in ('wanted_ordered_dep_couplings',
-                          'wanted_ordered_indep_couplings',
-                          'wanted_ordered_flv_couplings'):
-            self._append_unique(self._wanted_couplings,
-                                getattr(cpp_helas_call_writer, attribute, []))
+        self._collect_couplings(cpp_helas_call_writer)
         squared_orders, amplitude_orders = extra.get_split_orders_mapping()
         flavours = process_exporter.physical_flavor_rows()
         process = extra.get('processes')[0]
@@ -1076,6 +1099,13 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         return [manifest['library_process_id']] + [
             extra['library_process_id']
             for extra in manifest.get('extra_counterterms') or ()]
+
+    @staticmethod
+    def sudakov_library_directories(manifest):
+        """Those of born_library_directories with EW Sudakov amplitudes."""
+        if not manifest or not manifest.get('ewsudakov'):
+            return []
+        return [manifest['library_process_id']]
 
     @staticmethod
     def _nlo_extra_sectors(fks_matrix_element, number, flavours, spin_legs):
@@ -1221,10 +1251,11 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         return scales
 
     def _write_bridge_config(self, manifest, process_path,
-                             born_directories=()):
+                             born_directories=(), sudakov_directories=()):
         """Materialize checked compile-time identities for the generic bridge
         (and the build of the reals and of born_directories, the NLO Born
-        libraries the P directory writes: CPU backends only)."""
+        libraries the P directory writes: CPU backends only;
+        sudakov_directories: those with EW Sudakov amplitudes)."""
         lines = [
             '#ifndef MG7_NLO_REAL_BRIDGE_CONFIG_H',
             '#define MG7_NLO_REAL_BRIDGE_CONFIG_H 1',
@@ -1275,9 +1306,11 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             [real['library_process_id']
              for real in manifest['real_matrix_elements']
              if real['backend_capabilities']['cuda']],
-            born_directories=born_directories)
+            born_directories=born_directories,
+            sudakov_directories=sudakov_directories)
 
-    def _write_nlo_born_build(self, process_path, born_directories):
+    def _write_nlo_born_build(self, process_path, born_directories,
+                              sudakov_directories):
         """The build of the NLO Born libraries of a P directory without real
         emission ([LOonly]): nlo_real.mk without bridge, and the fragment
         that makefile_fks_dir includes (nlo_real_offload.mk), which builds
@@ -1286,7 +1319,8 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         (NLO_REAL_RUNTIME_BACKEND in Source/make_opts)."""
         self._write_nlo_dispatcher(process_path, born_directories, [],
                                    bridge=False,
-                                   born_directories=born_directories)
+                                   born_directories=born_directories,
+                                   sudakov_directories=sudakov_directories)
         fragment = [
             '# Generated build of the MadMatrix NLO Born libraries of a P',
             '# directory without real emission: no real library, no bridge.',
@@ -1303,7 +1337,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             'NLO_REAL_DIRS := %s' % ' '.join(born_directories),
             'NLO_REAL_STAMP := .nlo_real_$(NLO_REAL_BACKEND)_born$(NLO_BORN_BACKEND)_$(NLO_REAL_FPTYPE)$(NLO_REAL_LIBTAG)_cpp$(CPPBLAS).stamp',
             'NLO_REAL_INPUTS := nlo_real_offload.mk nlo_real.mk '
-            '$(foreach directory,$(NLO_REAL_DIRS),$(wildcard ../$(directory)/*)) '
+            '$(foreach directory,$(NLO_REAL_DIRS),$(wildcard ../$(directory)/* ../$(directory)/EWSudakov/*/*)) '
             '$(wildcard ../../src/*.h ../../src/*.cc ../../src/Arithmetics/*.h '
             '../../src/Arithmetics/CompleXDW/*.h ../../src/Arithmetics/CompleXDW/src/*.h '
             '../../backend/common/* ../../backend/cpu/* ../../backend/simd/*)',
@@ -1337,7 +1371,8 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             stream.write('\n'.join(fragment) + '\n')
 
     def _write_nlo_dispatcher(self, process_path, directories, gpu_directories,
-                              bridge=True, born_directories=()):
+                              bridge=True, born_directories=(),
+                              sudakov_directories=()):
         """nlo_real.mk, the build of the MadMatrix NLO libraries of a P
         directory (directories: its reals and the Born libraries it writes;
         gpu_directories: the reals a GPU backend builds; born_directories:
@@ -1347,7 +1382,18 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         (the run interface sets it, NLO_BORN_RUNTIME_BACKEND): with a GPU
         backend the reals run on the GPU and the Born on the CPU, which has
         no GPU Born library (mc_born_madmatrix). Without NLO_BORN_BACKEND
-        it is BACKEND, or auto (the best CPU backend) for a GPU one."""
+        it is BACKEND, or auto (the best CPU backend) for a GPU one. Those
+        with EW Sudakov amplitudes (sudakov_directories) are built with DUAL=1
+        too, for the derivative of the parameter renormalisation."""
+
+        def born_loop(directories, options):
+            """The recipe lines that make the target options of Born libraries"""
+            return [
+                '\t@set -e; for directory in %s; do \\' % directories,
+                '\t  $(MAKE) -C ../$$directory USEBUILDDIR=1 BACKEND=$(NLO_BORN_BUILD_BACKEND) '
+                'FPTYPE=$(FPTYPE) LIBTAG=$(LIBTAG) HELINL=$(HELINL) HRDCOD=$(HRDCOD) '
+                'NLO_REAL_STRICT=1%s; \\' % options,
+                '\tdone']
         makefile = [
             '# Generated MadMatrix NLO-real build dispatcher.',
             'CXX ?= g++',
@@ -1359,6 +1405,8 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             'NLO_REAL_DIRS := %s' % ' '.join(directories),
             'NLO_REAL_GPU_DIRS := %s' % ' '.join(gpu_directories),
             'NLO_BORN_DIRS := %s' % ' '.join(born_directories),
+            *(['NLO_SUDAKOV_DIRS := %s' % ' '.join(sudakov_directories)]
+              if sudakov_directories else []),
             'NLO_BORN_BACKEND ?= $(BACKEND)',
             'NLO_REAL_BUILD_DIRS := $(filter-out $(NLO_BORN_DIRS),$(NLO_REAL_DIRS))',
             'ifneq (,$(filter $(BACKEND),cuda hip))',
@@ -1393,11 +1441,9 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             'FPTYPE=$(FPTYPE) LIBTAG=$(LIBTAG) HELINL=$(HELINL) HRDCOD=$(HRDCOD) '
             'NLO_REAL_STRICT=1 commonlib; \\',
             '\tdone',
-            '\t@set -e; for directory in $(firstword $(NLO_BORN_DIRS)); do \\',
-            '\t  $(MAKE) -C ../$$directory USEBUILDDIR=1 BACKEND=$(NLO_BORN_BUILD_BACKEND) '
-            'FPTYPE=$(FPTYPE) LIBTAG=$(LIBTAG) HELINL=$(HELINL) HRDCOD=$(HRDCOD) '
-            'NLO_REAL_STRICT=1 commonlib; \\',
-            '\tdone',
+            *born_loop('$(firstword $(NLO_BORN_DIRS))', ' commonlib'),
+            *(born_loop('$(firstword $(NLO_SUDAKOV_DIRS))', ' DUAL=1 commonlib')
+              if sudakov_directories else []),
             '',
             'libraries:',
             '\t@set -e; for directory in $(NLO_REAL_BUILD_DIRS); do \\',
@@ -1405,11 +1451,8 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             'FPTYPE=$(FPTYPE) LIBTAG=$(LIBTAG) HELINL=$(HELINL) HRDCOD=$(HRDCOD) '
             'NLO_REAL_STRICT=1; \\',
             '\tdone',
-            '\t@set -e; for directory in $(NLO_BORN_DIRS); do \\',
-            '\t  $(MAKE) -C ../$$directory USEBUILDDIR=1 BACKEND=$(NLO_BORN_BUILD_BACKEND) '
-            'FPTYPE=$(FPTYPE) LIBTAG=$(LIBTAG) HELINL=$(HELINL) HRDCOD=$(HRDCOD) '
-            'NLO_REAL_STRICT=1; \\',
-            '\tdone',
+            *born_loop('$(NLO_BORN_DIRS)', ''),
+            *(born_loop('$(NLO_SUDAKOV_DIRS)', ' DUAL=1') if sudakov_directories else []),
             '',
             *(['# The identity header first: it removes a bridge of another',
                '# identity before make reads the bridge timestamp.',
@@ -2520,7 +2563,7 @@ C     slot, which the model sets for the active events only
             'NLO_REAL_STAMP := .nlo_real_$(NLO_REAL_BACKEND)_born$(NLO_BORN_BACKEND)_$(NLO_REAL_FPTYPE)$(NLO_REAL_LIBTAG)_cpp$(CPPBLAS).stamp',
             'NLO_REAL_INPUTS := nlo_real_offload.mk nlo_real.mk nlo_real_bridge.cc '
             'nlo_real_bridge.h nlo_real_bridge_config.h umami.h '
-            '$(foreach directory,$(NLO_REAL_DIRS),$(wildcard ../$(directory)/*)) '
+            '$(foreach directory,$(NLO_REAL_DIRS),$(wildcard ../$(directory)/* ../$(directory)/EWSudakov/*/*)) '
             '$(wildcard ../../src/*.h ../../src/*.cc ../../src/Arithmetics/*.h '
             '../../src/Arithmetics/CompleXDW/*.h ../../src/Arithmetics/CompleXDW/src/*.h '
             '../../src/rambo/*.h ../../src/rambo/*.cc '
