@@ -5571,27 +5571,53 @@ class ProcessDefinition(Process):
                  if leg['state'] == False]
         fspols = [leg['polarization'] for leg in self['legs'] \
                  if leg['state'] == True]
+        # So does the flavour restriction of a merged particle: e+ is
+        # _anti_lepton restricted to [-11]. Each leg keeps the flavours of its
+        # multi-leg that belong to its merged particle, as in
+        # generate_multi_amplitudes (the initial-state ones crossed), and they
+        # are part of the double-counting tags: with `define qa = u d~` and
+        # `define qb = u~ d`, qa qb gives u u~ and d~ d, both _quark
+        # _anti_quark.
+        isflavors = [leg['flavor'] for leg in self['legs'] \
+                 if leg['state'] == False]
+        fsflavors = [leg['flavor'] for leg in self['legs'] \
+                 if leg['state'] == True]
+        merged = self['model'].get('merged_particles') if self['model'] \
+                 else {}
+
+        def leg_flavors(pdg, flavors):
+            members = merged.get(abs(pdg), [])
+            return tuple(sorted(f for f in flavors
+                                if abs(f) in members and f * pdg > 0))
 
         red_isidlist = []
         # Generate all combinations for the initial state
         for prod in itertools.product(*isids):
+            isflav = [leg_flavors(id, flavors)
+                      for id, flavors in zip(prod, isflavors)]
             # list() so that every yielded process owns its polarization
             # rather than sharing the definition's list object
-            islegs = [Leg({'id':id, 'state': False, 'polarization': list(pol)})
-                      for id, pol in zip(prod, ispols)]
-            if tuple(sorted(prod)) in red_isidlist:
+            islegs = [Leg({'id':id, 'state': False, 'polarization': list(pol),
+                           'flavor': [-f for f in flav]})
+                      for id, pol, flav in zip(prod, ispols, isflav)]
+            tag = tuple(sorted(zip(prod, isflav, map(tuple, ispols))))
+            if tag in red_isidlist:
                     continue
-            red_isidlist.append(tuple(sorted(prod)))
+            red_isidlist.append(tag)
             red_fsidlist = []
             for prod in itertools.product(*fsids):
+                fsflav = [leg_flavors(id, flavors)
+                          for id, flavors in zip(prod, fsflavors)]
                 # Remove double counting between final states
-                if tuple(sorted(prod)) in red_fsidlist:
+                tag = tuple(sorted(zip(prod, fsflav, map(tuple, fspols))))
+                if tag in red_fsidlist:
                     continue
-                red_fsidlist.append(tuple(sorted(prod)))
+                red_fsidlist.append(tag)
                 leg_list = [copy.copy(leg) for leg in islegs]
                 leg_list.extend([Leg({'id':id, 'state': True,
-                                      'polarization': list(pol)})
-                                 for id, pol in zip(prod, fspols)])
+                                      'polarization': list(pol),
+                                      'flavor': list(flav)})
+                                 for id, pol, flav in zip(prod, fspols, fsflav)])
                 legs = LegList(leg_list)
                 process = self.get_process_with_legs(legs)
                 yield process

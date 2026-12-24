@@ -15239,17 +15239,25 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                     # assign a unique id number to all groups
                     uid = 0
                     last_error = None
+                    empty_groups = set()
                     for group in subproc_groups:
                         try:
                             groupme = group.get('matrix_elements')
                         except  helas_objects.HelasMatrixElement.NoFlavorError as error:
                             last_error = error
+                            empty_groups.add(id(group))
                             continue
                         uid += 1 # update the identification number
                         for me in groupme:
                             me.get('processes')[0].set('uid', uid)
                     if uid == 0 and last_error:
                         raise last_error
+                    # no exporter can write a group without matrix element
+                    if empty_groups:
+                        self._curr_matrix_elements = \
+                            group_subprocs.SubProcessGroupList(
+                                [group for group in subproc_groups
+                                 if id(group) not in empty_groups])
                 else: # Not grouped subprocesses
                     # Same automatic expansion as the grouped path above: an
                     # ungrouped output (e.g. the ungrouped madevent) cannot read
@@ -15346,6 +15354,14 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         made = not self._curr_matrix_elements.get_matrix_elements()
         generated_amps = self._curr_amps
         ndiags, cpu_time = generate_matrix_elements(self,group_processes)
+        if isinstance(self._curr_exporter,
+                      loop_exporters.LoopProcessExporterFortranSA) and \
+                not isinstance(self._curr_exporter,
+                               loop_exporters.LoopInducedExporterME):
+            # One MadLoop prefix per matrix element, as LoopInterface.ML5export
+            # gives them ([noborn=] and [LIxtree=] processes come here).
+            self._curr_exporter.set_unique_process_ids(
+                self._curr_matrix_elements.get_matrix_elements())
         if made:
             self._trimmed_amps = None
             if any(getattr(me, '_flavor_allow_trimming', False) for me in

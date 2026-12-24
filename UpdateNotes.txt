@@ -5,6 +5,38 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: MadLoop standalone output of loop-induced and ordinary virtuals together, e.g.
+       "generate p p > e+ e- j [virt=QCD]", which keeps g g > e+ e- g: the loop-induced
+       MadLoop settings (MLReductionLib 7|6|1, COLLIER poles off) were written for the whole
+       output, so COLLIER returned the ordinary virtuals without their loop poles (no double
+       pole; the single pole was the counterterm part only). They are now written only when
+       every virtual of the output is loop-induced.
+   OM: NLO flavour grouping: a grouped loop-induced virtual with several flavour rows, e.g.
+       g g > l+ l- g [sqrvirt=QCD] (rows e and mu), did not link in standalone output:
+       loop_matrix.f called BROKEN_SYM, which only born_matrix.f defines. loop_matrix.f now
+       defines it when the process has no Born. The madevent output of such a process, which
+       would evaluate the first row only, now stops with an error.
+   OM: NLO flavour grouping: a grouped virtual with a single flavour row but two flavours of
+       one merged particle, e.g. u d > u d [virt=QCD] (final state _quark _quark), was half
+       its value: IDEN counted two identical particles, and the per-row correction
+       (BROKEN_SYM) was only applied for several rows. It is now applied for one row too.
+   OM: NLO flavour grouping: a [virt=] multiprocess, e.g. "generate p p > e+ e- j [virt=QCD]",
+       is split into its processes, which lost the flavours asked for on merged legs: e+ e-
+       also gave the mu+ mu- rows, and "define qa = u d~" every quark flavour. The processes
+       now keep them, and u u~ and d~ d from "qa qb" are no longer taken for one process. A
+       process that this leaves without any flavour (u u~ > w+ from u u~ > v, v = z w+) is
+       dropped. "add process u u~ > mu+ mu- [virt=QCD]" after u u~ > e+ e- is no longer
+       dropped as already generated.
+   OM: Flavour grouping: "generate u u~ > v v" with "define v = z w+ w-" stopped "output madevent"
+       with NoFlavorError: the subprocess group of u u~ > z w+, which no flavour allows, was
+       kept. Such a group is now dropped.
+   OM: The split of a [virt=] multiprocess kept one of the processes that differ only by the
+       polarisation of their legs: "u d~ > v{0} v{T} [virt=QCD]" (v = z w+) lost w+{0} z{T}.
+   OM: MadLoop standalone output of several loop-induced processes ([noborn=] or [LIxtree=]):
+       they all had the prefix ML5_0_, so they overwrote each other's colour factors and
+       helicity configurations in MadLoop5_resources (wrong values or a crash). Each process
+       now has its own prefix, the one that its SubProcesses folder now also carries
+       (e.g. P2_gg_h).
    OM: NLO flavour grouping is now an opt-in session option: "set nlo_flavor_grouping True"
        keeps the merged flavours of the model (apply_flavor_grouping) for NLO, [virt=] and
        [noborn=] processes, instead of reloading the model with physical flavours (default

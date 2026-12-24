@@ -8773,7 +8773,12 @@ class HelasMultiProcess(base_objects.PhysicsObject):
             # so it is a cheap no-op for plain (non-merged, unrestricted)
             # matrix elements.
             try:
-                matrix_element.get_external_flavors()
+                # A loop matrix element is not trimmed: without any allowed
+                # flavor, its list is empty.
+                if not matrix_element.get_external_flavors():
+                    raise HelasMatrixElement.NoFlavorError(
+                        'No flavor allowed for %s' % matrix_element.get(
+                            'processes')[0].nice_string())
             except HelasMatrixElement.NoFlavorError as error:
                 # One leg combination of a multiparticle definition can allow
                 # no flavor at all, e.g. w+ > c~ s from `define qa = u c~` and
