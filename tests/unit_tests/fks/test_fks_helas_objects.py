@@ -1550,9 +1550,16 @@ class testFKSHelasObjects(unittest.TestCase):
 
         # One incoming leg with a part of the merged particle: q u > q u asks
         # for d u, not for u d, whose sectors are not missing.
-        partial = ['define q = u d', 'generate q u > q u [QCD]']
-        self.assertEqual(sectors(generate(True, partial)),
-                         sectors(generate(False, partial)))
+        # The virtual has to have a row for each Born (K26).
+        for flavors, process in [('u d', 'q u > q u'), ('u d', 'u q > u q'),
+                                 ('u d s', 'q u > q u'), ('u d', 'u d > u d')]:
+            partial = ['define q = %s' % flavors, 'generate %s [QCD]' % process]
+            with self.subTest(process=process, q=flavors):
+                grouped = generate(True, partial)
+                self.assertEqual(sectors(grouped), sectors(generate(False, partial)))
+                for element in grouped:
+                    self.assertTrue(all(entry['virtual_flavor_index']
+                                        for entry in element.get_fks_flavor_map()))
 
         ungrouped = sectors(generate(False))
         self.assertEqual(len(ungrouped), 22)
@@ -1770,6 +1777,42 @@ class testFKSHelasObjects(unittest.TestCase):
             for path in matrix_element_files:
                 if os.path.exists(path):
                     os.remove(path)
+
+    def test_grouped_virtual_has_the_rows_of_the_born(self):
+        """The virtual of a process with physical legs has the flavours that
+        its legs ask for, in their order (K26).
+
+        It had every row of the group, with its own order of the final quarks:
+        for u d > u d the output stopped, without a row for the Born.
+        """
+        for low_memory in (False, True):
+            for process, row in [('u d > u d', [2, 1, 2, 1]),
+                                 ('d u > d u', [1, 2, 1, 2]),
+                                 ('u u~ > d d~', [2, -2, 1, -1])]:
+                interface = MGCmd.MasterCmd()
+                interface.options['nlo_flavor_grouping'] = True
+                interface.no_notification()
+                for line in ['set nb_core 1',
+                             'set low_mem_multicore_nlo_generation %s' % low_memory,
+                             'import model loop_sm-no_b_mass',
+                             'generate %s [QCD]' % process]:
+                    interface.exec_cmd(line, errorhandling=False)
+                helas = fks_helas.FKSHelasMultiProcess(interface._fks_multi_proc)
+                [matrix_element] = helas.get_matrix_elements()
+                if low_memory:
+                    path = matrix_element
+                    try:
+                        with open(path, 'rb') as stream:
+                            matrix_element = pickle.load(stream)
+                    finally:
+                        os.remove(path)
+                with self.subTest(process=process, low_memory=low_memory):
+                    self.assertEqual(
+                        [list(r) for r in matrix_element.virt_matrix_element.
+                             get_external_flavors(return_pdgs=True)[1]], [row])
+                    self.assertEqual(
+                        set(entry['virtual_flavor_index']
+                            for entry in matrix_element.get_fks_flavor_map()), {1})
 
     def test_grouped_fks_qed_virtual_flavor_map(self):
         """Grouped QED virtuals retain every physical FKS charge and row."""

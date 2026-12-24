@@ -1218,7 +1218,7 @@ The fix (`4cf541352a`) adds the allowed flavours of each leg to the key, in both
 
 Unit test: `test_grouped_ew_virtual_splits_rows_with_equal_borns` (`8a60f17c0d`).
 
-**A grouped process that stops (K26, a fix waits for a decision).** `u d > u d [QCD]` ends with "No virtual flavor row for physical Born [2, 1, 2, 1]". The virtual process loses the flavours that its legs allow, so it has all 25 rows of the group, in its own order of the final legs. `d u > d u`, `u u > u u`, `u d~ > u d~` and labels work. With the fix (`b551c6e6a8`) it has the rows of the Born, and the poles agree at 20 of 20 points. Do not compare the NLO rate of `u d > u d` alone: the limits of `g d > u d u~` have no Born in the process, so the rate grows with the statistics (13, 33 nb; 19, 34 nb ungrouped).
+**A grouped process that stopped (K26, fixed 2026-12-25).** `u d > u d [QCD]` ended with "No virtual flavor row for physical Born [2, 1, 2, 1]". The virtual process lost the flavours that its legs allow (`to_leg`), so it had all 25 rows of the group, in its own order of the final legs. Labels with a part of a group stopped too (`u q > u q`, q = u d). It now has the rows of the Born, also for full labels and for two process lines (`p p > e+ e-` and `p p > mu+ mu-`: 5 rows instead of 10), and the poles agree at 20 of 20 points (`u d > u d`; `u q > u q` with both exporters). Do not compare the NLO rate of `u d > u d` alone: the limits of `g d > u d u~` have no Born in the process, so the rate grows with the statistics (13, 33 nb; 19, 34 nb ungrouped).
 
 ## K27 to K31: grouped cases found by the review (2026-12-24)
 

@@ -1433,7 +1433,9 @@ def to_leg(fksleg):
          'number': fksleg.get('number'),
          'state': fksleg.get('state'),
          'from_group': fksleg.get('from_group'),
-         'polarization': fksleg.get('polarization')
+         'polarization': fksleg.get('polarization'),
+         # the flavours the leg allows: the virtual has the rows of the Born
+         'flavor': list(fksleg.get('flavor') or [])
           })
     return leg
 

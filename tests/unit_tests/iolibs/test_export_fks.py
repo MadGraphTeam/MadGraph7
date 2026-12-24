@@ -288,8 +288,9 @@ class TestGroupedFKSMetadata(unittest.TestCase):
         particle (d~ s~ and s~ d~), as it has no mirror process. MadLoop
         writes born_matrix.f from a copy of the virtual, whose
         GET_FLAVOR_INDEX must find every virtual row: with the LO policy
-        (incoming legs sorted) it had 30 rows against 50, and check_poles
-        stopped on 'MadLoop: no Born row for virtual flavor'.
+        (incoming legs sorted) it lacks s~ d~, and check_poles stopped on
+        'MadLoop: no Born row for virtual flavor'. Both have the four rows
+        that the process asks for (K26), not those of the whole group.
         """
         path = tempfile.mkdtemp('', 'TMPK17Test', None)
         self.addCleanup(shutil.rmtree, path, True)
@@ -312,15 +313,15 @@ class TestGroupedFKSMetadata(unittest.TestCase):
                 return set(int(n) for n in re.findall(
                     r'PARAMETER \(NFLAV=(\d+)\)', stream.read()))
 
-        self.assertEqual(n_flavors('born_matrix.f'), {50})
-        self.assertEqual(n_flavors('loop_matrix.f'), {50})
+        self.assertEqual(n_flavors('born_matrix.f'), {4})
+        self.assertEqual(n_flavors('loop_matrix.f'), {4})
 
     def test_grouped_virtual_rows_keep_their_own_madloop_filters(self):
         """MadLoop keeps filters for the virtual rows that a P directory uses.
 
-        The virtuals of e+ e- > t t~ and mu+ mu- > t t~ group e and mu, but
-        each P directory evaluates a single row: its filters describe that
-        row, as in an ungrouped output. So do those of p p > e+ ve: u d~
+        The virtuals of e+ e- > t t~ and mu+ mu- > t t~ have one row (K26):
+        its filters describe that row, as in an ungrouped output. So do
+        those of p p > e+ ve: u d~
         and c s~ form one Born class, whose representative alone is
         evaluated (K13). The P directories of p p > e+ e- evaluate two rows
         each, one per Born class (up and down type): every row then gets its
@@ -346,7 +347,7 @@ class TestGroupedFKSMetadata(unittest.TestCase):
             get_virtual_evaluated_flavor_pdgs
         exporter_class = loop_exporters.LoopProcessExporterFortranSA
         expected = {'e+ e- > t t~ [QCD]': {'P0_epem_ttx': 1},
-                    'mu+ mu- > t t~ [QCD]': {'P0_mupmum_ttx': 2},
+                    'mu+ mu- > t t~ [QCD]': {'P0_mupmum_ttx': 1},
                     'p p > e+ ve [QCD]': {'P0_QQx_veep': 1,
                                           'P0_QxQ_veep': 1},
                     'p p > e+ e- [QCD]': {'P0_QQx_emep': -1,
@@ -365,12 +366,19 @@ class TestGroupedFKSMetadata(unittest.TestCase):
                 if not virtual._flavor_is_populated():
                     virtual.populate_flavor_validity()
                 n_flavors = len(virtual.get('allowed_flavors'))
-                self.assertGreater(n_flavors, 1)
-                # Without the rows of its caller the filters stay off.
+                self.assertEqual(n_flavors, len(matrix_element.born_me.
+                    get_external_flavors(return_pdgs=True)[1]))
+                # Without the rows of its caller the filters stay off,
+                # unless there is one row.
                 self.assertIsNone(exporter_class.get_virtual_filter_rows(
                     virtual))
                 self.assertEqual(exporter_class.get_virtual_filter_flavor(
-                    virtual, n_flavors), 0)
+                    virtual, n_flavors), 1 if n_flavors == 1 else 0)
+                # A caller that evaluates one row, not the first
+                rows = virtual.get_external_flavors(return_pdgs=True)[1]
+                virtual.evaluated_flavor_pdgs = [rows[-1]]
+                self.assertEqual(exporter_class.get_virtual_filter_flavor(
+                    virtual, n_flavors), n_flavors)
                 # The rows are set before the virtual is exported, as in
                 # generate_directories_fks.
                 virtual.evaluated_flavor_pdgs = get_rows(matrix_element)
