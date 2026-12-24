@@ -564,9 +564,15 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         cpp_helas_call_writer.physical_flavor_indices = True
         process = matrix_element.get('processes')[0]
         model = process.get('model')
+        # The widths that an NLO run compiles as zero (zero_nlo_widths): those
+        # of the external particles, but only of the coloured ones without the
+        # mixed expansion.
+        externals = [model.get_particle(leg.get('id'))
+                     for leg in process.get('legs_with_decays')]
+        mixed = self.opt.get('nlo_mixed_expansion', True)
         cpp_helas_call_writer.zero_width_parameters = set(
-            model.get_particle(leg.get('id')).get('width')
-            for leg in process.get('legs_with_decays')) - {'ZERO'}
+            particle.get('width') for particle in externals
+            if mixed or particle.get('color') != 1) - {'ZERO'}
         cpp_helas_call_writer.cmd_options = self.opt.get('output_options', {})
         options.setdefault('evolves_running', True)
         return self.oneprocessclass(

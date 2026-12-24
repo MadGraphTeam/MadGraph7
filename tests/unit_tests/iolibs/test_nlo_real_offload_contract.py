@@ -234,6 +234,34 @@ int main() {
                 'nlo_real'),
             nlo_exporter)
 
+    def test_zero_widths_are_those_of_the_compiled_card(self):
+        """u u~ > z e+ e- t t~: without the mixed expansion treatcards keeps
+        the width of the Z (zero_nlo_widths), and so must the libraries."""
+        particles = {2: ('ZERO', 3), 23: ('mdl_WZ', 1), 11: ('ZERO', 1),
+                     6: ('mdl_WT', 3)}
+
+        class Model(object):
+            @staticmethod
+            def get_particle(pdg):
+                width, color = particles[abs(pdg)]
+                return {'width': width, 'color': color}
+
+        legs = [{'id': pdg} for pdg in (2, -2, 23, -11, 11, 6, -6)]
+        matrix_element = {'processes': [{'model': Model(),
+                                         'legs_with_decays': legs}]}
+        for options, expected in (({}, {'mdl_WZ', 'mdl_WT'}),
+                                  ({'nlo_mixed_expansion': True},
+                                   {'mdl_WZ', 'mdl_WT'}),
+                                  ({'nlo_mixed_expansion': False}, {'mdl_WT'})):
+            exporter = object.__new__(
+                madmatrix_output.ProcessExporterMadMatrixNLOReal)
+            exporter.opt, writer = options, type('Writer', (), {})()
+            exporter.use_flavor_mask = False
+            with patch.object(exporter, 'check_split_orders', create=True), \
+                    patch.object(exporter, 'oneprocessclass', create=True):
+                exporter._configure_nlo_process_exporter(matrix_element, writer)
+            self.assertEqual(writer.zero_width_parameters, expected, options)
+
     def test_nlo_real_manifest_schema_is_versioned(self):
         """The generated row/ME/order map has a stable first-version schema."""
 
