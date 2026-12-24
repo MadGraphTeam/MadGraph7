@@ -20,11 +20,17 @@ module tau_cache_fixture
   common/to_mass/masses
   common/to_cuts/etmin,etmax,mxxmin
   common/test_beams/beams
+  logical :: fxfx_delta
+  common/c_fxfx_delta/fxfx_delta
+  integer :: ickkw
+  common/test_merging/ickkw
   common/test_cuts/ptj,ptgmin,ptl,mll,mll_sf
   common/test_model/resmass,reswidth,parentmass,parentwidth,g
   common/test_forest/forest
 contains
   subroutine initialize
+    fxfx_delta=.false.
+    ickkw=0
     tree(:,-1)=[3,4]
     tree(:,-2)=[-1,5]
     tree(:,-3)=[1,-2]
@@ -183,6 +189,68 @@ program check_tau_cut_cache
     photons(5)=.true.
     call verify(1)
     call verify(0)
+  case('fxfx','vanilla')
+    block
+      ! The FxFx clustering can classify both light partons as weak. The
+      ! jet cut must not exclude such a W+2j Born point at small mass.
+      real(8),parameter :: mw=80.419d0,qb=90.45800796d0,s=13000d0**2
+      real(8) :: xi_min,xi_max,x(2)
+      beams=6500d0
+      ptj=10d0
+      ptl=0d0
+      masses=0d0
+      masses(6)=mw
+      positive=.false.
+      negative=.false.
+      jets(4)=.true.
+      resmass=0d0
+      reswidth=0d0
+      parentmass=0d0
+      parentwidth=0d0
+      x=qb/13000d0
+      do i=1,2
+        sector=i
+        spectator=merge(1,3,i==1)
+        call verify(1)
+        if(abs(sqrt(tau_lower_bound*s)-mw-2*ptj)>1d-10) error stop 'ordinary jet threshold'
+        call get_isr_radiation_bounds(1,x,qb**2/s,xi_min,xi_max)
+        if(abs(xi_min-(1d0-(qb/(mw+2*ptj))**2))>1d-12) error stop 'ordinary ISR threshold'
+        ickkw=3
+        fxfx_delta=trim(mode)=='fxfx'
+        call verify(1)
+        if(any(abs(sqrt(s*[tau_Born_lower_bound,tau_lower_bound,tau_lower_bound_resonance])-mw)>1d-10)) &
+          error stop 'weak-jet phase space excluded'
+        if(any(s_mass(4:5)/=0d0).or.ptj/=10d0) error stop 'weak jet mass or physical ptj'
+        call get_isr_radiation_bounds(1,x,qb**2/s,xi_min,xi_max)
+        if(xi_min/=0d0.or.xi_max<=0d0) error stop 'missing ISR soft endpoint'
+        call verify(0)
+        fxfx_delta=.false.
+        ickkw=0
+        call verify(0)
+        if(abs(sqrt(tau_lower_bound*s)-mw-2*ptj)>1d-10) error stop 'stale joint FxFx cache'
+      enddo
+      ! Jets only: no lower bound of the mass, but a soft bound for the
+      ! map in tau. It is the same with the small masses of the shower.
+      jets(6)=.true.
+      ickkw=3
+      do i=1,2
+        sector=i
+        spectator=merge(1,3,i==1)
+        masses=0d0
+        call verify(1)
+        if(any([tau_Born_lower_bound,tau_lower_bound]/=0d0)) error stop 'jet phase space excluded'
+        if(abs(sqrt(tau_lower_bound_resonance*s)-2*ptj)>1d-10) error stop 'missing soft bound'
+        masses(4)=.33d0
+        call verify(1)
+        if(tau_lower_bound<=0d0.or.sqrt(tau_lower_bound*s)>.34d0) error stop 'bound with shower masses'
+        if(abs(sqrt(tau_lower_bound_resonance*s)-2*ptj)>1d-10) error stop 'soft bound with shower masses'
+        ptj=20d0
+        call verify(1)
+        if(abs(sqrt(tau_lower_bound_resonance*s)-2*ptj)>1d-10) error stop 'stale soft bound'
+        ptj=10d0
+        call verify(0)
+      enddo
+    end block
   case('mapping')
     native_mapping=.true.
     call verify(1)
