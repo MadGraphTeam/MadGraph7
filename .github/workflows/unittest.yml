@@ -1083,7 +1083,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_grouped_loop_groups_are_reduced_for_every_row test_grouped_rows_keep_the_loops_of_their_process test_collier_cache_sets_follow_the_virtual_flavour_row test_collier_global_cache_is_off_during_stability_rescue test_stability_rescue_switches_off_collier_global_cache test_madspin_running_density -t0
+            ./tests/test_manager.py test_grouped_loop_groups_are_reduced_for_every_row test_grouped_rows_keep_the_loops_of_their_process test_collier_cache_sets_follow_the_virtual_flavour_row test_collier_global_cache_is_off_during_stability_rescue test_stability_rescue_switches_off_collier_global_cache test_madspin_running_density TestMadSpinSpinmodeShortcut -t0
 
       - name: "unittest_loop_madspin_various_uncovered_3"
         if: ${{ !cancelled() }}
