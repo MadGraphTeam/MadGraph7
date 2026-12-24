@@ -1284,11 +1284,11 @@ def write_native_frame_bridge(path, mg7=False):
                            'all(ids(nincoming+1:nexternal-1).eq.0)).and..not.'
                            '(all(ids(1:nincoming).eq.0).and.'
                            'all(ids(nincoming+1:nexternal-1).eq.1)))then',
-                           'born_active_helicity_frame=[active_context,0]',
-                           'do frame_leg=1,nexternal-1',
-                           'if(ids(frame_leg).ne.0)born_active_helicity_frame(2)='
-                           'ibset(born_active_helicity_frame(2),frame_leg)',
-                           'enddo', 'endif', line,
+                           # one bit per leg of the frame. Not a loop over ibset:
+                           # gfortran 16.2 on arm64 gets it wrong at -O2
+                           'born_active_helicity_frame=[active_context,'
+                           'sum(merge([(2**frame_leg,frame_leg=1,nexternal-1)],'
+                           '0,ids.ne.0))]', 'endif', line,
                            'born_active_helicity_frame=saved_helicity_frame']
         write(temporary, result)
         pattern = r'^\s{6}subroutine\s+'+name+r'\b[\s\S]*?^\s{6}end\s*$'
