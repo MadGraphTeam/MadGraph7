@@ -36,6 +36,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import madgraph.interface.amcatnlo_run_interface as amcatnlo_run_interface
 import madgraph.interface.common_run_interface as common_run_interface
 import madgraph.interface.master_interface as master_cmd
 import madgraph.iolibs.export_fks as export_fks
@@ -525,6 +526,100 @@ class TestCompiledCard(unittest.TestCase):
                 text = read(path)
                 self.assertIn('/Source/param_card_compiled.dat', text)
                 self.assertNotRegex(text, r'\.\./Cards/param_card\.dat')
+
+
+class TestCompiledCardOfEachExecutable(unittest.TestCase):
+    """--nocompile gives the MadMatrix libraries the card that the executables
+    it reuses were compiled with. The other mode shares the file they read, and
+    may have been compiled with another card in between."""
+
+    p_dirs = ['P0_dxd_epem', 'P0_uxu_epem']
+
+    def output(self, mg7):
+        """A compiled output: only the files that compile() looks for."""
+        path = tempfile.mkdtemp(prefix='card_of_executable_')
+        self.addCleanup(shutil.rmtree, path)
+        names = ['lib/' + name for name in ('libdhelas.a', 'libgeneric.a', 'libmodel.a',
+                                            'libpdf.a', 'libcts.a', 'mpmodule.mod')]
+        for p_dir in self.p_dirs:
+            names += ['SubProcesses/%s/%s' % (p_dir, name) for name in
+                      ['madevent_mintFO', 'madevent_mintMC'] + ['nlo_real_offload.mk'] * mg7]
+        for name in names + ['Events/', 'Source/']:
+            os.makedirs(os.path.dirname(pjoin(path, name)), exist_ok=True)
+            if not name.endswith('/'):
+                open(pjoin(path, name), 'w').close()
+        with open(pjoin(path, 'SubProcesses', 'subproc.mg'), 'w') as stream:
+            stream.write('\n'.join(self.p_dirs) + '\n')
+        return path
+
+    def compile(self, path, mode, card, fail=False, **options):
+        """Run compile() with card as the param_card, and return the card that
+        the libraries read afterwards."""
+        class Command(amcatnlo_run_interface.aMCatNLOCmd):
+            nothing = lambda self, *args, **opts: None
+            __init__ = __del__ = nothing
+            get_characteristics = check_shower_compatibility = update_status = nothing
+            check_real_backend = update_make_opts = write_test_input = check_tests = nothing
+            nlo_real_backend = nlo_born_backend = lambda self: 'scalar'
+
+            def do_treatcards(self, line, **opts):
+                with open(compiled, 'w') as stream:
+                    stream.write(card)
+
+        class Cluster(object):
+            __init__ = submit = remove = Command.nothing
+
+            def wait(self, *args):
+                if fail:
+                    raise RuntimeError('a compilation that fails')
+
+        compiled = pjoin(path, 'Source', 'param_card_compiled.dat')
+        command = Command()
+        command.me_dir, command.run_name, command.run_tag = path, 'run_01', 'tag_1'
+        command.banner = mock.Mock(**{'get_detail.return_value': 1})
+        command.analyse_card = mock.Mock()
+        command.proc_characteristics = {'has_loops': False}
+        command.options, command.nb_core = {'run_mode': 2}, 1
+        command.run_card = {'pdlabel': 'nn23nlo', 'lpp1': 1, 'lpp2': 1, 'pineappl': False,
+                            'vector_size': 1, 'nlo_gen_vector_size': 0,
+                            'nlo_real_backend': 'auto'}
+        with mock.patch.object(amcatnlo_run_interface.cluster, 'MultiCore', Cluster), \
+                mock.patch.object(amcatnlo_run_interface.misc, 'compile'), \
+                mock.patch.object(amcatnlo_run_interface, 'nlo_real_commonlib_dir',
+                                  return_value=None):
+            command.compile(mode, dict({'nocompile': False, 'reweightonly': False}, **options))
+        return read(compiled)
+
+    def test_card_of_the_reused_executables(self):
+        path = self.output(mg7=True)
+        self.assertEqual(self.compile(path, 'NLO', 'card 1'), 'card 1')
+        self.assertEqual(self.compile(path, 'aMC@NLO', 'card 2'), 'card 2')
+        # whatever the param_card is now
+        self.assertEqual(self.compile(path, 'NLO', 'card 3', nocompile=True), 'card 1')
+        self.assertEqual(self.compile(path, 'aMC@NLO', 'card 3', nocompile=True), 'card 2')
+        # does not rebuild madevent_mintMC
+        self.assertEqual(self.compile(path, 'aMC@NLO', 'card 3', reweightonly=True), 'card 3')
+        self.assertEqual(self.compile(path, 'aMC@NLO', 'card 3', nocompile=True), 'card 2')
+
+    def test_failed_rebuild(self):
+        """It may leave executables of both cards: an mg7 output refuses to
+        reuse them. The Fortran matrix elements read no card at run time."""
+        for mg7 in (True, False):
+            with self.subTest(mg7=mg7):
+                path = self.output(mg7)
+                self.compile(path, 'NLO', 'card 1')
+                self.compile(path, 'aMC@NLO', 'card 2')
+                self.assertRaises(amcatnlo_run_interface.aMCatNLOError, self.compile,
+                                  path, 'NLO', 'card 3', fail=True)
+                if mg7:
+                    self.assertRaisesRegex(InvalidCmd, 'without --nocompile', self.compile,
+                                           path, 'NLO', 'card 1', nocompile=True)
+                else:
+                    self.compile(path, 'NLO', 'card 1', nocompile=True)
+                self.assertEqual(self.compile(path, 'aMC@NLO', 'card 3', nocompile=True),
+                                 'card 2')
+                self.assertEqual(self.compile(path, 'NLO', 'card 4'), 'card 4')
+                self.assertEqual(self.compile(path, 'NLO', 'card 5', nocompile=True), 'card 4')
 
 
 class TestInfoHtml(unittest.TestCase):

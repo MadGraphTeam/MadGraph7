@@ -39,8 +39,8 @@ A seventh process, uū→dd̄ with LO1 at α_s² and LO2 at α_s α, was added b
 
 A separate check settled what main does (`ewsudakov-derivatives-fix.md` in the coordinating session's notes):
 
-- In fixed-order runs on main and on this branch, every Born derivative is exactly 0. The wrapper no longer clears `CALCULATEDBORN`, so the shifted Borns read back the stored amplitudes. For uū→e⁺e⁻ at 2 TeV the correction is −0.122 of the Born instead of −0.161.
-- `[QCD] --ewsudakov` event generation hangs at grid setup, because nothing has called `FIRSTTIME_SETUP`.
+- In fixed-order runs on main, every Born derivative is exactly 0 (fixed on the NLO grouping branch by `8f940722a9`). The wrapper no longer clears `CALCULATEDBORN`, so the shifted Borns read back the stored amplitudes. For uū→e⁺e⁻ at 2 TeV the correction is −0.122 of the Born instead of −0.161.
+- `[QCD] --ewsudakov` event generation hangs at grid setup, because nothing has called `FIRSTTIME_SETUP` (same fix).
 - `output ewsudakovsa` kept its resets and is right. All pointwise references below come from it. I also cleared the flag before each evaluation there, and the derivatives did not change by a bit.
 
 **The Fortran output that validates 3f must contain that fix.**
@@ -198,7 +198,7 @@ The gain is larger than for other NLO outputs. With `--ewsudakov` a physical out
 
 `--ewsudakov` sets every width to 0 and `ntadpole` to 1 (`zero_nlo_widths`, called by `treatcards`). The Fortran compiles that card, while the MadMatrix libraries read `Cards/param_card.dat` as written, so they would run with physical widths. The reals of `[QCD] --ewsudakov` had the same problem, and so did `launch -x` after an edit of the card.
 
-**Fixed, ahead of 3f.** An NLO `treatcards` writes the card it compiles to `Source/param_card_compiled.dat`, with every digit, next to `param_card.inc`. The bridge of the reals, the Born loader and the ME journal read that one by default. The run stops with a message if it is missing. `MG7_NLO_REAL_PARAM_CARD` still overrides it, and the MC@NLO checkpoint now includes it. `ParamCard.write(precision=...)` ignored the precision for `DECAY` lines and block scales; it no longer does.
+**Fixed, ahead of 3f.** An NLO `treatcards` writes the card it compiles to `Source/param_card_compiled.dat`, with every digit, next to `param_card.inc`. The bridge of the reals, the Born loader and the ME journal read that one by default. The run stops with a message if it is missing. `MG7_NLO_REAL_PARAM_CARD` still overrides it, and the MC@NLO checkpoint now includes it. `launch -x` puts back the card that the executables it reuses were compiled with: compiling the other mode (fixed order or event generation) with another card rewrites the file, and the first version then ran `-x` with the wrong card (610 pb instead of 1495 pb in DY, found by the review of the merge). `ParamCard.write(precision=...)` ignored the precision for `DECAY` lines and block scales; it no longer does.
 
 | Fixed order, same seed, pb | Fortran | mg7 | mg7 with the old card |
 |---|---|---|---|

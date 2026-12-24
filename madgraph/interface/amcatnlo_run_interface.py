@@ -2428,6 +2428,27 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                                           'in %s. Rerun without --nocompile to update the '
                                           'executable and integration channels.' % p_dir)
 
+    def compiled_card_of(self, exe):
+        """Where compile() keeps the card (Source/param_card_compiled.dat, see
+        do_treatcards) that the executables exe of every P* directory were
+        compiled with. The other mode, fixed order or event generation, may
+        since have been compiled with another card."""
+        return pjoin(self.me_dir, 'Source', 'param_card_compiled.%s.dat' % exe)
+
+    def restore_compiled_card(self, p_dirs, exe):
+        """--nocompile: give the MadMatrix libraries the card that the
+        executables exe were compiled with."""
+        card = self.compiled_card_of(exe)
+        if os.path.exists(card):
+            compiled = pjoin(self.me_dir, 'Source', 'param_card_compiled.dat')
+            shutil.copyfile(card, compiled + '.tmp')
+            os.replace(compiled + '.tmp', compiled)
+        elif any(os.path.isfile(pjoin(self.me_dir, 'SubProcesses', p_dir,
+                                      'nlo_real_offload.mk')) for p_dir in p_dirs):
+            raise self.InvalidCmd('Cannot determine the param_card that %s was '
+                                  'compiled with: its last compilation did not '
+                                  'finish. Rerun without --nocompile.' % exe)
+
     def native_mint_widths(self, integration=None):
         if integration is None:
             integration = int(self.run_card['vector_size']) if 'vector_size' in self.run_card else 1
@@ -6314,6 +6335,7 @@ RESTART = %(mint_mode)s
         if all([os.path.exists(pjoin(self.me_dir, 'SubProcesses', p_dir, exe)) \
                 for p_dir in p_dirs]) and options['nocompile']:
             self.check_real_channels_nocompile(p_dirs,exe)
+            self.restore_compiled_card(p_dirs, exe)
             return
 
         # rm links to lhapdflib/ PDFsets if exist
@@ -6386,6 +6408,10 @@ RESTART = %(mint_mode)s
 
             self.make_opts_var['lhapdf'] = ""
 
+        # A rebuild that fails may leave executables of both cards: --nocompile
+        # must not reuse them. --reweightonly does not rebuild them.
+        if not options['reweightonly']:
+            files.rm(self.compiled_card_of(exe))
         # create param_card.inc and run_card.inc
         self.do_treatcards('', amcatnlo=True, mode=mode)
 
@@ -6568,6 +6594,9 @@ RESTART = %(mint_mode)s
             logger.warning("Compilation of the Subprocesses failed")
             compile_cluster.remove()
             raise aMCatNLOError(error)
+        compiled_card = pjoin(sourcedir, 'param_card_compiled.dat')
+        if os.path.exists(compiled_card) and not options['reweightonly']:
+            shutil.copyfile(compiled_card, self.compiled_card_of(exe))
 
         logger.info('Checking test output:')
         for p_dir in p_dirs:
