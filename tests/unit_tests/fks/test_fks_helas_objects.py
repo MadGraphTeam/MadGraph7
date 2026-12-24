@@ -29,6 +29,7 @@ import madgraph.interface.master_interface as MGCmd
 import madgraph.fks.fks_base as fks_base
 import madgraph.fks.fks_common as fks_common
 import madgraph.fks.fks_helas_objects as fks_helas
+from madgraph import InvalidCmd
 import madgraph.core.base_objects as MG
 import madgraph.core.helas_objects as helas_objects
 import madgraph.core.color_algebra as color
@@ -1226,6 +1227,31 @@ class testFKSHelasObjects(unittest.TestCase):
                     for grouped in (False, True))
         self.assertEqual(len(rows[False]), 152)
         self.assertEqual(rows[True], rows[False])
+
+    def test_grouped_borns_without_new_flavours_are_left_out(self):
+        """A Born whose physical flavours others have, or that has none (K25).
+
+        The Borns of e+ e- > bb j with the quark from bb and from j both are
+        e+ e- > b b~, and stopped the output (two directories of one name).
+        With pp = g u d~, the Born Q Q~ > z g has no flavours (u d~ > z g): its
+        missing matrix element stopped the output too.
+        """
+        labels = ['import model loop_sm-no_b_mass',
+                  'define j = g u c d s b u~ c~ d~ s~ b~',
+                  'define bb = b b~',
+                  'define pp = g u d~']
+        for process, number in [('e+ e- > bb j [real=QCD]', 2),
+                                ('pp pp > z pp [real=QCD]', 56)]:
+            rows = dict((grouped, sorted(
+                            row for configuration in self.fks_configurations(
+                                labels + ['generate ' + process], grouped)
+                            for row in configuration))
+                        for grouped in (False, True))
+            self.assertEqual(len(rows[False]), number)
+            self.assertEqual(rows[True], rows[False])
+        # u u~ > b b~ is in two Borns, each of which has other flavours too
+        self.assertRaises(InvalidCmd, self.fks_configurations,
+                          labels + ['generate j j > bb j [real=QCD]'], True)
 
     def test_grouped_links_number_the_diagrams_of_the_rows(self):
         """The Born and real configurations are linked with the numbers of the

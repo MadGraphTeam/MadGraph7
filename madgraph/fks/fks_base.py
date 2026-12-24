@@ -297,6 +297,8 @@ class FKSMultiProcess(diagram_generation.MultiProcess): #test written
             leptons = []
 
         #generate reals, but combine them after having combined the borns
+        known_rows = {}
+        no_physical_flavors = False
         for i, amp in enumerate(amps):
             # skip amplitudes with two initial leptons unless the init_lep_split option is True
             if not self['init_lep_split'] and \
@@ -322,12 +324,31 @@ class FKSMultiProcess(diagram_generation.MultiProcess): #test written
                                    diagram_filter = self['diagram_filter'],
                                    loop_diagram_filter = loop_diagram_filter,
                                    loop_filter = self['loop_filter'])
+            rows = born.get_restricted_flavor_rows()
+            if rows is not None:
+                known = known_rows.setdefault(
+                    fks_common.external_process_identity(born.born_amp['process']), set())
+                if rows <= known:
+                    logger.info('Its physical flavours are those of the processes before it' \
+                                if rows else 'It has no physical flavours')
+                    no_physical_flavors = no_physical_flavors or not rows
+                    continue
+                if rows & known:
+                    raise InvalidCmd('Two multiparticle labels of%s have some particles in common: ' \
+                        'this is not supported with grouped flavours. Use "set nlo_flavor_grouping ' \
+                        'False" before the first process.' % \
+                        amp['process'].nice_string(print_weighted=False).replace('Process:', ''))
+                known |= rows
             self['born_processes'].append(born)
 
             born.generate_reals(self['pdgs'], self['real_amplitudes'], combine = False)
 
             # finally combine the real amplitudes
             born.combine_real_amplitudes()
+
+        if no_physical_flavors and not self['born_processes']:
+            raise NoBornException('Born diagrams could not be generated for the ' + \
+                self['process_definitions'][0].nice_string().replace('Process', 'process'))
 
         # the borns which fks_j_from_i looks for: those of this process
         # definition only (not those added by another 'add process')
@@ -661,6 +682,26 @@ class FKSProcess(object):
         of each leg in born_amp"""
         return [leg.get('id') for \
                     leg in self.born_amp['process']['legs']]                    
+
+
+    def get_restricted_flavor_rows(self):
+        """The physical flavours (a set of pdg tuples) of the born of a grouped
+        model whose multiparticle labels leave out members of a merged group,
+        None if no leg has such a restriction.
+
+        A label restricts its own leg only. Some borns then have no physical
+        flavours (u d~ > z g, for p = g u d~), and two can have the same ones:
+        for bb = b b~ and j with all partons, the two borns of e+ e- > bb j,
+        with the quark from bb and from j, are both e+ e- > b b~."""
+        if not any(leg.get('flavor') for leg in self.born_amp['process']['legs']):
+            return None
+        matrix_element = helas_objects.HelasMatrixElement(
+            self.born_amp, gen_color=False, ordered_initial_flavors=True)
+        try:
+            return set(tuple(row) for row in
+                       matrix_element.get_external_flavors(return_pdgs=True)[1])
+        except matrix_element.NoFlavorError:
+            return set()
 
 
     def get_is_tagged(self):
