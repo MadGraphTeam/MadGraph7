@@ -211,6 +211,14 @@ module mint_module
   double precision, dimension(2), private :: HwU_values
   double precision, dimension(nintervals_virt,ndimmax,0:n_ave_virt,maxchannels), private :: ave_virt,ave_virt_acc,ave_born_acc
   double precision, private :: upper_bound,vol_chan
+  ! Ratio of the integrand to the bound of the last tested point, at least
+  ! 1. With keep_overweight each written event leaves it in overweight.dat,
+  ! together with its stream (1 virtual, 2 the rest, 3 Born), which has a
+  ! bound and a share of the events of its own. collect_events.py divides
+  ! by the mean of the stream and changes the event weights.
+  logical, public, protected :: keep_overweight=.false.
+  double precision, public, protected :: overweight=1d0
+  integer, private :: overweight_unit=-1
   double precision, dimension(ndimmax), private :: rand
   ! Per-lane copies of the random cell state (vector mode): get_random_x
   ! leaves the cells of the last lane in icell/ncell/rand, but each lane
@@ -226,6 +234,7 @@ module mint_module
      integer :: channel=0, config=0, fold_number=1, ifl=0
      integer :: cell(ndimmax), base_cell(ndimmax), folds(ndimmax)
      double precision :: offset(ndimmax), coordinates(ndimmax), volume, channel_prob, envelope
+     double precision :: overweight=1d0
      double precision :: integrals(nintegrals)=0d0, virtual_approx(0:n_ave_virt)=0d0
      double precision :: virtual_weight(0:n_ave_virt)=0d0, born_weight(0:n_ave_virt)=0d0
      logical :: first=.true., passed_cuts=.false., complete=.false.
@@ -3041,6 +3050,38 @@ contains
 
 
 
+  ! The setting is the last line of the input of an event job. The grids
+  ! and the executables do not depend on it.
+  subroutine read_keep_overweight(unit)
+    integer, intent(in) :: unit
+    character(80) :: line
+    integer :: ios
+    read(unit,'(a)',iostat=ios) line
+    if (ios/=0) line=''
+    keep_overweight=index(line,'keep_overweight')==1
+    if (.not.keep_overweight.and.line/='') error stop 'Unknown line at the end of the event job input'
+  end subroutine
+
+  subroutine open_overweights()
+    integer :: unit,ios
+    if (keep_overweight) then
+       open(newunit=overweight_unit,file='overweight.dat',status='replace',action='write')
+    else
+       ! Remove the factors of a preceding generation in this directory.
+       open(newunit=unit,file='overweight.dat',status='old',iostat=ios)
+       if (ios==0) close(unit,status='delete')
+    endif
+  end subroutine
+
+  ! One line per event, in the order of events.lhe.
+  subroutine write_overweight(vn,factor)
+    integer, intent(in) :: vn
+    double precision, intent(in) :: factor
+    if (overweight_unit==-1) return
+    if (.not.(factor>=1d0.and.factor<huge(factor))) error stop 'keep_overweight: event without a finite bound'
+    write(overweight_unit,'(i0,1x,es26.17e3)') vn,factor
+  end subroutine
+
   subroutine gen(fun,gen_mode,vn,x)
     use mc_decision_ledger, only: decision_context,current_draw,stage_hit
     implicit none
@@ -3052,6 +3093,8 @@ contains
     if (gen_mode.eq.0) then
        call initialise_mint_gen
     elseif(gen_mode.eq.3) then
+       if (overweight_unit/=-1) close(overweight_unit)
+       overweight_unit=-1
        call print_gen_counters
     elseif(gen_mode.eq.1) then
        call increase_gen_counters_before(vn)
@@ -3097,6 +3140,7 @@ contains
        call increase_gen_counters_middle(vn)
        call decision_context(current_draw,0,stage_hit)
        call check_upper_bound(vn,accepted(lane))
+       draws(lane)%overweight=overweight
        call trace_mc_draw('COMMIT')
        call trace_mc_draw(merge('ACCEPT','REJECT',accepted(lane)))
     enddo
@@ -3126,6 +3170,7 @@ contains
     double precision :: vol
     double precision, allocatable :: upper_bounds(:)
     integer :: vector_size,ivec,nbatch,ntot
+    if (overweight_unit/=-1) error stop 'keep_overweight is not available in gen_vec'
     if (driver_vector_size.le.0) then
       write (*,*) "Error: driver_vector_size not set in gen_vec"
       stop 1
@@ -3260,7 +3305,10 @@ contains
     implicit none
     logical :: found_point
     integer :: vn
+    overweight=1d0
     if (f(1).gt.upper_bound) then
+       overweight=huge(overweight)
+       if (upper_bound.gt.0d0) overweight=f(1)/upper_bound
        if (vn.eq.2) then
           gen_counters(7)=gen_counters(7)+1
        elseif (vn.eq.1) then

@@ -6387,6 +6387,11 @@ class RunCardNLO(RunCard):
                     'Fortran, no MadMatrix)')
         self.add_param("time_of_flight", -1.0, include=False)
         self.add_param('event_norm', 'average')
+        self.add_param('keep_overweight', False, include=False, hidden=True,
+                       comment="NLO+PS event generation: events above the maximum weight of "
+                       "the generator keep their true weight instead of the common one. The "
+                       "number of events and the sum of |weight| stay the same (with "
+                       "event_norm = bias, the number of events and the sum of the factors).")
         #FO parameter
         self.add_param('req_acc_fo', 0.01, include=False)        
         self.add_param('npoints_fo_grid', 5000, include=False)

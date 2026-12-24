@@ -329,6 +329,7 @@ c fill the information for the write_header_init common block
 
          write (*,*) 'imode is ',imode
          vn=-1
+         call open_overweights()
          call gen(sigintF,0,vn,x)
          do j=1,ncalls0
             call decision_context(0_int64,j,stage_setup)
@@ -353,6 +354,7 @@ c Randomly pick the contribution that will be written in the event file
                call decision_context(current_draw,0,stage_output)
                call select_native_event(event_weight,x,weight)
                call finalize_event(x,weight,lunlhe,putonshell,p_label)
+               call write_overweight(vn,overweight)
                call trace_mc_draw('WRITE')
             else
                call write_requested_event(abrv,vn,native_mc_capacity,
@@ -710,6 +712,7 @@ c     Older native event jobs continue directly with the integer pair.
          do i=1,NPRUP
             read(*,*)LPRUP(i),dum1,dum2,XSECUP(i),XERRUP(i)
          enddo
+         call read_keep_overweight(input_unit)
       endif
       if (event_norm(1:5).eq.'unity'.or.event_norm(1:3).eq.'sum') then
          IDWTUP=-3
@@ -725,6 +728,12 @@ c     Older native event jobs continue directly with the integer pair.
          else
             XMAXUP(1:NPRUP)=event_weight
          endif
+      endif
+c The weights now differ from event to event. With strategy 3 the shower
+c would read their sign only.
+      if (keep_overweight) then
+         IDWTUP=-4
+         XMAXUP(1:NPRUP)=-1d0
       endif
       if (event_norm(1:5).eq.'unity') then
          event_weight=1d0

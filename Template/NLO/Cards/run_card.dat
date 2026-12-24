@@ -40,6 +40,10 @@
 #***********************************************************************
   %(time_of_flight)s = time_of_flight ! threshold (in mm) below which the invariant lifetime is not written (-1 means not written)
   %(event_norm)s =  event_norm       ! average/sum/bias. Normalization of the weight in the LHEF
+  %(keep_overweight)s = keep_overweight ! True: the few events above the maximum weight of the
+                                     ! generator keep their true weight, with the same sum of
+                                     ! all weights. False: all events have the same |weight|
+                                     ! (without bias)
 #***********************************************************************
 # Number of points per integration channel (ignored for aMC@NLO runs)   *
 #***********************************************************************
