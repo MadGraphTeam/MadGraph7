@@ -74,6 +74,7 @@ c Defaults of the settings of MC@NLO-Delta and MC@NLO-rho
       deltar_lattice=.false.
       deltar_label_average=.false.
       deltar_isr_control=0
+      deltar_shower_start=1
       deltar_outer_ptj=0d0
       deltar_outer_sample=0
 c Include all the parameters set in the run_card.dat

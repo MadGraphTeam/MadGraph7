@@ -56,7 +56,8 @@ RHO = {
     'deltar_isr_shape': ('integer', 0, 2),
     'deltar_lattice': ('logical', False, True),
     'deltar_label_average': ('logical', False, True),
-    'deltar_isr_control': ('integer', 0, 3)}
+    'deltar_isr_control': ('integer', 0, 3),
+    'deltar_shower_start': ('integer', 1, 0)}
 SELECTION = {'deltar_outer_ptj': ('double precision', 0., 50.),
              'deltar_outer_sample': ('integer', 0, 4)}
 SETTINGS = {'deltar_mode': ('integer', 0, 3), **WEIGHT_TRANSFER, **RHO, **SELECTION}
@@ -451,6 +452,9 @@ class TestMerging(unittest.TestCase):
             again = reread(card)
             again.check_validity()
             self.assertIs(again['fxfx_delta'], True)
+            for start in (0, 1):
+                card['deltar_shower_start'] = start
+                card.check_validity()
             with self.assertRaises(InvalidRunCard):
                 card.check_deltar_run('NLO', process())
             for name, value in (('ickkw', 0), ('vector_size', 2), ('maxjetflavor', 4),

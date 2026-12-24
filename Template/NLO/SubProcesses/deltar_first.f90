@@ -9,7 +9,7 @@ module deltar_first
   private
   public :: proposal, compete, split_real, combine_first, resolution, survival_above, shower_ptorig, continuation_pt
 
-  public :: restoration_profile
+  public :: restoration_profile, smallest_kt
 
   ! Optional debit of a hard complement only from outcomes at or
   ! below its scale. Offsets are relative to the mean F already in base.
@@ -217,6 +217,34 @@ contains
     real(dp) :: q
     q = t
     if (ordering == 2 .and. complement .and. j <= 2) q = min(t, norm2(p(1:2,i)))
+  end function
+
+  ! Smallest transverse momentum of the light final partons with respect to
+  ! the beams and to each other, min(pT_i,pT_j) sqrt(dy^2+dphi^2), similar
+  ! to section 4 of arXiv:1303.3922. p(0:4,:) contains the momenta and masses,
+  ! status is 1 for final particles. A quark is light for |id| <= flavours.
+  ! With fewer than two such partons the result is huge (no limit).
+  pure function smallest_kt(p, id, status, flavours) result(q)
+    real(dp), intent(in) :: p(0:,:)
+    integer, intent(in) :: id(:), status(:), flavours
+    real(dp) :: q, pt(size(id)), y(size(id)), dphi
+    logical :: light(size(id))
+    integer :: i, j
+    q = huge(q)
+    light = status == 1 .and. (id == 21 .or. (id /= 0 .and. abs(id) <= flavours))
+    if (count(light) < 2) return
+    do i = 1,size(id)
+       if (.not.light(i)) cycle
+       pt(i) = hypot(p(1,i), p(2,i))
+       q = min(q, pt(i))
+       if (q <= 0) return
+       y(i) = asinh(p(3,i)/hypot(pt(i), p(4,i)))
+       do j = 1,i-1
+          if (.not.light(j)) cycle
+          dphi = atan2(p(1,i)*p(2,j)-p(2,i)*p(1,j), p(1,i)*p(1,j)+p(2,i)*p(2,j))
+          q = min(q, min(pt(i), pt(j))*hypot(y(i)-y(j), dphi))
+       end do
+    end do
   end function
 
   ! PYTHIA 8 SimpleShower first step, non-dipole ISR or global FSR.

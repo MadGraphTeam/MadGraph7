@@ -213,6 +213,8 @@
       if (deltar_isr_control.ne.0.and.(deltar_kernel.ne.2.or.deltar_shared.ne.0d0.or.
      $    .not.deltar_isr_cover.or.deltar_isr_shape.ne.2.or.any(lpp.ne.1)))
      $    error stop 'DeltaR mode 3: ISR controls need pp, kernel 2, full ISR coverage, shape 2 and no sharing'
+      if (deltar_shower_start.lt.0.or.deltar_shower_start.gt.1)
+     $    error stop 'DeltaR mode 3: deltar_shower_start is 0 or 1'
       if (hard_law.ne.0) then
 ! One hard sum with native first emissions. Every setting outside the
 ! tested construction is refused, also at step 0.
@@ -255,6 +257,7 @@
       if (deltar_label_average) write(*,*) 'MG7_DR3 label_average:',deltar_label_average
       if (deltar_isr_shape.ne.0) write(*,*) 'MG7_DR3 isr_shape:',deltar_isr_shape
       if (deltar_isr_control.ne.0) write(*,*) 'MG7_DR3 isr_control:',deltar_isr_control
+      write(*,*) 'MG7_DR3 shower_start:',deltar_shower_start
       if (hard_law.ne.0) write(*,*) 'MG7_DR3 hard_law survival start:',hard_law,hard_u,hard_phi
       write(*,*) 'MG7_DR3 isr_restore hf_guard born_scales:',deltar_isr_restore,deltar_hf_guard,deltar_born_scales
       end subroutine

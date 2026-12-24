@@ -222,6 +222,49 @@ The cut on the events is ``deltar_reference_ptj`` minus
 To change the distances later, set both cuts to ``auto`` again. The three
 values are zero by default, which means that they are not used.
 
+Start of the shower in the hard remainder
+-----------------------------------------
+
+There are three kinds of MC@NLO-ρ events: without an emission, with a first
+emission, and the hard remainder, which contains the rest of the real
+emission. An event of the hard remainder has the scale of the real emission in
+its FKS sector. If the Born process has light partons, one of them can be
+softer than this emission. A shower that starts at this scale can then add
+partons that are harder than a parton of the event. The setting
+``deltar_shower_start`` selects the start of the shower for these events.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 16 84
+
+   * - Value
+     - Start of the shower
+   * - 1 (default)
+     - the smaller of the scale of the emission and *µ*, but at least
+       ``deltar_qcut``
+   * - 0
+     - the scale of the emission, as in the paper
+
+Here *µ* is the smallest transverse momentum of the light partons in the
+final state, with respect to the beams and to each other. It is the minimum
+of all *pT(i)* and of all min(*pT(i)*, *pT(j)*) ΔR(*i*, *j*), where ΔR
+contains the difference in rapidity. Light partons are gluons and quarks up
+to ``maxjetflavor``. Heavier quarks do not count. P. Nason and C. Oleari use a
+similar scale for POWHEG events (`arXiv:1303.3922
+<https://arxiv.org/abs/1303.3922>`_, section 4).
+
+The setting changes only the starting scales in the event file. The momenta,
+the colours and the weights of the events stay the same, and so do the other
+two kinds of events. Without light partons at the Born level both values give
+the same events. After a change integrate and generate the events again.
+
+For W⁺jj and Zjj the rate for two jets above 20 GeV is lower with 1 than with
+0, by 4.24 ± 0.06 % and 4.12 ± 0.11 %. The setting also acts with the sum over
+shower histories and with FxFx merging. There the merged rate at 30 GeV is
+higher with 1, by 0.27 ± 0.04 % for W⁺ with up to 2 jets and by 1.29 ± 0.07 %
+for tt̄ with up to 1 jet: the shower gives fewer jets, so that more events pass
+the matching.
+
 FxFx merging
 ------------
 
@@ -241,9 +284,9 @@ Both methods also need the lines of ``FKS_params.dat`` above, that is,
 It supports the production of a W⁺ boson with 0, 1 and 2 jets and of
 stable top pairs with 0 and 1 jet, with five light flavours. It is
 available for the settings of the example above with
-``deltar_evolution = 1`` or ``3`` (MC@NLO-ρ) or with
-``2,2,1 = folding`` and ``0 = deltar_mode`` (MC@NLO-Δ), for beams of
-6500 GeV, ``pdlabel = nn23nlo``, and the default scales. ``ptj`` must not
+``deltar_evolution = 1`` or ``3`` and both values of ``deltar_shower_start``
+(MC@NLO-ρ) or with ``2,2,1 = folding`` and ``0 = deltar_mode`` (MC@NLO-Δ), for
+beams of 6500 GeV, ``pdlabel = nn23nlo``, and the default scales. ``ptj`` must not
 be larger than 10 GeV and must be below the merging scale. For MC@NLO-ρ
 with jets use ``5.0 = ptj``, ``10.0 = deltar_outer_ptj`` and
 ``4 = deltar_outer_sample``. Here the second cut acts on the clustering
@@ -298,6 +341,16 @@ uses the three lines of ``FKS_params.dat`` above, and so does MC@NLO without
 merging. With ``MCVirtualInS`` or ``MCSumVirtualHelicities`` only the central
 weight is available, so set also ``False = reweight_scale``,
 ``False = reweight_pdf`` and ``False = store_rwgt_info``.
+
+.. code-block:: text
+
+   0 = deltar_shower_start
+
+All MC@NLO-ρ samples of the paper use this line. MadGraph7 then prints a
+warning that recommends the value 1. Ignore it to repeat the paper. The
+default 1 gives other results than the paper only for processes with light
+partons at the Born level. Some figures of the paper also show the effect of
+the value 1, as lines named "ρ (lowered shower-scale)".
 
 .. list-table::
    :header-rows: 1
@@ -408,6 +461,11 @@ and the total rate do not change. Two more parameters control this sum:
 * ``hard_law_start`` is the starting scale of the shower for these events:
   0 for that of the FKS sector, 1 for the hard scale, 2 for the scale of the
   first emission.
+
+``deltar_shower_start = 1`` lowers only the start of events from the hard
+remainder, not the scale of a first emission. For ``hard_law_start = 1`` these
+are all shared events, for 0 a part of them, and for 2 only those without a
+first emission.
 
 Repeat the integration after a change of these parameters.
 

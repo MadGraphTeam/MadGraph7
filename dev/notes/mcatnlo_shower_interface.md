@@ -59,7 +59,8 @@ the beginning of every event file produced by the integration channels.
 Labels at the end of the `#aMCatNLO` line of an event:
 
 * `DR3 k scale` (`deltar_mode = 3`): the kind `k` as in the table and the
-  starting scale of the shower;
+  starting scale of the shower, for `k = 2` not above the softest light parton
+  if `deltar_shower_start = 1`;
 * `DRJET i` in front of it (`deltar_outer_ptj`): 1 and 2 for an event with a
   real emission above and below the cut, 3 for one without an emission, 4 for
   one without an emission below the cut (`fxfx_delta` only).

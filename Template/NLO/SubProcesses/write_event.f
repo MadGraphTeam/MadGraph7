@@ -128,6 +128,7 @@ c get info on beam and PDFs
       use weight_lines, only: g_strong,picked_scale_contr,
      $     icontr_picked,iproc_picked,deltar_keep,deltar_ceiling,
      $     first_scale,first_type=>first_kind,first_term,first_label,outer_class
+      use deltar_first, only: smallest_kt
       implicit none
       include "nexternal.inc"
       include "coupl.inc"
@@ -144,6 +145,11 @@ c get info on beam and PDFs
       integer first_kind,label(4)
       logical deltar_dipoles
       common /c_deltar_dipoles/ deltar_dipoles
+      integer deltar_shower_start,maxjetflavor
+      common /c_deltar_shower_start/ deltar_shower_start
+      common /to_min_max_cuts/ maxjetflavor
+      double precision deltar_qcut
+      common /c_deltar_qcut/ deltar_qcut
       logical delta_scalar_h
       common /c_delta_scalar_h/ delta_scalar_h
       logical fxfx_delta
@@ -199,9 +205,15 @@ c
 ! Mode 3 has already generated the hardest emission (or integrated
 ! down to the cutoff). Supply a common ceiling as well as the tighter
 ! directed dipole bounds. The scalar also labels the real events.
+! With deltar_shower_start=1 the start of a complement event is not above
+! the softest light parton of the event.
       if (allocated(first_scale)) then
          SCALUP=first_scale(icontr_picked)
          if (iSorH_lhe.eq.1) SCALUP=deltar_ceiling(iproc_picked)
+c Light flavours as in setcuts. The call of setrun below resets maxjetflavor.
+         if (iSorH_lhe.eq.2.and.first_type(icontr_picked).eq.2.and.deltar_shower_start.eq.1)
+     $      SCALUP=min(SCALUP,max(deltar_qcut,smallest_kt(p(:,:npart),ic(1,:npart),ic(6,:npart),
+     $      max(maxjetflavor,int(Nf)))))
          if (.not.(SCALUP.gt.0d0)) error stop 'DeltaR: missing continuation scale'
          if (deltar_dipoles) then
             scalup_a(:npart,:npart)=min(scalup_a(:npart,:npart),SCALUP)

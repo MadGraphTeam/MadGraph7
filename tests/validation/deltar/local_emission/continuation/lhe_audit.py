@@ -4,6 +4,10 @@
 Classes: S0, W, F (deltar_mode 3, from the ``DR3 <kind> <scale>`` field of
 the ``#aMCatNLO`` line), otherwise S and H from the S/H tag.
 
+For deltar_mode 3 the audit is for deltar_shower_start = 0, where an F event
+starts at the scale of its own splitting. It stops if the run card in the
+header has another value or no line for this setting.
+
 Checks per event (nothing is ever written to the input):
   tag       S/H tag present; in a mode 3 file a DR3 field on every event,
             its kind consistent with the S/H tag and its scale > 0
@@ -367,6 +371,12 @@ def audit(path, q0=None, nborn=None, limit=None, mass_replay=None):
     ordering = int(run.get('deltar_ordering', 0))
     if ordering not in (0, 1, 2):
         raise ValueError(f'unknown deltar_ordering {ordering}')
+    start = run.get('deltar_shower_start')
+    if run.get('deltar_mode') == '3' and start != '0':
+        raise ValueError('lhe_audit.py is for deltar_shower_start = 0, but the run card of %s has %s. '
+                         'Events of a version without this setting have the start of the value 0: '
+                         'audit a copy with the line "0 = deltar_shower_start" in the run card.'
+                         % (path, 'no line for it' if start is None else 'the value ' + start))
     rows = []
     for n, (_, e) in enumerate(gen):
         if limit is not None and n >= limit:

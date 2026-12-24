@@ -12,8 +12,8 @@
 # For more information, visit madgraph.phys.ucl.ac.be and amcatnlo.web.cern.ch
 #
 ################################################################################
-"""The main programs of fixed-order runs and of event generation compile in the
-output directory of a process. Nothing is integrated."""
+"""The main programs of fixed-order runs and of event generation and the output
+of events compile in the output directory of a process. Nothing is integrated."""
 
 import shutil
 import subprocess
@@ -53,6 +53,13 @@ class TestCompileDrivers(unittest.TestCase):
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if result.returncode:
             raise AssertionError('make %s failed:\n%s' % (' '.join(targets), result.stdout[-3000:]))
+
+    def test_event_file(self):
+        for module in self.folder.glob('*.mod'):
+            module.unlink()
+        for file in self.folder.glob('*.o'):
+            file.unlink()
+        self.make(self.folder, 'write_event.o')
 
     def test_fixed_order(self):
         self.make(self.folder, 'driver_mintFO.o')

@@ -87,6 +87,7 @@ def header(q0, contract_nborn=0):
             '  6500.0\t= ebeam2 ! beam 2 energy in GeV\n'
             '  3\t= deltar_mode ! test\n'
             '  %r\t= deltar_qcut ! mode 3 only: technical resolution q0\n'
+            '  0\t= deltar_shower_start ! start of the hard remainder\n'
             '</MGRunCard>\n<MonteCarloMasses>\n  4 1.5\n  5 4.8\n</MonteCarloMasses>\n'
             '<MCatNLOMatching>\n  born_coloured_partons = %d\n</MCatNLOMatching>\n'
             '</header>\n<init>\n 2212 2212 6.5E+03 6.5E+03 0 0 247000 247000 -4 1\n'
@@ -268,6 +269,14 @@ def write_sample(path, q0, extra=()):
     ev += list(extra)
     path.write_text(header(q0) + ''.join(ev) + '</LesHouchesEvents>\n')
     return path
+
+
+@pytest.mark.parametrize('line, message', [('  1\t= deltar_shower_start\n', 'the value 1'), ('', 'no line')])
+def test_audit_needs_the_old_shower_start(tmp_path, line, message):
+    path = write_sample(tmp_path / 'a.lhe', 1.)
+    path.write_text(re.sub(r'(?m)^.*= deltar_shower_start.*\n', line, path.read_text()))
+    with pytest.raises(ValueError, match=message):
+        lhe_audit.audit(path)
 
 
 @pytest.mark.parametrize('q0', [1., 7.])
