@@ -56,8 +56,7 @@ c statistics for MadLoop
 
       double precision virtual_over_born
       common/c_vob/virtual_over_born
-      include 'pineappl_common.inc'
-      integer orders(nsplitorders)
+      include 'orders.inc'
 
 c timing statistics
       double precision job_started,job_finished,tTot
@@ -217,16 +216,10 @@ c
          endif
 c A grouped real contribution can survive failed Born phase-space
 c generation. Book histograms before either contribution is evaluated.
-c PineAPPL needs the coupling orders before the analysis books its grids.
-         if (pineappl) then
-            appl_amp_split_size=amp_split_size
-            do j=1,amp_split_size
-               call amp_split_pos_to_orders(j,orders)
-               appl_qcdpower(j)=orders(qcd_pos)
-               appl_qedpower(j)=orders(qed_pos)
-            enddo
-         endif
-         call initplot
+c Use the same one-time booking (including PineAPPL orders) as the
+c weight routines. A second initplot on the first valid phase-space
+c point would discard any preceding zero-weight calls.
+         call initialize_weight_analysis
          call mint(sigint)
          call topout
          call deallocate_weight_lines
@@ -635,11 +628,7 @@ c associated to the initial state. Do not extend this to event generation.
      $                     born_amp_split_cnt,wgt_born,born_ans_cnt,
      $                     born_saveamp)
 
-                      call refresh_born_cache()
-                      call sborn_amp_frame(p_born_coll,coll_amp2,
-     $                     coll_jamp2,coll_amp_split,
-     $                     coll_amp_split_cnt,wgt_coll,coll_ans_cnt,
-     $                     coll_saveamp)
+                      call fill_collinear_born()
                       call sreal_deg_buffered(p1_cnt(0,1,2),zero,one,
      $                     deg_xi_sc,deg_lxi_sc,
      $                     amp_split_wgtdegrem_xi,
@@ -659,11 +648,7 @@ c counterterm hook may modify model/cache state, so retain its refresh.
      $                     born_jamp2,born_amp_split,
      $                     born_amp_split_cnt,wgt_born,born_ans_cnt,
      $                     born_saveamp)
-                      call refresh_born_cache()
-                      call sborn_amp_frame(p_born_coll,coll_amp2,
-     $                     coll_jamp2,coll_amp_split,
-     $                     coll_amp_split_cnt,wgt_coll,coll_ans_cnt,
-     $                     coll_saveamp)
+                      call fill_collinear_born()
                       endif
                       call sreal_store_buffered(p1_cnt(0,1,2),zero,one,
      $                     fx_sc,ret_amp_split,real_amp_split,
@@ -688,11 +673,7 @@ c counterterm hook may modify model/cache state, so retain its refresh.
      $                     born_jamp2,born_amp_split,
      $                     born_amp_split_cnt,wgt_born,born_ans_cnt,
      $                     born_saveamp)
-                      call refresh_born_cache()
-                      call sborn_amp_frame(p_born_coll,coll_amp2,
-     $                     coll_jamp2,coll_amp_split,
-     $                     coll_amp_split_cnt,wgt_coll,coll_ans_cnt,
-     $                     coll_saveamp)
+                      call fill_collinear_born()
                       call sreal_deg_buffered(p1_cnt(0,1,1),xi_i_fks_cnt(1),
      $                     one,deg_xi_c,deg_lxi_c,
      $                     amp_split_wgtdegrem_xi,
@@ -712,11 +693,7 @@ c counterterm hook may modify model/cache state, so retain its refresh.
      $                     born_jamp2,born_amp_split,
      $                     born_amp_split_cnt,wgt_born,born_ans_cnt,
      $                     born_saveamp)
-                      call refresh_born_cache()
-                      call sborn_amp_frame(p_born_coll,coll_amp2,
-     $                     coll_jamp2,coll_amp_split,
-     $                     coll_amp_split_cnt,wgt_coll,coll_ans_cnt,
-     $                     coll_saveamp)
+                      call fill_collinear_born()
                       endif
                       call sreal_store_buffered(p1_cnt(0,1,1),
      $                     xi_i_fks_cnt(1),one,fx_c,ret_amp_split,
@@ -770,11 +747,7 @@ c counterterm hook may modify model/cache state, so retain its refresh.
      $                     ev_amp2,norad_amp2)
                       storeCalculatedBorn=calculatedBorn
                       p_born_used(:,:)=p_born(:,:)
-                      call refresh_born_cache()
-                      call sborn_amp_frame(p_born_coll,coll_amp2,
-     $                     coll_jamp2,coll_amp_split,
-     $                     coll_amp_split_cnt,wgt_coll,coll_ans_cnt,
-     $                     coll_saveamp)
+                      call fill_collinear_born()
 c sreal_store_buffered takes the real matrix element as an input (event
 c generation evaluates it in amplitudes_vec): evaluate it here.
                       call smatrix_real_amp_frame(p,real_amp_split,fx_ev)
@@ -926,9 +899,7 @@ c rapidity cuts), so it must be included also in that case.
             call refresh_born_cache()
             call sborn_amp_frame(p_born,born_amp2,born_jamp2,born_amp_split
      $                    ,born_amp_split_cnt,wgt_born,born_ans_cnt,born_saveamp)
-            call refresh_born_cache()
-            call sborn_amp_frame(p_born_coll,coll_amp2,coll_jamp2,coll_amp_split
-     $                    ,coll_amp_split_cnt,wgt_coll,coll_ans_cnt,coll_saveamp)
+            call fill_collinear_born()
             call sreal_deg_buffered(p1_cnt(0,1,2),zero,one, deg_xi_sc,deg_lxi_sc,
      $    amp_split_wgtdegrem_xi,amp_split_wgtdegrem_lxi,amp_split_wgtdegrem_muF,
      $    amp_split_wgtpsch_p, amp_split_wgtpsch_l, amp_split_wgtpsch_d,
@@ -940,9 +911,7 @@ c counterterm hook may modify model/cache state, so retain its refresh.
                call refresh_born_cache()
                call sborn_amp_frame(p_born,born_amp2,born_jamp2,born_amp_split
      $                    ,born_amp_split_cnt,wgt_born,born_ans_cnt,born_saveamp)
-               call refresh_born_cache()
-               call sborn_amp_frame(p_born_coll,coll_amp2,coll_jamp2,coll_amp_split
-     $                    ,coll_amp_split_cnt,wgt_coll,coll_ans_cnt,coll_saveamp)
+               call fill_collinear_born()
                endif
                call sreal_store_buffered(p1_cnt(0,1,2),zero,one,fx_sc,
      $              ret_amp_split,real_amp_split,born_amp_split,
@@ -962,9 +931,7 @@ c counterterm hook may modify model/cache state, so retain its refresh.
                call refresh_born_cache()
                call sborn_amp_frame(p_born,born_amp2,born_jamp2,born_amp_split
      $                    ,born_amp_split_cnt,wgt_born,born_ans_cnt,born_saveamp)
-               call refresh_born_cache()
-               call sborn_amp_frame(p_born_coll,coll_amp2,coll_jamp2,coll_amp_split
-     $                    ,coll_amp_split_cnt,wgt_coll,coll_ans_cnt,coll_saveamp)
+               call fill_collinear_born()
                call sreal_deg_buffered(p1_cnt(0,1,1),xi_i_fks_cnt(1),one,deg_xi_c,deg_lxi_c,
      $    amp_split_wgtdegrem_xi,amp_split_wgtdegrem_lxi,amp_split_wgtdegrem_muF,
      $    amp_split_wgtpsch_p, amp_split_wgtpsch_l, amp_split_wgtpsch_d,
@@ -976,9 +943,7 @@ c counterterm hook may modify model/cache state, so retain its refresh.
                call refresh_born_cache()
                call sborn_amp_frame(p_born,born_amp2,born_jamp2,born_amp_split
      $                    ,born_amp_split_cnt,wgt_born,born_ans_cnt,born_saveamp)
-               call refresh_born_cache()
-               call sborn_amp_frame(p_born_coll,coll_amp2,coll_jamp2,coll_amp_split
-     $                    ,coll_amp_split_cnt,wgt_coll,coll_ans_cnt,coll_saveamp)
+               call fill_collinear_born()
                endif
                call sreal_store_buffered(p1_cnt(0,1,1),xi_i_fks_cnt(1),one,fx_c,
      $              ret_amp_split,real_amp_split,born_amp_split,
@@ -1031,9 +996,7 @@ c counterterm hook may modify model/cache state, so retain its refresh.
      $           norad_amp2)
                storeCalculatedBorn=calculatedBorn
                p_born_used(:,:) = p_born(:,:)
-               call refresh_born_cache()
-               call sborn_amp_frame(p_born_coll,coll_amp2,coll_jamp2,coll_amp_split
-     $                    ,coll_amp_split_cnt,wgt_coll,coll_ans_cnt,coll_saveamp)
+               call fill_collinear_born()
                call refresh_born_cache()
                call sborn_amp_frame(p_born,born_amp2,born_jamp2,born_amp_split
      $                    ,born_amp_split_cnt,wgt_born,born_ans_cnt,born_saveamp)
@@ -1088,7 +1051,30 @@ c Finalize PS point
       call fill_plots
       call fill_mint_function(f)
       return
-      end
+
+      contains
+
+      subroutine fill_collinear_born()
+c Some mappings have no separate collinear Born. Passing the invalid
+c projection to the Born provider can train an empty helicity mask
+c for a later physical point in the same FKS sector.
+      if (p_born_coll(0,1).gt.0d0) then
+         call refresh_born_cache()
+         call sborn_amp_frame(p_born_coll,coll_amp2,coll_jamp2,
+     $        coll_amp_split,coll_amp_split_cnt,wgt_coll,
+     $        coll_ans_cnt,coll_saveamp)
+      else
+         coll_amp2=0d0
+         coll_jamp2=0d0
+         coll_amp_split=0d0
+         coll_amp_split_cnt=(0d0,0d0)
+         wgt_coll=0d0
+         coll_ans_cnt=(0d0,0d0)
+         coll_saveamp=(0d0,0d0)
+      endif
+      end subroutine fill_collinear_born
+
+      end function sigint
 
       subroutine finalize_fixed_order_born_class(vegas_wgt,f,sig)
 c Apply PDFs, reweighting and analysis to one physical Born class. Keeping

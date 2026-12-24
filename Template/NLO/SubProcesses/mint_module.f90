@@ -253,6 +253,15 @@ module mint_module
 ! functions and subroutines:
   public :: mint,gen,read_grids_from_file,mint_vec,get_ave_virt
   public :: get_mint_wgt
+  ! Fixed-order analyses may register a checkpoint for their text summary.
+  ! Other users of the generic integrator need no plotting dependency.
+  abstract interface
+     subroutine fo_text_step(keep)
+       logical, intent(in) :: keep
+     end subroutine fo_text_step
+  end interface
+  procedure(fo_text_step), pointer, private :: fo_text_checkpoint => null()
+  public :: set_fo_text_checkpoint
   public :: born_spread_configure,born_spread_set_point
   public :: born_spread_observe_sample,born_spread_get_factor
   public :: born_spread_load_table,born_spread_write_table
@@ -282,6 +291,13 @@ module mint_module
        &,get_random_cell_flat,get_weighted_cell,initialise_mint_gen &
        &,print_gen_counters
 contains
+  subroutine set_fo_text_checkpoint(step)
+    procedure(fo_text_step), optional :: step
+
+    nullify(fo_text_checkpoint)
+    if (present(step)) fo_text_checkpoint => step
+  end subroutine set_fo_text_checkpoint
+
 
   subroutine read_mc_job_header(unit,mode,capacity,label,events)
     use iso_fortran_env, only: iostat_end
@@ -1355,6 +1371,11 @@ contains
 ! fluctuation: these observations identify channels needing more points.
     call update_channel_sampling
     call check_fractional_uncertainty(efrac)
+    ! With fixed-size iterations topout divides by nit_included. Roll back
+    ! rejected contributions before the early return, using the same gate.
+    if (fixed_order .and. associated(fo_text_checkpoint)) then
+       if (.not.double_events) call fo_text_checkpoint(.not.reset)
+    endif
     if (reset) return ! iteration was not accurate enough: do not include it
     call bootstrap_virtual_envelopes
     call combine_iterations
