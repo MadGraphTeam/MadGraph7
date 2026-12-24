@@ -82,6 +82,7 @@ c state exactly once. Only the immutable formatted event is queued.
       end
 
       subroutine write_header_init
+      use mint_module, only: hard_marker
       implicit none
       integer lunlhe
       character*10 MonteCarlo
@@ -104,8 +105,11 @@ c Scales
      #                         muF2_id_str,QES_id_str
       character*7 event_norm
       common /event_normalisation/event_norm
+      integer hard_header(4)
+      common /c_hard_header/ hard_header
 
       lunlhe=ifile
+      hard_header=hard_marker
 c get info on beam and PDFs
       call setrun
       call write_lhef_header(lunlhe,ievents,MonteCarlo)
@@ -121,7 +125,9 @@ c get info on beam and PDFs
       use extra_weights
       use process_module
       use scale_module
-      use weight_lines, only: g_strong,picked_scale_contr
+      use weight_lines, only: g_strong,picked_scale_contr,
+     $     icontr_picked,iproc_picked,deltar_ceiling,
+     $     first_scale,first_type=>first_kind,first_term,first_label,outer_class
       implicit none
       include "nexternal.inc"
       include "coupl.inc"
@@ -134,6 +140,15 @@ c get info on beam and PDFs
       parameter (izero=0)
       double precision aqcd,aqed
       character*1000 buff
+      integer first_kind,label(4)
+      logical deltar_dipoles
+      common /c_deltar_dipoles/ deltar_dipoles
+      logical delta_scalar_h
+      common /c_delta_scalar_h/ delta_scalar_h
+      logical fxfx_delta
+      common /c_fxfx_delta/ fxfx_delta
+      integer need_matching(nexternal)
+      common /c_need_matching_to_write/ need_matching
       INTEGER MAXNUP,i
       PARAMETER (MAXNUP=500)
       INTEGER NUP,IDPRUP,IDUP(MAXNUP),ISTUP(MAXNUP),
@@ -175,8 +190,24 @@ c limits; Delta additionally records the effective directed scales.
          ! use array of scale for MC@NLO-Delta
          SCALUP=-1d0
          scalup_a(1:npart,1:npart)=shower_scale_a(1:npart,1:npart)
+c With delta_scalar_h all entries of an H event are the same scale.
+         if (delta_scalar_h.and.iSorH_lhe.eq.2) SCALUP=showerscaleH(1,1)
       endif
 c
+c deltar_mode=3: the shower starts at the scale of the first emission,
+c at the resolution if there was none, or at the start of the hard
+c remainder. With deltar_dipoles the tighter dipole starts are kept.
+      if (allocated(first_scale)) then
+         SCALUP=first_scale(icontr_picked)
+         if (iSorH_lhe.eq.1) SCALUP=deltar_ceiling(iproc_picked)
+         if (.not.(SCALUP.gt.0d0)) error stop 'deltar_mode=3: event without a shower starting scale'
+         if (deltar_dipoles) then
+            scalup_a(:npart,:npart)=min(scalup_a(:npart,:npart),SCALUP)
+         else
+c Only for the existing colour lines
+            where (scalup_a(:npart,:npart).gt.0d0) scalup_a(:npart,:npart)=SCALUP
+         endif
+      endif
 c The coupling in coupl.inc is that of the last phase-space evaluation
 c (and 'setrun' in 'write_header_init' resets it). Use the one stored
 c with the picked event's contributions.
@@ -188,10 +219,13 @@ c
          firsttime=.false.
       endif
 c
+      label=[ifks_lhe(nFKSprocess),jfks_lhe(nFKSprocess),fksfather_lhe(nFKSprocess),
+     $     ipartner_lhe(nFKSprocess)]
+      if (allocated(first_term)) then
+         if (first_term(icontr_picked).ne.0) label=[first_label,minval(first_label),0]
+      endif
       if(.not.doreweight)then
-         write(buff,201)'#aMCatNLO',iSorH_lhe,ifks_lhe(nFKSprocess)
-     &          ,jfks_lhe(nFKSprocess),fksfather_lhe(nFKSprocess)
-     &          ,ipartner_lhe(nFKSprocess),scale1_lhe(nFKSprocess)
+         write(buff,201)'#aMCatNLO',iSorH_lhe,label,scale1_lhe(nFKSprocess)
      &          ,scale2_lhe(nFKSprocess),izero,izero,izero,zero,zero
      &          ,zero,zero,zero
       else
@@ -202,11 +236,22 @@ c
             stop
          endif
          kwgtinfo= iwgtinfo
-         write(buff,201)'#aMCatNLO',iSorH_lhe,ifks_lhe(nFKSprocess)
-     &         ,jfks_lhe(nFKSprocess),fksfather_lhe(nFKSprocess)
-     &         ,ipartner_lhe(nFKSprocess),scale1_lhe(nFKSprocess)
+         write(buff,201)'#aMCatNLO',iSorH_lhe,label,scale1_lhe(nFKSprocess)
      &         ,scale2_lhe(nFKSprocess),kwgtinfo,nexternal,iwgtnumpartn
      &         ,zero,zero,zero,zero,zero
+      endif
+c Kind of the event for deltar_mode=3: DR3 0 without a resolved
+c emission, 1 with the first emission, 2 from the hard remainder.
+      if (allocated(first_scale)) then
+         first_kind=0
+         if (iSorH_lhe.eq.2) first_kind=first_type(icontr_picked)
+         if (allocated(outer_class)) then
+            i=outer_class(iproc_picked,icontr_picked)
+            if (i.lt.1.or.i.gt.merge(4,3,fxfx_delta).or.((i.ge.3).neqv.(first_kind.eq.0)))
+     $         error stop 'deltar_outer_sample: event without a valid jet class'
+            write(buff(len_trim(buff)+1:),'(a,i1)') ' DRJET ',i
+         endif
+         write(buff(len_trim(buff)+1:),'(a,i1,1x,es22.14)') ' DR3 ',first_kind,SCALUP
       endif
 c********************************************************************
 c     Writes one event from data file #lun according to LesHouches
@@ -239,6 +284,8 @@ c********************************************************************
          SPINUP(i)=dfloat(ic(7,i))
       enddo
 
+      if (fxfx_delta) call make_fxfx_delta_scales(nup,icolup,scalup,scalup_a,
+     $      need_matching,allocated(first_scale))
       call write_lhef_event(lunlhe,
      #    NUP,IDPRUP,XWGTUP,SCALUP,AQEDUP,AQCDUP,
      #    IDUP,ISTUP,MOTHUP,ICOLUP,PUP,VTIMUP,SPINUP,buff,SCALUP_a)

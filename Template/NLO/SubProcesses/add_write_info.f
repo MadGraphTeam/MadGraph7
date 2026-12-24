@@ -593,9 +593,18 @@ c
 ! write the ptclusstring that knows about which partons should be
 ! considered in the MLM-like matching
 
-      if (ickkw.eq.3) then
+      if (fxfx_delta) then
+c A stable W+ or top pair, without intermediate resonances. The order
+c of the partons in the event file must be that of the matrix element,
+c to which the matching labels refer.
+         if (nincoming.ne.2.or.nres.ne.0.or.nexpart.gt.6)
+     $        error stop 'fxfx_delta: unsupported resonance or multiplicity'
+         do i=1,nexpart
+            if (ito(i).ne.i) error stop 'fxfx_delta: reordered event'
+         enddo
+         ptclusstring=' '
+      elseif (ickkw.eq.3) then
          if (ndelS.ne.1 .or. ndelH.ne.1) then
-            ! TODO : IMPLEMENT FXFX-DELTA.
             write (*,*) 'FxFx only implemented for non-Delta matching.'
             stop 1
          endif

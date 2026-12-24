@@ -447,6 +447,12 @@ c In case of FxFx merging, use the lowest clustering scale to apply the cut
       integer nFxFx_ren_scales
       common/c_FxFx_scales/FxFx_fac_scale,FxFx_ren_scales
      $                    ,nFxFx_ren_scales
+      include 'run.inc'
+      double precision dmax2,rmin
+      integer fx_outer_result
+      common /dr3_fx_outer/ fx_outer_result
+      fx_outer_result=0
+      dmax2=huge(1d0)
       passcuts_fxfx=.true.
 c Require at least nQCD-1 jets resolved at the generation kT scale.
 c nQCD includes the zero-momentum FKS slot for Born/counterevents.
@@ -459,15 +465,23 @@ c their kT separation is above the merging scale.
          sycut=0d0
          call amcatnlo_fastjetppgenkt_timed(
      $        pQCD,nQCD,rfj,sycut,palg,pjet,njet,jet)
-         if (amcatnlo_fastjetdmergemax(nQCD-2).lt.ptj**2) then
+         dmax2=amcatnlo_fastjetdmergemax(nQCD-2)
+         if (dmax2.lt.ptj**2) then
             passcuts_fxfx=.false.
             return
          endif
       endif
 c Second apply the actual ptj cut on the minimum FxFx_ren_scales(i)
-      if (minval(FxFx_ren_scales(0:nFxFx_ren_scales)).lt.ptj) then
+      rmin=minval(FxFx_ren_scales(0:nFxFx_ren_scales))
+      if (rmin.lt.ptj) then
          passcuts_fxfx=.false.
          return
+      endif
+c Jet cut on the event record: the same two scales with the threshold
+c deltar_outer_ptj, 1 passes and 2 fails (save_fx_outer).
+      if (fxfx_delta.and.deltar_outer_ptj.gt.0d0) then
+         fx_outer_result=2
+         if (rmin.ge.deltar_outer_ptj.and.dmax2.ge.deltar_outer_ptj**2) fx_outer_result=1
       endif
       return
       end

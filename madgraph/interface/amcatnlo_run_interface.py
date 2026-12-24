@@ -2145,6 +2145,82 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
         """Use a single value for all settings that disable real channels."""
         return value if 0.0 < value < 1.0 else -1.0
 
+    def check_deltar_mode(self, mode):
+        """Refuse deltar_mode > 0 and fxfx_delta for anything but NLO+PS
+        event generation of a process with QCD corrections only, and without
+        the main settings of FKS_params.dat that the Fortran code requires.
+        It checks the others itself."""
+        if not (self.run_card.get('deltar_mode', 0) or
+                self.run_card.get('fxfx_delta', False)):
+            return
+        proc_charac = getattr(self, 'proc_characteristics', None)
+        try:
+            self.run_card.check_deltar_run(mode, proc_charac)
+        except banner_mod.InvalidRunCard as error:
+            raise self.InvalidCmd(str(error))
+        merged = self.run_card['fxfx_delta']
+        path = pjoin(self.me_dir, 'Cards', 'FKS_params.dat')
+        needed = {'MCVirtualInS': '.false.', 'FKSExplicitSum': '.true.',
+                  'MCSubtractionAtFixedFlow': '.true.'}
+        if merged:
+            needed['MCSumVirtualHelicities'] = '.false.'
+        for name, default in needed.items():
+            value = mcatnlo_shower.read_fks_param(path, name, default)
+            if value.strip('.')[:1].lower() != 't':
+                raise self.InvalidCmd('%s needs %s = .true. in %s.' % (
+                    'fxfx_delta' if merged else 'deltar_mode = 3', name, path))
+        if int(mcatnlo_shower.read_fks_param(path, 'MCSFoldCopies', '1')) != 1:
+            raise self.InvalidCmd('%s needs MCSFoldCopies = 1 in %s.' % (
+                'fxfx_delta' if merged else 'deltar_mode = 3', path))
+
+    deltar_pythia8 = None   # DELTAR_PYTHIA8 as set by set_deltar_pythia8
+
+    def set_deltar_pythia8(self, options):
+        """The first emission of MC@NLO-rho (deltar_mode = 3) reads its inputs
+        from Pythia8 if deltar_evolution > 0. The makefile takes the installation
+        from the variable DELTAR_PYTHIA8. The default is pythia8_path."""
+        # A value set here follows a change of pythia8_path
+        if os.environ.get('DELTAR_PYTHIA8') and \
+                os.environ['DELTAR_PYTHIA8'] == aMCatNLOCmd.deltar_pythia8:
+            del os.environ['DELTAR_PYTHIA8']
+        if not self.run_card.get('deltar_mode', 0) or \
+                not self.run_card['deltar_evolution'] or \
+                os.environ.get('DELTAR_PYTHIA8') or options.get('nocompile'):
+            return
+        path = self.options['pythia8_path']
+        if not path or not os.path.exists(pjoin(path, 'include', 'Pythia8Plugins',
+                                                'DeltaREvolution.h')):
+            raise aMCatNLOError(
+                'deltar_evolution > 0 needs the Pythia8 version '
+                'https://github.com/ValentinHirschi/pythia8/tree/mcatnlo_deltar. '
+                'Set pythia8_path or the environment variable DELTAR_PYTHIA8 to '
+                'its directory.')
+        os.environ['DELTAR_PYTHIA8'] = aMCatNLOCmd.deltar_pythia8 = os.path.abspath(path)
+
+    def prepare_deltar_buffers(self, options):
+        """Write the jet cuts that follow from the buffers of the run card
+        into Cards/run_card.dat, which is copied to the event files."""
+        if not self.run_card.resolve_deltar_buffers():
+            return
+        if options.get('nocompile'):
+            raise self.InvalidCmd("deltar_reference_ptj changes the jet cuts, which "
+                                  "are compiled into the code. Remove --nocompile.")
+        text = self.banner['mgruncard']
+        for name in (*self.run_card.DELTAR_BUFFERS, 'deltar_outer_sample',
+                     'ptj', 'deltar_outer_ptj'):
+            pattern = r'(?im)^[^!#=\n]*=[ \t]*%s(?=[ \t]*(?:[!#]|$))' % name
+            if len(re.findall(pattern, text)) > 1:
+                raise self.InvalidCmd("%s is set twice in the run card" % name)
+            if name in self.run_card.JET_CUT_DEFAULTS:
+                line = ' %s = %s' % (self.run_card[name], name)
+                text, count = re.subn(pattern, line, text)
+                if not count:
+                    text = text.rstrip('\n') + '\n' + line + '\n'
+        if text != self.banner['mgruncard']:
+            with open(pjoin(self.me_dir, 'Cards', 'run_card.dat'), 'w') as stream:
+                stream.write(text)
+            self.banner.add_text('run_card', text)
+
     def check_real_channels_mode(self,mode):
         """Real-diagram channels are supported only for ordinary fixed-order NLO.
         The run_card of a process can enable them by default (chosen at output),
@@ -2221,6 +2297,8 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                        'niters_fo', 'fo_lhe_weight_ratio', 'fo_lhe_postprocessing',
                        'vector_size', 'nlo_gen_vector_size', 'nlo_real_backend',
                        'keep_overweight'}
+        # The buffers act only through the two jet cuts, which are compared
+        operational.update(banner_mod.RunCardNLO.DELTAR_BUFFERS)
         physics_card = {key: copy.deepcopy(value) for key, value in self.run_card.items()
                         if key.lower() not in operational}
 
@@ -6063,6 +6141,7 @@ RESTART = %(mint_mode)s
         self.get_characteristics(pjoin(self.me_dir,
                                       'SubProcesses', 'proc_characteristics'))
         self.check_shower_compatibility(mode, options)
+        self.set_deltar_pythia8(options)
         # the run directory may already exist (e.g. created by
         # setup_citation_tracking for Events/<run>/citations)
         if not os.path.exists(pjoin(self.me_dir, 'Events', self.run_name)):
@@ -6608,6 +6687,8 @@ RESTART = %(mint_mode)s
         if not mode =='onlyshower':
             self.run_card = self.banner.charge_card('run_card')
             self.check_real_channels_mode(mode)
+            self.check_deltar_mode(mode)
+            self.prepare_deltar_buffers(options)
             self.run_tag = self.run_card['run_tag']
             #this is if the user did not provide a name for the current run
             if not hasattr(self, 'run_name') or not self.run_name:

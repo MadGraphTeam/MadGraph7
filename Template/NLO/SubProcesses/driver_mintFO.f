@@ -117,6 +117,7 @@ c
       TIRUST_QP_USAGE=0
       
       call setrun                !Sets up run parameters
+      if (fxfx_delta) error stop 'fxfx_delta is for event generation only (NLO+PS)'
       if (ickkw.eq.-1) then
          write(*,*) 'VETO XSec mode is not supported by current main'
          stop 1

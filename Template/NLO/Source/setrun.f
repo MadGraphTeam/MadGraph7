@@ -37,6 +37,38 @@ c
 c jet-rate distance. To be set to 1 for FxFx
       double precision D
       common/to_dj/D
+c Defaults of the settings of MC@NLO-Delta and MC@NLO-rho
+      fxfx_delta=.false.
+      delta_scalar_h=.false.
+      deltar_mode=0
+      deltar_qcut=1d0
+      deltar_ratio=1.5d0
+      deltar_density=1d0
+      deltar_running=.true.
+      deltar_kernel=1
+      deltar_sudakov_remnant=.true.
+      deltar_run_hard=.false.
+      deltar_screen=1
+      deltar_pt0=0d0
+      deltar_project=.false.
+      deltar_dipoles=.true.
+      deltar_pdf=.true.
+      deltar_ordering=0
+      deltar_shared=0d0
+      deltar_ordered=.false.
+      deltar_fsr_ptmin=0d0
+      deltar_isr_cover=.false.
+      deltar_isr_restore=.false.
+      deltar_hf_guard=.false.
+      deltar_born_scales=.false.
+      deltar_evolution=0
+      deltar_shower_pdf=0
+      deltar_isr_shape=0
+      deltar_lattice=.false.
+      deltar_label_average=.false.
+      deltar_isr_control=0
+      deltar_outer_ptj=0d0
+      deltar_outer_sample=0
 c Include all the parameters set in the run_card.dat
 
       include 'run_card.inc'

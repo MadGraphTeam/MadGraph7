@@ -1387,9 +1387,12 @@ ccccccccccccccccccccc
 c
 
 !     overwrite the emsca_H() (for this iFKS and ifold_counter) with the
-!     actual stopping-scales defined here.
-      emsca_H(nFKSprocess,ifold_counter,1:ndelH,1:ndelH)=
-     &     Hevent_starting_scales(1:nexternal,1:nexternal)
+!     actual stopping-scales defined here, unless the user asked for the
+!     scalar starting scale of MC@NLO (delta_scalar_h).
+      if (.not.delta_scalar_h) then
+         emsca_H(nFKSprocess,ifold_counter,1:ndelH,1:ndelH)=
+     &        Hevent_starting_scales(1:nexternal,1:nexternal)
+      endif
 
 
 c     Computation of Delta = wgt_sudakov as the product of Sudakovs between

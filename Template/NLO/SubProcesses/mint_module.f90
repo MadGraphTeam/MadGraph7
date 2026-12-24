@@ -80,7 +80,11 @@ module mint_module
   integer, parameter, private :: min_inter=4      ! minimal number of intervals
   integer, parameter, private :: min_it0=4        ! minimal number of iterations in the mint step 0 phase
   integer, parameter, private :: min_it1=5        ! minimal number of iterations in the mint step 1 phase
-  integer, parameter, public :: max_fold=512     ! 8*8*8 is max folding for the three variables
+  ! 8*8*8 is the largest folding of the three radiation variables. With
+  ! deltar_mode=3 the same storage also holds the sites of the two
+  ! Poisson lists (reserve_sites in deltar_local.f).
+  integer, parameter, public :: max_mint_folds=512
+  integer, parameter, public :: max_fold=max_mint_folds+256
   integer, parameter, private :: max_points=100000! maximum number of points to trow per iteration if not enough non-zero points can be found.
   integer, parameter, public  :: maxchannels=20 ! set as least as large as in amcatnlo_run_interface
   integer, parameter, public :: born_spread_nxi=40,born_spread_ny=40
@@ -219,6 +223,21 @@ module mint_module
   logical, public, protected :: keep_overweight=.false.
   double precision, public, protected :: overweight=1d0
   integer, private :: overweight_unit=-1
+  ! Settings of the sum over histories in deltar_mode=3 (deltar_hard.f):
+  ! layout, law, reference survival, start. All zero without the sum.
+  ! Row IDE 22 of mint_grids.
+  integer, public :: hard_marker(4)=0
+  ! Its counts: real points of this job, points with an invalid history
+  ! and terms without a proposal at their point. Row IDE 23.
+  integer(8), public :: hard_counts(3)=0
+  ! Jet cut on the event records (deltar_outer_ptj): layout, sample,
+  ! flavour limit and the int32 pairs of ptj, outer ptj, algorithm,
+  ! radius and eta limit. All zero for the inclusive sample. Row IDE 20.
+  integer, public :: outer_marker(13)=0
+  ! FxFx without fxfx_delta: layout, external multiplicity and the bits
+  ! of ptj. Zero for all other calculations. Row IDE 21.
+  integer, public :: native_fxfx_marker(4)=0
+  logical, public :: outer_active=.false.
   double precision, dimension(ndimmax), private :: rand
   ! Per-lane copies of the random cell state (vector mode): get_random_x
   ! leaves the cells of the last lane in icell/ncell/rand, but each lane
@@ -298,7 +317,39 @@ module mint_module
        &,initialize_even_random_numbers,get_ran &
        &,increase_gen_counters_middle,check_upper_bound &
        &,get_random_cell_flat,get_weighted_cell,initialise_mint_gen &
-       &,print_gen_counters
+       &,print_gen_counters,deltar3_grid_marker,deltar3_marker_problem &
+       &,require_valid_deltar3_settings,read_deltar3_grid_marker &
+       &,check_deltar3_grid_marker,print_deltar3_marker,deltar_lattice_on
+  public :: deltar_lattice_rule
+  ! The grids record the settings they were integrated with, so that the
+  ! event generation cannot use other ones. The rows contain integers
+  ! only, a double as its two 32-bit words, so that the comparison is
+  ! exact.
+  ! IDE 18, deltar_mode=3:
+  ! (1) layout, (2:3) deltar_qcut, (4:5) deltar_ratio,
+  ! (6:7) deltar_density as the two 32-bit words of each double,
+  ! (8) deltar_running, (9) MCVirtualInS, (10) FKSExplicitSum,
+  ! (11) MCExplicitKLSum, (12) MCSFoldCopies, (13:15) physical xi, y and
+  ! phi fold counts, (16) deltar_kernel, (17) deltar_sudakov_remnant,
+  ! (18) deltar_run_hard, (19) deltar_screen, (20:21) deltar_pt0 as two
+  ! words, (22) deltar_project, (23) deltar_dipoles, (24) deltar_pdf,
+  ! (25) deltar_ordering, (26:27) deltar_shared as two words,
+  ! (28) deltar_ordered, (29:30) deltar_fsr_ptmin as two words,
+  ! (31) deltar_isr_cover, (32) deltar_isr_restore, (33) deltar_hf_guard,
+  ! (34) deltar_born_scales, (35) deltar_evolution + 4*deltar_shower_pdf,
+  ! (36) deltar_isr_shape, (37) deltar_lattice, (38) deltar_label_average,
+  ! (39) deltar_isr_control.
+  ! Word 1 changes with every change of the layout. Its second value is
+  ! used with MCExplicitKLSum, where the rows IDE 22 and 23 follow.
+  integer, parameter, public :: deltar3_marker_len=39, deltar3_schema_version=11
+  integer, parameter, public :: deltar3_schema_hard=12
+  ! Rank-one lattices of the radiation folds (deltar_lattice), one column
+  ! per allowed folding with N=32, 64, 128 or 256 sites. The even sites of
+  ! a rule are those of the previous one. Each coordinate visits every one
+  ! of the 32 MINT cells N/32 times.
+  integer, parameter, private :: deltar_lattice_cells=32
+  integer, parameter, private :: deltar_lattice_folds(3,4)=reshape([4,4,2, 4,4,4, 8,4,4, 8,8,4],[3,4])
+  integer, parameter, private :: deltar_lattice_generator(3,4)=reshape([1,7,9, 1,39,9, 1,39,9, 1,167,137],[3,4])
 contains
   subroutine set_fo_text_checkpoint(step)
     procedure(fo_text_step), optional :: step
@@ -491,7 +542,7 @@ contains
     point%surrogate=surrogate_point()
     if (born_spread_active) then
        count=product(ifold(:ndim))
-       if (count<1.or.count>max_fold) error stop 'Invalid fold count collecting native draw'
+       if (count<1.or.count>max_mint_folds) error stop 'Invalid fold count collecting native draw'
        if (allocated(point%spread_by_fold)) then
           if (size(point%spread_by_fold,2)/=count) deallocate(point%spread_by_fold)
        endif
@@ -2204,10 +2255,12 @@ contains
   
   subroutine get_random_x(x,vol,kfold)
     implicit none
-    integer :: kdim,k_ord_virt,nintcurr
+    integer :: kdim,k_ord_virt,nintcurr,jlattice
+    integer :: rule,npts,repeats,delta,stride(3)
     integer, dimension(ndimmax) :: kfold
-    double precision :: vol,dx
+    double precision :: vol,dx,u,t
     double precision, dimension(ndimmax) :: x
+    logical :: lattice
 !    call get_channel
 ! find random x, and its random cell
     do kdim=1,ndim
@@ -2224,13 +2277,38 @@ contains
     kfold(1:ndim)=1
     entry get_random_x_next_fold(x,vol,kfold)
     vol=1d0/vol_chan * wgt_mult
+    lattice=deltar_lattice_on()
+    jlattice=0
+    if (lattice) then
+       rule=deltar_lattice_rule(ifold(ndim-2:ndim))
+       npts=product(ifold(ndim-2:ndim))
+       repeats=npts/deltar_lattice_cells
+       stride=[1,ifold(ndim-2),ifold(ndim-2)*ifold(ndim-1)]
+       jlattice=dot_product(kfold(ndim-2:ndim)-1,stride)
+    endif
 ! convert 'flat x' ('rand') to 'vegas x' ('x') and include jacobian ('vol')
     do kdim=1,ndim
        nintcurr=nint_used/ifold(kdim)
-       icell(kdim)=ncell(kdim)+(kfold(kdim)-1)*nintcurr
+       if (lattice.and.kdim>ndim-3) then
+! Translate the flat coordinate by j*g/N on the unit torus before
+! applying the VEGAS map, split into whole cells and a remaining phase.
+! The envelope stays indexed by ncell. The Jacobian below uses the cell
+! actually visited, and the product of 1/ifold is 1/N.
+          t=(ncell(kdim)-1+rand(kdim))*ifold(kdim)
+          delta=modulo(deltar_lattice_generator(kdim+3-ndim,rule)*jlattice,npts)
+          icell(kdim)=1+modulo(int(t)+delta/repeats,deltar_lattice_cells)
+          u=(t-int(t))+dble(mod(delta,repeats))/repeats
+          if (u>=1d0) then
+             icell(kdim)=1+mod(icell(kdim),deltar_lattice_cells)
+             u=u-1d0
+          endif
+       else
+          icell(kdim)=ncell(kdim)+(kfold(kdim)-1)*nintcurr
+          u=rand(kdim)
+       endif
        dx=xgrid(icell(kdim),kdim,ichan)-xgrid(icell(kdim)-1,kdim,ichan)
        vol=vol*dx*nintcurr
-       x(kdim)=xgrid(icell(kdim)-1,kdim,ichan)+rand(kdim)*dx
+       x(kdim)=xgrid(icell(kdim)-1,kdim,ichan)+u*dx
        if(imode.eq.0.and..not.born_spread_calibrating) &
             nhits(icell(kdim),kdim,ichan)= &
             nhits(icell(kdim),kdim,ichan)+1
@@ -2243,6 +2321,36 @@ contains
        endif
     enddo
   end subroutine get_random_x
+
+  function deltar_lattice_rule(folds) result(rule)
+    implicit none
+    integer, intent(in) :: folds(3)
+    integer :: rule
+    do rule=1,size(deltar_lattice_folds,2)
+       if (all(folds==deltar_lattice_folds(:,rule))) return
+    enddo
+    rule=0
+  end function deltar_lattice_rule
+
+  logical function deltar_lattice_on()
+! The lattice replaces the Cartesian folds of the radiation variables in
+! MINT steps 1 and 2 of deltar_mode=3.
+    implicit none
+    integer :: deltar_mode
+    logical :: deltar_lattice
+    common /c_deltar_mode/ deltar_mode
+    common /c_deltar_lattice/ deltar_lattice
+    deltar_lattice_on=deltar_mode==3.and.deltar_lattice.and.imode>=1.and..not.fixed_order
+    if (.not.deltar_lattice_on) return
+    if (ndim<3) error stop 'deltar_lattice needs the three radiation variables'
+    if (MCSFoldCopies/=1.or.nint_used/=deltar_lattice_cells.or.even_rn.or. &
+         deltar_lattice_rule(ifold(ndim-2:ndim))==0.or.any(ifold(1:ndim-3)/=1)) then
+       write(*,*) 'ERROR: deltar_lattice needs folds 4 4 2, 4 4 4, 8 4 4 or 8 8 4, MCSFoldCopies=1 and', &
+            deltar_lattice_cells,' grid intervals; found folds',ifold(ndim-2:ndim), &
+            ' MCSFoldCopies',MCSFoldCopies,' intervals',nint_used
+       error stop 'deltar_lattice: unsupported folds, MCSFoldCopies or grid'
+    endif
+  end function deltar_lattice_on
   
 
   subroutine start_iteration
@@ -2388,6 +2496,12 @@ contains
   end subroutine write_channel_info
   
 
+  function s_copy_marker() result(values)
+    integer :: values(4)
+    ! In steps 1 and 2 ifold holds the energy folds times the copies.
+    values=[MCSFoldCopies,ifold(ndim-2)/MCSFoldCopies,ifold(ndim-1),ifold(ndim)]
+  end function s_copy_marker
+
   subroutine setup_imode_1
     implicit none
     even_rn=.false.
@@ -2490,6 +2604,15 @@ contains
 ! Write the MINT integration grids to file
     implicit none
     integer :: i,j,k,kchan
+    integer :: deltar3_marker(deltar3_marker_len)
+    logical :: deltar3_active
+    logical :: fxfx_delta
+    integer :: fxfx_marker(5)
+    common /c_fxfx_delta/ fxfx_delta
+    common /c_fxfx_delta_marker/ fxfx_marker
+    ! Stop on settings that row IDE 18 cannot hold before the existing
+    ! file is overwritten.
+    if (imode.ge.1.and..not.fixed_order) call require_valid_deltar3_settings
     open (unit=12,file='mint_grids',status='unknown')
     do kchan=1,nchans
        do j=0,nintervals
@@ -2522,6 +2645,26 @@ contains
        endif
        write (12,*) 'AVE',virtual_fraction(kchan),average_virtual(0,kchan)
     enddo
+    ! Settings that the event generation must share with the integration.
+    ! Without these options there are no such rows.
+    if (imode.ge.1.and..not.fixed_order) then
+       if (MCVirtualInS) write(12,'(a)') 'IDE 15'
+       if (MCSumVirtualHelicities) write(12,'(a)') 'IDE 14'
+       if (MCGroupHistoryRows) write(12,'(a)') 'IDE 13'
+       if (MCSumHistoryFlows) write(12,'(a)') 'IDE 12'
+       if (MCHistoryScaleFolds>1) write(12,'(a,i0)') 'IDE 11 ',MCHistoryScaleFolds
+       if (MCSFoldCopies>1) write(12,'(a,4(1x,i0))') 'IDE 17',s_copy_marker()
+       call deltar3_grid_marker(deltar3_active,deltar3_marker)
+       if (deltar3_active) write(12,'(a,*(1x,i0))') 'IDE 18',deltar3_marker
+       if (deltar3_active.and.hard_marker(1)/=0) then
+          write(12,'(a,*(1x,i0))') 'IDE 22',hard_marker
+          write(12,'(a,*(1x,i0))') 'IDE 23',hard_counts
+       endif
+       if (deltar3_active.and.outer_marker(1)/=0) write(12,'(a,*(1x,i0))') 'IDE 20',outer_marker
+    endif
+    ! The two rows of the merging are written after step 0 as well.
+    if (fxfx_delta.and..not.fixed_order) write(12,'(a,5(1x,i0))') 'IDE 19',fxfx_marker
+    if (native_fxfx_marker(1)/=0) write(12,'(a,4(1x,i0))') 'IDE 21',native_fxfx_marker
     if (use_poly_virtual) call save_polyfit(12)
     if (VirtTrickSurrogate.ge.1) call vs_write_grids(12,nchans)
     close (12)
@@ -2530,16 +2673,49 @@ contains
   subroutine read_grids_from_file
 ! Read the MINT integration grids from file
     implicit none
-    integer :: i,j,k,kchan,idum,ios
+    integer :: i,j,k,kchan,idum,ios,saved_scale_folds
     integer,dimension(maxchannels) :: points
     integer(kind=8) :: saved_calls
     double precision :: saved_moment
     character(len=3) :: dummy
     character(len=4096) :: marker
-    logical :: saved_surrogate
+    logical :: saved_surrogate,saved_virtual_in_s,saved_hel_sum,saved_group_rows,saved_flow_sum
+    logical :: saved_deltar3
+    logical :: fxfx_delta,saved_fxfx_delta
+    integer :: fxfx_marker(5),saved_fxfx_marker(5)
+    common /c_fxfx_delta/ fxfx_delta
+    common /c_fxfx_delta_marker/ fxfx_marker
+    integer :: saved_deltar3_marker(deltar3_marker_len)
+    integer :: saved_outer(size(outer_marker))
+    integer :: saved_hard(size(hard_marker))
+    integer(8) :: saved_counts(3)
+    logical :: has_hard,has_counts
+    integer :: saved_native_fxfx(size(native_fxfx_marker))
+    logical :: has_native_fxfx
+    logical :: has_outer
+    integer :: saved_copies(4)
+    logical :: copy_marker
+    character(len=1) :: extra_field
     character(len=512) :: channel_info
     open (unit=12, file='mint_grids',status='old')
     saved_surrogate=.false.
+    saved_virtual_in_s=.false.
+    saved_hel_sum=.false.
+    saved_group_rows=.false.
+    saved_flow_sum=.false.
+    saved_scale_folds=1
+    saved_deltar3=.false.
+    saved_fxfx_delta=.false.
+    saved_deltar3_marker=0
+    saved_outer=0
+    saved_hard=0
+    has_hard=.false.
+    has_counts=.false.
+    saved_native_fxfx=0
+    has_native_fxfx=.false.
+    has_outer=.false.
+    copy_marker=.false.
+    saved_copies=0
     call vs_reset
     do
        read(12,'(a)',iostat=ios) marker
@@ -2549,8 +2725,119 @@ contains
           stop 1
        endif
        marker=adjustl(marker)
+       if (marker.eq.'IDE 15') saved_virtual_in_s=.true.
+       if (marker.eq.'IDE 14') saved_hel_sum=.true.
+       if (marker.eq.'IDE 13') saved_group_rows=.true.
+       if (marker.eq.'IDE 12') saved_flow_sum=.true.
+       if (marker(1:7).eq.'IDE 11 ') read(marker(8:),*) saved_scale_folds
+       if (marker(1:7)=='IDE 17 ') then
+          if (copy_marker) error stop 'Duplicate MCSFoldCopies marker in mint_grids'
+          copy_marker=.true.
+          if (verify(marker(8:),' 0123456789'//achar(9))/=0) error stop 'Malformed MCSFoldCopies (IDE 17) in mint_grids'
+          read(marker(8:),*,iostat=ios) saved_copies
+          if (ios/=0) error stop 'Malformed MCSFoldCopies (IDE 17) in mint_grids'
+          read(marker(8:),*,iostat=ios) saved_copies,extra_field
+          if (ios>=0) error stop 'Malformed MCSFoldCopies (IDE 17) in mint_grids'
+       endif
+       ! Validated at every imode; only generation compares it below.
+       if (marker(1:7)=='IDE 18 ') &
+            call read_deltar3_grid_marker(marker(8:),saved_deltar3,saved_deltar3_marker)
+       if (marker(:6)=='IDE 22') then
+          if (has_hard) error stop 'Duplicate marker of the history sum (IDE 22) in mint_grids'
+          has_hard=.true.
+          if (marker(7:7)/=' '.or.verify(marker(8:),' 0123456789+-'//achar(9))/=0) &
+               error stop 'Malformed marker of the history sum (IDE 22) in mint_grids'
+          read(marker(8:),*,iostat=ios) saved_hard
+          if (ios/=0.or.saved_hard(1)/=1.or.saved_hard(2)/=1.or.any(saved_hard(3:4)<0).or.any(saved_hard(3:4)>2)) &
+               error stop 'Invalid marker of the history sum (IDE 22) in mint_grids'
+          read(marker(8:),*,iostat=ios) saved_hard,extra_field
+          if (ios>=0) error stop 'Extra fields in the marker of the history sum (IDE 22) in mint_grids'
+       endif
+       if (marker(:6)=='IDE 23') then
+          if (has_counts) error stop 'Duplicate counts of the history sum (IDE 23) in mint_grids'
+          has_counts=.true.
+          if (marker(7:7)/=' '.or.verify(marker(8:),' 0123456789'//achar(9))/=0) &
+               error stop 'Malformed counts of the history sum (IDE 23) in mint_grids'
+          read(marker(8:),*,iostat=ios) saved_counts
+          if (ios/=0) error stop 'Invalid counts of the history sum (IDE 23) in mint_grids'
+          read(marker(8:),*,iostat=ios) saved_counts,extra_field
+          if (ios>=0) error stop 'Extra fields in the counts of the history sum (IDE 23) in mint_grids'
+          if (any(saved_counts(2:3)>0)) write(*,*) 'WARNING: MCExplicitKLSum met invalid histories or', &
+               ' terms without a proposal (points, invalid, without):',saved_counts
+       endif
+       if (marker(:6)=='IDE 20') then
+          if (has_outer) error stop 'Duplicate marker of the record jet cut (IDE 20) in mint_grids'
+          has_outer=.true.
+          if (marker(7:7)/=' '.or.verify(marker(8:),' 0123456789+-'//achar(9))/=0) &
+               error stop 'Malformed marker of the record jet cut (IDE 20) in mint_grids'
+          read(marker(8:),*,iostat=ios) saved_outer
+          ! Word 1: 1 cuts on the real record only (samples 1 to 3), 2 on
+          ! the real and the Born record (samples 4 and 5), 3 the same
+          ! for merged samples.
+          if (ios/=0.or..not.((saved_outer(1)==1.and.saved_outer(2)>=1.and.saved_outer(2)<=3).or. &
+               (any(saved_outer(1)==[2,3]).and.any(saved_outer(2)==[4,5])))) &
+               error stop 'Invalid marker of the record jet cut (IDE 20) in mint_grids'
+          read(marker(8:),*,iostat=ios) saved_outer,extra_field
+          if (ios>=0) error stop 'Extra fields in the marker of the record jet cut (IDE 20) in mint_grids'
+       endif
+       if (marker(:6)=='IDE 19') then
+          if (saved_fxfx_delta) error stop 'Duplicate fxfx_delta marker in mint_grids'
+          saved_fxfx_delta=.true.
+          if (marker(7:7)/=' '.or.verify(marker(8:),' 0123456789+-'//achar(9))/=0) &
+               error stop 'Malformed fxfx_delta marker in mint_grids'
+          read(marker(8:),*,iostat=ios) saved_fxfx_marker
+          if (ios/=0) error stop 'Invalid fxfx_delta marker in mint_grids'
+          read(marker(8:),*,iostat=ios) saved_fxfx_marker,extra_field
+          if (ios>=0) error stop 'Extra fields in fxfx_delta marker in mint_grids'
+       endif
+       if (marker(:6)=='IDE 21') then
+          if (has_native_fxfx) error stop 'Duplicate FxFx marker (IDE 21) in mint_grids'
+          has_native_fxfx=.true.
+          if (marker(7:7)/=' '.or.verify(marker(8:),' 0123456789+-'//achar(9))/=0) &
+               error stop 'Malformed FxFx marker (IDE 21) in mint_grids'
+          read(marker(8:),*,iostat=ios) saved_native_fxfx
+          if (ios/=0) error stop 'Invalid FxFx marker (IDE 21) in mint_grids'
+          read(marker(8:),*,iostat=ios) saved_native_fxfx,extra_field
+          if (ios>=0) error stop 'Extra fields in the FxFx marker (IDE 21) in mint_grids'
+       endif
        if (marker(1:3).eq.'VSU') saved_surrogate=.true.
     enddo
+    if ((has_native_fxfx.neqv.(native_fxfx_marker(1)/=0)).or.any(saved_native_fxfx/=native_fxfx_marker)) &
+         error stop 'FxFx settings (IDE 21) differ from mint_grids, rerun integration'
+    if (saved_fxfx_delta.neqv.(fxfx_delta.and..not.fixed_order)) &
+         error stop 'fxfx_delta (IDE 19) differs from mint_grids, rerun integration'
+    if (saved_fxfx_delta) then
+       if (any(saved_fxfx_marker/=fxfx_marker)) &
+            error stop 'fxfx_delta: core process, mode, multiplicity or jet cut changed since integration'
+    endif
+    if (imode.eq.2.and..not.fixed_order.and.(saved_virtual_in_s.neqv.MCVirtualInS)) &
+         error stop 'MCVirtualInS differs from mint_grids, rerun integration'
+    if (imode.eq.2.and..not.fixed_order.and.(saved_hel_sum.neqv.MCSumVirtualHelicities)) &
+         error stop 'MCSumVirtualHelicities differs from mint_grids, rerun integration'
+    if (imode.eq.2.and..not.fixed_order.and.(saved_group_rows.neqv.MCGroupHistoryRows)) &
+         error stop 'MCGroupHistoryRows differs from mint_grids, rerun integration'
+    if (imode.eq.2.and..not.fixed_order.and.(saved_flow_sum.neqv.MCSumHistoryFlows)) &
+         error stop 'MCSumHistoryFlows differs from mint_grids, rerun integration'
+    if (imode==2.and..not.fixed_order.and.saved_scale_folds/=MCHistoryScaleFolds) &
+         error stop 'MCHistoryScaleFolds differs from mint_grids, rerun integration'
+    if ((has_hard.neqv.has_counts).or.(has_hard.neqv.(saved_deltar3.and.saved_deltar3_marker(1)==deltar3_schema_hard))) &
+         error stop 'Inconsistent markers of the history sum (IDE 18, 22 and 23) in mint_grids'
+    if (imode==2.and.any(saved_hard/=hard_marker)) &
+         error stop 'MCExplicitKLSum or hard_law settings differ from mint_grids, rerun integration'
+    if (imode==2.and..not.fixed_order) &
+         call check_deltar3_grid_marker(saved_deltar3,saved_deltar3_marker)
+    if (has_outer.and.((saved_outer(1)==3).neqv.saved_fxfx_delta)) &
+         error stop 'Inconsistent markers of the record jet cut and FxFx (IDE 19 and 20) in mint_grids'
+    if (imode==2.and.any(saved_outer/=outer_marker)) &
+         error stop 'deltar_outer_ptj or deltar_outer_sample differs from mint_grids, rerun integration'
+    if (imode==2.and..not.fixed_order) then
+       if (copy_marker.neqv.(MCSFoldCopies>1)) &
+            error stop 'MCSFoldCopies differs from mint_grids, rerun integration'
+       if (copy_marker) then
+          if (any(saved_copies/=s_copy_marker())) &
+               error stop 'MCSFoldCopies or folding differs from mint_grids, rerun integration'
+       endif
+    endif
     rewind(12)
     ans(1,0)=0d0
     unc(1,0)=0d0
@@ -2591,6 +2878,18 @@ contains
        unc(1,0)=unc(1,0)+unc(1,kchan)**2
     enddo
     unc(1,0)=sqrt(unc(1,0))
+    if (saved_virtual_in_s) read(12,*) dummy,idum
+    if (saved_hel_sum) read(12,*) dummy,idum
+    if (saved_group_rows) read(12,*) dummy,idum
+    if (saved_flow_sum) read(12,*) dummy,idum
+    if (saved_scale_folds>1) read(12,*) dummy,idum,idum
+    if (copy_marker) read(12,*) dummy
+    if (saved_deltar3) read(12,*) dummy
+    if (has_hard) read(12,*) dummy
+    if (has_counts) read(12,*) dummy
+    if (has_outer) read(12,*) dummy
+    if (saved_fxfx_delta) read(12,*) dummy
+    if (has_native_fxfx) read(12,*) dummy
     ! polyfit stuff:
     if (use_poly_virtual) then
        do kchan=1,nchans
@@ -2615,6 +2914,282 @@ contains
        stop 0
     endif
   end subroutine read_grids_from_file
+
+  subroutine deltar3_grid_marker(active,values)
+! deltar_mode=3 settings in the layout of row IDE 18 (see
+! deltar3_marker_len). run.inc is fixed form, so its commons are declared
+! here and must match it.
+    use iso_fortran_env, only: int32
+    implicit none
+    logical, intent(out) :: active
+    integer, intent(out) :: values(deltar3_marker_len)
+    integer :: deltar_mode,deltar_kernel,deltar_screen,deltar_ordering
+    double precision :: deltar_qcut,deltar_ratio,deltar_density,deltar_pt0
+    double precision :: deltar_shared,deltar_fsr_ptmin
+    logical :: deltar_running,deltar_sudakov_remnant,deltar_run_hard
+    logical :: deltar_project,deltar_dipoles,deltar_pdf,deltar_ordered,deltar_isr_cover
+    logical :: deltar_isr_restore,deltar_hf_guard,deltar_born_scales
+    integer :: deltar_evolution,deltar_shower_pdf,deltar_isr_shape,deltar_isr_control
+    logical :: deltar_lattice,deltar_label_average
+    integer(int32) :: words(2)
+    common /c_deltar_mode/ deltar_mode
+    common /c_deltar_qcut/ deltar_qcut
+    common /c_deltar_ratio/ deltar_ratio
+    common /c_deltar_density/ deltar_density
+    common /c_deltar_running/ deltar_running
+    common /c_deltar_kernel/ deltar_kernel
+    common /c_deltar_sudakov_remnant/ deltar_sudakov_remnant
+    common /c_deltar_run_hard/ deltar_run_hard
+    common /c_deltar_screen/ deltar_screen
+    common /c_deltar_pt0/ deltar_pt0
+    common /c_deltar_project/ deltar_project
+    common /c_deltar_dipoles/ deltar_dipoles
+    common /c_deltar_pdf/ deltar_pdf
+    common /c_deltar_ordering/ deltar_ordering
+    common /c_deltar_shared/ deltar_shared
+    common /c_deltar_ordered/ deltar_ordered
+    common /c_deltar_fsr_ptmin/ deltar_fsr_ptmin
+    common /c_deltar_isr_cover/ deltar_isr_cover
+    common /c_deltar_isr_restore/ deltar_isr_restore
+    common /c_deltar_hf_guard/ deltar_hf_guard
+    common /c_deltar_born_scales/ deltar_born_scales
+    common /c_deltar_evolution/ deltar_evolution
+    common /c_deltar_shower_pdf/ deltar_shower_pdf
+    common /c_deltar_isr_shape/ deltar_isr_shape
+    common /c_deltar_lattice/ deltar_lattice
+    common /c_deltar_label_average/ deltar_label_average
+    common /c_deltar_isr_control/ deltar_isr_control
+    active=deltar_mode==3
+    values(1)=merge(deltar3_schema_hard,deltar3_schema_version,hard_marker(1)/=0)
+    ! One encoding for zero: a signed zero would otherwise compare unequal.
+    values(2:3)=transfer(merge(0d0,deltar_qcut,deltar_qcut==0d0),words)
+    values(4:5)=transfer(merge(0d0,deltar_ratio,deltar_ratio==0d0),words)
+    values(6:7)=transfer(merge(0d0,deltar_density,deltar_density==0d0),words)
+    values(8)=merge(1,0,deltar_running)
+    values(9)=merge(1,0,MCVirtualInS)
+    values(10)=merge(1,0,FKSExplicitSum)
+    values(11)=merge(1,0,MCExplicitKLSum)
+    values(12)=MCSFoldCopies
+    ! ifold holds the expanded energy fold count during steps 1 and 2.
+    values(13)=ifold(ndim-2)/max(1,MCSFoldCopies)
+    values(14)=ifold(ndim-1)
+    values(15)=ifold(ndim)
+    values(16)=deltar_kernel
+    values(17)=merge(1,0,deltar_sudakov_remnant)
+    values(18)=merge(1,0,deltar_run_hard)
+    values(19)=deltar_screen
+    values(20:21)=transfer(merge(0d0,deltar_pt0,deltar_pt0==0d0),words)
+    values(22)=merge(1,0,deltar_project)
+    values(23)=merge(1,0,deltar_dipoles)
+    values(24)=merge(1,0,deltar_pdf)
+    values(25)=deltar_ordering
+    values(26:27)=transfer(merge(0d0,deltar_shared,deltar_shared==0d0),words)
+    values(28)=merge(1,0,deltar_ordered)
+    values(29:30)=transfer(merge(0d0,deltar_fsr_ptmin,deltar_fsr_ptmin==0d0),words)
+    values(31)=merge(1,0,deltar_isr_cover)
+    values(32)=merge(1,0,deltar_isr_restore)
+    values(33)=merge(1,0,deltar_hf_guard)
+    values(34)=merge(1,0,deltar_born_scales)
+    values(35)=deltar_evolution+4*deltar_shower_pdf
+    values(36)=deltar_isr_shape
+    values(37)=merge(1,0,deltar_lattice)
+    values(38)=merge(1,0,deltar_label_average)
+    values(39)=deltar_isr_control
+  end subroutine deltar3_grid_marker
+
+  function deltar3_marker_problem(values) result(problem)
+! Empty if values is a valid row IDE 18, otherwise the first violation.
+! Works on the integer words, so that a NaN cannot raise an exception.
+    use iso_fortran_env, only: int32
+    implicit none
+    integer, intent(in) :: values(deltar3_marker_len)
+    character(len=96) :: problem
+    character(len=16), parameter :: names(6)=[character(len=16) :: &
+         'deltar_qcut','deltar_ratio','deltar_density','deltar_pt0', &
+         'deltar_shared','deltar_fsr_ptmin']
+    ! Low word of each double; the high word follows it.
+    integer, parameter :: at(6)=[2,4,6,20,26,29]
+    double precision :: x(6)
+    integer :: k
+    problem=''
+    if (values(1)/=deltar3_schema_version.and.values(1)/=deltar3_schema_hard) then
+       problem='unknown layout'
+       return
+    endif
+    do k=1,6
+       ! High word: sign bit, 11 exponent bits (all set for Inf and NaN).
+       if (values(at(k)+1)<0) then
+          problem=trim(names(k))//' is negative or a negative zero'
+          return
+       endif
+       if (iand(ishft(values(at(k)+1),-20),2047)==2047) then
+          problem=trim(names(k))//' is not finite'
+          return
+       endif
+       x(k)=transfer(int(values(at(k):at(k)+1),int32),x(k))
+    enddo
+    ! The ranges deltar_local.f accepts for deltar_mode=3.
+    if (x(1)<=0d0) then
+       problem='deltar_qcut is not positive'
+    elseif (x(2)<1d0) then
+       problem='deltar_ratio is below 1'
+    elseif (x(3)<1d0) then
+       problem='deltar_density is below 1'
+    elseif (any(values(8:11)<0).or.any(values(8:11)>1).or. &
+         any(values(17:18)<0).or.any(values(17:18)>1).or. &
+         any(values(22:24)<0).or.any(values(22:24)>1).or. &
+         values(28)<0.or.values(28)>1.or.any(values(31:34)<0).or.any(values(31:34)>1).or. &
+         any(values(37:38)<0).or.any(values(37:38)>1)) then
+       problem='a logical field is not 0 or 1'
+    elseif (values(16)<0.or.values(16)>2) then
+       problem='deltar_kernel is not 0, 1 or 2'
+    elseif (values(19)<0.or.values(19)>2) then
+       problem='deltar_screen is not 0, 1 or 2'
+    elseif (values(25)<0.or.values(25)>2) then
+       problem='deltar_ordering is not 0, 1 or 2'
+    elseif (values(28)==1.and.values(17)/=1) then
+       problem='deltar_ordered requires deltar_sudakov_remnant'
+    elseif (x(6)>0d0.and.values(25)==0) then
+       problem='deltar_fsr_ptmin > 0 requires deltar_ordering=1 or 2'
+    elseif (values(32)==1.and.(x(4)<=0d0.or.values(22)==1.or.values(17)==0)) then
+       problem='invalid deltar_isr_restore combination'
+    elseif (values(35)<0.or.values(35)>11) then
+       problem='deltar_evolution is not 0, 1, 2 or 3, or deltar_shower_pdf not 0, 1 or 2'
+    elseif (values(35)>3.and.(.not.btest(values(35),1).or.values(18)==1.or.values(11)==1)) then
+       problem='deltar_shower_pdf requires deltar_evolution 2 or 3, no run_hard and no history sum'
+    elseif (values(35)>0.and.(values(8)==0.or.values(25)==0)) then
+       problem='deltar_evolution requires deltar_running and deltar_ordering 1 or 2'
+    elseif (btest(values(35),1).and.values(24)==0) then
+       problem='deltar_evolution 2 or 3 requires deltar_pdf'
+    elseif (values(36)<0.or.values(36)>2) then
+       problem='deltar_isr_shape is not 0, 1 or 2'
+    elseif (values(36)/=0.and.values(32)/=1) then
+       problem='deltar_isr_shape requires deltar_isr_restore'
+    elseif (values(9)/=1) then
+       problem='deltar_mode=3 requires MCVirtualInS=.true.'
+    elseif (values(10)/=1) then
+       problem='deltar_mode=3 requires FKSExplicitSum=.true.'
+    elseif (values(12)/=1) then
+       problem='deltar_mode=3 requires MCSFoldCopies=1'
+    elseif (any(values(13:15)<1)) then
+       problem='a fold count is below 1'
+    elseif (values(37)==1.and.deltar_lattice_rule(values(13:15))==0) then
+       problem='deltar_lattice requires folding 4 4 2, 4 4 4, 8 4 4 or 8 8 4'
+    elseif (values(38)==1.and.(values(19)/=1.or.values(17)/=1.or.values(28)/=0)) then
+       problem='deltar_label_average requires screen=1, sudakov_remnant, not ordered'
+    elseif (values(39)<0.or.values(39)>3) then
+       problem='deltar_isr_control is not 0, 1, 2 or 3'
+    elseif (values(39)/=0.and.(values(16)/=2.or.x(5)/=0d0.or.values(31)/=1.or. &
+         values(36)/=2)) then
+       problem='deltar_isr_control requires kernel=2, shared=0, isr_cover, isr_shape=2'
+    endif
+  end function deltar3_marker_problem
+
+  subroutine require_valid_deltar3_settings
+! Stop if the deltar_mode=3 settings are not a valid row IDE 18. Called
+! before the integration and before mint_grids is opened for writing.
+    implicit none
+    integer :: values(deltar3_marker_len)
+    logical :: active
+    character(len=96) :: problem
+    call deltar3_grid_marker(active,values)
+    if (.not.active) return
+    problem=deltar3_marker_problem(values)
+    if (problem=='') return
+    write(*,*) 'ERROR: invalid deltar_mode=3 settings: ',trim(problem)
+    call print_deltar3_marker('current   ',values)
+    error stop 'Invalid deltar_mode=3 settings'
+  end subroutine require_valid_deltar3_settings
+
+  subroutine read_deltar3_grid_marker(text,seen,values)
+! Read row IDE 18 (text after 'IDE 18 '). Stops on a second row, on
+! anything but deltar3_marker_len integers and on invalid values.
+    implicit none
+    character(len=*), intent(in) :: text
+    logical, intent(inout) :: seen
+    integer, intent(out) :: values(deltar3_marker_len)
+    integer :: ios,version
+    character(len=1) :: extra_field
+    character(len=96) :: problem
+    values=0
+    if (seen) error stop 'mint_grids has more than one deltar_mode=3 row (IDE 18)'
+    ! Reject list-directed separators, null fields, repeat counts and '/'.
+    if (verify(text,' 0123456789+-'//achar(9))/=0) &
+         error stop 'Malformed deltar_mode=3 row (IDE 18) in mint_grids, rerun integration'
+    read(text,*,iostat=ios) version
+    if (ios/=0) error stop 'Malformed deltar_mode=3 row (IDE 18) in mint_grids, rerun integration'
+    if (version/=deltar3_schema_version.and.version/=deltar3_schema_hard) then
+       write(*,*) 'ERROR: row IDE 18 of mint_grids has the layout ',version, &
+            ', this version of the code reads ',deltar3_schema_version,' and ',deltar3_schema_hard
+       error stop 'mint_grids was written by another version of the code, rerun integration'
+    endif
+    read(text,*,iostat=ios) values
+    if (ios/=0) error stop 'Malformed deltar_mode=3 row (IDE 18) in mint_grids, rerun integration'
+    read(text,*,iostat=ios) values,extra_field
+    if (ios>=0) error stop 'Malformed deltar_mode=3 row (IDE 18) in mint_grids, rerun integration'
+    problem=deltar3_marker_problem(values)
+    if (problem/='') then
+       write(*,*) 'ERROR: row IDE 18 of mint_grids: ',trim(problem)
+       error stop 'Invalid deltar_mode=3 row (IDE 18) in mint_grids, rerun integration'
+    endif
+    seen=.true.
+  end subroutine read_deltar3_grid_marker
+
+  subroutine check_deltar3_grid_marker(saved,saved_values)
+! The generation (imode=2) must use the deltar_mode=3 settings of the
+! integration.
+    implicit none
+    logical, intent(in) :: saved
+    integer, intent(in) :: saved_values(deltar3_marker_len)
+    integer :: values(deltar3_marker_len)
+    logical :: active
+    call deltar3_grid_marker(active,values)
+    if (active.and..not.saved) then
+       write(*,*) 'ERROR: mint_grids was integrated without deltar_mode=3 (no row IDE 18).'
+       call print_deltar3_marker('current   ',values)
+       error stop 'deltar_mode=3 row (IDE 18) missing from mint_grids, rerun integration'
+    endif
+    if (saved.and..not.active) then
+       write(*,*) 'ERROR: mint_grids was integrated with deltar_mode=3, but the'
+       write(*,*) 'current deltar_mode is not 3.'
+       call print_deltar3_marker('mint_grids',saved_values)
+       error stop 'mint_grids of deltar_mode=3 (IDE 18) used without it, rerun integration'
+    endif
+    if (saved.and.any(values/=saved_values)) then
+       write(*,*) 'ERROR: deltar_mode=3 settings differ from those used for mint_grids.'
+       call print_deltar3_marker('mint_grids',saved_values)
+       call print_deltar3_marker('current   ',values)
+       error stop 'deltar_mode=3 settings differ from mint_grids, rerun integration'
+    endif
+  end subroutine check_deltar3_grid_marker
+
+  subroutine print_deltar3_marker(label,values)
+    use iso_fortran_env, only: int32
+    implicit none
+    character(len=*), intent(in) :: label
+    integer, intent(in) :: values(deltar3_marker_len)
+    double precision :: x
+    write(*,'(1x,a,a,a,i0)',advance='no') label,':',' layout=',values(1)
+    write(*,'(a,es24.16)',advance='no') ' qcut=',transfer(int(values(2:3),int32),x)
+    write(*,'(a,es24.16)',advance='no') ' ratio=',transfer(int(values(4:5),int32),x)
+    write(*,'(a,es24.16)') ' density=',transfer(int(values(6:7),int32),x)
+    write(*,'(1x,a,i0,a,i0,a,i0,a,i0,a,i0,a,3(1x,i0))') '  running=',values(8), &
+         ' MCVirtualInS=',values(9),' FKSExplicitSum=',values(10), &
+         ' MCExplicitKLSum=',values(11),' MCSFoldCopies=',values(12), &
+         ' folds(xi,y,phi)=',values(13:15)
+    write(*,'(1x,a,i0,a,i0,a,i0,a,i0)',advance='no') '  kernel=',values(16), &
+         ' sudakov_remnant=',values(17),' run_hard=',values(18),' screen=',values(19)
+    write(*,'(a,es24.16)') ' pt0=',transfer(int(values(20:21),int32),x)
+    write(*,'(1x,a,i0,a,i0,a,i0,a,i0)') '  project=',values(22), &
+         ' dipoles=',values(23),' pdf=',values(24),' ordering=',values(25)
+    write(*,'(a,es24.16)',advance='no') '   shared=',transfer(int(values(26:27),int32),x)
+    write(*,'(a,i0)',advance='no') ' ordered=',values(28)
+    write(*,'(a,es24.16)') ' fsr_ptmin=',transfer(int(values(29:30),int32),x)
+    write(*,'(10(a,i0))') ' isr_cover=',values(31),' isr_restore=',values(32), &
+         ' hf_guard=',values(33),' born_scales=',values(34),' evolution=',mod(values(35),4), &
+         ' shower_pdf=',values(35)/4,' isr_shape=',values(36),' lattice=',values(37), &
+         ' label_average=',values(38),' isr_control=',values(39)
+  end subroutine print_deltar3_marker
 
   subroutine double_grid(kdim,kchan)
     implicit none
@@ -3364,7 +3939,11 @@ contains
     integer, dimension(ndimmax) :: kfold
     call get_channel
     call get_random_x(x,vol,kfold)
-    upper_bound=ymax_virt(ichan)
+    ! A constant factor on the bound of the separate virtual events. The
+    ! channels, grids, rates and event weights do not change.
+    if (ymax_virt(ichan)>huge(upper_bound)/MCVirtualEnvelopeFactor) &
+         error stop 'MCVirtualEnvelopeFactor overflows the event bound'
+    upper_bound=ymax_virt(ichan)*MCVirtualEnvelopeFactor
   end subroutine get_random_cell_flat
 
   subroutine get_weighted_cell(x,vol)
@@ -3391,6 +3970,13 @@ contains
     do kdim=1,ndim
        upper_bound=upper_bound*ymax(ncell(kdim),kdim,ichan)
     enddo
+    ! A constant factor on the bound of all other events, applied after
+    ! the choice of the cell. Separate virtuals use get_random_cell_flat.
+    if (MCOrdinaryEnvelopeFactor>1d0) then
+       if (upper_bound>huge(upper_bound)/MCOrdinaryEnvelopeFactor) &
+            error stop 'MCOrdinaryEnvelopeFactor overflows the event bound'
+       upper_bound=upper_bound*MCOrdinaryEnvelopeFactor
+    endif
   end subroutine get_weighted_cell
   
 

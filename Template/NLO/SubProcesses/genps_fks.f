@@ -19,6 +19,7 @@ c Sampling and radiation kernels live in their own lower-level modules.
       include 'genps.inc'
       include 'nexternal.inc'
       private
+      public plain_born_measure
       public fks_born_point,fks_phase_space_configuration,
      $     fks_phase_space_point,capture_fks_phase_space,
      $     restore_fks_phase_space,initialize_fks_phase_space,
@@ -1250,6 +1251,16 @@ c its soft copy branch independent of the undefined radiation axis.
       enddo
       end subroutine boost_born_momenta_noevpr
 
+
+! Born sampling measure without any of the FKS radiation Jacobian.
+      double precision function plain_born_measure(born)
+      type(fks_born_point),intent(in) :: born
+      double precision pw
+      pw=born%xpswgt
+      plain_born_measure=born%xjac
+      call compute_flux(born%shat,born%sqrtshat,born%mass(1),
+     $     born%mass(2),pw,plain_born_measure)
+      end function
 
       subroutine compute_flux(shat,sqrtshat,m1,m2,xpswgt,xjac)
       implicit none

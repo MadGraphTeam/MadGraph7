@@ -6340,13 +6340,113 @@ template_on = \
  %(mue_over_ref)s   =  mue_over_ref  ! ratio to mur if dynamical scale
 """
 running_block_nlo = RunBlock('RUNNING', template_on=template_on, template_off="")
+
+# MC@NLO-rho --------------------------------------------------------------------------------------
+template_on = \
+"""# Settings of deltar_mode = 3. The defaults are not the recommended values,
+# see nlo_delta_options.rst
+ %(deltar_qcut)s = deltar_qcut ! resolution q0 in GeV (>0). Emissions below it are
+                    ! projected onto the Born process
+ %(deltar_kernel)s = deltar_kernel ! first-emission term: 2 the positive part M of the
+                    ! MC@NLO subtraction, 1 the smaller of M and r*R with the
+                    ! real emission R, 0 between R (soft) and M within a
+                    ! factor r of R (hard)
+ %(deltar_ratio)s = deltar_ratio ! the factor r (>=1). The events with a first emission take
+                    ! at most r*M of the real emission
+ %(deltar_density)s = deltar_density ! factor (>=1) on the density of the proposed emissions
+ %(deltar_screen)s = deltar_screen ! bound of the rate at a proposed emission: 1 the density
+                    ! of the proposal, 2 twice this density (weights of both
+                    ! signs), 0 none
+ %(deltar_running)s = deltar_running ! rate of the first emission with the coupling at its scale
+ %(deltar_pdf)s = deltar_pdf ! with deltar_running: also with the ratio of parton
+                    ! densities at its scale
+ %(deltar_evolution)s = deltar_evolution ! inputs of this rate taken from Pythia8: 0 none, 1 the
+                    ! coupling, 2 the parton densities of the evolution, 3
+                    ! both. 1 to 3 need deltar_ordering 1 or 2, and in
+                    ! pythia8_path the version of nlo_delta_options.rst
+ %(deltar_shower_pdf)s = deltar_shower_pdf ! ratio of the parton densities in this rate: 0 that of the
+                    ! hard process, evolved to the scale of the emission, 1
+                    ! that of the shower for the emitting parton, 2 in
+                    ! addition no ratio for the other parton, as in the
+                    ! shower. 1 and 2 need deltar_evolution 2 or 3,
+                    ! deltar_run_hard False and no merging
+ %(deltar_born_scales)s = deltar_born_scales ! True: Born scales for the coupling powers of the Born
+                    ! process and for the other parton density in this rate
+ %(deltar_run_hard)s = deltar_run_hard ! True: coupling and densities at the emission scale also
+                    ! in the finite difference of real emission and
+                    ! first-emission term
+ %(deltar_ordering)s = deltar_ordering ! ordering variable: 0 transverse momentum to the beam and
+                    ! Durham distance, 1 evolution variable of Pythia8, 2 the
+                    ! same, with the shower start of the hard remainder also
+                    ! bounded by the transverse momentum of the emission
+ %(deltar_dipoles)s = deltar_dipoles ! True: keep dipole starting scales below the scale of the
+                    ! first emission. False: one starting scale
+ %(deltar_pt0)s = deltar_pt0 ! regulator pt0 in GeV of the first emission from the initial
+                    ! state, a factor q^2/(q^2+pt0^2), 0 for none. With
+                    ! deltar_evolution 1 or 3 use pT0 of the shower (2 GeV)
+ %(deltar_project)s = deltar_project ! real emission removed by pt0: False part of the hard
+                    ! remainder, True projected onto the Born process
+ %(deltar_isr_restore)s = deltar_isr_restore ! True: emissions removed by pt0 are events at their real
+                    ! momenta, with two survival factors. Needs deltar_pt0>0
+ %(deltar_isr_shape)s = deltar_isr_shape ! profile of these events: 0 none, 1 a double logarithm of the
+                    ! scale, 2 in addition the rapidity range
+ %(deltar_isr_cover)s = deltar_isr_cover ! True: angles of the initial-state emission down to the
+                    ! resolution instead of a fixed cutoff
+ %(deltar_hf_guard)s = deltar_hf_guard ! True: no first emission where the backward evolution of
+                    ! the shower is near or below a heavy-quark threshold
+ %(deltar_fsr_ptmin)s = deltar_fsr_ptmin ! project gluon emissions from massive final-state partons
+                    ! with a shower pT below this value in GeV onto the Born
+                    ! process, 0 for none. Needs deltar_ordering 1 or 2
+ %(deltar_sudakov_remnant)s = deltar_sudakov_remnant ! True: the hard remainder is multiplied by the survival
+                    ! probability above its scale
+ %(deltar_ordered)s = deltar_ordered ! True: compensate the hard remainder only by emissions
+                    ! below its scale and by events without emission
+ %(deltar_label_average)s = deltar_label_average ! True: average over the assignments of the emissions to
+                    ! the two lists, with smaller fluctuations and the same
+                    ! mean. Needs deltar_screen 1, deltar_sudakov_remnant
+                    ! True and deltar_ordered False
+ %(deltar_lattice)s = deltar_lattice ! True: shifted lattice for the radiation variables. The foldings
+                    ! 4,4,2 / 4,4,4 / 8,4,4 / 8,8,4 give 32 / 64 / 128 / 256
+                    ! points. False: product of the folds
+ %(deltar_isr_control)s = deltar_isr_control ! centred collinear counterterms of the initial state, same
+                    ! mean: 0 none, 1 in the angle, 2 for the recoil across
+                    ! the jet cut, 3 both. Needs deltar_kernel 2,
+                    ! deltar_shared 0, deltar_isr_cover True and
+                    ! deltar_isr_shape 2
+ %(deltar_shared)s = deltar_shared ! s>0: share the subtracted real emission between the folds and
+                    ! the second list, a fraction g/(g+s) on the list. Same
+                    ! mean, 0 for none
+ %(deltar_outer_ptj)s = deltar_outer_ptj ! jet cut in GeV on the final events, applied with
+                    ! deltar_outer_sample > 0. 0 for none. The generation cut
+                    ! ptj must be positive and not larger
+ %(deltar_outer_sample)s = deltar_outer_sample ! events to generate: 0 all, 1 real events above the cut, 2
+                    ! real events below it, 3 events without emission, 4 all
+                    ! events above the cut, 5 all events below it. The sum of
+                    ! 1, 2 and 3, or of 4 and 5, is complete. With merging
+                    ! only 0, 4 and 5
+# Thresholds from one reference (GeV), for deltar_outer_sample 4 and 5.
+# With deltar_outer_ptj = auto and ptj = auto they are T - outer and
+# T - outer - inner buffer. All three zero: not used.
+ %(deltar_reference_ptj)s = deltar_reference_ptj ! threshold T of the analysis
+ %(deltar_outer_buffer)s = deltar_outer_buffer ! T minus the cut deltar_outer_ptj
+ %(deltar_inner_buffer)s = deltar_inner_buffer ! deltar_outer_ptj minus the generation cut ptj
+"""
+template_off = '# To see the settings of MC@NLO-rho: type "update deltar"'
+
+class DeltarBlock(RunBlock):
+    """Settings of deltar_mode, also shown if this is not zero."""
+
+    def status(self, card):
+        return bool(card['deltar_mode']) or super(DeltarBlock, self).status(card)
+
+deltar_block = DeltarBlock('deltar', template_on=template_on, template_off=template_off)
     
 class RunCardNLO(RunCard):
     """A class object for the run_card for a (aMC@)NLO process"""
      
     LO = False
     
-    blocks = [heavy_ion_block, frame_block_nlo, running_block_nlo]
+    blocks = [heavy_ion_block, frame_block_nlo, running_block_nlo, deltar_block]
 
     dummy_fct_file = {"dummy_cuts": pjoin("SubProcesses","dummy_fct.f"),
                       "user_dynamical_scale": pjoin("SubProcesses","dummy_fct.f"),
@@ -6448,6 +6548,154 @@ class RunCardNLO(RunCard):
         self.add_param('parton_shower', 'PYTHIA8', fortran_name='shower_mc')        
         self.add_param('shower_scale_factor',1.0)
         self.add_param('mcatnlo_delta', False)
+        self.add_param('fxfx_delta', False, hidden=True,
+                       comment='FxFx merging with MC@NLO-Delta or MC@NLO-rho (deltar_mode '
+                               '= 3) for W+ with 0 to 2 and top pairs with 0 or 1 jets in '
+                               'the matrix element.')
+        self.add_param('delta_scalar_h', False, hidden=True,
+                       comment='MC@NLO-Delta without merging: True starts the shower of '
+                               'the H events at the scalar scale of MC@NLO, False at one '
+                               'scale for each dipole. The weights are the same.')
+        self.add_param('deltar_mode', 0, allowed=[0, 3], hidden=True,
+                       comment='3 selects MC@NLO-rho: the first emission is generated '
+                               'together with the hard process, from two independent lists'
+                               ' of proposed emissions, and the shower starts at its '
+                               'scale. 0 switches this off. Needs mcatnlo_delta = True.')
+        # Settings of deltar_mode = 3 (DELTAR_MODE3_SETTINGS)
+        self.add_param('deltar_qcut', 1.0, hidden=True,
+                       comment='MC@NLO-rho: resolution q0 in GeV. Emissions below it are '
+                               'projected onto the Born process.')
+        self.add_param('deltar_ratio', 1.5, hidden=True,
+                       comment='MC@NLO-rho: factor r >= 1 between the first-emission term '
+                               'and the real emission (see deltar_kernel). The events with'
+                               ' a first emission take at most r times this term of the '
+                               'real emission.')
+        self.add_param('deltar_density', 1.0, hidden=True,
+                       comment='MC@NLO-rho: factor >= 1 on the density of the proposed '
+                               'emissions.')
+        self.add_param('deltar_running', True, hidden=True,
+                       comment='MC@NLO-rho: rate of the first emission with the coupling '
+                               'and the parton densities at its scale.')
+        self.add_param('deltar_kernel', 1, allowed=[0, 1, 2], hidden=True,
+                       comment='MC@NLO-rho: first-emission term. 2 the positive part M of '
+                               'the MC@NLO subtraction, 1 the smaller of M and r R with '
+                               'the real emission R and r = deltar_ratio, 0 between R for '
+                               'soft emissions and M within a factor r of R for hard ones.')
+        self.add_param('deltar_sudakov_remnant', True, hidden=True,
+                       comment='MC@NLO-rho: multiply the hard remainder by the survival '
+                               'probability above its scale.')
+        self.add_param('deltar_run_hard', False, hidden=True,
+                       comment='MC@NLO-rho: use the coupling and the parton densities at '
+                               'the scale of the emission also in the finite difference of'
+                               ' real emission and first-emission term.')
+        self.add_param('deltar_screen', 1, allowed=[0, 1, 2], hidden=True,
+                       comment='MC@NLO-rho: bound of the rate at a proposed emission. 1 '
+                               'the density of the proposal, 2 twice this density (weights'
+                               ' of both signs), 0 none.')
+        self.add_param('deltar_pt0', 0.0, hidden=True,
+                       comment='MC@NLO-rho: regulator pt0 in GeV of the first emission '
+                               'from the initial state, a factor q^2/(q^2+pt0^2). 0 for '
+                               'none.')
+        self.add_param('deltar_project', False, hidden=True,
+                       comment='MC@NLO-rho: the real emission removed by deltar_pt0 is '
+                               'part of the hard remainder (False) or projected onto the '
+                               'Born process (True).')
+        self.add_param('deltar_dipoles', True, hidden=True,
+                       comment='MC@NLO-rho: keep dipole starting scales below the scale of'
+                               ' the first emission. False uses one starting scale.')
+        self.add_param('deltar_pdf', True, hidden=True,
+                       comment='MC@NLO-rho: with deltar_running, use the ratio of parton '
+                               'densities at the scale of the emission.')
+        self.add_param('deltar_ordering', 0, allowed=[0, 1, 2], hidden=True,
+                       comment='MC@NLO-rho: ordering variable. 0 the transverse momentum '
+                               'to the beam and the Durham distance, 1 the evolution '
+                               'variable of Pythia8, 2 the same with the shower start of '
+                               'the hard remainder also bounded by the transverse momentum'
+                               ' of the emission.')
+        self.add_param('deltar_shared', 0.0, hidden=True,
+                       comment='MC@NLO-rho: s > 0 shares the subtracted real emission '
+                               'between the radiation folds and the second list, a '
+                               'fraction g/(g+s) on the list. The mean does not change.')
+        self.add_param('deltar_ordered', False, hidden=True,
+                       comment='MC@NLO-rho: compensate the hard remainder only by '
+                               'emissions below its scale and by events without emission. '
+                               'Needs deltar_sudakov_remnant = True.')
+        self.add_param('deltar_fsr_ptmin', 0.0, hidden=True,
+                       comment='MC@NLO-rho: project gluon emissions from massive '
+                               'final-state partons with a shower transverse momentum '
+                               'below this value in GeV onto the Born process. 0 for none.'
+                               ' Needs deltar_ordering = 1 or 2.')
+        self.add_param('deltar_isr_cover', False, hidden=True,
+                       comment='MC@NLO-rho: angles of the initial-state emission down to '
+                               'the resolution instead of a fixed cutoff.')
+        self.add_param('deltar_isr_restore', False, hidden=True,
+                       comment='MC@NLO-rho: the emissions removed by deltar_pt0 are events'
+                               ' at their real momenta, with two survival factors. Needs '
+                               'deltar_pt0 > 0, deltar_project = False and '
+                               'deltar_sudakov_remnant = True.')
+        self.add_param('deltar_hf_guard', False, hidden=True,
+                       comment='MC@NLO-rho: no first emission where the backward evolution'
+                               ' of the shower is near or below a heavy-quark threshold.')
+        self.add_param('deltar_born_scales', False, hidden=True,
+                       comment='MC@NLO-rho: Born scales for the coupling powers of the '
+                               'Born process and, with deltar_pdf, for the other parton '
+                               'density in the rate of the first emission.')
+        self.add_param('deltar_evolution', 0, allowed=[0, 1, 2, 3], hidden=True,
+                       comment='MC@NLO-rho: inputs of the rate of the first emission taken'
+                               ' from Pythia8. 0 none, 1 the coupling, 2 the parton '
+                               'densities of the evolution, 3 both. 1 to 3 need the '
+                               'version of Pythia8 of nlo_delta_options.rst in '
+                               'pythia8_path, proton beams, deltar_running = True and '
+                               'deltar_ordering = 1 or 2. With 1 and 3 set deltar_pt0 to '
+                               'pT0 of the shower.')
+        self.add_param('deltar_shower_pdf', 0, allowed=[0, 1, 2], hidden=True,
+                       comment='MC@NLO-rho: ratio of the parton densities in the rate of '
+                               'the first emission. 0 that of the hard process, evolved to'
+                               ' the scale of the emission, 1 that of the shower for the '
+                               'emitting parton, 2 in addition no ratio for the other '
+                               'parton, as in the shower. 1 and 2 need deltar_evolution = '
+                               '2 or 3, deltar_run_hard = False and no merging.')
+        self.add_param('deltar_isr_shape', 0, allowed=[0, 1, 2], hidden=True,
+                       comment='MC@NLO-rho: profile of the events of deltar_isr_restore '
+                               'below deltar_pt0. 0 none, 1 a double logarithm of the '
+                               'scale, 2 in addition the rapidity range.')
+        self.add_param('deltar_lattice', False, hidden=True,
+                       comment='MC@NLO-rho: shifted rank-one lattice for the radiation '
+                               'variables in the steps 1 and 2 of MINT. The foldings '
+                               '4,4,2, 4,4,4, 8,4,4 and 8,8,4 give 32, 64, 128 and 256 '
+                               'points. Needs MCSFoldCopies = 1. False uses the product of'
+                               ' the folds.')
+        self.add_param('deltar_label_average', False, hidden=True,
+                       comment='MC@NLO-rho: average the event weights over all assignments'
+                               ' of the proposed emissions to the two lists, with smaller '
+                               'fluctuations and the same mean. Needs deltar_screen = 1, '
+                               'deltar_sudakov_remnant = True and deltar_ordered = False.')
+        self.add_param('deltar_isr_control', 0, allowed=[0, 1, 2, 3], hidden=True,
+                       comment='MC@NLO-rho: centred collinear counterterms of the initial '
+                               'state, which reduce the variance with the same mean. 0 '
+                               'none, 1 in the angle, 2 for the recoil across the jet cut,'
+                               ' 3 both. Needs proton beams, deltar_kernel = 2, '
+                               'deltar_shared = 0, deltar_isr_cover = True and '
+                               'deltar_isr_shape = 2.')
+        for key, description in zip(self.DELTAR_BUFFERS, (
+                'Jet threshold T of the analysis',
+                'T minus the cut deltar_outer_ptj',
+                'deltar_outer_ptj minus the generation cut ptj')):
+            # Not part of run_card.inc, which contains the resulting cuts.
+            self.add_param(key, 0., energy=True, include=False, hidden=True,
+                           comment=description + ' in GeV. Zero for all three, or '
+                           'positive with deltar_outer_sample = 4 or 5 and the '
+                           'two cuts set to auto.')
+        self.add_param('deltar_outer_ptj', self.JET_CUT_DEFAULTS['deltar_outer_ptj'], hidden=True,
+                       comment='MC@NLO-rho: jet cut in GeV on the final events, applied '
+                               'with deltar_outer_sample > 0. 0 for none. The generation '
+                               'cut ptj must be positive and not larger.')
+        self.add_param('deltar_outer_sample', 0, allowed=[0, 1, 2, 3, 4, 5], hidden=True,
+                       comment='MC@NLO-rho: events to generate for deltar_outer_ptj. 0 '
+                               'all, 1 real events above the cut, 2 real events below it, '
+                               '3 events without emission, 4 all events above the cut, 5 '
+                               'all events below it. The sum of 1, 2 and 3, or of 4 and 5,'
+                               ' is complete.')
         self.add_param('fixed_ren_scale', False)
         self.add_param('fixed_fac_scale', False)
         self.add_param('fixed_extra_scale', True, hidden=True) # False: the extra (EFT) running scale follows muR event by event
@@ -6512,7 +6760,7 @@ class RunCardNLO(RunCard):
         #cuts        
         self.add_param('jetalgo', 1.0)
         self.add_param('jetradius', 0.7)         
-        self.add_param('ptj', 10.0 , cut=True, energy=True)
+        self.add_param('ptj', self.JET_CUT_DEFAULTS['ptj'], cut=True, energy=True)
         self.add_param('etaj', -1.0, cut=True)        
         self.add_param('gamma_is_j', True)        
         self.add_param('ptl', 0.0, cut=True, energy=True)
@@ -6559,7 +6807,14 @@ class RunCardNLO(RunCard):
     def __setitem__(self, name, value, change_userdefine=False, raiseerror=False):
         # A removed matching mode must not silently become an unmerged run
         # when a legacy card is read or edited.
-        if name.strip().lower() == 'ickkw':
+        lower_name = name.strip().lower()
+        if lower_name in self.JET_CUT_DEFAULTS and isinstance(value, str):
+            # ConfigFile recognises 'auto' before stripping spaces.
+            value = value.strip()
+        if lower_name == 'ickkw':
+            raiseerror = InvalidRunCard
+        # Refuse an unknown choice instead of keeping the previous one
+        elif lower_name in self.DELTAR_STRICT_CHOICES:
             raiseerror = InvalidRunCard
         return super(RunCardNLO, self).__setitem__(
             name, value, change_userdefine, raiseerror)
@@ -6758,6 +7013,13 @@ class RunCardNLO(RunCard):
     # Check MC@NLO-Delta
         if self['mcatnlo_delta'] and not self['parton_shower'].lower() == 'pythia8':
             raise InvalidRunCard("MC@NLO-DELTA only possible with matching to Pythia8")
+        if self['delta_scalar_h'] and (not self['mcatnlo_delta'] or
+                                       self['deltar_mode'] or self['ickkw']):
+            raise InvalidRunCard('delta_scalar_h requires unmerged MC@NLO-Delta '
+                                 '(mcatnlo_delta = True, deltar_mode = 0, ickkw = 0)')
+        if not self.scan_set:
+            # With a scan, each point is checked
+            self.check_deltar()
 
     # check that the flavour_bias is consistent
         if len(self['flavour_bias']) != 2:
@@ -6782,6 +7044,344 @@ class RunCardNLO(RunCard):
                     self.set('ebeam%i' %i, 0.938)
                 else:
                     raise InvalidRunCard("Energy for beam %i lower than proton mass. Please fix this")
+
+    # Settings of deltar_mode 3 with their defaults. The conditions between
+    # them are in DELTAR_MODE3_NEEDS and check_deltar_mode3.
+    DELTAR_MODE3_SETTINGS = (('deltar_qcut', 1.0),
+                             ('deltar_ratio', 1.5),
+                             ('deltar_density', 1.0),
+                             ('deltar_running', True),
+                             ('deltar_kernel', 1),
+                             ('deltar_sudakov_remnant', True),
+                             ('deltar_run_hard', False),
+                             ('deltar_screen', 1),
+                             ('deltar_pt0', 0.0),
+                             ('deltar_project', False),
+                             ('deltar_dipoles', True),
+                             ('deltar_pdf', True),
+                             ('deltar_ordering', 0),
+                             ('deltar_shared', 0.0),
+                             ('deltar_ordered', False),
+                             ('deltar_fsr_ptmin', 0.0),
+                             ('deltar_isr_cover', False),
+                             ('deltar_isr_restore', False),
+                             ('deltar_hf_guard', False),
+                             ('deltar_born_scales', False),
+                             ('deltar_evolution', 0),
+                             ('deltar_shower_pdf', 0),
+                             ('deltar_isr_shape', 0),
+                             ('deltar_lattice', False),
+                             ('deltar_label_average', False),
+                             ('deltar_isr_control', 0))
+    # The values recommended in nlo_delta_options.rst
+    DELTAR_RECOMMENDED = dict(DELTAR_MODE3_SETTINGS, deltar_kernel=2, deltar_pt0=2.0,
+                              deltar_dipoles=False, deltar_ordering=2,
+                              deltar_isr_cover=True, deltar_isr_restore=True,
+                              deltar_isr_shape=2, deltar_hf_guard=True,
+                              deltar_evolution=3, deltar_lattice=True,
+                              deltar_label_average=True, deltar_isr_control=3)
+    DELTAR_LATTICE_FOLDS = ([4, 4, 2], [4, 4, 4], [8, 4, 4], [8, 8, 4])
+    # (setting, value that switches it off, needed setting, its values)
+    DELTAR_MODE3_NEEDS = (('deltar_ordered', False,
+                           'deltar_sudakov_remnant', (True,)),
+                          ('deltar_fsr_ptmin', 0.0, 'deltar_ordering', (1, 2)),
+                          ('deltar_shower_pdf', 0, 'deltar_evolution', (2, 3)),
+                          ('deltar_shower_pdf', 0, 'deltar_run_hard', (False,)),
+                          ('deltar_shower_pdf', 0, 'ickkw', (0,)),
+                          ('deltar_shower_pdf', 0, 'fxfx_delta', (False,)),
+                          ('deltar_isr_shape', 0, 'deltar_isr_restore', (True,)),
+                          ('deltar_lattice', False, 'folding', DELTAR_LATTICE_FOLDS),
+                          ('deltar_label_average', False, 'deltar_screen', (1,)),
+                          ('deltar_label_average', False,
+                           'deltar_sudakov_remnant', (True,)),
+                          ('deltar_label_average', False, 'deltar_ordered', (False,)),
+                          ('deltar_isr_control', 0, 'deltar_kernel', (2,)),
+                          ('deltar_isr_control', 0, 'deltar_shared', (0.0,)),
+                          ('deltar_isr_control', 0, 'deltar_isr_cover', (True,)),
+                          ('deltar_isr_control', 0, 'deltar_isr_shape', (2,)))
+    # A card with another value of these is refused, see __setitem__
+    DELTAR_STRICT_CHOICES = ('deltar_mode', 'deltar_kernel',
+                             'deltar_screen', 'deltar_ordering', 'deltar_evolution',
+                             'deltar_shower_pdf',
+                             'deltar_isr_shape', 'deltar_isr_control',
+                             'deltar_outer_sample')
+
+    JET_CUT_DEFAULTS = {'ptj': 10., 'deltar_outer_ptj': 0.}
+    DELTAR_BUFFERS = ('deltar_reference_ptj', 'deltar_outer_buffer',
+                      'deltar_inner_buffer')
+
+    def resolve_deltar_buffers(self):
+        """Set the cuts deltar_outer_ptj and ptj from the threshold of the
+        analysis and the two buffers. A card written by the code contains
+        these cuts too, which must then agree with the buffers."""
+        values = [self[key] for key in self.DELTAR_BUFFERS]
+        if not any(values):
+            if self.auto_set.intersection(self.JET_CUT_DEFAULTS):
+                raise InvalidRunCard("ptj = auto and deltar_outer_ptj = auto need positive "
+                                     "%s" % ', '.join(self.DELTAR_BUFFERS))
+            return False
+        if self['deltar_mode'] != 3 or self['ickkw'] or self['fxfx_delta'] or \
+                self['deltar_outer_sample'] not in (4, 5):
+            raise InvalidRunCard("%s need deltar_mode = 3, deltar_outer_sample = 4 or 5 "
+                                 "and no merging" % ', '.join(self.DELTAR_BUFFERS))
+        for key, value in zip(self.DELTAR_BUFFERS, values):
+            if (isinstance(value, bool) or not isinstance(value, (float, int))
+                    or not math.isfinite(value) or value <= 0.):
+                raise InvalidRunCard("'%s' must be finite and positive (GeV), or set "
+                                     "%s to zero" % (key, ', '.join(self.DELTAR_BUFFERS)))
+        # Decimal arithmetic, so that the cuts are the same numbers as when
+        # they are typed in the card (10.1 - 10 = 0.1)
+        from decimal import Decimal
+        reference, outer_gap, inner_gap = (Decimal(str(v)) for v in values)
+        hard = reference - outer_gap
+        cuts = {'ptj': float(hard - inner_gap), 'deltar_outer_ptj': float(hard)}
+        if not 0. < cuts['ptj'] < cuts['deltar_outer_ptj'] < values[0]:
+            raise InvalidRunCard("The buffers must give 0 < ptj < deltar_outer_ptj "
+                                 "< deltar_reference_ptj")
+        # Also with the precision of run_card.inc
+        compiled = [float(self.f77_formatting(cut).replace('d', 'e'))
+                    for cut in cuts.values()]
+        if not 0. < compiled[0] < compiled[1] < values[0]:
+            raise InvalidRunCard("deltar_outer_buffer or deltar_inner_buffer is too small")
+        for key, cut in cuts.items():
+            # Also for a value set without user=True
+            supplied = key in self.user_set or (key not in self.auto_set and
+                                                 self[key] != self.JET_CUT_DEFAULTS[key])
+            if supplied and self[key] != cut:
+                raise InvalidRunCard("%s does not agree with the buffers, which give "
+                                     "%s GeV. Set it to auto." % (key, cut))
+        # user=True, so that get_default() does not replace the two cuts
+        for key, cut in cuts.items():
+            if key not in self.user_set:
+                self.set(key, cut, user=True)
+        return True
+
+    def check_fxfx_delta(self):
+        """FxFx merging with MC@NLO-Delta (deltar_mode = 0) or MC@NLO-rho
+        (3) for W+ with 0 to 2 and top pairs with 0 or 1 jets. It is
+        available for the settings below only."""
+        if not self['fxfx_delta']:
+            if self['mcatnlo_delta'] and self['ickkw'] == 3 and not self['deltar_mode']:
+                raise InvalidRunCard('MC@NLO-Delta with ickkw = 3 requires fxfx_delta = True')
+            return
+        mode = self['deltar_mode']
+        required = dict(ickkw=3, mcatnlo_delta=True, delta_scalar_h=False,
+                        born_spreading=False, maxjetflavor=5,
+                        jetalgo=1., jetradius=1., fixed_ren_scale=False,
+                        fixed_fac_scale=False, fixed_qes_scale=False,
+                        dynamical_scale_choice=[-1], shower_scale_factor=1.,
+                        vector_size=1,
+                        ebeam1=6500., ebeam2=6500., event_norm='average',
+                        pdlabel='nn23nlo')
+        if mode == 0:
+            required['folding'] = [2, 2, 1]
+        elif self['folding'] not in self.DELTAR_LATTICE_FOLDS:
+            raise InvalidRunCard('fxfx_delta with deltar_mode = 3 requires a folding of deltar_lattice')
+        if not 0 < self['ptj'] <= 10:
+            raise InvalidRunCard("fxfx_delta requires 0 < ptj <= 10 GeV")
+        if mode == 3:
+            if self['deltar_evolution'] not in (1, 3):
+                raise InvalidRunCard('fxfx_delta with deltar_mode = 3 requires deltar_evolution = 1 or 3')
+            required.update(self.DELTAR_RECOMMENDED)
+            del required['deltar_evolution']
+        wrong = ['%s = %s' % (k, value) for k, value in required.items()
+                 if self[k] != value]
+        if wrong:
+            raise InvalidRunCard('fxfx_delta requires %s' % ', '.join(wrong))
+
+    def check_deltar(self):
+        """Run card requirements of deltar_mode > 0.
+
+        The ranges of the settings are always checked. The method acts on
+        the central weight of MC@NLO-Delta events from two protons, so
+        that no other weights (scales, PDFs, systematics, bias) can be
+        produced with it. check_deltar_run checks the run mode and the
+        process, which are not known here."""
+        if self['deltar_mode'] not in (0, 3):
+            raise InvalidRunCard("'deltar_mode' must be 0 or 3")
+        self.check_deltar_mode3_ranges()
+        self.check_fxfx_delta()
+        if self['deltar_mode'] == 0 and not self['fxfx_delta']:
+            return
+        if self['deltar_mode'] == 3:
+            self.check_deltar_mode3()
+
+        def refuse(reason):
+            name, off = ('deltar_mode', 0) if self['deltar_mode'] else ('fxfx_delta', False)
+            raise InvalidRunCard('%s = %s %s. Set %s = %s otherwise.'
+                                 % (name, self[name], reason, name, off))
+
+        if not self['mcatnlo_delta']:
+            refuse('requires MC@NLO-Delta matching (mcatnlo_delta = True)')
+        if self['parton_shower'].lower() != 'pythia8':
+            refuse('requires parton_shower = PYTHIA8')
+        if self['ickkw'] != 0 and not self['fxfx_delta']:
+            refuse('requires ickkw = 0, or fxfx_delta = True for merging')
+        if self['lpp1'] != 1 or self['lpp2'] != 1:
+            refuse('requires two proton beams (lpp1 = lpp2 = 1)')
+        if any(self['nb_proton%i' % i] != 1 or self['nb_neutron%i' % i] != 0
+               for i in (1, 2)):
+            refuse('requires proton beams, not ions '
+                   '(nb_proton = 1, nb_neutron = 0)')
+        if any(self['reweight_scale']):
+            refuse('produces the nominal weight only: set reweight_scale '
+                   '= False')
+        if any(self['reweight_pdf']):
+            refuse('produces the nominal weight only: set reweight_pdf '
+                   '= False')
+        if len(self['dynamical_scale_choice']) != 1:
+            refuse('produces the nominal weight only: give a single '
+                   'dynamical_scale_choice')
+        if len(self['lhaid']) != 1:
+            refuse('produces the nominal weight only: give a single lhaid')
+        if self['store_rwgt_info']:
+            refuse('produces the nominal weight only: set store_rwgt_info '
+                   '= False')
+        if str(self['systematics_program']).lower() not in ('none', ''):
+            refuse('produces the nominal weight only: set '
+                   'systematics_program = none')
+        if self['event_norm'].lower() == 'bias' or \
+                self['flavour_bias'][1] != 1:
+            refuse('does not support biased generation (event_norm = bias, '
+                   'flavour_bias)')
+
+    def check_deltar_mode3_ranges(self):
+        """Ranges of the settings of deltar_mode 3."""
+        def finite_float(name):
+            value = self[name]
+            if isinstance(value, bool):
+                raise InvalidRunCard("'%s' must be a finite number" % name)
+            try:
+                value = float(value)
+            except (TypeError, ValueError):
+                raise InvalidRunCard("'%s' must be a finite number" % name)
+            if not math.isfinite(value):
+                raise InvalidRunCard("'%s' must be a finite number" % name)
+            return value
+        if not finite_float('deltar_qcut') > 0.0:
+            raise InvalidRunCard("'deltar_qcut' (resolution in GeV) must be "
+                                 "finite and positive")
+        if not finite_float('deltar_ratio') >= 1.0:
+            raise InvalidRunCard("'deltar_ratio' must be finite and at least 1")
+        if not finite_float('deltar_density') >= 1.0:
+            raise InvalidRunCard("'deltar_density' must be finite and at "
+                                 "least 1")
+        if not finite_float('deltar_pt0') >= 0.0:
+            raise InvalidRunCard("'deltar_pt0' (regulator in GeV) must be "
+                                 "finite and non-negative")
+        if not finite_float('deltar_shared') >= 0.0:
+            raise InvalidRunCard("'deltar_shared' must be finite and "
+                                 "non-negative")
+        if not finite_float('deltar_fsr_ptmin') >= 0.0:
+            raise InvalidRunCard("'deltar_fsr_ptmin' (GeV) must be finite and "
+                                 "non-negative")
+        for name in ('deltar_running', 'deltar_sudakov_remnant',
+                     'deltar_run_hard', 'deltar_project', 'deltar_dipoles',
+                     'deltar_pdf', 'deltar_ordered', 'deltar_isr_cover',
+                     'deltar_isr_restore', 'deltar_hf_guard', 'deltar_born_scales',
+                     'deltar_lattice', 'deltar_label_average'):
+            if not isinstance(self[name], bool):
+                raise InvalidRunCard("'%s' must be True or False" % name)
+
+        for name, allowed in (('deltar_kernel', (0, 1, 2)),
+                              ('deltar_screen', (0, 1, 2)),
+                              ('deltar_ordering', (0, 1, 2)),
+                              ('deltar_evolution', (0, 1, 2, 3)),
+                              ('deltar_shower_pdf', (0, 1, 2)),
+                              ('deltar_isr_shape', (0, 1, 2)),
+                              ('deltar_isr_control', (0, 1, 2, 3)),
+                              ('deltar_outer_sample', (0, 1, 2, 3, 4, 5))):
+            value = self[name]
+            if isinstance(value, bool) or not isinstance(value, int) or \
+                    value not in allowed:
+                raise InvalidRunCard("'%s' must be %s or %s" % (
+                    name, ', '.join(map(str, allowed[:-1])), allowed[-1]))
+        self.resolve_deltar_buffers()
+        outer = finite_float('deltar_outer_ptj')
+        if outer < 0.:
+            raise InvalidRunCard("'deltar_outer_ptj' must not be negative")
+        if outer or self['deltar_outer_sample']:
+            if self['deltar_mode'] != 3:
+                raise InvalidRunCard("deltar_outer_ptj requires deltar_mode = 3")
+            if self['ickkw'] or self['fxfx_delta']:
+                if (self['ickkw'] != 3 or not self['fxfx_delta'] or
+                        self['deltar_outer_sample'] not in (0, 4, 5)):
+                    raise InvalidRunCard("deltar_outer_ptj with merging requires fxfx_delta = "
+                                         "True and deltar_outer_sample = 0, 4 or 5")
+            if not 0. < finite_float('ptj') <= outer:
+                raise InvalidRunCard("deltar_outer_ptj and deltar_outer_sample require "
+                                     "0 < ptj <= deltar_outer_ptj")
+            if self['deltar_outer_sample'] in (2, 5) and outer == self['ptj']:
+                raise InvalidRunCard("deltar_outer_sample = 2 or 5 needs deltar_outer_ptj > ptj")
+
+    def check_deltar_mode3(self):
+        """Conditions between the settings for deltar_mode = 3."""
+        if self['born_spreading']:
+            raise InvalidRunCard(
+                'deltar_mode = 3 requires born_spreading = False.')
+        for name, inactive, needed, allowed in self.DELTAR_MODE3_NEEDS:
+            if self[name] != inactive and self[needed] not in allowed:
+                value = ' or '.join(map(str, allowed))
+                raise InvalidRunCard(
+                    '%s = %s needs %s = %s. Set %s = %s otherwise.'
+                    % (name, self[name], needed, value, name, inactive))
+        if self['vector_size'] != 1:
+            raise InvalidRunCard('deltar_mode = 3 requires vector_size = 1.')
+        if self['folding'] == [8, 8, 8]:
+            raise InvalidRunCard(
+                'folding = 8, 8, 8 is not possible with deltar_mode = 3. '
+                'Reduce the folding.')
+        if self['deltar_evolution']:
+            if not self['deltar_running'] or not self['deltar_ordering']:
+                raise InvalidRunCard("deltar_evolution needs deltar_running = True "
+                                     "and deltar_ordering = 1 or 2")
+            if self['deltar_evolution'] & 2 and not self['deltar_pdf']:
+                raise InvalidRunCard("deltar_evolution = 2 or 3 needs deltar_pdf = True")
+            if self['deltar_evolution'] & 1 and self['deltar_pt0'] <= 0:
+                raise InvalidRunCard("deltar_evolution = 1 or 3 needs deltar_pt0 = pT0 "
+                                     "of the shower (2 GeV)")
+            if self['lpp1'] != 1 or self['lpp2'] != 1:
+                raise InvalidRunCard("deltar_evolution requires proton beams")
+        if self['deltar_isr_restore'] and (self['deltar_pt0'] <= 0 or
+                                           self['deltar_project'] or
+                                           not self['deltar_sudakov_remnant']):
+            raise InvalidRunCard(
+                'deltar_isr_restore needs deltar_pt0 > 0, deltar_project = '
+                'False and deltar_sudakov_remnant = True.')
+
+    def check_deltar_run(self, mode, proc_characteristics=None):
+        """Requirements of deltar_mode > 0 and of fxfx_delta on the run mode
+        (NLO+PS events, showered or not) and on the process (corrections
+        of pure QCD), which a card alone does not know."""
+        if self['deltar_mode'] == 0 and not self['fxfx_delta']:
+            return
+        if not self.scan_set:
+            # With a scan, check_validity checks each point
+            self.check_deltar()
+        name, off = ('deltar_mode', 0) if self['deltar_mode'] else ('fxfx_delta', False)
+        if mode not in ('aMC@NLO', 'noshower'):
+            raise InvalidRunCard(
+                '%s = %s is for the generation of NLO+PS events, '
+                'not for run mode %s. Set %s = %s.'
+                % (name, self[name], mode, name, off))
+        if self['deltar_mode'] == 3:
+            # deltar_evolution = 1 belongs to pdfcode = 1 of the shower card
+            other = ['%s = %s' % (key, value) for key, value in self.DELTAR_RECOMMENDED.items()
+                     if self[key] != value and key not in self.scan_set
+                     and (key, self[key]) != ('deltar_evolution', 1)]
+            if other:
+                logger.warning('deltar_mode = 3: the settings recommended for MC@NLO-rho are '
+                               '%s. See docs/source/nlo_delta_options.rst.' % ', '.join(other))
+        if proc_characteristics is None:
+            return
+        pure_qcd = (list(proc_characteristics['perturbation_order']) == ['QCD']
+                    and set(proc_characteristics['splitting_types']) <= {'QCD'}
+                    and not proc_characteristics['ew_sudakov']
+                    and not proc_characteristics['loop_induced'])
+        if not pure_qcd:
+            raise InvalidRunCard(
+                '%s = %s requires a process with [QCD] corrections '
+                'only. Set %s = %s.' % (name, self[name], name, off))
 
     def add_citation(self, cite_fn):
         """Emit citations implied by NLO run_card settings.
@@ -7052,6 +7652,7 @@ class RunCardNLO(RunCard):
                 template = pjoin(MEDIR, 'Cards', 'run_card_default.dat')
                 python_template = False
 
+        self.resolve_deltar_buffers()
         super(RunCardNLO, self).write(output_file, template=template,
                                     python_template=python_template, **opt)
 

@@ -807,12 +807,24 @@ c This subroutine computes the collinear counter term and adds its value
 c to the list of weights using the add_wgt subroutine
       use extra_weights
       use weight_lines, only: mc_H_only
+      use fks_phase_space_data,only: shat_cnt,xbjrk_cnt
+      use fks_radiation_maps,only: isr_angle_floor
+      use mint_module,only: imode,ndim,ndimmax,max_fold
       implicit none
       include 'nexternal.inc'
       include 'coupl.inc'
       include 'fks_powers.inc'
       include 'timing_variables.inc'
       include 'orders.inc'
+      include 'run.inc'
+      include 'cuts.inc'
+      double precision ctl_a0,ctl_phi,ctl_shape
+      integer fold,ifold_counter,ifold_picked
+      double precision x_save(ndimmax,max_fold)
+      common /cfl/fold,ifold_counter
+      common /c_vegas_x_fold/x_save,ifold_picked
+      integer fks_j_from_i(nexternal,0:nexternal),particle_type(nexternal),pdg_type(nexternal)
+      common /c_fks_inc/fks_j_from_i,particle_type,pdg_type
       integer orders(nsplitorders)
       integer iamp
       double precision amp_split_wgtdegrem_xi(amp_split_size),
@@ -891,6 +903,16 @@ c to the list of weights using the add_wgt subroutine
      $         (amp_split_wgtdegrem_lxi(iamp)+amp_split_wgtpsch_l(iamp))
      $           *log(xi_i_fks_cnt(1)))*f_dc/g22
           wgt3=amp_split_wgtdegrem_muF(iamp)*f_dc/g22
+! deltar_isr_control: this term integrates to zero over the angle.
+          if (deltar_mode.eq.3.and.imode.ge.1.and.deltar_isr_control.ne.0.and.j_fks.le.nincoming
+     $        .and.wgt3.ne.0d0.and..not.mc_H_only) then
+             ctl_a0=2d0*isr_angle_floor(shat_cnt(0),xbjrk_cnt(j_fks,0))
+             ctl_phi=8d0*atan(1d0)*x_save(ndim,ifold_counter)
+             ctl_shape=isr_control(deltar_isr_control,j_fks,i_fks,nexternal,p1_cnt(:,:,0),pmass,particle_type,
+     $                 shat_cnt(0),shat_cnt(1),xi_i_fks_cnt(1),q2fact(j_fks),ctl_phi,1d0-y_ij_fks_ev,
+     $                 ctl_a0,deltaS,x_save(ndim-1,ifold_counter),deltar_qcut,ptj)
+             wgt1=wgt1-wgt3*deltaS*ctl_shape
+          endif
         else
           wgt3=0d0
         endif
@@ -900,6 +922,88 @@ c to the list of weights using the add_wgt subroutine
  9909 continue
       if(timing_sampled)call timing_leave(timing_fks_local)
       return
+      contains
+! deltar_isr_control: variance reduction of the initial-state collinear
+! counterterm -wgt3, which has the density da/d in the angle
+! a=1-y=amin+(2-amin)*v**2. Bit 0 follows the logarithm of the regulated
+! angular integral, bit 1 the change of the jets by the recoil near the
+! jet cut. Each term has its average subtracted.
+      pure double precision function isr_control(mask,leg,emitted,nb,p,mass,colour,
+     $                        sb,sr,xi,muf2,phi,a,amin,d,v,q0,cut) result(c)
+      implicit none
+      integer,intent(in) :: mask,leg,emitted,nb,colour(nb)
+      double precision,intent(in) :: p(0:3,nb),mass(nb),sb,sr,xi,muf2,phi,a,amin,d,v,q0,cut
+      double precision r,span,x,average,pt,h,disc,lam,kmax,k(2),edge(2),b(2,nb),tmp(2)
+      double precision l,u,area,az(2),gap
+      integer i,j,n
+      c=0d0
+      if (mask.eq.0.or.d.le.amin.or.xi.le.0d0.or.sr.le.0d0) return
+      r=0d0
+      if (btest(mask,0).and.muf2.gt.0d0) then
+! d log(1+t_evol**2/muf**2)/da, with t_evol**2=sr*xi**2*a/2.
+         r=0.5d0*sr*xi**2/muf2
+         span=d-amin
+         x=r*span/(1d0+r*amin)
+         if (x.lt.sqrt(epsilon(1d0))) then
+            average=x*(1d0-0.5d0*x)/span
+         else
+            average=log(1d0+x)/span
+         endif
+         c=r/(1d0+r*a)-average
+      endif
+      if (.not.btest(mask,1).or.cut.le.q0.or.sb.le.0d0.or.v.le.0d0.or.d.gt.1d0) return
+! A kick k shifts a final transverse momentum by -lambda*k along
+! the emission azimuth at first order. Solve the quadratic for k.
+      kmax=0.5d0*sqrt(sr)*xi
+      if (kmax.le.q0) return
+      n=0
+      az=[cos(phi),sin(phi)]
+      do i=3,nb
+         if (i.eq.emitted.or.mass(i).ne.0d0) cycle
+         if (abs(colour(i)).ne.3.and.colour(i).ne.8) cycle
+         pt=norm2(p(1:2,i))
+         if (pt.le.cut) cycle
+         h=dot_product(p(1:2,i),az)
+         gap=(pt-cut)*(pt+cut)
+         disc=h**2-gap
+         if (h.le.0d0.or.disc.le.0d0) cycle
+         lam=(p(0,i)+(3-2*leg)*p(3,i))/sqrt(sb)
+         if (lam.le.0d0) cycle
+         k(1)=max(q0,gap/((h+sqrt(disc))*lam))
+         k(2)=min(cut,(h+sqrt(disc))/lam,kmax)
+         if (k(1).ge.k(2)) cycle
+! k**2/kmax**2=a*(2-a), monotone for the FKS ISR cone d<=1.
+         edge=min(1d0,k/kmax)**2
+         tmp=max(amin,min(d,edge/(1d0+sqrt(1d0-edge))))
+         if (tmp(1).ge.tmp(2)) cycle
+         j=n
+         do while(j.gt.0)
+            if (b(1,j).le.tmp(1)) exit
+            b(:,j+1)=b(:,j)
+            j=j-1
+         enddo
+         b(:,j+1)=tmp
+         n=n+1
+      enddo
+      if (n.eq.0) return
+! Add 1/[a*(1+r*a)] in the union of the intervals, which gives 1/a with
+! bit 0, and subtract the average, uniformly in v.
+      area=0d0
+      i=1
+      do while(i.le.n)
+         l=b(1,i)
+         u=b(2,i)
+         i=i+1
+         do while(i.le.n)
+            if (b(1,i).gt.u) exit
+            u=max(u,b(2,i))
+            i=i+1
+         enddo
+         area=area+log(1d0+(u-l)/(l*(1d0+r*u)))
+         if (a.ge.l.and.a.lt.u) c=c+1d0/(a*(1d0+r*a))
+      enddo
+      c=c-area/(2d0*v*sqrt((d-amin)*(2d0-amin)))
+      end function isr_control
       end
 
       subroutine compute_soft_collinear_counter_term(replace_MC_subt)
@@ -1050,7 +1154,7 @@ c Other consumers, including flow sums, drain this same staged calculation.
 ! G replacement. During H repartitioning add_wgt discards S records.
       use mc_counterterms, only: gfactsf,gfactcl,gfactazi
       use mint_module, only: pass_cuts_check
-      use weight_lines, only: mc_H_only,mc_S_only
+      use weight_lines, only: mc_H_only,mc_S_only,first_proposal
       implicit none
       include 'nexternal.inc'
       include 'run.inc'
@@ -1067,11 +1171,13 @@ c Other consumers, including flow sums, drain this same staged calculation.
       gfactazi=0d0
       if (passcuts_nbody .and. abrv.ne.'real') then
          pass_cuts_check=.true.
-         call set_cms_stuff(-100)
-         if (ickkw.eq.3) call set_FxFx_scale(-3,p)
-         call set_alphaS(p)
-         call include_multichannel_enhance(4)
-         call compute_MC_subt_term(p,p_cms,probne)
+         if (.not.fxfx_delta.or.p(0,1).gt.0d0) then
+            call set_cms_stuff(-100)
+            if (ickkw.eq.3) call set_FxFx_scale(-3,p)
+            call set_alphaS(p)
+            call include_multichannel_enhance(4)
+            call compute_MC_subt_term(p,p_cms,probne)
+         endif
 
 ! Exactly one G replacement for this native history, with the same P
 ! used for its raw MC term and its real-emission H/S split.
@@ -1085,6 +1191,11 @@ c Other consumers, including flow sums, drain this same staged calculation.
          ncounter_passes=1
          if (ickkw.eq.3.and..not.(mc_H_only.or.mc_S_only))
      $        ncounter_passes=2
+c Without a real point there are only the counterevents of the S event.
+         if (fxfx_delta.and.p(0,1).le.0d0) then
+            ncounter_passes=1
+            mc_S_only=.true.
+         endif
          do counter_pass=1,ncounter_passes
             if (ncounter_passes.eq.2) then
                mc_S_only=counter_pass.eq.1
@@ -1100,6 +1211,10 @@ c Other consumers, including flow sums, drain this same staged calculation.
             endif
             call set_alphaS(p1_cnt(0,1,0))
             if (counter_pass.eq.1) call include_multichannel_enhance(3)
+! At the sites of the first emission only the H lines are needed, except
+! with deltar_shared. The channel weight above applies to them too.
+            if (first_proposal.and.deltar_shared.le.0d0)
+     $           mc_H_only=.true.
             replace_MC_subt=(1d0-gfactsf)*probne
             call compute_soft_counter_term(replace_MC_subt)
             call set_cms_stuff(1)
@@ -1122,6 +1237,7 @@ c Other consumers, including flow sums, drain this same staged calculation.
       end
 
       subroutine compute_MC_subt_term(p,p_cms,probne)
+      use mint_module, only: imode
       use mc_counterterms, only: compute_MCsubtraction_kl,compute_delta,
      $     bogus_probne_fun,get_qMC
       use fks_phase_space_data, only: xi_i_fks_ev,y_ij_fks_ev,p_born,xbjrk_cnt
@@ -1138,6 +1254,7 @@ c     respectively.
       include 'timing_variables.inc'
       include 'coupl.inc'
       include 'orders.inc'
+      include 'run.inc'
       integer iconnect,n_connect
       double precision p(0:3,nexternal),probne,fks_Sij,sevmc_Hev,sevmc_Sev,g22,wgt1,xlum_mc_fact,fks_Hij,
      $     amp_split_xmcxsec(amp_split_size,2),xi,y,z(2),p_cms(0:3,nexternal)
@@ -1168,8 +1285,11 @@ c Use the coordinates of the active map, including the resonance frame.
      $     ,p_cms,p_born,include_gfun,z,n_connect
      $     ,amp_split_xmcxsec)
       if (mcatnlo_delta_mod) then
-!     include Delta
-         call compute_delta(p,probne)
+! deltar_mode=3 needs R and M without the factor Delta, which comes from
+! the sites of the first emission. Only the training of the grids in step
+! 0 uses the tabulated factor.
+         if (deltar_mode.ne.3.or.imode.eq.0)
+     $        call compute_delta(p,probne)
       else
 !     Compute the artificial P_b from THIS history's kinematics, once.
 !     It also returns to the driver for its G terms and real H/S split;
@@ -1492,6 +1612,9 @@ c Each suspended MINT point owns its two Sudakov cache entries.
      $     ,need_matching_izero
       common /native_fxfx_valid_cache/ rewgt_mohdr_calculated
      $     ,rewgt_izero_calculated
+c f_b before the FxFx weight, and this weight, for local_born.
+      double precision raw_b,db
+      common /c_fxfx_delta_born/ raw_b,db
       if(timing_sampled)call timing_enter(timing_clustering)
       ktscheme=1
       if (iterm.eq.0) then
@@ -1515,6 +1638,8 @@ c n-body momenta FxFx Sudakov factor (i.e. for S-events)
      $           ,nFxFx_ren_scales,FxFx_ren_scales(0)
      $           ,fxfx_fac_scale(1),need_matching,.false.)
             fxfx_fac_scale(2)=fxfx_fac_scale(1)
+            if (fxfx_delta.and..not.(rewgt_izero.ge.0d0.and.rewgt_izero.le.huge(1d0)))
+     $           error stop 'fxfx_delta: invalid FxFx weight of the Born'
             rewgt_izero=min(rewgt_izero,1d0)
             fxfx_exp_rewgt=min(rewgt_exp_izero,0d0)
             need_matching_S(1:nexternal)=need_matching(1:nexternal)
@@ -1523,6 +1648,8 @@ c n-body momenta FxFx Sudakov factor (i.e. for S-events)
             need_matching_izero(1:nexternal)=
      $           need_matching_S(1:nexternal)
          endif
+         if (fxfx_delta) call check_fxfx_delta_projection(rewgt_izero,need_matching_S,
+     $        nfxfx_ren_scales,fxfx_ren_scales,fxfx_fac_scale(1))
          rewgt_izero_calculated=.true.
          iterm_last_izero=iterm
          do i=1,nexternal
@@ -1531,6 +1658,10 @@ c n-body momenta FxFx Sudakov factor (i.e. for S-events)
             enddo
          enddo
          if (iterm.eq.1) then
+            if (fxfx_delta) then
+               raw_b=f_b
+               db=rewgt_izero
+            endif
             f_b =f_b *rewgt_izero
             f_nb=f_nb*rewgt_izero
          elseif(iterm.eq.2) then
@@ -1578,6 +1709,8 @@ c the outer real cache, including its momentum ordering, unchanged.
      $           ,rewgt_exp_mohdr,nFxFx_ren_scales,FxFx_ren_scales(0)
      $           ,fxfx_fac_scale(1),need_matching,.false.)
             fxfx_fac_scale(2)=fxfx_fac_scale(1)
+            if (fxfx_delta.and..not.(rewgt_mohdr.ge.0d0.and.rewgt_mohdr.le.huge(1d0)))
+     $           error stop 'fxfx_delta: invalid FxFx weight of the real emission'
             rewgt_mohdr=min(rewgt_mohdr,1d0)
             need_matching_H(1:nexternal)=need_matching(1:nexternal)
             nFxFx_ren_scales_mohdr=nFxFx_ren_scales
@@ -1617,6 +1750,8 @@ c Restore scales for the n-body FxFx terms
             FxFx_fac_scale(i)=FxFx_fac_scale_izero(i)
          enddo
       elseif (iterm.eq.-3) then
+         if (fxfx_delta.and..not.rewgt_mohdr_calculated)
+     $      error stop 'fxfx_delta: missing FxFx weight of the real emission'
 c Restore scales for the n+1-body FxFx terms
          need_matching_cuts(1:nexternal)=need_matching_H(1:nexternal)
          nFxFx_ren_scales=nFxFx_ren_scales_mohdr
@@ -1636,6 +1771,87 @@ c Restore scales for the n+1-body FxFx terms
       end
       
       
+c The FxFx weight, scales and jets of the projected Born must be the same
+c for all folds, sites and sectors.
+      subroutine check_fxfx_delta_projection(db,flags,nsc,ren,fac)
+      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+      implicit none
+      include 'nexternal.inc'
+      integer flags(nexternal),nsc
+      double precision db,ren(0:nexternal),fac
+      logical have_projection
+      common /c_fxfx_delta_projection/ have_projection
+      character*2000 clusterstrings(0:512)
+      common /c_clusterstrings/ clusterstrings
+      logical,save :: weak(nexternal-1)
+      integer,save :: nsc0
+      double precision,save :: db0,fac0,ren0(0:nexternal)
+      character*2000,save :: line
+      if (nsc.lt.0.or.nsc.gt.nexternal) error stop 'fxfx_delta: invalid number of scales'
+      if (.not.all(ieee_is_finite([db,fac,ren(0:nsc)]))) error stop 'fxfx_delta: invalid Born scales'
+      if (.not.have_projection) then
+         line=clusterstrings(0)
+         if (index(line,'iproc="0"').eq.0) error stop 'fxfx_delta: missing Born clustering'
+         nsc0=nsc
+         db0=db
+         fac0=fac
+         ren0(0:nsc)=ren(0:nsc)
+         weak=flags(1:nexternal-1).eq.-1
+         have_projection=.true.
+      else
+         if (any(weak(3:).neqv.(flags(3:nexternal-1).eq.-1)).or.nsc0.ne.nsc)
+     $      error stop 'fxfx_delta: the folds have different jets of the Born'
+         if (abs(db-db0).gt.1d-9*max(db,db0).or.abs(fac-fac0).gt.1d-9*max(1d0,fac0).or.
+     $       any(abs(ren(0:nsc)-ren0(0:nsc)).gt.1d-9*max(1d0,ren0(0:nsc))))
+     $      error stop 'fxfx_delta: the folds have different FxFx weights of the Born'
+c Use one text for all, since the last digits can differ.
+         clusterstrings(0)=line
+      endif
+      end
+
+c All lines of a real event must have the same sector, fold and jets.
+      subroutine check_fxfx_delta_rows()
+      use weight_lines
+      use FKSParams, only: MCExplicitKLSum
+      implicit none
+      include 'nexternal.inc'
+      include 'nFKSconfigs.inc'
+      include 'mc_histories.inc'
+      integer i,j,s,k,last(fks_configs),first_s,real_fold(fks_configs)
+      real_fold=0
+      last=0
+      first_s=0
+      do i=1,icontr
+         if (H_event(i)) then
+            s=event_owner(i)
+            if (s.lt.1.or.s.gt.fks_integrated) error stop 'fxfx_delta: invalid sector of an H line'
+            k=native_ids(3,i)
+            if (k.gt.0) then
+               if (.not.MCExplicitKLSum.or.k.gt.MC_HIST_COUNT.or.k.lt.MC_HIST_FIRST(s).or.k.gt.MC_HIST_LAST(s))
+     $            error stop 'fxfx_delta: history of another sector'
+               if (MC_HIST_NATIVE(k).ne.nFKS(i).or..not.any(itype(i).eq.[8,9,10,13]).or.
+     $             real_fold(s).ne.ifold_cnt(i)) error stop 'fxfx_delta: invalid line of a history'
+            elseif (s.ne.nFKS(i)) then
+               error stop 'fxfx_delta: wrong sector of an H line'
+            elseif (itype(i).eq.1) then
+               real_fold(s)=ifold_cnt(i)
+            endif
+            j=last(s)
+            if (j.ne.0) then
+               if (ifold_cnt(i).lt.ifold_cnt(j)) error stop 'fxfx_delta: wrong order of the folds'
+               if (ifold_cnt(i).eq.ifold_cnt(j).and.any(need_match(:,i).ne.need_match(:,j)))
+     $            error stop 'fxfx_delta: H lines with different jets'
+            endif
+            last(s)=i
+         else
+            if (native_ids(3,i).gt.0) error stop 'fxfx_delta: unexpected S line of a history'
+            if (first_s.eq.0) first_s=i
+            if (any((need_match(3:nexternal-1,i).eq.-1).neqv.(need_match(3:nexternal-1,first_s).eq.-1)))
+     $         error stop 'fxfx_delta: S lines with different jets'
+         endif
+      enddo
+      end
+
       subroutine compute_prefactors_nbody(vegas_wgt)
       use fks_phase_space_data,only: resonance_mass2,resonance_recoil,jac_cnt,xinorm_ev,xiimax_ev,shat
       use fks_radiation_maps,only: fsr_born_cutoff_factor
@@ -1778,6 +1994,7 @@ c At fixed real momenta the real weights use one common projection;
 c MC and G counterterms use the Born of this recoil group. Both are
 c partitions of unity at their respective phase-space points.
       implicit none
+      include 'run.inc'
       include 'genps.inc'
       include 'nexternal.inc'
       integer group,group_of(lmaxconfigs)
@@ -1790,7 +2007,8 @@ c partitions of unity at their respective phase-space points.
       common /factor_n1body_NLOPS/f_s_MC_S,f_s_MC_H,f_c_MC_S,
      $     f_c_MC_H,f_sc_MC_S,f_sc_MC_H,f_MC_S,f_MC_H
       wb=native_recoil_weight(p_born,group,group_of)
-      wr=native_recoil_weight(p_born_ev,group,group_of)
+      wr=1d0
+      if(deltar_mode.ne.3)wr=native_recoil_weight(p_born_ev,group,group_of)
       f_r=f_r*wr
       f_s=f_s*wb
       f_c=f_c*wb
@@ -2372,7 +2590,8 @@ c        contribution
 
 ! Repartitioning re-evaluates complete native histories, but their S
 ! contributions have already been included by the ordinary outer driver.
-      if (mc_H_only) then
+! The sites of the first emission need S lines only for deltar_shared.
+      if (mc_H_only.or.(first_proposal.and.deltar_shared.le.0d0)) then
          if (type.ne.1 .and. type.ne.13 .and.
      $        (type.lt.8 .or. type.gt.10)) return
       endif
@@ -3665,6 +3884,8 @@ c various FKS configurations can be summed together.
       include 'fks_info.inc'
       integer i,j,ii,jj,i_soft,nfolds,ifold_sample
       logical momenta_equal,pdg_equal,equal,found_S,colour_con_equal
+      logical fxfx_delta
+      common /c_fxfx_delta/ fxfx_delta
       logical collect_born_spread
       external momenta_equal,pdg_equal,colour_con_equal
       integer iproc_save(fks_configs),eto(maxproc,fks_configs),
@@ -3717,6 +3938,11 @@ c while for the S-events we can sum it to the 'i_soft' one.
 c H-event. Equal flavours, colours, shower scales and momenta can be
 c summed before taking the ABS value.
                if (niproc(ii).ne.niproc(i)) cycle
+c The jets and the sector of the clustering are part of the event.
+               if (fxfx_delta) then
+                  if (event_owner(ii).ne.event_owner(i).or.ifold_cnt(ii).ne.ifold_cnt(i)) cycle
+                  if (any(need_match(:,ii).ne.need_match(:,i))) cycle
+               endif
                if (any(emsca_H(event_owner(ii),ifold_cnt(ii),
      $              1:ndelH,1:ndelH).ne.emsca_H(event_owner(i),
      $              ifold_cnt(i),1:ndelH,1:ndelH)))
@@ -3853,14 +4079,32 @@ c folds).
       integer n_folds
       n_folds=product(ifold(1:ndim))
       if (icontr.eq.0) return
-      call update_shower_scale_Sevents_v2(n_folds
-     $     ,ifold_picked)
+      call update_shower_scale_Sevents_v2(n_folds,ifold_picked)
       return
       end
 
 
-      subroutine update_shower_scale_Sevents_v2(n_folds
-     $     ,ifold_picked)
+      subroutine update_shower_scale_Sevents_v2(n_folds,ifold_picked)
+      use weight_lines, only: deltar_scale_owner
+      use process_module, only: ndelS
+      use scale_module
+      implicit none
+      integer n_folds,ifold_picked,ifl,iFKS
+      if (deltar_scale_owner(1).gt.0) then
+! The scale has been chosen before.
+         iFKS=deltar_scale_owner(1)
+         ifl=deltar_scale_owner(2)
+      else
+         call pick_S_scale_owner(n_folds,iFKS,ifl)
+         if (iFKS.eq.0) return
+      endif
+      showerscaleS(1:ndelS,1:ndelS)=emsca_S(iFKS,ifl,1:ndelS,1:ndelS)
+      showerscaleS_hard=emsca_S_hard(iFKS,ifl)
+      ifold_picked=ifl
+      end
+
+
+      subroutine pick_S_scale_owner(n_folds,iFKS,ifl)
 c Improved way of assigning shower starting scales. It picks a fold
 c randomly, based on the weight of the fold to the sum over all
 c folds. Within a fold, pick an FKS configuration randomly, weighted by
@@ -3874,12 +4118,14 @@ c contributions to the picked fold, use the weights of those instead).
       include 'nexternal.inc'
       include 'nFKSconfigs.inc'
       include 'run.inc'
-      integer i,j,ict,ifl,n_folds,iFKS,ifold_picked
+      integer i,j,ict,ifl,n_folds,iFKS
       double precision wgt_fold_fks(fks_configs,n_folds),ran2,target
      $     ,wgt_fold_fks_born(fks_configs
      $     ,n_folds),wgt_fold(n_folds),wgt_sum,wgt_accum
       external ran2
 c
+      iFKS=0
+      ifl=0
       wgt_fold_fks(1:fks_configs,1:n_folds)=0d0
       wgt_fold_fks_born(1:fks_configs,1:n_folds)=0d0
       wgt_fold(1:n_folds)=0d0
@@ -3951,7 +4197,10 @@ c instead.
          do iFKS=1,fks_configs
             wgt_sum=wgt_sum+abs(wgt_fold_fks_born(iFKS,ifl))
          enddo
-         if (wgt_sum.eq.0d0) return
+         if (wgt_sum.eq.0d0) then
+            iFKS=0
+            return
+         endif
          target=wgt_sum*ran2()
          wgt_accum=0d0
          do iFKS=1,fks_configs
@@ -3964,9 +4213,6 @@ c instead.
             stop 1
          endif
       endif
-      showerscaleS(1:ndelS,1:ndelS)=emsca_S(iFKS,ifl,1:ndelS,1:ndelS)
-      showerscaleS_hard=emsca_S_hard(iFKS,ifl)
-      ifold_picked=ifl
       return
       end
 
@@ -4012,11 +4258,12 @@ c on the imode we should or should not include the virtual corrections.
 ! point, not evidence of an inconsistent subtraction prescription.
          if (.not.all(ieee_is_finite([sigint,sigint1,sigint_ABS])))
      $        goto 900
-c check the consistency of the results up to machine precision (10^-10 here)
+c Check the consistency up to a relative precision of 10^-10. All weights
+c can be zero (deltar_outer_sample).
          if (imode.ne.1 .or. only_virt) then
-            if (abs((sigint-sigint1)/max_weight).gt.1d-10) then
+            if (abs(sigint-sigint1).gt.1d-10*max_weight) then
                write (*,*) 'ERROR: inconsistent integrals #0',sigint
-     $              ,sigint1,max_weight,abs((sigint-sigint1)/max_weight)
+     $              ,sigint1,max_weight,abs(sigint-sigint1)
                do i=1, icontr
                   write (*,*) i,group_size(i),niproc(i),wgts(1,i)
      $                 ,H_event(i),itype(i),nFKS(i)
@@ -4030,9 +4277,9 @@ c check the consistency of the results up to machine precision (10^-10 here)
          else
             sigint1=sigint1+virt_wgt_mint(0)
             if (.not.ieee_is_finite(sigint1)) goto 900
-            if (abs((sigint-sigint1)/max_weight).gt.1d-10) then
+            if (abs(sigint-sigint1).gt.1d-10*max_weight) then
                write (*,*) 'ERROR: inconsistent integrals #1',sigint
-     $              ,sigint1,max_weight,abs((sigint-sigint1)/max_weight)
+     $              ,sigint1,max_weight,abs(sigint-sigint1)
      $              ,virt_wgt_mint
                do i=1, icontr
                   write (*,*) i,group_size(i),niproc(i),wgts(1,i)
@@ -4109,7 +4356,7 @@ c n1body_wgt is used for the importance sampling over FKS directories
       end
 
 
-      subroutine pick_unweight_contr(iFKS_picked,ifold_picked)
+      subroutine pick_unweight_contr(iFKS_picked,ifold_picked,chosen_granny)
 c Randomly pick (weighted by the ABS values) the contribution to a given
 c PS point that should be written in the event file.
       use mc_native_context, only: history_flavours
@@ -4122,6 +4369,7 @@ c PS point that should be written in the event file.
       include 'nFKSconfigs.inc'
       include 'fks_info.inc'
       integer i,j,k,iFKS_picked,ict,ifold_picked
+      integer,intent(in) :: chosen_granny
       double precision tot_sum,rnd,ran2,current,target
       external ran2
       integer           i_process_addwrite
@@ -4170,18 +4418,8 @@ c found the contribution that should be written:
       iproc_picked=j
       if (H_event(icontr_picked)) then
          Hevents=.true.
-         i_process_addwrite=iproc_picked
-         if(native_ids(3,icontr_picked).gt.0)then
-            i_process_addwrite=0
-            do i=1,size(history_flavours,1)
-               if(history_flavours(i,native_ids(3,icontr_picked)).eq.
-     $              iproc_picked)then
-                  i_process_addwrite=i
-                  exit
-               endif
-            enddo
-            if(i_process_addwrite.eq.0)stop 'Missing event flavour map'
-         endif
+         i_process_addwrite=event_flavour(icontr_picked,iproc_picked,
+     $        history_flavours)
          iFKS_picked=event_owner(icontr_picked)
          ifold_picked=ifold_cnt(icontr_picked)
          showerscaleH(1:ndelH,1:ndelH)=emsca_H(iFKS_picked,ifold_picked
@@ -4196,6 +4434,13 @@ c found the contribution that should be written:
 c Update the shower starting scale for the S-events after we have
 c determined which contributions are identical.
          call update_shower_scale_Sevents(ifold_picked)
+         if (allocated(deltar_ceiling)) then
+            if (deltar_ceiling(iproc_picked).gt.0d0) then
+               showerscaleS_hard=min(showerscaleS_hard,
+     $              deltar_ceiling(iproc_picked))
+               showerscaleS=min(showerscaleS,deltar_ceiling(iproc_picked))
+            endif
+         endif
          
          do k=1,group_size(icontr_picked)
             ict=group_member(k,icontr_picked)
@@ -4213,6 +4458,9 @@ c determined which contributions are identical.
 c Determine if we need to write the granny (based only on the special
 c mapping in genps_fks) randomly, weighted by the separate contributions
 c that are summed together in a single S-event.
+         if (chosen_granny.gt.0) then
+            i=chosen_granny
+         else
          do i=1,fks_configs
             tmp_wgt(i)=0d0
          enddo
@@ -4233,6 +4481,7 @@ c Randomly select an FKS configuration
             i=i+1
             current=current+abs(tmp_wgt(i))
          enddo
+         endif
 c Overwrite the granny information of the FKS configuration with the
 c soft singularity with the FKS configuration randomly chosen.
          write_granny(iFKS_picked)=write_granny(i)
@@ -7130,6 +7379,7 @@ c     helicity contributions for the Q-terms of collinear limit.
  547  continue
       collect_surrogate=VirtTrickSurrogate.ge.1.and.
      $     first_virtual_evaluation
+     $     .and..not.(MCVirtualInS.and.nlo_ps.and.imode.ge.1)
      $     .and.born_spread_phase.ne.1.and.born_spread_phase.ne.2
       if (first_virtual_evaluation) call vs_clear_links
 c Separate virtual events need only the colour links from this loop.
@@ -7223,6 +7473,27 @@ CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC
          endif
       enddo
 
+c MCVirtualInS: put the exact finite part of the loop into the Born-like
+c line (type 15) instead of its approximation, so that there are no
+c separate virtual events (type 14). Evaluate it at the first valid fold
+c and use it for all folds.
+      if (MCVirtualInS.and.nlo_ps.and.imode.ge.1.and.
+     $    (abrv.eq.'all'.or.abrv.eq.'novi')) then
+         if (first_virtual_evaluation) then
+            vs_vcomp=.false.
+            if(timing_sampled)call timing_enter(timing_virtual)
+            call binothlha_frame(p_born,born_wgt,virt_wgt_save)
+            if(timing_sampled)call timing_leave(timing_virtual)
+            amp_split_virt_save=amp_split_finite_ML
+            virtual_over_born=0d0
+            if (born_wgt.ne.0d0)
+     $          virtual_over_born=virt_wgt_save/born_wgt
+            virtual_fold_ready=.true.
+         endif
+         amp_split_avv=amp_split_virt_save
+         goto 551
+      endif
+
 c The scalar fit is valid only for one virtual Born order normalized by
 c the same Born used to build its features. Otherwise retain the native
 c per-order grid/polynomial and clear any current-point fit state.
@@ -7312,6 +7583,7 @@ c even when different amplitude orders cancel in the summed residual.
          enddo
       endif
 
+ 551  continue
 c eq.(MadFKS.C.13)
       if(abrv.ne.'virt')then
          ! this is to update the amp_split array
@@ -8478,10 +8750,22 @@ c     reset the default dynamical_scale_choice
       function ran2()
 !     Wrapper for the random numbers; needed for the NLO stuff
       use mint_module
-      use mc_decision_ledger, only: decision_mode,decision_uniform
+      use mc_decision_ledger, only: decision_mode,decision_uniform,
+     $     private_draws,private_ready,private_seed,private_uniform
       implicit none
       double precision ran2,x,a,b
       integer ii,jconfig
+      double precision ranu(97),ranc,rancd,rancm
+      common /raset1/ ranu,ranc,rancd,rancm
+      if (private_draws) then
+! Separate random numbers of MCExplicitKLSum. Their seed is the current
+! state of the main sequence, which does not advance.
+         if (.not.private_ready) call private_seed(ranu)
+         x=private_uniform()
+         if (decision_mode.ne.0) call decision_uniform(iconfig,x)
+         ran2=x
+         return
+      endif
       a=0d0                     ! min allowed value for x
       b=1d0                     ! max allowed value for x
       ii=0                      ! dummy argument of ntuple

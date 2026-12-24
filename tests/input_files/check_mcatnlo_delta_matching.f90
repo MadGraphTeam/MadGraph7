@@ -15,6 +15,8 @@ program check_mcatnlo_delta_matching
   common /c_MCcntcalled/ mccntcalled
   common /cfl/ fold,ifold_counter
   common /test_lpp/ lpp
+  logical :: delta_scalar_h
+  common /c_delta_scalar_h/ delta_scalar_h
   double precision :: seen_scales(4,4)
   logical*1 :: seen_dead(4,4)
   common /test_stopping/ seen_scales,seen_dead
@@ -33,6 +35,7 @@ program check_mcatnlo_delta_matching
   call init_process_module_global('PYTHIA8   ','born',5,2,.true.,1000d0,1,1,0)
   call init_scale_module(5,1d0,1,1)
   table_mode=0
+  delta_scalar_h=.false.
   if(mode.eq.'cross'.or.mode.eq.'zero')then
     call check_connection_probabilities(mode)
     stop
@@ -90,6 +93,16 @@ program check_mcatnlo_delta_matching
   call require(logical(seen_dead(3,4) .and. seen_dead(4,3)),'starting-scale veto preserved')
   call require(prob == 1d0 .and. table_calls == 5,'dead dipoles do not enter Sudakov product')
   call require(all(mass_calls == 2),'model masses requested for each Delta calculation')
+  ! delta_scalar_h keeps the scale of the H events, with the same Delta
+  delta_scalar_h=.true.
+  shower_scale_nbody=50d0
+  emsca_H(1,1,:,:)=67d0
+  mccntcalled=0
+  call compute_delta(p,prob)
+  call require(all(emsca_H(1,1,:,:)==67d0),'preserve scalar H start')
+  call require(abs(prob-expected)<1d-12,'same Delta with scalar H start')
+  ! Four lookups per live pair, plus one initialisation on the first call.
+  call require(mccntcalled==8.and.table_calls==9,'same Delta bookkeeping')
   print *, 'PASS native Delta matching and starting-scale veto'
 contains
   subroutine check_zero_denominator()

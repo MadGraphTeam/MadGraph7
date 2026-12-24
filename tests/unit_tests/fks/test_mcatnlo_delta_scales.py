@@ -76,7 +76,8 @@ class TestMCatNLODeltaMatching(unittest.TestCase):
                              'parameter(nexternal=5,nincoming=2)',
             'born_nhel.inc': 'integer max_bcol\nparameter(max_bcol=1)',
             'nFKSconfigs.inc': 'integer fks_configs\nparameter(fks_configs=1)',
-            'run.inc': 'integer lpp(2)\ncommon/test_lpp/lpp',
+            'run.inc': 'integer lpp(2)\ncommon/test_lpp/lpp\n'
+                       'logical delta_scalar_h\ncommon/c_delta_scalar_h/delta_scalar_h',
             'orders.inc': '',
             'genps.inc': 'integer maxproc\nparameter(maxproc=1)',
             'born_leshouche.inc': 'integer iproc_born\nparameter(iproc_born=1)\n'
@@ -175,7 +176,8 @@ class TestStartingScaleIntegration(unittest.TestCase):
         shutil.copyfile(TEMPLATE / 'fks_powers.inc', work / 'fks_powers.inc')
         (work / 'routines.f').write_text('\n'.join([
             mc_counterterm_test_module(('compute_damping_weight', 'emscafun')),
-            fortran_routine(TEMPLATE / 'fks_singular.f', 'update_shower_scale_Sevents_v2')]))
+            fortran_routine(TEMPLATE / 'fks_singular.f', 'update_shower_scale_Sevents_v2'),
+            fortran_routine(TEMPLATE / 'fks_singular.f', 'pick_S_scale_owner')]))
         cls.executable = work / 'check_s_scales'
         result = subprocess.run([
             shutil.which('gfortran'), '-O2', '-std=legacy', '-fcheck=all',

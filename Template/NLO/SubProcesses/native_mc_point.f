@@ -25,6 +25,8 @@
 c Saved state precisely at the existing inner native H real return.
       type, public :: native_history_cursor
          logical :: waiting=.false.,cuts_born=.false.,cuts_real=.false.
+         integer :: scale_slice,scale_count
+         double precision :: scale_offset
          integer :: owner,ihist,sector,ii,jj,outer_config,
      $        nrecoil,recoil,first_alt,flow,called
          integer,allocatable :: recoil_configs(:),group_of(:)

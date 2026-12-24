@@ -175,6 +175,41 @@
 2
 ! Default :: 2
 !
+! Add the virtual corrections to the other weights of the S events
+! before the unweighting, instead of generating separate virtual events.
+! In the steps 1 and 2 the loop is then evaluated once for every Born
+! point and used for all folds. Step 0 uses the approximation of the
+! virtual corrections as before. The sampling of the loop helicities is
+! not changed (see NHelForMCoverHels and MCSumVirtualHelicities).
+! For all matching methods with PYTHIA8, proton beams and QCD
+! corrections, without scale, PDF or store_rwgt_info reweighting, and
+! without merging. MC@NLO-rho and fxfx_delta merging need it. Rerun the
+! integration after a change.
+#MCVirtualInS
+.false.
+! Default :: .false.
+!
+! Factor >= 1 on the maximum weight for the separate virtual events.
+! A larger value gives fewer events above the maximum weight, but needs
+! more trials. The integration grids do not depend on it. No effect
+! with MCVirtualInS.
+#MCVirtualEnvelopeFactor
+1.0d0
+! Default :: 1.0d0
+!
+! The same factor for all other events.
+#MCOrdinaryEnvelopeFactor
+1.0d0
+! Default :: 1.0d0
+!
+! Sum over the loop helicities in the steps 1 and 2 instead of sampling
+! one of them. Step 0 does not change. For the sum in all steps set
+! NHelForMCoverHels to -1. The conditions are those of MCVirtualInS,
+! and fxfx_delta merging needs it. Rerun the integration after a change.
+#MCSumVirtualHelicities
+.false.
+! Default :: .false.
+!
 ! ==========================================================================
 ! Combination of matrix elements
 ! ==========================================================================
@@ -245,10 +280,66 @@
 ! Use the refactored MC@NLO construction.  In this mode the complete
 ! explicit sum over native (kl) histories is formed before multiplying
 ! H-event subtraction terms by the outer S_ij function.
+! With MC@NLO-rho (deltar_mode = 3 in the run card) only the hard
+! remainder is summed over the histories and shared among the FKS
+! sectors. The first emission of each history, the events without
+! emission and the total rate do not change. This is a check of the
+! method without merging, and the default .false. is recommended. Rerun
+! the integration after a change.
 ! Set .false. to use the standard native-sector MC@NLO matching.
 #MCExplicitKLSum
 .false.
 ! Default :: .false.
+!
+! Settings of MCExplicitKLSum with deltar_mode = 3. hard_law_survival is
+! the reference for the survival probability of the shared remainder: 0
+! zero, 1 one, 2 the analytic estimate. It changes the fluctuations but
+! not the mean. hard_law_start is the shower start of these events: 0
+! that of the FKS sector, 1 the hard scale, 2 that of the first
+! emission. Rerun the integration after a change.
+#hard_law_survival
+0
+! Default :: 0
+#hard_law_start
+0
+! Default :: 0
+!
+! With MCExplicitKLSum, combine H events with the same external
+! particles also if their lists of parton luminosities have a different
+! order. Steps 1 and 2 only. For MC@NLO-Delta with PYTHIA8, proton beams
+! and QCD corrections, without merging and without scale or PDF
+! reweighting. Rerun the integration after a change.
+#MCGroupHistoryRows
+.false.
+! Default :: .false.
+!
+! Sum over the Born colour flow in each history of the sum above. The
+! sampled flow still gives the S events, the colours of the H events and
+! the starting scales. Needs MCExplicitKLSum and
+! MCSubtractionAtFixedFlow, and the conditions of MCGroupHistoryRows.
+#MCSumHistoryFlows
+.false.
+! Default :: .false.
+!
+! Average over K values of the shower starting scale in each history of
+! the sum above, one in each of K intervals of equal probability. The
+! scales of the event do not change. Same conditions as for
+! MCGroupHistoryRows.
+#MCHistoryScaleFolds
+1
+! Default :: 1
+!
+! Number of complete sets of radiation folds (1, 2 or 4) that are
+! averaged for one S event, with the same flavour, scale and resonance
+! choices. The number of folds in the energy is multiplied by it, and
+! the product must divide 8. For MC@NLO-Delta (deltar_mode = 0) with
+! PYTHIA8, proton beams and QCD corrections, without merging and without
+! scale or PDF reweighting. Needs FKSExplicitSum and
+! MCSubtractionAtFixedFlow, and SeparateFlavourConfigurations .false.
+! Rerun the integration after a change.
+#MCSFoldCopies
+1
+! Default :: 1
 !
 ! Choose how Born colour flows enter the MC@NLO subtraction in both
 ! H and S events. With .true., evaluate at a sampled Born flow and apply

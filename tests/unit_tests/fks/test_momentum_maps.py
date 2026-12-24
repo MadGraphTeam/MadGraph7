@@ -225,6 +225,9 @@ class TestMomentumMaps(unittest.TestCase):
     def test_public_initial_state_mode_overrides_legacy_common(self):
         self.check_map("isr_nlops_api")
 
+    def test_resolved_initial_state_angular_coverage(self):
+        self.check_map("isr_nlops_cover")
+
     def test_matched_initial_state_log_upper_endpoint(self):
         self.check_map("isr_nlops_endpoints")
 
