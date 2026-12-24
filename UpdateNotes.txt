@@ -5,6 +5,11 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   TH: pyamplicol: the pre-compiled wheels of a release were refused by the [amplicol] output
+       ("source hash mismatch"), since they recorded the hash of the sdist they are built
+       from, where maturin rewrites Cargo.toml files. The sdist now carries the hash of the
+       original sources; the release checks it. A system-wide pyamplicol built from other
+       sources no longer suppresses the installation in pyamplicol/install.
    OM: MadtRex reweighting of events.npy: a weight name with a "." (launch --rwgt_name=muR0.5_muF1)
        failed with a FileNotFoundError when the weights were merged into events.npy (the
        weight file was written with a "_" for the "."). Names that differed only by such a

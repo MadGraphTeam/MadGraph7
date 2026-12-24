@@ -56,8 +56,10 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import tomllib
 import unicodedata
+import urllib.error
 import urllib.request
 from datetime import date, datetime, timezone
 
@@ -255,6 +257,51 @@ def pin_docs_link(filepath, version):
         f.write(text.replace(old, f'https://docs.madgraph.org/v{version}/'))
 
 
+COLLIER_MIRROR = 'http://madgraph.phys.ucl.ac.be/Downloads/collier'
+COLLIER_SHA256 = {
+    # The same file as hepforge's, and as vendor/collier.tar.gz in v0.4.0.
+    '1.2.9': '98d14f638d6dda826303f24720715af8c23f1185ddaffd46533c61a92a7fcb54',
+}
+
+
+def download_archive(url, dest, sha256=None, attempts=4):
+    """Download a .tar.gz into dest and check it really is one.
+
+    A network error is retried (with a growing pause); a file that is not a
+    readable gzip tarball -- an HTML page such as hepforge's anti-bot check,
+    saved under the archive's name -- or that does not match sha256 fails at
+    once, since downloading it again returns the same page."""
+    for attempt in range(1, attempts + 1):
+        try:
+            urllib.request.urlretrieve(url, dest)
+            break
+        except (OSError, urllib.error.URLError) as error:
+            if attempt == attempts:
+                raise RuntimeError(
+                    f"could not download {url} after {attempts} attempts: {error}") from error
+            print(f"download of {url} failed ({error}); retrying "
+                  f"({attempt}/{attempts})", flush=True)
+            time.sleep(15 * attempt)
+    with open(dest, 'rb') as f:
+        data = f.read()
+    if data[:2] != b'\x1f\x8b':
+        snippet = data[:120].decode('utf-8', 'replace').replace('\n', ' ')
+        raise RuntimeError(
+            f"{url} did not return a gzip archive ({len(data)} bytes, "
+            f"starting {snippet!r}); an HTML page here usually means an "
+            "anti-bot check or an error page.")
+    try:
+        with tarfile.open(dest, 'r:gz') as tf:
+            tf.getmembers()
+    except (tarfile.TarError, OSError, EOFError) as error:
+        raise RuntimeError(f"{url} is not a readable tar.gz: {error}") from error
+    if sha256 is not None:
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != sha256:
+            raise RuntimeError(
+                f"{url} has sha256 {digest}, expected {sha256}.")
+
+
 def vendor_offline_tools(filepath):
     """Bundle offline copies of collier/ninja/SMWidth and the
     HEPToolsInstaller scripts, so a release tarball can be used without
@@ -275,13 +322,25 @@ def vendor_offline_tools(filepath):
 
     sys.path.insert(0, path.dirname(clone_dir))
     from HEPToolsInstallers.HEPToolInstaller import _HepTools
-    collier_link = _HepTools['collier']['tarball'][1] % _HepTools['collier']
+    # COLLIER comes from our own server, not from the HEPToolsInstaller link:
+    # collier.hepforge.org (like all of hepforge) now answers scripts with an
+    # anti-bot HTML page, and from GitHub's runners the connection times out
+    # (v0.9.9's tarball job). The server has no https, so the file is pinned by
+    # its sha256; a new COLLIER version in HEPToolsInstaller needs its tarball
+    # uploaded next to this one and its hash added to COLLIER_SHA256.
+    collier_version = _HepTools['collier']['version']
+    if collier_version not in COLLIER_SHA256:
+        raise RuntimeError(
+            f"HEPToolsInstaller now wants COLLIER {collier_version}: upload "
+            f"collier-{collier_version}.tar.gz to {COLLIER_MIRROR} and add its "
+            "sha256 to COLLIER_SHA256 in bin/create_release.py.")
+    download_archive(f'{COLLIER_MIRROR}/collier-{collier_version}.tar.gz',
+                     pjoin(vendor_dir, 'collier.tar.gz'),
+                     sha256=COLLIER_SHA256[collier_version])
     ninja_link = _HepTools['ninja']['tarball'][1] % _HepTools['ninja']
-    urllib.request.urlretrieve(collier_link, pjoin(vendor_dir, 'collier.tar.gz'))
-    urllib.request.urlretrieve(ninja_link, pjoin(vendor_dir, 'ninja.tar.gz'))
-    urllib.request.urlretrieve(
-        'http://madgraph.phys.ucl.ac.be/Downloads/SMWidth.tgz',
-        pjoin(vendor_dir, 'SMWidth.tar.gz'))
+    download_archive(ninja_link, pjoin(vendor_dir, 'ninja.tar.gz'))
+    download_archive('http://madgraph.phys.ucl.ac.be/Downloads/SMWidth.tgz',
+                     pjoin(vendor_dir, 'SMWidth.tar.gz'))
 
 
 def write_authors(filepath):

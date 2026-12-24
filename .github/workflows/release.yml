@@ -112,6 +112,14 @@ jobs:
           branch: main
           absent_is_failure: 'true'
           redispatch_ref: ${{ github.ref_name }}
+          # A tag moved past a green commit only to fix CI or the release
+          # script (v0.9.9: COLLIER's download) need not wait ~5 h for main's
+          # full CI again: the code it would test is the green commit's, and
+          # this run itself exercises the release tooling. Anything else --
+          # code, tests, models, VERSION -- still waits for its own CI.
+          ci_only_paths: |
+            ^\.github/
+            ^bin/create_release\.py$
           poll_timeout_minutes: '870'
           poll_interval_seconds: '60'
           required_workflows: |
@@ -139,8 +147,42 @@ jobs:
   # max(gate, builds) instead of their sum. Every job that publishes or
   # uploads (publish_pypi, attach_pyamplicol, and through them tarball) waits
   # for the gate.
-  madspace:
+  # A release re-published after a late failure (v0.9.9: the tarball job), or
+  # with its tag moved past a fix to the release plumbing only, would rebuild
+  # every wheel from the same sources: ~3 h of madspace and pyamplicol builds
+  # whose madspace wheels PyPI then skips as already there. This job looks for
+  # an earlier release run whose commit differs from this one only in the
+  # files below and whose builds all succeeded; if there is one, madspace and
+  # pyamplicol are skipped and the jobs after them download that run's
+  # artifacts instead. Narrower than the gate's ci_only_paths on purpose:
+  # madspace.yml, pyamplicol.yml and the actions/scripts they use change how
+  # the wheels are built, so a change to them means building again.
+  reuse_builds:
     needs: check_version
+    runs-on: ubuntu-24.04
+    outputs:
+      run_id: ${{ steps.find.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # git diff against the earlier runs' commits
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          REUSE_PATHS: |
+            ^\.github/workflows/release\.yml$
+            ^\.github/workflows/(?!madspace\.yml$|pyamplicol\.yml$)[^/]+$
+            ^\.github/actions/require_green_ci/
+            ^\.github/scripts/find_reusable_release_build\.py$
+            ^bin/create_release\.py$
+        run: python3 .github/scripts/find_reusable_release_build.py
+
+  madspace:
+    needs: [check_version, reuse_builds]
+    if: needs.reuse_builds.outputs.run_id == ''
     uses: ./.github/workflows/madspace.yml
     with:
       full_matrix: true
@@ -161,27 +203,46 @@ jobs:
   # leave the claim MISSING and fail the same way.
   publish_pypi:
     name: Publish to PyPI
-    needs: [madspace, require_green_ci]
+    needs: [madspace, require_green_ci, reuse_builds]
+    # always(): madspace is skipped when its wheels come from an earlier run.
+    if: >-
+      always()
+      && needs.require_green_ci.result == 'success'
+      && (needs.madspace.result == 'success'
+      || (needs.madspace.result == 'skipped' && needs.reuse_builds.outputs.run_id != ''))
     runs-on: ubuntu-latest
     environment:
       name: pypi
       url: https://pypi.org/p/madspace
     permissions:
       id-token: write  # IMPORTANT: mandatory for trusted publishing
+      actions: read  # download-artifact from the reused run
     steps:
+      # With a token, download-artifact reads run-id's artifacts through the
+      # API; without one (no reuse) it reads this run's, as before.
       - name: Download all the dists
         uses: actions/download-artifact@v5
         with:
           pattern: cibw-*
           path: dist
           merge-multiple: true
+          run-id: ${{ needs.reuse_builds.outputs.run_id || github.run_id }}
+          github-token: ${{ needs.reuse_builds.outputs.run_id != '' && github.token || '' }}
+      # skip-existing: a release whose later job failed (v0.9.9: the tarball)
+      # has to be re-published, and that new run would otherwise fail here,
+      # since PyPI never takes the same file twice. The files already there
+      # are the ones built from the same madspace sources, so keeping them is
+      # right; a re-release that changes madspace needs a new version anyway.
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true
 
   # Builds and tests the pyamplicol sdist and wheels (and the prepared-model
   # archive they contain), validated by pyamplicol's own release tooling.
   pyamplicol:
-    needs: check_version
+    needs: [check_version, reuse_builds]
+    if: needs.reuse_builds.outputs.run_id == ''
     uses: ./.github/workflows/pyamplicol.yml
     # pyamplicol.yml declares actions: write (its PR fail-fast step cancels
     # runs). A called workflow cannot ask for more than its caller grants, and
@@ -198,16 +259,26 @@ jobs:
   # whose smoke test installs the wheel from there.
   attach_pyamplicol:
     name: Attach the pyamplicol wheels to the release
-    needs: [check_version, require_green_ci, pyamplicol]
+    needs: [check_version, require_green_ci, pyamplicol, reuse_builds]
+    # always(): pyamplicol is skipped when its wheels come from an earlier run.
+    if: >-
+      always()
+      && needs.check_version.result == 'success'
+      && needs.require_green_ci.result == 'success'
+      && (needs.pyamplicol.result == 'success'
+      || (needs.pyamplicol.result == 'skipped' && needs.reuse_builds.outputs.run_id != ''))
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read  # download-artifact from the reused run
     steps:
       - name: Download the validated dists
         uses: actions/download-artifact@v5
         with:
           name: pyamplicol-validated-release
           path: validated
+          run-id: ${{ needs.reuse_builds.outputs.run_id || github.run_id }}
+          github-token: ${{ needs.reuse_builds.outputs.run_id != '' && github.token || '' }}
       - name: Keep only the package files
         run: |
           mkdir dist
@@ -257,11 +328,32 @@ jobs:
       - check_version
       - publish_pypi
       - attach_pyamplicol
-    runs-on: ubuntu-24.04
+      - reuse_builds
+    # always(): with reused builds, madspace and pyamplicol (ancestors of this
+    # job through publish_pypi and attach_pyamplicol) are skipped.
+    if: >-
+      always()
+      && needs.check_version.result == 'success'
+      && needs.publish_pypi.result == 'success'
+      && needs.attach_pyamplicol.result == 'success'
+    # Self-hosted: create_release.py downloads COLLIER and SMWidth from
+    # madgraph.phys.ucl.ac.be, which GitHub's hosted runners cannot reach (the
+    # connection times out; v0.9.9's tarball job failed on it twice, while the
+    # same downloads worked from GitHub in September). The alma10 machines
+    # reach it and have gh. A release event never comes from a fork, so
+    # self-hosted is safe here. The job is light (one core, < 2 GB of disk),
+    # but it signs and uploads the release, so it runs on the large machines,
+    # not on the small ones that also serve other jobs.
+    runs-on: [self-hosted, alma10, large]
+    # No permissions: block: the workflow-level ones (contents and id-token
+    # write for the upload and Sigstore, actions: read for the reused run's
+    # artifacts) are what this job needs.
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0  # full history: create_release.py's authors.md needs it
+      # The smoke test unpacks into /tmp, which persists between jobs here.
+      - uses: ./.github/actions/clean_tmp
 
       # The actual wheel filenames built for this release, so create_release.py
       # can record them in input/.release (with the sha256 of the pyamplicol
@@ -273,18 +365,24 @@ jobs:
           pattern: cibw-*
           path: wheels
           merge-multiple: true
+          run-id: ${{ needs.reuse_builds.outputs.run_id || github.run_id }}
+          github-token: ${{ needs.reuse_builds.outputs.run_id != '' && github.token || '' }}
 
       - name: Download the pyamplicol wheels built for this release
         uses: actions/download-artifact@v5
         with:
           name: pyamplicol-validated-release
           path: pyamplicol-validated
+          run-id: ${{ needs.reuse_builds.outputs.run_id || github.run_id }}
+          github-token: ${{ needs.reuse_builds.outputs.run_id != '' && github.token || '' }}
 
       - name: Download the pyamplicol prepared-model archive
         uses: actions/download-artifact@v5
         with:
           name: pyamplicol-prepared-models
           path: dist
+          run-id: ${{ needs.reuse_builds.outputs.run_id || github.run_id }}
+          github-token: ${{ needs.reuse_builds.outputs.run_id != '' && github.token || '' }}
 
       - name: Collect the pyamplicol wheels
         run: find pyamplicol-validated -name 'pyamplicol-*.whl' -exec cp {} wheels/ \;
@@ -325,6 +423,23 @@ jobs:
           test "$status" -eq 0
           test -d pyamplicol/install/pyamplicol
 
+          # The [amplicol] output refuses a wheel whose source hash is not that
+          # of the tarball's pyamplicol/ (v0.9.9-rc).
+          PYTHONPATH="$PWD" python3 -c '
+          from madgraph.mg7 import bootstrap
+          bootstrap.ensure_pyamplicol(interactive=False)
+          print(bootstrap.check_pyamplicol_source_hash())'
+
+      # sigstore/gh-action-sigstore-python runs `python -m venv`; AlmaLinux has
+      # only python3 (GitHub's Ubuntu images have both). A `python` link in
+      # this job's temp dir, nothing installed on the machine.
+      - name: Give the Sigstore action a python command
+        run: |
+          mkdir -p "$RUNNER_TEMP/python-alias"
+          ln -sf "$(command -v python3)" "$RUNNER_TEMP/python-alias/python"
+          echo "$RUNNER_TEMP/python-alias" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/python-alias/python" -V
+
       - name: Sign the tarball with Sigstore
         uses: sigstore/gh-action-sigstore-python@v3.0.0
         with:
@@ -335,10 +450,14 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: gh release upload '${{ github.ref_name }}' dist/** --repo '${{ github.repository }}' --clobber
 
+      - if: always()
+        uses: ./.github/actions/clean_tmp
+
   revert_to_draft:
     needs:
       - check_version
       - require_green_ci
+      - reuse_builds
       - madspace
       - publish_pypi
       - pyamplicol
@@ -348,7 +467,8 @@ jobs:
     # false, or one whose dependency was skipped, is neither failure() nor
     # cancelled(), so the old condition let a run in which nothing but
     # check_version executed report success and leave the release published
-    # untested.
+    # untested. The one exception: madspace and pyamplicol are skipped on
+    # purpose when reuse_builds found an earlier run's builds.
     if: >-
       always()
       && startsWith(github.ref_name, 'v')
@@ -356,9 +476,12 @@ jobs:
       || contains(needs.*.result, 'cancelled')
       || needs.check_version.result != 'success'
       || needs.require_green_ci.result != 'success'
-      || needs.madspace.result != 'success'
+      || needs.reuse_builds.result != 'success'
+      || (needs.madspace.result != 'success'
+          && !(needs.madspace.result == 'skipped' && needs.reuse_builds.outputs.run_id != ''))
       || needs.publish_pypi.result != 'success'
-      || needs.pyamplicol.result != 'success'
+      || (needs.pyamplicol.result != 'success'
+          && !(needs.pyamplicol.result == 'skipped' && needs.reuse_builds.outputs.run_id != ''))
       || needs.attach_pyamplicol.result != 'success'
       || needs.tarball.result != 'success')
     runs-on: ubuntu-24.04

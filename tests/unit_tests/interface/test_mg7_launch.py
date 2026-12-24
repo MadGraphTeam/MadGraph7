@@ -1381,6 +1381,17 @@ class MG7ReweightingTest(unittest.TestCase):
         self.write_card("# launch\n")
         self.assertIsNone(self.prepare({'reweight': 'ON'}))
 
+    def test_density_card_needs_no_launch(self):
+        import madgraph
+        template = os.path.join(madgraph.MG5DIR, 'Template', 'Common', 'Cards',
+                                'density_card_default.dat')
+        with open(template) as f:
+            self.write_card(f.read())
+        for value in ('density', 'ON'):
+            decision = self.prepare({'reweight': value})
+            self.assertEqual((decision.backend, decision.card_kind),
+                             ('classic', 'density'))
+
     def test_auto_prefers_madtrex(self):
         self.write_card(self.CARD)
         decision = self.prepare({'reweight': 'ON'})
@@ -2000,6 +2011,41 @@ class ReweightSwitchTest(unittest.TestCase):
         # a madevent output does not read the backend line
         q = self.question(self.madevent, True, True, card="change backend classic\nlaunch\n")
         self.assertEqual(q.switch['reweight'], 'ON')
+
+    def test_commented_density_option_is_not_density_mode(self):
+        import madgraph
+        from madgraph.interface import common_run_interface as common_run
+        template = os.path.join(madgraph.MG5DIR, 'madgraph', 'iolibs',
+                                'template_files', 'mg7', 'reweight_card_default.dat')
+        with open(template) as f:
+            default = f.read()
+        # the default card documents the option in a comment
+        self.assertIn('change particle_in_density_matrix', default)
+        self.assertFalse(common_run.is_density_reweight_card(default))
+        self.assertFalse(common_run.is_density_reweight_card(
+            "launch # change particle_in_density_matrix 3\n"))
+        self.assertTrue(common_run.is_density_reweight_card(
+            "# comment\n  change  particle_in_density_matrix [6, -6] # tops\nlaunch\n"))
+
+        q = self.question(self.mg7, True, True, card=default)
+        self.assertEqual(q.switch['reweight'], 'ON')
+
+        cards = os.path.join(self.mg7, 'Cards')
+        with open(os.path.join(cards, 'reweight_card_default.dat'), 'w') as f:
+            f.write(default)
+        with open(os.path.join(cards, 'density_card_default.dat'), 'w') as f:
+            f.write("change particle_in_density_matrix [6, -6]\nlaunch\n")
+        edited = default + "\nlaunch\nset MT 175\n"
+        path = os.path.join(cards, 'reweight_card.dat')
+        with open(path, 'w') as f:
+            f.write(edited)
+        # ON keeps the user's card, density replaces it
+        q.get_cardcmd_for_reweight('ON')
+        with open(path) as f:
+            self.assertEqual(f.read(), edited)
+        q.get_cardcmd_for_reweight('density')
+        with open(path) as f:
+            self.assertTrue(common_run.is_density_reweight_card(f.read()))
 
     def test_a_backend_picked_in_the_question_survives_the_card_sync(self):
         q = self.question(self.mg7, True, True, card="launch\nset MT 175\n")
