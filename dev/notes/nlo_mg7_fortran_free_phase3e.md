@@ -1537,7 +1537,7 @@ Of Phase 3e:
 - *Port NLO reweighting to MadMatrix* (decision 8), and carry μ_R and μ′ in
   the LHE file so that MadSpin can follow `mue_over_ref ≠ 1`.
 - *The bridge reads the card as written*, not the card the Fortran compiles
-  ("Findings while building").
+  ("Findings while building"): done on 2026-12-24 (`ab80e8459e`, `9238d2536c`).
 - *`nlo_real_amplitudes_oracle.json` after K13* (6 merged rows in grouped
   `P0_QQx_ttx`, 24 in the oracle): done on 2026-12-24 by rebinding the
   records in `test_nlo_real_offload_contract.py`; the file is unchanged.

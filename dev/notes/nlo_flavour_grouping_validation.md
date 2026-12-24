@@ -983,7 +983,7 @@ DY+j: five seeds, one pinned core each on mb-tur121. EE+2j: seeds 42 and 43, 64 
 
 So grouped runs half (DY+j) or a third (EE+2j) of the points of main, at 4 to 6 times the cost per point. Every channel integrates about as many points as a main channel, and grouped has fewer channels.
 
-Grouped also has more FKS configurations and physical rows than main. In DY+j, `P0_gQ_Qemep` has 12 configurations whose i is a gluon and whose j is incoming, against 2 + 2 in `P0_gu_uemep` and `P0_gd_demep`; those with a quark as i double, as expected (34 = 2 × 17). The extra configurations are not in the explicit-sum lists, so the S sectors summed per point are equal, and the prototype below shows that they cost nothing measurable per point. Where they come from is left to the structure check of Phase 4a (L1).
+Grouped also has more FKS configurations and physical rows than main. In DY+j, `P0_gQ_Qemep` has 12 configurations whose i is a gluon and whose j is incoming, against 2 + 2 in `P0_gu_uemep` and `P0_gd_demep`; those with a quark as i double, as expected (34 = 2 × 17). The extra configurations are not in the explicit-sum lists, so the S sectors summed per point are equal, and the prototype below shows that they cost nothing measurable per point. They are bookkeeping, not integrated: see "Other checks before Phase 4a".
 
 **The candidates.**
 - *Rows per configuration in the PDF loops.* The luminosity costs 1.2 times more per point, about 1 % of a job.
@@ -1102,3 +1102,236 @@ After the merge the job results of the Fortran Born agree with those of the MadM
 - Learning from the amplitudes (`RET_SAVEAMP`) instead of their sum removes it in that test: 0 of 3000.
 
 **Unit tests.** Every module of `tests/unit_tests`, before and after: the same tests fail, no new one. Two tests are new, and both pass (`test_born_support` 51, `test_real_helicity_filter` 13). The IOTests that compare the three changed templates were failing before the merge (golden drift) and now also miss the new filter lines: `test_pptt_fks_loonly`, `test_pptt_fksreal`, `test_pptt_fksrealew`, `test_ppw_fksall`, `test_tdecay_fksreal`, `test_wprod_fksew`, `test_pptt_ewsudakovSA` and `test_ppzz_ewsudakov`. The goldens were not touched.
+
+### Timing after K20 (2026-12-24)
+
+The core rows of the paper table again, on manneback (mb-tur121, one core per run, MC@NLO, 5000 events, the cells of one seed in the same job). Grouped output of `4cf541352a`, which has K20 and PRs #690 and #693, against main's ungrouped Fortran (`744a4a8858`). Median of the seeds, speed relative to main:
+
+| Row | Seeds | Fortran | batches of 8 | AVX2 | AVX-512 |
+|---|---|---|---|---|---|
+| DY+j, before K20 | 5 | 0.48 | 0.48 | 0.89 | 0.87 |
+| DY+j | 5 | 1.86 | 1.62 | 2.02 | 2.10 |
+
+| DY+j | Rate [pb] |
+|---|---|
+| main, Fortran | 161.0 ± 0.6 |
+| grouped, Fortran | 161.8 ± 0.8 |
+| grouped, batches of 8 | 162.1 ± 0.9 |
+| grouped, AVX2 | 160.9 ± 0.8 |
+| grouped, AVX-512 | 162.2 ± 0.9 |
+
+- The estimate was 1.7 for Fortran and 1.9 for AVX2.
+- The error of the grouped rate is 1.4 times larger, because a grouped run has fewer channels and integrates about half of the points. At the same precision the Fortran costs as much as main's (0.98), and AVX2 and AVX-512 are at 1.1 and 1.0. Before K20 the Fortran was at 0.21.
+- With the Born and the real at main's cost per point, MadMatrix gains little more for DY+j: AVX-512 is 1.14 times faster than the grouped Fortran. The Born is still the Fortran provider in these runs; Phase 4b measures the MadMatrix Born.
+- tt̄+j is running (3 of 5 seeds: 0.96 in Fortran, about 1.8 to 2.0 with SIMD). EE+2j and tt̄+2j wait for their nodes.
+
+## K22: the shower scale of grouped NLO+PS events (2026-12-24, fixed)
+
+The timing runs of the jet rows left event files of main's Fortran (`744a4a8858`) and of the grouped output (`c15f9b2768`): 5000 events a run, five seeds. Their cross sections agree. Their events did not. `<SCALUP>` is the mean over the events:
+
+| Row | main | grouped, before the fix | grouped, after |
+|---|---|---|---|
+| DY+j | 44.7 GeV | 77.3 | 45.3 |
+| tt̄+j | 55.3 | 63.1 | 55.6 |
+| e⁺e⁻+2j | 35.6 | 70.4 | 36.3 |
+| tt̄+2j (one seed) | 34.7 | 51.8 | not run |
+
+**Cause.** `configs_and_props_info.dat` gave the propagators of a grouped P directory the codes of merged particles (81 for the light quarks). The external particles of an FKS configuration are physical. The clustering (`cluster.f`) finds a QCD splitting by comparing the two, and found none with a quark. The shower scale of an event with jets was then the hard scale. Too few events were H events, and their `SCALUP` was 5 to 9 times too large (tt̄+j, `g q` initial states). A total rate does not see this: the MC counterterms cancel between S and H events.
+
+**Fix (`056bc74a0b`).** For the flavour row of each FKS configuration the file now has the physical codes of its propagators, those of its underlying Born (U lines), and the diagrams of both that vanish for the row (V lines). The clustering keeps one table for each row. A row without any integration channel is refused at generation. Ungrouped outputs do not change. The codes and the vanishing diagrams equal those of the ungrouped output for every configuration of seven processes: DY+j, tt̄+j, tt̄ and W with QCD and EW corrections, W+j, e⁺e⁻+2j, tt̄+2j.
+
+**DY+j, main against grouped with the fix**, five seeds each, independent samples: rate 164.66 ± 2.26 against 164.97 ± 2.25 pb, negative fraction 0.2694 against 0.2680. p-values, before the fix → after:
+
+| Observable | before | after | Observable | before | after |
+|---|---|---|---|---|---|
+| initial state | 0.000 | 0.32 | y(j1) | 0.88 | 0.60 |
+| initial flavour | 0.000 | 0.59 | pT(l⁺) | 0.26 | 1.00 |
+| final partons | 0.000 | 0.18 | y(l⁺) | 0.99 | 0.24 |
+| y(ll) | 0.85 | 0.62 | Δφ(ll, j) | 0.000 | 0.96 |
+| pT(ll) | 0.000 | 0.74 | number of partons | 0.000 | 0.96 |
+| m(ll) | 0.68 | 0.69 | `SCALUP` | 0.000 | 0.80 |
+| cos θ | 0.48 | 0.70 | pT(j1) | 0.000 | 0.33 |
+
+**e⁺e⁻+2j** (job 12456539, five seeds of 5000 events): rate 41.80 ± 0.19 pb against 42.00 ± 0.13 in main, negative fraction 0.3248 against 0.3311. p-values before → after:
+
+| Observable | before | after | Observable | before | after |
+|---|---|---|---|---|---|
+| initial state | 0.12 | 0.32 | y(j1) | 0.090 | 0.002 |
+| initial flavour | 0.011 | 0.49 | pT(l⁺) | 0.11 | 0.17 |
+| final partons | 0.000 | 0.66 | y(l⁺) | 0.025 | 0.21 |
+| y(ll) | 0.19 | 0.82 | Δφ(ll, j) | 0.000 | 0.74 |
+| pT(ll) | 0.12 | 0.18 | number of partons | 0.000 | 0.27 |
+| m(ll) | 0.023 | 0.34 | `SCALUP` | 0.000 | 0.094 |
+| cos θ | 0.064 | 0.007 | pT(j1) | 0.083 | 0.031 |
+
+Two values are low after the fix, y(j1) and cos θ. For y(j1), one seed of main against the other four gives 0.00 as well, so this test finds differences there where there are none. cos θ has not been checked that way: 4a compares this process again with more events.
+
+**tt̄+j is a sharper test.** The Born does not depend on the flavour, so both outputs have the same seven directories and sectors, and the same seed gives the same random sequence. The rates agree seed by seed: 393.0/392.6, 402.0/402.0, 391.2/391.1, 399.5/399.5, 395.2/395.2 pb. 19840 of the 25000 events have the same momenta in both. For these:
+- `SCALUP` is the same in all 2141 H events with a `g q` initial state. Before the fix it was too large by 33 ± 2 GeV on average.
+- In S events with `g q` it differs in 111 of 3617, by +0.24 ± 0.12 GeV on average. In `g g` events it differs in one third, by +0.05 ± 0.17 (H) and +0.01 ± 0.14 GeV (S). The older grouped output has the same `g g` differences: the choice between the colour lines of a gluon is random.
+- The flavours often differ (u in one, d in the other) with the same rates: a grouped output lists the rows as d, u, s, c, b and main as u, c, d, s, b, so the same random number picks another entry. All events: d 1606 against 1681, u 3487 against 3418.
+- The p-values of this row (0.96 to 1.00) only say that the samples are correlated.
+
+Scripts, in the timing kit on manneback: `harness/lhecmp.py` (distributions), `same_events.py`, `diff_events.py` and `bias_events.py` (events with the same momenta).
+
+**Two smaller problems of the same kind.** `initial_states_map.dat` had merged codes too (K23, `07c9f706b1`; not tried in a PineAPPL run). A grouped `[LOonly=]` output has no real process, hence no physical rows, and stopped with "not enough points pass the cuts" (K24, `cde0508f9e`): such a process now uses physical flavours. `p p > e+ e- [LOonly=QCD]` then gives the ungrouped 1495 ± 4.9 pb.
+
+## K25: real sectors lost with incomplete labels (2026-12-24, fixed)
+
+A label can leave out members of a merged group: `p` and `j` without b while b is massless, or g u c u~ c~ only. The legs of a process then carry the flavours they allow. A real process shares its amplitude with an equal one of another Born, and "equal" compared the merged codes only. In a real, a leg has the flavours of the label when it comes from the Born, and every flavour when it comes from a splitting. The real of `u g > z u` thus took the amplitude of `u u~ > z g`, whose antiquark can only be u~ or c~, and `u d~ > z u d~` had no configuration.
+
+Physical real sectors, ungrouped / grouped before / grouped after: 
+
+| Request (`[real=QCD]`, b massless) | ungrouped | before | after |
+|---|---|---|---|
+| `p p > w+ j`, no b in p, j | 152 | 140 | 152 |
+| `p p > e+ e- j`, no b in p, j | 304 | 296 | 304 |
+| `p p > z j`, p and j = g u c u~ c~ | 152 | 116 | 152 |
+
+The fix (`4cf541352a`) adds the allowed flavours of each leg to the key, in both generation modes. Complete labels and single flavours were right, so no earlier result changes.
+
+## Other checks before Phase 4a (2026-12-24)
+
+**Extra FKS configurations of grouped outputs, explained.** The question left open in "Grouped MC@NLO cost". `P0_gQ_zQ` of `p p > z j` has 23 configurations grouped and 19 ungrouped. 1 to 10 are the sectors of the directory, the same in both. 11 to 19 are the MC histories, the same in both. 20 to 23 are the soft-gluon configurations of the other Borns of these histories, to which `BORN_FKS_MAP_D` points. No sum over sectors contains them. The 264 against 232 of DY+j come from this. A structure check must compare the sectors of the directory's own Born.
+
+**EW virtual key (K13).** Two flavours can have equal Borns and reals and different EW loops: `q q~ > z [QED]` in `loop_qcd_qed_sm` has a top quark in the W loops of b only. The key of the classes contains the loop couplings. Grouped configurations against ungrouped:
+
+| Process | Configurations, both |
+|---|---|
+| `q q~ > z [QED]` | 12 (8 without the loop couplings in the key) |
+| `q q~ > e+ e- [QED]` | 18 |
+| `q q~ > t t~ [QED]` | 36 |
+| `q q~ > e+ ve [QED]` | 5 |
+| `e+ e- > q q~ [QED]` | 18 |
+| `p p > t t~ QCD^2=2 QED^2=2 [QCD QED]` | 110 |
+
+Unit test: `test_grouped_ew_virtual_splits_rows_with_equal_borns` (`8a60f17c0d`).
+
+**A grouped process that stops (K26, open).** `u d > u d [QCD]` ends with "No virtual flavor row for physical Born [2, 1, 2, 1]". The virtual process loses the flavours that its legs allow (`fks_common.to_leg`), so it has all 25 rows of the group, in its own order of the final legs. `d u > d u`, `u u > u u`, `u d~ > u d~` and labels work.
+
+## K27 to K31: grouped cases found by the review (2026-12-24)
+
+The review of K22 to K25 compared more processes, grouped against ungrouped. These problems were there before it. Only K28 gave a wrong rate.
+
+**K27, links between the Born and the reals (fixed, `e72463d519`).** `real_from_born_configs.inc` numbered the diagrams before those that vanish for every row of the group were dropped (`u u~ > e+ e- mu+ mu-` keeps 24 of the 48 of `u u~ > l+ l- l+ l-`). The H events took the resonances of another diagram, and NLO+PS of that process stopped with "No valid configurations with BW 0 1 1". Now 5.416e-03 ± 2.0e-05 pb, as ungrouped. Outputs whose rows use every diagram have the same links as before; checked for DY+j, W+j, Z+j, e⁺e⁻+2j, tt̄+j and tt̄+2j.
+
+**K28, identical particles in one row only (fixed, `f8f596a007`).** `gensym` integrates one of two channels that differ by a swap of identical particles, and counts it twice. It looked at the flavours of one FKS configuration. With `lp = e+ mu+` and `lm = e- mu-`, `u u~ > e+ e- e+ e-` and `u u~ > e+ e- mu+ mu-` share a directory and its channels, but only the first has identical particles. `u u~ > lp lm lp lm`, LO, fixed scales, `mll_sf = 10`:
+
+| Output | Rate [pb] | Channels |
+|---|---|---|
+| ungrouped | 3.110e-02 ± 4.8e-05 | 12 of 48, and 24 |
+| grouped, fixed | 3.107e-02 ± 4.7e-05 | 48 |
+| grouped, before | 54 % too large (seen with other cuts: 1.550e-02 against 1.004e-02) | |
+
+With QCD corrections it needs leptons: a swap of light partons is never used, because they are FKS partners.
+
+**K29, CKM matrix (fixed, `ca047aa48a`).** `u~ u > w+ d c~` was taken for a splitting g → u c̄ of `g u > w+ d`. `g u > w+ j` had 32 sectors instead of 24, and `p p > w+ j` stopped. Now both have the sectors of the ungrouped output (24 and 264).
+
+**K30, a real that covers a part of the Born rows (fixed, `71e6670b2b`).** `p p > z j QCD^2=2 QED^2=2 [real=QED]` in `loop_qcd_qed_sm` with five massless flavours stopped at output ("does not map one to one onto its Born class"). Two Born rows are now in one class only if they have the same real emissions. The output has the 136 configurations of the ungrouped one.
+
+**K31, Borns with common physical flavours (fixed or refused, `6ea8bae3e8`).** Labels that leave out members of a merged group can give two Borns the same physical flavours, as in `e+ e- > bb j` with `bb = b b~`. Since K25 such an output stopped. A Born without flavours of its own is now left out. If two Borns have only some of their flavours in common (`p p > bb j` with a b quark in the proton), the generation stops and asks for physical flavours. This has to be solved before grouping becomes the default (Phase 5).
+
+## K32 to K38: sectors, pairs and channels against the ungrouped output (2026-12-24)
+
+The reviews of the fixes above compared more processes. All of these problems are older. K32, K33, K35, K36 and K37 gave wrong rates without a message.
+
+**K32, S-functions with pairs that do not exist (fixed, `71e6670b2b`).** The S-functions of a real sum over the pairs (i, j) that can become collinear. A pair counts if its Born exists. In a grouped output the merged Born decided: `g u > t d b~` had the pair (d, g), although `u b~ > t d` has no diagram, because `Q Q~ > t Q~` has some. The extra term lowers the real away from the limits, which neither the soft nor the collinear test sees. `p p > t j $$ w+ w-` at NLO, fixed order, `[real=QCD]`, scales 172.5 GeV: 218.5 ± 0.2 pb before, 222.9 ± 0.2 now, 222.5 ± 0.2 ungrouped. K15 was the same problem for quarks of different flavours; the new rule (the physical Born of the pair exists) replaces its rule. Labels that leave out a Born have it too.
+
+**K33, two matrix elements in one configuration (fixed, `9b54471fbb`).** The key that tells two flavour rows apart held the couplings of each diagram. A wavefunction is computed in the first diagram that uses it. If that diagram vanishes for the row, its couplings were dropped, also for the later ones. `e+ e- > u u~ b b~` and `d d~ b b~` then shared a configuration.
+
+**K34 to K36, which Borns are kept (fixed, `71e6670b2b`).** A label such as `aa = u d c s b b~` gave its quark the flavour b̄ as well, and all flavours but b were lost. Two Borns with the same flavours in another order of the final legs were both kept (`z > bb j`: twice the width). So were those of two process lines (`e+ e- > j j` and `e+ e- > b b~`). The physical rows of every Born are now compared, with the final legs sorted.
+
+**K37, channels that vanish for the first flavours (fixed, `f601f2729e`).** `gensym` compares the channels at one point, with the amplitudes of the first FKS configuration. The channels of other flavours are zero there, so all of them looked equal and one was kept. It needs identical particles that are not FKS partners. `p p > w+ w- h h` at LO, fixed scales: 7.895(40) × 10⁻⁶ pb grouped and 7.812(28) × 10⁻⁶ ungrouped, 30 % lower before.
+
+**K38, decays (fixed, `5d30db9856`).** A grouped decay wrote one weight per merged process instead of one per flavour row, and stopped. NLO widths: `w+ > j j` 1.352(2) GeV grouped, 1.351(2) ungrouped; `z > j j` 1.312(2) and 1.312(1).
+
+Physical FKS configurations (`pairs2.py` of the 4a kit; both generation modes where marked *):
+
+| Process | ungrouped | before | after |
+|---|---|---|---|
+| `p p > t j $$ w+ w-` | 24 | 24, 8 with other pairs | 24 |
+| `e+ e- > q qx b b~` | 10 | 6 | 10 |
+| `q qx > z b b~` | 18 | stop | 18 |
+| `z > bb j` | 2 | 4 | 2 |
+| `p p > t t~ j`, p = g u d u~ | 104 | 68, 62 with other pairs | 104 |
+| `p p > z j`, p = g u c u~ c~ | 56 | 56, 48 with other pairs | 56 |
+| `p p > z j QCD^2=2 QED^2=2 [real=QED]` | 136 | 120, 32 with other pairs (stop) | 136 |
+| `p p > z j`, j without b~ * | 352 | a part of the flavours lost | 352 |
+| `g d > bb d j` * | 16 | twice each | 16 |
+| `g q > x jb` | 100 | twice some of them | 100 |
+| `e+ e- > j j` with `e+ e- > b b~` * | 10 | the b quarks twice | 10 |
+| DY+j, W+j, e⁺e⁻+3j | 112, 56, 12 | equal | equal |
+
+Here q = u c d s b, qx its antiquarks, bb = b b~, x = g b, jb the partons without b~.
+
+Still open: K39 (fixed-order FxFx, refused by the interface), K40 (`MCExplicitKLSum`), K41 (an extra counterterm with another order of the legs, a stop). See the plan.
+
+**A related LO problem on main, v0.4.0, v0.9.9 and v1.0.0.** `get_coupling_for_flavor` reads the first coupling of a vertex only. Two flavours whose couplings differ in a later colour or Lorentz structure count as identical. The SM has no such vertex. With a toy SM whose right-handed Z couplings of u and d are equal, `p p > e+ e- / a` gives 902.3 ± 3.1 pb grouped and 800.3 ± 2.7 ungrouped. Effective theories with four-fermion operators may have it. A session of its own works on it; the NLO configurations use the same function.
+
+## Merges of 2026-12-24
+
+The finished side branches were merged in a scratch tree, reviewed there and fixed, and then brought to this branch in one fast-forward. A second reviewer had to reproduce each finding.
+
+| Commit | What |
+|---|---|
+| `5b2c1c56cc`, `8d3254b2c1` | the oracle tests of the reals follow the rows of K13; CI names of two renamed tests |
+| `5ebbff099f` | [PR #693](https://github.com/MadGraphTeam/MadGraph7/pull/693): the Fortran Born helicity filter learns from the diagrams (K21) |
+| `1057a92836` | 3f, first part: step-0 design, unused constant parameters, the compiled card for the MadMatrix libraries |
+| `78ab2a2536` | EW Sudakov: the Borns of the wrapper at the current couplings (derivatives were 0, event generation hung) |
+| `9647db4728` | a new build identity always relinks the bridge of the reals |
+| `d5714a3fe9` | the DP terminal proof looks only at the directories of the loop |
+| `e24e6eef1b` | [PR #685](https://github.com/MadGraphTeam/MadGraph7/pull/685): no COLLIER global cache while a point is rescued |
+| `056bc74a0b`, `07c9f706b1`, `cde0508f9e`, `4cf541352a` | K22 to K25, found while preparing Phase 4a |
+| `e72463d519`, `6ea8bae3e8`, `ca047aa48a`, `f8f596a007` | K27, K31, K29 and K28, found by the review of the ones before |
+| `8108095184` | 3c: the keys of `madspace-fks` first in UMAMI, ours after |
+| `f894af1deb` | the Fortran Born keeps only the squared orders that were asked for (`34db6d5fd1`, for main) |
+| `2b94c18f0f` | fixed order rejects and reports points with a NaN or infinite weight (`4e24e82c45`, for main) |
+| `71e6670b2b`, `9b54471fbb`, `5d30db9856`, `f601f2729e` | K30 and K32 to K38 |
+
+Fixed because of the review:
+
+| Commit | Problem |
+|---|---|
+| `7955c81247` | the unit test of the latch stub did not know the COLLIER branches of PR #685 (red in its CI) |
+| `b83a6cd5ca` | the new filter of constant parameters dropped the ones that only the terms of `running.py` read ([PR #695](https://github.com/MadGraphTeam/MadGraph7/pull/695) has the same problem) |
+| `9238d2536c`, `70d11f509f` | `launch -x` after the other mode was compiled with another card used that card: 609 pb instead of 1493 pb in DY. The second commit does it at link time, because the first was wrong after a `make` by hand (1098 pb instead of 1661) |
+| `88add20495` | gfortran 16 (arm64, `-O2`) miscompiles the loop that builds the helicity key of the frame cache. Outputs compile it at `-O` and were right |
+| `40d7a57731` | `launch` of an `output standalone_fortran --fks --limits` stopped at the card question, and `check_fks` kept the masses of the old card. Needed for L5 |
+| `aa08065538` | one Born under two process numbers in an mg7 output: the first launch stopped, or with `[LOonly]` left one directory out (3452 pb instead of 6873 pb for `u d~ > e+ ve` twice) |
+| `eefebf0156` | `set nlo_mixed_expansion False` in an mg7 output: colourless external particles had no width in the propagators, `u u~ > z e+ e-` diverged. Now equal to the Fortran (0.1496 ± 0.0017 pb) |
+| `c172e0ed80` | a direct `make -j2` of `nlo_real.mk` with make 3.81 could end without the bridge |
+| `158d2f7b23` | the MadMatrix Born also added the squared orders beyond `BORN_ORDERS`: `p p > t t~ QCD^2=4 QED^2=0 [LOonly=QCD QED]` 646.2 ± 3.3 pb, now 640.0, Fortran 639.9 |
+| `a3aad855bc` | `launch -x` after a rebuild that did not finish, with the same param_card, mixed old and new executables (2254 pb instead of 1167). Also stale `channels.txt`, and lepton beams in the card question of an FKS standalone output |
+
+**Not merged:** the fix for zero MadLoop poles of loop-induced processes in standalone (`claude/serene-torvalds-2e5d7f`, uncommitted). Its review confirmed four problems:
+- the symmetry factor of a virtual with one flavour row that holds two flavours is 2 to 4 times too small (`BROKEN_SYM` is written only for several rows);
+- leg combinations without any allowed flavour stop the output, or get a row of ones when they are loop-induced;
+- `p p > mu+ mu-` after `p p > e+ e-` is dropped as a duplicate, because the comparison ignores the allowed flavours;
+- grouped loop-induced madevent outputs with several rows do not work and have to be refused.
+
+None of them concerns Phase 4a. K26 needs the first.
+
+**Tests.** The full unit-test run of the merged tree (332 modules, tree `4cf541352a`, on a Mac) has no failure that this branch did not have before. The reference files of the FKS IOTests drift as before, and one of them more: `test_pptt_fks_loonly` was recorded with grouped flavours, and since K24 an `[LOonly=]` output has physical ones, so its directories have other names.
+
+### Follow-ups found by the review
+
+None of them comes from these merges. All were reproduced.
+
+- **Main and the releases v0.4.0, v0.9.9 and v1.0.0:** the Fortran Born ignores the orders of `born_orders.inc` since `ca12c1ebfe` (2025-10-15): a local `keep_order` is always true. The LO rate then has squared orders that were not asked for (`u u~ > d d~ [LOonly=QCD QED]`: 1.3522e-3 pb, and 1.6155e-3 with the filter). Fixed on `claude/relaxed-feistel-83fb63` and merged here; main does not have it yet.
+- **Channels:** the fixed-order and the NLO+PS mode write the same `channels.txt`. NLO+PS with `launch -x` after a fixed-order compilation takes the wrong list.
+- **PineAPPL:** `max_nproc` is the number of lines of `initial_states_map.dat`, but it bounds the initial states of one line. It can be too small, without grouping and on main too.
+
+- **3f:** `loop_qcd_qed_sm_Gmu` in the complex-mass scheme does not compile with mg7 (3f section of the plan). A key that returns the colour flows of each squared order would be cheaper than `COLOR_AMPLITUDES` (remark of 3c).
+- **3d:** a loop-induced run with `nhel=0`, `COLLIERUseInternalStabilityTest=.FALSE.` and a rescue by another reduction library crashes in COLLIER. Tried: keep the global cache off when the automatic cache clearing and the internal test are both off.
+- **Run interface:** `launch -o -x` is always refused, for any exporter: the checkpoint of the grids holds run-card values that only `treatcards` fills in (main has the same code). Cluster runs with `cluster_temp_path` do not work for mg7 outputs: the MadMatrix libraries and the compiled card are not copied to the node. Both fixes were tried.
+- **Run interface, more:**
+  - `launch -n NAME` does not register the name: a scan, or a name that is used again, ends in a KeyError. A tested fix is known.
+  - Event generation with real channels can stop in `gensym` with "Real channels require fixed-order NLO": `make` writes `run_card.inc` again from the card on disk.
+  - After a rebuild that did not finish, a Fortran output mixes two run cards with `launch -x`; only mg7 outputs refuse it.
+  - With `launch -x` the banner has the edited card, not the one of the executable.
+  - `launch -o` mixes the job files of the two modes.
+  - Terms of `running.py` with complex parameters, `abs`, `.real` or conditionals do not compile. Tested fixes are known.
+- **MadMatrix:** particles of spin 2 are accepted and overflow a buffer; they have to be refused as split orders are.
+- **Main, not NLO:** leptoquark couplings in grouped outputs lose or mix lepton flavours, and vector leptoquarks with two outgoing fermions have a wrong matrix element also without grouping (`get_conjugate_index` adds a conjugation that the vertex already has). A separate session has the details.
+- **Standalone loop-induced outputs** with several subprocesses share the `ML5_0_` resource files and give wrong numbers, without grouping too.
+- **CI:** of the 262 tests added on this branch, only two acceptance tests are named in no workflow: `test_grouped_ew_virtual_top_loop_matches_ungrouped` (2 minutes) and `test_grouped_mixed_wj_madmatrix_gpu_refusal`.

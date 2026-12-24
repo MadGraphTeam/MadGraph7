@@ -209,7 +209,7 @@ The Fortran value of the second line is that of the run before the edit.
 
 ### 8. UMAMI keys
 
-Our 1.6 draft (3c) and `madspace-fks` (R. Winterhalder) both extend 1.5 and reuse the same numbers for different things: outputs 15 to 19, meta 18, input 19. Two names also have two meanings, `UMAMI_OUT_SPIN_CORRELATED` and `UMAMI_OUT_COLOR_FLOW_WEIGHTS`.
+Our 1.6 draft (3c) and `madspace-fks` (R. Winterhalder) both extended 1.5 and used the same numbers for different things (outputs 15 to 19, meta 18, input 19), until `2e4d3dd932` moved ours. Two names also had two meanings, `UMAMI_OUT_SPIN_CORRELATED` and `UMAMI_OUT_COLOR_FLOW_WEIGHTS`.
 
 **Rule, decided by the user (2026-12-23)**: every key of `madspace-fks` keeps its name, number and shape. Where both sides have the same object, we use theirs. Our other keys come after theirs.
 
