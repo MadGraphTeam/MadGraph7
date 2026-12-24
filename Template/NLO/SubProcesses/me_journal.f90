@@ -98,8 +98,8 @@ contains
   end subroutine
 
   ! The param card that the bridge reads: MG7_NLO_REAL_PARAM_CARD, or
-  ! Cards/param_card.dat of the output, seen from the P directory or a job
-  ! directory inside it.
+  ! Source/param_card_compiled.dat of the output, seen from the P directory or
+  ! a job directory inside it.
   subroutine copy_card()
     character(len=1024) :: setting
     integer :: length, status
@@ -109,8 +109,8 @@ contains
     if (status == 0 .and. length > 0) then
       call copy_file('CARD', [character(len=1024) :: setting(1:length)])
     else
-      call copy_file('CARD', [character(len=64) :: '../../Cards/param_card.dat', &
-        '../../../Cards/param_card.dat'])
+      call copy_file('CARD', [character(len=64) :: '../../Source/param_card_compiled.dat', &
+        '../../../Source/param_card_compiled.dat'])
     end if
   end subroutine
 

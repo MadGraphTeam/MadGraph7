@@ -2487,6 +2487,10 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                 paths.append(spread)
             for name in ('FKS_params.dat', 'MadLoopParams.dat', 'param_card.dat'):
                 paths.append(pjoin(self.me_dir, 'Cards', name))
+            # the card that the MadMatrix libraries read (do_treatcards)
+            compiled_card = pjoin(self.me_dir, 'Source', 'param_card_compiled.dat')
+            if os.path.exists(compiled_card):
+                paths.append(compiled_card)
             for pattern in ('libnlo_real_bridge.*', 'nlo_real_backend.inc'):
                 paths.extend(glob.glob(pjoin(directory, pattern)))
             paths.extend(glob.glob(pjoin(self.me_dir, 'lib', 'libmc_born_support.*')))

@@ -739,6 +739,7 @@ contains
     procedure(umami_initialize_t), pointer :: initialize
     procedure(umami_get_parameter_t), pointer :: get_parameter
     integer :: value
+    logical :: exists
     real(c_double) :: reference
     type(c_funptr) :: symbol
     lib%status = -1
@@ -755,7 +756,15 @@ contains
     directory = environment('MG7_NLO_REAL_LIBRARY_DIR', 'auto')
     if (directory == 'auto') directory = support_directory()
     card = environment('MG7_NLO_REAL_PARAM_CARD', 'auto')
-    if (card == 'auto') card = support_directory()//'/../Cards/param_card.dat'
+    ! The card that the Fortran compiles, as the bridge of the reals
+    if (card == 'auto') then
+       card = support_directory()//'/../Source/param_card_compiled.dat'
+       inquire(file=card, exist=exists)
+       if (.not. exists) then
+          call fail('cannot read '//card//' (written by treatcards)')
+          return
+       end if
+    end if
     lib%path = directory//'/libmadmatrix'//mmb_libtag//'_'//lib%model//'_'// &
          lib%process_id//'_'//backend//'_'//mmb_fptype//'.so'
     lib%library = c_dlopen(lib%path//c_null_char, ior(rtld_now, mmb_rtld_local))

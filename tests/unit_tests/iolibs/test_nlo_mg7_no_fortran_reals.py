@@ -34,11 +34,14 @@ import subprocess
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 
+import madgraph.interface.common_run_interface as common_run_interface
 import madgraph.interface.master_interface as master_cmd
 import madgraph.iolibs.export_fks as export_fks
+import madgraph.models.check_param_card as check_param_card
 import madgraph.models.import_ufo as import_ufo
-from madgraph import InvalidCmd
+from madgraph import InvalidCmd, MG5DIR
 
 pjoin = os.path.join
 
@@ -452,6 +455,76 @@ class TestPhysicalG(unittest.TestCase):
         self.assertIn('state%configuration_epoch,mm_gs,0d0)', adapters)
         self.assertIn('mm_w(mm_i)=mm_e**mm_qed(mm_i)', adapters)
         self.assertNotIn('mm_gs**mm_qcd', adapters)
+
+
+class TestCompiledCard(unittest.TestCase):
+    """The MadMatrix libraries of an mg7 output read the card that the Fortran
+    compiles: treatcards writes it next to param_card.inc."""
+
+    card = ('BLOCK MASS\n  6 1.7312345678901234e+02 # mt\n  23 9.1188e+01 # mz\n'
+            'BLOCK TADPOLE Q= 1.2345678901234567e+03\n  1 0.0 # ntadpole\n'
+            'DECAY 6 1.4915123456789012 # wt\nDECAY 23 2.4414041234567891 # wz\n')
+
+    def treatcards(self, zero, **options):
+        """(the text of param_card.inc, the compiled card or None)"""
+        path = tempfile.mkdtemp(prefix='compiled_card_')
+        self.addCleanup(shutil.rmtree, path)
+        ufo = pjoin(path, 'bin', 'internal', 'ufomodel')
+        for directory in (ufo, pjoin(path, 'Cards'), pjoin(path, 'Source', 'MODEL')):
+            os.makedirs(directory)
+        for name in (pjoin(ufo, 'param_card.dat'), pjoin(path, 'Cards', 'param_card.dat')):
+            with open(name, 'w') as stream:
+                stream.write(self.card)
+        with open(pjoin(path, 'Cards', 'ident_card.dat'), 'w') as stream:
+            stream.write('mass 6 mdl_MT\nmass 23 mdl_MZ\ntadpole 1 mdl_ntadpole\n'
+                         'decay 6 mdl_WT\ndecay 23 mdl_WZ\n')
+        command = common_run_interface.CommonRunCmd.__new__(common_run_interface.CommonRunCmd)
+        command.me_dir = path
+        command.run_card = None
+        command.stop_for_runweb = True  # for its __del__
+        command.cluster = mock.Mock()
+        command.proc_characteristics = {}
+
+        def zero_nlo_widths(card, *args):
+            for pid in zero:
+                card['decay'].get((pid,)).value = 0
+        with mock.patch.object(common_run_interface, 'zero_nlo_widths', zero_nlo_widths), \
+                mock.patch.object(common_run_interface, 'import_internal_ufo'), \
+                mock.patch.object(command, 'get_pid_final_initial_states', create=True):
+            command.do_treatcards('param', **options)
+        compiled = pjoin(path, 'Source', 'param_card_compiled.dat')
+        return (read(pjoin(path, 'Source', 'param_card.inc')),
+                check_param_card.ParamCard(compiled) if os.path.exists(compiled) else None)
+
+    def test_same_values_as_the_fortran(self):
+        for zero in ((), (6,), (6, 23)):
+            with self.subTest(zero=zero):
+                text, card = self.treatcards(zero, amcatnlo=True)
+                values = {name.lower(): float(value.lower().replace('d', 'e'))
+                          for name, value in re.findall(r'(?im)^\s*(mdl_\w+)\s*=\s*(\S+)', text)}
+                self.assertEqual(len(values), 5)
+                for name, block, pid in (('mt', 'mass', 6), ('mz', 'mass', 23),
+                                         ('ntadpole', 'tadpole', 1),
+                                         ('wt', 'decay', 6), ('wz', 'decay', 23)):
+                    # to the last digit
+                    self.assertEqual(card[block].get((pid,)).value, values['mdl_' + name])
+                self.assertEqual(card['tadpole'].scale, 1.2345678901234567e+03)
+                for pid in (6, 23):
+                    self.assertEqual(card['decay'].get((pid,)).value == 0, pid in zero)
+
+    def test_only_nlo_runs_write_it(self):
+        self.assertIsNone(self.treatcards((), amcatnlo=False)[1])
+
+    def test_every_reader_takes_it(self):
+        template = pjoin(MG5DIR, 'Template', 'NLO')
+        for path in (pjoin(MG5DIR, 'madgraph', 'iolibs', 'template_files', 'madmatrix',
+                           'nlo_real_bridge.cc'),
+                     pjoin(template, 'Source', 'BornSupport', 'mc_born_madmatrix.f90'),
+                     pjoin(template, 'SubProcesses', 'me_journal.f90')):
+            with self.subTest(path=path):
+                text = read(path)
+                self.assertIn('/Source/param_card_compiled.dat', text)
+                self.assertNotRegex(text, r'\.\./Cards/param_card\.dat')
 
 
 class TestInfoHtml(unittest.TestCase):

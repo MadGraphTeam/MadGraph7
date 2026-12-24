@@ -432,7 +432,7 @@ class Block(list):
             for param in self:
                 pid = param.lhacode[0]
                 param.set_block('decay')
-                text += str(param)+ '\n'
+                text += param.__str__(precision) + '\n'
                 if pid in self.decay_table:
                     text += str(self.decay_table[pid])+'\n'
             return text
@@ -442,7 +442,8 @@ class Block(list):
         elif not self.scale:
             text += 'BLOCK %s # %s\n' % (self.name.upper(), self.comment)
         else:
-            text += 'BLOCK %s Q= %e # %s\n' % (self.name.upper(), self.scale, self.comment)
+            text += 'BLOCK %s Q= %.*e # %s\n' % (self.name.upper(), precision or 6,
+                                                self.scale, self.comment)
         
         text += '\n'.join([param.__str__(precision) for param in self])
         return text + '\n'

@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <exception>
+#include <fstream>
 #include <new>
 #include <sstream>
 #include <stdexcept>
@@ -150,8 +151,14 @@ extern "C"
       context->reals.resize( MG7_NLO_REAL_COUNT );
       const std::string selected = std::string( backend ) == "auto"
                                      ? "scalar" : backend;
-      const std::string selected_param_card = std::string( param_card ) == "auto"
-        ? relative_to_bridge( "../../Cards/param_card.dat" ) : param_card;
+      // The card that the Fortran compiles, written by treatcards next to
+      // param_card.inc: its widths are not those of Cards/param_card.dat
+      const bool compiled_card = std::string( param_card ) == "auto";
+      const std::string selected_param_card = compiled_card
+        ? relative_to_bridge( "../../Source/param_card_compiled.dat" ) : param_card;
+      if( compiled_card && !std::ifstream( selected_param_card ) )
+        throw std::runtime_error( "cannot read " + selected_param_card +
+                                  " (written by treatcards)" );
       const std::string selected_library_dir = std::string( library_dir ) == "auto"
         ? relative_to_bridge( "../../lib" ) : library_dir;
       // Every real library must load: an mg7 output has no other real
