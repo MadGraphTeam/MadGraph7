@@ -142,6 +142,17 @@ typedef enum {
      * of the colour basis, of the colour matrix and of every colour-correlation
      * matrix */
     UMAMI_META_COLOR_BASIS,
+    /** 1.6 draft: int[interference count * 6], for interference t of
+     * `UMAMI_OUT_EW_SUDAKOV_INTERFERENCE`, at 6 * t: its type (1: C^ew, 2: I^Z once,
+     * 3: I^Z twice, 4: I^+ I^-, the non-diagonal terms of Denner and Pozzorini),
+     * its base amplitude (0: the Born, k: the k-th Goldstone amplitude) and, for up
+     * to two replaced particles, the one-based particle and its new PDG code (0, 0
+     * for none) */
+    UMAMI_META_EW_SUDAKOV_INTERFERENCES,
+    /** 1.6 draft: `int`, 1 if the library returns derivatives with respect to the
+     * parameters of the model (`UMAMI_OUT_MATRIX_ELEMENT_DERIVATIVE`), unsupported
+     * otherwise */
+    UMAMI_META_PARAMETER_DERIVATIVES,
 } UmamiMetaKey;
 
 typedef enum {
@@ -339,10 +350,21 @@ typedef enum {
      * not contribute). Real and imaginary parts, type: `double`, shape:
      * `(helicity count, amplitude-order count, colour count, 2)` */
     UMAMI_OUT_COLOR_AMPLITUDES,
+    /** 1.6 draft: derivative of `UMAMI_OUT_MATRIX_ELEMENT` along the direction of the
+     * model parameters that the caller has set (see
+     * `UMAMI_META_PARAMETER_DERIVATIVES`), type: `double`, shape: `()` */
+    UMAMI_OUT_MATRIX_ELEMENT_DERIVATIVE,
+    /** 1.6 draft: the same for `UMAMI_OUT_SQUARED_ORDERS`, type: `double`, shape:
+     * `(squared-order count)` */
+    UMAMI_OUT_SQUARED_ORDERS_DERIVATIVE,
+    /** 1.6 draft: the same for `UMAMI_OUT_EW_SUDAKOV_DIAGONAL`, type: `double`,
+     * shape: `(helicity count)`. One evaluation gives the combination of
+     * `UMAMI_OUT_EW_SUDAKOV_DERIVATIVES` that the parameter renormalization takes. */
+    UMAMI_OUT_EW_SUDAKOV_DERIVATIVE,
 } UmamiOutputKey;
 
 /** Number of values in `UmamiOutputKey` */
-#define UMAMI_OUTPUT_KEY_COUNT (UMAMI_OUT_COLOR_AMPLITUDES + 1)
+#define UMAMI_OUTPUT_KEY_COUNT (UMAMI_OUT_EW_SUDAKOV_DERIVATIVE + 1)
 
 /** Implementation-defined pointer to a matrix element instance */
 typedef void* UmamiHandle;
@@ -448,6 +470,28 @@ UmamiStatus umami_initialize(UmamiHandle* handle, char const* param_card_path);
  */
 UmamiStatus umami_set_parameter(
     UmamiHandle handle, char const* name, double parameter_real, double parameter_imag
+);
+
+/**
+ * Sets one component of the direction of the derivatives with respect to the model
+ * parameters (1.6 draft): the outputs `UMAMI_OUT_..._DERIVATIVE` are the sum over the
+ * parameters p_i of t_i d/dp_i, at fixed momenta and fixed strong coupling, with t_i
+ * the value given here (0 for a parameter never given one). The direction is kept when
+ * the parameters change. Only libraries with `UMAMI_META_PARAMETER_DERIVATIVES` have
+ * this function.
+ *
+ * @param handle
+ *     handle of a matrix element instance
+ * @param name
+ *     name of the parameter, as for `umami_set_parameter`
+ * @param derivative
+ *     component of the direction along this parameter
+ * @return
+ *     UMAMI_SUCCESS on success, UMAMI_ERROR_UNKNOWN_PARAMETER if "name" is not
+ *     a settable parameter, error code otherwise
+ */
+UmamiStatus umami_set_parameter_derivative(
+    UmamiHandle handle, char const* name, double derivative
 );
 
 /**

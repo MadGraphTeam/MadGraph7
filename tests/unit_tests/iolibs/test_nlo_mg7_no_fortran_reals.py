@@ -55,8 +55,14 @@ OUTPUTS = {
     'tt_mg7_lowmem': (False, 'sm', 'p p > t t~ [QCD]', 'output %s --me_exporter=mg7 -nojpeg', True),
     'lo_mg7': (False, 'loop_sm', 'u u~ > e+ e- [LOonly=QCD]',
                'output %s --me_exporter=mg7 -nojpeg', False),
+    # P directories with the same Born: EW Sudakov outputs do not merge them
+    'lo_shared_mg7': (False, 'sm', 'd d~ > t t~ QED^2=0 QCD^2=4 [LOonly=QCD] --ewsudakov; '
+                      'add process s s~ > t t~ QED^2=0 QCD^2=4 [LOonly=QCD] --ewsudakov',
+                      'output %s --me_exporter=mg7 -nojpeg', False),
     'ewsudsa_lo_mg7': (False, 'sm', 'u u~ > t t~ QED^2=0 QCD^2=4 [LOonly=QCD] --ewsudakov',
                        'output ewsudakovsa %s -f -nojpeg --me_exporter=mg7', False),
+    'ewsud_mg7': (True, 'sm', 'u u~ > t t~ QED^2=0 QCD^2=4 [LOonly=QCD] --ewsudakov',
+                  'output %s --me_exporter=mg7 -nojpeg', False),
     # heft's Higgs-gluon couplings are G**2 with order HIG, not QCD
     'heft_mg7': (False, 'heft', 'd d~ > h g QCD^2<=2 HIG^2<=2 QED^2<=0 HIW^2<=0 [real=QCD]',
                  'output %s --me_exporter=mg7 -nojpeg', False),
@@ -88,7 +94,7 @@ def output(name):
         for line in ['set low_mem_multicore_nlo_generation %s --no_save' % low_mem,
                      'set automatic_html_opening False --no_save',
                      'import model %s' % model,
-                     'generate %s' % process,
+                     *('generate %s' % process).split('; '),
                      command % path]:
             interface.exec_cmd(line, errorhandling=False, printcmd=False,
                                precmd=True, postcmd=True)
@@ -152,6 +158,23 @@ class TestZeroReals(unittest.TestCase):
         self.assertTrue(libraries)
         self.assertEqual(sorted(libraries), sorted(
             os.path.basename(p) for p in glob.glob(pjoin(path, 'SubProcesses', 'PMM_*'))))
+
+    def test_loonly_shared_born(self):
+        """A P directory that uses the Born library of another one has no
+        nlo_real_offload.mk, and links the batches of the fixed-order runs."""
+        path = output('lo_shared_mg7')
+        fragments = [os.path.exists(pjoin(pdir, 'nlo_real_offload.mk'))
+                     for pdir in pdirs(path)]
+        self.assertEqual(sorted(fragments), [False, True])
+        for pdir in pdirs(path):
+            self.assertTrue(os.path.exists(pjoin(pdir, 'nlo_born_prefetch.f')), pdir)
+            database = subprocess.run(['make', '-pnq', 'nlo_born_prefetch.o'],
+                                      cwd=pdir, capture_output=True, text=True).stdout
+            for target in ('madevent_mintFO', 'madevent_mintMC', 'test_soft_col_limits'):
+                rule = re.search(r'^%s: .*$' % target, database, re.M)
+                self.assertIn(' nlo_born_prefetch.o', rule.group(0), (pdir, target))
+            files_ = re.search(r'^FILES \S?= .*$', database, re.M).group(0)
+            self.assertEqual(files_.split().count('nlo_born_prefetch.o'), 1, pdir)
 
     def test_ewsudakovsa_loonly(self):
         """The EW Sudakov standalone keeps its Fortran Born."""
@@ -272,32 +295,49 @@ class TestEWSudakovWrapper(unittest.TestCase):
             self.assertTrue(os.path.exists(pjoin(pdir, 'ewsudakov_wrapper.f')))
             self.assertFalse(os.path.exists(pjoin(pdir, self.STUB)))
 
-    def test_mg7_refuses_ewsudakov(self):
-        """An NLO output with --ewsudakov needs the Fortran Born until EW
-        Sudakov moves to MadMatrix (Phase 3f, dev/notes/
-        nlo_mg7_fortran_free_phase3e.md): --me_exporter=mg7 is refused when
-        the output is written, with a pointer to --me_exporter=fortran."""
-        tmp = tempfile.mkdtemp(prefix='nlo_mg7_ewsudakov_')
-        # The refusal comes while the exporter works inside the output; the
-        # interface's error handling (bypassed here) returns to the start
-        cwd = os.getcwd()
-        try:
-            interface = master_cmd.MasterCmd()
-            interface.no_notification()
-            for line in ['set low_mem_multicore_nlo_generation False --no_save',
-                         'set automatic_html_opening False --no_save',
-                         'import model sm',
-                         'generate u u~ > t t~ QED^2=0 QCD^2=4 [LOonly=QCD] --ewsudakov']:
-                interface.exec_cmd(line, errorhandling=False, printcmd=False,
-                                   precmd=True, postcmd=True)
-            with self.assertRaisesRegex(InvalidCmd, 'EW Sudakov') as context:
-                interface.exec_cmd('output %s --me_exporter=mg7 -nojpeg'
-                                   % pjoin(tmp, 'ewsud_mg7'), errorhandling=False,
-                                   printcmd=False, precmd=True, postcmd=True)
-            self.assertIn('--me_exporter=fortran', str(context.exception))
-        finally:
-            os.chdir(cwd)
-            shutil.rmtree(tmp, True)
+    def test_mg7_ewsudakov_on_madmatrix(self):
+        """With --ewsudakov, the MadMatrix library of the Born has the EW
+        Sudakov amplitudes (dev/notes/nlo_madmatrix_ewsudakov_phase3f.md):
+        no Fortran one is written, and the wrapper describes them to
+        ewsudakov_madmatrix.f."""
+        path = output('ewsud_mg7')
+        # the merged flavours it was asked with are not supported
+        self.assertEqual(characteristic(path, 'nlo_flavor_grouping'), 'False')
+        self.assertTrue(pdirs(path))
+        for pdir in pdirs(path):
+            for pattern in ('ewsudakov_me_*', 'ewsudakov_goldstone_me_*', 'numder_*', 'born.f',
+                            self.STUB):
+                self.assertEqual(glob.glob(pjoin(pdir, pattern)), [], pattern)
+            for name in ('ewsudakov_madmatrix.f', 'ewsudakov_functions.f', 'nlo_born_prefetch.f'):
+                self.assertTrue(os.path.exists(pjoin(pdir, name)), name)
+            manifest = json.loads(read(pjoin(pdir, 'nlo_born_manifest.json')))
+            library, sudakov = manifest['library_process_id'], manifest['ewsudakov']
+            # u u~ > t t~: a transverse Born, with the partners d d~ > t t~ and
+            # u u~ > b b~ of two charged SU(2) exchanges
+            self.assertEqual([base['legs'] for base in sudakov['bases']], [[]])
+            self.assertEqual([(entry['type'], entry['base'], entry['legs'], entry['new_pdgs'])
+                              for entry in sudakov['interferences']],
+                             [('ipm2', 0, [1, 2], [1, -1]), ('ipm2', 0, [3, 4], [5, -5])])
+            wrapper = ' '.join(read(pjoin(pdir, 'ewsudakov_wrapper.f')).split()).upper()
+            self.assertIn('CALL EWSUDAKOV_MADMATRIX(P,%d,IFLIST,1,BASE_IDS' % manifest['provider'],
+                          wrapper.replace(' $ ', ''))
+            units = pjoin(path, 'SubProcesses', library, 'EWSudakov')
+            self.assertEqual(sorted(os.listdir(units)), ['partner1', 'partner2'])
+            # the derivatives come from the dual-number build of the library
+            rules = read(pjoin(pdir, 'nlo_real.mk'))
+            self.assertIn('NLO_SUDAKOV_DIRS := %s\n' % library, rules)
+            self.assertIn('DUAL=1', rules)
+        table = read(pjoin(path, 'Source', 'BornSupport', 'mc_born_madmatrix_table.inc'))
+        self.assertIn('call describe_sudakov(', table)
+
+    @unittest.skipUnless(shutil.which('gfortran'), 'requires gfortran')
+    def test_mg7_ewsudakov_wrapper_compiles(self):
+        for pdir in pdirs(output('ewsud_mg7')):
+            with tempfile.TemporaryDirectory() as tmp:
+                result = subprocess.run(['gfortran', '-c', '-Wall', 'ewsudakov_wrapper.f', '-o',
+                                         pjoin(tmp, 'wrapper.o')], cwd=pdir,
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(shutil.which('gfortran'), 'requires gfortran')
     def test_stub_compiles_alone(self):

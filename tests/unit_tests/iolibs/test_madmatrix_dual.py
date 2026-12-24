@@ -399,7 +399,7 @@ class Library(object):
         assert self.lib.umami_set_parameter(self.handle, name.encode(), c_double(value), c_double(0)) == 0, name
 
     def seed(self, name, derivative):
-        return self.lib.madmatrix_set_parameter_derivative(self.handle, name.encode(), c_double(derivative))
+        return self.lib.umami_set_parameter_derivative(self.handle, name.encode(), c_double(derivative))
 
     def __call__(self, points, helicity=None, derivative=False, status=False, flavors=None, orders_out=True):
         n = len(points)
@@ -414,12 +414,11 @@ class Library(object):
         me, orders = (c_double * n)(), (c_double * (n * self.norders))()
         dme, dorders = (c_double * n)(), (c_double * (n * self.norders))()
         pointers = lambda arrays: (c_void_p * len(arrays))(*[ctypes.cast(a, c_void_p).value for a in arrays])
-        arguments = [self.handle, c_size_t(n), c_size_t(n), c_size_t(0), c_size_t(len(keys)),
-                     (c_int * len(keys))(*keys), pointers(inputs), c_size_t(2 if orders_out else 1), (c_int * 2)(0, 14), pointers([me, orders])]
-        if derivative:
-            code = self.lib.madmatrix_matrix_element_derivative(*arguments, dme, dorders)
-        else:
-            code = self.lib.umami_matrix_element(*arguments)
+        # UMAMI_OUT_MATRIX_ELEMENT, UMAMI_OUT_SQUARED_ORDERS and their derivatives
+        outputs = [(0, me)] + ([(14, orders)] if orders_out else []) + ([(26, dme), (27, dorders)] if derivative else [])
+        code = self.lib.umami_matrix_element(
+            self.handle, c_size_t(n), c_size_t(n), c_size_t(0), c_size_t(len(keys)), (c_int * len(keys))(*keys), pointers(inputs),
+            c_size_t(len(outputs)), (c_int * len(outputs))(*[key for key, _ in outputs]), pointers([array for _, array in outputs]))
         if status:
             return code
         assert code == 0, code
@@ -700,22 +699,20 @@ inputs = [(c_double * 16)(*[p[i][k] for k in range(4) for i in range(4)]), (c_do
 names = ('UMAMI_IN_MOMENTA', 'UMAMI_IN_ALPHA_S', 'UMAMI_IN_FLAVOR_INDEX')
 
 
-def call(function, noutputs, *derivatives):
-    me, links = (c_double * 1)(), (c_double * nlinks.value)()
-    code = function(handle, c_size_t(1), c_size_t(1), c_size_t(0), c_size_t(3), (c_int * 3)(*[keys[n] for n in names]),
-                    pointers(inputs), c_size_t(noutputs),
-                    (c_int * 2)(keys['UMAMI_OUT_MATRIX_ELEMENT'], keys['UMAMI_OUT_COLOR_CORRELATED']),
-                    pointers([me, links]), *derivatives)
-    return code, me[0], list(links)
+def call(*outputs):
+    arrays = [(c_double * (nlinks.value if name == 'UMAMI_OUT_COLOR_CORRELATED' else 1))() for name in outputs]
+    code = lib.umami_matrix_element(
+        handle, c_size_t(1), c_size_t(1), c_size_t(0), c_size_t(3), (c_int * 3)(*[keys[n] for n in names]), pointers(inputs),
+        c_size_t(len(outputs)), (c_int * len(outputs))(*[keys[name] for name in outputs]), pointers(arrays))
+    return [code] + [list(array) for array in arrays]
 
 
-report = {'unsupported': keys['UMAMI_ERROR_UNSUPPORTED_OUTPUT'], 'values': call(lib.umami_matrix_element, 2)}
-if hasattr(lib, 'madmatrix_set_parameter_derivative'):
-    assert lib.madmatrix_set_parameter_derivative(handle, b'mdl_MT', c_double(1.)) == 0
-    derivative = (c_double * 1)()
-    report['alone'] = call(lib.madmatrix_matrix_element_derivative, 1, derivative, None)[0]
-    report['derivative'] = derivative[0]
-    report['with_links'] = call(lib.madmatrix_matrix_element_derivative, 2, derivative, None)[0]
+value, links, derivative = 'UMAMI_OUT_MATRIX_ELEMENT', 'UMAMI_OUT_COLOR_CORRELATED', 'UMAMI_OUT_MATRIX_ELEMENT_DERIVATIVE'
+report = {'unsupported': keys['UMAMI_ERROR_UNSUPPORTED_OUTPUT'], 'values': call(value, links)}
+if hasattr(lib, 'umami_set_parameter_derivative'):
+    assert lib.umami_set_parameter_derivative(handle, b'mdl_MT', c_double(1.)) == 0
+    report['alone'], _, (report['derivative'],) = call(value, derivative)
+    report['with_links'] = call(value, links, derivative)[0]
 print(json.dumps(report))
 '''
 
@@ -751,9 +748,9 @@ class TestDualBorn(unittest.TestCase):
                 self.assertEqual(run.returncode, 0, run.stderr)
                 reports.append(json.loads(run.stdout))
         plain, dual = reports
-        for (code, value, links) in (plain['values'], dual['values']):
+        for (code, (value,), links) in (plain['values'], dual['values']):
             self.assertEqual(code, 0)
-            self.assertAlmostEqual(value / plain['values'][1], 1., delta=1e-12)
+            self.assertAlmostEqual(value / plain['values'][1][0], 1., delta=1e-12)
             self.assertTrue(links)
             for link, reference in zip(links, plain['values'][2]):
                 self.assertLess(abs(link - reference), 1e-12 * value)

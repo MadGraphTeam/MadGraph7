@@ -1663,6 +1663,27 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
             with self.assertRaisesRegex(MadGraph5Error, 'no amp_split position'):
                 support.madmatrix_order_tables(record, manifest, source)
 
+    def test_born_orders_filter(self):
+        """A squared order above BORN_ORDERS is not integrated (position 0),
+        though a counterterm may keep it: u u~ > d d~ [real=QCD QED], whose
+        QCD^2 QED^2 Born is the QCD counterterm of QCD^4 QED^2 only."""
+        record = dict(self.record(), source='P0_uux_ddx',
+                      amp_orders=[[4, 0], [2, 2], [6, 0], [4, 2]],
+                      born_orders=[[4, 0], [2, 2], [0, 4]])
+        record['sectors'][2]['fks']['splitting_type'] = ['QCD', 'QED']
+        manifest = dict(self.manifest(), squared_orders=[[4, 0], [2, 2], [0, 4]])
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)
+            (source/'orders.inc').write_text(
+                '      INTEGER BORN_ORDERS(NSPLITORDERS), NLO_ORDERS(NSPLITORDERS)\n'
+                '      DATA BORN_ORDERS / 4, 0 /\n      DATA NLO_ORDERS / 6, 2 /\n')
+            self.assertEqual(support.madmatrix_order_tables(record, manifest, source),
+                             ([1, 0, 0], [[True, True], [True, False], [False, False]],
+                              [[3, 4], [4, 0], [0, 0]]))
+        lines = self.provider_lines(self.manifest(), [('g', 'real', '1')])
+        start = lines.index('mm_sum=mm_sum+dble(mm_ans(1,mm_i))')
+        self.assertEqual(lines[start-2:start], ['do mm_i=1,mm_nsq', 'if(mm_pos(mm_i).eq.0)cycle'])
+
     def test_split_types_with_counterterms(self):
         record = self.record()
         self.assertEqual(support.split_types_used(record), [True, False])
@@ -1823,9 +1844,8 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
 
         reason = madmatrix_output.ProcessExporterMadMatrixNLOReal.nlo_born_fortran_reason
         self.assertIsNone(reason(provider([])))
-        # EW Sudakov is refused until it moves to MadMatrix (Phase 3f,
-        # dev/notes/nlo_mg7_fortran_free_phase3e.md): this one reason
-        self.assertEqual(reason(provider([], ewsudakov=True)), 'EW Sudakov')
+        # and so is a Born with EW Sudakov amplitudes, which are in its library
+        self.assertIsNone(reason(provider([], ewsudakov=True)))
         with mock.patch.object(madmatrix_output.ProcessExporterMadMatrixStandalone,
                                'event_scale_dependence', staticmethod(lambda born: [])):
             self.assertIsNone(reason(provider(['running block'])))

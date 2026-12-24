@@ -29,6 +29,7 @@
 #include "NloBorn.h"
 
 #include "ColorData.h" // sqSoIndex
+#include "EventPage.h" // DUAL=1: lane() gives the value alone, the outputs of this file have no derivative
 #include "MemoryAccessMomenta.h"
 #include "NloBornData.h"
 #include "Parameters.h"
@@ -44,7 +45,6 @@
 #include <complex>
 #include <cstring>
 #include <limits>
-#include <type_traits>
 #include <vector>
 
 namespace madmatrix
@@ -55,14 +55,9 @@ namespace madmatrix
     using cplx = std::complex<double>;
     using ColorMatrixData::sqSoIndex;
 
-    // Events evaluated by one call of calculate_jamps (two SIMD pages in mixed precision)
-#if defined MADMATRIX_SIMD and defined MADMATRIX_FPTYPE_DOUBLE and defined MADMATRIX_FPTYPE2_FLOAT
-    constexpr int nParity = 2;
-#else
-    constexpr int nParity = 1;
-#endif
-    constexpr int npage = nParity * neppV;
-    static_assert( npage % MemoryAccessMomentaBase::neppM == 0, "an event page must hold whole momenta pages" );
+    using EventPage::lane;
+    using EventPage::nParity;
+    using EventPage::npage;
     static_assert( !ProcessTables::use_crossing, "an NLO Born library is written without crossing" );
 
     constexpr int npairs = ncolor * ( ncolor + 1 ) / 2;
@@ -107,28 +102,6 @@ namespace madmatrix
     static_assert( colorPairsInOrder(), "NloBornData.h has other colour pairs than its coloured legs" );
     constexpr int nlinkRows = nlinks > 0 ? nlinks : 1;
     constexpr int nspinRows = nspin > 0 ? nspin : 1;
-
-    // One SIMD lane of a jamp component (the value itself without SIMD)
-    template<typename V>
-    inline double lane( const V& v, const int i )
-    {
-      if constexpr( std::is_arithmetic_v<V> )
-      {
-        (void)i;
-        return v;
-      }
-      else
-        return v[i];
-    }
-
-#ifdef MADMATRIX_DUAL
-    // DUAL=1: the value alone, the outputs of this file have no derivative
-    template<typename T>
-    inline double lane( const Dual<T>& v, const int i )
-    {
-      return lane( v.val(), i );
-    }
-#endif
 
     // The packed colour matrices in double precision, in the order of the
     // Fortran CF: pair p runs over i <= j, j fastest, and an off-diagonal entry

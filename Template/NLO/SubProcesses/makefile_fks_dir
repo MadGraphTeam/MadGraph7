@@ -404,6 +404,15 @@ native_real_me_chooser.o: mc_native_context.o nFKSconfigs.inc fks_info.inc order
 # born_support.o reads g' of a running Born (GOTHER) in an mg7 output
 setscales.o born_support.o: | couplmod
 
+# The batches of the fixed-order runs of an mg7 output: here for a P directory
+# without real emission, in its bridge for the others. Not in the fragment below:
+# a P directory that uses the Born library of another one has none.
+ifneq ($(wildcard nlo_born_prefetch.f),)
+FILES += nlo_born_prefetch.o
+gensym test_soft_col_limits check_poles madevent_mintFO madevent_mintMC: nlo_born_prefetch.o
+nlo_born_prefetch.o: $(LIBDIR)mc_born_support.mod
+endif
+
 -include nlo_real_offload.mk
 # The fragment extends FILES/FKSSA after make has expanded the prerequisites
 # above. The wrapper depends on the bridge and the selected MadMatrix libraries.

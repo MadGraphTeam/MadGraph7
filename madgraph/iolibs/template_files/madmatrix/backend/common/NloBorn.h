@@ -43,6 +43,7 @@ namespace madmatrix
     double* amplitudes = nullptr;     // UMAMI_OUT_COLOR_AMPLITUDES
     // whether the call asks for an output that only this file computes
     bool born() const { return helicities || correlated || flip || flows || amplitudes; }
+    bool any() const { return born() || matrix_element || squared_orders || diagram_amp2; }
   };
 
   // Whether key is one of the Born outputs that only NloBorn.cc computes and

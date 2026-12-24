@@ -317,17 +317,22 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
             return False
         if self._curr_model and not self._curr_model.merged_particles:
             return False
-        if loop_type == 'LOonly':
-            # The physical flavour rows of a P directory come from its real
-            # emission processes: here it has a single, fake FKS configuration
+        # [LOonly=]: the physical flavour rows of a P directory come from its real
+        # emission processes, and it has a single, fake FKS configuration.
+        # --ewsudakov: the SU(2) partners and the charges are those of one flavour,
+        # and its amplitudes have no merged class yet
+        # (dev/notes/nlo_madmatrix_ewsudakov_phase3f.md).
+        physical = '[LOonly=]' if loop_type == 'LOonly' else \
+                   '--ewsudakov' if getattr(self, 'ewsudakov', False) else None
+        if physical:
             previous = getattr(self, '_fks_multi_proc', None)
             if previous and previous.get('born_processes'):
                 raise self.InvalidCmd(
-                    '[LOonly=] needs physical flavours, and the processes '
-                    'generated so far have merged ones: use "set '
-                    'nlo_flavor_grouping False" before the first process.')
-            logger.info('Flavor grouping is not supported for [LOonly=]: '
-                        'using physical flavours.')
+                    '%s needs physical flavours, and the processes generated so '
+                    'far have merged ones: use "set nlo_flavor_grouping False" '
+                    'before the first process.' % physical)
+            logger.info('Flavor grouping is not supported for %s: using '
+                        'physical flavours.' % physical)
             return False
         if not self._curr_model:
             # _validate_loop_model imports sm, which keeps its grouping
