@@ -6373,9 +6373,12 @@ class ProcessOptimizedExporterFortranFKS(loop_exporters.LoopProcessOptimizedExpo
     # COMMON.  prepare_dp_terminal_batch must still recognize every producer
     # call, and dp_terminal_selection_is_terminal checks, in the batches of
     # each loop directory, that no updater reads a selected wavefunction and
-    # that each reaches CREATE_LOOP_COEFS.  Other template or writer drift is caught by the proof in
-    # test_export_fks.test_w_nlo_gen_qcd rather than at every output: across
-    # all the V directories it was quadratic in the process count.  With
+    # that each reaches CREATE_LOOP_COEFS.  Other template or writer drift in
+    # the loop directories, MODEL and DHELAS is caught by the proof in
+    # test_export_fks (test_w_nlo_gen_qcd, and test_w_nlo_gen_qcd_mg7 for an
+    # --me_exporter=mg7 output), not at every output.  When the proof also
+    # scanned the whole export, running it on every V directory was
+    # quadratic in the process count.  With
     # loop_optimized_tensor_ops False nothing is selected, so only the dense
     # updaters are written and finalize_dp_terminal_updates does not run.
     dp_terminal_rendered_proof = False

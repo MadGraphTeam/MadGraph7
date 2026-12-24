@@ -2958,7 +2958,6 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         dense bytes."""
         pending = getattr(self, '_dp_terminal_pending', {})
         self._dp_terminal_pending = {}
-        fks_inventories = {}
         for directory, (prefix, expected) in sorted(pending.items()):
             original, proposals, selected, texts = {}, {}, set(), []
             accepted = False
@@ -2986,7 +2985,7 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
                 if self.dp_terminal_rendered_proof:
                     from madgraph.loop.dp_terminal_proof import validate_dp_terminal_wavefunctions
                     accepted = validate_dp_terminal_wavefunctions(
-                        directory, prefix, expected, _fks_inventories=fks_inventories)
+                        directory, prefix, expected)
                 else:
                     accepted = self.dp_terminal_selection_is_terminal(texts, prefix, expected)
             except (ImportError, OSError, ValueError, KeyError, TypeError):

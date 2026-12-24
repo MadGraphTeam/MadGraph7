@@ -1156,12 +1156,13 @@ class TestFKSOutput(unittest.TestCase):
                      os.path.join('Cards', 'proc_card_mg5.dat')]
     ignored_patterns = [r'_debug\.log$', r'\.pkl$']
 
-    def output_both_modes(self, commands, name='PROC', output_options=''):
+    def output_both_modes(self, commands, name='PROC', output_options='',
+                          modes=('low_mem', 'serial')):
         """Run the commands (the generation) and the output, with the
         low_mem_multicore_nlo_generation mode and then without it. Returns
         the two output directories, in this order (they have the same name,
         in different directories: {dir} in the commands), written with the
-        output_options"""
+        output_options. modes restricts the outputs to some of the modes."""
         import multiprocessing
         path = tempfile.mkdtemp('', 'TMPLowMemTest', None)
         self.addCleanup(shutil.rmtree, path, True)
@@ -1177,7 +1178,7 @@ class TestFKSOutput(unittest.TestCase):
             run_cmd('output %s %s' % (os.path.join(path, mode, name), output_options))
 
         outputs = []
-        for mode in ['low_mem', 'serial']:
+        for mode in modes:
             os.mkdir(os.path.join(path, mode))
             # each in a process of its own, forked from this one, so that both
             # start from the same state: a session keeps some traces of what it
@@ -1237,6 +1238,33 @@ class TestFKSOutput(unittest.TestCase):
                                     'serial/' + rel, 'low_mem/' + rel))[:40])
             self.fail('%s differ:\n%s' % (', '.join(different), ''.join(diffs)))
 
+    def assert_dp_terminal_proof(self, output):
+        """Every loop directory of the MC@NLO output keeps private DP
+        terminal updaters, and the rendered-source proof (the loop directory,
+        MODEL and DHELAS) accepts them."""
+        from madgraph.loop.dp_terminal_proof import validate_dp_terminal_wavefunctions
+        call = re.compile(r'CALLDP_TERMINAL_WL_(\d)_1\(WL\(1,0,1,(-?\d+)\),4,COEFS,4,4,'
+                          r'WL\(1,0,1,(\d+)\),WL_ENTRY_INEXACT\)')
+        loops = glob.glob(os.path.join(output, 'SubProcesses', 'P*', 'V*'))
+        self.assertTrue(loops)
+        for loop in loops:
+            batches = glob.glob(os.path.join(loop, 'coef_construction_*.f'))
+            self.assertTrue(batches, loop)
+            expected = {}
+            for batch in batches:
+                with open(batch) as stream:
+                    text = stream.read()
+                self.assertIn('CALL DP_TERMINAL_WL_1_1(', text, batch)
+                # Join the fixed-form continuations, drop the blanks.
+                statements = re.sub(r'\s+', '', text.replace('\n     $', ''))
+                for rank, mother, out in call.findall(statements):
+                    expected[int(out)] = dict(
+                        loop_mother_rank=int(rank), vertex_rank=1,
+                        loop_mother_number=int(mother), lcut_size=4, in_size=4,
+                        out_size=4, out=int(out))
+            self.assertTrue(expected, loop)
+            self.assertTrue(validate_dp_terminal_wavefunctions(loop, '', expected), loop)
+
     def test_w_nlo_gen_qcd(self):
         """check that the new (memory and cpu efficient) and old generation
         mode at NLO give the same results for p p > e+ ve [QCD], including
@@ -1246,35 +1274,25 @@ class TestFKSOutput(unittest.TestCase):
         that proof here, so that a template or writer change that adds a
         reader of the loop storage fails this test.
         """
-        from madgraph.loop.dp_terminal_proof import validate_dp_terminal_wavefunctions
         outputs = self.output_both_modes(
                 ['set loop_optimized_tensor_ops True --no_save',
                  'generate p p > e+ ve QED^2=4 QCD^2=0 [QCD]'], 'W')
-        call = re.compile(r'CALLDP_TERMINAL_WL_(\d)_1\(WL\(1,0,1,(-?\d+)\),4,COEFS,4,4,'
-                          r'WL\(1,0,1,(\d+)\),WL_ENTRY_INEXACT\)')
         for output in outputs:
-            loops = glob.glob(os.path.join(output, 'SubProcesses', 'P*', 'V*'))
-            self.assertTrue(loops)
-            inventories = {}
-            for loop in loops:
-                batches = glob.glob(os.path.join(loop, 'coef_construction_*.f'))
-                self.assertTrue(batches, loop)
-                expected = {}
-                for batch in batches:
-                    with open(batch) as stream:
-                        text = stream.read()
-                    self.assertIn('CALL DP_TERMINAL_WL_1_1(', text, batch)
-                    # Join the fixed-form continuations, drop the blanks.
-                    statements = re.sub(r'\s+', '', text.replace('\n     $', ''))
-                    for rank, mother, out in call.findall(statements):
-                        expected[int(out)] = dict(
-                            loop_mother_rank=int(rank), vertex_rank=1,
-                            loop_mother_number=int(mother), lcut_size=4, in_size=4,
-                            out_size=4, out=int(out))
-                self.assertTrue(expected, loop)
-                self.assertTrue(validate_dp_terminal_wavefunctions(
-                    loop, '', expected, _fks_inventories=inventories), loop)
+            self.assert_dp_terminal_proof(output)
         self.assert_same_output(*outputs)
+
+    def test_w_nlo_gen_qcd_mg7(self):
+        """The same proof on an --me_exporter=mg7 output. Its MadMatrix files
+        (C++ sources, make programs, links into the installation) are outside
+        the proof, which reads the loop directories, MODEL and DHELAS only."""
+        output, = self.output_both_modes(
+                ['set loop_optimized_tensor_ops True --no_save',
+                 'generate p p > e+ ve QED^2=4 QCD^2=0 [QCD]'], 'W',
+                output_options='--me_exporter=mg7', modes=('serial',))
+        self.assertTrue(glob.glob(os.path.join(output, 'SubProcesses', 'PMM_*')))
+        self.assertTrue(glob.glob(os.path.join(output, 'SubProcesses', 'P*',
+                                               'nlo_real_offload.mk')))
+        self.assert_dp_terminal_proof(output)
 
 
 #    @test_manager.bypass_for_py3
