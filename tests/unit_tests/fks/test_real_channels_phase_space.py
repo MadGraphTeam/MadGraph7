@@ -136,6 +136,11 @@ end program
       get_ee_expo=0.5d0
       end
 """
+        output = self._run_sampler(nexternal, nincoming, selected + support, program)
+        return tuple(float(x) for x in output.split()[-2:])
+
+    def _run_sampler(self, nexternal, nincoming, support, program):
+        template = ROOT / "Template/NLO/SubProcesses"
         with tempfile.TemporaryDirectory(prefix="mg5-real-map-") as tmp:
             tmp = pathlib.Path(tmp)
             (tmp / "genps.inc").write_text(
@@ -156,7 +161,7 @@ end program
             shutil.copyfile(template / 'genps_fks_sampling.f', tmp / 'sampling.f')
             (tmp / "native.f90").write_text(
                 "module mc_native_context\nlogical :: native_mapping=.false.\nend module\n")
-            (tmp / "maps.f").write_text(selected + support)
+            (tmp / "maps.f").write_text(support)
             (tmp / "check.f90").write_text(program)
             command = ["gfortran", "-O0", "-g", "-fcheck=all", "-I.",
                        "-ffixed-line-length-none", "-ffree-line-length-none",
@@ -176,7 +181,63 @@ end program
             result = subprocess.run([str(tmp / "check")], cwd=tmp,
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        return tuple(float(x) for x in result.stdout.split()[-2:])
+        return result.stdout
+
+    def test_regenerated_born_threshold(self):
+        # The original beam energy can pass the loose mass precheck while
+        # the regenerated reduced Born is below its new threshold. In that
+        # case no invariant-mass ordering may be drawn. The one-body
+        # delta function, however, lives at threshold. The reduced-recoil
+        # map can return its energy one representable number below it.
+        template = ROOT / "Template/NLO/SubProcesses"
+        singular = (template / "fks_singular.f").read_text()
+        kin = (template.parent / "Source/kin_functions.f").read_text()
+        support = (fortran_routine(kin, "dot") + fortran_routine(singular, "xlen4")
+                   + fortran_routine(singular, "phspncheck_born") + """
+      subroutine schan_order(n,order)
+      integer n,order(*)
+      error stop 1
+      end
+""")
+        program = """program check_threshold
+use fks_born_sampling
+implicit none
+include 'genps.inc'
+include 'nexternal.inc'
+integer tree(2,-max_branch:-1),i
+double precision x(99),m(-max_branch:max_particles),s(-max_branch:max_particles)
+double precision qm(-nexternal:0),qw(-nexternal:0),mb(nexternal-1),e,total,ps,jac
+tree=0
+tree(:,-1)=[1,2]
+if(nexternal==6) then
+ tree(:,-1)=[3,4]
+ tree(:,-2)=[-1,5]
+ tree(:,-3)=[1,2]
+endif
+call initialize_born_chart(tree)
+x=0.5d0
+qm=0d0
+qw=0d0
+m=0d0
+s=0d0
+m(3)=125d0
+if(nexternal==6) m(5)=4.8d0
+total=sum(m(3:nexternal-1))
+do i=1,0,-1
+ e=total
+ if (i==1) e=merge(total-1d0,nearest(total,-1d0),nexternal==6)
+ jac=1d0
+ ps=1d0
+ call generate_momenta_born(x,e**2,e,total,m,s,qm,qw,mb,ps,jac)
+ if(nexternal==6.and.jac>=0d0) error stop 2
+ if(nexternal==4.and.(jac<=0d0.or.ps<=0d0)) error stop 3
+enddo
+print *, 'completed'
+end program
+"""
+        for nexternal in (6, 4):
+            stdout = self._run_sampler(nexternal, 2, support, program)
+            self.assertEqual(stdout.strip(), "completed")
 
     def assert_volume(self, result, expected):
         mean, error = result

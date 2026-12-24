@@ -7462,6 +7462,23 @@ c         stop
 
 
 
+      double precision function fks_massless_dot(p,q)
+c p.q of two massless momenta in the integrated soft terms. dot returns
+c zero below 1d-6 GeV^2. Then use E_p E_q |p_hat - q_hat|^2 / 2. It is
+c zero for equal directions only. The weight is then not finite and the
+c point is rejected.
+      implicit none
+      double precision p(0:3),q(0:3),dot,np,nq
+      external dot
+      fks_massless_dot=dot(p,q)
+      if (fks_massless_dot.gt.0d0) return
+      np=sqrt(sum(p(1:3)**2))
+      nq=sqrt(sum(q(1:3)**2))
+      if (min(p(0),q(0),np,nq).gt.0d0) fks_massless_dot=0.5d0*p(0)*q(0)
+     $     *sum((p(1:3)/np-q(1:3)/nq)**2)
+      end
+
+
       subroutine eikonal_Ireg(p,m,n,xicut_used,eikIreg)
       use fks_phase_space_data, only: shat
       implicit none
@@ -7480,8 +7497,8 @@ c         stop
 
       double precision Ei,Ej,kikj,rij,tmp,xmj,betaj,betai,xmi2,xmj2,
      # vij,xi0,alij,tHVvl,tHVv,arg1,arg2,arg3,arg4,xi1a,xj1a,
-     # dot,ddilog
-      external dot,ddilog
+     # dot,ddilog,fks_massless_dot
+      external dot,ddilog,fks_massless_dot
 
       double precision pmass(nexternal)
       include "pmass.inc"
@@ -7494,7 +7511,7 @@ c         stop
         endif
         Ei=p(0,n)
         Ej=p(0,m)
-        kikj=dot(p(0,n),p(0,m))
+        kikj=fks_massless_dot(p(0,n),p(0,m))
         rij=kikj/(2*Ei*Ej)
         if(abs(rij-1.d0).gt.1.d-6)then
           if(abrv.ne.'virt')then
@@ -7732,6 +7749,8 @@ c      include "fks.inc"
       common/fks_indices/i_fks,j_fks
       double precision wgt1
       double precision born,wgt,kikj,dot,vij,aso2pi,aeo2pi
+      double precision fks_massless_dot
+      external fks_massless_dot
       double precision contr1, contr2
       integer aj,i,j,m,n,ilink,k
       double precision pmass(nexternal),zero,pi
@@ -7887,7 +7906,7 @@ c The factor -2 compensate for that missing in sborn_sf
               wgt=-2d0*wgt
               if(wgt.ne.0.d0)then
                 if(pmass(m).eq.zero.and.pmass(n).eq.zero)then
-                  kikj=dot(p(0,n),p(0,m))
+                  kikj=fks_massless_dot(p(0,n),p(0,m))
                   soft_fact=dlog(2d0*kikj/QES2)
                 elseif(pmass(m).ne.zero.and.pmass(n).eq.zero)then
                   kikj=dot(p(0,n),p(0,m))

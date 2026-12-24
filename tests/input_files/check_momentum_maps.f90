@@ -80,6 +80,16 @@ program check_momentum_maps
      write(*,*) 'PASS isr_onshell_boost'
      stop
   endif
+  if (mode.eq.'generated_boost') then
+     call check_generated_boost()
+     write(*,*) 'PASS generated_boost'
+     stop
+  endif
+  if (mode.eq.'dijet_generated_boost') then
+     call check_dijet_generated_boost()
+     write(*,*) 'PASS dijet_generated_boost'
+     stop
+  endif
   if (mode.eq.'wjet_boundary') then
      call check_wjet_boundary_projection()
      write(*,*) 'PASS wjet_boundary'
