@@ -853,7 +853,7 @@ an open point of both outputs (`dev/plans/nlo_eft_running_plan.md`, G4).
   `CPPProcess` and by the call writer). `--hel_recycling` is refused for a
   running process, and `choose_good_helicities` leaves the choice to the
   first events: an amplitude zero at the card values need not be at μ′.
-- *Input.* `UMAMI_IN_G_STRONG_EXTRA_SCALE` = 19 is optional (design point 3).
+- *Input.* `UMAMI_IN_G_STRONG_EXTRA_SCALE` = 21 is optional (design point 3).
   GPU libraries do not support it and evaluate a running process at the
   card values; launch refuses cuda and hip for running reals (`gpu_refusal`).
 - *Grouping.* A flavoured coupling is per lane when any of its members is
@@ -1360,12 +1360,13 @@ this note asked:
    lane.
 2. **UMAMI 1.6**: one 1.5 → 1.6 bump shared with 3c. It is a draft, not
    released, until both have landed: 3c adds the Born metadata and outputs,
-   3e the extra-scale input. Its key numbers are not final. On
-   `origin/madspace-fks` the provisional keys give these numbers other
-   meanings: outputs 15 to 19, metadata 18 and input 19 (there
-   `UMAMI_IN_SPIN_LEGS`). `UMAMI_OUT_COLOR_FLOW_WEIGHTS` is number 22 there,
-   and the Phase 3f session reports that its shape differs too. The two
-   numberings must be reconciled before 1.6 is released.
+   3e the extra-scale input. Its key numbers are not final. They follow
+   the provisional keys of `origin/madspace-fks`, which keep their names,
+   numbers and shapes (the user's rule of 2026-12-23): the Born returns
+   their `UMAMI_OUT_COLOR_CORRELATED` (15) and `UMAMI_OUT_COLOR_FLOW_WEIGHTS`
+   (22), and 3c's and 3e's other keys come after theirs, the extra-scale
+   input at 21 (`dev/notes/nlo_madmatrix_born_phase3c.md`, item 1). The
+   author of #512 must still agree before 1.6 is released.
 3. **`--me_exporter=fortran` at NLO** now; `auto` is the `nlo_real_backend`
    default of mg7 outputs until Phase 5; `fortran` is refused for them.
 4. **GPU and several amplitude orders**: cuda and hip are refused at launch.

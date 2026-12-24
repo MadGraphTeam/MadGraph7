@@ -388,14 +388,25 @@ _Static_assert(UMAMI_OUT_FLAVOR_INDEX==13,"released flavour output");
 _Static_assert(UMAMI_OUT_SQUARED_ORDERS==14,"NLO output");
 _Static_assert(UMAMI_IN_G_EW==18,"optional EW coupling");
 _Static_assert(UMAMI_META_SQUARED_ORDER_POWERS==10,"coupling powers");
-_Static_assert(UMAMI_IN_G_STRONG_EXTRA_SCALE==19,"running.py extra scale");
 _Static_assert(UMAMI_MINOR_VERSION==6,"additive ABI");
 _Static_assert(UMAMI_META_SQUARED_ORDER_SELECTED==17,"released 1.5 metadata");
-_Static_assert(UMAMI_META_AMPLITUDE_ORDER_COUNT==18,"1.6 draft Born metadata");
-_Static_assert(UMAMI_META_COLOR_BASIS==26,"1.6 draft Born metadata");
-_Static_assert(UMAMI_OUT_HELICITY_MATRIX_ELEMENTS==15,"1.6 draft Born outputs");
-_Static_assert(UMAMI_OUT_COLOR_AMPLITUDES==19,"1.6 draft Born outputs");
-_Static_assert(UMAMI_OUTPUT_KEY_COUNT==20,"1.6 draft Born outputs");
+_Static_assert(UMAMI_META_EW_SUDAKOV_INTERFERENCE_COUNT==18,"madspace-fks metadata");
+_Static_assert(UMAMI_IN_SPIN_LEGS==19,"madspace-fks inputs");
+_Static_assert(UMAMI_IN_SPIN_VECTORS==20,"madspace-fks inputs");
+_Static_assert(UMAMI_OUT_COLOR_CORRELATED==15,"madspace-fks outputs");
+_Static_assert(UMAMI_OUT_SPIN_CORRELATED==16,"madspace-fks outputs");
+_Static_assert(UMAMI_OUT_LOOP==17,"madspace-fks outputs");
+_Static_assert(UMAMI_OUT_EW_SUDAKOV_INTERFERENCE==21,"madspace-fks outputs");
+_Static_assert(UMAMI_OUT_COLOR_FLOW_WEIGHTS==22,"madspace-fks outputs");
+_Static_assert(UMAMI_META_AMPLITUDE_ORDER_COUNT==19,"1.6 draft Born metadata");
+_Static_assert(UMAMI_META_COLOR_LINK_COUNT==23,"1.6 draft Born metadata");
+_Static_assert(UMAMI_META_COLOR_BASIS==27,"1.6 draft Born metadata");
+_Static_assert(UMAMI_IN_G_STRONG_EXTRA_SCALE==21,"running.py extra scale");
+_Static_assert(UMAMI_INPUT_KEY_COUNT==22,"1.6 draft inputs");
+_Static_assert(UMAMI_OUT_HELICITY_MATRIX_ELEMENTS==23,"1.6 draft Born outputs");
+_Static_assert(UMAMI_OUT_HELICITY_FLIP==24,"1.6 draft Born outputs");
+_Static_assert(UMAMI_OUT_COLOR_AMPLITUDES==25,"1.6 draft Born outputs");
+_Static_assert(UMAMI_OUTPUT_KEY_COUNT==26,"1.6 draft Born outputs");
 '''
         for path in self._umami_headers():
             compiled = subprocess.run(['gcc', '-std=c11', '-x', 'c',
@@ -420,7 +431,7 @@ _Static_assert(UMAMI_OUTPUT_KEY_COUNT==20,"1.6 draft Born outputs");
                 r'integer\(c_int\),\s*parameter\s*::([^\n]*)', source):
             for name, value in re.findall(r'(\w+)\s*=\s*(\d+)', statement):
                 values[name] = int(value)
-        self.assertIn('out_spin_correlated', values)
+        self.assertIn('out_helicity_flip', values)
         asserts = []
         for name, value in sorted(values.items()):
             prefix = name.split('_', 1)[0]

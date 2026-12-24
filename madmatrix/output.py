@@ -988,7 +988,10 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                 'helicities': helicities,
                 'fortran_helicity_rows': [helicities.index(h) + 1
                                           for h in fortran_helicities],
-                'links': data['links'],
+                # the colour representation of each leg and the pairs of legs
+                # of UMAMI_OUT_COLOR_CORRELATED, as the library's metadata
+                'colors': data['colors'],
+                'color_pairs': data['color_pairs'],
                 'spin_legs': data['spin_legs'],
                 'sectors': self._nlo_born_sectors(fks_matrix_element, flavours,
                                                   data['spin_legs']),
@@ -1055,7 +1058,8 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             'amplitude_orders': [list(order) for order, _ in amplitude_orders] or [[]],
             'flavours': flavours,
             'helicities': [list(h) for h in extra.get_helicity_matrix(allow_reverse=True)],
-            'links': [],
+            'colors': data['colors'],
+            'color_pairs': [],
             'spin_legs': data['spin_legs'],
             'sectors': self._nlo_extra_sectors(fks_matrix_element, number, flavours,
                                                data['spin_legs']),

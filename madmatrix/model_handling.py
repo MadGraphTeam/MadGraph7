@@ -3816,10 +3816,11 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         if self.nlo_real_order_blocks:
             payload['order_block_contract'] = 'nlo-real-all-local-umami15-v2'
         if self.nlo_born_data:
-            # The outputs of an NLO Born (UMAMI 1.6 draft) and the colour data
-            # they are made of; the real libraries keep their identity
+            # The outputs of an NLO Born (UMAMI 1.6 draft, v2: the keys of
+            # madspace-fks first) and the colour data they are made of; the
+            # real libraries keep their identity
             payload['umami_minor'] = 6
-            payload['nlo_born_contract'] = 'nlo-born-umami16-draft-v1'
+            payload['nlo_born_contract'] = 'nlo-born-umami16-draft-v2'
             payload['nlo_born_data'] = hashlib.sha256(
                 self.nlo_born_data.encode('utf-8')).hexdigest()
         encoded = json.dumps(payload, sort_keys=True,

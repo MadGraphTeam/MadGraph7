@@ -31,11 +31,14 @@ extern "C" {
  * errors, devices, metadata, inputs and outputs can be added.
  * Version 1.5 extends the released 1.3 key layout. The unreleased NLO 1.4 draft
  * used colliding key values; its generated libraries must be regenerated.
- * Version 1.6 (DRAFT, not released: the keys marked "1.6 draft" are provisional
- * and may still change) appends the outputs of the NLO Born: per-helicity
- * squares, colour-linked and spin-correlated Borns, colour-flow weights and the
- * colour amplitudes, with the metadata that gives their shapes; and the input
- * of the strong coupling at the extra scale of running parameters.
+ * Version 1.6 (DRAFT, not released: the keys marked "1.6 draft" or "provisional"
+ * may still change) first takes the provisional NLO keys of the madspace-fks
+ * branch with their names, numbers and shapes (colour-correlated and
+ * spin-correlated matrix elements, loop, EW Sudakov blocks, colour-flow
+ * weights), then appends the keys of the NLO Born of MadMatrix: per-helicity
+ * squares, helicity-flip interferences and colour amplitudes, with the metadata
+ * that gives their shapes, and the input of the strong coupling at the extra
+ * scale of running parameters.
  */
 #define UMAMI_MINOR_VERSION 6
 
@@ -105,6 +108,12 @@ typedef enum {
     UMAMI_META_TAGGED_PHOTONS,
     /** bool[orders], components included in OUT_MATRIX_ELEMENT */
     UMAMI_META_SQUARED_ORDER_SELECTED,
+    /* Provisional NLO key, a draft under discussion and not yet part of a
+     * released version: name, shape and value may change. */
+    /** `int` specifying the number of interference amplitudes of the Sudakov
+     * approximation of the EW corrections, of `UMAMI_OUT_EW_SUDAKOV_INTERFERENCE`
+     * (provisional) */
+    UMAMI_META_EW_SUDAKOV_INTERFERENCE_COUNT,
     /** 1.6 draft: `int`, number of amplitude orders (the amplitudes of one order
      * share their coupling powers; 1 without split orders) */
     UMAMI_META_AMPLITUDE_ORDER_COUNT,
@@ -117,18 +126,21 @@ typedef enum {
      * row order of the helicity outputs: helicity of particle i in row h at
      * h * particle count + i */
     UMAMI_META_HELICITIES,
-    /** 1.6 draft: `int`, number of colour links */
+    /** 1.6 draft: `int`, number of pairs of legs of `UMAMI_OUT_COLOR_CORRELATED`,
+     * n_c (n_c - 1) / 2, or 0 for a library that does not return it */
     UMAMI_META_COLOR_LINK_COUNT,
-    /** 1.6 draft: int[link count * 2], the one-based particles (m, n) of each colour
-     * link, link l at 2 * l and 2 * l + 1 */
+    /** 1.6 draft: int[link count * 2], the one-based particles (m, n), m < n, of
+     * each pair of `UMAMI_OUT_COLOR_CORRELATED` in its order, pair l at 2 * l and
+     * 2 * l + 1 */
     UMAMI_META_COLOR_LINKS,
-    /** 1.6 draft: `int`, number of particles with a spin-correlated output */
+    /** 1.6 draft: `int`, number of particles of `UMAMI_OUT_HELICITY_FLIP` */
     UMAMI_META_SPIN_LEG_COUNT,
-    /** 1.6 draft: int[spin-leg count], the one-based particles with a
-     * spin-correlated output (massless vector bosons) */
+    /** 1.6 draft: int[spin-leg count], the one-based particles of
+     * `UMAMI_OUT_HELICITY_FLIP` (massless vector bosons) */
     UMAMI_META_SPIN_LEGS,
     /** 1.6 draft: implementation-owned null-terminated fingerprint (`char const*`)
-     * of the colour basis, of the colour matrix and of every colour-link matrix */
+     * of the colour basis, of the colour matrix and of every colour-correlation
+     * matrix */
     UMAMI_META_COLOR_BASIS,
 } UmamiMetaKey;
 
@@ -177,9 +189,19 @@ typedef enum {
     /** electric coupling, double (). Scales the explicit QED power of each
      * squared order at fixed masses and mixing. Omit to retain the card coupling. */
     UMAMI_IN_G_EW,
-    /** strong coupling g at the extra scale mu' of the model parameters that
-     * running.py evolves, type: `double`, shape: `()`. Supported by a library whose
-     * couplings use such parameters, and by no other. Such a library evolves them
+    /* Provisional NLO keys, a draft under discussion and not yet part of a
+     * released version: names, shapes and values may change. */
+    /** 0-based legs whose polarization `UMAMI_OUT_SPIN_CORRELATED` replaces by the
+     * vectors of `UMAMI_IN_SPIN_VECTORS`, -1 for an unused slot, type: `int`,
+     * shape: `(2)` */
+    UMAMI_IN_SPIN_LEGS,
+    /** real vectors that replace the polarizations of the legs of
+     * `UMAMI_IN_SPIN_LEGS`, in the frame of the momenta, type: `double`, shape:
+     * `(2, 4)` */
+    UMAMI_IN_SPIN_VECTORS,
+    /** 1.6 draft: strong coupling g at the extra scale mu' of the model parameters
+     * that running.py evolves, type: `double`, shape: `()`. Supported by a library
+     * whose couplings use such parameters, and by no other. Such a library evolves them
      * from the scale Q of their param card block, where the strong coupling is g0,
      * as C(mu') = exp(M1 r1 + M2 r2) C(Q), r1 = (1/g - 1/g0)/beta0,
      * r2 = log(g0/g)/beta0, beta0 = 11 - 2/3 nf, with constants that
@@ -236,27 +258,82 @@ typedef enum {
     /** all local squared-order components, type: `double`, shape:
      * `(squared-order count)`. The order index is the outer (strided) dimension. */
     UMAMI_OUT_SQUARED_ORDERS,
+    /* Provisional NLO keys, a draft under discussion and not yet part of a
+     * released version: names, shapes and values may change. Like
+     * `UMAMI_OUT_SQUARED_ORDERS` the outputs per squared coupling order are
+     * summed over helicities and colours and averaged as
+     * `UMAMI_OUT_MATRIX_ELEMENT`, without factors of a subtraction scheme, at
+     * the couplings of `UMAMI_IN_ALPHA_S` and `UMAMI_IN_G_EW`. The dimensions
+     * after the batch are strided by the batch, the first one fastest. */
+    /** the colour-correlated matrix element <T_i . T_j> per squared coupling order
+     * and pair i < j of the coloured legs of `UMAMI_META_COLOR_REPRESENTATIONS`,
+     * all legs taken as outgoing, without g_s^2 and without a factor 1/2. The
+     * pairs are flattened as (1, 2), (1, 3), ..., (1, n_c), (2, 3), ..., so that
+     * the pair (a, b) of coloured legs counted from 0 sits at
+     * a (2 n_c - a - 1) / 2 + b - a - 1. The diagonal is C_i times the matrix
+     * element and not returned, type: `double`, shape: `(squared-order count,
+     * n_c (n_c - 1) / 2)` with n_c the number of coloured legs */
+    UMAMI_OUT_COLOR_CORRELATED,
+    /** the matrix element per squared coupling order with the polarization of each
+     * leg of `UMAMI_IN_SPIN_LEGS` replaced by its vector of
+     * `UMAMI_IN_SPIN_VECTORS`, summed over the other helicities, type: `double`,
+     * shape: `(squared-order count)` */
+    UMAMI_OUT_SPIN_CORRELATED,
+    /** the one-loop matrix element per squared coupling order, its finite part
+     * and the coefficients of 1/eps and 1/eps^2, not divided by the Born, in the
+     * convention of BinothLHA (CDR, normalization (4 pi)^eps / Gamma(1 - eps)) at
+     * the renormalization scale `UMAMI_IN_SCALE`, type: `double`, shape:
+     * `(squared-order count, 3)` */
+    UMAMI_OUT_LOOP,
+    /* Provisional keys of the Sudakov approximation of the EW corrections
+     * (Denner and Pozzorini, as ewsudakov_wrapper.f of MadGraph), the blocks of
+     * the Born it takes per helicity combination of `UMAMI_META_HELICITY_COUNT`,
+     * averaged and with the identical-particle factor of the Born, at the
+     * couplings of `UMAMI_IN_ALPHA_S` and `UMAMI_IN_G_EW`, in the
+     * center-of-mass frame of the incoming particles. The base amplitude of a
+     * helicity combination is the Born, or the Goldstone amplitude where its
+     * longitudinal W and Z bosons are replaced by their Goldstone bosons. LO1
+     * and LO2 are the coupling orders of the Born that the approximation takes
+     * (the leading one and that with two powers of the strong coupling more). */
+    /** |M_h|^2 of the base amplitude of each helicity combination at the LO1,
+     * type: `double`, shape: `(helicity count)` */
+    UMAMI_OUT_EW_SUDAKOV_DIAGONAL,
+    /** the same at the LO2, type: `double`, shape: `(helicity count)` */
+    UMAMI_OUT_EW_SUDAKOV_LO2,
+    /** the derivatives of `UMAMI_OUT_EW_SUDAKOV_DIAGONAL` with respect to the
+     * parameters of its parameter renormalization: 1/alpha or the Fermi
+     * constant (by the scheme of the EW input parameters), M_Z, M_W, m_t with
+     * the Yukawa coupling, M_H and the tadpole switch, type: `double`, shape:
+     * `(helicity count, 6)` */
+    UMAMI_OUT_EW_SUDAKOV_DERIVATIVES,
+    /** the interferences M'_t M_h^* of the base amplitude of each helicity
+     * combination with the interference amplitudes t of its base, at momenta
+     * reshuffled to the masses of the replaced particles, at the LO1, zero for
+     * the interferences of another base amplitude, real and imaginary part,
+     * type: `double`, shape: `(helicity count, interference count, 2)` with the
+     * interference count of `UMAMI_META_EW_SUDAKOV_INTERFERENCE_COUNT` */
+    UMAMI_OUT_EW_SUDAKOV_INTERFERENCE,
+    /** the weight of each colour flow of `UMAMI_META_COLOR_COUNT`, in the
+     * order of the colour flows of the process, with which MC@NLO picks the
+     * colour flow of the Born: the squared colour-flow amplitude |J_c|^2 at
+     * leading colour, summed over helicities and coupling orders and averaged
+     * as `UMAMI_OUT_MATRIX_ELEMENT`, at the couplings of `UMAMI_IN_ALPHA_S` and
+     * `UMAMI_IN_G_EW`. The caller keeps the leading colour flows (provisional),
+     * type: `double`, shape: `(color count)` */
+    UMAMI_OUT_COLOR_FLOW_WEIGHTS,
     /** 1.6 draft: colour-summed square of each amplitude order alone at each row of
      * UMAMI_META_HELICITIES, normalised as the matrix element (0 for a row that
      * does not contribute), type: `double`, shape:
      * `(amplitude-order count, helicity count)` */
     UMAMI_OUT_HELICITY_MATRIX_ELEMENTS,
-    /** 1.6 draft: colour-linked matrix element of each link of
-     * UMAMI_META_COLOR_LINKS, per squared order, normalised as the matrix element,
-     * type: `double`, shape: `(squared-order count, link count)` */
-    UMAMI_OUT_COLOR_LINKED,
-    /** 1.6 draft: spin-correlated matrix element of each particle k of
+    /** 1.6 draft: helicity-flip interference of each particle k of
      * UMAMI_META_SPIN_LEGS, per squared order: the sum over the helicity rows h
      * whose helicity of k is that of the first row, of the colour-summed
      * interference of the amplitude at h with k's helicity reversed and the
      * conjugate amplitude at h, normalised as the matrix element. Real and
      * imaginary parts, type: `double`, shape:
      * `(squared-order count, spin-leg count, 2)` */
-    UMAMI_OUT_SPIN_CORRELATED,
-    /** 1.6 draft: sum over the helicity rows of the squared colour amplitudes, per
-     * amplitude order and colour flow, not normalised, type: `double`, shape:
-     * `(amplitude-order count, colour count)` */
-    UMAMI_OUT_COLOR_FLOW_WEIGHTS,
+    UMAMI_OUT_HELICITY_FLIP,
     /** 1.6 draft: colour amplitudes of every helicity row and amplitude order on the
      * colour basis of UMAMI_META_COLOR_BASIS, not normalised (0 for a row that does
      * not contribute). Real and imaginary parts, type: `double`, shape:

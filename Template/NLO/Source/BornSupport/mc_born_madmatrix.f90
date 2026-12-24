@@ -4,9 +4,10 @@
 !
 ! Every provider has a MadMatrix library (the nlo_born_manifest.json of its
 ! source P directory, PMM_B<born>_B), which evaluates its Born per squared
-! order, colour-linked and spin-correlated Borns, helicity weights, colour
-! flows and channel weights (UMAMI 1.6 draft outputs); its generated
-! mcb_provider_<n> (adapter.f) maps them to the FKS sector of a request.
+! order, its colour correlations and helicity-flip interferences, helicity
+! weights, colour flows and channel weights (UMAMI 1.6 draft outputs); its
+! generated mcb_provider_<n> (adapter.f) maps them to the FKS sector of a
+! request.
 ! The output has no Fortran Born: a library that cannot serve the run stops
 ! it, with the reason.
 !
@@ -66,15 +67,16 @@ module mc_born_madmatrix
        meta_helicity_count = 3, meta_color_count = 4, meta_abi_major_version = 6, &
        meta_abi_minor_version = 7, meta_process_fingerprint = 8, meta_squared_order_count = 9, &
        meta_squared_order_powers = 10, meta_coupling_names = 11, &
-       meta_amplitude_order_count = 18, meta_amplitude_order_squares = 19, &
-       meta_diagram_amplitude_orders = 20, meta_color_link_count = 22, &
-       meta_color_links = 23, meta_spin_leg_count = 24, meta_spin_legs = 25, &
-       meta_color_basis = 26
+       meta_amplitude_order_count = 19, meta_amplitude_order_squares = 20, &
+       meta_diagram_amplitude_orders = 21, meta_color_link_count = 23, &
+       meta_color_links = 24, meta_spin_leg_count = 25, meta_spin_legs = 26, &
+       meta_color_basis = 27
   integer(c_int), parameter :: in_momenta = 0, in_flavor_index = 2, &
-       in_g_strong = 17, in_g_ew = 18, in_g_strong_extra_scale = 19
+       in_g_strong = 17, in_g_ew = 18, in_g_strong_extra_scale = 21
   integer(c_int), parameter :: out_diagram_amp2 = 1, out_squared_orders = 14, &
-       out_helicity_matrix_elements = 15, out_color_linked = 16, &
-       out_spin_correlated = 17, out_color_flow_weights = 18
+       out_color_correlated = 15, out_color_flow_weights = 22, &
+       out_helicity_matrix_elements = 23, out_helicity_flip = 24, &
+       out_color_amplitudes = 25
   integer(c_int), parameter :: rtld_now = 2
 
   type, bind(C) :: DlInfo
@@ -157,13 +159,14 @@ module mc_born_madmatrix
   type, public :: MMBornLibrary
      logical :: present = .false.
      character(len=:), allocatable :: process_id, model, fingerprint, couplings
-     ! of the colour basis, colour matrix and colour-link matrices
+     ! of the colour basis, colour matrix and colour-correlation matrices
      character(len=:), allocatable :: color_basis
      integer :: npar = 0, nsq = 0, namp = 0, ncomb = 0, nlinks = 0, nspin = 0
      integer :: ncolor = 0, ndiag = 0
      ! as the UMAMI metadata: the powers (coupling-major), the squared order
      ! of each amplitude order and the amplitude order of each diagram (both
-     ! 0-based), the legs of each colour link and the spin-correlated legs
+     ! 0-based), the legs of each pair of the colour correlations and the
+     ! legs of the helicity-flip interferences
      integer, allocatable :: powers(:), amp_squares(:), diagram_orders(:)
      integer, allocatable :: link_legs(:), spin_legs(:)
      ! a running Born: the param_card blocks its parameters evolve from
@@ -195,8 +198,11 @@ module mc_born_madmatrix
      ! the outputs at unit couplings, per entry
      real(8), allocatable :: so(:,:)             ! (nsq,entry)
      real(8), allocatable :: hel(:,:,:)          ! (namp,ncomb,entry)
-     real(8), allocatable :: links(:,:,:)        ! (nsq,nlinks,entry)
-     real(8), allocatable :: spin(:,:,:)         ! (nsq,2*nspin,entry): re, then im
+     real(8), allocatable :: links(:,:,:)        ! (nsq,nlinks,entry): colour correlations
+     real(8), allocatable :: spin(:,:,:)         ! (nsq,2*nspin,entry): helicity flip, re, then im
+     ! the colour-flow weights per amplitude order: of COLOR_FLOW_WEIGHTS
+     ! (averaged as the Born) for one amplitude order, of COLOR_AMPLITUDES
+     ! (not averaged) for several
      real(8), allocatable :: flows(:,:,:)        ! (namp,ncolor,entry)
      real(8), allocatable :: amp2(:,:)           ! (ndiag,entry), over their sum
      ! entries recorded since the last dispatch
@@ -649,8 +655,8 @@ contains
     type(MMBornLibrary), intent(inout) :: lib
     integer, intent(in) :: pid, n, batch(n)
     real(c_double), allocatable, target :: momenta(:,:,:), units(:), so(:,:), hel(:,:,:)
-    real(c_double), allocatable, target :: links(:,:,:), spin(:,:,:), flows(:,:,:), amp2(:,:)
-    real(c_double), allocatable, target :: strong(:), extra(:)
+    real(c_double), allocatable, target :: links(:,:,:), spin(:,:,:), flows(:,:), amp2(:,:)
+    real(c_double), allocatable, target :: amplitudes(:,:,:,:,:), strong(:), extra(:)
     integer(c_int32_t), allocatable, target :: flavours(:)
     integer(c_int), target :: input_keys(5), output_keys(6)
     type(c_ptr), target :: inputs(5), outputs(6)
@@ -661,8 +667,15 @@ contains
     if (lib%status /= 1) return
     allocate(momenta(n,lib%npar,0:3), flavours(n), units(n), so(n,lib%nsq))
     allocate(hel(n,lib%namp,lib%ncomb), links(n,lib%nsq,max(1,lib%nlinks)))
-    allocate(spin(n,lib%nsq,max(1,2*lib%nspin)), flows(n,lib%namp,lib%ncolor))
-    allocate(amp2(n,max(1,lib%ndiag)))
+    allocate(spin(n,lib%nsq,max(1,2*lib%nspin)), amp2(n,max(1,lib%ndiag)))
+    ! The colour-flow weights of one amplitude order, or the colour amplitudes
+    ! of several: COLOR_FLOW_WEIGHTS sums the orders, which the provider
+    ! weighs apart (each with its couplings)
+    if (lib%namp == 1) then
+       allocate(flows(n,lib%ncolor))
+    else
+       allocate(amplitudes(n,lib%ncomb,lib%namp,lib%ncolor,2))
+    end if
     do k = 1, n
        entry = batch(k)
        do mu = 0, 3
@@ -696,18 +709,24 @@ contains
           inputs(5) = c_loc(extra)
        end if
     end if
-    output_keys(1:4) = [out_squared_orders, out_helicity_matrix_elements, &
-         out_color_flow_weights, out_diagram_amp2]
-    outputs(1:4) = [c_loc(so), c_loc(hel), c_loc(flows), c_loc(amp2)]
+    output_keys(1:3) = [out_squared_orders, out_helicity_matrix_elements, out_diagram_amp2]
+    outputs(1:3) = [c_loc(so), c_loc(hel), c_loc(amp2)]
+    if (lib%namp == 1) then
+       output_keys(4) = out_color_flow_weights
+       outputs(4) = c_loc(flows)
+    else
+       output_keys(4) = out_color_amplitudes
+       outputs(4) = c_loc(amplitudes)
+    end if
     noutputs = 4
     if (lib%nlinks > 0) then
        noutputs = noutputs + 1
-       output_keys(noutputs) = out_color_linked
+       output_keys(noutputs) = out_color_correlated
        outputs(noutputs) = c_loc(links)
     end if
     if (lib%nspin > 0) then
        noutputs = noutputs + 1
-       output_keys(noutputs) = out_spin_correlated
+       output_keys(noutputs) = out_helicity_flip
        outputs(noutputs) = c_loc(spin)
     end if
     status = lib%evaluate(lib%handle, int(n,c_size_t), int(n,c_size_t), 0_c_size_t, &
@@ -724,7 +743,11 @@ contains
        lib%hel(:,:,entry) = hel(k,:,:)
        if (lib%nlinks > 0) lib%links(:,:,entry) = links(k,:,:)
        if (lib%nspin > 0) lib%spin(:,:,entry) = spin(k,:,:)
-       lib%flows(:,:,entry) = flows(k,:,:)
+       if (lib%namp == 1) then
+          lib%flows(1,:,entry) = flows(k,:)
+       else
+          lib%flows(:,:,entry) = sum(amplitudes(k,:,:,:,1)**2 + amplitudes(k,:,:,:,2)**2, dim=1)
+       end if
        if (lib%ndiag > 0) lib%amp2(:,entry) = amp2(k,:)
        lib%pending(entry) = .false.
     end do
@@ -808,7 +831,7 @@ contains
     else if (meta_string(lib, meta_coupling_names) /= lib%couplings) then
        reason = 'coupling order names'
     else if (meta_string(lib, meta_color_basis) /= lib%color_basis) then
-       reason = 'colour basis or colour-link matrices'
+       reason = 'colour basis or colour-correlation matrices'
     else if (.not. same_int(lib, meta_particle_count, lib%npar) .or. &
          .not. same_int(lib, meta_squared_order_count, lib%nsq) .or. &
          .not. same_int(lib, meta_amplitude_order_count, lib%namp) .or. &
@@ -823,7 +846,7 @@ contains
          .not. same_ints(lib, meta_diagram_amplitude_orders, lib%diagram_orders) .or. &
          .not. same_ints(lib, meta_color_links, lib%link_legs) .or. &
          .not. same_ints(lib, meta_spin_legs, lib%spin_legs)) then
-       reason = 'order, diagram, colour-link or spin-leg tables'
+       reason = 'order, diagram, colour-pair or spin-leg tables'
     end if
     if (len(reason) > 0) then
        call fail(lib%path//' does not match the Born of this output: '//reason)

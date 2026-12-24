@@ -618,7 +618,7 @@ def call(function, noutputs, *derivatives):
     me, links = (c_double * 1)(), (c_double * nlinks.value)()
     code = function(handle, c_size_t(1), c_size_t(1), c_size_t(0), c_size_t(3), (c_int * 3)(*[keys[n] for n in names]),
                     pointers(inputs), c_size_t(noutputs),
-                    (c_int * 2)(keys['UMAMI_OUT_MATRIX_ELEMENT'], keys['UMAMI_OUT_COLOR_LINKED']),
+                    (c_int * 2)(keys['UMAMI_OUT_MATRIX_ELEMENT'], keys['UMAMI_OUT_COLOR_CORRELATED']),
                     pointers([me, links]), *derivatives)
     return code, me[0], list(links)
 
@@ -638,7 +638,7 @@ class TestDualBorn(unittest.TestCase):
     """The Born library of an mg7 NLO output, with its outputs of the NLO (NloBorn.cc)"""
 
     def test_born_library(self):
-        """It builds with DUAL=1. Its colour-linked Borns are values only: a derivative
+        """It builds with DUAL=1. Its colour correlations are values only: a derivative
         asked for together with them is refused, one of the matrix element is given."""
         from madgraph.interface.master_interface import MasterCmd
         make = shutil.which('make')
