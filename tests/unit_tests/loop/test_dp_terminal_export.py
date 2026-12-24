@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 from madgraph.loop.loop_exporters import LoopProcessOptimizedExporterFortranSA as Exporter
 from madgraph.iolibs.helas_call_writers import FortranUFOHelasCallWriterOptimized as Writer
 from madgraph.various.q_polynomial import FortranPolynomialRoutines, PolynomialError
+from madgraph.loop.dp_terminal_proof import split_flavor_guard
 
 
 EXPECTED = {3: dict(loop_mother_rank=1, vertex_rank=1, loop_mother_number=2,
@@ -26,6 +27,56 @@ def batch(prefix='TEST_'):
             '     $ WL(1,0,1,3))\n'
             '      CALL '+prefix+'CREATE_LOOP_COEFS(WL(1,0,1,3),2,4,1)\n'
             '      END\n')
+
+
+# The flavour guard of a grouped virtual: rows 1 and 3 of 3.
+GUARD = ('IF ((ACTIVE_VIRTUAL_FLAVOR_INDEX.GE.1.AND.ACTIVE_VIRTUAL_FLAVOR_INDEX'
+         '.LE.3.AND.BTEST(5_8,ACTIVE_VIRTUAL_FLAVOR_INDEX-1)))')
+UPDATE_CALL = 'CALL TEST_UPDATE_WL_1_1(WL(1,0,1,2),4,COEFS,4,4,WL(1,0,1,3))'
+CREATE_CALL = 'CALL TEST_CREATE_LOOP_COEFS(WL(1,0,1,3),2,4,1)'
+# The two statements as batch() writes them.
+UPDATE = ('      CALL TEST_UPDATE_WL_1_1(WL(1,0,1,2),4,COEFS,4,4,\n'
+          '     $ WL(1,0,1,3))\n')
+CREATE = '      '+CREATE_CALL+'\n'
+
+
+def fixed(statement):
+    """A statement as continued fixed-form lines."""
+    return '      '+statement[:66]+'\n'+''.join(
+        '     $'+statement[i:i+66]+'\n' for i in range(66, len(statement), 66))
+
+
+def statements(source):
+    """The blank-free statements of a fixed-form source."""
+    result = []
+    for line in source.splitlines():
+        if line[5] not in ' 0':
+            result[-1] += ''.join(line[6:].split())
+        else:
+            result.append(''.join(line[6:].split()))
+    return result
+
+
+class FlavorGuardTest(unittest.TestCase):
+    def test_flavor_row_guards_split_and_other_conditions_refused(self):
+        call = 'CALL TEST_UPDATE_WL_1_1(WL(1,0,1,2),4,COEFS,4,4,WL(1,0,1,3))'
+        self.assertEqual(split_flavor_guard(call), ('', call))
+        for guard in (GUARD, 'IF (.FALSE.)',
+                      'IF (IAND(CURRENT_WF_MASK(1), ISHFT(1_8, 4)) .NE. 0)',
+                      'IF ((ACTIVE_VIRTUAL_FLAVOR_INDEX.GE.1.AND.'
+                      'ACTIVE_VIRTUAL_FLAVOR_INDEX.LE.64.AND.BTEST('
+                      '(-9223372036854775807_8-1_8),'
+                      'ACTIVE_VIRTUAL_FLAVOR_INDEX-1)))'):
+            with self.subTest(guard=guard):
+                self.assertEqual(split_flavor_guard(guard+' '+call), (guard, call))
+                compact = ''.join((guard+call).split())
+                self.assertEqual(split_flavor_guard(compact),
+                                 (''.join(guard.split()), ''.join(call.split())))
+        for statement in ('IF (X) '+call, 'IF (WL(1,0,1,3).NE.0) '+call,
+                          'IF (WL_ENTRY_INEXACT) '+call, 'IF (FOO(1)) '+call,
+                          GUARD+' X=1', 'IF ('+call, 'IF (.TRUE.) THEN'):
+            with self.subTest(statement=statement):
+                self.assertIsNone(split_flavor_guard(statement))
 
 
 class DPTerminalProposalTest(unittest.TestCase):
@@ -77,6 +128,21 @@ class DPTerminalProposalTest(unittest.TestCase):
             self.assertEqual(candidate.count('CALL IEEE_GET_FLAG'), 1)
             self.assertIn('DP_TERMINAL_WL_%d_1' % rank, candidate)
             self.assertIn('      CALL TEST_CREATE_LOOP_COEFS(WL(1,0,1,3),2,4,1)\n', candidate)
+
+
+    def test_guarded_producer_keeps_its_guard_after_an_unguarded_capture(self):
+        source = batch().replace(UPDATE, fixed(GUARD+' '+UPDATE_CALL))
+        candidate, found = Exporter.prepare_dp_terminal_batch(source, 'TEST_', EXPECTED)
+        self.assertEqual(found, {3})
+        lines = statements(candidate)
+        private = next(i for i, text in enumerate(lines) if 'DP_TERMINAL_WL_1_1' in text)
+        self.assertEqual(lines[private-1], 'CALLIEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)')
+        self.assertEqual(lines[private], ''.join(GUARD.split())+
+            'CALLTEST_DP_TERMINAL_WL_1_1(WL(1,0,1,2),4,COEFS,4,4,WL(1,0,1,3),WL_ENTRY_INEXACT)')
+        # Any other condition leaves the producer, and so the batch, dense.
+        unknown = batch().replace(UPDATE, fixed('IF (X) '+UPDATE_CALL))
+        self.assertEqual(Exporter.prepare_dp_terminal_batch(unknown, 'TEST_', EXPECTED),
+                         (unknown, set()))
 
 
 class DPTerminalSelectionTest(unittest.TestCase):
@@ -300,6 +366,18 @@ class DPTerminalFinalizeTest(unittest.TestCase):
         for source in (batch().replace(create, reader + create),
                        batch().replace(create, other + create),
                        batch().replace(create, '')):
+            with self.subTest(source=source):
+                self.assertFalse(check([source], 'TEST_', EXPECTED))
+
+    def test_terminal_check_reads_through_flavor_guards(self):
+        check = Exporter.dp_terminal_selection_is_terminal
+        guarded = batch().replace(UPDATE, fixed(GUARD+' '+UPDATE_CALL)).replace(
+            CREATE, fixed(GUARD+' '+CREATE_CALL))
+        self.assertTrue(check([guarded], 'TEST_', EXPECTED))
+        self.assertTrue(check([batch().replace(CREATE, fixed('IF (X) CALL OTHER(Y)')+CREATE)],
+                              'TEST_', EXPECTED))
+        for source in (batch().replace(UPDATE, fixed('IF (X) '+UPDATE_CALL)),
+                       batch().replace(CREATE, fixed('IF (WL_ENTRY_INEXACT) '+CREATE_CALL))):
             with self.subTest(source=source):
                 self.assertFalse(check([source], 'TEST_', EXPECTED))
 

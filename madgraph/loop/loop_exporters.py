@@ -57,6 +57,7 @@ import madgraph.core.color_amp as color_amp
 import madgraph.iolibs.helas_call_writers as helas_call_writers
 import madgraph.models.check_param_card as check_param_card
 from madgraph.loop.loop_base_objects import LoopDiagram
+from madgraph.loop.dp_terminal_proof import split_flavor_guard
 from madgraph.loop.MadLoopBannerStyles import MadLoopBannerStyles
 pjoin = os.path.join
 
@@ -2874,18 +2875,23 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
 
         replacements, found = [], set()
         for start, end, text in blocks:
-            if text not in wanted:
+            # A grouped virtual guards the producer by its flavour rows; the
+            # private call keeps the guard, the flag capture needs none.
+            split = split_flavor_guard(text)
+            if split is None or split[1] not in wanted:
                 continue
-            target = wanted[text]
+            guard, call = split
+            target = wanted[call]
             if target in found or physical[start][:5].strip():
                 raise ValueError('Duplicate or labeled DP terminal producer')
             if any(line[0] in 'cC*!' for line in physical[start:end]):
                 raise ValueError('Comment inside DP terminal call')
             found.add(target)
-            private = text.replace('CALL', 'CALL ', 1).replace(
+            private = call.replace('CALL', 'CALL ', 1).replace(
                 'UPDATE_WL_', 'DP_TERMINAL_WL_', 1)[:-1]+',WL_ENTRY_INEXACT)'
             replacements.append((start, end,
-                fixed('CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)')+fixed(private)))
+                fixed('CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)')+
+                fixed(guard+' '+private if guard else private)))
         if not found:
             return source, found
         for start, end, replacement in reversed(replacements):
@@ -2931,6 +2937,10 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
             numbers = [int(number) for number in reference.findall(text)]
             if selected.isdisjoint(numbers):
                 continue
+            split = split_flavor_guard(text)
+            if split is None:
+                return False
+            text = split[1]
             producer = updater.fullmatch(text)
             if producer and len(numbers) == 2 and int(producer[1]) not in selected:
                 continue
@@ -3380,36 +3390,46 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
             if not batches:
                 return False
             stem = re.escape('MP_'+prefix.upper())
-            update = re.compile(r'CALL '+stem+r'(UPDATE|TERMINAL)_WL_(\d+)_(\d+)'
+            # Matched without blanks: a guarded call is continued anywhere.
+            update = re.compile(r'CALL'+stem+r'(UPDATE|TERMINAL)_WL_(\d+)_(\d+)'
                 r'(_FACTOR_'+_FACTORIZED_WL_VERTEX+r')?'
                 r'\(WL\(1,0,1,(-?\d+)\),(\d+),COEFS,(\d+),(\d+),'
                 r'WL\(1,0,1,(\d+)\)(,WL_ENTRY_INEXACT)?\)')
-            create = re.compile(r'CALL '+stem+r'CREATE_LOOP_COEFS\(WL\(1,0,1,(\d+)\),')
+            create = re.compile(r'CALL'+stem+r'CREATE_LOOP_COEFS\(WL\(1,0,1,(\d+)\),')
             producers, consumers, roots, private = {}, set(), set(), {}
             for name in batches:
                 for line in sources[name].splitlines():
-                    match = update.fullmatch(line)
+                    # A grouped virtual guards each call by its flavour rows.
+                    split = split_flavor_guard(line)
+                    statement = ''.join(split[1].split()) if split else ''
+                    match = update.fullmatch(statement)
                     if match:
                         mode, left, right, factor, origin, cut, ins, outs, target, flag = match.groups()
                         left, right, origin, cut, ins, outs, target = map(
                             int, (left, right, origin, cut, ins, outs, target))
-                        if (target in producers or target == origin or
+                        info = dict(loop_mother_rank=left, vertex_rank=right,
+                            loop_mother_number=origin, lcut_size=cut,
+                            in_size=ins, out_size=outs, out=target)
+                        # It also computes a loop wavefunction again for
+                        # another cut flavour: the same producer, never a
+                        # private one.
+                        if ((target in producers and (
+                                mode == 'TERMINAL' or target in private or
+                                producers[target] != info)) or
+                                target == origin or
                                 (origin not in producers and origin not in (-1, 0)) or
                                 (mode == 'TERMINAL' or bool(factor)) != bool(flag) or
                                 (factor and not (2 <= left <= 4 and right == 1 and
                                                  ins == outs == 4 and 0 <= cut <= 4))):
                             return False
-                        info = dict(loop_mother_rank=left, vertex_rank=right,
-                            loop_mother_number=origin, lcut_size=cut,
-                            in_size=ins, out_size=outs, out=target)
                         producers[target] = info
                         consumers.add(origin)
                         if mode == 'TERMINAL':
                             private[target] = info
-                    elif create.match(line):
-                        if len(re.findall(r'\bWL\b', line)) != 1:
+                    elif create.match(statement):
+                        if len(re.findall(r'\bWL\b', statement)) != 1:
                             return False
-                        root = int(create.match(line)[1])
+                        root = int(create.match(statement)[1])
                         if root not in producers:
                             return False
                         roots.add(root)
@@ -3474,23 +3494,55 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
                 line = raw.rstrip('\r\n')
                 if not line.strip() or line.lstrip().startswith(('#', '!')):
                     continue
-                producer = vertex_call.fullmatch(line)
-                if producer:
-                    vertex = producer[1]
+                # The update of a guarded vertex carries the same guard.
+                split = split_flavor_guard(line)
+                if split is None:
+                    vertex = None
                     continue
-                match = updater.fullmatch(line)
-                if (vertex and match and int(match[4]) != int(match[6]) and
-                        int(match[6]) > 0 and
+                guard, statement = split
+                producer = vertex_call.fullmatch(statement)
+                if producer:
+                    vertex = (producer[1], guard)
+                    continue
+                match = updater.fullmatch(statement)
+                if (vertex and vertex[1] == guard and match and
+                        int(match[4]) != int(match[6]) and int(match[6]) > 0 and
                         (match[2] == 'TERMINAL') == bool(match[7])):
-                    name = match[1][5:]+'_FACTOR_'+vertex
+                    name = match[1][5:]+'_FACTOR_'+vertex[0]
                     if len(name) <= 63:
-                        rewritten = line.replace(match[1], 'CALL '+name, 1)
+                        rewritten = statement.replace(match[1], 'CALL '+name, 1)
                         if match[2] == 'UPDATE':
                             rewritten = rewritten[:-1]+',WL_ENTRY_INEXACT)'
+                        if guard:
+                            rewritten = guard+' '+rewritten
                         lines[index] = rewritten+raw[len(line):]
                 vertex = None
             result.append(''.join(lines))
         return result
+
+    @staticmethod
+    def capture_mp_terminal_entry(calls, prefix):
+        """Put the IEEE inexact capture right before each private MP call.
+
+        Run after MP conversion, which prefixes all CALLs.  A guarded private
+        call keeps its guard; the capture needs none.  Returns the new calls
+        and whether any private call was found, which decides whether the
+        batches declare the capture flag.
+        """
+        private_call = re.compile(r'CALL MP_'+re.escape(prefix)+
+                                  _PRIVATE_MP_WL_ROUTINE+r'\(')
+        found = False
+        result = []
+        for call in calls:
+            lines = []
+            for line in call.split('\n'):
+                split = split_flavor_guard(line)
+                if split and private_call.match(split[1]):
+                    lines.append('CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)')
+                    found = True
+                lines.append(line)
+            result.append('\n'.join(lines))
+        return result, found
 
     def write_mp_compute_loop_coefs(self, writer, matrix_element, fortran_model,
                                    _terminal=True):
@@ -3538,14 +3590,9 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         self.reset_virtual_flavor_writer_state(fortran_model)
         coef_construction = self.factorize_mp_coef_calls(
             coef_construction, matrix_element.rep_dict['proc_prefix'])
-        # Add the intrinsic call after MP conversion, which prefixes all CALLs.
-        private_call = re.compile(r'(?m)^(CALL MP_'+re.escape(
-            matrix_element.rep_dict['proc_prefix'])+_PRIVATE_MP_WL_ROUTINE+r'\()')
-        has_private_updates = any(private_call.search(call) for call in coef_construction)
-        coef_construction = [private_call.sub(
-            r'CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)\n\1', call)
-            for call in coef_construction]
-                                         
+        coef_construction, has_private_updates = self.capture_mp_terminal_entry(
+            coef_construction, matrix_element.rep_dict['proc_prefix'])
+
         file = open(os.path.join(self.template_dir,\
                                            'mp_compute_loop_coefs.inc')).read()
 

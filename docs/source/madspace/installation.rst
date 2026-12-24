@@ -5,7 +5,7 @@ From PyPI
 ---------
 
 Pre-compiled packages are available for Linux (x86_64) and MacOS X (Apple silicon),
-for Python 3.11 to 3.14. The Linux wheels are built with the CUDA and HIP backends
+for Python 3.12 to 3.15. The Linux wheels are built with the CUDA and HIP backends
 included. Install the package with::
 
     pip install madspace

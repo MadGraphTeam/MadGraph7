@@ -54,6 +54,46 @@ def _inside(path, root):
     return path.resolve().is_relative_to(root.resolve())
 
 
+# The flavour guard the HELAS call writer puts before a call of a grouped
+# virtual (FortranUFOHelasCallWriter._flavor_mask_prefix).  It decides only
+# whether the call runs for the active flavour row: its condition names the
+# row index or the row masks and bit intrinsics, and nothing else.
+_GUARD_NAMES = frozenset(('ACTIVE_VIRTUAL_FLAVOR_INDEX', 'BTEST', 'IAND',
+                          'ISHFT', 'CURRENT_WF_MASK', 'CURRENT_AMP_MASK'))
+
+
+def split_flavor_guard(text):
+    """Split a statement into its flavour guard and the call it guards.
+
+    Return ('', text) for a statement that does not start with IF,
+    (guard, call) for IF(<condition>) CALL ... whose condition is a flavour
+    row test, and None for any other IF.  Blanks are kept: the guard ends
+    with its closing parenthesis and the call starts with CALL.
+    """
+    head = text.lstrip()
+    if not re.match(r'IF\s*\(', head, re.I):
+        return '', text
+    depth = 0
+    for index, char in enumerate(head):
+        if char == '(':
+            depth += 1
+        elif char == ')':
+            depth -= 1
+            if depth == 0:
+                break
+    else:
+        return None
+    guard, call = head[:index + 1], head[index + 1:].lstrip()
+    condition = _compact(guard)[3:-1]
+    names = re.findall(r'(?<![A-Z0-9_])[A-Z][A-Z0-9_]*',
+                       re.sub(r'\.[A-Z]+\.', ',', condition))
+    if (not _compact(call).startswith('CALL') or
+            not re.fullmatch(r'[A-Z0-9_.,()+\-]*', condition) or
+            not set(names) <= _GUARD_NAMES):
+        return None
+    return guard, call
+
+
 # Includes written only when the process is built or launched, from the run
 # and parameter cards: the run-card parameter declarations (run interface)
 # and the parameter values (MODEL makefile, treatcards param).  The links and
@@ -1205,13 +1245,25 @@ def _proof(directory, prefix, expected, source_manifest, include_roots, fks_inve
                 text = _compact(row.text)
                 _need(not re.search(r'CALLIEEE_SET_', text), 'Manufactured IEEE admission')
                 if _mentions(row.text, 'WL_ENTRY_INEXACT'):
+                    split = split_flavor_guard(text)
+                    _need(split is not None, 'Unknown guard of a capture use')
+                    text = split[1]
                     _need(text == 'LOGICALWL_ENTRY_INEXACT' or
                           text == 'CALLIEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)' or
                           any(text.startswith('CALL' + prefix + 'DP_TERMINAL_WL_' + pair + '(')
                               for pair in ('1_1', '2_1', '3_1')),
                           'Aliased or modified capture flag')
         for row in uses:
-            text = _compact(row.text)
+            # A grouped virtual guards each call by the flavour rows it
+            # serves.  The proof strips the guard and treats every producer
+            # as run: it never compares a reader's rows with its writer's.
+            # It needs no such check, since a slot has one producer (or
+            # identical full ones) and a reader on a row its writer skips
+            # sees that producer's earlier value.  The writer keeps a
+            # reader's rows within its writer's (get_coef_construction_calls).
+            split = split_flavor_guard(_compact(row.text))
+            _need(split is not None, 'Unknown guard of a WL use')
+            text = split[1]
             match = updater.fullmatch(text)
             if match:
                 arguments = _arguments(match[4])
@@ -1222,8 +1274,16 @@ def _proof(directory, prefix, expected, source_manifest, include_roots, fks_inve
                       all(arguments[index].isdigit() for index in (1, 3, 4)), 'Unknown updater view')
                 source, output = int(source[1]), int(output[1])
                 left, right = int(match[2]), int(match[3])
-                _need(output > 0 and output not in produced and source != output and
-                      (source in (-1, 0) or source in produced), 'Broken producer order')
+                info = dict(loop_mother_rank=left, vertex_rank=right,
+                    loop_mother_number=source, lcut_size=int(arguments[1]),
+                    in_size=int(arguments[3]), out_size=int(arguments[4]), out=output)
+                # A grouped virtual computes a loop wavefunction again for
+                # another cut flavour: the same producer, never a private one.
+                _need(output > 0 and source != output and
+                      (source in (-1, 0) or source in produced) and
+                      (output not in produced or
+                       (not is_private and output not in private and
+                        produced[output] == info)), 'Broken producer order')
                 _need(all(0 < int(arguments[index]) <= 4 for index in (1, 3, 4)), 'Updater shape exceeds storage')
                 if source in produced:
                     mother = produced[source]
@@ -1232,9 +1292,7 @@ def _proof(directory, prefix, expected, source_manifest, include_roots, fks_inve
                           int(arguments[3]) == mother['out_size'], 'Producer rank/shape differs')
                 else:
                     _need(left == 0, 'Seed has nonzero rank')
-                produced[output] = dict(loop_mother_rank=left, vertex_rank=right,
-                    loop_mother_number=source, lcut_size=int(arguments[1]),
-                    in_size=int(arguments[3]), out_size=int(arguments[4]), out=output)
+                produced[output] = info
                 consumed.add(source)
                 if is_private:
                     index = rows.index(row)

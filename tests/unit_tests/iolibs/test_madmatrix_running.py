@@ -152,7 +152,8 @@ class TestRunningBlocks(unittest.TestCase):
 
     def test_process_refusals(self):
         process = SimpleNamespace(get={'model': self.model, 'split_orders': []}.get,
-                                  base_string=lambda: 'u u~ > t t~')
+                                  base_string=lambda: 'u u~ > t t~',
+                                  nice_string=lambda **options: 'u u~ > t t~')
 
         def matrix_element(couplings, masses=()):
             return SimpleNamespace(
@@ -175,6 +176,13 @@ class TestRunningBlocks(unittest.TestCase):
                              'parameters that running.py evolves' if evolves else None)
             self.assertIsNone(refusal(SimpleNamespace(matrix_elements=[matrix_element([mu_r])],
                                                       evolves_running=evolves)))
+        # their evolution is in plain doubles, without the derivatives of
+        # --derivatives=True (fpmodel); nothing is written in either case
+        write = model_handling.OneProcessExporterMadMatrix.edit_runningblocks
+        exporter = lambda coupling: SimpleNamespace(
+            matrix_elements=[matrix_element([coupling])], fpmodel='fpmodel')
+        self.assertRaisesRegex(InvalidCmd, 'derivatives', write, exporter('GC_31'))
+        self.assertIsNone(write(exporter(mu_r)))
 
 
 class TestRunningLibrary(unittest.TestCase):

@@ -121,6 +121,15 @@ namespace madmatrix
         return v[i];
     }
 
+#ifdef MADMATRIX_DUAL
+    // DUAL=1: the value alone, the outputs of this file have no derivative
+    template<typename T>
+    inline double lane( const Dual<T>& v, const int i )
+    {
+      return lane( v.val(), i );
+    }
+#endif
+
     // The packed colour matrices in double precision, in the order of the
     // Fortran CF: pair p runs over i <= j, j fastest, and an off-diagonal entry
     // stands for (i, j) and (j, i)

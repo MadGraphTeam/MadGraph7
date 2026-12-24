@@ -1861,6 +1861,18 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
 
 from os.path import join as pjoin
 
+# --derivatives=True: the output can also be built with DUAL=1, where every number that
+# depends on the model parameters carries its derivative along one direction in them
+# (Arithmetics/MadMatrixDual.h, dev/notes/madmatrix_dual_numbers.md). The generated
+# code only differs in the type of the model parameters: fpmodel (MadMatrixConfig.h),
+# which is a double in every other build, instead of a literal double.
+def derivatives_requested(output_options):
+    """Whether --derivatives=True was given on the output line."""
+    return helas_call_writers._output_flag(output_options, 'derivatives', False)
+
+
+#------------------------------------------------------------------------------------
+
 # AV - define a custom UFOModelConverter
 # (NB: enable this via ProcessExporterMadMatrix.create_model_class in output.py)
 class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
@@ -1895,6 +1907,89 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
     # AV - use a custom ALOHAWriter (NB: this is an argument to WriterFactory.__new__, either a string or a class!)
     ###aloha_writer = 'cudac' # WriterFactory will use ALOHAWriterForGPU
     aloha_writer = MadMatrixALOHAWriter # WriterFactory will use ALOHAWriterForGPU
+
+    # --derivatives=True (see derivatives_requested), set by the exporter
+    derivatives = False
+
+    # The additions of --derivatives=True to the Parameters class
+    derivative_methods = """
+
+    // The derivative of the parameters and couplings along the direction in the
+    // settable parameters that is given by setDerivativeByName: one number for each of
+    // them, 0 by default, kept like the overrides above and set by the same names. Only
+    // in a build with derivatives (DUAL=1): false in any other one.
+    bool setDerivativeByName( std::string name, double derivative );
+    // The derivative of any parameter or coupling getParameterByName knows
+    bool getDerivativeByName( std::string name, double* real, double* imag );"""
+    derivative_members = """
+    std::map<std::string, double> m_param_derivatives;
+    void seedDerivative( const std::string& name, fpmodel& parameter ) const;"""
+    derivative_functions = """
+#ifdef MADMATRIX_DUAL
+void
+Parameters::seedDerivative( const std::string& name, fpmodel& parameter ) const
+{
+  const std::map<std::string, double>::const_iterator it = m_param_derivatives.find( name );
+  parameter.set_tan( it != m_param_derivatives.end() ? it->second : 0. );
+}
+
+bool
+Parameters::setDerivativeByName( std::string name, double derivative )
+{
+  std::string resolved;
+  if( resolveSlhaKey( name, resolved ) ) name = resolved;
+  if( m_settable_params.find( name ) == m_settable_params.end() )
+    return false;
+  m_param_derivatives[name] = derivative;
+  setIndependentParameters( m_slha );
+  setIndependentCouplings();
+  return true;
+}
+
+bool
+Parameters::getDerivativeByName( std::string name, double* real, double* imag )
+{
+  std::string resolved;
+  if( resolveSlhaKey( name, resolved ) ) name = resolved;
+  const std::map<std::string, fpmodel*>::iterator real_it = m_real_params.find( name );
+  const std::map<std::string, cxtype*>::iterator complex_it = m_complex_params.find( name );
+  const std::map<std::string, cxsmpl<fpmodel>*>::iterator model_it = m_complex_model_params.find( name );
+  double re = 0., im = 0.;
+  if( real_it != m_real_params.end() )
+    re = real_it->second->tan();
+  else if( complex_it != m_complex_params.end() )
+  {
+    re = complex_it->second->real().tan();
+    im = complex_it->second->imag().tan();
+  }
+  else if( model_it != m_complex_model_params.end() )
+  {
+    re = model_it->second->real().tan();
+    im = model_it->second->imag().tan();
+  }
+  else
+    return false;
+  *real = re;
+  if( imag ) *imag = im;
+  return true;
+}
+#else
+void
+Parameters::seedDerivative( const std::string&, fpmodel& ) const {}
+
+bool
+Parameters::setDerivativeByName( std::string, double )
+{
+  return false;
+}
+
+bool
+Parameters::getDerivativeByName( std::string, double*, double* )
+{
+  return false;
+}
+#endif
+"""
 
     # Whether the libraries of the output evolve the parameters of running.py
     # (ProcessExporterMadMatrix.evolves_running sets it): G2COUP then takes
@@ -1985,6 +2080,10 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
                     'if (m_param_overrides.find("%s") != m_param_overrides.end())\n'
                     '%s = m_param_overrides["%s"];\nelse\n%s' %
                     (param.name, param.name, param.name, param.expr))
+                if self.derivatives:
+                    # before any parameter derived from it is computed
+                    res_strings.append('seedDerivative("%s", %s);' %
+                                       (param.name, param.name))
             else:
                 res_strings.append(param.expr)
         res = "\n".join(res_strings)
@@ -2178,6 +2277,8 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
             reference = 'std::abs(%s)' % names['mdl_ee']
         else:
             reference = '0.'   # No defined electric charge in this model.
+        if self.derivatives:
+            reference = 'static_cast<double>( %s )' % reference
         replace_dict['ew_reference'] = reference
         replace_dict['register_slha_keys'] = \
                                self.write_register_slha_keys(
@@ -2314,6 +2415,16 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
         for ipar, par in enumerate( bsmparam_indep_complex_used ):
             ire = len( bsmparam_indep_real_used ) + 2 * ipar
             replace_dict['eftspecial0'] += '\n      const cxtype %s = cxtype( bsmIndepParamPtr[%i], bsmIndepParamPtr[%i] );' % ( par, ire, ire + 1 )
+        replace_dict['fpmodel'] = 'fpmodel' if self.derivatives else 'double'
+        replace_dict['to_double'] = '(double)' if self.derivatives else ''
+        for key in ('derivative_methods', 'derivative_members', 'derivative_functions'):
+            replace_dict[key] = getattr(self, key) if self.derivatives else ''
+        replace_dict['derivative_reset'] = \
+                '\n  m_param_derivatives.clear();' if self.derivatives else ''
+        if self.derivatives:
+            for key in ('independent_parameters', 'set_independent_parameters',
+                        'set_independent_couplings'):
+                replace_dict[key] = re.sub(r'\bdouble\b', 'fpmodel', replace_dict[key])
         replace_dict['fromg_running'] = ', const fptype_sv* running_sv' if running else ''
         replace_dict['g2coup_running'] = ',\n          const fptype running[] = nullptr' if running else ''
         replace_dict['running_arg'] = ', reinterpret_cast<const fptype_sv*>( running )' if running else ''
@@ -2623,6 +2734,7 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
     # AV - overload export_cpp.OneProcessExporterCPP method (indent comments in process_lines)
     def get_process_class_definitions(self, write=True):
         replace_dict = super().get_process_class_definitions(write=False)
+        replace_dict['fpmodel'] = self.fpmodel
         replace_dict['process_lines'] = replace_dict['process_lines'].replace('\n','\n  ')
         # ncolor_flow sits next to ncolor in the class, so it has to be known
         # here as well as in get_process_function_definitions
@@ -2671,6 +2783,7 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
     def get_process_function_definitions(self, write=True):
         """The complete class definition for the process"""
         replace_dict = super().get_process_function_definitions(write=False) # defines replace_dict['initProc_lines']
+        replace_dict['fpmodel'] = self.fpmodel
         # Cached for edit_processtables(): calculate_jamps' jampTmp_sv shared
         # sub-expression scratch is backend-owned storage now, sized from this
         # process-specific count (ProcessTables::nb_tmp_jamp) rather than
@@ -2732,7 +2845,7 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
             replace_dict['cipdassign'] = 'const fptype_denom tIPD[nIPD] = { %s };\n    setIndependentParams( tIPD );' \
                                          % ', '.join(slot(p, 'm_pars->') for p in params)
         elif len(params) > 0:
-            replace_dict['cipdassign'] = ('static constexpr double Parameters::* const cIPD_members[nIPD] = {\n'
+            replace_dict['cipdassign'] = ('static constexpr ' + self.fpmodel + ' Parameters::* const cIPD_members[nIPD] = {\n'
                                            '      &Parameters::' + ',\n      &Parameters::'.join(params) + '\n'
                                            '    };\n'
                                            '    fptype_denom tIPD[nIPD];\n'
@@ -3033,6 +3146,12 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         logger.debug('hel_recycling: %d statements in %d chunks, %d files',
                      nstmt, nchunks, len(texts))
         return '\n'.join(decls) + '\n', texts, '\n'.join(body) + '\n'
+
+    @property
+    def fpmodel(self):
+        """The type of the model parameters (see derivatives_requested)."""
+        options = getattr(self.helas_call_writer, 'cmd_options', None)
+        return 'fpmodel' if derivatives_requested(options) else 'double'
 
     @property
     def hel_recycling(self):
@@ -3400,6 +3519,15 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         blocks = process_running_blocks(me)
         if not blocks:
             return
+        if self.fpmodel != 'double':
+            # RunningEvolution.h evolves plain doubles: the couplings would lose
+            # their dependence on the card values of these parameters
+            raise InvalidCmd(
+                '--derivatives=True cannot be used for %s: its couplings use '
+                'parameters that running.py evolves (%s), whose derivatives '
+                'MadMatrix does not evaluate.' % (
+                    me.get('processes')[0].nice_string(print_weighted=False, prefix=False),
+                    ', '.join(name for block in blocks for name in block.parameters)))
         model = me.get('processes')[0].get('model')
         scales = list(dict.fromkeys(block.scale_block for block in blocks))
         parameters = [name for block in blocks for name in block.parameters]
@@ -4071,7 +4199,7 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         """initProc_lines for CPPProcess::initProc: a generated pointer-to-member table read by gatherFptype() (see Parameters.h)."""
         masses = [part.get('mass') for part in matrix_element.get_external_wavefunctions()]
         return ('// Set external particle masses for this matrix element\n'
-                '    static constexpr double Parameters::* const massMembers[npar] = {\n'
+                '    static constexpr ' + self.fpmodel + ' Parameters::* const massMembers[npar] = {\n'
                 '      &Parameters::' + ',\n      &Parameters::'.join(masses) + '\n'
                 '    };\n'
                 '    fptype tMasses[npar];\n'

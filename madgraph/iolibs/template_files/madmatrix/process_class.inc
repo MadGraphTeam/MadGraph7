@@ -83,7 +83,7 @@
     void setIndependentParams( const fptype_denom* tIPD );
     void setIndependentCouplings( const cxtype* tIPC );
     void setFlavorCouplings( const int* tIPF_partner1, const int* tIPF_partner2, const cxtype* tIPF_value );
-    void setBsmIndepParam( const double* values, int n );
+    void setBsmIndepParam( const %(fpmodel)s* values, int n );
     // Re-populate a mass vector from the model parameters, as initProc() does for m_masses
     void refreshExternalMasses( std::vector<fptype>& masses );
 

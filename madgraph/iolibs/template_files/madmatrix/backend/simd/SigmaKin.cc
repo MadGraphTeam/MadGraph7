@@ -52,7 +52,8 @@
 
 // FPTYPE=dd: plain matrix element. The recycled build skips the amplitudes the FP64
 // warm-up judged vanishing, an error of up to ~1e-14 on a double-double result.
-#if __has_include( "HelRecycling.inc" ) and !defined MG_HR_PROBE and !defined MADMATRIX_DOUBLEDOUBLE
+// DUAL=1: the same, as the warm-up did not look at the derivative of what it skips.
+#if __has_include( "HelRecycling.inc" ) and !defined MG_HR_PROBE and !defined MADMATRIX_DOUBLEDOUBLE and !defined MADMATRIX_DUAL
 #define MADMATRIX_HR_BUILD 1
 #include "HelRecyclingScratch.h" // --hel_recycling: the per-thread tables, shared by the subprocess libraries
 #endif
@@ -330,6 +331,31 @@ namespace madmatrix
   template<>
   inline fptype
   quiet_nan_bits<fptype>() { return fptype( quiet_nan_bits<double>(), 0. ); }
+#endif
+
+#ifdef MADMATRIX_DUAL
+  // DUAL=1: the choices are made on the values; an undefined |M|^2 has no derivative either.
+  template<typename T>
+  inline bool
+  selectable_total( const Dual<T>& total ) { return selectable_total( total.val() ); }
+
+  template<>
+  inline fptype
+  quiet_nan_bits<fptype>() { return fptype( quiet_nan_bits<fptype::value_type>(), quiet_nan_bits<fptype::value_type>() ); }
+
+  // What the good-helicity scan compares of a |M|^2: the value and, on its own, the
+  // derivative. A row can have a negligible or vanishing |M|^2 (an interference of split
+  // orders, a cancellation at these parameters) and a derivative that is not.
+  typedef fptype::value_type fptype_scan;
+  constexpr int nscanpart = 2;
+  inline fptype_scan
+  scan_part( const fptype& me, const int part ) { return part == 0 ? me.val() : me.tan(); }
+#else
+  // What the good-helicity scan compares of a |M|^2: its value (DUAL=1: and its derivative)
+  typedef fptype fptype_scan;
+  constexpr int nscanpart = 1;
+  inline const fptype&
+  scan_part( const fptype& me, const int ) { return me; }
 #endif
 
   // Whether an event's flavor id names a flavor of this process: an index of
@@ -1488,17 +1514,19 @@ namespace madmatrix
       // only above both FP32 tolerances (1e-5): the cut against the largest
       // |M|^2 stays ~15x above the roundoff (as the verdict latches, one
       // harder point of the run must not switch the dedup off).
+      for( int part = 0; part < nscanpart; part++ )
       {
 #if defined MADMATRIX_FPTYPE_FLOAT
-        const fptype csymRel = (fptype)1e-5, csymAbs = (fptype)1e-5;
+        const fptype_scan csymRel = (fptype_scan)1e-5, csymAbs = (fptype_scan)1e-5;
 #else
-        const fptype csymRel = (fptype)1e-6, csymAbs = (fptype)1e-12;
+        const fptype_scan csymRel = (fptype_scan)1e-6, csymAbs = (fptype_scan)1e-12;
 #endif
-        fptype mmax = (fptype)0.;
+        fptype_scan mmax = (fptype_scan)0.;
         for( int h = 0; h < ncomb; h++ )
           for( int ie = 0; ie < neppV; ++ie )
           {
-            const fptype v = me_scan[h][ie] < (fptype)0. ? -me_scan[h][ie] : me_scan[h][ie];
+            const fptype_scan me = scan_part( me_scan[h][ie], part );
+            const fptype_scan v = me < (fptype_scan)0. ? -me : me;
             if( v > mmax ) mmax = v;
           }
         for( int h = 0; h < ncomb; h++ )
@@ -1507,12 +1535,12 @@ namespace madmatrix
           {
             for( int ie = 0; ie < neppV; ++ie )
             {
-              const fptype a = me_scan[h][ie];
-              const fptype b = me_scan[cFlip[h]][ie];
-              fptype d = a - b;
-              if( d < (fptype)0. ) d = -d;
-              const fptype aa = a < (fptype)0. ? -a : a;
-              const fptype bb = b < (fptype)0. ? -b : b;
+              const fptype_scan a = scan_part( me_scan[h][ie], part );
+              const fptype_scan b = scan_part( me_scan[cFlip[h]][ie], part );
+              fptype_scan d = a - b;
+              if( d < (fptype_scan)0. ) d = -d;
+              const fptype_scan aa = a < (fptype_scan)0. ? -a : a;
+              const fptype_scan bb = b < (fptype_scan)0. ? -b : b;
               if( d > csymRel * ( aa + bb ) && d > csymAbs * mmax )
                 cCsymBad = true;
             }
@@ -1527,11 +1555,12 @@ namespace madmatrix
     const double relhel = hel_massive ? 0. : limhel;
     bool* isGoodHelThisFlavor = isGoodHelFlavor != nullptr ? isGoodHelFlavor + ( iflav % nmaxflavor ) * ncomb : nullptr;
     for( int ievt = 0; ievt < maxtry; ++ievt )
+    for( int part = 0; part < nscanpart; part++ )
     {
-      fptype sumhel = 0;
-      for( int ihel = 0; ihel < ncomb; ihel++ ) sumhel += std::abs( helMEs[(size_t)ihel * maxtry0 + ievt] );
+      fptype_scan sumhel = 0;
+      for( int ihel = 0; ihel < ncomb; ihel++ ) sumhel += std::abs( scan_part( helMEs[(size_t)ihel * maxtry0 + ievt], part ) );
       for( int ihel = 0; ihel < ncomb; ihel++ )
-        if( std::abs( helMEs[(size_t)ihel * maxtry0 + ievt] ) > sumhel * relhel / ncomb )
+        if( std::abs( scan_part( helMEs[(size_t)ihel * maxtry0 + ievt], part ) ) > sumhel * relhel / ncomb )
         {
           isGoodHel[ihel] = true;
           if( isGoodHelThisFlavor != nullptr ) isGoodHelThisFlavor[ihel] = true;

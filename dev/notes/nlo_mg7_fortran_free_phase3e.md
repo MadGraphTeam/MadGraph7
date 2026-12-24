@@ -1584,8 +1584,8 @@ Of the Born part:
   sectors* (As built). This is a convention of the reference, not an error;
   it matters only if someone compares channels with Fortran.
 - *PR #690* (Fortran helicity filter learning from zero-momentum points)
-  is needed by the grouped W+j Fortran reference. It is not in this branch
-  yet: take it in at the rebase.
+  is needed by the grouped W+j Fortran reference. Merged into the NLO
+  grouping branch on 2026-12-23.
 
 Pre-existing, met on the way:
 - G² terms of running.py got the prefactor of aS terms (item 1 review;

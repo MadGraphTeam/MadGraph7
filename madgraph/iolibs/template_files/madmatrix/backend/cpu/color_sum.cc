@@ -21,6 +21,13 @@
 
 namespace madmatrix
 {
+  // The colour matrix is a constant, without a derivative (DUAL=1)
+#ifdef MADMATRIX_DUAL
+  typedef fptype_colour::value_type fptype_cf;
+#else
+  typedef fptype_colour fptype_cf;
+#endif
+
   using namespace ColorMatrixData; // colorMatrix, colorDenom, ncolor, and the split-order nampso/njampso/sqSoIndex/chosenSqso
 
 
@@ -59,13 +66,13 @@ namespace madmatrix
         for( int icol = 0; icol < ncolor; icol++ )
         {
           // Diagonal terms
-          value[icol][icol] = colorMatrix[icol][icol] / colorDenom[icol];
+          value[icol][icol] = static_cast<fptype_cf>( colorMatrix[icol][icol] / colorDenom[icol] );
           // Off-diagonal terms
           for( int jcol = icol + 1; jcol < ncolor; jcol++ )
-            value[icol][jcol] = 2 * colorMatrix[icol][jcol] / colorDenom[icol];
+            value[icol][jcol] = static_cast<fptype_cf>( 2 * colorMatrix[icol][jcol] / colorDenom[icol] );
         }
       }
-      fptype_colour value[ncolor][ncolor];
+      fptype_cf value[ncolor][ncolor];
     };
     static MADMATRIX_COLOUR_CONSTEXPR auto cf2 = TriangularNormalizedColorMatrix();
     fptype_sv deltaMEs = { 0 };
@@ -157,13 +164,13 @@ namespace madmatrix
         for( int icol = 0; icol < ncolor; icol++ )
         {
           // Diagonal terms
-          value[icol][icol] = colorMatrix[icol][icol] / colorDenom[icol];
+          value[icol][icol] = static_cast<fptype_cf>( colorMatrix[icol][icol] / colorDenom[icol] );
           // Off-diagonal terms
           for( int jcol = icol + 1; jcol < ncolor; jcol++ )
-            value[icol][jcol] = 2 * colorMatrix[icol][jcol] / colorDenom[icol];
+            value[icol][jcol] = static_cast<fptype_cf>( 2 * colorMatrix[icol][jcol] / colorDenom[icol] );
         }
       }
-      fptype_colour value[ncolor][ncolor];
+      fptype_cf value[ncolor][ncolor];
     };
     static MADMATRIX_COLOUR_CONSTEXPR auto cf2 = TriangularNormalizedColorMatrix();
     // Use the property that M is a real matrix (see #475):

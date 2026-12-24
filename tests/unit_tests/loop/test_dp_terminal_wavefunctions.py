@@ -11,6 +11,7 @@ from unittest import mock
 
 from madgraph.iolibs.file_writers import FortranWriter
 from madgraph.loop.dp_terminal_proof import validate_dp_terminal_wavefunctions
+from tests.unit_tests.loop.test_terminal_wavefunctions import GUARD, fixed
 
 
 class DPTerminalConsumerProofTest(unittest.TestCase):
@@ -159,8 +160,10 @@ class DPTerminalConsumerProofTest(unittest.TestCase):
                 fixture = self.fixture()
                 self.replace(fixture[0], 'coef_construction_1.f', old, new)
                 self.assertFalse(self.validate(fixture))
+        # A full producer may run again only as it ran first (see
+        # test_flavor_guards_and_repeated_full_producers).
         for call in (
-            'CALL TEST_UPDATE_WL_0_1(WL(1,0,1,0),4,COEFS,4,4,WL(1,0,1,1))',
+            'CALL TEST_UPDATE_WL_0_1(WL(1,0,1,-1),4,COEFS,4,4,WL(1,0,1,1))',
             'CALL TEST_UPDATE_WL_1_1(WL(1,0,1,2),4,COEFS,4,4,WL(1,0,1,3))',
             'CALL HIDDEN(WL)', 'CALL HIDDEN(WL(1,0,1,2))',
         ):
@@ -286,6 +289,38 @@ class DPTerminalConsumerProofTest(unittest.TestCase):
                 self.replace(fixture[0], 'coef_construction_1.f',
                              '      CALL ' + routine, ' 1001 CALL ' + routine)
                 self.assertFalse(self.validate(fixture))
+
+    def test_flavor_guards_and_repeated_full_producers(self):
+        original = ('      CALL TEST_UPDATE_WL_0_1(WL(1,0,1,0),4,COEFS,4,4,\n'
+                    '     $ WL(1,0,1,1))\n'
+                    '      CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)\n'
+                    '      CALL TEST_DP_TERMINAL_WL_1_1(WL(1,0,1,1),4,COEFS,4,4,\n'
+                    '     $ WL(1,0,1,2),WL_ENTRY_INEXACT)\n'
+                    '      CALL TEST_CREATE_LOOP_COEFS(WL(1,0,1,2),2,4,1,1,1,1,1)\n')
+        full = 'CALL TEST_UPDATE_WL_0_1(WL(1,0,1,0),4,COEFS,4,4,WL(1,0,1,1))'
+        capture = 'CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)'
+        private = ('CALL TEST_DP_TERMINAL_WL_1_1(WL(1,0,1,1),4,COEFS,4,4,'
+                   'WL(1,0,1,2),WL_ENTRY_INEXACT)')
+        create = 'CALL TEST_CREATE_LOOP_COEFS(WL(1,0,1,2),2,4,1,1,1,1,1)'
+        guard = GUARD+' '
+        # The capture before a private call is unguarded; a full producer
+        # may run again the same way (another cut flavour), a private never.
+        accepted = ([guard+full, capture, guard+private, guard+create],
+                    [full, 'IF (.FALSE.) '+full, capture, private, create])
+        refused = ([full, full.replace('WL(1,0,1,0)', 'WL(1,0,1,-1)'), capture, private, create],
+                   [full, capture, private, capture, private, create],
+                   [full, capture, private, 'CALL TEST_UPDATE_WL_1_1(WL(1,0,1,1),4,COEFS,4,4,'
+                    'WL(1,0,1,2))', create],
+                   ['IF (X) '+full, capture, private, create],
+                   [full, capture, 'IF (WL_ENTRY_INEXACT) '+private, create],
+                   [full, guard+capture, guard+private, create])
+        for lines, valid in ([(lines, True) for lines in accepted] +
+                             [(lines, False) for lines in refused]):
+            with self.subTest(lines=lines):
+                fixture = self.fixture()
+                self.replace(fixture[0], 'coef_construction_1.f', original,
+                             ''.join(fixed(line) for line in lines))
+                self.assertEqual(self.validate(fixture), valid)
 
     def test_seed_alias_cannot_access_terminal_or_escape(self):
         for new in ('DP_WL(I,J,K,2)=(0.0D0,0.0D0)', 'CALL HIDDEN(DP_WL)',

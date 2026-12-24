@@ -516,6 +516,8 @@ c
       include 'fks_info.inc'
       include 'genps.inc'
       include 'born_nhel.inc'
+c The real matrix element is evaluated here, outside the timed routines.
+      include 'timing_variables.inc'
       double precision xx(ndimmax),vegas_wgt,f(nintegrals),jac,p(0:3
      $     ,nexternal),rwgt,vol,sig,x(99),MC_int_wgt
      $     ,f_class(nintegrals),sig_no_nbody
@@ -940,7 +942,9 @@ c counterterm hook may modify model/cache state, so retain its refresh.
      $                     coll_saveamp)
 c sreal_store_buffered takes the real matrix element as an input (event
 c generation evaluates it in amplitudes_vec): evaluate it here.
+                      if(timing_sampled)call timing_enter(timing_real)
                       call smatrix_real_amp_frame(p,real_amp_split,fx_ev)
+                      if(timing_sampled)call timing_leave(timing_real)
                       call sreal_store_buffered(p,xi_i_fks_ev,y_ij_fks_ev,
      $                     fx_ev,ret_amp_split,real_amp_split,
      $                     born_amp_split,born_ans_cnt,born_amp_split_cnt,
@@ -1188,7 +1192,9 @@ c counterterm hook may modify model/cache state, so retain its refresh.
                call sborn_amp_frame(p_born,born_amp2,born_jamp2,born_amp_split
      $                    ,born_amp_split_cnt,wgt_born,born_ans_cnt,born_saveamp)
 c sreal_store_buffered takes the real matrix element as an input: evaluate it.
+               if(timing_sampled)call timing_enter(timing_real)
                call smatrix_real_amp_frame(p,real_amp_split,fx_ev)
+               if(timing_sampled)call timing_leave(timing_real)
                call sreal_store_buffered(p,xi_i_fks_ev,y_ij_fks_ev,fx_ev,
      $              ret_amp_split,real_amp_split,born_amp_split,
      $              born_ans_cnt,born_amp_split_cnt,born_saveamp
@@ -1470,6 +1476,7 @@ c library result.
       include 'nFKSconfigs.inc'
       include 'fks_info.inc'
       include 'orders.inc'
+      include 'timing_variables.inc'
       double precision xx(ndimmax),vegas_wgt
       logical collect
       double precision x(99),vol,jac,p(0:3,nexternal),
@@ -1551,7 +1558,9 @@ c Every FKS configuration of the picked group, whatever its Born class
          if (p_born_norad(0,1).gt.0d0)
      $        call sborn_frame(p_born_norad,born)
          call fo_real_event_scale(p,grouped)
+         if(timing_sampled)call timing_enter(timing_real)
          call smatrix_real_amp_frame(p,real_amp_split,fx_ev)
+         if(timing_sampled)call timing_leave(timing_real)
       enddo
       end
 

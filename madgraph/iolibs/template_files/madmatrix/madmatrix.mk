@@ -45,6 +45,32 @@ ifneq ($(words $(filter $(FPTYPE), $(SUPPORTED_FPTYPES))),1)
   $(error Invalid fptype FPTYPE='$(FPTYPE)': supported fptypes are $(foreach fptype,$(SUPPORTED_FPTYPES),'$(fptype)'))
 endif
 
+# DUAL=1: values with a derivative (output --derivatives=True, see src/Arithmetics/MadMatrixDual.h).
+# A library of its own next to that of the same BACKEND and FPTYPE: DUALTAG is in the build
+# directory and in the library names.
+ifneq ($(filter-out 0,$(DUAL)),)
+  override DUALTAG = _dual
+  ifneq ($(DUAL),1)
+    $(error Invalid DUAL='$(DUAL)': only '0' and '1' are supported)
+  endif
+  ifneq ($(filter cuda hip,$(BACKEND)),)
+    $(error DUAL=1 is not supported with BACKEND='$(BACKEND)': CPU backends only)
+  endif
+  ifeq ($(FPTYPE),dd)
+    $(error DUAL=1 is not supported with FPTYPE=dd)
+  endif
+  ifeq ($(DENSITY),1)
+    $(error DUAL=1 is not supported with DENSITY=1: the spin-density matrices have no derivative)
+  endif
+  ifeq ($(wildcard ../../src/Arithmetics/MadMatrixDual.h),)
+    $(error DUAL=1 needs an output written with --derivatives=True)
+  endif
+else
+  override DUALTAG =
+endif
+export DUAL
+export DUALTAG
+
 override SUPPORTED_HELINLS = 0 1
 ifneq ($(words $(filter $(HELINL), $(SUPPORTED_HELINLS))),1)
   $(error Invalid helinl HELINL='$(HELINL)': supported helinls are $(foreach helinl,$(SUPPORTED_HELINLS),'$(helinl)'))
@@ -76,7 +102,7 @@ endif
 # backend coexist (an mg7 run with [run] precision_check builds its FPTYPE and FPTYPE=d),
 # and a change of FPTYPE needs no 'make clean'
 ifeq ($(USEBUILDDIR),1)
-  override MADMATRIX_BUILDDIR = build.$(BACKEND)_$(FPTYPE)
+  override MADMATRIX_BUILDDIR = build.$(BACKEND)_$(FPTYPE)$(DUALTAG)
 else
   override MADMATRIX_BUILDDIR = .
 endif
@@ -475,7 +501,7 @@ endif
 # LIBTAG (empty by default) goes into the name of every library of this output: the
 # dynamic loader identifies a library by its name, so two outputs loaded into one
 # process (MadSpin's production and decay matrix elements) need different ones.
-MADMATRIX_COMMONLIB = madmatrix_common$(LIBTAG)_%(model)s_$(BACKEND)_$(FPTYPE)
+MADMATRIX_COMMONLIB = madmatrix_common$(LIBTAG)_%(model)s_$(BACKEND)_$(FPTYPE)$(DUALTAG)
 LIBFLAGS = -L$(LIBDIR) -l$(MADMATRIX_COMMONLIB)
 INCFLAGS += -I$(SRC) -I$(SRC)/rambo
 
@@ -701,6 +727,11 @@ else
   $(error Unknown FPTYPE='$(FPTYPE)': supported fptypes are $(foreach fptype,$(SUPPORTED_FPTYPES),'$(fptype)'))
 endif
 
+ifneq ($(DUALTAG),)
+  $(info DUAL='$(DUAL)')
+  CXXFLAGS += -DMADMATRIX_DUAL
+endif
+
 # Set the build flags appropriate to each HELINL choice (example: "make HELINL=1")
 $(info HELINL='$(HELINL)')
 ifeq ($(HELINL),1)
@@ -745,8 +776,8 @@ GPUFLAGS += $(BLASCXXFLAGS)
 # could be linked was settled when this directory was written out; it is only
 # taken for processes whose color matrix is large enough to be worth it, and for
 # those the generated color_sum.cc carries both paths (example: "make CPPBLAS=hasNoBlas").
-# BLAS has no double-double SYMM: FPTYPE=dd sums colours in its own loop.
-ifeq ($(FPTYPE),dd)
+# BLAS has no double-double SYMM: FPTYPE=dd sums colours in its own loop, and so does DUAL=1.
+ifneq ($(filter dd,$(FPTYPE))$(DUALTAG),)
   override CPPBLAS = hasNoBlas
 endif
 ifeq ($(CPPBLAS),)
@@ -796,7 +827,7 @@ endif
 
 # Build lockfile "full" tag (defines full specification of object-file builds that cannot be intermixed)
 # NB: the backend name is used as-is ('simd_128', 'scalar', 'cuda', 'hip'...)
-override TAG = $(BACKEND)_$(FPTYPE)_inl$(HELINL)_cpp$(CPPBLAS)$(if $(filter 1,$(NLO_REAL_STRICT)),_strict1,)
+override TAG = $(BACKEND)_$(FPTYPE)$(DUALTAG)_inl$(HELINL)_cpp$(CPPBLAS)$(if $(filter 1,$(NLO_REAL_STRICT)),_strict1,)
 
 # Export TAG (so that there is no need to check/define it again in src/Makefile)
 export TAG
@@ -860,11 +891,11 @@ processid_short=$(shell basename $(CURDIR))
 # --hel_recycling build for other parameters than the output's own is named after
 # its filter, so that a process that has loaded the library of one filter loads the
 # other one too, rather than the one it already has under the same name.
-# FPTYPE=dd builds the plain matrix element, so its name has no filter.
-ifneq ($(FPTYPE),dd)
+# FPTYPE=dd and DUAL=1 build the plain matrix element, so its name has no filter.
+ifeq ($(filter dd,$(FPTYPE))$(DUALTAG),)
 -include HelRecyclingTag.mk
 endif
-MADMATRIX_LIB = madmatrix$(LIBTAG)_%(model)s_$(processid_short)$(HRTAG)_$(BACKEND)_$(FPTYPE)
+MADMATRIX_LIB = madmatrix$(LIBTAG)_%(model)s_$(processid_short)$(HRTAG)_$(BACKEND)_$(FPTYPE)$(DUALTAG)
 objects_lib=$(BUILDDIR)/CPPProcess.o $(BUILDDIR)/color_sum.o $(BUILDDIR)/umami.o $(BUILDDIR)/SigmaKin.o
 # The spin-density matrices for MadSpin (backend/common/Density.h): C++ backends,
 # and only in the builds madmatrix/density.py asks for (DENSITY=1, the scalar
@@ -888,10 +919,10 @@ endif
 # their own so that they build in parallel (see HelRecyclingChunks.h). CPU only:
 # the GPU backend ignores the recycled build, and so does the warm-up probe.
 ifeq ($(GPUCC),)
-ifeq ($(FPTYPE),dd)
+ifneq ($(filter dd,$(FPTYPE))$(DUALTAG),)
 ifneq ($(wildcard HelRecycling.inc),)
 ifeq ($(filter clean cleanall cleancommon cleanallcommon,$(MAKECMDGOALS)),)
-$(info INFO: --hel_recycling is off for FPTYPE=dd: this build of $(notdir $(CURDIR)) is the plain matrix element (see backend/{cpu,simd}/SigmaKin.cc))
+$(info INFO: --hel_recycling is off for $(if $(DUALTAG),DUAL=1,FPTYPE=dd): this build of $(notdir $(CURDIR)) is the plain matrix element (see backend/{cpu,simd}/SigmaKin.cc))
 endif
 endif
 else ifneq ($(HRPROBE),1)
