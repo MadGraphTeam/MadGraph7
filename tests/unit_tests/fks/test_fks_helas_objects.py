@@ -1122,6 +1122,47 @@ class testFKSHelasObjects(unittest.TestCase):
         self.assertEqual(pairs[True][uds],
                          {(((-3, False), (3, False)),)})
 
+    def fks_configurations(self, commands, grouped):
+        """Sorted FKS configurations of a process, grouped or not (K13).
+
+        A configuration is the set of its physical rows, each with the FKS i
+        and j flavours, which compares between the two outputs.
+        """
+        def configuration(rows, info):
+            i, j = info['i'], info['j']
+            return frozenset(((tuple(pdgs[:2]), tuple(sorted(pdgs[2:]))),
+                              pdgs[i - 1], pdgs[j - 1], j <= 2)
+                             for pdgs in rows)
+
+        interface = MGCmd.MasterCmd()
+        interface.options['nlo_flavor_grouping'] = True
+        interface.no_notification()
+        for line in ['set apply_flavor_grouping %s --no_save' % grouped,
+                     'set low_mem_multicore_nlo_generation False --no_save'
+                     ] + commands:
+            interface.exec_cmd(line, errorhandling=False)
+        elements = fks_helas.FKSHelasMultiProcess(
+            interface._fks_multi_proc).get_matrix_elements()
+        configurations = []
+        for element in elements:
+            for info in element.get_fks_info_list():
+                if grouped:
+                    rows = info['flavor_class']['class_rows']
+                    self.assertEqual(rows[0]['real_pdgs'], info['pdgs'])
+                    positions = [row['born_row_position'] for row in rows]
+                    self.assertEqual(positions, sorted(positions))
+                    self.assertEqual(
+                        set(positions),
+                        set(range(1, info['flavor_class'][
+                            'born_class_size'] + 1)))
+                    rows = [row['real_pdgs'] for row in rows]
+                else:
+                    rows = [[leg['id'] for leg in proc.get_legs_with_decays()]
+                            for proc in element.real_processes[
+                                info['n_me'] - 1].matrix_element['processes']]
+                configurations.append(configuration(rows, info['fks_info']))
+        return sorted(configurations, key=sorted)
+
     def test_grouped_fks_configurations_are_the_ungrouped_ones(self):
         """A grouped FKS configuration is an ungrouped one (K13).
 
@@ -1136,49 +1177,12 @@ class testFKSHelasObjects(unittest.TestCase):
         soft configuration has the Born class order, which the event code
         (iproc_map.f) relies on.
         """
-        def configuration(rows, info):
-            i, j = info['i'], info['j']
-            return frozenset(((tuple(pdgs[:2]), tuple(sorted(pdgs[2:]))),
-                              pdgs[i - 1], pdgs[j - 1], j <= 2)
-                             for pdgs in rows)
-
-        found = {}
-        for grouped in (False, True):
-            interface = MGCmd.MasterCmd()
-            interface.options['nlo_flavor_grouping'] = True
-            interface.no_notification()
-            for line in [
-                    'set apply_flavor_grouping %s --no_save' % grouped,
-                    'set low_mem_multicore_nlo_generation False --no_save',
-                    'import model loop_sm-no_b_mass',
+        commands = ['import model loop_sm-no_b_mass',
                     'define p = g u c d s b u~ c~ d~ s~ b~',
                     'define j = p',
-                    'generate p p > w+ j [real=QCD]']:
-                interface.exec_cmd(line, errorhandling=False)
-            elements = fks_helas.FKSHelasMultiProcess(
-                interface._fks_multi_proc).get_matrix_elements()
-            configurations = []
-            for element in elements:
-                for info in element.get_fks_info_list():
-                    if grouped:
-                        rows = info['flavor_class']['class_rows']
-                        self.assertEqual(rows[0]['real_pdgs'], info['pdgs'])
-                        positions = [row['born_row_position'] for row in rows]
-                        self.assertEqual(positions, sorted(positions))
-                        self.assertEqual(
-                            set(positions),
-                            set(range(1, info['flavor_class'][
-                                'born_class_size'] + 1)))
-                        rows = [row['real_pdgs'] for row in rows]
-                    else:
-                        rows = [[leg['id'] for leg in
-                                 proc.get_legs_with_decays()]
-                                for proc in element.real_processes[
-                                    info['n_me'] - 1].matrix_element[
-                                        'processes']]
-                    configurations.append(
-                        configuration(rows, info['fks_info']))
-            found[grouped] = sorted(configurations, key=sorted)
+                    'generate p p > w+ j [real=QCD]']
+        found = dict((grouped, self.fks_configurations(commands, grouped))
+                     for grouped in (False, True))
         self.assertEqual(len(found[False]), 56)
         self.assertEqual(found[True], found[False])
 
@@ -1201,6 +1205,28 @@ class testFKSHelasObjects(unittest.TestCase):
         self.assertEqual(len(infos), sum(len(c) for c in found[True]))
         self.assertTrue(all(len(info['flavor_class']['class_rows']) == 1
                             for info in infos))
+
+    def test_grouped_ew_virtual_splits_rows_with_equal_borns(self):
+        """A row whose EW virtual differs keeps its own configurations (K13).
+
+        q q~ > z has one Born for d, s and b, but the W loops of its [QED]
+        virtual hold a top for b and an up or charm quark for d and s. The
+        loop couplings are therefore part of the Born class when the
+        perturbation goes beyond QCD. Without them b would share the
+        configurations, and the virtual, of d.
+        """
+        commands = ['import model loop_qcd_qed_sm',
+                    'define qq = u c d s b',
+                    'define qx = u~ c~ d~ s~ b~',
+                    'generate qq qx > z [QED]']
+        found = self.fks_configurations(commands, False)
+        self.assertEqual(len(found), 12)
+        self.assertEqual(self.fks_configurations(commands, True), found)
+        for configuration in found:
+            flavors = set(abs(flavor) for (incoming, _), _, _, _
+                          in configuration for flavor in incoming
+                          if abs(flavor) != 22)
+            self.assertIn(flavors, ({1, 3}, {2, 4}, {5}))
 
     def test_grouped_fks_sectors_with_two_flavours_of_one_merged_leg(self):
         """Grouped FKS sectors are the ungrouped ones with mixed flavours (K17).
