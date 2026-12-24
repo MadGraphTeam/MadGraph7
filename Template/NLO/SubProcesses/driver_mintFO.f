@@ -797,7 +797,8 @@ c The prefetch pass (fo_prefetch_draw) repeats this selection.
      $                 phase_space,p,valid,passcuts_nbody,passcuts_coll,
      $                 passcuts_n1body)
                   if (valid) then
-                  if (passcuts_nbody .and. abrv.ne.'real') then
+                  if ((passcuts_nbody.or.passcuts_coll) .and.
+     $                 abrv.ne.'real') then
                      pass_cuts_check=.true.
                      call set_cms_stuff(izero)
                      if (ickkw.eq.3)
@@ -807,8 +808,12 @@ c The prefetch pass (fo_prefetch_draw) repeats this selection.
      $                     born_jamp2,real_amp_split,
      $                     born_amp_split_cnt,wgt_born,born_ans_cnt,
      $                     born_saveamp)
+c The factor of all the counterterms: the collinear one can pass the cuts
+c alone (see the ungrouped branch).
                       call include_multichannel_enhance_buffered(3,
      $                     born_amp2,ev_amp2,norad_amp2)
+                  endif
+                  if (passcuts_nbody .and. abrv.ne.'real') then
                       call sreal_store_buffered(p1_cnt(0,1,0),0d0,
      $                     y_ij_fks_ev,fx_s,ret_amp_split,
      $                     real_amp_split,born_amp_split,born_ans_cnt,

@@ -59,7 +59,7 @@ class TestFxFxFixedOrder(unittest.TestCase):
     noops = ('fks_inc_chooser', 'leshouche_inc_chooser', 'setcuts',
              'setfksfactor', 'refresh_born_cache', 'compute_prefactors_nbody',
              'compute_prefactors_n1body', 'init_process_module_n1body_wrapper',
-             'include_multichannel_enhance_buffered', 'sborn_amp_frame',
+             'sborn_amp_frame',
              'sborn_frame', 'compute_ewsudakov_buffered',
              'bornsoftvirtual_buffered', 'sreal_store_buffered',
              'sreal_deg_buffered', 'include_PDF_and_alphas', 'include_bias_wgt',

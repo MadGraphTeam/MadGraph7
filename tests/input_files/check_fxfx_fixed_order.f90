@@ -8,7 +8,7 @@ module fo_fixture
   integer :: point=1,active_cms=0,pick=1
   double precision :: mu(2)=0d0
   logical :: born_cuts=.true.,real_cuts=.true.,coll_cuts=.true.
-  integer :: records(7,4)=0
+  integer :: records(7,4)=0,enhanced(3,4)=0
 contains
   double precision function born_scale(ifks)
     integer :: ifks
@@ -126,7 +126,7 @@ program check_fo_scales
   common/for_pineappl/pineappl
   common/to_use_evpr/use_evpr
   double precision :: sigint,answer,f(nintegrals),xx(ndimmax)
-  integer :: expected(7,4)
+  integer :: expected(7,4),expected_enhanced(3,4)
   external sigint
   ini_fin_fks=0
   nndim=5
@@ -174,11 +174,22 @@ program check_fo_scales
             where (picked) expected(real_event,:)=1
             where (picked) expected(real_me,:)=1
           endif
+          ! The multi-channel factor of the n-body part (1), the real (2) and
+          ! the counterterms (3), also when only the collinear one passes.
+          expected_enhanced(1,:)=expected(nbody,:)
+          expected_enhanced(2,:)=expected(real_event,:)
+          expected_enhanced(3,:)=max(expected(soft,:),expected(coll,:))
           do merge_mode=0,1
             ickkw=3*merge_mode
             records=0
+            enhanced=0
+            pass_cuts_check=.false.
             answer=sigint(xx,1d0,0,f)
             if (any(records.ne.expected)) error stop 'wrong records'
+            if (any(enhanced.ne.expected_enhanced)) &
+              error stop 'wrong multi-channel factors'
+            if (pass_cuts_check.neqv.any(expected.gt.0)) &
+              error stop 'wrong pass_cuts_check'
             ! The prefetch pass asks for the same real matrix elements.
             records=0
             call fo_prefetch_draw(xx,1d0,.true.)
@@ -241,6 +252,15 @@ logical function passcuts(p,rwgt)
   if (active_cms.eq.-100) passcuts=real_cuts
   if (active_cms.eq.1) passcuts=coll_cuts
 end function
+
+subroutine include_multichannel_enhance_buffered(kind,amp2,ev_amp2,norad_amp2)
+  use fo_fixture
+  implicit none
+  integer :: kind,nfksprocess
+  double precision :: amp2(*),ev_amp2(*),norad_amp2(*)
+  common/c_nfksprocess/nfksprocess
+  enhanced(kind,nfksprocess)=enhanced(kind,nfksprocess)+1
+end subroutine
 
 subroutine compute_born_buffered
   use fo_fixture
