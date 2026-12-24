@@ -678,6 +678,12 @@ class TestGroupedFKSMetadata(unittest.TestCase):
         self.assertIn('PD(IPROC)=FKS_PDF1*FKS_PDF2', pdf_lines)
         self.assertNotIn('_QUARK', pdf_vars + pdf_data + pdf_lines + ee_vars)
 
+        # The width of a decay also sums the rows of a configuration.
+        pdf_vars, _, pdf_lines, _ = exporter.get_pdf_lines_mir(real_me, 1)
+        self.assertIn("INCLUDE 'fks_info.inc'", pdf_vars)
+        self.assertIn('IPROC=FKS_NPROC_D(NFKSPROCESS)', pdf_lines)
+        self.assertNotIn('LPP', pdf_lines)
+
         _, _, mirrored_pdf_lines, _ = exporter.get_grouped_pdf_lines_mir(
             mirror=True)
         self.assertIn(

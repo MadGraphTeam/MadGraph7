@@ -6001,9 +6001,8 @@ Parameters              %(params)s\n\
         processes = matrix_element.get('processes')
         model = processes[0].get('model')
 
-        if ninitial == 2 and model.get('merged_particles') and \
-                not subproc_group:
-            return self.get_grouped_pdf_lines_mir(mirror=mirror)
+        if model.get('merged_particles') and not subproc_group:
+            return self.get_grouped_pdf_lines_mir(ninitial, mirror=mirror)
 
         pdf_definition_lines = ""
         ee_pdf_definition_lines = ""
@@ -6165,7 +6164,7 @@ Parameters              %(params)s\n\
         # Remove last line break from pdf_lines
         return pdf_definition_lines[:-1], pdf_data_lines[:-1], pdf_lines[:-1], ee_pdf_definition_lines
 
-    def get_grouped_pdf_lines_mir(self, mirror=False):
+    def get_grouped_pdf_lines_mir(self, ninitial=2, mirror=False):
         """Return NLO luminosity code selected by the physical FKS class.
 
         A grouped topology carries pseudo-PDGs whose names are neither valid
@@ -6173,12 +6172,19 @@ Parameters              %(params)s\n\
         grouped directory is a class of physical rows with identical matrix
         elements: resolve the incoming PDF codes of each of its rows
         (FKS_ROW_PDG_D) from ``NFKSPROCESS`` at runtime, one IPROC per row,
-        instead of creating topology-named scalar variables.
+        instead of creating topology-named scalar variables. The rows of a
+        decay have weight one.
         """
 
         pdf_vars = """INTEGER NFKSPROCESS
       COMMON/C_NFKSPROCESS/NFKSPROCESS
-      INCLUDE 'fks_info.inc'
+      INCLUDE 'fks_info.inc'"""
+        if ninitial == 1:
+            return pdf_vars, '', """IPROC=FKS_NPROC_D(NFKSPROCESS)
+      PD(1:IPROC)=1D0
+      PD(0)=DBLE(IPROC)""", ''
+
+        pdf_vars += """
       INTEGER FKS_ROW
       INTEGER FKS_PDF_PDG1,FKS_PDF_PDG2
       DOUBLE PRECISION FKS_PDF1,FKS_PDF2"""
