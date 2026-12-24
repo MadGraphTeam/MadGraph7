@@ -1121,11 +1121,16 @@ C helicity vanishes: learning there would drop every helicity.
                 ANS(1,I)=ANS(1,I)+T(1,I)
                 ANS(2,I)=ANS(2,I)+T(2,I)
             ENDDO
-            if ( learnhel .AND. borns(1,0).ne.0d0 .AND. .NOT. GOODHEL(IHEL,nFKSprocess) ) then
-              GOODHEL(IHEL,nFKSprocess)=.TRUE.
+C Keep a helicity as soon as one of its diagrams is not zero, even if
+C they cancel in its squared sum (rounding noise at most points, exactly
+C 0 at some): the diagrams enter AMP2, the weights of the integration
+C channels. Each channel job learns its own filter, and the weights of
+C the jobs add up to one only if they all sum the same helicities.
+            if ( learnhel .AND. .NOT. GOODHEL(IHEL,nFKSprocess) ) then
+              GOODHEL(IHEL,nFKSprocess)=any(ret_saveamp(:,IHEL).ne.(0d0,0d0))
             endif
-            if ( learnhel .AND. borns(2,0).ne.0d0 .AND. .NOT. GOODHEL(IHEL+SKIP(nFKSprocess),nFKSprocess) ) then
-              GOODHEL(IHEL+SKIP(nFKSprocess),nFKSprocess)=.TRUE.
+            if ( learnhel .AND. .NOT. GOODHEL(IHEL+SKIP(nFKSprocess),nFKSprocess) ) then
+              GOODHEL(IHEL+SKIP(nFKSprocess),nFKSprocess)=any(ret_saveamp(:,IHEL+SKIP(nFKSprocess)).ne.(0d0,0d0))
             endif
 	  ENDIF
         ENDIF
@@ -1269,11 +1274,12 @@ C      endif
                 ANS(1,I)=ANS(1,I)+T(1,I)
                 ANS(2,I)=ANS(2,I)+T(2,I)
             ENDDO
-            if ( learnhel .AND. borns(1,0).ne.0d0 .AND. .NOT. GOODHEL(IHEL,ifks) ) then
-              GOODHEL(IHEL,ifks)=.TRUE.
+C On the diagrams, not on their sum: see SBORN_SPLITORDERS_NTRY.
+            if ( learnhel .AND. .NOT. GOODHEL(IHEL,ifks) ) then
+              GOODHEL(IHEL,ifks)=any(ret_saveamp(:,IHEL).ne.(0d0,0d0))
             endif
-            if ( learnhel .AND. borns(2,0).ne.0d0 .AND. .NOT. GOODHEL(IHEL+SKIP(ifks),ifks) ) then
-              GOODHEL(IHEL+SKIP(ifks),ifks)=.TRUE.
+            if ( learnhel .AND. .NOT. GOODHEL(IHEL+SKIP(ifks),ifks) ) then
+              GOODHEL(IHEL+SKIP(ifks),ifks)=any(ret_saveamp(:,IHEL+SKIP(ifks)).ne.(0d0,0d0))
             endif
 	  ENDIF
         ENDIF

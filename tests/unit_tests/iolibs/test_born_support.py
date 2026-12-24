@@ -808,6 +808,7 @@ class TestBornLibrary(unittest.TestCase):
                 ('ttbar','p p > t t~ QED^2=0 QCD^2=4 [real=QCD]'),
                 ('wjet','p p > w+ j QED^2=2 QCD^2=2 [real=QCD]'),
                 ('wlep','u d~ > e+ ve QED^2=4 QCD^2=0 [real=QCD]'),
+                ('photon','u u~ > a g QED^2=2 QCD^2=2 [real=QCD]'),
                 ('extra','u u~ > jj jj QED^2=4 QCD^2=4 [real=QCD]'),
                 ('mixed','u u~ > d d~ QED^2=4 QCD^2=4 [real=QCD]'),
                 ('gluons','g g > g g QED^2=0 QCD^2=4 [real=QCD]'),
@@ -1246,6 +1247,73 @@ class TestBornLibrary(unittest.TestCase):
         # Only a massive propagator, as in W+j's Born: at the zero momenta of
         # an unset counter-event every amplitude is exactly 0, not NaN.
         self.compare(self.outputs['wlep'])
+
+    def test_channel_weights_do_not_depend_on_the_learning_point(self):
+        # The two diagrams of u u~ > a g cancel when the photon and the gluon
+        # have the same helicity: |M|^2 is rounding noise there at most points
+        # and exactly 0 at some. A filter learned at one of the latter dropped
+        # the helicity from the diagram weights (the integration channels),
+        # so two channel jobs could use weights that do not add up to one.
+        output = self.outputs['photon']
+        record = json.loads((output/'Source/BornSupport/registry.json').read_text())['contexts'][0]
+        self.assertEqual((record['nexternal'],record['ngraphs']),(5,2))
+        driver = output/'weights.f90'
+        driver.write_text("""program weights
+  use mc_born_support
+  use mc_born_types
+  implicit none
+  type(BornModelConfiguration) :: configuration
+  type(BornModelState) :: state
+  type(BornRequest) :: request
+  type(BornResult) :: result
+  integer, parameter :: npoints=1000
+  integer :: i, nreal, ncomplex, status, seed(64)
+  real(8) :: x(3), weight(npoints), born(npoints)
+  seed=4242
+  call random_seed(put=seed)
+  call born_model_configuration_dimensions(nreal,ncomplex)
+  allocate(configuration%%real_values(nreal), source=1.1d0)
+  allocate(configuration%%complex_values(ncomplex), source=(0.7d0,0.2d0))
+  call born_model_dimensions(nreal,ncomplex)
+  allocate(state%%real_values(nreal), source=1.1d0)
+  allocate(state%%complex_values(ncomplex), source=(0.7d0,0.2d0))
+  allocate(request%%charges(4), source=0d0)
+  request%%sector=1
+  do i=1,npoints
+     ! A new model configuration forgets the filter, as a new job does.
+     call born_configure_model(configuration,status)
+     if(status.ne.0)stop 2
+     state%%configuration_epoch=configuration%%epoch
+     call random_number(x)
+     call evaluate(1.9d0*x(1)-0.95d0, 6d0*x(2), 50d0+500d0*x(3))
+     call evaluate(0.5d0, 0.3d0, 400d0)
+     weight(i)=result%%diagrams(1)/sum(result%%diagrams)
+     born(i)=result%%born
+  enddo
+  ! Written with .not. so that a NaN counts as a difference.
+  print '(a,i5)', 'learned another weight:', count(.not.(abs(weight-weight(1)).le.1d-10))
+  print '(a,i5)', 'learned another Born:', count(.not.(abs(born/born(1)-1d0).le.1d-10))
+contains
+  subroutine evaluate(c, phi, e)
+    real(8), intent(in) :: c, phi, e
+    real(8) :: p(0:3,4), s
+    s=sqrt(1d0-c*c)
+    p(:,1)=[e,0d0,0d0,e]
+    p(:,2)=[e,0d0,0d0,-e]
+    p(:,3)=[e,e*s*cos(phi),e*s*sin(phi),e*c]
+    p(:,4)=[e,-p(1,3),-p(2,3),-p(3,3)]
+    call born_evaluate(%d,%d,p,state,request,result,status)
+    if(status.ne.0)stop 1
+  end subroutine
+end program
+""" % (record['provider'],record['context']))
+        self.run_command(['gfortran','-O0','-g','-fcheck=all','-I'+str(output/'lib'),
+            '-I'+str(output/'Source/BornSupport'),'-J'+str(output),str(driver),
+            '-L'+str(output/'lib'),'-lmc_born_support','-Wl,-rpath,'+self.origin+'/lib',
+            '-o','weights'],output)
+        checked = self.run_command(['./weights'],output)
+        self.assertRegex(checked,r'learned another weight:\s+0\b')
+        self.assertRegex(checked,r'learned another Born:\s+0\b')
 
     def test_extra_born(self):
         self.compare(self.outputs['extra'])
