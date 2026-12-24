@@ -243,6 +243,22 @@ def running_blocks(model, couplings):
     return blocks
 
 
+def running_term_parameters(model, couplings):
+    """The names of the model parameters that the terms of the running_blocks
+    of these couplings depend on: RunningBlocks.h reads them from Parameters
+    (running_matrix_entry). Empty for a block that MadMatrix does not evaluate:
+    a library that evolves the parameters refuses it (process_running_blocks),
+    the others do without its terms."""
+    try:
+        blocks = running_blocks(model, couplings)
+    except InvalidCmd:
+        return []
+    return [model_parameter_name(name)
+            for block in blocks for row in block.m1 + block.m2
+            for entry in row if isinstance(entry, str)
+            for name in re.findall(r'(?<![\w.])[A-Za-z_]\w*', entry)]
+
+
 def event_scales(model):
     """The scales besides alpha_s that the Fortran output sets for each
     event, as the dependence keys of the couplings and parameters name them
@@ -2657,8 +2673,9 @@ Parameters::getDerivativeByName( std::string, double*, double* )
     def used_independent_parameters(self):
         """The names of the aS-independent parameters to write: those of the
         param card, which are set and read by name at run time, and those that
-        the couplings, the aS-dependent parameters, the masses, the widths and
-        the custom propagators need, directly or through one another.
+        the couplings, the aS-dependent parameters, the masses, the widths, the
+        custom propagators and the terms of running.py need, directly or through
+        one another.
 
         The others would only be computed for nothing, and break the build when
         they call a UFO function that the generated code does not define: a
@@ -2672,6 +2689,7 @@ Parameters::getDerivativeByName( std::string, double*, double* )
         for param in (self.coups_indep + list(self.coups_dep.values()) +
                       self.params_dep):
             todo += identifier.findall(param.expr)
+        todo += running_term_parameters(self.model, list(self.coups_dep))
         propagators = set()
         for particle in self.model['particles']:
             mass = particle.get('mass')
