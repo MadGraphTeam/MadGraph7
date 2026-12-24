@@ -7448,8 +7448,10 @@ class RunCardNLO(RunCard):
                 'not for run mode %s. Set %s = %s.'
                 % (name, self[name], mode, name, off))
         if self['deltar_mode'] == 3:
+            # deltar_evolution = 1 belongs to pdfcode = 1 of the shower card
             other = ['%s = %s' % (key, value) for key, value in self.DELTAR_RECOMMENDED.items()
-                     if self[key] != value and key not in self.scan_set]
+                     if self[key] != value and key not in self.scan_set
+                     and (key, self[key]) != ('deltar_evolution', 1)]
             if other:
                 logger.warning('deltar_mode = 3: the settings recommended for MC@NLO-rho are '
                                '%s. See docs/source/nlo_delta_options.rst.' % ', '.join(other))

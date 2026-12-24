@@ -191,9 +191,11 @@ class TestSettings(unittest.TestCase):
                               dict(bannermod.RunCardNLO.DELTAR_MODE3_SETTINGS).items()))
         card = make_card(**RECOMMENDED)
         with mock.patch.object(bannermod.logger, 'warning') as warning:
-            card.check_deltar_run('aMC@NLO', process())
+            for evolution in (3, 1):    # for pdfcode = 0 and 1
+                card['deltar_evolution'] = evolution
+                card.check_deltar_run('aMC@NLO', process())
             warning.assert_not_called()
-            card['deltar_evolution'] = 1
+            card['deltar_evolution'] = 2
             card.check_deltar_run('aMC@NLO', process())
             make_card(0).check_deltar_run('aMC@NLO', process())
         warning.assert_called_once()
