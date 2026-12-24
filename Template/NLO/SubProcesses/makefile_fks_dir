@@ -246,9 +246,10 @@ check_poles: $(POLES) $(libmadloop)
 	strip check_poles
 
 # The card that an executable is compiled with, for a run with --nocompile
-# (restore_compiled_card in amcatnlo_run_interface.py)
-KEEP_CARD = if [ -f ../../Source/param_card_linked.dat ]; then \
-	cp -f ../../Source/param_card_linked.dat $@.param_card.dat; fi
+# (restore_compiled_card in amcatnlo_run_interface.py). None if Source was not
+# made since that card was written: libmodel.a has another one.
+KEEP_CARD = if [ ../../Source/param_card.inc -nt $(LIBDIR)libmodel.a ]; then rm -f $@.param_card.dat; \
+	elif [ -f ../../Source/param_card_linked.dat ]; then cp -f ../../Source/param_card_linked.dat $@.param_card.dat; fi
 
 madevent_mintMC: $(MINTMC) $(libmadloop) makefile $(LIBS)
 	$(FC) -o madevent_mintMC $(MINTMC) $(NLOLIBS) $(APPLLIBS) $(LINKLIBS) $(FJLIBS) $(FO_EXTRAPATHS) $(FO_EXTRALIBS) $(LDFLAGS)

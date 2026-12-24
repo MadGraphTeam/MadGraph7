@@ -748,10 +748,6 @@ class FKSSALauncher(ExtLauncher):
                 stdout=stdout, stderr=subprocess.STDOUT)
         with open(log, errors='replace') as fsock:
             content = fsock.read()
-        if returncode:
-            logger.error('%s: test_soft_col_limits exited with status %d; '
-                         'see %s' % (pdir, returncode, log))
-            return False
         if 'incoming j_fks, but fixed shat' in content:
             # an initial-state FKS parton needs a varying momentum fraction,
             # i.e. PDF beams; for incoming leptons ([QED]) that means lepton
@@ -759,6 +755,10 @@ class FKSSALauncher(ExtLauncher):
             logger.error('%s: soft/collinear limit test NOT RUN: an FKS '
                 'parton is in the initial state, which needs PDF beams '
                 '(set lpp1/lpp2 in Cards/run_card.dat). See %s' % (pdir, log))
+            return False
+        if returncode:
+            logger.error('%s: test_soft_col_limits exited with status %d; '
+                         'see %s' % (pdir, returncode, log))
             return False
         npass, nfail = content.count('PASSED'), content.count('FAILED')
         if nfail or not npass:

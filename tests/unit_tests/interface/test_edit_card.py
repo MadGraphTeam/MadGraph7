@@ -1261,4 +1261,7 @@ class TestNLOCardsOutsideARun(unittest.TestCase):
         question.allow_arg = ['param', 'run_card']
         question.has_shower = question.writting_card = False
         question.mother_interface = object()
-        question.check_card_consistency()
+        for beams in ((1, 1), (0, 0), (3, 3), (-3, 3), (4, 4), (-4, 4)):
+            with self.subTest(beams=beams):
+                question.run_card['lpp1'], question.run_card['lpp2'] = beams
+                question.check_card_consistency()

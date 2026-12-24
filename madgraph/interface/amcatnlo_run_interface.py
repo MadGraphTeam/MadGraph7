@@ -386,6 +386,11 @@ def compile_dir(*arguments):
             misc.compile(['gensym'] + external, cwd=this_dir, job_specs = False)
             #compile madevent_mintMC/mintFO
             misc.compile([exe] + external, cwd=this_dir, job_specs = False)
+            # Without open phase space gensym stops (exit status 0) before it
+            # writes them: do not keep the channels of an earlier launch.
+            for name in ('channels.txt', 'channels_hard.txt'):
+                if os.path.exists(pjoin(this_dir, name)):
+                    os.remove(pjoin(this_dir, name))
             log = pjoin(this_dir, 'gensym.log')
             with open(log, 'w') as stdout:
                 status = misc.call(['./gensym', mode], cwd=this_dir,
@@ -2451,7 +2456,9 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
 
         The last compilation may have been that of the other mode, fixed order
         or event generation, with another card. The makefile of a P* directory
-        keeps the card of each executable that it links, by hand or not."""
+        keeps the card of each executable that it links, by hand or not.
+        compile() removes it before it rebuilds the executables: one is missing
+        after a compilation that did not finish."""
         cards = set()
         for p_dir in p_dirs:
             try:
@@ -2467,9 +2474,10 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
             os.replace(compiled + '.tmp', compiled)
         elif any(os.path.isfile(pjoin(self.me_dir, 'SubProcesses', p_dir,
                                       'nlo_real_offload.mk')) for p_dir in p_dirs):
-            raise self.InvalidCmd('Cannot reuse %s: its P* directories were not all '
-                                  'compiled with the same param_card. Rerun without '
-                                  '--nocompile.' % exe)
+            raise self.InvalidCmd('Cannot reuse %s: its P* directories were not all %s. '
+                                  'Rerun without --nocompile.' % (exe,
+                                  'rebuilt by the last compilation' if None in cards else
+                                  'compiled with the same param_card'))
 
     def native_mint_widths(self, integration=None):
         if integration is None:
@@ -6493,6 +6501,12 @@ RESTART = %(mint_mode)s
                     banner_mod.check_upc_neutron_tagging(self.run_card, self.run_card['pdlabel'])
 
             self.make_opts_var['lhapdf'] = ""
+
+        # The link of exe writes this card again: a directory without it has
+        # an executable of older cards, or none (restore_compiled_card)
+        if not options['reweightonly']:
+            for p_dir in p_dirs:
+                files.rm(pjoin(self.me_dir, 'SubProcesses', p_dir, exe + '.param_card.dat'))
 
         # create param_card.inc and run_card.inc
         self.do_treatcards('', amcatnlo=True, mode=mode)

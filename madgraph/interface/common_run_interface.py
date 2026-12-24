@@ -7922,14 +7922,14 @@ class AskforEditCard(cmd.OneLinePathCompletion):
                 abs(self.run_card['lpp1']) != 1  or  abs(self.run_card['lpp2']) != 1:
                 if abs(self.run_card['lpp1']) == abs(self.run_card['lpp2']) == 3:
                     # this can be dressed lepton or photon-flux
-                    if proc_charac['pdg_initial1'] in [[11],[-11]] and  proc_charac['pdg_initial2'] in [[11],[-11]]:
-                        if self['pdlabel'] not in self.allowed_lep_densities[(-11,11)]:
-                            raise banner_mod.InvalidRunCard('pdlabel %s not allowed for dressed-lepton collisions' % self['pdlabel'])
+                    if proc_charac and proc_charac['pdg_initial1'] in [[11],[-11]] and  proc_charac['pdg_initial2'] in [[11],[-11]]:
+                        if self.run_card['pdlabel'] not in self.run_card.allowed_lep_densities[(-11,11)]:
+                            raise banner_mod.InvalidRunCard('pdlabel %s not allowed for dressed-lepton collisions' % self.run_card['pdlabel'])
                 elif abs(self.run_card['lpp1']) == abs(self.run_card['lpp2']) == 4:
                     # this can be dressed lepton or photon-flux
-                    if proc_charac['pdg_initial1'] in [[13],[-13]] and  proc_charac['pdg_initial2'] in [[13],[-13]]:
-                        if self['pdlabel'] not in self.allowed_lep_densities[(-13,13)]:
-                            raise banner_mod.InvalidRunCard('pdlabel %s not allowed for dressed-lepton collisions' % self['pdlabel'])   
+                    if proc_charac and proc_charac['pdg_initial1'] in [[13],[-13]] and  proc_charac['pdg_initial2'] in [[13],[-13]]:
+                        if self.run_card['pdlabel'] not in self.run_card.allowed_lep_densities[(-13,13)]:
+                            raise banner_mod.InvalidRunCard('pdlabel %s not allowed for dressed-lepton collisions' % self.run_card['pdlabel'])
                         
                     
        

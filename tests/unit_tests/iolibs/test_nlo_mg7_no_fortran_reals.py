@@ -579,6 +579,7 @@ class TestCompiledCardOfEachExecutable(unittest.TestCase):
         the libraries read afterwards. If it fails, only the first P* directory
         is compiled."""
         test = self
+        events = self.events = []
 
         class Command(amcatnlo_run_interface.aMCatNLOCmd):
             nothing = lambda self, *args, **opts: None
@@ -595,10 +596,12 @@ class TestCompiledCardOfEachExecutable(unittest.TestCase):
 
             def submit(self, prog, argument):
                 p_dir, exe = argument[1], argument[5]
+                events.append(p_dir)
                 if not options.get('reweightonly') and not (fail and p_dir != test.p_dirs[0]):
                     test.link(path, exe, [p_dir])
 
             def wait(self, *args):
+                events.append('wait')
                 if fail:
                     raise RuntimeError('a compilation that fails')
 
@@ -629,6 +632,14 @@ class TestCompiledCardOfEachExecutable(unittest.TestCase):
         self.assertEqual(self.compile(path, 'aMC@NLO', 'card 3', reweightonly=True), 'card 3')
         self.assertEqual(self.compile(path, 'aMC@NLO', 'card 3', nocompile=True), 'card 2')
 
+    def test_shared_born_library_is_built_before_it_is_loaded(self):
+        """The directory that builds it is waited for before the others start."""
+        path = self.output(mg7=True)
+        with open(pjoin(path, 'SubProcesses', 'P0_uxu_epem', 'nlo_real.mk'), 'w') as stream:
+            stream.write('NLO_BORN_DIRS := PMM_B1_B\n')
+        self.compile(path, 'NLO', 'card 1')
+        self.assertEqual(self.events, ['P0_uxu_epem', 'wait', 'P0_dxd_epem', 'wait'])
+
     def test_executables_made_by_hand(self):
         """They have the card of the last treatcards, whatever the executables
         before them had, and whatever card --nocompile has put back."""
@@ -651,17 +662,18 @@ class TestCompiledCardOfEachExecutable(unittest.TestCase):
 
     def test_failed_rebuild(self):
         """It may leave executables of both cards: an mg7 output refuses to
-        reuse them. The Fortran matrix elements read no card at run time."""
-        for mg7 in (True, False):
-            with self.subTest(mg7=mg7):
+        reuse them, also if only the run_card is another one. The Fortran matrix
+        elements read no card at run time."""
+        for mg7, card in ((True, 'card 3'), (True, 'card 1'), (False, 'card 3')):
+            with self.subTest(mg7=mg7, card=card):
                 path = self.output(mg7)
                 self.compile(path, 'NLO', 'card 1')
                 self.compile(path, 'aMC@NLO', 'card 2')
                 self.assertRaises(amcatnlo_run_interface.aMCatNLOError, self.compile,
-                                  path, 'NLO', 'card 3', fail=True)
+                                  path, 'NLO', card, fail=True)
                 if mg7:
-                    self.assertRaisesRegex(InvalidCmd, 'without --nocompile', self.compile,
-                                           path, 'NLO', 'card 1', nocompile=True)
+                    self.assertRaisesRegex(InvalidCmd, 'not all rebuilt by the last compilation',
+                                           self.compile, path, 'NLO', 'card 1', nocompile=True)
                 else:
                     self.compile(path, 'NLO', 'card 1', nocompile=True)
                 self.assertEqual(self.compile(path, 'aMC@NLO', 'card 3', nocompile=True),
