@@ -19,6 +19,7 @@ import unittest
 import copy
 import json
 import shutil
+import subprocess
 from unittest import mock
 import tempfile
 import madgraph.various.banner as bannermod
@@ -752,6 +753,27 @@ class TestProcCardWrappedLines(unittest.TestCase):
         raw, card = self.write_and_reread(['import model %s' % model])
         self.assertNotIn('-modelname', raw)
         self.assertIn('-modelname', card.get('full_model_line'))
+
+
+class TestRunCardBlocks(unittest.TestCase):
+    """The blocks of the LO and of the NLO run card are independent."""
+
+    def test_both_orders(self):
+        code = """
+import sys
+import madgraph.various.banner as banner
+cards = {name: getattr(banner, 'RunCard' + name)() for name in sys.argv[1:]}
+card = cards['LO']
+card.set('fixed_fac_scale', True, user=True)
+assert card['fixed_fac_scale1'] and card['fixed_fac_scale2']
+assert 'fixed_fac_scale1' in card.parameter_in_block
+assert 'fixed_fac_scale1' not in cards['NLO'].parameter_in_block
+"""
+        for order in (['LO', 'NLO'], ['NLO', 'LO']):
+            with self.subTest(order=order):
+                run = subprocess.run([sys.executable, '-c', code] + order,
+                                     cwd=MG5DIR, capture_output=True, text=True)
+                self.assertEqual(run.returncode, 0, run.stderr)
 
 
 import re

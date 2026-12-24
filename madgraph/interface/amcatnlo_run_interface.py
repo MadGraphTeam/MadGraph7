@@ -1966,6 +1966,7 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
     def run(self, mode, options):
         """runs aMC@NLO. Returns the name of the event file created"""
         logger.info('Starting run')
+        self.overweight_message = ''
 
         if not 'only_generation' in list(options.keys()):
             options['only_generation'] = False
@@ -2057,6 +2058,7 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                 logger.info('Generating events without running the shower.')
             elif options['only_generation']:
                 logger.info('Generating events starting from existing results')
+
             if self.run_card['keep_overweight'] and \
                     self.run_card['event_norm'].lower() in ['sum', 'unity']:
                 logger.warning('keep_overweight with event_norm = %s: the event weights do not '
@@ -2144,9 +2146,9 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
         return value if 0.0 < value < 1.0 else -1.0
 
     def check_deltar_mode(self, mode):
-        """MC@NLO-Delta-r (deltar_mode > 0) is refused for anything but
-        NLO+PS event generation of a pure NLO QCD process; the card itself
-        stays reusable for fixed-order runs with deltar_mode = 0."""
+        """Refuse deltar_mode > 0 and fxfx_delta for anything but NLO+PS
+        event generation of a process with QCD corrections only, and without
+        the settings of FKS_params.dat that the Fortran code requires."""
         if not (self.run_card.get('deltar_mode', 0) or
                 self.run_card.get('fxfx_delta', False)):
             return
@@ -2155,6 +2157,24 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
             self.run_card.check_deltar_run(mode, proc_charac)
         except banner_mod.InvalidRunCard as error:
             raise self.InvalidCmd(str(error))
+        merged = self.run_card['fxfx_delta']
+        if not merged and self.run_card['deltar_mode'] != 3:
+            return
+        path = pjoin(self.me_dir, 'Cards', 'FKS_params.dat')
+        needed = {'MCVirtualInS': '.false.', 'FKSExplicitSum': '.true.',
+                  'MCSubtractionAtFixedFlow': '.true.'}
+        if merged:
+            needed['MCSumVirtualHelicities'] = '.false.'
+        for name, default in needed.items():
+            value = mcatnlo_shower.read_fks_param(path, name, default)
+            if value.strip('.')[:1].lower() != 't':
+                raise self.InvalidCmd('%s needs %s = .true. in %s.' % (
+                    'fxfx_delta' if merged else 'deltar_mode = 3', name, path))
+        if int(mcatnlo_shower.read_fks_param(path, 'MCSFoldCopies', '1')) != 1:
+            raise self.InvalidCmd('%s needs MCSFoldCopies = 1 in %s.' % (
+                'fxfx_delta' if merged else 'deltar_mode = 3', path))
+
+    deltar_pythia8 = None   # DELTAR_PYTHIA8 as set by set_deltar_pythia8
 
     def set_deltar_pythia8(self, options):
         """The first emission of MC@NLO-rho (deltar_mode = 3) reads its inputs
@@ -2162,6 +2182,10 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
         Pythia8 for trial emissions. The makefile takes the installation from
         the variable DELTAR_PYTHIA8. The default is pythia8_path."""
         mode = self.run_card.get('deltar_mode', 0)
+        # A value set here follows a change of pythia8_path
+        if os.environ.get('DELTAR_PYTHIA8') and \
+                os.environ['DELTAR_PYTHIA8'] == aMCatNLOCmd.deltar_pythia8:
+            del os.environ['DELTAR_PYTHIA8']
         if not mode or (mode == 3 and not self.run_card['deltar_evolution']) or \
                 os.environ.get('DELTAR_PYTHIA8') or options.get('nocompile'):
             return
@@ -2173,22 +2197,22 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                 'https://github.com/ValentinHirschi/pythia8/tree/mcatnlo_deltar. '
                 'Set pythia8_path or the environment variable DELTAR_PYTHIA8 to '
                 'its directory.' % mode)
-        os.environ['DELTAR_PYTHIA8'] = os.path.abspath(path)
+        os.environ['DELTAR_PYTHIA8'] = aMCatNLOCmd.deltar_pythia8 = os.path.abspath(path)
 
     def prepare_deltar_buffers(self, options):
-        """Store both effective cuts before the Fortran LHE writer
-        copies Cards/run_card.dat verbatim. Leave unrelated lines alone."""
+        """Write the jet cuts that follow from the buffers of the run card
+        into Cards/run_card.dat, which is copied to the event files."""
         if not self.run_card.resolve_deltar_buffers():
             return
         if options.get('nocompile'):
-            raise self.InvalidCmd("Delta-rho buffers require compilation of "
-                                  "the resolved cuts. Remove --nocompile.")
+            raise self.InvalidCmd("deltar_reference_ptj changes the jet cuts, which "
+                                  "are compiled into the code. Remove --nocompile.")
         text = self.banner['mgruncard']
         for name in (*self.run_card.DELTAR_BUFFERS, 'deltar_outer_sample',
                      'ptj', 'deltar_outer_ptj'):
             pattern = r'(?im)^[^!#=\n]*=[ \t]*%s(?=[ \t]*(?:[!#]|$))' % name
             if len(re.findall(pattern, text)) > 1:
-                raise self.InvalidCmd("Duplicate Delta-rho entry %s" % name)
+                raise self.InvalidCmd("%s is set twice in the run card" % name)
             if name in self.run_card.JET_CUT_DEFAULTS:
                 line = ' %s = %s' % (self.run_card[name], name)
                 text, count = re.subn(pattern, line, text)
@@ -2275,8 +2299,7 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                        'niters_fo', 'fo_lhe_weight_ratio', 'fo_lhe_postprocessing',
                        'vector_size', 'nlo_gen_vector_size', 'nlo_real_backend',
                        'keep_overweight'}
-        # The two effective jet thresholds already bind the checkpoint.
-        # Preserve compatibility with equivalent absolute and older cards.
+        # The buffers act only through the two jet cuts, which are compared
         operational.update(banner_mod.RunCardNLO.DELTAR_BUFFERS)
         physics_card = {key: copy.deepcopy(value) for key, value in self.run_card.items()
                         if key.lower() not in operational}
@@ -2496,8 +2519,8 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                 os.makedirs(dirname)
             self.write_input_file(job,fixed_order)
             if job['mint_mode'] == 2:
-                # A file left by an earlier generation would be taken for one
-                # of this generation if the job stops before it writes its own.
+                # If a job stops before it writes its events, those of a
+                # previous generation must not be taken for them
                 files.rm([pjoin(dirname, name) for name in ('events.lhe', 'events.lhe.rwgt',
                                                             collect_events.OVERWEIGHT_FILE,
                                                             collect_events.OVERWEIGHT_DONE)])

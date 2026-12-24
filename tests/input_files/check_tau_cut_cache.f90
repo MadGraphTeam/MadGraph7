@@ -229,6 +229,27 @@ program check_tau_cut_cache
         call verify(0)
         if(abs(sqrt(tau_lower_bound*s)-mw-2*ptj)>1d-10) error stop 'stale joint FxFx cache'
       enddo
+      ! Jets only: no lower bound of the mass, but a soft bound for the
+      ! map in tau. It is the same with the small masses of the shower.
+      jets(6)=.true.
+      ickkw=3
+      do i=1,2
+        sector=i
+        spectator=merge(1,3,i==1)
+        masses=0d0
+        call verify(1)
+        if(any([tau_Born_lower_bound,tau_lower_bound]/=0d0)) error stop 'jet phase space excluded'
+        if(abs(sqrt(tau_lower_bound_resonance*s)-2*ptj)>1d-10) error stop 'missing soft bound'
+        masses(4)=.33d0
+        call verify(1)
+        if(tau_lower_bound<=0d0.or.sqrt(tau_lower_bound*s)>.34d0) error stop 'bound with shower masses'
+        if(abs(sqrt(tau_lower_bound_resonance*s)-2*ptj)>1d-10) error stop 'soft bound with shower masses'
+        ptj=20d0
+        call verify(1)
+        if(abs(sqrt(tau_lower_bound_resonance*s)-2*ptj)>1d-10) error stop 'stale soft bound'
+        ptj=10d0
+        call verify(0)
+      enddo
     end block
   case('mapping')
     native_mapping=.true.

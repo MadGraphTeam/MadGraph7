@@ -81,22 +81,14 @@ CONTROL = {**CONTROL_NEEDS, 'isr_restore': True, 'pt0': 1.75, 'project': False,
 COMMITS = {1: '9709044fd8', 2: '09e7045f0d', 3: 'c83353e304', 4: '13463185c0',
            5: '6b99a80a85', 6: '3de909a9da', 7: '1862b14c31', 8: 'fcec216e04',
            9: 'b00f144e09', 10: '8cc77ac9e4'}
-V4_NOTE = ' grids do not record deltar_shared, deltar_ordered and deltar_fsr_ptmin'
-# What this reader says about a row of each older version.
-NOTES = {1: ['Version 1 grids do not record deltar_kernel',
-             'Version 1 grids do not record deltar_screen', 'Version 1' + V4_NOTE],
-         2: ['Version 2 grids do not record deltar_screen, deltar_pt0, deltar_project,'
-             ' deltar_dipoles, deltar_pdf and deltar_ordering', 'Version 2' + V4_NOTE],
-         3: ['Version 3' + V4_NOTE],
-         4: ['Version 4 grids do not record deltar_isr_cover'],
-         5: ['Version 5 grids do not record deltar_isr_restore'],
-         6: ['Version 6 grids do not record deltar_evolution'],
-         7: ['Version 7 grids do not record deltar_isr_shape'],
-         8: ['Version 8 grids do not record deltar_lattice'],
-         9: ['Version 9 grids do not record deltar_label_average'],
-         10: ['Version 10 grids do not record deltar_isr_control']}
 OLD = tuple(range(1, g.VERSION))
-V1_NOTE = NOTES[1][0]
+
+
+def layout_note(result, version):
+    """The reader names the layout of the refused row."""
+    return f'mint_grids has the layout {version} ' in ' '.join(result.stdout.split())
+
+
 PT0 = 1.75
 SHARED = 0.25
 FSR = 2.0
@@ -1073,7 +1065,7 @@ def test_older_rows_never_generate(harness, tmp_path, version):
             result = read(harness, tmp_path / f'r{k}_{imode}{mode}', grid, mode=mode,
                           imode=imode, settings=current)
             if not (rejected_with(result, g.VERSIONED)
-                    and all(note in result.stdout for note in NOTES[version])):
+                    and layout_note(result, version)):
                 failures.append((new, imode, mode, result.stdout[-400:]))
     assert not failures, failures
 
@@ -1092,7 +1084,7 @@ def test_older_writer_grids_are_refused(harness, old_harness, tmp_path):
         assert accepted(read(old, tmp_path / f'old{k}', grid, settings=s))
         result = read(harness, tmp_path / f'new{k}', grid, settings=s)
         assert rejected_with(result, g.VERSIONED)
-        assert all(note in result.stdout for note in NOTES[version])
+        assert layout_note(result, version)
         # Same refusal at step 1 (a restart cannot quietly carry the row over).
         assert rejected_with(read(harness, tmp_path / f'step1_{k}', grid, settings=s, imode=1),
                              g.VERSIONED)
@@ -1111,7 +1103,7 @@ def test_current_grids_are_refused_by_older_readers(harness, old_harness, tmp_pa
         assert g.read_marker(grid) == g.encode(s)
         for imode in (2, 1):
             result = read(old, tmp_path / f'r{k}_{imode}', grid, settings=s, imode=imode)
-            if not rejected_with(result, g.VERSIONED):
+            if not rejected_with(result, g.OLD_VERSIONED):
                 failures.append((new, imode, g.stops(result)))
     assert not failures, failures
 

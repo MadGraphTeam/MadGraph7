@@ -188,10 +188,8 @@ c Explicitly gate both the Delta control and mode 3, including step 0.
      $       history_options.or.MCSFoldCopies.ne.1.or.
      $       separate_flavour_configs.or.ini_fin_fks.ne.0.or.born_spreading.or.
      $       native_mc_capacity.ne.1.or.event_norm.ne.'average')
-     $      error stop 'FxFx Delta: need scalar fixed-flow explicit FKS sum, nominal weights and virtual in S'
-! Every label keeps its native first emission and hard term. The sum
-! over histories (hard_law=1) exists for unmerged samples only.
-         if (MCExplicitKLSum) error stop 'FxFx Delta: MCExplicitKLSum must be off'
+     $      error stop 'fxfx_delta needs MCVirtualInS, MCSumVirtualHelicities and the settings of nlo_delta_options.rst'
+         if (MCExplicitKLSum) error stop 'fxfx_delta: MCExplicitKLSum must be off'
          if (imode.ge.1) then
             if (deltar_mode.eq.0.and.any([ixi_i,iy_ij,iphi_i].ne.[2,2,1]))
      $         error stop 'FxFx Delta: the control requires folding 2 2 1'
@@ -236,7 +234,8 @@ c history changes, extra S copies and Delta-r restricted to Delta.
      $       SelectedCouplingOrders(1,0).ne.0.or.
      $       VetoedContributionTypes(0).ne.0.or.
      $       SelectedContributionTypes(0).ne.0)
-     $       error stop 'Virtual, S-fold and history options require unmerged pp PYTHIA8, all terms and nominal weights'
+     $       error stop 'MCVirtualInS, MCSumVirtualHelicities, MCSFoldCopies and the history options need PYTHIA8, '//
+     $       'proton beams, QCD corrections, no merging (except fxfx_delta) and no scale, PDF or store_rwgt_info reweighting'
       endif
 c Keep the fitted function and integration grid from step 0 unchanged.
 c BinothLHA reads this threshold when it initializes each loop flavour.

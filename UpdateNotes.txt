@@ -5,6 +5,25 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   VH: MC@NLO-rho, a matching method for PYTHIA8 with fewer negative weights (deltar_mode = 3).
+       FxFx merging of W+ and top pairs with MC@NLO-Delta and MC@NLO-rho (fxfx_delta). True
+       weights for events above the maximum weight, at LO and NLO (keep_overweight). Virtual
+       corrections inside the S events (MCVirtualInS). Matching of the partons from weak
+       clusterings to jets in FxFx (deltar_fxfx_match_weak). All are off by default, see
+       docs/source/nlo_delta_options.rst.
+   VH: NLO integration: the first cell of the MINT grids was left out from the second sweep on.
+       The random points of all processes change. The event files of an earlier generation are
+       deleted before a new one starts.
+   VH: fixed-order NLO: histogram errors and the printed scale and PDF sums now count all calls
+       of the accepted iterations, and only them.
+   VH: FxFx: the real emission is clustered like its Born process, in the partonic frame. The cut
+       ptj no longer limits the invariant mass of the event, which removed allowed points. Old
+       integration grids are refused. A blank was missing in the <clustering> lines of the event
+       file. The shower accepts the largest number of Born jets for njmax.
+   VH: PYTHIA8 analysis of p p > V (py8an_HwU_pp_V.f): the labels of the weights were one place
+       too high.
+   VH: run card: after an NLO card had been read, an LO card did not update dependent settings
+       (e.g. fixed_fac_scale1 and fixed_fac_scale2 after set fixed_fac_scale True).
    TH: pyamplicol: the pre-compiled wheels of a release were refused by the [amplicol] output
        ("source hash mismatch"), since they recorded the hash of the sdist they are built
        from, where maturin rewrites Cargo.toml files. The sdist now carries the hash of the

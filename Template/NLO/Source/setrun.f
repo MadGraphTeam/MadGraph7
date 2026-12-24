@@ -37,10 +37,9 @@ c
 c jet-rate distance. To be set to 1 for FxFx
       double precision D
       common/to_dj/D
-c Older includes retain the native Delta dipole starts.
+c Defaults of the settings of MC@NLO-Delta and MC@NLO-rho
+      fxfx_delta=.false.
       delta_scalar_h=.false.
-c A run_card.inc written before the DeltaR options were added can omit
-c any of them. In particular a missing guard must not opt out of it.
       deltar_mode=0
       deltar_strength=1d0
       deltar_cap=0d0
@@ -53,9 +52,6 @@ c any of them. In particular a missing guard must not opt out of it.
       deltar_ratio=1.5d0
       deltar_density=1d0
       deltar_running=.true.
-c The mode 3 defaults are those of the card. The earlier experimental
-c mode 3 (kernel 0, no remnant survival, running hard difference) is
-c only selected explicitly, never by a missing line.
       deltar_kernel=1
       deltar_sudakov_remnant=.true.
       deltar_run_hard=.false.
@@ -76,12 +72,12 @@ c only selected explicitly, never by a missing line.
       deltar_shower_pdf=0
       deltar_isr_shape=0
       deltar_lattice=.false.
-      fxfx_delta=.false.
       deltar_label_average=.false.
       deltar_isr_control=0
       deltar_outer_ptj=0d0
       deltar_outer_sample=0
 c Include all the parameters set in the run_card.dat
+
       include 'run_card.inc'
 c Set UPC parameter
       if(abs(lpp(1)).eq.2.and.abs(lpp(2)).eq.2) then

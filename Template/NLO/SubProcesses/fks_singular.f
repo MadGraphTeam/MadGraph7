@@ -7749,10 +7749,10 @@ c         stop
 
 
       double precision function fks_massless_dot(p,q)
-c For two future-directed null momenta in the integrated soft terms,
-c the absolute zeroing threshold of dot can turn a finite angle into
-c log(0). In that case use p.q = E_p E_q |p_hat - q_hat|^2 / 2.
-c Leave the ordinary dot product and the true singular limit alone.
+c p.q of two massless momenta in the integrated soft terms. dot returns
+c zero below 1d-6 GeV^2. Then use E_p E_q |p_hat - q_hat|^2 / 2. It is
+c zero for equal directions only. The weight is then not finite and the
+c point is rejected.
       implicit none
       double precision p(0:3),q(0:3),dot,np,nq
       external dot
@@ -7760,16 +7760,8 @@ c Leave the ordinary dot product and the true singular limit alone.
       if (fks_massless_dot.gt.0d0) return
       np=sqrt(sum(p(1:3)**2))
       nq=sqrt(sum(q(1:3)**2))
-      if (.not.(min(p(0),q(0),np,nq).gt.0d0)) then
-         write(*,*) 'Invalid massless soft pair',p,q
-         stop 1
-      endif
-      fks_massless_dot=0.5d0*p(0)*q(0)
+      if (min(p(0),q(0),np,nq).gt.0d0) fks_massless_dot=0.5d0*p(0)*q(0)
      $     *sum((p(1:3)/np-q(1:3)/nq)**2)
-      if (.not.(fks_massless_dot.gt.0d0)) then
-         write(*,*) 'Singular massless soft pair',p,q
-         stop 1
-      endif
       end
 
 

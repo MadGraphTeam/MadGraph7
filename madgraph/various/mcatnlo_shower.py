@@ -152,9 +152,9 @@ class EventScan(object):
         self.coloured_decays = set()   # resonances with coloured daughters
         self.charged_decays = set()    # resonances with charged daughters
         self.has_npnlo = None          # all events carry npNLO?
-        self.fxfx_born = set()        # all validated light-jet npNLO values
-        self.fxfx_heavy = set()       # coloured Born legs excluded from npNLO
-        self.direct_top_pairs = 0
+        self.max_npnlo = -1            # largest npNLO, the number of Born jets
+        self.fxfx_born = set()         # the values of npNLO with fxfx_delta
+        self.fxfx_heavy = set()        # number of top quarks in the Born
         self.labels = set()            # (DR3 kind or None, S/H tag, coloured)
 
     def born_multiplicity(self):
@@ -163,14 +163,13 @@ class EventScan(object):
             return list(self.born_coloured)[0]
         return -1
 
-    def continuation_born_multiplicity(self):
-        """(n, problems) for deltar_mode = 3 events.
+    def rho_born_multiplicity(self):
+        """(n, problems) for events of deltar_mode = 3.
 
-        S0 events (DR3 kind 0) must be S events with the Born coloured
-        multiplicity n, W and F events (kinds 1 and 2) H events with n + 1
-        (pure QCD). n therefore also follows from the H events when no S0
-        event was scanned, as for small deltar_qcut. n is -1 if the labels
-        are inconsistent or absent."""
+        Events without a first emission (DR3 0) are S events with the n
+        coloured partons of the Born process. Events with a first emission
+        (DR3 1) and of the hard remainder (DR3 2) are H events with n + 1.
+        n is -1 if the labels are inconsistent or absent."""
         tags = {1: 'S', 2: 'H'}
         born, problems = set(), []
         for kind, isorh, coloured in sorted(self.labels, key=str):
@@ -182,8 +181,8 @@ class EventScan(object):
                 problems.append('DR3 kind %s on an event tagged %s' % (
                     'missing' if kind is None else kind, tags.get(isorh, '?')))
         if len(born) > 1:
-            problems.append('coloured multiplicities of S0 and of W/F minus one '
-                            'differ: %s' % sorted(born))
+            problems.append('the numbers of coloured partons of S and H events '
+                            'do not agree: %s' % sorted(born))
         if not self.labels:
             problems.append('no events scanned')
         return (born.pop() if len(born) == 1 and not problems else -1), problems
@@ -194,7 +193,7 @@ class EventScan(object):
         self.labels |= other.labels
         self.fxfx_born |= other.fxfx_born
         self.fxfx_heavy |= other.fxfx_heavy
-        self.direct_top_pairs += other.direct_top_pairs
+        self.max_npnlo = max(self.max_npnlo, other.max_npnlo)
         self.born_coloured |= other.born_coloured
         self.real_coloured |= other.real_coloured
         self.coloured_decays |= other.coloured_decays
@@ -217,20 +216,20 @@ def _open_text(path):
 _npnlo_re = re.compile(r'''npNLO\s*=\s*['"]?\s*(-?\d+)''')
 
 
-def scan_events(paths, max_per_file=SCAN_EVENTS_PER_FILE, fxfx_delta_mode=None,
-                native_fxfx_top=False):
+def scan_events(paths, max_per_file=SCAN_EVENTS_PER_FILE, fxfx_delta_mode=None):
     """Inspect the first max_per_file events of every LHE file.
-    FxFx/Delta and the conventional direct top-pair multiplicity check
-    instead validate every event of a fixed-multiplicity file.
 
-    Normally every file is inspected, but only its beginning,
+    With fxfx_delta_mode (the deltar_mode of fxfx_delta events) all events
+    are checked, and they must have the same Born multiplicity.
+
+    Otherwise every file is inspected, but only its beginning,
     so that the cost does not grow with the size of the sample. This is a
     heuristic: a resonance present in a tiny fraction of the events of a
     channel may be missed; it only matters for the guard against
     matrix-element corrections in decays corrected at NLO."""
-    strict = fxfx_delta_mode is not None or native_fxfx_top
-    if fxfx_delta_mode not in (None, 0, 3) or (native_fxfx_top and fxfx_delta_mode is not None):
-        raise ShowerInterfaceError('Unsupported FxFx/Delta continuation mode.')
+    strict = fxfx_delta_mode is not None
+    if fxfx_delta_mode not in (None, 0, 3):
+        raise ShowerInterfaceError('fxfx_delta needs deltar_mode = 0 or 3.')
     if isinstance(paths, (str, os.PathLike)):
         paths = [paths]
     total = EventScan()
@@ -240,15 +239,16 @@ def scan_events(paths, max_per_file=SCAN_EVENTS_PER_FILE, fxfx_delta_mode=None,
                 raise ShowerInterfaceError('Missing FxFx event file %s.' % path)
             continue
         with _open_text(os.fspath(path)) as stream:
-            total.update(_scan_stream(stream, max_per_file, fxfx_delta_mode, native_fxfx_top))
+            total.update(_scan_stream(stream, max_per_file, fxfx_delta_mode))
     if strict and (len(total.fxfx_born) != 1 or len(total.fxfx_heavy) != 1):
-        raise ShowerInterfaceError('FxFx needs one direct core and one Born multiplicity. '
-                                   'Found npNLO values %s.' % sorted(total.fxfx_born))
+        raise ShowerInterfaceError('The event files must contain one process and one Born '
+                                   'multiplicity. Found npNLO values %s. Shower them '
+                                   'separately.' % sorted(total.fxfx_born))
     return total
 
 
-def _scan_stream(stream, limit, fxfx_delta_mode=None, native_fxfx_top=False):
-    strict = fxfx_delta_mode is not None or native_fxfx_top
+def _scan_stream(stream, limit, fxfx_delta_mode=None):
+    strict = fxfx_delta_mode is not None
     scan = EventScan()
     in_event = False
     block = []
@@ -266,39 +266,35 @@ def _scan_stream(stream, limit, fxfx_delta_mode=None, native_fxfx_top=False):
         if line.lstrip().startswith('</event>'):
             in_event = False
             previous = scan.nevents
-            _scan_event(scan, tag, block, fxfx_delta_mode, native_fxfx_top)
+            _scan_event(scan, tag, block, fxfx_delta_mode)
             if strict:
                 if scan.nevents == previous:
-                    raise ShowerInterfaceError('Malformed FxFx/Delta event %d.' % (previous + 1))
+                    raise ShowerInterfaceError('Cannot read event %d.' % (previous + 1))
             elif scan.nevents >= limit:
                 break
             continue
         block.append(line)
     if in_event and strict:
-        raise ShowerInterfaceError('Unterminated FxFx/Delta event.')
+        raise ShowerInterfaceError('The last event is incomplete.')
     return scan
 
 
 def _check_top_scales(particles, keys, ref, mode):
-    """Require the direct pair's physical colours and all matching labels.
-
-    Native FxFx has F16.5 matching labels relative to an unrounded scale.
-    Joint runs use ES24.16 labels relative to the serialized E14.8 header.
-    """
+    """Check the colours, the matching labels and the starting scales of a
+    top-pair event."""
     if not math.isfinite(ref) or ref <= .001:
         raise ValueError('invalid SCALUP')
-    tolerance = 1.e-8 if mode is not None else 5.1e-6 + 5.1e-8 * ref
     colours, anticolours = {}, {}
     for i, (pdg, _, _, col, anti) in enumerate(particles, 1):
         if (col < 0 or anti < 0 or col == anti or
                 (col > 0) != (pdg > 0) or (anti > 0) != (pdg < 0 or pdg == 21)):
             raise ValueError('invalid parton colours')
-        # Cross the two beams to count each colour and anticolour once.
+        # The colour of an incoming parton ends on an outgoing colour
         if i <= 2:
             col, anti = anti, col
         else:
             diff = ref - float(keys['pt_clust_%d' % i])
-            if abs(diff - .001) > tolerance and (abs(pdg) == 6 or abs(diff) > tolerance):
+            if abs(diff - .001) > 1.e-8 and (abs(pdg) == 6 or abs(diff) > 1.e-8):
                 raise ValueError('wrong top or light-parton matching label')
         for line, ends in ((col, colours), (anti, anticolours)):
             if line:
@@ -307,25 +303,20 @@ def _check_top_scales(particles, keys, ref, mode):
                 ends[line] = i
     if colours.keys() != anticolours.keys():
         raise ValueError('unpaired colour line')
-    if mode is None:
-        return
     directed = set()
     for line, i in colours.items():
         j = anticolours[line]
         directed.update(('scalup_%d_%d' % (i, j), 'scalup_%d_%d' % (j, i)))
     if directed != {name for name in keys if name.startswith('scalup_')}:
-        raise ValueError('inconsistent directed colour connections')
+        raise ValueError('starting scales do not follow the colour lines')
     starts = [float(keys[name]) for name in directed]
     if max(starts) != ref or (mode == 3 and min(starts) != ref):
-        raise ValueError('inconsistent directed shower ceiling')
+        raise ValueError('starting scales do not agree with SCALUP')
 
 
 def _check_fxfx_event(tag, lines, mode, isorh, kind, coloured, particles, index):
-    # mode None denotes conventional fixed-n top pairs. These have
-    # pt_clust labels only, at the native F16.5 output precision.
-    # Pythia retains only the last scales tag and collapses duplicate keys.
-    # Catch malformed records before this information can be lost. The
-    # C++ reader checks physical colour pairs, labels and ceilings per read.
+    """Check an event of FxFx merging with fxfx_delta, mode = deltar_mode.
+    Returns the number of Born jets and of top quarks."""
     try:
         event = ET.fromstring(tag + ''.join(lines) + '</event>')
         born = int(event.attrib['npNLO'])
@@ -341,7 +332,7 @@ def _check_fxfx_event(tag, lines, mode, isorh, kind, coloured, particles, index)
             if 1 <= abs(pdg) <= 5 or pdg == 21:
                 continue
             if i <= 2:
-                raise ValueError('expected light QCD beams')
+                raise ValueError('expected light incoming partons')
             core.append(pdg)
             if abs(pdg) == 6:
                 mass = _fortran_float(row[10])
@@ -351,23 +342,21 @@ def _check_fxfx_event(tag, lines, mode, isorh, kind, coloured, particles, index)
         if sorted(core) == [-6, 6]:
             if heavy[0] != heavy[1] or born > 1:
                 raise ValueError('expected a massive top pair and zero or one Born jet')
-        elif core != [24] or mode is None or born > 2:
-            raise ValueError('unsupported direct core or Born jet count')
+        elif core != [24] or born > 2:
+            raise ValueError('unsupported process or number of Born jets')
         if (int(event.attrib['npLO']) != -1 or born < 0 or isorh not in (1, 2)
                 or n != 2 + len(core) + born + isorh - 1
                 or coloured != len(heavy) + born + isorh - 1):
-            raise ValueError('npLO/npNLO, S/H tag and production multiplicity disagree')
+            raise ValueError('npLO/npNLO, S/H tag and number of particles disagree')
         kinds = (0,) if isorh == 1 else (1, 2)
         if (mode == 3 and kind not in kinds) or (mode != 3 and kind is not None):
-            raise ValueError('DR3 class disagrees with S/H tag or method')
+            raise ValueError('DR3 label disagrees with S/H tag or deltar_mode')
         scales = event.findall('scales')
         if len(scales) != 1:
-            raise ValueError('expected one combined scales tag')
+            raise ValueError('expected one scales tag')
         keys = scales[0].attrib
-        if mode is not None and not any(k.startswith('scalup_') for k in keys):
+        if not any(k.startswith('scalup_') for k in keys):
             raise ValueError('missing scalup_ attributes')
-        if mode is None and any(k.startswith('scalup_') for k in keys):
-            raise ValueError('directed starts in conventional FxFx')
         if {k for k in keys if k.startswith('pt_clust_')} != {
                 'pt_clust_%d' % i for i in range(3, n + 1)}:
             raise ValueError('missing or unexpected pt_clust_ attributes')
@@ -384,7 +373,7 @@ def _check_fxfx_event(tag, lines, mode, isorh, kind, coloured, particles, index)
     return born, len(heavy)
 
 
-def _scan_event(scan, tag, lines, fxfx_delta_mode=None, native_fxfx_top=False):
+def _scan_event(scan, tag, lines, fxfx_delta_mode=None):
     if not lines:
         return
     try:
@@ -404,16 +393,19 @@ def _scan_event(scan, tag, lines, fxfx_delta_mode=None, native_fxfx_top=False):
                 isorh = int(data[1])
             except (ValueError, IndexError):
                 isorh = 0
-            if 'DR3' in data:   # deltar_mode = 3: 'DR3 <kind> <ceiling>'
+            if 'DR3' in data:   # deltar_mode = 3: 'DR3 <kind> <start>'
                 try:
                     kind = int(data[data.index('DR3') + 1])
                 except (ValueError, IndexError):
                     kind = -1
             break
     scan.nevents += 1
-    has_npnlo = bool(_npnlo_re.search(tag))
+    npnlo = _npnlo_re.search(tag)
+    has_npnlo = bool(npnlo)
     scan.has_npnlo = has_npnlo if scan.has_npnlo is None \
         else (scan.has_npnlo and has_npnlo)
+    if npnlo:
+        scan.max_npnlo = max(scan.max_npnlo, int(npnlo.group(1)))
 
     nin = sum(1 for p in particles if p[1] == -1)
     coloured = 0
@@ -429,14 +421,11 @@ def _scan_event(scan, tag, lines, fxfx_delta_mode=None, native_fxfx_top=False):
                 scan.coloured_decays.add(abs(pdg))
             if sm_charge(daughter[0]) != 0.:
                 scan.charged_decays.add(abs(pdg))
-    if fxfx_delta_mode is not None or native_fxfx_top:
+    if fxfx_delta_mode is not None:
         jets, heavy = _check_fxfx_event(
             tag, lines, fxfx_delta_mode, isorh, kind, coloured, particles, scan.nevents)
         scan.fxfx_born.add(jets)
         scan.fxfx_heavy.add(heavy)
-    elif has_npnlo and nup in (4, 5, 6) and sorted(
-            p[0] for p in particles[2:] if abs(p[0]) > 5 and p[0] != 21) == [-6, 6]:
-        scan.direct_top_pairs += 1
     scan.labels.add((kind, isorh, coloured))
     if isorh == 1:
         scan.nevents_S += 1
@@ -472,6 +461,7 @@ class MatchingContract(dict):
         ('fxfx_heavy_coloured', int, 0),
         ('nlo_resonance_decays', list, []),
         ('npnlo_attribute', bool, False),
+        ('max_npnlo', int, -1),
         ('scanned_events', int, 0),
         ('fks_params_md5', str, ''),
         ('hard_law', int, 0),
@@ -479,15 +469,13 @@ class MatchingContract(dict):
         ('hard_law_start', int, 0),
         ('legacy', bool, False),
     ]
-    # Written only when they differ from their default, so that contracts
-    # that do not need them are unchanged. deltar_mode is 3 when the events
-    # carry the S0/W/F continuation labels of deltar_mode = 3 (the shower
-    # continues them); modes 0, 1 and 2 are showered as MC@NLO-Delta and
-    # are recorded as 0. hard_law = 1 marks one hard term shared among the
-    # kl labels with native first emissions; survival and start name its
-    # reference and its continuation.
-    optional = ('deltar_mode', 'fxfx_delta', 'fxfx_heavy_coloured', 'hard_law',
-                'hard_law_survival', 'hard_law_start')
+    # Written only when they differ from their default. deltar_mode is 3 for
+    # MC@NLO-rho. The events of 1 and 2 are showered as MC@NLO-Delta, with
+    # the value 0 here. hard_law and the two settings after it are those of
+    # MCExplicitKLSum with deltar_mode = 3. max_npnlo is the largest npNLO of
+    # the scanned events of FxFx merging.
+    optional = ('deltar_mode', 'fxfx_delta', 'fxfx_heavy_coloured', 'max_npnlo',
+                'hard_law', 'hard_law_survival', 'hard_law_start')
 
     def __init__(self, **values):
         dict.__init__(self)
@@ -552,40 +540,21 @@ class MatchingContract(dict):
 
     @classmethod
     def from_banner(cls, banner, event_file=None):
-        """Contract stored in a banner, or None for older event files.
-
-        For deltar_mode = 3 files written before the Born multiplicity was
-        derived from the W and F events, it is derived from event_file if
-        given; otherwise the shower refuses them."""
+        """Contract stored in a banner, or None for older event files. With
+        fxfx_delta it is compared with the events in event_file."""
         text = dict.get(banner, CONTRACT_TAG.lower()) if banner else None
         if not text:
             return None
         contract = cls.from_text(text)
-        if not re.search(r'^\s*deltar_mode\s*=', text, re.M | re.I):
-            # Contracts written before deltar_mode was recorded: the run
-            # card of the same header tells whether the events carry the
-            # continuation labels of deltar_mode = 3.
-            match = re.search(r'^\s*(\d+)\s*=\s*deltar_mode\b',
-                              dict.get(banner, 'mgruncard', '') or '', re.M)
-            if match and int(match.group(1)) == 3:
-                contract['deltar_mode'] = 3
-        if (contract['fxfx_delta'] or contract['fxfx_heavy_coloured']) and event_file:
-            mode = contract['deltar_mode'] if contract['fxfx_delta'] else None
-            scan = scan_events(event_file, fxfx_delta_mode=mode, native_fxfx_top=mode is None)
+        if contract['fxfx_delta'] and event_file:
+            scan = scan_events(event_file, fxfx_delta_mode=contract['deltar_mode'])
             heavy = contract['fxfx_heavy_coloured']
             if scan.fxfx_heavy != {heavy}:
-                raise ShowerInterfaceError('FxFx stable top count differs from the stored contract.')
+                raise ShowerInterfaceError('The number of top quarks in the events differs from '
+                                           'the <%s> block of the file.' % CONTRACT_TAG)
             if scan.fxfx_born != {contract['born_coloured_partons'] - heavy}:
-                raise ShowerInterfaceError('FxFx core or npNLO differs from the stored '
-                                           'Born multiplicity.')
-        elif contract['deltar_mode'] == 3 and \
-                contract['born_coloured_partons'] < 0 and event_file:
-            born, problems = scan_events(event_file).continuation_born_multiplicity()
-            contract['born_coloured_partons'] = born
-            logger.info('deltar_mode = 3: Born coloured multiplicity %d derived '
-                        'from %s%s' % (born, os.path.basename(event_file),
-                                       ' (%s)' % '; '.join(problems)
-                                       if problems else ''))
+                raise ShowerInterfaceError('npNLO of the events differs from the <%s> block '
+                                           'of the file.' % CONTRACT_TAG)
         return contract
 
     # ------------------------------------------------------------------
@@ -598,7 +567,7 @@ class MatchingContract(dict):
         if self['mcatnlo_delta']:
             text += ', MC@NLO-Delta'
         if self['deltar_mode'] == 3:
-            text += ', S0/W/F continuation (deltar_mode = 3)'
+            text += ', MC@NLO-rho (deltar_mode = 3)'
         if self['ickkw'] == 3:
             text += ', FxFx'
         if self['qed_matching']:
@@ -607,24 +576,22 @@ class MatchingContract(dict):
 
 
 class HardLawError(ShowerInterfaceError):
-    """Event files of different or unknown hard_law. Never only a warning."""
+    """The event files do not agree with MCExplicitKLSum in the card."""
 
 
 def hard_law_settings(fks_params, event_files=()):
-    """(hard_law, survival, start) of the generation with deltar_mode = 3.
+    """(hard_law, survival, start) of events with deltar_mode = 3.
 
-    MCExplicitKLSum selects the law. Every event file states its own
-    values in the first header. They must agree with each other and with
-    the card. Files without the line were made without the sum, or with
-    its earlier law, which is no longer supported."""
+    hard_law is 1 with MCExplicitKLSum and 0 without it. The event files
+    made with it have these numbers in the line MCHardLaw of the header.
+    They must agree with the card."""
     law = int(read_fks_param(fks_params, 'MCExplicitKLSum', 'F').strip('.')[:1].upper() == 'T')
     try:
-        card = tuple(int(read_fks_param(fks_params, name, default)) for name, default in
-                     (('hard_law', law), ('hard_law_survival', 0), ('hard_law_start', 0)))
+        card = (law,) + tuple(int(read_fks_param(fks_params, name, 0))
+                              for name in ('hard_law_survival', 'hard_law_start'))
     except ValueError:
-        raise HardLawError('Invalid hard_law, survival or start in %s.' % fks_params)
-    if card[0] != law:
-        raise HardLawError('hard_law contradicts MCExplicitKLSum in %s.' % fks_params)
+        raise HardLawError('hard_law_survival and hard_law_start must be integers in %s.'
+                           % fks_params)
     card = card if law else (0, 0, 0)
     if isinstance(event_files, (str, os.PathLike)):
         event_files = [event_files]
@@ -640,14 +607,15 @@ def hard_law_settings(fks_params, event_files=()):
                     try:
                         found.append(tuple(int(x) for x in line.split()[1:]))
                     except ValueError:
-                        raise HardLawError('Malformed MCHardLaw line in %s.' % path)
+                        raise HardLawError('Cannot read the line MCHardLaw in %s.' % path)
         if len(found) > 1 or (found and (len(found[0]) != 4 or found[0][0] != 1)):
-            raise HardLawError('Malformed MCHardLaw line in %s.' % path)
+            raise HardLawError('Cannot read the line MCHardLaw in %s.' % path)
         values = found[0][1:] if found else (0, 0, 0)
         if values != card:
             raise HardLawError(
-                'The events in %s have hard_law, survival, start = %s, but the '
-                'card says %s. Files of different laws cannot be combined.'
+                'The events in %s were generated with (MCExplicitKLSum, '
+                'hard_law_survival, hard_law_start) = %s, but FKS_params.dat has '
+                '%s. Generate them again.'
                 % (path, values, card))
     return card
 
@@ -672,7 +640,7 @@ def contract_from_generation(me_dir, run_card, proc_characteristics,
     joint = _as_bool(value('fxfx_delta', False))
     mode = int(value('deltar_mode', 0) or 0)
     if joint and mode not in (0, 3):
-        raise ShowerInterfaceError('FxFx/Delta requires deltar_mode = 0 or 3.')
+        raise ShowerInterfaceError('fxfx_delta requires deltar_mode = 0 or 3.')
     scan = scan_events(event_files, fxfx_delta_mode=mode if joint else None)
     decays = set(scan.coloured_decays)
     if qed:
@@ -691,26 +659,15 @@ def contract_from_generation(me_dir, run_card, proc_characteristics,
     continuation = mode == 3
     born = scan.born_multiplicity() if scan.nevents_S else -1
     heavy = 0
-    if (not joint and not mode and not qed and ickkw == 3 and shower == 'PYTHIA8'
-            and (value('lpp1', 1), value('lpp2', 1)) == (1, 1)
-            and not value('mcatnlo_delta', False) and scan.nevents == scan.direct_top_pairs > 0):
-        # Ordinary FxFx supports mixed files too. Grant the fixed-n
-        # real-leg exception only after validating every direct record.
-        try:
-            scan = scan_events(event_files, native_fxfx_top=True)
-        except ShowerInterfaceError as exc:
-            # An ordinary sample can mix cores or multiplicities. Keep the
-            # original max_n_matched_jets guard for unverified files.
-            logger.debug('Using ordinary FxFx multiplicity checks (%s).', exc)
     if scan.fxfx_born:
         heavy = next(iter(scan.fxfx_heavy))
         born = next(iter(scan.fxfx_born)) + heavy
     elif continuation:
-        born, problems = scan.continuation_born_multiplicity()
+        born, problems = scan.rho_born_multiplicity()
         if problems:
             logger.warning('deltar_mode = 3: the Born coloured multiplicity '
-                           'cannot be determined from the S0/W/F labels of '
-                           'the events (%s). The shower will refuse them.'
+                           'cannot be determined from the DR3 labels of the '
+                           'events (%s). The shower will refuse them.'
                            % '; '.join(problems))
 
     hard = hard_law_settings(fks_params, event_files) if continuation else (0, 0, 0)
@@ -734,6 +691,7 @@ def contract_from_generation(me_dir, run_card, proc_characteristics,
         fxfx_heavy_coloured=heavy,
         nlo_resonance_decays=sorted(decays),
         npnlo_attribute=bool(scan.has_npnlo),
+        max_npnlo=scan.max_npnlo,
         scanned_events=scan.nevents,
         fks_params_md5=file_md5(fks_params),
         hard_law=hard[0],
@@ -749,8 +707,8 @@ def legacy_contract(banner, me_dir, event_file=None):
     which may have changed since the generation; the caller warns."""
     run_card = banner.charge_card('run_card')
     if _as_bool(run_card.get('fxfx_delta', False)):
-        raise ShowerInterfaceError('FxFx/Delta events require their original '
-                                   '<MCatNLOMatching> contract.')
+        raise ShowerInterfaceError('The event file has no <%s> block, which '
+                                   'fxfx_delta needs.' % CONTRACT_TAG)
     proc = {}
     path = pjoin(me_dir, 'SubProcesses', 'proc_characteristics') if me_dir else None
     if path and os.path.isfile(path):
@@ -767,7 +725,6 @@ def legacy_contract(banner, me_dir, event_file=None):
         me_dir, run_card, proc, files,
         fks_params=pjoin(me_dir, 'Cards', 'FKS_params.dat') if me_dir else None)
     contract['legacy'] = True
-    contract['fxfx_heavy_coloured'] = 0  # legacy inputs keep the original jet-count guard
     contract['fks_params_md5'] = ''
     if has_madspin:
         # MadSpin decays are at LO and appear as resonances as well: they
@@ -1116,26 +1073,23 @@ def _same_value(a, b):
 
 
 def deltar_continuation(contract, n_born):
-    """True if the events carry the S0/W/F labels of deltar_mode = 3.
+    """True for events of deltar_mode = 3 (MC@NLO-rho).
 
-    One Pythia8 instance then reproduces the continuation: S0 events with
-    the recoil of S events, W and F events with local recoil. Pythia8 tells
-    them apart through the coloured multiplicity (n_born for S0, n_born + 1
-    for W and F), so the events are refused if n_born is unknown or outside
-    the scope of deltar_mode = 3, instead of being showered inconsistently."""
+    Events without a first emission keep the recoil of S events. Events
+    with a first emission or of the hard remainder have local recoil.
+    Pythia8 tells them apart by the number of coloured partons, n_born or
+    n_born + 1. Events for which n_born is unknown are refused."""
     mode = contract['deltar_mode']
     if mode in (0, 1, 2):
         return False
     if mode != 3:
         raise ShowerInterfaceError(
-            'The events were generated with deltar_mode = %s, which this '
-            'version does not know how to shower.' % mode)
+            'The events were generated with an unknown deltar_mode = %s.' % mode)
     problems = []
     if contract['hard_law'] not in (0, 1):
-        problems.append('they have hard_law = %s, unknown to this version'
-                        % contract['hard_law'])
+        problems.append('they have an unknown hard_law = %s' % contract['hard_law'])
     if contract['hard_law'] and contract['fxfx_delta']:
-        problems.append('hard_law = 1 exists for unmerged events only')
+        problems.append('MCExplicitKLSum cannot be combined with merging')
     if contract['parton_shower'] != 'PYTHIA8':
         problems.append('they were generated for parton_shower = %s, not '
                         'PYTHIA8' % (contract['parton_shower'] or '?'))
@@ -1148,18 +1102,14 @@ def deltar_continuation(contract, n_born):
     if contract['qed_matching']:
         problems.append('they include QED matching')
     if n_born < 0:
-        problems.append('their Born coloured multiplicity is not known '
-                        '(born_coloured_partons = %d in the <%s> block), so '
-                        'S0 cannot be told from W and F events. Files written '
-                        'before it was derived from the W and F events need '
-                        'it set there by hand: the number of coloured '
-                        'production partons of the H events minus one'
+        problems.append('the number of coloured final-state partons of the Born '
+                        'process is not known (born_coloured_partons = %d in '
+                        'the <%s> block)'
                         % (contract['born_coloured_partons'], CONTRACT_TAG))
     if problems:
         raise ShowerInterfaceError(
-            'The events were generated with deltar_mode = 3 (S0/W/F '
-            'continuation), but %s. They cannot be showered consistently.'
-            % '; '.join(problems))
+            'The events were generated with deltar_mode = 3, but %s. They '
+            'cannot be showered.' % '; '.join(problems))
     return True
 
 
@@ -1226,14 +1176,11 @@ def pythia8_settings(contract, card, run, installation):
     joint = contract['fxfx_delta']
     heavy = contract['fxfx_heavy_coloured']
     n_light = n_born - heavy
-    if heavy and (heavy != 2 or n_light not in (0, 1) or contract['ickkw'] != 3 or lpp != (1, 1)
+    if joint and heavy and (heavy != 2 or n_light not in (0, 1) or contract['ickkw'] != 3 or lpp != (1, 1)
                   or contract['legacy'] or contract['qed_matching'] or not contract['npnlo_attribute']
-                  or contract['mcatnlo_delta'] != joint or contract['parton_shower'] != 'PYTHIA8'):
-        raise ShowerInterfaceError('Invalid direct top-pair FxFx multiplicity or matching contract.')
-    # Keep ordinary sample defaults unless an explicit fixed Born maximum
-    # needs the validated real-leg exception for direct stable production.
-    native_fixed_top = (heavy == 2 and not joint and n_light == 1
-                        and contract['max_n_matched_jets'] == 2 and int(card['njmax']) == 1)
+                  or not contract['mcatnlo_delta'] or contract['parton_shower'] != 'PYTHIA8'):
+        raise ShowerInterfaceError('fxfx_delta for top pairs needs events with zero or one '
+                                   'Born jet, proton beams, QCD corrections and PYTHIA8.')
     match_weak = _as_bool(card.get('deltar_fxfx_match_weak', False))
     if match_weak and not joint:
         # Ordinary FxFx merging, without the starting scales of fxfx_delta
@@ -1249,27 +1196,25 @@ def pythia8_settings(contract, card, run, installation):
                 or contract['deltar_mode'] not in (0, 3) or contract['qed_matching']
                 or not contract['npnlo_attribute'] or n_born < 0 or contract['legacy']
                 or not contract['fxfx_pythia8_finite_terms']):
-            raise ShowerInterfaceError('FxFx/Delta needs fixed-n pp QCD events '
-                                       'with npNLO, ickkw = 3 and PYTHIA8.')
+            raise ShowerInterfaceError('Events of fxfx_delta need proton beams, QCD corrections, '
+                                       'ickkw = 3, PYTHIA8 and the npNLO attribute.')
         if tuple(map(int, installation.version.split('.')[:2])) < (8, 318):
-            raise ShowerInterfaceError('FxFx/Delta requires Pythia 8.318 or later.')
+            raise ShowerInterfaceError('fxfx_delta requires Pythia 8.318 or later.')
         s.lock('main', 'Main:spareMode2', contract['deltar_mode'],
-               'expected DR3 continuation labels in the joint FxFx/Delta reader')
+               'deltar_mode of the events, read by fxfx_delta.h')
     elif contract['ickkw'] == 3 or contract['npnlo_attribute']:
         if contract['ickkw'] == 3 and contract['mcatnlo_delta']:
-            raise ShowerInterfaceError('These merged Delta events lack the explicit '
-                                       'fxfx_delta contract. Regenerate them.')
-        n_born = -1    # ordinary FxFx sets this from npNLO
+            raise ShowerInterfaceError('MC@NLO-Delta events for FxFx merging must be '
+                                       'generated with fxfx_delta. Regenerate them.')
+        n_born = -1    # set event by event from the npNLO attribute
     continuation = deltar_continuation(contract, n_born)
-    why_continuation = ('deltar_mode = 3: S0 events keep the recoil of S '
-                        'events, W and F events continue with local recoil')
+    why_continuation = ('deltar_mode = 3: global recoil for events without a '
+                        'first emission, local recoil for the others')
     if continuation and n_born == 0:
-        # Pythia8 tells H from S events only for a coloured Born. For a
-        # colour-singlet Born, S0 events have no hard coloured parton, so
-        # global recoil never applies to them: switching it off changes
-        # W and F events only.
+        # Without coloured partons in the Born process global recoil does
+        # not act on S events, and Pythia8 cannot tell H from S events
         s.lock('matching', 'TimeShower:globalRecoil', False,
-               'colour-singlet Born: local recoil for W and F events',
+               'no coloured Born parton: local recoil for all events',
                reason=why_continuation)
     else:
         s.lock('matching', 'TimeShower:globalRecoil', True, reason=why)
@@ -1278,10 +1223,8 @@ def pythia8_settings(contract, card, run, installation):
            'global recoil only for the first FSR emission of S events', reason=why)
     s.lock('matching', 'TimeShower:nMaxGlobalBranch', 1, reason=why)
     if continuation and n_born > 0:
-        # W and F events have n_born + 1 coloured partons: Pythia8 gives
-        # them local recoil.
         s.lock('matching', 'TimeShower:nPartonsInBorn', n_born,
-               'coloured Born partons: global recoil for S0 events only',
+               'coloured Born partons, to tell S from H events',
                reason=why_continuation)
     else:
         s.lock('matching', 'TimeShower:nPartonsInBorn', n_born,
@@ -1362,11 +1305,11 @@ def pythia8_settings(contract, card, run, installation):
             s.lock('merging', 'JetMatching:doShowerKt', False, reason=why_fxfx)
             s.lock('merging', 'JetMatching:nQmatch', 5, reason=why_fxfx)
             s.lock('merging', 'JetMatching:exclusive', 2, reason=why_fxfx)
-        if joint or native_fixed_top:
+        if joint:
             s.lock('merging', 'ProcessLevel:resonanceDecays', False,
-                   reason='fixed-multiplicity FxFx requires direct final states')
+                   reason='available for stable final states only')
             if heavy:
-                s.lock('decays', '6:mayDecay', False, reason='direct top-pair FxFx requires stable tops')
+                s.lock('decays', '6:mayDecay', False, reason='available for stable top quarks only')
         s.lock('merging', 'Beams:setProductionScalesFromLHEF', True,
                'identifies the weak jets', reason=why_fxfx)
         qcut = float(card['qcut'])
@@ -1378,7 +1321,7 @@ def pythia8_settings(contract, card, run, installation):
         njmax = int(card['njmax'])
         if joint and njmax == -1:
             raise ShowerInterfaceError('Set njmax explicitly to the highest merged '
-                                       'Born multiplicity for every FxFx/Delta sample.')
+                                       'Born multiplicity, for all merged samples.')
         if njmax == -1:
             njmax = contract['max_n_matched_jets']
         s.free('merging', 'JetMatching:nJetMax', njmax,
@@ -1513,9 +1456,7 @@ def pythia8_settings(contract, card, run, installation):
                      'matched to the QED shower, which is therefore on.')
     options = dict(from_card)
     options.update(card['pythia8_options'] or {})
-    # Private driver setting registered before readFile, absent from Pythia XML.
-    # An older executable must reject an enabled variation. Leave the original
-    # command and lock files byte-identical for the default.
+    # MG7:matchWeakJets is defined in the main program mcatnlo_pythia8.cc
     if any(key.strip().lower() == 'mg7:matchweakjets' for key in options):
         raise ShowerInterfaceError('Use deltar_fxfx_match_weak in the shower card.')
     if match_weak:
@@ -1526,9 +1467,11 @@ def pythia8_settings(contract, card, run, installation):
                      'all multiplicities.')
     s.apply_user_options(options, allow_unsafe=bool(
         card['allow_unsafe_shower_options']))
-    if joint or native_fixed_top:
+    if joint:
         if s.overridden:
-            raise ShowerInterfaceError('Unsafe matching overrides are unsupported for fixed-n FxFx.')
+            raise ShowerInterfaceError('allow_unsafe_shower_options is not available for events '
+                                       'of fxfx_delta. Remove the options: %s.'
+                                       % ', '.join(sorted(map(str, s.overridden))))
         effective_cut = s.get('JetMatching:qCut').value
         for setting in s.user:
             if setting.key.lower() == 'jetmatching:qcut':
@@ -1536,9 +1479,10 @@ def pythia8_settings(contract, card, run, installation):
         try:
             effective_cut = float(effective_cut)
         except (TypeError, ValueError):
-            raise ShowerInterfaceError('Invalid fixed-n FxFx merging scale.')
+            raise ShowerInterfaceError('The merging scale Qcut must be a number.')
         if not math.isfinite(effective_cut) or not effective_cut > contract['ptj'] > 0.:
-            raise ShowerInterfaceError('Fixed-n FxFx requires a finite Qcut above positive ptj.')
+            raise ShowerInterfaceError('The merging scale Qcut must be above ptj of the '
+                                       'run card, which must be positive.')
     if contract['ickkw'] == 3 and (joint or contract['max_n_matched_jets'] >= 0):
         # njmax may cover samples generated in other process directories.
         # Check the effective value, including case-insensitive user options,
@@ -1554,29 +1498,31 @@ def pythia8_settings(contract, card, run, installation):
                 'FxFx merging: njmax (JetMatching:nJetMax) must be an integer: %s.'
                 % njmax)
         if joint and njmax < n_light:
-            raise ShowerInterfaceError('FxFx/Delta needs njmax >= npNLO = %d.' % n_light)
+            raise ShowerInterfaceError('njmax must not be smaller than npNLO = %d of the '
+                                       'events.' % n_light)
         if joint and heavy and njmax != 1:
-            raise ShowerInterfaceError('FxFx/Delta top pairs require njmax = 1.')
-        # max_n_matched_jets also counts the jet of the real emission. If all
-        # events have max_n_matched_jets - 1 Born jets, njmax may therefore be
-        # one less.
-        born_jets = contract['max_n_matched_jets'] - 1
-        real_leg = ((joint or (native_fixed_top and njmax == 1))
-                    and born_jets == n_light)
-        if (njmax == n_light == born_jets and njmax >= 0 and not heavy and not joint
-                and contract['parton_shower'] == 'PYTHIA8' and not contract['mcatnlo_delta']
-                and contract['npnlo_attribute'] and not contract['legacy']):
-            real_leg = True
-            notes.append('njmax = %d is the number of Born jets of these events. '
+            raise ShowerInterfaceError('fxfx_delta for top pairs requires njmax = 1.')
+        if joint and not heavy and njmax > 2:
+            raise ShowerInterfaceError('fxfx_delta for W+ requires njmax = 0, 1 or 2, the largest '
+                                       'number of Born jets of all merged samples.')
+        # max_n_matched_jets also counts the jet of the real emission. If the
+        # events have at most max_n_matched_jets - 1 Born jets, njmax may
+        # therefore be one less. Older files do not have max_npnlo.
+        born_jets = contract['max_npnlo'] if contract['max_npnlo'] >= 0 else n_light
+        one_less = (0 <= njmax == born_jets == contract['max_n_matched_jets'] - 1
+                    and contract['parton_shower'] == 'PYTHIA8'
+                    and contract['npnlo_attribute'] and not contract['legacy'])
+        if one_less and not joint:
+            notes.append('njmax = %d is the largest number of Born jets of these events. '
                          'max_n_matched_jets = %d also counts the jet of the real '
                          'emission.' % (njmax, contract['max_n_matched_jets']))
-        if not real_leg and njmax < contract['max_n_matched_jets']:
+        if not one_less and njmax < contract['max_n_matched_jets']:
             raise ShowerInterfaceError(
                 'FxFx merging: njmax (JetMatching:nJetMax = %s) must be at least '
                 'max_n_matched_jets = %s, recorded from proc_characteristics at '
                 'event generation. Larger values are allowed for samples '
                 'generated in separate process directories. One less is allowed '
-                'if all events have this number of Born jets.'
+                'if no event has more Born jets than that.'
                 % (njmax, contract['max_n_matched_jets']))
     for setting in s.overridden:
         notes.append('UNSAFE: %s = %s overrides a setting required by the '

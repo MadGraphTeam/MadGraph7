@@ -7823,6 +7823,10 @@ class AskforEditCard(cmd.OneLinePathCompletion):
             #check relation between ickkw and shower_card
             if 'run' in self.allow_arg and self.run_card['ickkw'] == 3 :
                 if 'shower' in self.allow_arg:
+                    if self.run_card['fxfx_delta'] and \
+                                       -1 in (self.shower_card['qcut'], self.shower_card['njmax']):
+                        raise banner_mod.InvalidRunCard('fxfx_delta: set Qcut and njmax in the shower card. '
+                            'njmax is the largest number of Born jets. Use the same values for all merged samples.')
                     if self.shower_card['qcut'] == -1:
                         self.do_set('shower_card qcut %f' % (2*self.run_card['ptj'])) 
                     elif self.shower_card['qcut'] < self.run_card['ptj']*2:

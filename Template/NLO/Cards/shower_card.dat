@@ -60,9 +60,11 @@ is_bbar      = XXX      # T if bb~ production           !ONLY FOR HERWIG6!
 Qcut       = XXX     # Merging scale for FxFx
 njmax      = XXX       # Maximal multiplicity in the merging (FxFx): the
 #                     # largest number of Born jets of all merged samples,
-#                     # e.g. 2 for W+ with 0, 1 and 2 jets. -1 uses
+#                     # e.g. 2 for W+ with 0, 1 and 2 jets. Must not be
+#                     # smaller than in the sample to shower. -1 uses
 #                     # max_n_matched_jets from the generation, which also
-#                     # counts the jet of the real emission.
+#                     # counts the jet of the real emission. With fxfx_delta
+#                     # set Qcut and njmax to a value.
 deltar_fxfx_match_weak = XXX  # FxFx merging, with and without fxfx_delta
 #                     # (PYTHIA8 only). T matches the light partons from weak
 #                     # clusterings to jets like all others, and clusters the

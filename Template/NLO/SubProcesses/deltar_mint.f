@@ -56,8 +56,8 @@
 ! forward-trial mark and does not require the linked shower library.
       if (deltar_mode.eq.3) return
       if (mg7_deltar_available().ne.1)
-     $   error stop 'DeltaR: rebuild with DELTAR_PYTHIA8 pointing to the shower installation'
-      write(*,*) 'MG7_DELTAR mode, strength, cap, trials:',
+     $   error stop 'deltar_mode 1 and 2: set pythia8_path or DELTAR_PYTHIA8, compile again'
+      write(*,*) 'deltar_mode, strength, cap, trials:',
      $     deltar_mode,deltar_strength,deltar_cap,deltar_trials
       write(*,*) 'MG7_DELTAR damping, qfactor:',
      $     deltar_damping,deltar_qfactor

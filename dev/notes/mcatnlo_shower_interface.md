@@ -37,11 +37,15 @@ short-distance cross section. User documentation is in
 | `parton_shower` | shower of the MC counterterms; must match the run card |
 | `mcatnlo_delta` | MC@NLO-Delta: per-dipole starting scales in the LHE file |
 | `ickkw`, `ptj` | FxFx merging and its matrix-element cut |
-| `max_n_matched_jets` | minimum allowed FxFx `njmax`, from `proc_characteristics`; -1 if unknown in older files |
+| `max_n_matched_jets` | FxFx: largest number of matched jets, with the jet of the real emission, from `proc_characteristics`; -1 if unknown in older files |
+| `max_npnlo` | FxFx: largest `npNLO` (number of Born jets) of the scanned events; -1 if unknown |
+| `fxfx_delta` | FxFx merging of MC@NLO-Delta or MC@NLO-rho |
+| `fxfx_heavy_coloured` | number of stable top quarks in the Born process of an FxFx sample |
 | `qed_matching` | QED splittings are matched (`splitting_types` contains QED) |
 | `pythia8_mmaxgamma` | `#Pythia8MMaxGamma` of `FKS_params.dat` |
 | `fxfx_pythia8_finite_terms` | FxFx Sudakov finite terms (forced for PYTHIA8) |
-| `deltar_mode` | Optional value 3 identifies S0, W and F. The production shower continues W and F with local recoil. It infers the Born multiplicity from the real records if S0 is absent. |
+| `deltar_mode` | 3 for MC@NLO-rho. The events have the label `DR3`: 0 without emission, 1 with a first emission, 2 hard remainder. The last two use the local recoil in the shower. |
+| `hard_law`, `hard_law_survival`, `hard_law_start` | `MCExplicitKLSum` with `deltar_mode = 3` and its two settings, from the line `MCHardLaw:` of the event header. `hard_law_start` gives the shower start of the hard remainder. |
 | `born_coloured_partons` | coloured final-state particles of the Born production system (`TimeShower:nPartonsInBorn`); -1 if mixed |
 | `nlo_resonance_decays` | resonances written in the events whose decay is part of the NLO calculation (coloured daughters, or charged ones with QED matching) |
 | `npnlo_attribute` | the events carry the `npNLO` attribute |
@@ -51,21 +55,23 @@ short-distance cross section. User documentation is in
 The last three event-dependent entries come from `scan_events`, which reads
 the beginning of every event file produced by the integration channels.
 
+Labels at the end of the `#aMCatNLO` line of an event:
+
+* `DR3 k scale` (`deltar_mode = 3`): the kind `k` as in the table and the
+  starting scale of the shower;
+* `DRJET i` in front of it (`deltar_outer_ptj`): 1 and 2 for an event with a
+  real emission above and below the cut, 3 for one without an emission, 4 for
+  one without an emission below the cut (`fxfx_delta` only).
+
 ## Pythia8 settings
 
-### Optional scalar start on H events
+### Scalar starting scale of H events
 
-For unmerged MC@NLO–Δ with Pythia8 (`mcatnlo_delta = True`,
-`deltar_mode = 0`, `ickkw = 0`), the NLO run card accepts
-`True = delta_scalar_h`. The default `False` keeps the directed H starts.
-Both choices use the same Δ matching probability and S-event scales.
-
-With this option, the selected H sector and fold supply the ordinary
-MC@NLO start, the maximum of the real and underlying Born dipole scales.
-If no Born flow exists, only the real scale enters. MG7 writes the value
-to SCALUP and to every directed H entry. Pythia8 therefore uses its usual
-Δ reader for the whole file. No extra shower setting or contract field
-is needed. Regenerate the hard events to change the prescription.
+`delta_scalar_h = True` in the run card gives the H events of MC@NLO-Delta
+(`deltar_mode = 0`, no merging) the starting scale of ordinary MC@NLO, the
+maximum of the real and the Born dipole scales. MG7 writes it to SCALUP and
+to all dipole entries of the event, so that the shower needs no other
+setting. The matching weights and the S events do not change.
 
 ### Settings enforced at shower time
 
@@ -88,10 +94,15 @@ that switch. ISR remains locked off for ultraperipheral photon beams.
 Turning off matched radiation otherwise needs the unsafe opt-in. With QED
 matching, `qed_shower = F` is ignored with a warning.
 
-FxFx `njmax` may exceed `max_n_matched_jets` to cover samples generated in
-separate process directories. Its default, -1, uses the recorded maximum.
-The effective `JetMatching:nJetMax`, including `pythia8_options`, must meet
-this lower bound when it is known; it is not locked to an equality.
+FxFx `njmax` is the largest number of Born jets of all merged samples, which
+may come from separate process directories. It must be at least
+`max_n_matched_jets`, or one less if this equals `max_npnlo`: the recorded
+value also counts the jet of the real emission. Its default, -1, uses
+`max_n_matched_jets`. The same rule holds for `JetMatching:nJetMax` in
+`pythia8_options`. For `fxfx_delta` there is no default, and `Qcut` must be set
+too.
+
+`Main:spareMode2` tells the driver the value of `deltar_mode`. It is locked.
 
 Required settings unknown to the installed Pythia8 version stop the run
 (per-feature gating, from the `xmldoc` of the installation); unknown

@@ -121,11 +121,12 @@ UNEXPECTED = 'DeltaR mode 3 (IDE 18) grids used without deltar_mode=3'
 DIFFERENT = 'DeltaR mode 3 settings differ from mint_grids'
 MALFORMED = 'Malformed DeltaR mode 3 (IDE 18) row'
 DUPLICATE = 'more than one DeltaR mode 3 (IDE 18) row'
-VERSIONED = 'Unsupported DeltaR mode 3 (IDE 18) schema version'
+VERSIONED = 'mint_grids was written by another version of the code'
+OLD_VERSIONED = 'Unsupported DeltaR mode 3 (IDE 18) schema version'      # older readers
 INVALID = 'Invalid DeltaR mode 3 (IDE 18) row'
 SETTINGS_INVALID = 'Invalid DeltaR mode 3 settings for the IDE 18 grid marker'
-MESSAGES = (MISSING, UNEXPECTED, DIFFERENT, MALFORMED, DUPLICATE, VERSIONED, INVALID,
-            SETTINGS_INVALID)
+MESSAGES = (MISSING, UNEXPECTED, DIFFERENT, MALFORMED, DUPLICATE, VERSIONED,
+            OLD_VERSIONED, INVALID, SETTINGS_INVALID)
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]

@@ -273,12 +273,14 @@ c Scalar stores avoid compiler-allocated array-constructor temporaries.
       key_i(5)=ichan
       key_i(6)=granny_i
       key_i(7)=granny_j
-c All FxFx runs apply the cut on clustering scales and skip weak
-c jets. Before clustering, ptj is not a lower bound on each outgoing
-c parton, even in ordinary MC@NLO. Keep the cut in passcuts.
+c With FxFx merging the cut is applied in passcuts to the clustering
+c scales, and not to all light partons. ptj is then no lower bound on
+c the transverse momentum of each outgoing parton.
+c It is still used for the sampling of tau, see taumin_s below.
       tau_ptj=ptj
       if (ickkw.eq.3) tau_ptj=0d0
-      key_r(1)=tau_ptj
+      key_r(1)=ptj
+      if (ickkw.eq.3) key_r(1)=-ptj
       key_r(2)=ptgmin
       key_r(3)=ptl
       key_r(4)=mll
@@ -718,6 +720,10 @@ c If the lower bound found here is smaller than the hard bound,
 c simply set the soft bound equal to the hard bound.
             taumin_s(iFKS,ichan)=
      &           max(taumin_j(iFKS,ichan),taumin_s(iFKS,ichan))
+c The map in tau needs a positive soft bound, also if all particles are
+c massless. It removes no phase space.
+            if (ickkw.eq.3.and..not.native_mapping) taumin_s(iFKS,ichan)=
+     &           max(taumin_s(iFKS,ichan),2d0*ptj)
 c
 c For the bound, we have to square and divide by stot.
             tau_lower_bound_resonance=taumin_s(iFKS,ichan)**2/stot

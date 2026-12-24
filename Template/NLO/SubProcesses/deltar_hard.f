@@ -240,7 +240,7 @@
       type(hard_unit),intent(in) :: x
       double precision,intent(out) :: w(3),check
       integer b
-      double precision s,others,total,h,mine,native,share,sum_h
+      double precision s,others,total,mine,native,share,sum_h
       logical eligible,own_born
       w=0d0
       check=0d0

@@ -21,8 +21,8 @@ import tempfile
 
 TAG = 'IDE 16'
 FIELDS = ('strength', 'cap', 'qfactor', 'trials', 'damping', 'guard', 'profile')
-MISSING = 'DeltaR transfer missing from mint_grids'
-UNEXPECTED = 'DeltaR transfer differs from mint_grids'
+MISSING = 'deltar_mode=2 row (IDE 16) missing from mint_grids'
+UNEXPECTED = 'mint_grids of deltar_mode=2 (IDE 16) used without it'
 DIFFERENT = 'DeltaR settings differ from mint_grids'
 MALFORMED = 'Malformed DeltaR (IDE 16) row'
 DUPLICATE = 'more than one DeltaR (IDE 16) row'

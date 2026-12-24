@@ -205,12 +205,3 @@ class TestHardSum(unittest.TestCase):
             card.write_text(text)
             result = self.run_check('%d\n' % mode)
             self.assertEqual(result.stdout.split(), ['law', str(law), '0', '0'], result.stderr)
-            # An older card states the law. It must agree.
-            for old in (0, 1):
-                card.write_text(text + '#hard_law\n%d\n' % old)
-                result = self.run_check('%d\n' % mode)
-                if old == law:
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                else:
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn('hard_law contradicts MCExplicitKLSum', result.stderr)

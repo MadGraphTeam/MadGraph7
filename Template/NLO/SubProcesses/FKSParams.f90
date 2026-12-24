@@ -24,10 +24,10 @@ module FKSParams
   double precision :: MCVirtualEnvelopeFactor=1d0
   double precision :: MCOrdinaryEnvelopeFactor=1d0
   logical :: MCExplicitKLSum=.false.
-  ! Sum over histories in deltar_mode=3 (see FKS_params.dat): law,
-  ! reference survival and start of the redistributed hard term. The law
-  ! follows MCExplicitKLSum (set_hard_law), -1 before that.
-  integer :: hard_law=-1,hard_law_survival=0,hard_law_start=0
+  ! MCExplicitKLSum with deltar_mode=3 (see FKS_params.dat): the shared
+  ! hard remainder (hard_law=1, set by set_hard_law), the survival factor
+  ! used as reference and the shower start of these events.
+  integer :: hard_law=0,hard_law_survival=0,hard_law_start=0
   logical :: MCGroupHistoryRows=.false.
   logical :: MCSumHistoryFlows=.false.
   integer :: MCHistoryScaleFolds=1
@@ -134,9 +134,6 @@ contains
              read(68,*,end=999) MCSumVirtualHelicities
           else if (buff .eq. '#MCExplicitKLSum') then
              read(68,*,end=999) MCExplicitKLSum
-          else if (buff .eq. '#hard_law') then
-             read(68,*,end=999) hard_law
-             if (hard_law<0.or.hard_law>1) error stop 'hard_law must be 0 or 1'
           else if (buff .eq. '#hard_law_survival') then
              read(68,*,end=999) hard_law_survival
              if (hard_law_survival<0.or.hard_law_survival>2) error stop 'hard_law_survival must be 0, 1 or 2'
@@ -342,7 +339,7 @@ contains
     MCVirtualInS=.false.
     MCSumVirtualHelicities=.false.
     MCExplicitKLSum=.false.
-    hard_law=-1
+    hard_law=0
     hard_law_survival=0
     hard_law_start=0
     MCGroupHistoryRows=.false.
@@ -371,15 +368,10 @@ contains
 
 
   subroutine set_hard_law(mode3)
-    ! MCExplicitKLSum alone selects the law of deltar_mode=3. An earlier law,
-    ! hard_law=0 with the sum on, moved rate between Born configurations.
-    ! Refuse a card that still asks for it.
+    ! With deltar_mode=3, MCExplicitKLSum shares only the hard remainder
+    ! among the histories.
     logical,intent(in) :: mode3
-    integer :: law
-    law=merge(1,0,mode3.and.MCExplicitKLSum)
-    if (hard_law/=-1.and.hard_law/=law) &
-         error stop 'hard_law contradicts MCExplicitKLSum: remove it from FKS_params.dat'
-    hard_law=law
+    hard_law=merge(1,0,mode3.and.MCExplicitKLSum)
   end subroutine set_hard_law
 
   subroutine configure_fxfx_sudakov(ickkw,nlo_ps,shower,printParam)

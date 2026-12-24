@@ -1117,9 +1117,8 @@ C ----------
                 ANS(1,I)=ANS(1,I)+T(1,I)
                 ANS(2,I)=ANS(2,I)+T(2,I)
             ENDDO
-c A zero coherent Born can still contribute to the diagram squares
-c in AMP2. All integration channels need the same partition even if
-c these diagrams cancel exactly on the first helicity test point.
+c Keep a helicity also if the diagrams cancel exactly in the sum. Their
+c squares in AMP2 are needed for the multi-channel weights.
             if (borns(1,0).ne.0d0.or.any(ret_saveamp(:,ihel).ne.(0d0,0d0)))
      $           GOODHEL(IHEL,nFKSprocess)=.TRUE.
             if (borns(2,0).ne.0d0.or.any(ret_saveamp(:,ihel+skip(nFKSprocess)).ne.(0d0,0d0)))
@@ -1259,7 +1258,7 @@ C      endif
                 ANS(1,I)=ANS(1,I)+T(1,I)
                 ANS(2,I)=ANS(2,I)+T(2,I)
             ENDDO
-c Keep the same diagram support as the scalar helicity filter.
+c Same condition as in SBORN above
             if (borns(1,0).ne.0d0.or.any(ret_saveamp(:,ihel).ne.(0d0,0d0)))
      $           GOODHEL(IHEL,ifks)=.TRUE.
             if (borns(2,0).ne.0d0.or.any(ret_saveamp(:,ihel+skip(ifks)).ne.(0d0,0d0)))

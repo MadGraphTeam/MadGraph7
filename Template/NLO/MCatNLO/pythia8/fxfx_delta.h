@@ -1,6 +1,8 @@
-// FxFx matching for direct, fixed-multiplicity MC@NLO-Delta records.
-// The LHE pt_clust_i flags describe the matching problem. Only scalup_i_j
-// supplies radiation starts. Keep both on the same event throughout next().
+// FxFx merging of MC@NLO-Delta and MC@NLO-rho events (fxfx_delta) with a
+// fixed number of Born jets. The attributes pt_clust_i of the event file
+// tell which partons need a matched jet, and scalup_i_j are the starting
+// scales of the shower. Pythia has one scale per parton for both, so that
+// this class gives each step the right one.
 #ifndef MG5_FXFX_DELTA_H
 #define MG5_FXFX_DELTA_H
 
@@ -15,7 +17,6 @@ struct Error : std::runtime_error { using std::runtime_error::runtime_error; };
 #include "Pythia8Plugins/JetMatchingHooks.h"
 #include <algorithm>
 #include <cmath>
-#include <functional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -64,24 +65,11 @@ public:
 
 class DeltaMatching : public LightMatching {
 public:
-  enum class Outcome { accepted, processVeto, partonVeto, lost };
-  struct Trial {
-    long index = 0;              // one-based LHE input index
-    int born = 0, light = 0, weak = 0; // weak always counts original LHE labels
-    char kind = '?';             // S/H, or 0/W/F for Delta-r
-    double weight = 0., scale = 0.;
-    std::vector<double> filteredDJR; // sqrt(dij) for the matching subset only
-  };
-  using Observer = std::function<void(const Trial&, Outcome)>;
-
-  explicit DeltaMatching(Observer observer = {}) : observe(observer) {}
-
   bool initAfterBeams() override {
     auto& s = *settingsPtr;
-    // The shower counts every outgoing coloured Born particle, while
-    // npNLO and the merging veto count only light partons.  In the two
-    // supported families the settings disambiguate these counts. Check
-    // the corresponding particle content on *each* record below.
+    // The shower counts all coloured Born partons, npNLO and the merging
+    // only the light ones. Top pairs are merged up to one jet, W+ up to
+    // two, which tells the two processes apart. read() checks each event.
     const int nColoured = s.mode("TimeShower:nPartonsInBorn");
     const int nMax = s.mode("JetMatching:nJetMax");
     nHeavy = (nMax == 1 && nColoured >= 2) ? 2 : 0;
@@ -104,29 +92,26 @@ public:
         || !(s.parm("JetMatching:qCutME") > 0.)
         || !std::isfinite(s.parm("JetMatching:qCut"))
         || !(s.parm("JetMatching:qCut") > s.parm("JetMatching:qCutME")))
-      throw Error("inconsistent FxFx/Delta shower settings");
+      throw Error("the shower settings do not fit events generated with fxfx_delta");
     return JetMatchingMadgraph::initAfterBeams();
   }
 
-  // Call immediately after LHAupLHEF::setEvent, before ProcessContainer
-  // copies the scales. Pythia 8.318 includes *all* attributes ending in
-  // _i in the leg minima. That includes the weak-jet tag, 1 MeV below
-  // SCALUP. The original header and directed scales remain in Info.
+  // Check an event and set the shower start of each parton to the smallest
+  // scalup_i_j. Pythia also takes pt_clust_i into this minimum. Call it
+  // right after LHAupLHEF::setEvent.
   void read(const Pythia8::Info& info, std::vector<Pythia8::LHAParticle>& part,
             double& scale, double weight) {
     if (pending) finish(Outcome::lost);
-    trial = Trial{};
-    trial.index = ++nRead;
-    trial.born = nBorn;
-    trial.weight = weight;
-    trial.scale = info.getScalesAttribute("SCALUP");
+    ++nRead;
+    nLight = nWeak = 0;
+    scalup = info.getScalesAttribute("SCALUP");
     if (info.LHEFversion() != 3 || !info.scales || !std::isfinite(weight)
-        || !(trial.scale > 0.001) || !std::isfinite(trial.scale))
-      fail("invalid LHEF3 scales, SCALUP or weight");
+        || !(scalup > 0.001) || !std::isfinite(scalup))
+      fail("invalid scales, SCALUP or weight");
     if (info.getEventAttribute("npNLO", true) != std::to_string(nBorn)
         || info.getEventAttribute("npLO", true) != "-1")
-      fail("npNLO/npLO disagree with the fixed Born multiplicity");
-    trial.kind = kind(info.getEventComments());
+      fail("npNLO is not the Born multiplicity of the settings");
+    const bool real = isReal(info.getEventComments());
     const int count = int(part.size());
     if (count < 4) fail("missing LHE particles");
     weak.assign(count, false);
@@ -138,7 +123,7 @@ public:
       const bool beam = i <= 2;
       if (p.statusPart != (beam ? -1 : 1) || p.mother1Part != (beam ? 0 : 1)
           || p.mother2Part != (beam ? 0 : 2))
-        fail("expected two beams and direct final-state daughters");
+        fail("expected two beams and stable final-state particles");
       const int id = std::abs(p.idPart);
       const bool quark = id >= 1 && id <= 5;
       const bool light = quark || p.idPart == 21;
@@ -156,7 +141,7 @@ public:
       } else if (light) {
         if (c <= 0 || a <= 0 || c == a) fail("invalid gluon colours");
       } else {
-        if (beam || p.idPart != 24 || c || a) fail("expected direct W+");
+        if (beam || p.idPart != 24 || c || a) fail("expected a stable W+");
         ++singlets;
       }
       for (const int line : {c, a}) {
@@ -168,26 +153,22 @@ public:
           occurrences += colour + anti;
           flow += (j <= 2 ? -1 : 1) * (colour - anti);
         }
-        if (occurrences != 2 || flow != 0) fail("broken hard colour line");
+        if (occurrences != 2 || flow != 0) fail("broken colour line");
       }
       if (!beam) {
         const double tag = info.getScalesAttribute("pt_clust_" + std::to_string(i));
         ++fields;
-        const double diff = trial.scale - tag;
-        // ES24.16 relative to the serialized header scale. A W can
-        // also carry the lower label but never counts as a weak jet.
+        const double diff = scalup - tag;
+        // SCALUP for a parton that needs a matched jet, 1 MeV less for
+        // partons from weak clusterings and for heavy particles
         const bool lower = std::abs(diff - 0.001) <= 1.e-8;
-        // A top has a directed shower scale and the lower clustering
-        // tag. It remains a heavy hard leg in both matching options.
-        if (top && !lower) fail("expected lower top clustering tag");
-        // Only the matching copy sees this variation. Keep the input label
-        // count for the observer and validate all original tags and starts.
+        if (top && !lower) fail("a top quark cannot be matched to a jet");
         weak[i] = light && lower && !matchWeakJets;
         if (!std::isfinite(tag) || !(tag > 0.)
             || (!lower && std::abs(diff) > 1.e-8))
           fail("missing or ambiguous pt_clust_" + std::to_string(i));
-        if (light) ++trial.light;
-        if (light && lower) ++trial.weak;
+        if (light) ++nLight;
+        if (weak[i]) ++nWeak;
       }
       p.scalePart = -1.;
       if (!light && !top) continue;
@@ -196,21 +177,20 @@ public:
         const std::string key = "scalup_" + std::to_string(i) + "_" + std::to_string(j);
         const double q = info.getScalesAttribute(key);
         ++fields;
-        if (!(q > 0.) || !std::isfinite(q) || q > trial.scale
-            || (mode == 3 && q != trial.scale))
-          fail("invalid or missing directed scale " + key);
+        if (!(q > 0.) || !std::isfinite(q) || q > scalup
+            || (mode == 3 && q != scalup))
+          fail("invalid or missing " + key);
         if (p.scalePart < 0. || q < p.scalePart) p.scalePart = q;
         largest = std::max(largest, q);
       }
-      if (p.scalePart < 0.) fail("coloured leg without a shower start");
+      if (p.scalePart < 0.) fail("coloured parton without a shower start");
     }
-    if (fields != info.scales->attributes.size() || largest != trial.scale)
-      fail("unexpected scale key or inconsistent maximum directed start");
-    const bool real = trial.kind != 'S' && trial.kind != '0';
+    if (fields != info.scales->attributes.size() || largest != scalup)
+      fail("unexpected scale, or SCALUP is not the largest scalup_i_j");
     if (singlets != (nHeavy ? 0 : 1) || tops != nHeavy / 2
-        || antiTops != nHeavy / 2 || trial.light != nBorn + int(real))
-      fail("inconsistent hard multiplicity and event class");
-    scale = trial.scale;
+        || antiTops != nHeavy / 2 || nLight != nBorn + int(real))
+      fail("the particles do not fit npNLO and the S/H label");
+    scale = scalup;
     original = part;
     pending = true;
     sorted = false;
@@ -219,11 +199,10 @@ public:
 
   bool doVetoProcessLevel(Pythia8::Event& process) override {
     if (!pending || sorted || process.size() != int(original.size()) + 2
-        || infoPtr->scalup() != trial.scale || process.scale() != trial.scale)
-      fail("inconsistent LHE to hard-process mapping");
-    // JetMatching saves eventProcessOrig and reads its labels again at
-    // parton level. Set the flags on a copy. Never alter the hard process
-    // used for radiation, including a weak parton's physical start.
+        || infoPtr->scalup() != scalup || process.scale() != scalup)
+      fail("the hard process is not that of the event file");
+    // Pythia recognises partons from weak clusterings by their scale. Set
+    // it in a copy, so that the starts of the shower do not change.
     Pythia8::Event copy = process;
     for (int i = 1; i < int(original.size()); ++i) {
       const auto& p = original[i];
@@ -231,55 +210,53 @@ public:
       if (c.id() != p.idPart || c.col() != p.col1Part || c.acol() != p.col2Part
           || (i > 2 && (!c.isFinal() || c.mother1() != 3 || c.mother2() != 4))
           || (p.scalePart > 0. && c.scale() != p.scalePart))
-        fail("particle or shower start changed at LHE leg " + std::to_string(i));
+        fail("the shower changed particle " + std::to_string(i));
       if (i > 2 && c.colType() != 0 && c.idAbs() != 6)
-        c.scale(weak[i] ? (std::trunc(1000. * trial.scale) - 0.5) * 0.001
-                        : trial.scale);
+        c.scale(weak[i] ? (std::trunc(1000. * scalup) - 0.5) * 0.001 : scalup);
     }
     const bool veto = JetMatchingMadgraph::doVetoProcessLevel(copy);
     checkLabels();
-    if (npNLO() != nBorn || getProcessSubset().size() != trial.light - excluded())
-      fail("wrong Born multiplicity or process matching subset");
+    if (npNLO() != nBorn || getProcessSubset().size() != nLight - nWeak)
+      fail("wrong number of partons to be matched");
     sorted = true;
     if (veto) finish(Outcome::processVeto);
     return veto;
   }
 
   bool doVetoPartonLevelEarly(const Pythia8::Event& event) override {
-    if (!pending || !sorted) fail("parton veto without a corresponding hard event");
+    if (!pending || !sorted) fail("no hard event for the veto");
     const bool veto = JetMatchingMadgraph::doVetoPartonLevelEarly(event);
     checkLabels();
     const auto counts = nMEpartons();
-    if (counts.first != trial.light || counts.second != trial.light - excluded())
-      fail("wrong matrix-element matching multiplicities");
-    if (observe) trial.filteredDJR = getDJR();
+    if (counts.first != nLight || counts.second != nLight - nWeak)
+      fail("wrong number of partons in the veto");
     checked = true;
     if (veto) finish(Outcome::partonVeto);
     return veto;
   }
 
-  // Call once after each next(), including the final false return. A
-  // vetoed tail can exhaust the reader inside a single call.
+  // Call once after each next(), also after the last one, which returns
+  // false. A single call can read several vetoed events.
   void result(bool accepted) {
-    if (accepted && (!pending || !checked)) fail("event bypassed the FxFx veto");
+    if (accepted && (!pending || !checked)) fail("the event was not tested by the veto");
     if (pending) finish(accepted ? Outcome::accepted : Outcome::lost);
   }
 
-  const Trial& current() const { return trial; }
   long nRead = 0, nAccepted = 0, nProcessVeto = 0, nPartonVeto = 0, nLost = 0;
 
 private:
+  enum class Outcome { accepted, processVeto, partonVeto, lost };
   int nBorn = -1, nHeavy = 0, mode = -1;
   bool matchWeakJets = false;
-  int excluded() const { return matchWeakJets ? 0 : trial.weak; }
   bool pending = false, sorted = false, checked = false;
-  Trial trial;
-  Observer observe;
+  // The current event: light partons, those not matched to jets, SCALUP
+  int nLight = 0, nWeak = 0;
+  double scalup = 0.;
   std::vector<Pythia8::LHAParticle> original;
   std::vector<bool> weak;
 
   [[noreturn]] void fail(const std::string& reason) const {
-    throw Error("FxFx/Delta LHE event " + std::to_string(trial.index) + ": " + reason);
+    throw Error("event " + std::to_string(nRead) + " of fxfx_delta: " + reason);
   }
 
   static bool connected(const Pythia8::LHAParticle& a, const Pythia8::LHAParticle& b) {
@@ -287,41 +264,44 @@ private:
         || (a.col2Part && (a.col2Part == b.col1Part || a.col2Part == b.col2Part));
   }
 
-  char kind(const std::string& comments) const {
+  // The line #aMCatNLO: 1 or 2 for S or H events and, for deltar_mode = 3,
+  // DR3 with the kind of the event (0 is an S event) and the shower start
+  bool isReal(const std::string& comments) const {
     std::istringstream lines(comments);
     std::string line, word;
-    char result = '?';
+    bool found = false, real = false;
     while (std::getline(lines, line)) {
       std::istringstream in(line);
       if (!(in >> word) || word != "#aMCatNLO") continue;
-      if (result != '?' || !(in >> word) || (word != "1" && word != "2"))
-        fail("invalid #aMCatNLO record");
-      const bool real = word == "2";
-      result = real ? 'H' : 'S';
+      if (found || !(in >> word) || (word != "1" && word != "2"))
+        fail("invalid #aMCatNLO line");
+      found = true;
+      real = word == "2";
+      bool labelled = false;
       while (in >> word) {
         if (word != "DR3") continue;
         int code;
-        double ceiling;
-        if (mode != 3 || !(in >> code >> ceiling) || (in >> word)
+        double start;
+        if (mode != 3 || !(in >> code >> start) || (in >> word)
             || code < 0 || code > 2 || real != (code != 0)
-            || !(std::abs(ceiling - trial.scale) <= 5.1e-8 * trial.scale))
-          fail("invalid DR3 class or continuation ceiling");
-        result = "0WF"[code];
+            || !(std::abs(start - scalup) <= 5.1e-8 * scalup))
+          fail("invalid DR3 label");
+        labelled = true;
       }
-      if (mode == 3 && (result == 'H' || result == 'S')) fail("missing DR3 class");
+      if (mode == 3 && !labelled) fail("missing DR3 label");
     }
-    if (result == '?') fail("missing #aMCatNLO record");
-    return result;
+    if (!found) fail("missing #aMCatNLO line");
+    return real;
   }
 
   void checkLabels() const {
-    if (int(typeSet[0].size()) != trial.light - excluded()
-        || int(typeSet[2].size()) != excluded() || int(typeSet[1].size()) != nHeavy)
-      fail("wrong number of light, weak or heavy matching partons");
+    if (int(typeSet[0].size()) != nLight - nWeak
+        || int(typeSet[2].size()) != nWeak || int(typeSet[1].size()) != nHeavy)
+      fail("wrong number of light, weak or heavy partons in the merging");
     for (int i = 3; i < int(original.size()); ++i) {
       const int type = std::abs(original[i].idPart) == 6 ? 1 : (weak[i] ? 2 : 0);
       if (original[i].scalePart > 0. && !typeSet[type].count(i + 2))
-        fail("matching label changed at LHE leg " + std::to_string(i));
+        fail("wrong type of particle " + std::to_string(i) + " in the merging");
     }
   }
 
@@ -331,7 +311,6 @@ private:
     if (result == Outcome::lost) ++nLost;
     if (result == Outcome::accepted) ++nAccepted;
     pending = false;
-    if (observe) observe(trial, result);
   }
 };
 

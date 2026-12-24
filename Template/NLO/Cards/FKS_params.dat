@@ -175,41 +175,37 @@
 2
 ! Default :: 2
 !
-! Combine the full finite virtual with the other S weights before
-! unweighting. In steps 1 and 2 this evaluates the loop at the first
-! supported fold of every Born point and reuses it in the other folds.
-! Step 0 still uses the adaptive virtual approximation. Unlike setting
-! MinVirtualFraction to one, this removes the separate residual stream.
-! The usual loop helicity sampling still applies. Set NHelForMCoverHels
-! to -1 to sum helicities before choosing the S fold and cancelling.
-! For nominal unmerged pp QCD MC@NLO with PYTHIA8, with or without
-! Delta damping. Regenerate grids after a change.
+! Add the virtual corrections to the other weights of the S events
+! before the unweighting, instead of generating separate virtual events.
+! In the steps 1 and 2 the loop is then evaluated once for every Born
+! point and used for all folds. Step 0 uses the approximation of the
+! virtual corrections as before. The sampling of the loop helicities is
+! not changed (see NHelForMCoverHels and MCSumVirtualHelicities).
+! For all matching methods with PYTHIA8, proton beams and QCD
+! corrections, without scale, PDF or store_rwgt_info reweighting, and
+! without merging. MC@NLO-rho and fxfx_delta merging need it. Rerun the
+! integration after a change.
 #MCVirtualInS
 .false.
 ! Default :: .false.
 !
-! Extra safety factor for generation of separate virtual events.
-! A constant >= 1 trades efficiency for fewer upper-bound violations.
-! This leaves the grid, event mixture and nominal cross sections fixed.
-! It has no effect if MCVirtualInS removes the residual stream.
+! Factor >= 1 on the maximum weight for the separate virtual events.
+! A larger value gives fewer events above the maximum weight, but needs
+! more trials. The integration grids do not depend on it. No effect
+! with MCVirtualInS.
 #MCVirtualEnvelopeFactor
 1.0d0
 ! Default :: 1.0d0
 !
-! Extra safety factor for the ordinary S/H hit-or-miss envelope.
-! Includes Born-only generation. Separate virtual events use the
-! factor above. A finite constant >= 1 costs more generation trials
-! but reduces clipping by underestimated bounds. Inspect both streams
-! after a change. Neither factor requires a new integration grid.
+! The same factor for all other events.
 #MCOrdinaryEnvelopeFactor
 1.0d0
 ! Default :: 1.0d0
 !
-! Keep step 0 and its fitted surrogate unaltered. In steps 1 and 2
-! sum the loop helicities instead of sampling one, before taking the
-! absolute value. With MCVirtualInS off this only changes the virtual
-! residual stream. For a helicity sum in all steps use
-! NHelForMCoverHels = -1 instead. Regenerate grids after a change.
+! Sum over the loop helicities in the steps 1 and 2 instead of sampling
+! one of them. Step 0 does not change. For the sum in all steps set
+! NHelForMCoverHels to -1. The conditions are those of MCVirtualInS,
+! and fxfx_delta merging needs it. Rerun the integration after a change.
 #MCSumVirtualHelicities
 .false.
 ! Default :: .false.
@@ -284,22 +280,23 @@
 ! Use the refactored MC@NLO construction.  In this mode the complete
 ! explicit sum over native (kl) histories is formed before multiplying
 ! H-event subtraction terms by the outer S_ij function.
-! Keep it off (default) for all processes, also for DeltaR mode 3 with
-! or without the outer jet cut (DeltaRho). In mode 3 it is a check for
-! unmerged samples: every history keeps its native first emission, and
-! only the complete hard remainder is summed over the histories and
-! shared among the FKS labels. S0 events and the total rate do not
-! change. Regenerate grids after a change.
+! With MC@NLO-rho (deltar_mode = 3 in the run card) only the hard
+! remainder is summed over the histories and shared among the FKS
+! sectors. The first emission of each history, the events without
+! emission and the total rate do not change. This is a check of the
+! method without merging, and the default .false. is recommended. Rerun
+! the integration after a change.
 ! Set .false. to use the standard native-sector MC@NLO matching.
 #MCExplicitKLSum
 .false.
 ! Default :: .false.
 !
-! Settings of this sum in DeltaR mode 3, without effect if it is off.
-! The reference survival (0: zero, 1: one, 2: analytic) changes the
-! estimator only. The start selects the continuation of the shared term:
-! 0: native share of the label, 1: hard start, 2: first-emission start.
-! Regenerate grids after changing either of them.
+! Settings of MCExplicitKLSum with deltar_mode = 3. hard_law_survival is
+! the reference for the survival probability of the shared remainder: 0
+! zero, 1 one, 2 the analytic estimate. It changes the fluctuations but
+! not the mean. hard_law_start is the shower start of these events: 0
+! that of the FKS sector, 1 the hard scale, 2 that of the first
+! emission. Rerun the integration after a change.
 #hard_law_survival
 0
 ! Default :: 0
@@ -307,37 +304,39 @@
 0
 ! Default :: 0
 !
-! With MCExplicitKLSum, combine additional H rows if the native
-! luminosity lists have a different order but specify the same event.
-! Restricted to nominal unmerged pp PYTHIA8 Delta. Steps 1 and 2 only.
-! Regenerate grids after changing this option.
+! With MCExplicitKLSum, combine H events with the same external
+! particles also if their lists of parton luminosities have a different
+! order. Steps 1 and 2 only. For MC@NLO-Delta with PYTHIA8, proton beams
+! and QCD corrections, without merging and without scale or PDF
+! reweighting. Rerun the integration after a change.
 #MCGroupHistoryRows
 .false.
 ! Default :: .false.
 !
-! Sum over the unobserved colour flow in each inner H history. Keep
-! the sampled outer flow for S, H event colours and starting scales.
-! Requires MCExplicitKLSum and MCSubtractionAtFixedFlow in the same
-! setup as MCGroupHistoryRows. Regenerate grids after a change.
+! Sum over the Born colour flow in each history of the sum above. The
+! sampled flow still gives the S events, the colours of the H events and
+! the starting scales. Needs MCExplicitKLSum and
+! MCSubtractionAtFixedFlow, and the conditions of MCGroupHistoryRows.
 #MCSumHistoryFlows
 .false.
 ! Default :: .false.
 !
-! Stratify the internal starting scale of each KL history in steps
-! 1 and 2. A positive integer K averages K equal-probability slices
-! of the damping law. Keep the outer event's scales unchanged.
-! Same scope as MCGroupHistoryRows. Regenerate grids after a change.
+! Average over K values of the shower starting scale in each history of
+! the sum above, one in each of K intervals of equal probability. The
+! scales of the event do not change. Same conditions as for
+! MCGroupHistoryRows.
 #MCHistoryScaleFolds
 1
 ! Default :: 1
 !
-! Average complete sets of radiation folds at common S shower inputs.
-! 1 is the stock algorithm. 2 or 4 multiply the number of energy folds.
-! The product with the xi folding in the run card must divide 8.
-! Preserve each copy's joint law of flavour, scale and resonance choice.
-! Unmerged pp QCD PYTHIA8 Delta, full nominal output, combined flavours,
-! sampled Born flow and FKSExplicitSum. Use deltar_mode 0.
-! Rerun integration after changes.
+! Number of complete sets of radiation folds (1, 2 or 4) that are
+! averaged for one S event, with the same flavour, scale and resonance
+! choices. The number of folds in the energy is multiplied by it, and
+! the product must divide 8. For MC@NLO-Delta (deltar_mode = 0) with
+! PYTHIA8, proton beams and QCD corrections, without merging and without
+! scale or PDF reweighting. Needs FKSExplicitSum and
+! MCSubtractionAtFixedFlow, and SeparateFlavourConfigurations .false.
+! Rerun the integration after a change.
 #MCSFoldCopies
 1
 ! Default :: 1

@@ -1,12 +1,13 @@
 program check_fxfx_clustering
   implicit none
-  integer :: lpp(2)
+  integer :: lpp(2),ickkw
   double precision :: bwcutoff,d
-  common /test_run/ bwcutoff,lpp
+  common /test_run/ bwcutoff,lpp,ickkw
   common /to_dj/ d
   character(len=32) :: mode
   call get_command_argument(1,mode)
   lpp=1
+  ickkw=3
   bwcutoff=15d0
   d=1d0
   select case (mode)
@@ -24,6 +25,8 @@ program check_fxfx_clustering
      call check_roundoff_tie()
   case ('daughter_order')
      call check_daughter_order()
+  case ('zz')
+     call check_zz()
   case ('weak_frame')
      call check_weak_frame()
   case ('qcd_core')
@@ -381,6 +384,46 @@ contains
              call close(scales(1),expected,'coloured daughter invariant')
           enddo
        enddo
+    enddo
+  end subroutine
+
+  subroutine check_zz()
+    ! u ubar -> Z Z: the central vertex has the t-channel quark and one Z
+    ! as daughters. Only FxFx merging looks for the quark.
+    integer :: pdg(0:2,0:2,2),tree(2,-2:-1),ij(1),iord(0:1),conf,lst(2,2),ctype(15),counts(0:1)
+    integer :: masks(0:2,2),i,j
+    integer,parameter :: ids(4)=[2,-2,23,23]
+    integer,external :: qcd_vertex_mask
+    integer(kind=8) :: valid(1,15)
+    double precision,parameter :: mz=90d0,e=92.5d0,cosine=.3d0
+    double precision :: p(0:3,4),scales(0:1),k,q2,wanted
+    k=sqrt(e**2-mz**2)
+    p(:,1)=[e,0d0,0d0,e]
+    p(:,2)=[e,0d0,0d0,-e]
+    p(:,3)=[e,k*sqrt(1-cosine**2),0d0,k*cosine]
+    p(:,4)=p(:,1)+p(:,2)-p(:,3)
+    q2=2d0*e*(e-k*cosine)
+    ctype=0
+    do i=1,2
+       tree(:,-1)=[1,2+i]
+       tree(:,-2)=[-1,5-i]
+       call iforest_to_list(4,2,1,tree,[0],[2],ids,lst(1,i),pdg(0,0,i),ctype)
+       do j=1,2
+          masks(j,i)=qcd_vertex_mask(pdg(:,j,i))
+       enddo
+    enddo
+    call make_cluster_config_masks(4,1,2,lst,valid)
+    do ickkw=0,3,3
+       call cluster(4,p,2,1,lst,valid,pdg,masks,tree,ids,[0d0],[0d0],1,[0],conf, &
+            scales,ij,iord,ctype,counts)
+       if (ij(1).ne.5) error stop 'wrong ZZ clustering'
+       wanted=sqrt(q2)
+       if (ickkw.eq.0) wanted=sqrt(2d0*mz**2-q2)
+       call close(scales(0),sqrt(q2),'ZZ central scale')
+       call close(scales(1),wanted,'ZZ scale of the first vertex')
+       ! The reference scale is the geometric mean of the two.
+       if (abs(sqrt(scales(0)*scales(1))-merge(45.66d0,126.20d0,ickkw.eq.0)).gt..005d0) &
+            error stop 'wrong ZZ reference scale'
     enddo
   end subroutine
 

@@ -496,6 +496,7 @@ c clusterings.  Returns the diagram corresponding to the clustering
 c (cluster_conf), the order of the clusterings (cluster_ij) and the
 c clustering scales (cluster_scales).
       implicit none
+      include 'run.inc'
       include 'nexternal.inc'
       include 'maxconfigs.inc'
 c Generated multiplicities bound the scratch space at compile time;
@@ -509,7 +510,7 @@ c automatic arrays would allocate it on every clustering call.
      $     -nbr:-1),cluster_type(maskr(next)),get_color,ico
      $     ,particle_type(nexternal)
       double precision p(0:3,next),pcl(0:4,nexternal),cluster_scales(0:nbr)
-     $     ,scale,p_inter(0:4,0:2,0:nexternal-3),prmass(-nbr:-1),prwidth(-nbr:-1)
+     $     ,pair_scale,p_inter(0:4,0:2,0:nexternal-3),prmass(-nbr:-1),prwidth(-nbr:-1)
      $     ,djb_clus,get_mass_from_id,mt_2to2,mass
       integer(kind=8) config_masks((nconf+63)/64,*),
      $     valid_words(ishft(lmaxconfigs+63,-6))
@@ -564,7 +565,7 @@ c should be 'nbr' (number of branchings) clusterings.
 c Do one clustering (returning iwin, jwin and win_id and the scale)
          call cluster_one_step(nleft,pcl(0,1),imap(1),nbr,nconf
      $        ,valid_words,config_masks,iBWlist,iwin,jwin,win_id
-     $        ,scale,is_bw,cluster_type,particle_type,hard_pt)
+     $        ,pair_scale,is_bw,cluster_type,particle_type,hard_pt)
 c Remove diagrams that do not have the win_id among its clusterings
          call update_valid_confs(win_id,nconf,valid_words,config_masks)
          if (nleft.eq.4 .and. (btest(win_id,0).or.btest(win_id,1))) then
@@ -590,7 +591,7 @@ c binary labeling). Since we combine particles, we need to update the
 c corresponding imap label with the combined particle label.
          call update_imap(nleft,imap(1),iwin,jwin,win_id)
 c Save the cluster scales and cluster IDs.
-         cluster_scales(iclus)=scale
+         cluster_scales(iclus)=pair_scale
          cluster_ij(iclus)=win_id
          nleft=nleft-1    ! 'nleft' particles are left after the cluster
       enddo
@@ -655,20 +656,24 @@ c The colour mask follows diagram order. With a coloured mother
 c and just one coloured daughter, align the scratch momenta with
 c the selected vertex. Resolve earlier branches in that diagram.
 c The central 2->1 step already uses beam order in both arrays.
-      do i=1,nbr
-         mask=qcd_mask(iord(i),cluster_conf)
-         if (mask.ne.3.and.mask.ne.5) cycle
-         child=first_child(i)
-         if (child.gt.0) then
-            coloured=abs(get_color(ipdg(child))).gt.1
-         else
-            coloured=btest(qcd_mask(iord(-child),cluster_conf),0)
-         endif
-         if (coloured.eqv.btest(mask,1)) cycle
-         saved_daughter=p_inter(:,1,i)
-         p_inter(:,1,i)=p_inter(:,2,i)
-         p_inter(:,2,i)=saved_daughter
-      enddo
+c Without merging this is left out, and the scale of such a vertex can
+c contain the momentum of the colourless daughter.
+      if (ickkw.eq.3) then
+         do i=1,nbr
+            mask=qcd_mask(iord(i),cluster_conf)
+            if (mask.ne.3.and.mask.ne.5) cycle
+            child=first_child(i)
+            if (child.gt.0) then
+               coloured=abs(get_color(ipdg(child))).gt.1
+            else
+               coloured=btest(qcd_mask(iord(-child),cluster_conf),0)
+            endif
+            if (coloured.eqv.btest(mask,1)) cycle
+            saved_daughter=p_inter(:,1,i)
+            p_inter(:,1,i)=p_inter(:,2,i)
+            p_inter(:,2,i)=saved_daughter
+         enddo
+      endif
       call update_cluster_scales(nbr,p_inter,cluster_scales
      $     ,qcd_mask(:,cluster_conf),cluster_ij,iord,qcd_count)
       return

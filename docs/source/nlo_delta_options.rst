@@ -28,7 +28,10 @@ This page describes the settings of MC@NLO-ρ, the merging of the three
 methods, and some options for all of them. The settings belong to the
 cards in ``Cards/`` of an NLO process directory: ``run_card.dat``,
 ``FKS_params.dat`` and ``shower_card.dat``. All of them are off by
-default. The comments in the cards explain every single value.
+default. The comments in the cards explain every single value. The
+settings ``deltar_…`` appear in ``run_card.dat`` after ``update deltar`` or
+``set deltar_mode 3`` at the prompt for the cards. You can also add
+their lines by hand.
 
 Running MC@NLO-ρ
 ----------------
@@ -62,7 +65,7 @@ Generate and output the process as usual, for example
 
 Then change the following lines of the cards. ``deltar_mode = 3`` alone is
 not enough, because the defaults of the other settings are not the
-recommended values.
+recommended values. A warning lists the settings that differ from them.
 
 .. code-block:: text
    :caption: Cards/run_card.dat
@@ -223,11 +226,17 @@ FxFx merging
 ------------
 
 FxFx merging (``ickkw = 3``) is available with all three methods. For
-MC@NLO-Δ and MC@NLO-ρ add this line to ``run_card.dat``:
+MC@NLO-Δ and MC@NLO-ρ set these lines of ``run_card.dat``. The entry
+``fxfx_delta`` is not in the default card.
 
 .. code-block:: text
 
+   3    = ickkw
    True = fxfx_delta
+   1.0  = jetradius
+
+Both methods also need the lines of ``FKS_params.dat`` above, that is,
+``MCVirtualInS`` and ``MCSumVirtualHelicities``.
 
 It supports the production of a W⁺ boson with 0, 1 and 2 jets and of
 stable top pairs with 0 and 1 jet, with five light flavours. It is
@@ -241,7 +250,8 @@ with jets use ``5.0 = ptj``, ``10.0 = deltar_outer_ptj`` and
 scales of FxFx.
 
 In the shower card, set ``Qcut`` to the merging scale and ``njmax`` to the
-largest number of Born jets (2 for W⁺, 1 for top pairs). Keep ``pdfcode = 1``,
+largest number of Born jets (2 for W⁺, 1 for top pairs). Without these two
+values the run is refused. Keep ``pdfcode = 1``,
 which needs LHAPDF in MadGraph7 and PYTHIA (see above). Generate every
 multiplicity in its own process directory. Shower them all with the same
 values, and add the results.
@@ -280,8 +290,11 @@ Settings of the paper
 
 The samples of the paper (S. Frixione and V. Hirschi, in preparation) use
 the settings above, for proton beams at 13 TeV. MC@NLO-Δ and MC@NLO use the
-same process definitions, parton densities and ``pdfcode``. Without merging
-they also use the three lines of ``FKS_params.dat`` above.
+same process definitions, parton densities and ``pdfcode``. MC@NLO-Δ also
+uses the three lines of ``FKS_params.dat`` above, and so does MC@NLO without
+merging. With ``MCVirtualInS`` or ``MCSumVirtualHelicities`` only the central
+weight is available, so set also ``False = reweight_scale``,
+``False = reweight_pdf`` and ``False = store_rwgt_info``.
 
 .. list-table::
    :header-rows: 1
@@ -351,10 +364,17 @@ they also use the three lines of ``FKS_params.dat`` above.
 
 The columns ``deltar_`` apply to MC@NLO-ρ only. The merged samples of MC@NLO-Δ
 and MC@NLO use ``10.0 = ptj`` for every multiplicity. MC@NLO events have no
-folding, and in the merged samples ``MCVirtualInS`` and
-``MCSumVirtualHelicities`` are off. Some merged samples use a larger
+folding. For merged MC@NLO samples, and only for them, ``MCVirtualInS`` and
+``MCSumVirtualHelicities`` are off, because they are not available there. Some
+merged samples use a larger
 ``MCOrdinaryEnvelopeFactor``, up to 32, which changes only the generation
 time and the number of events above the maximum weight.
+
+The MC@NLO-ρ samples of ZZ, W⁺W⁻, ZZZ, W⁺W⁻Z and tt̄Z were produced with a
+corrected reference scale for the shower. With this version the rates and the
+fractions of negative weights agree with the paper. The spectrum of the
+transverse momentum of the bosons together can differ by 3 to 4 % between 30
+and 100 GeV, that of tt̄Z by about 6 % between 100 and 200 GeV.
 
 The showers with ``pdfcode = 1`` for dijets and for merged samples use three
 more settings of the PYTHIA version above, for all methods. The first one
@@ -387,6 +407,24 @@ and the total rate do not change. Two more parameters control this sum:
   first emission.
 
 Repeat the integration after a change of these parameters.
+
+Options for MC@NLO-Δ
+--------------------
+
+These options reduce the fluctuations of the weights in MC@NLO-Δ events. They
+are off by default, and the samples of the paper do not use them. They are not
+available with merging. The options of ``FKS_params.dat`` also need the
+conditions of ``MCVirtualInS``.
+
+* ``MCSFoldCopies`` averages two or four sets of radiation folds for one S
+  event.
+* ``MCGroupHistoryRows``, ``MCSumHistoryFlows`` and ``MCHistoryScaleFolds``
+  belong to the sum over shower histories. The first one combines H events
+  with the same particles, the second one sums over the Born colour flow in
+  each history, and the third one averages over the starting scale of the
+  shower.
+* ``delta_scalar_h`` in ``run_card.dat`` gives H events the single starting
+  scale of MC@NLO instead of one scale for each dipole.
 
 True weights for events above the maximum weight
 ------------------------------------------------

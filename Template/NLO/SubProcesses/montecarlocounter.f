@@ -1633,6 +1633,7 @@ c     Keep the PDF flavour average and the order of Sudakov-table calls.
       double precision uterm,pi_min,pi_max
       double precision pdg2pdf
       external pdg2pdf
+      integer,save :: nwarn=0
 
       delta_leg_probability=1d0
       interval_hit=.false.
@@ -1693,7 +1694,11 @@ c     has no finite ratio. Use unit survival on this interval only
 c     (zero line hazard in gl_safe). Omitted flag stays strict.
                   if (present(grid_proxy)) then
                      if (deltanum.gt.0d0.and.deltanum.le.1d0) then
-                        if (grid_proxy) then
+                        nwarn=nwarn+1
+                        if (nwarn.gt.10) then
+                           if (nwarn.eq.11) write (*,*)
+     $                          'Further warnings of this kind are left out.'
+                        elseif (grid_proxy) then
                            write (*,*) 'DELTA_GRID_ZERO_DEN',ipart,
      $                          pdg,isudtype,connections%stop(out_con),
      $                          connections%start(in_con),

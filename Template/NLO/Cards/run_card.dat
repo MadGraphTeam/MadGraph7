@@ -41,9 +41,9 @@
   %(time_of_flight)s = time_of_flight ! threshold (in mm) below which the invariant lifetime is not written (-1 means not written)
   %(event_norm)s =  event_norm       ! average/sum/bias. Normalization of the weight in the LHEF
   %(keep_overweight)s = keep_overweight ! True: the few events above the maximum weight of the
-                 !  generator keep their true weight. The weights then differ from event to
-                 !  event, with the same sum (for biased events only the sum
-                 !  of the factors is kept). False: all events have the same |weight|
+                                     ! generator keep their true weight, with the same sum of
+                                     ! all weights. False: all events have the same |weight|
+                                     ! (without bias)
 #***********************************************************************
 # Number of points per integration channel (ignored for aMC@NLO runs)   *
 #***********************************************************************
@@ -111,169 +111,23 @@ $ion_pdf
                             ! scale by this factor
   %(mcatnlo_delta)s = MCatNLO_DELTA ! use MC@NLO-Delta matching, arXiv:2002.12716
                         ! (only with Pythia8309 or later)
-  %(delta_scalar_h)s = delta_scalar_h ! unmerged Delta only, keep the Delta weights
-                        ! False uses directed H starts, True uses the ordinary
-                        ! MC@NLO scalar H start. S starts are unchanged.
- %(deltar_mode)s = deltar_mode ! MC@NLO-Delta-r on top of the above: 0 off
-                    ! (reference), 1 closure (live trials, weights kept),
-                    ! 2 controlled H/S transfer, 3 first emission made by
-                    ! MG7 from two independent lists (another prescription:
-                    ! reads only the deltar_qcut to deltar_isr_control
-                    ! lines
-                    ! below and needs the lines up to deltar_guard at their
-                    ! defaults and born_spreading off). Needs Pythia8, no
-                    ! merging, two protons, pure [QCD], nominal weight only
-                    ! (no scale/PDF reweighting, systematics or bias)
- %(deltar_strength)s = deltar_strength ! fraction in [0,1] of the marked H/S
-                    ! overlap cancelled before unweighting (0 disables)
- %(deltar_cap)s = deltar_cap ! independent fraction in [0,1] of the unmarked
-                    ! S share with capped shower starting scales (0 disables)
- %(deltar_qfactor)s = deltar_qfactor ! resolution multiplier before the
-                    ! lower cut (default 1, vary by a factor of two)
- %(deltar_trials)s = deltar_trials ! live Pythia8 trials per paired S row (>0)
- %(deltar_damping)s = deltar_damping ! suppress both changes in the unresolved
-                    ! limit. Use False only for diagnostic comparisons.
- %(deltar_profile)s = deltar_profile ! with damping, 0 uses x=min(1,kT/Q)
-                    ! and 1 uses 2*x/(1+x), with Q the S shower start
- %(deltar_guard)s = deltar_guard ! exclude potentially forced emissions and
-                    ! keep their S starts. False reproduces the old diagnostic.
- %(deltar_qcut)s = deltar_qcut ! mode 3 only: technical resolution q0 in
-                    ! GeV (>0), radiation at or below it goes to the Born
- %(deltar_ratio)s = deltar_ratio ! mode 3 only: r>=1 bounds the first-
-                    ! emission subtraction m against the real R. Kernel 0
-                    ! keeps m in [R/r, r R] and follows R at r=1, kernel 1
-                    ! caps m at r R, kernels 1 and 2 take at most r m of R
-                    ! into the radiative sample
- %(deltar_density)s = deltar_density ! mode 3 only: factor >=1 on the default
-                    ! logarithmic proposal intensity
- %(deltar_running)s = deltar_running ! mode 3 only: running coupling and PDF
-                    ! ratio in the first-emission law
- %(deltar_kernel)s = deltar_kernel ! mode 3 only: first-emission kernel,
-                    ! 1 anchored to the positive native MC and at most
-                    ! deltar_ratio times the real emission (default),
-                    ! 0 guided by the real emission (earlier mode 3),
-                    ! 2 the anchor of 1 without that upper bound.
-                    ! The Delta-r benchmark uses 2 with deltar_screen = 1.
- %(deltar_sudakov_remnant)s = deltar_sudakov_remnant ! mode 3 only: True
-                    ! (default) also multiplies the explicit real
-                    ! complement by the first-emission survival above
-                    ! its own scale, False omits it (earlier mode 3)
- %(deltar_run_hard)s = deltar_run_hard ! mode 3 only: if the coupling runs,
-                    ! True also dresses the finite difference of showered
-                    ! real and subtraction in the radiative events (earlier
-                    ! mode 3). False (default) puts the running coupling
-                    ! and PDF factor on the unitary hazard only and keeps
-                    ! that difference at the fixed-order scales
- %(deltar_screen)s = deltar_screen ! mode 3 only: screen of the maximum
-                    ! per-site K/g. 1 positive and bounded (default),
-                    ! 2 also allows signed factors down to -1,
-                    ! 0 no screen (signed and unbounded, diagnostics only)
- %(deltar_pt0)s = deltar_pt0 ! mode 3 only: smooth infrared regulator in
-                    ! GeV (>=0, 0 disables) of the ISR in the proposed
-                    ! showered part, multiplied by q^2/(q^2+pt0^2)
- %(deltar_project)s = deltar_project ! mode 3 only, with a positive
-                    ! deltar_pt0: False keeps the screened real excess in
-                    ! the explicit complement (full first-order resolved
-                    ! R), True projects the excluded part onto the Born
-                    ! (a cutoff power correction)
- %(deltar_dipoles)s = deltar_dipoles ! mode 3 only: additional native
-                    ! dipole caps (default). False uses only the common
-                    ! ceiling
- %(deltar_pdf)s = deltar_pdf ! mode 3 only: if the coupling runs
-                    ! (deltar_running), also evolve the incoming parton
-                    ! density ratios with the emission scale (default)
- %(deltar_ordering)s = deltar_ordering ! mode 3 only: ordering of the
-                    ! first step, 0 beam pT and mass-aware Durham
-                    ! (default), 1 virtuality and momentum-sharing
-                    ! evolution pT, 2 as 1 with the ISR hard complement
-                    ! start also bounded by the emitted parton's beam pT
- %(deltar_shared)s = deltar_shared ! mode 3 only: sharing rho (>=0, 0
-                    ! disables). rho>0 shares the subtracted real integral,
-                    ! without the bare hard complement, between ordinary
-                    ! radiation folds and the other independent Poisson
-                    ! list, a fraction g/(g+rho) on that list. Check
-                    ! the variance separately for each process.
- %(deltar_ordered)s = deltar_ordered ! mode 3 only: True debits the hard
-                    ! complement only from emissions at or below its
-                    ! scale and from the empty event. Needs
-                    ! deltar_sudakov_remnant True. False (default) off
- %(deltar_fsr_ptmin)s = deltar_fsr_ptmin ! mode 3 only: FSR resolution
-                    ! in GeV (>=0, 0 disables). Gluon radiation of massive
-                    ! final colour triplets with shower mass-corrected
-                    ! pTorig below it is projected onto a passing Born (a
-                    ! resolution power variation). Needs deltar_ordering 1 or 2
- %(deltar_isr_cover)s = deltar_isr_cover ! mode 3 only: extend the angular
-                    ! range of the asymmetric ISR map to cover all
-                    ! resolved angles. False keeps the fixed cutoff.
- %(deltar_isr_restore)s = deltar_isr_restore ! mode 3 only. Restore the
-                    ! smooth ISR tail on the real momenta with two
-                    ! survival factors. Needs positive deltar_pt0,
-                    ! deltar_project off and deltar_sudakov_remnant on.
- %(deltar_hf_guard)s = deltar_hf_guard ! mode 3 only. Send resolved
-                    ! emissions outside ordinary heavy-flavour shower
-                    ! support to the explicit real complement.
- %(deltar_born_scales)s = deltar_born_scales ! mode 3 only. In the
-                    ! evolution factor use Born scales for the Born
-                    ! coupling powers and spectator parton densities.
- %(deltar_evolution)s = deltar_evolution ! mode 3 only. Use hard inputs (0),
-                    ! nominal PYTHIA8 coupling (1), ISR PDF evolution (2)
-                    ! or both (3). Nonzero needs the DeltaREvolution plugin,
-                    ! pp beams, running and ordering 1 or 2. For 1 or 3
-                    ! set the ISR regulator to the shower value.
- %(deltar_shower_pdf)s = deltar_shower_pdf ! mode 3 only. Parton densities
-                    ! in the rate of the matched first emission.
-                    ! 0 the ratio of the hard set, evolved (default).
-                    ! 1 emitting leg: the ratio of the shower set at the
-                    ! emission scale q. 2 also no ratio on the other leg,
-                    ! exactly as in the shower. NLO accuracy and total
-                    ! rate do not change. At q near the hard scale the
-                    ! ratio of the two sets remains, as in MC@NLO: 1 and 2
-                    ! give up the common luminosity of first emission and
-                    ! hard process for that of the shower. Needs
-                    ! deltar_evolution 2 or 3, deltar_run_hard False, no
-                    ! merging.
- %(deltar_isr_shape)s = deltar_isr_shape ! mode 3 only. Applies just to
-                    ! the restored ISR weight C and its ordered debit.
-                    ! 0 keeps C unchanged (default). 1 uses a local double
-                    ! logarithm of the distance to the Born floor. 2 also
-                    ! uses the available Born rapidity range. Both profiles
-                    ! require deltar_isr_restore True and equal one at and
-                    ! above deltar_pt0. They have no effect if the Born
-                    ! floor is at or above deltar_pt0.
- %(deltar_lattice)s = deltar_lattice ! mode 3 only. Shifted rank-one lattice.
-                    ! folding 4,4,2 / 4,4,4 / 8,4,4 / 8,8,4 gives
-                    ! 32 / 64 / 128 / 256 nested radiation sites.
-                    ! False keeps the Cartesian folds (default).
- %(deltar_label_average)s = deltar_label_average ! mode 3 only. True averages
-                    ! the event weights analytically over independent fair
-                    ! assignments of the pooled Poisson sites to the two
-                    ! lists, which keeps their mean and reduces label
-                    ! fluctuations. Needs deltar_screen 1,
-                    ! deltar_sudakov_remnant True and deltar_ordered False.
-                    ! False keeps the drawn assignment (default).
- %(deltar_isr_control)s = deltar_isr_control ! mode 3 only. Integration
-                    ! variance control with unchanged mean. Use
-                    ! centred ISR collinear counterterms. 0 off (default),
-                    ! 1 angular, 2 recoil across the jet cut for massless
-                    ! coloured legs, 3 both. The IR profile stays fixed.
-                    ! Nonzero needs deltar_kernel 2, deltar_shared 0,
-                    ! deltar_isr_cover True and deltar_isr_shape 2.
- %(deltar_outer_ptj)s = deltar_outer_ptj ! Mode 3. Optional jet cut
-                    ! on hard records before unweighting (GeV).
-                    ! 0 disables. Use a threshold >= the internal ptj > 0.
- %(deltar_outer_sample)s = deltar_outer_sample ! 0 inclusive, 1 passing real,
-                    ! 2 failing real, 3 no emission. 4 passing or 5 failing
-                    ! with the same jet cut on real and no-emission Born.
-                    ! Add 1 + 2 + 3 or 4 + 5 with separate normalisations.
-                    ! Samples 2 and 5 require deltar_outer_ptj > ptj.
-                    ! Joint FxFx uses the retained scales and exclusive kT
-                    ! of the weight history. Only samples 0/4/5.
-                    ! Optional Delta-rho inputs (GeV). All zero disables.
-                    ! Unmerged mode 3, samples 4 and 5 only. Set both
-                    ! absolute cuts to auto and all three inputs positive.
- %(deltar_reference_ptj)s = deltar_reference_ptj ! Reference threshold T
- %(deltar_outer_buffer)s = deltar_outer_buffer ! T minus hard-record cut
- %(deltar_inner_buffer)s = deltar_inner_buffer ! Hard minus generation cut
+  %(delta_scalar_h)s = delta_scalar_h ! MC@NLO-Delta without merging: starting scale of the
+                        ! shower of the H events. False one scale for each dipole,
+                        ! True the scalar scale of MC@NLO. The weights are the same
+#***********************************************************************
+# MC@NLO-rho (deltar_mode = 3). It needs the MC@NLO-Delta matching      *
+# above, see nlo_delta_options.rst in the documentation                *
+#***********************************************************************
+ %(deltar_mode)s = deltar_mode ! 3 MC@NLO-rho: the first emission is generated together
+                    ! with the hard process and the shower starts at its scale.
+                    ! 0 off (MC@NLO-Delta). 2 transfer of weight from H to S
+                    ! events with trial emissions of Pythia8, 1 a test of it
+                    ! which leaves the events unchanged. 1 to 3 need Pythia8,
+                    ! proton beams, QCD corrections only and no scale, PDF or
+                    ! systematics reweighting. 3 needs MCVirtualInS .true. in
+                    ! FKS_params.dat. See nlo_delta_options.rst for its
+                    ! recommended settings
+$deltar
 #***********************************************************************
 # Renormalization and factorization scales                             *
 # (Default functional form for the non-fixed scales is the sum of      *

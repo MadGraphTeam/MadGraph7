@@ -240,8 +240,8 @@ module mint_module
   ! A restricted sample records version, sample, flavour limit and the
   ! int32 pairs of ptj, outer ptj, algorithm, radius and eta limit.
   integer, public :: outer_marker(13)=0
-  ! Conventional FxFx. Schema, external multiplicity and exact ptj bits.
-  ! Zero for unmerged, fixed-order and joint FxFx calculations.
+  ! FxFx without fxfx_delta: layout, external multiplicity and the bits
+  ! of ptj. Zero for all other calculations. Row IDE 21.
   integer, public :: native_fxfx_marker(4)=0
   logical, public :: outer_active=.false.
   double precision, public :: outer_norms(2,5)=0d0
@@ -336,9 +336,12 @@ module mint_module
        &,require_valid_deltar3_settings,read_deltar3_grid_marker &
        &,check_deltar3_grid_marker,print_deltar3_marker,deltar_lattice_on
   public :: deltar_lattice_rule
-  ! IDE 16 marker: strength, cap and qfactor as two 32-bit words each
-  ! (exact, integer-only for the split-grid combiner), then trials,
-  ! damping, guard and profile.
+  ! The grids record the settings they were integrated with, so that the
+  ! event generation cannot use other ones. The rows contain integers
+  ! only, a double as its two 32-bit words, so that the comparison is
+  ! exact.
+  ! IDE 16, deltar_mode=2: strength, cap and qfactor (two words each),
+  ! trials, damping, guard and profile.
   integer, parameter, private :: deltar_marker_len=10
   ! IDE 18 marker of deltar_mode=3 stage-1 grids, integers only (the
   ! split-grid combiner passes them through Python floats, exact below
@@ -2687,9 +2690,8 @@ contains
        endif
        write (12,*) 'AVE',virtual_fraction(kchan),average_virtual(0,kchan)
     enddo
-    ! Generation must use the same virtual split and H grouping as the
-    ! absolute integral. The split-grid combiner preserves these IDE rows.
-    ! Legacy grids and the ordinary prescription have no markers.
+    ! Settings that the event generation must share with the integration.
+    ! Without these options there are no such rows.
     if (imode.ge.1.and..not.fixed_order) then
        if (MCVirtualInS) write(12,'(a)') 'IDE 15'
        if (MCSumVirtualHelicities) write(12,'(a)') 'IDE 14'
@@ -2984,9 +2986,8 @@ contains
   end subroutine read_grids_from_file
 
   subroutine deltar_grid_marker(active,values)
-! Current DeltaR generation settings. run.inc is fixed form, so its
-! commons are declared here; tests/validation/deltar/test_deltar_grid.py
-! checks that they still match run.inc.
+! Settings of deltar_mode=2 (row IDE 16). run.inc is fixed
+! form, so its commons are declared here and must match it.
     use iso_fortran_env, only: int32
     implicit none
     logical, intent(out) :: active
@@ -3026,16 +3027,15 @@ contains
     call deltar_grid_marker(active,values)
     if (active.and..not.saved) then
        write(*,*) 'ERROR: deltar_mode=2 with a nonzero deltar_strength or deltar_cap,'
-       write(*,*) 'but mint_grids has no DeltaR (IDE 16) marker: the grids were'
-       write(*,*) 'integrated without this transfer or by an older version.'
-       error stop 'DeltaR transfer missing from mint_grids, rerun integration'
+       write(*,*) 'but mint_grids was integrated without this transfer (no row IDE 16).'
+       error stop 'deltar_mode=2 row (IDE 16) missing from mint_grids, rerun integration'
     endif
     if (saved.and..not.active) then
-       write(*,*) 'ERROR: mint_grids were integrated with a DeltaR transfer, but the'
+       write(*,*) 'ERROR: mint_grids was integrated with deltar_mode=2, but the'
        write(*,*) 'current settings have none (deltar_mode 0 or 1, or zero'
        write(*,*) 'deltar_strength and deltar_cap).'
        call print_deltar_marker('mint_grids',saved_values)
-       error stop 'DeltaR transfer differs from mint_grids, rerun integration'
+       error stop 'mint_grids of deltar_mode=2 (IDE 16) used without it, rerun integration'
     endif
     if (saved.and.any(values/=saved_values)) then
        write(*,*) 'ERROR: DeltaR settings differ from those used for mint_grids.'
@@ -3268,30 +3268,9 @@ contains
     read(text,*,iostat=ios) version
     if (ios/=0) error stop 'Malformed DeltaR mode 3 (IDE 18) row in mint_grids, rerun integration'
     if (version/=deltar3_schema_version.and.version/=deltar3_schema_hard) then
-       write(*,*) 'ERROR: mint_grids IDE 18 schema version ',version, &
-            ', this build reads version ',deltar3_schema_version
-       if (version==1) write(*,*) 'Version 1 grids do not record deltar_kernel,', &
-            ' deltar_sudakov_remnant and deltar_run_hard.'
-       if (version==1.or.version==2) write(*,'(1x,a,i0,2a)') 'Version ',version, &
-            ' grids do not record deltar_screen, deltar_pt0, deltar_project,', &
-            ' deltar_dipoles, deltar_pdf and deltar_ordering.'
-       if (version>=1.and.version<=3) write(*,'(1x,a,i0,a)') 'Version ',version, &
-            ' grids do not record deltar_shared, deltar_ordered and deltar_fsr_ptmin.'
-       if (version>=1.and.version<=4) write(*,'(1x,a,i0,a)') 'Version ',version, &
-            ' grids do not record deltar_isr_cover.'
-       if (version>=1.and.version<=5) write(*,'(1x,a,i0,a)') 'Version ',version, &
-            ' grids do not record deltar_isr_restore, deltar_hf_guard and deltar_born_scales.'
-       if (version>=1.and.version<=6) write(*,'(1x,a,i0,a)') 'Version ',version, &
-            ' grids do not record deltar_evolution.'
-       if (version>=1.and.version<=7) write(*,'(1x,a,i0,a)') 'Version ',version, &
-            ' grids do not record deltar_isr_shape.'
-       if (version>=1.and.version<=8) write(*,'(1x,a,i0,a)') 'Version ',version, &
-            ' grids do not record deltar_lattice.'
-       if (version>=1.and.version<=9) write(*,'(1x,a,i0,a)') 'Version ',version, &
-            ' grids do not record deltar_label_average.'
-       if (version>=1.and.version<=10) write(*,'(1x,a,i0,a)') 'Version ',version, &
-            ' grids do not record deltar_isr_control.'
-       error stop 'Unsupported DeltaR mode 3 (IDE 18) schema version in mint_grids, rerun integration'
+       write(*,*) 'ERROR: row IDE 18 of mint_grids has the layout ',version, &
+            ', this version of the code reads ',deltar3_schema_version,' and ',deltar3_schema_hard
+       error stop 'mint_grids was written by another version of the code, rerun integration'
     endif
     read(text,*,iostat=ios) values
     if (ios/=0) error stop 'Malformed DeltaR mode 3 (IDE 18) row in mint_grids, rerun integration'
@@ -3357,10 +3336,10 @@ contains
     write(*,'(a,es24.16)',advance='no') '   shared=',transfer(int(values(26:27),int32),x)
     write(*,'(a,i0)',advance='no') ' ordered=',values(28)
     write(*,'(a,es24.16)') ' fsr_ptmin=',transfer(int(values(29:30),int32),x)
-    write(*,'(9(a,i0))') ' isr_cover=',values(31),' isr_restore=',values(32), &
-         ' hf_guard=',values(33),' born_scales=',values(34),' evolution=',values(35), &
-         ' isr_shape=',values(36),' lattice=',values(37),' label_average=',values(38), &
-         ' isr_control=',values(39)
+    write(*,'(10(a,i0))') ' isr_cover=',values(31),' isr_restore=',values(32), &
+         ' hf_guard=',values(33),' born_scales=',values(34),' evolution=',mod(values(35),4), &
+         ' shower_pdf=',values(35)/4,' isr_shape=',values(36),' lattice=',values(37), &
+         ' label_average=',values(38),' isr_control=',values(39)
   end subroutine print_deltar3_marker
 
   subroutine double_grid(kdim,kchan)

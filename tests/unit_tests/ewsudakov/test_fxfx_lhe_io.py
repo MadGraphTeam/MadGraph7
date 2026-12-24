@@ -184,8 +184,9 @@ class TestFxFxLheIO(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0, bad)
                 self.assertIn('FxFx Delta:', result.stderr)
 
-    def test_native_top_real_leg_requires_full_scan(self):
-        from xml.etree import ElementTree
+    def test_top_pairs_without_fxfx_delta(self):
+        """njmax = 1 for the samples with zero and one Born jet, and no other
+        condition. The top quarks may decay."""
         from madgraph.various import mcatnlo_shower as shower
         from tests.unit_tests.various.test_fxfx_delta_shower import settings
 
@@ -199,32 +200,22 @@ class TestFxFxLheIO(unittest.TestCase):
                 self.assert_success(result)
                 self.assertNotIn('scalup_', text)
                 self.assertIn('pt_clust_3="80.98700"', text)
-                ElementTree.fromstring(text)
                 events.append(text)
             path.write_text(''.join(events))
             c = shower.contract_from_generation(self.path, run, proc, [path])
-            self.assertEqual(c['fxfx_heavy_coloured'], 2)
-            self.assertEqual(c['born_coloured_partons'], n+2)
+            self.assertNotIn('fxfx_heavy_coloured', c.to_text())
+            self.assertEqual(c['max_npnlo'], n)
+            path.write_text(events[0].replace('4 1 ', '6 1 ', 1))
             banner = {'mcatnlomatching': c.to_text()}
             self.assertEqual(shower.MatchingContract.from_banner(banner, path), c)
-            cfg = settings(c, njmax=1)
-            self.assertEqual(cfg.get('TimeShower:nPartonsInBorn').value, '-1')
-            self.assertEqual(cfg.get('JetMatching:nJetMax').value, '1')
-            self.assertIsNone(settings(c, njmax=-1).get('6:mayDecay'))
-            if n:
-                self.assertIn('6:mayDecay = off', cfg.render_locked())
-                self.assertIn('ProcessLevel:resonanceDecays = off', cfg.render_locked())
-                for key, value in [('6:mayDecay', 'on'), ('ProcessLevel:resonanceDecays', 'on'),
-                                   ('JetMatching:nJetMax', '0'), ('JetMatching:qCut', 'nan')]:
-                    with self.assertRaises(shower.ShowerInterfaceError):
-                        settings(c, njmax=1, pythia8_options={key: value},
-                                 allow_unsafe_shower_options=True)
-            path.write_text(events[0] + events[1].replace('npNLO', 'bad'))
-            with self.assertRaises(shower.ShowerInterfaceError):
-                shower.MatchingContract.from_banner(banner, path)
-            if n:
-                with self.assertRaises(shower.ShowerInterfaceError):
-                    settings(shower.contract_from_generation(self.path, run, proc, [path]), njmax=1)
+            for njmax in (1, 2):
+                cfg = settings(c, njmax=njmax)
+                self.assertEqual(cfg.get('TimeShower:nPartonsInBorn').value, '-1')
+                self.assertEqual(cfg.get('JetMatching:nJetMax').value, str(njmax))
+                self.assertIsNone(cfg.get('6:mayDecay'))
+                self.assertIsNone(cfg.get('ProcessLevel:resonanceDecays'))
+            cfg = settings(c, njmax=1, pythia8_options={'6:mayDecay': 'off'})
+            self.assertIn('6:mayDecay = off', cfg.render())
 
     def run_io(self, action, reader='normal', text='', metadata=SCALES,
                ickkw=3, delta=False, count=1, info_line=INFO, joint=None, extra_args=()):

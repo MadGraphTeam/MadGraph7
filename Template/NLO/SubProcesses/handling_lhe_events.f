@@ -760,7 +760,6 @@ c
       character*20 event_type_str
       logical do_rwgt, printed_real, do_print, match_real
       logical wrote_cluster
-      integer fxfx_stable_core
       logical is_fxfx_ptclusstring
 c Matching scales also encode which FxFx partons need jet matching.
 c Check before writing any part of the event; an omitted or truncated
@@ -1011,9 +1010,8 @@ c event_type and nFKS attributes are added when absent.
                                        ipos2 = ipos2+ipos_evt+11+qend_evt
                                     endif
                                  endif
-c Preserve the separating blank before step_1 in both direct
-c top-pair paths. Leave other conventional records unchanged.
-                                 if (fxfx_delta.or.fxfx_stable_core(nup,idup).eq.6) ipos2=ipos2-1
+c ipos2 is the blank after the last attribute; keep it in front of step_1
+                                 ipos2 = ipos2-1
                                  tmpstr = tmpstr(1:ipos2)//
      &                                 ' nFKS="'//trim(adjustl(nFKSstr))//'"'//
      &                                 tmpstr(ipos2+1:)

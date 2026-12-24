@@ -1,7 +1,8 @@
-"""Synthetic direct LHEF3 fixtures against MG's real Pythia8 driver.
+"""FxFx merging with fxfx_delta: contract, Pythia8 settings and jet matching.
 
-Set PYTHIA8 to an installation with bin/pythia8-config to run these tests.
-They do not generate a process or require HepMC.
+The events are written by the tests. TestFxFxDeltaVeto runs the Pythia8 driver
+on them. It needs the variable PYTHIA8 with an installation of version 8.318 or
+later, but neither a process nor HepMC.
 """
 import math
 import os
@@ -174,7 +175,7 @@ def settings(con, installation=None, **options):
     return shower.pythia8_settings(con, card, run, installation or Installation())
 
 
-class TestJointContract(unittest.TestCase):
+class TestFxFxDeltaContract(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
@@ -234,20 +235,20 @@ class TestJointContract(unittest.TestCase):
                 with self.assertRaises(shower.ShowerInterfaceError):
                     shower.scan_events(self.path, max_per_file=1, fxfx_delta_mode=3)
 
-    def test_guard_and_campaign_maximum(self):
+    def test_requirements_and_largest_multiplicity(self):
         self.path.write_text(record(1, 'S', [40]))
         con = contract(self.path, 1, 0)
-        for nj in [1, 3]:
+        for nj in [1, 2]:
             self.assertEqual(settings(con, njmax=nj).get('JetMatching:nJetMax').value, str(nj))
-        old = Installation()
-        old.version = '8.317'
-        for kwargs in [dict(njmax=-1), dict(njmax=0), dict(qcut=10.),
+        earlier = Installation()
+        earlier.version = '8.317'
+        for kwargs in [dict(njmax=-1), dict(njmax=0), dict(njmax=3), dict(qcut=10.),
                        dict(pythia8_options={'jetmatching:njetmax': '0'}),
                        dict(pythia8_options={'jetmatching:qcut': '9'}),
                        dict(pythia8_options={'jetmatching:qcut': 'nan'}),
                        dict(pythia8_options={'JetMatching:doVeto': 'off'},
                             allow_unsafe_shower_options=True),
-                       dict(installation=old)]:
+                       dict(installation=earlier)]:
             with self.subTest(options=kwargs):
                 with self.assertRaises(shower.ShowerInterfaceError):
                     settings(con, **kwargs)
@@ -272,12 +273,12 @@ class TestJointContract(unittest.TestCase):
                          'JetMatching:exclusive = 2', 'JetMatching:nQmatch = 5'):
                 self.assertIn(line, varied.render_locked())
         self.assertNotIn('setDipoleShowerStartingScalesFromLHEF = on', varied.render())
-        old = Installation()
-        old.version = '8.317'
+        earlier = Installation()
+        earlier.version = '8.317'
         for events, options in ((change(ordinary, ickkw=0), {}),
                                 (change(ordinary, parton_shower='HERWIG7'), {}),
                                 (change(con, fxfx_delta=False), {}),
-                                (ordinary, {'installation': old})):
+                                (ordinary, {'installation': earlier})):
             with self.assertRaisesRegex(shower.ShowerInterfaceError, 'deltar_fxfx_match_weak'):
                 settings(events, deltar_fxfx_match_weak=True, **options)
         for events in (con, ordinary):
@@ -285,14 +286,14 @@ class TestJointContract(unittest.TestCase):
                 settings(events, pythia8_options={'mg7:matchweakjets': 'on'})
 
     def test_missing_original_banner(self):
-        class Legacy(dict):
+        class Banner(dict):
             def charge_card(self, name):
                 return {'fxfx_delta': True}
         with self.assertRaisesRegex(shower.ShowerInterfaceError, 'MCatNLOMatching'):
-            shower.legacy_contract(Legacy(), str(self.path.parent), self.path)
+            shower.legacy_contract(Banner(), str(self.path.parent), self.path)
 
 
-class TestJointVeto(unittest.TestCase):
+class TestFxFxDeltaVeto(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         base = os.environ.get('PYTHIA8')
@@ -439,66 +440,6 @@ class TestJointVeto(unittest.TestCase):
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.assertEqual(result.returncode, 0, result.stdout[-1500:])
         self.assertIn('PASS', result.stdout)
-
-    @unittest.skipUnless(os.environ.get('FXFX_OBSERVER_EXE'),
-                         'set FXFX_OBSERVER_EXE to test the optional CSV observer')
-    def test_observer(self):
-        import csv
-        exe = str(Path(os.environ['FXFX_OBSERVER_EXE']).resolve())
-        for name, n, mode, events, live in [
-                ('tail', 0, 3, [record(0, 'W', [25]), record(0, 'F', [40], -1),
-                                record(0, 'F', [45], -1)], False),
-                ('weak', 1, 0, [record(1, 'S', [65], weak=True)], False),
-                ('three', 2, 0, [record(2, 'H', [70, 55, 40], -1)], False),
-                ('singlet', 0, 3, [record(0, '0', [], scale=1.)], False),
-                ('live', 1, 3, [record(1, '0', [65]), record(1, 'W', [65, 20]),
-                                 record(1, 'F', [65, 40], -1)], True)]:
-            with self.subTest(name=name):
-                accepted, sigma = self.driver(n, mode, events, live=live)
-                if not live:
-                    # No radiation only in the isolated matching fixtures.
-                    (self.work / 'locked.dat').write_text(
-                        'PartonLevel:FSR = off\nPartonLevel:ISR = off\n'
-                        'JetMatching:doFxFx = on\nJetMatching:doVeto = on\n')
-                output = self.work / (name + '.csv')
-                run = subprocess.run([exe, 'test.cmnd', 'locked.dat'], cwd=self.work, timeout=30,
-                                     env=dict(os.environ, MG5_FXFX_CSV=str(output)),
-                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-                self.assertEqual(run.returncode, 0, run.stdout[-1500:])
-                with output.open() as read:
-                    rows = list(csv.DictReader(read))
-                self.assertEqual([int(r['index']) for r in rows], list(range(1, len(events)+1)))
-                self.assertEqual(sum(r['outcome'] == 'accepted' for r in rows), accepted)
-                self.assertEqual(sum(float(r['w_accepted']) for r in rows) / len(events), sigma)
-                for row in rows:
-                    self.assertNotIn(None, row)
-                    self.assertNotIn(None, row.values())
-                    self.assertIn(row['outcome'], ('accepted', 'parton_veto'))
-                    self.assertEqual(int(row['n_above']), 0)
-                    ok = row['outcome'] == 'accepted'
-                    self.assertEqual(float(row['w_accepted']), float(row['w_lhe']) if ok else 0.)
-                    self.assertEqual(math.isfinite(float(row['w_y'])), ok)
-                first = rows[0]
-                if name == 'tail':
-                    self.assertEqual([r['outcome'] for r in rows],
-                                     ['accepted', 'parton_veto', 'parton_veto'])
-                    self.assertAlmostEqual(float(first['w_pt']), 25.)
-                    self.assertAlmostEqual(float(first['sqrt_d01']), 25.)
-                    self.assertAlmostEqual(float(first['j1_pt']), 25.)
-                elif name == 'weak':
-                    self.assertEqual(first['nweak'], '1')
-                    self.assertTrue(math.isnan(float(first['match01'])))
-                    self.assertAlmostEqual(float(first['sqrt_d01']), 65., delta=.01)
-                elif name == 'three':
-                    self.assertEqual(first['nj'], '3')
-                    self.assertAlmostEqual(float(first['j3_pt']), 40.)
-                    self.assertAlmostEqual(float(first['sqrt_d23']), 40.)
-                elif name == 'singlet':
-                    self.assertEqual(first['kind'], 'S0')
-                    self.assertEqual(first['nj'], '0')
-                    self.assertAlmostEqual(float(first['w_pt']), 0.)
-                else:
-                    self.assertGreater(sum(int(r['n_isr']) + int(r['n_fsr']) for r in rows), 0)
 
 
 if __name__ == '__main__':

@@ -31,9 +31,9 @@ class TestFxFxClustering(unittest.TestCase):
         cls.addClassCleanup(cls.tempdir.cleanup)
         work = Path(cls.tempdir.name)
         includes = {
-            'run.inc': ('      integer lpp(2),ickkw\n      parameter(ickkw=3)\n'
+            'run.inc': ('      integer lpp(2),ickkw\n'
                         '      double precision bwcutoff\n'
-                        '      common/test_run/bwcutoff,lpp\n'),
+                        '      common/test_run/bwcutoff,lpp,ickkw\n'),
             'cuts.inc': ('      integer maxjetflavor\n'
                          '      parameter(maxjetflavor=5)\n'),
             'nexternal.inc': ('      integer nexternal,nincoming\n'
@@ -96,6 +96,10 @@ class TestFxFxClustering(unittest.TestCase):
 
     def test_coloured_daughter_order_in_beam_and_final_vertices(self):
         self.check_clustering('daughter_order')
+
+    def test_reference_scale_with_a_colourless_daughter(self):
+        """u u~ > Z Z: the coloured legs with merging only."""
+        self.check_clustering('zz')
 
     def test_weak_history_in_both_isr_frames(self):
         self.check_clustering('weak_frame')

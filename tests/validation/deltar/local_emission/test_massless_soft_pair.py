@@ -2,6 +2,7 @@
 import math
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 
 import pytest
@@ -67,7 +68,8 @@ end program
         run = subprocess.run(["./check"], cwd=work, input=" ".join(map(str, a + b)) + "\n",
                              text=True, capture_output=True)
         if invalid:
-            assert run.returncode == 1 and "massless soft pair" in run.stdout
+            # log(0): the weight is not finite and the integrator rejects the point.
+            assert run.returncode == -signal.SIGFPE and "eikonal_ireg" in run.stderr
             return
         run.check_returncode()
         return tuple(map(float, run.stdout.split()))

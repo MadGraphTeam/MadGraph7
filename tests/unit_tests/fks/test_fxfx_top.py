@@ -104,7 +104,7 @@ integer idup_d(2,nexternal,2),mothup_d(2,2,nexternal,2),icolup_d(2,2,nexternal,1
             self.assertIn('PASS ' + fixture, output)
         else:
             self.assertNotEqual(result.returncode, 0, output)
-            self.assertIn('FxFx Delta: ' + error, output)
+            self.assertIn(error, output)
 
     def test_markers_and_event_labels(self):
         for core, count in ((24, 3), (6, 2)):
@@ -120,7 +120,7 @@ integer idup_d(2,nexternal,2),mothup_d(2,2,nexternal,2),icolup_d(2,2,nexternal,1
                                   ('folds', 0, 'the control requires folding'),
                                   ('folds', 3, 'mode 3 requires a supported shifted lattice'),
                                   ('scalar_h', 0, 'need NLO+PS'), ('mode', 1, 'need NLO+PS'),
-                                  ('unopted', 0, 'set fxfx_delta'), ('sum', 3, 'need scalar')]:
+                                  ('unopted', 0, 'set fxfx_delta'), ('sum', 3, 'needs MCVirtualInS')]:
             with self.subTest(case=case, mode=mode):
                 self.run_fixture(6, 0, case, mode, error=error)
 

@@ -65,9 +65,11 @@
       mcmass=0d0
       include 'MCmasses_PYTHIA8.inc'
       rc=mg7_deltar_init_inputs_v1(ebeam,mcmass(4:5),scales)
-      if (rc.lt.0) error stop 'DeltaR: rebuild with DELTAR_PYTHIA8 and the DeltaREvolution plugin'
-      if (rc.ne.0.or..not.all(ieee_is_finite(scales))) error stop 'DeltaR: shower inputs unavailable'
-      if (deltar_qcut.lt.max(scales(2),scales(3))) error stop 'DeltaR: qcut below shower cutoff'
+      if (rc.lt.0) error stop
+     $    'deltar_evolution: set pythia8_path or DELTAR_PYTHIA8 to the PYTHIA of nlo_delta_options.rst, compile again'
+      if (rc.ne.0.or..not.all(ieee_is_finite(scales)))
+     $    error stop 'deltar_evolution: PYTHIA gives no shower inputs, see its messages above'
+      if (deltar_qcut.lt.max(scales(2),scales(3))) error stop 'deltar_qcut is below the cutoff of the shower'
       if (btest(deltar_evolution,0).and.abs(scales(1)-deltar_pt0).gt.1d-10)
      $    error stop 'DeltaR: set deltar_pt0 to the initialized ISR scale for the shower coupling'
       if (abs(scales(4)-shower_floor([4,0])).gt.1d-10.or.abs(scales(5)-shower_floor([5,0])).gt.1d-10)
@@ -539,9 +541,9 @@
      $    error stop 'DeltaR: invalid shower PDF ratio'
       end function
 
-! Shift only the non-emitting luminosity to the underlying Born
-! factorization scale. In FSR both beams are spectators. Keep the real
-! momentum fraction and the native hard difference on their own lines.
+! deltar_born_scales: evaluate the densities of the beams that do not
+! emit at the factorisation scale of the Born. This option is not in the
+! publication.
       double precision function spectator_factor(beam,ir,jr,ib)
       use weight_lines, only: bjx,parton_pdg,scales2
       implicit none
@@ -1289,9 +1291,9 @@
       contains
 
       subroutine collect(a)
-! The native hard term of one eligible carrier before survival. The
-! difference of target and hazard is that of the generated marks.
-      use deltar_hard, only: hard_ratio,start_share,hard_phi
+! MCExplicitKLSum: the hard term of one real row before the survival
+! factors.
+      use deltar_hard, only: start_share
       use mint_module, only: hard_counts
       integer,intent(in) :: a
       double precision rho,pt

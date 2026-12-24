@@ -19,9 +19,6 @@
 #include "Pythia8/Pythia.h"
 #include "Pythia8Plugins/CombineMatchingInput.h"
 #include "fxfx_delta.h"
-#ifdef MG5_FXFX_OBSERVER
-#include "fxfx_observer.h"
-#endif
 
 #include <cmath>
 #include <cstdlib>
@@ -326,10 +323,6 @@ int main(int argc, char* argv[]) try {
 #if PYTHIA_VERSION_INTEGER >= 8318
   std::shared_ptr<mg5fxfx::DeltaMatching> joint;
 #endif
-#ifdef MG5_FXFX_OBSERVER
-  if (!isFxFx || !useDipoles)
-    throw mg5fxfx::Error("observer needs both FxFx and directed scales");
-#endif
   CombineMatchingInput combined;
   if (isFxFx) {
     double qCut  = pythia.parm("JetMatching:qCut");
@@ -341,15 +334,10 @@ int main(int argc, char* argv[]) try {
     }
     if (useDipoles) {
 #if PYTHIA_VERSION_INTEGER >= 8318
-#ifdef MG5_FXFX_OBSERVER
-      if (lockedFile.empty()) throw mg5fxfx::Error("missing locked settings");
-      joint = std::make_shared<mg5fxfx::ObserverHook>(pythia);
-#else
       joint = std::make_shared<mg5fxfx::DeltaMatching>();
-#endif
       pythia.setUserHooksPtr(joint);
 #else
-      throw mg5fxfx::Error("FxFx/Delta requires Pythia 8.318 or later");
+      throw mg5fxfx::Error("events generated with fxfx_delta require Pythia 8.318 or later");
 #endif
     } else if (matchWeakJets) {
 #if PYTHIA_VERSION_INTEGER >= 8318
@@ -560,12 +548,12 @@ int main(int argc, char* argv[]) try {
   }
 #endif
 #if PYTHIA_VERSION_INTEGER >= 8318
-  if (joint) {
+  if (joint && status == 0) {
     std::cout.precision(16);
     if (joint->nRead != nRead || joint->nAccepted != nAccepted
         || nRead != nAccepted + joint->nProcessVeto + joint->nPartonVeto + joint->nLost
         || nRead != nShower)
-      throw mg5fxfx::Error("incomplete FxFx/Delta input or event accounting");
+      throw mg5fxfx::Error("the event file has fewer events than requested, or events were lost");
   }
 #endif
   std::cout << "MG5_MCATNLO_SUMMARY read=" << nRead << " showered=" << nAccepted

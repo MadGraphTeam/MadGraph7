@@ -140,8 +140,8 @@ contains
     shower_scale_nbody_min=-1d0
     shower_scale_nbody_max=-1d0
     if (present(scale_uniform)) then
-       if (.not.scalar_S_scales().or.ickkw_mod/=0) error stop 'History scale folds need an unmerged scalar start'
-       if (.not.(scale_uniform>=0d0.and.scale_uniform<=1d0)) error stop 'Invalid history scale draw'
+       if (.not.scalar_S_scales().or.ickkw_mod/=0) error stop 'scale_uniform needs a scalar shower start and no merging'
+       if (.not.(scale_uniform>=0d0.and.scale_uniform<=1d0)) error stop 'scale_uniform: random number outside [0,1]'
     endif
     call refresh_qed_dipoles(p,.true.)
     call get_global_ref_scale(next_n,p)
