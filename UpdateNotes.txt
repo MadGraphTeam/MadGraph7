@@ -5,6 +5,12 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: MadMatrix: the constant parameters of the model that a process does not use are no longer
+       written in Parameters.cc. For models with EW loops they included counterterms that call
+       functions unknown to the C++, and the code did not compile (e.g. NLO outputs with
+       --me_exporter=mg7 and loop_qcd_qed_sm_Gmu_forSudakov). All the parameters of the
+       param_card are still available by name in the library (umami_get_parameter); a parameter
+       derived from them only if the process needs it.
    TH: pyamplicol: the pre-compiled wheels of a release were refused by the [amplicol] output
        ("source hash mismatch"), since they recorded the hash of the sdist they are built
        from, where maturin rewrites Cargo.toml files. The sdist now carries the hash of the

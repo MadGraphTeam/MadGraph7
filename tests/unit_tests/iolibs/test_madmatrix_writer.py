@@ -169,6 +169,62 @@ class TestRunningHelasParameters(unittest.TestCase):
         self.assertNotIn('HP_(cxtype)', definitions['dcoupsetdcoup'])
 
 
+class TestIndependentParameters(unittest.TestCase):
+    """Only the aS-independent parameters that a process can need are written.
+    A model with EW loops has hundreds of counterterm parameters among them;
+    some models compute them with UFO functions that the generated C++ does
+    not define."""
+
+    @classmethod
+    def setUpClass(cls):
+        import madgraph.models.import_ufo as import_ufo
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__)))))
+        cls.model = import_ufo.import_model(
+            os.path.join(root, 'tests', 'input_files', 'LoopSMEWTest'),
+            options={'apply_flavor_grouping': False})
+        cls.directory = tempfile.mkdtemp(prefix='independent_parameters_')
+        cls.couplings = sorted({
+            coupling for interaction in cls.model['interactions']
+            if interaction.get('type') == 'base'
+            for coupling in interaction.get('couplings').values()})
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.directory)
+
+    def converter(self, couplings):
+        from madmatrix.model_handling import MadMatrixUFOModelConverter
+        return MadMatrixUFOModelConverter(self.model, self.directory,
+                                          wanted_couplings=couplings)
+
+    def test_counterterm_parameters_are_dropped(self):
+        everything = {p.name: p for p in self.converter([]).params_indep}
+        converter = self.converter(self.couplings)
+        kept = {p.name for p in converter.params_indep}
+        loop_only = {name for name in everything if '_UV_' in name}
+        self.assertGreater(len(loop_only), 100)
+        self.assertFalse(loop_only & kept)
+        text = ''.join(converter.generate_parameters_class_files())
+        for name in loop_only:
+            self.assertNotRegex(text, r'\b%s\b' % re.escape(name))
+
+    def test_needed_parameters_are_kept(self):
+        converter = self.converter(self.couplings)
+        kept = {p.name: p for p in converter.params_indep}
+        # what is set and read by name
+        self.assertLessEqual(set(converter.params_ext_names), set(kept))
+        names = {p.name for p in self.converter([]).params_indep}
+        # masses and widths, of every particle
+        for particle in self.model['particles']:
+            for name in (particle.get('mass'), particle.get('width')):
+                self.assertTrue(name in kept or name not in names, name)
+        # everything that a kept parameter or coupling is computed from
+        for value in list(kept.values()) + converter.coups_indep:
+            for name in re.findall(r'[A-Za-z_]\w*', value.expr):
+                self.assertTrue(name in kept or name not in names, name)
+
+
 class TestMadMatrixProcessData(unittest.TestCase):
     """Each P* directory has one ME, possibly shared by a mirror process."""
 
