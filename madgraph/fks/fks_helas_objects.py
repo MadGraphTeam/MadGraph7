@@ -28,6 +28,7 @@ import madgraph.fks.fks_base as fks_base
 import madgraph.fks.fks_common as fks_common
 import madgraph.loop.loop_helas_objects as loop_helas_objects
 import madgraph.various.misc as misc
+import collections
 import copy
 import logging
 import array
@@ -260,7 +261,7 @@ def async_generate_born(args):
         
     # as FKSMultiProcess.generate_all does in the serial mode
     for amp in born.real_amps:
-        amp.find_fks_j_from_i(born.born_pdg_list)
+        amp.find_fks_j_from_i(born.born_pdg_list, born.born_flavor_rows)
     born.generate_virtual_amplitude()
     has_loops = born.virt_amp is not None
 
@@ -1213,7 +1214,12 @@ class FKSHelasProcess(object):
         have the same real couplings, physical FKS pair list,
         identical-particle factor, colours, charges (with charge links) and
         extra counterterm. Their matrix elements are then identical, and the
-        configuration sums their PDFs, as the ungrouped output does.
+        configuration sums their PDFs, as the ungrouped output does. As
+        there, the Born rows of a class have the same real emissions, so that
+        each configuration covers all of them. For p = g u d u~, the Borns
+        g u > t t~ u and g d > t t~ d are in two classes: their reals
+        g g > t t~ u u~ and g g > t t~ d d~ have different pairs, because
+        there is no Born d~ g > t t~ d~.
 
         Returns ``(partition, born_classes)``: for each topology, its classes
         as lists of row indices, representative first and sorted by Born row;
@@ -1262,14 +1268,6 @@ class FKSHelasProcess(object):
                                                         model))
             return tuple(key)
 
-        members = {}
-        for index in sorted(born_rows):
-            members.setdefault(born_key(born_rows[index]), []).append(index)
-        born_classes = {}
-        for indices in members.values():
-            for position, index in enumerate(indices, start=1):
-                born_classes[index] = (indices[0], position, len(indices))
-
         real_keys = {}
 
         def real_key(real, info, row):
@@ -1284,9 +1282,8 @@ class FKSHelasProcess(object):
                     physical_identical_factor(real_process,
                                               row['real_pdgs']))
             pairs = fks_common.physical_fks_j_from_i(
-                real.fks_j_from_i, {'flavor_class': row}, real_model)
-            key = [born_classes[row['born_flavor_index']][0],
-                   real_keys[cache_key],
+                real, {'flavor_class': row})
+            key = [real_keys[cache_key],
                    tuple(sorted((i, tuple(sorted(js)))
                                 for i, js in pairs.items())),
                    tuple(row['real_colors'])]
@@ -1303,11 +1300,28 @@ class FKSHelasProcess(object):
                     if info['need_charge_links'] else None))
             return tuple(key)
 
+        keys = [[real_key(real, info, row) for row in rows]
+                for real, info, rows in topologies]
+        emissions = dict((index, collections.Counter()) for index in born_rows)
+        for topology, (real, info, rows) in enumerate(topologies):
+            for row, key in zip(rows, keys[topology]):
+                emissions[row['born_flavor_index']][topology, key] += 1
+        members = {}
+        for index in sorted(born_rows):
+            members.setdefault((born_key(born_rows[index]),
+                                frozenset(emissions[index].items())),
+                               []).append(index)
+        born_classes = {}
+        for indices in members.values():
+            for position, index in enumerate(indices, start=1):
+                born_classes[index] = (indices[0], position, len(indices))
+
         partition = []
-        for real, info, rows in topologies:
+        for topology, (real, info, rows) in enumerate(topologies):
             classes = {}
             for i, row in enumerate(rows):
-                classes.setdefault(real_key(real, info, row), []).append(i)
+                classes.setdefault((born_classes[row['born_flavor_index']][0],
+                                    keys[topology][i]), []).append(i)
             ordered = []
             soft = abs(rows[0]['real_pdgs'][info['i'] - 1]) in (21, 22)
             for indices in classes.values():
@@ -1542,6 +1556,7 @@ class FKSHelasRealProcess(object): #test written
     -- ijglu
     -- need_color_links
     -- fks_j_from_i
+    -- fks_mothers, born_flavor_rows: see FKSRealProcess.find_fks_j_from_i
     -- matrix element
     -- is_to_integrate
     -- leg permutation<<REMOVED"""
@@ -1566,7 +1581,7 @@ class FKSHelasRealProcess(object): #test written
 
             # real_me_list is a list in the old NLO generation mode;
             # in the new one it is a matrix element
-            if type(real_me_list) == list and len(real_me_list) != len(real_amp_list):
+            if isinstance(real_me_list, list) and len(real_me_list) != len(real_amp_list):
                 raise fks_common.FKSProcessError(
                         'not same number of amplitudes and matrix elements: %d, %d' % \
                                 (len(real_amp_list), len(real_me_list)))
@@ -1600,6 +1615,8 @@ class FKSHelasRealProcess(object): #test written
                                         self.matrix_element.get('color_basis')))
             #self.fks_j_from_i = fksrealproc.find_fks_j_from_i()
             self.fks_j_from_i = fksrealproc.fks_j_from_i
+            self.fks_mothers = fksrealproc.fks_mothers
+            self.born_flavor_rows = fksrealproc.born_flavor_rows
 
     def get_nexternal_ninitial(self):
         """Refers to the matrix_element function"""
@@ -1632,10 +1649,13 @@ class FKSHelasRealProcess(object): #test written
                 if info['extra_cnt_index'] != -1:
                     extra_pdgs = tuple(fks_common.map_real_to_born_pdgs(
                         real_pdgs, info, model, underlying_index=1))
+                pairs = fks_common.physical_fks_j_from_i(
+                    self, {'flavor_class': {'real_pdgs': real_pdgs}})
                 config_entries.append((
                     tuple(real_pdgs), tuple(born_pdgs), extra_pdgs,
                     self.matrix_element.get_external_flavor_index(
-                        real_pdgs, from_pdgs=True)))
+                        real_pdgs, from_pdgs=True),
+                    tuple((i, tuple(js)) for i, js in sorted(pairs.items()))))
             signature.append((
                 info['i'], info['j'], info['ij'], info['ij_id'],
                 tuple(info['splitting_type']),
@@ -1647,7 +1667,10 @@ class FKSHelasRealProcess(object): #test written
         """Equality operator:
         compare two FKSHelasRealProcesses by comparing their dictionaries"""
 
-        for key in [k for k in self.__dict__.keys() if k not in ['fks_infos', 'charges']]:
+        # born_flavor_rows: only the pairs that follow from it count, and they
+        # are in the flavor signature
+        for key in [k for k in self.__dict__.keys() if k not in \
+                        ['fks_infos', 'charges', 'born_flavor_rows']]:
             if self.__dict__[key] != other.__dict__[key]:
                 return False
 

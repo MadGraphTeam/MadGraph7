@@ -5004,8 +5004,7 @@ Parameters              %(params)s\n\
                 real_process = fksborn.real_processes[info['n_me']-1]
                 fks_j_from_i_lines.extend(self.get_fks_j_from_i_lines(
                     real_process, i + 1, fks_common.physical_fks_j_from_i(
-                        real_process.fks_j_from_i, info,
-                        real_process.matrix_element.get('processes')[0].get('model'))))
+                        real_process, info)))
                 split_type_lines.append( \
                     'DATA (SPLIT_TYPE_D (%d, IPOS), IPOS=1, %d) / %s /' %
                       (i + 1, len(split_orders), 
@@ -5213,9 +5212,7 @@ Parameters              %(params)s\n\
                 groups.append([])
                 allowed_pairs.append(set())
             group = group_keys.index(key)
-            fks_j_from_i = fks_common.physical_fks_j_from_i(
-                real.fks_j_from_i, info,
-                real.matrix_element.get('processes')[0].get('model'))
+            fks_j_from_i = fks_common.physical_fks_j_from_i(real, info)
             allowed_pairs[group].update((i, j) for i, js in fks_j_from_i.items()
                                         for j in js if i > nincoming and i != j)
             sector_groups.append(group)

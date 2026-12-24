@@ -1073,6 +1073,12 @@ class testFKSHelasObjects(unittest.TestCase):
         the real contribution of p p > e+ e- j by 2% (dev/notes/
         nlo_flavour_grouping_validation.md). Each physical real process must
         have the pairs of its ungrouped output.
+
+        A pair must also have a physical Born (K32). For p p > t j $$ w+ w-,
+        g u > t d b~ has no pair (d, g), because u b~ > t d has no diagram:
+        the merged Q Q~ > t Q~ has some, and the NLO rate was 1.8% low. With
+        labels that leave out members of a merged group, the Born may not
+        have been asked for.
         """
         def canonical(pdgs, fks_j_from_i):
             label = lambda leg: (pdgs[leg - 1], leg <= 2)
@@ -1082,46 +1088,51 @@ class testFKSHelasObjects(unittest.TestCase):
                                  for j in js))
             return key, pairs
 
-        pairs = {}
-        for grouped in (False, True):
-            interface = MGCmd.MasterCmd()
-            interface.options['nlo_flavor_grouping'] = True
-            interface.no_notification()
-            for line in [
-                    'set apply_flavor_grouping %s --no_save' % grouped,
-                    'set low_mem_multicore_nlo_generation False --no_save',
-                    'import model loop_sm-no_b_mass',
-                    'define p = g u c d s b u~ c~ d~ s~ b~',
-                    'define j = p',
-                    'generate p p > w+ j [real=QCD]']:
-                interface.exec_cmd(line, errorhandling=False)
-            elements = fks_helas.FKSHelasMultiProcess(
-                interface._fks_multi_proc).get_matrix_elements()
-            found = {}
-            for element in elements:
-                for real in element.real_processes:
-                    model = real.matrix_element.get('processes')[0].get('model')
-                    if grouped:
-                        rows = [(row['real_pdgs'],
-                                 fks_common.physical_fks_j_from_i(
-                                     real.fks_j_from_i, {'flavor_class': row},
-                                     model))
-                                for info in element.get_fks_info_list()
-                                if element.real_processes[info['n_me'] - 1] is real
-                                for row in info['flavor_class']['class_rows']]
-                    else:
-                        rows = [([leg['id'] for leg in proc.get_legs_with_decays()],
-                                 real.fks_j_from_i)
-                                for proc in real.matrix_element['processes']]
-                    for pdgs, fks_j_from_i in rows:
-                        key, value = canonical(pdgs, fks_j_from_i)
-                        found.setdefault(key, set()).add(value)
-            pairs[grouped] = found
-        self.assertTrue(all(len(values) == 1 for values in pairs[True].values()))
-        self.assertEqual(pairs[True], pairs[False])
-        uds = canonical([2, -1, 24, 3, -3], {})[0]
-        self.assertEqual(pairs[True][uds],
-                         {(((-3, False), (3, False)),)})
+        quarks = 'g u c d s b u~ c~ d~ s~ b~'
+        for partons, process, row, row_pairs in [
+                (quarks, 'p p > w+ j [real=QCD]', [2, -1, 24, 3, -3],
+                 {(((-3, False), (3, False)),)}),
+                (quarks, 'p p > t j $$ w+ w- [real=QCD]', [21, 2, 6, 1, -5],
+                 {(((-5, False), (21, True)),)}),
+                ('g u c u~', 'p p > z j [real=QCD]', [21, 21, 23, 4, -4],
+                 {(((-4, False), (21, True)),)*2})]:
+            pairs = {}
+            for grouped in (False, True):
+                interface = MGCmd.MasterCmd()
+                interface.options['nlo_flavor_grouping'] = True
+                interface.no_notification()
+                for line in [
+                        'set apply_flavor_grouping %s --no_save' % grouped,
+                        'set low_mem_multicore_nlo_generation False --no_save',
+                        'import model loop_sm-no_b_mass',
+                        'define p = ' + partons,
+                        'define j = p',
+                        'generate ' + process]:
+                    interface.exec_cmd(line, errorhandling=False)
+                elements = fks_helas.FKSHelasMultiProcess(
+                    interface._fks_multi_proc).get_matrix_elements()
+                found = {}
+                for element in elements:
+                    for real in element.real_processes:
+                        if grouped:
+                            rows = [(row['real_pdgs'],
+                                     fks_common.physical_fks_j_from_i(
+                                         real, {'flavor_class': row}))
+                                    for info in element.get_fks_info_list()
+                                    if element.real_processes[info['n_me'] - 1] is real
+                                    for row in info['flavor_class']['class_rows']]
+                        else:
+                            rows = [([leg['id'] for leg in proc.get_legs_with_decays()],
+                                     real.fks_j_from_i)
+                                    for proc in real.matrix_element['processes']]
+                        for pdgs, fks_j_from_i in rows:
+                            key, value = canonical(pdgs, fks_j_from_i)
+                            found.setdefault(key, set()).add(value)
+                pairs[grouped] = found
+            with self.subTest(process=process, partons=partons):
+                self.assertTrue(all(len(values) == 1 for values in pairs[True].values()))
+                self.assertEqual(pairs[True], pairs[False])
+                self.assertEqual(pairs[True][canonical(row, {})[0]], row_pairs)
 
     def fks_configurations(self, commands, grouped):
         """Sorted FKS configurations of a process, grouped or not (K13).
@@ -1129,10 +1140,10 @@ class testFKSHelasObjects(unittest.TestCase):
         A configuration is the set of its physical rows, each with the FKS i
         and j flavours, which compares between the two outputs.
         """
-        def configuration(rows, info):
+        def configuration(rows, info, n):
             i, j = info['i'], info['j']
-            return frozenset(((tuple(pdgs[:2]), tuple(sorted(pdgs[2:]))),
-                              pdgs[i - 1], pdgs[j - 1], j <= 2)
+            return frozenset(((tuple(pdgs[:n]), tuple(sorted(pdgs[n:]))),
+                              pdgs[i - 1], pdgs[j - 1], j <= n)
                              for pdgs in rows)
 
         interface = MGCmd.MasterCmd()
@@ -1161,7 +1172,8 @@ class testFKSHelasObjects(unittest.TestCase):
                     rows = [[leg['id'] for leg in proc.get_legs_with_decays()]
                             for proc in element.real_processes[
                                 info['n_me'] - 1].matrix_element['processes']]
-                configurations.append(configuration(rows, info['fks_info']))
+                configurations.append(configuration(
+                    rows, info['fks_info'], element.get_nexternal_ninitial()[1]))
         return sorted(configurations, key=sorted)
 
     def test_grouped_fks_configurations_are_the_ungrouped_ones(self):
@@ -1177,6 +1189,10 @@ class testFKSHelasObjects(unittest.TestCase):
         Rows are also ordered by their Born row in its Born class, so that a
         soft configuration has the Born class order, which the event code
         (iproc_map.f) relies on.
+
+        For p = g u c u~,
+        the reals g g > z u u~ and g g > z c c~ have different pairs, hence
+        the Borns g u > z u and g c > z c different configurations.
         """
         commands = ['import model loop_sm-no_b_mass',
                     'define p = g u c d s b u~ c~ d~ s~ b~',
@@ -1186,6 +1202,17 @@ class testFKSHelasObjects(unittest.TestCase):
                      for grouped in (False, True))
         self.assertEqual(len(found[False]), 56)
         self.assertEqual(found[True], found[False])
+
+        for labels, process, number in [
+                (['define p = g u c u~', 'define j = p'],
+                 'p p > z j [real=QCD]', 76)]:
+            pair = [self.fks_configurations(
+                        ['import model loop_sm-no_b_mass'] + labels +
+                        ['generate ' + process], grouped)
+                    for grouped in (False, True)]
+            with self.subTest(process=process):
+                self.assertEqual(len(pair[0]), number)
+                self.assertEqual(pair[1], pair[0])
 
         # One configuration per physical row without the merge.
         with patch.object(fks_helas, 'MERGE_IDENTICAL_FLAVOR_ROWS', False):
@@ -1229,29 +1256,57 @@ class testFKSHelasObjects(unittest.TestCase):
         self.assertEqual(rows[True], rows[False])
 
     def test_grouped_borns_without_new_flavours_are_left_out(self):
-        """A Born whose physical flavours others have, or that has none (K25).
+        """A Born whose physical flavours others have, or that has none (K31).
 
         The Borns of e+ e- > bb j with the quark from bb and from j both are
         e+ e- > b b~, and stopped the output (two directories of one name).
         With pp = g u d~, the Born Q Q~ > z g has no flavours (u d~ > z g): its
         missing matrix element stopped the output too.
+
+        The flavours of two Borns may have another order of the final legs
+        (z > b b~ and z > b~ b, whose directories have different names: the
+        width was twice the ungrouped one), and a Born may have complete
+        labels: in g q > x jb with x = g b, g b > b g is also in g q > g q
+        (K35). A second process line may repeat flavours too (K36).
+
+        The antiquark of the label aa can only be b~. Its quark had b~ among
+        its flavours, and e+ e- > aa qall lost the other quarks (K34).
         """
         labels = ['import model loop_sm-no_b_mass',
-                  'define j = g u c d s b u~ c~ d~ s~ b~',
+                  'define q = u c d s b',
+                  'define qall = q u~ c~ d~ s~ b~',
+                  'define j = g qall',
                   'define bb = b b~',
-                  'define pp = g u d~']
-        for process, number in [('e+ e- > bb j [real=QCD]', 2),
-                                ('pp pp > z pp [real=QCD]', 56)]:
+                  'define aa = q b~',
+                  'define x = g b',
+                  'define pp = g u d~',
+                  'define j1 = c d b~',
+                  'define j2 = g c u d b d~ s']
+        for processes, number in [
+                (['e+ e- > bb j [real=QCD]'], 2),
+                (['z > bb j QED=1 QCD=0 [real=QCD]'], 2),
+                (['e+ e- > j1 j2 [real=QCD]'], 4),
+                (['pp pp > z pp [real=QCD]'], 56),
+                (['g d > bb d j [real=QCD]'], 16),
+                (['g q > x j [real=QCD]'], 100),
+                (['e+ e- > aa qall [real=QCD]'], 10),
+                (['e+ e- > j j [real=QCD]', 'e+ e- > b b~ [real=QCD]'], 10)]:
+            commands = labels + ['add process ' + process for process in processes]
             rows = dict((grouped, sorted(
-                            row for configuration in self.fks_configurations(
-                                labels + ['generate ' + process], grouped)
+                            row for configuration in self.fks_configurations(commands, grouped)
                             for row in configuration))
                         for grouped in (False, True))
-            self.assertEqual(len(rows[False]), number)
-            self.assertEqual(rows[True], rows[False])
-        # u u~ > b b~ is in two Borns, each of which has other flavours too
-        self.assertRaises(InvalidCmd, self.fks_configurations,
-                          labels + ['generate j j > bb j [real=QCD]'], True)
+            with self.subTest(processes=processes):
+                self.assertEqual(len(rows[False]), number)
+                self.assertEqual(rows[True], rows[False])
+        # each of two Borns has some flavours of the other and new ones
+        for processes in (['j j > bb j [real=QCD]'], ['e+ e- > qall aa [real=QCD]'],
+                          ['e+ e- > b b~ [real=QCD]', 'e+ e- > j j [real=QCD]']):
+            with self.subTest(processes=processes):
+                self.assertRaisesRegex(
+                    InvalidCmd, 'physical flavours of .* are those of a process before it',
+                    self.fks_configurations,
+                    labels + ['add process ' + process for process in processes], True)
 
     def test_grouped_links_number_the_diagrams_of_the_rows(self):
         """The Born and real configurations are linked with the numbers of the

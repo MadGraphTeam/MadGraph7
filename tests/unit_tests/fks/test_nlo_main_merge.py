@@ -148,7 +148,9 @@ class TestPhysicalNativeHistories(unittest.TestCase):
         self.born = SimpleNamespace(
             born_me=BornElement(processes=[process([81, -81, 22])], identical_particle_factor=1),
             real_processes=[SimpleNamespace(matrix_element=self.matrix,
-                particle_tags=[False]*4, fks_j_from_i={4: [1]})],
+                particle_tags=[False]*4, fks_j_from_i={4: [1]},
+                fks_mothers={(4, 1): [81]},
+                born_flavor_rows={((q, -q), (22,)) for q in (2, 1)})],
             get_fks_info_list=lambda: self.rows)
 
     def export(self):

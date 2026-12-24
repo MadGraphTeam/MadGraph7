@@ -238,34 +238,47 @@ def physical_fks_processes(matrix_element, info, role='real'):
     return processes
 
 
-def physical_fks_j_from_i(fks_j_from_i, info, model):
-    """Return the FKS pairs of the physical real row of this FKS sector.
+def physical_fks_j_from_i(real, info):
+    """Return the FKS pairs of the physical row of the FKSHelasRealProcess
+    real in this FKS sector.
 
-    fks_j_from_i lists, for each leg i, the legs j it can be collinear to:
-    the pairs of the S-function partition of unity (fks_Sij.f). For a
+    real.fks_j_from_i lists, for each leg i, the legs j it can be collinear
+    to: the pairs of the S-function partition of unity (fks_Sij.f). For a
     grouped real it is found on the merged process, so Q Q~ > e+ e- Q Q~
     pairs every final Q with the initial ones. For the physical row
     u u~ > e+ e- d d~ these pairs do not exist. They would only add terms
     to the denominator of S_ij, and lower the real contribution away from
     the singular limits, which the soft and collinear tests do not see.
 
-    FKS splittings go through a gluon or photon vertex, which keeps the
-    flavour: two legs of one merged group must have the same flavour.
-    Ungrouped sectors keep their list.
+    A pair of a physical row has a physical Born, as an ungrouped pair has:
+    in p p > t j $$ w+ w-, g u > t d b~ has no pair (d, g), because the Born
+    u b~ > t d has no diagram, although Q Q~ > t Q~ has some.
+    Without merged particles the list is already the physical one.
     """
-    if 'flavor_class' not in info:
-        return fks_j_from_i
+    process = real.matrix_element.get('processes')[0]
+    merged = process.get('model').get('merged_particles')
+    if not merged or 'flavor_class' not in info:
+        return real.fks_j_from_i
     pdgs = info['flavor_class']['real_pdgs']
-    groups = [set(abs(member) for member in members)
-              for members in model.get('merged_particles').values()]
+    nincoming = process.get_ninitial()
 
     def allowed(i, j):
-        flavours = abs(pdgs[i-1]), abs(pdgs[j-1])
-        return flavours[0] == flavours[1] or \
-            not any(set(flavours) <= group for group in groups)
+        for mother_id in real.fks_mothers[i, j]:
+            try:
+                mother = physical_mother(
+                    mother_id, (pdgs[i - 1], pdgs[j - 1]), merged)
+            except FKSFlavorNotInTopology:
+                continue
+            born = [pdg for position, pdg in enumerate(pdgs, start=1)
+                    if position not in (i, j)]
+            born.insert(min(i, j) - 1, mother)
+            if (tuple(born[:nincoming]), tuple(sorted(born[nincoming:]))) \
+                    in real.born_flavor_rows:
+                return True
+        return False
 
     return dict((i, [j for j in js if allowed(i, j)])
-                for i, js in fks_j_from_i.items())
+                for i, js in real.fks_j_from_i.items())
 
 
 class FKSDiagramTag(diagram_generation.DiagramTag): #test written
@@ -852,6 +865,37 @@ def combine_ij( i, j, model, dict, pert='QCD'): #test written
     return to_fks_legs(ij, model)       
 
 
+def physical_mother(mother_id, daughters, merged):
+    """The pdg of the mother mother_id of an FKS splitting into two physical
+    daughters (merged: the merged particles of the model).
+
+    A merged mother has the flavour of its daughter from the same merged
+    group; only the sign comes from mother_id. An unmerged one (a gluon from
+    q q~) is mother_id itself. FKSFlavorNotInTopology if the daughters cannot
+    come from it.
+    """
+    flavors = set(abs(pdg) for pdg in daughters)
+    members = merged.get(abs(mother_id))
+    if members:
+        flavors &= set(abs(member) for member in members)
+        if len(flavors) != 1:
+            raise FKSFlavorNotInTopology(
+                'Cannot resolve merged mother %s from physical daughters %s and %s'
+                % ((mother_id,) + tuple(daughters)))
+        flavor = flavors.pop()
+        return flavor if mother_id > 0 else -flavor
+
+    # g > u c~ or a > d s~ do not exist. A real with a flavour-changing
+    # W vertex (CKM) has such a pair next to the ones that do split.
+    if len(flavors) == 2 and any(
+            flavors <= set(abs(member) for member in group)
+            for group in merged.values()):
+        raise FKSFlavorNotInTopology(
+            'Unmerged mother %s cannot split into %s and %s'
+            % ((mother_id,) + tuple(daughters)))
+    return mother_id
+
+
 def map_real_to_born_pdgs(real_pdgs, fks_info, model,
                           underlying_index=0):
     """Map one physical real-emission PDG row to its underlying Born row.
@@ -860,12 +904,7 @@ def map_real_to_born_pdgs(real_pdgs, fks_info, model,
     the real matrix element instead selects one concrete physical row.  Remove
     the FKS daughters ``i`` and ``j``, reconstruct their mother at position
     ``ij``, and validate the result against the requested topology-level
-    ``underlying_born`` entry.
-
-    The mother of a merged quark is resolved from whichever daughter belongs to
-    that merged group; only its flavor is inherited, while the sign comes from
-    ``ij_id``.  An unmerged mother (for example a gluon from q q~) is already
-    fully specified by ``ij_id``.
+    ``underlying_born`` entry (see physical_mother for the mother).
     """
     real_pdgs = list(real_pdgs)
     try:
@@ -899,31 +938,8 @@ def map_real_to_born_pdgs(real_pdgs, fks_info, model,
             % (mother_id, underlying))
 
     merged = model.get('merged_particles')
-    members = merged.get(abs(mother_id))
-    if members:
-        abs_members = set(abs(member) for member in members)
-        daughter_flavors = set(
-            abs(real_pdgs[position - 1])
-            for position in (i_fks, j_fks)
-            if abs(real_pdgs[position - 1]) in abs_members)
-        if len(daughter_flavors) != 1:
-            raise FKSFlavorNotInTopology(
-                'Cannot resolve merged mother %s from physical daughters %s and %s'
-                % (mother_id, real_pdgs[i_fks - 1], real_pdgs[j_fks - 1]))
-        physical_member = daughter_flavors.pop()
-        mother_pdg = physical_member if mother_id > 0 else -physical_member
-    else:
-        # g > u c~ or a > d s~ do not exist. A real with a flavour-changing
-        # W vertex (CKM) has such a pair next to the ones that do split.
-        daughter_flavors = set(abs(real_pdgs[position - 1])
-                               for position in (i_fks, j_fks))
-        if len(daughter_flavors) == 2 and any(
-                daughter_flavors <= set(abs(member) for member in group)
-                for group in merged.values()):
-            raise FKSFlavorNotInTopology(
-                'Unmerged mother %s cannot split into %s and %s'
-                % (mother_id, real_pdgs[i_fks - 1], real_pdgs[j_fks - 1]))
-        mother_pdg = mother_id
+    mother_pdg = physical_mother(
+        mother_id, (real_pdgs[i_fks - 1], real_pdgs[j_fks - 1]), merged)
 
     born_pdgs = [pdg for position, pdg in enumerate(real_pdgs, start=1)
                  if position not in (i_fks, j_fks)]

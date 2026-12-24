@@ -297,7 +297,6 @@ class FKSMultiProcess(diagram_generation.MultiProcess): #test written
             leptons = []
 
         #generate reals, but combine them after having combined the borns
-        known_rows = {}
         no_physical_flavors = False
         for i, amp in enumerate(amps):
             # skip amplitudes with two initial leptons unless the init_lep_split option is True
@@ -324,21 +323,10 @@ class FKSMultiProcess(diagram_generation.MultiProcess): #test written
                                    diagram_filter = self['diagram_filter'],
                                    loop_diagram_filter = loop_diagram_filter,
                                    loop_filter = self['loop_filter'])
-            rows = born.get_restricted_flavor_rows()
-            if rows is not None:
-                known = known_rows.setdefault(
-                    fks_common.external_process_identity(born.born_amp['process']), set())
-                if rows <= known:
-                    logger.info('Its physical flavours are those of the processes before it' \
-                                if rows else 'It has no physical flavours')
-                    no_physical_flavors = no_physical_flavors or not rows
-                    continue
-                if rows & known:
-                    raise InvalidCmd('Two multiparticle labels of%s have some particles in common: ' \
-                        'this is not supported with grouped flavours. Use "set nlo_flavor_grouping ' \
-                        'False" before the first process.' % \
-                        amp['process'].nice_string(print_weighted=False).replace('Process:', ''))
-                known |= rows
+            born.set_flavor_rows()
+            if not self.has_new_flavors(born):
+                no_physical_flavors = no_physical_flavors or not born.flavor_rows
+                continue
             self['born_processes'].append(born)
 
             born.generate_reals(self['pdgs'], self['real_amplitudes'], combine = False)
@@ -353,8 +341,12 @@ class FKSMultiProcess(diagram_generation.MultiProcess): #test written
         # the borns which fks_j_from_i looks for: those of this process
         # definition only (not those added by another 'add process')
         born_pdg_list = [born.get_pdg_codes() for born in self['born_processes']]
+        born_flavor_rows = set(tuple(tuple(leg[0] for leg in legs) for legs in row)
+                               for born in self['born_processes']
+                               for row in born.flavor_rows or [])
         for born in self['born_processes']:
             born.born_pdg_list = born_pdg_list
+            born.born_flavor_rows = born_flavor_rows
 
         nlo_mode = self['process_definitions'][0].get('NLO_mode') if amps else None
         if amps and nlo_mode not in ['all', 'real', 'LOonly']:
@@ -381,7 +373,7 @@ class FKSMultiProcess(diagram_generation.MultiProcess): #test written
 
             for born in self['born_processes']:
                 for real in born.real_amps:
-                    real.find_fks_j_from_i(born_pdg_list)
+                    real.find_fks_j_from_i(born_pdg_list, born_flavor_rows)
             if amps:
                 if nlo_mode == 'all':
                     self.generate_virtuals()
@@ -403,12 +395,41 @@ class FKSMultiProcess(diagram_generation.MultiProcess): #test written
         self['has_isr'] = any([proc.isr for proc in self['born_processes']])
         self['has_fsr'] = any([proc.fsr for proc in self['born_processes']])
 
+    def has_new_flavors(self, born):
+        """Whether the born has physical flavours that the borns of self do not
+        have, for a grouped model. If only some of them are new, InvalidCmd.
+
+        Two equal processes are not combined later as in the ungrouped mode,
+        unless all their flavours agree."""
+        if born.flavor_rows is None:
+            return True
+        process = born.born_amp['process']
+        # orders, forbidden particles...
+        constraints = fks_common.external_process_identity(process)[0]
+        known = set()
+        for other in self['born_processes']:
+            if fks_common.external_process_identity(
+                    other.born_amp['process'])[0] == constraints:
+                known |= other.flavor_rows or set()
+        if born.flavor_rows <= known:
+            logger.info('Its physical flavours are those of the processes before it' \
+                        if born.flavor_rows else 'It has no physical flavours')
+            return False
+        if born.flavor_rows & known:
+            raise InvalidCmd('Some of the physical flavours of%s are those of a process before ' \
+                'it: this is not supported with grouped flavours. Use "set nlo_flavor_grouping ' \
+                'False" before the first process.' % \
+                process.nice_string(print_weighted=False).replace('Process:', ''))
+        return True
+
+
     def add(self, other):
         """combines self and other, extending the lists of born/real amplitudes"""
         check_generation_mode(self, other['ncores_for_proc_gen'])
+        new_borns = [born for born in other['born_processes'] if self.has_new_flavors(born)]
         self['process_definitions'].extend(other['process_definitions'])
         self['amplitudes'].extend(other['amplitudes'])
-        self['born_processes'].extend(other['born_processes'])
+        self['born_processes'].extend(new_borns)
         self['real_amplitudes'].extend(other['real_amplitudes'])
         self['pdgs'].extend(other['pdgs'])
         self['has_isr'] = self['has_isr'] or other['has_isr']
@@ -581,6 +602,8 @@ class FKSRealProcess(object):
         self.is_to_integrate = True
         self.is_nbody_only = False
         self.fks_j_from_i = {}
+        self.fks_mothers = {}
+        self.born_flavor_rows = set()
         self.missing_borns = []
 
 
@@ -591,10 +614,17 @@ class FKSRealProcess(object):
         return self.amplitude
 
 
-    def find_fks_j_from_i(self, born_pdg_list): #test written
+    def find_fks_j_from_i(self, born_pdg_list, born_flavor_rows=()): #test written
         """Returns a dictionary with the entries i : [j_from_i], if the born pdgs are in 
-        born_pdg_list"""
+        born_pdg_list.
+        For a grouped model, fks_common.physical_fks_j_from_i then finds the pairs of
+        a physical row from the ids of the mothers of each pair and from
+        born_flavor_rows, the physical rows of these borns: the pdgs of the initial
+        legs, and the sorted ones of the final legs"""
         fks_j_from_i = {}
+        grouped = bool(self.process.get('model').get('merged_particles'))
+        self.fks_mothers = {}
+        self.born_flavor_rows = born_flavor_rows
         for i in self.process.get('legs'):
             fks_j_from_i[i.get('number')] = []
             if i.get('state'):
@@ -611,8 +641,12 @@ class FKSRealProcess(object):
                             born_leglist.remove(j)
                             born_leglist.insert(ij.get('number') - 1, ij)
                             born_leglist.sort(pert = self.perturbation)
-                            if [leg['id'] for leg in born_leglist] in born_pdg_list \
-                               and not j.get('number') in fks_j_from_i[i.get('number')]:
+                            if [leg['id'] for leg in born_leglist] not in born_pdg_list:
+                                continue
+                            if grouped:
+                                self.fks_mothers.setdefault((i.get('number'), j.get('number')),
+                                                            []).append(ij.get('id'))
+                            if not j.get('number') in fks_j_from_i[i.get('number')]:
                                 fks_j_from_i[i.get('number')].append(\
                                                         j.get('number'))                                
 
@@ -684,24 +718,36 @@ class FKSProcess(object):
                     leg in self.born_amp['process']['legs']]                    
 
 
-    def get_restricted_flavor_rows(self):
-        """The physical flavours (a set of pdg tuples) of the born of a grouped
-        model whose multiparticle labels leave out members of a merged group,
-        None if no leg has such a restriction.
+    def set_flavor_rows(self):
+        """Set flavor_rows, the set of the physical rows of the born of a grouped
+        model, None if the model is not grouped. A row is the
+        external_leg_identity, with the physical pdg, of its initial legs and of
+        its final legs, the latter sorted: the borns z > Q Q~ and z > Q~ Q have
+        the same rows.
 
-        A label restricts its own leg only. Some borns then have no physical
-        flavours (u d~ > z g, for p = g u d~), and two can have the same ones:
-        for bb = b b~ and j with all partons, the two borns of e+ e- > bb j,
-        with the quark from bb and from j, are both e+ e- > b b~."""
-        if not any(leg.get('flavor') for leg in self.born_amp['process']['legs']):
-            return None
+        A multiparticle label that leaves out members of a merged group
+        restricts its own leg only. Some borns then have no physical flavours
+        (u d~ > z g, for p = g u d~), and two can have the same ones: for
+        bb = b b~ and j with all partons, the two borns of e+ e- > bb j, with
+        the quark from bb and from j, are both e+ e- > b b~."""
+        process = self.born_amp['process']
+        if not process['model'].get('merged_particles'):
+            self.flavor_rows = None
+            return
+        self.flavor_rows = set()
         matrix_element = helas_objects.HelasMatrixElement(
             self.born_amp, gen_color=False, ordered_initial_flavors=True)
         try:
-            return set(tuple(row) for row in
-                       matrix_element.get_external_flavors(return_pdgs=True)[1])
+            rows = matrix_element.get_external_flavors(return_pdgs=True)[1]
         except matrix_element.NoFlavorError:
-            return set()
+            return
+        for row in rows:
+            legs = {True: [], False: []}
+            for pdg, leg in zip(row, process['legs']):
+                legs[bool(leg['state'])].append(
+                    (pdg,) + fks_common.external_leg_identity(leg)[1:])
+            self.flavor_rows.add((tuple(legs[False]),
+                tuple(sorted(legs[True], key=lambda leg: (leg[0], str(leg))))))
 
 
     def get_is_tagged(self):
@@ -749,9 +795,12 @@ class FKSProcess(object):
         self.virt_amp = None
         # the process of virt_amp (see FKSMultiProcess.set_virtual_processes)
         self.virt_process = None
-        # the pdgs of the borns of the process definition, for
-        # FKSRealProcess.find_fks_j_from_i (low_mem_multicore_nlo_generation)
+        self.flavor_rows = None
+        # the pdgs of the borns of the process definition and their physical
+        # rows, for FKSRealProcess.find_fks_j_from_i
+        # (low_mem_multicore_nlo_generation)
         self.born_pdg_list = None
+        self.born_flavor_rows = set()
         self.perturbation = 'QCD'
         self.born_amp = diagram_generation.Amplitude()
         self.extra_cnt_amp_list = diagram_generation.AmplitudeList()

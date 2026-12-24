@@ -186,7 +186,7 @@ def worker_record(exporter, me, amp_orders):
                            else real.matrix_element['identical_particle_factor']),
             born_flavor_index=info.get('flavor_class', {}).get('born_flavor_index', 0),
             allowed=sorted((i, j) for i, js in fks_common.physical_fks_j_from_i(
-                               real.fks_j_from_i, info, proc['model']).items()
+                               real, info).items()
                            for j in js if i > entry['nincoming'] and i != j)))
     entry['physical_fks_classes'] = any('flavor_class' in info for info in me.get_fks_info_list())
     if entry['physical_fks_classes']:
