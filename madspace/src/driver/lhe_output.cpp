@@ -1106,6 +1106,8 @@ LHEFileWriter::LHEFileWriter(
                 "gzip_device has no gzip compressor (madspace built without GPU gzip?)"
             );
         }
+        _pending = _compressor->host_buffer(compress_flush_bytes);
+        _in_flight = _compressor->host_buffer(compress_flush_bytes);
     }
     _file_stream.open(file_name, std::ios::binary);
     if (!_file_stream) {
@@ -1188,11 +1190,11 @@ void LHEFileWriter::emit(std::string_view text) {
     }
     // Fixed-size blocks: compressor buffers are allocated once, whatever the batch.
     while (!text.empty()) {
-        std::size_t take =
-            std::min(text.size(), compress_flush_bytes - _pending.size());
-        _pending.append(text.substr(0, take));
+        std::size_t take = std::min(text.size(), _pending.size() - _pending_bytes);
+        std::copy_n(text.data(), take, _pending.data() + _pending_bytes);
+        _pending_bytes += take;
         text.remove_prefix(take);
-        if (_pending.size() == compress_flush_bytes) {
+        if (_pending_bytes == _pending.size()) {
             start_compression();
         }
     }
@@ -1201,11 +1203,12 @@ void LHEFileWriter::emit(std::string_view text) {
 void LHEFileWriter::start_compression() {
     write_compressed();
     std::swap(_pending, _in_flight);
-    _pending.clear();
+    _in_flight_bytes = _pending_bytes;
+    _pending_bytes = 0;
     try {
         _compression = std::async(std::launch::async, [this] {
             _compressed.clear();
-            _compressor->compress(_in_flight, _compressed);
+            _compressor->compress({_in_flight.data(), _in_flight_bytes}, _compressed);
         });
     } catch (...) {
         _file_stream.close();
