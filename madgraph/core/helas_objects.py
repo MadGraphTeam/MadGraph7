@@ -7060,14 +7060,23 @@ class HelasMatrixElement(base_objects.PhysicsObject):
                 if diag.has_flavor(flavor):
                     mask |= (1 << flav_idx)
             diag['flavor_mask'] = mask
-            # amplitudes of a diagram share the diagram's flavor validity
-            pending = list(diag.get('amplitudes'))
+            # amplitudes of a diagram share the diagram's flavor validity, but
+            # for the loops that check_flavor found not to close
+            pending = [(amp, mask, diag.valid_flavors)
+                       for amp in diag.get('amplitudes')]
             while pending:
-                amp = pending.pop()
-                amp['flavor_mask'] = mask
-                amp.valid_flavors = set(diag.valid_flavors)
+                amp, amp_mask, valid = pending.pop()
+                excluded = getattr(amp, 'open_flavors', None)
+                if excluded:
+                    valid = valid - excluded
+                    for flav_idx, flavor in enumerate(allowed_flavors):
+                        if tuple(flavor) in excluded:
+                            amp_mask &= ~(1 << flav_idx)
+                amp['flavor_mask'] = amp_mask
+                amp.valid_flavors = set(valid)
                 if 'amplitudes' in amp:
-                    pending.extend(amp['amplitudes'])
+                    pending.extend((nested, amp_mask, valid)
+                                   for nested in amp['amplitudes'])
 
         # 2) Initialise every wavefunction mask to 0, then OR each amplitude's
         # mask into all reachable ancestor wavefunctions via the 'mothers'

@@ -611,6 +611,29 @@ class LoopHelasDiagram(helas_objects.HelasDiagram):
        handle loop amplitudes.
     """
 
+    def check_flavor(self, flavor_id, model, debug=False,
+                     clear_flavor_tag=True):
+        """Also record, in the open_flavors of each loop amplitude, the
+        flavours the diagram is kept for but this loop does not close with.
+
+        One of its amplitudes is enough to keep a diagram, and the
+        counterterms of a diagram can cover more flavours than its loop. With
+        the CKM matrix, the R2 of the W vertex is one diagram for every
+        u_i d~_j, while each of its loops has the couplings of some of them. A
+        counterterm vanishes for the others, but nothing in the output checks
+        that a loop closes on its flavour: in the grouped u s~ > w+ g the
+        vertex loop with the diagonal couplings joined a c to the u.
+        """
+
+        valid = super(LoopHelasDiagram, self).check_flavor(
+            flavor_id, model, debug=debug, clear_flavor_tag=clear_flavor_tag)
+        if valid and len(self.get('amplitudes')) > 1:
+            for lamp in self.get_loop_amplitudes():
+                if not lamp.propagate_flavor_tag(model):
+                    lamp.open_flavors = getattr(lamp, 'open_flavors', set())
+                    lamp.open_flavors.add(tuple(flavor_id))
+        return valid
+
     def get_regular_amplitudes(self):
         """ Quick access to ALL non-loop amplitudes, including those which are
         inside the LoopAmplitudes defined in this diagram."""
@@ -657,6 +680,9 @@ class LoopHelasMatrixElement(helas_objects.HelasMatrixElement):
         Keep zero-mask diagrams as the virtual writers already do, including
         when physical FKS lookup happens before those writers are entered.
         """
+        for ldiag in self.get_loop_diagrams():
+            for lamp in ldiag.get_loop_amplitudes():
+                lamp.open_flavors = set()
         super(LoopHelasMatrixElement, self).populate_flavor_validity(model)
         self._flavor_allow_trimming = False
 

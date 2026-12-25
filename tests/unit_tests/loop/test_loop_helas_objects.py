@@ -1290,6 +1290,87 @@ class GroupedLoopSingleRowFlavorTest(unittest.TestCase):
         self.assertEqual(replace_dict['virtual_broken_sym_function'], '')
 
 
+class GroupedLoopCkmFlavorTest(unittest.TestCase):
+    """The reduction of a loop group reads momenta computed for its row (K49).
+
+    With the CKM matrix, the u d~ and u s~ rows of the grouped q q~ > w+ g
+    attach the W to the quark with two wavefunctions, each computed for its
+    own rows, and the loops of both rows share their denominators. The one
+    reduction call of the group took its momenta from the wavefunction of the
+    u d~ rows: a u s~ point got those of an earlier point, or none, and
+    stopped with 'energy is not conserved (flag:CT692)'.
+    """
+
+    def test_reduction_momenta_are_computed_for_the_row(self):
+        import re
+        import madgraph.interface.master_interface as MGCmd
+        import madgraph.iolibs.helas_call_writers as helas_call_writers
+        import madgraph.loop.loop_exporters as loop_exporters
+        interface = MGCmd.MasterCmd()
+        interface.no_notification()
+        for line in ['set apply_flavor_grouping True --no_save',
+                     'set nlo_flavor_grouping True --no_save',
+                     'import model loop_sm-ckm', 'define q = u c',
+                     'define qx = d~ s~', 'generate q qx > w+ g [virt=QCD]']:
+            interface.exec_cmd(line, errorhandling=False)
+        [grouped] = loop_helas_objects.LoopHelasProcess(
+            interface._curr_amps, optimized_output=True).get_matrix_elements()
+        replace_dict = GroupedLoopFlavorTest.virtual_entries(grouped)
+        model = grouped.get('processes')[0].get('model')
+        aloha_model = create_aloha.AbstractALOHAModel(model.get('modelpath'))
+        aloha_model.add_Lorentz_object(model.get('lorentz'))
+        grouped.compute_all_analytic_information(aloha_model)
+        writer = helas_call_writers.FortranUFOHelasCallWriterOptimized(model)
+        loop_exporters.LoopProcessOptimizedExporterFortranSA.\
+            set_virtual_flavor_writer_state(writer, replace_dict, grouped)
+        every_row = (1 << len(grouped.get('allowed_flavors'))) - 1
+
+        def rows_of(obj):
+            return obj['flavor_mask'] if 'flavor_mask' in obj else every_row
+
+        computed = dict((wf.get('number'), rows_of(wf))
+                        for wf in grouped.get_all_wavefunctions()
+                        if not wf.get('is_loop'))
+        needed = {}
+        for group, (_, lamps) in enumerate(grouped.get('loop_groups'), 1):
+            needed[group] = 0
+            for lamp in lamps:
+                needed[group] |= rows_of(lamp)
+        # Each loop is kept for the rows whose W coupling it has only: the
+        # diagonal couplings of FLV_11, or the others, never all four rows.
+        # The R2 of the W vertex, in the same diagram, has all of them.
+        for ldiag in grouped.get_loop_diagrams():
+            for lamp in ldiag.get_loop_amplitudes():
+                self.assertEqual(bin(rows_of(lamp)).count('1'), 2)
+        closed = {}
+        for call in writer.get_coef_construction_calls(grouped)[0]:
+            match = re.search(r'CREATE_LOOP_COEFS\(.*,(\d+),H\)', call)
+            if match:
+                guard = re.search(r'BTEST\((\d+)_8', call)
+                closed[int(match.group(1))] = \
+                    int(guard.group(1)) if guard else every_row
+        self.assertEqual(closed, dict(
+            (lamp.get('amplitudes')[0].get('number'), rows_of(lamp))
+            for ldiag in grouped.get_loop_diagrams()
+            for lamp in ldiag.get_loop_amplitudes()))
+        reduced = {}
+        for call in writer.get_loop_CT_calls(grouped):
+            if call.startswith('#'):
+                continue
+            lines, arguments = re.search(r'LOOP_(\d+)\((.*)\)', call).groups()
+            arguments = arguments.split(',')
+            guard = re.search(r'BTEST\((\d+)_8', call)
+            rows = int(guard.group(1)) if guard else every_row
+            group = int(arguments[-1])
+            self.assertFalse(reduced.get(group, 0) & rows,
+                             'a row is reduced twice: %s' % call)
+            reduced[group] = reduced.get(group, 0) | rows
+            for number in arguments[:int(lines)]:
+                self.assertFalse(rows & ~computed[int(number)],
+                                 'momenta not computed for a row: %s' % call)
+        self.assertEqual(reduced, needed)
+
+
 class GroupedLoopInducedFlavorTest(unittest.TestCase):
     """Flavour rows of a grouped loop-induced virtual: g g > l+ l- g, l = e mu.
 

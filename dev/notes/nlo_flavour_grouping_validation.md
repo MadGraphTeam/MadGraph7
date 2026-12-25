@@ -699,7 +699,7 @@ The Born, the FKS pairs (K15) and the loop-group masks were right. The grouped M
 
 **Fix.**
 1. `LoopHelasAmplitude.propagate_flavor_tag` (`loop/loop_helas_objects.py`) follows the loop wavefunctions from the L-cut start to the last one, for each candidate flavour of the start. It keeps the amplitude only if the flavour flows around the loop and closes. A closed loop whose flavour is summed (a `FlavorTagError`) is kept, as before.
-2. `FortranUFOHelasCallWriterOptimized.get_loop_group_reduction_call` (`iolibs/helas_call_writers.py`) guards a group's reduction with the union of its loops' masks.
+2. `FortranUFOHelasCallWriterOptimized.get_loop_group_reduction_call` (`iolibs/helas_call_writers.py`) guards a group's reduction with the union of its loops' masks. Since K49 it is `get_loop_group_reduction_calls`: one call for each set of rows whose loops take their external momenta from the same wavefunctions.
 3. `set_virtual_flavor_replace_dict_entries` (`loop/loop_exporters.py`) writes `*DBLE(<prefix>BROKEN_SYM(FLAVOR))` after `/DBLE(IDEN)` in both `loop_matrix_standalone.inc` templates, but only when the virtual has more than one row. Ungrouped outputs are unchanged byte for byte.
 
 Not covered: `COMPUTE_INTER_JAMP` in `loop_optimized/compute_color_flows.inc` (the loop-induced density matrix) still divides by the representative `IDEN`.

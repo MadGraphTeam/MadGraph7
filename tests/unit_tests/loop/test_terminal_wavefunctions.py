@@ -135,7 +135,7 @@ class GuardedCoefficientConstructionTest(unittest.TestCase):
     """The real writer guards the calls of a grouped virtual (rows 1 and 3
     of 3) and checks that each reader runs only where its writer ran."""
 
-    def construct(self, first_mask=0b101, final_mask=0b101, diagram_mask=0b101,
+    def construct(self, first_mask=0b101, final_mask=0b101, loop_mask=0b101,
                   cut_seed=None):
         from unittest.mock import patch
         from madgraph.core import base_objects
@@ -149,12 +149,18 @@ class GuardedCoefficientConstructionTest(unittest.TestCase):
         amp = Mock()
         amp.get_final_loop_wavefunction.return_value = final
         amp.get_starting_loop_wavefunction.return_value = seed
-        amp.get.side_effect = {'loop_group_id': 0, 'amplitudes': [born],
-                               'loopsymmetryfactor': 1, 'multiplier': 1}.get
+        # The guard is the mask of the loop, not that of its diagram, whose
+        # counterterms can be there for more rows.
+        amp_values = {'loop_group_id': 0, 'amplitudes': [born],
+                      'loopsymmetryfactor': 1, 'multiplier': 1,
+                      'flavor_mask': loop_mask}
+        amp.get.side_effect = amp_values.get
+        amp.__contains__ = lambda self, key: key in amp_values
+        amp.__getitem__ = lambda self, key: amp_values[key]
         amp.get_analytic_info.return_value = 2
         amp.get_lcut_size.return_value = 4
         values = {'loop_wavefunctions': [first, final], 'number': 1,
-                  'flavor_mask': diagram_mask}
+                  'flavor_mask': 0b111}
         diagram = Mock()
         diagram.get.side_effect = values.get
         diagram.__contains__ = lambda self, key: key in values
@@ -206,7 +212,7 @@ class GuardedCoefficientConstructionTest(unittest.TestCase):
         for cut_seed in (None, 'W(1)%%FLV_INDEX'):
             with self.subTest(cut_seed=cut_seed):
                 self.construct(first_mask=0b111, final_mask=0b101,
-                               diagram_mask=0b001, cut_seed=cut_seed)
+                               loop_mask=0b001, cut_seed=cut_seed)
                 with self.assertRaisesRegex(MadGraph5Error,
                         'Loop wavefunction 2 is computed for flavour rows '
                         'where its mother 1 is not'):
@@ -215,7 +221,7 @@ class GuardedCoefficientConstructionTest(unittest.TestCase):
                         'Loop diagram 1 is closed for flavour rows where its '
                         'loop wavefunction 2 is not computed'):
                     self.construct(final_mask=0b001, first_mask=0b111,
-                                   diagram_mask=0b101, cut_seed=cut_seed)
+                                   loop_mask=0b101, cut_seed=cut_seed)
 
 
 class RenderedTerminalGraphTest(unittest.TestCase):

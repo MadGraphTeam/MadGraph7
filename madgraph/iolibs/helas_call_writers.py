@@ -2707,7 +2707,6 @@ class FortranUFOHelasCallWriterOptimized(FortranUFOHelasCallWriter):
         for ldiag in matrix_element.get_loop_diagrams():
             res.append("# Coefficient construction for loop diagram with ID %d"\
                        %ldiag.get('number'))
-            flavor_guard = self._flavor_mask_prefix(ldiag, 'amp')
 
             # A shared polynomial prefix can belong to open lines closing on
             # different physical fermions.  An amplitude whose cut is a merged
@@ -2757,8 +2756,11 @@ class FortranUFOHelasCallWriterOptimized(FortranUFOHelasCallWriter):
                         lamp.get_starting_loop_wavefunction().get('number'),
                         cut_seed, chain,
                         wavefunction_call if rebuild_only else plain_call))
+                # Those of the loop, not of its diagram, whose counterterms can
+                # be there for more rows (see LoopHelasDiagram.check_flavor).
+                flavor_guard = self._flavor_mask_prefix(lamp, 'amp')
                 if not self._flavor_rows_within(
-                        ldiag, lamp.get_final_loop_wavefunction()):
+                        lamp, lamp.get_final_loop_wavefunction()):
                     raise MadGraph5Error(
                         'Loop diagram %d is closed for flavour rows where its '
                         'loop wavefunction %d is not computed.' % (
@@ -2805,8 +2807,8 @@ class FortranUFOHelasCallWriterOptimized(FortranUFOHelasCallWriter):
         
         return res, coef_merge
 
-    def get_loop_group_reduction_call(self, lamp_ref, lamps):
-        """Return the reduction call of the loop group whose reference
+    def get_loop_group_reduction_calls(self, lamp_ref, lamps):
+        """Return the reduction calls of the loop group whose reference
         amplitude is lamp_ref and whose other amplitudes are lamps.
 
         The group's coefficients add those of all its amplitudes, each kept
@@ -2816,28 +2818,59 @@ class FortranUFOHelasCallWriterOptimized(FortranUFOHelasCallWriter):
         denominators with a box u d > u d keeps. With the dropped box as
         reference, the reduction was skipped for u d > u d and the kept box
         was lost.
+
+        The reduction reads the external momenta of the loop from the
+        wavefunctions attached to the amplitude in the call, which are only
+        computed for the rows that amplitude is kept for. In the grouped
+        p p > w+ j of loop_sm-ckm, a u d~ row and a u s~ row attach the W to
+        the quark with two different wavefunctions: with those of u d~ in the
+        call, u s~ got the momenta of an earlier phase-space point. Without
+        the CKM matrix, u d > u d in the QCD and QED corrections of the grouped
+        u q > u q has the same problem next to u u > u u. So each row is
+        reduced with the first amplitude kept for it, and the rows whose
+        amplitudes attach the same wavefunctions share one call. The
+        amplitudes come in decreasing rank: the first one kept for a row has
+        the highest rank of that row.
         """
 
+        amplitudes = [lamp_ref] + list(lamps)
         masks = [lamp['flavor_mask'] if 'flavor_mask' in lamp else None
-                 for lamp in [lamp_ref] + list(lamps)]
-        if len(set(masks)) == 1:
-            return self.get_amplitude_call(lamp_ref)
-        reference_mask = masks[0]
-        if None in masks:
-            # An amplitude without a mask is kept for every row.
-            lamp_ref.pop('flavor_mask', None)
-        else:
-            group_mask = 0
-            for mask in masks:
-                group_mask |= mask
-            lamp_ref['flavor_mask'] = group_mask
-        try:
-            return self.get_amplitude_call(lamp_ref)
-        finally:
-            if reference_mask is None:
-                lamp_ref.pop('flavor_mask', None)
+                 for lamp in amplitudes]
+        if len(set(masks)) == 1 or not self.me_n_flavors:
+            return [self.get_amplitude_call(lamp_ref)]
+
+        def attached(lamp):
+            """What the call takes its external momenta from."""
+            return (tuple(mother.get('number') for mother in
+                          lamp.get('mothers')), tuple(lamp.get('pairing')))
+
+        # An amplitude without a mask is kept for every row.
+        every_row = (1 << self.me_n_flavors) - 1
+        calls = []      # [amplitude, rows reduced with it]
+        covered = 0
+        for lamp, mask in zip(amplitudes, masks):
+            rows = (every_row if mask is None else mask) & ~covered
+            if not rows:
+                continue
+            covered |= rows
+            for call in calls:
+                if attached(call[0]) == attached(lamp):
+                    call[1] |= rows
+                    break
             else:
-                lamp_ref['flavor_mask'] = reference_mask
+                calls.append([lamp, rows])
+        res = []
+        for lamp, rows in calls:
+            own_mask = lamp.pop('flavor_mask', None)
+            if rows != every_row:
+                lamp['flavor_mask'] = rows
+            try:
+                res.append(self.get_amplitude_call(lamp))
+            finally:
+                lamp.pop('flavor_mask', None)
+                if own_mask is not None:
+                    lamp['flavor_mask'] = own_mask
+        return res
 
     def get_loop_CT_calls(self, matrix_element, group_loops=True, 
                                             squared_orders=[], split_orders=[]):
@@ -2865,7 +2898,7 @@ class FortranUFOHelasCallWriterOptimized(FortranUFOHelasCallWriter):
                 res.append("# CutTools call for loop numbers %s"%\
                    ','.join(['%d'%lamp_ref.get('number'),]+\
                                    ['%d'%lamp.get('number') for lamp in lamps]))
-                res.append(self.get_loop_group_reduction_call(lamp_ref, lamps))
+                res.extend(self.get_loop_group_reduction_calls(lamp_ref, lamps))
                 res.extend(self.get_sqso_target_skip_code(
                   lamp_ref.get('loop_group_id'), sqso_max_lgroup_refs, 5000, 
                   split_orders, squared_orders,
