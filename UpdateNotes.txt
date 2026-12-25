@@ -17,6 +17,9 @@ ANNOUNCEMENT:
        process stays with its interface, for a later 'output' of it (e.g. 'launch' of an NLO
        directory after an LO generation). Closing the question of the FKS check leaves the
        alpha_s of the param_card as 'launch -f' does (not the one of the PDF).
+   OM: pyamplicol: a MadGraph release no longer ships a pre-compiled pyamplicol for Intel Macs
+       (macOS x86_64): `install pyamplicol` builds it from source there, as for madspace.
+       Apple silicon and Linux x86_64 keep their wheels.
    TH: pyamplicol: the pre-compiled wheels of a release were refused by the [amplicol] output
        ("source hash mismatch"), since they recorded the hash of the sdist they are built
        from, where maturin rewrites Cargo.toml files. The sdist now carries the hash of the
