@@ -54,6 +54,11 @@ def write_loop_couplings(model, name, coupling_names, parameter_names, zero_widt
     # the closure of what the kernel reads
     needed = set()
     todo = list(coupling_names) + list(parameter_names)
+    # the electric charge that UMAMI_IN_G_EW is relative to, as MadMatrix's ewReference
+    # (model_handling.py): from aEWM1, else ee
+    ew_name = next((n for n in ('aEWM1', 'mdl_ee') if n in variables), None)
+    if ew_name:
+        todo.append(ew_name)
     while todo:
         var = todo.pop()
         if var in needed:
@@ -65,8 +70,8 @@ def write_loop_couplings(model, name, coupling_names, parameter_names, zero_widt
             todo += [n for n in IDENTIFIER.findall(expressions[var]) if n in variables]
     # the event inputs, whatever the model makes of them: aS from G
     needed.update(n for n in EVENT_INPUTS if n in variables)
-    if 'aS' not in variables or 'G' not in variables:
-        raise LoopCouplingsError('the model has no aS or G')
+    if 'aS' not in variables or 'G' not in variables or 'MU_R' not in variables:
+        raise LoopCouplingsError('the model has no aS, G or MU_R')
     # those of each event: the inputs and what depends on them
     event = set(EVENT_INPUTS)
     for var in order:
@@ -116,11 +121,23 @@ def write_loop_couplings(model, name, coupling_names, parameter_names, zero_widt
     out.append('  static constexpr int nexternal = %d;' % len(externals))
     out.append('  static constexpr const char* external_names[%d] = { %s };'
                % (max(1, len(externals)), ', '.join('"%s"' % v for v in externals) or 'nullptr'))
+    # where the card has them: its block and the codes in it, with the strong coupling's and the
+    # scale's (the values without an input of the event) after the others
+    def card_entry(var):
+        codes = list(variables[var].lhacode) + [0, 0]
+        return '{ "%s", %d, { %d, %d } }' % (variables[var].lhablock.lower(), len(variables[var].lhacode), codes[0], codes[1])
+    out.append('  static constexpr int ncard = %d; // external_names, aS, MU_R' % (len(externals) + 2))
+    out.append('  static constexpr CardEntry card[%d] = { %s };'
+               % (len(externals) + 2, ', '.join(card_entry(v) for v in externals + ['aS', 'MU_R'])))
     out.append('  static constexpr int ncouplings = %d, nparameters = %d;' % (len(coupling_names), len(parameter_names)))
+    out.append('  // the masses and widths do not depend on the strong coupling or the scale: one set for a run')
+    out.append('  static constexpr bool parameters_per_event = %s;'
+               % ('true' if any(v in event for v in parameter_names) else 'false'))
     out.append('  // the model\'s values that no event changes')
     out.append('  template<class R>')
     out.append('  struct Model')
     out.append('  {')
+    out.append('    R ew_reference; // the electric charge of the card, 0 for a model without one')
     for var in constants:
         out.append('    %s %s;' % (kind(var), var))
     if not constants:
@@ -138,14 +155,20 @@ def write_loop_couplings(model, name, coupling_names, parameter_names, zero_widt
             out.append('    m.%s = R( external[%d] );' % (var, i))
     for var in constants[len(externals):]:
         out.append('    m.%s = %s;' % (var, value(var, member(expressions[var]))))
+    if ew_name == 'aEWM1' and ew_name in constants:
+        out.append('    m.ew_reference = sqrt( R( 4. ) * pi<R>() / fabs( toReal( m.aEWM1 ) ) );')
+    elif ew_name == 'mdl_ee' and ew_name in constants:
+        out.append('    m.ew_reference = fabs( toReal( m.mdl_ee ) );')
+    else:
+        out.append('    m.ew_reference = R( 0. );')
     out.append('  }')
     out.append('  // the couplings[ncouplings] and parameters[nparameters] of one event: the kernel\'s')
-    out.append('  // coupling_names and parameter_names at the strong coupling G and the scale MU_R')
+    out.append('  // coupling_names and parameter_names at the strong coupling G, alpha_s aS and the scale MU_R')
+    out.append('  // (MadLoop\'s G and AS, which its quadruple-precision rescue promotes: MP__G = G, MP__AS = AS)')
     out.append('  template<class R>')
-    out.append('  static void event( [[maybe_unused]] const Model<R>& m, const R& G, [[maybe_unused]] const R& MU_R, '
-               'Cx<R>* couplings, R* parameters )')
+    out.append('  static void event( [[maybe_unused]] const Model<R>& m, [[maybe_unused]] const R& G, [[maybe_unused]] const R& aS, '
+               '[[maybe_unused]] const R& MU_R, Cx<R>* couplings, R* parameters )')
     out.append('  {')
-    out.append('    [[maybe_unused]] const R aS = G * G / ( R( 4. ) * pi<R>() );')
     for var in per_event:
         if var == 'G':
             continue
@@ -156,5 +179,7 @@ def write_loop_couplings(model, name, coupling_names, parameter_names, zero_widt
         out.append('    parameters[%d] = toReal( %s );' % (i, 'm.' + var if var in constants else var))
     out.append('  }')
     out.append('};')
+    out.append('// the process\'s, for LoopModelValues.cc')
+    out.append('typedef LoopCouplings_%s LoopCouplingsOfProcess;' % name)
     out.append('}\n}\n}')
     return '\n'.join(out) + '\n', externals

@@ -2108,6 +2108,7 @@ def generate(directory, output, pname, mg_root, madmatrix_output, model_name=Non
         raise RuntimeError('%s predates the exact constants: write the MadMatrix output again' % madmatrix_output)
     # the loop headers of this tree (the MadMatrix output may predate them)
     for header in ('LoopPolynomial.h', 'LoopFlavour.h', 'LoopVirtual.h', 'LoopVirtual.cc', 'LoopKernelPage.h', 'LoopModel.h',
+                   'LoopModelValues.h', 'LoopModelValues.cc', 'LoopUmami.h',
                    'LoopRescue.h', 'LoopCollier.f90', 'LoopCutTools.f90', 'LoopNinjaQuad.f90', 'LoopNinjaRS.f90',
                    'LoopTIRust.f90', 'LoopQuadKinematics.inc'):
         shutil.copy(pjoin(mg_root, 'madgraph', 'iolibs', 'template_files', 'madmatrix', 'backend', 'common', header),
@@ -2150,6 +2151,7 @@ def generate(directory, output, pname, mg_root, madmatrix_output, model_name=Non
     def card_value(name):
         param = by_name[name]
         return card[param.lhablock.lower()].get(tuple(param.lhacode)).value
+    shutil.copy(pjoin(mg_root, 'madgraph', 'iolibs', 'template_files', 'madmatrix', 'umami.h'), pjoin(cdir, 'umami.h'))
     with open(pjoin(cdir, 'LoopCouplings.h'), 'w') as stream:
         stream.write(couplings_text)
         stream.write('static const double harness_card[%d] = { %s };\n'
@@ -2481,6 +2483,16 @@ def build(directory, output, pname, cxxflags=('-O3', '-ffast-math'), backend='cp
              pjoin(cdir, 'backend', 'common'), '-I', pjoin(cdir, 'src'), '-c',
              pjoin(cdir, 'backend', 'common', 'LoopVirtual.cc'), '-o', virtual_obj], cdir)
         words.insert(out, virtual_obj)
+        # the bridge's model values (LoopModelValues.cc, strict arithmetic as LoopVirtual.cc) and the
+        # card reader of its UMAMI instance
+        values_obj = pjoin(cdir, 'LoopModelValues_%s.o' % tag)
+        run([cxx, '-std=c++20', '-O2', '-fno-fast-math', '-ffp-contract=off', '-DMADMATRIX_LOOP_MODEL_DOUBLEDOUBLE', '-I', cdir,
+             '-I', pjoin(cdir, 'backend', 'common'), '-I', pjoin(cdir, 'src'), '-c',
+             pjoin(cdir, 'backend', 'common', 'LoopModelValues.cc'), '-o', values_obj], cdir)
+        words.insert(out, values_obj)
+        slha_obj = pjoin(cdir, 'read_slha_%s.o' % tag)
+        run([cxx, '-std=c++20', '-O2', '-I', pjoin(cdir, 'src'), '-c', pjoin(cdir, 'src', 'read_slha.cc'), '-o', slha_obj], cdir)
+        words.insert(out, slha_obj)
     # the shared reduction libraries (COLLIER) are found where MadLoop links them
     words += ['-Wl,-rpath,%s' % w[2:] for w in words if w.startswith('-L') and os.path.isdir(w[2:])]
     words += ['-Wl,-rpath,%s' % pjoin(output, 'lib', 'collier_lib')]

@@ -414,7 +414,9 @@ _Static_assert(UMAMI_OUT_COLOR_AMPLITUDES==25,"1.6 draft Born outputs");
 _Static_assert(UMAMI_OUT_MATRIX_ELEMENT_DERIVATIVE==26,"1.6 draft derivative outputs");
 _Static_assert(UMAMI_OUT_SQUARED_ORDERS_DERIVATIVE==27,"1.6 draft derivative outputs");
 _Static_assert(UMAMI_OUT_EW_SUDAKOV_DERIVATIVE==28,"1.6 draft Sudakov outputs");
-_Static_assert(UMAMI_OUTPUT_KEY_COUNT==29,"1.6 draft outputs");
+_Static_assert(UMAMI_OUT_LOOP_ACCURACY==29,"1.6 draft loop outputs");
+_Static_assert(UMAMI_OUT_LOOP_RETURN_CODE==30,"1.6 draft loop outputs");
+_Static_assert(UMAMI_OUTPUT_KEY_COUNT==31,"1.6 draft outputs");
 '''
         for path in self._umami_headers():
             compiled = subprocess.run(['gcc', '-std=c11', '-x', 'c',

@@ -2391,14 +2391,8 @@ Checks:
   estimate" in (c) covers every estimate along either code's path, so points 152 and 1765 pass; "the
   point's accuracy estimate" in (b) is the larger of the two codes' estimates, so point 234 passes.
 - The CutTools difference at one forced point of g g > t t~ g (1.2e-15 of the sizes, not explained).
-- The bridge must give the kernel its couplings from MadMatrix's `Parameters`. Since a74be42ce3 that
-  class keeps only the constant parameters that its couplings, masses, widths and custom propagators
-  need, so the loop, R2 and UV counterterm couplings must be in its coupling lists, or the parameters
-  they read are dropped. The harness takes every coupling from MadLoop, so it does not see this.
-- The bridge must fill `Event::parameters` with the run's widths: the C++ virtual reads every mass and
-  width there, so it zeroes none itself. They must follow the run's rule (eefebf0156): the widths of the
-  external particles, but only of the coloured ones without the mixed expansion. The harness takes them
-  from MadLoop's own COMMON.
+- The couplings and widths of the bridge: done in its step 1 (below), from the card rather than from
+  MadMatrix's `Parameters`; the widths follow eefebf0156 through `write_loop_couplings`'s zero_widths.
 - Committed on 2026-12-25 as 2c477ba9a7; 0341291e0a merges the integration tip e9e93f5acc into it
   without conflict (`loop_exporters.py`, `model_handling.py` and `test_madmatrix_writer.py` change on
   both sides, in separate places). Not pushed.
@@ -2415,6 +2409,63 @@ Checks:
   ld), or the constructor refuses it; and every Virtual of a program must be driven from one thread
   (COLLIER, CutTools, Ninja and the filters' state are global).
 - The GPU build is step 5.
+
+## The bridge (2026-12-25)
+
+The plan of the bridge, with its keys, is phase3d-bridge-plan.md in the shared notes of the sessions.
+
+### Step 1: the couplings, the keys and the entry point
+
+**The couplings from the card.** The kernel's couplings (loop, R2, UV counterterm) and its masses and
+widths are not taken from MadMatrix's `Parameters`, as "Left in step 4" planned. That class computes its
+alpha_s-dependent couplings in SIMD code that has none of the UFO functions of the loop models (cond,
+reglog, recms, grreglog, ...), keeps MU_R at its card value (`event_scales`), and since a74be42ce3 drops
+the parameters its own couplings do not read. MadLoop instead recomputes the UV counterterms at each
+event's MU_R, and its rescue computes them again in quadruple precision. `madmatrix/loop_couplings.py`
+therefore writes `LoopCouplings.h` per process: the closure of the kernel's coupling_names and
+parameter_names in the model, from the card's external parameters, templated on the real type. The
+constants are computed once per run. What depends on aS, G or MU_R is computed per event, from G and aS
+as MadLoop has them (MP__G = G and MP__AS = AS in its rescue). `backend/common/LoopModel.h` holds the
+arithmetic: a complex type of R, the UFO functions of `model_functions.f`, and for double-double the exp,
+log, sin, cos and atan2 that CompleXDW lacks. `LoopModelValues.cc` evaluates the process's
+`LoopCouplings.h` in double and in double-double. It is compiled as `LoopVirtual.cc` is (strict
+arithmetic), because the kernel's build may use fast-math, which double-double does not survive, and
+the same file gives the rescue its double-double couplings. The rescue's C interface is therefore
+unchanged. The widths the run compiles as zero (eefebf0156) are zero here too. loop_sm, loop_sm-ckm and
+loop_qcd_qed_sm compile with every coupling, in both types.
+
+**The keys** (UMAMI 1.6 draft): UMAMI_OUT_LOOP_ACCURACY (29) and UMAMI_OUT_LOOP_RETURN_CODE (30); no new
+input or metadata key. The kernel gains MadLoop's split orders and the powers of each loop squared
+order (`nsplitorders`, `split_order_names`, `sqso_powers`) for the metadata.
+
+**The entry point** `backend/common/LoopUmami.h`: the class `UmamiLoop<Kernel>`, and the macro
+`MADMATRIX_LOOP_UMAMI_ENTRY_POINTS` that makes a library's UMAMI functions. For each call it does what
+the harness does: improve the momenta, plan the page, run the kernel, then evaluate or call, and run
+the rescue on the flagged events. The Born is computed only where the set-up of the filters needs it
+or the caller asks for it (UMAMI_OUT_MATRIX_ELEMENT). The couplings are cached while G, aS and MU_R
+repeat. A library-wide mutex lets only one thread drive the calls, since the reductions keep global
+state. Paths: `MadLoop5_resources` beside the library by default; `madmatrix_loop_set_paths` (outside
+UMAMI) sets MadLoopParams.dat, the filter prefix and the rescue library before the first call, because
+MadFKS's filters live in its P directory. `madmatrix_loop_ninjars_retry` and `madmatrix_loop_error`
+give the NinjaRS statistics of the last event and the last error. The options are those of the plan.
+The three that MadLoop reads at its initialisation are refused after the first call, and
+`umami:loop_force_stability_check` accepts only 1.
+
+**Validation** (the harness, 200 points, SIMD, libraries 6|7|1, threshold 1e-3, rows shuffled,
+ImprovePSPoint 2, HelicityFilterLevel 2):
+
+| Check | q q~ > w+ g (loop_sm-ckm, 17 couplings, 1 mass or width) | u q > u q [QCD QED] (loop_qcd_qed_sm, 39 couplings, 6 masses and widths) |
+|---|---|---|
+| Couplings and parameters against MadLoop's, double | identical | identical |
+| The same in double-double against MadLoop's MP__ | identical | identical |
+| UMAMI against MadLoop: codes equal, answers vs bound | 200 equal, 9.302e-04 | 200 equal, 4.193e-04 |
+| UMAMI against the direct C++, bit for bit | 200 of 200 | 200 of 200 |
+| Filter files of the UMAMI instance vs MadLoop's | 4 equal | 2 equal |
+| Forced rescue (threshold 1e-16, 24 points): rescued and stable, bit for bit | 24, 24 of 24 | 24, 24 of 24 |
+
+All points go in one `umami_matrix_element` call. In a first version the direct C++ computed its
+couplings in the fast-math driver, and in the CKM case it agreed bit for bit at only 1 point of 200
+(2e-13). Since both paths compute their couplings in `LoopModelValues.cc`, they agree everywhere.
 
 ## Changes to the plan's Phase 3d
 

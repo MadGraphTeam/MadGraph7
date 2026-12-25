@@ -379,6 +379,7 @@ class LoopNumeratorWriter(object):
         squared_orders, amps_orders = matrix_element.get_split_orders_mapping()
         self.sqso = [sqso[0] for sqso in squared_orders]
         split_orders = process.get('split_orders')
+        self.split_orders = list(split_orders)
         basis = overall_split_order_basis(matrix_element, amps_orders, split_orders)
         self.amp_so_basis = basis
         self.born_so = {}
@@ -1142,6 +1143,13 @@ class LoopNumeratorWriter(object):
                '  // squared orders, whose values ANS(0, 1..nsqsoborn) the caller gives',
                '  static constexpr bool chosen_sqso[nsqso] = %s;' % bools(self.chosen_sqso),
                '  static constexpr int nsqsoborn = %d;' % self.nsqso_born,
+               '  // the coupling orders of the split (MadLoop\'s split orders) and the powers of each squared',
+               '  // order of the loop (SQPLITORDERS, GETORDPOWFROMINDEX_ML5)',
+               '  static constexpr int nsplitorders = %d;' % len(self.split_orders),
+               '  static constexpr const char* split_order_names[%d] = { %s };'
+               % (max(1, len(self.split_orders)), ', '.join('"%s"' % o for o in self.split_orders) or 'nullptr'),
+               '  static constexpr int sqso_powers[nsqso][%d] = { %s };'
+               % (max(1, len(self.split_orders)), ', '.join(ints(list(so) or [0]) for so in self.sqso)),
                '  // the Born\'s squared orders that born_matrix.f sums into ANS(0, 0) (its CHOSEN_SO_CONFIGS)',
                '  static constexpr bool chosen_sqso_born[nsqsoborn] = %s;' % bools(self.chosen_sqso_born),
                '  // MadLoop\'s helicity and loop filters (loop_exporters.get_virtual_filter_flavor): filter_flavor',

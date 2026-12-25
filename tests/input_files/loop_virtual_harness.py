@@ -38,6 +38,7 @@ VIRTUAL_MAIN = r"""
 #endif
 #include "LoopKernelPage.h"
 #include "LoopRescue.h"
+#include "LoopUmami.h"
 
 #include <algorithm>
 #include <array>
@@ -54,6 +55,9 @@ extern "C" void ml_harness_nrs( int* stats, double* acc );
 extern "C" void ml_harness_improve( const double* p, double* pout );
 extern "C" int ml_harness_ct_done();
 extern "C" void madmatrix_cuttools_initialised();
+
+// the bridge's UMAMI entry points (LoopUmami.h), which the check below calls as a caller would
+MADMATRIX_LOOP_UMAMI_ENTRY_POINTS( Kernel, "ML5_0_", "none", "harness" )
 
 namespace
 {
@@ -148,6 +152,8 @@ int main( int argc, char** argv )
   // where the C++ keeps its helicity and loop filter files (MLPATH and PROC_PREFIX), apart from
   // MadLoop's: "-" for none
   const std::string filters = argc > 8 && std::string( argv[8] ) != "-" ? argv[8] : "";
+  // where the instance of the UMAMI check keeps its filter files, "-" for no such check
+  const std::string umami_filters = argc > 12 && std::string( argv[12] ) != "-" ? argv[12] : "";
   // points whose answers the check prints in full, as "3,152" ("-" for none)
   std::set<int> show_points;
   if( argc > 9 && std::string( argv[9] ) != "-" )
@@ -264,19 +270,20 @@ int main( int argc, char** argv )
   int flv[NEXTERNAL], hel[NEXTERNAL];
   ml_harness_helicity( &points[0].p[0][0], 1, 1, v.w.data(), v.pw.data(), v.amp.data(), v.lc.data(), coup.data(), param.data(),
                        v.ampl.data(), flv, hel, v.ans.data() );
-  // the bridge's couplings, masses and widths (LoopCouplings.h) against MadLoop's, then in their place
+  // the bridge's couplings, masses and widths (LoopModelValues.h on LoopCouplings.h, as its UMAMI
+  // instance computes them) against MadLoop's, then in their place; and in double-double against
+  // MadLoop's quadruple-precision ones (MP__, which promote the card's values, G and AS)
   double coupling_diff = 0;
   {
-    typedef madmatrix::loop::model::LoopCouplings_%(name)s LC;
-    LC::Model<double> lcm;
-    LC::independent( harness_card, lcm );
-    std::vector<madmatrix::loop::model::Cx<double>> lcc( Kernel::ncouplings + 1 );
+    std::vector<double> card( harness_card, harness_card + std::max( 1, madmatrix::loop::ModelValues::nexternal() ) );
+    madmatrix::loop::ModelValues values( card.data() );
+    std::vector<std::complex<double>> lcc( Kernel::ncouplings + 1 );
     std::vector<double> lcp( Kernel::nparameters + 1 );
-    LC::event( lcm, std::sqrt( 4 * M_PI * harness_card_as ), harness_card_mur, lcc.data(), lcp.data() );
+    values.event( std::sqrt( 4 * M_PI * harness_card_as ), harness_card_as, harness_card_mur, lcc.data(), lcp.data() );
     auto rel = []( const double a, const double b ) { return a == b ? 0. : std::abs( a - b ) / std::max( std::abs( a ), std::abs( b ) ); };
     for( int n = 0; n < Kernel::ncouplings; n++ )
     {
-      const cplx ours( lcc[n].re, lcc[n].im );
+      const cplx ours = lcc[n];
       const double d = ( ours == coup[n] ) ? 0. : std::abs( ours - coup[n] ) / std::max( std::abs( ours ), std::abs( coup[n] ) );
       if( d > 1e-13 ) std::printf( "coupling %%s: MadLoop %%+.17e %%+.17e, LoopCouplings %%+.17e %%+.17e\n", Kernel::coupling_names[n], coup[n].real(), coup[n].imag(), ours.real(), ours.imag() );
       coupling_diff = std::max( coupling_diff, d );
@@ -289,8 +296,36 @@ int main( int argc, char** argv )
       coupling_diff = std::max( coupling_diff, d );
       param[n] = lcp[n];
     }
-    std::printf( "%%s couplings: %%d couplings and %%d masses and widths from the card (LoopCouplings.h), largest relative difference to MadLoop's %%.3e (bound 1e-13)\n",
+    std::printf( "%%s couplings: %%d couplings and %%d masses and widths from the card (LoopModelValues.h), largest relative difference to MadLoop's %%.3e (bound 1e-13)\n",
                  coupling_diff <= 1e-13 ? "PASSED" : "FAILED", Kernel::ncouplings, Kernel::nparameters, coupling_diff );
+    // double-double: the pairs (hi, lo) of both, the difference over the size of the value
+    std::vector<double> qc( 4 * Kernel::ncouplings + 4 ), qp( 2 * Kernel::nparameters + 2 ), mc( 4 * Kernel::ncouplings + 4 ),
+      mp( 2 * Kernel::nparameters + 2 );
+    values.eventQuad( std::sqrt( 4 * M_PI * harness_card_as ), harness_card_as, harness_card_mur, qc.data(), qp.data() );
+    ml_harness_mp_inputs( mc.data(), mp.data() );
+    double quad_diff = 0;
+    int quad_worst = -1;
+    auto pairDiff = []( const double* a, const double* b, const double size ) {
+      return size == 0 ? 0. : std::abs( ( a[0] - b[0] ) + ( a[1] - b[1] ) ) / size;
+    };
+    for( int n = 0; n < Kernel::ncouplings; n++ )
+    {
+      const double size = std::hypot( mc[4 * n], mc[4 * n + 2] );
+      const double d = std::max( pairDiff( &qc[4 * n], &mc[4 * n], size ), pairDiff( &qc[4 * n + 2], &mc[4 * n + 2], size ) );
+      if( d > quad_diff ) quad_diff = d, quad_worst = n;
+    }
+    for( int n = 0; n < Kernel::nparameters; n++ )
+    {
+      const double d = pairDiff( &qp[2 * n], &mp[2 * n], std::abs( mp[2 * n] ) );
+      if( d > quad_diff ) quad_diff = d, quad_worst = Kernel::ncouplings + n;
+    }
+    const bool quad_ok = quad_diff <= 1e-28;
+    if( !quad_ok && quad_worst >= 0 )
+      std::printf( "worst double-double value: %%s\n", quad_worst < Kernel::ncouplings ? Kernel::coupling_names[quad_worst]
+                                                                                    : Kernel::parameter_names[quad_worst - Kernel::ncouplings] );
+    std::printf( "%%s couplings in double-double: largest difference to MadLoop's quadruple-precision values %%.3e of their size (bound 1e-28)\n",
+                 quad_ok ? "PASSED" : "FAILED", quad_diff );
+    if( coupling_diff > 1e-13 || !quad_ok ) return 1;
   }
   std::vector<cxtype_sv> ccoup( Kernel::ncouplings + 1 );
   for( int n = 0; n < Kernel::ncouplings; n++ ) ccoup[n] = lanes_cx( coup.data(), 0, n );
@@ -368,6 +403,7 @@ int main( int argc, char** argv )
   // takes each event and the rescue those it flags; otherwise each event goes through
   // Virtual::call, which runs the kernel (and the rescue) as often as MadLoop's call needs
   int npaged = 0, ncalled = 0;
+  std::vector<Answer> cpp_answers( npoints ); // each point's, for the UMAMI check
   for( int first = 0; first < npoints; first += NL )
   {
     double pl[NL][NEXTERNAL][4];
@@ -543,6 +579,7 @@ int main( int argc, char** argv )
         rescue++;
         continue;
       }
+      cpp_answers[i] = a;
       codes_ml[pt.ret]++;
       codes_cpp[a.ret_code]++;
       const double acc_ml = largest( pt.prec ), acc_cpp = largest( a.prec.data() );
@@ -926,8 +963,99 @@ int main( int argc, char** argv )
   slowest( "MadLoop points", slow_ml );
   slowest( "C++ events through Virtual::call", slow_calls );
   slowest( "C++ pages (their first point and its code)", slow_pages );
+  // The bridge's entry point (LoopUmami.h): every point again, in one call of umami_matrix_element,
+  // with a new instance whose filters (umami_filters) start as the C++'s did, the couplings its own
+  // from the card at the alpha_s of UMAMI_IN_ALPHA_S: against MadLoop's answers by the
+  // criteria above (the Born, UMAMI_OUT_MATRIX_ELEMENT, too), and against the C++'s answers of the
+  // check above, which the same calls in the same order give bit for bit
+  bool umami_ok = true;
+  if( !umami_filters.empty() )
+  {
+    UmamiHandle h = nullptr;
+    if( umami_initialize( &h, "../../Cards/param_card.dat" ) != UMAMI_SUCCESS ||
+        madmatrix_loop_set_paths( h, "MadLoop5_resources/MadLoopParams.dat", umami_filters.c_str(),
+                                  rescue_path != "-" ? rescue_path.c_str() : "/no/rescue/library" ) != UMAMI_SUCCESS )
+    {
+      std::printf( "FAILED umami: the instance\n" );
+      return 1;
+    }
+    const std::size_t n = npoints;
+    std::vector<double> mom( n * NEXTERNAL * 4 ), scale( n ), g( n, harness_card_as );
+    std::vector<unsigned int> flavor( n );
+    std::vector<int> helicity( n ), code( n );
+    for( std::size_t e = 0; e < n; e++ )
+    {
+      for( int i = 0; i < NEXTERNAL; i++ )
+        for( int k = 0; k < 4; k++ ) mom[n * ( NEXTERNAL * k + i ) + e] = points[e].p[i][k];
+      scale[e] = points[e].mur;
+      flavor[e] = points[e].row;
+      helicity[e] = points[e].hel - 1; // -1: the sum
+    }
+    std::vector<double> loop( n * 3 * NSQSO ), acc( n * ( NSQSO + 1 ) ), born( n );
+    const UmamiInputKey in_keys[] = { UMAMI_IN_MOMENTA, UMAMI_IN_FLAVOR_INDEX, UMAMI_IN_HELICITY_INDEX, UMAMI_IN_SCALE, UMAMI_IN_ALPHA_S };
+    const void* in[] = { mom.data(), flavor.data(), helicity.data(), scale.data(), g.data() };
+    const UmamiOutputKey out_keys[] = { UMAMI_OUT_LOOP, UMAMI_OUT_LOOP_ACCURACY, UMAMI_OUT_LOOP_RETURN_CODE, UMAMI_OUT_MATRIX_ELEMENT };
+    void* out[] = { loop.data(), acc.data(), code.data(), born.data() };
+    const auto tu = clock::now();
+    const UmamiStatus status = umami_matrix_element( h, n, n, 0, 5, in_keys, in, 4, out_keys, out );
+    const double t_umami = std::chrono::duration<double>( clock::now() - tu ).count();
+    if( status != UMAMI_SUCCESS )
+    {
+      std::printf( "FAILED umami: umami_matrix_element returns %%d: %%s\n", int( status ), madmatrix_loop_error( h ) );
+      return 1;
+    }
+    int u_same = 0, u_differ = 0, u_near = 0, u_identical = 0, u_compared = 0;
+    double u_worst = 0, u_born = 0, u_cpp = 0;
+    for( std::size_t e = 0; e < n; e++ )
+    {
+      const Point& pt = points[e];
+      double acc_ml = 0, acc_um = 0;
+      for( int s = 0; s <= NSQSO; s++ )
+      {
+        acc_ml = std::max( acc_ml, pt.prec[s] );
+        acc_um = std::max( acc_um, acc[s * n + e] );
+      }
+      bool identical = code[e] == cpp_answers[e].ret_code;
+      for( int s = 0; s < NSQSO; s++ )
+        for( int k = 0; k < 3; k++ )
+        {
+          const double u = loop[( s + NSQSO * k ) * n + e], c = cpp_answers[e].ncolumns ? cpp_answers[e].at( k + 1, s + 1 ) : 0.;
+          identical = identical && u == c;
+          if( u != c ) u_cpp = std::max( u_cpp, std::abs( u - c ) / std::max( std::abs( u ), std::abs( c ) ) );
+        }
+      if( identical ) u_identical++;
+      if( code[e] != pt.ret )
+      {
+        u_differ++;
+        if( ( acc_ml >= thres / 10 && acc_ml <= thres * 10 ) || ( acc_um >= thres / 10 && acc_um <= thres * 10 ) ) u_near++;
+        continue;
+      }
+      u_same++;
+      for( int s = 1; s <= NSQSO; s++ )
+      {
+        const double size = std::abs( pt.ans[s][1] ) + std::abs( pt.ans[s][2] ) + std::abs( pt.ans[s][3] );
+        for( int k = 1; k <= 3; k++ )
+        {
+          const double u = loop[( s - 1 + NSQSO * ( k - 1 ) ) * n + e];
+          const double d = std::abs( u - pt.ans[s][k] );
+          u_compared++;
+          u_worst = std::max( u_worst, harness_isnan( u ) ? 1e300 : ( size > 0 ? d / size : d ) / std::max( 1e-9, pt.prec[s] ) );
+        }
+      }
+      if( pt.ans[0][0] != 0 || born[e] != 0 )
+        u_born = std::max( u_born, std::abs( born[e] - pt.ans[0][0] ) / std::max( std::abs( pt.ans[0][0] ), std::abs( born[e] ) ) );
+    }
+    umami_ok = u_differ == u_near && u_same > 0 && u_worst <= 1. && u_born <= 1e-10;
+    std::printf( "%%s umami: %%zu points in one call of umami_matrix_element (LoopUmami.h, couplings from the card): return codes %%d the same as "
+                 "MadLoop's, %%d differ (%%d near the threshold); %%d answers within %%.3e of max(1e-9, MadLoop's accuracy); Born within "
+                 "%%.3e (bound 1e-10); %%d of %%zu points bit for bit the C++'s above (largest relative difference otherwise %%.3e); "
+                 "%%.1f us per point\n",
+                 umami_ok ? "PASSED" : "FAILED", n, u_same, u_differ, u_near, u_compared, u_worst, u_born, u_identical, n, u_cpp,
+                 1e6 * t_umami / n );
+    umami_free( h );
+  }
   if( dump ) std::fclose( dump );
-  return codes_ok && ans_ok && rescue_ok && page_ok ? 0 : 1;
+  return codes_ok && ans_ok && rescue_ok && page_ok && umami_ok ? 0 : 1;
 }
 """
 
@@ -1037,13 +1165,17 @@ if __name__ == '__main__':
 
     def filter_files(directory):
         return sorted(f for f in os.listdir(directory) if filter_name.match(f))
-    shutil.rmtree(cpp_filters, ignore_errors=True)
-    os.makedirs(cpp_filters)
+    # and those of the instance of the UMAMI check, which starts as the C++ does
+    umami_filters = os.path.abspath(pjoin(options.directory, 'umami_filters'))
+    for directory in (cpp_filters, umami_filters):
+        shutil.rmtree(directory, ignore_errors=True)
+        os.makedirs(directory)
     for name in filter_files(ml_filters):
         if options.filters == 'fresh':
             os.remove(pjoin(ml_filters, name))
         else:
             shutil.copy(pjoin(ml_filters, name), pjoin(cpp_filters, name))
+            shutil.copy(pjoin(ml_filters, name), pjoin(umami_filters, name))
     settings = dict(SETTINGS, MLStabThres=options.threshold, MLReductionLib=options.libraries)
     settings.update(item.split('=', 1) for item in options.set)
     path, original = set_params(pdir, settings)
@@ -1056,7 +1188,8 @@ if __name__ == '__main__':
         result = subprocess.run([exe, str(options.points), str(options.energy), options.hel, options.cpp_collier_cache,
                                  options.perturb, rescue[0] if rescue and not options.no_rescue else '-',
                                  'double' if combined else '-', pjoin(cpp_filters, prefix), options.show_points,
-                                 os.path.abspath(options.dump) if options.dump != '-' else '-', options.rows],
+                                 os.path.abspath(options.dump) if options.dump != '-' else '-', options.rows,
+                                 pjoin(umami_filters, prefix)],
                                 cwd=pdir, capture_output=True, text=True)
     finally:
         with open(path, 'w') as stream:
@@ -1066,18 +1199,21 @@ if __name__ == '__main__':
         # a Fortran STOP (MadLoop's) exits with 0
         print('FAILED: the check stopped before its summary')
         sys.exit(1)
-    # the filter files of both, byte for byte
-    names = sorted(set(filter_files(ml_filters)) | set(filter_files(cpp_filters)))
-    differ = []
-    for name in names:
-        texts = []
-        for directory in (ml_filters, cpp_filters):
-            path = pjoin(directory, name)
-            texts.append(open(path, 'rb').read() if os.path.isfile(path) else None)
-        if texts[0] != texts[1]:
-            differ.append(name + ('' if None not in texts else ' (MadLoop: %s, C++: %s)' % tuple(
-                'none' if t is None else 'written' for t in texts)))
-    print('%s filter files: %d compared (%s), %d differ%s' % (
-        'FAILED' if differ else 'PASSED', len(names), ', '.join(names) or 'none',
-        len(differ), (': ' + ', '.join(differ)) if differ else ''))
-    sys.exit(result.returncode or (1 if differ else 0))
+    # the filter files of both, byte for byte, and those of the UMAMI check's instance
+    differ_any = False
+    for label, cpp_dir in (('', cpp_filters), (' (umami)', umami_filters)):
+        names = sorted(set(filter_files(ml_filters)) | set(filter_files(cpp_dir)))
+        differ = []
+        for name in names:
+            texts = []
+            for directory in (ml_filters, cpp_dir):
+                path = pjoin(directory, name)
+                texts.append(open(path, 'rb').read() if os.path.isfile(path) else None)
+            if texts[0] != texts[1]:
+                differ.append(name + ('' if None not in texts else ' (MadLoop: %s, C++: %s)' % tuple(
+                    'none' if t is None else 'written' for t in texts)))
+        print('%s filter files%s: %d compared (%s), %d differ%s' % (
+            'FAILED' if differ else 'PASSED', label, len(names), ', '.join(names) or 'none',
+            len(differ), (': ' + ', '.join(differ)) if differ else ''))
+        differ_any = differ_any or bool(differ)
+    sys.exit(result.returncode or (1 if differ_any else 0))

@@ -51,6 +51,20 @@ class TestLoopCouplings(unittest.TestCase):
             bare = re.findall(r'(?<![\w.(])(\d+\.\d*)(?![\w.])', re.sub(r'R\( [^)]* \)', '', line))
             self.assertEqual(bare, [], line)
 
+    def test_card_places_and_event_inputs(self):
+        """The card's block and codes of each external parameter, then of aS and MU_R; an event takes
+        G, aS and MU_R (MadLoop's G and AS, which its rescue promotes); the EW reference is aEWM1's"""
+        text, externals = self.write([], ['mdl_MT', 'mdl_WT'])
+        card = re.search(r'static constexpr CardEntry card\[(\d+)\] = \{ (.*) \};', text)
+        self.assertEqual(int(card.group(1)), len(externals) + 2)
+        self.assertTrue(card.group(2).endswith('{ "sminputs", 1, { 3, 0 } }, { "loop", 1, { 1, 0 } }'), card.group(2))
+        self.assertIn('{ "mass", 1, { 6, 0 } }', card.group(2))
+        self.assertIn('const R& G, [[maybe_unused]] const R& aS, [[maybe_unused]] const R& MU_R, Cx<R>* couplings', text)
+        self.assertNotIn('G * G', text)
+        self.assertIn('m.ew_reference = sqrt( R( 4. ) * pi<R>() / fabs( toReal( m.aEWM1 ) ) );', text)
+        self.assertIn('static constexpr bool parameters_per_event = false;', text)
+        self.assertIn('typedef LoopCouplings_test LoopCouplingsOfProcess;', text)
+
     def test_unknown_coupling(self):
         with self.assertRaises(loop_couplings.LoopCouplingsError):
             self.write(['NOT_A_COUPLING'], [])

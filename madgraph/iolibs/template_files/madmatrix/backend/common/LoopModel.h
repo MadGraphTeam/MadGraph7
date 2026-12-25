@@ -19,6 +19,13 @@
 #include <cmath>
 #include <limits>
 
+// double-double: in the rescue's build, and in a file of the double build compiled as the rescue
+// (strict arithmetic, MADMATRIX_LOOP_MODEL_DOUBLEDOUBLE), which computes the rescue's couplings
+#if defined( MADMATRIX_DOUBLEDOUBLE ) || defined( MADMATRIX_LOOP_MODEL_DOUBLEDOUBLE )
+#define MADMATRIX_LOOP_MODEL_DD 1
+#include "Arithmetics/CompleXDW/DW.h"
+#endif
+
 namespace madmatrix
 {
   namespace loop
@@ -39,7 +46,7 @@ namespace madmatrix
       template<>
       inline double pi<double>() { return 3.141592653589793238462643383279502884; }
 
-#ifdef MADMATRIX_DOUBLEDOUBLE
+#ifdef MADMATRIX_LOOP_MODEL_DD
       typedef DW<double> dd;
       inline double leading( const dd& x ) { return x.hi(); }
       template<>
@@ -124,6 +131,14 @@ namespace madmatrix
         return t + ( y * c - x * s ) / ( x * c + y * s );
       }
 #endif
+
+      // an external parameter's place in the card: its block (lower case) and its one or two codes
+      struct CardEntry
+      {
+        const char* block;
+        int ncodes;
+        int codes[2];
+      };
 
       // ---- the complex type of R ----
       template<class R>
