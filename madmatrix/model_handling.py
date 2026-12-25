@@ -331,6 +331,15 @@ def running_matrix_entry(model, entry):
 
 # AV - define a custom ALOHAWriter
 # (NB: enable this via MadMatrixUFOModelConverter.aloha_writer)
+def double_double(value):
+    """(hi, lo): hi the double nearest to value (a Fraction), lo the double
+    nearest to the remainder, so that hi + lo holds value to about 1e-32. The
+    C++ writers write a constant that a double does not hold as
+    fpconstant( hi, lo ) (MadMatrixFptypes.h)."""
+    hi = float(value)
+    return hi, float(value - Fraction(hi))
+
+
 class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
     # Class structure information
     #  - object
@@ -431,12 +440,17 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
         else:
             tmp = Fraction(str(number))
             tmp = tmp.limit_denominator(100)
-            if not abs(tmp - number) / abs(tmp + number) < 1e-8: out = '%.9f' % (number)
+            # not a rational of small denominator: every digit of the double,
+            # as the Fortran writer (no more is known of it)
+            if not abs(tmp - number) / abs(tmp + number) < 1e-8: out = repr(float(number))
             elif tmp.numerator == 1 and tmp.denominator == 2 : out = 'half' # AV
             elif tmp.numerator == -1 and tmp.denominator == 2 : out = '-half' # AV
             elif tmp.numerator == 1 and tmp.denominator == 4 : out = 'quarter' # AV
             elif tmp.numerator == -1 and tmp.denominator == 4 : out = '-quarter' # AV
-            else: out = '%s./%s.' % (tmp.numerator, tmp.denominator)
+            elif double_double(tmp)[1] == 0: out = '%s./%s.' % (tmp.numerator, tmp.denominator)
+            # a quotient of literals is folded in double: 93./17. would hold
+            # 93/17 to 1e-17 only under FPTYPE=dd
+            else: out = 'fpconstant( %r, %r )' % double_double(tmp)
         return out
 
     # AV - modify aloha_writers.ALOHAWriterForCPP method (improve formatting)

@@ -75,6 +75,27 @@ _PRIVATE_MP_WL_ROUTINE = (r'(?:TERMINAL_WL_\d+_\d+'
     r'UPDATE_WL_[2-4]_1_FACTOR_'+_FACTORIZED_WL_VERTEX+r')')
 _PRIVATE_MP_WL_CALL = r'\bCALL MP_\w*'+_PRIVATE_MP_WL_ROUTINE+r'\('
 
+
+def loop_group_has_HEFT_vertex(loop_amp_list):
+    """Whether a loop of a loop group has a Higgs effective vertex, for which
+    CutTools allows one more rank (DETECT_CUTTOOLS): a loop vertex built up
+    from massless vectors and massive scalars only, at least one of each (a
+    massive scalar, so that the gluon ghost is no false positive). The C++
+    virtual (madmatrix/loop_numerator.py) reads it too."""
+
+    for lamp in loop_amp_list:
+        final_lwf = lamp.get_final_loop_wavefunction()
+        while final_lwf is not None:
+            mothers = final_lwf.get('mothers')
+            scalars = len([1 for wf in mothers if
+                           wf.get('spin')==1 and wf.get('mass')!='ZERO'])
+            vectors = len([1 for wf in mothers if
+                           wf.get('spin')==3 and wf.get('mass')=='ZERO'])
+            if scalars>=1 and vectors>=1 and scalars+vectors == len(mothers):
+                return True
+            final_lwf = final_lwf.get_loop_mother()
+    return False
+
 #===============================================================================
 # LoopExporterFortran
 #===============================================================================
@@ -2041,21 +2062,10 @@ C               ENDIF""")%replace_dict
             n_flavors = 1
             flav_table_flat = [1] * nexternal
         replace_dict['nvirtual_flavors'] = n_flavors
-        # IDEN is the identical-particle factor of the representative row.
-        # The Born (SMATRIXHEL_SPLITORDERS) corrects it per row with
-        # BROKEN_SYM; the loop parts need the same correction, or the grouped
-        # u d > u d virtual is normalised as u u > u u. A single row needs it
-        # too when two of its flavours belong to one merged particle (u d >
-        # u d alone has the final state _quark _quark). Otherwise BROKEN_SYM
-        # is 1, so ungrouped outputs leave it out.
         process = matrix_element.get('processes')[0]
-        sym_data = self._get_broken_symmetry_data(
-            process, matrix_element.get_nexternal_ninitial()[1])
-        merged = process.get('model').get('merged_particles') or {}
+        sym_data = self.virtual_broken_sym_data(matrix_element, n_flavors)
         replace_dict['virtual_broken_sym_function'] = ''
-        if n_flavors > 1 or (
-                max(sym_data['component_old_factors']) > 1 and
-                any(abs(pid) in merged for pid in sym_data['pid_list'])):
+        if sym_data:
             replace_dict['virtual_broken_sym_decl'] = \
                 ',%sBROKEN_SYM' % replace_dict['proc_prefix']
             replace_dict['virtual_iden_broken_sym'] = \
@@ -2134,6 +2144,31 @@ C               ENDIF""")%replace_dict
         replace_dict['virtual_flavor_mask_decl'] = mask_decl
         replace_dict['virtual_flavor_mask_setup'] = mask_setup
         replace_dict['virtual_flavor_mask_common'] = mask_common
+
+    @staticmethod
+    def virtual_broken_sym_data(matrix_element, n_flavors):
+        """The data of BROKEN_SYM (ProcessExporterFortran.
+        _get_broken_symmetry_data) when the virtual of matrix_element, with
+        n_flavors flavour rows, multiplies IDEN by BROKEN_SYM(FLAVOR), None
+        otherwise. MadMatrix's C++ virtual (madmatrix/loop_numerator.py)
+        follows the same rule.
+
+        IDEN is the identical-particle factor of the representative row. The
+        Born (SMATRIXHEL_SPLITORDERS) corrects it per row with BROKEN_SYM; the
+        loop parts need the same correction, or the grouped u d > u d virtual
+        is normalised as u u > u u. A single row needs it too when two of its
+        flavours belong to one merged particle (u d > u d alone has the final
+        state _quark _quark). Otherwise BROKEN_SYM is 1, so ungrouped outputs
+        leave it out."""
+        process = matrix_element.get('processes')[0]
+        sym_data = export_v4.ProcessExporterFortran._get_broken_symmetry_data(
+            process, matrix_element.get_nexternal_ninitial()[1])
+        merged = process.get('model').get('merged_particles') or {}
+        if n_flavors > 1 or (
+                max(sym_data['component_old_factors']) > 1 and
+                any(abs(pid) in merged for pid in sym_data['pid_list'])):
+            return sym_data
+        return None
 
     @staticmethod
     def get_virtual_filter_rows(matrix_element):
@@ -3106,29 +3141,10 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
             
         file = open(os.path.join(self.template_dir,'TIR_interface.inc')).read()  
 
-        # Check which loops have an Higgs effective vertex so as to correctly 
+        # Check which loops have an Higgs effective vertex so as to correctly
         # implement CutTools limitation
-        loop_groups = matrix_element.get('loop_groups')
-        has_HEFT_vertex = [False]*len(loop_groups)
-        for i, (denom_structure, loop_amp_list) in enumerate(loop_groups):
-            for lamp in loop_amp_list:
-                final_lwf = lamp.get_final_loop_wavefunction()
-                while not final_lwf is None:
-                    # We define here an HEFT vertex as any vertex built up from
-                    # only massless vectors and massive scalars (at least one of each)
-                    # We ask for massive scalars in part to remove the gluon ghost false positive.
-                    scalars = len([1 for wf in final_lwf.get('mothers') if 
-                                    wf.get('spin')==1 and wf.get('mass')!='ZERO'])
-                    vectors = len([1 for wf in final_lwf.get('mothers') if 
-                                  wf.get('spin')==3 and wf.get('mass')=='ZERO'])
-                    if scalars>=1 and vectors>=1 and \
-                               scalars+vectors == len(final_lwf.get('mothers')):
-                        has_HEFT_vertex[i] = True
-                        break
-                    final_lwf = final_lwf.get_loop_mother()
-                else:
-                    continue
-                break
+        has_HEFT_vertex = [loop_group_has_HEFT_vertex(loop_amp_list) for
+                   denom_structure, loop_amp_list in matrix_element.get('loop_groups')]
 
         has_HEFT_list = []
         chunk_size = 9
