@@ -5444,6 +5444,22 @@ class Process(PhysicsObject):
         walk(self.get_final_state_tree(), self.get_ninitial())
         return decays
 
+    def get_decay_polarizations(self):
+        """For each leg of get_legs_with_decays, the polarizations of the
+        decaying particles it comes from, the first one first"""
+
+        def walk(tree, mothers):
+            for leg, products in tree:
+                if products is None:
+                    polarizations.append(mothers)
+                else:
+                    walk(products, mothers + (canonical_polarization(
+                                                 leg.get('polarization')),))
+
+        polarizations = [()] * self.get_ninitial()
+        walk(self.get_final_state_tree(), ())
+        return polarizations
+
     def get_leg_symmetry(self):
         """See LegSymmetry"""
 

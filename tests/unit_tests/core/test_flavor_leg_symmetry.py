@@ -142,10 +142,14 @@ class TestFlavorLegSymmetry(FlavorLegSymmetryCase):
                                  ' w- > q qx, z > q qx', 2)
 
     def test_polarized_decaying_particles(self):
-        """z{0} z{T} are not identical. No reference here: without grouping
-        the two z are given their decays in one order only."""
-        found = self.processes('generate e+ e- > z{0} z{T}, z > q qx')
-        self.assertEqual(sorted(found.values()), [1, 1, 1, 1])
+        """z{0} z{T} are not identical: which one decays to what matters, with
+        one decay for all the z or one for each of them"""
+        for final, number in (('z{0} z{T}, z > q qx', 4),
+                              ('z{0} z{T}, z > q qx, z > q qx', 4),
+                              ('z{0} z{T} z{T}, z > e+ e-, z > u u~', 6),
+                              ('z{T} z{0} z{T}, z > u u~, z > d d~', 6),
+                              ('vv{0} vv{T}, w+ > q qx, w- > q qx', 2)):
+            self.assertSameProcesses('generate e+ e- > ' + final, number)
 
     def test_polarized_quarks(self):
         """u{L} d{R} is not d{L} u{R}"""
@@ -392,8 +396,8 @@ class TestFlavorSymmetryFactor(FlavorLegSymmetryCase):
 
     def test_polarized_decaying_particles(self):
         """z{0} z{T} are not identical, z{T} z{T} with the same decay are. The
-        same with one decay for all the z and with one for each of them. The
-        ungrouped generation merges or misses some processes, not the factors."""
+        same with one decay for all the z and with one for each of them.
+        Without grouping, one matrix element is used for several flavors."""
         for grouping in (True, False):
             for line, factors in (
                     ('z{0} z{T}, z > q qx', [1] * 4),
@@ -401,6 +405,7 @@ class TestFlavorSymmetryFactor(FlavorLegSymmetryCase):
                     ('z{0} z{T}, z > e+ e-, z > e+ e-', [1]),
                     ('z{T} z{T}, z > q qx, z > q qx', [1, 2, 2]),
                     ('z{0} z{T} z{T}, z > e+ e-', [2]),
+                    ('z{0} z{T} z{T}, z > e+ e-, z > u u~', [1, 1, 2, 2, 2, 2]),
                     ('z{0} z{T} z{T}, z > e+ e-, z > e+ e-, z > e+ e-', [2]),
                     ('z{0} z{T} z{T}, z > u u~, z > u u~, z > e+ e-', [1])):
                 found = self.symmetry_factors('generate e+ e- > ' + line,

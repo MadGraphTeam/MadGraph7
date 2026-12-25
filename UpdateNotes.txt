@@ -91,6 +91,9 @@ ANNOUNCEMENT:
        w+{T} w-{0} as w+{0} w-{T}; without grouping q q > z q{L} q{R} was 9% too small.
        With a decay given for each of them, z{0} z{T} had the symmetry factor of identical
        particles: e+ e- > z{0} z{T}, z > l+ l-, z > l+ l- was 2 times too small.
+       Which polarised particle has which decay was ignored when equal matrix elements are
+       combined: e+ e- > z{0} z{T} z{T}, z > e+ e-, z > u u~ was 27% too small, and did not
+       compile in output madevent.
    OM: flavour grouping: two decays of one particle with the same grouped legs but other diagrams
        (MSSM: p p > go go, go > j j n1, go > b b~ n1) had a rate 2 times too large.
    OM: output madevent and standalone_fortran of two definitions with the same particles

@@ -118,8 +118,15 @@ class IdentifyMETag(diagram_generation.DiagramTag):
                      for p in sorted_tags[1:]]
         else:
             perms = []
-        
-        
+
+        # The diagrams do not show the polarization of a decaying particle:
+        # tell which legs come from the z{0} and which from the z{T}
+        decay_pols = []
+        if sorted_tags and process.get('decay_chains'):
+            decay_pols = process.get_decay_polarizations()
+            decay_pols = [decay_pols[n - 1] for n in
+                          sorted_tags[0].get_external_numbers()]
+
         return [amplitude.get('has_mirror_process'),
                 process.get('id'),
                 process.get_gauge(),
@@ -136,6 +143,7 @@ class IdentifyMETag(diagram_generation.DiagramTag):
                 # every process that was never told anything, so ordinary
                 # flavor combination is untouched.
                 getattr(process, '_excluded_flavors', ()),
+                decay_pols,
                 perms,
                 sorted_tags]
 
@@ -8371,16 +8379,6 @@ class HelasDecayChainProcess(base_objects.PhysicsObject):
                                  decay_elements])
 
                     chains = [chain] * len(fs_numbers[fs_id])
-                    
-                    ordered_for_pol = False
-                else:
-                    ordered_for_pol = True
-
-                # for process like p p > w+{T} w+{0}, w+ > l+ vl you need to forbid to combine the two process
-                # the tag does not handle the breaking of symmetry due to the polarization shift
-                if not ordered_for_pol and combine:
-                    if any(len(pol) for pol in fs_pols_dict.values()):
-                        combine = False
 
                 red_decay_chains = []
                 for prod in itertools.product(*chains):
@@ -8726,7 +8724,8 @@ class HelasMultiProcess(base_objects.PhysicsObject):
                         continue
                     # Create IdentifyMETag
                     amplitude_tag = IdentifyMETag.create_tag(\
-                                           matrix_element.get_base_amplitude())
+                              matrix_element.get_base_amplitude(),
+                              matrix_element.get('identical_particle_factor'))
                     try:
                         if not combine:
                             raise ValueError
