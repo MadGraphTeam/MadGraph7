@@ -32,6 +32,8 @@ import madgraph.core.base_objects as base_objects
 import madgraph.core.diagram_generation as diagram_generation
 import madgraph.core.helas_objects as helas_objects
 import madgraph.interface.master_interface as Cmd
+import madgraph.iolibs.crossing_table as crossing_table
+import madgraph.iolibs.export_v4 as export_v4
 import madgraph.various.lhe_parser as lhe_parser
 import madgraph.various.misc as misc
 import madgraph.various.process_checks as process_checks
@@ -45,7 +47,7 @@ class FlavorRestrictionCase(unittest.TestCase):
     model = 'sm-no_b_mass'
     definitions = ('define q = u d s c b', 'define qx = u~ d~ s~ c~ b~',
                    'define p = g u d s c b u~ d~ s~ c~ b~', 'define j = p',
-                   'define bb = b b~')
+                   'define bb = b b~', 'define ub = u b')
 
     # {grouping: interface}, shared by the tests: the model import is slow
     cmds = {}
@@ -615,6 +617,36 @@ class TestFlavorRestrictionOutput(FlavorRestrictionCase):
         with open(pjoin(path, 'SubProcesses', 'crossed_flavors.dat')) as fsock:
             records = [line.split()[1] for line in fsock if line[0] == 'M']
         self.assertEqual(sorted(records), ['0', '1'])
+
+    def test_crossing_flavors(self):
+        """The rows of the crossing table may evaluate processes that were not
+        generated: crossed on the codes only, u u~ > z b b~ of p p > z bb bb
+        gives u b~ > z u b~. For ub p > z ub j, some rows are needed for one
+        flavor and wrong for another: crossed_flavors.dat and the python
+        library have the list of the flavors to use."""
+        for process, is_restricted in (('p p > z bb bb', False),
+                                       ('p p > z bb j', False),
+                                       ('ub p > z ub j', True)):
+            wanted = set(self.content(['generate ' + process], False))
+            self.generate(['generate ' + process])
+            exporter = export_v4.ProcessExporterFortranSA()
+            found, restricted = set(), False
+            for me in helas_objects.HelasMultiProcess(
+                    self.get_cmd(True)._curr_amps).get('matrix_elements'):
+                rows = exporter.crossing_base_entries(me, 'rows')
+                table = exporter.output_crossing_table(me)
+                flavors = exporter.recorded_crossing_flavors(me)
+                restricted = restricted or bool(flavors)
+                anti = crossing_table.make_anti(
+                    me.get('processes')[0].get('model'))
+                for K in [0] + exporter.recorded_crossing_codes(me)[0]:
+                    for flav, row in rows:
+                        if flav + 1 in flavors.get(K, [flav + 1]):
+                            pdgs = table[K].crossed(row, anti)
+                            found.add((tuple(sorted(pdgs[:2])),
+                                       tuple(sorted(pdgs[2:]))))
+            self.assertEqual(found, wanted)
+            self.assertEqual(restricted, is_restricted)
 
     def test_f2py_dispatch_leg_order(self):
         """Without mirrored beams (the reweighting), _quark _quark~ and

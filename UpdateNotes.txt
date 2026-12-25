@@ -55,6 +55,8 @@ ANNOUNCEMENT:
        different quarks of a group on one side (u~ b~ > z b~ u~ in p p > z j j) had the momenta
        of the two exchanged. Its weight was wrong, or the run stopped with 'Invalid matrix
        element'.
+   OM: reweighting with LO flavour grouping: 'change keep_ordering True' stopped the run when
+       several matrix elements have the same grouped particles (p p > z j j).
    OM: reweighting: 'change boost' stopped with a function that returns True or False (lambda p:
        p.pid==23), and gave wrong momenta if the selected particles were at rest already.
    OM: check flavor: a model restriction (sm-no_b_mass) was lost for the ungrouped

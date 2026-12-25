@@ -424,6 +424,19 @@ class TestFindMatrixElement(unittest.TestCase):
         self.assertEqual(self.obj.get_merged_map(merged),
                          self.obj.revert_merged)
 
+    def test_keep_ordering_tag(self):
+        """'change keep_ordering True': the final state keeps the order of the
+        event, but has the codes of the matrix elements. It used to have its
+        physical PDGs, which are never in id_to_path."""
+        self.assertEqual(
+            self.obj.get_ordered_tag(((21, 81), (-81, 21, 23)),
+                                     [[2, 21], [23, -5, 21, -1]]),
+            ((21, 81), (23, -5, 21, -81)))
+        self.obj.revert_merged = None
+        self.assertEqual(
+            self.obj.get_ordered_tag(((2, 21), (-1, 23)), [[2, 21], [23, -1]]),
+            ((2, 21), (23, -1)))
+
     def test_direct_entry_and_legacy_fallback(self):
         self.assertEqual(
             self.obj.find_matrix_element(self.base_tag, ((21, 21), (-2, 1, 24)),
@@ -599,6 +612,22 @@ class TestFoldedCrossingHelicity(unittest.TestCase):
         self.assertEqual(len(hel), 32)
         for h in itertools.product([-1, 1], repeat=5):
             self.assertEqual(hel[h], own[h])
+
+    def test_flavors_of_a_row(self):
+        """a 'flav' line of crossed_flavors.dat lists the only flavors to use
+        with a crossing row: the others give processes nobody asked for"""
+        base = dict((row, i + 1) for i, row in
+                    enumerate(itertools.product([-1, 1], repeat=5)))
+        path = os.path.join(self.path, 'crossed_flavors.dat')
+        with open(path) as fsock:
+            text = fsock.read()
+        for line, nb_found in (('flav M0_ 1 1\n', 1), ('flav M0_ 1\n', 0),
+                               ('flav M0_ 1 2\n', 0)):
+            with open(path, 'w') as fsock:
+                fsock.write(text + line)
+            self.assertEqual(len(self.resolve(base)), nb_found)
+            self.assertEqual(self.obj.read_crossing_records(self.path),
+                             {'m0_': ([1], True)})
 
     def test_digits_follow_the_carried_leg_states(self):
         """A leg's digit runs over the states of the base leg it carries: with

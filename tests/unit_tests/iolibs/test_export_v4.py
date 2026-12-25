@@ -11253,7 +11253,7 @@ class F2PYSplitterFlavorOrderTest(unittest.TestCase):
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
     def write(self, merged_particles, split_orders=False, crossed_rows=(),
-              output_options=None):
+              output_options=None, crossed_flavors=None):
         """Run write_f2py_splitter for a single `q q > z q q` matrix element
         (5 legs, 2 incoming, 12 tabulated flavors) and return all_matrix.f with
         the fortran continuations folded back into single lines. crossed_rows
@@ -11266,6 +11266,8 @@ class F2PYSplitterFlavorOrderTest(unittest.TestCase):
             exporter.crossing_records['M0_'] = (
                 list(crossed_rows), True,
                 dict((K, list(range(5))) for K in crossed_rows))
+        if crossed_flavors:
+            exporter.crossing_flavors['M0_'] = crossed_flavors
         exporter.model = self.FakeModel({'merged_particles': merged_particles,
                                          'parameters': {('external',): []},
                                          'running_elements': []})
@@ -11277,6 +11279,21 @@ class F2PYSplitterFlavorOrderTest(unittest.TestCase):
                                  'all_matrix.f')).read()
         text = re.sub(r'\n {5}[$&]', ' ', text)
         return re.sub(r'[ \t]+', ' ', text)
+
+    def test_crossing_flavors(self):
+        """The entries of the folded crossings skip the flavors of a crossing
+        row that give a process nobody asked for"""
+        merged = {81: [1, 2, 3, 4]}
+        self.assertNotIn('XUSE', self.write(merged, crossed_rows=[1, 2]))
+        text = self.write(merged, crossed_rows=[1, 2],
+                          crossed_flavors={2: [3, 5]})
+        # smatrixhel, density and get_all_inter
+        self.assertEqual(text.count('INTEGER M0_XUSE(24)'), 3)
+        self.assertEqual(text.count(
+            'IF (M0_XUSE((IK-1)*12 + F).EQ.0) CYCLE'), 3)
+        use = ''.join(re.findall(
+            r'DATA \(M0_XUSE\(IUSE\), *IUSE=\d+, *\d+\) */([^/]*)/', text)[:2])
+        self.assertEqual(re.sub('[ ,]', '', use), '1' * 12 + '001010000000')
 
     def test_repair_is_wired_into_every_entry_point(self):
         text = self.write({81: [1, 2, 3, 4]})

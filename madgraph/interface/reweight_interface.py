@@ -2188,8 +2188,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         tag_orig, order = event.get_tag_and_order(None)
         tag, order = event.get_tag_and_order(self.revert_merged)
         if self.keep_ordering:
-            old_tag = tuple(tag)
-            tag = (tag[0], tuple(order[1]))
+            tag = self.get_ordered_tag(tag, order)
 
         if is_virtual_tag:
             tag = (tag,'V')
@@ -3826,7 +3825,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         PY_<prefix>GET_FLAVOR_LAYOUT / GET_PDG_FOR_FLAVOR let us walk that index
         space and ask each entry which process it evaluates, over the rows the
         generation recorded (crossed_flavors.dat, which also gives each row's
-        permutation).
+        permutation, and its flavors when not all of them were asked for).
 
         A matrix element covers several subprocesses in two independent ways, and
         the crossing has to be applied to each: as FLAVOR indices inside one
@@ -3861,6 +3860,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         if not codes:
             return
         perms = self.read_crossing_perms(pdir)
+        flavors = self.read_crossing_flavors(pdir)
         ninitial = 1 if self.is_decay else 2
         # merged codes (81, ...) as they appear in a base entry, i.e. the legs
         # whose flavor a base entry leaves open and the flavor index resolves.
@@ -3915,7 +3915,10 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                         states = leg_states[D[k]]
                         code = code * len(states) + states.index(row[D[k]])
                     hel[xrow] = code + 1
+                allowed = flavors.get(prefix, {}).get(cross)
                 for flav in range(1, nflav+1):
+                    if allowed is not None and flav not in allowed:
+                        continue       # not in the generated processes
                     crossed = [int(x) for x in get_pdg(cross*nflav + flav)]
                     if not any(crossed):
                         continue       # names no valid flavor/crossing
@@ -3966,7 +3969,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         records = {}
         for line in open(path):
             line = line.split('#', 1)[0].split()
-            if not line or line[0] == 'perm':
+            if not line or line[0] in ('perm', 'flav'):
                 continue
             records[line[0].lower()] = ([int(c) for c in line[2:]],
                                         line[1] == '1')
@@ -3977,17 +3980,33 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         """{prefix: {K: D}} from the 'perm' lines of crossed_flavors.dat: D[k]
         the 0-based base leg sitting in crossed leg k for crossing-table row
         K."""
+        return dict((prefix, dict((K, tuple(d - 1 for d in legs))
+                                  for K, legs in rows.items()))
+                    for prefix, rows in ReweightInterface.read_crossing_rows(
+                        pdir, 'perm').items())
+
+    @staticmethod
+    def read_crossing_flavors(pdir):
+        """{prefix: {K: (flavor, ...)}} from the 'flav' lines of
+        crossed_flavors.dat: the only flavors (1-based) to use with the
+        crossing-table row K. A row without such a line takes all of them."""
+        return ReweightInterface.read_crossing_rows(pdir, 'flav')
+
+    @staticmethod
+    def read_crossing_rows(pdir, keyword):
+        """{prefix: {K: (integer, ...)}} from the lines
+        '<keyword> <prefix> <K> <integer> ...' of crossed_flavors.dat"""
         path = pjoin(pdir, 'crossed_flavors.dat')
+        rows = {}
         if not os.path.exists(path):
-            return {}
-        perms = {}
-        for line in open(path):
-            line = line.split('#', 1)[0].split()
-            if len(line) < 3 or line[0] != 'perm':
-                continue
-            perms.setdefault(line[1].lower(), {})[int(line[2])] = \
-                tuple(int(d) - 1 for d in line[3:])
-        return perms
+            return rows
+        with open(path) as fsock:
+            for line in fsock:
+                line = line.split('#', 1)[0].split()
+                if len(line) >= 3 and line[0] == keyword:
+                    rows.setdefault(line[1].lower(), {})[int(line[2])] = \
+                        tuple(int(value) for value in line[3:])
+        return rows
 
     def get_recorded_crossings(self, pdir):
         """{prefix: [crossing rows K]} of the crossed subprocesses folded into the
@@ -4038,6 +4057,15 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                     order = [list(pdgs[:ninitial]), list(pdgs[ninitial:])]
                 return order, Pdir, hel, procindex, flav_idx
         return None
+
+    def get_ordered_tag(self, tag, order):
+        """The key of id_to_path with 'change keep_ordering True': the final
+        state (order[1], physical PDGs) as the event has it, in the codes of
+        the matrix elements (81, ... with flavor grouping)"""
+
+        merged = self.revert_merged or {}
+        return (tag[0], tuple(merged.get(pdg, -merged[-pdg] if -pdg in merged
+                                         else pdg) for pdg in order[1]))
 
     def get_merged_map(self, order):
         """The {pdg: merged code} map to place the particles of an event on
@@ -4920,8 +4948,7 @@ class DensityInterface(ReweightInterface):
 
         tag, order = event.get_tag_and_order(self.revert_merged)
         if self.keep_ordering:
-            old_tag = tuple(tag)
-            tag = (tag[0], tuple(order[1]))
+            tag = self.get_ordered_tag(tag, order)
 
         if tag in self.id_to_path:
             orig_order, Pdir, hel_dict = self.id_to_path[tag]
