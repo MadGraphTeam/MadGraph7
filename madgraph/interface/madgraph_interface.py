@@ -389,6 +389,58 @@ def _fd_gauge_criterion_one(amp, decayed, decay):
     return False
 
 
+def launch_positionals(args, parsers=()):
+    """The arguments of a 'launch' line that are neither an option nor the
+    value of one: the directory and/or the aMC@NLO run mode.
+
+    The options that take a value ('-n NAME') are those of the MadGraph launch
+    and of the given 'launch' option parsers (e.g. the aMC@NLO one)."""
+
+    value_options = set()
+    for parser in [_launch_parser] + list(parsers):
+        for option in parser.option_list:
+            if option.takes_value():
+                value_options.update(option._short_opts + option._long_opts)
+    positionals = []
+    skip_value = False
+    for arg in args:
+        if skip_value:
+            # the value of the previous option, even if it names a directory
+            skip_value = False
+            continue
+        if arg.startswith('--'):
+            # '--name NAME' takes the next argument, '--name=NAME' does not
+            skip_value = arg in value_options
+            continue
+        if arg.startswith('-'):
+            # short options, possibly grouped ('-fn NAME'): the first one that
+            # takes a value takes the rest of the group, or else the next
+            # argument
+            for end, char in enumerate(arg[1:], 2):
+                if '-' + char in value_options:
+                    skip_value = end == len(arg)
+                    break
+            continue
+        positionals.append(arg)
+    return positionals
+
+
+def find_launch_dir(args, parsers=()):
+    """The directory named on a 'launch' line, or None if there is none.
+
+    It is the first positional argument (see launch_positionals) that names a
+    directory, as given or relative to MG5DIR (or MG4DIR). Options may come
+    before it, as in 'launch -f DIR'."""
+
+    for arg in launch_positionals(args, parsers):
+        if os.path.isdir(arg):
+            return os.path.realpath(arg)
+        for root in (MG5DIR, MG4DIR):
+            if root and os.path.isdir(pjoin(root, arg)):
+                return pjoin(root, arg)
+    return None
+
+
 def split_backend_line(line):
     """(line without the bracket, backend) for a process with a matrix-element
     backend bracket like '[amplicol]', (line, '') for any other line."""
@@ -3793,9 +3845,17 @@ class CompleteForCmd(cmd.CompleteCmd):
 
         return self.list_completion(text, possibility)
 
+    @staticmethod
+    def continues_directory(args, text, line, begidx):
+        """True if the word to complete goes on with the directory which is the
+        last of args ('DIR/te'), and is not a new word after it ('DIR/ te',
+        'DIR/ --op': begidx is before the space for a word with a '-')."""
+
+        return args[-1].endswith(os.path.sep) and \
+               not line[:begidx][-1:].isspace() and not text.startswith('-')
+
     @cmd.debug()
     def complete_output(self, text, line, begidx, endidx,
-                        possible_options = ['f', 'noclean', 'nojpeg'],
                         possible_options_full = ['-f', '-noclean', '-nojpeg', '--noeps=True','--hel_recycling=False', '--hel_recycling=True', '--hel_recycling_chunk=', '--hel_recycling_max=', '--hel_recycling_jamp=', '--hel_recycling_tables=False',
                                                  '--jamp_optim=', '--jamp_orbit=', '--t_strategy=', '--vector_size=4', '--nb_warp=1',
                                                  '--mask=False', '--prefix=', '--use_crossing=True', '--use_crossing=False',
@@ -3822,18 +3882,15 @@ class CompleteForCmd(cmd.CompleteCmd):
                 except Exception as error:
                     print(error)
             if 'standalone_fortran' in args:
-                possible_options_full = list(possible_options_full) + ['--prefix=int', '--prefix=proc', '--density=', '--f2py_per_process=False', '--zerowidth_decay=', '--color_links=']
+                possible_options_full = list(possible_options_full) + ['--prefix=int', '--prefix=proc', '--density=', '--f2py_per_process=False', '--zerowidth_decay=', '--zerowidth_tchannel=', '--color_links=']
 
             # Directory continuation
-            if args[-1].endswith(os.path.sep):
+            if self.continues_directory(args, text, line, begidx):
                 return [name for name in self.path_completion(text,
                         pjoin(*[a for a in args if a.endswith(os.path.sep)]),
                         only_dirs = True) if name not in forbidden_names]
-            # options
-            if args[-1][0] == '-' or len(args) > 1 and args[-2] == '-':
-                return self.list_completion(text, possible_options)
-            
-            if len(args) > 2:
+            # options (no directory is read after one)
+            if len(args) > 2 or args[-1].startswith('-'):
                 return self.list_completion(text, possible_options_full)
             # Formats
             if len(args) == 1:

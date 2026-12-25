@@ -19,6 +19,7 @@ from __future__ import absolute_import
 import collections
 import copy
 import fractions
+import math
 import os
 import random
 import re
@@ -11548,6 +11549,78 @@ class RunningModelLibraryTest(unittest.TestCase):
                      'MAXJETFLAVOR', 'ASMZ', 'NLOOP']:
             self.assertIn('SUBROUTINE SET_%s(' % name, wrapper)
             self.assertIn('SUBROUTINE F77_SET_%s(' % name, splitter)
+
+
+class RunningMatrixPrefactorTest(unittest.TestCase):
+    """The entries of MAT1 and MAT2 that C_RUNNING evolves the parameters of
+    running.py with. In running.py (UFO 2.0, arXiv:2304.09883, eq. 13)
+    dX/dlog(mu) = value * (product of the other run_objects) * Y, so
+    [X, Y, aS] with value v and [X, Y, G, G] with value v/(4 pi) are the same
+    equation (aS = G**2/(4 pi)) and must give the same entry."""
+
+    @staticmethod
+    def matrices(elements, runparams):
+        """MAT1 and MAT2 of the block of runparams for these running.py
+        terms, (value, [names of the run_objects]), as {(X, Y): entry}"""
+        from types import SimpleNamespace
+
+        class RunObject(SimpleNamespace):
+            def __str__(self):
+                return self.name
+
+        objects = {}
+        for _, names in elements:
+            for name in names:
+                if name not in objects:
+                    block = None if name in ('G', 'aS') else 'DIM6'
+                    objects[name] = RunObject(name=name, lhablock=block)
+        model = base_objects.Model({'name': 'running_prefactor'})
+        mg4_model = export_v4.UFO_model_to_mg4(model, tempfile.gettempdir())
+        mg4_model.model = {'running_elements':
+            [SimpleNamespace(value=value,
+                             run_objects=[[objects[name] for name in names]])
+             for value, names in elements]}
+        text = mg4_model.write_one_running_block(0, runparams)
+        size = len(runparams)
+        result = {}
+        for matrix in ('mat1', 'mat2'):
+            # the routine without M1 terms has no MAT1
+            data = re.search(r'data %s /([^/]*)/' % matrix, text)
+            entries = [float(entry) for entry in data.group(1).split(',')] \
+                      if data else [0.] * size ** 2
+            # column major: MAT(j,i) is entry j + size*i
+            result[matrix] = dict(((runparams[j], runparams[i]), entries[j + size * i])
+                                  for i in range(size) for j in range(size)
+                                  if entries[j + size * i])
+        return result
+
+    def assertEntries(self, found, expected):
+        self.assertEqual(sorted(found), sorted(expected))
+        for key in expected:
+            # the DATA statements have 7 significant digits
+            self.assertAlmostEqual(found[key] / expected[key], 1., delta=1e-6)
+
+    def test_g_squared_is_alpha_s_times_4pi(self):
+        gamma = -8.
+        found = self.matrices(
+            [('%r/(4.*cmath.pi)' % gamma, ['cX', 'cY', 'aS']),
+             ('%r/(16.*cmath.pi**2)' % gamma, ['cY', 'cX', 'G', 'G'])],
+            ['cX', 'cY'])
+        # both terms are dC/dlog(mu) = gamma alpha_s/(4 pi) C: the entry of
+        # MAT2, which multiplies log(G0/G)/beta0, is gamma for both
+        self.assertEntries(found['mat2'], {('cX', 'cY'): gamma, ('cY', 'cX'): gamma})
+        self.assertEqual(found['mat1'], {})
+
+    def test_prefactors(self):
+        found = self.matrices([('2.', ['cX', 'cX', 'G']),
+                               ('3.', ['cY', 'cY', 'G', 'G']),
+                               ('5.', ['cX', 'cY', 'aS'])],
+                              ['cX', 'cY'])
+        # MAT1 multiplies (1/G - 1/G0)/beta0, of derivative G/(16 pi**2)
+        self.assertEntries(found['mat1'], {('cX', 'cX'): 2. * 16 * math.pi ** 2})
+        # MAT2 multiplies log(G0/G)/beta0, of derivative G**2/(16 pi**2)
+        self.assertEntries(found['mat2'], {('cY', 'cY'): 3. * 16 * math.pi ** 2,
+                                           ('cX', 'cY'): 5. * 4 * math.pi})
 
 
 class DressedLeptonBeamTest(unittest.TestCase):
