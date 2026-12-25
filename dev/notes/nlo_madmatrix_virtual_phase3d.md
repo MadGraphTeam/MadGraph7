@@ -34,7 +34,7 @@ numerator is 9 to 13 times faster than MadLoop's in double, and the dd one 11 to
 MadLoop's quadruple precision, once built without CompleXDW's forced inlining (with it, GCC takes over an
 hour per kernel). Step 4 (the C++ driver) waits for Phase 3c.
 
-Status on 2026-12-24: step 4 is built and validated, but not committed ("Step 4: results"). The C++
+Status on 2026-12-25: step 4 is built, validated and committed (2c477ba9a7, "Step 4: results"). The C++
 virtual covers MadLoop's call, its check phase and its rescue, the rescue as a second library built in
 double-double. It matches MadLoop with the five reduction libraries that it ports, CutTools, Ninja,
 COLLIER, NinjaRS and TIRust (D2 drops IREGI, Golem95 and Samurai), in double and in quadruple precision:
@@ -50,7 +50,8 @@ scale, and the timing"):
   points: three miss (c), and one misses (b) by 1.4 %. At each, the two codes' NinjaRS estimates differ
   by a factor 11 to 94. The three pass (c) if "an accuracy estimate" covers every estimate along each
   code's path, the C++'s NinjaRS estimate before it moved on included; the fourth passes (b) if it reads
-  the larger of the two codes' estimates. **These readings wait for the user.**
+  the larger of the two codes' estimates. **The user accepted both readings on 2026-12-25, so every
+  case passes.**
 - With the helicities drawn among those that MadLoop's filter keeps, as in production, the C++ call is
   1.33 to 2.88 times faster than MadLoop's with SIMD (4 lanes), and 1.33 to 2.44 times without. The
   numerator is 3 to 11 % of the C++'s time; the rest is the reduction, which both codes call alike.
@@ -1630,9 +1631,9 @@ also prints the small groups against quadruple precision.
 
 **HELAS under dd.** In the MadMatrix HELAS template, `vxxxxx` computes `fpsqrt( 0.5 )` in double even
 under dd, because the double overload is chosen (`aloha/template_files/madmatrix/helas.h:536`,
-`helas_fd.h:515`). The harness patches its own copy to `fpsqrt( fptype_amp( 0.5 ) )`. The template fix
-changes the IOTest golden `IOTestFDGauge/FDgauge_madmatrix/%FD_madmatrix%src%HelAmps_sm.h`, so it waits
-for the user's OK (plan change 14). The rational constants of the ALOHA routines are rounded to double
+`helas_fd.h:515`). The harness patches its own copy to `fpsqrt( fptype_amp( 0.5 ) )`. The template now
+does this (plan change 14, approved by the user), which drifts one line of the IOTest golden
+`IOTestFDGauge/FDgauge_madmatrix/%FD_madmatrix%src%HelAmps_sm.h`; the golden is not updated here. The rational constants of the ALOHA routines are rounded to double
 under dd too ("The parent's review of step 3", plan change 16).
 
 ### Timing on manneback
@@ -1840,7 +1841,7 @@ shims, the dd rescue and the check phase, plan changes 12 to 16, and these valid
   factor 10 of the threshold;
 - the check phase writes MadLoop's filter files, byte for byte.
 
-Step 4 is not committed. The UMAMI keys and the bridge wait for the agreement of the author of PR #512.
+The UMAMI keys and the bridge wait for the agreement of the author of PR #512.
 Until then the only caller is the harness, `tests/input_files/loop_virtual_harness.py`, which runs MadLoop
 and the C++ on the same points and compares them as above.
 
@@ -1939,8 +1940,8 @@ group whose error is over 1e-12·2⁻⁵³ of its norm passes if that error, in 
 DD_OVER_IEEE = 4.9 times MadLoop's double error in units of 2⁻⁵². The 4.9 is the largest per-operation
 ratio between double-double's proven error bounds (CompleXDW's default modes: addition 2u², product 5u²,
 quotient 9.8u²) and IEEE double's; a ratio of 1 cannot be asked of double-double. Read literally, the
-criterion holds by a factor of about 1e15 (3.7e-28 against 8e-13 in g g > t t~ g). **This reading waits
-for the user's confirmation.** Where MadLoop's grouped rescue adds flavour couplings in double (plan
+criterion holds by a factor of about 1e15 (3.7e-28 against 8e-13 in g g > t t~ g). **The user accepted
+DD_OVER_IEEE = 4.9 on 2026-12-25.** Where MadLoop's grouped rescue adds flavour couplings in double (plan
 change 13), the rescued coefficients are checked with the double-precision bounds.
 
 ### The check phase
@@ -2132,7 +2133,7 @@ codes' TIRust estimates cross 1e-12 at 152, and the two codes part at NinjaRS, t
 estimates. Criterion (c) passes if
 "an accuracy estimate" covers every estimate along the path (4.5e-12 and 3.3e-12 are within a factor 10
 of the threshold), and misses if it means each code's final accuracy only, which is what the harness
-tests. **This reading waits for the user.**
+tests. **The user accepted the first reading on 2026-12-25: points 152 and 1765 pass.**
 
 Point 234 of the timing case of g g > t t~ g (job 12458469, 2000 points at 1e-3; helicity 24, code 212
 in both) misses (b) by 1.4 %. It is a suppressed configuration: the sum of the sizes of its answers is 2.9e-8, against about
@@ -2270,14 +2271,10 @@ proposed as a change of its own.
 
 - The UMAMI keys and the bridge, once PR #512's author agrees; then the virtual's own library (plan
   change 17), `madmatrix.mk`'s dd flags (plan change 12) and the reduction libraries in mg7's build.
-- The user's confirmation of DD_OVER_IEEE = 4.9 (criterion (a) for the rescue).
-- The user's reading of "the point's accuracy estimate" in (b) and "an accuracy estimate" in (c): the
-  three (c) points pass if (c) covers every estimate along each code's path, and point 234 passes if (b)
-  reads the larger of the two codes' estimates ("At scale, and the timing").
+- Settled by the user on 2026-12-25: DD_OVER_IEEE = 4.9 (criterion (a) for the rescue); "an accuracy
+  estimate" in (c) covers every estimate along either code's path, so points 152 and 1765 pass; "the
+  point's accuracy estimate" in (b) is the larger of the two codes' estimates, so point 234 passes.
 - The CutTools difference at one forced point of g g > t t~ g (1.2e-15 of the sizes, not explained).
-- Merging the integration branch's tip (7e6b4653f7 or later) before the commit. On 2026-12-24 a trial
-  merge of the three files that both sides change (`loop_exporters.py`, `model_handling.py`,
-  `test_madmatrix_writer.py`) had no conflict.
 - The bridge must give the kernel its couplings from MadMatrix's `Parameters`. Since a74be42ce3 that
   class keeps only the constant parameters that its couplings, masses, widths and custom propagators
   need, so the loop, R2 and UV counterterm couplings must be in its coupling lists, or the parameters
@@ -2286,7 +2283,15 @@ proposed as a change of its own.
   width there, so it zeroes none itself. They must follow the run's rule (eefebf0156): the widths of the
   external particles, but only of the coloured ones without the mixed expansion. The harness takes them
   from MadLoop's own COMMON.
-- The commit, when the user asks.
+- Committed on 2026-12-25 as 2c477ba9a7; 0341291e0a merges the integration tip e9e93f5acc into it
+  without conflict (`loop_exporters.py`, `model_handling.py` and `test_madmatrix_writer.py` change on
+  both sides, in separate places). Not pushed.
+  On the merged tree the grouped p p > e+ e- j output changes: its P directories are named `epem`
+  instead of `LxL`, P3_QQx_epemg has 4 flavour rows instead of 8, and its `loop_matrix.f` and
+  `COLLIER_interface.f` carry the COLLIER global-cache fix. The harness passes on it with libraries
+  6|7|1: 96 points at threshold 1e-3 (codes equal, answers within 2.2e-4 of the bound, the 4 filter
+  files equal), and 20 points forced to the rescue (all rescued, stable, coefficients within 5.0e-16
+  of the group norm against the bound 1e-12).
 - The GPU build is step 5.
 
 ## Changes to the plan's Phase 3d
