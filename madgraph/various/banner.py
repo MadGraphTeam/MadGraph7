@@ -8047,6 +8047,8 @@ class RunCardMG7(RunCard):
             comment="exponent of the 1/s^p sampling of propagator invariants")
         self.add_toml_param('phasespace', 'adaptive_symmetry_sampling', True,
             comment="sample symmetric channels adaptively")
+        self.add_toml_param('phasespace', 'helicity_mode', "sum", allowed=['sum', 'sample'],
+            comment="sum: sum over the helicities at every phase-space point; sample: evaluate one helicity per point, drawn with probabilities adapted in the survey")
         # colour-ordered mapping of the [amplicol] subprocesses, for tests
         self.add_toml_param('phasespace', 'color_ordered_mass_invariant_power', 0.5,
             comment="[amplicol] colour-ordered mapping: exponent of the 1/s^p sampling of the composite and rest masses (0.5: flat in the mass)")
@@ -8055,7 +8057,7 @@ class RunCardMG7(RunCard):
             'combine_channel_threshold', 'drop_qcd_s_channel',
             'ew_channel_reduction', 'ew_channel_reduction_mode',
             'channel_reduction_with_vegas', 'invariant_power',
-            'adaptive_symmetry_sampling', 'color_ordered_mass_invariant_power'])
+            'adaptive_symmetry_sampling', 'helicity_mode', 'color_ordered_mass_invariant_power'])
 
         # ---------------------------- [merging] -----------------------
         # MLM and CKKW-L merging: a section of its own, shown once the sample
@@ -8180,6 +8182,12 @@ class RunCardMG7(RunCard):
                     "from their prior")
         self.add_toml_param('madnis', 'flavor_logit_bound', 2.5,
             comment="with flavor_levels, bound c of the learned logits, c tanh(x / c); "
+                    "0: unbounded")
+        self.add_toml_param('madnis', 'helicity_prior_floor', 0.05,
+            comment="with helicity_mode sample, the fraction of the helicities drawn "
+                    "with the probabilities of the survey")
+        self.add_toml_param('madnis', 'helicity_logit_bound', 0.0,
+            comment="with helicity_mode sample, bound c of the learned logits, c tanh(x / c); "
                     "0: unbounded")
         self.add_toml_param('madnis', 'cwnet_hidden_dim', 64, auto=True,
             comment="hidden units per layer of the channel weight network")
@@ -9983,12 +9991,21 @@ class RunCardMG7(RunCard):
         # See default_me_frame_for_process.
         frame = default_me_frame_for_process(proc_def, density=bool(
             proc_characteristic and proc_characteristic.get('density_matrix')))
+        # loop-induced: the helicities of the events as in madevent, also when unpolarised
+        if (frame is None and proc_characteristic
+                and proc_characteristic.get('loop_induced')):
+            frame = 'cm'
         if frame is not None and 'beam.me_frame' not in self.user_set:
             if frame == 'cm':
                 ninitial = proc_characteristic['ninitial'] \
                            if proc_characteristic else 2
                 frame = [1] if ninitial == 1 else [1, 2]
             self['beam']['me_frame'] = frame
+
+        # the denominators need up to half the loop matrix elements for the same
+        # error (M3 of dev/plans/loop_induced_mg7_umami.md)
+        if proc_characteristic and proc_characteristic.get('loop_induced'):
+            self['phasespace']['sde_strategy'] = 'denominators'
 
         # the histograms are a list of observables of *this* final state, so
         # they can only be written once the process is known

@@ -188,9 +188,15 @@ ChannelEventGenerator::ChannelEventGenerator(
         }
     }
     std::vector<std::string> prob_names;
-    std::vector<std::size_t> option_counts;
+    std::vector<std::size_t> option_counts, min_zero_counts;
+    auto output_index = _integrand_common_function.outputs().index_map();
+    std::string output_name;
     auto add_names = Overloaded{
         [&](const DiscreteSampler& sampler) {
+            if (!output_index.contains(output_name)) {
+                return;
+            }
+            _discrete_indices.push_back(output_index.at(output_name));
             auto& names = sampler.prob_names();
             prob_names.insert(prob_names.end(), names.begin(), names.end());
             auto& opts = sampler.option_counts();
@@ -198,10 +204,24 @@ ChannelEventGenerator::ChannelEventGenerator(
         },
         [](auto sampler) {}
     };
-    std::visit(add_names, integrand.discrete_sym());
-    std::visit(add_names, integrand.discrete_flavor());
-    if (config.adaptive_discrete && prob_names.size() > 0) {
-        _discrete_optimizer = DiscreteOptimizer(contexts, prob_names);
+    if (config.adaptive_discrete) {
+        output_name = "channel_index_in_group";
+        std::visit(add_names, integrand.discrete_sym());
+        output_name = "discrete_flavor_index";
+        std::visit(add_names, integrand.discrete_flavor());
+    }
+    min_zero_counts.resize(prob_names.size());
+    // the helicities always adapt, equal probabilities would be too inefficient
+    output_name = "discrete_helicity_index";
+    std::visit(add_names, integrand.discrete_helicity());
+    if (prob_names.size() > min_zero_counts.size()) {
+        // a helicity can vanish for all but a rare flavour
+        min_zero_counts.push_back(integrand.flavor_count() > 1 ? 1000 : 20);
+        // the last entry counts the events that fail the cuts
+        ++option_counts.back();
+    }
+    if (prob_names.size() > 0) {
+        _discrete_optimizer = DiscreteOptimizer(contexts, prob_names, min_zero_counts);
         DiscreteHistogram hist(option_counts);
         for (auto [context, runtimes] : zip(contexts, _runtimes)) {
             runtimes.discrete_histogram =
@@ -388,7 +408,6 @@ void ChannelEventGenerator::init_field_indices() {
     _field_indices.matrix_element =
         index_map.contains("matrix_element") ? index_map.at("matrix_element") : -1;
     _field_indices.random = index_map.at("random");
-    _field_indices.rest = _field_indices.random + 1;
 }
 
 EventFile& ChannelEventGenerator::event_file() {
@@ -662,9 +681,10 @@ void ChannelEventGenerator::start_job(
                     }
                 }
                 if (_discrete_optimizer) {
-                    TensorVec args{
-                        job.events.begin() + _field_indices.rest, job.events.end()
-                    };
+                    TensorVec args;
+                    for (int index : _discrete_indices) {
+                        args.push_back(job.events.at(index));
+                    }
                     args.push_back(job.events.at(_field_indices.weight));
                     auto hist = runtimes.discrete_histogram->run(args);
                     for (auto& item : hist) {

@@ -288,6 +288,7 @@ The files of a run: the event file format, its compression, and the name of the 
     ``[]`` applies no boost, ``[1, 2]`` is the partonic centre of mass. A polarised
     process gets the default of MadEvent and aMC@NLO, set in the process definition.
     Hidden: written to the card only once it differs from ``[]``.
+    For :doc:`loop-induced processes <loop_induced>` the default is ``[1, 2]``.
 
 [generation]
 ------------
@@ -402,7 +403,8 @@ changed (``set`` takes them as any other).
 
 ``sde_strategy`` (``"diagrams"``)
     How the multichannel weights are computed. ``diagrams`` uses the squared single
-    diagrams, ``denominators`` the product of the propagator denominators.
+    diagrams, ``denominators`` the product of the propagator denominators. The default is
+    ``denominators`` for :doc:`loop-induced processes <loop_induced>`.
 
 ``t_channel`` (``"propagator"``)
     Parametrization of the t-channel part of the multichannel phase space. ``propagator``
@@ -453,6 +455,15 @@ changed (``set`` takes them as any other).
 ``adaptive_symmetry_sampling`` (``true``)
     Learn the probabilities of the permutations of identical particles instead of using
     equal ones.
+
+``helicity_mode`` (``sum``)
+    ``sum`` adds up the helicities at every phase-space point. ``sample`` evaluates a single
+    helicity per point, drawn with probabilities that the survey adapts: every point is
+    cheaper, but more points are needed. This can pay off for slow matrix elements with many
+    helicities, such as :doc:`loop-induced <loop_induced>` ones. Subprocesses of the
+    ``[amplicol]`` backend, with a ``[surrogate]`` or with MadtRex reweighting keep the sum.
+    The colour flows of the events then follow the sampled helicity instead of the helicity
+    sum, which changes their fractions slightly (up to 6% for :math:`g g \to t \bar t g g`).
 
 ``color_ordered_mass_invariant_power`` (``0.5``)
     Colour-ordered mapping of the ``[amplicol]`` subprocesses: exponent :math:`p` of the
@@ -894,6 +905,12 @@ function. The activations are ``relu``, ``leaky_relu``, ``elu``, ``gelu``, ``sig
 
 ``discrete_hidden_dim`` (``"auto"``), ``discrete_layers`` (``3``), ``discrete_activation`` (``"leaky_relu"``)
     Size and activation of the discrete network.
+
+``helicity_prior_floor`` (``0.05``), ``helicity_logit_bound`` (``0.0``)
+    With ``helicity_mode = "sample"``, a network corrects the helicity probabilities of the
+    survey. The floor is the fraction of the helicities drawn without the correction, so that
+    rare ones are not lost. The bound :math:`c` limits the logits :math:`x` of the network to
+    :math:`c \tanh(x / c)`, ``0`` for no limit.
 
 ``cwnet_hidden_dim`` (``"auto"``), ``cwnet_layers`` (``3``), ``cwnet_activation`` (``"leaky_relu"``)
     Size and activation of the channel weight network.

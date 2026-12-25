@@ -1060,6 +1060,7 @@ class HelpToCmd(cmd.HelpCmd):
         logger.info("      --axial_gauge=True: [madevent|standalone_fortran|standalone|mg7] build the polarisation of massless vectors in the axial gauge of another external leg, and quantise the spin of the massive final-state fermions along the reference shared by at least two of the massless vectors they couple to, instead of along their own momentum, so that whole diagrams and helicity configurations vanish (default:False). The two spin states of such a fermion are not helicity states: its helicity is written as 9 (unknown) in the event file.")
         logger.info("      --fermion_reference=False: with --axial_gauge=True, keep the massive fermions in the helicity basis (default:True; always False for a polarised process and with --density).")
         logger.info("      --mask=False: [madevent|standalone_fortran] disable flavor-mask optimization for grouped/merged flavors (default:True).")
+        logger.info("      --loop_provider=madloop|pyamplicol: [mg7, loop-induced processes] where the loop matrix element comes from.")
         logger.info("      --prefix=int|proc: [standalone_fortran] prefix matrix-element routine names (int: M<n>_, proc: process name); generates f2py python-linkable routines.")
         logger.info("      --f2py_per_process=False: [standalone_fortran with --prefix] build the combined all_matrix2py module with only its dispatching entry points (smatrixhel, smatrixhel_idx, py_get_density, ...), without the per-process py_<prefix>* ones: much faster to build for many subprocesses (used by MadSpin).")
         logger.info("      --use_crossing=False: [standalone_fortran|standalone|mg7|madevent] write this output WITHOUT the crossing machinery (on by default, as on the generate line): the crossed subprocesses folded onto their base at generation are written back as their own directories. With it, mg7 evaluates each crossed subprocess with the library of its base (cpu, simd and GPU).")
@@ -3798,7 +3799,7 @@ class CompleteForCmd(cmd.CompleteCmd):
                         possible_options = ['f', 'noclean', 'nojpeg'],
                         possible_options_full = ['-f', '-noclean', '-nojpeg', '--noeps=True','--hel_recycling=False', '--hel_recycling=True', '--hel_recycling_chunk=', '--hel_recycling_max=', '--hel_recycling_jamp=', '--hel_recycling_tables=False',
                                                  '--jamp_optim=', '--jamp_orbit=', '--t_strategy=', '--vector_size=4', '--nb_warp=1',
-                                                 '--mask=False', '--prefix=', '--use_crossing=True', '--use_crossing=False',
+                                                 '--mask=False', '--prefix=', '--loop_provider=madloop', '--loop_provider=pyamplicol', '--use_crossing=True', '--use_crossing=False',
                                                  '--crossing_table=all', '--axial_gauge=True', '--fermion_reference=False']):
         "Complete the output command"
 
@@ -14445,12 +14446,18 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                                     loop_diagram_generation.LoopAmplitude):
             # --me_exporter= writes into the same directory, so it has to be
             # checked here too
-            for format in [self._export_format,
-                           options['me_exporter'].get('name')]:
-                if format and format not in export_v4.LOOP_INDUCED_FORMATS:
+            # (mg7 is a complete output, it cannot add its matrix element)
+            me_format = options['me_exporter'].get('name')
+            for format in [self._export_format, me_format]:
+                if format and (format not in export_v4.LOOP_INDUCED_FORMATS or
+                               format == me_format == 'mg7'):
                     raise self.InvalidCmd(
                         export_v4.loop_induced_not_supported_msg(
                             format, self._curr_amps[0].get('process')))
+            if self._export_format == 'mg7':
+                from madgraph.iolibs.export_mg7_loop import \
+                                                  check_loop_induced_output
+                check_loop_induced_output(self._curr_amps, line_options)
 
         # A tree x tree interference ('left [treextree] right') needs the
         # selection of squared split orders in the generated code: other
