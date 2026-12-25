@@ -55,6 +55,8 @@ ANNOUNCEMENT:
        different quarks of a group on one side (u~ b~ > z b~ u~ in p p > z j j) had the momenta
        of the two exchanged. Its weight was wrong, or the run stopped with 'Invalid matrix
        element'.
+   OM: reweighting: 'change boost' stopped with a function that returns True or False (lambda p:
+       p.pid==23), and gave wrong momenta if the selected particles were at rest already.
    OM: check flavor: a model restriction (sm-no_b_mass) was lost for the ungrouped
        reference, so the comparison failed for the b quark. check language says why when a
        process gives nothing to check.

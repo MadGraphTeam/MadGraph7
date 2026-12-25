@@ -3815,7 +3815,7 @@ class Event(list):
         else:
             pboost = FourMomentum()
             for p in self:
-                if list(filter(p)):
+                if filter(p):
                     pboost += p
             bpx, bpy, bpz, bE = -pboost.px, -pboost.py, -pboost.pz, pboost.E
 
@@ -3838,9 +3838,8 @@ class Event(list):
                 p.px = px + bpx * lf
                 p.py = py + bpy * lf
                 p.pz = pz + bpz * lf
-        elif not pnorm:
-            for p in self:
-                p.E, p.px, p.py, p.pz = bE, bpx, bpy, bpz
+        # else: the system is at rest already, and the boost is the identity
+        # (as in FourMomentum.boost)
 
         return self
             
