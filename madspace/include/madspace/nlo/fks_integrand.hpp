@@ -406,8 +406,6 @@ public:
     std::optional<std::string> vegas_grid_name() const override;
     std::size_t vegas_dimension() const override;
     std::size_t vegas_bin_count() const override;
-    std::vector<std::string> discrete_prob_names() const override { return {}; }
-    std::vector<std::size_t> discrete_option_counts() const override { return {}; }
     std::array<bool, 3> provided_indices() const override {
         return {false, false, false};
     }

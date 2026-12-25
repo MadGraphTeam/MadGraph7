@@ -13,7 +13,10 @@ DiscreteFlow::DiscreteFlow(
     std::size_t subnet_hidden_dim,
     std::size_t subnet_layers,
     MLP::Activation subnet_activation,
-    DataType subnet_precision
+    DataType subnet_precision,
+    const std::string& prior_name,
+    double prior_floor,
+    double logit_bound
 ) :
     Mapping(
         "DiscreteFlow",
@@ -47,7 +50,24 @@ DiscreteFlow::DiscreteFlow(
     ),
     _option_counts(option_counts),
     _dim_has_prior(option_counts.size()),
-    _condition_dim(condition_dim) {
+    _condition_dim(condition_dim),
+    _prior_name(prior_name),
+    _prior_floor(prior_floor),
+    _logit_bound(logit_bound) {
+    if (logit_bound < 0.) {
+        throw std::invalid_argument("DiscreteFlow: logit_bound >= 0");
+    }
+    if (prior_floor < 0. || prior_floor >= 1.) {
+        throw std::invalid_argument("DiscreteFlow: prior_floor in [0, 1)");
+    }
+    if (prior_name.empty()
+            ? prior_floor > 0. || logit_bound > 0.
+            : condition_dim == 0) {
+        throw std::invalid_argument(
+            "DiscreteFlow: prior_floor and logit_bound need prior_name, and "
+            "prior_name a conditioning input"
+        );
+    }
     std::size_t option_sum = 0, dim_index = 0;
     for (std::size_t option_count : option_counts) {
         std::size_t subnet_input_dim = option_sum + condition_dim;
@@ -68,6 +88,11 @@ DiscreteFlow::DiscreteFlow(
         ++dim_index;
     }
     for (std::size_t dim : dims_with_prior) {
+        if (dim == 0 && !prior_name.empty()) {
+            throw std::invalid_argument(
+                "DiscreteFlow: the first dimension has two priors"
+            );
+        }
         _dim_has_prior.at(dim) = true;
     }
 }
@@ -118,10 +143,12 @@ Mapping::Result DiscreteFlow::build_transform(
                 {static_cast<int>(option_count)}
             );
         } else {
-            probs = fb.softmax(
-                _subnets.at(mlp_index).build_function(fb, {subnet_input}).at(0)
-            );
+            Value logits =
+                _subnets.at(mlp_index).build_function(fb, {subnet_input}).at(0);
             ++mlp_index;
+            probs = dim_index == 0 && !_prior_name.empty()
+                ? learned_correction(fb, logits, option_count)
+                : fb.softmax(logits);
         }
         if (has_prior) {
             probs = fb.mul(probs, conditions.at(condition_index));
@@ -139,6 +166,33 @@ Mapping::Result DiscreteFlow::build_transform(
     return {
         {(inverse ? input_types() : output_types()).keys(), outputs}, fb.product(dets)
     };
+}
+
+Value DiscreteFlow::learned_correction(
+    FunctionBuilder& fb, Value logits, std::size_t option_count
+) const {
+    auto count = static_cast<me_int_t>(option_count);
+    auto batch = fb.batch_size({logits});
+    auto full = [&](double value) { return fb.full({value, batch, count}); };
+    Value prior = fb.mul(
+        full(1.),
+        fb.global(_prior_name, DataType::dt_float64, {static_cast<int>(option_count)})
+    );
+    if (_logit_bound > 0.) {
+        // c tanh(x / c) from scaled_tanh(y) = 4 tanh(y / 4)
+        logits = fb.mul(
+            fb.scaled_tanh(fb.mul(logits, full(4. / _logit_bound))),
+            full(_logit_bound / 4.)
+        );
+    }
+    Value learned = fb.softmax_prior(logits, prior);
+    if (_prior_floor == 0.) {
+        return learned;
+    }
+    Value plain = fb.softmax_prior(full(0.), prior);
+    return fb.add(
+        fb.mul(learned, full(1. - _prior_floor)), fb.mul(plain, full(_prior_floor))
+    );
 }
 
 void DiscreteFlow::initialize_globals(

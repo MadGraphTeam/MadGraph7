@@ -4116,7 +4116,10 @@ PYBIND11_MODULE(_madspace_py, m) {
                 std::size_t,
                 std::size_t,
                 MLP::Activation,
-                DataType>(),
+                DataType,
+                const std::string&,
+                double,
+                double>(),
             py::arg("option_counts"),
             py::arg("prefix") = "",
             py::arg("dims_with_prior") = std::vector<std::size_t>{},
@@ -4125,6 +4128,9 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::arg("subnet_layers") = 3,
             py::arg("subnet_activation") = MLP::leaky_relu,
             py::arg("subnet_precision") = DataType::dt_float64,
+            py::arg("prior_name") = "",
+            py::arg("prior_floor") = 0.,
+            py::arg("logit_bound") = 0.,
             pydoc::doc("DiscreteFlow::DiscreteFlow")
         )
         .def(
@@ -4455,9 +4461,13 @@ PYBIND11_MODULE(_madspace_py, m) {
             pydoc::doc("DiscreteOptimizer::optimize")
         )
         .def(
-            py::init<const std::vector<ContextPtr>&, const std::vector<std::string>&>(),
+            py::init<
+                const std::vector<ContextPtr>&,
+                const std::vector<std::string>&,
+                const std::vector<std::size_t>&>(),
             py::arg("contexts"),
             py::arg("prob_names"),
+            py::arg("min_zero_counts") = std::vector<std::size_t>{},
             pydoc::doc("DiscreteOptimizer::DiscreteOptimizer")
         );
 
@@ -5858,7 +5868,8 @@ PYBIND11_MODULE(_madspace_py, m) {
                 int,
                 const std::optional<EELuminosity>&,
                 const std::optional<TabulatedLuminosity>&,
-                bool>(),
+                bool,
+                const Integrand::AdaptiveDiscrete&>(),
             py::arg("mapping"),
             py::arg("diff_xs"),
             py::arg("adaptive_map") = std::monostate{},
@@ -5894,6 +5905,7 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::arg("lepton_luminosity") = std::nullopt,
             py::arg("tabulated_luminosity") = std::nullopt,
             py::arg("parton_density_output") = false,
+            py::arg("discrete_helicity") = std::monostate{},
             pydoc::doc("Integrand::Integrand")
         )
         .def(
@@ -5937,6 +5949,11 @@ PYBIND11_MODULE(_madspace_py, m) {
             "discrete_flavor",
             &Integrand::discrete_flavor,
             pydoc::doc("Integrand::discrete_flavor")
+        )
+        .def(
+            "discrete_helicity",
+            &Integrand::discrete_helicity,
+            pydoc::doc("Integrand::discrete_helicity")
         )
         .def(
             "energy_scale",

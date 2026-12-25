@@ -19998,7 +19998,7 @@ c         segments from -DABS(tiny*Ga) to Ga
 # Fortran standalone that has the MadLoop backend, and 'standalone' -- which
 # now names the MadMatrix (C++) output -- is a prefix of it, as it is of
 # standalone_msP / _msF / _rw. None of those has a loop backend.
-LOOP_INDUCED_FORMATS = ['madevent', 'plugin', 'standalone_fortran']
+LOOP_INDUCED_FORMATS = ['madevent', 'plugin', 'standalone_fortran', 'mg7']
 
 def interference_alpha_s_power(matrix_elements):
     """The power of alpha_s of the events of an interference process
@@ -20087,6 +20087,35 @@ Generate the process with [sqrvirt=%(orders)s] rather than [noborn=%(orders)s] t
 same matrix element as a standalone MadLoop output, or use 'output madevent'
 to integrate it.""" % {'format': format, 'orders': orders}
 
+def madloop_sa_options(cmd, noclean, cmd_options):
+    """The options of the MadLoop exporters."""
+
+    return {'clean': not noclean,
+      'complex_mass':cmd.options['complex_mass_scheme'],
+      'export_format':'madloop', 
+      'mp':True,
+      'loop_dir': os.path.join(cmd._mgme_dir,'Template','loop_material'),
+      'cuttools_dir': cmd._cuttools_dir,
+      'iregi_dir':cmd._iregi_dir,
+      'golem_dir':cmd.options['golem'],
+      'samurai_dir':cmd.options['samurai'],
+      'ninja_dir':cmd.options['ninja'],
+      'ninjars_dir':cmd.options.get('ninjars'),
+      'tirust_dir':cmd.options.get('tirust'),
+      'collier_dir':cmd.options['collier'],
+      'fortran_compiler':cmd.options['fortran_compiler'],
+      'f2py_compiler':cmd.options['f2py_compiler'],
+      'output_dependencies':cmd.options['output_dependencies'],
+      'SubProc_prefix':'P',
+      'compute_color_flows':cmd.options['loop_color_flows'],
+      'loop_optimized_tensor_ops':cmd.options.get('loop_optimized_tensor_ops', True),
+      'mode': 'reweight' if cmd._export_format == "standalone_rw" else '',
+      'cluster_local_path': cmd.options['cluster_local_path'],
+      'cvmfs_lhapdf_path': cmd.options.get('cvmfs_lhapdf_path',
+                                           misc.CVMFS_LHAPDF_PATH),
+      'output_options': cmd_options
+      }
+
 def ExportV4Factory(cmd, noclean, output_type='default', group_subprocesses=True, cmd_options={}):
     """ Determine which Export_v4 class is required. cmd is the command 
         interface containing all potential useful information.
@@ -20126,31 +20155,7 @@ def ExportV4Factory(cmd, noclean, output_type='default', group_subprocesses=True
         
     # ==========================================================================
     # First treat the MadLoop5 standalone case       
-    MadLoop_SA_options = {'clean': not noclean, 
-      'complex_mass':cmd.options['complex_mass_scheme'],
-      'export_format':'madloop', 
-      'mp':True,
-      'loop_dir': os.path.join(cmd._mgme_dir,'Template','loop_material'),
-      'cuttools_dir': cmd._cuttools_dir,
-      'iregi_dir':cmd._iregi_dir,
-      'golem_dir':cmd.options['golem'],
-      'samurai_dir':cmd.options['samurai'],
-      'ninja_dir':cmd.options['ninja'],
-      'ninjars_dir':cmd.options.get('ninjars'),
-      'tirust_dir':cmd.options.get('tirust'),
-      'collier_dir':cmd.options['collier'],
-      'fortran_compiler':cmd.options['fortran_compiler'],
-      'f2py_compiler':cmd.options['f2py_compiler'],
-      'output_dependencies':cmd.options['output_dependencies'],
-      'SubProc_prefix':'P',
-      'compute_color_flows':cmd.options['loop_color_flows'],
-      'loop_optimized_tensor_ops':cmd.options.get('loop_optimized_tensor_ops', True),
-      'mode': 'reweight' if cmd._export_format == "standalone_rw" else '',
-      'cluster_local_path': cmd.options['cluster_local_path'],
-      'cvmfs_lhapdf_path': cmd.options.get('cvmfs_lhapdf_path',
-                                           misc.CVMFS_LHAPDF_PATH),
-      'output_options': cmd_options
-      }
+    MadLoop_SA_options = madloop_sa_options(cmd, noclean, cmd_options)
 
     if output_type.startswith('madloop'):        
         import madgraph.loop.loop_exporters as loop_exporters

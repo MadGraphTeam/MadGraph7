@@ -3712,10 +3712,10 @@ def ExportCPPFactory(cmd, group_subprocesses=False, cmd_options={}):
                               and getattr(cmd, '_output_use_crossing', True)
     cformat = cmd._export_format
 
-    # No C++ exporter has a MadLoop backend (the mg7 one cannot even index the
-    # loop legs: it builds its edge names from the external legs alone).
-    if cformat not in export_v4.LOOP_INDUCED_FORMATS and cmd._curr_amps and \
-       isinstance(cmd._curr_amps[0], loop_diagram_generation.LoopAmplitude):
+    # Of the C++ exporters, only mg7 has a loop-induced version
+    loop_induced = bool(cmd._curr_amps) and \
+       isinstance(cmd._curr_amps[0], loop_diagram_generation.LoopAmplitude)
+    if loop_induced and cformat not in export_v4.LOOP_INDUCED_FORMATS:
         raise InvalidCmd(export_v4.loop_induced_not_supported_msg(
                                      cformat, cmd._curr_amps[0].get('process')))
 
@@ -3723,6 +3723,13 @@ def ExportCPPFactory(cmd, group_subprocesses=False, cmd_options={}):
         return  ProcessExporterMatchbox(cmd._export_dir, opt)
     elif cformat == 'mg7_v5':
         return ProcessExporterMG7(cmd._export_dir, opt)
+    elif cformat == 'mg7' and loop_induced:
+        from madgraph.iolibs.export_mg7_loop import ProcessExporterMG7LoopInduced
+        # offers to install a reduction library if there is none
+        cmd.install_reduction_library()
+        opt['madloop_options'] = export_v4.madloop_sa_options(
+            cmd, False, cmd_options)
+        return ProcessExporterMG7LoopInduced(cmd._export_dir, opt)
     elif cformat == 'mg7':
         from madmatrix.output import ProcessExporterMadMatrix
         return ProcessExporterMadMatrix(cmd._export_dir, opt)

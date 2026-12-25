@@ -45,6 +45,26 @@ public:
     virtual void reset() = 0;
 };
 
+/// A discrete dimension of a @ref GeneratorIntegrand that an adaptive
+/// @ref DiscreteSampler samples, for the @ref DiscreteOptimizer.
+struct DiscreteDimension {
+    /// The output of the integrand with the index of the sampled option.
+    std::string index_name;
+    /// Global name of the probabilities of the options.
+    std::string prob_name;
+    /// Number of options.
+    std::size_t option_count = 0;
+    /// Number of events after which an option whose weights all vanish gets
+    /// probability zero, see @ref DiscreteOptimizer, or 0 for never.
+    std::size_t min_zero_count = 0;
+    /// Whether an event that fails the cuts has the index `option_count`, so
+    /// that it does not count for the probabilities.
+    bool has_rejected_index = false;
+    /// Whether the probabilities also adapt without
+    /// `GeneratorConfig::adaptive_discrete`.
+    bool always_adaptive = false;
+};
+
 /**
  * What a @ref ChannelEventGenerator runs: an integrand split into a part per
  * channel, a common part and a concatenation of the parts per channel (see
@@ -78,11 +98,9 @@ public:
     virtual std::size_t vegas_dimension() const = 0;
     /// Bin count of the adaptive @ref VegasMapping, or 0 if none.
     virtual std::size_t vegas_bin_count() const = 0;
-    /// Global names of the probabilities of the adaptive
-    /// @ref DiscreteSampler instances.
-    virtual std::vector<std::string> discrete_prob_names() const = 0;
-    /// Number of options of each of them.
-    virtual std::vector<std::size_t> discrete_option_counts() const = 0;
+    /// The discrete dimensions with an adaptive @ref DiscreteSampler, whose
+    /// probabilities the event generator refines, none by default.
+    virtual std::vector<DiscreteDimension> discrete_dimensions() const { return {}; }
     /// Whether the events have the color, helicity and diagram index of the
     /// matrix element, in this order.
     virtual std::array<bool, 3> provided_indices() const = 0;
@@ -161,6 +179,9 @@ public:
  *   `matrix_element_flavor` – `int` – the flavor index passed to it, and with
  *   several differential cross sections `matrix_element_index` – `int` – the
  *   index of the one evaluated.
+ * - `discrete_helicity_index` – `int`, shape `(batch,)` – with a helicity
+ *   sampler the sampled helicity, the number of helicities for an event that
+ *   fails the cuts.
  * - `bias` – `float`, shape `(batch,)` – the event bias, present only with a
  *   custom bias. `weight` then includes the bias factor.
  *
@@ -306,6 +327,15 @@ public:
      *                                          x f(x, mu_F) of both legs for the
      *                                          PDG ids -6..6 (6: gluon), shape
      *                                          `(2, 13)`, for a @ref WeightingStep.
+     * @param discrete_helicity                 Optional sampler of the helicity
+     *                                          of each event, an index into the
+     *                                          helicities of the matrix
+     *                                          elements, which then need the
+     *                                          input `helicity_in`. A
+     *                                          @ref DiscreteFlow is conditioned
+     *                                          on the latent and the permutation,
+     *                                          and a network for the flavours also
+     *                                          on the helicity (one-hot).
      */
     Integrand(
         const PhaseSpaceMapping& mapping,
@@ -342,7 +372,8 @@ public:
         int mlm_history_qcd_power = -1,
         const std::optional<EELuminosity>& lepton_luminosity = std::nullopt,
         const std::optional<TabulatedLuminosity>& tabulated_luminosity = std::nullopt,
-        bool parton_density_output = false
+        bool parton_density_output = false,
+        const AdaptiveDiscrete& discrete_helicity = std::monostate{}
     );
     /// Globals prefix under which the second beam's PDF grid is registered
     /// (PdfGrid::initialize_globals) when `pdf_grid2` is given.
@@ -359,11 +390,10 @@ public:
     Function common_function() const override;
     /// The function of @ref IntegrandConcatenator.
     Function concat_function() const override;
-    /// The probabilities of the permutation and flavour samplers, where they
-    /// are a @ref DiscreteSampler.
-    std::vector<std::string> discrete_prob_names() const override;
-    /// The option counts of the same samplers.
-    std::vector<std::size_t> discrete_option_counts() const override;
+    /// The permutation, the flavour and the helicity, where a
+    /// @ref DiscreteSampler samples them. The helicity always adapts and drops
+    /// the vanishing helicities.
+    std::vector<DiscreteDimension> discrete_dimensions() const override;
     /// Whether the matrix element returns the color, helicity and diagram
     /// index.
     std::array<bool, 3> provided_indices() const override;
@@ -401,6 +431,10 @@ public:
     const AdaptiveDiscrete& discrete_sym() const { return _discrete_sym; }
     /// The flavour-choice adaptive sampler.
     const AdaptiveDiscrete& discrete_flavor() const { return _discrete_flavor; }
+    /// The helicity sampler, if the matrix element is evaluated for one helicity.
+    const AdaptiveDiscrete& discrete_helicity() const { return _discrete_helicity; }
+    /// Number of helicities @ref discrete_helicity chooses from, 0 without one.
+    std::size_t helicity_option_count() const;
     /// The shared energy scale, if any.
     const std::optional<EnergyScale>& energy_scale() const { return _energy_scale; }
     /// The propagator-based channel weights, if any.
@@ -421,6 +455,8 @@ public:
     /// The dimensions of the latent inputs and, per input, whether it is a
     /// float (true) or an integer index (false).
     std::tuple<std::vector<std::size_t>, std::vector<bool>> latent_dims() const;
+    /// Number of flavour options.
+    std::size_t flavor_count() const { return _pid_options.size(); }
     /// Global indices of this integrand's channels.
     const std::vector<me_int_t>& channel_indices() const override {
         return _channel_indices;
@@ -473,6 +509,7 @@ private:
     AdaptiveMapping _adaptive_map;
     AdaptiveDiscrete _discrete_sym;
     AdaptiveDiscrete _discrete_flavor;
+    AdaptiveDiscrete _discrete_helicity;
     nested_vector2<me_int_t> _pid_options;
     std::array<std::optional<PartonDensity>, 2> _pdfs;
     std::optional<EELuminosity> _lepton_luminosity;
@@ -676,7 +713,8 @@ private:
  * the density of stored points in MadNIS training.
  *
  * **Arguments**
- * - `latent`, `channel_index_in_group`, and with an adaptive flavour sampler
+ * - `latent`, `channel_index_in_group`, `discrete_helicity_index` with a
+ *   helicity sampler, and with an adaptive flavour sampler
  *   `discrete_flavor_index` (plus `pdf_prior` if the integrand has one).
  *
  * **Returns**
@@ -699,6 +737,7 @@ private:
     Integrand::AdaptiveMapping _adaptive_map;
     Integrand::AdaptiveDiscrete _discrete_sym;
     Integrand::AdaptiveDiscrete _discrete_flavor;
+    Integrand::AdaptiveDiscrete _discrete_helicity;
     std::size_t _permutation_count;
     std::size_t _flavor_count;
     bool _has_pdf_prior;

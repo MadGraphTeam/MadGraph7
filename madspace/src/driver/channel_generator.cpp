@@ -192,10 +192,23 @@ ChannelEventGenerator::ChannelEventGenerator(
             runtimes.vegas_histogram = build_runtime(hist.function(), context, false);
         }
     }
-    auto prob_names = integrand.discrete_prob_names();
-    if (config.adaptive_discrete && prob_names.size() > 0) {
-        _discrete_optimizer = DiscreteOptimizer(contexts, prob_names);
-        DiscreteHistogram hist(integrand.discrete_option_counts());
+    std::vector<std::string> prob_names;
+    std::vector<std::size_t> option_counts, min_zero_counts;
+    auto event_index = integrand.event_types().index_map();
+    for (auto& dimension : integrand.discrete_dimensions()) {
+        if (!config.adaptive_discrete && !dimension.always_adaptive) {
+            continue;
+        }
+        _discrete_indices.push_back(event_index.at(dimension.index_name));
+        prob_names.push_back(dimension.prob_name);
+        option_counts.push_back(
+            dimension.option_count + (dimension.has_rejected_index ? 1 : 0)
+        );
+        min_zero_counts.push_back(dimension.min_zero_count);
+    }
+    if (prob_names.size() > 0) {
+        _discrete_optimizer = DiscreteOptimizer(contexts, prob_names, min_zero_counts);
+        DiscreteHistogram hist(option_counts);
         for (auto [context, runtimes] : zip(contexts, _runtimes)) {
             runtimes.discrete_histogram =
                 build_runtime(hist.function(), context, false);
@@ -405,7 +418,6 @@ void ChannelEventGenerator::init_field_indices() {
         index_map.contains("dipole_scales") ? index_map.at("dipole_scales") : -1;
     _field_indices.masses = index_map.contains("masses") ? index_map.at("masses") : -1;
     _field_indices.random = index_map.at("random");
-    _field_indices.rest = _field_indices.random + 1;
 }
 
 EventFile& ChannelEventGenerator::event_file() {
@@ -686,9 +698,10 @@ void ChannelEventGenerator::start_job(
                     }
                 }
                 if (_discrete_optimizer) {
-                    TensorVec args{
-                        job.events.begin() + _field_indices.rest, job.events.end()
-                    };
+                    TensorVec args;
+                    for (int index : _discrete_indices) {
+                        args.push_back(job.events.at(index));
+                    }
                     args.push_back(job.events.at(_field_indices.weight));
                     auto hist = runtimes.discrete_histogram->run(args);
                     for (auto& item : hist) {
