@@ -3,21 +3,6 @@
 - 1.0.1 (XX/XX/XX):
    OM: The first launch of a scripted run (./bin/madgraph FILE) use precompiled wheel instead 
        of compiling from source
-   OM: launch of an 'output standalone_fortran DIR --fks [--limits]' directory: in the session
-       that generated the NLO process, 'launch -f DIR' ran a full aMC@NLO job (test_ME,
-       check_poles and a fixed-order run) on a --limits output instead of its FKS standalone
-       check; options written before the directory hid it from the choice of interface, and
-       the aMC@NLO launch did not know this output type. 'launch DIR' without -f failed with
-       KeyError: 'switch' when the run_card question of a --limits output was closed. Options
-       before the directory (but not the value of an option, as in '-n NAME') now choose the
-       interface as after it, for every output type; 'launch -f NLO' (a run mode) is still the
-       last aMC@NLO output, also if a directory has that name. After any launch the generated
-       process stays with its interface, for a later 'output' of it (e.g. 'launch' of an NLO
-       directory after an LO generation). Closing the question of the FKS check leaves the
-       alpha_s of the param_card as 'launch -f' does (not the one of the PDF).
-   OM: tab completion of output: after an NLO generation it proposes standalone_fortran with
-       its --fks and --limits, and -f/-noclean/-nojpeg (only directories before). In the other
-       interfaces the --options are still proposed after a first one, or after a 'DIR/ '.
        
 - 1.0.0 (16/12/26)
    MG7: First release of MG7
