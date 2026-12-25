@@ -1,6 +1,6 @@
-# Phase 3d: the MadLoop virtual numerator in MadMatrix (step 0, design, steps 1 to 3)
+# Phase 3d: the MadLoop virtual numerator in MadMatrix (step 0, design, steps 1 to 4)
 
-Dec 22–23, 2026 · branch `claude/nlo-phase3d-virtual-numerator-7120fd`, based on `c15f9b2768`
+Dec 22–24, 2026 · branch `claude/nlo-phase3d-virtual-numerator-7120fd`, based on `c15f9b2768`
 (`claude/nlo-flavour-madmatrix-reactivation-5757c9`). Plan section: "Phase 3d: virtual numerator in
 MadMatrix" of `dev/plans/nlo_flavour_grouping_madmatrix_reactivation.md`.
 
@@ -33,6 +33,31 @@ which the ALOHA writer rounds to double, written exactly (plan change 16). On ma
 numerator is 9 to 13 times faster than MadLoop's in double, and the dd one 11 to 18 times faster than
 MadLoop's quadruple precision, once built without CompleXDW's forced inlining (with it, GCC takes over an
 hour per kernel). Step 4 (the C++ driver) waits for Phase 3c.
+
+Status on 2026-12-24: step 4 is built and validated, but not committed ("Step 4: results"). The C++
+virtual covers MadLoop's call, its check phase and its rescue, the rescue as a second library built in
+double-double. It matches MadLoop with the five reduction libraries that it ports, CutTools, Ninja,
+COLLIER, NinjaRS and TIRust (D2 drops IREGI, Golem95 and Samurai), in double and in quadruple precision:
+- the same return codes, except on points whose accuracy is within a factor 10 of the threshold, and
+  at three points at scale (below);
+- the answers within criterion (b), except at one point at scale (below). In the forced rescues of
+  ungrouped virtuals they are equal to the bit, except at one point of six with CutTools on
+  g g > t t~ g (1.2e-15 of the sizes, not explained);
+- the filter files equal byte for byte.
+At scale on manneback (seven processes, up to 100 000 points per case, NinjaRS or TIRust first; "At
+scale, and the timing"):
+- every case passes (P4 once a race on the output's card in the harness was fixed), except at four
+  points: three miss (c), and one misses (b) by 1.4 %. At each, the two codes' NinjaRS estimates differ
+  by a factor 11 to 94. The three pass (c) if "an accuracy estimate" covers every estimate along each
+  code's path, the C++'s NinjaRS estimate before it moved on included; the fourth passes (b) if it reads
+  the larger of the two codes' estimates. **These readings wait for the user.**
+- With the helicities drawn among those that MadLoop's filter keeps, as in production, the C++ call is
+  1.33 to 2.88 times faster than MadLoop's with SIMD (4 lanes), and 1.33 to 2.44 times without. The
+  numerator is 3 to 11 % of the C++'s time; the rest is the reduction, which both codes call alike.
+- The two codes' NinjaRS accuracy estimates are exchangeable, and their compensated retries balance.
+- A build of the C++ gives the same results from one run to the next. A new generation of a grouped
+  output can change their last bits, because MadMatrix's ALOHA writer orders some coupling loads by a
+  set's iteration order (a fix of its own, proposed).
 
 ## Summary: findings and the decisions asked
 
@@ -1801,6 +1826,469 @@ two loop vertices fed by such a cut; without the rule the generator stops on it:
 - The harness now takes the mass of the decaying particle as the energy of a one-particle initial state;
   it gave MadLoop momenta that do not balance before.
 
+## Step 4: results (2026-12-23 to 24)
+
+The user's go-ahead of 2026-12-23 covered the C++ driver, `IMPROVE_PS` in double-double, the reduction
+shims, the dd rescue and the check phase, plan changes 12 to 16, and these validation criteria:
+
+- (a) the coefficients of each loop group within 1e-12 of the group's norm against MadLoop's double;
+  where MadLoop's double misses that, both against MadLoop's quadruple precision, with the C++ at least
+  as accurate as MadLoop's double;
+- (b) the finite part and the poles of each point within max(1e-9, the point's accuracy estimate) of
+  the sum of their sizes;
+- (c) the same return code; a different path is allowed only where an accuracy estimate is within a
+  factor 10 of the threshold;
+- the check phase writes MadLoop's filter files, byte for byte.
+
+Step 4 is not committed. The UMAMI keys and the bridge wait for the agreement of the author of PR #512.
+Until then the only caller is the harness, `tests/input_files/loop_virtual_harness.py`, which runs MadLoop
+and the C++ on the same points and compares them as above.
+
+### What is built
+
+All in `madgraph/iolibs/template_files/madmatrix/backend/common/`:
+
+| File | What it does |
+|---|---|
+| `LoopVirtual.h`, `LoopVirtual.cc` | `Virtual`: MadLoop's call for one event. It reads the card (MadLoopParamReader.f's keys, defaults and range messages), chooses the libraries as ML_INIT does, and runs the stability test of CTModeRun −1 (CTMode 1 and 2), the next library, COMPUTE_ACCURACY and the return code. It also has IMPROVE_PS_POINT_PRECISION in double-double (`improve`, `improveQuad`), the check phase (helicity and loop filters), and the rescue's part from CTMODE=4 (INDEX_QP_TOOLS, ##W03). Compiled apart from the kernel, with strict floating point (`-fno-fast-math -ffp-contract=off`). |
+| `LoopKernelPage.h` | The kernel's tables for `Virtual` (`describe`), and `KernelPage`: the kernel over the helicities of a page, with MadLoop's HEL_MULT per lane. It gives each lane's coefficients, counterterm sums and wavefunction momenta (`lane`, and `laneQuad` under dd). |
+| `LoopRescue.h` | The rescue library: the generated kernel built with `FPTYPE=dd` and a rescue `Virtual`, behind a C ABI (`madmatrix_loop_rescue_new`, `_run`, `_coefficients`, `_delete`), batched per page. |
+| `LoopCutTools.f90`, `LoopCollier.f90`, `LoopNinjaRS.f90`, `LoopTIRust.f90`, `LoopNinjaQuad.f90`, `LoopQuadKinematics.inc` | Fortran shims to the reduction libraries ("The reductions"). Ninja's double precision is called through its C entry points. |
+
+`madmatrix/loop_numerator.py` writes the tables that the driver reads besides the coefficients:
+
+- MadLoop's helicity configurations;
+- the flavour rows (MadLoop's `FLAVOR` − 1), and `BROKEN_SYM` per row (`broken_symmetry_factor`, a port
+  of the Fortran function, checked against it in `tests/unit_tests/loop/test_loop_numerator_tables.py`);
+- `IDEN`, the helicity averages, `CHOSEN_SO_CONFIGS` and the filter slots;
+- the masses and off-shell legs that `IMPROVE_PS` reads;
+- per loop group: its rank, its lines (pairing, mothers, masses in `M2L` order), its HEFT flag
+  (`loop_exporters.loop_group_has_HEFT_vertex`, now shared with the Fortran exporter), its squared
+  orders and rows, and the powers of q of each coefficient.
+
+### The reductions
+
+Each reduction ports MadLoop's interface routine for its library, with the same inputs and checks:
+
+| Library | Double precision | Quadruple precision (in the rescue) |
+|---|---|---|
+| CutTools (1) | `CTLOOP` (`CT_interface.inc`), through `LoopCutTools.f90` | the same, CTMode 4 and 5 |
+| Ninja (6) | `NINJA_LOOP` (`CT_interface.inc`), through Ninja's C entry points | `MP_NINJA_LOOP` in `LoopNinjaQuad.f90`, where Ninja is built with its quadruple precision |
+| COLLIER (7) | `TIRLOOP` with COLLIER's `TNten` (`LoopCollier.f90`), the poles of `ML_LOOP_POLE_FLAGS`, the global cache | none, as in MadLoop |
+| NinjaRS (8) | `NINJARS_LOOP` (`NINJARS_interface.inc`), plain or compensated, through `LoopNinjaRS.f90` | `MP_NINJARS_LOOP` in `LoopNinjaRS.f90` |
+| TIRust (9) | `TIRLOOP` with `TIRUSTLOOP` and `TIRUST_TENSOR_DIAGNOSTIC` (`TIRUST_interface.inc`): TIRLOOP's cache per library, TIRust's own cache (`TIRustGlobalCache`, `TIRustCacheMaxBytes`), the plans registered once per context | `MP_TIRUST_LOOP` in `LoopTIRust.f90` |
+
+The quadruple-precision routines run entirely in `real*16`, as MadLoop's do. They start from the rescue's
+wavefunction momenta (MadLoop builds `MP_PL` from `MP_W`; the rescue passes these as dd pairs,
+`Event::dd_momenta`), the dd coefficients and MadLoop's double `M2L`. CutTools alone reads the
+wavefunction momenta rounded to double, as MadLoop's `DPW_COPIED` gives them to it.
+
+NinjaRS's compensated retry is MadLoop's (`loop_matrix_standalone.inc`). A NinjaRS pass over the
+threshold, with finite evaluations, is redone once with `NINJARS_TENSOR_EVALUATE_COMPENSATED`. The
+counters are MadLoop's (count, pass, fail, hard skip, native and compensated accuracies).
+`Virtual::ninjarsRetry` gives them to the caller, as MadLoop's `NRS_RETRY_STATS` and `NRS_RETRY_ACC`
+COMMON blocks do. They are reset at the start of every call (`Virtual::callOnce`, `Virtual::evaluate`),
+as MadLoop's `SLOOPMATRIX_FLAVOR` resets them before `SLOOPMATRIX_RETRY_IMPL`. So a configuration that the
+helicity filter drops reports no retry, though its return code and accuracies are those of the call
+before. The reset was first in the evaluation itself, which such a call never reaches: there the C++
+reported the retry of the call before. The dumps of job 12458980 showed it (below). The return codes and
+answers do not depend on where the reset is.
+
+COLLIER's global cache follows MadLoop's PR 685. It is switched off for the rest of the call before
+NinjaRS's retry and whenever a library is found unstable, so that the cache sees one sequence of calls
+per event. The C++ keeps one cache per flavour row slot (D3). It does not use the cache in check-phase
+calls or in their bypass reruns, where MadLoop's cache would keep check-phase entries.
+
+Deliberate differences from MadLoop:
+
+- Where MadLoop stops on a loop that does not conserve momentum (CTLOOP and NINJA_LOOP: CT692, CT95;
+  MP_NINJA_LOOP: CT968; TIRLOOP), the C++ flags the event as unstable (D2). NinjaRS's and TIRust's own
+  checks flag it in MadLoop too.
+- The rescue refuses `UseQPIntegrandFor<its first library>` = .FALSE. when Ninja, NinjaRS or TIRust is
+  one of its libraries. These read `MP_PL` from `MP_W`, which MadLoop then does not compute: MadLoop
+  would read the wavefunctions of an earlier call.
+- W01 is not ported. It is a message only, from ISZERO on the reduction's flag, which MadLoop leaves
+  uninitialised for Ninja.
+- Refused when the run starts:
+  - the rotation tests (decided 2026-12-22);
+  - CTModeRun 0 and 4 to 6, and with the filters on, a CTModeInit other than 1 or 2;
+  - LoopPoleMode 1 to 3;
+  - TIRustComputeFinite .FALSE.;
+  - `UseQPIntegrandFor<library>` = .FALSE. with ImprovePSPoint −1.
+
+  IREGI, Golem95 and Samurai are dropped from `MLReductionLib` with a warning; the run stops only if no
+  library is left.
+
+### The rescue library
+
+The rescue is a second library built from the same generated C++ with `FPTYPE=dd` (D1) and loaded with
+`dlopen`. Every symbol is hidden except its four entry points (a version script on Linux,
+`-exported_symbol` on macOS). It links its own copies of the static libraries (CutTools, NinjaRS, and
+TIRust's Fortran module), so NinjaRS and TIRust have their own contexts there, and TIRust its own cache
+budget. It shares the executable's shared libraries (libninja.so, TIRust's Rust library). TIRust's
+context handle is a variable of its Fortran module (`mtirust.f90`), so each copy of the module creates
+its own context in the shared Rust library. The harness builds
+the rescue as plan change 12 asks (`-O2`, CompleXDW's default modes, no forced inlining).
+
+On macOS, C++ compiled by clang and linked by gfortran cannot catch an exception (plan change 17). The
+harness therefore links through gfortran's own `-###` command without `-no_compact_unwind`
+(`link_unwinding`).
+
+Criterion (a) for the rescue needs a reading of "at least as accurate as MadLoop's double". A rescued
+group whose error is over 1e-12·2⁻⁵³ of its norm passes if that error, in units of 2⁻¹⁰⁴, is within
+DD_OVER_IEEE = 4.9 times MadLoop's double error in units of 2⁻⁵². The 4.9 is the largest per-operation
+ratio between double-double's proven error bounds (CompleXDW's default modes: addition 2u², product 5u²,
+quotient 9.8u²) and IEEE double's; a ratio of 1 cannot be asked of double-double. Read literally, the
+criterion holds by a factor of about 1e15 (3.7e-28 against 8e-13 in g g > t t~ g). **This reading waits
+for the user's confirmation.** Where MadLoop's grouped rescue adds flavour couplings in double (plan
+change 13), the rescued coefficients are checked with the double-precision bounds.
+
+### The check phase
+
+MadLoop's helicity and loop filters are in `Virtual`, so MadLoop's default card runs:
+
+- NTRY, CheckCycle and MaxAttempts;
+- HelicityFilterLevel 1 and 2, UseLoopFilter, and DoubleCheckHelicityFilter (W15 and the file deletion);
+- LoopInitStartOver and HelInitStartOver, the ZERO path and the bypass rerun (T + 2);
+- the E01 to E03 stops, the dummy filter of a 2 > 1 process, and WriteOutFilters with STATUS='NEW'.
+
+The filter files have MadLoop's path and format, `<MLPATH><PROC_PREFIX>HelFilter[_<row>].dat`, with a slot
+per flavour row when FILTER_FLAV_IDX = −1, so MadFKS's BinothLHA reads them as before.
+
+The API has three calls:
+
+- `Virtual::plan(row, hel, mult)` gives a page's helicity multipliers once a row's filters are set up;
+- `evaluate` and `remember` then take a whole page;
+- `Virtual::call(event, kernel, rescue)` covers the rest: check-phase calls, ZERO calls, and CTModeRun
+  ≠ −1. It runs the kernel as often as MadLoop's call needs.
+
+The rescue gets the call's multipliers and loop filter.
+
+### The rows of a page (plan change 15)
+
+`KernelPage::run` takes each lane's flavour row only. It stops on a row the process lacks, before the
+kernel reads past its row masks, and takes each leg's flavour from `Kernel::flavours`, as MadLoop's
+`GET_VIRTUAL_FLAVOR` does, so no flavour index can disagree with its row.
+
+### Validation on the laptop
+
+Each case runs MadLoop and the C++ on the same points. MadLoop and the C++ compute their own filters from
+no filter files, unless the case says otherwise. Every case below passed.
+
+Double precision (CTModeRun −1, no filters unless said):
+
+| Cases | Library | Points | Worst answer difference, of max(1e-9, acc) | Return codes |
+|---|---|---|---|---|
+| u u~ > t t~, d d~ > e⁺e⁻g, u u~ > e⁺e⁻ (QCD+QED), complex mass, HEFT g g > x0 g, t t~ j, grouped e⁺e⁻jj, SIMD e⁺e⁻jj | Ninja | 12–60 each | 0.24 (SIMD e⁺e⁻jj; 1.1e-7 of the sizes) | all equal |
+| u u~ > t t~, d d~ > e⁺e⁻g, QCD+QED, HEFT, t t~ j | COLLIER | 8–50 | 1.9e-4 | all equal |
+| COLLIER's global cache on in the C++ | COLLIER | 60–300 | 0.18 (e⁺e⁻jj; 4e-10 of the sizes) | equal, or different near the threshold |
+| Ninja then COLLIER, thresholds 2e-14 to 1e-13 | Ninja, COLLIER | 50–60 | 7.8e-3 | 3 to 5 differ, all near the threshold |
+| u u~ > t t~, d d~ > e⁺e⁻g, QCD+QED, complex mass, e⁺e⁻jj, HEFT, t t~ j | CutTools | 8–60 | 0.33 (HEFT; 2e-9 of the sizes) | all equal |
+| ImprovePSPoint 0, 1, 2 with momenta rounded to float or tilted | Ninja | 8–60 | 0.54 (e⁺e⁻jj, float) | equal; the improved momenta are MadLoop's to the bit |
+| PR 685 (COLLIER's cache off at NinjaRS's retry and after an unstable library): 7 cases, u u~ > t t~, d d~ > e⁺e⁻g, QCD+QED | Ninja, COLLIER | 50–60 | 3.8e-3 | 0 to 5 differ, all near the threshold |
+
+The rescue, with CutTools in quadruple precision and MLStabThres 1e-16, so that every point is rescued:
+
+| Process | Coefficients: worst group norm (bound 1.1e-28) | Return codes | ms per point, MadLoop / C++ |
+|---|---|---|---|
+| u u~ > t t~ | 2.8e-31 (momenta 7.9e-33; 80 counterterm sums equal) | equal, answers equal to the bit | 17.9 / 8.8 |
+| d d~ > e⁺e⁻g | 6.1e-30 | equal, answers equal | 64.7 / 35.4 |
+| u u~ > e⁺e⁻ (QCD+QED) | 3.6e-30 | equal (one point unstable in both), answers equal | 57.8 / 24.6 |
+| complex mass | 5.6e-31 | equal, answers equal | 16.6 / 8.7 |
+| g g > t t~ g, 3 points | 3.7e-28: 30 of 26112 groups over the bound, worst ratio 2.13 ≤ 4.9 | equal, answers equal | 2770 / 1060 |
+| grouped e⁺e⁻jj, HEFT, d d~ > e⁺e⁻g with 6\|7\|1, four u u~ > t t~ variants (ImprovePSPoint and SIMD among them) | passed | passed | |
+
+The check phase, with MadLoop's default HelicityFilterLevel 2 unless said: 18 cases, the filter files
+equal byte for byte in all of them, and the return codes equal (216 and 236 with Ninja, 329 when rescued):
+
+| Cases | Process | Settings | Worst answer difference | Files compared |
+|---|---|---|---|---|
+| 6 cases | u u~ > t t~ | Ninja; HelicityFilterLevel 2 and 1; helicity sums, then random helicities; MadLoop's files kept; DoubleCheckHelicityFilter off; StartOver; CTModeRun 1 | 1.3e-3 | helicity (and loop) filter |
+| 1 | u u~ > t t~ | CutTools, loop filter | 2.2e-3 | 2 |
+| 1 | d d~ > e⁺e⁻g | Ninja, loop filter | 4.4e-5 | 2 |
+| 3 | u u~ > e⁺e⁻ (QCD+QED, 2 squared orders) | Ninja, COLLIER, COLLIER with the C++'s cache; loop filter | 1.4e-4 | 2 |
+| 2 | grouped p p > e⁺e⁻j, per-row filters (8 rows) | Ninja (and loop filter) | 8.8e-4 | 16 and 8 |
+| 3 | the three ungrouped above | CutTools, MLStabThres 1e-16, loop filter | 0 (to the bit) | 2 |
+| 3 | regressions with the filters off: u u~ > t t~ twice, grouped p p > e⁺e⁻j | Ninja, CutTools with the rescue | 2.5e-3 | none |
+
+### Validation on manneback: NinjaRS, TIRust and Ninja's quadruple precision
+
+NinjaRS and TIRust are installed in the cluster's tree (`install ninjars`, `install tirust`); the laptop's
+Ninja has no quadruple precision. The outputs were written by this branch's tree, and the C++ libraries
+in each case are the ones that MadLoop's link line names. Which of them have a quadruple precision comes
+from MadLoop's own `LOOPLIBS_QPAVAILABLE`.
+
+"Forced" means MLStabThres 1e-16, mixed helicities (the sum while the filters are set up, then random),
+HelicityFilterLevel 2 and the loop filter: the C++ rescues every point that MadLoop finishes in
+quadruple precision (T = 2 or 4). Answers are the worst difference in units of max(1e-9, acc);
+"rescued" gives the points that the C++ rescued (through a page or through `Virtual::call`), of which
+the harness checks at most 20, and the worst coefficient group norm against MadLoop's quadruple precision (bound 1.1e-28). Every case passed.
+
+| Process | Libraries, threshold | Points | Answers | Return codes, MadLoop = C++ unless said | Rescued |
+|---|---|---|---|---|---|
+| u u~ > t t~ | 8 forced | 30 | 0 | 312×13 322×13 342×4 | 17, 1.8e-31 |
+| | 9 forced | 30 | 0 | 313×13 323×13 343×4 | 17, 1.8e-31 |
+| | 6 forced | 30 | 0 | 318×13 328×13 348×4 | 17, 1.8e-31 |
+| | 8, 1e-13, sum | 60 | 3.4e-6 | MadLoop 212×53 322×7, C++ 212×54 322×6: 3 differ, all near the threshold | 6, 1.1e-31 |
+| | 9, 1e-13, sum | 60 | 5.3e-6 | 213×55 323×5 | 5, 5.9e-32 |
+| | 8\|9\|6\|7\|1, 1e-13, mixed, C++ cache | 60 | 3.0e-6 | MadLoop 212×57 322×3, C++ 212×55 213×1 322×4: 2 differ, near | 4, 1.4e-31 |
+| d d~ > e⁺e⁻g | 8 forced | 20 | 0 | 312×14 322×2 342×4 | 6, 8.7e-32 |
+| | 9 forced | 20 | 0 | 313×14 323×2 343×4 | 6, 8.7e-32 |
+| | 6 forced | 20 | 0 | 318×7 328×1 348×3 410×7 420×1 440×1 | 6, 8.7e-32 |
+| | 9\|8\|6\|7\|1, 2e-14, sum, C++ cache | 50 | 1.5e-6 | 213×23 323×27 | 27, 3.1e-31 |
+| u u~ > e⁺e⁻ (QCD+QED) | 8 forced | 20 | 0 | 312×11 322×5 342×4 | 9, 1.7e-30 |
+| | 9 forced | 20 | 0 | 313×11 323×5 343×4 | 9, 1.7e-30 |
+| | 6 forced | 20 | 0 | 318×7 328×2 348×2 410×4 420×3 440×2 | 9, 1.7e-30 |
+| | 9\|8\|6\|7\|1, 1e-13, mixed, C++ cache | 40 | 1.7e-5 | 213×34 323×6 | 6, 1.7e-30 |
+| grouped p p > e⁺e⁻j, q q~ > e⁺e⁻g class (8 rows) | 8, 1e-3, mixed, loop filter | 96 | 6.4e-4 | 212×64 232×32; 16 filter files equal | none |
+| | 9, the same | 96 | 8.8e-4 | 213×64 233×32; 16 filter files equal | none |
+| | 9\|8\|6, 1e-16 | 24 | 2.1e-7 | 343×24 | 24 (20 checked), 1.9e-15 (double bound, plan change 13) |
+| g g > t t~ g | 8, 1e-16, random helicities, no filters | 8 | 0 | 322×8 | 8, 3.9e-30 |
+| | 9, the same | 8 | 0 | 323×8 | 8, 3.9e-30 |
+| | 6, the same | 8 | 0 | 328×6 420×2 | 8, 3.9e-30 |
+| | 8\|9\|6\|7\|1, 1e-13, random, no filters, C++ cache | 40 | 5.3e-6 | MadLoop 212×6 217×1 322×33, C++ 212×6 213×1 217×1 322×32: 2 differ, both near | 32 (20 checked), 5.4e-30 |
+| grouped e⁺e⁻jj, g g > e⁺e⁻ q q~ class (P4) | 8, 1e-16, the sum (the 12 points fall in the filters' set-up), HelicityFilterLevel 2, no loop filter | 12 | 1.2e-7 | 322×12 | 12, 6.5e-16 (double bound) |
+| | 9, the same | 12 | 1.2e-7 | 323×12 | 12, 6.5e-16 (double bound) |
+| | 6, the same | 12 | 2.4e-7 | MadLoop 328×2 420×10, C++ 328×1 420×11: 3 differ, all near (quadruple-precision accuracies of 0 to 7.8e-16 against the threshold 1e-16) | 12, 6.5e-16 (double bound) |
+| grouped e⁺e⁻jj, q q~ > e⁺e⁻ q q~ class (P2) | 8\|9\|6\|7\|1, 1e-13, mixed, HelicityFilterLevel 2, C++ cache | 40 | 3.7e-5 | MadLoop 212×11 213×1 216×3 217×3 322×22, C++ 212×13 213×2 216×2 217×2 322×21: 7 differ, all near | 21 (20 checked), 2.7e-15 (double bound) |
+
+- In every forced case of an ungrouped virtual the C++ answers are MadLoop's to the bit. That includes
+  the points that stay unstable in both codes (H = 4, with Ninja), and holds for all three libraries.
+  In the grouped virtual the rescue differs by MadLoop's rounding of the flavour couplings (plan change 13).
+- NinjaRS and TIRust reduce the same points to the same return codes as MadLoop in double precision. The
+  differences are near the threshold, as with Ninja and COLLIER.
+
+### At scale, and the timing
+
+Seven processes ran at scale on manneback, each job alone on a CascadeLake node, from the outputs that this
+branch wrote:
+- u u~ > t t~, d d~ > e⁺e⁻g and u u~ > e⁺e⁻ (QCD+QED, 2 squared orders);
+- g g > t t~ g;
+- grouped e⁺e⁻j, the q q~ > e⁺e⁻g class with 8 flavour rows ("rows");
+- the two classes of grouped e⁺e⁻jj (P2, P4).
+
+Every case starts from MadLoop's default card with no filter files, and sets these:
+- ImprovePSPoint 2 and HelicityFilterLevel 2;
+- NinjaRS first (`MLReductionLib` 8|6|7|1), or TIRust first (9|8|6|7|1);
+- COLLIER's global cache on in the C++ only.
+
+The helicities are "paged": MadLoop's sums while it sets its filters up, then one configuration per page
+of the C++, drawn among all of them. The SIMD backend has 4 lanes there. At a configuration that the
+helicity filter drops, both codes return at once (MadLoop's `GOTO 9999`). The answer is zero, the return
+code's T digit is 1, and its H and U digits and the accuracies are those of the call before. Such a point
+repeats the point before, and a point whose codes differ counts again at each repeat that follows it. The
+filter drops 8 of the 16 configurations of u u~ > t t~, 12 of the 16 of QCD+QED, and 24 of the 32 of
+d d~ > e⁺e⁻g and of rows. It keeps all those of g g > t t~ g, and P2 and P4 have no filter.
+
+**The stress cases** (MLStabThres 1e-12; job 12458469, the cases in parallel, so without timing). "Near"
+counts the points whose codes differ where an accuracy is within a factor 10 of the threshold. "Rescued"
+counts the points that the C++'s rescue made stable (H = 3), every one it rescued. The rescue's
+coefficients are also checked against MadLoop's quadruple precision on up to 20 points, every helicity: the
+worst group norm is 2.1e-29 (g g > t t~ g; bound 1.1e-28), and 1.7e-15 in the grouped virtuals (double
+bound, plan change 13).
+
+| Process | Libraries | Points (evaluated) | Codes that differ (near), all points; evaluated | Rescued | Worst answer, of max(1e-9, acc) | Result |
+|---|---|---|---|---|---|---|
+| u u~ > t t~ | 8\|6\|7\|1 | 4000 (1968) | 45 (45); 29 (29) | 50 | 3.4e-4 | passed |
+| | 9\|8\|6\|7\|1 | 2000 (972) | 9 (9); 9 (9) | 22 | 3.4e-4 | passed |
+| d d~ > e⁺e⁻g | 8\|6\|7\|1 | 2000 (557) | 212 (212); 16 (16) | 29 | 4.7e-4 | passed |
+| QCD+QED | 8\|6\|7\|1 | 2000 (464) | 48 (47); 12 (11) | 26 | 3.4e-4 | (c) missed at point 1765 |
+| rows | 8\|6\|7\|1 | 2000 (508) | 30 (30); 10 (10) | 8 | 9.5e-4 | passed |
+| g g > t t~ g | 8\|6\|7\|1 | 400 (400) | 27 (26) | 147 | 3.0e-4 | (c) missed at point 152 |
+| | 9\|8\|6\|7\|1 | 200 (200) | 11 (10) | 73 | 2.2e-4 | (c) missed at point 152 |
+| grouped e⁺e⁻jj, P2 | 8\|6\|7\|1 | 600 (600) | 11 (11) | 38 | 1.0e-3 | passed |
+| grouped e⁺e⁻jj, P4 | 8\|6\|7\|1 | 600 (600) | 72 (16) | 63 | 2.3e-3 | the harness's card race (below); alone: 10 (10), passed |
+
+The evaluated points and their counts come from job 12458980, which ran the cases of the first five rows
+again with the harness's `--dump`: a line per point with both codes' return codes, largest accuracies and
+NinjaRS retries. Its counts over all points are those above, except in rows, where its build differs in
+the last bits ("Reproducibility" below): 29 points differ there, 9 at evaluated points. In the table, rows
+has job 12458469's count over all points, and job 12459179's at evaluated points: that job reproduces
+job 12458469's rows.
+
+The P4 case shared its output's card (`Cards/MadLoopParams.dat`, which every P directory's
+`MadLoop5_resources` links) with the P2 case running at the same time. P2's case put the default card
+back while P4's rescue library was starting. P4's rescue then read the output's default card, which
+puts COLLIER first (7|6|1), so its first library in quadruple precision was Ninja: C++ code 328 where
+MadLoop has 322. The harness now holds a lock on the card for a whole case. Run alone (job 12458853), P4
+passes: the codes differ at 10 points, all near the threshold.
+
+The three points that miss (c) are the same kind of point. At threshold 1.0, where both codes keep their
+first library in double precision (job 12458853; the estimates are the largest over the squared
+orders, as job 12458980's dumps of the same points give them), the two codes' accuracy estimates are:
+
+| Point | First library | MadLoop | C++ | Answers: largest relative difference |
+|---|---|---|---|---|
+| g g > t t~ g, 152 (helicity 32) | NinjaRS | 8.3e-14 | 4.5e-12 | 4.3e-14 |
+| | TIRust, then NinjaRS | 3.98e-12, then 8.3e-14 | 3.94e-12, then 4.5e-12 | |
+| QCD+QED, 1765 (helicity 1) | NinjaRS | 3.5e-14 | 3.3e-12 | 3.4e-15 |
+
+Each code estimates the accuracy as the spread of its own two evaluations (CTMode 1 and 2), and the two
+codes' coefficients differ in the last bits. Over the run (job 12458980's dumps at threshold 1.0), the
+C++'s NinjaRS estimate ranges from 0.0036 to 54 times MadLoop's in g g > t t~ g, and from 0.014 to 94
+times in QCD+QED: 152 and 1765 are the top ends of those ranges. There the C++'s NinjaRS estimate crossed
+1e-12 and MadLoop's did not, so the C++ took the next library, or the rescue. With TIRust first, both
+codes' TIRust estimates cross 1e-12 at 152, and the two codes part at NinjaRS, the next library. The answers (the finite part and the poles) agree within the smaller of the two
+estimates. Criterion (c) passes if
+"an accuracy estimate" covers every estimate along the path (4.5e-12 and 3.3e-12 are within a factor 10
+of the threshold), and misses if it means each code's final accuracy only, which is what the harness
+tests. **This reading waits for the user.**
+
+Point 234 of the timing case of g g > t t~ g (job 12458469, 2000 points at 1e-3; helicity 24, code 212
+in both) misses (b) by 1.4 %. It is a suppressed configuration: the sum of the sizes of its answers is 2.9e-8, against about
+1e-3 for the helicity sums. The codes differ by 2.51e-9 of the sizes, which is 1.014 times MadLoop's
+estimate (2.48e-9) and 0.093 times the C++'s (2.69e-8). At threshold 1.0 the numbers are the same. With
+(b)'s "the point's accuracy estimate" read as the larger of the two codes' estimates, it passes by a
+factor 10. The harness now prints both readings. The helicity and the estimates are read in job
+12458980's dump, the sizes in job 12458853. Every other case of job 12458469 passes (b) with MadLoop's
+estimate alone; point 234 misses again, by the same 1.4 %, in every g g > t t~ g case that reaches it
+(jobs 12458853 and 12458980).
+
+**The production timing** (job 12458980, alone on a CascadeLake node). The cases use MLStabThres 1e-3,
+NinjaRS first, and the harness's `--hel filtered`: after the set-up, each page's configuration is drawn
+uniformly among those that MadLoop's helicity filter keeps on their own. MadFKS also draws only among
+those, but weights them by their Born.
+
+The times are µs per point after the set-up, which is the first five calls of each flavour row, where
+MadLoop sums the helicities while it sets its filters up. Each time is the median of three interleaved
+repeats, which agree within 1.6 % (one run for TIRust first on g g > t t~ g and P2); the ratios and the
+C++'s split are those of the medians. Every case passes, except the (b) miss at point 234 above, which comes back
+in the SIMD g g > t t~ g cases.
+
+| Process | Points, SIMD / scalar | SIMD (4 lanes): MadLoop / C++ | Ratio | Scalar: MadLoop / C++ | Ratio | C++ (SIMD): kernel / reductions and checks |
+|---|---|---|---|---|---|---|
+| u u~ > t t~ | 100000 / 100000 | 160 / 86.5 | 1.85 | 159 / 99.7 | 1.60 | 3.8 / 80 |
+| d d~ > e⁺e⁻g | 40000 / 40000 | 376 / 159 | 2.36 | 380 / 216 | 1.76 | 16.7 / 139 |
+| QCD+QED | 40000 / 40000 | 1 075 / 374 | 2.88 | 1 055 / 431 | 2.44 | 17.5 / 353 |
+| rows | 40000 / 40000 | 405 / 161 | 2.52 | 406 / 217 | 1.87 | 17.1 / 140 |
+| g g > t t~ g | 1000 / 500 | 13 300 / 8 990 | 1.48 | 13 140 / 9 890 | 1.33 | 362 / 8 600 |
+| grouped e⁺e⁻jj, P2 | 1500 / 1000 | 2 013 / 880 | 2.29 | 2 014 / 1 067 | 1.89 | |
+| grouped e⁺e⁻jj, P4 | 1500 / 1000 | 6 007 / 3 227 | 1.86 | 5 920 / 4 173 | 1.42 | |
+| TIRust first: u u~ > t t~ | 100000 | 224 / 122.4 | 1.83 | | | 4.0 / 115 |
+| TIRust first: g g > t t~ g | 1000 | 23 200 / 17 490 | 1.33 | | | |
+| TIRust first: P2 | 1500 | 2 929 / 1 615 | 1.81 | | | |
+
+- The last column is the C++'s own split over the pages that the filters plan. The kernel, which is the
+  numerator, now takes 3 to 11 % of the C++'s time where the split is shown. The rest is the reduction and
+  its two CTModes, which both codes call the same way. So a faster numerator gains little more: the
+  ratio is bounded by the reduction (Amdahl).
+- The grouped e⁺e⁻jj classes have no helicity filter in this output: MadLoop writes none, and neither
+  does the C++. So every configuration is drawn, the zero ones too, and both codes evaluate them in
+  full. Their split includes the set-up's helicity sums, so it is left out.
+- The SIMD kernel is 3.7 (g g > t t~ g) to 4.4 (u u~ > t t~) times faster than the scalar one, with 4
+  lanes (d d~ > e⁺e⁻g: 16.7 against 70.3 µs).
+
+The earlier timing (job 12458469) drew helicities over every configuration ("paged"). Half of its points
+in u u~ > t t~, and three quarters in d d~ > e⁺e⁻g, QCD+QED and rows, were configurations that the filter
+drops, which both codes skip at once. In those four processes its times per point are therefore lower
+than in production; in g g > t t~ g and the e⁺e⁻jj classes, which drop nothing, they are higher, because
+they include the set-up. Its ratios are not production's (1.23 to 5.41 with SIMD).
+
+Its totals also included the set-up, where the fourth call of each row writes the filter files. Job
+12458980 prints the slowest calls. In d d~ > e⁺e⁻g, QCD+QED and rows the slowest C++ events are that call
+(points 24 to 29 in rows, whose fourth calls are points 24 to 31; point 3 of a single row), and it took
+between 9 ms and 1.5 s from one identical repeat to the next (3 to 22 ms in u u~ > t t~). MadLoop's own
+write there is sometimes slow too: up to 947 ms (QCD+QED) and 451 ms (rows), against 15 to 20 ms
+usually. This points at file creation on the cluster's shared scratch. (In g g > t t~ g every set-up call
+takes about 230 ms in the C++.) The same cost, and not the SIMD backend, made d d~ > e⁺e⁻g look slower
+with SIMD than scalar in job 12458469 (94.1 against 63.8 µs per point): in job 12458853 two identical
+SIMD runs spent 31 ms and 1.1 s in these calls, and without them SIMD is 1.24 times faster than scalar
+in those paged cases (1.36 times in production).
+
+**Forced quadruple precision** (job 12458469, scalar, MLStabThres 1e-16, random helicities, one library
+per case; ms per point over every point, rescued or not, MadLoop / C++):
+
+| Process | Points (rescued) | NinjaRS | TIRust | Ninja | CutTools |
+|---|---|---|---|---|---|
+| u u~ > t t~ | 40 (26) | 88.3 / 88.4 | 13.6 / 12.0 | 5.25 / 3.34 | 14.0 / 12.8 |
+| d d~ > e⁺e⁻g | 20 (6) | 151 / 144 | 15.4 / 13.0 | 7.69 / 4.79 | 20.1 / 18.7 |
+| g g > t t~ g | 6 (6) | 8 490 / 8 770 | 3 120 / 3 020 | 803 / 684 | 2 080 / 2 020 |
+
+Every answer is MadLoop's to the bit, except CutTools on g g > t t~ g at one point of six. There the
+finite part differs by 1.2e-15 of the sum of sizes, with the coefficients within 8.1e-31 of MadLoop's
+and the momenta equal. These are equal too: the masses, LSCALE, the counterterms' order and rounding,
+CTSINIT's arguments, and the wavefunction momenta CutTools reads. This is not explained. One structural
+difference remains: the rescue's CutTools is its own copy and sees only quadruple-precision calls.
+
+In quadruple precision the time is the library's own: NinjaRS's is the slowest, in both codes, and the
+C++ is 3 % slower than MadLoop there on g g > t t~ g. The C++ gains most where MadLoop's
+quadruple-precision numerator is a large share of the call: 1.6 times with Ninja in u u~ > t t~ and
+d d~ > e⁺e⁻g.
+
+**NinjaRS in both codes** (the dumps of job 12458980, without the repeats). Each code estimates
+NinjaRS's accuracy from its own two evaluations, so the two estimates differ from point to point. Over
+the evaluated points they are exchangeable:
+
+- At threshold 1, where both codes keep NinjaRS in double precision, the median of log10(C++/MadLoop)
+  is between −0.003 and +0.014 in each of seven processes (u u~ > t t~, d d~ > e⁺e⁻g, QCD+QED, rows,
+  g g > t t~ g, P2, P4; 168 to 1963 points each). The C++'s estimate is the lower one at about half the
+  points (sign test p from 0.58 to 1). The two are a factor 10 apart at 0 to 2.6 % of the points, as
+  often in each direction (40 and 39 points in all).
+- Near the stress threshold the crossings balance: the native estimate is at or over 1e-12 in MadLoop
+  alone at 47 points, and in the C++ alone at 47 (exact two-sided test p = 1). At 1e-11 the counts are
+  17 and 18, at 1e-13 107 and 126 (p = 0.24).
+- At 1e-12 the retries balance too. MadLoop and the C++ retried 80 and 82 times in u u~ > t t~ (29 and
+  29 with TIRust first), 47 and 48 in d d~ > e⁺e⁻g, 37 and 39 in QCD+QED, 42 and 38 in rows, 69 and 66
+  in P2, 109 and 107 in P4, and 80 and 79 in g g > t t~ g (74 and 73 with TIRust first; 160 points
+  each). The retry passed 19 times in each code. Of the 119 evaluated points whose codes differ, MadLoop
+  alone ended with NinjaRS in double precision at 39, the C++ alone at 47, and neither at 33.
+
+Counted over all points, the C++ seemed to keep NinjaRS in double precision far more often than MadLoop
+in d d~ > e⁺e⁻g (1834 points against 1739). That came from the repeats, which count a differing point
+again at every dropped configuration after it: point 667, where only MadLoop's estimate crossed the
+threshold, came back at the 52 points after it (668 to 719, drawn at 9
+dropped configurations). In the dumps, the C++'s retry counters at the repeats
+were also those of the call before (above), which made the repeats look like retries of the C++.
+
+**Reproducibility** (job 12459179, CascadeLake, after the retry-state reset moved). The 1e-12 dump cases
+of u u~ > t t~, d d~ > e⁺e⁻g and rows ran twice in a row in one job, from fresh builds:
+
+- The two runs of each case are equal byte for byte: a build of the C++ gives the same answers, codes
+  and accuracies from one run to the next.
+- With the reset at the start of every call, the C++'s retry counters at the repeats are zero, as
+  MadLoop's are. In job 12458980 they were the call before's at 24, 164 and 108 repeats. Every return
+  code and accuracy of u u~ > t t~ and d d~ > e⁺e⁻g, and every retry at an evaluated point, is job
+  12458980's.
+- Rows gives job 12458469's codes again (30 points differ, 10 at evaluated points), not job 12458980's
+  (29 and 9). The C++'s accuracy differs from job 12458980's at 401 of the 2000 points, by 17 % at the
+  median, and its code at one point: 1113, 212 there and 216 here, with accuracies of 6.3e-13 and
+  5.2e-13 against the threshold 1e-12. MadLoop's codes and accuracies are the same at every point.
+
+The cause is the code generation, not the C++ driver. Rows' generated `LoopTreeHelAmps_loop_sm.h`
+differs between the two jobs' builds only in the order of three independent coupling loads, in two
+routines (COUP3, COUP2, COUP1 against COUP3, COUP1, COUP2). The kernel, compiled with `-O3 -ffast-math`,
+then rounds differently. MadMatrix's ALOHA writer writes these loads (`madmatrix/model_handling.py`, in
+the routines of flavoured vertices with several couplings) in the iteration order of ALOHA's
+`Declaration_list`, a set. Python's string hashing changes that order from one process to the next. So
+two generations of a grouped output can differ in the last bits of their results, at LO too. The
+ungrouped processes do not use these routines and are reproducible. The fix is to write the declarations
+sorted by name (`Declaration_list.tolist()`). It changes no IOTest golden: in none does this loop write
+more than one coupling. It does change the code of grouped MadMatrix outputs, LO included, so it is
+proposed as a change of its own.
+
+### Left in step 4
+
+- The UMAMI keys and the bridge, once PR #512's author agrees; then the virtual's own library (plan
+  change 17), `madmatrix.mk`'s dd flags (plan change 12) and the reduction libraries in mg7's build.
+- The user's confirmation of DD_OVER_IEEE = 4.9 (criterion (a) for the rescue).
+- The user's reading of "the point's accuracy estimate" in (b) and "an accuracy estimate" in (c): the
+  three (c) points pass if (c) covers every estimate along each code's path, and point 234 passes if (b)
+  reads the larger of the two codes' estimates ("At scale, and the timing").
+- The CutTools difference at one forced point of g g > t t~ g (1.2e-15 of the sizes, not explained).
+- Merging the integration branch's tip (7e6b4653f7 or later) before the commit. On 2026-12-24 a trial
+  merge of the three files that both sides change (`loop_exporters.py`, `model_handling.py`,
+  `test_madmatrix_writer.py`) had no conflict.
+- The bridge must give the kernel its couplings from MadMatrix's `Parameters`. Since a74be42ce3 that
+  class keeps only the constant parameters that its couplings, masses, widths and custom propagators
+  need, so the loop, R2 and UV counterterm couplings must be in its coupling lists, or the parameters
+  they read are dropped. The harness takes every coupling from MadLoop, so it does not see this.
+- The bridge must fill `Event::parameters` with the run's widths: the C++ virtual reads every mass and
+  width there, so it zeroes none itself. They must follow the run's rule (eefebf0156): the widths of the
+  external particles, but only of the coloured ones without the mixed expansion. The harness takes them
+  from MadLoop's own COMMON.
+- The commit, when the user asks.
+- The GPU build is step 5.
+
 ## Changes to the plan's Phase 3d
 
 The plan's Phase 3d was written on 2026-12-19, before the goal of 2026-12-22. It keeps generated Fortran
@@ -1910,6 +2398,8 @@ rescued), design point 6 and the "Order" line:
     step 3"). Whether the Born's dd builds should keep the forced inlining was not measured here; the
     virtual's dd library at least needs its own flags. Splitting the generated
     header by loop group would still shorten every build, and belongs with the GPU build (step 5).
+    Done in step 4 for the rescue library that the harness builds (`build_rescue`); `madmatrix.mk`
+    changes when mg7 builds the virtual.
 13. **MadLoop's grouped rescue rounds couplings to double (Validation, Phase 3e).** In grouped virtuals,
     MadLoop's quadruple-precision path reads the flavour couplings at their double values, and its
     `MP_*M_*` vertices add combined couplings in double ("Step 3: results"). This is harmless for
@@ -1918,11 +2408,14 @@ rescued), design point 6 and the "Order" line:
     use the bound of the double path for grouped virtuals, or a fixed Fortran. Fixing the Fortran
     (flavour tables of `MP__` couplings for `MP_GET_FLV_COUPLING_VALUE`, and `COMPLEX*32` couplings in
     the `MP_*M_*` routines) is optional. It belongs on the grouping branch, with item 8, if it is done
-    at all. Phase 3e removes those files from mg7 outputs anyway.
+    at all. Phase 3e removes those files from mg7 outputs anyway. Done in step 4: the harness checks a
+    grouped rescue with the double-precision bounds.
 14. **HELAS under dd (with the dd library, step 4).** `vxxxxx` computes `fpsqrt( 0.5 )` in double under
     dd (`aloha/template_files/madmatrix/helas.h:536`, `helas_fd.h:515`). The fix,
     `fpsqrt( fptype_amp( 0.5 ) )`, changes no double result. It does change one IOTest golden
-    (`FDgauge_madmatrix`), so it needs the user's OK.
+    (`FDgauge_madmatrix`), so it needs the user's OK. Done in step 4 (`helas.h`, `helas_fd.h`), with the
+    user's OK of 2026-12-23. The golden `IOTestFDGauge/FDgauge_madmatrix/%FD_madmatrix%src%HelAmps_sm.h`
+    now differs from the output by that line; it is not regenerated here.
 15. **Range checks in the C++ driver (step 4).** The kernel takes the flavour row of each lane
     (`rows[l]`) and the flavour of each leg in each lane (`flavors[l * nexternal + i]`) as given:
     - a row out of range reads outside the row masks (`loop::rows_keep`), which is undefined behaviour;
@@ -1934,7 +2427,7 @@ rescued), design point 6 and the "Order" line:
     value: each row in [0, `nrows`), and each leg's flavour the one its row gives (-1 or in
     [0, `nmaxflavor`)). Taking the legs' flavours from the virtual's flavour table by row, as MadLoop's
     `GET_VIRTUAL_FLAVOR` does, leaves only the rows to check. The harness takes both from MadLoop, so they
-    were always in range there.
+    were always in range there. Done in step 4 that way ("The rows of a page").
 16. **Rational constants under dd (with the dd library, step 4).** The MadMatrix ALOHA writer writes the
     rational constants of a Lorentz structure as quotients of double literals, such as `93./17.`
     (`madmatrix/model_handling.py:219`, used for the tree and loop routines alike). The compiler folds
@@ -1950,3 +2443,15 @@ rescued), design point 6 and the "Order" line:
     - The same function writes any other constant, irrational or with a denominator above 100, with nine
       decimals (`'%.9f'`, line 214), in double too. The Fortran writer keeps every digit. None of these
       virtuals has such a constant.
+
+    Done in step 4 (`madmatrix/model_handling.py`, tests in `test_madmatrix_writer.py`): such a constant is
+    written as two words, through `loop::constant( hi, lo )`, now in each backend's
+    `MadMatrixFptypes.h`; the other constants keep every digit.
+17. **The virtual in its own library (step 4, macOS).** On macOS, C++ compiled by clang and linked by
+    gfortran cannot catch an exception. gfortran passes `-no_compact_unwind` to the linker, and clang's
+    objects describe most of their frames only in the compact unwind tables, so an exception thrown
+    through them ends the program, even when the same function catches it. `-femit-dwarf-unwind=always`
+    does not help. The C++ virtual must therefore be a library of its own, linked by the C++ compiler as
+    the MadMatrix Born libraries are, and not objects in the gfortran-linked FKS executable. Otherwise
+    its error messages (a bad row, a refused card) become plain aborts. The harness links through
+    gfortran's own `-###` command without that flag (`link_unwinding`).

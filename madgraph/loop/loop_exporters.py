@@ -75,6 +75,27 @@ _PRIVATE_MP_WL_ROUTINE = (r'(?:TERMINAL_WL_\d+_\d+'
     r'UPDATE_WL_[2-4]_1_FACTOR_'+_FACTORIZED_WL_VERTEX+r')')
 _PRIVATE_MP_WL_CALL = r'\bCALL MP_\w*'+_PRIVATE_MP_WL_ROUTINE+r'\('
 
+
+def loop_group_has_HEFT_vertex(loop_amp_list):
+    """Whether a loop of a loop group has a Higgs effective vertex, for which
+    CutTools allows one more rank (DETECT_CUTTOOLS): a loop vertex built up
+    from massless vectors and massive scalars only, at least one of each (a
+    massive scalar, so that the gluon ghost is no false positive). The C++
+    virtual (madmatrix/loop_numerator.py) reads it too."""
+
+    for lamp in loop_amp_list:
+        final_lwf = lamp.get_final_loop_wavefunction()
+        while final_lwf is not None:
+            mothers = final_lwf.get('mothers')
+            scalars = len([1 for wf in mothers if
+                           wf.get('spin')==1 and wf.get('mass')!='ZERO'])
+            vectors = len([1 for wf in mothers if
+                           wf.get('spin')==3 and wf.get('mass')=='ZERO'])
+            if scalars>=1 and vectors>=1 and scalars+vectors == len(mothers):
+                return True
+            final_lwf = final_lwf.get_loop_mother()
+    return False
+
 #===============================================================================
 # LoopExporterFortran
 #===============================================================================
@@ -3053,29 +3074,10 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
             
         file = open(os.path.join(self.template_dir,'TIR_interface.inc')).read()  
 
-        # Check which loops have an Higgs effective vertex so as to correctly 
+        # Check which loops have an Higgs effective vertex so as to correctly
         # implement CutTools limitation
-        loop_groups = matrix_element.get('loop_groups')
-        has_HEFT_vertex = [False]*len(loop_groups)
-        for i, (denom_structure, loop_amp_list) in enumerate(loop_groups):
-            for lamp in loop_amp_list:
-                final_lwf = lamp.get_final_loop_wavefunction()
-                while not final_lwf is None:
-                    # We define here an HEFT vertex as any vertex built up from
-                    # only massless vectors and massive scalars (at least one of each)
-                    # We ask for massive scalars in part to remove the gluon ghost false positive.
-                    scalars = len([1 for wf in final_lwf.get('mothers') if 
-                                    wf.get('spin')==1 and wf.get('mass')!='ZERO'])
-                    vectors = len([1 for wf in final_lwf.get('mothers') if 
-                                  wf.get('spin')==3 and wf.get('mass')=='ZERO'])
-                    if scalars>=1 and vectors>=1 and \
-                               scalars+vectors == len(final_lwf.get('mothers')):
-                        has_HEFT_vertex[i] = True
-                        break
-                    final_lwf = final_lwf.get_loop_mother()
-                else:
-                    continue
-                break
+        has_HEFT_vertex = [loop_group_has_HEFT_vertex(loop_amp_list) for
+                   denom_structure, loop_amp_list in matrix_element.get('loop_groups')]
 
         has_HEFT_list = []
         chunk_size = 9

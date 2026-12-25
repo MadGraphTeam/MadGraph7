@@ -60,6 +60,8 @@ import aloha.aloha_writers as aloha_writers
 import madgraph.core.base_objects as base_objects
 import madgraph.iolibs.helas_call_writers as helas_call_writers
 import madgraph.various.misc as misc
+import madgraph.various.q_polynomial as q_polynomial
+from madmatrix.model_handling import double_double
 
 
 class LoopNumeratorError(Exception):
@@ -84,14 +86,14 @@ def overall_split_order_basis(matrix_element, amps_orders, split_orders):
 
 def exact_constant(value):
     """A rational constant of the numerator (a Fraction) in C++, exact in every
-    precision: fptype( x ) where it is a double x, else loop::constant( hi, lo )
-    with hi the double nearest to it and lo the double nearest to the remainder
-    (FPTYPE=dd takes both, double takes hi: no arithmetic at run time)"""
-    hi = float(value)
-    lo = float(value - fractions.Fraction(hi))
+    precision: fptype( x ) where it is a double x, else fpconstant( hi, lo )
+    (MadMatrixFptypes.h) with hi the double nearest to it and lo the double
+    nearest to the remainder (FPTYPE=dd takes both, double takes hi: no
+    arithmetic at run time)"""
+    hi, lo = double_double(value)
     if lo == 0:
         return 'fptype( %r )' % hi
-    return 'loop::constant( %r, %r )' % (hi, lo)
+    return 'fpconstant( %r, %r )' % (hi, lo)
 
 
 def colour_term(factor, imaginary, born):
@@ -146,6 +148,36 @@ def mask_words(mask, nrows):
     """A row mask (bit r for row r, as MadLoop's direct guard) as the C++
     literals of its 64-bit words (LoopFlavour.h's rows_keep)"""
     return ['0x%xULL' % ((mask >> (64 * word)) & ((1 << 64) - 1)) for word in range((nrows + 63) // 64)]
+
+
+def broken_symmetry_factor(data, flavor):
+    """BROKEN_SYM(FLAVOR) of a Fortran matrix element
+    (template_files/fortran_matrix_broken_sym_fct.inc) for the flavour row
+    flavor (MadLoop's FLAVOR, flavor[i] for leg i + 1), from the data of
+    export_v4.ProcessExporterFortran._get_broken_symmetry_data"""
+    work = list(data['pid_list'])
+    total = 1
+    for c in range(data['ncomponents']):
+        factor = data['component_old_factors'][c]
+        if factor > 1:
+            begin, end = data['component_starts'][c] - 1, data['component_ends'][c]
+            for i in range(begin, end):
+                if work[i] == 0:
+                    continue
+                count = 1
+                for j in range(i + 1, end):
+                    if work[i] != work[j]:
+                        continue
+                    length = data['block_lengths'][i]
+                    start_i, start_j = data['block_starts'][i] - 1, data['block_starts'][j] - 1
+                    if length == data['block_lengths'][j] and \
+                            flavor[start_i:start_i + length] == flavor[start_j:start_j + length]:
+                        work[j] = 0
+                        count += 1
+                        # Fortran's integer division
+                        factor = factor // count
+        total *= factor
+    return total
 
 
 def mask_contains(outer, inner):
@@ -418,6 +450,9 @@ class LoopNumeratorWriter(object):
         self.masks = misc.make_unique([m for m in [c.mask for c in self.tree_calls] +
                                        [self.nodes[n].mask for n in sorted(self.nodes)] +
                                        [c['mask'] for c in self.closings] if m is not None])
+        self.reductions = [self.group_reduction(number, lamps, row_mask)
+                           for number, (_, lamps) in enumerate(matrix_element.get('loop_groups'), 1)]
+        self.set_driver_tables()
         if self.complex_mass:
             # the complex mass of each massive loop line, as its real and
             # imaginary parts (Fortran expressions of MadLoop's CMASS_<mass>)
@@ -430,11 +465,144 @@ class LoopNumeratorWriter(object):
         else:
             parameters = set(p for n in self.nodes.values() for p in (n.mass, n.width))
         parameters |= set(p for c in self.tree_calls for p in (c.mass, c.width))
+        parameters |= set(p for r in self.reductions for mass in r['masses'] for p in mass if p is not None)
+        # and the masses of the legs, for the driver's IMPROVE_PS_POINT_PRECISION
+        parameters |= set(self.external_masses)
         self.parameter_names = sorted(p for p in parameters if p.upper() != 'ZERO')
         numbers = [c.number for c in self.tree_calls if c.kind in ('external', 'wavefunction')]
         if len(numbers) != len(set(numbers)):
             raise LoopNumeratorError('a Born wavefunction is written twice')
         self.nwavefuncs = max(numbers + [m for n in self.nodes.values() for m in n.tree_mothers] + [0])
+
+    #---------------------------------------------------------------------------
+    # what the driver reads besides the coefficients (LoopDriver.h)
+    def group_reduction(self, number, lamps, row_mask):
+        """The reduction call of the loop group number (1-based) with the loop
+        amplitudes lamps, as MadLoop writes it: LOOP_<n> of the reference
+        amplitude lamps[0], the one of highest rank (loop_helas_objects.
+        LoopHelasMatrixElement.identify_loop_groups), guarded by the rows of
+        every amplitude of the group (helas_call_writers.
+        FortranUFOHelasCallWriterOptimized.get_loop_group_reduction_call)"""
+        import madgraph.loop.loop_exporters as loop_exporters
+        ref = lamps[0]
+        nloopline = len(ref.get('wavefunctions')) - 2
+        if nloopline != self.group_denominators[number - 1]:
+            raise LoopNumeratorError('loop group %d: its reference amplitude has %d propagators, its closings %d'
+                                     % (number, nloopline, self.group_denominators[number - 1]))
+        mothers = [wf.get('number') for wf in ref.get('mothers')]
+        # the tree wavefunctions entering each loop vertex: PAIRING(i) of them for line i
+        # (LOOP_<n>_<m>), one each when there are as many as lines (LOOP_<n>)
+        pairing = list(ref.get('pairing')) if len(ref.get('pairing')) != len(mothers) else [1] * len(mothers)
+        if len(pairing) != nloopline or sum(pairing) != len(mothers):
+            raise LoopNumeratorError('loop group %d: %d lines, pairing %s of %d mothers'
+                                     % (number, nloopline, pairing, len(mothers)))
+        # M2L(1) = M_n**2 and M2L(i) = M_(i-1)**2 (helas_loop_amplitude.inc), with the
+        # masses of get_loop_mass: CMASS_<mass> in the complex-mass scheme with a width.
+        # get_loop_mass reads the scheme from aloha.complex_mass: this writer's here
+        import aloha
+        saved, aloha.complex_mass = aloha.complex_mass, self.complex_mass
+        try:
+            names = ref.get_masses()
+        finally:
+            aloha.complex_mass = saved
+        if len(names) != nloopline:
+            raise LoopNumeratorError('loop group %d: %d masses for %d lines' % (number, len(names), nloopline))
+        masses = []
+        for name in [names[-1]] + names[:-1]:
+            if name.upper() == 'ZERO':
+                masses.append((None, None))
+            elif name.startswith('CMASS_'):
+                masses.append(self.complex_mass_parts(name[len('CMASS_'):]))
+            else:
+                masses.append((name, None))
+        # the group's rows: those of each amplitude, all if one has every row
+        amp_masks = [row_mask(lamp) for lamp in lamps]
+        mask = None
+        if None not in amp_masks:
+            mask = 0
+            for m in amp_masks:
+                mask |= m
+            if mask == (1 << self.n_mask) - 1:
+                mask = None
+        # the squared orders the group has coefficients for (closing_lines)
+        sqso = set()
+        for closing in self.closings:
+            if closing['group'] != number:
+                continue
+            row = self.colors[closing['color_id'] - 1]
+            for born in range(1, self.nborn + 1):
+                if row[born - 1][0] != 0:
+                    sqso.add(self.sqso_index(self.born_so[born], self.loop_so[closing['color_id']]))
+        return dict(nloopline=nloopline, rank=ref.get_analytic_info('wavefunction_rank'), mothers=mothers,
+                    pairing=pairing, masses=masses, mask=mask, sqso=sorted(sqso),
+                    heft=loop_exporters.loop_group_has_HEFT_vertex(lamps))
+
+    def set_driver_tables(self):
+        """MadLoop's helicity configurations, flavour rows, normalisation and
+        filter slots (loop_exporters.LoopProcessOptimizedExporterFortranSA:
+        HelConfigs.dat, set_virtual_flavor_replace_dict_entries, IDEN,
+        HELAVGFACTOR, CHOSEN_SO_CONFIGS), and the number of the Born's squared
+        orders, whose values the driver takes from its caller"""
+        import madgraph.iolibs.export_v4 as export_v4
+        import madgraph.loop.loop_exporters as loop_exporters
+        me = self.matrix_element
+        process = me.get('processes')[0]
+        self.helicities = [list(h) for h in me.get_helicity_matrix()]
+        if any(len(h) != self.nexternal for h in self.helicities):
+            raise LoopNumeratorError('a helicity configuration does not have %d legs' % self.nexternal)
+        exporter = object.__new__(loop_exporters.LoopProcessOptimizedExporterFortranSA)
+        if not me._flavor_is_populated():
+            me.populate_flavor_validity()
+        allowed = list(me.get('allowed_flavors') or [])
+        if allowed:
+            lookup, size = exporter._build_flavor_group_lookup(self.model)
+            # MadLoop's FLAVOR, 1-based (a leg of no merged particle keeps its PDG)
+            table = [[exporter._map_flavor_to_group_pos(f, lookup, size) for f in row] for row in allowed]
+        else:
+            table = [[1] * self.nexternal]
+        if self.n_mask and self.n_mask != len(table):
+            raise LoopNumeratorError('%d flavour rows, masks of %d' % (len(table), self.n_mask))
+        self.flavour_rows = table
+        if len(table) > 1:
+            data = export_v4.ProcessExporterFortran._get_broken_symmetry_data(
+                process, me.get_nexternal_ninitial()[1])
+            self.broken_sym = [broken_symmetry_factor(data, row) for row in table]
+        else:
+            # MadLoop leaves BROKEN_SYM out of an ungrouped virtual
+            self.broken_sym = [1]
+        self.iden = me.get_denominator_factor()
+        self.helavgfactor = me.get_hel_avg_factor()
+        self.beams_helavgfactor = list(me.get_beams_hel_avg_factor())
+        self.filter_flavor = loop_exporters.LoopProcessOptimizedExporterFortranSA.get_virtual_filter_flavor(
+            me, len(table))
+        rows = loop_exporters.LoopProcessOptimizedExporterFortranSA.get_virtual_filter_rows(me) \
+            if self.filter_flavor == -1 else []
+        self.filter_slots = [rows.index(r) + 1 if r in rows else 0 for r in range(1, len(table) + 1)]
+        self.nfilterslots = max(1, len(rows))
+        self.chosen_sqso = export_v4.chosen_squared_orders(process, self.sqso)
+        # the Born's squared orders: the sums of two of its amplitude orders
+        # (helas_objects.HelasMatrixElement.get_split_orders_mapping), one without split orders
+        born_orders = [so for so, _ in me.get_split_orders_mapping()[1]['born_amp_orders']]
+        squared = []
+        for i, a in enumerate(born_orders):
+            for b in born_orders[:i + 1]:
+                key = tuple(x + y for x, y in zip(a, b))
+                if key not in squared:
+                    squared.append(key)
+        self.nsqso_born = max(1, len(squared))
+        self.max_spin_connected_to_loop = me.get_max_spin_connected_to_loop()
+        # what MadLoop's IMPROVE_PS_POINT_PRECISION gets from its template
+        # (loop_exporters.LoopProcessOptimizedExporterFortranSA.write_improve_ps):
+        # the incoming legs, the mass of each leg (masses_def, the first
+        # process's) and whether a leg marked off-shell ('*') keeps the
+        # invariant mass of its momentum instead
+        nexternal, self.ninitial = me.get_nexternal_ninitial()
+        self.external_masses = me.get_external_masses()[:nexternal]
+        self.external_offshell = [bool(leg.get('offshell')) for leg in process.get('legs')]
+        if nexternal != self.nexternal or len(self.external_masses) != nexternal or \
+                len(self.external_offshell) != nexternal:
+            raise LoopNumeratorError('the masses of %d legs, the off-shell flags of %d, for %d legs'
+                                     % (len(self.external_masses), len(self.external_offshell), self.nexternal))
 
     def sqso_index(self, so_a, so_b):
         """MadLoop's ML5SQSOINDEX, 1-based"""
@@ -836,6 +1004,101 @@ class LoopNumeratorWriter(object):
             lines = ['if( %s )' % self.mask_any(node.mask)] + lines
         return [indent + line for line in lines]
 
+    def driver_table_lines(self):
+        """The tables of set_driver_tables and group_reduction, in C++"""
+        def ints(values):
+            return '{ %s }' % ', '.join('%d' % v for v in values)
+
+        def bools(values):
+            return '{ %s }' % ', '.join('true' if v else 'false' for v in values)
+
+        def parameter_index(name):
+            return -1 if name is None else self.parameter_names.index(name)
+        ngroups = max(1, self.ngroups)
+        maxloopline = max([r['nloopline'] for r in self.reductions] + [1])
+        maxmothers = max([len(r['mothers']) for r in self.reductions] + [1])
+        nflavors = len(self.flavour_rows)
+        out = ['',
+               '  // What the driver reads besides the coefficients (LoopVirtual.h). MadLoop\'s helicity',
+               '  // configurations (HelConfigs.dat): the helicity of leg i in configuration h (0-based)',
+               '  static constexpr int ncomb = %d;' % len(self.helicities),
+               '  static constexpr int helicities[ncomb][nexternal] = { %s };'
+               % ', '.join(ints(h) for h in self.helicities),
+               '  // the virtual\'s flavour rows (MadLoop\'s FLAV_IDX - 1): the flavour index of each leg as',
+               '  // tree_amplitudes reads it (MadLoop\'s FLAVOR - 1), and the identical-particle correction of',
+               '  // the row (BROKEN_SYM, 1 for an ungrouped virtual)',
+               '  static constexpr int nflavors = %d;' % nflavors,
+               '  static constexpr int flavours[nflavors][nexternal] = { %s };'
+               % ', '.join(ints(f - 1 for f in row) for row in self.flavour_rows),
+               '  static constexpr int broken_sym[nflavors] = %s;' % ints(self.broken_sym),
+               '  // the normalisation: MadLoop\'s IDEN, HELAVGFACTOR and BEAMS_HELAVGFACTOR',
+               '  static constexpr int iden = %d, helavgfactor = %d;' % (self.iden, self.helavgfactor),
+               '  static constexpr int beams_helavgfactor[2] = %s;' % ints(self.beams_helavgfactor),
+               '  // the squared orders summed into the total (CHOSEN_SO_CONFIGS), and the number of the Born\'s',
+               '  // squared orders, whose values ANS(0, 1..nsqsoborn) the caller gives',
+               '  static constexpr bool chosen_sqso[nsqso] = %s;' % bools(self.chosen_sqso),
+               '  static constexpr int nsqsoborn = %d;' % self.nsqso_born,
+               '  // MadLoop\'s helicity and loop filters (loop_exporters.get_virtual_filter_flavor): filter_flavor',
+               '  // is the only row they describe (1-based), 0 when there are none (the filters are off), -1',
+               '  // for a filter per row: filter_slots[row] is then its slot (1-based), 0 for a row never evaluated',
+               '  static constexpr int filter_flavor = %d, nfilterslots = %d;' % (self.filter_flavor, self.nfilterslots),
+               '  static constexpr int filter_slots[nflavors] = %s;' % ints(self.filter_slots),
+               '  // The reduction of each loop group, MadLoop\'s LOOP_<n> call of its reference amplitude: the',
+               '  // group\'s rank (that of its first amplitude, the highest); the tree wavefunctions entering the',
+               '  // loop, W[n] (0-based), pairing[g][i] of them at the vertex of line i; the masses of the lines in',
+               '  // the order of the integral (MadLoop\'s M2L: line n, then lines 1 to n - 1) as the indices in',
+               '  // parameter_names of their real and imaginary parts (-1: zero); whether a loop of the group has',
+               '  // a Higgs effective vertex (CutTools then takes one more rank); the largest spin of a particle',
+               '  // in or at a loop. group_denominators is the number of lines.',
+               '  static constexpr int maxloopline = %d, maxloopmothers = %d, max_spin_connected_to_loop = %d;'
+               % (maxloopline, maxmothers, self.max_spin_connected_to_loop),
+               '  static constexpr int group_rank[%d] = %s;' % (ngroups, ints(r['rank'] for r in self.reductions)),
+               '  static constexpr int group_pairing[%d][maxloopline] = { %s };'
+               % (ngroups, ', '.join(ints(r['pairing']) for r in self.reductions)),
+               '  static constexpr int group_mothers[%d][maxloopmothers] = { %s };'
+               % (ngroups, ', '.join(ints(m - 1 for m in r['mothers']) for r in self.reductions)),
+               '  static constexpr int group_masses[%d][maxloopline][2] = { %s };'
+               % (ngroups, ', '.join('{ %s }' % ', '.join(ints(parameter_index(part) for part in mass)
+                                                          for mass in r['masses']) for r in self.reductions)),
+               '  static constexpr bool group_heft[%d] = %s;' % (ngroups, bools(r['heft'] for r in self.reductions)),
+               '  // the squared orders a group has coefficients for: the others are zero and not reduced',
+               '  static constexpr bool group_sqso[%d][nsqso] = { %s };'
+               % (ngroups, ', '.join(bools(s + 1 in r['sqso'] for s in range(len(self.sqso)))
+                                     for r in self.reductions))]
+        # MadLoop's order of the coefficients (q_polynomial.Polynomial): the powers of q0 to q3 of
+        # each, which a tensor-integral library (COLLIER) needs
+        rank = self.matrix_element.get_max_loop_rank()
+        powers = q_polynomial.FortranPolynomialRoutines(rank).get_COLLIER_mapping()
+        out.append('  // the rank of the loop polynomials (MadLoop\'s MAXRANK), and the powers of q0, q1, q2, q3 of each')
+        out.append('  // coefficient, in MadLoop\'s order')
+        out.append('  static constexpr int loopmaxrank = %d;' % rank)
+        out.append('  static constexpr int coefficient_powers[loopmaxcoefs][4] = { %s };'
+                   % ', '.join(ints(p) for p in powers))
+        out.append('  // MadLoop\'s IMPROVE_PS_POINT_PRECISION: the incoming legs, the mass of each leg (parameter_names,')
+        out.append('  // -1: zero) and whether it keeps the invariant mass of its momentum (a leg marked off-shell)')
+        out.append('  static constexpr int ninitial = %d;' % self.ninitial)
+        out.append('  static constexpr int external_masses[nexternal] = %s;'
+                   % ints(-1 if m.upper() == 'ZERO' else parameter_index(m) for m in self.external_masses))
+        out.append('  static constexpr bool external_offshell[nexternal] = %s;' % bools(self.external_offshell))
+        masked = bool(self.n_mask and any(r['mask'] is not None for r in self.reductions))
+        out.append('  // COLLIER\'s cache sets: one per row when the rows reduce different groups')
+        out.append('  static constexpr int ncollierslots = %d;' % (nflavors if masked else 1))
+        out.append('  // whether loop group g (0-based) is reduced for the 0-based row r: MadLoop\'s guard of its call')
+        if masked:
+            words = (self.n_mask + 63) // 64
+            every = (1 << self.n_mask) - 1
+            out.append('  static constexpr unsigned long long group_rows[%d][%d] = { %s };'
+                       % (ngroups, words, ', '.join('{ %s }' % ', '.join(mask_words(every if r['mask'] is None
+                                                                                   else r['mask'], self.n_mask))
+                                                    for r in self.reductions)))
+            out.append('  static constexpr bool group_reduced( const int g, const int r )')
+            out.append('  {')
+            out.append('    return ( group_rows[g][r / 64] >> ( r % 64 ) ) & 1;')
+            out.append('  }')
+        else:
+            out.append('  static constexpr bool group_reduced( const int, const int ) { return true; }')
+        return out
+
     def write(self):
         """The C++ header text"""
         out = []
@@ -896,6 +1159,7 @@ class LoopNumeratorWriter(object):
             out.append('  {')
             out.append('    return loop::flv_coupling( COUP, flv_partner1[i], flv_coupling[i], k1, k2 );')
             out.append('  }')
+        out += self.driver_table_lines()
         out.append('')
         out.append('  // The Born wavefunctions W[n-1] (MadLoop\'s W(n)), the Born amplitudes AMP and the counterterm')
         out.append('  // amplitudes AMPL[3 * (n - 1) + order in epsilon] (MadLoop\'s AMPL(order + 1, n)) of one helicity,')

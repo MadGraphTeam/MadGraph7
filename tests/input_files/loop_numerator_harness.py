@@ -25,12 +25,12 @@ the script that wrote it (ME.pkl next to the output), so that the numbering
 is the output's.
 """
 
-import fractions
 import glob
 import os
 import pickle
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -485,6 +485,21 @@ C     double-precision integrand instead
       STOP 1
       END
 
+      SUBROUTINE ML_HARNESS_MP_INPUTS(COUPOUT, PARAMOUT)
+     $ BIND(C, NAME='ml_harness_mp_inputs')
+C     The couplings and parameters of MadLoop's quadruple-precision rescue
+C     (MP_UPDATE_AS_PARAM, as MP_COMPUTE_LOOP_COEFS calls it), each real
+C     number as a pair of doubles (ML_SPLIT), without the rescue itself: also
+C     where its library takes the double-precision integrand, where
+C     ML_HARNESS_MP stops
+      USE ISO_C_BINDING
+      IMPLICIT NONE
+      REAL(C_DOUBLE) COUPOUT(2,2,*), PARAMOUT(2,*)
+      INCLUDE 'mp_coupl.inc'
+      CALL MP_UPDATE_AS_PARAM()
+%(mp_inputs)s
+      END
+
       SUBROUTINE ML_HARNESS_COUPDP(COUPOUT)
      $ BIND(C, NAME='ml_harness_coupdp')
 C     MadLoop's double couplings: its quadruple-precision rescue reads its
@@ -529,6 +544,97 @@ C     code (100*H+10*T+U, H=1: stable in double precision)
       ANS(:) = ANSALL(:,0)
       PREC = PREC_FOUND(0)
       RET = RET_CODE
+      END
+
+      SUBROUTINE ML_HARNESS_VIRT(P, FLAV_IDX, HEL, ANS, PREC, RET, MUR)
+     $ BIND(C, NAME='ml_harness_virt')
+C     MadLoop's whole answer at one point, as BinothLHA asks for it (with
+C     its stability test): ANS(0:3,0:ANS_DIMENSION), PREC_FOUND, the return
+C     code, and the renormalisation scale
+      USE ISO_C_BINDING
+      IMPLICIT NONE
+      INTEGER NEXTERNAL, NSQUAREDSO
+      PARAMETER (NEXTERNAL=%(NEXTERNAL)d, NSQUAREDSO=%(NSQUAREDSO)d)
+      INCLUDE 'nsqso_born.inc'
+      INTEGER ANS_DIMENSION
+      PARAMETER (ANS_DIMENSION=MAX(NSQSO_BORN,NSQUAREDSO))
+      REAL(C_DOUBLE) P(0:3,NEXTERNAL), ANS(0:3,0:ANS_DIMENSION)
+      REAL(C_DOUBLE) PREC(0:NSQUAREDSO), MUR
+      INTEGER(C_INT), VALUE :: FLAV_IDX, HEL
+      INTEGER(C_INT) RET
+      REAL*8 PIN(0:3,NEXTERNAL), ANSALL(0:3,0:ANS_DIMENSION)
+      REAL*8 PREC_FOUND(0:NSQUAREDSO), PREC_ASKED
+      INTEGER RET_CODE, FLV_ROW, USERHEL
+      INCLUDE 'coupl.inc'
+      PIN(:,:) = P(:,:)
+      ANSALL(:,:) = 0D0
+      PREC_ASKED = -1D0
+      FLV_ROW = FLAV_IDX
+      USERHEL = HEL
+      CALL %(PREFIX)sFORCE_STABILITY_CHECK(.TRUE.)
+      CALL %(PREFIX)sSLOOPMATRIXHEL_THRES_FLAVOR(PIN, USERHEL, FLV_ROW,
+     $ ANSALL, PREC_ASKED, PREC_FOUND, RET_CODE)
+      ANS(:,:) = ANSALL(:,:)
+      PREC(:) = PREC_FOUND(:)
+      RET = RET_CODE
+      MUR = MU_R
+      END
+
+      SUBROUTINE ML_HARNESS_NRS(STATS, ACC) BIND(C, NAME='ml_harness_nrs')
+C     NinjaRS's compensated retry in MadLoop's last call (its wrapper
+C     resets these for every call): the retries, those that passed,
+C     failed and were skipped, and the largest accuracy before and after
+C     the retry (-1 for none). An output without NinjaRS has none of
+C     these: they read 0 then
+      USE ISO_C_BINDING
+      IMPLICIT NONE
+      INTEGER(C_INT) STATS(4)
+      REAL(C_DOUBLE) ACC(2)
+      INTEGER NRS_RETRY_COUNT,NRS_RETRY_PASS,NRS_RETRY_FAIL
+      INTEGER NRS_RETRY_HARD_SKIP
+      REAL*8 NRS_NATIVE_ACC,NRS_COMP_ACC
+      COMMON/%(PREFIX)sNRS_RETRY_STATS/NRS_RETRY_COUNT,NRS_RETRY_PASS,
+     $ NRS_RETRY_FAIL,NRS_RETRY_HARD_SKIP
+      COMMON/%(PREFIX)sNRS_RETRY_ACC/NRS_NATIVE_ACC,NRS_COMP_ACC
+      STATS(1) = NRS_RETRY_COUNT
+      STATS(2) = NRS_RETRY_PASS
+      STATS(3) = NRS_RETRY_FAIL
+      STATS(4) = NRS_RETRY_HARD_SKIP
+      ACC(1) = NRS_NATIVE_ACC
+      ACC(2) = NRS_COMP_ACC
+      END
+
+      SUBROUTINE ML_HARNESS_IMPROVE(P, POUT)
+     $ BIND(C, NAME='ml_harness_improve')
+C     MadLoop's IMPROVE_PS_POINT_PRECISION of P into POUT, with the
+C     ImprovePSPoint of the MadLoopParams.dat that MadLoop has read (call
+C     ml_harness_virt first). KEEP_OFFSHELL_MASS is not read there: the
+C     masses of the legs marked off-shell are written into the routines
+      USE ISO_C_BINDING
+      IMPLICIT NONE
+      INTEGER NEXTERNAL
+      PARAMETER (NEXTERNAL=%(NEXTERNAL)d)
+      REAL(C_DOUBLE) P(0:3,NEXTERNAL), POUT(0:3,NEXTERNAL)
+      REAL*8 PIN(0:3,NEXTERNAL)
+      LOGICAL KEEP_OFFSHELL_MASS(NEXTERNAL)
+      KEEP_OFFSHELL_MASS(:) = .FALSE.
+      PIN(:,:) = P(:,:)
+      CALL %(PREFIX)sIMPROVE_PS_POINT_PRECISION(KEEP_OFFSHELL_MASS, PIN)
+      POUT(:,:) = PIN(:,:)
+      END
+
+      INTEGER(C_INT) FUNCTION ML_HARNESS_CT_DONE()
+     $ BIND(C, NAME='ml_harness_ct_done')
+C     1 when MadLoop has initialised CutTools (INITCT), which a second
+C     CTSINIT would stop on
+      USE ISO_C_BINDING
+      IMPLICIT NONE
+      LOGICAL CTINIT, TIRINIT, GOLEMINIT, SAMURAIINIT, NINJAINIT
+      LOGICAL COLLIERINIT
+      COMMON/REDUCTIONCODEINIT/CTINIT,TIRINIT,GOLEMINIT,SAMURAIINIT,
+     $ NINJAINIT,COLLIERINIT
+      ML_HARNESS_CT_DONE = 0
+      IF (.NOT.CTINIT) ML_HARNESS_CT_DONE = 1
       END
 
       SUBROUTINE ML_HARNESS_SET_HOOK(ON) BIND(C, NAME='ml_harness_set_hook')
@@ -771,6 +877,7 @@ extern "C"
   void ml_harness_mp( const double* p, int h, int flav_idx, double* pq, double* lc, double* coup, double* param,
                       int* flv, int* hel );
   void ml_harness_mp_ans( double* ans ); // of the last ml_harness_mp
+  void ml_harness_mp_inputs( double* coup, double* param ); // ml_harness_mp's coup and param, without the rescue
   void ml_harness_coupdp( cplx* coup );
   // finite_check.cc, compiled without -ffast-math (FINITE_CHECK): the number of NaN and infinities
   // among n doubles, and whether one is NaN
@@ -1490,6 +1597,7 @@ static int time_check( const double energy, const double* pm, std::mt19937_64& r
   return 0;
 }
 
+#ifndef HARNESS_VIRTUAL // tests/input_files/loop_virtual_harness.py has its own main
 int main( int argc, char** argv )
 {
   const int npoints = argc > 1 ? std::atoi( argv[1] ) : 20;
@@ -1601,6 +1709,7 @@ int main( int argc, char** argv )
                ok ? "PASSED" : "FAILED", st.compared, st.worst, st.vanishing, SMALL, st.worst_small, st.zero_groups );
   return ok ? 0 : 1;
 }
+#endif // HARNESS_VIRTUAL
 #else // DRIVER_DOUBLEDOUBLE
 
 // The double-double numerator on MadLoop's quadruple-precision momenta, couplings
@@ -1873,22 +1982,6 @@ int main( int argc, char** argv )
 """
 
 
-def exact_quotients(text):
-    """text with each quotient of two integer literals that a double does not
-    hold (93./17.) written as a quotient in fptype_amp: the MadMatrix ALOHA
-    writer writes the rational constants of a Lorentz structure as quotients of
-    double literals, which the compiler folds in double, so that under FPTYPE=dd
-    such a routine is exact to 1e-17 only (HEFT's R2 vertex VVS10_3_0). The
-    same value in double. Applied to the harness's copies of the tree and loop
-    routines: the generator's fix waits for the dd library (step 4)."""
-    def quotient(match):
-        n, m = int(match.group(1)), int(match.group(2))
-        if fractions.Fraction(n, m) == fractions.Fraction(n / m):
-            return match.group(0)
-        return '( fptype_amp( %d. ) / fptype_amp( %d. ) )' % (n, m)
-    return re.sub(r'(?<![\w.])(\d+)\./(\d+)\.(?![\w.])', quotient, text)
-
-
 def model_tag(model):
     """The model's name in MadMatrix file names (a restriction's '-' becomes '_')"""
     return model.get('name').replace('-', '_')
@@ -1940,9 +2033,29 @@ def run(command, cwd):
     return result.stdout
 
 
-def generate(directory, output, pname, mg_root, madmatrix_output, model_name=None):
+def link_unwinding(command, cwd):
+    """Link with a GCC driver (gfortran), as run(command, cwd) does, but on macOS without the
+    -no_compact_unwind that GCC's driver passes to the linker: clang's objects describe most of
+    their frames only in the compact unwind tables, so a C++ exception through them, even one
+    caught in the same function, ends the program (std::terminate) in a binary linked without
+    them. The driver's own link command (-###), less that flag, runs instead"""
+    if sys.platform != 'darwin':
+        return run(command, cwd)
+    result = subprocess.run(command + ['-###'], cwd=cwd, capture_output=True, text=True)
+    lines = [line for line in result.stderr.splitlines() if 'collect2' in line or line.lstrip().startswith('"/usr/bin/ld"')]
+    if result.returncode or not lines:
+        return run(command, cwd)
+    words = shlex.split(lines[-1])
+    if '-no_compact_unwind' not in words:
+        return run(command, cwd)
+    return run([w for w in words if w != '-no_compact_unwind'], cwd)
+
+
+def generate(directory, output, pname, mg_root, madmatrix_output, model_name=None, virtual_main=None):
     """Write the harness of the P directory pname of the MadLoop output into
-    directory (C++) and the P directory (the Fortran entry points)"""
+    directory (C++) and the P directory (the Fortran entry points). virtual_main:
+    the main of the virtual's check (loop_virtual_harness.py), in place of the
+    numerator's"""
     from madmatrix import loop_numerator, loop_aloha
     import aloha.create_aloha as create_aloha
     import madgraph.various.misc as misc
@@ -1984,28 +2097,25 @@ def generate(directory, output, pname, mg_root, madmatrix_output, model_name=Non
         shutil.rmtree(cdir)
     shutil.copytree(pjoin(madmatrix_output, 'src'), pjoin(cdir, 'src'))
     shutil.copytree(pjoin(madmatrix_output, 'backend'), pjoin(cdir, 'backend'))
-    # FPTYPE=dd: MadMatrix's vxxxxx takes sqrt( 1/2 ) in double (fpsqrt( 0.5 ) picks the double
-    # overload, aloha/template_files/madmatrix/helas.h and helas_fd.h), which would cap the dd check of
-    # every process with an external vector boson at 1e-17; the copy takes it in fptype (the same
-    # value in double). Its rational constants are written exactly too (exact_quotients).
+    # FPTYPE=dd needs the exact constants of this tree's HELAS writer and templates
+    # (fpconstant, MadMatrixFptypes.h): an older output caps the check at 1e-17
     tree_header = pjoin(cdir, 'src', 'HelAmps_%s.h' % model_tag(model))
-    helamps_text = open(tree_header).read()
-    patched = exact_quotients(helamps_text.replace('fpsqrt( 0.5 )', 'fpsqrt( fptype_amp( 0.5 ) )'))
-    if patched != helamps_text:
-        with open(tree_header, 'w') as stream:
-            stream.write(patched)
+    if 'fpsqrt( 0.5 )' in open(tree_header).read():
+        raise RuntimeError('%s predates the exact constants: write the MadMatrix output again' % madmatrix_output)
     # the loop headers of this tree (the MadMatrix output may predate them)
-    for header in ('LoopPolynomial.h', 'LoopFlavour.h'):
+    for header in ('LoopPolynomial.h', 'LoopFlavour.h', 'LoopVirtual.h', 'LoopVirtual.cc', 'LoopKernelPage.h',
+                   'LoopRescue.h', 'LoopCollier.f90', 'LoopCutTools.f90', 'LoopNinjaQuad.f90', 'LoopNinjaRS.f90',
+                   'LoopTIRust.f90', 'LoopQuadKinematics.inc'):
         shutil.copy(pjoin(mg_root, 'madgraph', 'iolibs', 'template_files', 'madmatrix', 'backend', 'common', header),
                     pjoin(cdir, 'backend', 'common', header))
     with open(pjoin(cdir, 'src', 'LoopHelAmps_%s.h' % model_tag(model)), 'w') as stream:
-        stream.write(exact_quotients(helamps))
+        stream.write(helamps)
     # the tree routines of the Born and counterterm calls that the MadMatrix
     # output's header lacks (R2 vertices, say), written as MadMatrix writes them
     tree_text = write_missing_tree_routines(me, model, pjoin(cdir, 'src', 'HelAmps_%s.h' % model_tag(model)),
                                             writer.used_tree_routines())
     with open(pjoin(cdir, 'src', 'LoopTreeHelAmps_%s.h' % model_tag(model)), 'w') as stream:
-        stream.write(exact_quotients(tree_text))
+        stream.write(tree_text)
     # MadLoop's quadruple-precision rescue reads every flavour coupling at its double value
     # (MP_GET_FLV_COUPLING_VALUE and the MP_*M_* vertices promote the DOUBLE COMPLEX that
     # FLV_COUPLING points to) and the other couplings at their MP__ values. The double-double
@@ -2033,7 +2143,10 @@ def generate(directory, output, pname, mg_root, madmatrix_output, model_name=Non
             components[call.number - 1] = 1 if call.obj.get('spin') == 1 else 4
     values['WCOMP'] = ', '.join(str(c) for c in components)
     with open(pjoin(cdir, 'driver.cc'), 'w') as stream:
-        stream.write(DRIVER % values)
+        if virtual_main:
+            stream.write('#define HARNESS_VIRTUAL 1\n' + DRIVER % values + virtual_main % values)
+        else:
+            stream.write(DRIVER % values)
     write_fortran_harness(pdir, sizes, writer)
     return writer
 
@@ -2077,9 +2190,193 @@ extern "C" int harness_isnan( const double x )
 DD_FLAGS = ['-fno-fast-math', '-ffp-contract=off', '-DMADMATRIX_FPTYPE_DOUBLE', '-DMADMATRIX_FPTYPE2_DOUBLE',
             '-DMADMATRIX_DOUBLEDOUBLE']
 
+# The rescue library of the virtual's check (LoopRescue.h): the kernel of this harness's copy in
+# double-double, which reads its flavour couplings from the second block as MadLoop's rescue
+# reads them (generate())
+RESCUE_MAIN = r"""// Generated by tests/input_files/loop_numerator_harness.py: the rescue library of the C++ virtual
+#ifndef MADMATRIX_DOUBLEDOUBLE
+#error "the rescue is a double-double build"
+#endif
+#define HARNESS_QP_FLAVOUR_COUPLINGS 1
+#include "LoopNumerator.h"
+#include "LoopRescue.h"
+
+MADMATRIX_LOOP_RESCUE_ENTRY_POINTS( madmatrix::LoopNumerator_%s )
+"""
+RESCUE_ENTRY_POINTS = ('madmatrix_loop_rescue_new', 'madmatrix_loop_rescue_run', 'madmatrix_loop_rescue_coefficients',
+                       'madmatrix_loop_rescue_delete')
+
+
+def double_sum_flavour_vertices(output, pdir):
+    """MadLoop's quadruple-precision flavour vertices (Source/DHELAS/MP_*M_*.f) hold their couplings
+    in DOUBLE COMPLEX, and those that combine several (MP_FFV2_3_5M_0, say) add them in double
+    before the quadruple-precision product: where the virtual calls one, its rescue, and so a
+    quadruple-precision reference, is rounded to double (dev/notes/nlo_madmatrix_virtual_phase3d.md,
+    step 3; plan change 13). Those that the virtual of the P directory calls, sorted."""
+    called = set(re.findall(r'CALL (MP_\w+M_\d)\(', ''.join(open(f).read() for f in glob.glob(pjoin(pdir, 'mp_*.f')))))
+    return sorted(name for name in called
+                  if re.search(r'^ +DOUBLE COMPLEX COUP2\b', open(pjoin(output, 'Source', 'DHELAS', name + '.f')).read(), re.M))
+
+
+def loop_quad_libraries(pdir):
+    """The reduction libraries whose quadruple precision MadLoop's output calls, by their number in
+    MLReductionLib: LOOPLIBS_QPAVAILABLE in the loop_matrix.f of the P directory"""
+    with open(pjoin(pdir, 'loop_matrix.f')) as stream:
+        text = stream.read()
+    available = {}
+    for first, values in re.findall(r'DATA LOOPLIBS_QPAVAILABLE\((\d+)(?::\d+)?\)\s*/([^/]*)/', text):
+        flags = []
+        for item in values.replace(' ', '').split(','):
+            count, _, value = item.rpartition('*')
+            flags += [value.upper() == '.TRUE.'] * (int(count) if count else 1)
+        for k, flag in enumerate(flags):
+            available[int(first) + k] = flag
+    if not available:
+        raise RuntimeError('no LOOPLIBS_QPAVAILABLE in %s' % pjoin(pdir, 'loop_matrix.f'))
+    return {library for library, flag in available.items() if flag}
+
+
+def link_directory(words, library, pdir):
+    """The directory of -l<library> in MadLoop's link line (words, run in pdir): its -L word, which
+    the exporter writes before it"""
+    k = words.index('-l' + library)
+    if k == 0 or not words[k - 1].startswith('-L'):
+        raise RuntimeError('-l%s without its -L directory in MadLoop\'s link line' % library)
+    return os.path.normpath(pjoin(pdir, words[k - 1][2:]))
+
+
+def module_directory(directories, module):
+    """The directory of a Fortran module file next to the library directories: <dir>/../include,
+    <dir> or <dir>/include"""
+    candidates = [c for d in directories for c in (pjoin(d, '..', 'include'), d, pjoin(d, 'include'))]
+    found = next((os.path.normpath(c) for c in candidates if os.path.isfile(pjoin(c, module))), None)
+    if found is None:
+        raise RuntimeError('%s is not next to the libraries MadLoop links: %s' % (module, directories))
+    return found
+
+
+def loop_libraries(words, output, pdir, fc):
+    """The reduction libraries of LoopVirtual.cc that MadLoop links (words: its link line, run in
+    pdir), as the virtual's builds take them: a list of (macros, shims, rescue), shims being the
+    Fortran sources of backend/common to compile with the directory of their library's module,
+    and rescue the words that link the library into the rescue library (None to leave it out).
+    The macros of the quadruple precisions follow LOOPLIBS_QPAVAILABLE (loop_quad_libraries)."""
+    quad = loop_quad_libraries(pdir)
+    found = []
+    if '-lninja' in words:
+        # Ninja's double precision, called directly; its quadruple precision through
+        # LoopNinjaQuad.f90, against its quadninja module. The rescue shares the executable's
+        # libninja when it is a shared library, and leaves the double-precision Ninja alone.
+        ninja = link_directory(words, 'ninja', pdir)
+        if 6 in quad:
+            rescue = ['-L' + ninja, '-lninja', '-Wl,-rpath,' + ninja]
+            if '-lavh_olo' in words:
+                rescue += ['-L' + link_directory(words, 'avh_olo', pdir), '-lavh_olo']
+            found.append((['-DMADMATRIX_LOOP_NINJA', '-DMADMATRIX_LOOP_NINJA_QUAD'],
+                          [('LoopNinjaQuad.f90', module_directory([ninja], 'mninja.mod'))], rescue))
+        else:
+            found.append((['-DMADMATRIX_LOOP_NINJA'], [], None))
+    if '-lcollier' in words:
+        # LoopCollier.f90, against the modules of the COLLIER that MadLoop links. COLLIER has no
+        # quadruple precision, and its state is global: the rescue leaves it alone.
+        dirs = [os.path.normpath(pjoin(pdir, w[2:])) for w in words if w.startswith('-L')] + [
+            pjoin(output, 'lib', 'collier_lib')]
+        found.append((['-DMADMATRIX_LOOP_COLLIER'], [('LoopCollier.f90', module_directory(dirs, 'collier.mod'))], None))
+    if '-lcts' in words or any(os.path.basename(w).startswith('libcts.') for w in words):
+        # LoopCutTools.f90, on the CutTools that MadLoop links (its quadruple-precision build), and
+        # the rescue's own copy of its static library
+        dirs = [os.path.normpath(pjoin(pdir, w[2:])) for w in words if w.startswith('-L')]
+        cts = next((pjoin(d, 'libcts.a') for d in dirs if os.path.isfile(pjoin(d, 'libcts.a'))), None)
+        if cts is None:
+            raise RuntimeError('libcts.a is not where MadLoop links CutTools: %s' % dirs)
+        found.append((['-DMADMATRIX_LOOP_CUTTOOLS'], [('LoopCutTools.f90', None)], [cts]))
+    from madgraph.various import ninjars_install, tirust_install
+    if '-lninjars' in words:
+        # NinjaRS through LoopNinjaRS.f90, against its module: the rescue links its own copy, with
+        # NinjaRS's compiler runtime first as MadLoop's link line has it
+        ninjars = link_directory(words, 'ninjars', pdir)
+        rescue = (list(ninjars_install.pre_link_flags(ninjars, fc)) + ['-L' + ninjars, '-lninjars'] +
+                  list(ninjars_install.native_link_flags(ninjars)))
+        found.append((['-DMADMATRIX_LOOP_NINJARS'] + (['-DMADMATRIX_LOOP_NINJARS_QUAD'] if 8 in quad else []),
+                      [('LoopNinjaRS.f90', module_directory([ninjars], 'mninjars.mod'))], rescue))
+    if '-ltirust' in words:
+        # TIRust through LoopTIRust.f90, against its module: the rescue links its own copy of the
+        # module, and the shared library of TIRust's Rust side
+        tirust = link_directory(words, 'tirust', pdir)
+        rescue = (list(tirust_install.pre_link_flags(tirust)) + ['-L' + tirust, '-ltirust'] +
+                  list(tirust_install.native_link_flags(tirust)) + ['-Wl,-rpath,' + tirust])
+        found.append((['-DMADMATRIX_LOOP_TIRUST'] + (['-DMADMATRIX_LOOP_TIRUST_QUAD'] if 9 in quad else []),
+                      [('LoopTIRust.f90', module_directory([tirust], 'mtirust.mod'))], rescue))
+    return found
+
+
+def build_rescue(cdir, pname, backend, cxx, fc, exe, libraries):
+    """The rescue library of the virtual's check, next to exe (D1): the kernel in double-double
+    with CompleXDW's default modes and without XDW_FORCE_INLINE (plan change 12), LoopVirtual.cc
+    and the shims again, for the libraries of loop_libraries that the rescue takes, with their
+    own copies of the static libraries, every symbol hidden but RESCUE_ENTRY_POINTS. Its path."""
+    with open(pjoin(cdir, 'rescue.cc'), 'w') as stream:
+        stream.write(RESCUE_MAIN % pname)
+    hidden = ['-fPIC', '-fvisibility=hidden', '-fvisibility-inlines-hidden']
+    includes = ['-I', cdir, '-I', pjoin(cdir, 'src'), '-I', pjoin(cdir, 'backend', backend), '-I',
+                pjoin(cdir, 'backend', 'common')]
+    flags = ['-std=c++20', '-O2'] + DD_FLAGS + hidden
+    if platform.machine() in ('x86_64', 'AMD64'):
+        # CompleXDW's division mode 3 takes an FMA: the host's, or its exact software one
+        cpuinfo = open('/proc/cpuinfo').read() if os.path.isfile('/proc/cpuinfo') else ''
+        flags.append('-mfma' if ' fma ' in cpuinfo else '-DXDW_ALLOW_SOFTWARE_FMA')
+        if backend == 'simd':
+            flags.append('-march=native')
+    if backend == 'cpu' and 'clang' in run([cxx, '--version'], cdir):
+        flags.append('-fno-slp-vectorize')
+    start = time.time()
+    rescue_obj = pjoin(cdir, 'rescue_%s.o' % backend)
+    run([cxx] + flags + includes + ['-c', pjoin(cdir, 'rescue.cc'), '-o', rescue_obj], cdir)
+    print('C++ compile time (the rescue library, %s backend, FPTYPE=dd, %s): %.1f s' % (backend, ' '.join(flags), time.time() - start))
+    moddir = pjoin(cdir, 'rescue_modules')
+    if not os.path.isdir(moddir):
+        os.makedirs(moddir)
+    defines, objects, link_words = [], [], []
+    for macros, shims, rescue in libraries:
+        if rescue is None:
+            continue
+        defines += macros
+        for source, include in shims:
+            obj = pjoin(cdir, source.replace('.f90', '_rescue.o'))
+            run([fc, '-O2', '-fPIC'] + (['-I', include] if include else []) + [
+                '-J', moddir, '-c', pjoin(cdir, 'backend', 'common', source), '-o', obj], cdir)
+            objects.append(obj)
+        link_words += rescue
+    virtual_obj = pjoin(cdir, 'LoopVirtual_rescue.o')
+    run([cxx, '-std=c++20', '-O2', '-fno-fast-math', '-ffp-contract=off'] + defines + hidden + [
+        '-I', pjoin(cdir, 'backend', 'common'), '-I', pjoin(cdir, 'src'), '-c', pjoin(cdir, 'backend', 'common', 'LoopVirtual.cc'),
+        '-o', virtual_obj], cdir)
+    if sys.platform == 'darwin':
+        lib = exe + '_rescue.dylib'
+        shared = ['-dynamiclib'] + ['-Wl,-exported_symbol,_%s' % e for e in RESCUE_ENTRY_POINTS]
+        # GCC's macOS driver also exports libgcc's emutls and heap trampoline entry points from
+        # every dylib, unless told not to
+        if 'nodefaultexport' in run([fc, '-dumpspecs'], cdir):
+            shared.append('-nodefaultexport')
+        stdlib = '-lc++'
+    else:
+        lib = exe + '_rescue.so'
+        script = pjoin(cdir, 'rescue.map')
+        with open(script, 'w') as stream:
+            stream.write('{\n  global: %s;\n  local: *;\n};\n' % '; '.join(RESCUE_ENTRY_POINTS))
+        shared = ['-shared', '-Wl,--version-script=' + script]
+        stdlib = '-lstdc++'
+    link_unwinding([fc] + shared + ['-o', lib, rescue_obj, virtual_obj] + objects + link_words + [stdlib], cdir)
+    # nothing but the entry points is exported
+    nm = run(['nm', '-g', '-U' if sys.platform == 'darwin' else '--defined-only', lib], cdir)
+    exported = sorted(line.split()[-1].lstrip('_') for line in nm.splitlines() if line.strip() and line.split()[-2:-1] != ['U'])
+    if exported != sorted(RESCUE_ENTRY_POINTS):
+        raise RuntimeError('the rescue library exports %s' % exported)
+    return lib
+
 
 def build(directory, output, pname, cxxflags=('-O3', '-ffast-math'), backend='cpu', fptype='d', xdw='S,U,2',
-          extra=()):
+          extra=(), virtual=False, rescue=True):
     """Compile MadLoop (make check in the P directory), the Fortran entry
     points, the C++ driver and its finiteness test (FINITE_CHECK), and link
     them. backend: 'cpu' (one event per
@@ -2087,7 +2384,12 @@ def build(directory, output, pname, cxxflags=('-O3', '-ffast-math'), backend='cp
     fptype: 'd' or 'dd' (at -O2, DD_FLAGS, and without clang's SLP
     vectorizer on the cpu backend; xdw: CompleXDW's add, normalisation and
     division modes, madmatrix.mk's S,U,2 by default);
-    extra: more compiler flags, after the others"""
+    extra: more compiler flags, after the others;
+    virtual: the virtual's check (generate's virtual_main), with LoopVirtual.cc
+    compiled on its own with strict floating-point flags and the reduction
+    libraries that MadLoop links (loop_libraries), and the rescue library
+    (build_rescue) when one of them has a quadruple precision, unless rescue
+    is False"""
     pdir = pjoin(output, 'SubProcesses', pname)
     run(['make', 'check'], pdir)
     link = [line for line in run(['make', '-B', '-n', 'check'], pdir).splitlines() if '-o check ' in line][-1]
@@ -2121,7 +2423,7 @@ def build(directory, output, pname, cxxflags=('-O3', '-ffast-math'), backend='cp
     # MadLoop's link line, with the driver in place of check_sa.o
     # (without MadLoop's -mmacosx-version-min=10.8, whose libSystem lacks the
     # stack probe that the kernel's frame needs)
-    words = [w for w in link.split() if not w.startswith('-mmacosx-version-min')]
+    words = [w for w in shlex.split(link) if not w.startswith('-mmacosx-version-min')]
     words = [obj if w == 'check_sa.o' else w for w in words]
     # the hooked loop_matrix.f, compiled as make compiles loop_matrix.f
     compile_line = [line for line in run(['make', '-B', '-n', 'check'], pdir).splitlines()
@@ -2133,17 +2435,41 @@ def build(directory, output, pname, cxxflags=('-O3', '-ffast-math'), backend='cp
         raise RuntimeError('loop_matrix.o is not in the link line once: %s' % link)
     words = ['loop_matrix_hook.o' if w == 'loop_matrix.o' else w for w in words]
     out = words.index('-o')
-    exe = pjoin(directory, 'numerator_check' if tag == 'cpu' else 'numerator_check_%s' % tag)
+    stem = 'virtual_check' if virtual else 'numerator_check'
+    exe = pjoin(directory, stem if tag == 'cpu' else '%s_%s' % (stem, tag))
     words[out + 1] = exe
     words.insert(out, 'ml_harness.o')
     words.insert(out, finite_obj)
+    if virtual:
+        if '-lninja' not in words:
+            raise RuntimeError('MadLoop does not link Ninja: %s' % link)
+        libraries = loop_libraries(words, output, pdir, fc)
+        defines = []
+        for macros, shims, _ in libraries:
+            defines += macros
+            for source, include in shims:
+                obj = pjoin(cdir, source.replace('.f90', '_%s.o' % tag))
+                run([fc, '-O2'] + (['-I', include] if include else []) + [
+                    '-J', cdir, '-c', pjoin(cdir, 'backend', 'common', source), '-o', obj], cdir)
+                words.insert(out, obj)
+        virtual_obj = pjoin(cdir, 'LoopVirtual_%s.o' % tag)
+        run([cxx, '-std=c++20', '-O2', '-fno-fast-math', '-ffp-contract=off'] + defines + ['-I',
+             pjoin(cdir, 'backend', 'common'), '-I', pjoin(cdir, 'src'), '-c',
+             pjoin(cdir, 'backend', 'common', 'LoopVirtual.cc'), '-o', virtual_obj], cdir)
+        words.insert(out, virtual_obj)
     # the shared reduction libraries (COLLIER) are found where MadLoop links them
     words += ['-Wl,-rpath,%s' % w[2:] for w in words if w.startswith('-L') and os.path.isdir(w[2:])]
     words += ['-Wl,-rpath,%s' % pjoin(output, 'lib', 'collier_lib')]
     stdlib = '-lc++' if sys.platform == 'darwin' else '-lstdc++'
     if stdlib not in words:
         words.append(stdlib)
-    run(words, pdir)
+    if virtual and sys.platform != 'darwin':
+        words.append('-ldl')  # dlopen, for the rescue library
+    link_unwinding(words, pdir)
+    # the rescue library, when one of its libraries has a quadruple precision
+    if virtual and rescue and any(any(m == '-DMADMATRIX_LOOP_CUTTOOLS' or m.endswith('_QUAD') for m in macros)
+                                  for macros, _, words in libraries if words is not None):
+        build_rescue(cdir, pname, backend, cxx, fc, exe, libraries)
     return exe
 
 
@@ -2180,14 +2506,7 @@ if __name__ == '__main__':
                 xdw=options.xdw, extra=options.extra_cxxflags.split())
     pdir = pjoin(options.output, 'SubProcesses', options.pname)
     if options.fptype == 'dd':
-        # MadLoop's quadruple-precision flavour vertices (Source/DHELAS/MP_*M_*.f) hold their couplings
-        # in DOUBLE COMPLEX, and those that combine several (MP_FFV2_3_5M_0, say) add them in double
-        # before the quadruple-precision product: where the virtual calls one, its rescue, and so this
-        # reference, is rounded to double (dev/notes/nlo_madmatrix_virtual_phase3d.md, step 3)
-        called = set(re.findall(r'CALL (MP_\w+M_\d)\(', ''.join(open(f).read() for f in glob.glob(pjoin(pdir, 'mp_*.f')))))
-        combined = sorted(name for name in called
-                          if re.search(r'^ +DOUBLE COMPLEX COUP2\b',
-                                       open(pjoin(options.output, 'Source', 'DHELAS', name + '.f')).read(), re.M))
+        combined = double_sum_flavour_vertices(options.output, pdir)
         if combined:
             print('note: MadLoop\'s rescue adds the flavour couplings of %s in double (DOUBLE COMPLEX COUP2): '
                   'the quadruple-precision reference is rounded to double there' % ', '.join(combined))

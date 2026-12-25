@@ -57,6 +57,21 @@ namespace madmatrix
   inline bool
   fpsignbit( FP f ) { return std::signbit( f ); }
 
+  // A constant of a Lorentz structure or of a colour sum that a double does not
+  // hold, such as 93/17: hi, the double nearest to it, and lo, the double nearest
+  // to the remainder. The generators write both (madmatrix/model_handling.py,
+  // madmatrix/loop_numerator.py), so that the constant is exact in every precision
+  // with no arithmetic at run time: FPTYPE=dd takes hi + lo, the other types hi
+  inline __host__ __device__ fptype_amp
+  fpconstant( const double hi, [[maybe_unused]] const double lo )
+  {
+#ifdef MADMATRIX_DOUBLEDOUBLE
+    return fptype_amp( hi, lo );
+#else
+    return fptype_amp( hi );
+#endif
+  }
+
   //==========================================================================
 
 } // end namespace madmatrix

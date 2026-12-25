@@ -281,6 +281,59 @@ class TestMadMatrixProcessData(unittest.TestCase):
                                   % me.get_denominator_factor(), data)
 
 
+class TestExactConstants(unittest.TestCase):
+    """The constants of a Lorentz structure are written exactly in every
+    precision (dev/notes/nlo_madmatrix_virtual_phase3d.md, plan changes 14 and
+    16): a rational that a double does not hold as two doubles, any other
+    constant with every digit."""
+
+    def setUp(self):
+        from madmatrix import model_handling
+        self.split = model_handling.double_double
+        self.format = object.__new__(model_handling.MadMatrixALOHAWriter).change_number_format
+
+    def test_double_double(self):
+        """hi + lo holds the rational to 1e-32, and hi is the double that the
+        compiler would fold the quotient to."""
+        from fractions import Fraction
+        hi, lo = self.split(Fraction(93, 17))
+        self.assertEqual(hi, 93. / 17.)
+        self.assertNotEqual(lo, 0.)
+        self.assertLess(abs(Fraction(hi) + Fraction(lo) - Fraction(93, 17)),
+                        Fraction(1, 10 ** 32))
+        self.assertEqual(self.split(Fraction(3, 8)), (0.375, 0.))
+
+    def test_rational_constants(self):
+        """A rational of small denominator keeps its old text when a double
+        holds it, and becomes fpconstant( hi, lo ) otherwise (93./17. is folded
+        in double, which caps FPTYPE=dd at 1e-17)."""
+        from fractions import Fraction
+        for number, text in ((1, 'one'), (-2, '-two'), (3, '3.'), (0.5, 'half'),
+                             (-0.25, '-quarter'), (3 / 8, '3./8.'), (-5 / 2, '-5./2.')):
+            self.assertEqual(self.format(number), text)
+        for n, m in ((93, 17), (-1, 3), (14, 89), (1, 10)):
+            self.assertEqual(self.format(n / m), 'fpconstant( %r, %r )' % self.split(Fraction(n, m)))
+        self.assertEqual(self.format(complex(0, 14 / 17)),
+                         '( fpconstant( %r, %r ) * cI )' % self.split(Fraction(14, 17)))
+
+    def test_other_constants_keep_every_digit(self):
+        """A constant that is no rational of small denominator is written with
+        every digit of its double, as the Fortran writer does (it had nine
+        decimals)."""
+        import math
+        for number in (math.sqrt(0.5), -math.pi / 3, 1.2345678912345e-5):
+            self.assertEqual(float(self.format(number)), number)
+
+    def test_helas_square_root_of_one_half(self):
+        """vxxxxx takes sqrt( 1/2 ) in the amplitude type, not in double."""
+        from madgraph import MG5DIR
+        for name in ('helas.h', 'helas_fd.h'):
+            with open(os.path.join(MG5DIR, 'aloha', 'template_files', 'madmatrix', name)) as stream:
+                text = stream.read()
+            self.assertNotIn('fpsqrt( 0.5 )', text)
+            self.assertIn('fpsqrt( fptype_amp( 0.5 ) )', text)
+
+
 class TestMomentaInDenomPrecision(unittest.TestCase):
     """The TMPs that only involve momenta are computed from the momenta in
     denominator precision (double for FPTYPE=v), and a custom propagator
