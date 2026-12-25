@@ -23,3 +23,4 @@ work against the current MadSpace build.
    examples/integrator
    examples/integrator-madnis
    examples/flow-training
+   examples/gradients

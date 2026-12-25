@@ -37,7 +37,7 @@ public:
         DummyAllocHints<true> input_grad_alloc_hints;
         // inputs whose gradient is never used (literals, integer intermediates); the
         // backward kernels write it to batch-sized scratch memory instead of a
-        // broadcast gradient, see backward_batch_foreach
+        // broadcast gradient, see kernelgen_backward
         std::vector<bool> discard_input_grad;
     };
 

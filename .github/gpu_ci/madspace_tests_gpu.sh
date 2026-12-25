@@ -21,11 +21,11 @@ case $BACKEND in
     hip)  GPU_NAME=$(rocminfo 2> /dev/null | awk -F': *' '/Marketing Name/ {name=$2} /Device Type: *GPU/ {print name; exit}' || true) ;;
     *)    echo "::error::the madspace tests on the GPU need a GPU backend, not '$BACKEND'"; exit 2 ;;
 esac
-# test requirements the modules lack (pytest, scipy) are kept per python version, after
+# test requirements the modules lack (pytest, scipy, pyyaml) are kept per python version, after
 # the packages of the modules in the path
 DEPS=${GLOBALSCRATCH:-$HOME}/mg7-gpu-ci/cache/test-deps-$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')
 export PYTHONPATH=$MADSPACE_PREFIX${PYTHONPATH:+:$PYTHONPATH}:$DEPS
-MISSING=$(python3 -c 'import importlib.util as u; print(" ".join(m for m in ("pytest", "scipy") if u.find_spec(m) is None))')
+MISSING=$(python3 -c 'import importlib.util as u; print(" ".join(p for m, p in (("pytest", "pytest"), ("scipy", "scipy"), ("yaml", "pyyaml")) if u.find_spec(m) is None))')
 if [ -n "$MISSING" ]; then
     echo "Installing $MISSING into $DEPS"
     python3 -m pip install --quiet --target="$DEPS" $MISSING

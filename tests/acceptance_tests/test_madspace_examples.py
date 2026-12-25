@@ -280,6 +280,16 @@ class TestMadSpaceExamples(unittest.TestCase):
             self.skipTest('madspace unavailable')
         run_doc_example(self, 'cuts')
 
+    def test_madspace_example_gradients(self):
+        """docs/source/madspace/examples/gradients.rst -- gradients through a
+        phase-space mapping with torch. Needs madspace + torch (the JAX and
+        TensorFlow blocks are not run)."""
+        if not has_madspace():
+            self.skipTest('madspace unavailable')
+        if not has_torch():
+            self.skipTest('torch unavailable')
+        run_doc_example(self, 'gradients')
+
     def test_madspace_example_diagram_mapping(self):
         """docs/source/madspace/examples/diagram-mapping.rst -- a mapping
         for one Feynman diagram, t-channel plus resonant s-channel. Needs

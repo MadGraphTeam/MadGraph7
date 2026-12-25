@@ -491,11 +491,13 @@ EEPartonDensity::EEPartonDensity(
     _lepton_mass(lepton_mass),
     _prefix(prefix) {
     if (exponent_offsets.size() != pids.size()) {
-        throw std::invalid_argument(std::format(
-            "EEPartonDensity: {} exponent offsets for {} pids",
-            exponent_offsets.size(),
-            pids.size()
-        ));
+        throw std::invalid_argument(
+            std::format(
+                "EEPartonDensity: {} exponent offsets for {} pids",
+                exponent_offsets.size(),
+                pids.size()
+            )
+        );
     }
     if (lepton_mass <= 0.) {
         throw std::invalid_argument("EEPartonDensity: lepton mass must be positive");
@@ -522,7 +524,8 @@ void EEPartonDensity::initialize_globals(ContextPtr context) const {
         prefixed_name(_prefix, "eepdf_exponent"), DataType::dt_float64, shape
     );
     bool is_cpu = context->device() == cpu_device();
-    Tensor tensor = is_cpu ? global : Tensor(DataType::dt_float64, {1, _offsets.size()});
+    Tensor tensor =
+        is_cpu ? global : Tensor(DataType::dt_float64, {1, _offsets.size()});
     auto view = tensor.view<double, 2>()[0];
     for (std::size_t i = 0; i < _offsets.size(); ++i) {
         view[i] = exponent_constant(_offsets[i], _alpha_em, _lepton_mass);
@@ -548,9 +551,7 @@ NamedVector<Value> EEPartonDensity::build_function_impl(
         {static_cast<int>(_offsets.size())}
     );
     auto constant = fb.gather(index, exponents);
-    auto two_a = fb.full(
-        {2. * _alpha_em / M_PI, fb.batch_size({q})}
-    );
+    auto two_a = fb.full({2. * _alpha_em / M_PI, fb.batch_size({q})});
     auto exponent = fb.add(fb.mul(two_a, fb.log(q)), constant);
     return {{"pdf", fb.mul(reduced, fb.pow(omx, exponent))}};
 }
@@ -582,12 +583,14 @@ EELuminosity::EELuminosity(
     _alpha_em(alpha_em),
     _lepton_mass(lepton_mass) {
     if (pids1.size() != pids2.size()) {
-        throw std::invalid_argument(std::format(
-            "EELuminosity: {} components on beam 1 but {} on beam 2; the two "
-            "are paired term by term and must correspond",
-            pids1.size(),
-            pids2.size()
-        ));
+        throw std::invalid_argument(
+            std::format(
+                "EELuminosity: {} components on beam 1 but {} on beam 2; the two "
+                "are paired term by term and must correspond",
+                pids1.size(),
+                pids2.size()
+            )
+        );
     }
     if (offsets1.size() != pids1.size() || offsets2.size() != pids2.size()) {
         throw std::invalid_argument(
@@ -653,10 +656,12 @@ NamedVector<Value> EELuminosity::build_function_impl(
 namespace {
 std::vector<int> single_table_pid(const PdfGrid& grid) {
     if (grid.pids.size() != 1) {
-        throw std::invalid_argument(std::format(
-            "TabulatedLuminosity: the table must hold exactly one flavour, not {}",
-            grid.pids.size()
-        ));
+        throw std::invalid_argument(
+            std::format(
+                "TabulatedLuminosity: the table must hold exactly one flavour, not {}",
+                grid.pids.size()
+            )
+        );
     }
     return grid.pids;
 }
@@ -789,7 +794,7 @@ void AlphaSGrid::initialize_coefficients(Tensor tensor) const {
     // the extrapolation of AlphaS_Ipol of LHAPDF in the padding segments: below
     // the grid alpha_s at the first knot and the logarithmic gradient to the
     // next knot of another q (a first knot can be a flavor threshold), which
-    // kernel_interpolate_alpha_s takes as a power of q^2, and above the grid
+    // the interpolate_alpha_s kernel takes as a power of q^2, and above the grid
     // the last value at both ends of the cubic
     std::size_t next = 1;
     while (q.at(next) == q.at(0)) {
