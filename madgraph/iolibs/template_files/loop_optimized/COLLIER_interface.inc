@@ -159,6 +159,12 @@ C     Initialize the event if it is the first time collier is called on this PS 
         MUST_INIT_EVENT = .False.
         IF (COLLIERGlobalCache.eq.0) THEN
           CALL InitEvent_cll()
+        ELSEIF (COLLIER_CACHE_ACTIVE.ne.1) THEN
+C         The global cache is off (initialisation points,
+C         or a stability rescue of this PS point) and these
+C         calls are not counted: keep the counts of the last
+C         cached event for the check at the next PS point.
+          CALL InitEvent_cll((UNIQUE_ID-1)*N_CACHES+1)
         ELSE
           DO I=1,N_CACHES
 C           Record how many events where put in the cache. On the first PS point.
@@ -580,7 +586,7 @@ C       Never activate anything in the checkphase
 C       Handle the request of turning off the caching
         IF (.NOT.ONOFF) THEN
           IF (COLLIER_CACHE_ACTIVE.eq.1) THEN
-            CALL SwitchOffCache_cll((unique_id-1)*4+1)
+            CALL SwitchOffCache_cll((unique_id-1)*N_CACHES+1)
             COLLIER_CACHE_ACTIVE = 0
           ENDIF
 C         If we were asked to turn the cache off but it was already so, then do nothing       
@@ -603,7 +609,7 @@ C       If we activate it for the first time, make sure to store the value of th
           COLLIERMode_BU     = COLLIERMode
           COLLIERUseInternalStabilityTest_BU = COLLIERUseInternalStabilityTest
           CTModeRun_BU       = CTModeRun
-          CALL SwitchOnCache_cll((unique_id-1)*4+1)
+          CALL SwitchOnCache_cll((unique_id-1)*N_CACHES+1)
           COLLIER_CACHE_ACTIVE = 1
           RETURN
         ENDIF
@@ -669,7 +675,7 @@ C         Make sure all caches are switched off at first.
         ENDIF
 
 C       Now we can finally activate the cache
-        CALL SwitchOnCache_cll((unique_id-1)*4+1)
+        CALL SwitchOnCache_cll((unique_id-1)*N_CACHES+1)
         COLLIER_CACHE_ACTIVE = 1
 
       END
