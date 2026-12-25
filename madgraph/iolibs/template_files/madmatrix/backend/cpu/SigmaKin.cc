@@ -158,7 +158,7 @@ namespace madmatrix
   // flavor. FLAVOR is not permuted, so input slot k reads the base leg
   // pinv[k] it is fed to: cFlavors[iflavor][pinv[k]]. A decay-block leaf
   // (countable_tab 0) is skipped -- a crossing never moves one, and the
-  // resonance-level symmetry of the blocks is the constant ident_resonance --
+  // resonance-level symmetry of the blocks is ident_resonance_tab[iflavor] --
   // exactly as the fortran GET_IDENT_CROSS.
   int
   ident_cross( int cross, int iflavor )
@@ -170,7 +170,7 @@ namespace madmatrix
       bpid[k] = ( ic[k] == 1 ) ? ids_base[perm[k]] : antipid_base[perm[k]];
     bool used[npar];
     for( int k = 0; k < npar; k++ ) used[k] = false;
-    int fact = ident_resonance;
+    int fact = ident_resonance_tab[iflavor];
     for( int k = npari; k < npar; k++ )
     {
       if( used[k] || !countable_tab[perm[k]] ) continue;

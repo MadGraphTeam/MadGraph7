@@ -365,11 +365,11 @@ class TestFlavorSymmetryFactor(FlavorLegSymmetryCase):
             res.extend([common / factor for factor in self.factors(me)])
         return sorted(res)
 
-    def factors(self, me):
+    def factors(self, me, decays_only=False):
         """The factor of each flavor"""
         process = me.get('processes')[0]
         data = export_v4.ProcessExporterFortran._get_broken_symmetry_data(
-                                                                   process, 2)
+                                                      process, 2, decays_only)
         return [test_export_v4.BrokenSymmetryDecayChainTest.
                                   _evaluate_broken_symmetry(data, flavor)
                 for flavor in self.flavor_table(me)]
@@ -380,6 +380,29 @@ class TestFlavorSymmetryFactor(FlavorLegSymmetryCase):
                               ('generate q q > z q q', [1, 2, 1])):
             me, = self.matrix_elements(line)
             self.assertEqual(self.factors(me), factors)
+
+    def test_crossed_processes(self):
+        """The factor of a crossed process has a part from the decays, which
+        depends on the flavor: z z > e+ e- mu+ mu- had the 2 of e+ e- e+ e-"""
+        for line, resonance, decays in (
+                ('g u > z z u, z > q qx', 2, [2, 1, 2]),
+                ('u u > z z u u, z > q qx', 2, [2, 1, 2]),
+                ('g u > z{0} z{T} u, z > q qx', 1, [1] * 4),
+                ('q q > z q q', 1, [1, 1, 1])):
+            me, = self.matrix_elements('generate ' + line)
+            exporter = export_v4.ProcessExporterFortranSA(None)
+            holes = exporter.get_ident_resonance_dict(me, 'M0_')
+            self.assertEqual(holes['ident_resonance'], resonance)
+            # GET_IDENT_CROSS is as before when there is nothing to correct
+            self.assertEqual(
+                'M0_BROKEN_SYM_DECAYS(FLAV' in
+                                       holes['ident_resonance_function'],
+                resonance > 1)
+            self.assertEqual([resonance / factor for factor in
+                              self.factors(me, decays_only=True)], decays)
+            self.assertEqual(
+                [me.get_identical_flavor_factor(flavor, decays_only=True)
+                 for flavor in me.get_external_flavors()], decays)
 
     def test_two_decays_of_one_particle(self):
         """The third z decays to leptons: it is not identical to the others,

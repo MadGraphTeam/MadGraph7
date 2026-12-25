@@ -559,8 +559,10 @@ class ProcessExporterFortran(VirtualExporter,
         super(ProcessExporterFortran,self).__init__(dir_path, opt)
 
     @staticmethod
-    def _get_broken_symmetry_data(process, ninitial):
-        """Return decay-aware symmetry metadata for broken_sym generation."""
+    def _get_broken_symmetry_data(process, ninitial, decays_only=False):
+        """Return decay-aware symmetry metadata for broken_sym generation.
+        decays_only: without the final legs that do not decay (see
+        get_ident_resonance_dict)."""
 
         if any(leg.get('onium') for leg in process.get('legs')):
             # Bound states are generated without flavour grouping: there is no
@@ -619,6 +621,9 @@ class ProcessExporterFortran(VirtualExporter,
             return components, current_fingerprints, next_flav_index
 
         components, _, _ = recurse(process.get_final_state_tree(), ninitial + 1)
+        if decays_only:
+            components[0] = [entry for entry in components[0]
+                             if entry['length'] > 1]
 
         comp_starts = []
         comp_ends = []
@@ -3752,8 +3757,8 @@ param_card.inc: ../Cards/param_card.dat\n\t../bin/madevent --allow-stdin treatca
 
         replace_dict['iden_cross_lines'] = \
             self.get_iden_cross_lines(matrix_element)
-        replace_dict['ident_resonance'] = \
-            self.compute_crossing_tables(matrix_element)['ident_resonance']
+        replace_dict.update(self.get_ident_resonance_dict(matrix_element,
+                                                          prefix))
         ncross = len(self.output_crossing_table(matrix_element))
         replace_dict.update(dict(
             (key, value % {'proc_prefix': prefix, 'ncross': ncross,
@@ -4111,12 +4116,11 @@ param_card.inc: ../Cards/param_card.dat\n\t../bin/madevent --allow-stdin treatca
             'proc_prefix': cp,
             'nflav': nflav,
             'iden_cross_lines': self.get_iden_cross_lines(matrix_element),
-            'ident_resonance':
-                self.compute_crossing_tables(matrix_element)['ident_resonance'],
             'maxhel': hel_data['maxhel'],
             'nhstate_data': hel_data['nhstate_data'],
             'states_data': hel_data['states_data'],
             'flip_data': hel_data['flip_data']}
+        routines_dict.update(self.get_ident_resonance_dict(matrix_element, cp))
         routines_dict.update(self.crossing_table_replace_dict(
             matrix_element, table))
         crossing_routines = open(crossing_template).read() % routines_dict
@@ -4646,6 +4650,28 @@ C     process's own leg, the view APPLY_CROSSING_TABLE takes.
             self.format_integer_data_lines('IDS_BASE', tables['ids_base']),
             self.format_integer_data_lines('ANTIPID_BASE', tables['antipid_base']),
             self.format_integer_data_lines('COUNTABLE', tables['countable'])])
+
+    def get_ident_resonance_dict(self, matrix_element, prefix):
+        """The holes of GET_IDENT_CROSS for the part of the identical factor
+        that comes from the decays. IDENT_RESONANCE is the one of the grouped
+        legs: when it is not 1, a BROKEN_SYM of the decays only corrects it for
+        the flavor (z z > e+ e- mu+ mu- has 1, e+ e- e+ e- has 2)."""
+
+        factor = self.compute_crossing_tables(matrix_element)['ident_resonance']
+        if factor == 1:
+            return {'ident_resonance': 1, 'ident_resonance_decl': '',
+                    'ident_resonance_flavor': '',
+                    'ident_resonance_function': ''}
+        name = '%sBROKEN_SYM_DECAYS' % prefix
+        process = matrix_element.get('processes')[0]
+        data = self._get_broken_symmetry_data(process, process.get_ninitial(),
+                                              decays_only=True)
+        return {'ident_resonance': factor,
+                'ident_resonance_decl':
+                    '\n      INTEGER %s\n      EXTERNAL %s' % (name, name),
+                'ident_resonance_flavor': '/%s(FLAVOR)' % name,
+                'ident_resonance_function': '\n\n' +
+                    self._make_broken_sym_fortran_function(name, data).rstrip()}
 
     @staticmethod
     def _leaf_block_sizes(process):

@@ -107,6 +107,10 @@ ANNOUNCEMENT:
        (4 tops) gave the same directory to several matrix elements, of which only one was
        kept; decay chains with beams that have some flavours in common only (define us = u s;
        us q3 > z us q3, z > e+ e-) lost or added a beam order.
+   OM: output standalone and standalone_fortran with flavour grouping: crossed processes with
+       identical particles that decay to different members of a group had the symmetry factor of
+       the identical case: with p p > z z j, z > l+ l-, the |M|^2 of u u~ > z z g with
+       e+ e- mu+ mu- was 2 times too small. Rates (mg7, madevent) were right.
    OM: python library of standalone_fortran (all_matrix.f, since 0.2.0): with the flavours in
        another order than the tabulated one, momenta were exchanged between legs that are not
        identical, or not exchanged when needed (z > q q~ q q~, z z with two decays), and the

@@ -6626,17 +6626,19 @@ class HelasMatrixElement(base_objects.PhysicsObject):
         else:
             return self['allowed_flavors_with_iden']
 
-    def get_identical_flavor_factor(self, flavor):
+    def get_identical_flavor_factor(self, flavor, decays_only=False):
         """The symmetry factor of the final state for this flavor of the
         external legs: the exchanges of identical particles, and of particles
         with identical decays. 1 for the empty flavor of a matrix element
-        without diagram."""
+        without diagram.
+        decays_only: without the exchanges of the final legs that do not decay,
+        the part that a crossing does not change."""
 
         if not flavor:
             return 1
         flavor = iter(flavor)
 
-        def content(process):
+        def content(process, decays_only=False):
             """What identifies the products of a process, and its factor"""
             chains = list(process.get('decay_chains'))
             products, factor = collections.Counter(), 1
@@ -6654,14 +6656,15 @@ class HelasMatrixElement(base_objects.PhysicsObject):
                 else:
                     key += (next(flavor),)
                 products[key] += 1
-            for multiplicity in products.values():
-                factor *= math.factorial(multiplicity)
+            for key, multiplicity in products.items():
+                if not decays_only or isinstance(key[-1], frozenset):
+                    factor *= math.factorial(multiplicity)
             return frozenset(products.items()), factor
 
         process = self.get('processes')[0]
         for _ in range(process.get_ninitial()):
             next(flavor)
-        return content(process)[1]
+        return content(process, decays_only)[1]
 
     def get_flavor_pdg_combinations(self, model=None):
         """Return every physical external-PDG combination this matrix element
