@@ -1,0 +1,163 @@
+# Unbiased integrals with a data-dependent stop (madspace)
+
+Why the integral of a channel is an average with weights planned in advance
+(`PlannedWeights`, `PlannedIntegral`, `PlannedStepSums`), and not the mean over
+the points of the last grid.
+
+## The problem
+
+The cross section of `output mg7` was biased low when the channels needed few
+events, and the quoted error did not cover it: `p p > w+ w+ j j QCD=0,
+w+ > l+ vl` gave -3 % at 1k events and -0.6 % at 10k. It affects all releases
+with madspace up to this change.
+
+The cause is optional stopping. The survey and the generation of a channel are a
+sequence of batches; each VEGAS iteration drops the points of the one before
+(`clear_events()`), and a channel stops when `count_unweighted >= count_target`.
+Both numbers come from the very points that are quoted. A batch that missed the
+tail of the weights has a low integral, hence a low target, and a low maximum
+weight, hence a high unweighting efficiency: it stops there and is kept. A batch
+that found the tail is followed by another one, which replaces it. The variance is
+low in the same batches, so the error is too small as well.
+
+Averaging over all points of all iterations does not solve this. It is still an
+average that stops when it is low; in a toy with log-normal weights the bias goes
+from -0.3...-0.5 % to -0.1...-0.27 %. Inverse-variance weights add a bias of their
+own, since a batch that missed the tail also has a low variance.
+
+The same holds for the ratios of the weighting steps (unweighting against a
+surrogate or a second matrix element), which decide the number of events too: a
+toy with a second unweighting step was low by 13 %.
+
+## The solution
+
+The integral is `I = sum_k a_k I_k` over all batches `k`, where `a_k` is fixed
+*before* batch `k` is generated, from the results of the earlier batches only.
+Then `E[I_k | earlier] = I_true` for each batch, and `E[I] = I_true` as soon as the
+`a_k` always add up to 1, whatever decides when to stop and how large the batches
+are. `PlannedWeights` enforces this: a batch gets a share of the weight that is
+still left over, and a channel may only stop when nothing is left over
+(`integral_complete()`). A channel that has its events, but weight left over, gets
+one more small *closing batch*. Points after the integral is complete (top-ups of a
+channel that lost events to a new maximum weight or to a larger share) have weight 0.
+The squared error is `sum_k a_k^2 s_k^2 / n_k`, which is unbiased too.
+
+The choice of the shares affects the variance and the number of points, never the
+expectation value:
+
+- **VEGAS iterations** (`plan_vegas_batch`): `1 / (1 + (later / n)^2)`, with `later`
+  the larger of the points already scheduled and `integral_reserve` (1.2) times the
+  points expected to be needed for the target. The square is there because the
+  variance per point falls about like 1/n while the grid adapts. The first iteration
+  on a flat grid gets 0 if more follow.
+- **Generation batches** (`plan_generation_batch`): `n / remaining`, i.e. the same
+  weight per point. `remaining` has a reserve of up to 50 %
+  (`integral_extrapolation_reserve`): the maximum weight still grows, so the efficiency
+  measured so far is too high for many more points. Without it the weights are used up
+  early and the last points are lost (`w+ w+ j j` at 100k events: error 0.100 % instead
+  of 0.081 %, for 0.6 % fewer points). `remaining` is at least the size of a closing
+  batch, so that a tiny last batch cannot get a large weight.
+- **Closing batch** (`closing_batch_count`): `integral_closing_fraction` (0.25) of
+  the points that would give the left-over weight the weight per point of the rest.
+  Larger values cost points, smaller ones precision.
+- **Unknown channel** (nothing known about its efficiency): 0, a pilot batch.
+  `set_expected()` gives a channel the integral and the efficiency to expect. They only
+  plan its first batch and do not enter the results. Used for the channels that MadNIS
+  trained (from the survey before the training) and for gridpacks; without it, up to
+  half of the points of these runs were lost to the integral.
+
+`optimize()`, `fix_max_weights()` and a larger event target set during the run
+generate more points than were planned, for a reason that does not depend on the
+weights. `reopen_integral()` scales the weights used so far by a constant, so that
+these points contribute.
+
+The rest of a run still uses the points of the current grid only: the maximum
+weight, the unweighting efficiency, `rel_std_dev` (the automatic MadNIS decision)
+and the histograms, whose sum is scaled to the integral.
+
+### Gridpacks
+
+- `run_mode = minimal` (the default): `channels.json` now has the `expected` integral
+  and unweighting efficiency of each channel, see `set_expected()`.
+- `run_mode = fix_max_weight`: the integral of the gridpack and that of the run are
+  combined with the numbers of points as weights, no longer with the inverse
+  variances, for the reason above. `abs_integral` has a `count` for it.
+
+### Reproducibility
+
+The result stays a function of the seed alone. The shares are computed when a round
+is dispatched, with no job of the channel in flight, and the expected number of points
+is rounded to an integer: the event counts can differ in the last bit between thread
+counts, and that must not reach the weights.
+
+## Validation
+
+`madspace/tests/test_integral_stopping.py` uses channels where 0.025 % of the points
+carry 20 % of the integral. The old code is 11-14 % low there, with errors half as
+large as the spread; the new one agrees with the exact value.
+
+LO, 13 TeV, fixed scales, MadNIS off, `sm-no_b_mass`; mean +- error of the mean over
+the seeds, spread and quoted error of a single run, generated points:
+
+| process | events | before | spread / quoted | points | now | spread / quoted | points |
+|---|---|---|---|---|---|---|---|
+| `t t~ j` [pb] | 1k | 1003.5 +- 1.5 | 0.73 / 0.91 % | 0.26M | 1005.8 +- 1.2 | 0.75 / 0.79 % | 0.28M |
+| | 10k | 1004.6 +- 0.9 | 0.31 / 0.31 % | 0.70M | 1005.4 +- 0.4 | 0.23 / 0.25 % | 0.78M |
+| | 100k | 1005.4 +- 0.2 | 0.09 / 0.09 % | 3.46M | 1005.2 +- 0.2 | 0.07 / 0.07 % | 3.62M |
+| `z j j` [pb] | 1k | 5788 +- 12 | 0.98 / 0.84 % | 0.47M | 5836 +- 8 | 0.86 / 0.79 % | 0.49M |
+| | 10k | 5814.4 +- 4.2 | 0.25 / 0.27 % | 1.96M | 5829.3 +- 1.9 | 0.20 / 0.22 % | 2.15M |
+| | 100k | 5829.1 +- 1.6 | 0.10 / 0.09 % | 10.37M | 5828.6 +- 1.4 | 0.07 / 0.08 % | 10.93M |
+| `w+ w+ j j` [fb] | 1k | 7.812 +- 0.013 | 0.80 / 0.90 % | 2.95M | 8.097 +- 0.027 | 2.14 / 2.22 % | 3.04M |
+| | 10k | 8.019 +- 0.005 | 0.23 / 0.25 % | 10.17M | 8.070 +- 0.004 | 0.30 / 0.32 % | 11.18M |
+| | 100k | 8.064 +- 0.001 | 0.04 / 0.06 % | 58.22M | 8.073 +- 0.001 | 0.04 / 0.08 % | 59.58M |
+
+(12-25 seeds before, 40 seeds now, at least 10 at 100k; `w+ w+ j j` is `p p > w+ w+ j j
+QCD=0, w+ > l+ vl`.) The larger error of `w+ w+ j j` at 1k is the honest one: these
+channels have rare large weights, which the old estimate dropped.
+
+With trained MadNIS (`t t~ j`, 10 seeds) there was no visible bias, since the weights
+have no tail, and nothing changes: 1006.8 +- 1.5 at 1k events, 1006.1 +- 0.7 at 10k,
+with the same points and errors as before.
+
+The shares of the channels in the event sample follow the same integrals. For the
+`w+ w+ j j` runs with 1k events, the average shares of the 37 channels with more than
+3 expected events differ from those at 100k events with chi2 = 240 before and 41 now.
+
+Gridpacks of `p p > z j j`, 40 seeds. No bias is visible before or now; the points of
+a gridpack run are mostly its first batches, on a finished grid.
+
+| run mode | events | before | spread | points | now | spread | points |
+|---|---|---|---|---|---|---|---|
+| `minimal` | 300 | 5832 +- 14 | 1.54 % | 0.060M | 5835 +- 11 | 1.15 % | 0.061M |
+| | 3000 | 5823.2 +- 5.4 | 0.58 % | 0.114M | 5830.5 +- 5.1 | 0.55 % | 0.134M |
+| `fix_max_weight` | 300 | 5844 +- 10 | 1.09 % | 0.053M | 5834 +- 9 | 1.01 % | 0.056M |
+| | 3000 | 5831.0 +- 4.1 | 0.44 % | 0.153M | 5827.5 +- 4.1 | 0.45 % | 0.165M |
+
+### Cost
+
+Survey plus generation on lemaitre4 (EPYC 9534, 8 cores, AVX-512), old and new code
+alternating in one job, 10 seeds (`w+ w+ j j`: 6, at 100k 5), wall time in s:
+
+| process | 1k events | 10k events | 100k events |
+|---|---|---|---|
+| `t t~ j` | 0.099 -> 0.110 | 0.278 -> 0.305 | 1.53 -> 1.58 |
+| `z j j` | 0.335 -> 0.343 | 1.35 -> 1.45 | 6.61 -> 6.79 |
+| `w+ w+ j j` | 3.64 -> 3.69 | 14.8 -> 15.2 | 73.2 -> 73.4 |
+
+The number of points grows by 3-8 % at 1k events, 6-12 % at 10k and 2-6 % at 100k. The
+extra points are mostly the closing batches; they enter the integral, so the error is
+equal or smaller where the old one was right.
+
+## Limits
+
+- A survey without generation (partial widths, `survey()` alone) and a run stopped by
+  the user quote the average over the weights used so far, normalised to their sum.
+  With a fixed number of iterations this is unbiased; a stop by the user's request or
+  by `survey_target_precision` is not covered by the argument above.
+- A batch job that repeats itself to pass the cuts (`cut_efficiency_threshold`)
+  decides on its own points when to stop. This is an effect of relative order one over
+  the points that pass, and was not changed.
+- The number of events of a channel is its share rounded with the largest remainders.
+  A channel that expects less than about half an event gets none, whatever the seed.
+  This changes the event sample, not the cross section, and was not changed (0.4 % of
+  the `w+ w+ j j` cross section at 1k events).

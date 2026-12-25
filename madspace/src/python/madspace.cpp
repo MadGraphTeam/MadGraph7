@@ -3529,6 +3529,21 @@ PYBIND11_MODULE(_madspace_py, m) {
             pydoc::doc("GeneratorConfig::batch_overshoot_sigma")
         )
         .def_readwrite(
+            "integral_reserve",
+            &GeneratorConfig::integral_reserve,
+            pydoc::doc("GeneratorConfig::integral_reserve")
+        )
+        .def_readwrite(
+            "integral_extrapolation_reserve",
+            &GeneratorConfig::integral_extrapolation_reserve,
+            pydoc::doc("GeneratorConfig::integral_extrapolation_reserve")
+        )
+        .def_readwrite(
+            "integral_closing_fraction",
+            &GeneratorConfig::integral_closing_fraction,
+            pydoc::doc("GeneratorConfig::integral_closing_fraction")
+        )
+        .def_readwrite(
             "mlm_hardest_shower_scale",
             &GeneratorConfig::mlm_hardest_shower_scale,
             pydoc::doc("GeneratorConfig::mlm_hardest_shower_scale")
@@ -4181,6 +4196,23 @@ PYBIND11_MODULE(_madspace_py, m) {
             &ChannelEventGenerator::set_fixed_max_weight,
             py::arg("max_weight"),
             pydoc::doc("ChannelEventGenerator::set_fixed_max_weight")
+        )
+        .def(
+            "set_expected",
+            &ChannelEventGenerator::set_expected,
+            py::arg("abs_integral"),
+            py::arg("efficiency"),
+            pydoc::doc("ChannelEventGenerator::set_expected")
+        )
+        .def(
+            "expected_abs_integral",
+            &ChannelEventGenerator::expected_abs_integral,
+            pydoc::doc("ChannelEventGenerator::expected_abs_integral")
+        )
+        .def(
+            "expected_efficiency",
+            &ChannelEventGenerator::expected_efficiency,
+            pydoc::doc("ChannelEventGenerator::expected_efficiency")
         )
         .def(
             "max_weight",

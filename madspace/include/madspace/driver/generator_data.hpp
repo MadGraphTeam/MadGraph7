@@ -50,11 +50,115 @@ public:
             _var_sum += mean_diff * (value - _mean);
         }
     }
+    /// Add all values pushed to `other`.
+    void merge(const RunningIntegral& other) {
+        if (other._count == 0) {
+            return;
+        }
+        std::size_t count = _count + other._count;
+        double mean_diff = other._mean - _mean;
+        double other_fraction = static_cast<double>(other._count) / count;
+        _var_sum += other._var_sum + mean_diff * mean_diff * _count * other_fraction;
+        _mean += mean_diff * other_fraction;
+        _count = count;
+    }
 
 private:
     double _mean;
     double _var_sum;
     std::size_t _count;
+};
+
+/// Signed and absolute integral with their variances.
+struct IntegralEstimate {
+    /// Integral of the weights.
+    double mean;
+    /// Variance per point: `variance / count` is the squared error of `mean`.
+    double variance;
+    /// Integral of the absolute weights.
+    double mean_abs;
+    /// Like `variance`, for `mean_abs`.
+    double variance_abs;
+    /// Number of points.
+    std::size_t count;
+};
+
+/**
+ * Weights of a sequence of batches in an average, fixed before each batch is
+ * generated, so that the average is unbiased although the number of batches and
+ * their sizes depend on the generated points.
+ *
+ * A channel stops when it has enough unweighted events, so a batch that missed
+ * the tail of the weights (low integral, low maximum weight) tends to be the
+ * last one, while a batch that found it is followed by others. The last batch
+ * and the average over all points are both biased low by this.
+ *
+ * Here the average is @f$\sum_k a_k I_k@f$, where @f$a_k@f$ is a share of the
+ * weight the batches before @f$k@f$ left over, chosen from their results only. The
+ * expectation value is that of the @f$I_k@f$ if the weights add up to 1, that is, if
+ * generation only stops when they are @ref complete. Later batches get no weight.
+ */
+class PlannedWeights {
+public:
+    /// Finish the current batch, which has `batch_count` points, and start one that
+    /// gets the fraction `share` of the weight left over so far.
+    void start_batch(double share, std::size_t batch_count);
+    /// Finish the current batch, which has `batch_count` points, and scale the
+    /// weights so far with `keep`, so that the later batches get more. `keep` must
+    /// not depend on the generated points.
+    void reopen(double keep, std::size_t batch_count);
+    /// Whether @ref start_batch was called.
+    bool started() const { return _started; }
+    /// Whether no weight is left over. The current batch counts as done.
+    bool complete() const { return _open == 0.; }
+    /// Weight of the current batch.
+    double batch() const { return _batch; }
+    /// Points needed for the weight left over, if they are to have the same weight
+    /// per point as the points so far, and at most as many as there are.
+    double closing_count(std::size_t batch_count) const;
+
+private:
+    bool _started = false;
+    // left for the batches after the current one
+    double _open = 1.;
+    double _batch = 0.;
+    // of the batches before the current one, and their points
+    double _used = 0.;
+    std::size_t _used_count = 0;
+};
+
+/// Integral estimate from batches with @ref PlannedWeights.
+class PlannedIntegral {
+public:
+    /// See @ref PlannedWeights::start_batch.
+    void start_batch(double share);
+    /// See @ref PlannedWeights::reopen.
+    void reopen(double keep);
+    /// Add points to the current batch.
+    void add(const RunningIntegral& integral, const RunningIntegral& abs_integral);
+    /// See @ref PlannedWeights::started.
+    bool started() const { return _weights.started(); }
+    /// See @ref PlannedWeights::complete.
+    bool complete() const { return _weights.complete(); }
+    /// Whether points with a nonzero weight were added, see @ref estimate.
+    bool has_estimate() const {
+        return _weight > 0. || (_weights.batch() > 0. && _batch.count() > 0);
+    }
+    /// The estimate, normalized to the weights used so far.
+    IntegralEstimate estimate() const;
+    /// See @ref PlannedWeights::closing_count.
+    double closing_count() const { return _weights.closing_count(_batch.count()); }
+
+private:
+    void close_batch();
+
+    PlannedWeights _weights;
+    // sums over the batches before the current one
+    double _weight = 0.;
+    double _mean = 0., _error2 = 0.;
+    double _mean_abs = 0., _error2_abs = 0.;
+    std::size_t _count = 0;
+    RunningIntegral _batch, _batch_abs;
 };
 
 /// Tunable parameters of @ref EventGenerator.
@@ -116,6 +220,19 @@ struct GeneratorConfig {
     /// Number of standard deviations of headroom added when sizing a batch,
     /// to avoid overshooting the target count.
     double batch_overshoot_sigma = 1.0;
+    /// During the VEGAS iterations, the integral estimate plans for this multiple of
+    /// the points expected to be needed for the target count, see
+    /// @ref PlannedIntegral. If a channel needs more than planned, the points beyond
+    /// do not improve its integral; if it needs fewer, a closing batch follows.
+    double integral_reserve = 1.2;
+    /// The same for the generation after the VEGAS iterations, as a fraction added to
+    /// the expected points: the maximum weight still grows, so the efficiency measured
+    /// so far is too high for many more points. Reduced if fewer points are expected
+    /// than there are already.
+    double integral_extrapolation_reserve = 0.5;
+    /// Size of the closing batch, relative to @ref PlannedIntegral::closing_count.
+    /// The other batches do not get more weight per point than it either.
+    double integral_closing_fraction = 0.25;
     /// MLM merging: write the event's hardest scale as the pt_clust of the
     /// outgoing particles that are not light partons; see
     /// @ref apply_mlm_hardest_shower_scale. When false and
@@ -244,7 +361,8 @@ struct GeneratorStatus {
     double mean_abs;
     /// Standard error of @ref mean_abs.
     double error_abs;
-    /// Relative standard deviation of the absolute weights.
+    /// Relative standard deviation of the absolute weights since the last reset of
+    /// the event files.
     double rel_std_dev;
     /// Weighted events generated so far.
     std::size_t count;

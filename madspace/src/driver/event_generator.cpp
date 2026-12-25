@@ -129,15 +129,25 @@ void EventGenerator::run_generate(GenerateMode mode) {
     reset_start_time();
     print_gen_init();
 
-    // The target gives the first round a truncation budget; fix_max_weights uses the
-    // freeze count as target.
+    // The target gives the first round a truncation budget and the weights of its
+    // batches; fix_max_weights uses the freeze count as target. The channels of a
+    // gridpack know the share of the events to expect.
+    double expected_total = 0.;
     for (auto& channel : _channels) {
-        if (channel->status().count_opt == 0 || mode == GenerateMode::fix_max_weights) {
+        expected_total += channel->expected_abs_integral();
+    }
+    for (auto& channel : _channels) {
+        if (mode == GenerateMode::fix_max_weights) {
             channel->set_target_count(
-                mode == GenerateMode::fix_max_weights
-                    ? channel->first_pass_freeze_max_weight_after()
-                          .value_or(_config.freeze_max_weight_after)
-                    : _config.target_count
+                channel->first_pass_freeze_max_weight_after().value_or(
+                    _config.freeze_max_weight_after
+                )
+            );
+        } else if (channel->status().count_opt == 0) {
+            double expected = channel->expected_abs_integral();
+            double fraction = expected > 0. ? expected / expected_total : 1.;
+            channel->set_target_count(
+                static_cast<std::size_t>(std::ceil(fraction * _config.target_count))
             );
         }
     }
@@ -149,6 +159,19 @@ void EventGenerator::run_generate(GenerateMode mode) {
         update_integral_fractions();
     }
 
+    // The survey planned the integrals for the target count of generate().
+    if (mode != GenerateMode::events) {
+        for (auto& channel : _channels) {
+            channel->reopen_integral(0.);
+        }
+    }
+
+    // the smallest number of points per job
+    std::size_t job_size = std::numeric_limits<std::size_t>::max();
+    for (auto& context : _contexts) {
+        job_size = std::min(job_size, device_batch_size(context));
+    }
+
     // only the generation of events can stop early, see request_stop()
     auto stopping = [&] { return mode == GenerateMode::events && _stop_requested; };
     while (true) {
@@ -158,34 +181,54 @@ void EventGenerator::run_generate(GenerateMode mode) {
              channel_index < _channels.size() && !stopping();
              ++channel_index) {
             auto& channel = _channels.at(channel_index);
-            double integral_frac = _channel_integral_fractions.at(channel_index);
+            // enough events, but stopping now would bias the integral
+            bool close_integral = false;
             if (mode == GenerateMode::optimize_only) {
                 if (!channel->needs_optimization()) {
                     continue;
                 }
-            } else if (integral_frac > 0 &&
+            } else if (_channel_integral_fractions.at(channel_index) > 0 &&
                        channel->status().count_unweighted >=
                            channel->status().count_target) {
-                continue;
+                if (channel->integral_complete()) {
+                    continue;
+                }
+                close_integral = true;
             }
-            if (channel->needs_optimization()) {
+            if (channel->needs_optimization() && !close_integral) {
                 if (!_channel_optimizing.at(channel_index)) {
                     _channel_optimizing.at(channel_index) = true;
+                    std::size_t batch_event_count = channel->next_vegas_batch_size();
+                    channel->plan_vegas_batch(
+                        batch_event_count,
+                        // the number of iterations is not known
+                        mode == GenerateMode::optimize_only
+                            ? 100 * _config.max_batch_size
+                            : 0,
+                        mode != GenerateMode::optimize_only
+                    );
                     _ready_jobs.push_back({
                         .channel_index = channel_index,
                         // optimize_only keeps no events
                         .unweight = mode != GenerateMode::optimize_only,
-                        .batch_event_count = channel->next_vegas_batch_size(),
+                        .batch_event_count = batch_event_count,
                         .is_vegas_batch = true,
                     });
                 }
             } else if (!_channel_batch_pending.at(channel_index)) {
                 _channel_batch_pending.at(channel_index) = true;
                 _channel_batch_dispatch_done.at(channel_index) = false;
+                std::size_t batch_event_count = close_integral
+                    ? channel->closing_batch_count()
+                    : next_batch_event_count(channel_index);
+                // full device batches are generated, see start_jobs()
+                channel->plan_generation_batch(
+                    (batch_event_count + job_size - 1) / job_size * job_size
+                );
                 _ready_jobs.push_back({
                     .channel_index = channel_index,
                     .unweight = true,
-                    .batch_event_count = next_batch_event_count(channel_index),
+                    .batch_event_count = batch_event_count,
                     .is_vegas_batch = false,
                 });
             }
@@ -282,11 +325,18 @@ void EventGenerator::run_generate(GenerateMode mode) {
         }
         update_counts();
 
-        if (_status.done) {
-            unweight_all();
+        // channels without any integral so far get no events
+        bool integrals_complete = true;
+        for (auto [channel, fraction] : zip(_channels, _channel_integral_fractions)) {
+            if (fraction > 0 && !channel->integral_complete()) {
+                integrals_complete = false;
+            }
         }
-        if (_status.done) {
-            break;
+        if (_status.done && integrals_complete) {
+            unweight_all();
+            if (_status.done) {
+                break;
+            }
         }
     }
     print_gen_update(true);
@@ -322,6 +372,24 @@ void EventGenerator::survey(std::size_t survey_pass) {
             !(iter >= min_iters &&
               channel->abs_cross_section().rel_error() < target_precision);
     };
+    // points of the iterations that are expected after iteration `iter`, judging
+    // from the iterations before it, see iterates()
+    auto scheduled_count =
+        [&](auto& channel, std::size_t vegas_batch_size, std::size_t iter) {
+            std::size_t count = 0;
+            std::size_t next_batch_size = channel.batch_size();
+            for (std::size_t next = iter + 1; next < min_iters; ++next) {
+                count += next_batch_size;
+                next_batch_size = std::min(next_batch_size * 2, _config.max_batch_size);
+            }
+            if (count == 0 && iter + 1 < max_iters &&
+                !(channel.abs_cross_section().rel_std_dev() /
+                      std::sqrt(vegas_batch_size) <
+                  target_precision)) {
+                count = next_batch_size;
+            }
+            return count;
+        };
     // the events for the steps, until it is known whether the channel iterates
     // again and clears them
     std::vector<std::vector<GeneratorBatchJob>> deferred_jobs(_channels.size());
@@ -342,6 +410,11 @@ void EventGenerator::survey(std::size_t survey_pass) {
                 continue;
             }
             std::size_t vegas_batch_size = channel->next_vegas_batch_size();
+            channel->plan_vegas_batch(
+                vegas_batch_size,
+                scheduled_count(*channel, vegas_batch_size, iter),
+                iter >= min_iters - 1
+            );
             _ready_jobs.push_back({
                 .channel_index = i,
                 .unweight = iter >= min_iters - 1,
@@ -580,15 +653,19 @@ std::size_t EventGenerator::next_batch_event_count(std::size_t channel_index) co
     );
 }
 
+std::size_t EventGenerator::device_batch_size(const ContextPtr& context) const {
+    return context->device()->device_type() == DeviceType::cpu
+        ? _config.cpu_batch_size
+        : _config.gpu_batch_size;
+}
+
 std::size_t EventGenerator::start_jobs() {
     std::size_t context_index = 0;
     std::size_t unweight_dispatched = 0;
     for (auto [context, job_count] : zip(_contexts, _context_job_counts)) {
         // fill the queue to twice the thread count to keep the worker threads busy
         std::size_t target_count = 2 * context->thread_pool().thread_count();
-        std::size_t batch_size = context->device()->device_type() == DeviceType::cpu
-            ? _config.cpu_batch_size
-            : _config.gpu_batch_size;
+        std::size_t batch_size = device_batch_size(context);
 
         // give priority to unweighting jobs to reduce memory usage
         auto& unweight_queue = _context_unweight_queue.at(context_index);
@@ -727,6 +804,13 @@ void EventGenerator::apply_pending_changes() {
                     *_pending_target_count
                 )
             );
+        }
+        if (*_pending_target_count > _config.target_count) {
+            double keep = static_cast<double>(_config.target_count) /
+                static_cast<double>(*_pending_target_count);
+            for (auto& channel : _channels) {
+                channel->reopen_integral(keep);
+            }
         }
         _config.target_count = *_pending_target_count;
         _status.count_target = *_pending_target_count;
@@ -1398,6 +1482,12 @@ std::vector<Histogram> EventGenerator::histograms() const {
         std::fill(hist.bin_errors.begin(), hist.bin_errors.end(), 0.);
     }
     for (auto& channel : _channels) {
+        // The histograms have the points since the last reset of the event files,
+        // the integral those of all iterations.
+        double current_mean = channel->abs_cross_section().mean();
+        double norm = current_mean > 0.
+            ? channel->first_step_integral().mean_abs / current_mean
+            : 1.;
         for (auto [chan_hist, out_hist] : zip(channel->histograms(), hists)) {
             for (auto [chan_w, chan_w2, val, err] :
                  zip(chan_hist.bin_values,
@@ -1405,8 +1495,8 @@ std::vector<Histogram> EventGenerator::histograms() const {
                      out_hist.bin_values,
                      out_hist.bin_errors)) {
                 auto n = channel->status().count_opt;
-                val += chan_w / n;
-                err += (chan_w2 - chan_w * chan_w / n) / (n * n);
+                val += norm * chan_w / n;
+                err += norm * norm * (chan_w2 - chan_w * chan_w / n) / (n * n);
             }
         }
     }
@@ -1799,11 +1889,11 @@ EventGenerator::PassSummary EventGenerator::pass_statistics() const {
         first_count_opt += channel->status().count_opt;
         first_count_after_cuts_opt += channel->status().count_after_cuts_opt;
         if (!channel->uses_integral_prior()) {
-            auto integral = channel->first_step_integral();
-            if (integral.count > 0) {
-                rsd_var += integral.variance_abs / integral.count;
-                rsd_mean += integral.mean_abs;
-                rsd_count += integral.count;
+            auto& integral = channel->abs_cross_section();
+            if (integral.count() > 0) {
+                rsd_var += integral.variance() / integral.count();
+                rsd_mean += integral.mean();
+                rsd_count += integral.count();
             }
         }
         // a channel with fewer steps does not take part in the later ones

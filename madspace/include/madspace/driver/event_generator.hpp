@@ -275,6 +275,7 @@ private:
     void commit_unweight_job(GeneratorBatchJob& job);
     void finish_channel_job(const GeneratorBatchJob& job);
     std::size_t next_batch_event_count(std::size_t channel_index) const;
+    std::size_t device_batch_size(const ContextPtr& context) const;
     std::size_t start_jobs();
     std::size_t wait_for_result(std::size_t& in_flight);
     void reset_jobs();

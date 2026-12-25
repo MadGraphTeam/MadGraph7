@@ -45,6 +45,105 @@ std::size_t madspace::compute_generation_batch_event_count(
     return static_cast<std::size_t>(std::max(1., std::ceil(capped / efficiency)));
 }
 
+void PlannedWeights::start_batch(double share, std::size_t batch_count) {
+    if (batch_count == 0) {
+        // dropped before any of it was generated
+        _open += _batch;
+    } else if (_batch > 0.) {
+        _used += _batch;
+        _used_count += batch_count;
+    }
+    _started = true;
+    _batch = share >= 1. ? _open : share * _open;
+    _open -= _batch;
+}
+
+void PlannedWeights::reopen(double keep, std::size_t batch_count) {
+    start_batch(0., batch_count);
+    _used *= keep;
+    _open = 1. - _used;
+    if (keep == 0.) {
+        _used_count = 0;
+    }
+}
+
+double PlannedWeights::closing_count(std::size_t batch_count) const {
+    double used = _used;
+    std::size_t used_count = _used_count;
+    if (_batch > 0. && batch_count > 0) {
+        used += _batch;
+        used_count += batch_count;
+    }
+    return used > 0. ? std::min(_open / used, 1.) * used_count : 0.;
+}
+
+void PlannedIntegral::start_batch(double share) {
+    close_batch();
+    _weights.start_batch(share, _batch.count());
+    _batch.reset();
+    _batch_abs.reset();
+}
+
+void PlannedIntegral::reopen(double keep) {
+    close_batch();
+    _weights.reopen(keep, _batch.count());
+    _batch.reset();
+    _batch_abs.reset();
+    _weight *= keep;
+    _mean *= keep;
+    _error2 *= keep * keep;
+    _mean_abs *= keep;
+    _error2_abs *= keep * keep;
+    if (keep == 0.) {
+        _count = 0;
+    }
+}
+
+void PlannedIntegral::close_batch() {
+    if (has_estimate()) {
+        auto total = estimate();
+        if (_weights.batch() > 0. && _batch.count() > 0) {
+            _weight += _weights.batch();
+        }
+        _mean = total.mean * _weight;
+        _error2 = total.variance / total.count * _weight * _weight;
+        _mean_abs = total.mean_abs * _weight;
+        _error2_abs = total.variance_abs / total.count * _weight * _weight;
+        _count = total.count;
+    }
+}
+
+void PlannedIntegral::add(
+    const RunningIntegral& integral, const RunningIntegral& abs_integral
+) {
+    _batch.merge(integral);
+    _batch_abs.merge(abs_integral);
+}
+
+IntegralEstimate PlannedIntegral::estimate() const {
+    double weight = _weight, mean = _mean, error2 = _error2;
+    double mean_abs = _mean_abs, error2_abs = _error2_abs;
+    std::size_t count = _count;
+    double batch_weight = _weights.batch();
+    if (batch_weight > 0. && _batch.count() > 0) {
+        double error_factor = batch_weight * batch_weight / _batch.count();
+        weight += batch_weight;
+        mean += batch_weight * _batch.mean();
+        error2 += error_factor * _batch.variance();
+        mean_abs += batch_weight * _batch_abs.mean();
+        error2_abs += error_factor * _batch_abs.variance();
+        count += _batch.count();
+    }
+    double variance_factor = count / (weight * weight);
+    return {
+        .mean = mean / weight,
+        .variance = error2 * variance_factor,
+        .mean_abs = mean_abs / weight,
+        .variance_abs = error2_abs * variance_factor,
+        .count = count,
+    };
+}
+
 std::size_t madspace::select_combine_channel_index(
     const std::vector<std::size_t>& cum_counts, std::size_t random_index
 ) {

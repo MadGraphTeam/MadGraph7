@@ -54,6 +54,21 @@ struct StepSums {
         u += other.u;
         u2 += other.u2;
     }
+    /// Add `other` with all weights scaled by `factor`.
+    void add_scaled(const StepSums& other, double factor) {
+        double factor2 = factor * factor;
+        n += other.n;
+        a += factor * other.a;
+        aa += factor2 * other.aa;
+        b += factor * other.b;
+        ab += factor2 * other.ab;
+        bb += factor2 * other.bb;
+        sb += factor * other.sb;
+        a_sb += factor2 * other.a_sb;
+        sb2 += factor2 * other.sb2;
+        u += factor * other.u;
+        u2 += factor2 * other.u2;
+    }
     /// Relative standard deviation of the weight after the step, in units of
     /// the maximum of the last unweighting. NaN with fewer than two events.
     double weight_rsd() const {
@@ -114,6 +129,31 @@ struct StepIntegral {
     std::size_t count_after_cuts = 0;
     /// Per step, the sums over the events that entered it.
     std::vector<StepSums> sums;
+};
+
+/// The sums of the weighting steps, averaged over batches with @ref PlannedWeights.
+/// The steps change the number of unweighted events as well, so their ratios need
+/// the same treatment as the integral of the first step.
+class PlannedStepSums {
+public:
+    /// See @ref PlannedWeights::start_batch.
+    void start_batch(double share);
+    /// See @ref PlannedWeights::reopen.
+    void reopen(double keep);
+    /// Add finished events to the current batch.
+    void add(const StepIntegral& integral);
+    /// See @ref PlannedWeights::complete.
+    bool complete() const { return _weights.complete(); }
+    /// See @ref PlannedWeights::closing_count.
+    double closing_count() const { return _weights.closing_count(_batch.count); }
+    /// Per step, the sums per generated point. Empty if no points with a nonzero
+    /// weight were added.
+    std::vector<StepSums> estimate() const;
+
+private:
+    PlannedWeights _weights;
+    std::vector<StepSums> _sums;
+    StepIntegral _batch;
 };
 
 /// Statistics of one weighting step of a channel.
@@ -185,9 +225,9 @@ public:
 
     /// Current progress snapshot.
     const GeneratorStatus& status() const { return _status; }
-    /// Running cross-section estimate.
+    /// Mean weight since the last reset of the event files.
     const RunningIntegral& cross_section() const { return _cross_section; }
-    /// Running estimate of the mean absolute weight.
+    /// Mean absolute weight since the last reset of the event files.
     const RunningIntegral& abs_cross_section() const { return _abs_cross_section; }
     /// Weighted events requested since the last reset of `count_opt`, counting
     /// each job at its nominal batch size rather than its raw point count.
@@ -209,10 +249,21 @@ public:
     /// from the generated events. Must be positive.
     void set_fixed_max_weight(double max_weight);
     /// Set the integral of the absolute weights known from an earlier run, with
-    /// its standard error. Both must be positive.
-    void set_abs_integral_prior(double mean, double error);
+    /// its standard error and number of points. All must be positive.
+    void set_abs_integral_prior(double mean, double error, std::size_t count);
     /// Whether @ref set_abs_integral_prior was called.
     bool has_abs_integral_prior() const { return _abs_integral_prior.has_value(); }
+    /// Set the integral of the absolute weights and the unweighting efficiency to
+    /// expect, both positive or 0 if not known, e.g. from an earlier run. They only
+    /// serve to plan the first batch and do not enter the results.
+    void set_expected(double abs_integral, double efficiency);
+    /// The integral of the absolute weights to expect: the estimate of this run,
+    /// before its first batch the value from @ref set_expected.
+    double expected_abs_integral() const;
+    /// Unweighted events to expect per requested point: from the points since the
+    /// last reset of the event files, before the first batch the value from
+    /// @ref set_expected. 0 if not known.
+    double expected_efficiency() const;
     /// Set the signed integral known from an earlier run, with its standard error.
     void set_integral_prior(double mean, double error);
     /// Whether an absolute-integral prior is set and this run has too few samples
@@ -226,7 +277,9 @@ public:
         return *_abs_integral_prior;
     }
     /// The integral of the absolute weights: the mean of this run, combined
-    /// with the prior (if any) weighted by the inverse variances. Used to share
+    /// with the prior (if any) weighted by the numbers of points. Not by the
+    /// inverse variances: a run that missed the tail of the weights has a low
+    /// integral and a low error, which biases such an average low. Used to share
     /// the events between channels. With `final_step`, the integral after the
     /// weighting steps, see @ref result_integral, otherwise of the first step.
     double abs_integral_estimate(bool final_step = true) const;
@@ -273,20 +326,41 @@ public:
     /// Integral of the final weights: after the last re- or unweighting step,
     /// or the weights of the integrand without steps. With steps, it is the
     /// integral of the first step times the ratios of the steps, each averaged
-    /// over the events that entered the step.
-    struct IntegralEstimate {
-        double mean;
-        double variance;
-        double mean_abs;
-        double variance_abs;
-        std::size_t count;
-    };
-    /// See @ref IntegralEstimate. With steps, but fewer than two events in
-    /// one of them yet, the integral of the first step. The errors assume that
-    /// the estimates of the first step and of the steps are independent.
+    /// over the events that entered the step. With steps, but fewer than two
+    /// events in one of them yet, the integral of the first step. The errors
+    /// assume that the estimates of the first step and of the steps are
+    /// independent.
     IntegralEstimate result_integral() const;
-    /// The integral of the first step, see @ref IntegralEstimate.
+    /// The integral of the first step, see @ref PlannedIntegral. If no batch with a
+    /// planned weight was generated, the average over the points since the last
+    /// reset of the event files.
     IntegralEstimate first_step_integral() const;
+    /// Whether generation may stop without biasing the integral, see
+    /// @ref PlannedIntegral.
+    bool integral_complete() const {
+        return !_integral.started() ||
+            (_integral.complete() &&
+             (_step_settings.empty() || _planned_step_sums.complete()));
+    }
+    /// Let the coming batches contribute to an integral that may be complete
+    /// already, see @ref PlannedWeights::reopen. To be called when more points than
+    /// planned are needed for a reason that does not depend on the weights.
+    void reopen_integral(double keep) {
+        _integral.reopen(keep);
+        _planned_step_sums.reopen(keep);
+    }
+    /// Fix the weight in the integral of a VEGAS batch of `batch_count` points,
+    /// before it is started. `scheduled_count` more points follow in any case. With
+    /// `unweight`, its events go through the weighting steps.
+    void plan_vegas_batch(
+        std::size_t batch_count, std::size_t scheduled_count, bool unweight
+    );
+    /// Fix the weight in the integral of a generation batch of `batch_count` points,
+    /// before it is started.
+    void plan_generation_batch(std::size_t batch_count);
+    /// Size of the batch that completes the integral of a channel that has enough
+    /// events already.
+    std::size_t closing_batch_count() const;
 
     /// Set the re- and unweighting steps after the unweighting of this channel,
     /// see @ref WeightingStep. Their events are generated by the
@@ -447,7 +521,8 @@ public:
     ) const;
     /// Serialize this generator's state to `file_name`; see @ref load.
     void save(const std::string& file_name) const;
-    /// The JSON text that @ref save writes; see @ref load_json. With
+    /// The JSON text that @ref save writes; see @ref load_json. It has the values
+    /// for @ref set_expected. With
     /// `include_estimates`, the current maximum weight and, if there are at least
     /// two samples, the integrals (signed and absolute) are stored as well.
     /// @ref load_json then keeps the maximum weight fixed and uses the
@@ -467,6 +542,16 @@ private:
         double freeze_count = 0.;
     };
 
+    // Points still needed for the target count if `count_unweighted` events are
+    // kept, infinite if the unweighting efficiency is not known.
+    double remaining_point_count(double count_unweighted) const;
+    // the points since the last reset of the event files
+    IntegralEstimate current_integral() const;
+    IntegralEstimate add_step_ratios(
+        const IntegralEstimate& first, const std::vector<StepSums>& step_sums
+    ) const;
+    // the step sums since the last reset of the event files
+    std::vector<StepSums> current_step_sums() const;
     void apply_truncation_budget();
     void apply_step_truncation_budget(std::size_t step, std::size_t count_target);
     void update_status_integrals();
@@ -538,10 +623,15 @@ private:
     std::optional<Function> _histogram_function;
     RunningIntegral _cross_section;
     RunningIntegral _abs_cross_section;
+    PlannedIntegral _integral;
     double _max_weight = 0.;
     bool _max_weight_fixed = false;
     // mean and standard error
     std::optional<std::pair<double, double>> _abs_integral_prior;
+    std::size_t _abs_integral_prior_count = 0;
+    // see set_expected()
+    double _expected_abs_integral = 0.;
+    double _expected_efficiency = 0.;
     std::optional<std::pair<double, double>> _integral_prior;
     std::size_t _count_requested_opt = 0;
     // Monotonic per-job counters keying each job's deterministic random stream;
@@ -568,6 +658,7 @@ private:
     // jobs to freeze the maximum weight independently of the thread timing
     double _freeze_count = 0.;
     StepIntegral _completed;
+    PlannedStepSums _planned_step_sums;
     std::size_t _event_epoch = 0;
     std::optional<std::size_t> _first_pass_freeze_max_weight_after;
 

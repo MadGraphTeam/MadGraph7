@@ -102,6 +102,9 @@ class Channel:
     # (flavor, pdg, outgoing legs) of every resonance the channel maps,
     # protected by the MadNIS channel dropping (see resonance_keys)
     resonances: tuple = ()
+    # integral of |w| and unweighting efficiency in the survey, to plan the first
+    # batch of the trained channel (ChannelEventGenerator.set_expected)
+    expected: tuple[float, float] | None = None
 
 
 @dataclass
@@ -1493,6 +1496,7 @@ class MadgraphSubprocess:
                 name = channel.name,
                 active_flavors = channel.active_flavors,
                 resonances = channel.resonances,
+                expected = channel.expected,
             ))
 
         return PhaseSpace(
