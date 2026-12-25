@@ -13,7 +13,8 @@
 // FLAV_IDX - 1, 0 without it); UMAMI_IN_HELICITY_INDEX, the 0-based helicity configuration of the
 // table of UMAMI_META_HELICITIES, -1 (or without it) for the sum; UMAMI_IN_SCALE, the
 // renormalisation scale MU_R (the card's without it); UMAMI_IN_G_STRONG or UMAMI_IN_ALPHA_S (the
-// card's without them); UMAMI_IN_G_EW, which scales each squared order by its QED power.
+// card's without them; the card of an NLO output has neither, so its calls give both);
+// UMAMI_IN_G_EW, which scales each squared order by its QED power.
 // Outputs: UMAMI_OUT_LOOP, UMAMI_OUT_LOOP_ACCURACY, UMAMI_OUT_LOOP_RETURN_CODE and
 // UMAMI_OUT_MATRIX_ELEMENT, the Born of the chosen squared orders (MadLoop's ANS(0, 0)).
 // Options (umami_set_parameter): umami:loop_threshold (PREC_ASKED, the card's MLStabThres when not
@@ -100,7 +101,9 @@ namespace madmatrix
           const int* codes = nullptr;
           const std::string block = ModelValues::cardBlock( i, &ncodes, &codes );
           const double value = card.get_block_entry( block, std::vector<int>( codes, codes + ncodes ), std::nan( "" ) );
-          if( std::isnan( value ) )
+          // the strong coupling and the scale: the defaults of the events that do not give them, which
+          // an NLO output's card lacks (its run sets them)
+          if( std::isnan( value ) && i < ModelValues::nexternal() )
             throw std::runtime_error( "MadMatrix virtual: the card " + std::string( param_card ) + " lacks block " + block + " entry " +
                                       std::to_string( codes[0] ) );
           if( i < ModelValues::nexternal() )
@@ -202,6 +205,12 @@ namespace madmatrix
           }
         if( !momenta_in ) return UMAMI_ERROR_MISSING_INPUT;
         if( g_strong_in && alpha_s_in ) return UMAMI_ERROR;
+        // a card without the strong coupling or the scale (an NLO output's): the events give them
+        if( ( std::isnan( m_card_mur ) && !scale_in ) || ( std::isnan( m_card_as ) && !g_strong_in && !alpha_s_in ) )
+        {
+          m_error = "MadMatrix virtual: the card has no strong coupling or scale, and the call does not give them";
+          return UMAMI_ERROR_MISSING_INPUT;
+        }
         double *loop_out = nullptr, *accuracy_out = nullptr, *born_out = nullptr;
         int* code_out = nullptr;
         for( std::size_t i = 0; i < output_count; i++ )
@@ -260,8 +269,11 @@ namespace madmatrix
         m_dd_parameters.assign( 2 * Kernel::nparameters + 2, 0. );
         std::vector<std::complex<double>> c( Kernel::ncouplings + 1 );
         std::vector<double> cq( 4 * Kernel::ncouplings + 4 );
-        m_model->event( m_card_g, m_card_as, m_card_mur, c.data(), m_parameters.data() );
-        m_model->eventQuad( m_card_g, m_card_as, m_card_mur, cq.data(), m_dd_parameters.data() );
+        // the masses and widths do not depend on the strong coupling or the scale (parametersPerEvent)
+        const double as = std::isnan( m_card_as ) ? 0.118 : m_card_as, mur = std::isnan( m_card_mur ) ? 91.188 : m_card_mur;
+        const double g = std::sqrt( 4 * M_PI * as );
+        m_model->event( g, as, mur, c.data(), m_parameters.data() );
+        m_model->eventQuad( g, as, mur, cq.data(), m_dd_parameters.data() );
         m_fparameters.assign( m_parameters.begin(), m_parameters.end() );
         m_last_g = m_last_as = m_last_mur = std::nan( "" );
       }

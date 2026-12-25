@@ -2467,6 +2467,74 @@ All points go in one `umami_matrix_element` call. In a first version the direct 
 couplings in the fast-math driver, and in the CKM case it agreed bit for bit at only 1 point of 200
 (2e-13). Since both paths compute their couplings in `LoopModelValues.cc`, they agree everywhere.
 
+### Step 2: the virtual in the mg7 output
+
+`output --me_exporter=mg7` writes, for each P directory with a virtual, `SubProcesses/PMM_B<n>_V`
+beside its Born and reals (`ProcessExporterMadMatrixNLOReal.generate_virtual_process`,
+`madmatrix/nlo_virtual.py`). The Fortran virtual `V<process>` stays: its runtime switch and the
+bridge are step 3, its removal G7. The directory holds:
+
+- `LoopNumerator.h`, the kernel, with the rescue's second flavour table under
+  `MADMATRIX_LOOP_QP_FLAVOUR_COUPLINGS` (the harness's macro until now);
+- `LoopCouplings.h` (step 1), with the widths of `_configure_nlo_process_exporter`'s rule
+  (`nlo_zero_widths`, shared by both);
+- `LoopUmami.cc`, which expands `MADMATRIX_LOOP_UMAMI_ENTRY_POINTS`, with the filter prefix of
+  MadLoop's `proc_prefix.txt` (empty in FKS) and a fingerprint of the kernel and couplings;
+- `LoopRescue.cc`, when a reduction has a quadruple precision;
+- `LoopBuild.mk`, the reductions that MadLoop's virtual of the same P directory links (its
+  makefile's `LINKLIBS`, through `loop_libraries`, moved from the harness);
+- export lists for ld64 and GNU ld;
+- `makefile`, a link to `madmatrix.mk`.
+
+The loop routines are written once for the output, in `src/LoopHelAmps_<model>.h`, at
+`finalize_nlo_model`. The tree routines of the virtual's Born and counterterm calls are added to the
+output's tree model, so they are in `src/HelAmps_<model>.h` and the harness's `LoopTreeHelAmps`
+header is not needed. The low-memory multicore generation merges the loop routines as it merges the
+tree ones: with it, p p > t t~ [QCD] gives the same files. At finalize, each `nlo_virtual_manifest.json` is checked against both headers: a routine
+without a C++ form stops the output. A virtual that the generator cannot write (a
+`LoopNumeratorError`, or an OLP) keeps the Fortran one, with its reason in the manifest. At G7 this
+becomes a refusal, as for the Born.
+
+`madmatrix.mk` builds the library when the directory holds `LoopNumerator.h`. The build uses the
+backend's flags in double (`FPTYPE=d`; a GPU backend or DUAL=1 is refused) and the run's
+`NLO_REAL_STRICT=1`, so the kernel is compiled without fast-math, as the Born is.
+`LoopVirtual.cc` and `LoopModelValues.cc` are always strict. The Fortran shims are compiled with the
+reductions' modules. CutTools and COLLIER are linked statically, because their state is global: the
+library has its own copies, separate from the Fortran MadLoop's. Ninja is linked as MadLoop links it.
+The library exports only its entry points. The rescue library
+(`lib<library>_rescue.so`, in `lib/` beside it, which is where the entry point looks by default)
+has the kernel in double-double: CompleXDW's default modes, -O2, the backend's flags, the FMA
+rule of `madmatrix.mk`'s dd builds, and no SLP vectorizer for clang's scalar build. It exports
+only its four entry points. Both are linked by the C++ compiler, with the Fortran runtime and
+libgcc (CutTools' software quadruple precision under clang++). They are not linked by gfortran,
+which would drop the compact unwind tables on macOS. The P directory's `nlo_real.mk` builds
+the virtual for the Born's CPU backend, and its build depends on the virtual's sources. The NLO
+output copies the shims and `LoopQuadKinematics.inc` into `backend/common`; an LO output does
+not.
+
+The card of an NLO output has no `aS` or `MU_R` (the run sets them), so the entry point takes them
+from the card only when the card has them. Otherwise a call must give them, or it is refused.
+
+**Checks** (laptop, arm64, `simd_128`):
+
+- Unit tests: `tests/unit_tests/loop/test_nlo_virtual.py`.
+- The harness now writes its kernel and rescue with `nlo_virtual`. It passes as before: CKM 60
+  points and 12 forced to the rescue, u q > u q [QCD QED] 60 points, every check passed.
+- u u~ > t t~ [QCD]: the library of the output (a dlopen through UMAMI, 40 points at
+  mu_R = sqrt(s)) against the output's own MadLoop virtual (`libMadLoop.a` with a driver doing what
+  BinothLHA does: `FORCE_STABILITY_CHECK(.TRUE.)`, and `UPDATELOOP` set before
+  `UPDATE_AS_PARAM`). The Born agrees to 1e-15, the finite part and both poles to 2.3e-14. All 40
+  return codes are equal, and the helicity filter file is identical. A first driver without
+  `UPDATELOOP` left MadLoop's UV counterterms at the card's mu_R: the finite parts differed by
+  alpha_s/(2 pi) (4/3) log(s/M_Z^2) times the Born. A second without `FORCE_STABILITY_CHECK`
+  gave other codes in the filter set-up.
+- p p > t t~ [QCD] (grouped, three P directories): the three libraries build in 7 to 15 s each.
+  The library and rescue of u u~ > t t~ build in 8.5 s. Neither build gives a warning.
+
+Left for step 3: the Fortran bridge, and the runtime switch to the Fortran virtual. Not done here:
+a P directory and its mirror (u u~ and u~ u) each have a library of their own, as each has its
+own Fortran virtual. One library could serve both, with the initial momenta swapped.
+
 ## Changes to the plan's Phase 3d
 
 The plan's Phase 3d was written on 2026-12-19, before the goal of 2026-12-22. It keeps generated Fortran
