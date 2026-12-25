@@ -2212,8 +2212,10 @@ def double_sum_flavour_vertices(output, pdir):
     in DOUBLE COMPLEX, and those that combine several (MP_FFV2_3_5M_0, say) add them in double
     before the quadruple-precision product: where the virtual calls one, its rescue, and so a
     quadruple-precision reference, is rounded to double (dev/notes/nlo_madmatrix_virtual_phase3d.md,
-    step 3; plan change 13). Those that the virtual of the P directory calls, sorted."""
-    called = set(re.findall(r'CALL (MP_\w+M_\d)\(', ''.join(open(f).read() for f in glob.glob(pjoin(pdir, 'mp_*.f')))))
+    step 3; plan change 13). Those that the virtual of the P directory calls, sorted. The writer
+    breaks a guarded call's line after CALL, so the continuation lines are joined first."""
+    text = ''.join(open(f).read() for f in glob.glob(pjoin(pdir, 'mp_*.f')))
+    called = set(re.findall(r'CALL\s+(MP_\w+M_\d)\(', re.sub(r'\n     \$\s*', ' ', text)))
     return sorted(name for name in called
                   if re.search(r'^ +DOUBLE COMPLEX COUP2\b', open(pjoin(output, 'Source', 'DHELAS', name + '.f')).read(), re.M))
 

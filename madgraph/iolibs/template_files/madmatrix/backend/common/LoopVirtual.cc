@@ -868,10 +868,14 @@ namespace madmatrix
           if( lib == NINJA || lib == NINJARS || lib == TIRUST )
             fail( "the rescue through Ninja, NinjaRS or TIRust with its integrand in double precision (UseQPIntegrandFor"
                   "<library> .FALSE. for its first library) is not in this build" );
-      // every group's rank and number of lines within what the arrays hold
-      for( int g = 0; g < P.ngroups; g++ )
-        if( P.group_denominators[g] < 1 || P.group_denominators[g] > 16 || ncoef( P.group_rank[g] ) > P.loopmaxcoefs )
+      // every reduction's rank and number of lines within what the arrays hold
+      for( int k = 0; k < P.nreductions; k++ )
+      {
+        const int g = P.reduction_group[k];
+        if( g < 0 || g >= P.ngroups || P.group_denominators[g] < 1 || P.group_denominators[g] > 16 ||
+            ncoef( P.reduction_rank[k] ) > P.loopmaxcoefs )
           fail( "a loop group out of the driver's range" );
+      }
       m_pl.resize( 4 * 16 );
       m_coefs.resize( P.loopmaxcoefs );
       m_res.assign( 2, std::vector<double>( 3 * ( P.nsqso + 1 ) ) );
@@ -940,13 +944,13 @@ namespace madmatrix
           if( at == packed.end() ) fail( "a coefficient beyond the process's largest rank" );
           m_tirust_map[i] = at->second;
         }
-        // INITIALIZE_TIRUST's plans: the (lines, rank) of the groups, within TIRust's range
-        for( int g = 0; g < P.ngroups; g++ )
+        // INITIALIZE_TIRUST's plans: the (lines, rank) of the reductions, within TIRust's range
+        for( int k = 0; k < P.nreductions; k++ )
         {
-          const int n = P.group_denominators[g], r = P.group_rank[g];
+          const int n = P.group_denominators[P.reduction_group[k]], r = P.reduction_rank[k];
           if( n < 1 || n > 6 || r < 0 || r > 6 ) continue;
           bool seen = false;
-          for( std::size_t k = 0; k < m_tirust_plans.size(); k += 2 ) seen = seen || ( m_tirust_plans[k] == n && m_tirust_plans[k + 1] == r );
+          for( std::size_t q = 0; q < m_tirust_plans.size(); q += 2 ) seen = seen || ( m_tirust_plans[q] == n && m_tirust_plans[q + 1] == r );
           if( !seen )
           {
             m_tirust_plans.push_back( n );
@@ -961,14 +965,15 @@ namespace madmatrix
         m_tir_err.assign( r1 * std::max( 1, P.ngroups ), 0. );
         m_tn.assign( 4 * r1 * r1 * r1 * r1, 0. );
         if( P.maxrank >= 64 || !P.coefficient_powers ) fail( "a process out of the COLLIER driver's range" );
-        for( int g = 0; g < P.ngroups; g++ )
-          if( P.group_rank[g] > P.maxrank || P.group_denominators[g] > P.nexternal ) fail( "a loop group out of the driver's range" );
+        for( int k = 0; k < P.nreductions; k++ )
+          if( P.reduction_rank[k] > P.maxrank || P.group_denominators[P.reduction_group[k]] > P.nexternal )
+            fail( "a loop group out of the driver's range" );
       }
 #ifdef MADMATRIX_LOOP_COLLIER
       if( m_collier )
       {
         // INITCOLLIER, once for the program: COLLIER's parameters are global, so the processes that
-        // use it must agree on them. One cache per flavour row (when rows reduce different groups),
+        // use it must agree on them. One cache per flavour row (when rows make different calls),
         // used by the first library of a call only: when a later library redoes the point, the
         // cache is off for the rest of the call and its calls are not counted (MadLoop since its
         // PR 685), so that the cache sees one sequence of calls in every event.
@@ -1014,14 +1019,15 @@ namespace madmatrix
 #endif
     }
 
-    int Virtual::chooseLibrary( const int lib, const int g ) const
+    int Virtual::chooseLibrary( const int lib, const int k ) const
     {
       const Process& P = m_process;
       const int nlib = static_cast<int>( m_params.libraries.size() );
+      const int g = P.reduction_group[k];
       int i = lib;
       for( ;; )
       {
-        if( detect( m_params.libraries[i], P.group_denominators[g], P.group_rank[g], P.group_heft[g],
+        if( detect( m_params.libraries[i], P.group_denominators[g], P.reduction_rank[k], P.group_heft[g],
                     P.max_spin_connected_to_loop, m_params.collier_mode ) )
           return i;
         i = ( i + 1 ) % nlib;
@@ -1033,11 +1039,14 @@ namespace madmatrix
                           [[maybe_unused]] double res[3], [[maybe_unused]] bool& fpe )
     {
       const Process& P = m_process;
-      [[maybe_unused]] const int n = P.group_denominators[g], rank = P.group_rank[g];
+      // the group's call for the row (MadLoop's guarded LOOP_<n> calls of the group)
+      const int kr = P.group_reduction( g, ev.row );
+      if( kr < 0 ) fail( "a loop group reduced for a row none of its calls is for" );
+      [[maybe_unused]] const int n = P.group_denominators[g], rank = P.reduction_rank[kr];
       // LOOP_n: the momentum entering at each vertex, minus the momenta of its tree wavefunctions
       double( *pl )[4] = reinterpret_cast<double( * )[4]>( m_pl.data() );
-      const int* mothers = P.group_mothers + g * P.maxloopmothers;
-      const int* pairing = P.group_pairing + g * P.maxloopline;
+      const int* mothers = P.reduction_mothers + kr * P.maxloopmothers;
+      const int* pairing = P.reduction_pairing + kr * P.maxloopline;
       for( int k = 0; k < 4; k++ )
       {
         int m = 0;
@@ -1052,11 +1061,11 @@ namespace madmatrix
       cplx m2l[16];
       for( int j = 0; j < n; j++ )
       {
-        const int* mass = P.group_masses + ( g * P.maxloopline + j ) * 2;
+        const int* mass = P.reduction_masses + ( kr * P.maxloopline + j ) * 2;
         const cplx m( mass[0] < 0 ? 0. : ev.parameters[mass[0]], mass[1] < 0 ? 0. : ev.parameters[mass[1]] );
         m2l[j] = m * m;
       }
-      const int library = m_params.libraries[chooseLibrary( lib, g )];
+      const int library = m_params.libraries[chooseLibrary( lib, kr )];
       if( ( ctmode >= 4 ) != m_rescue ) fail( "a reduction in the other precision's mode" );
       [[maybe_unused]] const cplx* coefs = ev.coefficients + ( g * P.nsqso + ( s - 1 ) ) * P.loopmaxcoefs;
       // the rescue's inputs of the reductions in real*16 (MP_PL's wavefunction momenta and
@@ -1445,7 +1454,8 @@ namespace madmatrix
     {
 #ifdef MADMATRIX_LOOP_TIRUST
       const Process& P = m_process;
-      const int L = P.loopmaxcoefs, n = P.group_denominators[g], rank = P.group_rank[g], nc = ncoef( rank );
+      const int L = P.loopmaxcoefs, n = P.group_denominators[g], rank = P.reduction_rank[P.group_reduction( g, ev.row )],
+                nc = ncoef( rank );
       if( ctmode != 1 && ctmode != 2 )
         fail( "TIRust's tensor integrals in double precision are for CTMode 1 or 2, not " + std::to_string( ctmode ) );
       signed char& state = m_tir_state[2 * g + ctmode - 1];
@@ -1512,7 +1522,8 @@ namespace madmatrix
     {
 #ifdef MADMATRIX_LOOP_COLLIER
       const Process& P = m_process;
-      const int L = P.loopmaxcoefs, n = P.group_denominators[g], rank = P.group_rank[g], nc = ncoef( rank );
+      const int L = P.loopmaxcoefs, n = P.group_denominators[g], rank = P.reduction_rank[P.group_reduction( g, ev.row )],
+                nc = ncoef( rank );
       if( ctmode != 1 && ctmode != 2 )
         fail( "COLLIER only support the computational mode CTMODE equal to 1 or 2, not " + std::to_string( ctmode ) );
       signed char& state = m_tir_state[2 * g + ctmode - 1];
@@ -1690,7 +1701,7 @@ namespace madmatrix
       std::fill( lr.begin(), lr.end(), 0. );
       for( int g = 0; g < P.ngroups; g++ )
       {
-        if( !P.group_reduced( g, ev.row ) ) continue;
+        if( P.group_reduction( g, ev.row ) < 0 ) continue;
         for( int s = 1; s <= ns; s++ )
           if( P.group_sqso[g * ns + s - 1] && ( !goodamp || goodamp[g * ns + s - 1] ) )
             reduce( ev, g, s, lib, ctmode, &lr[3 * ( g * ns + s - 1 )], fpe );

@@ -90,16 +90,20 @@ namespace madmatrix
       int nfilterslots = 1;                    // NFILTER_SLOTS
       const int* filter_slots = nullptr;       // [nflavors]: FILTER_SLOT, the slot of each row (1-based, 0: none)
       int maxloopline = 1, maxloopmothers = 1, max_spin_connected_to_loop = 0;
-      const int* group_rank = nullptr;         // [ngroups]
       const int* group_denominators = nullptr; // [ngroups]: the loop lines
-      const int* group_pairing = nullptr;      // [ngroups][maxloopline]
-      const int* group_mothers = nullptr;      // [ngroups][maxloopmothers]
-      const int* group_masses = nullptr;       // [ngroups][maxloopline][2]: indices of parameters
       const bool* group_heft = nullptr;        // [ngroups]
       const bool* group_sqso = nullptr;        // [ngroups][nsqso]
-      bool ( *group_reduced )( int group, int row ) = nullptr;
+      // the reduction calls (MadLoop's LOOP_<n>, loop_helas_objects.loop_group_reductions): one per
+      // group, or one per set of rows whose loops attach different wavefunctions
+      int nreductions = 0;
+      const int* reduction_group = nullptr;    // [nreductions]: its loop group (0-based)
+      const int* reduction_rank = nullptr;     // [nreductions]: the rank of its amplitude
+      const int* reduction_pairing = nullptr;  // [nreductions][maxloopline]
+      const int* reduction_mothers = nullptr;  // [nreductions][maxloopmothers]
+      const int* reduction_masses = nullptr;   // [nreductions][maxloopline][2]: indices of parameters
+      int ( *group_reduction )( int group, int row ) = nullptr; // the reduction of the group for the row, -1: none
       const int* coefficient_powers = nullptr; // [loopmaxcoefs][4]: the powers of q0..q3 of each coefficient
-      int ncollierslots = 1;                   // COLLIER's cache sets: one per row when the rows reduce different groups
+      int ncollierslots = 1;                   // COLLIER's cache sets: one per row when the rows make different calls
       int ninitial = 2;                        // NINITIAL
       const int* external_masses = nullptr;    // [nexternal]: the mass of each leg, an index of parameters (-1: zero)
       const bool* external_offshell = nullptr; // [nexternal]: the leg keeps the invariant mass of its momentum ('*')
@@ -302,8 +306,8 @@ namespace madmatrix
       bool m_checking = false;              // in a CHECK call: COLLIER without its global cache
       std::vector<double> m_acc;            // MadLoop's COMMON ACC: ACCURACY(0:NSQUAREDSO), H, T and U
       int m_H = 1, m_T = 1, m_U = 0;
-      // the position of the library that reduces group g, from position lib (CHOOSE_LOOPLIB)
-      int chooseLibrary( int lib, int g ) const;
+      // the position of the library that makes reduction call k, from position lib (CHOOSE_LOOPLIB)
+      int chooseLibrary( int lib, int k ) const;
       // UseQPIntegrandFor<library>
       bool quadIntegrand( int library ) const;
       // the answer of one pass of the reductions with library position lib, CTMode ctmode, into
