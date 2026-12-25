@@ -264,6 +264,34 @@ int main( int argc, char** argv )
   int flv[NEXTERNAL], hel[NEXTERNAL];
   ml_harness_helicity( &points[0].p[0][0], 1, 1, v.w.data(), v.pw.data(), v.amp.data(), v.lc.data(), coup.data(), param.data(),
                        v.ampl.data(), flv, hel, v.ans.data() );
+  // the bridge's couplings, masses and widths (LoopCouplings.h) against MadLoop's, then in their place
+  double coupling_diff = 0;
+  {
+    typedef madmatrix::loop::model::LoopCouplings_%(name)s LC;
+    LC::Model<double> lcm;
+    LC::independent( harness_card, lcm );
+    std::vector<madmatrix::loop::model::Cx<double>> lcc( Kernel::ncouplings + 1 );
+    std::vector<double> lcp( Kernel::nparameters + 1 );
+    LC::event( lcm, std::sqrt( 4 * M_PI * harness_card_as ), harness_card_mur, lcc.data(), lcp.data() );
+    auto rel = []( const double a, const double b ) { return a == b ? 0. : std::abs( a - b ) / std::max( std::abs( a ), std::abs( b ) ); };
+    for( int n = 0; n < Kernel::ncouplings; n++ )
+    {
+      const cplx ours( lcc[n].re, lcc[n].im );
+      const double d = ( ours == coup[n] ) ? 0. : std::abs( ours - coup[n] ) / std::max( std::abs( ours ), std::abs( coup[n] ) );
+      if( d > 1e-13 ) std::printf( "coupling %%s: MadLoop %%+.17e %%+.17e, LoopCouplings %%+.17e %%+.17e\n", Kernel::coupling_names[n], coup[n].real(), coup[n].imag(), ours.real(), ours.imag() );
+      coupling_diff = std::max( coupling_diff, d );
+      coup[n] = ours;
+    }
+    for( int n = 0; n < Kernel::nparameters; n++ )
+    {
+      const double d = rel( lcp[n], param[n] );
+      if( d > 1e-13 ) std::printf( "parameter %%s: MadLoop %%+.17e, LoopCouplings %%+.17e\n", Kernel::parameter_names[n], param[n], lcp[n] );
+      coupling_diff = std::max( coupling_diff, d );
+      param[n] = lcp[n];
+    }
+    std::printf( "%%s couplings: %%d couplings and %%d masses and widths from the card (LoopCouplings.h), largest relative difference to MadLoop's %%.3e (bound 1e-13)\n",
+                 coupling_diff <= 1e-13 ? "PASSED" : "FAILED", Kernel::ncouplings, Kernel::nparameters, coupling_diff );
+  }
   std::vector<cxtype_sv> ccoup( Kernel::ncouplings + 1 );
   for( int n = 0; n < Kernel::ncouplings; n++ ) ccoup[n] = lanes_cx( coup.data(), 0, n );
   std::vector<fptype> fparam( param.begin(), param.end() );

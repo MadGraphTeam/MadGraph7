@@ -1,0 +1,160 @@
+"""The couplings, masses and widths of a C++ virtual (dev/notes/nlo_madmatrix_virtual_phase3d.md,
+the bridge): LoopCouplings.h, the model's parameters and couplings that the virtual's kernel
+reads (its coupling_names and parameter_names, madmatrix/loop_numerator.py), computed in a real
+type R (backend/common/LoopModel.h) from the external parameters of the param card, as MadLoop's
+couplings.f and its quadruple-precision mp_couplings.f compute them: those that depend on neither
+the strong coupling nor the renormalisation scale once per run (independent), the others for each
+event from G and MU_R (event). The virtual's library takes them in double, its rescue in
+double-double (the card's values promoted, as MadLoop's MP__ parameters).
+
+The widths that an NLO run compiles as zero (output.py, zero_nlo_widths) are zero here too.
+"""
+
+import re
+
+from madgraph.iolibs import ufo_expression_parsers
+
+
+class LoopCouplingsError(Exception):
+    pass
+
+
+IDENTIFIER = re.compile(r'(?<![\w.:])([A-Za-z_]\w*)')
+LITERAL = re.compile(r'(?<![\w.])(\d+\.\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?|\d+(?:[eE][+-]?\d+)?)(?![\w.])')
+# what the C++ parser writes that LoopModel.h names otherwise
+RENAMES = (('std::complex<double>', 'Cx<R>'), ('M_PI', 'pi<R>()'))
+# the scales of an event: the strong coupling (aS from G) and the renormalisation scale
+EVENT_INPUTS = ('aS', 'G', 'MU_R')
+
+
+def cpp(expression):
+    """The C++ of a UFO expression for LoopModel.h: every constant an R"""
+    text = ufo_expression_parsers.UFOExpressionParserCPP().parse(expression)
+    for old, new in RENAMES:
+        text = text.replace(old, new)
+    # an integer as a double constant (the parser writes 65536 for 65536.)
+    return LITERAL.sub(lambda m: 'R( %s )' % (m.group(1) if re.search(r'[.eE]', m.group(1)) else m.group(1) + '.'), text)
+
+
+def write_loop_couplings(model, name, coupling_names, parameter_names, zero_widths=()):
+    """LoopCouplings_<name>: (header text, the names of the external parameters it reads)"""
+    variables = {}
+    order = []
+    for key, objects in list(model['parameters'].items()) + list(model['couplings'].items()):
+        for obj in objects:
+            if obj.name in variables:
+                continue
+            variables[obj.name] = obj
+            order.append(obj.name)
+    external = set(obj.name for obj in model['parameters'].get(('external',), []))
+    expressions = {}
+    for var in order:
+        if var not in external:
+            expressions[var] = cpp(variables[var].expr)
+    # the closure of what the kernel reads
+    needed = set()
+    todo = list(coupling_names) + list(parameter_names)
+    while todo:
+        var = todo.pop()
+        if var in needed:
+            continue
+        if var not in variables:
+            raise LoopCouplingsError('%s is neither a parameter nor a coupling of the model' % var)
+        needed.add(var)
+        if var in expressions:
+            todo += [n for n in IDENTIFIER.findall(expressions[var]) if n in variables]
+    # the event inputs, whatever the model makes of them: aS from G
+    needed.update(n for n in EVENT_INPUTS if n in variables)
+    if 'aS' not in variables or 'G' not in variables:
+        raise LoopCouplingsError('the model has no aS or G')
+    # those of each event: the inputs and what depends on them
+    event = set(EVENT_INPUTS)
+    for var in order:
+        if var in expressions and var in needed and \
+                any(n in event for n in IDENTIFIER.findall(expressions[var])):
+            event.add(var)
+    # in an order where each comes after what it reads
+    done = set(n for n in needed if n in external)
+    ordered = []
+    pending = [v for v in order if v in needed and v not in external and v not in EVENT_INPUTS]
+    while pending:
+        progress = False
+        for var in list(pending):
+            reads = set(n for n in IDENTIFIER.findall(expressions[var]) if n in variables)
+            if reads <= done | set(EVENT_INPUTS):
+                ordered.append(var)
+                done.add(var)
+                pending.remove(var)
+                progress = True
+        if not progress:
+            raise LoopCouplingsError('the parameters %s read one another' % ', '.join(sorted(pending)))
+    externals = [v for v in order if v in needed and v in external and v not in EVENT_INPUTS]
+    widths = set(zero_widths) - set(['ZERO'])
+    constants = externals + [v for v in ordered if v not in event]
+    per_event = [v for v in ordered if v in event]
+
+    def kind(var):
+        if var in external:
+            return 'R'
+        return 'Cx<R>' if variables[var].type == 'complex' else 'R'
+
+    def member(text):
+        # the constants are members of the model, m.<name>, in the expressions of an event
+        return IDENTIFIER.sub(lambda match: 'm.' + match.group(1) if match.group(1) in constants else match.group(1), text)
+
+    def value(var, text):
+        return '%s( %s )' % ('toComplex' if kind(var) == 'Cx<R>' else 'toReal', text)
+
+    out = []
+    out.append('// Generated by madmatrix/loop_couplings.py: the couplings, masses and widths of the virtual')
+    out.append('// %s, from the external parameters of the param card (LoopModel.h)' % name)
+    out.append('namespace madmatrix\n{\nnamespace loop\n{\nnamespace model\n{')
+    out.append('struct LoopCouplings_%s' % name)
+    out.append('{')
+    out.append('  // the external parameters it reads by name (the strong coupling and the renormalisation')
+    out.append('  // scale are those of each event)')
+    out.append('  static constexpr int nexternal = %d;' % len(externals))
+    out.append('  static constexpr const char* external_names[%d] = { %s };'
+               % (max(1, len(externals)), ', '.join('"%s"' % v for v in externals) or 'nullptr'))
+    out.append('  static constexpr int ncouplings = %d, nparameters = %d;' % (len(coupling_names), len(parameter_names)))
+    out.append('  // the model\'s values that no event changes')
+    out.append('  template<class R>')
+    out.append('  struct Model')
+    out.append('  {')
+    for var in constants:
+        out.append('    %s %s;' % (kind(var), var))
+    if not constants:
+        out.append('    char unused = 0;')
+    out.append('  };')
+    out.append('  // the constants from the card\'s values external[nexternal] (the widths of the external')
+    out.append('  // particles that the run compiles as zero, zero)')
+    out.append('  template<class R>')
+    out.append('  static void independent( [[maybe_unused]] const double* external, [[maybe_unused]] Model<R>& m )')
+    out.append('  {')
+    for i, var in enumerate(externals):
+        if var in widths:
+            out.append('    m.%s = R( 0. ); // compiled as zero' % var)
+        else:
+            out.append('    m.%s = R( external[%d] );' % (var, i))
+    for var in constants[len(externals):]:
+        out.append('    m.%s = %s;' % (var, value(var, member(expressions[var]))))
+    out.append('  }')
+    out.append('  // the couplings[ncouplings] and parameters[nparameters] of one event: the kernel\'s')
+    out.append('  // coupling_names and parameter_names at the strong coupling G and the scale MU_R')
+    out.append('  template<class R>')
+    out.append('  static void event( [[maybe_unused]] const Model<R>& m, const R& G, [[maybe_unused]] const R& MU_R, '
+               'Cx<R>* couplings, R* parameters )')
+    out.append('  {')
+    out.append('    [[maybe_unused]] const R aS = G * G / ( R( 4. ) * pi<R>() );')
+    for var in per_event:
+        if var == 'G':
+            continue
+        out.append('    [[maybe_unused]] const %s %s = %s;' % (kind(var), var, value(var, member(expressions[var]))))
+    for i, var in enumerate(coupling_names):
+        out.append('    couplings[%d] = toComplex( %s );' % (i, 'm.' + var if var in constants else var))
+    for i, var in enumerate(parameter_names):
+        out.append('    parameters[%d] = toReal( %s );' % (i, 'm.' + var if var in constants else var))
+    out.append('  }')
+    out.append('};')
+    out.append('}\n}\n}')
+    return '\n'.join(out) + '\n', externals
