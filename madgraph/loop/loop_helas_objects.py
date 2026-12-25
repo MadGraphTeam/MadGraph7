@@ -742,6 +742,12 @@ class LoopHelasMatrixElement(helas_objects.HelasMatrixElement):
         super(LoopHelasMatrixElement, self).populate_flavor_validity(model)
         self._flavor_allow_trimming = False
 
+    def _valid_flavors_per_diagram(self, model, pdgs, to_map):
+        """Every flavour is checked on every diagram: only
+        LoopHelasDiagram.check_flavor finds the flavours a loop is open for."""
+
+        raise self.FlavorTreeUnsupported('loop diagrams')
+
     def default_setup(self):
         """Default values for all properties"""
         

@@ -11276,6 +11276,10 @@ class F2PYSplitterFlavorOrderTest(unittest.TestCase):
         # [prefix, tag, ncomb, iden, ninitial, nflav]
         exporter.prefix_info = {((81, 81, 23, 81, 81), 1):
                                 ['M0_', 'tag0', 32, 36, 2, 12]}
+        # the two initial and the two final quarks can be exchanged
+        exporter.leg_exchanges = {'M0_': dict(
+            (K, ([1, 1, 2, 3, 3], [[0, 1, 2, 3, 4]]))
+            for K in (0,) + tuple(crossed_rows))}
         exporter.write_f2py_splitter()
         text = open(os.path.join(self.tmpdir, 'SubProcesses',
                                  'all_matrix.f')).read()
@@ -11302,15 +11306,16 @@ class F2PYSplitterFlavorOrderTest(unittest.TestCase):
         # the shared routine is emitted once ...
         self.assertEqual(text.count('SUBROUTINE FLAVOR_ORDER_REPAIR('), 1)
         # ... and called from all three wrappers, with this ME's table shape
-        # (5 external legs, 2 of them incoming, 12 flavor columns).
+        # (5 external legs, 12 flavor columns) and its identical legs.
         calls = [re.sub(r' *, *', ',', c) for c in
                  re.findall(r'CALL FLAVOR_ORDER_REPAIR\([^)]*\)', text)]
         self.assertEqual(len(calls), 3)
         for call in calls:
-            self.assertIn('M0_GET_FLAVOR_INDEX,M0_GET_FLAVOR,5,2,12', call)
+            self.assertIn('M0_GET_FLAVOR_INDEX,M0_GET_FLAVOR,5,12,FLAVOR,'
+                          'M0_LEGCLS,1,M0_BLOCKS,', call)
+        self.assertEqual(text.count('DATA M0_LEGCLS /1,1,2,3,3/'), 3)
+        self.assertEqual(text.count('DATA M0_BLOCKS /1,2,3,4,5/'), 3)
         # no leg is frozen: every per-leg datum moves with its leg instead
-        for call in calls:
-            self.assertIn('M0_GET_FLAVOR,5,2,12,.TRUE.,FLAVOR,LPDGS,', call)
         self.assertNotIn('NOFROZEN', text)
         # the density's and get_all_inter's open legs (POS) follow their
         # legs, in the caller's order, so rho is not permuted; an ordering
@@ -11347,6 +11352,33 @@ class F2PYSplitterFlavorOrderTest(unittest.TestCase):
         self.assertIn('DO I = 1, NPDG HFIX(I) = LNHEL(LEGOF(I)) ENDDO'
                       ' DO I = 1, N_CHANGING POSFIX(I) = POS(I)', flat)
         self.assertIn('CALL M0_GET_ALL_INTER(PFIX, HFIX, POSFIX,', flat)
+
+    def test_second_definition_with_the_same_codes(self):
+        """Without process id (procid = -1), the matrix element of another
+        definition with the same merged codes is tried when the first has not
+        the flavor asked for (generate g q > z q g, add process g s > z s g)"""
+        exporter = export_v4.ProcessExporterFortranSA(self.tmpdir,
+                                                  opt={'output_options': {}})
+        exporter.model = self.FakeModel({'merged_particles': {81: [1, 2, 3]},
+                                         'parameters': {('external',): []},
+                                         'running_elements': []})
+        codes = (21, 81, 23, 81, 21)
+        for i, prefix in ((1, 'M0_'), (2, 'M1_')):
+            exporter.prefix_info[codes, i] = [prefix, 'tag%i' % i, 32, 36, 2, i]
+            exporter.leg_exchanges[prefix] = {0: ([1, 2, 3, 4, 5],
+                                                  [[0, 1, 2, 3, 4]])}
+        exporter.write_f2py_splitter()
+        text = open(os.path.join(self.tmpdir, 'SubProcesses',
+                                 'all_matrix.f')).read()
+        text = re.sub(r'\n {5}[$&]', '', text)
+        text = re.sub(r'[ \t\n]+', '', re.sub(r'!.*', '', text))
+        condition = ('IF(21.EQ.LPDGS(1).AND.81.EQ.LPDGS(2).AND.23.EQ.LPDGS(3)'
+                     '.AND.81.EQ.LPDGS(4).AND.21.EQ.LPDGS(5)'
+                     '.AND.(PROCID.LE.0.OR.PROCID.EQ.%i))THEN')
+        second = condition.replace('IF(', 'IF(.NOT.FOUND.AND.', 1) % 2
+        self.assertEqual(text.count(condition % 1), 3)
+        self.assertEqual(text.count('ELSEFOUND=.FALSE.ENDIF' + second +
+                    'FOUND=.TRUE.CALLFLAVOR_ORDER_REPAIR(M1_GET_FLAVOR_INDEX,'), 3)
 
     def test_per_process_f2py_entries_are_optional(self):
         """The combined f2py_wrapper.f carries every subprocess' own
@@ -11439,13 +11471,13 @@ class F2PYSplitterFlavorOrderTest(unittest.TestCase):
             # reached on a PDG miss and on a matched branch whose ordering
             # did not resolve
             self.assertIn('ELSEFOUND=.FALSE.ENDIFIF(.NOT.FOUND)CALL'
-                          'F77_CROSSED_DENSITY(PDGS,LPDGS,PROCID,NPDG,'
+                          'F77_CROSSED_DENSITY(PDGS,PROCID,NPDG,'
                           'P,POS,', text)
             self.assertIn('ELSEFOUND=.FALSE.ENDIFIF(.NOT.FOUND)CALL'
-                          'F77_CROSSED_GET_ALL_INTER(PDGS,LPDGS,'
+                          'F77_CROSSED_GET_ALL_INTER(PDGS,'
                           'PROCID,NPDG,P,LNHEL,POS,', text)
             self.assertIn('ELSEFOUND=.FALSE.ENDIFIF(.NOT.FOUND)CALL'
-                          'F77_CROSSED_SMATRIXHEL(PDGS,LPDGS,PROCID,'
+                          'F77_CROSSED_SMATRIXHEL(PDGS,PROCID,'
                           'NPDG,P,NHEL,ANS,FOUND)', text)
             # smatrixhel too: no SMATRIXHEL call at the 0 flavor index
             self.assertIn('IF(M0_GET_FLAVOR_INDEX(FLAVOR).EQ.0)THENFOUND='
@@ -11455,9 +11487,10 @@ class F2PYSplitterFlavorOrderTest(unittest.TestCase):
             self.assertNotIn('IF(NHEL.LT.1)NPASS=2', text)
             self.assertEqual(text.count('IF(.TRUE.)NPASS=2'), 3)
             self.assertEqual(text.count(
-                'LPDGS,IPASS.EQ.2,P,PFIX,LEGOF,SAME)'), 3)
+                'CALLF77_CROSSED_ORDER(NPDG,XPDGS,PDGS,M0_XCLS((IK-1)*5+1),1,'
+                'M0_XBLK((IK-1)*5*1+1),IPASS.EQ.2,P,PFIX,LEGOF,SAME)'), 3)
             self.assertNotIn('FROZEN', text)
-            self.assertIn('LEGOF(J)=PERM(J)', text)
+            self.assertEqual(text.count('SUBROUTINEFLAVOR_ORDER_MATCH('), 1)
             self.assertEqual(text.count('IF(.NOT.FOUND)CALLF77_NO_PROCESS('), 2)
             self.assertEqual(text.count(
                 "IF(.NOT.FOUND)CALLF77_NO_PROCESS_ANS('smatrixhel',"), 1)

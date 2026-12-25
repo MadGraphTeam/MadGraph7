@@ -2787,10 +2787,7 @@ class ProcessExporterCPP(VirtualExporter):
         proc_dir_name = "P%d_%s" % (process_exporter_cpp.process_number, 
                                     process_exporter_cpp.process_name)
         dirpath = pjoin(self.dir_path, 'SubProcesses', proc_dir_name)
-        try:
-            os.mkdir(dirpath)
-        except os.error as error:
-            logger.warning(error.strerror + " " + dirpath)
+        self.make_subprocess_directory(dirpath)
     
         with misc.chdir(dirpath):
             logger.info('Creating files in directory %s' % dirpath)
@@ -2975,10 +2972,7 @@ class ProcessExporterMG7(ProcessExporterCPP):
         # substituted from too (via copy_template()'s model parameter).
         model = matrix_element.get('processes')[0].get('model')
 
-        try:
-            os.mkdir(dirpath)
-        except os.error as error:
-            logger.warning(error.strerror + " " + dirpath)
+        self.make_subprocess_directory(dirpath)
         with misc.chdir(dirpath):
             logger.info('Creating files in directory %s' % dirpath)
             process_exporter_mg7.path = dirpath

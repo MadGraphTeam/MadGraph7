@@ -2891,7 +2891,8 @@ class MultiProcess(base_objects.PhysicsObject):
     # (MadGraphCmd._expand_recorded_crossings) puts them back at that position,
     # so the expanded output -- its P directories, and the iproc.dat that
     # offsets each one's random seed -- matches a --use_crossing=False one.
-    _generation_rank = itertools.count()
+    # It is (number of the process definition, position in it).
+    _definition_rank = itertools.count()
 
     def default_setup(self):
         """Default values for all properties"""
@@ -3031,13 +3032,16 @@ class MultiProcess(base_objects.PhysicsObject):
 
         processes = base_objects.ProcessList()
         amplitudes = AmplitudeList()
+        # for generation_rank
+        definition, rank = next(MultiProcess._definition_rank), itertools.count()
 
         # failed_procs and success_procs are sorted processes that have
         # already failed/succeeded based on crossing symmetry
         failed_procs = []
         success_procs = []
-        # Complete processes, for identification of mirror processes
-        non_permuted_procs = []
+        # {Process.get_beam_key: amplitude}, for identification of mirror
+        # processes
+        beam_keys = {}
         # permutations keeps the permutations of the crossed processes
         permutations = []
 
@@ -3232,30 +3236,15 @@ class MultiProcess(base_objects.PhysicsObject):
                 # Setup process
                 process = process_definition.get_process_with_legs(legs) 
                 
-                fast_proc = \
-                          array.array('i',[leg.get('id') for leg in legs])
-                if collect_mirror_procs and \
-                        process_definition.get_ninitial() == 2:
-                    # Check if mirrored process is already generated
-                    mirror_proc = \
-                              array.array('i', [fast_proc[1], fast_proc[0]] + \
-                                          list(fast_proc[2:]))
-                    # The mirror flag means "the same matrix element with
-                    # the beams swapped", so the per-leg flavor restrictions
-                    # of the two beams must swap as well: with `define qa =
-                    # u d~` and `define qb = u~ d`, the mirror of Q Qx > z
-                    # [u u~] is u~ u, not the requested Qx Q > z [d~ d].
-                    mirror_amp = None
-                    for iproc, other_proc in enumerate(non_permuted_procs):
-                        if other_proc != mirror_proc:
-                            continue
-                        other_legs = amplitudes[iproc].get('process').get('legs')
-                        swapped = [other_legs[1], other_legs[0]] + \
-                                  list(other_legs[2:])
-                        if all(sorted(l1.get('flavor')) == sorted(l2.get('flavor'))
-                               for l1, l2 in zip(legs, swapped)):
-                            mirror_amp = amplitudes[iproc]
-                            break
+                if collect_mirror_procs:
+                    # Check if mirrored process is already generated. The
+                    # mirror flag means "the same matrix element with the
+                    # beams swapped", so the per-leg flavor restrictions (and
+                    # polarizations) of the two beams must swap as well: with
+                    # `define qa = u d~` and `define qb = u~ d`, the mirror of
+                    # Q Qx > z [u u~] is u~ u, not the requested
+                    # Qx Q > z [d~ d].
+                    mirror_amp = beam_keys.get(process.get_beam_key(mirror=True))
                     if mirror_amp is not None:
                         # Mirror process found
                         mirror_amp.set('has_mirror_process', True)
@@ -3344,11 +3333,12 @@ class MultiProcess(base_objects.PhysicsObject):
                                 permutations[crossed_index],
                                 permutation)
                             amplitude.get('process').generation_rank = \
-                                next(MultiProcess._generation_rank)
+                                (definition, next(rank))
                             amplitudes.append(amplitude)
                             success_procs.append(sorted_legs)
                             permutations.append(permutation)
-                            non_permuted_procs.append(fast_proc)
+                            beam_keys.setdefault(process.get_beam_key(),
+                                                 amplitude)
                             logger.info("Crossed process found for %s, reuse diagrams." % \
                                         process.base_string())
                         elif this_merge == 'record':
@@ -3359,7 +3349,7 @@ class MultiProcess(base_objects.PhysicsObject):
                             # contribution is not lost, unlike merge_crossing=True).
                             index, (base_perm, crossed_perm) = record
                             process.generation_rank = \
-                                next(MultiProcess._generation_rank)
+                                (definition, next(rank))
                             amplitudes[index].get('crossed_processes')\
                                 .append((process, base_perm, crossed_perm))
                             logger.info("Crossed process %s recorded on %s "
@@ -3388,11 +3378,11 @@ class MultiProcess(base_objects.PhysicsObject):
                     # Succeeded in generating diagrams
                     if amplitude.get('diagrams'):
                         amplitude.get('process').generation_rank = \
-                            next(MultiProcess._generation_rank)
+                            (definition, next(rank))
                         amplitudes.append(amplitude)
                         success_procs.append(sorted_legs)
                         permutations.append(permutation)
-                        non_permuted_procs.append(fast_proc)
+                        beam_keys.setdefault(process.get_beam_key(), amplitude)
                     elif not result:
                         # Diagram generation failed for all crossings
                         failed_procs.append(sorted_legs)
@@ -3475,26 +3465,20 @@ class MultiProcess(base_objects.PhysicsObject):
             unchanged = is_unchanged(amplitude, parts)
             if unchanged and not share_flavors:
                 continue
-            # [amplitude, its key, its records and those of its mirror]
-            crossed = []
+            # {Process.get_beam_key: (amplitude, its records and those of its
+            # mirror)}
+            crossed = collections.OrderedDict()
             for record in amplitude.get('crossed_processes'):
                 process, base_perm, crossed_perm = record
-                legs = process.get('legs')
-                key = lambda order: [(legs[i].get('id'),
-                                      sorted(legs[i].get('flavor'))) for i in order]
-                order = list(range(len(legs)))
-                mirror = [item for item in crossed if
-                          collect_mirror_procs and process.get_ninitial() == 2
-                          and item[1] == key([1, 0] + order[2:])]
-                if mirror:
-                    mirror[0][0].set('has_mirror_process', True)
-                    mirror[0][2].append(record)
+                mirror = crossed.get(process.get_beam_key(mirror=True))
+                if collect_mirror_procs and mirror:
+                    mirror[0].set('has_mirror_process', True)
+                    mirror[1].append(record)
                     continue
-                crossed.append((cls.cross_amplitude(amplitude, process, base_perm,
-                                                    crossed_perm), key(order),
-                                [record]))
+                crossed[process.get_beam_key()] = (cls.cross_amplitude(
+                    amplitude, process, base_perm, crossed_perm), [record])
             recorded = []
-            for amp, _, records in crossed:
+            for amp, records in crossed.values():
                 parts = amp.split_by_flavor_restrictions(served)
                 if unchanged and is_unchanged(amp, parts):
                     recorded.extend(records)

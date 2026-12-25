@@ -4018,12 +4018,17 @@ class Diagram(PhysicsObject):
         return external_legs
         
     def renumber_legs(self, perm_map, leg_list):
-        """Renumber legs in all vertices according to perm_map"""
+        """Renumber legs in all vertices according to perm_map. leg_list: the
+        external legs with their new numbers, which give the state and the
+        polarization (w+{0} w-{T} and w-{0} w+{T} have the same diagrams)."""
 
         vertices = VertexList()
         min_dict = copy.copy(perm_map)
         # Dictionary from leg number to state
         state_dict = dict([(l.get('number'), l.get('state')) for l in leg_list])
+        # and to polarization, for those not used in a vertex yet
+        pol_dict = dict([(l.get('number'), l.get('polarization'))
+                         for l in leg_list])
         # First renumber all legs in the n-1->1 vertices
         for vertex in self.get('vertices')[:-1]:
             vertex = copy.copy(vertex)
@@ -4031,6 +4036,8 @@ class Diagram(PhysicsObject):
             for leg in leg_list[:-1]:
                 leg.set('number', min_dict[leg.get('number')])
                 leg.set('state', state_dict[leg.get('number')])
+                if leg.get('number') in pol_dict:
+                    leg.set('polarization', pol_dict.pop(leg.get('number')))
             min_number = min([leg.get('number') for leg in leg_list[:-1]])
             leg = leg_list[-1]
             min_dict[leg.get('number')] = min_number
@@ -4048,6 +4055,8 @@ class Diagram(PhysicsObject):
         for leg in leg_list:
             leg.set('number', min_dict[leg.get('number')])
             leg.set('state', state_dict[leg.get('number')])
+            if leg.get('number') in pol_dict:
+                leg.set('polarization', pol_dict.pop(leg.get('number')))
         vertex.set('legs', leg_list)
         vertices.append(vertex)
         # Finally create new diagram
@@ -4276,6 +4285,150 @@ class DiagramList(PhysicsObjectList):
                 values.add(0)  
 
         return list(values)
+
+#===============================================================================
+# LegSymmetry
+#===============================================================================
+class LegSymmetry(object):
+    """The exchanges of external legs that only rename the legs of a process
+    whose merged particles (flavour grouping) have a flavour each.
+
+    Two legs can be exchanged alone if they have the same id and polarization,
+    are both initial or both final, and are products of the same decay: the q
+    of the core process and the q of the decay in 'z q q~, z > q q~' can not.
+    Two decaying particles with the same id, polarization and products are
+    exchanged with all their products. Legs are read by position, from 0, in
+    the order of Process.get_legs_with_decays."""
+
+    class Node(object):
+        """The legs of one state, or the products of one decay (tree: see
+        Process.get_final_state_tree, positions: iterator on those left)"""
+
+        def __init__(self, tree, positions):
+            legs, decays = {}, {}
+            for leg, products in tree:
+                label = (leg.get('id'), tuple(sorted(leg.get('polarization'))))
+                if products is None:
+                    legs.setdefault(label, []).append(next(positions))
+                else:
+                    decays.setdefault(label, []).append(
+                                  LegSymmetry.Node(products, positions))
+            # [(label, positions of the stable legs)]
+            self.legs = sorted(legs.items())
+            # [(label, Nodes of the decaying ones)], equal ones side by side
+            self.decays = [(label, sorted(nodes, key=LegSymmetry.Node.shape))
+                           for label, nodes in sorted(decays.items())]
+
+        def shape(self):
+            """Equal for two decays with the same products"""
+            return ([(label, len(legs)) for label, legs in self.legs],
+                    [(label, [node.shape() for node in nodes])
+                     for label, nodes in self.decays])
+
+        def signature(self, values):
+            return (tuple((label, tuple(sorted([values[i] for i in legs])))
+                          for label, legs in self.legs),
+                    tuple((label, tuple(sorted([node.signature(values)
+                                                for node in nodes])))
+                          for label, nodes in self.decays))
+
+        def leg_groups(self):
+            """The positions of the legs, those with one label in one decay
+            together. Two nodes of one shape give the same list of lengths."""
+            return [legs for _, legs in self.legs] + [
+                legs for _, nodes in self.decays for node in nodes
+                for legs in node.leg_groups()]
+
+        def block_exchanges(self):
+            """The exchanges of decays with all their products, inside this
+            node: {slot: leg that goes there}"""
+            res = [{}]
+            for _, nodes in self.decays:
+                shapes = [node.shape() for node in nodes]
+                blocks = [sum(node.leg_groups(), []) for node in nodes]
+                exchanges = []
+                for order in itertools.permutations(range(len(nodes))):
+                    if [shapes[i] for i in order] != shapes:
+                        continue
+                    moved = dict(item for i, j in enumerate(order)
+                                 for item in zip(blocks[i], blocks[j]))
+                    # the exchanges inside a block act on what it receives
+                    for inner in itertools.product(*[node.block_exchanges()
+                                                     for node in nodes]):
+                        inner = dict(item for exchange in inner
+                                     for item in exchange.items())
+                        exchanges.append(dict((slot, moved[inner.get(slot, slot)])
+                                              for slot in moved))
+                res = [dict(list(done.items()) + list(new.items()))
+                       for done in res for new in exchanges]
+            return res
+
+    def __init__(self, process):
+        self.nexternal = len(process.get_legs_with_decays())
+        positions = iter(range(self.nexternal))
+        self.initial = self.Node([(leg, None) for leg in process.get('legs')
+                                  if not leg.get('state')], positions)
+        self.final = self.Node(process.get_final_state_tree(), positions)
+        self.mirror_beams = process.has_same_initial_multiparticle()
+
+    def signature(self, values):
+        """Hashable, equal for two lists of flavours of the external legs if an
+        exchange of legs turns one into the other.
+
+        The beams are not only names: u d and d u are two contributions. They
+        have one signature if the outputs add the second from the first
+        (Process.has_same_initial_multiparticle), as for 'q q', and not for
+        'q u' with a q that can be a u."""
+        if self.mirror_beams:
+            initial = self.initial.signature(values)
+        else:
+            initial = tuple(values[i] for _, legs in self.initial.legs
+                            for i in legs)
+        return (initial, self.final.signature(values))
+
+    def leg_order(self, other):
+        """The leg of this process in each slot of another one that has the
+        same legs (and decays) in another order, None if it has other legs."""
+
+        order = {}
+        for mine, theirs in ((self.initial, other.initial),
+                             (self.final, other.final)):
+            if mine.shape() != theirs.shape():
+                return None
+            order.update(zip(sum(theirs.leg_groups(), []),
+                             sum(mine.leg_groups(), [])))
+        return [order[slot] for slot in range(self.nexternal)]
+
+    def leg_classes(self, crossing=None, anti=None):
+        """For each leg a number, from 1, equal for those that can be exchanged
+        alone.
+
+        With crossing, those of the crossed process that has in its slot k the
+        leg crossing[k] of this one (the decays stay in the final state); anti
+        gives the code of the antiparticle."""
+        if crossing is None:
+            crossing, anti = range(self.nexternal), lambda pdg: pdg
+        labels = dict((i, legs) for legs in map(tuple, self.final.leg_groups())
+                      for i in legs)
+        # the legs of the core process, read as outgoing
+        labels.update((i, (pol, anti(pdg))) for (pdg, pol), legs in
+                      self.initial.legs for i in legs)
+        labels.update((i, (pol, pdg)) for (pdg, pol), legs in self.final.legs
+                      for i in legs)
+        ninitial = sum(len(legs) for _, legs in self.initial.legs)
+        numbers = {}
+        return [numbers.setdefault((k < ninitial, labels[i]), len(numbers) + 1)
+                for k, i in enumerate(crossing)]
+
+    def block_exchanges(self, crossing=None):
+        """The exchanges of decays with all their products, as lists giving
+        the leg that goes to each slot. The first one is the identity.
+        crossing: see leg_classes."""
+        if crossing is None:
+            crossing = range(self.nexternal)
+        slot = dict((i, k) for k, i in enumerate(crossing))
+        return [[slot[exchange.get(i, i)] for i in crossing]
+                for exchange in self.final.block_exchanges()]
 
 #===============================================================================
 # Process
@@ -5183,7 +5336,8 @@ class Process(PhysicsObject):
         
     def get_initial_leg_signature(self, number):
         """Return a flavor signature for one initial leg: the (sorted) content of
-        its multiparticle definition when it has one, else its concrete pdg.
+        its multiparticle definition when it has one, else its concrete pdg,
+        followed by its polarization (q{L} and q{R} are two different beams).
 
         The pdgs are kept *signed*. A beam that can only be an e+ does not span
         the same flavors as one that can only be an e-, so "e+ e- > e+ e-" must
@@ -5191,13 +5345,16 @@ class Process(PhysicsObject):
         both beams look like "an electron", the e+ e- flavor got mirrored and the
         cross-section came out twice too large."""
 
+        polarization = tuple(tuple(sorted(leg.get('polarization'))) for leg in
+                             self.get('legs') if not leg.get('state') and
+                             leg.get('number') == number)
         flavor = self.get_initial_flavor(number)
         if flavor:
-            return tuple(sorted(flavor))
+            return tuple(sorted(flavor)) + polarization
         pdg = self.get_initial_pdg(number)
         if pdg is None:
             return tuple()
-        return (pdg,)
+        return (pdg,) + polarization
 
     def has_same_initial_multiparticle(self):
         """True when both initial legs range over the *same* set of flavors.
@@ -5266,6 +5423,82 @@ class Process(PhysicsObject):
 
         return [leg for leg in self.get('legs') if leg.get('state') == True]
     
+    def get_final_state_tree(self):
+        """The final state with its decays: a list of (leg, products) with
+        products None for a stable leg, and the list of the decay otherwise.
+        Read depth first, the stable legs are those of get_legs_with_decays."""
+
+        decays = list(self.get('decay_chains'))
+        tree = []
+        for leg in self.get_final_legs():
+            ids = [decay.get('legs')[0].get('id') for decay in decays]
+            products = None
+            if leg.get('id') in ids:
+                products = decays.pop(ids.index(leg.get('id'))).\
+                                                         get_final_state_tree()
+            tree.append((leg, products))
+        return tree
+
+    def get_decay_legs(self):
+        """[(id of the decaying particle, (position, ...))] for each decay, the
+        ones inside another decay included: the positions of its products in
+        get_legs_with_decays, starting at 0."""
+
+        decays = []
+
+        def walk(tree, position):
+            for leg, products in tree:
+                if products is None:
+                    position += 1
+                    continue
+                index = len(decays)
+                decays.append(None)
+                first, position = position, walk(products, position)
+                decays[index] = (leg.get('id'), tuple(range(first, position)))
+            return position
+
+        walk(self.get_final_state_tree(), self.get_ninitial())
+        return decays
+
+    def get_decay_polarizations(self):
+        """For each leg of get_legs_with_decays, the polarizations of the
+        decaying particles it comes from, the first one first"""
+
+        def walk(tree, mothers):
+            for leg, products in tree:
+                if products is None:
+                    polarizations.append(mothers)
+                else:
+                    walk(products, mothers + (canonical_polarization(
+                                                 leg.get('polarization')),))
+
+        polarizations = [()] * self.get_ninitial()
+        walk(self.get_final_state_tree(), ())
+        return polarizations
+
+    def get_leg_symmetry(self):
+        """See LegSymmetry"""
+
+        return LegSymmetry(self)
+
+    def get_beam_key(self, mirror=False):
+        """What tells apart two processes of one definition when the outputs
+        call one of them with the beams exchanged (has_mirror_process): the
+        ids, flavor restrictions and polarizations of the legs, in order. With
+        mirror, those of the process with the two beams exchanged, or None if
+        there is no second beam. The ids alone are not enough with flavour
+        grouping: with bb = b b~, the mirror of _quark _quark~[b~] is
+        _quark~[b~] _quark, not _quark~ _quark[b]."""
+
+        key = [(leg.get('id'), tuple(sorted(leg.get('flavor'))),
+                tuple(sorted(leg.get('polarization'))))
+               for leg in self.get('legs')]
+        if mirror:
+            if self.get_ninitial() != 2:
+                return None
+            key[:2] = key[1::-1]
+        return tuple(key)
+
     def get_final_ids(self):
         """Gives the pdg codes for final state particles"""
 

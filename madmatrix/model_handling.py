@@ -4457,7 +4457,7 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
                 "    __device__ constexpr int ids_base[ProcessData::npar] = {};\n"
                 "    __device__ constexpr int antipid_base[ProcessData::npar] = {};\n"
                 "    __device__ constexpr int countable_tab[ProcessData::npar] = {};\n"
-                "    constexpr int ident_resonance = 1;\n"
+                "    __device__ constexpr int ident_resonance_tab[ProcessData::nmaxflavor] = {};\n"
                 "    constexpr int xhel_maxhel = 1;\n"
                 "    __device__ constexpr int xhel_nhstate[ProcessData::npar] = {};\n"
                 "    __device__ constexpr int xhel_states[ProcessData::npar * xhel_maxhel] = {};\n"
@@ -4533,9 +4533,11 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
             "    __device__ constexpr int ids_base[ProcessData::npar] = %(ids_base)s;\n"
             "    __device__ constexpr int antipid_base[ProcessData::npar] = %(antipid_base)s;\n"
             "    // 1 for a single external leg, 0 for a decay-block leaf (whose symmetry\n"
-            "    // is resonance-level: the constant ident_resonance, see ident_cross)\n"
+            "    // is resonance-level: ident_resonance_tab, see ident_cross)\n"
             "    __device__ constexpr int countable_tab[ProcessData::npar] = %(countable)s;\n"
-            "    constexpr int ident_resonance = %(ident_resonance)d;\n"
+            "    // identical-particle factor of the decays, for each flavor: a crossing\n"
+            "    // does not change it\n"
+            "    __device__ constexpr int ident_resonance_tab[ProcessData::nmaxflavor] = %(ident_resonance)s;\n"
             "    // per crossing row and slot, the helicity states of the reported\n"
             "    // (crossed) code: xhel_states[(K*npar+k)*xhel_maxhel + d] is digit d of\n"
             "    // slot k, the slot's first digit the most significant (allow_reverse=True\n"
@@ -4551,7 +4553,9 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
              'ids_base': arr(tables['ids_base']),
              'antipid_base': arr(tables['antipid_base']),
              'countable': arr(tables['countable']),
-             'ident_resonance': tables['ident_resonance'],
+             'ident_resonance': arr(
+                 me.get_identical_flavor_factor(flavors[0], decays_only=True)
+                 for flavors in self.runtime_flavor_groups(me)),
              'maxhel': maxhel, 'xnhstate': arr(xnhstate),
              'xstates': arr(states_flat)}
 
