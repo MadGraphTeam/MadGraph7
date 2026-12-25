@@ -6579,7 +6579,10 @@ class HelasMatrixElement(base_objects.PhysicsObject):
         map_all_flv = {}
         map_all_flv_pdgs = {}
         for i, (flv1, flv1_pdgs) in  enumerate(zip(all_flv, all_flv_pdgs)):
-            coup = self.get_coupling_for_flv(flv1, model)
+            # the outputs evaluate |M|^2 with its symmetry factor once for each
+            # group: z z > e+ e- mu+ mu- is not grouped with e+ e- e+ e-
+            coup = (self.get_coupling_for_flv(flv1, model),
+                    self.get_identical_flavor_factor(flv1))
             if coup in map_all_flv:
                 map_all_flv[coup].append(flv1)
                 map_all_flv_pdgs[coup].append(flv1_pdgs)
@@ -6593,6 +6596,43 @@ class HelasMatrixElement(base_objects.PhysicsObject):
             return self['allowed_flavors_with_iden'], self['allowed_flavors_with_iden_pdgs']
         else:
             return self['allowed_flavors_with_iden']
+
+    def get_identical_flavor_factor(self, flavor):
+        """The symmetry factor of the final state for this flavor of the
+        external legs: the exchanges of identical particles, and of particles
+        with identical decays. 1 for the empty flavor of a matrix element
+        without diagram."""
+
+        if not flavor:
+            return 1
+        flavor = iter(flavor)
+
+        def content(process):
+            """What identifies the products of a process, and its factor"""
+            chains = list(process.get('decay_chains'))
+            products, factor = collections.Counter(), 1
+            for leg in process.get('legs'):
+                if not leg.get('state'):
+                    continue
+                key = (leg.get('id'), tuple(sorted(leg.get('polarization'))))
+                for chain in chains:
+                    if chain.get('legs')[0].get('id') == leg.get('id'):
+                        chains.remove(chain)
+                        inside, inner_factor = content(chain)
+                        key += (inside,)
+                        factor *= inner_factor
+                        break
+                else:
+                    key += (next(flavor),)
+                products[key] += 1
+            for multiplicity in products.values():
+                factor *= math.factorial(multiplicity)
+            return frozenset(products.items()), factor
+
+        process = self.get('processes')[0]
+        for _ in range(process.get_ninitial()):
+            next(flavor)
+        return content(process)[1]
 
     def get_flavor_pdg_combinations(self, model=None):
         """Return every physical external-PDG combination this matrix element
