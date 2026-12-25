@@ -4953,14 +4953,16 @@ class Event(list):
             out1[curr_pos] = position   
             out2[position] = curr_pos
         if decay_chain:
-            out1 = self._follow_decay_chains(out1)
+            out1 = self._follow_decay_chains(out1, map)
             out2 = dict((v, k) for k, v in out1.items())
         return out1, out2
 
            
 
-    def _follow_decay_chains(self, event_pos2order, max_trials=5040):
-        """Re-deal the slots of identical final-state particles that come from
+    def _follow_decay_chains(self, event_pos2order, map_pdg, max_trials=5040):
+        """Re-deal the slots of identical final-state particles (same leg code
+        map_pdg(pdg): the c of a decay and the u of the production, with
+        flavor grouping) that come from
         different resonances, so that the decay products of every resonance
         (status 2 line) of the event take consecutive slots.
 
@@ -5010,12 +5012,14 @@ class Event(list):
         if not chains:
             return event_pos2order
 
-        # the identical particles that can be swapped: same pdg, not all
+        # the identical particles that can be swapped: same code, not all
         # from the same mother
         groups = []
-        for pid in set(part.pid for part in externals if part.status == 1):
+        codes = [map_pdg(part.pid) for part in externals]
+        for code in set(code for code, part in zip(codes, externals)
+                        if part.status == 1):
             members = [pos for pos, part in enumerate(externals)
-                       if part.status == 1 and part.pid == pid]
+                       if part.status == 1 and codes[pos] == code]
             if len(members) < 2:
                 continue
             direct = [mothers(externals[pos]) for pos in members]
@@ -5120,10 +5124,10 @@ class Event(list):
         p = self.get_momenta(get_order, allow_reversed, merged_map=merged_map,
                              decay_chain=decay_chain)
 
-        # When the ME legs use merged-particle IDs, event PDGs need the same
-        # remap before being looked up in get_order[1]; otherwise
-        # final.index(raw_pdg) raises ValueError.
-        if merged_map:
+        # Particles of different flavors are not identical, even when the ME
+        # legs use merged-particle IDs. But without decay_chain, which of them
+        # sits on the legs of a decay is not known: try all the assignments.
+        if merged_map and not decay_chain:
             map_pdg = lambda x: merged_pdg(x, merged_map)
         else:
             map_pdg = lambda x: x

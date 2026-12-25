@@ -365,6 +365,35 @@ class TestDecayChainLayout(unittest.TestCase):
             self.assertEqual(hel[2], 1, layout)
             self.assertEqual(hel[4], -1, layout)
 
+    def test_grouped_particles_of_other_flavors(self):
+        """With flavor grouping the legs have merged codes: the u of the
+        production is not identical to the c of the decay, and only one
+        assignment is right, wherever the event writes them"""
+        head = [' 1 -1 0 0 0 0 0. 0. 300. 300. 0. 0. 1',
+                ' 21 -1 0 0 0 0 0. 0. -200. 200. 0. 0. 1',
+                ' 23 2 1 2 0 0 30. -20. 60. 240. 91.2 0. 1']
+        jet = ' %d 1 1 2 0 0 -30. 20. 40. 260. 0. 0. 1'
+        decay = [' 4 1 3 3 0 0 50. 10. 20. 120. 0. 0. 1',
+                 ' -4 1 3 3 0 0 -20. -30. 40. 120. 0. 0. 1']
+        merged = dict((pdg, 81) for pdg in range(1, 5))
+        gluon = [' 21 1 1 2 0 0 5. 5. 5. 9. 0. 0. 1']
+        order = [(81, 21), (81, -81, 21, 81)]
+        for flavor, number in ((1, 1), (4, 2)):
+            for lines in ([jet % flavor] + decay, decay + [jet % flavor]):
+                lines = lines + gluon
+                event = lhe_parser.Event('<event>\n 7 1 1. 100. 7.5e-3 0.12\n'
+                                         + '\n'.join(head + lines) +
+                                         '\n</event>')
+                all_p = event.get_all_momenta(order, merged_map=merged,
+                                              decay_chain=True)
+                # the same flavor twice is ambiguous, as without grouping
+                self.assertEqual(len(all_p), number)
+                if number == 1:
+                    self.assertEqual([p[1] for p in all_p[0][2:]],
+                                     [50., -20., 5., -30.])
+                    self.assertEqual(event.get_pdg(all_p[0]),
+                                     [1, 21, 4, -4, 21, 1])
+
     def test_the_default_keeps_the_line_order(self):
         """MadSpin relies on the k-th e+ taking the k-th e+ slot; without the
         option nothing changes"""
