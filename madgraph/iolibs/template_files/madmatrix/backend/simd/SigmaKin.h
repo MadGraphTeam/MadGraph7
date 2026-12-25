@@ -11,6 +11,7 @@
 #define SIGMAKIN_H 1
 
 #include <cstddef>
+#include "FlavorPages.h" // mixed_flavor_page_error, for JampsPreamble.h
 #include "MadMatrixConfig.h"
 #include "MadMatrixCxtypes.h" // for cxtype
 #include "MadMatrixVectors.h" // for fptype_amp_sv

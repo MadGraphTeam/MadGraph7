@@ -64,17 +64,12 @@ const unsigned int iflavor = iflavor_ext % (unsigned int)nmaxflavor;
 // of EvaluateDiagrams.inc (page_flavour_guard in madmatrix/model_handling.py)
 constexpr int nflvwords = ( nmaxflavor + 63 ) / 64;
 [[maybe_unused]] unsigned long long page_flv_bits[nflvwords] = {};
-#ifndef MADMATRIX_SIMD
-page_flv_bits[iflavor / 64] |= 1ULL << ( iflavor % 64 );
-#endif
-#ifdef MADMATRIX_SIMD
+#ifdef MADMATRIX_MIXED_FLAVOR_PAGES
 // The flavour of each lane (dev/notes/nlo_flavour_grouping_validation.md,
-// Phase 3). umami.cc no longer sorts the events of a batch into pages of one
-// flavour, except for --hel_recycling: a page may hold several. Then the
-// external wavefunctions take the flavour of each lane (MADMATRIX_FLV_LANES
-// after each call of EvaluateDiagrams.inc) and the HELAS routines read each
-// lane. A page of one flavour (all of them under --hel_recycling) keeps
-// iflavor, the flavour its wavefunctions were given, and runs as before.
+// Phase 3): a page may hold several (HelRecyclingBuild.h). Then the external
+// wavefunctions take the flavour of each lane (MADMATRIX_FLV_LANES after each
+// call of EvaluateDiagrams.inc) and the HELAS routines read each lane. A page
+// of one flavour keeps iflavor, the flavour its wavefunctions were given.
 unsigned int lane_flv[neppV];
 bool page_flv_uniform = true;
 for( int l = 0; l < neppV; l++ )
@@ -90,4 +85,11 @@ for( int l = 0; l < neppV; l++ )
   for( int l = 0; l < neppV; l++ ) lanes[l] = cFlavors[lane_flv[l]][leg];
   flv_set_lanes( obj, lanes );
 };
+#else
+page_flv_bits[iflavor / 64] |= 1ULL << ( iflavor % 64 );
+#ifdef MADMATRIX_SIMD
+// A page of several flavours would get the matrix element of its first event
+for( int l = 1; l < neppV; l++ )
+  if( reinterpret_cast<const unsigned int*>( &iflavor_sv )[l] % (unsigned int)nmaxflavor != iflavor ) mixed_flavor_page_error();
+#endif
 #endif

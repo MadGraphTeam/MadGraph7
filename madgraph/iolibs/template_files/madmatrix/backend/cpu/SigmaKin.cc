@@ -49,11 +49,8 @@
 #include <type_traits>
 #include <vector>
 
-// FPTYPE=dd: plain matrix element. The recycled build skips the amplitudes the FP64
-// warm-up judged vanishing, an error of up to ~1e-14 on a double-double result.
-// DUAL=1: the same, as the warm-up did not look at the derivative of what it skips.
-#if __has_include( "HelRecycling.inc" ) and !defined MG_HR_PROBE and !defined MADMATRIX_DOUBLEDOUBLE and !defined MADMATRIX_DUAL
-#define MADMATRIX_HR_BUILD 1
+#include "HelRecyclingBuild.h" // MADMATRIX_HR_BUILD
+#ifdef MADMATRIX_HR_BUILD
 #include "HelRecyclingScratch.h" // --hel_recycling: the per-thread tables, shared by the subprocess libraries
 #endif
 
