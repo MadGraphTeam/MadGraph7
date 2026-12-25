@@ -34,7 +34,8 @@ ANNOUNCEMENT:
        Information library (madgraph/various/Density_functions.py) held the complex conjugate
        of the density matrix rho_ij = M_i M_j^*, which gave the wrong sign to the spin
        coefficients odd in r (sigma_y, or lambda_2,5,7 for a spin 1): B_r, C_rk, C_kr, C_rn,
-       C_nr. They now hold rho_ij itself. Unchanged: the <density> tags of the events, the
+       C_nr. They now hold rho_ij itself, and so does the matrix printed by the launch of a
+       loop-induced standalone output (--density). Unchanged: the <density> tags of the events, the
        other coefficients, and purity, entropy, concurrence, negativity, CHSH, magic, discord.
        For a matrix given in square form, Partial_Transpose transposed the other particle and
        add_phase_density applied the opposite phases; both are corrected.

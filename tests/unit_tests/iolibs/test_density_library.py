@@ -759,6 +759,27 @@ class TestDensityConvention(unittest.TestCase):
             np.testing.assert_allclose(square, solution, rtol=0, atol=1e-12)
             self.assertGreater(np.abs(square - solution.T).max(), 0.1)
 
+    def test_loop_induced_launch_printout(self):
+        """the matrix printed by the launch of a loop-induced standalone output is
+        the outer product of the amplitudes too, starting from result.dat"""
+        import numpy as np
+        import madgraph.interface.launch_ext_program as launch_ext
+        import madgraph.various.process_checks as process_checks
+
+        for dim in (2, 3, 4):
+            M = self.random_amplitudes(dim, dim)
+            line = self.packed_line(M)
+            result = ['Export_Format LoopInduced',
+                      'RHO ' + ' '.join('(%r,%r)' % (z.real, z.imag) for z in line)]
+            res = process_checks.LoopMatrixElementEvaluator.parse_check_output(result, format='dict')
+            launcher = launch_ext.MadLoopLauncher.__new__(launch_ext.MadLoopLauncher)
+            text = [elem if isinstance(elem, str) else elem[0]
+                    for elem in launcher.format_res_string(res, 'P0_test')]
+            start = text.index('|| Density matrix (non-normalised):') + 1
+            printed = [[complex(z.strip(' ()')) for z in row.strip('| []').split(',')]
+                       for row in text[start:start + dim]]
+            np.testing.assert_allclose(printed, M.T.dot(M.conj()), rtol=0, atol=1e-12)
+
     def test_state_polarised_along_y(self):
         """the sign of sigma_y: first particle along +z, second one along +y"""
         import numpy as np

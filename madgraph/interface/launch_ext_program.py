@@ -419,12 +419,13 @@ class MadLoopLauncher(ExtLauncher):
             if n%1 != 0:
                     raise ValueError("Problem in the dimension of the density matrix.")
             rho_square = [[0. for o in range(n)] for _ in range(n)]
+            # rho[i][k] = M_i conj(M_k), as DensityMatrixObservables.square_matrix
+            # (not called here since it needs numpy): the upper triangle is the
+            # RHO line as stored, the lower triangle its conjugate.
             for i in range(n):
                     for k in range(n):
-                            if k > i:
-                                    rho_square[i][k] = res['RMatrix'][i*n + k - i*(i + 1)//2].conjugate()
-                            elif k == i:
-                                    rho_square[i][k] = res['RMatrix'][i*n + k - i*(i + 1)//2] #this line is just here because the diagonal elements should not be conjugated (they are real anyway)
+                            if k >= i:
+                                    rho_square[i][k] = res['RMatrix'][i*n + k - i*(i + 1)//2]
                             else:
                                     rho_square[i][k] = rho_square[k][i].conjugate()
                     str_lines.append(('|  ' + str(rho_square[i]), main_color))          
