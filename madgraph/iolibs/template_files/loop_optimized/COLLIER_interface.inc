@@ -586,7 +586,7 @@ C       Never activate anything in the checkphase
 C       Handle the request of turning off the caching
         IF (.NOT.ONOFF) THEN
           IF (COLLIER_CACHE_ACTIVE.eq.1) THEN
-            CALL SwitchOffCache_cll((unique_id-1)*4+1)
+            CALL SwitchOffCache_cll((unique_id-1)*N_CACHES+1)
             COLLIER_CACHE_ACTIVE = 0
           ENDIF
 C         If we were asked to turn the cache off but it was already so, then do nothing       
@@ -609,7 +609,7 @@ C       If we activate it for the first time, make sure to store the value of th
           COLLIERMode_BU     = COLLIERMode
           COLLIERUseInternalStabilityTest_BU = COLLIERUseInternalStabilityTest
           CTModeRun_BU       = CTModeRun
-          CALL SwitchOnCache_cll((unique_id-1)*4+1)
+          CALL SwitchOnCache_cll((unique_id-1)*N_CACHES+1)
           COLLIER_CACHE_ACTIVE = 1
           RETURN
         ENDIF
@@ -675,7 +675,7 @@ C         Make sure all caches are switched off at first.
         ENDIF
 
 C       Now we can finally activate the cache
-        CALL SwitchOnCache_cll((unique_id-1)*4+1)
+        CALL SwitchOnCache_cll((unique_id-1)*N_CACHES+1)
         COLLIER_CACHE_ACTIVE = 1
 
       END
