@@ -49,7 +49,8 @@ class FlavorLegSymmetryCase(test_flavor_restrictions.FlavorRestrictionCase):
                    'define pd = g u d s u~ d~ s~', 'define ub = u b',
                    'define q3 = u d b',
                    'define bg = b b~ g', 'define uu = u u~',
-                   'define ubx = u b~')
+                   'define ubx = u b~', 'define us = u s',
+                   'define q4 = u d s c', 'define q4x = u~ d~ s~ c~')
     cmds = {}
 
     def matrix_elements(self, line, grouping=True, expand=False):
@@ -288,6 +289,15 @@ class TestFlavorOutputs(FlavorLegSymmetryCase):
                           [lines[0], lines[1] % 1], 'standalone_fortran', False)
         self.assertEqual(len(self.output([lines[0], lines[1] % 2],
                                          'standalone_fortran')), 2)
+
+
+    def test_long_names(self):
+        """Names that are too long are cut, with the number of the matrix
+        element at the end: one directory for each"""
+        self.assertEqual(len(self.output(
+            ['generate u u~ > t t~ t t~ QED=0, (t > w+ b, w+ > q4 q4x),'
+             ' (t~ > w- b~, w- > q4 q4x)'],
+            'standalone_fortran', False)), 4)
 
 
 class TestFlavorsBottomUp(FlavorLegSymmetryCase):

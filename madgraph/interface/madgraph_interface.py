@@ -15201,10 +15201,11 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                         subproc_groups = subproc_groups.split_nonidentical_grouping()
 
                     self._curr_matrix_elements = subproc_groups
-                    # assign a unique id number to all groups
-                    for uid, group in enumerate(subproc_groups):
-                        for me in group.get('matrix_elements'):
-                            me.get('processes')[0].set('uid', uid + 1)
+                    # assign a unique id number to all matrix elements: it is
+                    # part of the names that are too long (shell_string)
+                    for uid, me in enumerate(
+                                      subproc_groups.get_matrix_elements()):
+                        me.get('processes')[0].set('uid', uid + 1)
                 else: # Not grouped subprocesses
                     # Same automatic expansion as the grouped path above: an
                     # ungrouped output (e.g. the ungrouped madevent) cannot read

@@ -100,6 +100,9 @@ ANNOUNCEMENT:
    OM: reweighting with flavour grouping: in an event with a quark from a decay and another one
        from the production (p p > z j, z > j j), the two were exchanged and the weight was
        wrong (20 to 40% of the events of this process).
+   OM: without flavour grouping (apply_flavor_grouping False): long names of decay chains
+       (4 tops) gave the same directory to several matrix elements, of which only one was
+       kept.
    OM: python library of standalone_fortran (all_matrix.f, since 0.2.0): with the flavours in
        another order than the tabulated one, momenta were exchanged between legs that are not
        identical, or not exchanged when needed (z > q q~ q q~, z z with two decays), and the
