@@ -674,6 +674,35 @@ class TestPropagatorDenominators(unittest.TestCase):
             self.assertRaises(aloha.ALOHAERROR,
                               lambda: self.routines([(('FFV2',), [tag], 3)], gauge=3))
 
+class TestConjugateOfExternalParameter(unittest.TestCase):
+    """External parameters are declared as real numbers, also those of
+    type='complex' in the UFO model, and the conj of cxsmpl takes no real."""
+
+    def test_conj_only_of_complex_parameters(self):
+        from madgraph.core import base_objects
+        from madmatrix.model_handling import MadMatrixUFOModelConverter
+        variable = base_objects.ModelVariable
+        external = base_objects.ParamCardVariable('mdl_y', 0.1, 'YUK', [1, 1])
+        external.type = 'complex'
+        model = base_objects.Model()
+        model.set('name', 'conj_external')
+        model.set('parameters', {
+            ('external',): [external],
+            (): [variable('mdl_conjg__y', ' complexconjugate(mdl_y) ', 'complex'),
+                 variable('mdl_z', 'complex(1,2)*mdl_y', 'complex'),
+                 variable('mdl_conjg__z', ' complexconjugate(mdl_z) ', 'complex')]})
+        model.set('couplings', {
+            (): [variable('GC_1', 'complexconjugate(mdl_y)*complexconjugate(mdl_z)',
+                          'complex')]})
+        converter = MadMatrixUFOModelConverter(model, '.')
+        self.assertIn('double mdl_y;', converter.write_parameters(converter.params_indep))
+        lines = converter.write_set_parameters(converter.params_indep)
+        self.assertIn('mdl_conjg__y = mdl_y;', lines)
+        self.assertIn('mdl_conjg__z = conj( mdl_z );', lines)
+        self.assertIn('GC_1 = mdl_y * conj( mdl_z );',
+                      converter.write_set_parameters(converter.coups_indep))
+
+
 class TestCustomPropagatorParameters(unittest.TestCase):
     """A custom propagator reads its extra model parameters as routine
     arguments, so they are runtime parameters like masses and widths."""

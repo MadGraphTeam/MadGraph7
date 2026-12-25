@@ -23,6 +23,7 @@ from __future__ import absolute_import
 #force filter to be a generator # like in py3
 
 import array
+import collections
 import copy
 import fractions
 import itertools
@@ -1053,7 +1054,8 @@ class Amplitude(base_objects.PhysicsObject):
         
         return self.get('process').get('perturbation_couplings')
 
-    def generate_diagrams(self, returndiag=False, diagram_filter=False):
+    def generate_diagrams(self, returndiag=False, diagram_filter=False,
+                          split_flavors=True):
         """Generate diagrams. Algorithm:
 
         1. Define interaction dictionaries:
@@ -1098,6 +1100,11 @@ class Amplitude(base_objects.PhysicsObject):
         be directly assigned to the 'diagrams' attributed but returned as a
         DiagramList by the function. This is controlled by the argument
         returndiag.
+
+        With flavour grouping, a restriction that names some members only of a
+        merged particle (/ b) is not complete here: split_by_flavor_restrictions
+        has to be called on the result. This is done here, unless split_flavors
+        is False, if it leaves one set of diagrams (InvalidCmd otherwise).
         """
 
         process = self.get('process')
@@ -1272,20 +1279,20 @@ class Amplitude(base_objects.PhysicsObject):
         # the lists are present (i.e., the different lists correspond
         # to "or", while the elements of the list correspond to
         # "and").
+        # We shouldn't look at the last vertex in each diagram,
+        # since that is the n->0 vertex
+        lastvx = -1
+        # For decay chain processes, there is an "artificial"
+        # extra vertex corresponding to particle 1=1, so we need
+        # to exclude the two last vertices.
+        if is_decay_proc: lastvx = -2
         if process.get('required_s_channels') and \
                process.get('required_s_channels')[0]:
-            # We shouldn't look at the last vertex in each diagram,
-            # since that is the n->0 vertex
-            lastvx = -1
-            # For decay chain processes, there is an "artificial"
-            # extra vertex corresponding to particle 1=1, so we need
-            # to exclude the two last vertices.
-            if is_decay_proc: lastvx = -2
             ninitial = len([leg for leg in process.get('legs') if leg.get('state') == False])
             # Check required s-channels for each list in required_s_channels
             old_res = res
             res = base_objects.DiagramList()
-            for id_list in process.get('required_s_channels'):
+            for id_list in process.get_diagram_restriction('required_s_channels'):
                 res_diags = [diagram for diagram in old_res if all([req_s_channel in \
                                [vertex.get_s_channel_id(\
                                process.get('model'), ninitial) \
@@ -1301,40 +1308,26 @@ class Amplitude(base_objects.PhysicsObject):
         # diagram, since that is the n->0 vertex
         if process.get('forbidden_s_channels'):
             ninitial = len([leg for leg in process.get('legs') if leg.get('state') == False])
-            if ninitial == 2:
-                res = base_objects.DiagramList(\
+            forbidden_ids = process.get_diagram_restriction('forbidden_s_channels')
+            res = base_objects.DiagramList(\
                 [diagram for diagram in res if not any([vertex.get_s_channel_id(\
-                           process.get('model'), ninitial) \
-                                in process.get('forbidden_s_channels')
-                                for vertex in diagram.get('vertices')[:-1]])])
-            else:
-                # split since we need to avoid that the initial particle is forbidden 
-                # as well. 
-                newres= []
-                for diagram in res:
-                    leg1 = 1
-                    #check the latest vertex to see if the leg 1 is inside if it 
-                    #is we need to inverse the look-up and allow the first s-channel
-                    # of the associate particles.
-                    vertex =  diagram.get('vertices')[-1]
-                    if any([l['number'] ==1 for l in vertex.get('legs')]):
-                        leg1 = [l['number'] for l in vertex.get('legs') if l['number'] !=1][0]
-                    to_loop = list(range(len(diagram.get('vertices'))-1))
-                    if leg1 >1:   
-                        to_loop.reverse()
-                    for i in to_loop:
-                        vertex = diagram.get('vertices')[i]
-                        if leg1:
-                            if any([l['number'] ==leg1 for l in vertex.get('legs')]):
-                                leg1 = 0 
-                                continue
-                        if vertex.get_s_channel_id(process.get('model'), ninitial)\
-                                         in process.get('forbidden_s_channels'):
-                            break
-                    else:
-                        newres.append(diagram)
-                res = base_objects.DiagramList(newres)
-                
+                           process.get('model'), ninitial) in forbidden_ids
+                           for vertex in self.get_restricted_s_channels(diagram,
+                                                                 ninitial)])])
+
+        # The flavours of a merged particle which is restricted in part only
+        # are looked at later (split_by_flavor_restrictions), when the last two
+        # vertices are glued together: keep the s-channels to be tested
+        if process.get_split_merged_particles():
+            ninitial = process.get_ninitial()
+            for diagram in res:
+                diagram.restricted_s_channels = dict(
+                    (name, self.get_s_channel_lines(diagram, vertices, ninitial))
+                    for name, vertices in [
+                        ('required_s_channels',
+                         diagram.get('vertices')[:lastvx]),
+                        ('forbidden_s_channels',
+                         self.get_restricted_s_channels(diagram, ninitial))])
 
         # Mark forbidden (onshell) s-channel propagators, to forbid onshell
         # generation.
@@ -1413,9 +1406,375 @@ class Amplitude(base_objects.PhysicsObject):
         # Set diagrams to res if not asked to be returned
         if not returndiag:
            self['diagrams'] = res
+           if split_flavors:
+               self.apply_flavor_restrictions()
            return not failed_crossing
         else:
            return not failed_crossing, res
+
+    @staticmethod
+    def get_restricted_s_channels(diagram, ninitial):
+        """The vertices of a diagram (before the last two are glued together)
+        whose last leg is tested against the forbidden s-channels ($$)"""
+
+        vertices = diagram.get('vertices')
+        if ninitial == 2:
+            return vertices[:-1]
+        # split since we need to avoid that the initial particle is forbidden
+        # as well.
+        res = []
+        leg1 = 1
+        #check the latest vertex to see if the leg 1 is inside if it
+        #is we need to inverse the look-up and allow the first s-channel
+        # of the associate particles.
+        if any([l['number'] ==1 for l in vertices[-1].get('legs')]):
+            leg1 = [l['number'] for l in vertices[-1].get('legs') if l['number'] !=1][0]
+        to_loop = list(range(len(vertices)-1))
+        if leg1 >1:
+            to_loop.reverse()
+        for i in to_loop:
+            if leg1:
+                if any([l['number'] ==leg1 for l in vertices[i].get('legs')]):
+                    leg1 = 0
+                    continue
+            res.append(vertices[i])
+        return res
+
+    @staticmethod
+    def get_lines(diagram):
+        """For each vertex of a diagram but the last one, the numbers of the
+        external legs behind the line it creates (a list of frozensets)"""
+
+        behind, res = {}, []
+        for vertex in diagram.get('vertices')[:-1]:
+            numbers = [leg.get('number') for leg in vertex.get('legs')]
+            res.append(frozenset().union(*[behind.get(n, frozenset([n]))
+                                           for n in numbers[:-1]]))
+            behind[numbers[-1]] = res[-1]
+        return res
+
+    def get_s_channel_lines(self, diagram, vertices, ninitial):
+        """[(external legs behind the line, id)] of the s-channels created by
+        the given vertices of the diagram (see get_lines)"""
+
+        model = self.get('process').get('model')
+        lines = dict((id(vertex), line) for vertex, line in
+                     zip(diagram.get('vertices'), self.get_lines(diagram)))
+        s_channels = [(lines[id(vertex)],
+                       vertex.get_s_channel_id(model, ninitial))
+                      for vertex in vertices]
+        return [(line, s_id) for line, s_id in s_channels if s_id]
+
+    def get_physical_key(self, flavors):
+        """The physical process of an assignment of flavours of the external
+        legs (see HelasMatrixElement.get_propagator_flavors): (beams in their
+        order, final state without order), all read as outgoing"""
+
+        legs = [(leg.get('id') if flavor is None else flavor,
+                 tuple(leg.get('polarization')), leg)
+                for leg, flavor in zip(self.get('process').get('legs'), flavors)]
+        return (tuple(leg[:2] for leg in legs if not leg[2].get('state')),
+                tuple(sorted(leg[:2] for leg in legs if leg[2].get('state'))))
+
+    def check_leg_flavors(self):
+        """Stop on a leg whose flavor restriction names no member of its merged
+        particle: it is read with the sign of the outgoing particle (the b of
+        an initial state is -5), and any other value matches no assignment."""
+
+        merged = self.get('process').get('model').get('merged_particles')
+        for leg in self.get('process').get('legs'):
+            if abs(leg.get('id')) not in merged:
+                continue
+            sign = leg.get('id') if leg.get('state') else -leg.get('id')
+            if leg.get('flavor') and not any(
+                    flavor * sign > 0 and abs(flavor) in merged[abs(leg.get('id'))]
+                    for flavor in leg.get('flavor')):
+                raise MadGraph5Error("%s: the flavors %s of leg %s are not those "
+                    "of an outgoing %s" % (
+                        self.get('process').nice_string().replace('Process: ', ''),
+                        leg.get('flavor'), leg.get('number'),
+                        self.get('process').get('model').get_particle(
+                            abs(leg.get('id')) * (1 if sign > 0 else -1)).
+                                                                  get_name()))
+
+    def split_by_flavor_restrictions(self, served=None):
+        """Complete the restrictions on the propagators (/ $$ and > A >) that
+        name some members only of a merged particle (flavour grouping): which
+        diagrams they remove depends on the flavours of the external legs.
+
+        In 'g q > z q g $$ b', the merged q of the diagrams is the b for the b
+        of the external legs only: q = u d s c has 8 diagrams, q = b has 3.
+        Flavours with different diagrams can not share a matrix element (its
+        integration channels, clustering and colour flows are those of its
+        diagrams), so return an AmplitudeList with one amplitude per set of
+        diagrams, each with the flavours it is for as restriction on its legs.
+        An assignment of the flavours left without any diagram is dropped, as
+        its process is without grouping; the list can thus be empty. It is
+        [self] if nothing is removed.
+
+        served is the set of physical processes (get_physical_key) of the
+        previous amplitudes of the same definition, when they can have some in
+        common (MultiProcess.have_common_flavors): they are left out here, and
+        those of this amplitude are added."""
+
+        process = self.get('process')
+        split_codes = process.get_split_merged_particles()
+        diagrams = self.get('diagrams')
+        is_restricted = split_codes and any(
+                abs(vertex.get('legs')[-1].get('id')) in split_codes
+                for diagram in diagrams
+                for vertex in diagram.get('vertices')[:-1])
+        if not is_restricted and served is None:
+            return AmplitudeList([self])
+
+        import madgraph.core.helas_objects as helas_objects
+        self.check_leg_flavors()
+        rows = helas_objects.HelasMatrixElement(self, gen_color=False).\
+                                                       get_propagator_flavors()
+
+        merged = process.get('model').get('merged_particles')
+        restrictions = dict((name, process.get_physical_restriction(name))
+                            for name in process.propagator_restrictions)
+        all_legs = frozenset(leg.get('number') for leg in process.get('legs'))
+        propagators = [[(line, vertex.get('legs')[-1].get('id')) for line, vertex
+                        in zip(self.get_lines(diagram), diagram.get('vertices'))]
+                       for diagram in diagrams]
+
+        def is_allowed(idiag, members):
+            """whether the restrictions keep the diagram, given the member of
+            each merged line"""
+            def real_ids(lines):
+                res = []
+                for line, pdg in lines:
+                    if abs(pdg) in merged:
+                        member = members[line] if line in members else \
+                                                   members[all_legs - line]
+                        pdg = member if pdg > 0 else -member
+                    res.append(pdg)
+                return frozenset(res)
+            if any(abs(pdg) in restrictions['forbidden_particles']
+                   for pdg in real_ids(propagators[idiag])):
+                return False
+            if restrictions['forbidden_s_channels'] and \
+                    real_ids(diagrams[idiag].restricted_s_channels[
+                        'forbidden_s_channels']).intersection(
+                                          restrictions['forbidden_s_channels']):
+                return False
+            required = restrictions['required_s_channels']
+            if required and required[0]:
+                s_ids = real_ids(diagrams[idiag].restricted_s_channels[
+                                                       'required_s_channels'])
+                return any(s_ids.issuperset(ids) for ids in required)
+            return True
+
+        # flavours -> (physical process, diagrams kept, diagrams removed)
+        content = collections.OrderedDict()
+        for flavors, _, lines in rows:
+            kept = frozenset(i for i in lines if not is_restricted or
+                             is_allowed(i, lines[i]))
+            content[flavors] = (self.get_physical_key(flavors), kept,
+                                frozenset(lines) - kept)
+        # An amplitude without any assignment is left alone if no restriction
+        # applies: the matrix element deals with it
+        is_changed = is_restricted and (
+            not content or any(removed for _, _, removed in content.values()))
+        keys = frozenset(key for key, kept, _ in content.values() if kept)
+        if served is not None:
+            is_changed = is_changed or any(key in served for key in keys)
+            done = [key for key in keys if key in served]
+            served.update(keys)
+            if self.get('has_mirror_process'):
+                served.update((key[0][::-1], key[1]) for key in keys)
+        else:
+            done = []
+        if not is_changed:
+            return AmplitudeList([self])
+
+        # Two beams with the same merged particle: a matrix element keeps one of
+        # d s and s d, and the exporters mirror it if the flavours of the two
+        # beams are the same (Process.has_same_initial_multiparticle)
+        beams = [leg.get('id') for leg in process.get('legs')
+                 if not leg.get('state')]
+        same_beams = len(beams) == 2 and beams[0] == beams[1] and \
+                                                          abs(beams[0]) in merged
+
+        # Cover the assignments by products of flavours of the legs, as large
+        # as possible, inside which no diagram is both kept and removed
+        res = AmplitudeList()
+        done = dict.fromkeys(done, True)
+        for flavors, (key, kept, _) in content.items():
+            if not kept or key in done:
+                continue
+            box = [[f] for f in flavors]
+            inside = self._consistent_flavors(content, box, done, same_beams)
+            others = [misc.make_unique(column) for column in zip(*content)]
+            steps = [((ileg,), flavor) for ileg, column in enumerate(others)
+                     for flavor in column]
+            if same_beams:
+                steps = [((0, 1), flavor) for flavor in others[0]] + steps
+            for ilegs, flavor in steps:
+                larger = [allowed + [flavor] if ileg in ilegs and
+                          flavor not in allowed else allowed
+                          for ileg, allowed in enumerate(box)]
+                if larger == box:
+                    continue
+                larger_inside = self._consistent_flavors(content, larger, done,
+                                                         same_beams)
+                if larger_inside is not None:
+                    box, inside = larger, larger_inside
+            inside = [f for f in inside if content[f][1]]
+            done.update((content[f][0], True) for f in inside)
+            res.append(self._get_flavor_part(inside, frozenset().union(
+                                            *[content[f][1] for f in inside])))
+        res = AmplitudeList([amp for amp in res if amp.get('diagrams')])
+
+        logger.info("%s: %s, %s" % (
+                    process.nice_string().replace('Process: ', ''),
+                    'the restrictions on the propagators depend on the flavor'
+                    if is_restricted else
+                    'some flavors are in another process already',
+                    'keep %s diagrams' % ' + '.join(
+                         str(len(amp.get('diagrams'))) for amp in res)
+                    if res else 'no diagram left'))
+        return res
+
+    def get_flavor_content(self):
+        """{flavours of the external legs: its diagrams}, with keys that can be
+        compared with those of another amplitude of the same process"""
+
+        import madgraph.core.helas_objects as helas_objects
+        if not self.get('diagrams'):
+            return {}
+        # the ids of the legs, whatever their flavour restriction
+        diagrams = [tuple((vertex.get('id'),
+                           tuple((leg.get('number'), leg.get('id'))
+                                 for leg in vertex.get('legs')))
+                          for vertex in diagram.get('vertices'))
+                    for diagram in self.get('diagrams')]
+        rows = helas_objects.HelasMatrixElement(self, gen_color=False).\
+                                                       get_propagator_flavors()
+        return dict((signature, frozenset(diagrams[i] for i in lines))
+                    for _, signature, lines in rows)
+
+    def shares_flavors(self, others):
+        """Whether one of the amplitudes others has the same diagrams for some
+        flavours of the external legs. Two definitions of one process, of which
+        one has a restriction that depends on the flavour (/ u and / b), may
+        have flavours in common without giving equal amplitudes. The amplitudes
+        of one definition never share flavours: do not compare them."""
+
+        if isinstance(self, DecayChainAmplitude):
+            return False
+        process = self.get('process')
+        others = [amp for amp in others if type(amp) == type(self) and
+                  amp.get('process') == process and
+                  (process.get_split_merged_particles() or
+                   amp.get('process').get_split_merged_particles())]
+        if not others:
+            return False
+        content = self.get_flavor_content()
+        return any(content.get(signature) == diagrams for amp in others
+                   for signature, diagrams in amp.get_flavor_content().items())
+
+    @staticmethod
+    def _consistent_flavors(content, box, done, same_beams):
+        """The assignments of content (see split_by_flavor_restrictions) in a
+        product of flavours of the legs, or None if one set of diagrams can not
+        serve them all, if one is in done already, or if it has d s and s d as
+        beams without being symmetric in the beams (see same_beams there)."""
+
+        inside = [flavors for flavors in content
+                  if all(f in allowed for f, allowed in zip(flavors, box))]
+        if same_beams and sorted(box[0]) != sorted(box[1]):
+            pairs = frozenset(flavors[:2] for flavors in inside)
+            if any(f1 != f2 and (f2, f1) in pairs for f1, f2 in pairs):
+                return None
+        kept, removed = frozenset(), frozenset()
+        for flavors in inside:
+            key, row_kept, row_removed = content[flavors]
+            if row_kept and key in done:
+                return None
+            kept |= row_kept
+            removed |= row_removed
+        return None if kept & removed else inside
+
+    def _get_flavor_part(self, assignments, kept):
+        """This amplitude for the given flavours of the legs, with the diagrams
+        kept (positions), see split_by_flavor_restrictions"""
+
+        merged = self.get('process').get('model').get('merged_particles')
+        process = copy.copy(self.get('process'))
+        legs = base_objects.LegList()
+        for leg, flavors in zip(process.get('legs'), zip(*assignments)):
+            leg = copy.copy(leg)
+            members = merged.get(abs(leg.get('id')))
+            if members and frozenset(abs(f) for f in flavors) != \
+                    frozenset(abs(f) for f in leg.get('flavor') or members):
+                leg.set('flavor', sorted(frozenset(flavors),
+                                         key=lambda f: members.index(abs(f))))
+            legs.append(leg)
+        process.set('legs', legs)
+        # not shared: the decays are inserted in the list of each process
+        process.set('decay_chains',
+                    base_objects.ProcessList(process.get('decay_chains')))
+        # cache of get_legs_with_decays, it has the former flavours
+        process.set('legs_with_decays', base_objects.LegList())
+
+        # the external legs of the diagrams carry the flavours as well: they
+        # are what tells apart two processes with the same diagrams
+        diagrams = base_objects.DiagramList()
+        flavors = dict((leg.get('number'), leg.get('flavor')) for leg in legs)
+        for i, diagram in enumerate(self.get('diagrams')):
+            if i not in kept:
+                continue
+            external = dict(flavors)
+            vertices = base_objects.VertexList()
+            for vertex in diagram.get('vertices'):
+                vertex = copy.copy(vertex)
+                vertex_legs = base_objects.LegList(vertex.get('legs'))
+                for ileg, leg in enumerate(vertex_legs):
+                    if leg.get('number') in external:
+                        flavor = external.pop(leg.get('number'))
+                        if leg.get('flavor') != flavor:
+                            vertex_legs[ileg] = copy.copy(leg)
+                            vertex_legs[ileg].set('flavor', flavor)
+                vertex.set('legs', vertex_legs)
+                vertices.append(vertex)
+            diagram = copy.copy(diagram)
+            diagram.set('vertices', vertices)
+            diagrams.append(diagram)
+
+        part = copy.copy(self)
+        part.set('process', process)
+        part.set('crossed_processes', [])
+        part.set('diagrams', diagrams)
+        if process.get('squared_orders') or process.get('constrained_orders'):
+            # a diagram may only have been selected for its product with one of
+            # the diagrams just removed
+            part.set('diagrams', base_objects.DiagramList(
+                     part.apply_squared_order_constraints(part.get('diagrams'))))
+        part.trim_diagrams()
+        return part
+
+    def apply_flavor_restrictions(self):
+        """split_by_flavor_restrictions in place, for a process whose flavours
+        all have the same diagrams. InvalidCmd otherwise: such a process is
+        several amplitudes, which MultiProcess generates."""
+
+        parts = self.split_by_flavor_restrictions()
+        if len(parts) > 1:
+            raise InvalidCmd(
+                "%s: the restrictions on the propagators name one flavor of a "
+                "merged particle, and leave different diagrams for the different "
+                "flavors of the external particles. Generate this process without "
+                "flavor grouping: 'set apply_flavor_grouping False', import the "
+                "model again and generate the process again."
+                % self.get('process').nice_string().replace('Process: ', ''))
+        if not parts:
+            self['diagrams'] = base_objects.DiagramList()
+        elif parts[0] is not self:
+            self.set('process', parts[0].get('process'))
+            self['diagrams'] = parts[0].get('diagrams')
 
     def add_interference_diagrams(self, left_diagrams, diagram_filter=False):
         """For an interference process 'left [treextree] right', add to the
@@ -1886,13 +2245,16 @@ class Amplitude(base_objects.PhysicsObject):
         # Create a list of leglists/vertices by merging combinations
         leg_vertex_list = self.merge_comb_legs(comb_lists, ref_dict_to1)
 
+        forbidden_particles = self.get('process').get('forbidden_particles') and \
+            self.get('process').get_diagram_restriction('forbidden_particles')
+
         # Consider all the pairs
         for leg_vertex_tuple in leg_vertex_list:
 
             # Remove forbidden particles
-            if self.get('process').get('forbidden_particles') and \
+            if forbidden_particles and \
                 any([abs(vertex.get('legs')[-1].get('id')) in \
-                self.get('process').get('forbidden_particles') \
+                forbidden_particles \
                 for vertex in leg_vertex_tuple[1]]):
                     continue
 
@@ -2680,6 +3042,20 @@ class MultiProcess(base_objects.PhysicsObject):
         # Store the diagram tags for processes, to allow for
         # identifying identical matrix elements already at this stage.
         model = process_definition['model']
+
+        # A restriction on the propagators which names some members only of a
+        # merged particle (flavour grouping)
+        split_flavors = bool(process_definition.get_split_merged_particles())
+        if process_definition.get_interference_mode():
+            other = dict.get(process_definition, 'interference_process')
+            if split_flavors or other and other.get_split_merged_particles():
+                raise InvalidCmd(
+                    "%s: a restriction on the propagators of an interference "
+                    "process can not name one flavor of a merged particle. "
+                    "Generate this process without flavor grouping: 'set "
+                    "apply_flavor_grouping False', import the model again and "
+                    "generate the process again." % process_definition.
+                    nice_string().replace('Process: ', ''))
         
         islegs_orig = [leg for leg in process_definition['legs'] \
                  if leg['state'] == False]
@@ -3006,9 +3382,13 @@ class MultiProcess(base_objects.PhysicsObject):
                 # Create new amplitude
                 amplitude = cls.get_amplitude_from_proc(process,
                                                         loop_filter=loop_filter)
+                # The flavors of a merged particle are split at the end: the
+                # mirror and crossed processes are searched among all of them
+                opts = {'split_flavors': False} if split_flavors else {}
 
                 try:
-                    result = amplitude.generate_diagrams(diagram_filter=diagram_filter)
+                    result = amplitude.generate_diagrams(
+                                          diagram_filter=diagram_filter, **opts)
                 except InvalidCmd as error:
                     failed_procs.append(sorted_legs)
                 else:
@@ -3024,6 +3404,15 @@ class MultiProcess(base_objects.PhysicsObject):
                         # Diagram generation failed for all crossings
                         failed_procs.append(sorted_legs)
  
+        # Leave out what the restrictions remove for some flavors only, and the
+        # processes given twice
+        share_flavors = not process_definition.get('perturbation_couplings') \
+            and not process_definition.get_interference_mode() \
+            and cls.have_common_flavors(amplitudes)
+        if split_flavors or share_flavors:
+            amplitudes = cls.split_amplitudes_by_flavor(amplitudes,
+                                           collect_mirror_procs, share_flavors)
+
         # Raise exception if there are no amplitudes for this process
         if not amplitudes:
             if len(failed_procs) == 1 and 'error' in locals():
@@ -3035,6 +3424,135 @@ class MultiProcess(base_objects.PhysicsObject):
 
         # Return the produced amplitudes
         return amplitudes
+
+    @staticmethod
+    def have_common_flavors(amplitudes):
+        """Whether two amplitudes of one definition (or the crossed processes
+        recorded on them) can contain the same physical process. This takes a
+        multiparticle with quarks and antiquarks (define bb = b b~): in
+        p p > bb j, _quark[b] _quark~ and _quark~[b~] _quark are two processes,
+        and b b~ is in both."""
+
+        seen = collections.defaultdict(list)
+        for process in [process for amplitude in amplitudes for process in
+                        [amplitude.get('process')] +
+                        [crossed[0] for crossed in
+                         amplitude.get('crossed_processes')]]:
+            merged = process.get('model').get('merged_particles')
+            if not merged:
+                return False
+            legs = process.get('legs')
+            final = sorted(((leg.get('id'), leg.get('polarization')),
+                            sorted(leg.get('flavor') or
+                                   [f if leg.get('id') > 0 else -f for f in
+                                    merged.get(abs(leg.get('id')), [])]))
+                           for leg in legs if leg.get('state'))
+            ids = repr((sorted(leg.get('id') for leg in legs
+                               if not leg.get('state')), [i for i, _ in final]))
+            flavors = [frozenset(f) for _, f in final]
+            for other in seen[ids]:
+                if other != flavors and any(
+                        all(final[i][0] == final[j][0] and
+                            (flavors[i] & other[j] or
+                             not flavors[i] and not other[j])
+                            for i, j in enumerate(order))
+                        for order in itertools.permutations(range(len(final)))):
+                    return True
+            if flavors not in seen[ids]:
+                seen[ids].append(flavors)
+        return False
+
+    @classmethod
+    def split_amplitudes_by_flavor(cls, amplitudes, collect_mirror_procs=False,
+                                   share_flavors=False):
+        """Apply Amplitude.split_by_flavor_restrictions to the amplitudes of a
+        process definition. The crossed processes recorded on an amplitude that
+        changes get amplitudes of their own, split in the same way. With
+        share_flavors (see have_common_flavors), each physical process is kept
+        in the first amplitude that has it only."""
+
+        def is_unchanged(amplitude, parts):
+            return len(parts) == 1 and parts[0] is amplitude
+
+        served = misc.OrderedSet() if share_flavors else None
+        res = AmplitudeList()
+        for amplitude in amplitudes:
+            parts = amplitude.split_by_flavor_restrictions(served)
+            res.extend(parts)
+            unchanged = is_unchanged(amplitude, parts)
+            if unchanged and not share_flavors:
+                continue
+            # [amplitude, its key, its records and those of its mirror]
+            crossed = []
+            for record in amplitude.get('crossed_processes'):
+                process, base_perm, crossed_perm = record
+                legs = process.get('legs')
+                key = lambda order: [(legs[i].get('id'),
+                                      sorted(legs[i].get('flavor'))) for i in order]
+                order = list(range(len(legs)))
+                mirror = [item for item in crossed if
+                          collect_mirror_procs and process.get_ninitial() == 2
+                          and item[1] == key([1, 0] + order[2:])]
+                if mirror:
+                    mirror[0][0].set('has_mirror_process', True)
+                    mirror[0][2].append(record)
+                    continue
+                crossed.append((cls.cross_amplitude(amplitude, process, base_perm,
+                                                    crossed_perm), key(order),
+                                [record]))
+            recorded = []
+            for amp, _, records in crossed:
+                parts = amp.split_by_flavor_restrictions(served)
+                if unchanged and is_unchanged(amp, parts):
+                    recorded.extend(records)
+                else:
+                    res.extend(parts)
+            if unchanged:
+                amplitude.set('crossed_processes', recorded)
+        if all(getattr(amp.get('process'), 'generation_rank', None) is not None
+               for amp in res):
+            res.sort(key=lambda amp: amp.get('process').generation_rank)
+
+        cls.set_flavor_parts(res)
+        return res
+
+    @classmethod
+    def set_flavor_parts(cls, amplitudes):
+        """Number the processes with the same name (Process.flavor_part). The
+        outputs name the directories after the process, which only tells the
+        flavor of a leg that has a single one: _quark _quark > z _quark _quark
+        can be several amplitudes, of one definition (see
+        split_amplitudes_by_flavor) or of several. The names are left alone if
+        no restriction depends on the flavor: these amplitudes are combined in
+        one matrix element."""
+
+        same_name = collections.OrderedDict()
+        for amplitude in amplitudes:
+            cores = [amplitude]
+            if isinstance(amplitude, DecayChainAmplitude):
+                cores = amplitude.get('amplitudes')
+                cls.set_flavor_parts(amplitude.get('decay_chains'))
+            for core in cores:
+                process = core.get('process')
+                part, process.flavor_part = process.flavor_part, 1
+                same_name.setdefault(process.shell_string(), []).append(
+                                                               (process, part))
+        for processes in same_name.values():
+            if any(part > 1 or process.get_split_merged_particles()
+                   for process, part in processes):
+                for i, (process, _) in enumerate(processes):
+                    process.flavor_part = i + 1
+
+    @staticmethod
+    def get_leg_flavors(pid, multileg, model):
+        """The flavor restriction of a MultiLeg for one of its ids: the members
+        of this merged particle with the same particle/antiparticle sign. All
+        legs are read as outgoing (as Leg 'flavor')."""
+
+        members = model.get('merged_particles').get(abs(pid), [])
+        sign = 1 if multileg.get('state') else -1
+        return [sign * f for f in multileg.get('flavor')
+                if abs(f) in members and f * pid > 0]
 
     @classmethod
     def get_amplitude_from_proc(cls,proc,**opts):
@@ -3116,6 +3634,15 @@ class MultiProcess(base_objects.PhysicsObject):
         fsids = [leg['ids'] for leg in \
                  [leg for leg in process_definition['legs'] if leg['state'] == True]]
 
+        # The flavors of the legs only matter for a restriction which names
+        # some members only of a merged particle
+        split_flavors = bool(process_definition.get_split_merged_particles())
+        def leg_flavors(prod, state):
+            multilegs = [leg for leg in process_definition['legs']
+                         if leg['state'] == state]
+            return [MultiProcess.get_leg_flavors(id, leg, model)
+                    if split_flavors else [] for id, leg in zip(prod, multilegs)]
+
         max_WEIGHTED_order = \
                         (len(fsids + isids) - 2)*int(model.get_max_WEIGHTED())
         # get the definition of the WEIGHTED
@@ -3146,8 +3673,9 @@ class MultiProcess(base_objects.PhysicsObject):
             failed_procs = []
             # Generate all combinations for the initial state        
             for prod in itertools.product(*isids):
-                islegs = [ base_objects.Leg({'id':id, 'state': False}) \
-                        for id in prod]
+                islegs = [ base_objects.Leg({'id':id, 'state': False,
+                                             'flavor': flavor}) \
+                        for id, flavor in zip(prod, leg_flavors(prod, False))]
 
                 # Generate all combinations for the final state, and make
                 # sure to remove double counting
@@ -3157,24 +3685,29 @@ class MultiProcess(base_objects.PhysicsObject):
                 for prod in itertools.product(*fsids):
 
                     # Remove double counting between final states
-                    if tuple(sorted(prod)) in red_fsidlist:
+                    fsflavors = leg_flavors(prod, True)
+                    tag = tuple(sorted(zip(prod, map(tuple, fsflavors))))
+                    if tag in red_fsidlist:
                         continue
 
-                    red_fsidlist.append(tuple(sorted(prod)));
+                    red_fsidlist.append(tag)
 
                     # Remove gluons from final state if QCD is among
                     # the highest coupling hierarchy
                     nglue = 0
                     if 21 in particles[0]:
                         nglue = len([id for id in prod if id == 21])
+                        fsflavors = [flavor for id, flavor in
+                                     zip(prod, fsflavors) if id != 21]
                         prod = [id for id in prod if id != 21]
 
                     # Generate leg list for process
                     leg_list = [copy.copy(leg) for leg in islegs]
 
                     leg_list.extend([\
-                            base_objects.Leg({'id':id, 'state': True}) \
-                            for id in prod])
+                            base_objects.Leg({'id':id, 'state': True,
+                                              'flavor': flavor}) \
+                            for id, flavor in zip(prod, fsflavors)])
 
                     legs = base_objects.LegList(leg_list)
 
@@ -3222,10 +3755,16 @@ class MultiProcess(base_objects.PhysicsObject):
 
                     amplitude = Amplitude({'process': process})
                     try:
-                        amplitude.generate_diagrams(diagram_filter=diagram_filter)
+                        amplitude.generate_diagrams(diagram_filter=diagram_filter,
+                                                    split_flavors=False)
                     except InvalidCmd as error:
                         failed_procs.append(tuple(sorted_legs))
                     else:
+                        if amplitude.get('diagrams') and split_flavors:
+                            # the flavors of these legs may leave no diagram,
+                            # which says nothing on the crossed processes
+                            if not amplitude.split_by_flavor_restrictions():
+                                continue
                         if amplitude.get('diagrams'):
                             # We found a valid amplitude. Return this order number
                             logger.setLevel(oldloglevel)

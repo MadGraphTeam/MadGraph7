@@ -1688,6 +1688,14 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
 
     # AV - overload export_cpp.UFOModelConverterCPP method (improve formatting)
     def write_set_parameters(self, params):
+        # Every external parameter is declared as a real number, also when the
+        # UFO model says type='complex', because the param_card holds reals.
+        # The conj of the cxsmpl class does not accept a real argument (unlike
+        # std::conj), so write the conjugate of a real parameter as itself.
+        real_names = set(p.name for p in self.params_indep if p.type == 'real')
+        def drop_real_conj(expr):
+            return re.sub(r'\bconj\((\w+)\)', lambda match: match.group(1)
+                          if match.group(1) in real_names else match.group(0), expr)
         # Independent, SLHA-card-level parameters (self.params_ext_names) get
         # an inline check for a runtime override (e.g. set by name via the
         # UMAMI set_parameter interface) ahead of their normal SLHA-driven
@@ -1705,7 +1713,7 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
                     '%s = m_param_overrides["%s"];\nelse\n%s' %
                     (param.name, param.name, param.name, param.expr))
             else:
-                res_strings.append(param.expr)
+                res_strings.append(drop_real_conj(param.expr))
         res = "\n".join(res_strings)
         res = res.replace('ABS(','std::abs(') # for SMEFT #614 and #616
         res = res.replace('(','( ')
