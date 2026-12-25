@@ -1714,6 +1714,9 @@ class Amplitude(base_objects.PhysicsObject):
                                          key=lambda f: members.index(abs(f))))
             legs.append(leg)
         process.set('legs', legs)
+        # not shared: the decays are inserted in the list of each process
+        process.set('decay_chains',
+                    base_objects.ProcessList(process.get('decay_chains')))
         # cache of get_legs_with_decays, it has the former flavours
         process.set('legs_with_decays', base_objects.LegList())
 

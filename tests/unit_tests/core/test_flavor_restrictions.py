@@ -178,6 +178,22 @@ class TestFlavorRestrictions(FlavorRestrictionCase):
             'generate g g > t t~, (t > b w+, w+ > q qx g / u)')
         self.assertSameContent('generate g q > z q g $$ b, z > q qx g / u')
 
+    def test_decay_of_split_production(self):
+        """The parts of a split production which have the same diagrams are
+        combined in one matrix element: each gets its decays once"""
+        for request in ('generate p p > w+ j j / d, w+ > l+ vl',
+                        'generate q qx > w+ q qx / u, w+ > l+ vl',
+                        'generate q qx > w- q qx $$ b / s, w- > l- vl~'):
+            self.assertSameContent(request)
+            combined = [me for me in helas_objects.HelasMultiProcess(
+                            self.generate([request])).get('matrix_elements')
+                        if len(me.get('processes')) > 1]
+            self.assertTrue(combined, request)
+            for me in combined:
+                self.assertEqual([len(process.get('decay_chains'))
+                                  for process in me.get('processes')],
+                                 [1] * len(me.get('processes')))
+
     def test_two_decay_definitions(self):
         """Decays with the same merged particles and other flavors"""
         content = self.assertSameContent(
@@ -520,6 +536,21 @@ class TestFlavorRestrictionOutput(FlavorRestrictionCase):
         super(TestFlavorRestrictionOutput, self).setUp()
         self.tmpdir = tempfile.mkdtemp(prefix='flavor_restriction')
         self.addCleanup(shutil.rmtree, self.tmpdir)
+
+    def test_decay_of_split_production(self):
+        """p p > w+ j j / d, w+ > l+ vl: some matrix elements have several
+        parts of the production. Each written process has one decay."""
+        self.generate(['generate p p > w+ j j / d, w+ > l+ vl'])
+        for output in ('mg7', 'standalone_fortran'):
+            path = pjoin(self.tmpdir, output)
+            self.get_cmd(True).exec_cmd(
+                'output %s %s -f -nojpeg' % (output, path),
+                precmd=False, printcmd=False, errorhandling=False)
+            subproc = pjoin(path, 'SubProcesses')
+            names = [d for d in os.listdir(subproc) if d.startswith('P')]
+            self.assertTrue(names)
+            for name in names:
+                self.assertEqual(name.count('wp_'), 1, name)
 
     def test_directory_names(self):
         """The outputs name a directory after the process: two parts with the
