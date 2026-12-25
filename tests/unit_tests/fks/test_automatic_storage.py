@@ -98,6 +98,10 @@ implicit none
 double precision :: IRPoleCheckThreshold=1d-5,PrecisionVirtualAtRunTime=1d-3
 integer :: NHelForMCoverHels=-1
 end module
+module weight_lines
+implicit none
+logical :: dens_rerun=.false.
+end module
 ''')
             self.genps(work)
             (work / 'virtual.f').write_text(fortran_routine(TEMPLATE / 'BinothLHA.f', 'BinothLHA'))

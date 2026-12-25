@@ -368,7 +368,17 @@ class DensityMatrixObservables(list):
         This function converts a hermitian matrix expressed as a line into a typical matrix form.
         Input: hermitian matrix in a line form or matrix form
         Output: hermitian matrix in the traditional square form
-        Caution! The definition of matrices in fortran and python are not the same.
+
+        The line is the upper triangle, row by row, as GET_DENSITY returns it
+        (GET_ALL_INTER: line[i*n + k - i*(i+1)//2] = M_i conj(M_k), i <= k),
+        so that rho[i][k] = M_i conj(M_k): the standard rho = |M><M|, the
+        convention of the fixed-order density weights (histograms.py) and of
+        fxfx_ewsudakov.unpack_density_triangle. The upper triangle is the
+        line as stored, the lower triangle its conjugate.
+        (Before 2026-12-15 the upper triangle was conjugated, i.e. this
+        returned rho^T = rho*: expectation values of operators odd in
+        sigma_y, such as C_rk or C_nr in the helicity basis, had the wrong
+        sign; purity, concurrence, negativity, magic etc. are invariant.)
         """
         if self.square_or_line_or_string() == 'square':
             return self.density_matrix
@@ -384,10 +394,8 @@ class DensityMatrixObservables(list):
 
             for i in range(n):
                     for k in range(n):
-                            if k > i:
-                                    matrix_square[i][k] = np.conjugate(self.density_matrix[i*n + k - i*(i + 1)//2]) 
-                            elif k == i:
-                                    matrix_square[i][k] = self.density_matrix[i*n + k - i*(i + 1)//2] #this line is just here because the diagonal elements should not be conjugated (they are real anyway)
+                            if k >= i:
+                                    matrix_square[i][k] = self.density_matrix[i*n + k - i*(i + 1)//2]
                             else:
                                     matrix_square[i][k] = np.conjugate(matrix_square[k][i])
                                                                     
@@ -917,8 +925,11 @@ class DensityMatrixObservables22(DensityMatrixObservables):
         delta = phases[3]
         U = np.diag([np.exp((alpha + delta)*1j), np.exp((alpha + gamma)*1j), np.exp((beta + delta)*1j), np.exp((beta + gamma)*1j)])
 
-        aux = np.dot(self.square_matrix(), U)
-        rho_corrected = np.dot(np.conjugate(U), aux)
+        # basis states |i> -> exp(i phi_i)|i>: rho -> U rho U^dagger (U diagonal).
+        # (U^* rho U before square_matrix returned rho = M conj(M): the same
+        # transformation written for rho^*.)
+        aux = np.dot(self.square_matrix(), np.conjugate(U))
+        rho_corrected = np.dot(U, aux)
 
         for i in range(len(rho_corrected)):
             for j in range(len(rho_corrected)):
@@ -1426,12 +1437,16 @@ class DensityMatrixObservables33(DensityMatrixObservables):
         beta = phases[1]
         gamma = phases[2]
         delta = phases[3]
-        epsilon = phases[4]
+        # (not 'epsilon': that is the threshold argument, used below)
+        eps_phase = phases[4]
         tau = phases[5]
-        U = np.diag([np.exp((alpha + tau)*1j), np.exp((alpha + epsilon)*1j), np.exp((alpha + delta)*1j), np.exp((beta + tau)*1j), np.exp((beta + epsilon)*1j), np.exp((beta + delta)*1j), np.exp((gamma + tau)*1j), np.exp((gamma + epsilon)*1j), np.exp((gamma + delta)*1j)])
+        U = np.diag([np.exp((alpha + tau)*1j), np.exp((alpha + eps_phase)*1j), np.exp((alpha + delta)*1j), np.exp((beta + tau)*1j), np.exp((beta + eps_phase)*1j), np.exp((beta + delta)*1j), np.exp((gamma + tau)*1j), np.exp((gamma + eps_phase)*1j), np.exp((gamma + delta)*1j)])
         
-        aux = np.dot(self.square_matrix(), U)
-        rho_corrected = np.dot(np.conjugate(U), aux)
+        # basis states |i> -> exp(i phi_i)|i>: rho -> U rho U^dagger (U diagonal).
+        # (U^* rho U before square_matrix returned rho = M conj(M): the same
+        # transformation written for rho^*.)
+        aux = np.dot(self.square_matrix(), np.conjugate(U))
+        rho_corrected = np.dot(U, aux)
         
         for i in range(len(rho_corrected)):
             for j in range(len(rho_corrected)):
