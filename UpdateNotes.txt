@@ -59,6 +59,10 @@ ANNOUNCEMENT:
        several matrix elements have the same grouped particles (p p > z j j).
    OM: reweighting: 'change boost' stopped with a function that returns True or False (lambda p:
        p.pid==23), and gave wrong momenta if the selected particles were at rest already.
+       A single selected particle is now exactly at rest after the boost: with helicity
+       reweighting, the weights depended on the rounding of its momentum.
+   OM: an 'add process' refused as a duplicate no longer leaves its first subprocesses in the
+       process list (they were written by the next output).
    OM: check flavor: a model restriction (sm-no_b_mass) was lost for the ungrouped
        reference, so the comparison failed for the b quark. check language says why when a
        process gives nothing to check.

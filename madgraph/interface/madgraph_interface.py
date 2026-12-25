@@ -4890,6 +4890,7 @@ This implies that with decay chains:
                 
 
             self._curr_proc_defs.append(myprocdef)
+            nb_amps = len(self._curr_amps)
 
             try:
                 # Negative coupling order constraints can be given on at most one
@@ -4953,6 +4954,9 @@ This implies that with decay chains:
                 diagram_generation.MultiProcess.set_flavor_parts(self._curr_amps)
             except Exception:
                 self._curr_proc_defs.pop(-1)
+                # a refused line leaves nothing behind: remove the subprocesses
+                # added before the one that is refused
+                del self._curr_amps[nb_amps:]
                 raise
 
             # Reset _done_export, since we have new process
