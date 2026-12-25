@@ -389,20 +389,19 @@ def _fd_gauge_criterion_one(amp, decayed, decay):
     return False
 
 
-def find_launch_dir(args, parsers=()):
-    """The directory named on a 'launch' line, or None if there is none.
+def launch_positionals(args, parsers=()):
+    """The arguments of a 'launch' line that are neither an option nor the
+    value of one: the directory and/or the aMC@NLO run mode.
 
-    It is the first argument that is neither an option nor the value of one
-    and names a directory, as given or relative to MG5DIR (or MG4DIR).
-    Options may come before it, as in 'launch -f DIR'. The options that take
-    a value ('-n NAME') are those of the MadGraph launch and of the given
-    'launch' option parsers (e.g. the aMC@NLO one)."""
+    The options that take a value ('-n NAME') are those of the MadGraph launch
+    and of the given 'launch' option parsers (e.g. the aMC@NLO one)."""
 
     value_options = set()
     for parser in [_launch_parser] + list(parsers):
         for option in parser.option_list:
             if option.takes_value():
                 value_options.update(option._short_opts + option._long_opts)
+    positionals = []
     skip_value = False
     for arg in args:
         if skip_value:
@@ -422,6 +421,18 @@ def find_launch_dir(args, parsers=()):
                     skip_value = end == len(arg)
                     break
             continue
+        positionals.append(arg)
+    return positionals
+
+
+def find_launch_dir(args, parsers=()):
+    """The directory named on a 'launch' line, or None if there is none.
+
+    It is the first positional argument (see launch_positionals) that names a
+    directory, as given or relative to MG5DIR (or MG4DIR). Options may come
+    before it, as in 'launch -f DIR'."""
+
+    for arg in launch_positionals(args, parsers):
         if os.path.isdir(arg):
             return os.path.realpath(arg)
         for root in (MG5DIR, MG4DIR):

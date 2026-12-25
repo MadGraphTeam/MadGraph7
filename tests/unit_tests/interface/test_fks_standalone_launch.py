@@ -72,9 +72,9 @@ class RecordingLauncher(object):
             raise MadGraph5Error('check_fks failed')
 
 
-class TestFKSStandaloneLaunchRouting(unittest.TestCase):
-    """'launch' of an FKS standalone output with the aMC@NLO interface in
-    charge must run FKSSALauncher, never the aMC@NLO launch."""
+class LaunchTestCase(unittest.TestCase):
+    """A session with the aMC@NLO interface in charge and an FKS standalone
+    output, whose launchers are recorded instead of run."""
 
     def setUp(self):
         self.tmpdir = tempfile.mkdtemp(prefix='fks_sa_launch_')
@@ -109,6 +109,11 @@ class TestFKSStandaloneLaunchRouting(unittest.TestCase):
         name, args, options = built[0]
         self.assertIn((name, 'run'), self.calls)
         return name, args, options
+
+
+class TestFKSStandaloneLaunchRouting(LaunchTestCase):
+    """'launch' of an FKS standalone output with the aMC@NLO interface in
+    charge must run FKSSALauncher, never the aMC@NLO launch."""
 
     def assert_fks_check(self, line):
         """'launch <line>' runs the FKS check of self.me_dir; its options"""
@@ -191,6 +196,77 @@ class TestFKSStandaloneLaunchRouting(unittest.TestCase):
         self.cmd.do_launch('-f %s' % self.me_dir)
         self.assertEqual(self.launched()[0], 'amcatnlo')
         self.assertEqual(self.cmd.current_interface, 'aMC@NLO')
+
+
+class TestLaunchKeepsTheSession(LaunchTestCase):
+    """'launch' of any output leaves the generated process with its interface,
+    and a run mode is not taken for a directory of that name."""
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.object(launch_ext, 'MELauncher',
+                                  RecordingLauncher(self.calls, 'madevent'))
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.nlo_dir = self.make_output('NLO_RUN', 'aMCatNLO')
+
+    def make_output(self, name, executable):
+        """a directory that find_output_type takes for an aMC@NLO
+        (executable='aMCatNLO') or a madevent ('madevent') output"""
+        path = pjoin(self.tmpdir, name)
+        for sub in ('Cards', 'SubProcesses', 'bin', 'Events'):
+            os.makedirs(pjoin(path, sub))
+        open(pjoin(path, 'bin', executable), 'w').close()
+        with open(pjoin(path, 'SubProcesses', 'procdef_mg5.dat'), 'w') as fsock:
+            fsock.write('# Begin PROCESS\np p > t t~ # process\n')
+        return path
+
+    def assert_launched(self, line, launcher, path, run_mode=None):
+        del self.calls[:]
+        self.cmd.do_launch(line)
+        name, args, options = self.launched()
+        self.assertEqual(name, launcher)
+        self.assertEqual(os.path.realpath(args[0]), os.path.realpath(path))
+        if run_mode:
+            self.assertEqual(options['run_mode'], run_mode)
+
+    def test_nlo_launch_keeps_the_lo_process(self):
+        self.cmd.change_principal_cmd('MadGraph')
+        for line in ('-f NLO_RUN', 'NLO_RUN -f'):
+            with self.subTest(line=line):
+                self.assert_launched(line, 'amcatnlo', self.nlo_dir)
+                self.assertEqual(self.cmd.current_interface, 'MadGraph')
+
+    def test_lo_launch_keeps_the_nlo_process(self):
+        lo_dir = self.make_output('LO_RUN', 'madevent')
+        for line in ('-f LO_RUN', 'LO_RUN -f'):
+            with self.subTest(line=line):
+                self.assert_launched(line, 'madevent', lo_dir)
+                self.assertEqual(self.cmd.current_interface, 'aMC@NLO')
+
+    def test_nlo_output_can_be_launched_again(self):
+        """With the interface given back, 'launch' without a directory still
+        finds the NLO directory launched last."""
+        self.cmd.change_principal_cmd('MadGraph')
+        self.assert_launched('-f NLO_RUN', 'amcatnlo', self.nlo_dir)
+        for line, mode in (('-f', 'auto'), ('-f -n run_02', 'auto'),
+                           ('NLO -f', 'NLO'), ('-f LO', 'LO')):
+            with self.subTest(line=line):
+                self.assert_launched(line, 'amcatnlo', self.nlo_dir, mode)
+
+    def test_run_mode_is_not_a_directory(self):
+        lo_dir = self.make_output('NLO', 'madevent')
+        os.mkdir(pjoin(self.tmpdir, 'LO'))
+        for mode in ('NLO', 'LO'):
+            with self.subTest(mode=mode):
+                self.cmd._done_export = [self.nlo_dir, 'NLO']
+                self.assert_launched('-f %s' % mode, 'amcatnlo',
+                                     self.nlo_dir, mode)
+        # named first, it is the directory, as before
+        self.assert_launched('NLO -f', 'madevent', lo_dir)
+        # also after an option if the last output is not an aMC@NLO one
+        self.cmd._done_export = [lo_dir, 'madevent']
+        self.assert_launched('-f NLO', 'madevent', lo_dir)
 
 
 class TestFindLaunchDir(unittest.TestCase):

@@ -520,6 +520,13 @@ class Switcher(object):
     def do_install(self, *args, **opts):
         self.cmd.do_install(self, *args, **opts)
         
+    def is_amcatnlo_output(self, path):
+        """True if path is an aMC@NLO run directory."""
+        try:
+            return self.cmd.find_output_type(self, path) == 'aMC@NLO'
+        except self.InvalidCmd:
+            return False
+
     def do_launch(self, line, *argss, **opts):
         args = cmd.Cmd.split_arg(line)
         # check if a path is given, also after options ('launch -f DIR'):
@@ -527,9 +534,17 @@ class Switcher(object):
         # generation in charge, so that 'launch -f DIR' after a [QCD]
         # generation ran a full aMC@NLO job on an 'output standalone_fortran
         # --fks --limits' directory instead of its FKS standalone check
-        path = MGcmd.find_launch_dir(args, [amcatnloCmd._launch_parser])
-        if not path and not any(not a.startswith('-') for a in args) \
-                                            and getattr(self, '_done_export', None):
+        parsers = [amcatnloCmd._launch_parser]
+        path = MGcmd.find_launch_dir(args, parsers)
+        positionals = MGcmd.launch_positionals(args, parsers)
+        last_output = getattr(self, '_done_export', None)
+        # 'launch -f NLO' is the last aMC@NLO output in that run mode, even if
+        # a directory has the name of the mode ('launch NLO' is that directory)
+        run_mode = len(positionals) == 1 and last_output and \
+                positionals[0] in amcatnloCmd.LAUNCH_MODES and \
+                (not path or args[0].startswith('-')) and \
+                self.is_amcatnlo_output(last_output[0])
+        if run_mode or (not path and not positionals and last_output):
             # no directory on the line: reuse the directory of the last output
             # and inject it as an explicit path, so the principal command is
             # selected from the actual output type. Without this, a bare
@@ -538,21 +553,18 @@ class Switcher(object):
             # interface (the principal command set by the [QCD] generation) and
             # wrongly prompts for the MC@NLO/shower run configuration instead of
             # building/running the lightweight FKS 'check_fks'.
-            path = self._done_export[0]
+            path = last_output[0]
             line = ('%s %s' % (path, line)).strip()
+        # the launch must not take the generated process away from its interface:
+        # give it back afterwards, so that a later 'output' of it still works
+        restore = self.current_interface
         # if there is a path, find what output has been done
-        restore = None
         if path:
             type = self.cmd.find_output_type(self, path)
             if type == 'pythia8':
                 # refused before any change of interface (the aMC@NLO launch
                 # would otherwise switch to MadLoop before MadGraph refuses it)
                 raise self.InvalidCmd(MGcmd.PYTHIA8_LAUNCH_DROPPED % path)
-            if type == 'amcatnlo_fks_sa':
-                # the FKS standalone check is not a run of the generated
-                # process: give that process back to its interface afterwards,
-                # so that a later 'output' of it still works
-                restore = self.current_interface
             if type in ['standalone_fortran', 'standalone_cpp_family',
                         'madevent', 'amcatnlo_fks_sa']:
                 self.change_principal_cmd('MadGraph')

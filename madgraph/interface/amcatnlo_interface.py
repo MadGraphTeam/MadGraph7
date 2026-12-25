@@ -152,6 +152,9 @@ def generate_directories_fks_async(args):
                 getattr(curr_exporter, '_dp_terminal_pending', {}).items() \
                 if directory not in dp_terminal}}
 
+# the run modes of 'launch [DIR] [MODE]'
+LAUNCH_MODES = ['LO', 'NLO', 'aMC@NLO', 'aMC@LO', 'auto']
+
 class CheckFKS(mg_interface.CheckValidForCmd):
 
 
@@ -304,11 +307,11 @@ class CheckFKS(mg_interface.CheckValidForCmd):
             return self.InvalidCmd, 'Invalid Syntax: Too many argument'
 
         elif len(args) == 2:
-            if not args[1] in ['LO', 'NLO', 'aMC@NLO', 'aMC@LO', 'auto']:
+            if not args[1] in LAUNCH_MODES:
                 raise self.InvalidCmd('%s is not a valid mode, please use "LO", "NLO", "aMC@NLO" or "aMC@LO"' % args[1])
         else:
             #check if args[0] is path or mode
-            if args[0] in ['LO', 'NLO', 'aMC@NLO', 'aMC@LO', 'auto'] and self._done_export:
+            if args[0] in LAUNCH_MODES and self._done_export:
                 args.insert(0, self._done_export[0])
             elif os.path.isdir(args[0]) or os.path.isdir(pjoin(MG5DIR, args[0]))\
                     or os.path.isdir(pjoin(MG4DIR, args[0])):
@@ -1360,7 +1363,7 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
         # takes options (--points, --energy, ...) unknown to the aMC@NLO launch.
         path = mg_interface.find_launch_dir(argss, [_launch_parser])
         if not path and self._done_export and \
-                                     all(a.startswith('-') for a in argss):
+                not mg_interface.launch_positionals(argss, [_launch_parser]):
             path = self._done_export[0]
             line = ('%s %s' % (path, line)).strip()
         if path and self.is_fks_standalone(path):
