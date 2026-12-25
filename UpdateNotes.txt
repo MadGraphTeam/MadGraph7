@@ -17,8 +17,8 @@ ANNOUNCEMENT:
    OM: NLO: wrong sign of the loops whose L-cut fermion is outgoing and has a flipped fermion
        flow, which happens for some orders of the external legs in processes with Majorana
        fermions or fermion number violation (g u~ > ul~ go in the MSSM, e+ e- > u u~ with a
-       leptoquark). The default (optimized) loop output is fixed. 'loop_optimized_output
-       False' remains wrong for loops that start from a flipped fermion, incoming or outgoing.
+       leptoquark). With 'loop_optimized_output False', these loops were wrong for incoming
+       fermions as well (g u > ul go).
    OM: pyamplicol: a MadGraph release no longer ships a pre-compiled pyamplicol for Intel Macs
        (macOS x86_64): `install pyamplicol` builds it from source there, as for madspace.
        Apple silicon and Linux x86_64 keep their wheels.

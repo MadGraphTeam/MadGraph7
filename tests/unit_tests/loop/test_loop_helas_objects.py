@@ -40,6 +40,7 @@ import madgraph.loop.loop_color_amp as loop_color_amp
 import madgraph.loop.loop_base_objects as loop_base_objects
 import madgraph.loop.loop_diagram_generation as loop_diagram_generation
 import madgraph.loop.loop_helas_objects as loop_helas_objects
+import madgraph.iolibs.helas_call_writers as helas_call_writers
 import madgraph.iolibs.save_load_object as save_load_object
 import madgraph.models.import_ufo as models
 from madgraph import MadGraph5Error
@@ -1103,7 +1104,10 @@ class LoopHelasMatrixElementTest(unittest.TestCase):
         g u~ > ul~ go, it has the wrong sign, which the fermion factor must
         compensate. The signs were checked with the numerical result of the
         same processes with swapped legs (u g > go ul and u~ g > go ul~), where
-        no L-cut fermion is flipped."""
+        no L-cut fermion is flipped.
+
+        The non-optimized output must start from the same currents, which it
+        gets from LCUT_CF and LCUT_CAF."""
 
         model = models.import_model(os.path.join(_file_path, os.path.pardir,
                                     os.path.pardir, 'input_files', 'loop_MSSM'),
@@ -1128,9 +1132,13 @@ class LoopHelasMatrixElementTest(unittest.TestCase):
             born = born.pop()
 
             flipped = []
+            writer = helas_call_writers.FortranUFOHelasCallWriter(model)
             for diag in me.get_loop_diagrams():
                 for loopamp in diag.get_loop_amplitudes():
                     start = loopamp.get_starting_loop_wavefunction()
+                    self.assertEqual('LCUT_C' in
+                                     writer.get_wavefunction_call(start),
+                                     start.get('fermionflow') < 0)
                     if start.get('fermionflow') < 0:
                         self.assertEqual(start.get('state'), state)
                         flipped.extend(amp.get('fermionfactor')

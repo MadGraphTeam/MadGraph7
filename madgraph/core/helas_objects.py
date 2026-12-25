@@ -1946,8 +1946,10 @@ class HelasWavefunction(base_objects.PhysicsObject):
                                                     " external wavefunctions.")
         return_dict = {}
         if self.get('is_loop'):
-            return_dict['conjugate'] = ('C' if self.needs_hermitian_conjugate() \
-                                                                        else '')
+            # A starting L-cut fermion with flipped fermion flow is the charge
+            # conjugate of the unit currents (LCUT_CF and LCUT_CAF)
+            return_dict['conjugate'] = 'C' if (self.is_fermion() and
+                                          self.get('fermionflow') < 0) else ''
             return_dict['lcutspinletter'] = self.get_lcutspinletter()
         return_dict['number'] = self.get('number')
         return_dict['me_id'] = self.get('me_id')
@@ -2162,6 +2164,7 @@ class HelasWavefunction(base_objects.PhysicsObject):
             res.append(self.get_loop_index())
             if not self.get('mothers'):
                 res.append(self.get('is_part'))
+                res.append(self.get('fermionflow'))
 
         res.append(tuple(self.get('polarization')) )
         res.append(tuple(self.get('flavor')))
@@ -3486,8 +3489,9 @@ class HelasAmplitude(base_objects.PhysicsObject):
             lcut_wf1_number = lcuf_wf_1.get('number_external')
 
             # A starting L-cut fermion with flipped fermion flow is written as
-            # the charge conjugate of the unit currents, WL(*,*,*,-1) in
-            # loop_matrix_standalone.inc. This is the matrix D of the flip of
+            # the charge conjugate of the unit currents: WL(*,*,*,-1) in
+            # loop_matrix_standalone.inc, or LCUT_CF and LCUT_CAF in the
+            # non-optimized output. This is the matrix D of the flip of
             # an incoming spinor, O = D.I. The flip of an outgoing one is
             # I = C.O with C = D^-1 = -D, which needs an extra minus sign.
             if lcuf_wf_1.get('fermionflow') < 0 and \
