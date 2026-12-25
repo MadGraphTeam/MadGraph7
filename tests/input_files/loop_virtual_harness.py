@@ -170,6 +170,12 @@ int main( int argc, char** argv )
     std::fprintf( dump, "# point row hel | return code MadLoop C++ | largest accuracy MadLoop C++ | NinjaRS retries, passed, failed, "
                         "skipped, accuracy before and after: MadLoop | C++\n" );
   }
+  // the row of each point: "cycle", rows 0, 1, ... in turn, or "shuffled", each run of nflavors
+  // points a permutation of the rows drawn anew (its own generator: the momenta stay those of
+  // "cycle"), so that a row follows each other row and every call has a new point
+  const bool shuffled = argc > 11 && std::string( argv[11] ) == "shuffled";
+  std::mt19937_64 row_rng( 2027 );
+  std::vector<int> row_order( Kernel::nflavors );
   using namespace madmatrix::loop;
   typedef KernelPage<Kernel, PageMomenta, HostAccessWavefunctions, HostAccessAmplitudes> VirtualPage;
   const Process process = describe<Kernel>();
@@ -222,7 +228,12 @@ int main( int argc, char** argv )
     if( perturb == "float" )
       for( int k = 0; k < NEXTERNAL; k++ )
         for( int j = 0; j < 4; j++ ) pt.p[k][j] = double( float( pt.p[k][j] ) );
-    pt.row = i %% Kernel::nflavors;
+    if( shuffled && i %% Kernel::nflavors == 0 )
+    {
+      for( int r = 0; r < Kernel::nflavors; r++ ) row_order[r] = r;
+      std::shuffle( row_order.begin(), row_order.end(), row_rng );
+    }
+    pt.row = shuffled ? row_order[i %% Kernel::nflavors] : i %% Kernel::nflavors;
     if( hel_mode == "filtered" && i == nsum )
     {
       kept = kept_helicities( filters.substr( filters.find_last_of( '/' ) + 1 ), Kernel::nflavors, NCOMB );
@@ -948,6 +959,8 @@ if __name__ == '__main__':
                              'retries')
     parser.add_argument('--no-rescue', action='store_true',
                         help='without the rescue library: the points that need it fail the check')
+    parser.add_argument('--rows', choices=('cycle', 'shuffled'), default='cycle',
+                        help='the flavour row of each point: in turn, or each run of nflavors points a new permutation')
     parser.add_argument('--extra-cxxflags', default='')
     parser.add_argument('--skip-generate', action='store_true', help='build and run what is generated')
     parser.add_argument('--build-only', action='store_true', help='generate and build, without running')
@@ -1001,7 +1014,7 @@ if __name__ == '__main__':
         result = subprocess.run([exe, str(options.points), str(options.energy), options.hel, options.cpp_collier_cache,
                                  options.perturb, rescue[0] if rescue and not options.no_rescue else '-',
                                  'double' if combined else '-', pjoin(cpp_filters, prefix), options.show_points,
-                                 os.path.abspath(options.dump) if options.dump != '-' else '-'],
+                                 os.path.abspath(options.dump) if options.dump != '-' else '-', options.rows],
                                 cwd=pdir, capture_output=True, text=True)
     finally:
         with open(path, 'w') as stream:

@@ -322,9 +322,11 @@ class LoopNumeratorWriter(object):
             if node.mother == 0 and node.lcut != node.in_size:
                 raise LoopNumeratorError('loop wavefunction %d: cut size %d, input size %d'
                                          % (node.number, node.lcut, node.in_size))
-        # MadLoop guards a loop diagram's closings by the diagram's flavour
-        # mask when the masks of the virtual are not trivial and this one
-        # leaves rows out (loop_exporters.set_virtual_flavor_replace_dict_entries)
+        # MadLoop guards each loop's closing by the loop's flavour mask when the
+        # masks of the virtual are not trivial and this one leaves rows out
+        # (loop_exporters.set_virtual_flavor_replace_dict_entries). Since K49 a
+        # loop has the rows it closes for, fewer than its diagram's when the
+        # diagram's counterterms cover more (LoopHelasDiagram.check_flavor)
         allow_trimming = getattr(matrix_element, '_flavor_allow_trimming', False)
         matrix_element._flavor_allow_trimming = False
         try:
@@ -345,7 +347,6 @@ class LoopNumeratorWriter(object):
         self.closings = []
         lamps = []
         for diagram in matrix_element.get_loop_diagrams():
-            mask = row_mask(diagram)
             for lamp in diagram.get_loop_amplitudes():
                 lamps.append(lamp)
                 final = lamp.get_final_loop_wavefunction().get('number')
@@ -357,7 +358,7 @@ class LoopNumeratorWriter(object):
                                multiplier=lamp.get('multiplier'),
                                color_id=lamp.get('amplitudes')[0].get('number'),
                                denominators=len(lamp.get('wavefunctions')) - 2,
-                               mask=mask)
+                               mask=row_mask(lamp))
                 node = self.nodes[final]
                 if node.rank != closing['rank'] or node.out_size != node.lcut or closing['lcut'] != node.lcut:
                     raise LoopNumeratorError('loop amplitude closing %d: rank or sizes differ' % final)
@@ -450,8 +451,15 @@ class LoopNumeratorWriter(object):
         self.masks = misc.make_unique([m for m in [c.mask for c in self.tree_calls] +
                                        [self.nodes[n].mask for n in sorted(self.nodes)] +
                                        [c['mask'] for c in self.closings] if m is not None])
-        self.reductions = [self.group_reduction(number, lamps, row_mask)
-                           for number, (_, lamps) in enumerate(matrix_element.get('loop_groups'), 1)]
+        # the reductions of each group: one per set of rows whose loops attach
+        # the same wavefunctions, as MadLoop calls them
+        self.groups = []
+        self.reductions = []
+        for number, (_, lamps) in enumerate(matrix_element.get('loop_groups'), 1):
+            group, reductions = self.group_reduction(number, lamps, row_mask)
+            self.groups.append(group)
+            self.reductions += reductions
+        self.check_reduction_masks()
         self.set_driver_tables()
         if self.complex_mass:
             # the complex mass of each massive loop line, as its real and
@@ -477,22 +485,46 @@ class LoopNumeratorWriter(object):
     #---------------------------------------------------------------------------
     # what the C++ virtual reads besides the coefficients (LoopVirtual.h: Process)
     def group_reduction(self, number, lamps, row_mask):
-        """The reduction call of the loop group number (1-based) with the loop
-        amplitudes lamps, as MadLoop writes it: LOOP_<n> of the reference
-        amplitude lamps[0], the one of highest rank (loop_helas_objects.
-        LoopHelasMatrixElement.identify_loop_groups), guarded by the rows of
-        every amplitude of the group (helas_call_writers.
-        FortranUFOHelasCallWriterOptimized.get_loop_group_reduction_call)"""
+        """The loop group number (1-based) with the loop amplitudes lamps, and
+        its reduction calls as MadLoop writes them: one LOOP_<n> per set of
+        rows whose loops attach the same wavefunctions, each with the external
+        momenta, masses and rank of the first amplitude kept for those rows
+        (loop_helas_objects.loop_group_reductions); a single one, that of the
+        reference amplitude lamps[0] (the one of highest rank, loop_helas_objects.
+        LoopHelasMatrixElement.identify_loop_groups), when its amplitudes have
+        the same rows. A row is in at most one call of a group."""
         import madgraph.loop.loop_exporters as loop_exporters
-        ref = lamps[0]
-        nloopline = len(ref.get('wavefunctions')) - 2
+        import madgraph.loop.loop_helas_objects as loop_helas_objects
+        # the squared orders the group has coefficients for (closing_lines)
+        sqso = set()
+        for closing in self.closings:
+            if closing['group'] != number:
+                continue
+            row = self.colors[closing['color_id'] - 1]
+            for born in range(1, self.nborn + 1):
+                if row[born - 1][0] != 0:
+                    sqso.add(self.sqso_index(self.born_so[born], self.loop_so[closing['color_id']]))
+        group = dict(sqso=sorted(sqso), heft=loop_exporters.loop_group_has_HEFT_vertex(lamps))
+        reductions = []
+        for lamp, rows in loop_helas_objects.loop_group_reductions(lamps, self.n_mask):
+            reduction = self.reduction_call(number, lamp)
+            # the rows of the call (None: every row): those of its amplitude when
+            # the group has one call
+            mask = row_mask(lamp) if rows is None else rows
+            reduction['mask'] = None if mask == (1 << self.n_mask) - 1 else mask
+            reductions.append(reduction)
+        return group, reductions
+
+    def reduction_call(self, number, lamp):
+        """The LOOP_<n> call of the loop amplitude lamp in the loop group number"""
+        nloopline = len(lamp.get('wavefunctions')) - 2
         if nloopline != self.group_denominators[number - 1]:
-            raise LoopNumeratorError('loop group %d: its reference amplitude has %d propagators, its closings %d'
+            raise LoopNumeratorError('loop group %d: an amplitude of %d propagators, its closings %d'
                                      % (number, nloopline, self.group_denominators[number - 1]))
-        mothers = [wf.get('number') for wf in ref.get('mothers')]
+        mothers = [wf.get('number') for wf in lamp.get('mothers')]
         # the tree wavefunctions entering each loop vertex: PAIRING(i) of them for line i
         # (LOOP_<n>_<m>), one each when there are as many as lines (LOOP_<n>)
-        pairing = list(ref.get('pairing')) if len(ref.get('pairing')) != len(mothers) else [1] * len(mothers)
+        pairing = list(lamp.get('pairing')) if len(lamp.get('pairing')) != len(mothers) else [1] * len(mothers)
         if len(pairing) != nloopline or sum(pairing) != len(mothers):
             raise LoopNumeratorError('loop group %d: %d lines, pairing %s of %d mothers'
                                      % (number, nloopline, pairing, len(mothers)))
@@ -502,7 +534,7 @@ class LoopNumeratorWriter(object):
         import aloha
         saved, aloha.complex_mass = aloha.complex_mass, self.complex_mass
         try:
-            names = ref.get_masses()
+            names = lamp.get_masses()
         finally:
             aloha.complex_mass = saved
         if len(names) != nloopline:
@@ -515,27 +547,24 @@ class LoopNumeratorWriter(object):
                 masses.append(self.complex_mass_parts(name[len('CMASS_'):]))
             else:
                 masses.append((name, None))
-        # the group's rows: those of each amplitude, all if one has every row
-        amp_masks = [row_mask(lamp) for lamp in lamps]
-        mask = None
-        if None not in amp_masks:
-            mask = 0
-            for m in amp_masks:
-                mask |= m
-            if mask == (1 << self.n_mask) - 1:
-                mask = None
-        # the squared orders the group has coefficients for (closing_lines)
-        sqso = set()
-        for closing in self.closings:
-            if closing['group'] != number:
-                continue
-            row = self.colors[closing['color_id'] - 1]
-            for born in range(1, self.nborn + 1):
-                if row[born - 1][0] != 0:
-                    sqso.add(self.sqso_index(self.born_so[born], self.loop_so[closing['color_id']]))
-        return dict(nloopline=nloopline, rank=ref.get_analytic_info('wavefunction_rank'), mothers=mothers,
-                    pairing=pairing, masses=masses, mask=mask, sqso=sorted(sqso),
-                    heft=loop_exporters.loop_group_has_HEFT_vertex(lamps))
+        return dict(group=number, nloopline=nloopline, rank=lamp.get_analytic_info('wavefunction_rank'),
+                    mothers=mothers, pairing=pairing, masses=masses, amplitude=lamp.get('number'))
+
+    def check_reduction_masks(self):
+        """A reduction reads the momenta of the wavefunctions its loop attaches:
+        they must be computed on the rows of the call, and a row must be in at
+        most one call of a group"""
+        masks = dict((c.number, c.mask) for c in self.tree_calls if c.kind in ('external', 'wavefunction'))
+        seen = {}
+        for reduction in self.reductions:
+            for mother in reduction['mothers']:
+                if not mask_contains(masks.get(mother), reduction['mask']):
+                    raise LoopNumeratorError('the reduction of loop group %d reads wavefunction %d on rows it skips'
+                                             % (reduction['group'], mother))
+            rows = (1 << self.n_mask) - 1 if reduction['mask'] is None else reduction['mask']
+            if seen.get(reduction['group'], 0) & rows:
+                raise LoopNumeratorError('loop group %d is reduced twice for a row' % reduction['group'])
+            seen[reduction['group']] = seen.get(reduction['group'], 0) | rows
 
     def set_driver_tables(self):
         """MadLoop's helicity configurations, flavour rows, normalisation and
@@ -1013,6 +1042,13 @@ class LoopNumeratorWriter(object):
         ngroups = max(1, self.ngroups)
         maxloopline = max([r['nloopline'] for r in self.reductions] + [1])
         maxmothers = max([len(r['mothers']) for r in self.reductions] + [1])
+        nreductions = max(1, len(self.reductions))
+        first = [0]
+        for g in range(self.ngroups):
+            first.append(first[-1] + len([r for r in self.reductions if r['group'] == g + 1]))
+        if first[-1] != len(self.reductions) or [r['group'] for r in self.reductions] != sorted(r['group'] for r in self.reductions):
+            raise LoopNumeratorError('the reductions are not in the order of their groups')
+        first += [first[-1]] * (ngroups + 1 - len(first))
         nflavors = len(self.flavour_rows)
         out = ['',
                '  // What the driver reads besides the coefficients (LoopVirtual.h). MadLoop\'s helicity',
@@ -1039,28 +1075,35 @@ class LoopNumeratorWriter(object):
                '  // for a filter per row: filter_slots[row] is then its slot (1-based), 0 for a row never evaluated',
                '  static constexpr int filter_flavor = %d, nfilterslots = %d;' % (self.filter_flavor, self.nfilterslots),
                '  static constexpr int filter_slots[nflavors] = %s;' % ints(self.filter_slots),
-               '  // The reduction of each loop group, MadLoop\'s LOOP_<n> call of its reference amplitude: the',
-               '  // group\'s rank (that of its first amplitude, the highest); the tree wavefunctions entering the',
-               '  // loop, W[n] (0-based), pairing[g][i] of them at the vertex of line i; the masses of the lines in',
-               '  // the order of the integral (MadLoop\'s M2L: line n, then lines 1 to n - 1) as the indices in',
-               '  // parameter_names of their real and imaginary parts (-1: zero); whether a loop of the group has',
-               '  // a Higgs effective vertex (CutTools then takes one more rank); the largest spin of a particle',
+               '  // The reductions of the loop groups, MadLoop\'s LOOP_<n> calls (loop_helas_objects.',
+               '  // loop_group_reductions): one per group, that of its reference amplitude, unless its loops',
+               '  // attach different wavefunctions for different rows; then one per such set of rows, each',
+               '  // with the first amplitude kept for the rows. In the order of the groups: the group of each',
+               '  // (0-based) and group_reductions[g] to group_reductions[g + 1] - 1 those of group g. Of each:',
+               '  // the rank of its amplitude; the tree wavefunctions entering the loop, W[n] (0-based),',
+               '  // pairing[k][i] of them at the vertex of line i; the masses of the lines in the order of the',
+               '  // integral (MadLoop\'s M2L: line n, then lines 1 to n - 1) as the indices in parameter_names',
+               '  // of their real and imaginary parts (-1: zero). Of each group: whether one of its loops has a',
+               '  // Higgs effective vertex (CutTools then takes one more rank). The largest spin of a particle',
                '  // in or at a loop. group_denominators is the number of lines.',
                '  static constexpr int maxloopline = %d, maxloopmothers = %d, max_spin_connected_to_loop = %d;'
                % (maxloopline, maxmothers, self.max_spin_connected_to_loop),
-               '  static constexpr int group_rank[%d] = %s;' % (ngroups, ints(r['rank'] for r in self.reductions)),
-               '  static constexpr int group_pairing[%d][maxloopline] = { %s };'
-               % (ngroups, ', '.join(ints(r['pairing']) for r in self.reductions)),
-               '  static constexpr int group_mothers[%d][maxloopmothers] = { %s };'
-               % (ngroups, ', '.join(ints(m - 1 for m in r['mothers']) for r in self.reductions)),
-               '  static constexpr int group_masses[%d][maxloopline][2] = { %s };'
-               % (ngroups, ', '.join('{ %s }' % ', '.join(ints(parameter_index(part) for part in mass)
-                                                          for mass in r['masses']) for r in self.reductions)),
-               '  static constexpr bool group_heft[%d] = %s;' % (ngroups, bools(r['heft'] for r in self.reductions)),
+               '  static constexpr int nreductions = %d;' % nreductions,
+               '  static constexpr int reduction_group[%d] = %s;' % (nreductions, ints(r['group'] - 1 for r in self.reductions)),
+               '  static constexpr int group_reductions[%d] = %s;' % (ngroups + 1, ints(first)),
+               '  static constexpr int reduction_rank[%d] = %s;' % (nreductions, ints(r['rank'] for r in self.reductions)),
+               '  static constexpr int reduction_pairing[%d][maxloopline] = { %s };'
+               % (nreductions, ', '.join(ints(r['pairing']) for r in self.reductions)),
+               '  static constexpr int reduction_mothers[%d][maxloopmothers] = { %s };'
+               % (nreductions, ', '.join(ints(m - 1 for m in r['mothers']) for r in self.reductions)),
+               '  static constexpr int reduction_masses[%d][maxloopline][2] = { %s };'
+               % (nreductions, ', '.join('{ %s }' % ', '.join(ints(parameter_index(part) for part in mass)
+                                                              for mass in r['masses']) for r in self.reductions)),
+               '  static constexpr bool group_heft[%d] = %s;' % (ngroups, bools(g['heft'] for g in self.groups)),
                '  // the squared orders a group has coefficients for: the others are zero and not reduced',
                '  static constexpr bool group_sqso[%d][nsqso] = { %s };'
-               % (ngroups, ', '.join(bools(s + 1 in r['sqso'] for s in range(len(self.sqso)))
-                                     for r in self.reductions))]
+               % (ngroups, ', '.join(bools(s + 1 in g['sqso'] for s in range(len(self.sqso)))
+                                     for g in self.groups))]
         # MadLoop's order of the coefficients (q_polynomial.Polynomial): the powers of q0 to q3 of
         # each, which a tensor-integral library (COLLIER) needs
         rank = self.matrix_element.get_max_loop_rank()
@@ -1077,22 +1120,25 @@ class LoopNumeratorWriter(object):
                    % ints(-1 if m.upper() == 'ZERO' else parameter_index(m) for m in self.external_masses))
         out.append('  static constexpr bool external_offshell[nexternal] = %s;' % bools(self.external_offshell))
         masked = bool(self.n_mask and any(r['mask'] is not None for r in self.reductions))
-        out.append('  // COLLIER\'s cache sets: one per row when the rows reduce different groups')
+        out.append('  // COLLIER\'s cache sets: one per row when the rows make different reduction calls')
         out.append('  static constexpr int ncollierslots = %d;' % (nflavors if masked else 1))
-        out.append('  // whether loop group g (0-based) is reduced for the 0-based row r: MadLoop\'s guard of its call')
+        out.append('  // the reduction (0-based) of loop group g for the 0-based row r, -1 when the group is not')
+        out.append('  // reduced for it: the call whose guard keeps the row')
         if masked:
             words = (self.n_mask + 63) // 64
             every = (1 << self.n_mask) - 1
-            out.append('  static constexpr unsigned long long group_rows[%d][%d] = { %s };'
-                       % (ngroups, words, ', '.join('{ %s }' % ', '.join(mask_words(every if r['mask'] is None
-                                                                                   else r['mask'], self.n_mask))
-                                                    for r in self.reductions)))
-            out.append('  static constexpr bool group_reduced( const int g, const int r )')
+            out.append('  static constexpr unsigned long long reduction_rows[%d][%d] = { %s };'
+                       % (nreductions, words, ', '.join('{ %s }' % ', '.join(mask_words(every if r['mask'] is None
+                                                                                       else r['mask'], self.n_mask))
+                                                        for r in self.reductions)))
+            out.append('  static constexpr int group_reduction( const int g, const int r )')
             out.append('  {')
-            out.append('    return ( group_rows[g][r / 64] >> ( r % 64 ) ) & 1;')
+            out.append('    for( int k = group_reductions[g]; k < group_reductions[g + 1]; k++ )')
+            out.append('      if( ( reduction_rows[k][r / 64] >> ( r % 64 ) ) & 1 ) return k;')
+            out.append('    return -1;')
             out.append('  }')
         else:
-            out.append('  static constexpr bool group_reduced( const int, const int ) { return true; }')
+            out.append('  static constexpr int group_reduction( const int g, const int ) { return group_reductions[g]; }')
         return out
 
     def write(self):

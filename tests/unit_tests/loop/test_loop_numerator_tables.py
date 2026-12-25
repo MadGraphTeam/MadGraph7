@@ -203,5 +203,118 @@ class TestHEFTVertex(unittest.TestCase):
         self.assertFalse(loop_exporters.loop_group_has_HEFT_vertex([]))
 
 
+
+class TestLoopGroupReductions(unittest.TestCase):
+    """loop_helas_objects.loop_group_reductions (K49): the reduction calls of
+    a loop group, one per set of rows whose loops attach the same
+    wavefunctions, each with the first amplitude kept for those rows. MadLoop
+    (get_loop_group_reduction_calls) and the C++ tables (LoopNumeratorWriter.
+    group_reduction) both take their calls from it."""
+
+    class Amplitude(dict):
+        """A loop amplitude as the partition reads it"""
+
+        def __init__(self, name, mothers, mask=None, pairing=None):
+            super().__init__()
+            self.name = name
+            if mask is not None:
+                self['flavor_mask'] = mask
+            wavefunctions = []
+            for number in mothers:
+                wf = Mock()
+                wf.get.return_value = number
+                wavefunctions.append(wf)
+            self['mothers'] = wavefunctions
+            self['pairing'] = list(pairing or [1] * len(mothers))
+
+    def calls(self, amplitudes, n_flavors):
+        import madgraph.loop.loop_helas_objects as loop_helas_objects
+        return [(lamp.name, rows) for lamp, rows in
+                loop_helas_objects.loop_group_reductions(amplitudes, n_flavors)]
+
+    def test_one_mask_one_call(self):
+        """Amplitudes of the same rows, or no flavour rows: the reference's call"""
+        A = self.Amplitude
+        self.assertEqual(self.calls([A('a', (1, 2), 0b11), A('b', (3, 4), 0b11)], 2), [('a', None)])
+        self.assertEqual(self.calls([A('a', (1, 2)), A('b', (3, 4))], 2), [('a', None)])
+        self.assertEqual(self.calls([A('a', (1, 2), 0b01), A('b', (3, 4), 0b10)], 0), [('a', None)])
+
+    def test_rows_with_other_wavefunctions(self):
+        """The CKM case: the W attached by another wavefunction for the other
+        rows gives a second call; rows already covered are not reduced again"""
+        A = self.Amplitude
+        self.assertEqual(self.calls([A('ud', (5, 7), 0b0011), A('us', (6, 7), 0b1100),
+                                     A('ud2', (5, 7), 0b0011)], 4),
+                         [('ud', 0b0011), ('us', 0b1100)])
+        # a later amplitude of lower rank covers only the rows still open
+        self.assertEqual(self.calls([A('a', (5, 7), 0b0011), A('b', (6, 7), 0b0111)], 4),
+                         [('a', 0b0011), ('b', 0b0100)])
+
+    def test_same_wavefunctions_share_a_call(self):
+        """Loops attaching the same wavefunctions (and pairing) share one
+        call for the union of their rows, even when not adjacent"""
+        A = self.Amplitude
+        self.assertEqual(self.calls([A('a', (5, 7), 0b0001), A('b', (6, 7), 0b0010),
+                                     A('c', (5, 7), 0b0100)], 3),
+                         [('a', 0b0101), ('b', 0b0010)])
+        # the same mothers with another pairing are other momenta
+        self.assertEqual(self.calls([A('a', (5, 6, 7), 0b01, pairing=[2, 1]),
+                                     A('b', (5, 6, 7), 0b10, pairing=[1, 2])], 2),
+                         [('a', 0b01), ('b', 0b10)])
+
+    def test_amplitude_without_mask(self):
+        """An amplitude without a mask is kept for every row: it takes the
+        rows the earlier calls leave"""
+        A = self.Amplitude
+        self.assertEqual(self.calls([A('a', (5, 7), 0b001), A('b', (6, 7))], 3),
+                         [('a', 0b001), ('b', 0b110)])
+
+
+    def test_ckm_calls_are_madloop_calls(self):
+        """The grouped q qx > w+ g of loop_sm-ckm (q = u c, qx = d~ s~): the
+        C++ tables have MadLoop's reduction calls, guard, wavefunctions and
+        rank for rank, and the header is written (before K49's port it
+        stopped with 'loop amplitude ... reads loop wavefunction ... on rows
+        it skips')"""
+        import re
+        from madgraph.interface.master_interface import MasterCmd
+        output = tempfile.mkdtemp(prefix='loop_tables_')
+        self.addCleanup(shutil.rmtree, output, True)
+        cmd = MasterCmd()
+        for line in ('set automatic_html_opening False', 'set nlo_flavor_grouping True',
+                     'import model loop_sm-ckm', 'define q = u c', 'define qx = d~ s~',
+                     'generate q qx > w+ g [virt=QCD]',
+                     'output standalone_fortran %s -f' % os.path.join(output, 'wg')):
+            cmd.exec_cmd(line, errorhandling=False)
+        [me] = cmd._curr_matrix_elements.get_matrix_elements()
+        writer = loop_numerator.LoopNumeratorWriter(me, 'wg')
+        self.assertIn('group_reduction', writer.write())
+        every = (1 << writer.n_mask) - 1
+        ours = [(r['group'], every if r['mask'] is None else r['mask'], tuple(r['mothers']), r['rank'])
+                for r in writer.reductions]
+        subprocesses = os.path.join(output, 'wg', 'SubProcesses')
+        [pdir] = [d for d in os.listdir(subprocesses) if d.startswith('P')]
+        text = ''
+        for name in sorted(os.listdir(os.path.join(subprocesses, pdir))):
+            if name.startswith('loop_CT_calls'):
+                with open(os.path.join(subprocesses, pdir, name)) as stream:
+                    text += re.sub(r'\n     \$ ?', '', stream.read())
+        madloop = []
+        for line in text.split('\n'):
+            call = re.search(r'CALL ML5_0_LOOP_(\d+)(?:_(\d+))?\((.*)\)\s*$', line)
+            if not call:
+                continue
+            guard = re.search(r'BTEST\((\d+)_8', line)
+            lines = int(call.group(1))
+            arguments = call.group(3).split(',')
+            mothers = arguments[lines if call.group(2) else 0:arguments.index(next(
+                a for a in arguments if a.startswith('DCMPLX')))]
+            madloop.append((int(arguments[-1]), int(guard.group(1)) if guard else every,
+                            tuple(int(m) for m in mothers), int(arguments[-3])))
+        self.assertEqual(ours, madloop)
+        # the W is attached by two wavefunctions: some groups have two calls
+        self.assertGreater(len(writer.reductions), writer.ngroups)
+
+
 if __name__ == '__main__':
     unittest.main()

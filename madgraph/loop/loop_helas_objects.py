@@ -44,6 +44,62 @@ import madgraph.various.misc as misc
 logger = logging.getLogger('madgraph.helas_objects')
 
 #===============================================================================
+# The reduction calls of a loop group
+#===============================================================================
+
+def loop_group_reductions(amplitudes, n_flavors):
+    """The reduction calls of the loop group whose amplitudes are amplitudes,
+    its reference first: a list of [amplitude, rows], each reducing the
+    group's coefficients with the external momenta, masses and rank of its
+    amplitude, for the rows of the mask rows (None: those of the amplitude's
+    own flavor_mask, every row when it has none). MadLoop
+    (helas_call_writers.FortranUFOHelasCallWriterOptimized.
+    get_loop_group_reduction_calls) and MadMatrix's C++ virtual
+    (madmatrix/loop_numerator.py) both write these calls.
+
+    The group's coefficients add those of all its amplitudes, each kept for
+    its own rows. The reduction reads the external momenta of the loop from
+    the wavefunctions attached to the amplitude of the call, which are only
+    computed for the rows that amplitude is kept for. In the grouped
+    p p > w+ j of loop_sm-ckm, a u d~ row and a u s~ row attach the W to the
+    quark with two different wavefunctions; without the CKM matrix, u d > u d
+    in the QCD and QED corrections of the grouped u q > u q has the same
+    problem next to u u > u u. So each row is reduced with the first
+    amplitude kept for it, and the rows whose amplitudes attach the same
+    wavefunctions share one call. The amplitudes come in decreasing rank
+    (LoopHelasMatrixElement.identify_loop_groups): the first one kept for a
+    row has the highest rank of that row. With a single mask (or no flavour
+    rows) the group has one call, that of its reference.
+    """
+
+    masks = [lamp['flavor_mask'] if 'flavor_mask' in lamp else None
+             for lamp in amplitudes]
+    if len(set(masks)) == 1 or not n_flavors:
+        return [[amplitudes[0], None]]
+
+    def attached(lamp):
+        """What the call takes its external momenta from."""
+        return (tuple(mother.get('number') for mother in lamp.get('mothers')),
+                tuple(lamp.get('pairing')))
+
+    # An amplitude without a mask is kept for every row.
+    every_row = (1 << n_flavors) - 1
+    calls = []
+    covered = 0
+    for lamp, mask in zip(amplitudes, masks):
+        rows = (every_row if mask is None else mask) & ~covered
+        if not rows:
+            continue
+        covered |= rows
+        for call in calls:
+            if attached(call[0]) == attached(lamp):
+                call[1] |= rows
+                break
+        else:
+            calls.append([lamp, rows])
+    return calls
+
+#===============================================================================
 # LoopUVCTHelasAmplitude
 #===============================================================================
 class LoopHelasUVCTAmplitude(helas_objects.HelasAmplitude):

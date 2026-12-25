@@ -2809,60 +2809,26 @@ class FortranUFOHelasCallWriterOptimized(FortranUFOHelasCallWriter):
 
     def get_loop_group_reduction_calls(self, lamp_ref, lamps):
         """Return the reduction calls of the loop group whose reference
-        amplitude is lamp_ref and whose other amplitudes are lamps.
+        amplitude is lamp_ref and whose other amplitudes are lamps: one per
+        set of rows whose loops attach the same wavefunctions, each guarded
+        by its rows (loop_helas_objects.loop_group_reductions).
 
         The group's coefficients add those of all its amplitudes, each kept
-        for its own flavour rows: the reduction must run for every row any of
-        them is kept for. The reference amplitude alone can be kept for fewer:
-        in the grouped u u > u u, a box dropped for u d > u d shares its
-        denominators with a box u d > u d keeps. With the dropped box as
+        for its own rows, so the call is needed for every row of any of them:
+        u u > u u and u d > u d share a group when a box u u > u u has the
+        denominators a box u d > u d keeps. With the dropped box as
         reference, the reduction was skipped for u d > u d and the kept box
         was lost.
-
-        The reduction reads the external momenta of the loop from the
-        wavefunctions attached to the amplitude in the call, which are only
-        computed for the rows that amplitude is kept for. In the grouped
-        p p > w+ j of loop_sm-ckm, a u d~ row and a u s~ row attach the W to
-        the quark with two different wavefunctions: with those of u d~ in the
-        call, u s~ got the momenta of an earlier phase-space point. Without
-        the CKM matrix, u d > u d in the QCD and QED corrections of the grouped
-        u q > u q has the same problem next to u u > u u. So each row is
-        reduced with the first amplitude kept for it, and the rows whose
-        amplitudes attach the same wavefunctions share one call. The
-        amplitudes come in decreasing rank: the first one kept for a row has
-        the highest rank of that row.
         """
 
-        amplitudes = [lamp_ref] + list(lamps)
-        masks = [lamp['flavor_mask'] if 'flavor_mask' in lamp else None
-                 for lamp in amplitudes]
-        if len(set(masks)) == 1 or not self.me_n_flavors:
-            return [self.get_amplitude_call(lamp_ref)]
-
-        def attached(lamp):
-            """What the call takes its external momenta from."""
-            return (tuple(mother.get('number') for mother in
-                          lamp.get('mothers')), tuple(lamp.get('pairing')))
-
-        # An amplitude without a mask is kept for every row.
-        every_row = (1 << self.me_n_flavors) - 1
-        calls = []      # [amplitude, rows reduced with it]
-        covered = 0
-        for lamp, mask in zip(amplitudes, masks):
-            rows = (every_row if mask is None else mask) & ~covered
-            if not rows:
-                continue
-            covered |= rows
-            for call in calls:
-                if attached(call[0]) == attached(lamp):
-                    call[1] |= rows
-                    break
-            else:
-                calls.append([lamp, rows])
         res = []
-        for lamp, rows in calls:
+        for lamp, rows in loop_helas_objects.loop_group_reductions(
+                [lamp_ref] + list(lamps), self.me_n_flavors):
+            if rows is None:
+                res.append(self.get_amplitude_call(lamp))
+                continue
             own_mask = lamp.pop('flavor_mask', None)
-            if rows != every_row:
+            if rows != (1 << self.me_n_flavors) - 1:
                 lamp['flavor_mask'] = rows
             try:
                 res.append(self.get_amplitude_call(lamp))

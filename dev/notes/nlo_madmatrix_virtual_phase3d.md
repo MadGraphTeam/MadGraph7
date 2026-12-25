@@ -2329,6 +2329,60 @@ findings, fixed on this branch:
 10. **Names.** The note says `fpconstant( hi, lo )` where step 4 has it; `loop_numerator.py` cites
     `LoopVirtual.h`.
 
+### K49 in the C++ virtual (2026-12-25)
+
+K49 (b84c6a5d7e, in the NLO branch at 601776d12b, merged here by fast-forward) changed two things the
+generator copied from MadLoop:
+
+1. **A loop's rows.** A loop amplitude has the flavour mask of the rows it closes for, narrower than its
+   diagram's when the diagram's counterterms cover more rows (`LoopHelasDiagram.check_flavor`, with the
+   CKM matrix: the R2 of the W vertex is one diagram for every u_i d~_j). The generator guarded each
+   closing by its diagram's mask, so `write_loop_numerator` stopped ("loop amplitude 67 reads loop
+   wavefunction 18 on rows it skips") on the grouped q qx > w+ g, p p > w+ j and p p > t b~ j of
+   loop_sm-ckm, and on the [virt=QED] q qx > z g, q qx > e+ e-, u2 d2 > w+ g and q qx > t t~ of
+   loop_qcd_qed_sm. A closing now takes its loop's mask.
+2. **The reductions of a group.** A group was reduced once, with the momenta of the wavefunctions its
+   first loop attaches, which are only computed for that loop's rows: with the CKM matrix the u s~ rows
+   got the momenta of an earlier point, and the u d > u d row of the grouped u q > u q [QCD QED] did not
+   return. The partition of a group into calls is now one function, `loop_helas_objects.
+   loop_group_reductions`, that MadLoop's `get_loop_group_reduction_calls` and the generator both use:
+   one call per set of rows whose loops attach the same wavefunctions (mothers and pairing), each with
+   the first amplitude kept for those rows (its rank, momenta and masses), a row in at most one call.
+
+The C++ tables are now per call, not per group: `reduction_group`, `reduction_rank`,
+`reduction_pairing`, `reduction_mothers`, `reduction_masses`, the calls of group g from
+`group_reductions[g]`, and `group_reduction( g, row )` the call of the group for a row (-1: none),
+replacing `group_reduced`. `group_denominators`, `group_heft` and `group_sqso` stay per group. What
+depended on one reduction per group:
+- the coefficients, the loop filter's slots (GOODAMP, per group and squared order), the cached tensor
+  integrals of an event (per group: an event has one row, so one call per group) and the sum of
+  `pass`: unchanged;
+- the library choice (`detect`), TIRust's plans and the range checks take the rank of the call;
+- COLLIER: one cache set per row whenever a call is not for every row (`ncollierslots`), so the
+  calls of a row are its own sequence; within a row one call per group, as before;
+- NinjaRS has no batch across groups; the rescue reads the same tables.
+
+`check_reduction_masks` refuses a call whose wavefunctions are not computed on its rows, or a row
+reduced twice in a group. The harness takes `--rows shuffled`: each run of nflavors points is a new
+permutation of the rows, so a row follows every other one.
+
+Checks:
+- `write_loop_numerator` passes on the seven processes above and on the grouped u q > u q
+  [virt=QCD QED] (groups with more than one call: 4 of 9 in q qx > w+ g, 17 of 24 in p p > t b~ j, 2
+  of 39 in u q > u q, none in the four QED processes, whose fault was the closing masks).
+- `TestLoopGroupReductions`: the partition (one call, the CKM split, rows already covered, shared
+  wavefunctions, pairing, an amplitude without a mask), and the CKM q qx > w+ g against MadLoop's
+  `loop_CT_calls_1.f`: every call's group, guard, wavefunctions and rank equal.
+- Harness, libraries 6|7|1, SIMD, threshold 1e-3, `--rows shuffled`: q qx > w+ g of loop_sm-ckm (q = u
+  c, qx = d~ s~, 4 rows), 200 points, and u q > u q [virt=QCD QED] of loop_qcd_qed_sm (q = u d, 2
+  rows), 200 points: codes, answers (worst 9.3e-4 and 4.2e-4 of the bound), filter files and the
+  rescue page all pass.
+- The earlier cases, rebuilt on the per-call tables, give the same figures as before: grouped u d > u d
+  (200 points), the 4 rows of p p > e+ e- j (96 points, and 20 forced to the rescue), u u~ > t t~ (300
+  points). Unit tests: test_loop_numerator_tables 10, test_madmatrix_writer 37, test_loop_helas_objects
+  22 (17 run, the test manager bypasses 5 slow test_helas_diagrams_*), all OK; tests/unit_tests/loop 572 with the 7 failures and 36 errors of the base (TIRust benchmark,
+  NinjaRS install prompt, DP terminal).
+
 ### Left in step 4
 
 - The UMAMI keys and the bridge, once PR #512's author agrees; then the virtual's own library (plan
