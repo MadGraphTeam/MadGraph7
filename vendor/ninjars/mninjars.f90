@@ -17,7 +17,7 @@ module mninjars
   integer, parameter, public :: NINJARS_POLES_NONE = 3
   integer, parameter :: record_size = 64
   type(c_ptr), save :: context = c_null_ptr
-  public :: ninjars_tensor_evaluate_compensated
+  public :: ninjars_tensor_evaluate_compensated, ninjars_tensor_evaluate_batch
   public :: ninjars_tensor_evaluate, ninjars_error_message, ninjars_finalize
 
   interface ninjars_tensor_evaluate
@@ -59,6 +59,18 @@ module mninjars
       complex(c_double_complex), intent(out) :: res(*),r1
       integer(c_int) :: status
     end function
+    function evaluate_dp_batch(handle,n,r,lanes,count,coeff,s,slen,p,plen,m,mlen,mu2,res,reslen,r1,r1len, &
+                               statuses,pole_mode) bind(C,name="ninjars_evaluate_dp_batch") result(status)
+      import
+      type(c_ptr), value :: handle
+      integer(c_int), value :: n,r,pole_mode
+      integer(c_size_t), value :: lanes,count,slen,plen,mlen,reslen,r1len
+      complex(c_double_complex), intent(in) :: coeff(*),m(*)
+      real(c_double), intent(in) :: s(*),p(*),mu2(*)
+      complex(c_double_complex), intent(inout) :: res(*),r1(*)
+      integer(c_int), intent(inout) :: statuses(*)
+      integer(c_int) :: status
+    end function
     function evaluate_mp(handle,n,r,count,coeff,clen,s,slen,p,plen,m,mlen,mu2,scalelen,res,reslen,pole_mode) &
         bind(C,name="ninjars_evaluate_mp_with_poles") result(status)
       import
@@ -80,7 +92,7 @@ contains
   subroutine ensure_context(status)
     integer, intent(out) :: status
     status = NINJARS_SUCCESS
-    if (.not.c_associated(context)) status = create_context(4_c_int,context)
+    if (.not.c_associated(context)) status = create_context(5_c_int,context)
   end subroutine
 
   subroutine ninjars_finalize(status)
@@ -114,6 +126,31 @@ contains
                          int(coefficient_count(rank),c_size_t),coeff, &
                          s,size(s,kind=c_size_t),p,size(p,kind=c_size_t), &
                          m,size(m,kind=c_size_t),mu2,res,3_c_size_t,r1,1_c_size_t,selected_poles)
+  end subroutine
+
+  ! ninjars_tensor_evaluate in double precision for lanes numerators with the same
+  ! n and rank, each with its own kinematics, masses and scale: the last dimension
+  ! of every argument. Each lane has the results and status of a call of its own.
+  subroutine ninjars_tensor_evaluate_batch(coeff,n,rank,lanes,s,p,m,mu2,res,r1,statuses,pole_mode)
+    integer, intent(in) :: n,rank,lanes
+    complex(KI_NRS), intent(in) :: coeff(coefficient_count(rank),lanes),m(n,lanes)
+    real(KI_NRS), intent(in) :: s(n,n,lanes),p(0:3,n,lanes),mu2(lanes)
+    complex(KI_NRS), intent(out) :: res(0:2,lanes),r1(lanes)
+    integer(c_int), intent(out) :: statuses(lanes)
+    integer, intent(in), optional :: pole_mode
+    integer(c_int) :: selected_poles
+    integer :: status
+    res = cmplx(0,0,kind=KI_NRS)
+    r1 = cmplx(0,0,kind=KI_NRS)
+    statuses = NINJARS_ERROR
+    selected_poles = 0_c_int
+    if (present(pole_mode)) selected_poles = int(pole_mode,c_int)
+    call ensure_context(status)
+    if (status /= NINJARS_SUCCESS) return
+    status = evaluate_dp_batch(context,int(n,c_int),int(rank,c_int),int(lanes,c_size_t), &
+                         size(coeff,kind=c_size_t),coeff,s,size(s,kind=c_size_t),p,size(p,kind=c_size_t), &
+                         m,size(m,kind=c_size_t),mu2,res,size(res,kind=c_size_t),r1,size(r1,kind=c_size_t), &
+                         statuses,selected_poles)
   end subroutine
 
   subroutine ninjars_tensor_evaluate_compensated(coeff,n,rank,s,p,m,mu2,res,r1,status,pole_mode)

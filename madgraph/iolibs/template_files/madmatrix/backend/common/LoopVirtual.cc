@@ -101,10 +101,13 @@ extern "C"
 #ifdef MADMATRIX_LOOP_NINJARS
 extern "C"
 {
-  // LoopNinjaRS.f90: NINJARS_LOOP's reduction (plain or compensated) and MP_NINJARS_LOOP
+  // LoopNinjaRS.f90: NINJARS_LOOP's reduction (plain or compensated; plain for a batch) and MP_NINJARS_LOOP
   void madmatrix_ninjars_dp( int n, int rank, const std::complex<double>* coefs, const double* s, const double* p,
                              const std::complex<double>* m2, double mur2, int compensated, int pole_mode,
                              std::complex<double>* res, int* status );
+  void madmatrix_ninjars_dp_batch( int n, int rank, int lanes, const std::complex<double>* coefs, const double* s, const double* p,
+                                   const std::complex<double>* m2, const double* mur2, int pole_mode,
+                                   std::complex<double>* res, int* statuses );
   void madmatrix_ninjars_qp( int ctmode, int n, int rank, const double* wdd, const int* mothers, const int* pairing,
                              const std::complex<double>* m2l, const double* dd, double mu_r, double osthres, int pole_mode,
                              double* res, int* stable );
@@ -1071,6 +1074,7 @@ namespace madmatrix
       };
       [[maybe_unused]] const double normalization = 1. / ( 16. * ( 3.14159265358979323846 * 3.14159265358979323846 ) );
       [[maybe_unused]] const int pole_mode = std::max( 0, m_params.loop_pole_mode ); // MAX(0, LoopPoleMode)
+      if( m_collecting && library != NINJARS ) return; // collectBatches: NinjaRS's reductions only
       switch( library )
       {
 #ifdef MADMATRIX_LOOP_NINJA
@@ -1205,20 +1209,36 @@ namespace madmatrix
           // NINJARS_LOOP (NINJARS_interface.inc): the loop in MadLoop's order for the loop-direction
           // test, the momenta of the denominators as Ninja's, the coefficients for q -> -q and
           // MadLoop's kinematic matrix; the compensated reduction in NinjaRS's retry
-          switchOrder( ctmode, n, pl, m2l );
-          double pn[16][4];
-          if( !denominators( n, pl, pn ) )
-          {
-            fpe = true;
-            return;
-          }
-          invertCoefficients( rank, coefs, m_coefs.data() );
-          double smat[16 * 16];
-          kinematicMatrix( n, pn, m2l, m_params.os_thres, smat );
+          const std::size_t where = ( ( 2 * std::max( m_batch_event, 0 ) + ctmode - 1 ) * std::size_t( P.ngroups ) + g ) * P.nsqso + s - 1;
           cplx out[3];
-          int status = 0;
-          madmatrix_ninjars_dp( n, rank, m_coefs.data(), smat, &pn[0][0], m2l, ev.mu_r * ev.mu_r, m_nrs_retry_mode ? 1 : 0,
-                                pole_mode, out, &status );
+          int status = -1;
+          if( m_batch_event >= 0 && !m_collecting && !m_nrs_retry_mode )
+          {
+            // the page's batches have it, unless its loop does not conserve momentum
+            const Batched& ready = m_batched[where];
+            status = ready.status;
+            for( int k = 0; k < 3; k++ ) out[k] = ready.res[k];
+          }
+          if( status < 0 )
+          {
+            switchOrder( ctmode, n, pl, m2l );
+            double pn[16][4];
+            if( !denominators( n, pl, pn ) )
+            {
+              fpe = true;
+              return;
+            }
+            invertCoefficients( rank, coefs, m_coefs.data() );
+            double smat[16 * 16];
+            kinematicMatrix( n, pn, m2l, m_params.os_thres, smat );
+            if( m_collecting )
+            {
+              queueBatch( n, rank, where, m2l, smat, &pn[0][0], ev.mu_r * ev.mu_r );
+              return;
+            }
+            madmatrix_ninjars_dp( n, rank, m_coefs.data(), smat, &pn[0][0], m2l, ev.mu_r * ev.mu_r, m_nrs_retry_mode ? 1 : 0,
+                                  pole_mode, out, &status );
+          }
           bool stable = status == 0; // NINJARS_SUCCESS
           for( int k = 0; k < 3; k++ ) stable = stable && std::isfinite( out[k].real() ) && std::isfinite( out[k].imag() );
           if( !stable )
@@ -1958,6 +1978,100 @@ namespace madmatrix
       }
       returnCode( out );
       return true;
+    }
+
+    void Virtual::evaluate( const Event* events, const int nevents, Answer* out, bool* done, NinjaRSRetry* retries )
+    {
+      collectBatches( events, nevents );
+      // (reset if an event throws: m_batch_event is an index of this page)
+      struct Reset
+      {
+        int& event;
+        ~Reset() { event = -1; }
+      } reset{ m_batch_event };
+      const bool batched = !m_batched.empty();
+      for( int l = 0; l < nevents; l++ )
+      {
+        if( batched ) m_batch_event = l;
+        done[l] = evaluate( events[l], out[l] );
+        if( retries ) retries[l] = ninjarsRetry();
+      }
+    }
+
+    void Virtual::collectBatches( [[maybe_unused]] const Event* events, [[maybe_unused]] const int nevents )
+    {
+      m_batched.clear();
+#ifdef MADMATRIX_LOOP_NINJARS
+      const Process& P = m_process;
+      if( std::find( m_params.libraries.begin(), m_params.libraries.end(), int( NINJARS ) ) == m_params.libraries.end() ) return;
+      struct Reset
+      {
+        Virtual& v;
+        ~Reset()
+        {
+          v.m_collecting = false;
+          v.m_batch_event = -1;
+        }
+      } reset{ *this };
+      for( auto& b: m_batches )
+        if( !b.second.where.empty() ) b.second = Batch(); // left by a page that threw
+      m_batched.assign( std::size_t( 2 * nevents ) * P.ngroups * P.nsqso, Batched() );
+      m_collecting = true;
+      std::vector<double> unused( 3 * ( P.nsqso + 1 ) );
+      bool fpe = false;
+      const bool rerun = m_params.ctmode_run != -1; // evaluate's: one CTMode, without the filters
+      for( int l = 0; l < nevents; l++ )
+      {
+        const Event& ev = events[l];
+        if( ev.row < 0 || ev.row >= P.nflavors ) continue; // evaluate refuses it
+        m_batch_event = l;
+        // the passes that evaluateCall makes with the first library, whatever the event is
+        const char* goodamp = m_filters_on && !rerun && m_params.use_loop_filter ? slot( ev.row ).goodamp.data() : nullptr;
+        for( int ctmode = 1; ctmode <= 2; ctmode++ )
+          if( !rerun || ctmode == m_params.ctmode_run ) pass( ev, 0, ctmode, unused.data(), fpe, goodamp );
+      }
+      for( auto& b: m_batches ) runBatch( b.first.first, b.first.second, b.second );
+#endif
+    }
+
+    void Virtual::queueBatch( [[maybe_unused]] const int n, [[maybe_unused]] const int rank, [[maybe_unused]] const std::size_t where,
+                              [[maybe_unused]] const cplx* m2, [[maybe_unused]] const double* s, [[maybe_unused]] const double* p,
+                              [[maybe_unused]] const double mur2 )
+    {
+#ifdef MADMATRIX_LOOP_NINJARS
+      Batch& b = m_batches[{ n, rank }];
+      b.coefs.insert( b.coefs.end(), m_coefs.begin(), m_coefs.begin() + ncoef( rank ) );
+      b.m2.insert( b.m2.end(), m2, m2 + n );
+      b.s.insert( b.s.end(), s, s + n * n );
+      b.p.insert( b.p.end(), p, p + 4 * n );
+      b.mur2.push_back( mur2 );
+      b.where.push_back( where );
+      if( b.where.size() == batchLanes ) runBatch( n, rank, b );
+#endif
+    }
+
+    void Virtual::runBatch( [[maybe_unused]] const int n, [[maybe_unused]] const int rank, [[maybe_unused]] Batch& b )
+    {
+#ifdef MADMATRIX_LOOP_NINJARS
+      const int lanes = static_cast<int>( b.where.size() );
+      if( lanes == 0 ) return;
+      cplx res[3 * batchLanes];
+      int statuses[batchLanes];
+      madmatrix_ninjars_dp_batch( n, rank, lanes, b.coefs.data(), b.s.data(), b.p.data(), b.m2.data(), b.mur2.data(),
+                                  std::max( 0, m_params.loop_pole_mode ), res, statuses );
+      for( int l = 0; l < lanes; l++ )
+      {
+        Batched& r = m_batched[b.where[l]];
+        for( int k = 0; k < 3; k++ ) r.res[k] = res[3 * l + k];
+        r.status = statuses[l];
+      }
+      b.coefs.clear();
+      b.m2.clear();
+      b.s.clear();
+      b.p.clear();
+      b.mur2.clear();
+      b.where.clear();
+#endif
     }
 
     void Virtual::call( Event& ev, const KernelRun& kernel, const RescueRun& rescue, Answer& out )

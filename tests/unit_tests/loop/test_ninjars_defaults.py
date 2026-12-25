@@ -85,7 +85,7 @@ class NinjaRSDefault(unittest.TestCase):
         self.assertFalse(install.is_available(self.lib))
 
     def test_invalid_abi_or_native_metadata_are_not_usable(self):
-        for config in ({**self.config, 'abi_version': 3}, {**self.config, 'native_libs': 'invalid'},
+        for config in ({**self.config, 'abi_version': 4}, {**self.config, 'native_libs': 'invalid'},
                 {**self.config, 'link_before': []}):
             (self.lib / 'ninjars-config.json').write_text(json.dumps(config))
             with self.subTest(config=config): self.assertFalse(install.is_available(self.lib))

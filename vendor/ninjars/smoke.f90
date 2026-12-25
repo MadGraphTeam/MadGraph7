@@ -14,6 +14,9 @@ program smoke
   real(KI_QNRS), volatile :: rounding_x,rounding_y,rounding_sum
   type(ieee_round_type) :: original_rounding
   character(len=512) :: message
+  complex(KI_NRS) :: cb(1,3),mb(1,3),rb(0:2,3),r1b(3)
+  real(KI_NRS) :: pb(0:3,1,3),sb(1,1,3)
+  integer :: lane_status(3)
   ! Rust staticlib compiler_builtins must not replace the Fortran runtime:
   ! those helpers ignore the caller's directed IEEE rounding mode.
   call ieee_get_rounding_mode(original_rounding)
@@ -41,6 +44,16 @@ program smoke
   call ninjars_tensor_evaluate(c,1,0,s,p,m,4.0_KI_NRS,r,r1,status)
   if (status /= NINJARS_SUCCESS) stop 11
   if (abs(r(0)-4)>1e-12_KI_NRS .or. abs(r(1)-4)>1e-12_KI_NRS .or. abs(r(2))>1e-12_KI_NRS) stop 12
+  ! A batch: three tadpoles of masses 4, 9 and 4, the second with an invalid
+  ! width. Only its lane fails.
+  cb = cmplx(1,0,kind=KI_NRS)
+  mb = cmplx(4,0,kind=KI_NRS)
+  mb(1,2) = cmplx(9,1,kind=KI_NRS)
+  pb = 0
+  sb = 0
+  call ninjars_tensor_evaluate_batch(cb,1,0,3,sb,pb,mb,[4.0_KI_NRS,4.0_KI_NRS,4.0_KI_NRS],rb,r1b,lane_status)
+  if (any(lane_status /= [NINJARS_SUCCESS,NINJARS_ERROR,NINJARS_SUCCESS])) stop 20
+  if (any(rb(:,1)/=r) .or. any(rb(:,3)/=r) .or. any(rb(:,2)/=0)) stop 21
   delta = 2.0_KI_QNRS**(-100)
   qc = cmplx(1.0_KI_QNRS+delta,0.0_KI_QNRS,kind=KI_QNRS)
   qm = cmplx(4,0,kind=KI_QNRS)
@@ -83,5 +96,5 @@ program smoke
   if (status /= NINJARS_SUCCESS .or. any(abs(qr)>1e-32_KI_QNRS)) stop 19
   call ninjars_finalize(status)
   if (status /= NINJARS_SUCCESS) stop 7
-  print *, 'NinjaRS ABI4 DP, binary128-input rescue and separated UV/IR poles passed'
+  print *, 'NinjaRS ABI5 DP and batches, binary128-input rescue and separated UV/IR poles passed'
 end program

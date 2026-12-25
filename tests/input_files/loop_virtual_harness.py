@@ -42,6 +42,8 @@ VIRTUAL_MAIN = r"""
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
 #include <fstream>
@@ -159,6 +161,8 @@ int main( int argc, char** argv )
   // a file for a line per point: both codes' return codes, largest accuracies and NinjaRS retries
   // ("-" for none)
   FILE* dump = nullptr;
+  // Virtual::evaluate for each event of a page alone, not for the page (NinjaRS in batches)
+  const bool one_by_one = std::getenv( "ML_HARNESS_ONE_BY_ONE" ) != nullptr;
   if( argc > 10 && std::string( argv[10] ) != "-" )
   {
     dump = std::fopen( argv[10], "w" );
@@ -308,6 +312,17 @@ int main( int argc, char** argv )
   // NaN and infinities among the answers (Born, finite part, poles) of every point, MadLoop's and the
   // C++'s: the comparisons take maxima, which a NaN would pass
   long nonfinite_ml = 0, nonfinite_cpp = 0;
+  // FNV-1a of the bits of the C++'s answers, accuracies and return codes: two runs with the same
+  // print have the same answers to the bit
+  struct
+  {
+    std::uint64_t value = 14695981039346656037ull;
+    void add( const std::vector<double>& x )
+    {
+      const unsigned char* bytes = reinterpret_cast<const unsigned char*>( x.data() );
+      for( std::size_t n = 0; n < x.size() * sizeof( double ); n++ ) value = ( value ^ bytes[n] ) * 1099511628211ull;
+    }
+  } fingerprint;
   int worst_point = -1;
   // the worst number's point in full, and the worst difference in units of the larger of the two
   // codes' accuracy estimates of its point (reported only: criterion (b) takes MadLoop's)
@@ -426,11 +441,19 @@ int main( int argc, char** argv )
       page.run( momenta.data(), rows, ccoup.data(), fparam.data(), mult.data() );
       tc = clock::now();
       std::vector<madmatrix_loop_rescue_event> flagged;
+      for( int l = 0; l < lanes; l++ ) page.lane( l, lcs[l].data(), cts[l].data(), pws[l].data() );
+      bool evaluated[NL];
+      if( one_by_one )
+        for( int l = 0; l < lanes; l++ )
+        {
+          evaluated[l] = virt.evaluate( events[l], answers[l] );
+          retries[l] = virt.ninjarsRetry();
+        }
+      else
+        virt.evaluate( events.data(), lanes, answers.data(), evaluated, retries.data() );
       for( int l = 0; l < lanes; l++ )
       {
-        page.lane( l, lcs[l].data(), cts[l].data(), pws[l].data() );
-        done[l] = virt.evaluate( events[l], answers[l] );
-        retries[l] = virt.ninjarsRetry();
+        done[l] = evaluated[l];
         if( !done[l] && rescue_handle )
         {
           flagged.push_back( rescueEvent( events[l], answers[l] ) );
@@ -495,6 +518,9 @@ int main( int argc, char** argv )
       }
       codes_ml[pt.ret]++;
       codes_cpp[a.ret_code]++;
+      fingerprint.add( a.ans );
+      fingerprint.add( a.prec );
+      fingerprint.add( { double( a.ret_code ) } );
       const double acc_ml = largest( pt.prec ), acc_cpp = largest( a.prec.data() );
       if( dump )
       {
@@ -831,6 +857,7 @@ int main( int argc, char** argv )
                  moved_cpp );
     if( worst > 1e-15 ) return 1;
   }
+  std::printf( "answers of the C++: fingerprint %%016llx\n", static_cast<unsigned long long>( fingerprint.value ) );
   std::printf( "return codes, MadLoop:" );
   for( const auto& c: codes_ml ) std::printf( " %%d x%%d", c.first, c.second );
   std::printf( "; C++:" );
@@ -946,6 +973,9 @@ if __name__ == '__main__':
     parser.add_argument('--dump', default='-',
                         help='a file for a line per point: both codes\' return codes, largest accuracies and NinjaRS '
                              'retries')
+    parser.add_argument('--one-by-one', action='store_true',
+                        help='the C++ evaluates the events of a page one by one, not together (NinjaRS in batches): the '
+                             'fingerprint of the answers must be the same')
     parser.add_argument('--no-rescue', action='store_true',
                         help='without the rescue library: the points that need it fail the check')
     parser.add_argument('--extra-cxxflags', default='')
@@ -954,6 +984,8 @@ if __name__ == '__main__':
     parser.add_argument('--reuse-build', action='store_true',
                         help='run the executable (and rescue library) that an earlier build of this backend left')
     options = parser.parse_args()
+    if options.one_by_one:
+        os.environ['ML_HARNESS_ONE_BY_ONE'] = '1' # read by the driver
     sys.path.insert(0, options.mg_root)
     if not options.skip_generate:
         harness.generate(options.directory, options.output, options.pname, options.mg_root,
