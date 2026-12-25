@@ -220,6 +220,11 @@ class TestFlavorLegSymmetry(FlavorLegSymmetryCase):
                          amp.get('has_mirror_process')) for amp in amplitudes))
                 self.assertEqual(content[0], content[1])
 
+    def test_beams_with_common_flavors_and_decay(self):
+        """Without grouping, u d > z u d (one beam order) and u s > z u s (both)
+        were put in one matrix element when the z decays"""
+        self.assertSameProcesses('generate us q2 > z us q2, z > e+ e-', 6)
+
     def test_beam_key(self):
         """the mirror keeps the flavors and polarizations of each beam"""
         def keys(line):

@@ -102,7 +102,8 @@ ANNOUNCEMENT:
        wrong (20 to 40% of the events of this process).
    OM: without flavour grouping (apply_flavor_grouping False): long names of decay chains
        (4 tops) gave the same directory to several matrix elements, of which only one was
-       kept.
+       kept; decay chains with beams that have some flavours in common only (define us = u s;
+       us q3 > z us q3, z > e+ e-) lost or added a beam order.
    OM: python library of standalone_fortran (all_matrix.f, since 0.2.0): with the flavours in
        another order than the tabulated one, momenta were exchanged between legs that are not
        identical, or not exchanged when needed (z > q q~ q q~, z z with two decays), and the

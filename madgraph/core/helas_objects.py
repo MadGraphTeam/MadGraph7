@@ -5598,7 +5598,8 @@ class HelasMatrixElement(base_objects.PhysicsObject):
             
         return diagram_generation.Amplitude({\
             'process': self.get('processes')[0],
-            'diagrams': diagrams})
+            'diagrams': diagrams,
+            'has_mirror_process': self.get('has_mirror_process')})
 
     # Helper methods
 
