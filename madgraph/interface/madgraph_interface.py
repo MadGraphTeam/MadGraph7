@@ -4950,6 +4950,7 @@ This implies that with decay chains:
                     elif warning_duplicate:
                         raise self.InvalidCmd( "Duplicate process %s found. Please check your processes." % \
                                                     amp.nice_string_processes())
+                diagram_generation.MultiProcess.set_flavor_parts(self._curr_amps)
             except Exception:
                 self._curr_proc_defs.pop(-1)
                 raise

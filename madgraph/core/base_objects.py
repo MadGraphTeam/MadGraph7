@@ -4502,9 +4502,18 @@ class Process(PhysicsObject):
 
         return super(Process, self).set(name, value) # call the mother routine
 
-    # Number of this process among those of one definition with the same name
-    # (see shell_string) and other flavors of the merged particles
+    # Number of this process among those with the same name (see shell_string)
+    # and other flavors of the merged particles, set by
+    # MultiProcess.set_flavor_parts
     flavor_part = 1
+
+    def get_flavor_suffix(self):
+        """What tells the directory of this process (with its decays) from the
+        one of a process with the same particles and other flavors"""
+
+        suffix = '_f%d' % self.flavor_part if self.flavor_part > 1 else ''
+        return suffix + ''.join(decay.get_flavor_suffix() for decay in
+                                self.get('decay_chains'))
 
     # Restrictions on the propagators, compared with the ids of the diagrams
     propagator_restrictions = ('forbidden_particles', 'forbidden_s_channels',

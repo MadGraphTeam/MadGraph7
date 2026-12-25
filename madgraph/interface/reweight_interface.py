@@ -192,6 +192,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         # folded nothing.
         self.cross_resolve = {}
         self.cross_resolve_second = {}
+        self.served_flavors = {} # cache of serves_flavors
         self.scale2_is_rooted = set() # loop libraries expecting mu^4 (see load_module)
         self.fxfx_clustered_final_states = set()
         self.fxfx_clustered_decay_processes = set()
@@ -2203,29 +2204,21 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         # procindex / flav_idx stay None for every ordinary lookup.
         if (not self.second_model and not self.second_process and not self.dedicated_path) or hypp_id==0:
             found = self.find_matrix_element(tag, tag_orig, self.id_to_path,
-                                             self.cross_resolve)
+                                             self.cross_resolve, hypp_id)
             if not found:
                 logger.critical('The following initial/final state %s matches no matrix element generated for the reweighting.', tag)
                 raise Exception('no matrix element for %s' % (tag,))
         else:
             found = self.find_matrix_element(tag, tag_orig,
                                              self.id_to_path_second,
-                                             self.cross_resolve_second)
+                                             self.cross_resolve_second, hypp_id)
             if not found:
                 return self.missing_matrix_element(tag_orig)
         orig_order, Pdir, hel_dict, procindex, flav_idx = found
 
 
         base = os.path.basename(os.path.dirname(Pdir))
-        # rw_me and rw_mevirt have one module per parameter set (2: original,
-        # 3: new); the second-library directories (rw_me_<N>, rw_mevirt_<N>)
-        # only have module 2, which carries the new parameters.
-        if base in ['rw_me', 'rw_mevirt']:
-            moduletag = (base, 2+hypp_id)
-        else:
-            moduletag = (base, 2)
-        
-        module = self.f2pylib[moduletag]
+        module = self.get_library(Pdir, hypp_id)
         if self.keep_ordering:
             all_p = [event.get_momenta(orig_order, merged_map=self.revert_merged)]
         else:
@@ -2340,15 +2333,9 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                                     'for %s in %s' % (pdg, base))
                     #misc.sprint(new_value)
                     # NaN: no matrix element of the module serves these PDG
-                    # codes (its ERROR line goes to the silenced stdout). With
-                    # flavor grouping `found` only says that the merged codes
-                    # exist: g b > z b has those of g q > z q / b.
-                    is_nan = isinstance(new_value, float) and \
-                                                          math.isnan(new_value)
-                    if is_nan and flav_idx is None and not use_original and \
-                            not self.serves_flavors(module, tag_orig):
-                        return self.missing_matrix_element(tag_orig)
-                    if new_value == 0 or is_nan:
+                    # codes (its ERROR line goes to the silenced stdout)
+                    if new_value == 0 or (isinstance(new_value, float)
+                                          and math.isnan(new_value)):
                         raise Exception("Invalid matrix element")
             # for loop we have also the stability status code
             if isinstance(new_value, tuple):
@@ -2384,16 +2371,69 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         logger.critical(message)
         raise Exception(message)
 
+    def get_library(self, Pdir, hypp_id):
+        """The f2py library of the SubProcesses directory Pdir"""
+
+        base = os.path.basename(os.path.dirname(Pdir))
+        # rw_me and rw_mevirt have one module per parameter set (2: original,
+        # 3: new); the second-library directories (rw_me_<N>, rw_mevirt_<N>)
+        # only have module 2, which carries the new parameters.
+        if base in ['rw_me', 'rw_mevirt']:
+            return self.f2pylib[(base, 2+hypp_id)]
+        return self.f2pylib[(base, 2)]
+
     def serves_flavors(self, module, phys_tag):
         """Whether a matrix element of the f2py library has the physical
-        initial/final state phys_tag in its flavor table. True when the library
-        can not tell (no GET_PDG_FOR_FLAVOR in it)."""
+        initial/final state phys_tag in its flavor table (without its folded
+        crossings). With flavor grouping an entry of id_to_path only says that
+        the merged codes exist: g b > z b has those of g q > z q / b. True when
+        the library can not tell (no GET_PDG_FOR_FLAVOR in it)."""
 
+        key = (module, phys_tag)
+        if key not in self.served_flavors:
+            self.served_flavors[key] = self._serves_flavors(module, phys_tag)
+        return self.served_flavors[key]
+
+    @staticmethod
+    def get_flavor_prefixes(module):
+        """The prefixes of the matrix elements of a f2py library, the ones that
+        get_prefix does not list (same_pdg_info of the exporter) included"""
+
+        return [name[len('py_'):-len('get_flavor_layout')] for name in
+                dir(module) if name.startswith('py_') and
+                name.endswith('get_flavor_layout')]
+
+    @staticmethod
+    def get_flavor_rows(module, prefix):
+        """The physical pdg codes of the flavors of a matrix element"""
+
+        nflav = int(getattr(module, 'py_%sget_flavor_layout' % prefix)()[0])
+        get_pdg = getattr(module, 'py_%sget_pdg_for_flavor' % prefix)
+        return [[int(pdg) for pdg in get_pdg(flav)]
+                for flav in range(1, nflav + 1)]
+
+    def have_different_flavors(self, module, *prefixes):
+        """Whether two matrix elements of a library have no flavor in common
+        (the beams are ordered). With flavor grouping there can be several for
+        the same merged codes, and the library finds the one of an event."""
+
+        if not set(prefixes).issubset(self.get_flavor_prefixes(module)):
+            return False
+        ninitial = 1 if self.is_decay else 2
+        first, second = [[(row[:ninitial], sorted(row[ninitial:])) for row in
+                          self.get_flavor_rows(module, prefix)]
+                         for prefix in prefixes]
+        return not any(row in second for row in first)
+
+    def _serves_flavors(self, module, phys_tag):
+        """serves_flavors, without its cache"""
+
+        if not hasattr(module, 'get_prefix') or \
+                not hasattr(module, 'get_pdg_order'):
+            return True
         merged = self.revert_merged_groups()
         ninitial = 1 if self.is_decay else 2
-        prefixes = [name[len('py_'):-len('get_flavor_layout')]
-                    for name in dir(module) if name.startswith('py_') and
-                    name.endswith('get_flavor_layout')]
+        prefixes = self.get_flavor_prefixes(module)
         listed = [bytes(name).decode(errors='ignore').strip().lower()
                   for name in module.get_prefix()]
         if not set(listed).issubset(prefixes):
@@ -2403,10 +2443,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         for prefix, pdgs in zip(listed, module.get_pdg_order()[0]):
             entries.setdefault(prefix, []).append([int(p) for p in pdgs if p])
         for prefix in prefixes:
-            nflav = int(getattr(module, 'py_%sget_flavor_layout' % prefix)()[0])
-            get_pdg = getattr(module, 'py_%sget_pdg_for_flavor' % prefix)
-            for flav in range(1, nflav + 1):
-                row = [int(pdg) for pdg in get_pdg(flav)]
+            for row in self.get_flavor_rows(module, prefix):
                 for codes in entries.get(prefix, []) or [row]:
                     pdgs = [r if abs(c) in merged else c
                             for r, c in zip(row, codes)]
@@ -2414,7 +2451,8 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                         return True
         return False
 
-    def find_matrix_element(self, tag, phys_tag, id_to_path, cross_resolve):
+    def find_matrix_element(self, tag, phys_tag, id_to_path, cross_resolve,
+                            hypp_id=None):
         """(orig_order, Pdir, hel_dict, procindex, flav_idx) of the matrix
         element that evaluates an event of (merged) tag `tag` and physical tag
         `phys_tag`, among `id_to_path` and the crossings folded into it
@@ -2430,12 +2468,20 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         averages -- instead of through the crossing the generation folded. The
         legacy lookup also searches `id_to_path` only: the second hypothesis'
         must not fall back on the original matrix elements, whose library is
-        not even loaded with the second card (load_module stops at MENUM=2)."""
-        if tag in id_to_path:
+        not even loaded with the second card (load_module stops at MENUM=2).
+
+        A matrix element with the (merged) codes of the event may not have its
+        flavors (see serves_flavors, for the libraries of hypp_id; None: not
+        checked). A folded crossing can have them; if none does, the event is
+        not in this hypothesis."""
+        if tag in id_to_path and (hypp_id is None or self.serves_flavors(
+                self.get_library(id_to_path[tag][1], hypp_id), phys_tag)):
             return tuple(id_to_path[tag]) + (None, None)
         folded = self.resolve_folded_crossing(tag, phys_tag, cross_resolve)
         if folded:
             return folded
+        if tag in id_to_path or (cross_resolve and tag in cross_resolve):
+            return None
         cross_tag = self.get_crossing_tag(tag, id_to_path)
         if cross_tag:
             return tuple(id_to_path[cross_tag]) + (None, None)
@@ -3738,7 +3784,9 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                             misc.sprint(data[tag][:-1])
                             misc.sprint(order, pdir,)
                             raise Exception                                
-                    else: 
+                    elif not self.have_different_flavors(mymod,
+                            all_prefix[all_pdgs.index(oldpdg)], prefix) or \
+                            all_pids[all_pdgs.index(oldpdg)] != pid:
                         misc.sprint(all_prefix[all_pdgs.index(pdg)])
                         misc.sprint(all_prefix[all_pdgs.index(oldpdg)])
                         misc.sprint(tag, onedir)

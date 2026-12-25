@@ -348,11 +348,16 @@ class TestFlavorRestrictionChecks(FlavorRestrictionCase):
         import MadSpin.decay as madspin
         def check(line):
             self.generate([line])
-            madspin.decay_all_events.check_production_tags(
+            madspin.AllMatrixElement.check_flavors(
                 helas_objects.HelasMultiProcess(
                     self.get_cmd(True)._curr_amps).get('matrix_elements'))
         check('generate g q > z q / b')
         check('generate p p > z j')
+        check('generate g g > t t~, t > b w+, t~ > b~ w-')
+        check('generate u d~ > w+ g, w+ > e+ ve, w+ > mu+ vm')
+        # the production is one matrix element, not the decay
+        self.assertRaisesRegex(madspin.MadSpinError, 'spinmode madspin', check,
+                               'generate e+ e- > z h, z > q qx g $$ b')
         self.assertRaisesRegex(madspin.MadSpinError, 'spinmode madspin', check,
                                'generate g q > z q g $$ b')
 
@@ -373,7 +378,9 @@ class FakeLibrary(object):
         return [21, flavor, 23, flavor]
 
     def smatrixhel(self, pdgs, *args):
-        return float('nan') if 5 in pdgs else 2.
+        if 5 in pdgs:
+            raise AssertionError('evaluated for a flavor it does not have')
+        return 2.
 
 
 class TestFlavorRestrictionReweight(unittest.TestCase):
@@ -391,6 +398,7 @@ class TestFlavorRestrictionReweight(unittest.TestCase):
         self.obj.is_decay = False
         self.obj.revert_merged = dict((pdg, 81) for pdg in (1, 2, 3, 4, 5))
         self.obj.options = {'allow_missing_finalstate': False}
+        self.obj.served_flavors = {}
         self.addCleanup(logging.disable, logging.root.manager.disable)
         logging.disable(logging.CRITICAL)
 
@@ -406,6 +414,44 @@ class TestFlavorRestrictionReweight(unittest.TestCase):
                                self.obj.missing_matrix_element, self.tag)
         self.obj.options['allow_missing_finalstate'] = True
         self.assertEqual(self.obj.missing_matrix_element(self.tag), 0)
+
+    def test_have_different_flavors(self):
+        """Two matrix elements with the same merged codes are an ambiguity
+        only if they have a flavor in common"""
+        library = FakeLibrary()
+        library.py_m1_get_flavor_layout = lambda: (1, 4, 1)
+        library.py_m1_get_pdg_for_flavor = lambda flavor: [21, 5, 5, 23]
+        self.assertTrue(
+            self.obj.have_different_flavors(library, 'm0_', 'm1_'))
+        library.py_m1_get_pdg_for_flavor = lambda flavor: [21, 4, 4, 23]
+        self.assertFalse(
+            self.obj.have_different_flavors(library, 'm0_', 'm1_'))
+        # a library that can not tell
+        self.assertFalse(
+            self.obj.have_different_flavors(library, 'm0_', 'm2_'))
+
+    def test_find_matrix_element(self):
+        """The flavors decide between the matrix element with the merged codes
+        of the event, a crossing folded in another one, and nothing"""
+        merged = ((21, 81), (23, 81))
+        direct = ([[21, 81], [23, 81]], '/tmp/rw_me_1/SubProcesses', {})
+        folded = ([[21, 5], [23, 5]], '/tmp/rw_me_1/SubProcesses', {}, 1, 6)
+        self.obj.f2pylib = {('rw_me_1', 2): FakeLibrary()}
+        find = lambda phys, cross: self.obj.find_matrix_element(
+            merged, phys, {merged: direct}, cross, 1)
+        light = ((2, 21), (2, 23))
+        self.assertEqual(find(light, {}), direct + (None, None))
+        self.assertIsNone(find(self.tag, {}))
+        cross = {merged: [folded + ([21, 5, 23, 5],)]}
+        self.assertEqual(find(light, cross), direct + (None, None))
+        self.assertEqual(find(self.tag, cross), folded)
+        # u u~ > g z: the crossings are known, not for b. The entry with the
+        # same particles up to the side (get_crossing_tag) is not used
+        annihilation = ((-81, 81), (21, 23))
+        self.assertIsNone(self.obj.find_matrix_element(
+            annihilation, ((-5, 5), (21, 23)),
+            {((21, 23), (-81, 81)): direct},
+            {annihilation: [folded + ([2, -2, 23, 21],)]}, 1))
 
     def calculate(self, pdg):
         """The new weight of g q > z q"""
@@ -468,16 +514,42 @@ class TestFlavorRestrictionOutput(FlavorRestrictionCase):
         self.assertEqual(len(names), len(set(names)))
         self.assertTrue(names[0].endswith('_QQx_wpQQx_no_u'), names[0])
 
-    def test_directories_matchbox_cpp(self):
-        """matchbox_cpp has names of its own"""
-        self.generate(['generate q qx > w+ q qx / u'])
-        nb = len(helas_objects.HelasMultiProcess(
-            self.get_cmd(True)._curr_amps).get('matrix_elements'))
-        path = pjoin(self.tmpdir, 'out')
-        self.get_cmd(True).exec_cmd('output matchbox_cpp %s -f -nojpeg' % path,
-            precmd=False, printcmd=False, errorhandling=False)
-        self.assertEqual(len([d for d in os.listdir(pjoin(path, 'SubProcesses'))
-                              if d.startswith('P')]), nb)
+    def test_directory_names_definitions(self):
+        """The same for two definitions with one process number, for the
+        decays, and for the names of matchbox_cpp"""
+        define = ['define q1 = u c s', 'define q2 = d b', 'define q3 = u c',
+                  'define q3x = u~ c~', 'define q4 = d s b',
+                  'define q4x = d~ s~ b~']
+        for i, lines in enumerate([
+                ['generate q qx > w+ q qx / u'],
+                ['generate g q1 > z q1 g @1',
+                 'add process g q2 > z q2 g $$ d b @1'],
+                ['generate g q1 > z q1 g, z > e+ e- @1',
+                 'add process g q2 > z q2 g $$ d b, z > e+ e- @1'],
+                ['generate e+ e- > z h, z > q3 q3x g, z > q4 q4x g $$ d']]):
+            self.generate(define + lines)
+            names = [me.get('processes')[0].shell_string() for me in
+                     helas_objects.HelasMultiProcess(self.get_cmd(
+                         True)._curr_amps).get('matrix_elements')]
+            self.assertGreater(len(names), 1)
+            self.assertEqual(len(names), len(frozenset(names)), lines)
+            if 'e+ e- > z h' in lines[0]:
+                continue # not handled by matchbox
+            path = pjoin(self.tmpdir, 'out%d' % i)
+            self.get_cmd(True).exec_cmd(
+                'output matchbox_cpp %s -f -nojpeg' % path,
+                precmd=False, printcmd=False, errorhandling=False)
+            self.assertEqual(len(names), len(
+                [d for d in os.listdir(pjoin(path, 'SubProcesses'))
+                 if d.startswith('P')]), lines)
+
+    def test_directory_names_unchanged(self):
+        """No number without a restriction that depends on the flavor"""
+        amplitudes = self.generate([
+            'define q1 = u c', 'define q2 = d s', 'generate g q1 > z q1 @1',
+            'add process g q2 > z q2 @1'])
+        self.assertEqual([amp.get('process').shell_string() for amp in
+                          amplitudes], ['1_gQ_zQ'] * 2)
 
     def test_crossing_records(self):
         """get_prefix names one matrix element for each set of merged
@@ -492,6 +564,39 @@ class TestFlavorRestrictionOutput(FlavorRestrictionCase):
         with open(pjoin(path, 'SubProcesses', 'crossed_flavors.dat')) as fsock:
             records = [line.split()[1] for line in fsock if line[0] == 'M']
         self.assertEqual(sorted(records), ['0', '1'])
+
+    def test_f2py_dispatch_leg_order(self):
+        """Without mirrored beams (the reweighting), _quark _quark~ and
+        _quark~ _quark have different matrix elements for the request / b: the
+        dispatcher tries all of them for both orders of the legs"""
+        cmd = self.get_cmd(True)
+        self.addCleanup(cmd.options.__setitem__, 'group_subprocesses',
+                        cmd.options['group_subprocesses'])
+        cmd.options['group_subprocesses'] = False
+        self.generate(['generate q qx > z q qx / b',
+                       'add process qx q > z q qx / b'])
+        path = pjoin(self.tmpdir, 'out')
+        cmd.exec_cmd(
+            'output standalone_fortran %s --prefix=int -f -nojpeg' % path,
+            precmd=False, printcmd=False, errorhandling=False)
+        with open(pjoin(path, 'SubProcesses', 'all_matrix.f')) as fsock:
+            text = re.sub(r'\n     \$ *', '', fsock.read())
+        self.assertIn('SUBROUTINE FLAVOR_OTHER_ORDER(', text)
+        for routine in ('SMATRIXHEL', 'GET_DENSITY', 'GET_ALL_INTER'):
+            called = {} # {order of the legs: matrix elements}
+            for line in text.split('\n'):
+                codes = re.findall(r'(-?\d+)\.EQ\.LPDGS\(\d+\)', line)
+                if codes:
+                    order = tuple(codes)
+                match = re.search(r'CALL (M\d+_)%s\(' % routine, line)
+                if match and '_IDX' not in line.split('(')[0]:
+                    called.setdefault(order, []).append(match.group(1))
+            called = dict((order, sorted(set(mes)))
+                          for order, mes in called.items())
+            self.assertGreater(len(called), 1)
+            self.assertGreater(len(list(called.values())[0]), 1)
+            for mes in called.values():
+                self.assertEqual(mes, list(called.values())[0])
 
     def test_f2py_dispatch(self):
         """The dispatcher of the python library tries all the matrix elements

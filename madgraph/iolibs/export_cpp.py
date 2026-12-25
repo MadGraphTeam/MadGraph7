@@ -1218,8 +1218,7 @@ class OneProcessExporterCPP(object):
         if proc_number != 0:
             process_string = "%d_%s" % (proc_number, process_string)
         # same particles as another process, see Process.shell_string
-        if self.processes[0].flavor_part > 1:
-            process_string += '_f%d' % self.processes[0].flavor_part
+        process_string += self.processes[0].get_flavor_suffix()
 
         #process_string = "Sigma_%s_%s" % (self.model_name,
                                           #process_string)

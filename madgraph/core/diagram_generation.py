@@ -3510,16 +3510,35 @@ class MultiProcess(base_objects.PhysicsObject):
                for amp in res):
             res.sort(key=lambda amp: amp.get('process').generation_rank)
 
-        # The outputs name the directories after the process, which only tells
-        # the flavor of a leg that has a single one: _quark _quark > z _quark
-        # _quark can be several parts
-        names = collections.Counter()
-        for amplitude in res:
-            process = amplitude.get('process')
-            name = process.shell_string()
-            names[name] += 1
-            process.flavor_part = names[name]
+        cls.set_flavor_parts(res)
         return res
+
+    @classmethod
+    def set_flavor_parts(cls, amplitudes):
+        """Number the processes with the same name (Process.flavor_part). The
+        outputs name the directories after the process, which only tells the
+        flavor of a leg that has a single one: _quark _quark > z _quark _quark
+        can be several amplitudes, of one definition (see
+        split_amplitudes_by_flavor) or of several. The names are left alone if
+        no restriction depends on the flavor: these amplitudes are combined in
+        one matrix element."""
+
+        same_name = collections.OrderedDict()
+        for amplitude in amplitudes:
+            cores = [amplitude]
+            if isinstance(amplitude, DecayChainAmplitude):
+                cores = amplitude.get('amplitudes')
+                cls.set_flavor_parts(amplitude.get('decay_chains'))
+            for core in cores:
+                process = core.get('process')
+                part, process.flavor_part = process.flavor_part, 1
+                same_name.setdefault(process.shell_string(), []).append(
+                                                               (process, part))
+        for processes in same_name.values():
+            if any(part > 1 or process.get_split_merged_particles()
+                   for process, part in processes):
+                for i, (process, _) in enumerate(processes):
+                    process.flavor_part = i + 1
 
     @staticmethod
     def get_leg_flavors(pid, multileg, model):

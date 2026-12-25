@@ -8062,6 +8062,7 @@ class ProcessExporterFortranSA(ProcessExporterFortran):
         text = []
         smtext = []
         smatrixhel_prefixes = set()
+        other_order = False
         # The matrix elements a crossed subprocess is folded into (see
         # crossed_smatrixhel_routine): their PDG chains get an `else` branch
         # trying the folded crossings before giving up on the PDG codes.
@@ -8087,11 +8088,17 @@ class ProcessExporterFortranSA(ProcessExporterFortran):
             # several matrix elements can serve the same codes, for different
             # flavors (see same_pdg_info): the next one is tried (i_me > 0) if
             # the flavor asked for is not in the table of the previous one
-            slots = [(ii, i_me, info_me) for ii, key in
-                     enumerate(zip(current_id, current_pid))
-                     for i_me, info_me in enumerate([self.prefix_info[key]] + (
-                      self.same_pdg_info.get(key, []) if use_repair else []))]
-            for ii, i_me, info_me in slots:
+            # me_pdgs: the codes of the matrix element if in another order
+            slots = []
+            for ii, key in enumerate(zip(current_id, current_pid)):
+                infos = [(self.prefix_info[key], None)]
+                if use_repair:
+                    infos += [(info_me, None) for info_me in
+                              self.same_pdg_info.get(key, [])]
+                    infos += self._other_order_info(key)
+                slots += [(ii, i_me, info_me, me_pdgs) for i_me,
+                          (info_me, me_pdgs) in enumerate(infos)]
+            for ii, i_me, info_me, me_pdgs in slots:
                 pdgs, pid = current_id[ii], current_pid[ii]
                 condition = '.and.'.join(['%i.eq.lpdgs(%i)' %(pdg, i+1) for i, pdg in enumerate(pdgs)])
                 if i_me:
@@ -8110,6 +8117,15 @@ class ProcessExporterFortranSA(ProcessExporterFortran):
                               ' lpdgs, p, pfix, legof)' % (
                                   prefix, prefix, n_ext, info_me[4],
                                   info_me[5]))
+                    miss = '%sget_flavor_index(flavor).eq.0' % prefix
+                    if me_pdgs:
+                        other_order = True
+                        repair = (' call flavor_other_order(%sget_flavor_index,'
+                                  ' %sget_flavor, %i, %i, %i, (/%s/), flavor,'
+                                  ' lpdgs, p, pfix, legof, found)' % (
+                                      prefix, prefix, n_ext, info_me[4],
+                                      info_me[5], ','.join(map(str, me_pdgs))))
+                        miss = '.not.found'
                     text.append(repair)
                     # GET_ALL_INTER fixes the helicity of every other leg from
                     # NHEL, by leg position: the helicities move with their
@@ -8124,8 +8140,7 @@ class ProcessExporterFortranSA(ProcessExporterFortran):
                     text.append(self._f2py_pos_follow_legs)
                     # an ordering the table still does not hold is a miss:
                     # the crossed fallback, then NaN (FOUND, below)
-                    text.append(' if (%sget_flavor_index(flavor).eq.0) then'
-                                % prefix)
+                    text.append(' if (%s) then' % miss)
                     text.append(' found = .false.')
                     text.append(' else')
                     # a request for one helicity code names the helicity of
@@ -8136,16 +8151,24 @@ class ProcessExporterFortranSA(ProcessExporterFortran):
                     # as for the density: an ordering the repair could not
                     # resolve is a miss (crossed fallback, then NaN), not a
                     # SMATRIXHEL call with the 0 flavor index
-                    smtext.append(' if (%sget_flavor_index(flavor).eq.0) then'
-                                  % prefix)
+                    smtext.append(' if (%s) then' % miss)
                     smtext.append(' found = .false.')
                     smtext.append(' else')
                     smtext.append(' nhelfix = nhel')
                     smtext.append(' if (nhel.ge.1) then')
                     smtext.append(' call %sget_nhel_idx(%sget_flavor_index('
                                   'flavor), frden, frtab)' % (prefix, prefix))
-                    smtext.append(' call flavor_order_hel(nhel, %i, %i, frtab,'
-                                  ' legof, nhelfix)' % (n_ext, info_me[2]))
+                    if me_pdgs:
+                        # the code is one of the table in the caller's order
+                        smtext.append(' call %sget_nhel_idx(1, frden, frtab2)'
+                                      % self.prefix_info[(pdgs, pid)][0])
+                        smtext.append(' call flavor_other_hel(nhel, %i, %i, '
+                                      'frtab2, frtab, legof, nhelfix)' %
+                                      (n_ext, info_me[2]))
+                    else:
+                        smtext.append(' call flavor_order_hel(nhel, %i, %i, '
+                                      'frtab, legof, nhelfix)' %
+                                      (n_ext, info_me[2]))
                     smtext.append(' endif')
                 # a split-order GET_ALL_INTER fills INTER(NSQAMPSO,*): the
                 # f2py buffer holds one split-order sum, see
@@ -8212,6 +8235,13 @@ class ProcessExporterFortranSA(ProcessExporterFortran):
             flavor_repair_function = open(pjoin(MG5DIR, 'madgraph', 'iolibs',
                     'template_files', 'f2py_flavor_order_repair.inc')).read()
             flavor_repair_function %= {'maxpart': max_nexternal}
+            if other_order:
+                smatrixhel_decl += '\n  integer frtab2(%i)' % (
+                                                    max_nexternal * max_ncomb)
+                flavor_repair_function += '\n\n' + open(pjoin(MG5DIR,
+                    'madgraph', 'iolibs', 'template_files',
+                    'f2py_flavor_other_order.inc')).read() % {
+                                                    'maxpart': max_nexternal}
         else:
             flavor_repair_function = ''
             smatrixhel_decl = ''
@@ -8544,6 +8574,30 @@ CF2PY integer, intent(out) :: NCALL
         return list(self.prefix_info.items()) + [
             (key, info) for key, infos in self.same_pdg_info.items()
             for info in infos]
+
+    def _other_order_info(self, key):
+        """[(info, codes)] of the matrix elements with the (merged) codes of key
+        in another order inside the initial and the final state, and which are
+        not listed for key. With flavor grouping they can have flavors that the
+        ones listed do not have: u u~ > z d d~ and b~ b > z d d~ have different
+        diagrams for the request / b (without mirrored beams)."""
+
+        def block_sorted(codes, ninitial):
+            return sorted(codes[:ninitial]), sorted(codes[ninitial:])
+
+        (pdgs, pid), info = key, self.prefix_info[key]
+        if not any(abs(pdg) in self.model['merged_particles'] for pdg in pdgs):
+            return []
+        used = [info[0]] + [i[0] for i in self.same_pdg_info.get(key, [])]
+        res = []
+        for (other, other_pid), other_info in self._all_prefix_info():
+            if other_pid == pid and other != pdgs and \
+                    other_info[0] not in used and \
+                    other_info[2] == info[2] and other_info[4] == info[4] and \
+                    block_sorted(other, info[4]) == block_sorted(pdgs, info[4]):
+                used.append(other_info[0])
+                res.append((other_info, other))
+        return res
 
     # The open legs POS of a density follow their legs through a repaired
     # order (LEGOF(J), the caller's leg in slot J): POSFIX(K) is the slot of

@@ -30,7 +30,7 @@ ANNOUNCEMENT:
        elements (new output option --color_links of standalone/standalone_rw). The remaining
        fallbacks to the ratio of the Borns (decays, a user 'change boost', a library without
        colour-linked Borns) are now logged and counted.
-   OM: flavour grouping (the default): a restriction that names only some of the grouped
+   OM: LO flavour grouping (the default): a restriction that names only some of the grouped
        flavours was silently ignored. g q > z q / b kept the b process, g q > z q g $$ b
        kept 8 diagrams instead of 3 for b, p p > z j / b was p p > z j; the same for a
        decay (z > q qx g / b), for the leptons, and for a whole group given as a list
@@ -39,14 +39,15 @@ ANNOUNCEMENT:
        diagrams stay grouped; the others get a matrix element of their own. Without a
        possible split (interference processes) the request is now refused.
        The python library of a standalone output finds every matrix element when several
-       have the same grouped particles (only the last one was reachable: NaN otherwise).
+       have the same grouped particles (only the last one was reachable: NaN otherwise),
+       in any order of the legs.
        A reweighting to such a process gives weight 0 (allow_missing_finalstate True) or the
-       usual message for the flavours it does not have. madspin_v1 refuses such a production.
-   OM: flavour grouping: processes were counted twice when a label has a quark and an
+       usual message for the flavours it does not have. madspin_v1 refuses such a process.
+   OM: LO flavour grouping: processes were counted twice when a label has a quark and an
        antiquark of the same group, but not all of the group. define bb = b b~;
        p p > bb j j had g d > b b~ d in two matrix elements, p p > z bb j had
        u u~ > z b b~ twice. Each flavour assignment is now kept once.
-   OM: flavour grouping: of two decays of one particle written separately with the same
+   OM: LO flavour grouping: of two decays of one particle written separately with the same
        grouped particles (w+ > e+ ve a, w+ > mu+ vm a), the second was dropped silently.
        Decays that have only some flavours in common are refused.
    OM: check flavor: a model restriction (sm-no_b_mass) was lost for the ungrouped
