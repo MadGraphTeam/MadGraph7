@@ -2,14 +2,14 @@
 use super::*;
 use serde_json::Value;
 
-struct Lanes {
-    n: usize,
-    rank: usize,
-    coeff: Vec<C64>,
-    s: Vec<f64>,
-    p: Vec<f64>,
-    m: Vec<C64>,
-    mu2: Vec<f64>,
+pub(crate) struct Lanes {
+    pub(crate) n: usize,
+    pub(crate) rank: usize,
+    pub(crate) coeff: Vec<C64>,
+    pub(crate) s: Vec<f64>,
+    pub(crate) p: Vec<f64>,
+    pub(crate) m: Vec<C64>,
+    pub(crate) mu2: Vec<f64>,
 }
 
 fn complex(v: &Value) -> C64 {
@@ -17,7 +17,7 @@ fn complex(v: &Value) -> C64 {
 }
 
 /// `lanes` calls made of the three of a case in turn, with other coefficients.
-fn load(path: &std::path::Path, lanes: usize) -> Lanes {
+pub(crate) fn load(path: &std::path::Path, lanes: usize) -> Lanes {
     let case: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let recorded = case["lanes"].as_array().unwrap();
     let mut out = Lanes {
@@ -134,7 +134,7 @@ fn with_context(body: impl FnOnce(*mut Context)) {
     assert_eq!(unsafe { ninjars_context_destroy(context) }, SUCCESS);
 }
 
-fn cases() -> Vec<std::path::PathBuf> {
+pub(crate) fn cases() -> Vec<std::path::PathBuf> {
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/cases");
     let cases = std::fs::read_dir(folder).unwrap();
     cases.map(|f| f.unwrap().path()).collect()

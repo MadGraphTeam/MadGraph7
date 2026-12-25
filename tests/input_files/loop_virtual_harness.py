@@ -52,6 +52,7 @@ VIRTUAL_MAIN = r"""
 #include <sstream>
 
 extern "C" void ml_harness_virt( const double* p, int flav_idx, int hel, double* ans, double* prec, int* ret, double* mur );
+extern "C" void ml_harness_scale( double mur );
 extern "C" void ml_harness_nrs( int* stats, double* acc );
 extern "C" void ml_harness_improve( const double* p, double* pout );
 extern "C" int ml_harness_ct_done();
@@ -128,6 +129,11 @@ int main( int argc, char** argv )
   std::setvbuf( stdout, nullptr, _IONBF, 0 );
   const int npoints = argc > 1 ? std::atoi( argv[1] ) : 20;
   const double energy = argc > 2 ? std::atof( argv[2] ) : 1000.;
+  // --energy-spread: a generator of its own, so that the other draws stay the same
+  const char* spread_text = std::getenv( "ML_HARNESS_ENERGY_SPREAD" );
+  const double spread = spread_text ? std::atof( spread_text ) : 0.;
+  std::mt19937_64 spread_rng( 20261225 );
+  std::uniform_real_distribution<double> spread_draw( 0., 1. );
   // the helicities: the sum (HEL = -1), one random configuration per point, or "mixed": the sum
   // for the first points of each row, while MadLoop sets its filters up (where a configuration
   // asked for with a vanishing Born stops it: ##E02), then random; or "paged": as mixed, with one
@@ -215,7 +221,9 @@ int main( int argc, char** argv )
   for( int i = 0; i < npoints; i++ )
   {
     Point& pt = points[i];
-    rambo( point_energy( energy, pm ), pm, rng, pt.p );
+    const double factor = 1. + spread * spread_draw( spread_rng ); // of the energy and the scale
+    rambo( factor * point_energy( energy, pm ), pm, rng, pt.p );
+    if( spread > 0 && i > 0 ) ml_harness_scale( factor * points[0].mur );
     if( perturb == "tilt" )
       for( int k = 0; k < NEXTERNAL; k++ )
       {
@@ -948,6 +956,9 @@ if __name__ == '__main__':
     parser.add_argument('--points', type=int, default=100)
     parser.add_argument('--energy', type=float, default=1000.,
                         help='partonic centre-of-mass energy (a decay takes the mass)')
+    parser.add_argument('--energy-spread', type=float, default=0., metavar='X',
+                        help='each point has its own energy, up to (1+X) times --energy, and a scale in proportion: '
+                             'with one energy the events share loop integrals, which NinjaRS\'s bridge caches')
     parser.add_argument('--backend', choices=('cpu', 'simd'), default='cpu')
     parser.add_argument('--threshold', default='1.0d-3', help='MLStabThres (MadLoop\'s default 1.0d-3)')
     parser.add_argument('--libraries', default='6', help='MLReductionLib')
@@ -986,6 +997,8 @@ if __name__ == '__main__':
     options = parser.parse_args()
     if options.one_by_one:
         os.environ['ML_HARNESS_ONE_BY_ONE'] = '1' # read by the driver
+    if options.energy_spread:
+        os.environ['ML_HARNESS_ENERGY_SPREAD'] = repr(options.energy_spread) # the same
     sys.path.insert(0, options.mg_root)
     if not options.skip_generate:
         harness.generate(options.directory, options.output, options.pname, options.mg_root,

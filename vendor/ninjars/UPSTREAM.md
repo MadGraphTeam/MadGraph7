@@ -35,6 +35,12 @@ AVX-512 where the CPU has it, which was 1.4 to 1.7 times slower on Xeon Silver
 (`LoopVirtual.cc`) sends its reductions in batches; MadLoop's Fortran sends
 them one at a time.
 
+The double-precision calls keep the master integrals they get from oneloopmaster
+in a cache by exact arguments (`src/cache.rs`): the loops of an event share
+many. A value from the cache has the bits of its evaluation, so the cache needs
+no reset between events. It holds a fixed number of values, about 1.6 MB per
+context.
+
 NinjaRS registers the Symbolica library key issued for the Rust crate
 `ninjars`. Its persistent unlock handle stays private upstream. Scoped guards
 cover NinjaRS operations, including oneloopmaster calls, and the bridge holds

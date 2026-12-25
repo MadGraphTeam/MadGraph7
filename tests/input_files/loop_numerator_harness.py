@@ -580,6 +580,16 @@ C     code, and the renormalisation scale
       MUR = MU_R
       END
 
+      SUBROUTINE ML_HARNESS_SCALE(MUR) BIND(C, NAME='ml_harness_scale')
+C     The renormalisation scale of MadLoop's next calls (the couplings
+C     stay as they are)
+      USE ISO_C_BINDING
+      IMPLICIT NONE
+      REAL(C_DOUBLE), VALUE :: MUR
+      INCLUDE 'coupl.inc'
+      MU_R = MUR
+      END
+
       SUBROUTINE ML_HARNESS_NRS(STATS, ACC) BIND(C, NAME='ml_harness_nrs')
 C     NinjaRS's compensated retry in MadLoop's last call (its wrapper
 C     resets these for every call): the retries, those that passed,

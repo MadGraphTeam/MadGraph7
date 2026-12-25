@@ -46,7 +46,10 @@ would bring the reduction from x2.2 to x2.8 (uu) and from x2.5 to x2.8 (gg) (est
 **Steps 1 and 2 are written and tested (2026-12-25, section 10).** The C++ virtual is 1.12 to 1.25 times faster. The new pin
 makes MadLoop's Fortran 5 to 8 % slower; it is kept, because runs switch to the C++ virtual in the same merge.
 
-**Next step:** step 3, and a question to the authors of NinjaRS and oneloopmaster:
+**Step 3 is written and tested (section 11).** It brings another 1.22 in `g g > t t~ g`, 1.05 in two other processes and nothing
+in `d d~ > e+ e- g`.
+
+**Next step:** a question to the authors of NinjaRS and oneloopmaster:
 would they take an engine and kernels generic over the number type (`f64` or a vector of `f64`)? That avoids a second
 copy, here or there. Nobody has contacted them yet.
 
@@ -408,6 +411,41 @@ the slower scalar path does not reach them. What still calls MadLoop's Fortran a
 
 Jobs: 12467364 (bridges, `make check`), 12467474 (validation), 12467962 (the stress cases on the version before), 12467963 (timing), in
 `/globalscratch/ucl/cp3/omatt/ninjars_simd/step12`.
+
+## 11. Step 3 as built: the cache of masters (measured, 2026-12-25)
+
+**What changed.** Only the bridge: `vendor/ninjars/src/cache.rs` wraps the provider of masters. Each family (bubbles of rank 2 and 3,
+C0, D0) has a table of 2048 slots, keyed by the bits of the arguments; a new value replaces the one in its slot. Values asked twice in one
+batch are evaluated once, and failures are not kept. A master depends on its arguments alone, so nothing is cleared between events, and neither
+the C interface nor MG7 changes. MadLoop's Fortran gets it too. Tadpoles (one logarithm) and the compensated retry do without.
+
+**Checks.** One executable with the cache, without it, and with a single slot gives the same bits in all five processes of section 10, at
+the thresholds 1e-3 and 1e-12 (1e-3 only for `g g > t t~ g` and `g g > e+ e- q q~`). `make check` passes on Linux (37 tests, 7 ignored).
+These runs had 4096 slots; the size does not enter the values.
+
+**Two builds are not comparable bit for bit** when the process has grouped flavours: `LoopTreeHelAmps_loop_sm.h` lists the same coupling
+lines in another order at each generation, and the last digits change. Compare with one executable.
+
+**Time per point** (Xeon Silver 4214, alone on the node, 4 lanes, median of 3 runs). Each event has its own energy and scale
+(`--energy-spread 0.5`): at one energy the events would share masters, and the gain would look too large.
+
+| µs per point | C++, no cache | C++, cache | MadLoop, no cache | MadLoop, cache |
+|---|---|---|---|---|
+| `u u~ > t t~` | 77.5 | 74.1 (x1.05) | 172.9 | 169.7 (x1.02) |
+| `d d~ > e+ e- g` | 135.7 | 137.1 (x0.99) | 392.5 | 396.6 (x0.99) |
+| `g g > e+ e- q q~` | 2517 | 2371 (x1.06) | 6120 | 5968 (x1.03) |
+| `g g > t t~ g` | 7549 | 6182 (x1.22) | 14107 | 12354 (x1.14) |
+
+These are with 4096 slots. In `g g > t t~ g` the C++ takes 6560 µs with 256 slots, 6157 with 1024 and 6203 with 16384.
+
+- With steps 1 and 2, the C++ virtual gains about 1.17, 1.17, 1.33 and 1.46 in the order of the table (product of the two measurements).
+  The estimates after step 3 were 1.3 for `u u~ > t t~` and 1.6 for `g g > t t~ g`: too high.
+- In `g g > t t~ g` the cache more than repays what the new pin costs MadLoop's Fortran. The three others stay 2 to 6 % slower than
+  with the old pin.
+- `d d~ > e+ e- g` loses 1 %. Its masters are probably too cheap to be worth a lookup; this was not profiled.
+
+Jobs: 12469788 (bridges, `make check`, validation), 12469829 (one executable with and without), 12469830 (timing), in
+`/globalscratch/ucl/cp3/omatt/ninjars_simd/step13`.
 
 ## Reproducing
 

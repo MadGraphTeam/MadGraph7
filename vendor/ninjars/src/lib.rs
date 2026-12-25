@@ -8,6 +8,7 @@
 
 #[cfg(test)]
 mod batch_tests;
+mod cache;
 mod guarded;
 #[cfg(test)]
 mod pole_bridge_tests;
@@ -206,13 +207,15 @@ struct DpEntry {
 }
 struct DpState {
     entries: HashMap<(usize, usize), DpEntry>,
-    masters: OneLoopNativeMasters,
+    masters: cache::CachedMasters<OneLoopNativeMasters>,
 }
 impl DpState {
     fn new() -> Result<Self> {
         Ok(Self {
             entries: HashMap::new(),
-            masters: OneLoopNativeMasters::new().map_err(|e| e.to_string())?,
+            masters: cache::CachedMasters::new(
+                OneLoopNativeMasters::new().map_err(|e| e.to_string())?,
+            ),
         })
     }
     /// Reduce `mu2.len()` numerators of n lines and one rank, each with its own
