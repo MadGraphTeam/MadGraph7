@@ -379,14 +379,30 @@ class CompleteFKS(mg_interface.CompleteForCmd):
                 except Exception as error:
                     print(error)
             # Directory continuation
-            if args[-1].endswith(os.path.sep):
+            if self.continues_directory(args, text, line, begidx):
                 return [name for name in self.path_completion(text,
                         pjoin(*[a for a in args if a.endswith(os.path.sep)]),
                         only_dirs = True) if name not in forbidden_names]
 
-            # directory names
-            content = [name for name in self.path_completion(text, '.', only_dirs = True) \
-                       if name not in forbidden_names]
+            # what check_output reads: [standalone_fortran] [DIR] [options],
+            # with --fks and --limits (of standalone_fortran only) anywhere
+            words = [a for a in args[1:] if a not in ['--fks', '--limits']]
+            content = []
+            if len(args) == 1:
+                content.append('standalone_fortran')
+            if words[:1] == ['standalone_fortran']:
+                words.pop(0)
+                if '--fks' not in args:
+                    content.append('--fks')
+                elif '--limits' not in args:
+                    content.append('--limits')
+            if not words:
+                # directory names
+                content += [name for name in self.path_completion(text, '.', only_dirs = True) \
+                            if name not in forbidden_names]
+                content.append('auto')
+            content += [opt for opt in ['-f', '-noclean', '-nojpeg']
+                        if opt not in args]
             return self.list_completion(text, content)
 
 

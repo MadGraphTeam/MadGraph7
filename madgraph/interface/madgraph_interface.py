@@ -3845,9 +3845,17 @@ class CompleteForCmd(cmd.CompleteCmd):
 
         return self.list_completion(text, possibility)
 
+    @staticmethod
+    def continues_directory(args, text, line, begidx):
+        """True if the word to complete goes on with the directory which is the
+        last of args ('DIR/te'), and is not a new word after it ('DIR/ te',
+        'DIR/ --op': begidx is before the space for a word with a '-')."""
+
+        return args[-1].endswith(os.path.sep) and \
+               not line[:begidx][-1:].isspace() and not text.startswith('-')
+
     @cmd.debug()
     def complete_output(self, text, line, begidx, endidx,
-                        possible_options = ['f', 'noclean', 'nojpeg'],
                         possible_options_full = ['-f', '-noclean', '-nojpeg', '--noeps=True','--hel_recycling=False', '--hel_recycling=True', '--hel_recycling_chunk=', '--hel_recycling_max=', '--hel_recycling_jamp=', '--hel_recycling_tables=False',
                                                  '--jamp_optim=', '--jamp_orbit=', '--t_strategy=', '--vector_size=4', '--nb_warp=1',
                                                  '--mask=False', '--prefix=', '--use_crossing=True', '--use_crossing=False',
@@ -3874,18 +3882,15 @@ class CompleteForCmd(cmd.CompleteCmd):
                 except Exception as error:
                     print(error)
             if 'standalone_fortran' in args:
-                possible_options_full = list(possible_options_full) + ['--prefix=int', '--prefix=proc', '--density=', '--f2py_per_process=False', '--zerowidth_decay=', '--color_links=']
+                possible_options_full = list(possible_options_full) + ['--prefix=int', '--prefix=proc', '--density=', '--f2py_per_process=False', '--zerowidth_decay=', '--zerowidth_tchannel=', '--color_links=']
 
             # Directory continuation
-            if args[-1].endswith(os.path.sep):
+            if self.continues_directory(args, text, line, begidx):
                 return [name for name in self.path_completion(text,
                         pjoin(*[a for a in args if a.endswith(os.path.sep)]),
                         only_dirs = True) if name not in forbidden_names]
-            # options
-            if args[-1][0] == '-' or len(args) > 1 and args[-2] == '-':
-                return self.list_completion(text, possible_options)
-            
-            if len(args) > 2:
+            # options (no directory is read after one)
+            if len(args) > 2 or args[-1].startswith('-'):
                 return self.list_completion(text, possible_options_full)
             # Formats
             if len(args) == 1:
