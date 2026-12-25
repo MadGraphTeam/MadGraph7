@@ -103,6 +103,12 @@ ANNOUNCEMENT:
    OM: reweighting with flavour grouping: in an event with a quark from a decay and another one
        from the production (p p > z j, z > j j), the two were exchanged and the weight was
        wrong (20 to 40% of the events of this process).
+   OM: reweighting with flavour grouping: the run stopped with 'Invalid matrix element' for two
+       processes with the same grouped particles and other decays (p p > w+ j, w+ > j j and
+       p p > w- j, w- > j j), and for an event with a W of the wrong charge (e+ e- > j j j j
+       reweighted to w+ w-). An event without the lines of the decaying particles that fits
+       several decays (z > u u~ with d d~, or z > d d~ with u u~) is refused, as without
+       grouping: it could get the weight of the wrong one (e+ e- > z h, h > z z).
    OM: without flavour grouping (apply_flavor_grouping False): long names of decay chains
        (4 tops) gave the same directory to several matrix elements, of which only one was
        kept; decay chains with beams that have some flavours in common only (define us = u s;

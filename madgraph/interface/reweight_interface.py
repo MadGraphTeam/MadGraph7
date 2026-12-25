@@ -2219,7 +2219,8 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
 
         base = os.path.basename(os.path.dirname(Pdir))
         module = self.get_library(Pdir, hypp_id)
-        self.set_order_flavors(orig_order, module, merged_map)
+        if flav_idx is None:
+            self.set_order_flavors(orig_order, module, merged_map)
         if self.keep_ordering:
             all_p = [event.get_momenta(orig_order, merged_map=merged_map)]
         else:
@@ -2415,19 +2416,24 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
 
     def set_order_flavors(self, order, module, merged_map):
         """Give to `order` (a LegOrder with decays) the flavors of its matrix
-        elements, to place the quarks of an event without the resonances"""
+        elements, to place the quarks of an event without the resonances.
+        Beams with the same code can be in any order."""
 
         if not merged_map or not getattr(order, 'decays', None) or \
                                                     order.flavors is not None:
             return
         merged = self.revert_merged_groups()
         codes = order[0] + order[1]
-        order.flavors = set(
-            tuple(pdg if abs(code) in merged else 0
-                  for pdg, code in zip(row, codes))
-            for prefix in order.decays
-            if prefix in self.get_flavor_prefixes(module)
-            for row in self.get_flavor_rows(module, prefix))
+        order.flavors = {}
+        for prefix in order.decays:
+            if prefix not in self.get_flavor_prefixes(module):
+                continue
+            rows = set(tuple(pdg if abs(code) in merged else 0
+                             for pdg, code in zip(row, codes))
+                       for row in self.get_flavor_rows(module, prefix))
+            if len(order[0]) == 2 and order[0][0] == order[0][1]:
+                rows.update([(row[1], row[0]) + row[2:] for row in rows])
+            order.flavors[prefix] = rows
 
     def have_different_flavors(self, module, *prefixes):
         """Whether two matrix elements of a library have no flavor in common
@@ -3814,6 +3820,9 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                         misc.sprint(data[tag][:-1])
                         misc.sprint(order, pdir,)
                         raise Exception( "two different matrix-element have the same initial/final state. Leading to an ambiguity. If your events are ALWAYS written in the correct-order (look at the numbering in the Feynman Diagram). Then you can add inside your reweight_card the line 'change keep_ordering True'." )
+                    if data[tag][1] == pdir and data[tag][0] == order:
+                        # w+ j and w- j, w+ > j j and w- > j j
+                        order.decays = dict(data[tag][0].decays, **order.decays)
                 data[tag] = order, pdir, hel
 
             # The merged-particle convention of the model that built `data`:
@@ -4095,13 +4104,16 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         helicities.
 
         Several candidates can have the physical PDGs of the event, z > u u~
-        with d d~ and z > d d~ with u u~: the one with the decays of `event`."""
+        with d d~ and z > d d~ with u u~: the one with the decays of `event`.
+        For an event without the resonances: the one in the order of the event
+        with 'change keep_ordering True', else AmbiguousDecays if they do not
+        have the same decays."""
         candidates = cross_data.get(tag) if cross_data else None
         if not candidates:
             return None
         merged = self.revert_merged_groups()
         ninitial = 1 if self.is_decay else 2
-        first = None
+        others = {} # {decays: candidate}
         for (order, Pdir, hel, procindex, flav_idx, pdgs) in candidates:
             if self.pdgs_match_event(pdgs, ninitial, phys_tag, merged):
                 decays = getattr(order, 'decays', None)
@@ -4113,8 +4125,14 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                 if not decays or event is None or \
                         event.has_decays(order, self.get_merged_map(order)):
                     return found
-                first = first or found
-        return first
+                if self.keep_ordering and \
+                        order[1] == event.get_tag_and_order(None)[1][1]:
+                    return found
+                others.setdefault(tuple(sorted(order.get_decay_content(prefix)
+                                               for prefix in decays)), found)
+        if len(others) > 1:
+            raise lhe_parser.AmbiguousDecays(str(event))
+        return next(iter(others.values()), None)
 
     def get_ordered_tag(self, tag, order):
         """The key of id_to_path with 'change keep_ordering True': the final

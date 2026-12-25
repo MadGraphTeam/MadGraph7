@@ -354,6 +354,7 @@ class TestFindMatrixElement(unittest.TestCase):
         # __del__ calls do_quit; keep it a no-op on this bare instance
         self.obj.exitted = True
         self.obj.is_decay = False
+        self.obj.keep_ordering = False
         self.obj.revert_merged = dict((q, 81) for q in (1, 2, 3, 4))
         self.obj.id_to_path = {self.base_tag: self.base}
         self.obj.cross_resolve = {
@@ -390,6 +391,22 @@ class TestFindMatrixElement(unittest.TestCase):
                 event=event)
             self.assertEqual(found[0], ([-2, 2], [z, -z, q, -q]))
             self.assertEqual(found[4], 0 if z == 1 else 1)
+
+            # without the z it can be the one or the other: refused, but for
+            # events in the order of the matrix element
+            event = lhe_parser.Event('\n'.join(
+                ['<event>', ' 6 1 1. 100. 7.5e-3 0.12'] +
+                [' %d %d %d %d 0 0 0. 0. 0. 1. 0. 0. 1' % line for line in
+                 ((-2, -1, 0, 0), (2, -1, 0, 0), (z, 1, 1, 2), (-z, 1, 1, 2),
+                  (q, 1, 1, 2), (-q, 1, 1, 2))] + ['</event>']))
+            args = (tag, event.get_tag_and_order(None)[0], {},
+                    {tag: candidates}, None, event)
+            self.obj.keep_ordering = False
+            self.assertRaises(lhe_parser.AmbiguousDecays,
+                              self.obj.find_matrix_element, *args)
+            self.obj.keep_ordering = True
+            self.assertEqual(self.obj.find_matrix_element(*args), found)
+            self.obj.keep_ordering = False
 
     def test_folded_crossing_order(self):
         """the flavor index of c~ s~ > z s~ c~ fixes the flavor of each leg,
@@ -474,6 +491,68 @@ class TestFindMatrixElement(unittest.TestCase):
         """the legacy lookup searches the matrix elements it was given only"""
         self.assertIsNone(
             self.obj.find_matrix_element(self.tag, self.phys, {}, {}))
+
+
+class TestDecaysWithTheSameCodes(unittest.TestCase):
+    """p p > w+ j and p p > w- j, w > j j: with flavor grouping both are
+    81 81 > 81 -81 81 .., two matrix elements of one library with one entry in
+    id_to_path. The decays of the second one replaced those of the first."""
+
+    library = """
+class Config(object):
+    m0_nhel = m1_nhel = [[1], [-1], [1], [-1], [1], [1]]
+m0_process_nhel = m1_process_nhel = Config()
+def get_pdg_order():
+    return [[81, 81, 81, -81, 81, 81]] * 2, [1, 1]
+def get_prefix():
+    return [b'M0_', b'M1_']
+def m0_get_nhel_entry(): pass
+def m1_get_nhel_entry(): pass
+def py_m0_get_flavor_layout(): return 1, 6, 1
+def py_m1_get_flavor_layout(): return 1, 6, 1
+def py_m0_get_pdg_for_flavor(flavor): return [2, 4, 2, -1, 1, 4]
+def py_m1_get_pdg_for_flavor(flavor): return [1, 4, 1, -2, 2, 4]
+"""
+
+    def setUp(self):
+        self.path = tempfile.mkdtemp(prefix='rwgt_decays')
+        subproc = os.path.join(self.path, 'rw_me', 'SubProcesses')
+        os.makedirs(subproc)
+        for name, text in (('all_matrix2py.py', self.library),
+                           ('all_matrix3py.py', self.library),
+                           ('decay_legs.dat', '1 M0_ 24 3 4\n2 M1_ -24 3 4\n')):
+            with open(os.path.join(subproc, name), 'w') as fsock:
+                fsock.write(text)
+        self.obj = rwgt_interface.ReweightInterface.__new__(
+            rwgt_interface.ReweightInterface)
+        # __del__ calls do_quit; keep it a no-op on this bare instance
+        self.obj.exitted = True
+        self.obj.is_decay = self.obj.keep_ordering = False
+        self.obj.inc_sudakov = False
+        self.obj.second_model = self.obj.second_process = None
+        self.obj.dedicated_path = self.obj.model = None
+        self.obj.rwgt_dir = self.path
+        self.obj.nb_library = 1
+        self.obj.path2prefix = {}
+        self.obj.f2pylib = {}
+        self.obj.f2py_suffix = {}
+        self.obj.revert_merged = dict((q, 81) for q in (1, 2, 3, 4))
+
+    def tearDown(self):
+        shutil.rmtree(self.path)
+
+    def test_the_decays_of_both_are_kept(self):
+        self.obj.load_module()
+        [(order, _, _)] = self.obj.id_to_path.values()
+        self.assertEqual(order.decays, {'m0_': [(24, (2, 3))],
+                                        'm1_': [(-24, (2, 3))]})
+
+        # the flavors of each of them, with the beams in both orders
+        self.obj.set_order_flavors(order, self.obj.f2pylib['rw_me', 2],
+                                   self.obj.revert_merged)
+        self.assertEqual(order.flavors, {
+            'm0_': {(2, 4, 2, -1, 1, 4), (4, 2, 2, -1, 1, 4)},
+            'm1_': {(1, 4, 1, -2, 2, 4), (4, 1, 1, -2, 2, 4)}})
 
 
 class TestCrossingRecordsCoverTheFoldedSubprocesses(unittest.TestCase):
