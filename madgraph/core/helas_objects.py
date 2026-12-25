@@ -8184,13 +8184,15 @@ class HelasDecayChainProcess(base_objects.PhysicsObject):
     @staticmethod
     def remove_repeated_decays(definitions):
         """All decays of one particle, given for each decay definition the list
-        of its matrix elements, without those a previous definition already has,
-        as in 'z > l+ l-, z > e+ e-'. Without flavor grouping these are equal
-        processes. With it, equal ids do not make equal decays (z > u u~ and
-        z > d d~): the flavors are compared. Two definitions with only some
-        flavors in common are refused, they would be counted twice."""
+        of its matrix elements, each of them once: a decay that a previous
+        definition already has is dropped, as in 'z > l+ l-, z > e+ e-'.
+        Without flavor grouping these are equal processes. With it, equal ids do
+        not make equal decays (z > u u~ and z > d d~): the flavors are compared.
+        In 'z > e+ e-, z > l+ l-' the second decay replaces the first one, if
+        both have the same restrictions (the diagrams of e+ e- are the ones of
+        the first definition). Otherwise two definitions with only some flavors
+        in common are refused, they would be counted twice."""
 
-        res = []
         flavors = {}
         def get_flavors(me):
             if id(me) not in flavors:
@@ -8199,17 +8201,37 @@ class HelasDecayChainProcess(base_objects.PhysicsObject):
                                             me['allowed_flavors_pdgs'])
             return flavors[id(me)]
 
+        def union(mes):
+            return frozenset(pdgs for me in mes for pdgs in get_flavors(me))
+
+        res = []
         for decays in definitions:
-            previous = list(res)
+            # the decays with the same ids of this definition go together: the
+            # flavors can be shared between several matrix elements
+            groups = []
             for decay in decays:
                 process = decay.get('processes')[0]
+                for first, group in groups:
+                    if first == process:
+                        group.append(decay)
+                        break
+                else:
+                    groups.append((process, [decay]))
+            previous = list(res)
+            for process, group in groups:
                 same = [me for me in previous
                         if me.get('processes')[0] == process]
                 if same:
-                    known = frozenset().union(*[get_flavors(me) for me in same])
-                    if get_flavors(decay) <= known:
-                        continue
-                    if get_flavors(decay) & known:
+                    known = union(same)
+                    group = [me for me in group if not get_flavors(me) <= known]
+                    new = union(group)
+                    replaced = [me for me in same if get_flavors(me) & new]
+                    restrictions = [me.get('processes')[0].
+                                    restrictions_for_sort()
+                                    for me in replaced + group]
+                    if replaced and (not union(replaced) <= new or
+                                     any(restriction != restrictions[0]
+                                         for restriction in restrictions)):
                         raise InvalidCmd(
                             "The decay %s has some flavors in common with "
                             "another decay of the same particle: they would be "
@@ -8219,7 +8241,9 @@ class HelasDecayChainProcess(base_objects.PhysicsObject):
                             "import the model again and generate the process "
                             "again." % process.nice_string().
                                                      replace('Process: ', ''))
-                res.append(decay)
+                    res = [me for me in res
+                           if not any(me is old for old in replaced)]
+                res.extend(group)
         return res
 
     def combine_decay_chain_processes(self, combine=True):

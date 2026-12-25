@@ -5391,6 +5391,27 @@ class Process(PhysicsObject):
                           for decay in self.get('decay_chains')))
         return res
 
+    def restrictions_for_sort(self):
+        """What decides the diagrams and the helicities of the process for given
+        ids and flavors (list_for_sort, flavors_for_sort): the orders, the
+        s-channels and particles asked for or forbidden, the polarizations;
+        decays included, in an order that does not depend on the one of the
+        legs."""
+
+        res = [sorted(self.get(name).items()) for name in
+               ('orders', 'overall_orders', 'squared_orders', 'sqorders_types',
+                'constrained_orders')]
+        res.extend(sorted(self.get(name)) for name in
+                   ('required_s_channels', 'forbidden_onsh_s_channels',
+                    'forbidden_s_channels', 'forbidden_particles'))
+        res.append(sorted((leg.get('id'), leg.get('state'),
+                           sorted(leg.get('polarization')))
+                          for leg in self.get('legs')))
+        res.append([decay.restrictions_for_sort() for decay in
+                    sorted(self.get('decay_chains'),
+                           key=lambda decay: decay.list_for_sort())])
+        return res
+
     def compare_for_sort(self, other):
         """Sorting routine which allows to sort processes for
         comparison. Compare only process id and legs."""

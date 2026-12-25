@@ -188,13 +188,33 @@ class TestFlavorRestrictions(FlavorRestrictionCase):
         content = self.assertSameContent(
             'generate u d~ > w+ g, w+ > l+ vl, w+ > mu+ vm')
         self.assertEqual(len(content), 2)
+        # and the reverse
+        for request in ('generate u d~ > w+ g, w+ > e+ ve, w+ > l+ vl',
+                        'generate u u~ > z g, z > b b~, z > d d~, z > q qx',
+                        'generate g g > t t~, (t > b w+, w+ > e+ ve), '
+                        '(t > b w+, w+ > l+ vl)'):
+            self.assertSameContent(request)
+            matrix_elements = helas_objects.HelasMultiProcess(
+                self.generate([request])).get('matrix_elements')
+            self.assertEqual([len(me.get('processes'))
+                              for me in matrix_elements], [1])
 
     def test_overlapping_decay_definitions(self):
         """Decays with some flavors in common would be counted twice"""
-        self.generate(['generate u d~ > w+ g, w+ > e+ ve, w+ > l+ vl'])
-        self.assertRaisesRegex(
-            madgraph.InvalidCmd, 'flavors in common',
-            helas_objects.HelasMultiProcess, self.get_cmd(True)._curr_amps)
+        self.generate(['define qa = u d', 'define qax = u~ d~',
+                       'define qb = d s', 'define qbx = d~ s~'])
+        for decays in (
+                # d in both
+                'z > qa qax, z > qb qbx',
+                # u and c in the first one, d and s in the second one, b in both
+                'z > q qx g / u, z > q qx g / d',
+                # the decay to e+ e- is not the one of the second definition
+                'z > e+{L} e-{R}, z > l+ l-',
+                'z > l+ l- a / e-, z > l+ l- a'):
+            self.generate(['generate u u~ > z g, ' + decays])
+            self.assertRaisesRegex(
+                madgraph.InvalidCmd, 'flavors in common',
+                helas_objects.HelasMultiProcess, self.get_cmd(True)._curr_amps)
 
     def test_quarks_and_antiquarks_together(self):
         """With bb = b b~, z b b~ is both in _quark[b] _quark~ and in
