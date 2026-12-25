@@ -1092,3 +1092,47 @@ class LoopHelasMatrixElementTest(unittest.TestCase):
         myloopamplitude.generate_diagrams()
         
         self.check_LHME_individual_diag_sanity(myloopamplitude,myloopproc)
+
+    def test_fermionfactor_flipped_lcut_fermion(self):
+        """Test the sign of the loops whose starting L-cut fermion has a
+        flipped fermion flow.
+
+        They start from the charge conjugate of the unit currents, WL(*,*,*,-1)
+        in loop_matrix_standalone.inc. This single matrix is the one for an
+        incoming fermion, as in g u > ul go. For an outgoing one, as in
+        g u~ > ul~ go, it has the wrong sign, which the fermion factor must
+        compensate. The signs were checked with the numerical result of the
+        same processes with swapped legs (u g > go ul and u~ g > go ul~), where
+        no L-cut fermion is flipped."""
+
+        model = models.import_model(os.path.join(_file_path, os.path.pardir,
+                                    os.path.pardir, 'input_files', 'loop_MSSM'),
+                                    options={'apply_flavor_grouping': False})
+
+        for ids, state, sign in (((21, 2, 1000002, 1000021), 'incoming', 1),
+                                 ((21, -2, -1000002, 1000021), 'outgoing', -1)):
+            legs = base_objects.LegList([base_objects.Leg(
+                {'id': pdg, 'state': i > 1}) for i, pdg in enumerate(ids)])
+            amplitude = loop_diagram_generation.LoopAmplitude()
+            amplitude.set('process', base_objects.Process(
+                {'legs': legs, 'model': model, 'orders': {'QED': 0},
+                 'perturbation_couplings': ['QCD'], 'squared_orders': {}}))
+            amplitude.generate_diagrams()
+            me = loop_helas_objects.LoopHelasMatrixElement(
+                amplitude, gen_color=False, optimized_output=True)
+
+            # All the Born amplitudes have the same sign
+            born = set(amp.get('fermionfactor') for diag in
+                       me.get_born_diagrams() for amp in diag.get('amplitudes'))
+            self.assertEqual(len(born), 1)
+            born = born.pop()
+
+            flipped = []
+            for diag in me.get_loop_diagrams():
+                for loopamp in diag.get_loop_amplitudes():
+                    start = loopamp.get_starting_loop_wavefunction()
+                    if start.get('fermionflow') < 0:
+                        self.assertEqual(start.get('state'), state)
+                        flipped.extend(amp.get('fermionfactor')
+                                       for amp in loopamp.get('amplitudes'))
+            self.assertEqual(flipped, [sign * born] * 2)

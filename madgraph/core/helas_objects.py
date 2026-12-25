@@ -3484,7 +3484,15 @@ class HelasAmplitude(base_objects.PhysicsObject):
             while len(lcuf_wf_1.get('mothers'))>0:
                 lcuf_wf_1 = lcuf_wf_1.get_loop_mother()
             lcut_wf1_number = lcuf_wf_1.get('number_external')
-            
+
+            # A starting L-cut fermion with flipped fermion flow is written as
+            # the charge conjugate of the unit currents, WL(*,*,*,-1) in
+            # loop_matrix_standalone.inc. This is the matrix D of the flip of
+            # an incoming spinor, O = D.I. The flip of an outgoing one is
+            # I = C.O with C = D^-1 = -D, which needs an extra minus sign.
+            if lcuf_wf_1.get('fermionflow') < 0 and \
+               lcuf_wf_1.get('state') == 'outgoing':
+                fermion_loop_factor = -1
             
             # We must now close the loop fermion flow, if there is any.
             # This means merging the two lists representing the fermion flow of
@@ -3513,7 +3521,7 @@ class HelasAmplitude(base_objects.PhysicsObject):
                 # fermion flow goes clockwise or counter-clockwise) and not
                 # consider the fermion loop line in the fermion connection list.
                 fermion_number_list.extend(fermion_numbers[iferm_to_replace][1])
-                fermion_loop_factor = -1
+                fermion_loop_factor *= -1
             else:
                 # The fermion flow escape the loop in this case.
                 fermion_number_list = \

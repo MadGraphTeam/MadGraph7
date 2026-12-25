@@ -12,7 +12,13 @@ ANNOUNCEMENT:
        flavors (u u~ > e+ e- or u e- > u e- by S1 exchange gave 0), and some chargino
        processes of the MSSM were wrong (s s~ > x1+ x1-, mu+ mu- > x1+ x1-, c s~ > x1+ n2).
        Vertices with a vector particle also had the left- and right-handed couplings
-       exchanged, with and without flavor grouping (u e- > u e- by V2 exchange).
+       exchanged, with and without flavor grouping (u e- > u e- by V2 exchange). This
+       affects LO and NLO.
+   OM: NLO: wrong sign of the loops whose L-cut fermion is outgoing and has a flipped fermion
+       flow, which happens for some orders of the external legs in processes with Majorana
+       fermions or fermion number violation (g u~ > ul~ go in the MSSM, e+ e- > u u~ with a
+       leptoquark). The default (optimized) loop output is fixed. 'loop_optimized_output
+       False' remains wrong for loops that start from a flipped fermion, incoming or outgoing.
    TH: pyamplicol: the pre-compiled wheels of a release were refused by the [amplicol] output
        ("source hash mismatch"), since they recorded the hash of the sdist they are built
        from, where maturin rewrites Cargo.toml files. The sdist now carries the hash of the
