@@ -37,6 +37,7 @@ module fks_phase_space
   implicit none
   type born_fixture
     logical :: valid=.false.,event_projection=.true.
+    integer :: epoch=0
     double precision :: p(0:3,4)=1d0,xbjrk(2)=0.2d0
   end type
   type fks_phase_space_point
@@ -91,6 +92,7 @@ module mc_native_context
   use flow_fixture, only: real_point_active
   implicit none
   logical :: native_mapping=.false.,shared_real_active=.false.
+  integer :: native_epoch=0
   type native_provider_request
     integer :: slot
   end type

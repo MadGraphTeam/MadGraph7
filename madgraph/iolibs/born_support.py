@@ -1899,10 +1899,11 @@ def madmatrix_provider(r, m, source, members):
               'error stop "MG7 NLO Born: no MadMatrix library for provider %d"'
               % (pid, 'mm_e' if any(qed) else '0d0', pid),
               ]
-    # Fixed-order prefetch: record the point; the caller gets zeros of the
-    # shapes it copies (born_recorded_result). A Born evaluated at the
-    # physical g is not prefetched: the prefetch pass (fo_prefetch_draw) does
-    # not set the scales sigint evaluates it at, which its g (and g' if
+    # Prefetch: record the point; the caller gets zeros of the shapes it
+    # copies (born_recorded_result). A Born evaluated at the physical g is
+    # not prefetched: the prefetch pass of a fixed-order cohort
+    # (fo_prefetch_draw) or of an MC one (prepare_native_borns) does not set
+    # the scales the integrand evaluates it at, which its g (and g' if
     # running) depend on. It is evaluated alone, with the g and g' of the
     # request in its cache key.
     lines += ['if(born_recording)then',
@@ -1923,6 +1924,8 @@ def madmatrix_provider(r, m, source, members):
               'mm_w(mm_i)=mm_e**mm_qed(mm_i)' if physical else
               'mm_w(mm_i)=mm_gs**mm_qcd(mm_i)*mm_e**mm_qed(mm_i)',
               'enddo',
+              # sborn_sf reads the link only, a charge link that of the Born
+              'if(.not.(request%links_only.and.request%colour))then',
               # The Born and its spin-correlated form per squared order (sborn_amp)
               'mm_slot=mm_spin(request%sector)',
               'mm_max=0d0',
@@ -1975,6 +1978,7 @@ def madmatrix_provider(r, m, source, members):
               'mm_flows(mm_k)=mm_flows(mm_k)+mm_flow_orders(mm_k,mm_j)',
               'enddo', 'enddo',
               'result%flows=mm_flows', 'result%flow_orders=mm_flow_orders',
+              'endif',
               # Helicity squares per squared order of an amplitude order with
               # itself, in the rows of the Fortran Born (sborn_hel)
               'if(request%helicities)then',
@@ -2567,7 +2571,7 @@ def provider_adapter(r, source, members, cache_model_installation=False):
                   'status=4','return','endif']
     else:
         lines += ['if(request%colour)then','status=4','return','endif']
-    # Record mode of the fixed-order prefetch: the Fortran Born evaluates
+    # Record mode of the prefetch: the Fortran Born evaluates
     # nothing and caches nothing. The caller gets zeros of the shapes it
     # copies.
     lines += ['if(born_recording)then',
@@ -2761,6 +2765,7 @@ def write_api(support, records, providers, sizes, histories, model_layout=None,
              'private', 'public :: born_query, born_evaluate, born_model_dimensions',
              'public :: born_configure_model,born_activate_model,born_model_configuration_dimensions',
              'public :: born_prefetch_begin,born_prefetch_recording,born_prefetch_dispatch,born_prefetch_report',
+             'public :: born_prefetch_available',
              *(['public :: born_set_running'] if running else []),
              *(['public :: born_sudakov_tables,born_sudakov_configure'] if sudakovs else []),
              'integer(8),save :: next_configuration_epoch=0',
@@ -2863,37 +2868,47 @@ def write_api(support, records, providers, sizes, histories, model_layout=None,
               'type(BornModelState),intent(in)::state',
               'type(BornRequest),intent(in)::request',
               'type(BornResult),intent(inout)::result',
-              'integer,intent(out)::status', 'type(BornMetadata)::metadata',
+              'integer,intent(out)::status', 'integer::nexternal,nextra,nhelicity',
               'call born_reset_result(result)',
               'status=BORN_INVALID_CONFIGURATION',
               'if(state%configuration_epoch.le.0.or.state%configuration_epoch.ne.born_active_configuration_epoch)return',
-              'call born_query(provider,context,metadata,status,details=.false.)',
-              'if(status.ne.0)return', 'status=3',
-              'if(size(p,1).ne.4.or.size(p,2).ne.metadata%nexternal-1)return',
+              # The dimensions of born_query, without a BornMetadata: this is
+              # called for every Born
+              'status=1', 'select case(context)',
+              *[line for r in records for line in
+                ('case(%d)' % r['context'], 'if(provider.ne.%d)return' % r['provider'],
+                 'nexternal=%d' % r['nexternal'], 'nextra=%d' % r['extra'],
+                 'nhelicity=%d' % r['nhelicity'])],
+              'case default', 'return', 'end select', 'status=3',
+              'if(size(p,1).ne.4.or.size(p,2).ne.nexternal-1)return',
               'if(.not.allocated(state%real_values).or..not.allocated(state%complex_values))return',
               'if(size(state%%real_values).ne.%d.or.size(state%%complex_values).ne.%d)return' % (sizes['real'],sizes['complex']),
               'if(.not.allocated(request%charges))return',
-              'if(size(request%charges).ne.metadata%nexternal-1)return',
-              'if(request%extra.lt.0.or.request%extra.gt.metadata%extra)return',
-              'if(request%single_helicity.lt.0.or.request%single_helicity.gt.metadata%nhelicity)return',
+              'if(size(request%charges).ne.nexternal-1)return',
+              'if(request%extra.lt.0.or.request%extra.gt.nextra)return',
+              'if(request%single_helicity.lt.0.or.request%single_helicity.gt.nhelicity)return',
               'if(request%single_helicity.gt.0)then',
               'if(.not.allocated(request%helicity))return',
-              'if(size(request%helicity).ne.metadata%nexternal-1)return',
+              'if(size(request%helicity).ne.nexternal-1)return',
               'endif',
               'if(request%colour.and.request%charge)return',
               'if(request%colour.or.request%charge)then',
-              'if(min(request%m,request%n).lt.1.or.max(request%m,request%n).ge.metadata%nexternal)return',
+              'if(min(request%m,request%n).lt.1.or.max(request%m,request%n).ge.nexternal)return',
               'endif', 'status=0', 'select case(provider)']
     for pid in sorted(providers):
         lines += ['case(%d)' % pid,
                   'call mcb_provider_%d(context,p,state,request,result,status)' % pid]
     lines += ['case default', 'status=1', 'end select', 'end subroutine']
-    # The fixed-order prefetch of the MadMatrix NLO Born libraries
-    # (mc_born_madmatrix): a cohort begins, its prefetch pass records the
+    # The prefetch of the MadMatrix NLO Born libraries (mc_born_madmatrix),
+    # of the fixed-order driver and of the native MC cohorts
+    # (prepare_native_borns): a cohort begins, its prefetch pass records the
     # Born requests (the providers answer nothing), one library call per
     # provider evaluates them, and the integrand finds them in the cache.
     use = ['use mc_born_madmatrix'] if madmatrix else []
-    lines += ['subroutine born_prefetch_begin()', *use,
+    lines += ['logical function born_prefetch_available()',
+              'born_prefetch_available=%s' % ('.true.' if madmatrix else '.false.'),
+              'end function',
+              'subroutine born_prefetch_begin()', *use,
               *(['call mmb_begin()'] if madmatrix else []), 'end subroutine',
               'subroutine born_prefetch_recording(on)', 'logical,intent(in)::on',
               'born_recording=on', 'end subroutine',
@@ -3085,11 +3100,20 @@ def write_wrappers(root, r, members, model_layout=None, full_model=None, staged=
              ]
     lines += ['if(timing_sampled)call timing_enter(timing_born)',
               'call mc_capture_model_state(state)']
-    lines += ['request%sector=nfksprocess', 'request%charges=charges',
+    # Consecutive requests often repeat a Born (sborn): its result still holds
+    # it. Never while recording, where each request must reach the library.
+    # A Fortran provider counts its requests to learn its helicities.
+    repeated = (['if(request%reusable.and..not.born_recording)then',
+                 'if(born_answers(result,p,state,nfksprocess))then',
+                 'if(timing_sampled)call timing_leave(timing_born)', 'return',
+                 'endif', 'endif'] if mg7 else [])
+    answered = (['if(request%reusable.and..not.born_recording)'
+                 'call born_set_point(result,p,state,nfksprocess)'] if mg7 else [])
+    lines += [*repeated, 'request%sector=nfksprocess', 'request%charges=charges',
               'request%helicity_frame=born_active_helicity_frame',
               'call born_evaluate(%d,%d,p,state,request,result,status)' % (r['provider'],r['context']),
               'if(status.ne.0)then', "write(*,*)'Born support evaluation failed',status", 'stop 1',
-              'endif', 'if(timing_sampled)call timing_leave(timing_born)', 'end']
+              'endif', *answered, 'if(timing_sampled)call timing_leave(timing_born)', 'end']
     capture = ['subroutine mc_capture_model_state(state)',
                'use mc_born_support','use mc_born_types',*use_gother,'implicit none',
                "include 'coupl.inc'",'type(BornModelState) state','integer nr,nc']
@@ -3186,6 +3210,7 @@ def write_wrappers(root, r, members, model_layout=None, full_model=None, staged=
         'common/to_amps/amp2,jamp2', 'double complex ans_cnt(2,nsplitorders)',
         'common/c_born_cnt/ans_cnt', 'double precision wgt_ME_born,wgt_ME_real',
         'common/c_wgt_ME_tree/wgt_ME_born,wgt_ME_real',
+        *(['request%reusable=.true.'] if mg7 else []),
         'call mc_born_local(p,request,result)', 'ans=result%born',
         'wgt_ME_born=ans', 'amp_split=result%amplitudes',
         'amp_split_cnt=result%split_counterterms', 'ans_cnt=result%counterterms',
@@ -3254,6 +3279,7 @@ def write_wrappers(root, r, members, model_layout=None, full_model=None, staged=
         'double precision amp_split_soft(amp_split_size)',
         'common/to_amp_split_soft/amp_split_soft',
         'request%colour=need_color_links', 'request%charge=need_charge_links',
+        *(['request%links_only=.true.'] if mg7 else []),
         'request%m=m', 'request%n=n', 'call mc_born_local(p,request,result)',
         'ans=result%correlation', 'amp_split_soft=result%soft',
         'amp_split_cnt=result%split_counterterms', 'end']

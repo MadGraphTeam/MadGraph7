@@ -48,9 +48,10 @@
 ! ewsudakov_madmatrix.f). They are formed once, after the evaluation, and the
 ! cache keeps the sums.
 !
-! In record mode (fixed-order prefetch) the providers record their requests
-! instead of answering them; mmb_dispatch then evaluates them, one call per
-! library, and the requests of the evaluation pass find them in the cache.
+! In record mode (the prefetch pass of a fixed-order cohort, or the prepare
+! stage of a native MC cohort) the providers record their requests instead of
+! answering them; mmb_dispatch then evaluates them, one call per library, and
+! the requests of the evaluation pass find them in the cache.
 ! The width of a call does not change its results (MadMatrix computes each
 ! event alone), so a prefetched point gives the bytes of a point evaluated
 ! alone.
@@ -570,7 +571,7 @@ contains
     end do
   end subroutine mmb_sudakov_configure
 
-  ! The start of a fixed-order cohort: the points of the last are not
+  ! The start of a cohort: the points of the last are not
   ! needed again
   subroutine mmb_begin()
     integer :: pid

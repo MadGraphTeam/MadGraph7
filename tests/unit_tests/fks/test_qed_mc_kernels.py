@@ -41,7 +41,7 @@ class TestQEDMCKernels(unittest.TestCase):
                                            for line in source.splitlines()))
         (work / 'scale.f90').write_text(
             'module scale_module\ninteger :: born_flow_picked\nend module\n')
-        names = ('prepare_MCsubtraction_born', 'get_mbar', 'compute_splitting_kernels',
+        names = ('prepare_MCsubtraction_born', 'get_mbar', 'mbar_born_momenta', 'compute_splitting_kernels',
                  'compute_splitting_kernel_icode1', 'compute_splitting_kernel_icode2',
                  'compute_splitting_kernel_icode3', 'compute_splitting_kernel_icode4',
                  'xfact_ileg12', 'xfact_ileg3', 'xfact_ileg4', 'py8_gluon_recoil_weight')

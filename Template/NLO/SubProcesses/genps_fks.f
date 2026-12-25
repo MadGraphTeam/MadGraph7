@@ -145,11 +145,13 @@ c cnbody is true, so this entry must not mean "Born momenta only".
 c Born/virtual integration still uses the regulated FKS soft-endpoint
 c measure and massive-branch support. Keep that adapter distinct from
 c sampling a plain Born point, whose measure contains no radiation.
+c A Born point already sampled in point (prepare_native_borns) is reused
+c on the conditions of fks_born_matches.
       implicit none
       include 'timing_variables.inc'
       integer ndim,iconfig
       double precision wgt,x(99)
-      type(fks_phase_space_point),intent(out) :: point
+      type(fks_phase_space_point),intent(inout) :: point
 
       if(timing_sampled)call timing_enter(timing_phase_space)
       call initialize_fks_phase_space(iconfig)
