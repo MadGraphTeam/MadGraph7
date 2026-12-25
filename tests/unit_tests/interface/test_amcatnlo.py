@@ -434,7 +434,21 @@ class TestRealBackendCheck(unittest.TestCase):
         cmd.stop_for_runweb = True
         cmd.me_dir = self.tmpdir
         cmd.run_card = {'nlo_real_backend': backend}
-        cmd.check_real_backend(['P0_uux_ttx'], exe, nocompile)
+        cmd.check_real_backend(
+            sorted(os.listdir(pjoin(self.tmpdir, 'SubProcesses'))), exe, nocompile)
+
+    def test_directory_that_loads_the_born_library_of_another_one(self):
+        """[LOonly] mg7 output: only one of the directories with the same Born
+        has the build fragment, but all of them run on a CPU backend."""
+        builder = pjoin(self.tmpdir, 'SubProcesses', 'P0_ddx_ttx')
+        os.makedirs(builder)
+        Path(builder, 'nlo_real_offload.mk').write_text('')
+        Path(builder, 'nlo_real.mk').write_text('NLO_BORN_DIRS := PMM_B1_B\n')
+        self.check('scalar', 'madevent_mintFO', False)
+        self.check('auto', 'madevent_mintFO', False)
+        for backend in ('fortran', 'cuda'):
+            self.assertRaisesRegex(amcatnlo_run.aMCatNLOError, 'CPU backend',
+                self.check, backend, 'madevent_mintFO', False)
 
     def test_backend_needs_an_mg7_output(self):
         for exe in ('madevent_mintFO', 'madevent_mintMC'):

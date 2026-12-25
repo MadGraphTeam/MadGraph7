@@ -2788,15 +2788,6 @@ class MultiProcess(base_objects.PhysicsObject):
                 # Generate leg list for process
                 leg_list = [copy.copy(leg) for leg in islegs]
                 
-                def get_flavor(id, fsleg):
-                    flavor = []
-                    if abs(id) in model.get('merged_particles'):
-                        for f in fsleg['flavor']:
-                            # multi-particle store the flavor for many id -> need to filter the one we are looking at
-                            if abs(f) in model.get('merged_particles')[abs(id)]:
-                                flavor.append(f)
-                    return flavor
-
                 if not fstags:
                     leg_list.extend([\
                             base_objects.Leg({'id':id, 'state': True,
@@ -2809,7 +2800,7 @@ class MultiProcess(base_objects.PhysicsObject):
                     leg_list.extend([\
                             fks_tag.TagLeg({'id':id, 'state': True,
                                            'polarization': fsleg['polarization'],
-                                           'flavor': get_flavor(id, fsleg),
+                                           'flavor': get_fs_flavor(id, fsleg),
                                            'onium': fsleg['onium'],
                                            'is_tagged': tag}) \
                             for id, fsleg, tag in zip(prod, fslegs, fstags)])

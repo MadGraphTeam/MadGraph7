@@ -41,7 +41,7 @@ MODEL = os.path.join(MG5DIR, 'tests', 'input_files', 'SMEFTatNLO_running-4f')
 
 UMAMI_SUCCESS, UMAMI_ERROR, UMAMI_ERROR_UNSUPPORTED_INPUT = 0, 1, 3
 UMAMI_ERROR_UNKNOWN_PARAMETER = 8
-UMAMI_IN_MOMENTA, UMAMI_IN_G_STRONG, UMAMI_IN_G_STRONG_EXTRA_SCALE = 0, 17, 19
+UMAMI_IN_MOMENTA, UMAMI_IN_G_STRONG, UMAMI_IN_G_STRONG_EXTRA_SCALE = 0, 17, 21
 UMAMI_OUT_MATRIX_ELEMENT = 0
 
 
@@ -114,6 +114,24 @@ class TestRunningBlocks(unittest.TestCase):
                          '%r*(parameters.mdl_MT/parameters.mdl_vev)' % (4 * math.pi))
         self.assertRaisesRegex(InvalidCmd, 'event scale', model_handling.running_matrix_entry,
                                self.model, '2. * (G)')
+
+    def test_parameters_of_the_terms(self):
+        """The constants that a term depends on are written, with what they are
+        computed from, although the process needs them for nothing else."""
+        def written(value):
+            self.made_up((value, ['cQq13', 'cQq11', 'aS']))
+            tmp = tempfile.mkdtemp(prefix='mmrunningterms')
+            self.addCleanup(shutil.rmtree, tmp)
+            converter = model_handling.MadMatrixUFOModelConverter(self.model, tmp, [], ['GC_31'])
+            return dict((param.name, param.expr) for param in converter.params_indep)
+        self.assertNotIn('mdl_vev', written('1.'))
+        with_term = written('MT/vev')
+        self.assertIn('mdl_vev', with_term)
+        for name in re.findall(r'mdl_\w+', with_term['mdl_vev']):
+            self.assertIn(name, with_term)
+        # a term that MadMatrix does not evaluate stops only what evolves it
+        self.made_up(('MT/vev', ['cQq11', 'cQq13', 'cQq83', 'aS']))
+        self.assertEqual(model_handling.running_term_parameters(self.model, ['GC_31']), [])
 
     def test_refused_forms(self):
         for names in (['cQq11', 'cQq13', 'cQq83', 'aS'],  # three parameters
@@ -207,6 +225,11 @@ class TestRunningLibrary(unittest.TestCase):
             command.exec_cmd('import model %s' % MODEL, errorhandling=False, printcmd=False, precmd=True)
             if name == 'running':
                 cls.elements = list(command._curr_model['running_elements'])
+                # a term that depends on a constant (vev) nothing else needs here,
+                # with the same value: RunningBlocks.h reads it from Parameters
+                term = SimpleNamespace(value='(%s) * vev / vev' % cls.elements[0].value,
+                                       run_objects=cls.elements[0].run_objects)
+                command._curr_model['running_elements'] = [term] + cls.elements[1:]
             elif name == 'plain':
                 command._curr_model['running_elements'] = []
             for line in ('generate u u~ > t t~ QED=0 NP^2<=2', 'add process g g > t t~ QED=0 NP=0',

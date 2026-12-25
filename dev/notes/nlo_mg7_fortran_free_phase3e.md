@@ -16,7 +16,8 @@ Status 2026-12-23, the Born part (on 3c, merged as `72cc5b4ebe`). It is
 built and validated but not committed. An mg7 NLO output now contains no
 generated Fortran Born, colour-linked Born or extra-counterterm matrix
 element either. What MadMatrix cannot evaluate is refused when the output
-is written. EW Sudakov is refused until Phase 3f. The virtual (3d) is now
+is written. EW Sudakov was refused until Phase 3f (2026-12-24,
+`dev/notes/nlo_madmatrix_ewsudakov_phase3f.md`). The virtual (3d) is now
 the only Fortran ME left. See "The Born part (on 3c)" → "As built".
 
 Plan: Phase 3e and gate G7 of
@@ -351,7 +352,7 @@ MG7 ME journal 1
 META exporter=mg7 period=1 pid=<pid> cwd=<job directory>
 META MANIFEST-FILE=../nlo_real_manifest.json
 MANIFEST <each line of nlo_real_manifest.json>
-META CARD-FILE=../../Cards/param_card.dat
+META CARD-FILE=../../Source/param_card_compiled.dat
 CARD <each line of the param card the bridge reads>
 PARAM <UMAMI name> <hex>
 REQ 1 kind=real row=<FKS row> real=<real ME> flav=<flavour, from 0> g=<hex> e=<hex> [mur=<hex>] [ge=<hex>] p=<4n hex>
@@ -650,8 +651,10 @@ K13 (37bffff2b8) merges grouped `P0_QQx_ttx` to 6 FKS rows, and the
 oracle holds 24. With the merge switched off in a scratch runner, the
 qcd real-components, fortran-vector, madmatrix-scalar, production-and-stops
 and mixed W+j production tests pass. Not run: the SIMD, low-memory and
-mixed W+j MadMatrix variants, and CUDA. The oracle needs re-recording for
-the merged rows (follow-up).
+mixed W+j MadMatrix variants, and CUDA. Repaired on 2026-12-24 without
+re-recording: `_case_for_output` binds each stored record to its FKS
+configuration and flavour index by (real ME, topology, PDGs), and the tests
+compare every row of a class, not its representative only.
 
 **IOTest drift** (reported, goldens not regenerated). `test_manager.py -R`
 on the eight FKS and EW Sudakov IOTests (`IOExportFKSTest`,
@@ -851,7 +854,7 @@ an open point of both outputs (`dev/plans/nlo_eft_running_plan.md`, G4).
   `CPPProcess` and by the call writer). `--hel_recycling` is refused for a
   running process, and `choose_good_helicities` leaves the choice to the
   first events: an amplitude zero at the card values need not be at μ′.
-- *Input.* `UMAMI_IN_G_STRONG_EXTRA_SCALE` = 19 is optional (design point 3).
+- *Input.* `UMAMI_IN_G_STRONG_EXTRA_SCALE` = 21 is optional (design point 3).
   GPU libraries do not support it and evaluate a running process at the
   card values; launch refuses cuda and hip for running reals (`gpu_refusal`).
 - *Grouping.* A flavoured coupling is per lane when any of its members is
@@ -1186,6 +1189,17 @@ The design above, with these choices and deviations.
    leg ij as spin leg and no colour links. `madmatrix_extra` writes
    `mcb_extra_<pid>_<k>`, `assign_madmatrix_slots` gives it a loader slot,
    and `madmatrix_extra_tables` gives the SBORN_CNT order tables.
+   *Fix (2026-12-24):* `born_cnt_<k>.f` averages with the identical-particle
+   factor of the sector's Born (`export_fks.get_den_factor_lines` with
+   `born_me`: IDEN 72 for `u u~ > a g` in the `u u~ > g g` directory), the
+   library with its own (36). For `u u~ > jj jj QED^2=4 QCD^2=4
+   [real=QCD]` (`jj = g a`) the mg7 extra counterterm was twice the
+   Fortran one, and the collinear tests of the sectors whose q q~ pair
+   comes from a photon failed (fraction 1.00 at QCD 2, QED 4). Each
+   sector now records the factors of its counterterm row and of its Born
+   row (`identical`, `_nlo_extra_sectors`), and `mcb_extra_<pid>_<k>`
+   scales by their ratio (`mm_sym`;
+   `test_extra_counterterm_takes_the_born_identical_factor`).
 8. **GPU reals.** `nlo_real.mk` builds the Born directories
    (`NLO_BORN_DIRS`) with `NLO_BORN_BUILD_BACKEND`: `NLO_BORN_BACKEND`, or
    `auto` when that is cuda or hip. The run interface
@@ -1358,12 +1372,13 @@ this note asked:
    lane.
 2. **UMAMI 1.6**: one 1.5 → 1.6 bump shared with 3c. It is a draft, not
    released, until both have landed: 3c adds the Born metadata and outputs,
-   3e the extra-scale input. Its key numbers are not final. On
-   `origin/madspace-fks` the provisional keys give these numbers other
-   meanings: outputs 15 to 19, metadata 18 and input 19 (there
-   `UMAMI_IN_SPIN_LEGS`). `UMAMI_OUT_COLOR_FLOW_WEIGHTS` is number 22 there,
-   and the Phase 3f session reports that its shape differs too. The two
-   numberings must be reconciled before 1.6 is released.
+   3e the extra-scale input. Its key numbers are not final. They follow
+   the provisional keys of `origin/madspace-fks`, which keep their names,
+   numbers and shapes (the user's rule of 2026-12-23): the Born returns
+   their `UMAMI_OUT_COLOR_CORRELATED` (15) and `UMAMI_OUT_COLOR_FLOW_WEIGHTS`
+   (22), and 3c's and 3e's other keys come after theirs, the extra-scale
+   input at 21 (`dev/notes/nlo_madmatrix_born_phase3c.md`, item 1). The
+   author of #512 must still agree before 1.6 is released.
 3. **`--me_exporter=fortran` at NLO** now; `auto` is the `nlo_real_backend`
    default of mg7 outputs until Phase 5; `fortran` is refused for them.
 4. **GPU and several amplitude orders**: cuda and hip are refused at launch.
@@ -1467,8 +1482,9 @@ this note asked:
   rule makes the same change (the widths of coloured Born particles), but
   not elsewhere: the EW Sudakov approximation zeroes every width, and
   `launch -x` keeps a compiled card that the user may have edited since.
-  Not changed here (follow-up): the bridge should read the card the
-  Fortran compiles, e.g. written next to `param_card.inc` by `treatcards`.
+  Fixed later (2026-12-23, `dev/notes/nlo_madmatrix_ewsudakov_phase3f.md`,
+  section 7): `treatcards` writes the card it compiles to
+  `Source/param_card_compiled.dat`, and the libraries read that one.
 - **A review of item 1** (independent reader, 2026-12-22) found no bug on
   the validated paths, and these:
   - *`output mg7` (LO) of a running model was refused* for running.py terms
@@ -1533,10 +1549,10 @@ Of Phase 3e:
 - *Port NLO reweighting to MadMatrix* (decision 8), and carry μ_R and μ′ in
   the LHE file so that MadSpin can follow `mue_over_ref ≠ 1`.
 - *The bridge reads the card as written*, not the card the Fortran compiles
-  ("Findings while building").
-- *Re-record `nlo_real_amplitudes_oracle.json`* for K13's merged rows
-  (6 in grouped `P0_QQx_ttx`, 24 in the oracle): the oracle tests of
-  `test_nlo_real_offload_contract.py` fail on the base commit already.
+  ("Findings while building"): done on 2026-12-24 (`ab80e8459e`, `9238d2536c`).
+- *`nlo_real_amplitudes_oracle.json` after K13* (6 merged rows in grouped
+  `P0_QQx_ttx`, 24 in the oracle): done on 2026-12-24 by rebinding the
+  records in `test_nlo_real_offload_contract.py`; the file is unchanged.
 - *Re-record the MC trace fixtures* of `tests/input_files/nlo_mc_batch_reference`
   from `--me_exporter=fortran` outputs: they hold `fortran` provider and
   `CANCEL` lines, which the checker now refuses; the trace callbacks also
@@ -1560,7 +1576,8 @@ Of Phase 3e:
 
 Of the Born part:
 - *Move EW Sudakov to MadMatrix* (Phase 3f, decided by the user on
-  2026-12-23): the single-helicity Born, the Goldstone Borns, the
+  2026-12-23; done on 2026-12-24 for physical flavours,
+  `dev/notes/nlo_madmatrix_ewsudakov_phase3f.md`, except the standalone): the single-helicity Born, the Goldstone Borns, the
   SU(2)-partner interferences at reshuffled momenta, and the parameter
   derivatives (`umami_set_parameter` on a dedicated instance). Until then an
   NLO output with `--ewsudakov` needs `--me_exporter=fortran`. The refusal
@@ -1583,8 +1600,8 @@ Of the Born part:
   sectors* (As built). This is a convention of the reference, not an error;
   it matters only if someone compares channels with Fortran.
 - *PR #690* (Fortran helicity filter learning from zero-momentum points)
-  is needed by the grouped W+j Fortran reference. It is not in this branch
-  yet: take it in at the rebase.
+  is needed by the grouped W+j Fortran reference. Merged into the NLO
+  grouping branch on 2026-12-23.
 
 Pre-existing, met on the way:
 - G² terms of running.py got the prefactor of aS terms (item 1 review;

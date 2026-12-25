@@ -243,6 +243,22 @@ def running_blocks(model, couplings):
     return blocks
 
 
+def running_term_parameters(model, couplings):
+    """The names of the model parameters that the terms of the running_blocks
+    of these couplings depend on: RunningBlocks.h reads them from Parameters
+    (running_matrix_entry). Empty for a block that MadMatrix does not evaluate:
+    a library that evolves the parameters refuses it (process_running_blocks),
+    the others do without its terms."""
+    try:
+        blocks = running_blocks(model, couplings)
+    except InvalidCmd:
+        return []
+    return [model_parameter_name(name)
+            for block in blocks for row in block.m1 + block.m2
+            for entry in row if isinstance(entry, str)
+            for name in re.findall(r'(?<![\w.])[A-Za-z_]\w*', entry)]
+
+
 def event_scales(model):
     """The scales besides alpha_s that the Fortran output sets for each
     event, as the dependence keys of the couplings and parameters name them
@@ -2664,6 +2680,51 @@ Parameters::getDerivativeByName( std::string, double*, double* )
                         changed = True
             self.params_dep = [parameter for parameter in self.params_dep
                                if parameter.name in selected]
+            used = self.used_independent_parameters()
+            self.params_indep = [parameter for parameter in self.params_indep
+                                 if parameter.name in used]
+
+    def used_independent_parameters(self):
+        """The names of the aS-independent parameters to write: those of the
+        param card, which are set and read by name at run time, and those that
+        the couplings, the aS-dependent parameters, the masses, the widths, the
+        custom propagators and the terms of running.py need, directly or through
+        one another.
+
+        The others would only be computed for nothing, and break the build when
+        they call a UFO function that the generated code does not define: a
+        model with EW loops computes counterterms here with recms, reglog or
+        grreglog, which no tree-level amplitude reads."""
+        identifier = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+        by_name = dict((param.name, param) for param in self.params_indep)
+        # the electric charge that UMAMI_IN_G_EW is relative to (ew_reference)
+        todo = [name for name in by_name if name.lower() in ('aewm1', 'mdl_ee')]
+        todo += self.params_ext_names
+        for param in (self.coups_indep + list(self.coups_dep.values()) +
+                      self.params_dep):
+            todo += identifier.findall(param.expr)
+        todo += running_term_parameters(self.model, list(self.coups_dep))
+        propagators = set()
+        for particle in self.model['particles']:
+            mass = particle.get('mass')
+            # CMASS_*: the complex-mass scheme (Model.change_mass_to_complex_scheme)
+            todo += [mass, 'CMASS_' + mass, particle.get('width')]
+            if isinstance(particle.get('propagator'), str) and particle.get('propagator'):
+                propagators.add(particle.get('propagator'))
+        if propagators:
+            from aloha.create_aloha import AbstractALOHAModel
+            ufo = AbstractALOHAModel.from_model(self.model).model
+            parameters = custom_propagator_parameters(ufo)
+            todo += [model_parameter_name(name) for propagator in propagators
+                     for name in parameters.get(propagator, [])]
+        used = set()
+        while todo:
+            name = todo.pop()
+            if name in used or name not in by_name:
+                continue
+            used.add(name)
+            todo += identifier.findall(by_name[name].expr)
+        return used
 
     def get_mg5_info_lines(self):
         return super().get_mg5_info_lines().replace('# ', '//')
@@ -2723,6 +2784,12 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         # The library of an NLO Born (madmatrix/nlo_born.py): the text of its
         # NloBornData.h, None for any other library
         self.nlo_born_data = kwargs.pop('nlo_born_data', None)
+        # The same for EWSudakovData.h (madmatrix/nlo_ewsudakov.py), of an NLO Born
+        # with the EW Sudakov approximation of its corrections
+        self.nlo_ewsudakov_data = kwargs.pop('nlo_ewsudakov_data', None)
+        # Whether the process is compiled into the library of another one, whose
+        # directory holds the one of this process (backend/common/EWSudakovUnit.cc)
+        self.library_unit = kwargs.pop('library_unit', False)
         super().__init__(*args, **kwargs)
         self.physical_flavor_indices = physical_flavor_indices
         if physical_flavor_indices:
@@ -3520,6 +3587,11 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         if self.nlo_born_data:
             with open(pjoin(self.path, 'NloBornData.h'), 'w') as stream:
                 stream.write(self.nlo_born_data)
+        if self.nlo_ewsudakov_data:
+            with open(pjoin(self.path, 'EWSudakovData.h'), 'w') as stream:
+                stream.write(self.nlo_ewsudakov_data)
+        if self.library_unit:
+            return # built by the makefile of its library
         # The build rules live in SubProcesses/<p_makefile>; SubProcesses/makefile
         # itself is the dispatcher that fans out over all the P* directories.
         # NB: this symlink is overwritten by the madevent makefile if this exists (#480)
@@ -3769,12 +3841,16 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         if self.nlo_real_order_blocks:
             payload['order_block_contract'] = 'nlo-real-all-local-umami15-v2'
         if self.nlo_born_data:
-            # The outputs of an NLO Born (UMAMI 1.6 draft) and the colour data
-            # they are made of; the real libraries keep their identity
+            # The outputs of an NLO Born (UMAMI 1.6 draft, v2: the keys of
+            # madspace-fks first) and the colour data they are made of; the
+            # real libraries keep their identity
             payload['umami_minor'] = 6
-            payload['nlo_born_contract'] = 'nlo-born-umami16-draft-v1'
+            payload['nlo_born_contract'] = 'nlo-born-umami16-draft-v2'
             payload['nlo_born_data'] = hashlib.sha256(
                 self.nlo_born_data.encode('utf-8')).hexdigest()
+        if self.nlo_ewsudakov_data:
+            payload['nlo_ewsudakov_data'] = hashlib.sha256(
+                self.nlo_ewsudakov_data.encode('utf-8')).hexdigest()
         encoded = json.dumps(payload, sort_keys=True,
                              separators=(',', ':')).encode('utf-8')
         return hashlib.sha256(encoded).hexdigest()

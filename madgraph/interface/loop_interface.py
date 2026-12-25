@@ -36,6 +36,7 @@ import madgraph.core.diagram_generation as diagram_generation
 import madgraph.loop.loop_diagram_generation as loop_diagram_generation
 import madgraph.loop.loop_base_objects as loop_base_objects
 import madgraph.loop.loop_helas_objects as loop_helas_objects
+import madgraph.loop.loop_exporters as loop_exporters
 import madgraph.core.helas_objects as helas_objects
 import madgraph.iolibs.export_v4 as export_v4
 import madgraph.iolibs.helas_call_writers as helas_call_writers
@@ -309,17 +310,37 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
 
 
 
-    def nlo_flavor_grouping_kept(self):
+    def nlo_flavor_grouping_kept(self, loop_type='virtual'):
         """Whether NLO, [virt=] and [noborn=] processes keep the merged
         flavours of the current model (set nlo_flavor_grouping True)."""
         if not (self.options.get('nlo_flavor_grouping', False) and
                 self.options.get('apply_flavor_grouping', True)):
             return False
+        if self._curr_model and not self._curr_model.merged_particles:
+            return False
+        # [LOonly=]: the physical flavour rows of a P directory come from its real
+        # emission processes, and it has a single, fake FKS configuration.
+        # --ewsudakov: the SU(2) partners and the charges are those of one flavour,
+        # and its amplitudes have no merged class yet
+        # (dev/notes/nlo_madmatrix_ewsudakov_phase3f.md).
+        physical = '[LOonly=]' if loop_type == 'LOonly' else \
+                   '--ewsudakov' if getattr(self, 'ewsudakov', False) else None
+        if physical:
+            previous = getattr(self, '_fks_multi_proc', None)
+            merged = self._curr_model.merged_particles if self._curr_model else {}
+            if previous and any(abs(leg.get('id')) in merged
+                                for born in previous.get('born_processes')
+                                for leg in born.born_amp['process']['legs']):
+                raise self.InvalidCmd(
+                    '%s needs physical flavours, and the processes generated so '
+                    'far have merged ones: use "set nlo_flavor_grouping False" '
+                    'before the first process.' % physical)
+            logger.info('Flavor grouping is not supported for %s: using '
+                        'physical flavours.' % physical)
+            return False
         if not self._curr_model:
             # _validate_loop_model imports sm, which keeps its grouping
             return True
-        if not self._curr_model.merged_particles:
-            return False
         reason = self._curr_model.get_flavor_grouping_unsupported_reason()
         if reason:
             logger.info('Flavor grouping is not supported at NLO for model '
@@ -331,7 +352,7 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
     def validate_model(self, loop_type='virtual', coupling_type='QCD', stop=True):
         """Use physical flavours for NLO, including any automatic model upgrade,
         unless nlo_flavor_grouping keeps the merged flavours."""
-        if self.nlo_flavor_grouping_kept():
+        if self.nlo_flavor_grouping_kept(loop_type):
             return self._validate_loop_model(loop_type, coupling_type, stop)
 
         with misc.TMP_variable(self.options, 'apply_flavor_grouping', False):
@@ -744,15 +765,14 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
                 
                 # assign a unique id number to all process
                 uid = 0
-                id_list = set() # the id needs also to be different to ensure that 
-                                # all the prefix are different which allows to have 
-                                # a unique library  
                 for me in self._curr_matrix_elements.get_matrix_elements():
                     uid += 1 # update the identification number
                     me.get('processes')[0].set('uid', uid)
-                    if me.get('processes')[0].get('id') in id_list:
-                        me.get('processes')[0].set('id', uid)
-                    id_list.add(me.get('processes')[0].get('id'))
+                # the id needs also to be different to ensure that all the
+                # prefix are different which allows to have a unique library
+                loop_exporters.LoopProcessExporterFortranSA.\
+                    set_unique_process_ids(
+                        self._curr_matrix_elements.get_matrix_elements())
 
             cpu_time2 = time.time()
             return ndiags, cpu_time2 - cpu_time1
@@ -926,6 +946,16 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
         
         return mg_interface.MadGraphCmd.do_check(self, line, *args,**opt)
     
+    @staticmethod
+    def get_split_leg_flavors(process):
+        """The flavour restriction of each leg of process, one of the
+        processes ProcessDefinition.__iter__ yields, as a multi-leg holds it
+        (initial-state flavours not crossed): [-11] for the e+ (merged into
+        _anti_lepton) of p p > e+ e- j."""
+        return [list(leg.get('flavor')) if leg.get('state') else
+                [-flavor for flavor in leg.get('flavor')]
+                for leg in process.get('legs')]
+
     def do_add(self, line, *args,**opt):
         """Generate an amplitude for a given process and add to
         existing amplitudes
@@ -979,6 +1009,12 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
             
         # Extract process from process definition
         myprocdef = self.extract_process(line)
+        # A process of the multiprocess split below: its command names the
+        # merged particle of a leg (_anti_lepton) where the definition named
+        # some of its flavours only (e+), so these come back here.
+        for mleg, flavors in zip(myprocdef.get('legs'),
+                                 opt.get('leg_flavors') or []):
+            mleg.set('flavor', list(flavors))
         # hack for multiprocess:
         if myprocdef.has_multiparticle_label():
             # split it in a loop
@@ -988,8 +1024,12 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
                 if '@' not in command:
                     command += ' @%s'  % base_proc.get('id')
                 command = ' '.join([command] + filter_options)
+                leg_flavors = self.get_split_leg_flavors(base_proc)
                 try:
-                    self.exec_cmd(command)
+                    if any(leg_flavors):
+                        self.exec_cmd(command, leg_flavors=leg_flavors)
+                    else:
+                        self.exec_cmd(command)
                     succes += 1
                 except Exception:
                     failed +=1
@@ -1025,8 +1065,14 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
                                             loop_filter = loop_filter,
                                             diagram_filter = diagram_filter)
         
+        restriction = \
+            helas_objects.HelasMatrixElement.get_process_flavor_restriction
         for amp in myproc.get('amplitudes'):
-            if amp not in self._curr_amps:
+            # Processes compare by the ids of their legs only: with merged
+            # flavours, e+ e- and mu+ mu- differ by the flavours of the legs.
+            if not any(amp == other and restriction(amp.get('process')) ==
+                       restriction(other.get('process'))
+                       for other in self._curr_amps):
                 self._curr_amps.append(amp)
             else:
                 warning = "Warning: Already in processes:\n%s" % \

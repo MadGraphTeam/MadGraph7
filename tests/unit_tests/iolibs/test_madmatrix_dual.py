@@ -399,7 +399,7 @@ class Library(object):
         assert self.lib.umami_set_parameter(self.handle, name.encode(), c_double(value), c_double(0)) == 0, name
 
     def seed(self, name, derivative):
-        return self.lib.madmatrix_set_parameter_derivative(self.handle, name.encode(), c_double(derivative))
+        return self.lib.umami_set_parameter_derivative(self.handle, name.encode(), c_double(derivative))
 
     def __call__(self, points, helicity=None, derivative=False, status=False, flavors=None, orders_out=True):
         n = len(points)
@@ -414,12 +414,11 @@ class Library(object):
         me, orders = (c_double * n)(), (c_double * (n * self.norders))()
         dme, dorders = (c_double * n)(), (c_double * (n * self.norders))()
         pointers = lambda arrays: (c_void_p * len(arrays))(*[ctypes.cast(a, c_void_p).value for a in arrays])
-        arguments = [self.handle, c_size_t(n), c_size_t(n), c_size_t(0), c_size_t(len(keys)),
-                     (c_int * len(keys))(*keys), pointers(inputs), c_size_t(2 if orders_out else 1), (c_int * 2)(0, 14), pointers([me, orders])]
-        if derivative:
-            code = self.lib.madmatrix_matrix_element_derivative(*arguments, dme, dorders)
-        else:
-            code = self.lib.umami_matrix_element(*arguments)
+        # UMAMI_OUT_MATRIX_ELEMENT, UMAMI_OUT_SQUARED_ORDERS and their derivatives
+        outputs = [(0, me)] + ([(14, orders)] if orders_out else []) + ([(26, dme), (27, dorders)] if derivative else [])
+        code = self.lib.umami_matrix_element(
+            self.handle, c_size_t(n), c_size_t(n), c_size_t(0), c_size_t(len(keys)), (c_int * len(keys))(*keys), pointers(inputs),
+            c_size_t(len(outputs)), (c_int * len(outputs))(*[key for key, _ in outputs]), pointers([array for _, array in outputs]))
         if status:
             return code
         assert code == 0, code
@@ -593,6 +592,92 @@ class TestDualOutput(unittest.TestCase):
         self.assertEqual((report['massless'], report['massless_constant']), (1, 0))
 
 
+# |M|^2 of e+ e- > a > mu+ mu- and its derivatives along each input, and alpha(G_F)
+EVALUATE_COMPLEX_MASS = EVALUATE.split('def points(')[0] + r'''
+dual, plain = Library(backend + '_d_dual'), Library(backend + '_d')
+event = [[250., 0., 0., 250.], [250., 0., 0., -250.], [250., 200., 0., 150.], [250., -200., 0., -150.]]
+names = ('mdl_Gf', 'mdl_MW', 'mdl_WW', 'mdl_MZ', 'mdl_WZ')
+report = {'inputs': dict((name, plain.get(name)) for name in names), 'derivatives': {}}
+for library in (plain, dual):
+    real, imag = c_double(), c_double()
+    assert library.lib.umami_get_parameter(library.handle, b'mdl_aEW', byref(real), byref(imag)) == 0
+    report.setdefault('alpha', []).append((real.value, imag.value))
+    report.setdefault('value', []).append(library([event])[0][0])
+for name in names:
+    assert dual.seed(name, 1.) == 0
+    report['derivatives'][name] = dual([event], derivative=True)[1][0]
+    assert dual.seed(name, 0.) == 0
+print('REPORT' + json.dumps(report))
+'''
+
+# What makes a G_F scheme of the sm model: alpha is then a modulus of complex masses
+# squared in the complex-mass scheme, and the inverse of alpha a parameter that follows from it
+GF_SCHEME = """
+MW.nature, MW.value, MW.lhablock, MW.lhacode = 'external', 80.419, 'MASS', [24]
+aEW.value = ('cmath.sqrt(2)*Gf/cmath.pi*abs(MW**2*(1 - MW**2/MZ**2))'
+             '*(re(MW**2) + complex(0,1)*im(MW**2))/MW**2')
+aEWM1.nature, aEWM1.value = 'internal', '1/aEW'
+del aEWM1.lhablock, aEWM1.lhacode
+all_parameters.append(all_parameters.pop(all_parameters.index(aEWM1)))
+"""
+
+
+@unittest.skipUnless(shutil.which('g++') and shutil.which('make'), 'requires a C++ compiler')
+class TestComplexMassParameters(unittest.TestCase):
+    """The complex-mass scheme of a model that takes re, im and abs of complex parameters"""
+
+    def test_alpha_from_complex_masses(self):
+        """As loop_qcd_qed_sm_Gmu does, which did not compile. The process has no other
+        parameter than alpha: its value and its derivatives are known."""
+        import aloha
+        from madgraph.interface.master_interface import MasterCmd
+        with mock.patch.object(aloha, 'complex_mass', aloha.complex_mass), \
+             tempfile.TemporaryDirectory() as directory:
+            root, model = Path(directory), Path(directory) / 'sm_gf'
+            shutil.copytree(TEMPLATES.parents[3] / 'models/sm', model,
+                            ignore=shutil.ignore_patterns('*.pkl', '*.log', '__pycache__'))
+            with (model / 'parameters.py').open('a') as stream:
+                stream.write(GF_SCHEME)
+            card = model / 'restrict_default.dat'
+            card.write_text(card.read_text().replace('Block MASS', 'Block MASS\n   24 80.419 # MW'))
+            interface = MasterCmd()
+            for command in ('set automatic_html_opening False --no_save',
+                            'set complex_mass_scheme True --no_save',
+                            'import model %s' % model,
+                            'generate e+ e- > mu+ mu- / z h',
+                            'output standalone %s --derivatives=True' % (root / 'output')):
+                interface.exec_cmd(command, errorhandling=False, printcmd=False,
+                                   precmd=True, postcmd=True)
+            process, = (root / 'output/SubProcesses').glob('P1_*')
+            backend = [name for name, _, _ in cpu_backends()][-1]
+            for dual in ('0', '1'):
+                built = subprocess.run(['make', 'lib', '-j4', 'BACKEND=' + backend, 'FPTYPE=d', 'DUAL=' + dual],
+                                       cwd=process, capture_output=True, text=True, timeout=600)
+                self.assertEqual(built.returncode, 0, built.stdout[-2000:] + built.stderr[-4000:])
+            result = subprocess.run([sys.executable, '-c', EVALUATE_COMPLEX_MASS, str(root / 'output'), backend],
+                                    capture_output=True, text=True, timeout=300)
+            self.assertEqual(result.returncode, 0, result.stdout[-2000:] + result.stderr[-4000:])
+        report = json.loads(result.stdout.split('REPORT')[1])
+        gf, mw, ww, mz, wz = [report['inputs']['mdl_' + name] for name in ('Gf', 'MW', 'WW', 'MZ', 'WZ')]
+        self.assertGreater(min(ww, wz), 1.)
+        w2, z2 = complex(mw**2, -mw * ww), complex(mz**2, -mz * wz)
+        square = w2 * (1 - w2 / z2)
+        alpha = math.sqrt(2) * gf * abs(square) / math.pi
+        # massless fermions, at cos(theta) = 0.6
+        value = (4 * math.pi * alpha)**2 * (1 + 0.6**2)
+        # d ln|square| = Re( d square / square ), by the complex mass squared that moves
+        by_w2, by_z2 = (1 - 2 * w2 / z2) / square, (w2 / z2)**2 / square
+        slopes = {'mdl_Gf': 1 / gf, 'mdl_MW': (by_w2 * complex(2 * mw, -ww)).real, 'mdl_WW': (by_w2 * -1j * mw).real,
+                  'mdl_MZ': (by_z2 * complex(2 * mz, -wz)).real, 'mdl_WZ': (by_z2 * -1j * mz).real}
+        for (real, imag), observed in zip(report['alpha'], report['value']):
+            self.assertAlmostEqual(real / alpha, 1., delta=1e-13)
+            self.assertAlmostEqual(imag / alpha, 0., delta=1e-13)
+            self.assertAlmostEqual(observed / value, 1., delta=1e-12)
+        for name, slope in slopes.items():
+            scale = report['inputs'][name]
+            self.assertAlmostEqual(report['derivatives'][name] / value * scale, 2 * slope * scale, delta=1e-12, msg=name)
+
+
 # The outputs of an NLO Born library at one point of d d~ > t t~: keys are those of umami.h
 EVALUATE_BORN = r'''
 import ctypes, json, re, sys
@@ -614,22 +699,20 @@ inputs = [(c_double * 16)(*[p[i][k] for k in range(4) for i in range(4)]), (c_do
 names = ('UMAMI_IN_MOMENTA', 'UMAMI_IN_ALPHA_S', 'UMAMI_IN_FLAVOR_INDEX')
 
 
-def call(function, noutputs, *derivatives):
-    me, links = (c_double * 1)(), (c_double * nlinks.value)()
-    code = function(handle, c_size_t(1), c_size_t(1), c_size_t(0), c_size_t(3), (c_int * 3)(*[keys[n] for n in names]),
-                    pointers(inputs), c_size_t(noutputs),
-                    (c_int * 2)(keys['UMAMI_OUT_MATRIX_ELEMENT'], keys['UMAMI_OUT_COLOR_LINKED']),
-                    pointers([me, links]), *derivatives)
-    return code, me[0], list(links)
+def call(*outputs):
+    arrays = [(c_double * (nlinks.value if name == 'UMAMI_OUT_COLOR_CORRELATED' else 1))() for name in outputs]
+    code = lib.umami_matrix_element(
+        handle, c_size_t(1), c_size_t(1), c_size_t(0), c_size_t(3), (c_int * 3)(*[keys[n] for n in names]), pointers(inputs),
+        c_size_t(len(outputs)), (c_int * len(outputs))(*[keys[name] for name in outputs]), pointers(arrays))
+    return [code] + [list(array) for array in arrays]
 
 
-report = {'unsupported': keys['UMAMI_ERROR_UNSUPPORTED_OUTPUT'], 'values': call(lib.umami_matrix_element, 2)}
-if hasattr(lib, 'madmatrix_set_parameter_derivative'):
-    assert lib.madmatrix_set_parameter_derivative(handle, b'mdl_MT', c_double(1.)) == 0
-    derivative = (c_double * 1)()
-    report['alone'] = call(lib.madmatrix_matrix_element_derivative, 1, derivative, None)[0]
-    report['derivative'] = derivative[0]
-    report['with_links'] = call(lib.madmatrix_matrix_element_derivative, 2, derivative, None)[0]
+value, links, derivative = 'UMAMI_OUT_MATRIX_ELEMENT', 'UMAMI_OUT_COLOR_CORRELATED', 'UMAMI_OUT_MATRIX_ELEMENT_DERIVATIVE'
+report = {'unsupported': keys['UMAMI_ERROR_UNSUPPORTED_OUTPUT'], 'values': call(value, links)}
+if hasattr(lib, 'umami_set_parameter_derivative'):
+    assert lib.umami_set_parameter_derivative(handle, b'mdl_MT', c_double(1.)) == 0
+    report['alone'], _, (report['derivative'],) = call(value, derivative)
+    report['with_links'] = call(value, links, derivative)[0]
 print(json.dumps(report))
 '''
 
@@ -638,7 +721,7 @@ class TestDualBorn(unittest.TestCase):
     """The Born library of an mg7 NLO output, with its outputs of the NLO (NloBorn.cc)"""
 
     def test_born_library(self):
-        """It builds with DUAL=1. Its colour-linked Borns are values only: a derivative
+        """It builds with DUAL=1. Its colour correlations are values only: a derivative
         asked for together with them is refused, one of the matrix element is given."""
         from madgraph.interface.master_interface import MasterCmd
         make = shutil.which('make')
@@ -665,9 +748,9 @@ class TestDualBorn(unittest.TestCase):
                 self.assertEqual(run.returncode, 0, run.stderr)
                 reports.append(json.loads(run.stdout))
         plain, dual = reports
-        for (code, value, links) in (plain['values'], dual['values']):
+        for (code, (value,), links) in (plain['values'], dual['values']):
             self.assertEqual(code, 0)
-            self.assertAlmostEqual(value / plain['values'][1], 1., delta=1e-12)
+            self.assertAlmostEqual(value / plain['values'][1][0], 1., delta=1e-12)
             self.assertTrue(links)
             for link, reference in zip(links, plain['values'][2]):
                 self.assertLess(abs(link - reference), 1e-12 * value)

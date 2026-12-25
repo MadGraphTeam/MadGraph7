@@ -4,16 +4,17 @@
 //
 // The outputs of an NLO Born library (UMAMI 1.6 draft, see umami.h and
 // dev/notes/nlo_madmatrix_born_phase3c.md): the Born of every squared order,
-// its colour-linked and spin-correlated forms, the square of every amplitude
-// order at every helicity row, the colour-flow weights and the colour
-// amplitudes, all from one evaluation of the colour amplitudes of every
-// contributing helicity row. The FKS sector picks among these results; none of
-// them depends on it.
+// its colour correlations (UMAMI_OUT_COLOR_CORRELATED, a provisional key of
+// madspace-fks) and helicity-flip interferences, the square of every amplitude
+// order at every helicity row, the colour-flow weights (UMAMI_OUT_COLOR_FLOW_WEIGHTS,
+// madspace-fks) and the colour amplitudes, all from one evaluation of the colour
+// amplitudes of every contributing helicity row. The FKS sector picks among
+// these results; none of them depends on it.
 //
 // Only a library written for an NLO Born has them: its P directory holds
-// NloBornData.h (the colour-link matrices and the spin legs), umami.cc tests
-// for that header with __has_include, and the makefile builds NloBorn.o there.
-// CPU backends only.
+// NloBornData.h (the colour-correlation matrices and the spin legs), umami.cc
+// tests for that header with __has_include, and the makefile builds NloBorn.o
+// there. CPU backends only.
 
 #ifndef MADMATRIX_NLOBORN_H
 #define MADMATRIX_NLOBORN_H 1
@@ -36,18 +37,23 @@ namespace madmatrix
     double* squared_orders = nullptr; // UMAMI_OUT_SQUARED_ORDERS
     double* diagram_amp2 = nullptr;   // UMAMI_OUT_DIAGRAM_AMP2
     double* helicities = nullptr;     // UMAMI_OUT_HELICITY_MATRIX_ELEMENTS
-    double* links = nullptr;          // UMAMI_OUT_COLOR_LINKED
-    double* spin = nullptr;           // UMAMI_OUT_SPIN_CORRELATED
+    double* correlated = nullptr;     // UMAMI_OUT_COLOR_CORRELATED
+    double* flip = nullptr;           // UMAMI_OUT_HELICITY_FLIP
     double* flows = nullptr;          // UMAMI_OUT_COLOR_FLOW_WEIGHTS
     double* amplitudes = nullptr;     // UMAMI_OUT_COLOR_AMPLITUDES
     // whether the call asks for an output that only this file computes
-    bool born() const { return helicities || links || spin || flows || amplitudes; }
+    bool born() const { return helicities || correlated || flip || flows || amplitudes; }
+    bool any() const { return born() || matrix_element || squared_orders || diagram_amp2; }
   };
 
-  // Whether key is one of the Born outputs that only NloBorn.cc computes
+  // Whether key is one of the Born outputs that only NloBorn.cc computes and
+  // this library returns (UMAMI_OUT_COLOR_CORRELATED: not that of an extra
+  // counterterm, written without colour correlations)
   bool nloBornOutput( UmamiOutputKey key );
 
-  // The 1.6 draft metadata of the Born; UMAMI_ERROR_UNSUPPORTED_META for any other key
+  // The 1.6 draft metadata of the Born, and UMAMI_META_COLOR_REPRESENTATIONS
+  // (which every flavour row of an NLO Born shares, and UmamiOrderMetadata.h
+  // gives for one row only); UMAMI_ERROR_UNSUPPORTED_META for any other key
   UmamiStatus nloBornMeta( UmamiMetaKey key, void* result );
 
   // Evaluate the outputs for nevt lanes (whole event pages) prepared as for

@@ -150,24 +150,23 @@ This makes a second library (``lib/libmadmatrix_*_dual.so``) next to the plain o
 which is unchanged. One evaluation of it returns :math:`|M|^2` and its derivative along
 one direction in the inputs of the ``param_card`` (masses, widths, couplings), at fixed
 momenta and fixed :math:`\alpha_s`. The derivative is exact to rounding: no parameter is
-shifted. The library has the UMAMI functions of the plain one and three more:
+shifted. On top of what the plain library has:
 
-``madmatrix_set_parameter_derivative(handle, name, t)``
+``umami_set_parameter_derivative(handle, name, t)``
     Component of the direction along the parameter ``name`` (0 for each of them at
     first). The derivative is :math:`\sum_i t_i\,\partial |M|^2/\partial p_i`; the
     parameters that the model computes from the :math:`p_i` follow. A parameter that is
     not an input of the ``param_card``, and ``aS``, are refused.
 
-``madmatrix_matrix_element_derivative(..., derivative, orders_derivative)``
-    The arguments of ``umami_matrix_element``, then two arrays for the derivatives of
-    ``UMAMI_OUT_MATRIX_ELEMENT`` and ``UMAMI_OUT_SQUARED_ORDERS``, laid out as these are
-    (either can be ``NULL``). With ``UMAMI_IN_HELICITY_INDEX`` they are those of the
-    helicity of each event.
+``UMAMI_OUT_MATRIX_ELEMENT_DERIVATIVE``, ``UMAMI_OUT_SQUARED_ORDERS_DERIVATIVE``
+    Outputs of ``umami_matrix_element``: the derivatives of ``UMAMI_OUT_MATRIX_ELEMENT``
+    and ``UMAMI_OUT_SQUARED_ORDERS``, laid out as these are. With
+    ``UMAMI_IN_HELICITY_INDEX`` they are those of the helicity of each event.
 
 ``madmatrix_get_parameter_derivative(handle, name, &re, &im)``
     The derivative of any parameter or coupling along the direction.
 
-These three functions are provisional. ``DUAL=1`` works with the CPU backends and
+This interface is provisional. ``DUAL=1`` works with the CPU backends and
 ``FPTYPE`` ``d``, ``f``, ``m`` and ``v``; it is refused with ``cuda``, ``hip``,
 ``FPTYPE=dd`` and ``DENSITY=1``. It does not use helicity recycling. The mass of an
 external particle that is zero has no derivative: the evaluation returns an error.

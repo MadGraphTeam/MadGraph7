@@ -241,6 +241,30 @@ class TestLoopInducedExternalFlavors(unittest.TestCase):
         cmd.exec_cmd('set nlo_flavor_grouping default --no_save')
         self.assertIs(cmd.options['nlo_flavor_grouping'], False)
 
+    def test_lo_only_processes_have_physical_flavours(self):
+        """An [LOonly=] process has no real emission, which gives the physical
+        flavour rows of the other modes: it is generated with physical
+        flavours, and cannot join processes with merged ones."""
+        cmd = MGCmd.MasterCmd()
+        cmd.no_notification()
+        cmd.exec_cmd('set nlo_flavor_grouping True --no_save')
+        cmd.exec_cmd('import model loop_sm')
+        cmd.exec_cmd('generate p p > e+ e- [LOonly=QCD]')
+        self.assertFalse(cmd._curr_model.merged_particles)
+        initial = set(tuple(leg.get('id') for leg in
+                            born.born_amp['process']['legs'][:2]) for born in
+                      cmd._fks_multi_proc['born_processes'])
+        self.assertIn((1, -1), initial)
+        self.assertIn((-4, 4), initial)
+
+        cmd.exec_cmd('import model loop_sm')
+        cmd.exec_cmd('generate p p > e+ e- [real=QCD]')
+        merged = dict(cmd._curr_model.merged_particles)
+        self.assertTrue(merged)
+        self.assertRaises(InvalidCmd, lambda: cmd.exec_cmd(
+            'add process p p > e+ e- j [LOonly=QCD]', errorhandling=False))
+        self.assertEqual(dict(cmd._curr_model.merged_particles), merged)
+
     def test_nlo_flavor_grouping_keeps_supported_grouped_models(self):
         """nlo_flavor_grouping keeps a supported grouped model as it is, and
         reloads an unsupported one with physical flavours."""

@@ -178,6 +178,12 @@ C      on this PS point
         MUST_INIT_EVENT = .FALSE.
         IF (COLLIERGLOBALCACHE.EQ.0) THEN
           CALL INITEVENT_CLL()
+        ELSEIF (COLLIER_CACHE_ACTIVE.NE.1) THEN
+C         The global cache is off (initialisation points,
+C         or a stability rescue of this PS point) and these
+C         calls are not counted: keep the counts of the last
+C         cached event for the check at the next PS point.
+          CALL INITEVENT_CLL((UNIQUE_ID-1)*N_CACHES+1)
         ELSE
           DO I=1,N_CACHES
 C           Record how many events where put in the cache. On the

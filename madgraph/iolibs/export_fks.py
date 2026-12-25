@@ -49,7 +49,8 @@ import madgraph.iolibs.ufo_expression_parsers as parsers
 import madgraph.iolibs.export_v4 as export_v4
 import madgraph.iolibs.born_support as born_support
 from madgraph.iolibs.export_ewsud_density import (colour_matrix,
-    DensityExporter, sudakov_term_expressions)
+    DensityExporter, sudakov_gmu_scheme, sudakov_lo_orders,
+    sudakov_term_expressions)
 import madgraph.loop.loop_exporters as loop_exporters
 import madgraph.various.q_polynomial as q_polynomial
 import madgraph.various.banner as banner_mod
@@ -955,6 +956,7 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                      'write_event.f',
                      'fill_MC_mshell.f',
                      'cluster.f',
+                     'row_topologies.inc',
                      'randinit',
                      'pineappl_maxproc.inc',
                      'pineappl_maxproc.h',
@@ -969,12 +971,18 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
 
         if matrix_element.ewsudakov:
             linkfiles.append('ewsudakov_functions.f')
+            if self.has_madmatrix_born():
+                # what the ewsudakov_wrapper.f of an mg7 output calls
+                linkfiles.append('ewsudakov_madmatrix.f')
         else:
             linkfiles.append('ewsudakov_functions_dummy.f')
-            if self.opt.get('nlo_real_offload'):
+            if self.has_madmatrix_born():
                 # instead of an ewsudakov_wrapper.f, which calls the Fortran
                 # Born (generate_ewsudakov_fks_files)
                 linkfiles.append('ewsudakov_wrapper_absent.f')
+
+        if self.has_madmatrix_born() and not matrix_element.real_processes:
+            linkfiles.append('nlo_born_prefetch.f')
 
         for file in linkfiles:
             ln('../' + file , '.')
@@ -1725,10 +1733,79 @@ As a result, the default card will not be tailored to the process generated.""")
         writer.writelines(lines)
 
 
+    @staticmethod
+    def get_configurations(me):
+        """The configurations of a matrix element: its diagrams with the
+        smallest vertices only, as a list of (index of the diagram, s-channel
+        vertices, t-channel vertices)."""
+        ninitial = me.get_nexternal_ninitial()[1]
+        diagrams = me.get('base_amplitude').get('diagrams')
+        model = me.get('base_amplitude').get('process').get('model')
+        sizes = [max([len(vert.get('legs')) for vert in diag.get('vertices')])
+                 for diag in diagrams]
+        return [(idiag,) + tuple(
+                    me.get('diagrams')[idiag].get('amplitudes')[0].\
+                    get_s_and_t_channels(ninitial, model, 990))
+                for idiag, size in enumerate(sizes) if size == min(sizes)]
+
+    @staticmethod
+    def get_row_propagator_ids(me, configurations, flavor):
+        """The PDG codes of the propagators in the configurations of a matrix
+        element (get_configurations) for one row of external flavors.
+
+        In a grouped model the propagators carry the code of a merged
+        particle, while the clustering of the run time compares them with the
+        physical external particles of a row. Returns one entry per
+        configuration: None if its diagram vanishes for the row, otherwise
+        {leg number: PDG code}, without sign for the t-channels (as in SPROP
+        and TPRID)."""
+        legs = frozenset(range(1, me.get_nexternal_ninitial()[0] + 1))
+        merged = me.get('processes')[0].get('model').get('merged_particles')
+        propagators = me.get_physical_propagators(flavor)
+        rows = []
+        for idiag, schannels, tchannels in configurations:
+            if propagators[idiag] is None:
+                rows.append(None)
+                continue
+            below = dict((leg, frozenset([leg])) for leg in legs)
+            ids = {}
+            for i, vertex in enumerate(schannels + tchannels[:-1]):
+                last_leg = vertex.get('legs')[-1]
+                number, pdg = last_leg.get('number'), last_leg.get('id')
+                below[number] = frozenset().union(
+                    *[below[leg.get('number')]
+                      for leg in vertex.get('legs')[:-1]])
+                particle = abs(pdg)
+                if particle in merged:
+                    # the wavefunction of this propagator is built from the
+                    # legs on either of its sides
+                    below_or_above = below[number]
+                    if below_or_above not in propagators[idiag]:
+                        below_or_above = legs - below_or_above
+                    particle = abs(propagators[idiag][below_or_above])
+                ids[number] = -particle if pdg < 0 and i < len(schannels) \
+                    else particle
+            rows.append(ids)
+        if all(ids is None for ids in rows):
+            # The integration channels are the configurations: such a row
+            # would silently be left out of the cross section.
+            raise MadGraph5Error(
+                'Flavor grouping: none of the integration channels of %s '
+                'exists for the external particles %s. Generate this process '
+                'with "set nlo_flavor_grouping False".' %
+                (me.get('processes')[0].nice_string().replace('Process: ', ''),
+                 list(flavor)))
+        return rows
+
     def write_configs_and_props_info_file(self, filename, matrix_element):
         """writes the configs_and_props_info.inc file that contains
         all the (real-emission) configurations (IFOREST) as well as
-        the masses and widths of intermediate particles"""
+        the masses and widths of intermediate particles. For a grouped
+        model, the particles are those of the physical row of each FKS
+        configuration (get_row_propagator_ids), and the file also has the
+        propagators of its underlying Born, whose topologies are written
+        once for all rows (write_born_conf_file), and the configurations of
+        both that vanish for the row (row_topologies.inc)."""
         lines = []
         lines.append("# C -> MAPCONFIG_D") 
         lines.append("# F/D -> IFOREST_D") 
@@ -1742,6 +1819,23 @@ As a result, the default card will not be tailored to the process generated.""")
         max_iconfig=0
         max_leg_number=0
 
+        # the configurations of each real matrix element and of the Born, and
+        # their propagators for each row of external flavors
+        configurations = {}
+        row_ids = {}
+        def get_row_ids(key, me, flavor):
+            if key not in configurations:
+                configurations[key] = self.get_configurations(me)
+            if (key, tuple(flavor)) not in row_ids:
+                row_ids[key, tuple(flavor)] = self.get_row_propagator_ids(
+                    me, configurations[key], flavor)
+            return row_ids[key, tuple(flavor)]
+
+        if any('flavor_class' in conf
+               for conf in matrix_element.get_fks_info_list()):
+            lines.append("# U -> UBORN_PROP")
+            lines.append("# V -> VANISHING/UBORN_VANISHING")
+
         ########################################################
         # this is for standard processes with [(real=)XXX]
         ########################################################
@@ -1751,18 +1845,20 @@ As a result, the default card will not be tailored to the process generated.""")
             s_and_t_channels = []
             mapconfigs = []
             fks_matrix_element=matrix_element.real_processes[conf['n_me'] - 1].matrix_element
-            base_diagrams = fks_matrix_element.get('base_amplitude').get('diagrams')
-            model = fks_matrix_element.get('base_amplitude').get('process').get('model')
-            minvert = min([max([len(vert.get('legs')) for vert in \
-                                    diag.get('vertices')]) for diag in base_diagrams])
+            if conf['n_me'] not in configurations:
+                configurations[conf['n_me']] = \
+                    self.get_configurations(fks_matrix_element)
+            flavor_class = conf.get('flavor_class')
+            if flavor_class:
+                real_ids = get_row_ids(conf['n_me'], fks_matrix_element,
+                                       flavor_class['real_flavor'])
+            else:
+                real_ids = [{}] * len(configurations[conf['n_me']])
     
             lines.append("# ")
             lines.append("# nFKSprocess %d" % iFKS)
-            for idiag, diag in enumerate(base_diagrams):
-                if any([len(vert.get('legs')) > minvert for vert in
-                        diag.get('vertices')]):
-                # Only 3-vertices allowed in configs.inc
-                    continue
+            for (idiag, schannels, tchannels), ids in zip(
+                                    configurations[conf['n_me']], real_ids):
                 iconfig = iconfig + 1
                 helas_diag = fks_matrix_element.get('diagrams')[idiag]
                 mapconfigs.append(helas_diag.get('number'))
@@ -1772,12 +1868,14 @@ As a result, the default card will not be tailored to the process generated.""")
                 lines.append("C   %4d   %4d   %4d " % (iFKS,iconfig,
                                                            helas_diag.get('number')))
     
-                # Need to reorganize the topology so that we start with all
-                # final state external particles and work our way inwards
-                schannels, tchannels = helas_diag.get('amplitudes')[0].\
-                    get_s_and_t_channels(ninitial, model, 990)
-    
-                s_and_t_channels.append([schannels, tchannels])
+                # The topology is reorganized (get_configurations) so that we
+                # start with all final state external particles and work our
+                # way inwards
+                if ids is None:
+                    # the diagram vanishes for the flavors of this row
+                    lines.append("V   %4d   %4d   %4d" % (iFKS,1,iconfig))
+                    ids = {}
+                s_and_t_channels.append([schannels, tchannels, ids])
     
                 # Write out propagators for s-channel and t-channel vertices
                 allchannels = schannels
@@ -1788,6 +1886,7 @@ As a result, the default card will not be tailored to the process generated.""")
                 for vert in allchannels:
                     daughters = [leg.get('number') for leg in vert.get('legs')[:-1]]
                     last_leg = vert.get('legs')[-1]
+                    pdg = ids.get(last_leg.get('number'), last_leg.get('id'))
                     lines.append("F   %4d   %4d   %4d   %4d" % \
                                      (iFKS,last_leg.get('number'), iconfig, len(daughters)))
                     for d in daughters:
@@ -1795,11 +1894,11 @@ As a result, the default card will not be tailored to the process generated.""")
                     if vert in schannels:
                         lines.append("S   %4d   %4d   %4d   %10d" % \
                                          (iFKS,last_leg.get('number'), iconfig,
-                                          last_leg.get('id')))
+                                          pdg))
                     elif vert in tchannels[:-1]:
                         lines.append("T   %4d   %4d   %4d   %10d" % \
                                          (iFKS,last_leg.get('number'), iconfig,
-                                          abs(last_leg.get('id'))))
+                                          abs(pdg)))
 
                 # update what the array sizes (mapconfig,iforest,etc) will be
                     max_leg_number = min(max_leg_number,last_leg.get('number'))
@@ -1808,6 +1907,18 @@ As a result, the default card will not be tailored to the process generated.""")
             # Write out number of configs
             lines.append("# Number of configs for nFKSprocess %d" % iFKS)
             lines.append("C   %4d   %4d   %4d" % (iFKS,0,iconfig))
+
+            if flavor_class:
+                lines.append("# Underlying Born of nFKSprocess %d" % iFKS)
+                for iconf, ids in enumerate(get_row_ids(
+                        'born', matrix_element.born_me,
+                        flavor_class['born_flavor']), 1):
+                    if ids is None:
+                        lines.append("V   %4d   %4d   %4d" % (iFKS,0,iconf))
+                        continue
+                    for number, pdg in ids.items():
+                        lines.append("U   %4d   %4d   %4d   %10d" % \
+                                         (iFKS,number,iconf,pdg))
             
             # write the props.inc information
             lines2.append("# ")
@@ -1826,7 +1937,9 @@ As a result, the default card will not be tailored to the process generated.""")
                         pow_part = 1 + int(particle.is_boson())
     
                     lines2.append("M   %4d   %4d   %4d   %10d " % \
-                                     (iFKS,leg.get('number'), iconf + 1, leg.get('id')))
+                                     (iFKS,leg.get('number'), iconf + 1,
+                                      configs[2].get(leg.get('number'),
+                                                     leg.get('id'))))
                     lines2.append("P   %4d   %4d   %4d   %4d " % \
                                      (iFKS,leg.get('number'), iconf + 1, pow_part))
 
@@ -2209,8 +2322,11 @@ c read it from the model.
               implicit none
               mg7_nlo_real_is_fortran=.true.
               end
-
-c Fixed-order real prefetch: available only with --me_exporter=mg7
+              """)
+        # An mg7 output without real emission has nlo_born_prefetch.f instead
+        # (generate_directories_fks)
+        if not self.has_madmatrix_born():
+            writer_me.writelines("""c Fixed-order real prefetch: available only with --me_exporter=mg7
               integer function mg7_fo_real_prefetch_mode()
               implicit none
               mg7_fo_real_prefetch_mode=0
@@ -2985,6 +3101,13 @@ c Fixed-order real prefetch: available only with --me_exporter=mg7
 
         self.generate_ewsudakov_fks_files(matrix_element, fortran_model)
 
+    def has_madmatrix_born(self):
+        """Are the Born amplitudes of the output in MadMatrix libraries, with
+        those of the EW Sudakov approximation: an NLO output with
+        --me_exporter=mg7. The EW Sudakov standalone, which has no Born
+        provider, keeps its Fortran ones."""
+        return bool(self.opt.get('nlo_real_offload')) and self.born_support_record is not None
+
     def generate_ewsudakov_fks_files(self, matrix_element, fortran_model):
         """Write context-local EW files, also for a reused Born provider."""
         if matrix_element.ewsudakov:
@@ -2998,6 +3121,16 @@ c Fixed-order real prefetch: available only with --me_exporter=mg7
 
         filename = 'ewsudakov_haslo.inc'
         has_lo = self.write_ewsud_has_lo(writers.FortranWriter(filename), matrix_element)
+
+        if self.has_madmatrix_born():
+            # An mg7 output has these amplitudes and their derivatives in the
+            # MadMatrix library of the Born (madmatrix/nlo_ewsudakov.py), and
+            # links ewsudakov_wrapper_absent.f without them
+            # (generate_directories_fks)
+            if matrix_element.ewsudakov:
+                self.write_sudakov_wrapper_madmatrix(
+                    writers.FortranWriter('ewsudakov_wrapper.f'), matrix_element)
+            return
 
         for j, sud_me in enumerate([me for me in matrix_element.sudakov_matrix_elements if me['type'] == 'goldstone']):
             filename = "ewsudakov_goldstone_me_%d.f" % (j + 1)
@@ -3031,13 +3164,10 @@ c Fixed-order real prefetch: available only with --me_exporter=mg7
                          base_me, sud_me, j, fortran_model, color_matrices)
 
         # finally, the wrapper for all matrix elements needed
-        # for the Sudakov approximation. An mg7 output without them links
-        # ewsudakov_wrapper_absent.f instead (generate_directories_fks), which
-        # does not call the Fortran Born.
-        if matrix_element.ewsudakov or not self.opt.get('nlo_real_offload'):
-            filename = "ewsudakov_wrapper.f"
-            self.write_sudakov_wrapper(writers.FortranWriter(filename),
-                                       matrix_element,has_lo,fortran_model)
+        # for the Sudakov approximation
+        filename = "ewsudakov_wrapper.f"
+        self.write_sudakov_wrapper(writers.FortranWriter(filename),
+                                   matrix_element,has_lo,fortran_model)
 
         # full spin-interference kernel for the spin-correlated reweighting,
         # which only the reweighting library links
@@ -4039,15 +4169,6 @@ Parameters              %(params)s\n\
                 ('comp_idfac', 'double precision comp_idfac'))
             if re.search(r'\b%s\b' % name, calls_to_me, re.IGNORECASE))
 
-        # FKS providers own their amplitude cache. Standalone Sudakov
-        # exports keep the original Born evaluator and its shared flag.
-        standalone_born = not hasattr(self, 'born_support_registry')
-        replace_dict['born_cache_declarations'] = (
-            'LOGICAL CALCULATEDBORN\nCOMMON/CCALCULATEDBORN/CALCULATEDBORN'
-            if standalone_born else '')
-        replace_dict['reset_born_cache'] = (
-            'CALCULATEDBORN=.FALSE.' if standalone_born else '')
-
         file = open(os.path.join(_file_path, \
                           'iolibs/template_files/ewsudakov_wrapper.inc')).read()
         file = file % replace_dict
@@ -4056,6 +4177,43 @@ Parameters              %(params)s\n\
         writer.writelines(file)
 
         return
+
+
+    def write_sudakov_wrapper_madmatrix(self, writer, matrix_element):
+        """Write the ewsudakov_wrapper.f of an mg7 output: the description of
+        the Sudakov amplitudes, for the routine that takes them from the
+        MadMatrix library of the Born (ewsudakov_madmatrix.f)."""
+        from madmatrix import nlo_ewsudakov
+        process = matrix_element.born_me['processes'][0]
+        bases, partners = nlo_ewsudakov.amplitudes(matrix_element)
+        nlegs = len(process['legs'])
+        name = born_dir_name(process)
+
+        def data(array, rows):
+            """A DATA statement for each column of a table"""
+            return '\n'.join('data (%s(i,%d),i=1,%d) /%s/' % (
+                array, column, len(row), ','.join(map(str, row)))
+                for column, row in enumerate(rows, 1))
+
+        template = open(os.path.join(
+            _file_path, 'iolibs/template_files/ewsudakov_wrapper_madmatrix.inc')).read()
+        writer.writelines(template % {
+            'provider': self.born_support_registry[name]['provider'],
+            'nbases': len(bases), 'npartners': len(partners),
+            # an array has at least one column
+            'partner_columns': max(1, len(partners)),
+            'iflist': ','.join('1' if leg['state'] else '-1' for leg in process['legs']),
+            'base_ids': data('base_ids', [
+                [leg['id'] for leg in base['matrix_element']['processes'][0]['legs']]
+                for base in bases]),
+            'base_legs': data('base_legs', [
+                [int(leg in base['legs']) for leg in range(1, nlegs + 1)] for base in bases]),
+            'partners': data('partners', [
+                [nlo_ewsudakov.PARTNER_TYPES.index(partner['type']) + 1, partner['base'] + 1] +
+                [value for leg in zip(partner['legs'], *partner['pdgs']) for value in leg] +
+                [0] * (6 - 3 * len(partner['legs']))
+                for partner in partners] or [[0] * 8]),
+            'gmu_scheme': '.true.' if sudakov_gmu_scheme(process['model']) else '.false.'})
 
 
     def check_sudakov_beams(self, matrix_element):
@@ -4113,7 +4271,7 @@ Parameters              %(params)s\n\
                 '      DOUBLE COMPLEX SAVED_AMPLITUDES(NGRAPHS,MAX_BHEL)')
             replace_dict['saved_amplitude_argument'] = ',SAVED_AMPLITUDES'
 
-        if not 'Gmu' in  self.model.get('name'):
+        if not sudakov_gmu_scheme(self.model):
             logger.warning('Warning, the parameter renormalisation should be done in the alpha(MZ) scheme')
             file = open(os.path.join(_file_path, \
                               'iolibs/template_files/ewsudakov_numder_me_alphamz.inc')).read()
@@ -4152,53 +4310,16 @@ Parameters              %(params)s\n\
         position (iamp)
         """
 
+        has_lo1 = has_lo2 = False
+        lo1_pos = lo2_pos = -100
         if matrix_element.ewsudakov:
-            # get the coupling combination of the born
-            squared_orders_born, amp_orders = matrix_element.born_me.get_split_orders_mapping()
-            split_orders = \
-                    matrix_element.born_me['processes'][0]['split_orders']
-
-            # compute the born orders
-            born_orders = []
-            split_orders = matrix_element.born_me['processes'][0]['split_orders'] 
-            for ordd in split_orders:
-                born_orders.append(matrix_element.born_me['processes'][0]['born_sq_orders'][ordd])
-
-            # check that there is at most one coupling combination
-            # that satisfies the born_orders constraints 
-            # (this is a limitation of the current implementation of the EW sudakov
-            nborn = 0
-            for orders in squared_orders_born:
-                if all([orders[i] <= born_orders[i] for i in range(len(born_orders))]):
-                    nborn += 1
-
-            if nborn > 1:
-                raise MadGraph5Error("ERROR: Sudakov approximation does not support cases where" + \
-                        " the Born has more than one coupling combination, found %d)" % nborn)
-
-            # now we can see if the process has a LO1
-            has_lo1 = bool(nborn)
+            squared_orders_born, _ = matrix_element.born_me.get_split_orders_mapping()
+            lo1, lo2 = sudakov_lo_orders(matrix_element.born_me)
+            has_lo1, has_lo2 = lo1 is not None, lo2 is not None
             if has_lo1:
-                lo1_pos = squared_orders_born.index(tuple(born_orders)) + 1
-            else:
-                lo1_pos = -100
-
-            # now determine the LO2 orders
-            lo2_orders = born_orders
-            lo2_orders[split_orders.index('QCD')] += -2
-            lo2_orders[split_orders.index('QED')] += 2
-
-            has_lo2 = tuple(lo2_orders) in squared_orders_born
-
+                lo1_pos = squared_orders_born.index(lo1) + 1
             if has_lo2:
-                lo2_pos = squared_orders_born.index(tuple(lo2_orders)) + 1
-            else:
-                lo2_pos = -100
-        else:
-            has_lo1 = False
-            has_lo2 = False
-            lo1_pos = -100
-            lo2_pos = -100
+                lo2_pos = squared_orders_born.index(lo2) + 1
 
         bool_dict = {True: '.true.', False: '.false.'}
 
@@ -4907,8 +5028,7 @@ Parameters              %(params)s\n\
                 real_process = fksborn.real_processes[info['n_me']-1]
                 fks_j_from_i_lines.extend(self.get_fks_j_from_i_lines(
                     real_process, i + 1, fks_common.physical_fks_j_from_i(
-                        real_process.fks_j_from_i, info,
-                        real_process.matrix_element.get('processes')[0].get('model'))))
+                        real_process, info)))
                 split_type_lines.append( \
                     'DATA (SPLIT_TYPE_D (%d, IPOS), IPOS=1, %d) / %s /' %
                       (i + 1, len(split_orders), 
@@ -5116,9 +5236,7 @@ Parameters              %(params)s\n\
                 groups.append([])
                 allowed_pairs.append(set())
             group = group_keys.index(key)
-            fks_j_from_i = fks_common.physical_fks_j_from_i(
-                real.fks_j_from_i, info,
-                real.matrix_element.get('processes')[0].get('model'))
+            fks_j_from_i = fks_common.physical_fks_j_from_i(real, info)
             allowed_pairs[group].update((i, j) for i, js in fks_j_from_i.items()
                                         for j in js if i > nincoming and i != j)
             sector_groups.append(group)
@@ -5907,9 +6025,8 @@ Parameters              %(params)s\n\
         processes = matrix_element.get('processes')
         model = processes[0].get('model')
 
-        if ninitial == 2 and model.get('merged_particles') and \
-                not subproc_group:
-            return self.get_grouped_pdf_lines_mir(mirror=mirror)
+        if model.get('merged_particles') and not subproc_group:
+            return self.get_grouped_pdf_lines_mir(ninitial, mirror=mirror)
 
         pdf_definition_lines = ""
         ee_pdf_definition_lines = ""
@@ -6071,7 +6188,7 @@ Parameters              %(params)s\n\
         # Remove last line break from pdf_lines
         return pdf_definition_lines[:-1], pdf_data_lines[:-1], pdf_lines[:-1], ee_pdf_definition_lines
 
-    def get_grouped_pdf_lines_mir(self, mirror=False):
+    def get_grouped_pdf_lines_mir(self, ninitial=2, mirror=False):
         """Return NLO luminosity code selected by the physical FKS class.
 
         A grouped topology carries pseudo-PDGs whose names are neither valid
@@ -6079,12 +6196,19 @@ Parameters              %(params)s\n\
         grouped directory is a class of physical rows with identical matrix
         elements: resolve the incoming PDF codes of each of its rows
         (FKS_ROW_PDG_D) from ``NFKSPROCESS`` at runtime, one IPROC per row,
-        instead of creating topology-named scalar variables.
+        instead of creating topology-named scalar variables. The rows of a
+        decay have weight one.
         """
 
         pdf_vars = """INTEGER NFKSPROCESS
       COMMON/C_NFKSPROCESS/NFKSPROCESS
-      INCLUDE 'fks_info.inc'
+      INCLUDE 'fks_info.inc'"""
+        if ninitial == 1:
+            return pdf_vars, '', """IPROC=FKS_NPROC_D(NFKSPROCESS)
+      PD(1:IPROC)=1D0
+      PD(0)=DBLE(IPROC)""", ''
+
+        pdf_vars += """
       INTEGER FKS_ROW
       INTEGER FKS_PDF_PDG1,FKS_PDF_PDG2
       DOUBLE PRECISION FKS_PDF1,FKS_PDF2"""
@@ -6382,9 +6506,12 @@ class ProcessOptimizedExporterFortranFKS(loop_exporters.LoopProcessOptimizedExpo
     # COMMON.  prepare_dp_terminal_batch must still recognize every producer
     # call, and dp_terminal_selection_is_terminal checks, in the batches of
     # each loop directory, that no updater reads a selected wavefunction and
-    # that each reaches CREATE_LOOP_COEFS.  Other template or writer drift is caught by the proof in
-    # test_export_fks.test_w_nlo_gen_qcd rather than at every output: across
-    # all the V directories it was quadratic in the process count.  With
+    # that each reaches CREATE_LOOP_COEFS.  Other template or writer drift in
+    # the loop directories, MODEL and DHELAS is caught by the proof in
+    # test_export_fks (test_w_nlo_gen_qcd, and test_w_nlo_gen_qcd_mg7 for an
+    # --me_exporter=mg7 output), not at every output.  When the proof also
+    # scanned the whole export, running it on every V directory was
+    # quadratic in the process count.  With
     # loop_optimized_tensor_ops False nothing is selected, so only the dense
     # updaters are written and finalize_dp_terminal_updates does not run.
     dp_terminal_rendered_proof = False

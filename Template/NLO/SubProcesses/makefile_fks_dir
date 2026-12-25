@@ -220,7 +220,8 @@ ewsudakov_sa: $(EWSUDSA)
 	$(FC) -o ewsudakov_sa $(EWSUDSA) $(LINKLIBS)  $(LDFLAGS)
 	strip ewsudakov_sa
 
-check_fks: $(FKSSA) $(BORN_SUPPORT_LIB)
+# libmodel.a holds the parameters of the card: link again when it changes
+check_fks: $(FKSSA) $(BORN_SUPPORT_LIB) $(wildcard $(LIBDIR)libmodel.a)
 	$(FC) $(FFLAGS) -o check_fks $(FKSSA) $(LINKLIBSSUD) $(BORN_SUPPORT_LINK) $(LDFLAGS) $(BORN_SUPPORT_GC)
 
 $(LIBDIR)/libdhelas.$(dylibext):
@@ -244,15 +245,23 @@ check_poles: $(POLES) $(libmadloop)
 	$(FC) -o check_poles $(POLES) $(NLOLIBS) $(APPLLIBS) $(LINKLIBS) $(FJLIBS) $(FO_EXTRAPATHS) $(FO_EXTRALIBS) $(LDFLAGS)
 	strip check_poles
 
+# The card that an executable is compiled with, for a run with --nocompile
+# (restore_compiled_card in amcatnlo_run_interface.py). None if Source was not
+# made since that card was written: libmodel.a has another one.
+KEEP_CARD = if [ ../../Source/param_card.inc -nt $(LIBDIR)libmodel.a ]; then rm -f $@.param_card.dat; \
+	elif [ -f ../../Source/param_card_linked.dat ]; then cp -f ../../Source/param_card_linked.dat $@.param_card.dat; fi
+
 madevent_mintMC: $(MINTMC) $(libmadloop) makefile $(LIBS)
 	$(FC) -o madevent_mintMC $(MINTMC) $(NLOLIBS) $(APPLLIBS) $(LINKLIBS) $(FJLIBS) $(FO_EXTRAPATHS) $(FO_EXTRALIBS) $(LDFLAGS)
 	rm handling_lhe_events.o
 	strip madevent_mintMC
+	@$(KEEP_CARD)
 
 madevent_mintFO: $(MINTFO) $(libmadloop) makefile $(LIBS)
 	$(FC) -o madevent_mintFO $(MINTFO) $(NLOLIBS) $(APPLLIBS) $(LINKLIBS) $(FJLIBS) $(FO_EXTRAPATHS) $(FO_EXTRALIBS) $(LDFLAGS)
 	rm handling_lhe_events.o
 	strip madevent_mintFO
+	@$(KEEP_CARD)
 
 reweight_xsec_events: $(RWGFILES) makefile $(LIBS)
 	$(FC) -o reweight_xsec_events $(RWGFILES) $(LINKLIBS) $(FJLIBS) $(LDFLAGS) $(BORN_SUPPORT_GC)
@@ -395,6 +404,15 @@ fks_buffered.o: weight_lines.o mint_module.o fks_phase_space_data.o driver.o
 native_real_me_chooser.o: mc_native_context.o nFKSconfigs.inc fks_info.inc orders.inc
 # born_support.o reads g' of a running Born (GOTHER) in an mg7 output
 setscales.o born_support.o: | couplmod
+
+# The batches of the fixed-order runs of an mg7 output: here for a P directory
+# without real emission, in its bridge for the others. Not in the fragment below:
+# a P directory that uses the Born library of another one has none.
+ifneq ($(wildcard nlo_born_prefetch.f),)
+FILES += nlo_born_prefetch.o
+gensym test_soft_col_limits check_poles madevent_mintFO madevent_mintMC: nlo_born_prefetch.o
+nlo_born_prefetch.o: $(LIBDIR)mc_born_support.mod
+endif
 
 -include nlo_real_offload.mk
 # The fragment extends FILES/FKSSA after make has expanded the prerequisites

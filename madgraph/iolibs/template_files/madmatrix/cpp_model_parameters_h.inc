@@ -32,9 +32,23 @@
 
 #include "read_slha.h"
 
+#include <cmath>
 #include <map>
 #include <set>
 #include <string>
+
+namespace std
+{
+  // std::abs is written out in the expressions of the parameters, here and in
+  // Parameters.cc. In the complex-mass scheme they can be complex: alpha(G_F)
+  // of loop_qcd_qed_sm_Gmu has the modulus of a product of masses squared
+  template<typename FP>
+  inline __host__ FP
+  abs( const madmatrix::cxsmpl<FP>& c )
+  {
+    return sqrt( c.real() * c.real() + c.imag() * c.imag() );
+  }
+}
 
 namespace madmatrix
 {
@@ -109,8 +123,9 @@ namespace madmatrix
     // setParameterByName). NB: dependent (aS-dependent) parameters and
     // couplings are not stored here at all in this backend (they are
     // recomputed fresh every event batch by computeDependentCouplings()), so
-    // they cannot be retrieved by name; only independent ones can. Returns
-    // false if "name" is unknown.
+    // they cannot be retrieved by name; only independent ones can. The
+    // param card parameters are always there, a parameter derived from them
+    // only if the process needs it. Returns false if "name" is unknown.
     bool getParameterByName( std::string name, double* real, double* imag );
     // Drop all overrides previously set via setParameterByName(), so that the
     // next setIndependentParameters(slha) call starts from a clean slate (e.g.

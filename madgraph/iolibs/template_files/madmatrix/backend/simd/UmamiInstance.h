@@ -14,6 +14,10 @@
 #if __has_include( "RunningBlocks.h" )
 #include "RunningEvolution.h" // defines MADMATRIX_RUNNING_PROCESS
 #endif
+#if __has_include( "EWSudakovData.h" ) and !defined MADMATRIX_DOUBLEDOUBLE
+#include "EWSudakov.h" // the library of an NLO Born with its EW Sudakov amplitudes
+#define MADMATRIX_EWSUDAKOV 1
+#endif
 
 #include <cstddef>
 #include <memory>
@@ -50,6 +54,10 @@ namespace madmatrix
     // The constants of the evolution of the parameters that running.py evolves to
     // the extra scale of each event
     RunningConstants running;
+#endif
+#ifdef MADMATRIX_EWSUDAKOV
+    // The EW Sudakov amplitudes, which share the parameters of process
+    std::unique_ptr<EWSudakov> sudakov;
 #endif
     // The state of the spin-density matrices of this instance (Density.cc), made at
     // the first madmatrix_density* call: opaque here, Density.o is not in every build

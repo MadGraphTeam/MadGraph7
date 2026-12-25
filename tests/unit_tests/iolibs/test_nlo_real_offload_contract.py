@@ -28,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -233,6 +234,34 @@ int main() {
                 'nlo_real'),
             nlo_exporter)
 
+    def test_zero_widths_are_those_of_the_compiled_card(self):
+        """u u~ > z e+ e- t t~: without the mixed expansion treatcards keeps
+        the width of the Z (zero_nlo_widths), and so must the libraries."""
+        particles = {2: ('ZERO', 3), 23: ('mdl_WZ', 1), 11: ('ZERO', 1),
+                     6: ('mdl_WT', 3)}
+
+        class Model(object):
+            @staticmethod
+            def get_particle(pdg):
+                width, color = particles[abs(pdg)]
+                return {'width': width, 'color': color}
+
+        legs = [{'id': pdg} for pdg in (2, -2, 23, -11, 11, 6, -6)]
+        matrix_element = {'processes': [{'model': Model(),
+                                         'legs_with_decays': legs}]}
+        for options, expected in (({}, {'mdl_WZ', 'mdl_WT'}),
+                                  ({'nlo_mixed_expansion': True},
+                                   {'mdl_WZ', 'mdl_WT'}),
+                                  ({'nlo_mixed_expansion': False}, {'mdl_WT'})):
+            exporter = object.__new__(
+                madmatrix_output.ProcessExporterMadMatrixNLOReal)
+            exporter.opt, writer = options, type('Writer', (), {})()
+            exporter.use_flavor_mask = False
+            with patch.object(exporter, 'check_split_orders', create=True), \
+                    patch.object(exporter, 'oneprocessclass', create=True):
+                exporter._configure_nlo_process_exporter(matrix_element, writer)
+            self.assertEqual(writer.zero_width_parameters, expected, options)
+
     def test_nlo_real_manifest_schema_is_versioned(self):
         """The generated row/ME/order map has a stable first-version schema."""
 
@@ -359,14 +388,33 @@ _Static_assert(UMAMI_OUT_FLAVOR_INDEX==13,"released flavour output");
 _Static_assert(UMAMI_OUT_SQUARED_ORDERS==14,"NLO output");
 _Static_assert(UMAMI_IN_G_EW==18,"optional EW coupling");
 _Static_assert(UMAMI_META_SQUARED_ORDER_POWERS==10,"coupling powers");
-_Static_assert(UMAMI_IN_G_STRONG_EXTRA_SCALE==19,"running.py extra scale");
 _Static_assert(UMAMI_MINOR_VERSION==6,"additive ABI");
 _Static_assert(UMAMI_META_SQUARED_ORDER_SELECTED==17,"released 1.5 metadata");
-_Static_assert(UMAMI_META_AMPLITUDE_ORDER_COUNT==18,"1.6 draft Born metadata");
-_Static_assert(UMAMI_META_COLOR_BASIS==26,"1.6 draft Born metadata");
-_Static_assert(UMAMI_OUT_HELICITY_MATRIX_ELEMENTS==15,"1.6 draft Born outputs");
-_Static_assert(UMAMI_OUT_COLOR_AMPLITUDES==19,"1.6 draft Born outputs");
-_Static_assert(UMAMI_OUTPUT_KEY_COUNT==20,"1.6 draft Born outputs");
+_Static_assert(UMAMI_META_EW_SUDAKOV_INTERFERENCE_COUNT==18,"madspace-fks metadata");
+_Static_assert(UMAMI_IN_SPIN_LEGS==19,"madspace-fks inputs");
+_Static_assert(UMAMI_IN_SPIN_VECTORS==20,"madspace-fks inputs");
+_Static_assert(UMAMI_OUT_COLOR_CORRELATED==15,"madspace-fks outputs");
+_Static_assert(UMAMI_OUT_SPIN_CORRELATED==16,"madspace-fks outputs");
+_Static_assert(UMAMI_OUT_LOOP==17,"madspace-fks outputs");
+_Static_assert(UMAMI_OUT_EW_SUDAKOV_DIAGONAL==18,"madspace-fks outputs");
+_Static_assert(UMAMI_OUT_EW_SUDAKOV_LO2==19,"madspace-fks outputs");
+_Static_assert(UMAMI_OUT_EW_SUDAKOV_DERIVATIVES==20,"madspace-fks outputs");
+_Static_assert(UMAMI_OUT_EW_SUDAKOV_INTERFERENCE==21,"madspace-fks outputs");
+_Static_assert(UMAMI_OUT_COLOR_FLOW_WEIGHTS==22,"madspace-fks outputs");
+_Static_assert(UMAMI_META_AMPLITUDE_ORDER_COUNT==19,"1.6 draft Born metadata");
+_Static_assert(UMAMI_META_COLOR_LINK_COUNT==23,"1.6 draft Born metadata");
+_Static_assert(UMAMI_META_COLOR_BASIS==27,"1.6 draft Born metadata");
+_Static_assert(UMAMI_META_EW_SUDAKOV_INTERFERENCES==28,"1.6 draft Sudakov metadata");
+_Static_assert(UMAMI_META_PARAMETER_DERIVATIVES==29,"1.6 draft derivative metadata");
+_Static_assert(UMAMI_IN_G_STRONG_EXTRA_SCALE==21,"running.py extra scale");
+_Static_assert(UMAMI_INPUT_KEY_COUNT==22,"1.6 draft inputs");
+_Static_assert(UMAMI_OUT_HELICITY_MATRIX_ELEMENTS==23,"1.6 draft Born outputs");
+_Static_assert(UMAMI_OUT_HELICITY_FLIP==24,"1.6 draft Born outputs");
+_Static_assert(UMAMI_OUT_COLOR_AMPLITUDES==25,"1.6 draft Born outputs");
+_Static_assert(UMAMI_OUT_MATRIX_ELEMENT_DERIVATIVE==26,"1.6 draft derivative outputs");
+_Static_assert(UMAMI_OUT_SQUARED_ORDERS_DERIVATIVE==27,"1.6 draft derivative outputs");
+_Static_assert(UMAMI_OUT_EW_SUDAKOV_DERIVATIVE==28,"1.6 draft Sudakov outputs");
+_Static_assert(UMAMI_OUTPUT_KEY_COUNT==29,"1.6 draft outputs");
 '''
         for path in self._umami_headers():
             compiled = subprocess.run(['gcc', '-std=c11', '-x', 'c',
@@ -391,7 +439,7 @@ _Static_assert(UMAMI_OUTPUT_KEY_COUNT==20,"1.6 draft Born outputs");
                 r'integer\(c_int\),\s*parameter\s*::([^\n]*)', source):
             for name, value in re.findall(r'(\w+)\s*=\s*(\d+)', statement):
                 values[name] = int(value)
-        self.assertIn('out_spin_correlated', values)
+        self.assertIn('out_helicity_flip', values)
         asserts = []
         for name, value in sorted(values.items()):
             prefix = name.split('_', 1)[0]
@@ -635,6 +683,49 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
                 subprocess.run(command, cwd=directory, check=True,
                                capture_output=True)
                 self.assertEqual(os.stat(bridge_path).st_mtime_ns, previous)
+
+    @unittest.skipUnless(shutil.which('make'), 'requires make')
+    def test_identity_change_relinks_bridge_not_older_than_header(self):
+        """A new build identity relinks the bridge whatever the timestamps.
+
+        make 3.81 (/usr/bin/make on macOS) compares mtimes to the whole
+        second, so an identity header written in the second the bridge was
+        linked is not newer than the bridge. Bridge and stamps moved into
+        the future reproduce that tie every time."""
+        with tempfile.TemporaryDirectory() as root:
+            directory = self.fixture_directory(root, '')
+            bridge = os.path.join(directory, 'libnlo_real_bridge.so')
+            # This "compiler" links the identity it was built with.
+            link = 'CXX=cp nlo_real_build_identity.h libnlo_real_bridge.so; true'
+
+            def build(command):
+                built = subprocess.run(command + [link], cwd=directory,
+                                       text=True, capture_output=True)
+                self.assertEqual(built.returncode, 0, built.stdout+built.stderr)
+                with open(bridge) as stream:
+                    return stream.read()
+
+            def not_older_than_header():
+                future = time.time() + 30
+                for name in os.listdir(directory):
+                    if name == 'libnlo_real_bridge.so' or \
+                            name.startswith('.nlo_real_'):
+                        os.utime(os.path.join(directory, name),
+                                 (future, future))
+
+            for fptype, tag in (('d', '_a'), ('m', '_b'), ('d', '_a')):
+                identity = build([
+                    'make', '-f', 'nlo_real_offload.mk',
+                    '.nlo_real_scalar_bornscalar_%s%s_cpp.stamp' % (fptype, tag),
+                    'NLO_REAL_FPTYPE='+fptype, 'NLO_REAL_LIBTAG='+tag])
+                self.assertIn('MG7_NLO_REAL_FPTYPE "%s"' % fptype, identity)
+                self.assertIn('MG7_NLO_REAL_LIBTAG "%s"' % tag, identity)
+                not_older_than_header()
+            # A serial build of the bridge alone, through nlo_real.mk.
+            identity = build(['make', '-j1', '-f', 'nlo_real.mk', 'FPTYPE=f',
+                              'LIBTAG=_c', 'bridge'])
+            self.assertIn('MG7_NLO_REAL_FPTYPE "f"', identity)
+            self.assertIn('MG7_NLO_REAL_LIBTAG "_c"', identity)
 
     @unittest.skipUnless(shutil.which('g++') and shutil.which('make'),
                          'requires C++ and make')
@@ -979,6 +1070,16 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
                 command.bind_native_mint_checkpoint([job], verify=True)
             command.run_card['nlo_gen_vector_size'] = 3
             (grid/'mint_grids').write_text('different grid')
+            with self.assertRaisesRegex(error, 'checkpoint differs'):
+                command.bind_native_mint_checkpoint([job], verify=True)
+
+            # the card the MadMatrix libraries read (treatcards)
+            compiled = root / 'Source' / 'param_card_compiled.dat'
+            compiled.parent.mkdir()
+            compiled.write_text('compiled card')
+            command.bind_native_mint_checkpoint([job])
+            command.bind_native_mint_checkpoint([job], verify=True)
+            compiled.write_text('another compiled card')
             with self.assertRaisesRegex(error, 'checkpoint differs'):
                 command.bind_native_mint_checkpoint([job], verify=True)
 

@@ -1,6 +1,7 @@
 """The buffered FKS Born, its links and helicity sampling use the native provider."""
 
 from pathlib import Path
+import os
 import re
 import shutil
 import subprocess
@@ -167,6 +168,15 @@ class TestProviderBufferedBorn(unittest.TestCase):
                                      capture_output=True, text=True)
             self.assertEqual(checked.returncode, 0, checked.stdout+checked.stderr)
             self.assertIn('PASS', checked.stdout)
+            # A new param_card makes a new libmodel.a: check_fks has to be
+            # linked again, or it keeps the masses of the old card.
+            uptodate = command + ['-q']
+            self.assertEqual(subprocess.run(uptodate, cwd=work).returncode, 0)
+            model = root/'lib/libmodel.a'
+            model.touch()
+            later = (work/'check_fks').stat().st_mtime + 10
+            os.utime(model, (later, later))
+            self.assertEqual(subprocess.run(uptodate, cwd=work).returncode, 1)
             # Retaining the unused entry reproduces the real link failure;
             # this control also rejects a fixture that accidentally defines it.
             (work/'check_fks').unlink()

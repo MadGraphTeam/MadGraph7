@@ -5,6 +5,44 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: MadLoop standalone output of loop-induced and ordinary virtuals together, e.g.
+       "generate p p > e+ e- j [virt=QCD]", which keeps g g > e+ e- g: the loop-induced
+       MadLoop settings (MLReductionLib 7|6|1, COLLIER poles off) were written for the whole
+       output, so COLLIER returned the ordinary virtuals without their loop poles (no double
+       pole; the single pole was the counterterm part only). They are now written only when
+       every virtual of the output is loop-induced.
+   OM: NLO flavour grouping: a grouped loop-induced virtual with several flavour rows, e.g.
+       g g > l+ l- g [sqrvirt=QCD] (rows e and mu), did not link in standalone output:
+       loop_matrix.f called BROKEN_SYM, which only born_matrix.f defines. loop_matrix.f now
+       defines it when the process has no Born. The madevent output of such a process, which
+       would evaluate the first row only, now stops with an error.
+   OM: NLO flavour grouping: a grouped virtual with a single flavour row but two flavours of
+       one merged particle, e.g. u d > u d [virt=QCD] (final state _quark _quark), was half
+       its value: IDEN counted two identical particles, and the per-row correction
+       (BROKEN_SYM) was only applied for several rows. It is now applied for one row too.
+   OM: NLO flavour grouping: a [virt=] multiprocess, e.g. "generate p p > e+ e- j [virt=QCD]",
+       is split into its processes, which lost the flavours asked for on merged legs: e+ e-
+       also gave the mu+ mu- rows, and "define qa = u d~" every quark flavour. The processes
+       now keep them, and u u~ and d~ d from "qa qb" are no longer taken for one process. A
+       process that this leaves without any flavour (u u~ > w+ from u u~ > v, v = z w+) is
+       dropped. "add process u u~ > mu+ mu- [virt=QCD]" after u u~ > e+ e- is no longer
+       dropped as already generated.
+   OM: Flavour grouping: "generate u u~ > v v" with "define v = z w+ w-" stopped "output madevent"
+       with NoFlavorError: the subprocess group of u u~ > z w+, which no flavour allows, was
+       kept. Such a group is now dropped.
+   OM: The split of a [virt=] multiprocess kept one of the processes that differ only by the
+       polarisation of their legs: "u d~ > v{0} v{T} [virt=QCD]" (v = z w+) lost w+{0} z{T}.
+   OM: MadLoop standalone output of several loop-induced processes ([noborn=] or [LIxtree=]):
+       they all had the prefix ML5_0_, so they overwrote each other's colour factors and
+       helicity configurations in MadLoop5_resources (wrong values or a crash). Each process
+       now has its own prefix, the one that its SubProcesses folder now also carries
+       (e.g. P2_gg_h).
+   OM: EW Sudakov (--ewsudakov): in the terms where a longitudinal W becomes a photon, the
+       photon had helicity 0, for which HELAS returns the average of the two helicity vectors.
+       These terms are now zero. They contributed in processes without a Goldstone amplitude:
+       for u d~ > w+ g at 500 GeV the correction goes from -2.265 % to -2.314 % of the Born.
+   OM: MadMatrix: models that take abs, re or im of a complex parameter now compile, such as
+       loop_qcd_qed_sm_Gmu in the complex-mass scheme (its alpha comes from G_F).
    OM: NLO flavour grouping is now an opt-in session option: "set nlo_flavor_grouping True"
        keeps the merged flavours of the model (apply_flavor_grouping) for NLO, [virt=] and
        [noborn=] processes, instead of reloading the model with physical flavours (default
@@ -12,6 +50,21 @@ ANNOUNCEMENT:
        physical flavours. proc_characteristics records whether an NLO output is grouped.
        MC@NLO runs of a grouped output no longer stop with "FKSExplicitSum requires one
        physical Born class": the explicit FKS sum runs within each Born flavour class.
+   OM: MadLoop with COLLIER: a phase-space point that failed the stability test and was redone
+       with the next reduction library (or by the NinjaRS compensated retry) sent more loops
+       to COLLIER than its global cache had recorded for that point, and COLLIER read past the
+       end of its cache: check_poles of p p > t t~ QCD^2=99 QED^2=99 [QCD] stopped with a
+       SIGSEGV/SIGBUS in P0_uxu_ttx and P0_ddx_ttx. The COLLIER global cache is now switched
+       off for the rest of such a point.
+   OM: aMC@NLO outputs whose Born has several squared orders ([LOonly=QCD QED], [QCD QED],
+       [real=QCD QED], ...): the Born is again limited to the orders that were asked for. In
+       v0.4.0, v0.9.9 and v1.0.0 all of them (LO2, LO3, ...) were added to the cross section,
+       at fixed order and in event generation: p p > t t~ [LOonly=QCD QED] at 13 TeV gave
+       LO1+LO2+LO3 = 506.8 pb instead of LO1 = 500.4 pb. Outputs with a single squared
+       order, such as p p > t t~ [QCD], were not affected. A subprocess left without any Born
+       (g a > t t~ in this example) no longer stops the run with a ZeroDivisionError.
+   OM: EW Sudakov at fixed order: an [LOonly=QCD QED] --ewsudakov output with both LO1 and LO2
+       stopped with "orders_to_amp_split_pos: Could not find orders 6 0".
    TH: pyamplicol: the pre-compiled wheels of a release were refused by the [amplicol] output
        ("source hash mismatch"), since they recorded the hash of the sdist they are built
        from, where maturin rewrites Cargo.toml files. The sdist now carries the hash of the

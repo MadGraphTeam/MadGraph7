@@ -4,9 +4,10 @@
 !
 ! Every provider has a MadMatrix library (the nlo_born_manifest.json of its
 ! source P directory, PMM_B<born>_B), which evaluates its Born per squared
-! order, colour-linked and spin-correlated Borns, helicity weights, colour
-! flows and channel weights (UMAMI 1.6 draft outputs); its generated
-! mcb_provider_<n> (adapter.f) maps them to the FKS sector of a request.
+! order, its colour correlations and helicity-flip interferences, helicity
+! weights, colour flows and channel weights (UMAMI 1.6 draft outputs); its
+! generated mcb_provider_<n> (adapter.f) maps them to the FKS sector of a
+! request.
 ! The output has no Fortran Born: a library that cannot serve the run stops
 ! it, with the reason.
 !
@@ -37,6 +38,16 @@
 ! provider does not record it for the prefetch, whose pass does not set the
 ! scales of the requests: it is evaluated alone.
 !
+! The EW Sudakov amplitudes of a Born (--ewsudakov, Phase 3f,
+! dev/notes/nlo_madmatrix_ewsudakov_phase3f.md) have a slot of their own,
+! with its cache: the library is that of the Born (sudakov_of), with other
+! outputs, and next to it its DUAL=1 build, which gives the derivative that
+! the renormalisation of the parameters takes. A point has thousands of
+! interferences; the caller only needs their sums with the coefficients of a
+! few logarithms, which do not depend on the point (mmb_sudakov_configure,
+! ewsudakov_madmatrix.f). They are formed once, after the evaluation, and the
+! cache keeps the sums.
+!
 ! In record mode (fixed-order prefetch) the providers record their requests
 ! instead of answering them; mmb_dispatch then evaluates them, one call per
 ! library, and the requests of the evaluation pass find them in the cache.
@@ -51,7 +62,7 @@
 ! CPU run, the best CPU backend of the machine for a GPU one).
 module mc_born_madmatrix
   use iso_c_binding
-  use mc_born_types, only: born_cache_lanes, born_recording
+  use mc_born_types, only: born_cache_lanes, born_is_finite, born_recording
   implicit none
   private
   ! mmb_default_backend, mmb_fptype, mmb_libtag and mmb_rtld_local, written by
@@ -66,15 +77,19 @@ module mc_born_madmatrix
        meta_helicity_count = 3, meta_color_count = 4, meta_abi_major_version = 6, &
        meta_abi_minor_version = 7, meta_process_fingerprint = 8, meta_squared_order_count = 9, &
        meta_squared_order_powers = 10, meta_coupling_names = 11, &
-       meta_amplitude_order_count = 18, meta_amplitude_order_squares = 19, &
-       meta_diagram_amplitude_orders = 20, meta_color_link_count = 22, &
-       meta_color_links = 23, meta_spin_leg_count = 24, meta_spin_legs = 25, &
-       meta_color_basis = 26
+       meta_amplitude_order_count = 19, meta_amplitude_order_squares = 20, &
+       meta_diagram_amplitude_orders = 21, meta_helicities = 22, meta_color_link_count = 23, &
+       meta_color_links = 24, meta_spin_leg_count = 25, meta_spin_legs = 26, &
+       meta_color_basis = 27, meta_ew_sudakov_interference_count = 18, &
+       meta_ew_sudakov_interferences = 28
   integer(c_int), parameter :: in_momenta = 0, in_flavor_index = 2, &
-       in_g_strong = 17, in_g_ew = 18, in_g_strong_extra_scale = 19
+       in_g_strong = 17, in_g_ew = 18, in_g_strong_extra_scale = 21
   integer(c_int), parameter :: out_diagram_amp2 = 1, out_squared_orders = 14, &
-       out_helicity_matrix_elements = 15, out_color_linked = 16, &
-       out_spin_correlated = 17, out_color_flow_weights = 18
+       out_color_correlated = 15, out_color_flow_weights = 22, &
+       out_helicity_matrix_elements = 23, out_helicity_flip = 24, &
+       out_color_amplitudes = 25, &
+       out_ew_sudakov_diagonal = 18, out_ew_sudakov_lo2 = 19, &
+       out_ew_sudakov_interference = 21, out_ew_sudakov_derivative = 28
   integer(c_int), parameter :: rtld_now = 2
 
   type, bind(C) :: DlInfo
@@ -111,6 +126,13 @@ module mc_born_madmatrix
        real(c_double), value :: real_part, imaginary_part
        integer(c_int) :: status
      end function umami_set_parameter_t
+     function umami_set_derivative_t(handle, name, tangent) bind(C) result(status)
+       import :: c_int, c_ptr, c_char, c_double
+       type(c_ptr), value :: handle
+       character(kind=c_char), intent(in) :: name(*)
+       real(c_double), value :: tangent
+       integer(c_int) :: status
+     end function umami_set_derivative_t
      function umami_get_parameter_t(handle, name, real_part, imaginary_part) &
           bind(C) result(status)
        import :: c_int, c_ptr, c_char, c_double
@@ -157,13 +179,14 @@ module mc_born_madmatrix
   type, public :: MMBornLibrary
      logical :: present = .false.
      character(len=:), allocatable :: process_id, model, fingerprint, couplings
-     ! of the colour basis, colour matrix and colour-link matrices
+     ! of the colour basis, colour matrix and colour-correlation matrices
      character(len=:), allocatable :: color_basis
      integer :: npar = 0, nsq = 0, namp = 0, ncomb = 0, nlinks = 0, nspin = 0
      integer :: ncolor = 0, ndiag = 0
      ! as the UMAMI metadata: the powers (coupling-major), the squared order
      ! of each amplitude order and the amplitude order of each diagram (both
-     ! 0-based), the legs of each colour link and the spin-correlated legs
+     ! 0-based), the legs of each pair of the colour correlations and the
+     ! legs of the helicity-flip interferences
      integer, allocatable :: powers(:), amp_squares(:), diagram_orders(:)
      integer, allocatable :: link_legs(:), spin_legs(:)
      ! a running Born: the param_card blocks its parameters evolve from
@@ -175,6 +198,17 @@ module mc_born_madmatrix
      ! the e of the library's model (umami:ew_reference, 0 if it has none)
      ! and the last GAL(1) found to agree with it (mmb_ready)
      real(8) :: ew_reference = 0d0, e_checked = 0d0
+     ! The EW Sudakov amplitudes of the Born of slot sudakov_of (0: a Born):
+     ! the number of their interferences and what mmb_sudakov_configure set,
+     ! the terms (see there) and the direction of the derivative, of which
+     ! parameter k has the component direction_of(k); and the DUAL=1 library
+     integer :: sudakov_of = 0, ninterferences = 0, nsums = 0
+     integer, allocatable :: term_block(:), term_sum(:), direction_of(:)
+     real(8), allocatable :: term_coefficient(:)
+     character(len=16), allocatable :: parameters(:)
+     type(c_ptr) :: dual_library = c_null_ptr, dual_handle = c_null_ptr
+     procedure(umami_matrix_element_t), pointer, nopass :: dual_evaluate => null()
+     procedure(umami_set_derivative_t), pointer, nopass :: set_derivative => null()
      ! 0 not loaded, 1 ready, -1 unavailable (the run stops)
      integer :: status = 0
      integer(8) :: epoch = -1
@@ -195,10 +229,16 @@ module mc_born_madmatrix
      ! the outputs at unit couplings, per entry
      real(8), allocatable :: so(:,:)             ! (nsq,entry)
      real(8), allocatable :: hel(:,:,:)          ! (namp,ncomb,entry)
-     real(8), allocatable :: links(:,:,:)        ! (nsq,nlinks,entry)
-     real(8), allocatable :: spin(:,:,:)         ! (nsq,2*nspin,entry): re, then im
+     real(8), allocatable :: links(:,:,:)        ! (nsq,nlinks,entry): colour correlations
+     real(8), allocatable :: spin(:,:,:)         ! (nsq,2*nspin,entry): helicity flip, re, then im
+     ! the colour-flow weights per amplitude order: of COLOR_FLOW_WEIGHTS
+     ! (averaged as the Born) for one amplitude order, of COLOR_AMPLITUDES
+     ! (not averaged) for several
      real(8), allocatable :: flows(:,:,:)        ! (namp,ncolor,entry)
      real(8), allocatable :: amp2(:,:)           ! (ndiag,entry), over their sum
+     ! of EW Sudakov amplitudes: the nsums sums, then those over the
+     ! helicities of the LO2 (nsums+1) and of the derivative (nsums+2)
+     real(8), allocatable :: sums(:,:)
      ! entries recorded since the last dispatch
      integer :: nrecorded = 0
      integer, allocatable :: recorded(:)
@@ -218,6 +258,10 @@ module mc_born_madmatrix
 
   public :: mmb_ready, mmb_point, mmb_record, mmb_recording, mmb_set_recording
   public :: mmb_begin, mmb_dispatch, mmb_report, mmb_set_running
+  public :: mmb_sudakov_size, mmb_sudakov_tables, mmb_sudakov_configure
+  ! the table of an output without EW Sudakov does not call it: public, or
+  ! gfortran reports an unused procedure
+  public :: describe_sudakov
 
 contains
 
@@ -254,8 +298,8 @@ contains
     if (lib%status == 0) call load(lib, pid, epoch)
     if (lib%status /= 1) return
     ! The library reads the parameter card once; no run of an mg7 output
-    ! changes the model configuration (the EW Sudakov, which does, is
-    ! refused at output)
+    ! changes the model configuration (its EW Sudakov takes the derivatives
+    ! from the DUAL=1 library, not from shifted parameters)
     if (epoch /= lib%epoch) call disable(lib, pid, &
          'the model configuration differs from the parameter card of the library')
     if (e /= 0d0 .and. e /= lib%e_checked) call check_e(lib, pid, e)
@@ -289,7 +333,7 @@ contains
     integer, intent(in) :: pid
     character(len=*), intent(in) :: reason
     lib%status = -1
-    write(*,'(3a,i0,5a)') 'MG7 NLO Born: the MadMatrix library ', lib%process_id, ' (slot ', pid, &
+    write(*,'(3a,i0,5a)') 'MG7 NLO Born: the MadMatrix library ', label(lib), ' (slot ', pid, &
          ')', ' cannot serve the run: ', reason, '. An output with ', &
          '--me_exporter=fortran evaluates the Born in Fortran.'
     error stop 1
@@ -327,6 +371,31 @@ contains
     lib%running = running
     lib%physical_g = physical_g .or. size(running) > 0
   end subroutine describe
+
+  ! The EW Sudakov amplitudes of the Born of slot born, from
+  ! register_libraries: parameters are those of the derivative, and
+  ! direction_of their components in the direction (mmb_sudakov_configure)
+  subroutine describe_sudakov(lib, born, parameters, direction_of)
+    type(MMBornLibrary), intent(inout) :: lib
+    integer, intent(in) :: born, direction_of(:)
+    character(len=*), intent(in) :: parameters(:)
+    associate (b => mmb_libraries(born))
+      call describe(lib, b%process_id, b%model, b%fingerprint, b%couplings, b%color_basis, &
+           b%npar, 0, 0, b%ncomb, 0, 0, 0, 0, [integer::], [integer::], [integer::], &
+           [integer::], [integer::], [integer::], .false.)
+    end associate
+    lib%sudakov_of = born
+    lib%parameters = parameters
+    lib%direction_of = direction_of
+  end subroutine describe_sudakov
+
+  ! A library in the messages
+  function label(lib)
+    type(MMBornLibrary), intent(in) :: lib
+    character(len=:), allocatable :: label
+    label = lib%process_id
+    if (lib%sudakov_of > 0) label = label//' EW Sudakov'
+  end function label
 
   subroutine register()
     integer :: pid
@@ -439,6 +508,68 @@ contains
     end subroutine set
   end subroutine set_running
 
+  ! ---- the EW Sudakov amplitudes of a Born ----
+
+  ! The legs, helicity rows and interferences of slot pid, which mmb_ready
+  ! loaded
+  subroutine mmb_sudakov_size(pid, nlegs, nhelicity, ninterference)
+    integer, intent(in) :: pid
+    integer, intent(out) :: nlegs, nhelicity, ninterference
+    nlegs = mmb_libraries(pid)%npar
+    nhelicity = mmb_libraries(pid)%ncomb
+    ninterference = mmb_libraries(pid)%ninterferences
+  end subroutine mmb_sudakov_size
+
+  ! Their tables: the helicities of the legs in each row, and of each
+  ! interference UMAMI_META_EW_SUDAKOV_INTERFERENCES (type, base, leg, new
+  ! PDG code, leg, new PDG code)
+  subroutine mmb_sudakov_tables(pid, helicities, interferences)
+    integer, intent(in) :: pid
+    integer, intent(out) :: helicities(:,:), interferences(:,:)
+    integer(c_int), allocatable, target :: buffer(:)
+    integer :: k
+    associate (lib => mmb_libraries(pid))
+      allocate(buffer(max(lib%npar*lib%ncomb, 6*lib%ninterferences)))
+      if (lib%get_meta(meta_helicities, c_loc(buffer)) /= umami_success) &
+           call disable(lib, pid, 'no table of its helicities')
+      helicities = reshape(buffer(:lib%npar*lib%ncomb), [lib%npar, lib%ncomb])
+      if (lib%ninterferences == 0) return
+      if (lib%get_meta(meta_ew_sudakov_interferences, c_loc(buffer)) /= umami_success) &
+           call disable(lib, pid, 'no table of its interferences')
+      do k = 1, 6
+         interferences(k,:) = buffer(k:6*lib%ninterferences:6)
+      end do
+    end associate
+  end subroutine mmb_sudakov_tables
+
+  ! What the caller needs of slot pid: nsums sums of the blocks of a point, the
+  ! sum term_sum(k) with coefficient(k) times the block term_block(k), for
+  ! every k; and the derivative along direction. The blocks are the squares of
+  ! the ncomb rows, then the real parts of the interferences, the rows fastest,
+  ! and their imaginary parts.
+  subroutine mmb_sudakov_configure(pid, direction, nsums, term_block, term_sum, coefficient)
+    integer, intent(in) :: pid, nsums, term_block(:), term_sum(:)
+    real(8), intent(in) :: direction(:), coefficient(:)
+    type(MMBornLibrary), pointer :: lib
+    integer :: k
+    lib => mmb_libraries(pid)
+    if (any(term_block < 1 .or. term_block > lib%ncomb*(1 + 2*lib%ninterferences)) .or. &
+         any(term_sum < 1 .or. term_sum > nsums)) &
+         error stop 'MG7 NLO Born: wrong terms of the EW Sudakov amplitudes'
+    call clear(lib)
+    lib%nsums = nsums
+    lib%term_block = term_block
+    lib%term_sum = term_sum
+    lib%term_coefficient = coefficient
+    if (allocated(lib%sums)) deallocate(lib%sums)
+    allocate(lib%sums(nsums + 2, lib%capacity))
+    do k = 1, size(lib%parameters)
+       if (lib%set_derivative(lib%dual_handle, trim(lib%parameters(k))//c_null_char, &
+            real(direction(lib%direction_of(k)), c_double)) /= umami_success) &
+            call disable(lib, pid, 'no derivative with respect to '//trim(lib%parameters(k)))
+    end do
+  end subroutine mmb_sudakov_configure
+
   ! The start of a fixed-order cohort: the points of the last are not
   ! needed again
   subroutine mmb_begin()
@@ -475,7 +606,7 @@ contains
        lib => mmb_libraries(pid)
        if (.not. lib%present .or. lib%status /= 1) cycle
        call count_unused(lib)
-       write(*,'(3a,i0,7(a,i0))') 'MG7 NLO Born ', lib%process_id, ' (slot ', pid, &
+       write(*,'(3a,i0,7(a,i0))') 'MG7 NLO Born ', label(lib), ' (slot ', pid, &
             '): lookups=', lib%n_lookups, &
             ', hits=', lib%n_hits, ', evaluated alone=', lib%n_evaluated, &
             ', prefetched=', lib%n_prefetched, ', prefetched and used=', lib%n_prefetch_hits, &
@@ -526,6 +657,9 @@ contains
     allocate(r3(lib%nsq,max(1,2*lib%nspin),capacity)); if (n > 0) r3(:,:,1:n) = lib%spin(:,:,1:n); call move_alloc(r3, lib%spin)
     allocate(r3(lib%namp,lib%ncolor,capacity)); if (n > 0) r3(:,:,1:n) = lib%flows(:,:,1:n); call move_alloc(r3, lib%flows)
     allocate(r2(max(1,lib%ndiag),capacity)); if (n > 0) r2(:,1:n) = lib%amp2(:,1:n); call move_alloc(r2, lib%amp2)
+    if (allocated(lib%sums)) then
+       allocate(r2(lib%nsums+2,capacity)); if (n > 0) r2(:,1:n) = lib%sums(:,1:n); call move_alloc(r2, lib%sums)
+    end if
     lib%capacity = capacity
   end subroutine grow
 
@@ -649,8 +783,8 @@ contains
     type(MMBornLibrary), intent(inout) :: lib
     integer, intent(in) :: pid, n, batch(n)
     real(c_double), allocatable, target :: momenta(:,:,:), units(:), so(:,:), hel(:,:,:)
-    real(c_double), allocatable, target :: links(:,:,:), spin(:,:,:), flows(:,:,:), amp2(:,:)
-    real(c_double), allocatable, target :: strong(:), extra(:)
+    real(c_double), allocatable, target :: links(:,:,:), spin(:,:,:), flows(:,:), amp2(:,:)
+    real(c_double), allocatable, target :: amplitudes(:,:,:,:,:), strong(:), extra(:)
     integer(c_int32_t), allocatable, target :: flavours(:)
     integer(c_int), target :: input_keys(5), output_keys(6)
     type(c_ptr), target :: inputs(5), outputs(6)
@@ -659,10 +793,22 @@ contains
     character(len=24) :: code
     ok = .false.
     if (lib%status /= 1) return
+    if (lib%sudakov_of > 0) then
+       call evaluate_sudakov(lib, pid, n, batch)
+       ok = .true.
+       return
+    end if
     allocate(momenta(n,lib%npar,0:3), flavours(n), units(n), so(n,lib%nsq))
     allocate(hel(n,lib%namp,lib%ncomb), links(n,lib%nsq,max(1,lib%nlinks)))
-    allocate(spin(n,lib%nsq,max(1,2*lib%nspin)), flows(n,lib%namp,lib%ncolor))
-    allocate(amp2(n,max(1,lib%ndiag)))
+    allocate(spin(n,lib%nsq,max(1,2*lib%nspin)), amp2(n,max(1,lib%ndiag)))
+    ! The colour-flow weights of one amplitude order, or the colour amplitudes
+    ! of several: COLOR_FLOW_WEIGHTS sums the orders, which the provider
+    ! weighs apart (each with its couplings)
+    if (lib%namp == 1) then
+       allocate(flows(n,lib%ncolor))
+    else
+       allocate(amplitudes(n,lib%ncomb,lib%namp,lib%ncolor,2))
+    end if
     do k = 1, n
        entry = batch(k)
        do mu = 0, 3
@@ -696,18 +842,24 @@ contains
           inputs(5) = c_loc(extra)
        end if
     end if
-    output_keys(1:4) = [out_squared_orders, out_helicity_matrix_elements, &
-         out_color_flow_weights, out_diagram_amp2]
-    outputs(1:4) = [c_loc(so), c_loc(hel), c_loc(flows), c_loc(amp2)]
+    output_keys(1:3) = [out_squared_orders, out_helicity_matrix_elements, out_diagram_amp2]
+    outputs(1:3) = [c_loc(so), c_loc(hel), c_loc(amp2)]
+    if (lib%namp == 1) then
+       output_keys(4) = out_color_flow_weights
+       outputs(4) = c_loc(flows)
+    else
+       output_keys(4) = out_color_amplitudes
+       outputs(4) = c_loc(amplitudes)
+    end if
     noutputs = 4
     if (lib%nlinks > 0) then
        noutputs = noutputs + 1
-       output_keys(noutputs) = out_color_linked
+       output_keys(noutputs) = out_color_correlated
        outputs(noutputs) = c_loc(links)
     end if
     if (lib%nspin > 0) then
        noutputs = noutputs + 1
-       output_keys(noutputs) = out_spin_correlated
+       output_keys(noutputs) = out_helicity_flip
        outputs(noutputs) = c_loc(spin)
     end if
     status = lib%evaluate(lib%handle, int(n,c_size_t), int(n,c_size_t), 0_c_size_t, &
@@ -724,69 +876,111 @@ contains
        lib%hel(:,:,entry) = hel(k,:,:)
        if (lib%nlinks > 0) lib%links(:,:,entry) = links(k,:,:)
        if (lib%nspin > 0) lib%spin(:,:,entry) = spin(k,:,:)
-       lib%flows(:,:,entry) = flows(k,:,:)
+       if (lib%namp == 1) then
+          lib%flows(1,:,entry) = flows(k,:)
+       else
+          lib%flows(:,:,entry) = sum(amplitudes(k,:,:,:,1)**2 + amplitudes(k,:,:,:,2)**2, dim=1)
+       end if
        if (lib%ndiag > 0) lib%amp2(:,entry) = amp2(k,:)
        lib%pending(entry) = .false.
     end do
     ok = .true.
   end function evaluate
 
-  subroutine load(lib, pid, epoch)
+  ! Evaluate the EW Sudakov amplitudes of the pending entries batch(:) and
+  ! form the sums of mmb_sudakov_configure. The amplitudes are taken at unit
+  ! couplings, as those of the Born; their derivative at unit g and at the e of
+  ! the card, which depends on the parameters it is taken with respect to: the
+  ! provider scales it by g**qcd only.
+  subroutine evaluate_sudakov(lib, pid, n, batch)
+    type(MMBornLibrary), intent(inout) :: lib
+    integer, intent(in) :: pid, n, batch(n)
+    real(c_double), allocatable, target :: momenta(:,:,:), units(:), blocks(:,:)
+    real(c_double), allocatable, target :: lo2(:,:), derivative(:,:)
+    real(8), allocatable :: sums(:,:)
+    integer(c_int32_t), allocatable, target :: flavours(:)
+    integer(c_int) :: input_keys(4), output_keys(3)
+    type(c_ptr) :: inputs(4), outputs(3)
+    integer :: k, mu, nh, noutputs
+    if (lib%nsums == 0) error stop 'MG7 NLO Born: EW Sudakov amplitudes without terms'
+    nh = lib%ncomb
+    allocate(momenta(n,lib%npar,0:3), flavours(n), units(n), sums(n,lib%nsums))
+    allocate(blocks(n,nh*(1+2*lib%ninterferences)), lo2(n,nh), derivative(n,nh))
+    do k = 1, n
+       do mu = 0, 3
+          momenta(k,:,mu) = lib%p(mu,:,batch(k))
+       end do
+       flavours(k) = int(lib%flavour(batch(k)), c_int32_t)
+    end do
+    units = 1d0
+    input_keys = [in_momenta, in_flavor_index, in_g_strong, in_g_ew]
+    inputs = [c_loc(momenta), c_loc(flavours), c_loc(units), c_loc(units)]
+    output_keys(1:2) = [out_ew_sudakov_diagonal, out_ew_sudakov_lo2]
+    outputs(1:2) = [c_loc(blocks), c_loc(lo2)]
+    noutputs = 2
+    if (lib%ninterferences > 0) then
+       noutputs = 3
+       output_keys(3) = out_ew_sudakov_interference
+       outputs(3) = c_loc(blocks(1,nh+1))
+    end if
+    call check(lib%evaluate(lib%handle, int(n,c_size_t), int(n,c_size_t), 0_c_size_t, &
+         4_c_size_t, input_keys, inputs, int(noutputs,c_size_t), output_keys, outputs))
+    output_keys(1) = out_ew_sudakov_derivative
+    outputs(1) = c_loc(derivative)
+    call check(lib%dual_evaluate(lib%dual_handle, int(n,c_size_t), int(n,c_size_t), &
+         0_c_size_t, 3_c_size_t, input_keys, inputs, 1_c_size_t, output_keys, outputs))
+    lib%n_calls = lib%n_calls + 1
+    sums = 0d0
+    do k = 1, size(lib%term_sum)
+       sums(:,lib%term_sum(k)) = sums(:,lib%term_sum(k)) + &
+            lib%term_coefficient(k)*blocks(:,lib%term_block(k))
+    end do
+    do k = 1, n
+       lib%sums(:lib%nsums,batch(k)) = sums(k,:)
+       ! An LO2 that vanishes but for rounding (a colour trace) is zero, as in
+       ! the Born of the providers
+       lib%sums(lib%nsums+1,batch(k)) = sum(lo2(k,:))
+       if (abs(sum(lo2(k,:))) < 1d-12*sum(blocks(k,:nh))) lib%sums(lib%nsums+1,batch(k)) = 0d0
+       lib%sums(lib%nsums+2,batch(k)) = sum(derivative(k,:))
+       ! add_wgt would drop the contribution without a word in a fixed-order run
+       if (.not.all(born_is_finite(lib%sums(:,batch(k))))) call disable(lib, pid, &
+            'an EW Sudakov amplitude is not finite')
+       lib%pending(batch(k)) = .false.
+    end do
+  contains
+    subroutine check(status)
+      integer(c_int), intent(in) :: status
+      character(len=24) :: code
+      if (status == umami_success) return
+      write(code,'(i0)') status
+      call disable(lib, pid, 'UMAMI evaluation failed with status '//trim(code))
+    end subroutine check
+  end subroutine evaluate_sudakov
+
+  recursive subroutine load(lib, pid, epoch)
     type(MMBornLibrary), intent(inout) :: lib
     integer, intent(in) :: pid
     integer(8), intent(in) :: epoch
-    character(len=:), allocatable :: backend, directory, card, reason
-    procedure(umami_initialize_t), pointer :: initialize
+    character(len=:), allocatable :: backend, card, reason
     procedure(umami_get_parameter_t), pointer :: get_parameter
     integer :: value
     real(c_double) :: reference
     type(c_funptr) :: symbol
     lib%status = -1
-    backend = environment('MG7_NLO_BORN_BACKEND', mmb_default_backend)
-    if (backend == 'auto') backend = 'scalar'
-    if (backend == 'fortran') then
-       call fail('MG7_NLO_BORN_BACKEND=fortran: an mg7 output has no Fortran Born')
+    if (lib%sudakov_of > 0) then
+       call load_sudakov(lib, pid, epoch)
        return
     end if
-    if (backend == 'cuda' .or. backend == 'hip') then
-       call fail('no GPU NLO Born library ('//backend//')')
-       return
-    end if
-    directory = environment('MG7_NLO_REAL_LIBRARY_DIR', 'auto')
-    if (directory == 'auto') directory = support_directory()
-    card = environment('MG7_NLO_REAL_PARAM_CARD', 'auto')
-    if (card == 'auto') card = support_directory()//'/../Cards/param_card.dat'
-    lib%path = directory//'/libmadmatrix'//mmb_libtag//'_'//lib%model//'_'// &
-         lib%process_id//'_'//backend//'_'//mmb_fptype//'.so'
-    lib%library = c_dlopen(lib%path//c_null_char, ior(rtld_now, mmb_rtld_local))
-    if (.not. c_associated(lib%library)) then
-       call fail('cannot load '//lib%path//': '//c_string(c_dlerror()))
-       return
-    end if
-    symbol = c_dlsym(lib%library, 'umami_get_meta'//c_null_char)
-    if (.not. c_associated(symbol)) then
-       call fail('no umami_get_meta in '//lib%path)
-       return
-    end if
-    call c_f_procpointer(symbol, lib%get_meta)
-    symbol = c_dlsym(lib%library, 'umami_matrix_element'//c_null_char)
-    if (.not. c_associated(symbol)) then
-       call fail('no umami_matrix_element in '//lib%path)
-       return
-    end if
-    call c_f_procpointer(symbol, lib%evaluate)
-    symbol = c_dlsym(lib%library, 'umami_initialize'//c_null_char)
-    if (.not. c_associated(symbol)) then
-       call fail('no umami_initialize in '//lib%path)
-       return
-    end if
-    call c_f_procpointer(symbol, initialize)
+    backend = born_backend(reason)
+    if (len(reason) > 0) call disable(lib, pid, reason)
+    card = born_card(reason)
+    if (len(reason) > 0) call disable(lib, pid, reason)
+    lib%path = library_path(lib, backend, '')
+    call open_library(lib%path, lib%library, lib%get_meta, lib%evaluate, reason)
+    if (len(reason) > 0) call disable(lib, pid, reason)
     if (size(lib%running) > 0) then
-       symbol = c_dlsym(lib%library, 'umami_set_parameter'//c_null_char)
-       if (.not. c_associated(symbol)) then
-          call fail('no umami_set_parameter in '//lib%path)
-          return
-       end if
+       symbol = library_symbol(lib%path, lib%library, 'umami_set_parameter', reason)
+       if (len(reason) > 0) call disable(lib, pid, reason)
        call c_f_procpointer(symbol, lib%set_parameter)
     end if
     reason = ''
@@ -799,7 +993,7 @@ contains
     else if (meta_string(lib, meta_coupling_names) /= lib%couplings) then
        reason = 'coupling order names'
     else if (meta_string(lib, meta_color_basis) /= lib%color_basis) then
-       reason = 'colour basis or colour-link matrices'
+       reason = 'colour basis or colour-correlation matrices'
     else if (.not. same_int(lib, meta_particle_count, lib%npar) .or. &
          .not. same_int(lib, meta_squared_order_count, lib%nsq) .or. &
          .not. same_int(lib, meta_amplitude_order_count, lib%namp) .or. &
@@ -814,17 +1008,12 @@ contains
          .not. same_ints(lib, meta_diagram_amplitude_orders, lib%diagram_orders) .or. &
          .not. same_ints(lib, meta_color_links, lib%link_legs) .or. &
          .not. same_ints(lib, meta_spin_legs, lib%spin_legs)) then
-       reason = 'order, diagram, colour-link or spin-leg tables'
+       reason = 'order, diagram, colour-pair or spin-leg tables'
     end if
-    if (len(reason) > 0) then
-       call fail(lib%path//' does not match the Born of this output: '//reason)
-       return
-    end if
-    if (initialize(lib%handle, card//c_null_char) /= umami_success .or. &
-         .not. c_associated(lib%handle)) then
-       call fail('UMAMI initialization failed for '//lib%path//' with '//card)
-       return
-    end if
+    if (len(reason) > 0) call disable(lib, pid, &
+         lib%path//' does not match the Born of this output: '//reason)
+    lib%handle = new_instance(lib%path, lib%library, card, reason)
+    if (len(reason) > 0) call disable(lib, pid, reason)
     lib%ew_reference = 0d0
     symbol = c_dlsym(lib%library, 'umami_get_parameter'//c_null_char)
     if (c_associated(symbol)) then
@@ -835,14 +1024,131 @@ contains
     lib%status = 1
     lib%epoch = epoch
     if (size(lib%running) > 0) call set_running(lib, pid)
-    write(*,'(a,i0,4a)') 'MG7 NLO Born: slot ', pid, ' (', lib%process_id, ') uses ', lib%path
-  contains
-    subroutine fail(message)
-      character(len=*), intent(in) :: message
-      lib%status = 0
-      call disable(lib, pid, message)
-    end subroutine fail
+    write(*,'(a,i0,4a)') 'MG7 NLO Born: slot ', pid, ' (', label(lib), ') uses ', lib%path
   end subroutine load
+
+  ! The EW Sudakov amplitudes of a Born: the library of that Born, and its
+  ! DUAL=1 build for their derivative
+  recursive subroutine load_sudakov(lib, pid, epoch)
+    type(MMBornLibrary), intent(inout) :: lib
+    integer, intent(in) :: pid
+    integer(8), intent(in) :: epoch
+    type(MMBornLibrary) :: dual
+    type(MMBornLibrary), pointer :: born
+    character(len=:), allocatable :: backend, card, reason
+    type(c_funptr) :: symbol
+    born => mmb_libraries(lib%sudakov_of)
+    if (born%status == 0) call load(born, lib%sudakov_of, epoch)
+    lib%library = born%library
+    lib%handle = born%handle
+    lib%get_meta => born%get_meta
+    lib%evaluate => born%evaluate
+    lib%ew_reference = born%ew_reference
+    if (.not. meta_int(lib, meta_ew_sudakov_interference_count, lib%ninterferences)) &
+         call disable(lib, pid, born%path//' has no EW Sudakov amplitudes')
+    backend = born_backend(reason)
+    card = born_card(reason)
+    lib%path = library_path(lib, backend, '_dual')
+    call open_library(lib%path, dual%library, dual%get_meta, dual%evaluate, reason)
+    if (len(reason) > 0) call disable(lib, pid, reason)
+    if (meta_string(dual, meta_process_fingerprint) /= lib%fingerprint) &
+         call disable(lib, pid, lib%path//' does not match the Born of this output')
+    symbol = library_symbol(lib%path, dual%library, 'umami_set_parameter_derivative', reason)
+    if (len(reason) > 0) call disable(lib, pid, reason)
+    call c_f_procpointer(symbol, lib%set_derivative)
+    lib%dual_handle = new_instance(lib%path, dual%library, card, reason)
+    if (len(reason) > 0) call disable(lib, pid, reason)
+    lib%dual_library = dual%library
+    lib%dual_evaluate => dual%evaluate
+    lib%status = 1
+    lib%epoch = epoch
+    write(*,'(a,i0,4a)') 'MG7 NLO Born: slot ', pid, ' (', label(lib), ') uses ', lib%path
+  end subroutine load_sudakov
+
+  ! The CPU backend of the libraries, or why there is none (reason, empty
+  ! without a problem, as in the functions below)
+  function born_backend(reason) result(backend)
+    character(len=:), allocatable, intent(out) :: reason
+    character(len=:), allocatable :: backend
+    reason = ''
+    backend = environment('MG7_NLO_BORN_BACKEND', mmb_default_backend)
+    if (backend == 'auto') backend = 'scalar'
+    if (backend == 'fortran') &
+         reason = 'MG7_NLO_BORN_BACKEND=fortran: an mg7 output has no Fortran Born'
+    if (backend == 'cuda' .or. backend == 'hip') &
+         reason = 'no GPU NLO Born library ('//backend//')'
+  end function born_backend
+
+  ! The card that the Fortran compiles, as the bridge of the reals
+  function born_card(reason) result(card)
+    character(len=:), allocatable, intent(out) :: reason
+    character(len=:), allocatable :: card
+    logical :: exists
+    reason = ''
+    card = environment('MG7_NLO_REAL_PARAM_CARD', 'auto')
+    if (card /= 'auto') return
+    card = support_directory()//'/../Source/param_card_compiled.dat'
+    inquire(file=card, exist=exists)
+    if (.not. exists) reason = 'cannot read '//card//' (written by treatcards)'
+  end function born_card
+
+  ! The file of a build of lib; tag is that of a DUAL=1 build
+  function library_path(lib, backend, tag) result(path)
+    type(MMBornLibrary), intent(in) :: lib
+    character(len=*), intent(in) :: backend, tag
+    character(len=:), allocatable :: path
+    path = environment('MG7_NLO_REAL_LIBRARY_DIR', 'auto')
+    if (path == 'auto') path = support_directory()
+    path = path//'/libmadmatrix'//mmb_libtag//'_'//lib%model//'_'// &
+         lib%process_id//'_'//backend//'_'//mmb_fptype//tag//'.so'
+  end function library_path
+
+  subroutine open_library(path, library, get_meta, evaluate, reason)
+    character(len=*), intent(in) :: path
+    type(c_ptr), intent(out) :: library
+    procedure(umami_get_meta_t), pointer, intent(out) :: get_meta
+    procedure(umami_matrix_element_t), pointer, intent(out) :: evaluate
+    character(len=:), allocatable, intent(out) :: reason
+    type(c_funptr) :: symbol
+    reason = ''
+    library = c_dlopen(path//c_null_char, ior(rtld_now, mmb_rtld_local))
+    if (.not. c_associated(library)) then
+       reason = 'cannot load '//path//': '//c_string(c_dlerror())
+       return
+    end if
+    symbol = library_symbol(path, library, 'umami_get_meta', reason)
+    if (len(reason) > 0) return
+    call c_f_procpointer(symbol, get_meta)
+    symbol = library_symbol(path, library, 'umami_matrix_element', reason)
+    if (len(reason) > 0) return
+    call c_f_procpointer(symbol, evaluate)
+  end subroutine open_library
+
+  function library_symbol(path, library, name, reason) result(symbol)
+    character(len=*), intent(in) :: path, name
+    type(c_ptr), intent(in) :: library
+    character(len=:), allocatable, intent(out) :: reason
+    type(c_funptr) :: symbol
+    reason = ''
+    symbol = c_dlsym(library, name//c_null_char)
+    if (.not. c_associated(symbol)) reason = 'no '//name//' in '//path
+  end function library_symbol
+
+  function new_instance(path, library, card, reason) result(handle)
+    character(len=*), intent(in) :: path, card
+    type(c_ptr), intent(in) :: library
+    character(len=:), allocatable, intent(out) :: reason
+    type(c_ptr) :: handle
+    procedure(umami_initialize_t), pointer :: initialize
+    type(c_funptr) :: symbol
+    handle = c_null_ptr
+    symbol = library_symbol(path, library, 'umami_initialize', reason)
+    if (len(reason) > 0) return
+    call c_f_procpointer(symbol, initialize)
+    if (initialize(handle, card//c_null_char) /= umami_success .or. &
+         .not. c_associated(handle)) &
+         reason = 'UMAMI initialization failed for '//path//' with '//card
+  end function new_instance
 
   logical function meta_int(lib, key, value)
     type(MMBornLibrary), intent(in) :: lib

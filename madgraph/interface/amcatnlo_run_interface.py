@@ -188,7 +188,7 @@ def nlo_library_dirs(subprocesses, p_dir, backend):
     return []
 
 
-def nlo_born_dirs(subprocesses, p_dir):
+def nlo_born_dirs(subprocesses, p_dir, variable='NLO_BORN_DIRS'):
     """The MadMatrix NLO Born libraries that the P* directory p_dir of an
     mg7 output builds, from its nlo_real.mk (NLO_BORN_DIRS)."""
     path = pjoin(subprocesses, p_dir, 'nlo_real.mk')
@@ -197,9 +197,20 @@ def nlo_born_dirs(subprocesses, p_dir):
     with open(path) as stream:
         for line in stream:
             name, separator, value = line.partition(':=')
-            if separator and name.strip() == 'NLO_BORN_DIRS':
+            if separator and name.strip() == variable:
                 return value.split()
     return []
+
+
+def compilation_batches(subprocesses, p_dirs):
+    """p_dirs, in the groups to compile one after the other. P* directories
+    with the same Born (the same process under two process numbers) share its
+    MadMatrix library, which only one of them builds: the directories that
+    build one come first. The tests, gensym and the integrands of the others
+    load it."""
+    builders = [p_dir for p_dir in p_dirs if nlo_born_dirs(subprocesses, p_dir)]
+    others = [p_dir for p_dir in p_dirs if p_dir not in builders]
+    return [batch for batch in (builders, others) if batch]
 
 
 def nlo_real_commonlib_dir(subprocesses, p_dirs, backend):
@@ -210,6 +221,19 @@ def nlo_real_commonlib_dir(subprocesses, p_dirs, backend):
         if nlo_library_dirs(subprocesses, p_dir, backend):
             return p_dir
     return None
+
+
+def nlo_commonlib_dirs(subprocesses, p_dirs, backend):
+    """The P* directories whose nlo_real_commonlib target builds, together,
+    every MadMatrix common library of the output: nlo_real_commonlib_dir,
+    and the first one with EW Sudakov amplitudes. Only its target builds the
+    library with derivatives (DUAL=1), which the other processes of the
+    output may not need."""
+    sudakov = [p_dir for p_dir in p_dirs
+               if nlo_born_dirs(subprocesses, p_dir, 'NLO_SUDAKOV_DIRS')]
+    first = nlo_real_commonlib_dir(subprocesses, p_dirs, backend)
+    dirs = [first] if first else []
+    return dirs + [p_dir for p_dir in sudakov[:1] if p_dir != first]
 
 
 def nlo_real_manifests(subprocesses, p_dirs):
@@ -375,9 +399,20 @@ def compile_dir(*arguments):
             misc.compile(['gensym'] + external, cwd=this_dir, job_specs = False)
             #compile madevent_mintMC/mintFO
             misc.compile([exe] + external, cwd=this_dir, job_specs = False)
-            misc.call(['./gensym', mode],cwd= this_dir,
-                     stdout=open(pjoin(this_dir, 'gensym.log'), 'w'),
-                     close_fds=True) 
+            # Without open phase space gensym stops (exit status 0) before it
+            # writes them: do not keep the channels of an earlier launch.
+            for name in ('channels.txt', 'channels_hard.txt'):
+                if os.path.exists(pjoin(this_dir, name)):
+                    os.remove(pjoin(this_dir, name))
+            log = pjoin(this_dir, 'gensym.log')
+            with open(log, 'w') as stdout:
+                status = misc.call(['./gensym', mode], cwd=this_dir,
+                                   stdout=stdout, close_fds=True)
+            # It writes the integration channels. Without them this directory
+            # would be left out of the cross section, with only a warning.
+            if status:
+                raise aMCatNLOError('gensym stopped with exit status %s in %s; see %s'
+                                    % (status, p_dir, log))
             if has_real_channels:
                 shutil.copyfile(marker, executable_marker)
         if mode in ['aMC@NLO', 'aMC@LO', 'noshower', 'noshowerLO']:
@@ -2359,14 +2394,17 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
         madevent_mintMC call the real matrix elements through the same
         bridge."""
         requested = self.run_card['nlo_real_backend']
-        manifests = nlo_real_manifests(pjoin(self.me_dir, 'SubProcesses'),
-                                       p_dirs)
+        subprocesses = pjoin(self.me_dir, 'SubProcesses')
+        manifests = nlo_real_manifests(subprocesses, p_dirs)
+        has_born_library = any(nlo_born_dirs(subprocesses, p_dir)
+                               for p_dir in p_dirs)
         for p_dir in p_dirs:
-            directory = pjoin(self.me_dir, 'SubProcesses', p_dir)
-            if p_dir not in manifests and os.path.isfile(
-                    pjoin(directory, 'nlo_real_offload.mk')):
+            directory = pjoin(subprocesses, p_dir)
+            if p_dir not in manifests and (has_born_library or os.path.isfile(
+                    pjoin(directory, 'nlo_real_offload.mk'))):
                 # An mg7 output without real emission ([LOonly]): only the
-                # MadMatrix Born libraries, on a CPU backend
+                # MadMatrix Born libraries, on a CPU backend. A directory that
+                # loads the library of another one has no fragment.
                 if requested == 'fortran' or requested in ('cuda', 'hip'):
                     raise aMCatNLOError(
                         'nlo_real_backend = %s: the MadMatrix Born libraries of '
@@ -2428,6 +2466,35 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                                           'in %s. Rerun without --nocompile to update the '
                                           'executable and integration channels.' % p_dir)
 
+    def restore_compiled_card(self, p_dirs, exe):
+        """--nocompile: give the MadMatrix libraries the card that the
+        executables exe were compiled with.
+
+        The last compilation may have been that of the other mode, fixed order
+        or event generation, with another card. The makefile of a P* directory
+        keeps the card of each executable that it links, by hand or not.
+        compile() removes it before it rebuilds the executables: one is missing
+        after a compilation that did not finish. That matters for Fortran
+        outputs too: every executable has the run_card compiled in."""
+        cards = set()
+        for p_dir in p_dirs:
+            try:
+                with open(pjoin(self.me_dir, 'SubProcesses', p_dir,
+                                exe + '.param_card.dat')) as stream:
+                    cards.add(stream.read())
+            except FileNotFoundError:
+                cards.add(None)
+        if len(cards) == 1 and None not in cards:
+            compiled = pjoin(self.me_dir, 'Source', 'param_card_compiled.dat')
+            with open(compiled + '.tmp', 'w') as stream:
+                stream.write(cards.pop())
+            os.replace(compiled + '.tmp', compiled)
+        else:
+            raise self.InvalidCmd('Cannot reuse %s: its P* directories were not all %s. '
+                                  'Rerun without --nocompile.' % (exe,
+                                  'rebuilt by the last compilation' if None in cards else
+                                  'compiled with the same param_card'))
+
     def native_mint_widths(self, integration=None):
         if integration is None:
             integration = int(self.run_card['vector_size']) if 'vector_size' in self.run_card else 1
@@ -2487,6 +2554,10 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                 paths.append(spread)
             for name in ('FKS_params.dat', 'MadLoopParams.dat', 'param_card.dat'):
                 paths.append(pjoin(self.me_dir, 'Cards', name))
+            # the card that the MadMatrix libraries read (do_treatcards)
+            compiled_card = pjoin(self.me_dir, 'Source', 'param_card_compiled.dat')
+            if os.path.exists(compiled_card):
+                paths.append(compiled_card)
             for pattern in ('libnlo_real_bridge.*', 'nlo_real_backend.inc'):
                 paths.extend(glob.glob(pjoin(directory, pattern)))
             paths.extend(glob.glob(pjoin(self.me_dir, 'lib', 'libmc_born_support.*')))
@@ -2821,9 +2892,12 @@ RESTART = %(mint_mode)s
                 pickle.dump(jobs_to_collect,f)
 # Print summary
         if (not jobs_to_run_new) and fixed_order:
+            # a job without cross section has no results to collect
+            jobs_to_collect=[job for job in jobs_to_collect if job['resultABS']!=0]
             # print final summary of results (for fixed order)
             scale_pdf_info=self.collect_scale_pdf_info(options,jobs_to_collect)
-            self.print_summary(options,integration_step,mode,scale_pdf_info,done=True)
+            self.print_summary(options,integration_step,mode,scale_pdf_info,done=True,
+                               jobs=jobs_to_collect)
             return jobs_to_run_new,jobs_to_collect
         elif jobs_to_run_new:
             # print intermediate summary of results
@@ -2858,6 +2932,9 @@ RESTART = %(mint_mode)s
             if fixed_order and self.run_card['req_acc_FO'] > 0:
                 jobs_to_run_new,jobs_to_collect= \
                     self.split_jobs_fixed_order(jobs_to_run_new,jobs_to_collect)
+            elif fixed_order:
+                # as split_jobs_fixed_order: jobs with 0 xsec have no plots to combine
+                jobs_to_collect=[job for job in jobs_to_collect if job['resultABS']!=0]
             self.prepare_directories(jobs_to_run_new,mode,fixed_order)
             jobs_to_collect_new=jobs_to_collect
         if fixed_order:
@@ -3194,12 +3271,21 @@ RESTART = %(mint_mode)s
         errABS=self.cross_sect_dict['erra']
         totABS=self.cross_sect_dict['xseca']
         jobs_new=[]
+        if totABS == 0.:
+            # e.g. a Born without any of the requested orders
+            if not fixed_order:
+                raise aMCatNLOError('The cross section is zero: there are no events to generate.')
+            logger.warning('The cross section is zero.')
+            return jobs_new
         if fixed_order:
             if req_acc == -1:
                 if step+1 == 1:
                     npoints = self.run_card['npoints_FO']
                     niters = self.run_card['niters_FO']
                     for job in jobs:
+                        # skip jobs with 0 xsec
+                        if job['resultABS'] == 0.:
+                            continue
                         job['mint_mode']=-1
                         job['niters']=niters
                         job['npoints']=npoints
@@ -3249,7 +3335,10 @@ RESTART = %(mint_mode)s
             if step+1 == 1 or step+1 == 2 :
                 # determine the req. accuracy for each of the jobs for Mint-step = 1
                 for job in jobs:
-                    accuracy=min(math.sqrt(totABS/(req_acc2_inv*job['resultABS'])),0.2)
+                    accuracy=0.2
+                    # a job with 0 xsec ends at once and gets no events
+                    if job['resultABS'] != 0.:
+                        accuracy=min(math.sqrt(totABS/(req_acc2_inv*job['resultABS'])),accuracy)
                     job['accuracy']=accuracy
             if step+1 == 2:
                 # Randomly (based on the relative ABS Xsec of the job) determine the 
@@ -3795,10 +3884,56 @@ RESTART = %(mint_mode)s
         return
 
 
-    def print_summary(self, options, step, mode, scale_pdf_info=[], done=True):
+    def nonfinite_points_summary(self, jobs):
+        """Lines of the fixed-order run summary about the phase-space points that
+        driver_mintFO.f rejected because a weight was NaN or infinite ('' if there
+        are none). These points count as zero. The missing cross section is not
+        known; its scale is the average weight of the other points of the same
+        job. The lines are a WARNING unless this is below a tenth of the
+        integration error. A job without any valid point stops the run."""
+
+        finder = re.compile(
+            r"points rejected for nonfinite weights:\s*(\d+)\s+of\s+(\d+)\s+"
+            r"First rejected contribution type, sector, native history:"
+            r"\s*(-?\d+)\s+(-?\d+)")
+        step = lambda log: int(re.search(r'log_MINT(\d+)\.txt$', log).group(1))
+        nrejected, njobs, missing, worst = 0, 0, 0., (0.,)
+        for job in jobs:
+            # the result of a job is the one of its last integration step
+            logs = misc.glob('log_MINT*.txt', job['dirname'])
+            if not logs:
+                continue
+            log = max(logs, key=step)
+            with open(log) as stream:
+                found = finder.search(stream.read())
+            if not found:
+                continue
+            rejected, points, contribution, sector = map(int, found.groups())
+            nrejected += rejected
+            njobs += 1
+            missing += job['resultABS']*job['wgt_frac']*rejected/max(points-rejected, 1)
+            worst = max(worst, (100.*rejected/points, contribution, sector,
+                                pjoin(job['p_dir'], *log.split(os.sep)[-2:])))
+        if not nrejected:
+            return ''
+        error = self.cross_sect_dict['errt']
+        percent = 100./(abs(self.cross_sect_dict['xsect']) or 1e-99)
+        return ('\n      %s: %d phase-space points had a NaN or infinite weight and were rejected'
+                '\n          (in %d of the %d integration jobs). They count as zero. If their weight'
+                '\n          is average, %.1e %s are missing: %.2g%% of the total cross section'
+                '\n          (integration error: %.2g%%). Points in a singular region can weigh more.'
+                '\n          Largest fraction in a job: %.2g%%, first for contribution type %d of'
+                '\n          FKS sector %d; see SubProcesses/%s'
+                '\n   --------------------------------------------------------------') % \
+                (('WARNING' if missing > 0.1*error else 'Note', nrejected, njobs, len(jobs),
+                  missing, self.cross_sect_dict['unit'], missing*percent, error*percent) + worst)
+
+
+    def print_summary(self, options, step, mode, scale_pdf_info=[], done=True, jobs=[]):
         """print a summary of the results contained in self.cross_sect_dict.
         step corresponds to the mintMC step, if =2 (i.e. after event generation)
-        some additional infos are printed"""
+        some additional infos are printed. jobs is the list of the jobs in the
+        final result of a fixed-order run."""
         # find process name
         # ProcCard joins the lines older versions wrapped at 70 characters
         proc_card_lines = banner_mod.ProcCard(pjoin(self.me_dir, 'Cards', 'proc_card_mg5.dat'))
@@ -3903,6 +4038,8 @@ RESTART = %(mint_mode)s
            (mode in ['aMC@NLO', 'aMC@LO', 'noshower', 'noshowerLO'] and step!=2):
             logger.info(message+'\n')
             return
+
+        message = message + self.nonfinite_points_summary(jobs)
 
         # Some advanced general statistics are shown in the debug message at the
         # end of the run
@@ -6310,6 +6447,7 @@ RESTART = %(mint_mode)s
         if all([os.path.exists(pjoin(self.me_dir, 'SubProcesses', p_dir, exe)) \
                 for p_dir in p_dirs]) and options['nocompile']:
             self.check_real_channels_nocompile(p_dirs,exe)
+            self.restore_compiled_card(p_dirs, exe)
             return
 
         # rm links to lhapdflib/ PDFsets if exist
@@ -6381,6 +6519,12 @@ RESTART = %(mint_mode)s
                     banner_mod.check_upc_neutron_tagging(self.run_card, self.run_card['pdlabel'])
 
             self.make_opts_var['lhapdf'] = ""
+
+        # The link of exe writes this card again: a directory without it has
+        # an executable of older cards, or none (restore_compiled_card)
+        if not options['reweightonly']:
+            for p_dir in p_dirs:
+                files.rm(pjoin(self.me_dir, 'SubProcesses', p_dir, exe + '.param_card.dat'))
 
         # create param_card.inc and run_card.inc
         self.do_treatcards('', amcatnlo=True, mode=mode)
@@ -6517,10 +6661,9 @@ RESTART = %(mint_mode)s
         # MadMatrix common library (src/). Build it once here: the P*
         # directories compiled in parallel below would otherwise all rebuild
         # it at the same time and link half-written objects.
-        commonlib_dir = nlo_real_commonlib_dir(
-            pjoin(self.me_dir, 'SubProcesses'), p_dirs,
-            self.nlo_real_backend())
-        if commonlib_dir:
+        for commonlib_dir in nlo_commonlib_dirs(
+                pjoin(self.me_dir, 'SubProcesses'), p_dirs,
+                self.nlo_real_backend()):
             logger.info('Compiling the MadMatrix common library...')
             misc.compile(['nlo_real_commonlib'],
                          cwd=pjoin(self.me_dir, 'SubProcesses', commonlib_dir))
@@ -6554,16 +6697,17 @@ RESTART = %(mint_mode)s
         logger.info('Compiling on %d cores' % self.nb_core)
 
         update_status = lambda i, r, f: self.donothing(i,r,f)
-        for p_dir in p_dirs:
-            compile_cluster.submit(prog = compile_dir, 
+        for batch in compilation_batches(pjoin(self.me_dir, 'SubProcesses'), p_dirs):
+            for p_dir in batch:
+                compile_cluster.submit(prog = compile_dir, 
                                argument = [self.me_dir, p_dir, mode, options, 
                     tests, exe, self.options['run_mode']])
-        try:
-            compile_cluster.wait(self.me_dir, update_status)
-        except Exception as  error:
-            logger.warning("Compilation of the Subprocesses failed")
-            compile_cluster.remove()
-            raise aMCatNLOError(error)
+            try:
+                compile_cluster.wait(self.me_dir, update_status)
+            except Exception as  error:
+                logger.warning("Compilation of the Subprocesses failed")
+                compile_cluster.remove()
+                raise aMCatNLOError(error)
 
         logger.info('Checking test output:')
         for p_dir in p_dirs:

@@ -382,7 +382,8 @@ end module
                                   color_flows=color_flows):
                     with FortranWriter(str(self.work / 'exit.f')) as writer:
                         writer.writelines(source % {'proc_prefix': 'TEST_',
-                                                'virtual_flavor_array_function': ''},
+                                                'virtual_flavor_array_function': '',
+                                                'virtual_broken_sym_function': ''},
                                           context={
                                               'ninjars_available': available,
                                               'tirust_available': False,

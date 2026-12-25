@@ -1579,4 +1579,4 @@ C Reset it to default value not to affect next runs
 	  
 	  END
 
-%(virtual_flavor_array_function)s
+%(virtual_flavor_array_function)s%(virtual_broken_sym_function)s

@@ -34,11 +34,15 @@ import subprocess
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 
+import madgraph.interface.amcatnlo_run_interface as amcatnlo_run_interface
+import madgraph.interface.common_run_interface as common_run_interface
 import madgraph.interface.master_interface as master_cmd
 import madgraph.iolibs.export_fks as export_fks
+import madgraph.models.check_param_card as check_param_card
 import madgraph.models.import_ufo as import_ufo
-from madgraph import InvalidCmd
+from madgraph import InvalidCmd, MG5DIR
 
 pjoin = os.path.join
 
@@ -51,8 +55,14 @@ OUTPUTS = {
     'tt_mg7_lowmem': (False, 'sm', 'p p > t t~ [QCD]', 'output %s --me_exporter=mg7 -nojpeg', True),
     'lo_mg7': (False, 'loop_sm', 'u u~ > e+ e- [LOonly=QCD]',
                'output %s --me_exporter=mg7 -nojpeg', False),
+    # P directories with the same Born: EW Sudakov outputs do not merge them
+    'lo_shared_mg7': (False, 'sm', 'd d~ > t t~ QED^2=0 QCD^2=4 [LOonly=QCD] --ewsudakov; '
+                      'add process s s~ > t t~ QED^2=0 QCD^2=4 [LOonly=QCD] --ewsudakov',
+                      'output %s --me_exporter=mg7 -nojpeg', False),
     'ewsudsa_lo_mg7': (False, 'sm', 'u u~ > t t~ QED^2=0 QCD^2=4 [LOonly=QCD] --ewsudakov',
                        'output ewsudakovsa %s -f -nojpeg --me_exporter=mg7', False),
+    'ewsud_mg7': (True, 'sm', 'u u~ > t t~ QED^2=0 QCD^2=4 [LOonly=QCD] --ewsudakov',
+                  'output %s --me_exporter=mg7 -nojpeg', False),
     # heft's Higgs-gluon couplings are G**2 with order HIG, not QCD
     'heft_mg7': (False, 'heft', 'd d~ > h g QCD^2<=2 HIG^2<=2 QED^2<=0 HIW^2<=0 [real=QCD]',
                  'output %s --me_exporter=mg7 -nojpeg', False),
@@ -84,7 +94,7 @@ def output(name):
         for line in ['set low_mem_multicore_nlo_generation %s --no_save' % low_mem,
                      'set automatic_html_opening False --no_save',
                      'import model %s' % model,
-                     'generate %s' % process,
+                     *('generate %s' % process).split('; '),
                      command % path]:
             interface.exec_cmd(line, errorhandling=False, printcmd=False,
                                precmd=True, postcmd=True)
@@ -148,6 +158,23 @@ class TestZeroReals(unittest.TestCase):
         self.assertTrue(libraries)
         self.assertEqual(sorted(libraries), sorted(
             os.path.basename(p) for p in glob.glob(pjoin(path, 'SubProcesses', 'PMM_*'))))
+
+    def test_loonly_shared_born(self):
+        """A P directory that uses the Born library of another one has no
+        nlo_real_offload.mk, and links the batches of the fixed-order runs."""
+        path = output('lo_shared_mg7')
+        fragments = [os.path.exists(pjoin(pdir, 'nlo_real_offload.mk'))
+                     for pdir in pdirs(path)]
+        self.assertEqual(sorted(fragments), [False, True])
+        for pdir in pdirs(path):
+            self.assertTrue(os.path.exists(pjoin(pdir, 'nlo_born_prefetch.f')), pdir)
+            database = subprocess.run(['make', '-pnq', 'nlo_born_prefetch.o'],
+                                      cwd=pdir, capture_output=True, text=True).stdout
+            for target in ('madevent_mintFO', 'madevent_mintMC', 'test_soft_col_limits'):
+                rule = re.search(r'^%s: .*$' % target, database, re.M)
+                self.assertIn(' nlo_born_prefetch.o', rule.group(0), (pdir, target))
+            files_ = re.search(r'^FILES \S?= .*$', database, re.M).group(0)
+            self.assertEqual(files_.split().count('nlo_born_prefetch.o'), 1, pdir)
 
     def test_ewsudakovsa_loonly(self):
         """The EW Sudakov standalone keeps its Fortran Born."""
@@ -268,32 +295,49 @@ class TestEWSudakovWrapper(unittest.TestCase):
             self.assertTrue(os.path.exists(pjoin(pdir, 'ewsudakov_wrapper.f')))
             self.assertFalse(os.path.exists(pjoin(pdir, self.STUB)))
 
-    def test_mg7_refuses_ewsudakov(self):
-        """An NLO output with --ewsudakov needs the Fortran Born until EW
-        Sudakov moves to MadMatrix (Phase 3f, dev/notes/
-        nlo_mg7_fortran_free_phase3e.md): --me_exporter=mg7 is refused when
-        the output is written, with a pointer to --me_exporter=fortran."""
-        tmp = tempfile.mkdtemp(prefix='nlo_mg7_ewsudakov_')
-        # The refusal comes while the exporter works inside the output; the
-        # interface's error handling (bypassed here) returns to the start
-        cwd = os.getcwd()
-        try:
-            interface = master_cmd.MasterCmd()
-            interface.no_notification()
-            for line in ['set low_mem_multicore_nlo_generation False --no_save',
-                         'set automatic_html_opening False --no_save',
-                         'import model sm',
-                         'generate u u~ > t t~ QED^2=0 QCD^2=4 [LOonly=QCD] --ewsudakov']:
-                interface.exec_cmd(line, errorhandling=False, printcmd=False,
-                                   precmd=True, postcmd=True)
-            with self.assertRaisesRegex(InvalidCmd, 'EW Sudakov') as context:
-                interface.exec_cmd('output %s --me_exporter=mg7 -nojpeg'
-                                   % pjoin(tmp, 'ewsud_mg7'), errorhandling=False,
-                                   printcmd=False, precmd=True, postcmd=True)
-            self.assertIn('--me_exporter=fortran', str(context.exception))
-        finally:
-            os.chdir(cwd)
-            shutil.rmtree(tmp, True)
+    def test_mg7_ewsudakov_on_madmatrix(self):
+        """With --ewsudakov, the MadMatrix library of the Born has the EW
+        Sudakov amplitudes (dev/notes/nlo_madmatrix_ewsudakov_phase3f.md):
+        no Fortran one is written, and the wrapper describes them to
+        ewsudakov_madmatrix.f."""
+        path = output('ewsud_mg7')
+        # the merged flavours it was asked with are not supported
+        self.assertEqual(characteristic(path, 'nlo_flavor_grouping'), 'False')
+        self.assertTrue(pdirs(path))
+        for pdir in pdirs(path):
+            for pattern in ('ewsudakov_me_*', 'ewsudakov_goldstone_me_*', 'numder_*', 'born.f',
+                            self.STUB):
+                self.assertEqual(glob.glob(pjoin(pdir, pattern)), [], pattern)
+            for name in ('ewsudakov_madmatrix.f', 'ewsudakov_functions.f', 'nlo_born_prefetch.f'):
+                self.assertTrue(os.path.exists(pjoin(pdir, name)), name)
+            manifest = json.loads(read(pjoin(pdir, 'nlo_born_manifest.json')))
+            library, sudakov = manifest['library_process_id'], manifest['ewsudakov']
+            # u u~ > t t~: a transverse Born, with the partners d d~ > t t~ and
+            # u u~ > b b~ of two charged SU(2) exchanges
+            self.assertEqual([base['legs'] for base in sudakov['bases']], [[]])
+            self.assertEqual([(entry['type'], entry['base'], entry['legs'], entry['new_pdgs'])
+                              for entry in sudakov['interferences']],
+                             [('ipm2', 0, [1, 2], [1, -1]), ('ipm2', 0, [3, 4], [5, -5])])
+            wrapper = ' '.join(read(pjoin(pdir, 'ewsudakov_wrapper.f')).split()).upper()
+            self.assertIn('CALL EWSUDAKOV_MADMATRIX(P,%d,IFLIST,1,BASE_IDS' % manifest['provider'],
+                          wrapper.replace(' $ ', ''))
+            units = pjoin(path, 'SubProcesses', library, 'EWSudakov')
+            self.assertEqual(sorted(os.listdir(units)), ['partner1', 'partner2'])
+            # the derivatives come from the dual-number build of the library
+            rules = read(pjoin(pdir, 'nlo_real.mk'))
+            self.assertIn('NLO_SUDAKOV_DIRS := %s\n' % library, rules)
+            self.assertIn('DUAL=1', rules)
+        table = read(pjoin(path, 'Source', 'BornSupport', 'mc_born_madmatrix_table.inc'))
+        self.assertIn('call describe_sudakov(', table)
+
+    @unittest.skipUnless(shutil.which('gfortran'), 'requires gfortran')
+    def test_mg7_ewsudakov_wrapper_compiles(self):
+        for pdir in pdirs(output('ewsud_mg7')):
+            with tempfile.TemporaryDirectory() as tmp:
+                result = subprocess.run(['gfortran', '-c', '-Wall', 'ewsudakov_wrapper.f', '-o',
+                                         pjoin(tmp, 'wrapper.o')], cwd=pdir,
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(shutil.which('gfortran'), 'requires gfortran')
     def test_stub_compiles_alone(self):
@@ -452,6 +496,226 @@ class TestPhysicalG(unittest.TestCase):
         self.assertIn('state%configuration_epoch,mm_gs,0d0)', adapters)
         self.assertIn('mm_w(mm_i)=mm_e**mm_qed(mm_i)', adapters)
         self.assertNotIn('mm_gs**mm_qcd', adapters)
+
+
+class TestCompiledCard(unittest.TestCase):
+    """The MadMatrix libraries of an mg7 output read the card that the Fortran
+    compiles: treatcards writes it next to param_card.inc."""
+
+    card = ('BLOCK MASS\n  6 1.7312345678901234e+02 # mt\n  23 9.1188e+01 # mz\n'
+            'BLOCK TADPOLE Q= 1.2345678901234567e+03\n  1 0.0 # ntadpole\n'
+            'DECAY 6 1.4915123456789012 # wt\nDECAY 23 2.4414041234567891 # wz\n')
+
+    def treatcards(self, zero, **options):
+        """(the text of param_card.inc, the compiled card or None)"""
+        path = tempfile.mkdtemp(prefix='compiled_card_')
+        self.addCleanup(shutil.rmtree, path)
+        ufo = pjoin(path, 'bin', 'internal', 'ufomodel')
+        for directory in (ufo, pjoin(path, 'Cards'), pjoin(path, 'Source', 'MODEL')):
+            os.makedirs(directory)
+        for name in (pjoin(ufo, 'param_card.dat'), pjoin(path, 'Cards', 'param_card.dat')):
+            with open(name, 'w') as stream:
+                stream.write(self.card)
+        with open(pjoin(path, 'Cards', 'ident_card.dat'), 'w') as stream:
+            stream.write('mass 6 mdl_MT\nmass 23 mdl_MZ\ntadpole 1 mdl_ntadpole\n'
+                         'decay 6 mdl_WT\ndecay 23 mdl_WZ\n')
+        command = common_run_interface.CommonRunCmd.__new__(common_run_interface.CommonRunCmd)
+        command.me_dir = path
+        command.run_card = None
+        command.stop_for_runweb = True  # for its __del__
+        command.cluster = mock.Mock()
+        command.proc_characteristics = {}
+
+        def zero_nlo_widths(card, *args):
+            for pid in zero:
+                card['decay'].get((pid,)).value = 0
+        with mock.patch.object(common_run_interface, 'zero_nlo_widths', zero_nlo_widths), \
+                mock.patch.object(common_run_interface, 'import_internal_ufo'), \
+                mock.patch.object(command, 'get_pid_final_initial_states', create=True):
+            command.do_treatcards('param', **options)
+        compiled, linked = [pjoin(path, 'Source', 'param_card_%s.dat' % name)
+                            for name in ('compiled', 'linked')]
+        self.assertEqual(os.path.exists(compiled), os.path.exists(linked))
+        if os.path.exists(compiled):
+            self.assertEqual(read(compiled), read(linked))
+        return (read(pjoin(path, 'Source', 'param_card.inc')),
+                check_param_card.ParamCard(compiled) if os.path.exists(compiled) else None)
+
+    def test_same_values_as_the_fortran(self):
+        for zero in ((), (6,), (6, 23)):
+            with self.subTest(zero=zero):
+                text, card = self.treatcards(zero, amcatnlo=True)
+                values = {name.lower(): float(value.lower().replace('d', 'e'))
+                          for name, value in re.findall(r'(?im)^\s*(mdl_\w+)\s*=\s*(\S+)', text)}
+                self.assertEqual(len(values), 5)
+                for name, block, pid in (('mt', 'mass', 6), ('mz', 'mass', 23),
+                                         ('ntadpole', 'tadpole', 1),
+                                         ('wt', 'decay', 6), ('wz', 'decay', 23)):
+                    # to the last digit
+                    self.assertEqual(card[block].get((pid,)).value, values['mdl_' + name])
+                self.assertEqual(card['tadpole'].scale, 1.2345678901234567e+03)
+                for pid in (6, 23):
+                    self.assertEqual(card['decay'].get((pid,)).value == 0, pid in zero)
+
+    def test_only_nlo_runs_write_it(self):
+        self.assertIsNone(self.treatcards((), amcatnlo=False)[1])
+
+    def test_every_reader_takes_it(self):
+        template = pjoin(MG5DIR, 'Template', 'NLO')
+        for path in (pjoin(MG5DIR, 'madgraph', 'iolibs', 'template_files', 'madmatrix',
+                           'nlo_real_bridge.cc'),
+                     pjoin(template, 'Source', 'BornSupport', 'mc_born_madmatrix.f90'),
+                     pjoin(template, 'SubProcesses', 'me_journal.f90')):
+            with self.subTest(path=path):
+                text = read(path)
+                self.assertIn('/Source/param_card_compiled.dat', text)
+                self.assertNotRegex(text, r'\.\./Cards/param_card\.dat')
+
+
+class TestCompiledCardOfEachExecutable(unittest.TestCase):
+    """--nocompile gives the MadMatrix libraries the card that the executables
+    it reuses were compiled with. The other mode shares the file they read, and
+    may have been compiled with another card in between."""
+
+    p_dirs = ['P0_dxd_epem', 'P0_uxu_epem']
+
+    def output(self, mg7):
+        """An output: only the files that compile() looks for."""
+        path = tempfile.mkdtemp(prefix='card_of_executable_')
+        self.addCleanup(shutil.rmtree, path)
+        names = ['lib/' + name for name in ('libdhelas.a', 'libgeneric.a', 'libmodel.a',
+                                            'libpdf.a', 'libcts.a', 'mpmodule.mod')]
+        for p_dir in self.p_dirs:
+            names += ['SubProcesses/%s/%s' % (p_dir, name) for name in
+                      ['madevent_mintFO', 'madevent_mintMC'] + ['nlo_real_offload.mk'] * mg7]
+        for name in names + ['Events/', 'Source/']:
+            os.makedirs(os.path.dirname(pjoin(path, name)), exist_ok=True)
+            if not name.endswith('/'):
+                open(pjoin(path, name), 'w').close()
+        with open(pjoin(path, 'SubProcesses', 'subproc.mg'), 'w') as stream:
+            stream.write('\n'.join(self.p_dirs) + '\n')
+        return path
+
+    def treatcards(self, path, card):
+        for name in ('param_card_compiled.dat', 'param_card_linked.dat'):
+            with open(pjoin(path, 'Source', name), 'w') as stream:
+                stream.write(card)
+
+    def link(self, path, exe, p_dirs=p_dirs):
+        """The makefile of a P* directory makes exe, but for the link itself."""
+        text = read(pjoin(MG5DIR, 'Template', 'NLO', 'SubProcesses', 'makefile_fks_dir'))
+        variable = re.search(r'^KEEP_CARD = .*\\\n.*\n', text, re.M).group(0)
+        recipe = re.search(r'^%s: .*\n((?:\t.*\n)+)' % exe, text, re.M).group(1)
+        recipe = ''.join(line for line in recipe.splitlines(True)
+                         if not re.match(r'\t(\$\(FC\)|rm|strip) ', line))
+        with open(pjoin(path, 'link.mk'), 'w') as stream:
+            stream.write('%s\n.PHONY: %s\n%s:\n%s' % (variable, exe, exe, recipe))
+        for p_dir in p_dirs:
+            subprocess.check_call(['make', '-s', '-f', pjoin(path, 'link.mk'), exe],
+                                  cwd=pjoin(path, 'SubProcesses', p_dir))
+
+    def compile(self, path, mode, card, fail=False, **options):
+        """Run compile() with card as the param_card, and return the card that
+        the libraries read afterwards. If it fails, only the first P* directory
+        is compiled."""
+        test = self
+        events = self.events = []
+
+        class Command(amcatnlo_run_interface.aMCatNLOCmd):
+            nothing = lambda self, *args, **opts: None
+            __init__ = __del__ = nothing
+            get_characteristics = check_shower_compatibility = update_status = nothing
+            check_real_backend = update_make_opts = write_test_input = check_tests = nothing
+            nlo_real_backend = nlo_born_backend = lambda self: 'scalar'
+
+            def do_treatcards(self, line, **opts):
+                test.treatcards(path, card)
+
+        class Cluster(object):
+            __init__ = remove = Command.nothing
+
+            def submit(self, prog, argument):
+                p_dir, exe = argument[1], argument[5]
+                events.append(p_dir)
+                if not options.get('reweightonly') and not (fail and p_dir != test.p_dirs[0]):
+                    test.link(path, exe, [p_dir])
+
+            def wait(self, *args):
+                events.append('wait')
+                if fail:
+                    raise RuntimeError('a compilation that fails')
+
+        command = Command()
+        command.me_dir, command.run_name, command.run_tag = path, 'run_01', 'tag_1'
+        command.banner = mock.Mock(**{'get_detail.return_value': 1})
+        command.analyse_card = mock.Mock()
+        command.proc_characteristics = {'has_loops': False}
+        command.options, command.nb_core = {'run_mode': 2}, 1
+        command.run_card = {'pdlabel': 'nn23nlo', 'lpp1': 1, 'lpp2': 1, 'pineappl': False,
+                            'vector_size': 1, 'nlo_gen_vector_size': 0,
+                            'nlo_real_backend': 'auto'}
+        with mock.patch.object(amcatnlo_run_interface.cluster, 'MultiCore', Cluster), \
+                mock.patch.object(amcatnlo_run_interface.misc, 'compile'), \
+                mock.patch.object(amcatnlo_run_interface, 'nlo_real_commonlib_dir',
+                                  return_value=None):
+            command.compile(mode, dict({'nocompile': False, 'reweightonly': False}, **options))
+        return read(pjoin(path, 'Source', 'param_card_compiled.dat'))
+
+    def test_card_of_the_reused_executables(self):
+        path = self.output(mg7=True)
+        self.assertEqual(self.compile(path, 'NLO', 'card 1'), 'card 1')
+        self.assertEqual(self.compile(path, 'aMC@NLO', 'card 2'), 'card 2')
+        # whatever the param_card is now
+        self.assertEqual(self.compile(path, 'NLO', 'card 3', nocompile=True), 'card 1')
+        self.assertEqual(self.compile(path, 'aMC@NLO', 'card 3', nocompile=True), 'card 2')
+        # does not rebuild madevent_mintMC
+        self.assertEqual(self.compile(path, 'aMC@NLO', 'card 3', reweightonly=True), 'card 3')
+        self.assertEqual(self.compile(path, 'aMC@NLO', 'card 3', nocompile=True), 'card 2')
+
+    def test_shared_born_library_is_built_before_it_is_loaded(self):
+        """The directory that builds it is waited for before the others start."""
+        path = self.output(mg7=True)
+        with open(pjoin(path, 'SubProcesses', 'P0_uxu_epem', 'nlo_real.mk'), 'w') as stream:
+            stream.write('NLO_BORN_DIRS := PMM_B1_B\n')
+        self.compile(path, 'NLO', 'card 1')
+        self.assertEqual(self.events, ['P0_uxu_epem', 'wait', 'P0_dxd_epem', 'wait'])
+
+    def test_executables_made_by_hand(self):
+        """They have the card of the last treatcards, whatever the executables
+        before them had, and whatever card --nocompile has put back."""
+        path = self.output(mg7=True)
+        self.compile(path, 'NLO', 'card 1')
+        self.treatcards(path, 'card 2')
+        self.link(path, 'madevent_mintFO')
+        self.assertEqual(self.compile(path, 'NLO', 'card 3', nocompile=True), 'card 2')
+        self.compile(path, 'aMC@NLO', 'card 4')
+        self.assertEqual(self.compile(path, 'NLO', 'card 3', nocompile=True), 'card 2')
+        # card 4 is that of the libraries it is linked with
+        self.link(path, 'madevent_mintFO')
+        self.assertEqual(self.compile(path, 'NLO', 'card 3', nocompile=True), 'card 4')
+        self.treatcards(path, 'card 5')
+        self.link(path, 'madevent_mintFO', self.p_dirs[:1])
+        self.assertRaisesRegex(InvalidCmd, 'without --nocompile', self.compile,
+                               path, 'NLO', 'card 5', nocompile=True)
+        self.link(path, 'madevent_mintFO', self.p_dirs[1:])
+        self.assertEqual(self.compile(path, 'NLO', 'card 3', nocompile=True), 'card 5')
+
+    def test_failed_rebuild(self):
+        """It may leave executables of both cards, which are not reused, also if
+        only the run_card is another one: every executable has it compiled in."""
+        for mg7, card in ((True, 'card 3'), (True, 'card 1'), (False, 'card 3')):
+            with self.subTest(mg7=mg7, card=card):
+                path = self.output(mg7)
+                self.compile(path, 'NLO', 'card 1')
+                self.compile(path, 'aMC@NLO', 'card 2')
+                self.assertRaises(amcatnlo_run_interface.aMCatNLOError, self.compile,
+                                  path, 'NLO', card, fail=True)
+                self.assertRaisesRegex(InvalidCmd, 'not all rebuilt by the last compilation',
+                                       self.compile, path, 'NLO', 'card 1', nocompile=True)
+                self.assertEqual(self.compile(path, 'aMC@NLO', 'card 3', nocompile=True),
+                                 'card 2')
+                self.assertEqual(self.compile(path, 'NLO', 'card 4'), 'card 4')
+                self.assertEqual(self.compile(path, 'NLO', 'card 5', nocompile=True), 'card 4')
 
 
 class TestInfoHtml(unittest.TestCase):

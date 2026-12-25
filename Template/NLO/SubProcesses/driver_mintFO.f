@@ -168,6 +168,8 @@ c**************************************************************************
       use FKSParams
       use process_module
       use fo_kinematics_reuse, only: fo_kin_report
+      use weight_lines, only: rejected_nonfinite_points,
+     $     contributing_points,first_nonfinite
       implicit none
 C
 C     CONSTANTS
@@ -194,6 +196,7 @@ c     Vegas stuff
       integer fo_vector_size,fo_mode,mg7_fo_real_prefetch_mode
       common /c_fo_vector_size/fo_vector_size
       external fo_real_prefetch_hook,mg7_fo_real_prefetch_mode
+      include 'has_ewsudakov.inc'
       integer real_channel_type
       common /c_real_channel_type/ real_channel_type
       double precision fo_cohort_time(2)
@@ -397,12 +400,13 @@ c PineAPPL needs the coupling orders before the analysis books its grids.
          endif
          call initplot
 c A fixed-order cohort batches the real matrix elements of vector_size
-c draws (fo_real_prefetch_hook), in the real-channel jobs too; runs
-c without offloaded reals keep the one-draw loop.
+c draws (fo_real_prefetch_hook), in the real-channel jobs too, and the
+c EW Sudakov amplitudes; runs without either keep the one-draw loop.
          fo_mode=0
          if (fo_vector_size.gt.1.and.
      $        abrv(1:4).ne.'born'.and.abrv(1:4).ne.'bovi'.and.
-     $        abrv(1:4).ne.'bosk'.and.abrv(1:2).ne.'vi')
+     $        (abrv(1:4).ne.'bosk'.or.has_ewsudakov).and.
+     $        abrv(1:2).ne.'vi')
      $        fo_mode=mg7_fo_real_prefetch_mode()
          if (fo_mode.gt.0) then
             write (*,*) 'Fixed-order cohorts of',fo_vector_size,
@@ -471,6 +475,21 @@ c
       tTot=job_finished-job_started
       call timing_report(tTot)
 
+c The run summary (amcatnlo_run_interface.py) reads these two lines.
+      if (rejected_nonfinite_points.gt.0) then
+         write(*,*)
+     $        'Total phase-space points rejected for nonfinite weights:',
+     $        rejected_nonfinite_points,' of',contributing_points
+         write(*,*)
+     $        'First rejected contribution type, sector, native history:',
+     $        first_nonfinite
+         if (rejected_nonfinite_points.ge.contributing_points) then
+c Nothing is left to estimate this contribution from: no res.dat.
+            write(*,*) 'ERROR: all the phase-space points were rejected'
+            stop 1
+         endif
+      endif
+
       open (unit=12, file='res.dat',status='unknown')
       do kchan=0,nchans
          write (12,*)ans(1,kchan),unc(1,kchan),ans(2,kchan),unc(2,kchan)
@@ -527,6 +546,7 @@ c The real matrix element is evaluated here, outside the timed routines.
      $     ,iflav_config,born_class,dum
       parameter (izero=0,ione=1,itwo=2,mohdr=-100)
       logical passcuts,passcuts_nbody,passcuts_n1body,sum,valid
+      logical rejected,class_rejected
       external passcuts
       integer             ini_fin_fks(maxchannels)
       common/fks_channels/ini_fin_fks
@@ -637,6 +657,7 @@ c Share the sampled Born within this evaluation when sectors permit it.
       endif
       sigint=0d0
       icontr=0
+      nonfinite_contribution=.false.
       do iamp=0,amp_split_size
          virt_wgt_mint(iamp)=0d0
          born_wgt_mint(iamp)=0d0
@@ -673,9 +694,11 @@ c that flavour is stratified rather than Monte Carlo sampled.
          endif
          f(1:nintegrals)=0d0
          sig_no_nbody=0d0
+         rejected=.false.
 
          do iflav_config=1,NBORN_FLAVOR_CONFIGS
             icontr=0
+            nonfinite_contribution=.false.
             vs_vcomp=.false.
             vs_ratio_set=.false.
             do iamp=0,amp_split_size
@@ -776,16 +799,23 @@ c The prefetch pass (fo_prefetch_draw) repeats this selection.
      $                 phase_space,p,valid,passcuts_nbody,passcuts_coll,
      $                 passcuts_n1body)
                   if (valid) then
-                  if (passcuts_nbody .and. abrv.ne.'real') then
+                  if ((passcuts_nbody.or.passcuts_coll) .and.
+     $                 abrv.ne.'real') then
                      pass_cuts_check=.true.
                      call set_cms_stuff(izero)
+                     if (ickkw.eq.3)
+     $                  call set_FxFx_scale(-2,p1_cnt(0,1,0))
                      call set_alphaS(p1_cnt(0,1,0))
                       call sborn_amp_frame(p_born,born_amp2,
      $                     born_jamp2,real_amp_split,
      $                     born_amp_split_cnt,wgt_born,born_ans_cnt,
      $                     born_saveamp)
+c The factor of all the counterterms: the collinear one can pass the cuts
+c alone (see the ungrouped branch).
                       call include_multichannel_enhance_buffered(3,
      $                     born_amp2,ev_amp2,norad_amp2)
+                  endif
+                  if (passcuts_nbody .and. abrv.ne.'real') then
                       call sreal_store_buffered(p1_cnt(0,1,0),0d0,
      $                     y_ij_fks_ev,fx_s,ret_amp_split,
      $                     real_amp_split,born_amp_split,born_ans_cnt,
@@ -846,6 +876,8 @@ c counterterm hook may modify model/cache state, so retain its refresh.
      $                     amp_split_wgtpsch_d)
                   endif
                   if (passcuts_coll .and. abrv.ne.'real') then
+                     if (ickkw.eq.3)
+     $                  call set_FxFx_scale(-2,p1_cnt(0,1,0))
                      call set_alphaS(p1_cnt(0,1,1))
                      call set_cms_stuff(ione)
                       storeCalculatedBorn=calculatedBorn
@@ -957,7 +989,9 @@ c generation evaluates it in amplitudes_vec): evaluate it here.
                enddo
             enddo
 
-            call finalize_fixed_order_born_class(vegas_wgt,f_class,sig)
+            call finalize_fixed_order_born_class(vegas_wgt,f_class,sig,
+     $           class_rejected)
+            rejected=rejected.or.class_rejected
             sig_no_nbody=sig_no_nbody+sig
             do i=2,nintegrals
                if (i.ne.4.and.i.ne.5) f(i)=f(i)+f_class(i)
@@ -966,6 +1000,7 @@ c generation evaluates it in amplitudes_vec): evaluate it here.
 
          f(1)=abs(f(2))
          f(5)=abs(f(3))
+         if (rejected.and.f(1).eq.0d0) pass_cuts_check=.false.
          if (sum) then
             call fill_MC_integer(max(nFKS_sector,1),iran_picked,
      $           abs(sig_no_nbody))
@@ -1209,6 +1244,18 @@ c Include PDFs and alpha_S and reweight to include the uncertainties
 
 c Include the bias weight specified in the bias_weight_function
       call include_bias_wgt
+      call fill_mint_function(f)
+
+c Drop the point if one of its weights is not finite. It counts as a
+c point outside the cuts, so that a channel in which no point survives
+c stops the run instead of contributing zero.
+      call reject_nonfinite_point(f,rejected)
+      if (rejected) then
+         pass_cuts_check=.false.
+         if (real_channel_type.ne.1) call fill_MC_integer(
+     $        max(ini_fin_fks(ichan),1),iran_picked,0d0)
+         return
+      endif
 c Fit the virtual surrogate after the PDF and bias factors are included.
       call virt_surrogate_fit_point
 
@@ -1242,11 +1289,73 @@ c There is no sampled FKS integer in the hard contribution.
 
 c Finalize PS point
       call fill_plots
-      call fill_mint_function(f)
       return
       end
 
-      subroutine finalize_fixed_order_born_class(vegas_wgt,f,sig)
+      subroutine reject_nonfinite_point(f,rejected)
+c A partial subtraction is not valid. When a contribution to the point
+c (see add_wgt), a weight including PDFs, alpha_S and bias, or a virtual
+c weight for MINT is NaN or infinite, drop the complete point: it counts
+c as zero in the integral 'f' and may not enter the grids, the fits and
+c the analysis. This is the treatment of the NLO+PS driver. A grouped
+c process calls this for each physical Born class: the classes are
+c complete subtractions, independent of each other.
+      use mc_born_types, only: born_is_finite
+      use weight_lines
+      use mint_module
+      implicit none
+      double precision f(nintegrals)
+      logical rejected
+      integer i
+      integer(8) next_report
+      data next_report/10/
+      save next_report
+      double precision virtual_over_born
+      common/c_vob/virtual_over_born
+
+      rejected=nonfinite_contribution.or..not.all(born_is_finite(f))
+      if (rejected.or.icontr.gt.0)
+     $     contributing_points=contributing_points+1
+      if (.not.rejected) return
+
+      if (.not.nonfinite_contribution) then
+c All the contributions were finite before the PDFs and the bias.
+         nonfinite_type=0
+         nonfinite_sector=0
+         nonfinite_history=0
+         do i=1,icontr
+            if (born_is_finite(wgts(1,i))) cycle
+            nonfinite_type=itype(i)
+            nonfinite_sector=nFKS(i)
+            nonfinite_history=native_ids(3,i)
+            exit
+         enddo
+      endif
+      rejected_nonfinite_points=rejected_nonfinite_points+1
+      if (rejected_nonfinite_points.eq.1) first_nonfinite=
+     $     (/nonfinite_type,nonfinite_sector,nonfinite_history/)
+c Report the first five points, then one point per decade.
+      if (rejected_nonfinite_points.le.5.or.
+     $     rejected_nonfinite_points.eq.next_report) then
+         write(*,*) 'Rejecting phase-space point: nonfinite weight',
+     $        '; count =',rejected_nonfinite_points
+         write(*,*) 'Contribution type, sector, native history:',
+     $        nonfinite_type,nonfinite_sector,nonfinite_history
+         if (rejected_nonfinite_points.eq.next_report)
+     $        next_report=10*next_report
+      endif
+
+      call vs_begin_point
+      icontr=0
+      virt_wgt_mint=0d0
+      born_wgt_mint=0d0
+      virtual_over_born=0d0
+      f=0d0
+      return
+      end
+
+      subroutine finalize_fixed_order_born_class(vegas_wgt,f,sig,
+     $     rejected)
 c Apply PDFs, reweighting and analysis to one physical Born class. Keeping
 c this local is needed because virtual-trick weights have no flavour index
 c and must receive exactly one luminosity.
@@ -1257,11 +1366,18 @@ c and must receive exactly one luminosity.
       include 'nexternal.inc'
       include 'run.inc'
       double precision vegas_wgt,f(nintegrals),sig
+      logical rejected
       logical pineappl
       common /for_pineappl/ pineappl
 
       call include_PDF_and_alphas
       call include_bias_wgt
+      call fill_mint_function(f)
+      call reject_nonfinite_point(f,rejected)
+      if (rejected) then
+         sig=0d0
+         return
+      endif
 
       if (doreweight) then
          if (do_rwgt_scale) call reweight_scale
@@ -1271,7 +1387,6 @@ c and must receive exactly one luminosity.
       if (pineappl) call fill_pineappl_weights(vegas_wgt)
       call get_wgt_no_nbody(sig)
       call fill_plots
-      call fill_mint_function(f)
       return
       end
 
@@ -1365,6 +1480,9 @@ c prefactors and frames are computed again.
       if (.not.grouped) call init_process_module_n1body_wrapper(dum)
       call compute_prefactors_n1body(vegas_wgt,jac)
       call set_cms_stuff(izero)
+c Reset the clustering cache: it compares momenta only, and the rows of a
+c grouped output cluster in different ways at the same momenta.
+      if (ickkw.eq.3) call set_FxFx_scale(0,p)
       if (ickkw.eq.3) call set_FxFx_scale(2,p1_cnt(0,1,0))
       passcuts_nbody=passcuts(p1_cnt(0,1,0),rwgt)
 c Needed for the mapping without event projection
@@ -1388,7 +1506,7 @@ c the real matrix element of an event that passes the cuts.
       logical grouped
       double precision p(0:3,nexternal)
       call set_cms_stuff(mohdr)
-      if (.not.grouped.and.ickkw.eq.3) call set_FxFx_scale(-3,p)
+      if (ickkw.eq.3) call set_FxFx_scale(-3,p)
       call set_alphaS(p)
       end
 
@@ -1462,7 +1580,8 @@ c (real_channel_type 1) has no FKS-sector pick: its prefetch pass is
 c compute_hard_real_channels in record mode.
 c The Born requests of sigint are recorded in the same pass, for the
 c MadMatrix NLO Born (mc_born_madmatrix, which keys them by momenta and
-c flavour, not couplings): the n-body Born of each Born class, then for
+c flavour, not couplings): the n-body Born of each Born class (and its EW
+c Sudakov amplitudes), then for
 c each FKS configuration its Born at p_born and p_born_coll, and at the
 c projected p_born_ev and p_born_norad of an event that passes the cuts.
 c The colour- and charge-linked Borns of sigint are parts of the same
@@ -1534,6 +1653,9 @@ c library result.
             call fo_prefetch_born_nbody(nFKS_born,x,vegas_wgt)
          endif
       endif
+c sigint has no n+1-body contributions either (the other modes without
+c them have no prefetch pass)
+      if (abrv.eq.'bosk') return
       phase_space%born%valid=.false.
 c Every FKS configuration of the picked group, whatever its Born class
       do j=1,n
@@ -1578,12 +1700,20 @@ c point: the real phase space of the prefetch pass builds its own Born).
       include 'run.inc'
       integer nFKS_born,izero
       parameter (izero=0)
+      include 'genps.inc'
+      include 'born_nhel.inc'
+      include 'has_ewsudakov.inc'
       double precision x(99),vegas_wgt,jac,rwgt,born
+      double complex saveamp(ngraphs,max_bhel)
       type(fks_phase_space_point) phase_space
       logical passcuts
       external passcuts
       integer nndim
       common/tosigint/nndim
+      integer sud_mod
+      common /to_sud_mod/sud_mod
+      character*4 abrv
+      common /to_abrv/ abrv
       call update_fks_dir_FO(nFKS_born)
       jac=1d0
       call generate_born_contribution(nndim,iconfig,jac,x,phase_space)
@@ -1591,7 +1721,15 @@ c point: the real phase space of the prefetch pass builds its own Born).
       call compute_prefactors_nbody(vegas_wgt)
       call set_cms_stuff(izero)
       if (ickkw.eq.3) call set_FxFx_scale(1,p1_cnt(0,1,0))
-      if (passcuts(p1_cnt(0,1,0),rwgt)) call sborn_frame(p_born,born)
+      if (.not.passcuts(p1_cnt(0,1,0),rwgt)) return
+      call sborn_frame(p_born,born)
+c The EW Sudakov amplitudes at the same point (compute_ewsudakov_buffered):
+c one evaluation gives both values of sud_mod
+      if (has_ewsudakov.and.abrv.ne.'born'.and.abrv.ne.'bovi'.and.
+     $     abrv(1:2).ne.'vi') then
+         sud_mod=0
+         call sudakov_wrapper_frame(p_born,saveamp)
+      endif
       end
 
       subroutine update_fks_dir_FO(nFKS)
@@ -2111,6 +2249,7 @@ c sigint stay unused.
      $     p_i_fks_ev,p_i_fks_cnt,sqrtshat,shat
       use extra_weights
       use mint_module, only: pass_cuts_check
+      use mc_born_types, only: born_is_finite
       implicit none
       include 'nexternal.inc'
       include 'nFKSconfigs.inc'
@@ -2176,13 +2315,16 @@ c for all its channels, so the partition is unchanged.
          if (real_channel_me(i).ne.ime) cycle
          if (REAL_FLAVOR_INDEX_D(real_channel_fks(i)).ne.iflav) cycle
          ndiagrams=ndiagrams+1
-         denom=denom+max(0d0,real_amp2(real_channel_diagram(i)))
+c max(0d0,x) would hide a NaN: only skip the negative values.
+         if (real_amp2(real_channel_diagram(i)).le.0d0) cycle
+         denom=denom+real_amp2(real_channel_diagram(i))
       enddo
-      if (denom.gt.0d0) then
+      if (denom.gt.0d0.and.born_is_finite(denom)) then
          fraction=max(0d0,real_amp2(real_channel_diagram(id)))/denom
       else
 c A zero diagram sum can occur at an amplitude zero. A uniform
-c partition also covers nonzero interference with vanishing weights.
+c partition also covers nonzero interference with vanishing weights,
+c and lets a nonfinite matrix element reach the check in add_wgt.
          fraction=1d0/dble(ndiagrams)
       endif
       if (fraction.eq.0d0) return
@@ -2209,7 +2351,8 @@ c as in sigint.
          do k=-2,2
             p_i_fks_cnt(:,k)=p(:,i_fks)/xi_i_fks_ev
          enddo
-         softvar=max(0d0,2d0*real_channel_invariant(p,i_fks,j_fks)/shat)
+         softvar=2d0*real_channel_invariant(p,i_fks,j_fks)/shat
+         if (softvar.le.0d0) cycle
          hard=softvar**2/(real_channels_x0**2+softvar**2)
          if (hard.eq.0d0) cycle
          sij=fks_Sij(p,i_fks,j_fks,xi_i_fks_ev,y_ij_fks_ev)

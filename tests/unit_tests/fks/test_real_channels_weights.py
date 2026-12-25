@@ -1,5 +1,6 @@
 """Compile the production hard-weight and damping routines against controlled MEs."""
 
+import math
 import pathlib
 import shutil
 import subprocess
@@ -65,6 +66,7 @@ common /c_get_real_diagram_weights/ get_real_diagram_weights''',
         command = ['gfortran', '-O0', '-g', '-fcheck=all',
                    '-ffixed-line-length-none', '-ffree-line-length-none',
                    '-fallow-argument-mismatch', '-o', 'check',
+                   str(ROOT / 'Template/NLO/Source/BornSupport/mc_born_types.f90'),
                    'support.f90', 'production.f', 'check.f90']
         result = subprocess.run(command, cwd=cls.path, capture_output=True, text=True)
         if result.returncode:
@@ -170,6 +172,18 @@ common /c_get_real_diagram_weights/ get_real_diagram_weights''',
         self.assertEqual(records, [])
         _, records, _ = self.weights(3, 'one_zero')
         self.assertAlmostEqual(sum(weights[0] for tags, weights in records), 400.4, places=10)
+
+    def test_nonfinite_matrix_element_reaches_the_check_in_add_wgt(self):
+        # The weight of the diagram of channel 1 is NaN as well: max(0d0,NaN)
+        # is 0, so that this channel lost the point without any record.
+        for channel in (1, 3):
+            summary, records, _ = self.weights(channel, 'nan')
+            self.assertEqual(summary[0:2], [1, 4])
+            self.assertTrue(all(math.isnan(weights[0]) for _, weights in records))
+        # A finite matrix element keeps its full weight in the two channels.
+        _, first, _ = self.weights(1, 'nan_diagram')
+        _, second, _ = self.weights(3, 'nan_diagram')
+        self.assertAlmostEqual(sum(weights[0] for _, weights in first + second), 400.4, places=10)
 
     def test_soft_plus_hard_reconstructs_full_local_real_weight(self):
         _, first, soft = self.weights(1)
@@ -370,6 +384,11 @@ real_amp2=[1d0,3d0,10000d0]
 if(sector_now>=4) real_amp2=[3d0,1d0,10000d0]
 if(sample=='zero_diagrams') real_amp2=0d0
 if(sample=='one_zero') real_amp2(1)=0d0
+if(sample(1:3)=='nan') real_amp2(1)=transfer(int(z'7ff8000000000000',8),1d0)
+if(sample=='nan') then
+ amp_split=real_amp2(1)
+ total=sum(amp_split)
+endif
 end subroutine
 
 double precision function fks_Sij(p,i,j,xi,y)

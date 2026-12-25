@@ -1209,6 +1209,19 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
                                 self.proc_characteristics)
 
             param_card.write_inc_file(outfile, ident_card, default)
+            if amcatnlo:
+                # The card the Fortran compiles, with every digit: the
+                # MadMatrix libraries of an mg7 output read this one, and not
+                # Cards/param_card.dat, which has other widths (see above) and
+                # may have been edited since the compilation (launch -x).
+                # param_card_linked.dat always goes with param_card.inc: each
+                # executable linked from now on keeps a copy of it, which
+                # launch -x gives back to the libraries (see
+                # restore_compiled_card).
+                for name in ('param_card_linked.dat', 'param_card_compiled.dat'):
+                    compiled = pjoin(opt['output_dir'], name)
+                    param_card.write(compiled + '.tmp', precision=17)
+                    os.replace(compiled + '.tmp', compiled)
 
     def get_model(self):
         """return the model related to this process"""
@@ -7848,12 +7861,14 @@ class AskforEditCard(cmd.OneLinePathCompletion):
                       "You can NOT run with FxFx matching/merging. Please check if merging outside MadGraph7 are suitable or refrain to use merging with this model")
             
             # FxFx requires shower matching, so it cannot be used at fixed order.
-            if 'shower_cards' not in self.cards and self.opt['switch']['fixed_order'] == 'ON':
+            # (The FKS standalone launch has no such switch, and no proc_charac.)
+            if 'shower_cards' not in self.cards and \
+               self.opt.get('switch', {}).get('fixed_order') == 'ON':
                 if self.run_card['ickkw'] == 3:
                     raise Exception("You are running in fixed order mode but ICKKW is set to 3 (FxFx). This does not make sense. Please fix and retry")
 
 
-            if 'fix_scale' in proc_charac['limitations']:
+            if proc_charac and 'fix_scale' in proc_charac['limitations']:
                 raise Exception( "Your model is identified as not fully supported within MadGraph7.\n" +\
                                  "Your model does not have a SM like running of the strong coupling.")
                         
@@ -7907,14 +7922,14 @@ class AskforEditCard(cmd.OneLinePathCompletion):
                 abs(self.run_card['lpp1']) != 1  or  abs(self.run_card['lpp2']) != 1:
                 if abs(self.run_card['lpp1']) == abs(self.run_card['lpp2']) == 3:
                     # this can be dressed lepton or photon-flux
-                    if proc_charac['pdg_initial1'] in [[11],[-11]] and  proc_charac['pdg_initial2'] in [[11],[-11]]:
-                        if self['pdlabel'] not in self.allowed_lep_densities[(-11,11)]:
-                            raise banner_mod.InvalidRunCard('pdlabel %s not allowed for dressed-lepton collisions' % self['pdlabel'])
+                    if proc_charac and proc_charac['pdg_initial1'] in [[11],[-11]] and  proc_charac['pdg_initial2'] in [[11],[-11]]:
+                        if self.run_card['pdlabel'] not in self.run_card.allowed_lep_densities[(-11,11)]:
+                            raise banner_mod.InvalidRunCard('pdlabel %s not allowed for dressed-lepton collisions' % self.run_card['pdlabel'])
                 elif abs(self.run_card['lpp1']) == abs(self.run_card['lpp2']) == 4:
                     # this can be dressed lepton or photon-flux
-                    if proc_charac['pdg_initial1'] in [[13],[-13]] and  proc_charac['pdg_initial2'] in [[13],[-13]]:
-                        if self['pdlabel'] not in self.allowed_lep_densities[(-13,13)]:
-                            raise banner_mod.InvalidRunCard('pdlabel %s not allowed for dressed-lepton collisions' % self['pdlabel'])   
+                    if proc_charac and proc_charac['pdg_initial1'] in [[13],[-13]] and  proc_charac['pdg_initial2'] in [[13],[-13]]:
+                        if self.run_card['pdlabel'] not in self.run_card.allowed_lep_densities[(-13,13)]:
+                            raise banner_mod.InvalidRunCard('pdlabel %s not allowed for dressed-lepton collisions' % self.run_card['pdlabel'])
                         
                     
        

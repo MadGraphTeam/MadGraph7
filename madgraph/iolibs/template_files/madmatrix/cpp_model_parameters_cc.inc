@@ -21,6 +21,16 @@
 
 using namespace madmatrix;
 
+namespace
+{
+  // UFO expressions take re() and im() of real parameters and of complex ones,
+  // such as the masses in the complex-mass scheme (loop_qcd_qed_sm_Gmu)
+  [[maybe_unused]] inline %(fpmodel)s real( const %(fpmodel)s& x ) { return x; }
+  [[maybe_unused]] inline %(fpmodel)s imag( const %(fpmodel)s& ) { return %(fpmodel)s( 0. ); }
+  [[maybe_unused]] inline %(fpmodel)s real( const cxsmpl<%(fpmodel)s>& x ) { return x.real(); }
+  [[maybe_unused]] inline %(fpmodel)s imag( const cxsmpl<%(fpmodel)s>& x ) { return x.imag(); }
+}
+
 void
 Parameters::setIndependentParameters( SLHAReader& slha )
 {

@@ -57,7 +57,7 @@ def context_record(exporter, me):
         tuple(t.get_external_numbers() for t in tag[-1]),
         freeze(proc['split_orders']), freeze(proc['born_sq_orders']),
         freeze(proc['squared_orders']),
-        me.ewsudakov,
+        me.ewsudakov, sudakov_signature(exporter, me),
         tuple(exporter.get_den_factor_lines(me)),
         tuple(exporter.get_ij_lines(me)),
         freeze([i['fks_info'] for i in me.get_fks_info_list()]),
@@ -65,6 +65,20 @@ def context_record(exporter, me):
         tuple(evaluator_tag(e['base_amplitude'])
               for e in me.extra_cnt_me_list))
     return (tag, signature)
+
+
+def sudakov_signature(exporter, me):
+    """The EW Sudakov amplitudes that the provider of the FKSHelasProcess me
+    serves: those of an mg7 output are in the MadMatrix library of the Born
+    (madmatrix/nlo_ewsudakov.py), so directories with other ones (u u~ and
+    d d~ have the same Born diagrams, not the same SU(2) partners) cannot
+    share it. A Fortran output has them in each P directory."""
+    if not exporter.opt.get('nlo_real_offload'):
+        return ()
+    return tuple(
+        (m['type'], m['base_amp'], tuple(leg['number'] for leg in m['legs']),
+         evaluator_tag(m['matrix_element']['base_amplitude']))
+        for m in me.sudakov_matrix_elements)
 
 
 def prepare(exporter, records):
@@ -87,6 +101,12 @@ def prepare(exporter, records):
         registry[name] = dict(context=context, provider=provider,
                               source=providers[provider-1][2])
     exporter.born_support_registry = registry
+
+
+# The quadratic Casimir C of the colour representations (absolute values of
+# get_color) whose colour links MadFKS writes: the link of a massive leg with
+# itself is C/2 times the Born (fks_common.legs_to_color_link_string)
+CASIMIRS = {3: Fraction(4, 3), 8: Fraction(3)}
 
 
 def pack_colour_matrix(entry, ncolor):
@@ -180,7 +200,7 @@ def worker_record(exporter, me, amp_orders):
                            else real.matrix_element['identical_particle_factor']),
             born_flavor_index=info.get('flavor_class', {}).get('born_flavor_index', 0),
             allowed=sorted((i, j) for i, js in fks_common.physical_fks_j_from_i(
-                               real.fks_j_from_i, info, proc['model']).items()
+                               real, info).items()
                            for j in js if i > entry['nincoming'] and i != j)))
     entry['physical_fks_classes'] = any('flavor_class' in info for info in me.get_fks_info_list())
     if entry['physical_fks_classes']:
@@ -498,15 +518,18 @@ def helicity_coupling_degrees(model):
     return result
 
 
-def coupling_names(coupling):
-    """The model coupling names of a HELAS or interaction coupling: a name
-    (with an optional sign), or the members of a flavour coupling
-    (FLV_Coupling)."""
-    if isinstance(coupling, str):
-        return [coupling.lstrip('-').lower()]
-    if isinstance(coupling, (list, tuple)):
-        return [name for member in coupling for name in coupling_names(member)]
-    return [name for member in coupling.get('flavors').values()
+def coupling_names(value):
+    """The scalar model couplings behind one HELAS coupling argument.
+
+    Grouped HELAS matrices return singleton lists and FLV_Coupling mappings.
+    A mapping is passed to HELAS as an FLV_COUPLING record whose VAL pointers
+    init_flv_couplings binds to these same scalars, one per flavour.
+    """
+    if isinstance(value, str):
+        return [value.lstrip('-').lower()]
+    if isinstance(value, (list, tuple)):
+        return [name for member in value for name in coupling_names(member)]
+    return [name for member in value.get('flavors').values()
             for name in coupling_names(member)]
 
 
@@ -556,31 +579,17 @@ def scales_as_qcd(matrix, model, couplings=None):
 
 
 def helicity_matrix_metadata(matrix, model):
-    """Certify uniform G scaling in each actual squared-order component."""
+    """Certify uniform G scaling in each actual squared-order component.
+
+    A flavour-grouped vertex reads one scalar coupling per flavour. It has a
+    G degree only when all of them share it; then every flavour row of the
+    matrix has the same amplitude degrees, and the proof is the physical one.
+    """
     degrees = helicity_coupling_degrees(model)
-    # Grouped HELAS matrices return singleton lists and FLV_Coupling mappings.
-    # Record their scalar dependencies, but keep exact model-state keys until
-    # a flavour-dependent graph has an explicit homogeneity proof.
-    names, grouped = set(), False
-
-    def collect(value):
-        nonlocal grouped
-        if isinstance(value, str):
-            names.add(value.lstrip('-').lower())
-        elif isinstance(value, (list, tuple)):
-            for member in value:
-                collect(member)
-        else:
-            grouped = True
-            for member in value.get('flavors').values():
-                collect(member)
-
-    for coupling in matrix.get_used_couplings(output='set'):
-        collect(coupling)
+    names = {name for coupling in matrix.get_used_couplings(output='set')
+             for name in coupling_names(coupling)}
     used = {name: degrees.get(name) for name in sorted(names)}
     result = dict(couplings=used, homogeneous=False)
-    if grouped:
-        return result
     # Form factors can read model state hidden from the matrix CALL arguments.
     used_lorentz = {name for names, _, _ in matrix.get_used_lorentz() for name in names}
     if any(getattr(lorentz, 'formfactors', None) for lorentz in model['lorentz']
@@ -594,7 +603,7 @@ def helicity_matrix_metadata(matrix, model):
 
     def node_degree(node):
         if id(node) not in cache:
-            local = {degrees.get(c.lstrip('-').lower()) for c in node['coupling']}
+            local = {degrees.get(name) for c in node['coupling'] for name in coupling_names(c)}
             if not node['mothers']:
                 value = 0
             elif node['interaction_id'] in (0, -1):
@@ -631,49 +640,65 @@ def helicity_matrix_metadata(matrix, model):
     return result
 
 
-def model_object_holds_only_types(root):
-    """True when Source/MODEL's MODEL_OBJECT module defines derived types only.
+def model_object_records(root):
+    """The FLV_COUPLING records of Source/MODEL's MODEL_OBJECT module.
 
     ALOHA_OBJECT uses MODEL_OBJECT for the flavour-coupling record types
-    (COUPPTR, FLV_COUPLING). A module of type definitions carries no model
-    state, so it cannot hide an input from the HELAS dependency proof. A
-    HELAS routine still cannot declare such a record (only ALOHA records are
-    certified declarations), so coupling values reached through FLV_COUPLING
-    pointers stay outside the certified helpers. Any module variable,
-    initializer, procedure or unknown line keeps the full model-state key.
+    (COUPPTR, FLV_COUPLING), and a flavour-grouped output declares one
+    FLV_COUPLING record per FLV_Coupling mapping there. Return the names of
+    those records (empty when the module only defines types), or None.
+
+    Nothing in the module gives a record a value: init_flv_couplings binds
+    its VAL pointers to the scalar couplings of the mapping, which the
+    coupling graph lists (see coupling_names), and fills the constant
+    PARTNER tables. A HELAS routine that receives a record as an argument
+    therefore reads those couplings only. Any other module variable,
+    initializer, attribute, procedure or unknown line returns None, which
+    keeps the full model-state key.
     """
     path = root/'Source'/'MODEL'/'flavor_couplings.f'
     if not path.exists():
-        return False
+        return None
     try:
         lines = expand(path)
     except (OSError, MadGraph5Error):
-        return False
+        return None
     member = re.compile(r'\s*(?:double\s+(?:precision|complex)|complex\*(?:16|32)|'
                         r'integer|logical|type\s*\(\s*\w+\s*\))'
                         r'\s*(?:,\s*pointer\s*)?::\s*\w+(?:\([0-9,:+\- ]*\))?\s*')
-    found, module, record = False, False, None
+    variables = re.compile(r'\s*type\s*\(\s*flv_coupling\s*\)\s*::\s*(\w+(?:\s*,\s*\w+)*)\s*')
+    found, module, record, records = False, False, None, set()
     for line in lines:
         line = line.split('!', 1)[0].lower()
         if not module:
             if re.fullmatch(r'\s*module\s+model_object\s*', line):
                 if found:
-                    return False
+                    return None
                 found = module = True
             continue
         if record is None:
             match = re.fullmatch(r'\s*type\s+(\w+)\s*', line)
+            declared = variables.fullmatch(line)
             if match:
                 record = match[1]
+            elif declared:
+                records.update(name.strip() for name in declared[1].split(','))
             elif re.fullmatch(r'\s*end\s*module(?:\s+model_object)?\s*', line):
                 module = False
             elif line.strip():
-                return False
+                return None
         elif re.fullmatch(r'\s*end\s*type(?:\s+'+record+r')?\s*', line):
             record = None
         elif not (line.strip() in ('', 'sequence') or member.fullmatch(line)):
-            return False
-    return found and not module and record is None
+            return None
+    if not found or module or record is not None:
+        return None
+    return frozenset(records)
+
+
+def model_object_holds_only_types(root):
+    """True when Source/MODEL's MODEL_OBJECT module defines derived types only."""
+    return model_object_records(root) == frozenset()
 
 
 def explicit_helas_dependencies(root):
@@ -684,14 +709,22 @@ def explicit_helas_dependencies(root):
     they share the generated ALOHA routines' dependency contract. Calls may
     only reach another inspected DHELAS routine or a numerical intrinsic.
     Unknown formats/declarations also retain the full model-state key.
+
+    A flavour-grouped vertex receives an FLV_COUPLING record (see
+    model_object_records). A helper may declare one as an argument and read
+    it, but never re-associate or assign it, nor name a MODEL_OBJECT record:
+    it then reads the couplings of the record it is given, as a scalar
+    helper reads the coupling it is given.
     """
     directory = root/'Source'/'DHELAS'
     sources = sorted(path for path in directory.iterdir()
                      if path.suffix.lower() in ('.f', '.f90', '.f95', '.for')) if directory.exists() else []
     routines, names = [], set()
+    flavour_records = model_object_records(root)
+    records = r'(?:mp_)?(?:aloha|aloha2d)' + ('|flv_coupling' if flavour_records is not None else '')
     declaration = re.compile(r'\s*(?:double\s+(?:precision|complex)|'
                              r'(?:real|complex|integer|logical)(?:\*\d+)?|'
-                             r'type\s*\(\s*(?:mp_)?(?:aloha|aloha2d)\s*\))'
+                             r'type\s*\(\s*(?:' + records + r')\s*\))'
                              r'\s*(?:::)?\s+(.+)', re.I)
     prepared, aloha_records = [], set()
     start = re.compile(r'\s*(?:[\w*]+\s+)*?(?:subroutine|function)\s+(\w+)', re.I)
@@ -732,9 +765,9 @@ def explicit_helas_dependencies(root):
                 # MP_ALOHA/MP_ALOHA2D (complex*32 members).
                 match = re.fullmatch(r'\s*type\s+((?:mp_)?(?:aloha|aloha2d))\s*', line)
                 if (record is None and re.fullmatch(r'\s*use\s+model_object\s*', line)
-                        and model_object_holds_only_types(root)):
-                    # Flavour-coupling record types only: see
-                    # model_object_holds_only_types.
+                        and flavour_records is not None):
+                    # Flavour-coupling record types and records: see
+                    # model_object_records.
                     pass
                 elif match and record is None:
                     record = match[1]
@@ -759,6 +792,11 @@ def explicit_helas_dependencies(root):
         for line in lines:
             if re.fullmatch(r'\s*use\s+aloha_object\s*', line) and 'aloha' in aloha_records:
                 continue
+            if re.fullmatch(r'\s*use\s+model_object\s*', line) and flavour_records is not None:
+                continue
+            # USE ALOHA_OBJECT also makes the MODEL_OBJECT records visible.
+            if flavour_records and flavour_records & set(re.findall(r'\b\w+\b', line)):
+                return False
             if re.search(r'\b(common|use|module|external|save|data|entry|equivalence|procedure)\b', line):
                 return False
             if ('::' in line and not declaration.match(line)) or re.search(r'\b(read|open|inquire|include)\b', line):
@@ -782,8 +820,9 @@ def explicit_helas_dependencies(root):
                      'max max0 max1 min min0 min1 mod nint real sign sin sinh '
                      'sqrt tan tanh'.split())
     syntax = {'if', 'elseif', 'while', 'parameter', 'dimension', 'write', 'format'}
+    flavour_argument = re.compile(r'\s*type\s*\(\s*flv_coupling\s*\)\s*(?:::)?\s+(.+)')
     for lines in routines:
-        arrays = set()
+        arrays, flavour = set(), set()
         for line in lines:
             if start.match(line):
                 continue
@@ -794,9 +833,29 @@ def explicit_helas_dependencies(root):
                 if '/' in body or '=' in body:
                     return False
                 arrays.update(re.findall(r'\b(\w+)\s*\(', body))
+            argument = flavour_argument.fullmatch(line)
+            if argument:
+                flavour.update(re.findall(r'\b(\w+)\b', re.sub(r'\([^)]*\)', '', argument[1])))
         for line in lines:
             if start.match(line) or declaration.match(line) or re.match(r'\s*dimension\b', line):
                 continue
+            if flavour:
+                # A record is read only: its VAL pointers stay bound to the
+                # couplings of its mapping, which are the graph's inputs.
+                if '=>' in line:
+                    return False
+                statement = line
+                condition = re.match(r'\s*if\s*\(', statement)
+                if condition:
+                    # The target of a logical IF follows its condition.
+                    depth, end = 1, condition.end()
+                    while depth and end < len(statement):
+                        depth += {'(': 1, ')': -1}.get(statement[end], 0)
+                        end += 1
+                    statement = statement[end:]
+                assignment = re.split(r'(?<![=/<>])=(?!=)', statement, 1)
+                if len(assignment) == 2 and flavour & set(re.findall(r'\b\w+\b', assignment[0])):
+                    return False
             if any(name not in names for name in re.findall(r'\bcall\s+(\w+)', line)):
                 return False
             # Components of a verified ALOHA record are argument/local data,
@@ -1199,12 +1258,12 @@ def write_native_frame_bridge(path, mg7=False):
     temporary = path.with_suffix('.frame.tmp')
     if mg7:
         # Frame wrappers of Fortran Born routines that an mg7 output does
-        # not have: the per-helicity amplitudes of the EW Sudakov, refused at
-        # output, and three wrappers that nothing calls (the vector Born of
-        # amplitudes_vec, which nothing calls either, and the buffered
-        # one-helicity and linked Borns). They stop the run.
-        for name, callee in (('sborn_amp_saved_frame', 'sborn_amp'),
-                             ('sborn_amp_vec_frame', 'sborn_amp_vec'),
+        # not have, and that nothing calls: the vector Born of amplitudes_vec,
+        # which nothing calls either, and the buffered one-helicity and linked
+        # Borns. They stop the run. sborn_amp_saved_frame stays: it is for the
+        # EW Sudakov, which needs no per-helicity amplitudes in an mg7 output
+        # (ewsudakov_madmatrix.f).
+        for name, callee in (('sborn_amp_vec_frame', 'sborn_amp_vec'),
                              ('sborn_onehel_amp_frame', 'sborn_onehel_amp'),
                              ('sborn_sf_amp_frame', 'sborn_sf_amp')):
             body, calls = [], 0
@@ -1245,11 +1304,11 @@ def write_native_frame_bridge(path, mg7=False):
                            'all(ids(nincoming+1:nexternal-1).eq.0)).and..not.'
                            '(all(ids(1:nincoming).eq.0).and.'
                            'all(ids(nincoming+1:nexternal-1).eq.1)))then',
-                           'born_active_helicity_frame=[active_context,0]',
-                           'do frame_leg=1,nexternal-1',
-                           'if(ids(frame_leg).ne.0)born_active_helicity_frame(2)='
-                           'ibset(born_active_helicity_frame(2),frame_leg)',
-                           'enddo', 'endif', line,
+                           # one bit per leg of the frame. Not a loop over ibset:
+                           # gfortran 16.2 on arm64 gets it wrong at -O2
+                           'born_active_helicity_frame=[active_context,'
+                           'sum(merge([(2**frame_leg,frame_leg=1,nexternal-1)],'
+                           '0,ids.ne.0))]', 'endif', line,
                            'born_active_helicity_frame=saved_helicity_frame']
         write(temporary, result)
         pattern = r'^\s{6}subroutine\s+'+name+r'\b[\s\S]*?^\s{6}end\s*$'
@@ -1389,7 +1448,7 @@ def finalize(exporter):
         write_metadata(root, support, record)
     write_api(support, records, providers, model_sizes, histories,
               model_layout, model_lines, model_commons, madmatrix=bool(madmatrix),
-              running=bool(running))
+              running=bool(running), sudakovs=madmatrix_sudakovs(madmatrix))
     write_helicity_state_comparator(support/'mc_born_types.f90', dynamic_members, signature)
     write_amplitude_state_comparator(support/'mc_born_types.f90', dynamic_members, signature)
     (support/'helicity_signature.json').write_text(json.dumps(
@@ -1533,6 +1592,7 @@ def madmatrix_born_mismatch(r, m):
     if m['squared_orders'] != ([list(orders) for orders in r['born_orders']] or [[]]):
         return 'squared orders %s, not %s' % (m['squared_orders'], r['born_orders'])
     if (m['nexternal'] != r['nexternal']-1 or m['ncolor'] != r['ncolor'] or
+            len(m.get('colors', ())) != m['nexternal'] or
             len(m['amplitude_orders']) != r['namps'] or
             len(m['squared_orders']) != r['nsqamps'] or
             len(m['fortran_helicity_rows']) != r['nhelicity'] or
@@ -1541,6 +1601,9 @@ def madmatrix_born_mismatch(r, m):
             len(m.get('diagram_amplitudes', ())) != m['ndiagrams'] or
             not all(0 < a <= r['ngraphs'] for a in m['diagram_amplitudes'])):
         return 'dimensions'
+    if m.get('ewsudakov') and madmatrix_physical_g(m):
+        # they are evaluated at unit couplings (mc_born_madmatrix)
+        return 'the EW Sudakov amplitudes need a Born that scales with g'
     if [s['sector'] for s in sorted(m['sectors'], key=lambda s: s['sector'])] != \
             list(range(1, len(r['sectors'])+1)):
         return 'FKS sectors'
@@ -1549,8 +1612,10 @@ def madmatrix_born_mismatch(r, m):
     squares = [[2*x for x in orders] for orders in m['amplitude_orders']]
     if any(s not in m['squared_orders'] for s in squares):
         return 'an amplitude order squared is not a squared order'
-    links = {frozenset(link) for link in m['links']}
-    if any(frozenset(link) not in links for link in r['links']):
+    pairs = {frozenset(pair) for pair in m['color_pairs']}
+    if any((a != b and frozenset((a, b)) not in pairs) or
+           (a == b and abs(m['colors'][a-1]) not in CASIMIRS)
+           for a, b in madmatrix_colour_links(r, m)):
         return 'colour links'
     if any(s['spin_slot'] is not None and s['spin_slot'] >= len(m['spin_legs'])
            for s in m['sectors']):
@@ -1565,6 +1630,17 @@ def madmatrix_born_mismatch(r, m):
     return None
 
 
+def madmatrix_colour_links(r, m):
+    """The colour links (a, b) of provider record r that the library of
+    manifest m serves: those of two coloured legs, either a pair of
+    UMAMI_OUT_COLOR_CORRELATED or a massive leg with itself (C/2 times the
+    Born). A correction without QCD registers its charge links there
+    (me.color_links): those with a leg without colour have no colour request,
+    and the provider takes its charge links from the charges."""
+    colours = m['colors']
+    return [[a, b] for a, b in r['links'] if colours[a-1] != 1 and colours[b-1] != 1]
+
+
 def madmatrix_extra_mismatch(r, x, number):
     """Why the library x of extra counterterm number cannot serve provider
     record r (madmatrix_born_mismatch), or None."""
@@ -1575,10 +1651,10 @@ def madmatrix_extra_mismatch(r, x, number):
     orders = (r.get('extra_orders') or [None]*number)[number-1]
     if orders is not None and x['squared_orders'] != ([list(o) for o in orders] or [[]]):
         return 'squared orders %s, not %s' % (x['squared_orders'], orders)
-    if (x['nexternal'] != r['nexternal']-1 or x['links'] or
+    if (x['nexternal'] != r['nexternal']-1 or x['color_pairs'] or
             len(x.get('diagram_amplitude_orders', ())) != x['ndiagrams']):
         return 'dimensions'
-    if any(not 1 <= s['sector'] <= len(r['sectors']) or
+    if any(not 1 <= s['sector'] <= len(r['sectors']) or 'identical' not in s or
            s['spin_slot'] >= len(x['spin_legs']) for s in x['sectors']):
         return 'FKS sectors'
     squares = [[2*v for v in orders] for orders in x['amplitude_orders']]
@@ -1600,14 +1676,24 @@ def madmatrix_libraries(madmatrix):
 
 
 def assign_madmatrix_slots(madmatrix, providers):
-    """Give each extra counterterm library a slot in mmb_libraries, after
-    the providers' (madmatrix_libraries). Returns the number of slots."""
+    """Give each extra counterterm library, and the EW Sudakov amplitudes of
+    each Born, a slot in mmb_libraries, after the providers'
+    (madmatrix_libraries, madmatrix_sudakovs). Returns the number of slots."""
     slot = max(providers)
     for _, m in sorted(madmatrix.items()):
-        for x in m.get('extra_counterterms') or ():
+        for x in (m.get('extra_counterterms') or []) + (
+                [m['ewsudakov']] if m.get('ewsudakov') else []):
             slot += 1
             x['slot'] = slot
     return slot
+
+
+def madmatrix_sudakovs(madmatrix):
+    """(provider, ewsudakov entry) of each manifest of madmatrix with EW
+    Sudakov amplitudes: they are in the library of the Born, with a slot of
+    their own ('slot') for their results."""
+    return [(pid, m['ewsudakov']) for pid, m in sorted(madmatrix.items())
+            if m.get('ewsudakov')]
 
 
 def madmatrix_physical_g(m):
@@ -1630,18 +1716,22 @@ def split_types_used(r):
 
 
 def madmatrix_order_tables(r, m, source):
-    """The amp_split positions of the Born's squared orders, and which of
-    them each split type's counterterm keeps, as the Fortran Born computes
-    them (sborn_amp, sb_sf_density: firsttime_setup) from orders.inc and
-    amp_split_orders.inc: (positions, keep, counterterm positions), with
-    keep[i][j] and counterterm positions[i][j] for squared order i and split
-    type j (0 when not kept or without counterterm)."""
+    """The amp_split positions of the Born's squared orders (0 for one that
+    BORN_ORDERS leaves out of the cross section), and which of them each split
+    type's counterterm keeps, as the Fortran Born computes them (sborn_amp,
+    sb_sf_density: firsttime_setup) from orders.inc and amp_split_orders.inc:
+    (positions, keep, counterterm positions), with keep[i][j] and counterterm
+    positions[i][j] for squared order i and split type j (0 when not kept or
+    without counterterm)."""
     names = m['split_order_names']
     text = '\n'.join(expand(source/'orders.inc'))
-    match = re.search(r'(?i)data\s+nlo_orders\s*/([^/]*)/', text)
-    if not match:
-        raise MadGraph5Error('No NLO_ORDERS in %s' % (source/'orders.inc'))
-    nlo = [int(x) for x in match[1].split(',')]
+
+    def limits(name):
+        match = re.search(r'(?i)data\s+%s\s*/([^/]*)/' % name, text)
+        if not match:
+            raise MadGraph5Error('No %s in %s' % (name.upper(), source/'orders.inc'))
+        return [int(x) for x in match[1].split(',')]
+    born, nlo = limits('born_orders'), limits('nlo_orders')
     amp = [list(orders) for orders in r['amp_orders']]
     used = split_types_used(r)
     # Positions with +2 on a split type: those of its counterterms (sborn_amp)
@@ -1655,7 +1745,8 @@ def madmatrix_order_tables(r, m, source):
         return amp.index(list(orders))+1
     positions, keep, shifted = [], [], []
     for orders in m['squared_orders']:
-        positions.append(position(orders))
+        positions.append(position(orders) if all(x <= limit for x, limit in zip(orders, born))
+                         else 0)
         # A Born without FKS sector ([LOonly]) has no counterterm (sborn_amp
         # skips them)
         keep.append([bool(r['sectors']) and
@@ -1674,12 +1765,15 @@ def madmatrix_provider(r, m, source, members):
     error status, which the caller turns into a stop.
 
     The library gives, per flavour row and at unit couplings, the Born per
-    squared order, its colour links and spin-correlated forms, the helicity
-    squares per amplitude order, the colour flows and the channel weights.
-    Scaled by g**qcd*e**qed per squared order, they go through the
-    post-processing of the Fortran Born (sborn_amp, sb_sf_density, sborn_sf,
-    sborn_hel): its thresholds, order tables and normalisations. The order
-    tables are computed here (madmatrix_order_tables).
+    squared order, its colour correlations and helicity-flip interferences,
+    the helicity squares per amplitude order, the colour flows and the
+    channel weights. Scaled by g**qcd*e**qed per squared order, they go
+    through the post-processing of the Fortran Born (sborn_amp,
+    sb_sf_density, sborn_sf, sborn_hel): its thresholds, order tables and
+    normalisations. The order tables are computed here
+    (madmatrix_order_tables). The colour link (m, n) of MadFKS is the colour
+    correlation <T_m . T_n> of its pair, every leg taken as outgoing; that of
+    a massive leg with itself is C/2 times the Born.
 
     A running Born (the manifest's running entry) is evaluated at the g and
     g' (GOTHER, the dynamic member gother) of the request, which key its
@@ -1706,9 +1800,13 @@ def madmatrix_provider(r, m, source, members):
              for s in sectors]
     squares = [m['squared_orders'].index([2*x for x in orders])+1
                for orders in m['amplitude_orders']]
+    # The pair of UMAMI_OUT_COLOR_CORRELATED of two legs (0 for a leg with
+    # itself) and C/2 of every leg
     link = [[0]*n for _ in range(n)]
-    for index, (a, b) in enumerate(m['links'], 1):
+    for index, (a, b) in enumerate(m['color_pairs'], 1):
         link[a-1][b-1] = link[b-1][a-1] = index
+    halves = [CASIMIRS.get(abs(colour), Fraction(0))/2 for colour in m['colors']]
+    links = madmatrix_colour_links(r, m)
     power = {name: [orders[k] for orders in m['squared_orders']] for k, name in enumerate(names)}
     qcd, qed = power.get('QCD', [0]*nsq), power.get('QED', [0]*nsq)
     used = split_types_used(r)
@@ -1744,6 +1842,8 @@ def madmatrix_provider(r, m, source, members):
               'integer,parameter::mm_qed(mm_nsq)=%s' % ints(qed),
               'integer,parameter::mm_link(%d,%d)=reshape(%s,[%d,%d])'
               % (n, n, ints(link[a][b] for b in range(n) for a in range(n)), n, n),
+              'double precision,parameter::mm_half_casimir(%d)=[%s]'
+              % (n, ','.join('%dd0/%dd0' % (h.numerator, h.denominator) for h in halves)),
               'logical,parameter::mm_split_used(nsplitorders)=%s' % logicals(used),
               # The order tables of sborn_amp and sb_sf_density
               # (madmatrix_order_tables)
@@ -1769,18 +1869,20 @@ def madmatrix_provider(r, m, source, members):
     if not r['sectors']:
         # A Born without FKS sector has no colour or charge link
         lines += ['if(request%colour.or.request%charge)then', 'status=4', 'return', 'endif']
-    if r['links']:
+    if links:
         checks = ['((request%%m.eq.%d.and.request%%n.eq.%d).or.(request%%m.eq.%d.and.request%%n.eq.%d))' %
-                  (a, b, b, a) for a, b in r['links']]
+                  (a, b, b, a) for a, b in links]
         lines += ['if(request%colour.and..not.(' + '.or.'.join(checks)+'))then',
                   'status=4', 'return', 'endif']
     else:
         lines += ['if(request%colour)then', 'status=4', 'return', 'endif']
     extras = m.get('extra_counterterms') or []
-    lines += [# The single-helicity Born of the EW Sudakov (refused at output)
-              # has no library
+    lines += [# The single-helicity Born of the Fortran EW Sudakov: an mg7
+              # output has request%sudakov instead
               'if(request%single_helicity.gt.0)then',
               'status=4', 'return', 'endif',
+              *(madmatrix_sudakov(pid, m, e, gs) if m.get('ewsudakov') else
+                ['if(request%sudakov)then', 'status=4', 'return', 'endif']),
               # An extra counterterm: its own library (madmatrix_extra)
               'if(request%extra.gt.0)then',
               'select case(request%extra)',
@@ -1833,6 +1935,7 @@ def madmatrix_provider(r, m, source, members):
               'enddo',
               'mm_sum=0d0', 'mm_split=0d0', 'mm_split_cnt=(0d0,0d0)',
               'do mm_i=1,mm_nsq',
+              'if(mm_pos(mm_i).eq.0)cycle',
               'mm_sum=mm_sum+dble(mm_ans(1,mm_i))',
               'if(abs(mm_ans(1,mm_i)).gt.mm_max*mm_tiny)mm_split(mm_pos(mm_i))=dble(mm_ans(1,mm_i))',
               'enddo',
@@ -1861,7 +1964,10 @@ def madmatrix_provider(r, m, source, members):
               'mm_w(mm_square(mm_diagram_order(mm_i)))',
               'enddo',
               'result%diagrams=mm_diagrams',
-              # Colour flows per amplitude order (jamp2b) and summed (jamp2)
+              # Colour flows per amplitude order (jamp2b) and summed (jamp2),
+              # up to a positive factor of the point (mc_born_madmatrix
+              # averages those of one amplitude order as the Born), which
+              # their users divide out (get_born_flow_weights)
               'do mm_k=1,mm_nc',
               'mm_flows(mm_k)=0d0',
               'do mm_j=1,mm_namp',
@@ -1881,13 +1987,19 @@ def madmatrix_provider(r, m, source, members):
               'result%helicities=sum(mm_hel_split,dim=1)',
               'result%helicity_orders=mm_hel_split',
               'endif',
-              # A colour link (sb_sf_density and sborn_sf)
+              # A colour link (sb_sf_density and sborn_sf): the colour
+              # correlation of its pair, or C/2 times the Born for a massive
+              # leg with itself
               'if(request%colour)then',
               'result%has_soft=.true.',
               'mm_l=mm_link(request%m,request%n)',
               'mm_max=0d0',
               'do mm_i=1,mm_nsq',
+              'if(mm_l.gt.0)then',
               'mm_link_ans(mm_i)=mm_lib%links(mm_i,mm_l,mm_entry)*mm_w(mm_i)',
+              'else',
+              'mm_link_ans(mm_i)=mm_half_casimir(request%m)*mm_lib%so(mm_i,mm_entry)*mm_w(mm_i)',
+              'endif',
               'mm_max=max(mm_max,abs(mm_link_ans(mm_i)))',
               'enddo',
               'mm_sum=0d0', 'mm_link_cnt=(0d0,0d0)',
@@ -1924,6 +2036,36 @@ def madmatrix_provider(r, m, source, members):
     return lines
 
 
+def madmatrix_sudakov(pid, m, e, gs):
+    """The statements of mcb_provider_<pid> that answer an EW Sudakov request
+    (request%sudakov), from the slot of its amplitudes (mc_born_madmatrix):
+    the sums of the LO1 blocks and the derivative of the LO1, and the LO2,
+    scaled by the couplings of their squared orders. The derivative is
+    already at the e of the card."""
+    sudakov = m['ewsudakov']
+    slot = sudakov['slot']
+
+    def scale(key, electroweak=True):
+        orders = dict(zip(m['split_order_names'], sudakov[key] or ()))
+        return '*mm_gs**%d' % orders.get('QCD', 0) + (
+            '*mm_e**%d' % orders.get('QED', 0) if electroweak else '')
+    return ['if(request%sudakov)then', e,
+            'if(.not.mmb_ready(%d,state%%configuration_epoch,mm_e))'
+            'error stop "MG7 NLO Born: no EW Sudakov amplitudes for provider %d"' % (slot, pid),
+            'if(born_recording)then',
+            'call mmb_record(%d,p,mm_flavour(request%%sector),state%%configuration_epoch,0d0,0d0)'
+            % slot,
+            'return', 'endif', gs,
+            'mm_entry=mmb_point(%d,p,mm_flavour(request%%sector),state%%configuration_epoch,0d0,0d0)'
+            % slot,
+            'mm_lib=>mmb_libraries(%d)' % slot,
+            'mm_i=mm_lib%nsums',
+            'result%%sudakov=mm_lib%%sums(:mm_i,mm_entry)%s' % scale('lo1'),
+            'result%%sudakov_lo2=mm_lib%%sums(mm_i+1,mm_entry)%s' % scale('lo2'),
+            'result%%sudakov_derivative=mm_lib%%sums(mm_i+2,mm_entry)%s' % scale('lo1', False),
+            'return', 'endif']
+
+
 def madmatrix_couplings(r, source, members, running, electroweak):
     """The g, e (GAL(1), as the NLO reals) and g' of a request of provider
     record r, for madmatrix_provider and madmatrix_extra: the model COMMONs
@@ -1952,6 +2094,22 @@ def madmatrix_couplings(r, source, members, running, electroweak):
     gx = 'mm_gx=state%%real_values(%s)' % extra if running else None
     needed = strong is None or e == 'mm_e=dble(gal(1))'
     return (coupl if needed else []), gs, e, gx
+
+
+def identical_particle_factor(process, pdgs):
+    """Process.identical_particle_factor of process with the leg PDGs pdgs
+    (in the order of get_legs_with_decays), as
+    export_fks.get_flavor_denominator_factors rebuilds a physical row."""
+    counts = {}
+    for leg, pdg in zip(process.get_legs_with_decays(), pdgs):
+        if leg.get('state'):
+            key = (pdg, tuple(leg.get('polarization')))
+            counts[key] = counts.get(key, 0)+1
+    factor = 1
+    for count in counts.values():
+        for k in range(2, count+1):
+            factor *= k
+    return factor
 
 
 def madmatrix_extra_tables(r, x, source):
@@ -1988,17 +2146,22 @@ def madmatrix_extra(r, x, source, members):
     per split type j, the sum over the squared orders it keeps of the Born
     and of its spin-correlated form at the sector's leg ij, and their
     amp_split entries, with the thresholds of born_cnt_<k>.f's SBORN_CNT<k>.
-    The library's Born carries the average of its own process (IDEN of
-    born_cnt_<k>.f). Not prefetched: the extra counterterms are evaluated
-    alone."""
+    The library averages with the identical-particle factor of its own
+    row, born_cnt_<k>.f (IDEN_VALUES) with that of the sector's Born row:
+    mm_sym, the first over the second (the sector's 'identical'). Not
+    prefetched: the extra counterterms are evaluated alone."""
     pid, number, slot = r['provider'], x['counterterm'], x['slot']
     n = r['nexternal']-1
     names = x['split_order_names']
     nsq, nsplit, nsec = len(x['squared_orders']), len(names), len(r['sectors'])
     flavours, spins = [-1]*nsec, [0]*nsec
+    symmetry = ['1d0']*nsec
     for sector in x['sectors']:
         flavours[sector['sector']-1] = sector['madmatrix_flavour_index']
         spins[sector['sector']-1] = 0 if sector['spin_slot'] < 0 else sector['spin_slot']+1
+        own, born = sector['identical']
+        if own != born:
+            symmetry[sector['sector']-1] = '%dd0/%dd0' % (own, born)
     power = {name: [orders[k] for orders in x['squared_orders']] for k, name in enumerate(names)}
     qcd, qed = power.get('QCD', [0]*nsq), power.get('QED', [0]*nsq)
     keep, shifted = madmatrix_extra_tables(r, x, source)
@@ -2022,6 +2185,7 @@ def madmatrix_extra(r, x, source, members):
               'integer,parameter::mm_nsq=%d,mm_nsec=%d' % (nsq, nsec),
               'integer,parameter::mm_flavour(mm_nsec)=%s' % ints(flavours),
               'integer,parameter::mm_spin(mm_nsec)=%s' % ints(spins),
+              'double precision,parameter::mm_sym(mm_nsec)=[%s]' % ','.join(symmetry),
               'integer,parameter::mm_qcd(mm_nsq)=%s' % ints(qcd),
               'integer,parameter::mm_qed(mm_nsq)=%s' % ints(qed),
               'logical,parameter::mm_keep(nsplitorders,mm_nsq)=reshape(%s,[nsplitorders,mm_nsq])'
@@ -2054,8 +2218,8 @@ def madmatrix_extra(r, x, source, members):
               % (slot, key),
               'mm_lib=>mmb_libraries(%d)' % slot,
               'do mm_i=1,mm_nsq',
-              'mm_w(mm_i)=mm_e**mm_qed(mm_i)' if physical else
-              'mm_w(mm_i)=mm_gs**mm_qcd(mm_i)*mm_e**mm_qed(mm_i)',
+              'mm_w(mm_i)=mm_e**mm_qed(mm_i)*mm_sym(request%sector)' if physical else
+              'mm_w(mm_i)=mm_gs**mm_qcd(mm_i)*mm_e**mm_qed(mm_i)*mm_sym(request%sector)',
               'enddo',
               'mm_slot=mm_spin(request%sector)',
               'mm_max=0d0',
@@ -2112,8 +2276,9 @@ def write_madmatrix_table(support, madmatrix, providers):
     blocks = list(madmatrix_running_blocks(madmatrix))
     libraries = madmatrix_libraries(madmatrix)
     lines = ['subroutine register_libraries()',
-             'allocate(mmb_libraries(%d))' % max([max(providers)] +
-                                                  [slot for slot, _ in libraries]),
+             'allocate(mmb_libraries(%d))' % max(
+                 [max(providers)] + [slot for slot, _ in libraries] +
+                 [sudakov['slot'] for _, sudakov in madmatrix_sudakovs(madmatrix)]),
              'mmb_running_blocks = [character(len=64) :: %s]'
              % ', '.join("'%s'" % block for block in blocks)]
     for pid, m in libraries:
@@ -2128,14 +2293,20 @@ def write_madmatrix_table(support, madmatrix, providers):
                   "     '%s', &" % m['color_basis_fingerprint'],
                   '     %d, %d, %d, %d, %d, %d, %d, %d, &' %
                   (m['nexternal'], nsq, len(m['amplitude_orders']), len(m['helicities']),
-                   len(m['links']), len(m['spin_legs']), m['ncolor'], m['ndiagrams']),
+                   len(m['color_pairs']), len(m['spin_legs']), m['ncolor'], m['ndiagrams']),
                   '     %s, %s, &' % (ints(powers), ints(squares)),
                   '     %s, &' % ints(m['diagram_amplitude_orders']),
-                  '     %s, %s, &' % (ints(leg for link in m['links'] for leg in link),
+                  '     %s, %s, &' % (ints(leg for pair in m['color_pairs'] for leg in pair),
                                        ints(m['spin_legs'])),
                   '     %s, %s)' % (ints(blocks.index(entry['block'])+1
                                         for entry in m.get('running') or ()),
                                     '.true.' if madmatrix_physical_g(m) else '.false.')]
+    for pid, sudakov in madmatrix_sudakovs(madmatrix):
+        # After its Born, whose description it takes
+        lines += ['call describe_sudakov(mmb_libraries(%d), %d, &' % (sudakov['slot'], pid),
+                  '     [character(len=16) :: %s], &' % ', '.join(
+                      "'%s'" % name for name, _ in sudakov['parameters']),
+                  '     %s)' % ints(component for _, component in sudakov['parameters'])]
     lines += ['end subroutine register_libraries']
     path.write_text('\n'.join('  '+line for line in lines)+'\n')
 
@@ -2580,7 +2751,8 @@ def provider_adapter(r, source, members, cache_model_installation=False):
 
 
 def write_api(support, records, providers, sizes, histories, model_layout=None,
-              model_lines=(), model_commons=None, madmatrix=False, running=False):
+              model_lines=(), model_commons=None, madmatrix=False, running=False,
+              sudakovs=()):
     template = Path(__file__).resolve().parents[2]/'Template'/'NLO'/'Source'/'BornSupport'
     (support/'mc_born_types.f90').write_text((template/'mc_born_types.f90').read_text())
     fixed = model_layout['sizes']['fixed'] if model_layout else dict(real=0, complex=0)
@@ -2590,6 +2762,7 @@ def write_api(support, records, providers, sizes, histories, model_layout=None,
              'public :: born_configure_model,born_activate_model,born_model_configuration_dimensions',
              'public :: born_prefetch_begin,born_prefetch_recording,born_prefetch_dispatch,born_prefetch_report',
              *(['public :: born_set_running'] if running else []),
+             *(['public :: born_sudakov_tables,born_sudakov_configure'] if sudakovs else []),
              'integer(8),save :: next_configuration_epoch=0',
              'contains', 'subroutine born_model_dimensions(nreal,ncomplex)',
              'integer,intent(out)::nreal,ncomplex',
@@ -2735,6 +2908,29 @@ def write_api(support, records, providers, sizes, histories, model_layout=None,
         lines += ['subroutine born_set_running(flavours,g0)', *use,
                   'double precision,intent(in)::flavours,g0(:)',
                   'call mmb_set_running(flavours,g0)', 'end subroutine']
+    if sudakovs:
+        # The EW Sudakov amplitudes of an mg7 output: what
+        # ewsudakov_madmatrix.f tells their slots before the first request
+        slot = ['integer::slot', 'select case(provider)',
+                *[line for pid, sudakov in sudakovs
+                  for line in ('case(%d)' % pid, 'slot=%d' % sudakov['slot'])],
+                'case default', 'error stop "MG7 NLO Born: no EW Sudakov amplitudes"',
+                'end select']
+        lines += ['subroutine born_sudakov_tables(provider,epoch,e,helicities,interferences)', *use,
+                  'integer,intent(in)::provider', 'integer(8),intent(in)::epoch',
+                  'real(8),intent(in)::e',
+                  'integer,allocatable,intent(out)::helicities(:,:),interferences(:,:)',
+                  'integer::nlegs,nhelicity,ninterference', *slot,
+                  'if(.not.mmb_ready(slot,epoch,e))error stop "MG7 NLO Born: no EW Sudakov amplitudes"',
+                  'call mmb_sudakov_size(slot,nlegs,nhelicity,ninterference)',
+                  'allocate(helicities(nlegs,nhelicity),interferences(6,ninterference))',
+                  'call mmb_sudakov_tables(slot,helicities,interferences)', 'end subroutine',
+                  'subroutine born_sudakov_configure(provider,direction,nsums,term_block,'
+                  'term_sum,coefficient)', *use,
+                  'integer,intent(in)::provider,nsums,term_block(:),term_sum(:)',
+                  'real(8),intent(in)::direction(:),coefficient(:)', *slot,
+                  'call mmb_sudakov_configure(slot,direction,nsums,term_block,term_sum,'
+                  'coefficient)', 'end subroutine']
     lines += ['end module']
     (support/'mc_born_support.f90').write_text('\n'.join(lines)+'\n')
 

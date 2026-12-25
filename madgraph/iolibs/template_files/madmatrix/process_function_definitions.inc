@@ -98,7 +98,7 @@ namespace madmatrix
     // Instantiate the model class and set parameters that stay fixed during run. The model
     // parameters are this process' own: a fresh object, without the overrides that a
     // previous setParameterByName() call may have left in the one of a previous initProc().
-    m_pars = std::make_unique<Parameters>();
+    m_pars = std::make_shared<Parameters>();
     SLHAReader slha( param_card_name, m_verbose );
     m_pars->setIndependentParameters( slha );
     m_pars->setIndependentCouplings();

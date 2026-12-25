@@ -31,7 +31,8 @@ class TestClusterOptimization(unittest.TestCase):
         for name, source in includes.items():
             (work / name).write_text(''.join('      ' + line + '\n'
                                            for line in source.splitlines()))
-        shutil.copyfile(TEMPLATE / 'timing_variables.inc', work / 'timing_variables.inc')
+        for name in ('timing_variables.inc', 'row_topologies.inc'):
+            shutil.copyfile(TEMPLATE / name, work / name)
         (work / 'state.f90').write_text(
             'module fks_phase_space_data\n'
             'double precision :: p_born(0:3,5),p_ev(0:3,6)\nend module\n'
@@ -46,7 +47,8 @@ class TestClusterOptimization(unittest.TestCase):
         fresh = fresh.replace('      if (.not.allocated(table%ipdg)) then',
             '      if (allocated(table%ipdg)) deallocate(table%ipdg,\n'
             '     $ table%cluster_list,table%cluster_pdg,table%cluster_type,\n'
-            '     $ table%config_masks,table%qcd_mask,\n'
+            '     $ table%config_masks,table%qcd_mask,table%vanishing,\n'
+            '     $ table%sprop,table%tprid,\n'
             '     $ table%type_pdg,table%type_mass)\n'
             '      if (.not.allocated(table%ipdg)) then')
         for name, source, tag in [('cached.f', cached, 1), ('fresh.f', fresh, 2)]:
@@ -97,3 +99,6 @@ class TestClusterOptimization(unittest.TestCase):
 
     def test_vertex_masks_distinguish_coloured_mother_and_daughters(self):
         self.check_clustering('vertices')
+
+    def test_rows_of_a_grouped_output_cluster_like_ungrouped_ones(self):
+        self.check_clustering('rows')

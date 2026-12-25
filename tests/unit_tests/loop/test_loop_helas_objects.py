@@ -1191,6 +1191,8 @@ class GroupedLoopFlavorTest(unittest.TestCase):
                          '*DBLE(BROKEN_SYM(FLAVOR))')
         self.assertEqual(replace_dict['virtual_broken_sym_decl'],
                          ',BROKEN_SYM')
+        # born_matrix.f defines BROKEN_SYM: a second one would clash.
+        self.assertEqual(replace_dict['virtual_broken_sym_function'], '')
         template_dir = os.path.join(root_path, os.path.pardir, os.path.pardir,
                                     'madgraph', 'iolibs', 'template_files')
         for loop_dir, ans in (('loop', 'ANS(K)'),
@@ -1246,3 +1248,227 @@ class GroupedLoopFlavorTest(unittest.TestCase):
             self.assertEqual(guarded_rows(call), needed, comment)
         self.assertEqual(groups, len(grouped.get('loop_groups')))
         self.assertGreater(mixed, 0)
+
+
+class GroupedLoopSingleRowFlavorTest(unittest.TestCase):
+    """A grouped virtual with a single flavour row: u d > u d.
+
+    Its final state is _quark _quark, so IDEN counts two identical particles
+    where u d has none. BROKEN_SYM(FLAVOR) corrects IDEN per row, but it was
+    only written for several rows: the grouped u d > u d virtual was half the
+    ungrouped one (finite part 1.90178155E-03 instead of 3.80356310E-03 at the
+    point of check_sa.f). The split of a [virt=] multiprocess makes such
+    processes, e.g. u d > u d from p p > j j.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        import madgraph.interface.master_interface as MGCmd
+        interface = MGCmd.MasterCmd()
+        interface.no_notification()
+        for line in ['set apply_flavor_grouping True --no_save',
+                     'set nlo_flavor_grouping True --no_save',
+                     'import model loop_sm-no_b_mass',
+                     'generate u d > u d [virt=QCD]']:
+            interface.exec_cmd(line, errorhandling=False)
+        [cls.matrix_element] = loop_helas_objects.LoopHelasProcess(
+            interface._curr_amps, optimized_output=True
+        ).get_matrix_elements()
+
+    def test_single_row_gets_its_identical_particle_factor(self):
+        """The one row gets the BROKEN_SYM correction of born_matrix.f."""
+        replace_dict = GroupedLoopFlavorTest.virtual_entries(
+            self.matrix_element)
+        self.assertEqual(replace_dict['nvirtual_flavors'], 1)
+        self.assertEqual([tuple(row) for row in
+                          self.matrix_element.get('allowed_flavors_pdgs')],
+                         [(2, 1, 2, 1)])
+        self.assertEqual(replace_dict['virtual_iden_broken_sym'],
+                         '*DBLE(BROKEN_SYM(FLAVOR))')
+        self.assertEqual(replace_dict['virtual_broken_sym_decl'],
+                         ',BROKEN_SYM')
+        self.assertEqual(replace_dict['virtual_broken_sym_function'], '')
+
+
+class GroupedLoopInducedFlavorTest(unittest.TestCase):
+    """Flavour rows of a grouped loop-induced virtual: g g > l+ l- g, l = e mu.
+
+    loop_matrix.f normalises each row with ANS/IDEN*BROKEN_SYM(FLAVOR), as
+    for any grouped virtual (GroupedLoopFlavorTest). BROKEN_SYM is defined in
+    born_matrix.f, which a loop-induced process does not have: the
+    g g > e+ e- g subprocess of the grouped standalone output of
+    p p > e+ e- j [virt=QCD] did not link (ML5_4_BROKEN_SYM undefined).
+    loop_matrix.f now defines it for such a process.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        import madgraph.interface.master_interface as MGCmd
+        interface = MGCmd.MasterCmd()
+        interface.no_notification()
+        for line in ['set apply_flavor_grouping True --no_save',
+                     'set nlo_flavor_grouping True --no_save',
+                     'import model loop_sm-no_b_mass',
+                     'generate g g > l+ l- g [sqrvirt=QCD]']:
+            interface.exec_cmd(line, errorhandling=False)
+        [cls.matrix_element] = loop_helas_objects.LoopHelasProcess(
+            interface._curr_amps, optimized_output=True
+        ).get_matrix_elements()
+
+    def test_loop_induced_rows_define_their_broken_sym(self):
+        """loop_matrix.f defines the BROKEN_SYM that it calls."""
+        import re
+        self.assertFalse(
+            self.matrix_element.get('processes')[0].get('has_born'))
+        self.assertEqual(len(self.matrix_element.get('allowed_flavors')), 2)
+        replace_dict = GroupedLoopFlavorTest.virtual_entries(
+            self.matrix_element)
+        self.assertEqual(replace_dict['virtual_iden_broken_sym'],
+                         '*DBLE(BROKEN_SYM(FLAVOR))')
+        self.assertEqual(
+            re.findall(r'INTEGER FUNCTION (\w+)\(FLAV\)',
+                       replace_dict['virtual_broken_sym_function']),
+            ['BROKEN_SYM'])
+        # Both loop templates write it next to GET_VIRTUAL_FLAVOR.
+        template_dir = os.path.join(root_path, os.path.pardir, os.path.pardir,
+                                    'madgraph', 'iolibs', 'template_files')
+        for loop_dir in ('loop', 'loop_optimized'):
+            with open(os.path.join(template_dir, loop_dir,
+                                   'loop_matrix_standalone.inc')) as stream:
+                self.assertIn('%(virtual_flavor_array_function)s'
+                              '%(virtual_broken_sym_function)s',
+                              stream.read())
+
+    def test_madevent_output_refuses_several_rows(self):
+        """The madevent wrapper evaluates the first row for every flavour:
+        the output of a matrix element with several rows is refused."""
+        import madgraph.loop.loop_exporters as loop_exporters
+        from madgraph import InvalidCmd
+        for exporter_class in (loop_exporters.LoopInducedExporterMEGroup,
+                               loop_exporters.LoopInducedExporterMENoGroup):
+            exporter = exporter_class.__new__(exporter_class)
+            with self.assertRaisesRegex(InvalidCmd,
+                                        'set nlo_flavor_grouping False'):
+                exporter.write_matrix_element_v4(None, self.matrix_element,
+                                                 None)
+
+
+class GroupedLoopMultiprocessFlavorTest(unittest.TestCase):
+    """The flavours a grouped [virt=] multiprocess asks for.
+
+    loop_interface.do_add splits a process definition with a multiparticle
+    label into its processes (ProcessDefinition.__iter__) and adds each one
+    again from its printed form. That form names the merged particle of a leg
+    (_anti_lepton) where the definition named some of its flavours only
+    (e+), so p p > e+ e- j [virt=QCD] got the mu+ mu- rows too, and every
+    row of a merged quark with `define qa = u d~`. The iteration also kept a
+    single process per set of merged ids: of the u u~ and d~ d of qa qb,
+    only u u~.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        import madgraph.interface.master_interface as MGCmd
+        cls.interface = MGCmd.MasterCmd()
+        cls.interface.no_notification()
+        for line in ['set apply_flavor_grouping True --no_save',
+                     'set nlo_flavor_grouping True --no_save',
+                     'import model loop_sm',
+                     'define qa = u d~',
+                     'define qb = u~ d']:
+            cls.interface.exec_cmd(line, errorhandling=False)
+
+    def test_split_processes_keep_their_leg_flavors(self):
+        """Every process of the definition keeps the flavours of its legs."""
+        procdef = self.interface.extract_process('p p > e+ e- j')
+        processes = list(procdef)
+        # 6 initial states (g g, g q, g q~, q q, q q~, q~ q~) x 3 jets: the
+        # double counting of unrestricted legs is removed as before.
+        self.assertEqual(len(processes), 18)
+        for process in processes:
+            self.assertEqual([leg.get('flavor') for leg in
+                              process.get('legs')[2:4]], [[-11], [11]])
+        # The initial-state flavours are crossed, as in
+        # MultiProcess.generate_multi_amplitudes.
+        found = set()
+        for process in self.interface.extract_process('qa qb > e+ e-'):
+            legs = process.get('legs')[:2]
+            found.add(tuple((leg.get('id'), tuple(leg.get('flavor')))
+                            for leg in legs))
+        self.assertEqual(found, set([((81, (-2,)), (-81, (2,))),
+                                     ((81, (-2,)), (81, (-1,))),
+                                     ((-81, (1,)), (-81, (2,))),
+                                     ((-81, (1,)), (81, (-1,)))]))
+
+    def test_split_virtuals_have_the_rows_asked_for(self):
+        """qa qb > e+ e- [virt=QCD]: u u~ and d~ d, with e only."""
+        self.interface.exec_cmd('generate qa qb > e+ e- [virt=QCD]',
+                                errorhandling=False)
+        rows = []
+        for matrix_element in loop_helas_objects.LoopHelasProcess(
+                self.interface._curr_amps,
+                optimized_output=True).get_matrix_elements():
+            if not matrix_element._flavor_is_populated():
+                matrix_element.populate_flavor_validity()
+            rows.extend(tuple(row) for row in
+                        matrix_element.get('allowed_flavors_pdgs'))
+        self.assertEqual(sorted(rows), [(-1, 1, -11, 11), (2, -2, -11, 11)])
+
+    def rows_of_matrix_elements(self):
+        """The rows of each matrix element of the current processes."""
+        rows = []
+        for matrix_element in loop_helas_objects.LoopHelasProcess(
+                self.interface._curr_amps,
+                optimized_output=True).get_matrix_elements():
+            rows.append(sorted(tuple(row) for row in
+                               matrix_element.get_external_flavors(
+                                   return_pdgs=True)[1]))
+        return rows
+
+    def test_split_drops_processes_without_rows(self):
+        """u u~ > v [virt=QCD], v = z w+: u u~ > w+ allows no row.
+
+        Its amplitude has the diagrams of u d~ > w+, the other flavours of the
+        merged quarks. A loop matrix element is not trimmed, so it was kept
+        with no row: the output stopped with NoFlavorError, or a loop-induced
+        one was written with an invented row. It is dropped like a tree-level
+        one."""
+        self.interface.exec_cmd('define v = z w+', errorhandling=False)
+        self.interface.exec_cmd('generate u u~ > v [virt=QCD]',
+                                errorhandling=False)
+        self.assertEqual(len(self.interface._curr_amps), 2)
+        self.assertEqual(self.rows_of_matrix_elements(), [[(2, -2, 23)]])
+
+    def test_add_process_with_other_flavours(self):
+        """u u~ > mu+ mu- [virt=QCD] after u u~ > e+ e- [virt=QCD].
+
+        Their amplitudes only differ by the flavours of the lepton legs, which
+        the test for a process already generated did not look at: the second
+        one was dropped as already there."""
+        self.interface.exec_cmd('generate u u~ > e+ e- [virt=QCD]',
+                                errorhandling=False)
+        self.interface.exec_cmd('add process u u~ > mu+ mu- [virt=QCD]',
+                                errorhandling=False)
+        self.assertEqual(len(self.interface._curr_amps), 2)
+        self.assertEqual(sorted(sum(self.rows_of_matrix_elements(), [])),
+                         [(2, -2, -13, 13), (2, -2, -11, 11)])
+        # A process asked for twice is still dropped.
+        self.interface.exec_cmd('add process u u~ > e+ e- [virt=QCD]',
+                                errorhandling=False)
+        self.assertEqual(len(self.interface._curr_amps), 2)
+
+    def test_split_keeps_polarizations_apart(self):
+        """u d~ > v{0} v{T}, v = z w+: z{0} w+{T} and w+{0} z{T} are two
+        processes, but the double-counting tags had no polarizations and kept
+        the first one only."""
+        self.interface.exec_cmd('define v = z w+', errorhandling=False)
+        found = []
+        for process in self.interface.extract_process('u d~ > v{0} v{T}'):
+            found.append(tuple((leg.get('id'), tuple(leg.get('polarization')))
+                               for leg in process.get('legs')[2:]))
+        ids = sorted(tuple(pdg for pdg, _ in legs) for legs in found)
+        self.assertEqual(ids, [(23, 23), (23, 24), (24, 23), (24, 24)])
+        longitudinal = found[0][0][1]
+        for legs in found:
+            self.assertEqual(legs[0][1], longitudinal)
+            self.assertNotEqual(legs[1][1], longitudinal)

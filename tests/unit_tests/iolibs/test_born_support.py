@@ -283,6 +283,8 @@ class TestBornRegistry(unittest.TestCase):
         # contains the flavour-coupling accessors. Rejecting them dropped the
         # G-rescaling helicity predicate for every output, so each real
         # emission relearned its helicity mask whenever G changed.
+        # A flavour-grouped output also declares FLV_COUPLING records there,
+        # which its HELAS routines receive as arguments.
         model_object = ['module model_object', 'type coupptr  ! pointer array',
                         'sequence', 'double complex, pointer :: p', 'end type coupptr',
                         'type flv_coupling', 'sequence', 'integer :: partner(0)',
@@ -317,8 +319,7 @@ class TestBornRegistry(unittest.TestCase):
                 self.assertFalse(support.model_object_holds_only_types(root), hidden)
                 self.assertFalse(support.explicit_helas_dependencies(root), hidden)
             support.write_fortran(model, model_object)
-            # A helper reading a coupling through the accessor is not certified,
-            # nor is one declaring a flavour-coupling record.
+            # A helper reading a coupling through the accessor is not certified.
             for body in (['double complex function vertex(m)', 'use aloha_object',
                           'type(flv_coupling) m', 'vertex=get_flv_coupling_value(m,1,1)',
                           'end'],
@@ -326,6 +327,36 @@ class TestBornRegistry(unittest.TestCase):
                           'double complex c', 'c=get_flv_coupling_value(w,1,1)', 'end']):
                 support.write_fortran(path, module+helper+body)
                 self.assertFalse(support.explicit_helas_dependencies(root), body)
+            # A grouped vertex reads the record it receives, as ALOHA writes it.
+            records = model_object[:11]+['type(flv_coupling) :: flv_1, flv_2']+model_object[11:]
+            vertex = ['subroutine vertex(f1,f2,mcoup1,mcoup2,amp)', 'use aloha_object',
+                      'use model_object', 'implicit none', 'type(flv_coupling) mcoup1',
+                      'type(flv_coupling) mcoup2', 'type(aloha) f1', 'type(aloha) f2',
+                      'double complex coup1,coup2,amp', 'integer flv_index1,flv_index2',
+                      'flv_index1 = f1 %flv_index', 'flv_index2 = f2 %flv_index',
+                      'if(mcoup1 % partner(flv_index1).ne.flv_index2)then',
+                      'amp = (0d0,0d0)', 'return', 'endif',
+                      'coup1 = mcoup1 % val(flv_index1) % p', 'coup2 = (0d0,0d0)',
+                      'if(mcoup2 % partner(flv_index1).eq.flv_index2) coup2 = mcoup2 %'
+                      ' val(flv_index1) % p',
+                      'amp = coup1*f1%w(1)*f2%w(1)+coup2*f1%w(2)*f2%w(2)', 'end']
+            support.write_fortran(model, records)
+            self.assertEqual(support.model_object_records(root), {'flv_1', 'flv_2'})
+            self.assertFalse(support.model_object_holds_only_types(root))
+            support.write_fortran(path, module+helper+vertex)
+            self.assertTrue(support.explicit_helas_dependencies(root))
+            # It may neither name a module record, re-point one, nor write one.
+            for change in (('coup2 = (0d0,0d0)', 'coup2 = flv_2 % val(1) % p'),
+                           ('coup2 = (0d0,0d0)', 'mcoup2 % val(1) % p => coup1'),
+                           ('coup2 = (0d0,0d0)', 'mcoup2 % partner(1) = 2'),
+                           ('coup2 = (0d0,0d0)', 'if(flv_index1.eq.1) mcoup2 % val(1) % p = coup1')):
+                support.write_fortran(path, module+helper+[line.replace(*change) for line in vertex])
+                self.assertFalse(support.explicit_helas_dependencies(root), change)
+            # Records with an initializer or an attribute are not certified.
+            for declaration in ('type(flv_coupling) :: flv_1 = flv_coupling()',
+                                'type(flv_coupling), target :: flv_1'):
+                support.write_fortran(model, model_object[:11]+[declaration]+model_object[11:])
+                self.assertIsNone(support.model_object_records(root), declaration)
 
     def test_target_couplings_are_transferred_as_numeric_model_state(self):
         lines = ['double complex, target :: gc_10,gc_11',
@@ -776,6 +807,8 @@ class TestBornLibrary(unittest.TestCase):
                 ('dy','p p > e+ e- QED^2=4 QCD^2=0 [real=QCD]'),
                 ('ttbar','p p > t t~ QED^2=0 QCD^2=4 [real=QCD]'),
                 ('wjet','p p > w+ j QED^2=2 QCD^2=2 [real=QCD]'),
+                ('wlep','u d~ > e+ ve QED^2=4 QCD^2=0 [real=QCD]'),
+                ('photon','u u~ > a g QED^2=2 QCD^2=2 [real=QCD]'),
                 ('extra','u u~ > jj jj QED^2=4 QCD^2=4 [real=QCD]'),
                 ('mixed','u u~ > d d~ QED^2=4 QCD^2=4 [real=QCD]'),
                 ('gluons','g g > g g QED^2=0 QCD^2=4 [real=QCD]'),
@@ -966,6 +999,15 @@ class TestBornLibrary(unittest.TestCase):
             # Rotate transverse momenta while leaving the old cache's E,pz key
             # unchanged. This was not caught by the legacy savemom check.
             'if(mod(iteration,2).eq.0)then', 'p(2,:)=p(1,:)', 'p(1,:)=0d0','endif',
+            # An unset counter-event has zero momenta. As the first call after
+            # a model change it reset the helicity mask and taught it that
+            # every helicity vanishes: every later Born of the sector was 0.
+            # A massless propagator makes that Born NaN instead, which taught
+            # every helicity: see test_zero_momentum_born_keeps_the_mask.
+            'if(iteration.eq.2)then', 'pother=0d0', 'request%sector=1',
+            'request%colour=.false.', 'request%charge=.false.', 'request%extra=0',
+            'call born_evaluate(%d,%d,pother,state,request,other,status)' % (r['provider'],r['context']),
+            'if(status.ne.0)stop 59', 'endif',
             'do sector=1,%d' % max(1,len(r['sectors'])),
             'nfksprocess=sector', 'request%sector=sector',
             'request%colour=.false.', 'request%charge=.false.', 'request%extra=0',
@@ -1185,8 +1227,8 @@ class TestBornLibrary(unittest.TestCase):
                 if signature['mode']=='homogeneous_G':
                     self.assertIsNotNone(signature['signature'])
                 else:
-                    # FLV_COUPLING graphs keep exact numeric target inputs
-                    # until their G homogeneity has a complete proof.
+                    # Graphs without a G homogeneity proof keep exact numeric
+                    # target inputs, FLV_COUPLING targets included.
                     layout=json.loads((self.outputs[name]/'Source/BornSupport/model_state_layout.json').read_text())
                     registry=json.loads((self.outputs[name]/'Source/BornSupport/registry.json').read_text())
                     inputs={coupling for record in registry['contexts']
@@ -1200,6 +1242,78 @@ class TestBornLibrary(unittest.TestCase):
 
     def test_wjet(self):
         self.compare(self.outputs['wjet'])
+
+    def test_zero_momentum_born_keeps_the_mask(self):
+        # Only a massive propagator, as in W+j's Born: at the zero momenta of
+        # an unset counter-event every amplitude is exactly 0, not NaN.
+        self.compare(self.outputs['wlep'])
+
+    def test_channel_weights_do_not_depend_on_the_learning_point(self):
+        # The two diagrams of u u~ > a g cancel when the photon and the gluon
+        # have the same helicity: |M|^2 is rounding noise there at most points
+        # and exactly 0 at some. A filter learned at one of the latter dropped
+        # the helicity from the diagram weights (the integration channels),
+        # so two channel jobs could use weights that do not add up to one.
+        output = self.outputs['photon']
+        record = json.loads((output/'Source/BornSupport/registry.json').read_text())['contexts'][0]
+        self.assertEqual((record['nexternal'],record['ngraphs']),(5,2))
+        driver = output/'weights.f90'
+        driver.write_text("""program weights
+  use mc_born_support
+  use mc_born_types
+  implicit none
+  type(BornModelConfiguration) :: configuration
+  type(BornModelState) :: state
+  type(BornRequest) :: request
+  type(BornResult) :: result
+  integer, parameter :: npoints=1000
+  integer :: i, nreal, ncomplex, status, seed(64)
+  real(8) :: x(3), weight(npoints), born(npoints)
+  seed=4242
+  call random_seed(put=seed)
+  call born_model_configuration_dimensions(nreal,ncomplex)
+  allocate(configuration%%real_values(nreal), source=1.1d0)
+  allocate(configuration%%complex_values(ncomplex), source=(0.7d0,0.2d0))
+  call born_model_dimensions(nreal,ncomplex)
+  allocate(state%%real_values(nreal), source=1.1d0)
+  allocate(state%%complex_values(ncomplex), source=(0.7d0,0.2d0))
+  allocate(request%%charges(4), source=0d0)
+  request%%sector=1
+  do i=1,npoints
+     ! A new model configuration forgets the filter, as a new job does.
+     call born_configure_model(configuration,status)
+     if(status.ne.0)stop 2
+     state%%configuration_epoch=configuration%%epoch
+     call random_number(x)
+     call evaluate(1.9d0*x(1)-0.95d0, 6d0*x(2), 50d0+500d0*x(3))
+     call evaluate(0.5d0, 0.3d0, 400d0)
+     weight(i)=result%%diagrams(1)/sum(result%%diagrams)
+     born(i)=result%%born
+  enddo
+  ! Written with .not. so that a NaN counts as a difference.
+  print '(a,i5)', 'learned another weight:', count(.not.(abs(weight-weight(1)).le.1d-10))
+  print '(a,i5)', 'learned another Born:', count(.not.(abs(born/born(1)-1d0).le.1d-10))
+contains
+  subroutine evaluate(c, phi, e)
+    real(8), intent(in) :: c, phi, e
+    real(8) :: p(0:3,4), s
+    s=sqrt(1d0-c*c)
+    p(:,1)=[e,0d0,0d0,e]
+    p(:,2)=[e,0d0,0d0,-e]
+    p(:,3)=[e,e*s*cos(phi),e*s*sin(phi),e*c]
+    p(:,4)=[e,-p(1,3),-p(2,3),-p(3,3)]
+    call born_evaluate(%d,%d,p,state,request,result,status)
+    if(status.ne.0)stop 1
+  end subroutine
+end program
+""" % (record['provider'],record['context']))
+        self.run_command(['gfortran','-O0','-g','-fcheck=all','-I'+str(output/'lib'),
+            '-I'+str(output/'Source/BornSupport'),'-J'+str(output),str(driver),
+            '-L'+str(output/'lib'),'-lmc_born_support','-Wl,-rpath,'+self.origin+'/lib',
+            '-o','weights'],output)
+        checked = self.run_command(['./weights'],output)
+        self.assertRegex(checked,r'learned another weight:\s+0\b')
+        self.assertRegex(checked,r'learned another Born:\s+0\b')
 
     def test_extra_born(self):
         self.compare(self.outputs['extra'])
@@ -1450,9 +1564,11 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
         # A g g > t t~ provider: two colour flows, 16 helicities, 3 diagrams
         def sector(types):
             return {'fks': {'splitting_type': types}}
+        # and its MadFKS colour links (a massive top with itself too)
         return {'provider': 2, 'orders': ['QCD', 'QED'], 'nexternal': 5,
                 'ncolor': 2, 'namps': 1, 'nsqamps': 1, 'nhelicity': 16,
-                'ngraphs': 3, 'links': [[1, 2], [3, 4]], 'born_orders': [[4, 0]],
+                'ngraphs': 3, 'born_orders': [[4, 0]],
+                'links': [[1, 2], [1, 3], [1, 4], [2, 3], [2, 4], [3, 3], [3, 4], [4, 4]],
                 'sectors': [sector(['QCD']), sector(['QCD']), sector(['QCD'])]}
 
     @staticmethod
@@ -1467,7 +1583,9 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
                 'helicities': [[1, 1, 1, 1]]*16, 'ndiagrams': 3,
                 'diagram_amplitude_orders': [0, 0, 0],
                 'diagram_amplitudes': [1, 2, 3], 'channel_diagrams': [1, 2, 3],
-                'links': [[1, 2], [1, 3], [3, 4]], 'spin_legs': [1, 2],
+                'colors': [8, 8, 3, -3],
+                'color_pairs': [[1, 2], [1, 3], [1, 4], [2, 3], [2, 4], [3, 4]],
+                'spin_legs': [1, 2],
                 'sectors': [{'sector': 1, 'spin_slot': 0},
                             {'sector': 2, 'spin_slot': -1},
                             {'sector': 3, 'spin_slot': 1}]}
@@ -1494,7 +1612,10 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
             (change(diagram_amplitudes=[1, 2, 4]), 'dimensions'),
             (change(sectors=self.manifest()['sectors'][:2]), 'FKS sectors'),
             (change(squared_orders=[[2, 2]]), 'squared order'),
-            (change(links=[[1, 2]]), 'colour links'),
+            (change(colors=[8, 8, 3]), 'dimensions'),
+            (change(color_pairs=[[1, 2], [1, 3], [1, 4], [2, 3], [2, 4]]), 'colour links'),
+            # no Casimir for the self-link of a massive sextet
+            (change(colors=[8, 8, 6, -6]), 'colour links'),
             (change(spin_legs=[1]), 'spin-correlated legs'),
         ]
         for manifest, reason in cases:
@@ -1523,7 +1644,8 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
     def test_order_tables(self):
         """The amp_split positions of the Born and of its counterterms, as
         sborn_amp computes them from orders.inc and amp_split_orders.inc;
-        none for a Born without FKS sector ([LOonly])."""
+        none for a Born without FKS sector ([LOonly]) nor for a squared order
+        beyond BORN_ORDERS, which only enters the counterterms."""
         record = dict(self.record(), orders=['QCD', 'QED'], source='P2_gg_ttx',
                       amp_orders=[[0, 4], [2, 4], [0, 6]], born_orders=[[0, 4]])
         manifest = dict(self.manifest(), squared_orders=[[0, 4]])
@@ -1534,6 +1656,14 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
                 '      DATA BORN_ORDERS / 0, 4 /\n      DATA NLO_ORDERS / 2, 4 /\n')
             self.assertEqual(support.madmatrix_order_tables(record, manifest, source),
                              ([1], [[True, False]], [[2, 0]]))
+            # LO1 = (0, 2) is asked for, not LO2 = (2, 0)
+            mixed = dict(record, amp_orders=[[0, 2], [2, 2], [4, 0]])
+            orders = dict(manifest, squared_orders=[[0, 2], [2, 0]])
+            text = (source/'orders.inc').read_text()
+            (source/'orders.inc').write_text(text.replace('0, 4', '0, 2'))
+            self.assertEqual(support.madmatrix_order_tables(mixed, orders, source),
+                             ([1, 0], [[True, True], [False, True]], [[2, 0], [0, 0]]))
+            (source/'orders.inc').write_text(text)
             record['sectors'] = []
             record['links'] = []
             self.assertEqual(support.madmatrix_order_tables(record, manifest, source),
@@ -1541,6 +1671,27 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
             record['amp_orders'] = [[2, 4]]
             with self.assertRaisesRegex(MadGraph5Error, 'no amp_split position'):
                 support.madmatrix_order_tables(record, manifest, source)
+
+    def test_born_orders_filter(self):
+        """A squared order above BORN_ORDERS is not integrated (position 0),
+        though a counterterm may keep it: u u~ > d d~ [real=QCD QED], whose
+        QCD^2 QED^2 Born is the QCD counterterm of QCD^4 QED^2 only."""
+        record = dict(self.record(), source='P0_uux_ddx',
+                      amp_orders=[[4, 0], [2, 2], [6, 0], [4, 2]],
+                      born_orders=[[4, 0], [2, 2], [0, 4]])
+        record['sectors'][2]['fks']['splitting_type'] = ['QCD', 'QED']
+        manifest = dict(self.manifest(), squared_orders=[[4, 0], [2, 2], [0, 4]])
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)
+            (source/'orders.inc').write_text(
+                '      INTEGER BORN_ORDERS(NSPLITORDERS), NLO_ORDERS(NSPLITORDERS)\n'
+                '      DATA BORN_ORDERS / 4, 0 /\n      DATA NLO_ORDERS / 6, 2 /\n')
+            self.assertEqual(support.madmatrix_order_tables(record, manifest, source),
+                             ([1, 0, 0], [[True, True], [True, False], [False, False]],
+                              [[3, 4], [4, 0], [0, 0]]))
+        lines = self.provider_lines(self.manifest(), [('g', 'real', '1')])
+        start = lines.index('mm_sum=mm_sum+dble(mm_ans(1,mm_i))')
+        self.assertEqual(lines[start-2:start], ['do mm_i=1,mm_nsq', 'if(mm_pos(mm_i).eq.0)cycle'])
 
     def test_split_types_with_counterterms(self):
         record = self.record()
@@ -1557,9 +1708,9 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
             self.assertIn('allocate(mmb_libraries(2))', table)
             self.assertIn("call describe(mmb_libraries(2), 'PMM_B2_B', 'loop_sm', "
                           "'gg_ttx', 'QCD,QED', &\n       'colours', &", table)
-            # powers coupling-major; links as pairs; spin legs
+            # powers coupling-major; colour pairs as pairs; spin legs
             self.assertIn('[4,0], [0]', table)
-            self.assertIn('[1,2,1,3,3,4], [1,2], &\n       [integer::], .false.)', table)
+            self.assertIn('[1,2,1,3,1,4,2,3,2,4,3,4], [1,2], &\n       [integer::], .false.)', table)
             self.assertIn('mmb_running_blocks = [character(len=64) :: ]', table)
             if shutil.which('gfortran'):
                 source = Path(support.__file__).resolve().parents[2]/'Template'/'NLO'/'Source'/'BornSupport'
@@ -1579,7 +1730,7 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
             support.write_madmatrix_table(work, {2: running}, providers)
             table = (work/'mc_born_madmatrix_table.inc').read_text()
             self.assertIn("mmb_running_blocks = [character(len=64) :: 'runtoy']", table)
-            self.assertIn('[1,2,1,3,3,4], [1,2], &\n       [1], .true.)', table)
+            self.assertIn('[1,2,1,3,1,4,2,3,2,4,3,4], [1,2], &\n       [1], .true.)', table)
             if shutil.which('gfortran'):
                 compiled = subprocess.run(
                     ['gfortran', '-c', '-Wall', '-Werror', '-ffree-line-length-none',
@@ -1590,7 +1741,7 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
             support.write_madmatrix_table(work, {2: dict(self.manifest(), physical_g=True)},
                                           providers)
             table = (work/'mc_born_madmatrix_table.inc').read_text()
-            self.assertIn('[1,2,1,3,3,4], [1,2], &\n       [integer::], .true.)', table)
+            self.assertIn('[1,2,1,3,1,4,2,3,2,4,3,4], [1,2], &\n       [integer::], .true.)', table)
             if shutil.which('gfortran'):
                 compiled = subprocess.run(
                     ['gfortran', '-c', '-Wall', '-Werror', '-ffree-line-length-none',
@@ -1702,9 +1853,8 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
 
         reason = madmatrix_output.ProcessExporterMadMatrixNLOReal.nlo_born_fortran_reason
         self.assertIsNone(reason(provider([])))
-        # EW Sudakov is refused until it moves to MadMatrix (Phase 3f,
-        # dev/notes/nlo_mg7_fortran_free_phase3e.md): this one reason
-        self.assertEqual(reason(provider([], ewsudakov=True)), 'EW Sudakov')
+        # and so is a Born with EW Sudakov amplitudes, which are in its library
+        self.assertIsNone(reason(provider([], ewsudakov=True)))
         with mock.patch.object(madmatrix_output.ProcessExporterMadMatrixStandalone,
                                'event_scale_dependence', staticmethod(lambda born: [])):
             self.assertIsNone(reason(provider(['running block'])))
@@ -1735,6 +1885,33 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
             manifest = dict(manifest, sectors=[dict(s, madmatrix_flavour_index=0)
                                                for s in manifest['sectors']])
             return support.madmatrix_provider(record, manifest, source, members)
+
+    def test_provider_colour_links(self):
+        """A colour link of a sector is the colour correlation of its pair of
+        legs (UMAMI_OUT_COLOR_CORRELATED, in the order of color_pairs), or C/2
+        times the Born for a massive leg with itself, as MadFKS writes it
+        (fks_common.legs_to_color_link_string). The charge links of a QED
+        correction are colour links only between coloured legs."""
+        lines = self.provider_lines(self.manifest(), [('g', 'real', '1')])
+        self.assertIn('integer,parameter::mm_link(4,4)='
+                      'reshape([0,1,2,3,1,0,4,5,2,4,0,6,3,5,6,0],[4,4])', lines)
+        self.assertIn('double precision,parameter::mm_half_casimir(4)='
+                      '[3d0/2d0,3d0/2d0,2d0/3d0,2d0/3d0]', lines)
+        self.assertIn('mm_link_ans(mm_i)=mm_half_casimir(request%m)*'
+                      'mm_lib%so(mm_i,mm_entry)*mm_w(mm_i)', lines)
+        # u u~ > e+ e- with QED corrections: a link between every two
+        # charged legs, of which only (1, 2) has colour
+        record = dict(self.record(), links=[[1, 2], [1, 3], [1, 4], [2, 3], [2, 4], [3, 4]])
+        manifest = dict(self.manifest(), colors=[3, -3, 1, 1], color_pairs=[[1, 2]])
+        self.assertEqual(support.madmatrix_colour_links(record, manifest), [[1, 2]])
+        self.assertIsNone(support.madmatrix_born_mismatch(record, manifest))
+
+    def test_provider_orders_beyond_the_born(self):
+        """The Born leaves out a squared order without amp_split position
+        (test_order_tables)."""
+        lines = self.provider_lines(self.manifest(), [('g', 'real', '1')])
+        self.assertEqual(lines[lines.index('if(mm_pos(mm_i).eq.0)cycle') + 1],
+                         'mm_sum=mm_sum+dble(mm_ans(1,mm_i))')
 
     def test_provider_diagram_weights_at_first_amplitudes(self):
         """The channel weight of library diagram d goes to the number of its
@@ -1780,9 +1957,10 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
                  'ndiagrams': 2, 'diagram_amplitude_orders': [0, 0],
                  'squared_orders': [[2, 2]], 'amplitude_orders': [[1, 1]],
                  'flavours': [[22, 21, 6, -6]], 'helicities': [[1, 1, 1, 1]]*16,
-                 'links': [], 'spin_legs': [1], 'running': None,
+                 'colors': [1, 8, 3, -3], 'color_pairs': [], 'spin_legs': [1], 'running': None,
                  'sectors': [{'sector': 2, 'madmatrix_flavour_index': 0,
-                              'pdgs': [22, 21, 6, -6], 'ij': 1, 'spin_slot': 0}]}
+                              'pdgs': [22, 21, 6, -6], 'ij': 1, 'spin_slot': 0,
+                              'identical': [1, 1]}]}
         extra.update(updates)
         return extra
 
@@ -1795,7 +1973,7 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
         for change, reason in [
                 (dict(squared_orders=[[4, 0]]), 'squared orders'),
                 (dict(split_order_names=['QED', 'QCD']), 'coupling orders'),
-                (dict(links=[[1, 2]]), 'dimensions'),
+                (dict(color_pairs=[[2, 3]]), 'dimensions'),
                 (dict(counterterm=2), 'no library'),
                 (dict(sectors=[dict(self.extra_counterterm()['sectors'][0], sector=4)]),
                  'FKS sectors'),
@@ -1896,6 +2074,69 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
             with self.assertRaisesRegex(MadGraph5Error, 'extra counterterm 1.*no amp_split'):
                 support.madmatrix_extra_tables(record, extra, source)
 
+    def test_extra_counterterm_takes_the_born_identical_factor(self):
+        """born_cnt_<k>.f averages an extra counterterm with the identical-
+        particle factor of the sector's Born (export_fks.get_den_factor_lines),
+        its MadMatrix library with its own. For u u~ > d d~ g, whose d d~ pair
+        comes from a photon in u u~ > a g (factor 1) but whose Born is
+        u u~ > g g (factor 2), the library is twice born_cnt_1.f: the
+        collinear test of the mg7 output failed in those sectors."""
+        from madmatrix.output import ProcessExporterMadMatrixNLOReal as exporter
+
+        class Process(dict):
+            def get_legs_with_decays(self):
+                return self['legs']
+
+            def shell_string(self):
+                return '_'.join(str(leg['id']) for leg in self['legs'])
+
+        def process(*pdgs):
+            return Process(legs=[{'id': pdg, 'state': k > 1, 'polarization': [],
+                                  'massless': True} for k, pdg in enumerate(pdgs)])
+        born, extra = process(2, -2, 21, 21), process(2, -2, 22, 21)
+        self.assertEqual(support.identical_particle_factor(born, [2, -2, 21, 21]), 2)
+        self.assertEqual(support.identical_particle_factor(born, [2, -2, 22, 21]), 1)
+        self.assertEqual(support.identical_particle_factor(born, [21, 21, 21, 21]), 2)
+        fks = mock.Mock(extra_cnt_me_list=[{'processes': [extra]}],
+                        born_me={'processes': [born]})
+        fks.get_fks_info_list.return_value = [
+            {'fks_info': {'extra_cnt_index': -1, 'ij': 1}},
+            {'fks_info': {'extra_cnt_index': 0, 'ij': 3}},
+            # a flavour class: the factors of its own rows
+            {'fks_info': {'extra_cnt_index': 0, 'ij': 3},
+             'flavor_class': {'extra_cnt_flavor_index': 1, 'extra_cnt_pdgs': [2, -2, 22, 21],
+                              'born_pdgs': [2, -2, 21, 22]}}]
+        sectors = exporter._nlo_extra_sectors(fks, 1, [[2, -2, 22, 21]], [3])
+        self.assertEqual([(s['sector'], s['identical']) for s in sectors],
+                         [(2, [1, 2]), (3, [1, 1])])
+
+        sector = dict(self.extra_counterterm()['sectors'][0], identical=[1, 2])
+        extra = self.extra_counterterm(slot=4, sectors=[sector])
+        manifest = dict(self.manifest(), extra_counterterms=[extra],
+                        sectors=[dict(s, madmatrix_flavour_index=0)
+                                 for s in self.manifest()['sectors']])
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)
+            (source/'orders.inc').write_text(
+                '      INTEGER NSPLITORDERS\n      PARAMETER (NSPLITORDERS=2)\n'
+                '      INTEGER BORN_ORDERS(NSPLITORDERS), NLO_ORDERS(NSPLITORDERS)\n'
+                '      DATA BORN_ORDERS / 4, 0 /\n      DATA NLO_ORDERS / 4, 4 /\n')
+            (source/'coupl.inc').write_text(
+                '      DOUBLE PRECISION G\n      COMMON/STRONG/ G\n')
+            record = dict(self.record(), source='P2_gg_ttx', nincoming=2, extra=1,
+                          extra_orders=[[[2, 2]]], amp_orders=[[4, 0], [4, 2], [2, 4]])
+            self.assertIsNone(support.madmatrix_born_mismatch(record, manifest))
+            members = [('g', 'real', '1'), ('gal', 'complex', '1')]
+            lines = support.madmatrix_provider(record, manifest, source, members)
+            self.assertIn('double precision,parameter::mm_sym(mm_nsec)=[1d0,1d0/2d0,1d0]',
+                          lines)
+            self.assertIn('mm_w(mm_i)=mm_gs**mm_qcd(mm_i)*mm_e**mm_qed(mm_i)'
+                          '*mm_sym(request%sector)', lines)
+            # a library whose sectors do not say their factors is refused
+            del sector['identical']
+            self.assertRegex(support.madmatrix_born_mismatch(record, manifest),
+                             '^extra counterterm 1: FKS sectors')
+
     def test_identity_change_rebuilds_loader_not_older_than_include(self):
         """A new build identity rebuilds the loader and the library whatever
         the timestamps.
@@ -1958,3 +2199,72 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
             # The same identity keeps the loader.
             build('fortran', 'd', '')
             self.assertEqual(int(loader.stat().st_mtime), int(future))
+
+class TestNloBornColourCorrelations(unittest.TestCase):
+    """The colour data of an NLO Born library (madmatrix/nlo_born.py), in
+    exact arithmetic: the matrices of <T_m . T_n> of UMAMI_OUT_COLOR_CORRELATED
+    conserve colour, the sum over n != m of T_m . T_n being -C_m (so that the
+    correlation of the two tops of t t~ > a a is -C_F times the Born); and the
+    MadFKS colour link of a massive leg with itself is C_m/2 times the Born,
+    which the provider computes from the Born (mm_half_casimir). The light
+    quarks are the merged quark of the model (81), which has only QCD
+    couplings."""
+
+    @classmethod
+    def setUpClass(cls):
+        from madgraph.models import import_ufo
+        cls.model = import_ufo.import_model('sm')
+
+    def born(self, ids, orders):
+        from madgraph.core import base_objects, diagram_generation, helas_objects
+        legs = base_objects.LegList([base_objects.Leg(dict(id=pdg, number=i, state=i > 2))
+                                     for i, pdg in enumerate(ids, 1)])
+        process = base_objects.Process(dict(legs=legs, model=self.model, orders=orders))
+        return helas_objects.HelasMatrixElement(diagram_generation.Amplitude(process))
+
+    def test_colour_conservation_and_massive_self_links(self):
+        from fractions import Fraction
+        from madgraph.fks import fks_common
+        from madmatrix import nlo_born
+
+        def exact(packed):
+            return [Fraction(a, b) for a, b in packed]
+        massive = 0
+        for ids, orders in [((6, -6, 22, 22), {'QCD': 0, 'QED': 2}),
+                            ((81, 21, 81, 21), {'QCD': 2, 'QED': 0}),
+                            ((81, -81, 21, 21), {'QCD': 2, 'QED': 0}),
+                            ((21, 21, 21, 21), {'QCD': 2, 'QED': 0}),
+                            ((81, -81, 6, -6), {'QCD': 2, 'QED': 0}),
+                            ((21, 21, 6, -6), {'QCD': 2, 'QED': 0})]:
+            with self.subTest(ids=ids):
+                me = self.born(ids, orders)
+                self.assertTrue(me.get('diagrams'))
+                process = me.get('processes')[0]
+                colours = nlo_born.leg_colours(process)
+                coloured = [m for m in range(1, 5) if colours[m-1] != 1]
+                pairs = nlo_born.colour_pairs(colours)
+                self.assertEqual(pairs, [[m, n] for m in coloured for n in coloured if m < n])
+                born = exact(nlo_born.born_matrix(me))
+                matrices = {tuple(pair): exact(matrix) for pair, matrix in
+                            zip(pairs, nlo_born.colour_correlation_matrices(me, pairs))}
+                for m in coloured:
+                    casimir = support.CASIMIRS[abs(colours[m-1])]
+                    total = [sum(entries) for entries in zip(
+                        *(matrices[min(m, n), max(m, n)] for n in coloured if n != m))]
+                    self.assertEqual(total, [-casimir*b for b in born])
+                basis = me.get('color_basis')
+                legs = fks_common.to_fks_legs(process.get_legs_with_decays(), self.model)
+                for m in coloured:
+                    leg = legs[m-1]
+                    if leg.get('massless'):
+                        continue
+                    massive += 1
+                    insertion = fks_common.legs_to_color_link_string(leg, leg, pert='QCD')
+                    matrix = fks_common.born_color_insertion(basis, insertion)
+                    self.assertFalse(any(imaginary for _, imaginary in matrix.values()))
+                    self.assertEqual(
+                        exact(support.pack_colour_matrix(lambda i, j: matrix[i, j][0],
+                                                         len(basis))),
+                        [support.CASIMIRS[abs(colours[m-1])]/2*b for b in born])
+        self.assertEqual(massive, 6)
+

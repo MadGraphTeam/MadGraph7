@@ -47,7 +47,7 @@ import MadSpin.interface_madspin as interface_madspin
 
 MODEL = os.path.join(MG5DIR, 'tests', 'input_files', 'loop_sm_runningZe')
 
-UMAMI_IN_MOMENTA, UMAMI_IN_ALPHA_S, UMAMI_IN_G_STRONG_EXTRA_SCALE = 0, 1, 19
+UMAMI_IN_MOMENTA, UMAMI_IN_ALPHA_S, UMAMI_IN_G_STRONG_EXTRA_SCALE = 0, 1, 21
 UMAMI_OUT_MATRIX_ELEMENT = 0
 
 EE, MUMU = [-11, 11, -13, 13], [-13, 13, -15, 15]

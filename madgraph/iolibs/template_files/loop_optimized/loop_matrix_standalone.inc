@@ -2078,6 +2078,11 @@ C         One explicit compensated DP retry with the same stability checks.
                 STAB_INDEX=0
                 CTMODE=1
                 DP_RES=0D0
+## if(collier_available){
+C               The retry repeats the COLLIER calls of
+C               loops NinjaRS cannot reduce: cache off.
+                CALL %(proc_prefix)sSET_COLLIER_GLOBAL_CACHE(.FALSE.)
+## }
                 IF(NROTATIONS_DP.GE.1) THEN
                   GOTO 200
                 ELSE
@@ -2093,6 +2098,12 @@ C           Mode is off before advancing a backend or entering genuine QP.
 	IF(MAXVAL(ACC).GE.MLSTABTHRES) THEN
 ## }
 	  I_LIB=I_LIB+1
+## if(collier_available){
+C   A new library redoes this PS point: it sends other
+C   loops to COLLIER than its global cache recorded, and
+C   COLLIER reads out of bounds past them. Cache off.
+	  CALL %(proc_prefix)sSET_COLLIER_GLOBAL_CACHE(.FALSE.)
+## }
 	  IF((I_LIB.GT.NLOOPLIB.OR.MLReductionLib(I_LIB).EQ.0).AND.QP_TOOLS_AVAILABLE)THEN
 	        I_LIB=INDEX_QP_TOOLS(1)
 C       A new reduction tool will be used. Reinitialize the FPE flags.
@@ -3406,4 +3417,4 @@ c arrays
         CONTINUE
 	  END
 
-%(virtual_flavor_array_function)s
+%(virtual_flavor_array_function)s%(virtual_broken_sym_function)s

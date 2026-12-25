@@ -319,6 +319,7 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
         super(LoopProcessExporterFortranSA,self).__init__(*args,**opts)
         self.unique_id=0 # to allow collier to distinguish the various loop subprocesses
         self.has_loop_induced = False
+        self.has_ordinary_virtual = False # a virtual with a Born
         self.density_prefixes = set() # processes for which GET_DENSITY is written
         
     def copy_template(self, model):
@@ -336,17 +337,25 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
         
 
         MLCard = banner_mod.MadLoopParam(pjoin(self.dir_path, 'Cards', 'MadLoopParams.dat'))
-        if not self.has_loop_induced:
+        # This card holds one setting for all subprocesses: they all read it,
+        # and the OLP library links them to one /MADLOOP/ common block. The
+        # loop-induced settings below therefore apply only when every virtual
+        # is loop-induced. A virtual with a Born needs its poles.
+        loop_induced_only = (self.has_loop_induced and
+                             not getattr(self, 'has_ordinary_virtual', False))
+        if not loop_induced_only:
+            if self.has_loop_induced:
+                logger.debug('Loop-induced and ordinary virtuals in one output: '
+                             'MadLoop keeps the ordinary reduction defaults '
+                             'and the COLLIER poles.')
             self.set_default_reduction_library(MLCard)
-        # For loop-induced processes and *only* when summing over all helicity configurations
-        # (which is the default for standalone usage), COLLIER is faster than Ninja.
-        if self.has_loop_induced:
+        else:
+            # For loop-induced processes and *only* when summing over all helicity configurations
+            # (which is the default for standalone usage), COLLIER is faster than Ninja.
             MLCard['MLReductionLib'] = "7|6|1"
             # Computing the poles with COLLIER also unnecessarily slows down the code
             # It should only be set to True for checks and it's acceptable to remove them
             # here because for loop-induced processes they should be zero anyway.
-            # We keep it active for non-loop induced processes because COLLIER is not the
-            # main reduction tool in that case, and the poles wouldn't be zero then
             MLCard['COLLIERComputeUVpoles'] = False
             MLCard['COLLIERComputeIRpoles'] = False
 
@@ -355,7 +364,9 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
             
     def set_default_reduction_library(self, card):
         """Prefer a usable NinjaRS installation for untouched ordinary defaults."""
-        if (getattr(self, 'has_loop_induced', False) or
+        # An output with only loop-induced virtuals keeps its own defaults.
+        if ((getattr(self, 'has_loop_induced', False) and
+                 not getattr(self, 'has_ordinary_virtual', False)) or
                 not getattr(self, 'tir_available_dict', {}).get('ninjars', False) or
                 'mlreductionlib' in card.user_set or card['MLReductionLib'] != '6|7|1'):
             return False
@@ -620,6 +631,28 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
         self.get_aloha_model(model)
         super(LoopProcessExporterFortranSA, self).convert_model(model,
            wanted_lorentz = wanted_lorentz, wanted_couplings = wanted_couplings)
+
+    @staticmethod
+    def set_unique_process_ids(matrix_elements):
+        """Give each matrix element its own process id, which makes the
+        prefix ML5_<id>_ of get_ME_identifier. The prefix names the MadLoop
+        subroutines and their files in the shared MadLoop5_resources: two
+        matrix elements with one id read each other's colour factors and
+        helicity configurations (g g > h and g g > h g [noborn=QCD]). A
+        repeated id becomes the uid of the matrix element, or the next free
+        id when the uid is taken (p p > e+ e- j [virt=QCD] @3)."""
+        processes = [me.get('processes')[0] for me in matrix_elements]
+        # an id that the user chose stays with its process
+        reserved = set(process.get('id') for process in processes)
+        ids = set()
+        for process in processes:
+            if process.get('id') in ids:
+                new_id = process.get('uid')
+                while new_id in reserved:
+                    new_id += 1
+                process.set('id', new_id)
+                reserved.add(new_id)
+            ids.add(process.get('id'))
 
     def get_ME_identifier(self, matrix_element, 
                                  group_number = None, group_elem_number = None):
@@ -944,6 +977,9 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
 
         LoopInduced = not matrix_element.get('processes')[0].get('has_born')
         self.has_loop_induced = max(LoopInduced, self.has_loop_induced)
+        # finalize writes the loop-induced MadLoop card only without these.
+        self.has_ordinary_virtual = (not LoopInduced or
+                                     getattr(self, 'has_ordinary_virtual', False))
         # Force the computation of loop color flows for loop_induced processes
         ComputeColorFlows = self.compute_color_flows or LoopInduced
         # The variable AmplitudeReduction is just to make the contextual
@@ -2029,13 +2065,31 @@ C               ENDIF""")%replace_dict
         # IDEN is the identical-particle factor of the representative row.
         # The Born (SMATRIXHEL_SPLITORDERS) corrects it per row with
         # BROKEN_SYM; the loop parts need the same correction, or the grouped
-        # u d > u d virtual is normalised as u u > u u. BROKEN_SYM is 1 for a
-        # single row, so ungrouped outputs leave it out.
-        if n_flavors > 1:
+        # u d > u d virtual is normalised as u u > u u. A single row needs it
+        # too when two of its flavours belong to one merged particle (u d >
+        # u d alone has the final state _quark _quark). Otherwise BROKEN_SYM
+        # is 1, so ungrouped outputs leave it out.
+        process = matrix_element.get('processes')[0]
+        sym_data = self._get_broken_symmetry_data(
+            process, matrix_element.get_nexternal_ninitial()[1])
+        merged = process.get('model').get('merged_particles') or {}
+        replace_dict['virtual_broken_sym_function'] = ''
+        if n_flavors > 1 or (
+                max(sym_data['component_old_factors']) > 1 and
+                any(abs(pid) in merged for pid in sym_data['pid_list'])):
             replace_dict['virtual_broken_sym_decl'] = \
                 ',%sBROKEN_SYM' % replace_dict['proc_prefix']
             replace_dict['virtual_iden_broken_sym'] = \
                 '*DBLE(%sBROKEN_SYM(FLAVOR))' % replace_dict['proc_prefix']
+            # born_matrix.f defines BROKEN_SYM. A loop-induced process has
+            # no Born, so loop_matrix.f gets its own: its rows can differ in
+            # identical particles too (g g > l+ l- l+ l-, l = e mu).
+            if not process.get('has_born'):
+                replace_dict['virtual_broken_sym_function'] = '\n' + \
+                    self._make_broken_sym_fortran_function(
+                        replace_dict['proc_prefix'] + 'BROKEN_SYM',
+                        sym_data,
+                        nexternal_decl=nexternal)
         else:
             replace_dict['virtual_broken_sym_decl'] = ''
             replace_dict['virtual_iden_broken_sym'] = ''
@@ -2979,7 +3033,6 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         dense bytes."""
         pending = getattr(self, '_dp_terminal_pending', {})
         self._dp_terminal_pending = {}
-        fks_inventories = {}
         for directory, (prefix, expected) in sorted(pending.items()):
             original, proposals, selected, texts = {}, {}, set(), []
             accepted = False
@@ -3007,7 +3060,7 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
                 if self.dp_terminal_rendered_proof:
                     from madgraph.loop.dp_terminal_proof import validate_dp_terminal_wavefunctions
                     accepted = validate_dp_terminal_wavefunctions(
-                        directory, prefix, expected, _fks_inventories=fks_inventories)
+                        directory, prefix, expected)
                 else:
                     accepted = self.dp_terminal_selection_is_terminal(texts, prefix, expected)
             except (ImportError, OSError, ValueError, KeyError, TypeError):
@@ -3756,6 +3809,17 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         # Averaging initial state color, spin, and identical FS particles
         den_factor_line = self.get_den_factor_line(matrix_element)
         replace_dict['den_factor_line'] = den_factor_line
+        # The density matrix has the normalisation of the matrix element, with
+        # the identical particles of the flavour row
+        self.set_virtual_flavor_replace_dict_entries(replace_dict,
+                                                     matrix_element)
+        replace_dict['density_broken_sym_decl'] = ''
+        if replace_dict['virtual_iden_broken_sym']:
+            replace_dict['density_broken_sym_decl'] = (
+                '\n      INTEGER FLAVOR(%d),%sBROKEN_SYM'
+                '\n      COMMON/%sACTIVE_VIRTUAL_FLAVOR/FLAVOR') % (
+                    matrix_element.get_nexternal_ninitial()[0],
+                    replace_dict['proc_prefix'], replace_dict['proc_prefix'])
 
         # Helicity offset convention
         # For a given helicity, the attached integer 'i' means
@@ -4278,6 +4342,16 @@ class LoopInducedExporterME(LoopProcessOptimizedExporterFortranSA):
         if not matrix_element.get('processes') or \
                not matrix_element.get('diagrams'):
             return 0
+
+        # The wrapper always evaluates the first flavour row of the virtual.
+        n_flavors = len(matrix_element.get_external_flavors())
+        if n_flavors > 1:
+            raise InvalidCmd(
+                "The madevent output of loop-induced processes supports one "
+                "flavour row per matrix element, and %s has %d. Generate it "
+                "with 'set nlo_flavor_grouping False'." % (matrix_element.get(
+                    'processes')[0].nice_string().replace('Process: ', ''),
+                    n_flavors))
 
         if not isinstance(writer, writers.FortranWriter):
             raise writers.FortranWriter.FortranWriterError(\
