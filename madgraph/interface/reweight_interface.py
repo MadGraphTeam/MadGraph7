@@ -2212,11 +2212,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                                              self.id_to_path_second,
                                              self.cross_resolve_second)
             if not found:
-                if self.options['allow_missing_finalstate']:
-                    return 0.0
-                else:
-                    logger.critical('The following initial/final state %s can not be found in the new model/process. If you want to set the weights of such events to zero use "change allow_missing_finalstate False"', tag)
-                    raise Exception
+                return self.missing_matrix_element(tag_orig)
         orig_order, Pdir, hel_dict, procindex, flav_idx = found
 
 
@@ -2344,9 +2340,15 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                                     'for %s in %s' % (pdg, base))
                     #misc.sprint(new_value)
                     # NaN: no matrix element of the module serves these PDG
-                    # codes (its ERROR line goes to the silenced stdout)
-                    if new_value == 0 or (isinstance(new_value, float)
-                                          and math.isnan(new_value)):
+                    # codes (its ERROR line goes to the silenced stdout). With
+                    # flavor grouping `found` only says that the merged codes
+                    # exist: g b > z b has those of g q > z q / b.
+                    is_nan = isinstance(new_value, float) and \
+                                                          math.isnan(new_value)
+                    if is_nan and flav_idx is None and not use_original and \
+                            not self.serves_flavors(module, tag_orig):
+                        return self.missing_matrix_element(tag_orig)
+                    if new_value == 0 or is_nan:
                         raise Exception("Invalid matrix element")
             # for loop we have also the stability status code
             if isinstance(new_value, tuple):
@@ -2368,6 +2370,49 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         else:
             return me_value
         
+
+    def missing_matrix_element(self, tag):
+        """The matrix element of an event whose initial/final state tag is not
+        in the new hypothesis: 0 if the user allows it, stop otherwise"""
+
+        if self.options['allow_missing_finalstate']:
+            return 0.0
+        message = ('The following initial/final state %s can not be found in '
+                   'the new model/process. If you want to set the weights of '
+                   'such events to zero use "change allow_missing_finalstate '
+                   'True"' % (tag,))
+        logger.critical(message)
+        raise Exception(message)
+
+    def serves_flavors(self, module, phys_tag):
+        """Whether a matrix element of the f2py library has the physical
+        initial/final state phys_tag in its flavor table. True when the library
+        can not tell (no GET_PDG_FOR_FLAVOR in it)."""
+
+        merged = self.revert_merged_groups()
+        ninitial = 1 if self.is_decay else 2
+        prefixes = [name[len('py_'):-len('get_flavor_layout')]
+                    for name in dir(module) if name.startswith('py_') and
+                    name.endswith('get_flavor_layout')]
+        listed = [bytes(name).decode(errors='ignore').strip().lower()
+                  for name in module.get_prefix()]
+        if not set(listed).issubset(prefixes):
+            return True
+        # the processes of a prefix with other codes than its flavor table
+        entries = {}
+        for prefix, pdgs in zip(listed, module.get_pdg_order()[0]):
+            entries.setdefault(prefix, []).append([int(p) for p in pdgs if p])
+        for prefix in prefixes:
+            nflav = int(getattr(module, 'py_%sget_flavor_layout' % prefix)()[0])
+            get_pdg = getattr(module, 'py_%sget_pdg_for_flavor' % prefix)
+            for flav in range(1, nflav + 1):
+                row = [int(pdg) for pdg in get_pdg(flav)]
+                for codes in entries.get(prefix, []) or [row]:
+                    pdgs = [r if abs(c) in merged else c
+                            for r, c in zip(row, codes)]
+                    if self.pdgs_match_event(pdgs, ninitial, phys_tag, merged):
+                        return True
+        return False
 
     def find_matrix_element(self, tag, phys_tag, id_to_path, cross_resolve):
         """(orig_order, Pdir, hel_dict, procindex, flav_idx) of the matrix

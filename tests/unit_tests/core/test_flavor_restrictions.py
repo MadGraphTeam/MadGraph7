@@ -1,0 +1,511 @@
+################################################################################
+#
+# Copyright (c) 2026 The MadGraph7 Development team and Contributors
+#
+# This file is a part of the MadGraph7 project, an application which
+# automatically generates Feynman diagrams and matrix elements for arbitrary
+# high-energy processes in the Standard Model and beyond.
+#
+# It is subject to the MadGraph7 license which should accompany this
+# distribution.
+#
+# For more information, visit madgraph.phys.ucl.ac.be and amcatnlo.web.cern.ch
+#
+################################################################################
+
+"""Restrictions on the propagators (/ b, $$ b, g q > b > z q) with flavor
+grouping: the diagrams carry the merged particle (81), never one of its members,
+and the restriction then depends on the flavors of the external legs."""
+
+from __future__ import absolute_import
+
+import logging
+import os
+import re
+import shutil
+import tempfile
+import unittest
+import unittest.mock as mock
+
+import madgraph
+import madgraph.core.base_objects as base_objects
+import madgraph.core.diagram_generation as diagram_generation
+import madgraph.core.helas_objects as helas_objects
+import madgraph.interface.master_interface as Cmd
+import madgraph.various.lhe_parser as lhe_parser
+import madgraph.various.misc as misc
+import madgraph.various.process_checks as process_checks
+
+pjoin = os.path.join
+
+
+class FlavorRestrictionCase(unittest.TestCase):
+    """Generate a request with and without flavor grouping"""
+
+    model = 'sm-no_b_mass'
+    definitions = ('define q = u d s c b', 'define qx = u~ d~ s~ c~ b~',
+                   'define p = g u d s c b u~ d~ s~ c~ b~', 'define j = p',
+                   'define bb = b b~')
+
+    # {grouping: interface}, shared by the tests: the model import is slow
+    cmds = {}
+
+    def setUp(self):
+        self.addCleanup(logging.disable, logging.root.manager.disable)
+        logging.disable(logging.CRITICAL)
+
+    def get_cmd(self, grouping):
+        if grouping not in self.cmds:
+            cmd = Cmd.MasterCmd()
+            cmd.exec_cmd('set apply_flavor_grouping %s --no_save' % grouping,
+                         precmd=False, printcmd=False)
+            cmd.exec_cmd('import model %s' % self.model, precmd=False,
+                         printcmd=False)
+            for line in self.definitions:
+                cmd.exec_cmd(line, precmd=False, printcmd=False)
+            self.cmds[grouping] = cmd
+        return self.cmds[grouping]
+
+    def generate(self, lines, grouping=True):
+        cmd = self.get_cmd(grouping)
+        for line in lines:
+            # not onecmd: the errors have to come here
+            cmd.exec_cmd(line, precmd=False, printcmd=False, errorhandling=False)
+        return cmd._curr_amps
+
+    def content(self, lines, grouping):
+        """{physical process: number of diagrams}, crossed processes included"""
+        # recorded crossings are not amplitudes: ask for all of them
+        lines = [line + ' --no_crossing' for line in lines]
+        amplitudes = self.generate(lines, grouping)
+        merged = self.get_cmd(grouping)._curr_model.get('merged_particles')
+        self.assertEqual(bool(merged), grouping)
+        out = {}
+        for me in helas_objects.HelasMultiProcess(amplitudes).\
+                                                      get('matrix_elements'):
+            ninitial = me.get_nexternal_ninitial()[1]
+            flavors, pdgs = me.get_external_flavors(return_pdgs=True)
+            me.compute_flavor_masks()
+            found = []
+            for i, flavor in enumerate(flavors):
+                ndiag = sum(diag.get('flavor_mask') >> i & 1
+                            for diag in me.get('diagrams'))
+                for process in me.get_flavor_row_processes() if merged else \
+                                                         me.get('processes'):
+                    ids = [leg.get('id') for leg in
+                           process.get_legs_with_decays()]
+                    row = [(1 if i > 0 else -1) * abs(f) if abs(i) in merged
+                           else i for i, f in zip(ids, flavor)]
+                    found.append(((tuple(sorted(row[:ninitial])),
+                                   tuple(sorted(row[ninitial:]))), ndiag))
+            for key, ndiag in set(found):
+                self.assertNotIn(key, out, 'process in two matrix elements')
+                out[key] = ndiag
+        return out
+
+    def assertSameContent(self, *lines):
+        """The same processes with the same number of diagrams with and without
+        flavor grouping. Returns them."""
+        grouped = self.content(lines, True)
+        self.assertEqual(grouped, self.content(lines, False))
+        self.assertTrue(grouped)
+        return grouped
+
+
+class TestFlavorRestrictions(FlavorRestrictionCase):
+    """Processes and diagrams of a request with a restriction"""
+
+    def test_forbidden_member(self):
+        """g q > z q / b has no b process"""
+        content = self.assertSameContent('generate g q > z q / b')
+        self.assertEqual(content, dict((((pdg, 21), (pdg, 23)), 2)
+                                       for pdg in (1, 2, 3, 4)))
+
+    def test_forbidden_member_s_channel(self):
+        """g q > z q g $$ b removes diagrams of the b process only"""
+        content = self.assertSameContent('generate g q > z q g $$ b')
+        self.assertEqual(content, dict((((pdg, 21), (pdg, 21, 23)),
+                                        3 if pdg == 5 else 8)
+                                       for pdg in (1, 2, 3, 4, 5)))
+
+    def test_forbidden_member_beams(self):
+        """p p > z j / b"""
+        content = self.assertSameContent('generate p p > z j / b')
+        self.assertFalse([row for row in content if 5 in row[0] or -5 in row[0]])
+        self.assertEqual(len(content), 12)
+
+    def test_forbidden_member_both_beams(self):
+        """The other quark line may be the forbidden one: q b > z q b / b keeps
+        the emission from q. No beam order is lost."""
+        content = self.assertSameContent('generate q q > z q q / b')
+        self.assertEqual(content[((1, 5), (1, 5, 23))], 2)
+        self.assertEqual(content[((1, 1), (1, 1, 23))], 8)
+        self.assertNotIn(((5, 5), (5, 5, 23)), content)
+        # one amplitude stands for d s and s d, which the outputs only restore
+        # for beams with the same flavors
+        for amplitude in self.generate(['generate q q > z q q / b']):
+            beams = [leg.get('flavor') for leg in
+                     amplitude.get('process').get('legs')[:2]]
+            self.assertEqual(sorted(beams[0]), sorted(beams[1]))
+
+    def test_w_flavor_change(self):
+        """The propagator is not a flavor of the external legs everywhere"""
+        self.assertSameContent('generate p p > w+ j / d')
+        self.assertSameContent('generate q qx > w+ q qx / u')
+
+    def test_two_members(self):
+        self.assertSameContent('generate g q > z q / u d')
+
+    def test_leptons(self):
+        self.assertSameContent('generate e+ e- > l+ l- a / mu-')
+        self.assertSameContent('generate q qx > e+ e- a $$ e-')
+
+    def test_decay_chain(self):
+        """Restrictions in the production and in a decay"""
+        self.assertSameContent('generate g q > z q / b, z > e+ e-')
+        self.assertSameContent('generate q qx > z g, z > q qx g / b')
+
+    def test_split_decay(self):
+        """A decay whose flavors have different diagrams is several matrix
+        elements with the same merged particles: all of them are used"""
+        content = self.assertSameContent(
+            'generate e+ e- > z h, z > q qx g $$ b')
+        self.assertEqual(len(content), 5)
+        content = self.assertSameContent(
+            'generate u d~ > w+ g, w+ > l+ vl a / e-')
+        self.assertEqual(sorted(content.values()), [2, 4])
+        self.assertSameContent(
+            'generate g g > t t~, (t > b w+, w+ > q qx g / u)')
+        self.assertSameContent('generate g q > z q g $$ b, z > q qx g / u')
+
+    def test_two_decay_definitions(self):
+        """Decays with the same merged particles and other flavors"""
+        content = self.assertSameContent(
+            'generate u d~ > w+ g, w+ > e+ ve a, w+ > mu+ vm a')
+        self.assertEqual(len(content), 2)
+        self.assertSameContent('generate e+ e- > z z, z > u u~, z > d d~')
+        # the flavors of the second definition are in the first one
+        content = self.assertSameContent(
+            'generate u d~ > w+ g, w+ > l+ vl, w+ > mu+ vm')
+        self.assertEqual(len(content), 2)
+
+    def test_overlapping_decay_definitions(self):
+        """Decays with some flavors in common would be counted twice"""
+        self.generate(['generate u d~ > w+ g, w+ > e+ ve, w+ > l+ vl'])
+        self.assertRaisesRegex(
+            madgraph.InvalidCmd, 'flavors in common',
+            helas_objects.HelasMultiProcess, self.get_cmd(True)._curr_amps)
+
+    def test_quarks_and_antiquarks_together(self):
+        """With bb = b b~, z b b~ is both in _quark[b] _quark~ and in
+        _quark~[b~] _quark: it is kept once, with and without a restriction"""
+        for request in ('generate p p > z bb j / u',
+                        'generate q qx > z bb j / b',
+                        'generate p p > bb j j'):
+            self.assertSameContent(request)
+
+    def test_common_flavors_recorded_crossings(self):
+        """The same with crossed processes recorded on the amplitudes: none is
+        lost and none is given twice"""
+        self.generate(['generate p p > bb j j'])
+        served = []
+        for amplitude in self.get_cmd(True)._curr_amps:
+            crossed = [diagram_generation.MultiProcess.cross_amplitude(
+                amplitude, *record) for record in
+                amplitude.get('crossed_processes')]
+            for amp in [amplitude] + crossed:
+                keys = misc.OrderedSet()
+                amp.split_by_flavor_restrictions(keys)
+                served.extend(keys)
+        self.assertEqual(len(served), len(frozenset(served)))
+        # the beams are read as outgoing
+        found = frozenset(
+            (tuple(sorted(pdg if pdg == 21 else -pdg for pdg, _ in beams)),
+             tuple(pdg for pdg, _ in final)) for beams, final in served)
+        self.assertEqual(found, frozenset(
+            self.content(['generate p p > bb j j'], False)))
+
+    def test_wrong_leg_flavors(self):
+        """The flavor of an incoming leg is the one of the outgoing particle.
+        With another sign no assignment matches: this must not remove the
+        restriction silently."""
+        model = self.get_cmd(True)._curr_model
+        def amplitude(flavor):
+            self.get_cmd(True)
+            return diagram_generation.Amplitude(base_objects.Process({
+                'legs': base_objects.LegList([
+                    base_objects.Leg({'id': 21, 'state': False}),
+                    base_objects.Leg({'id': 81, 'state': False,
+                                      'flavor': [flavor]}),
+                    base_objects.Leg({'id': 23, 'state': True}),
+                    base_objects.Leg({'id': 21, 'state': True}),
+                    base_objects.Leg({'id': 81, 'state': True,
+                                      'flavor': [5]})]),
+                'model': model, 'orders': {'QED': 1},
+                'forbidden_s_channels': [5]}))
+        self.assertEqual(len(amplitude(-5).get('diagrams')), 3)
+        self.assertRaisesRegex(madgraph.MadGraph5Error, 'flavors', amplitude, 5)
+        # no diagram at all for these flavors: d g > z g b
+        self.assertEqual(len(amplitude(-1).get('diagrams')), 0)
+
+    def test_required_s_channel(self):
+        """g q > b > z q is the b process only"""
+        content = self.assertSameContent('generate g q > b > z q')
+        self.assertEqual(content, {((5, 21), (5, 23)): 1})
+
+    def test_whole_group(self):
+        """All the members forbidden: one amplitude, without quark lines"""
+        self.assertSameContent('generate g q > z q g $$ q')
+        self.assertEqual(len(self.generate(['generate g q > z q g $$ q'])), 1)
+        self.assertRaises(diagram_generation.NoDiagramException,
+                          self.generate, ['generate g q > z q / q'])
+
+    def test_unrelated_restriction(self):
+        """Nothing is split for a particle that is not in the diagrams, or is
+        not merged"""
+        for restriction in ('/ ve', '/ a', '$$ z', '/ e-'):
+            amplitudes = self.generate(['generate g q > z q g ' + restriction])
+            self.assertEqual(len(amplitudes), 1)
+            for leg in amplitudes[0].get('process').get('legs'):
+                self.assertFalse(leg.get('flavor'))
+
+    def test_recorded_crossings(self):
+        """Without --no_crossing the crossed processes are recorded on a base:
+        they must not be lost, nor keep the diagrams of the base"""
+        amplitudes = self.generate(['generate p p > z j / b'])
+        legs = [tuple(leg.get('id') for leg in amp.get('process').get('legs'))
+                for amp in amplitudes]
+        self.assertEqual(sorted(legs), sorted([
+            (21, 81, 23, 81), (21, -81, 23, -81), (81, -81, 23, 21)]))
+        for amp in amplitudes:
+            self.assertFalse(amp.get('crossed_processes'))
+            self.assertTrue(amp.get('has_mirror_process'))
+            for leg in amp.get('process').get('legs'):
+                if abs(leg.get('id')) == 81:
+                    self.assertEqual(sorted(map(abs, leg.get('flavor'))),
+                                     [1, 2, 3, 4])
+
+    def test_single_amplitude(self):
+        """Amplitude(process), without a MultiProcess"""
+        process = self.generate(['generate g q > z q / b'])[0].get('process')
+        legs = base_objects.LegList([
+            base_objects.Leg({'id': leg.get('id'), 'state': leg.get('state')})
+            for leg in process.get('legs')])
+        def amplitude(**restriction):
+            return diagram_generation.Amplitude(base_objects.Process(dict(
+                legs=legs, model=process.get('model'), **restriction)))
+        amp = amplitude(forbidden_particles=[5])
+        self.assertEqual(len(amp.get('diagrams')), 2)
+        self.assertEqual(sorted(amp.get('process').get('legs')[1].get('flavor')),
+                         [-4, -3, -2, -1])
+        # two sets of diagrams are not one amplitude
+        self.assertRaises(madgraph.InvalidCmd, lambda: amplitude(
+            forbidden_s_channels=[5]).get('diagrams'))
+
+    def test_duplicate(self):
+        """Two definitions with flavors in common are refused, the parts of
+        one definition are not"""
+        self.generate(['generate q qx > w+ q qx / u'])
+        for lines in (['generate g g > z q qx / u', 'add process g g > z q qx / b'],
+                      ['generate g g > z q qx', 'add process g g > z q qx / b'],
+                      ['generate g g > z q qx / b', 'add process g g > z q qx']):
+            self.assertRaisesRegex(madgraph.InvalidCmd, 'Duplicate process',
+                                   self.generate, lines)
+
+    def test_interference_refused(self):
+        """No silent answer for the interference processes"""
+        self.assertRaisesRegex(
+            madgraph.InvalidCmd, 'apply_flavor_grouping False', self.generate,
+            ['generate g q > z q / b [treextree] g q > z q'])
+
+
+class TestFlavorRestrictionChecks(FlavorRestrictionCase):
+    """Codes that look a matrix element up from its (merged) particles"""
+
+    def get_process(self, line):
+        """The process definition of a line"""
+        return self.get_cmd(True).extract_process(line)
+
+    def test_check_flavor(self):
+        """'check flavor' compares each flavor with the ungrouped model"""
+        process = self.get_process('g q > z g q $$ b')
+        results = process_checks.check_flavor(process, cmd=self.get_cmd(True))
+        self.assertEqual(len(results), 5)
+        self.assertEqual(process_checks.output_flavor(results, output='fail'), 0)
+
+    def test_check_language(self):
+        """'check language' looks at all the parts of a process"""
+        process = self.get_process('g q > w+ j / d')
+        with mock.patch.object(misc, 'which', return_value=None):
+            results = process_checks.check_language(process)
+        flavors = [[leg.get('flavor') for leg in result['process'].get('legs')]
+                   for result in results]
+        self.assertIn([[], [-2], [], [1]], flavors)
+        self.assertIn([[], [-4], [], [3]], flavors)
+
+    def test_madspin_v1_refused(self):
+        """madspin_v1 has one matrix element per set of merged particles"""
+        import MadSpin.decay as madspin
+        def check(line):
+            self.generate([line])
+            madspin.decay_all_events.check_production_tags(
+                helas_objects.HelasMultiProcess(
+                    self.get_cmd(True)._curr_amps).get('matrix_elements'))
+        check('generate g q > z q / b')
+        check('generate p p > z j')
+        self.assertRaisesRegex(madspin.MadSpinError, 'spinmode madspin', check,
+                               'generate g q > z q g $$ b')
+
+
+class FakeLibrary(object):
+    """The library of g q > z q / b"""
+
+    def get_pdg_order(self):
+        return [[21, 81, 23, 81, 0]], [1]
+
+    def get_prefix(self):
+        return [b'M0_   ']
+
+    def py_m0_get_flavor_layout(self):
+        return 4, 4, 1
+
+    def py_m0_get_pdg_for_flavor(self, flavor):
+        return [21, flavor, 23, flavor]
+
+    def smatrixhel(self, pdgs, *args):
+        return float('nan') if 5 in pdgs else 2.
+
+
+class TestFlavorRestrictionReweight(unittest.TestCase):
+    """change process g q > z q / b: the merged particles of g b > z b are
+    there, but not its flavors"""
+
+    tag = ((21, 5), (5, 23))
+
+    def setUp(self):
+        import madgraph.interface.reweight_interface as reweight_interface
+        self.obj = reweight_interface.ReweightInterface.__new__(
+            reweight_interface.ReweightInterface)
+        # __del__ calls do_quit; keep it a no-op on this bare instance
+        self.obj.exitted = True
+        self.obj.is_decay = False
+        self.obj.revert_merged = dict((pdg, 81) for pdg in (1, 2, 3, 4, 5))
+        self.obj.options = {'allow_missing_finalstate': False}
+        self.addCleanup(logging.disable, logging.root.manager.disable)
+        logging.disable(logging.CRITICAL)
+
+    def test_serves_flavors(self):
+        self.assertTrue(self.obj.serves_flavors(FakeLibrary(),
+                                                ((3, 21), (3, 23))))
+        self.assertFalse(self.obj.serves_flavors(FakeLibrary(), self.tag))
+        self.assertFalse(self.obj.serves_flavors(FakeLibrary(),
+                                                 ((2, 21), (1, 23))))
+
+    def test_missing_matrix_element(self):
+        self.assertRaisesRegex(Exception, 'can not be found',
+                               self.obj.missing_matrix_element, self.tag)
+        self.obj.options['allow_missing_finalstate'] = True
+        self.assertEqual(self.obj.missing_matrix_element(self.tag), 0)
+
+    def calculate(self, pdg):
+        """The new weight of g q > z q"""
+        event = lhe_parser.Event('''<event>
+ 4 1 1.0 91.188 0.0078 0.118
+ 21 -1 0 0 501 502 0. 0. 100. 100. 0. 0. 9.
+ %(q)s -1 0 0 502 0 0. 0. -100. 100. 0. 0. 9.
+ 23 1 1 2 0 0 0. 60. 0. 109.1455 91.188 0. 9.
+ %(q)s 1 1 2 501 0 0. -60. 0. 60. 0. 0. 9.
+</event>''' % {'q': pdg})
+        obj = self.obj
+        model = {'merged_particles': {81: [1, 2, 3, 4, 5]}}
+        for name, value in dict(
+                has_nlo=False, second_model=None, dedicated_path=None,
+                second_process=['g q > z q / b'], model=model,
+                original_model=model, merged_particles=None,
+                keep_ordering=False, helicity_reweighting=False,
+                use_eventid=False, scale2_is_rooted=(), id_to_path={},
+                id_to_path_second={((21, 81), (23, 81)): (
+                    [[21, 81], [23, 81]], '/tmp/rw_me_1/SubProcesses', {})},
+                cross_resolve={}, cross_resolve_second={},
+                f2pylib={('rw_me_1', 2): FakeLibrary()},
+                set_event_beampol=lambda *args, **opts: None,
+                method_boost_event=lambda event, all_p, *args: all_p).items():
+            setattr(obj, name, value)
+        obj.options['identical_particle_in_prod_and_decay'] = 'average'
+        with mock.patch.object(misc, 'chdir',
+                               lambda path: tempfile.TemporaryDirectory()), \
+                mock.patch('madgraph.interface.reweight_interface.lhe_parser.'
+                           'project_massless_partons', lambda p, *a, **o: p):
+            return obj.calculate_matrix_element(event, 1)
+
+    def test_unserved_flavor(self):
+        self.obj.options['allow_missing_finalstate'] = True
+        self.assertEqual(self.calculate(2), 2)
+        self.assertEqual(self.calculate(5), 0)
+        self.obj.options['allow_missing_finalstate'] = False
+        self.assertRaisesRegex(Exception, 'can not be found',
+                               self.calculate, 5)
+
+
+class TestFlavorRestrictionOutput(FlavorRestrictionCase):
+    """Several matrix elements with the same merged particles in one output"""
+
+    def setUp(self):
+        super(TestFlavorRestrictionOutput, self).setUp()
+        self.tmpdir = tempfile.mkdtemp(prefix='flavor_restriction')
+        self.addCleanup(shutil.rmtree, self.tmpdir)
+
+    def test_directory_names(self):
+        """The outputs name a directory after the process: two parts with the
+        same merged particles must not overwrite each other"""
+        amplitudes = self.generate(['generate q qx > w+ q qx / u'])
+        flavors = [tuple(tuple(leg.get('flavor')) for leg in
+                         amp.get('process').get('legs')) for amp in amplitudes]
+        # at least two parts without a leg of a single flavor
+        self.assertGreater(len([1 for legs in flavors if
+                                not any(len(leg) == 1 for leg in legs)]), 1)
+        names = [amp.get('process').shell_string() for amp in amplitudes]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertTrue(names[0].endswith('_QQx_wpQQx_no_u'), names[0])
+
+    def test_directories_matchbox_cpp(self):
+        """matchbox_cpp has names of its own"""
+        self.generate(['generate q qx > w+ q qx / u'])
+        nb = len(helas_objects.HelasMultiProcess(
+            self.get_cmd(True)._curr_amps).get('matrix_elements'))
+        path = pjoin(self.tmpdir, 'out')
+        self.get_cmd(True).exec_cmd('output matchbox_cpp %s -f -nojpeg' % path,
+            precmd=False, printcmd=False, errorhandling=False)
+        self.assertEqual(len([d for d in os.listdir(pjoin(path, 'SubProcesses'))
+                              if d.startswith('P')]), nb)
+
+    def test_crossing_records(self):
+        """get_prefix names one matrix element for each set of merged
+        particles: the crossed processes recorded on another one can not be
+        found from it, and crossed_flavors.dat tells so (0). The reweighting
+        then generates them without folding the crossings."""
+        self.generate(['generate p p > w+ j, w+ > l+ vl a / e-'])
+        path = pjoin(self.tmpdir, 'out')
+        self.get_cmd(True).exec_cmd(
+            'output standalone_fortran %s --prefix=int -f -nojpeg' % path,
+            precmd=False, printcmd=False, errorhandling=False)
+        with open(pjoin(path, 'SubProcesses', 'crossed_flavors.dat')) as fsock:
+            records = [line.split()[1] for line in fsock if line[0] == 'M']
+        self.assertEqual(sorted(records), ['0', '1'])
+
+    def test_f2py_dispatch(self):
+        """The dispatcher of the python library tries all the matrix elements
+        of g _quark > z _quark g"""
+        self.generate(['generate g q > z q g $$ b'])
+        path = pjoin(self.tmpdir, 'out')
+        self.get_cmd(True).exec_cmd(
+            'output standalone_fortran %s --prefix=int -f -nojpeg' % path,
+            precmd=False, printcmd=False, errorhandling=False)
+        directories = [d for d in os.listdir(pjoin(path, 'SubProcesses'))
+                       if d.startswith('P')]
+        self.assertEqual(len(directories), 2)
+        with open(pjoin(path, 'SubProcesses', 'all_matrix.f')) as fsock:
+            text = re.sub(r'\n     \$', '', fsock.read())
+        for routine in ('SMATRIXHEL', 'GET_DENSITY', 'GET_ALL_INTER'):
+            called = re.findall(r'CALL (M\d+_)%s\(' % routine, text)
+            self.assertEqual(sorted(set(called)), ['M0_', 'M1_'], routine)

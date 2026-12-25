@@ -4935,8 +4935,13 @@ This implies that with decay chains:
                         "[treextree]: there is no interference to compute." %
                         myprocdef.nice_string(prefix=False))
     
+                previous_amps = list(self._curr_amps)
                 for amp in amplitudes:
                     if amp not in self._curr_amps:
+                        if amp.shares_flavors(previous_amps):
+                            raise self.InvalidCmd("Duplicate process %s found "
+                                "for some of its flavors. Please check your "
+                                "processes." % amp.nice_string_processes())
                         if warning_duplicate and self._curr_amplicol_defs:
                             check_amplicol_overlap(
                                 amp.get('process'), list(self._curr_amplicol_defs),

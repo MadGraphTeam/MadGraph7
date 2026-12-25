@@ -3499,6 +3499,7 @@ class decay_all_events(object):
         # 3. Create all_ME + topology objects ----------------------------------
         
         matrix_elements = mgcmd._curr_matrix_elements.get_matrix_elements()
+        self.check_production_tags(matrix_elements)
         
         self.all_ME.adding_me(matrix_elements, pjoin(path_me,'production_me'))
 
@@ -3695,6 +3696,26 @@ class decay_all_events(object):
 #                for decay in prod['matrix_element']['base_amplitude']['process']['decay_chains']:
 #                    assert decay.shell_string() in self.all_decay
             
+    @staticmethod
+    def check_production_tags(matrix_elements):
+        """Refuse two production matrix elements with the same merged particles
+        for different flavors (g q > z q g $$ b: the diagrams of the b are not
+        those of the other quarks). all_ME has one matrix element per tag, the
+        ids of the particles, and would use it for all the flavors."""
+
+        flavors = {}
+        for me in matrix_elements:
+            for process in me.get('processes'):
+                tag = process.get_initial_final_ids()
+                current = process.flavors_for_sort()
+                other, known = flavors.setdefault(tag, (me, current))
+                if other is not me and known != current:
+                    raise MadSpinError(
+                        "The spinmode of this decay (madspin_v1) can not handle "
+                        "%s: its diagrams depend on the flavor of the quarks or "
+                        "leptons. Use 'set spinmode madspin' instead." %
+                        process.nice_string().replace('Process: ', ''))
+
     @staticmethod
     def get_proc_with_decay(proc, decay_text, model, msoptions=None):
         
