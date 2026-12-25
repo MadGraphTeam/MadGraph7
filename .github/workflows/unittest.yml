@@ -759,6 +759,15 @@ jobs:
             cd $GITHUB_WORKSPACE
             ./tests/test_manager.py test_flavor_restrictions -t0
 
+      # flavors that differ only by a renaming of the legs: decays, polarized
+      # legs, beams (needs gfortran: compiles the leg reordering of
+      # all_matrix.f). Named by module, so tests added to it later run too.
+      - name: "unittest_flavor_leg_symmetry"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_flavor_leg_symmetry -t0
+
       # gamma-UPC run_card labels, makefiles and exporters, plus the gamma-UPC
       # Fortran library compiled and checked directly (needs gfortran: the
       # module would be skipped without it, which fails the step).

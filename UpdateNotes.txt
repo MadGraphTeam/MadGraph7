@@ -62,6 +62,44 @@ ANNOUNCEMENT:
    OM: check flavor: a model restriction (sm-no_b_mass) was lost for the ungrouped
        reference, so the comparison failed for the b quark. check language says why when a
        process gives nothing to check.
+   OM: flavour grouping (the default): two processes that differ by which leg has which quark were
+       taken for the same one also when these legs can not be exchanged, and only one was kept.
+       Silent, in all releases up to 1.0.0 (the grouped result differed from
+       apply_flavor_grouping False):
+       - different quarks in the production and in a decay, or in the decays of different
+         particles: in e+ e- > z q q~, z > q q~, of z u u~, z > d d~ and z d d~, z > u u~ only
+         one was kept (z u u~, z > u u~ was not affected): 15 of the 25 processes for five
+         flavours; for q = u d 0.0390 pb instead of 0.0509 pb at 500 GeV;
+       - different quarks with different polarisations: in q q > z q{L} q{R}, of u{L} d{R} and
+         d{L} u{R} only one was kept;
+       - beams with some flavours in common only: with q3 = u d s, q2 = u d, q3 q2 > z q3 q2
+         had one of the two beam orders u d and d u (-20%).
+       The flavour-dependent symmetry factor had the same defects (since 0.1.4):
+       e+ e- > z z z, z > q q~, z > q q~, z > e+ e- was 2.3 times too small.
+   OM: beam exchange (mirror) of the grouped processes: polarised beams were exchanged without
+       their polarisation (q{L} q{R} > z q q, +10%); output madevent with crossings (since
+       0.4.0) compared the grouped particles only, so with bb = b b~, p bb > z j j took
+       b q for the exchange of q b~ (+8%).
+   OM: polarised processes, with or without grouping: a process that reuses the diagrams of
+       another one kept its polarisations. e+ e- > vv{0} vv{T} with vv = w+ w- computed
+       w+{T} w-{0} as w+{0} w-{T}; without grouping q q > z q{L} q{R} was 9% too small.
+       With a decay given for each of them, z{0} z{T} had the symmetry factor of identical
+       particles: e+ e- > z{0} z{T}, z > l+ l-, z > l+ l- was 2 times too small.
+   OM: python library of standalone_fortran (all_matrix.f, since 0.2.0): with the flavours in
+       another order than the tabulated one, momenta were exchanged between legs that are not
+       identical, or not exchanged when needed (z > q q~ q q~, z z with two decays), and the
+       value was wrong. Without process id, only the first of two definitions with the same
+       grouped particles was found (NaN for the others).
+   OM: flavour grouping: output madevent and standalone_fortran stopped with "No diagram left after
+       trimming for flavor" when a group of processes without decay has no flavour at all
+       (g d > b j j): this group is now left out.
+   OM: two different matrix elements with the same number @N and the same particles (u u~ > z d d~
+       with QCD=2 QED=1 @1 and QCD=0 QED=3 @1) had the same directory, and the first one was
+       lost silently, with or without grouping. The output now stops and asks for different
+       numbers (which is the default when no @N is given).
+   OM: flavour grouping: the flavours of a process without decay are now built from the diagrams
+       as those of a decay chain, instead of checking each combination on each diagram.
+       generate p p > w+ w+ j j / d QCD=0 with a CKM matrix: 8-9 minutes -> 73 seconds.
    VH: loop_sm: the seven R2 couplings R2_GGGpGm_* of the g g G+ G- vertex were four times
        too large (their Vector_/Axial_ parameters are twice the q q' G+ couplings) and are
        divided by 4, the G G G0 G0 normalisation. Only Feynman-gauge processes with two
