@@ -3,12 +3,6 @@
 - 1.0.1 (XX/XX/XX):
    OM: The first launch of a scripted run (./bin/madgraph FILE) use precompiled wheel instead 
        of compiling from source
-   OM: MadLoop with COLLIER: a phase-space point that failed the stability test and was redone
-       with the next reduction library (or by the NinjaRS compensated retry) sent more loops
-       to COLLIER than its global cache had recorded for that point, and COLLIER read past the
-       end of its cache: check_poles of p p > t t~ QCD^2=99 QED^2=99 [QCD] stopped with a
-       SIGSEGV/SIGBUS in P0_uxu_ttx and P0_ddx_ttx. The COLLIER global cache is now switched
-       off for the rest of such a point.
        
 - 1.0.0 (16/12/26)
    MG7: First release of MG7
