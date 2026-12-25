@@ -2531,9 +2531,73 @@ from the card only when the card has them. Otherwise a call must give them, or i
 - p p > t t~ [QCD] (grouped, three P directories): the three libraries build in 7 to 15 s each.
   The library and rescue of u u~ > t t~ build in 8.5 s. Neither build gives a warning.
 
-Left for step 3: the Fortran bridge, and the runtime switch to the Fortran virtual. Not done here:
-a P directory and its mirror (u u~ and u~ u) each have a library of their own, as each has its
-own Fortran virtual. One library could serve both, with the initial momenta swapped.
+Not done here: a P directory and its mirror (u u~ and u~ u) each have a library of their own, as
+each has its own Fortran virtual. One library could serve both, with the initial momenta swapped.
+
+### Step 3: the Fortran bridge
+
+The P directory of an mg7 output calls its C++ virtual through MadLoop's own entry points, so
+`BinothLHA.f`, `check_poles.f` and `check_sudakov.f` are those of a Fortran output.
+
+- `SubProcesses/virtual_madmatrix.f` (a template, linked into each P directory with a C++
+  virtual) defines `SLOOPMATRIX(HEL)_THRES_FLAVOR`, `GET_NSQSO_LOOP`, `GET_ANSWER_DIMENSION`,
+  `GETORDPOWFROMINDEX_ML5`, `ML_GET_RET_CODE_LIBRARY`, `FORCE_STABILITY_CHECK`,
+  `SET_FORBID_HEL_DOUBLECHECK` and `COLLIER_COMPUTE_UV/IR_POLES`. It also defines MadLoop's
+  `COMMON/USERCHOICE/USERHEL`. Its constants come from the P directory's `nlo_virtual.inc`.
+- `Source/BornSupport/mc_virtual_madmatrix.f90` (in `libmc_born_support`, which exports its
+  module) loads the library. It uses the Born's loader through public aliases
+  (`mmb_backend`, `mmb_card`, `mmb_library_file`, `mmb_open`, `mmb_instance`), so the virtual
+  finds its library, backend (`MG7_NLO_BORN_BACKEND`, `MG7_NLO_REAL_LIBRARY_DIR`) and card
+  as the Born does.
+- At load the module checks the UMAMI version, the fingerprint, the split orders and the CDR
+  scheme. It then reads the squared orders and their powers. It finds `MadLoop5_resources`
+  where MadLoop's `SETMADLOOPPATH('auto')` does (`./`, `./MadLoop5_resources/`,
+  `../MadLoop5_resources/`, then beside the executable) and passes it with `PROC_PREFIX` to
+  `madmatrix_loop_set_paths`.
+- A call is one event of `umami_matrix_element`. The scale and g are `MU_R` and `G` of the
+  model's COMMON blocks at the time of the call. ANS(k, 0) is the sum over the chosen squared
+  orders, and ANS(0, 1:), which no caller reads, is zero. PREC_ASKED changes
+  `umami:loop_threshold` when it changes. The options MadLoop reads at its initialisation are
+  kept until the library is loaded. A change after the first evaluation, or
+  `FORCE_STABILITY_CHECK(.FALSE.)`, stops the run. `ML_GET_RET_CODE_LIBRARY` inverts
+  `SET_RET_CODE_U`: the C++ has no IREGI, so a U of 3 is TIRust.
+- `nlo_virtual.mk`, which the mg7 output's `makefile_fks_dir` includes after `LIBDIR`, sets
+  `libmadloop = virtual_madmatrix.o` and empties `libcuttools`. MadLoop's virtual is then
+  neither compiled nor linked, and the reductions live in the C++ library only.
+  `make NLO_VIRTUAL=fortran` links MadLoop instead (an identity file relinks the programs when
+  it changes), for comparisons until G7. A Fortran output is unchanged: its makefile is the
+  template's, and it has no `nlo_virtual.*`. Only `libmc_born_support`'s export list gains a
+  pattern.
+
+One trap: MadLoop's `SLOOPMATRIX_THRES_FLAVOR` is not "the sum". It evaluates helicity `USERHEL`,
+which `SLOOPMATRIXHEL_FLAVOR` sets and leaves set. After a helicity call, the next call without a
+helicity gets that helicity alone: this is why `BinothLHA.f` passes HEL = -1 and
+`check_sudakov.f` resets USERHEL. The bridge keeps this. A first version, which summed, differed
+from MadLoop on every point after a helicity call.
+
+**Checks** (laptop, arm64, `simd_128`, u u~ > t t~ [QCD]):
+
+- `compile FO` of the output builds the P directory without MadLoop: `V*/` has no object and
+  `check_poles` links no reduction library. Its check_poles passes 20 of 20 points and reports
+  `MG7 NLO virtual: PMM_B1_V uses .../libmadmatrix_loop_sm_PMM_B1_V_simd_128_d.so`.
+- check_poles linked with MadLoop (`NLO_VIRTUAL=fortran`), from the same empty filters: also
+  20 of 20. The poles of the virtual agree to 2.5e-13 (relative), the counterterms exactly,
+  and the helicity filter files are identical.
+- A point driver of MadLoop's interface, linked once with the bridge and once with
+  `libMadLoop.a`, on 40 points at mu_R = sqrt(s), with the sum and helicities 1 to 4 (200
+  calls). Every return code and `ML_GET_RET_CODE_LIBRARY` is the same. The Born agrees to
+  9.5e-15. The finite part and the poles agree to 1.5e-11 at worst, for a helicity of size 3e-5
+  whose accuracy MadLoop puts at 4e-11. The filter files are identical.
+- Unit tests: `tests/unit_tests/loop/test_nlo_virtual.py` (the include, the fragment, and
+  make's default goal with it), and the virtual loader's UMAMI enumerators in
+  `test_nlo_real_offload_contract.py`.
+- Gate G7 (`test_fortran_me_inventory.TestGateG7`, grouped p p > e+ e- [QCD]): the edges of
+  BinothLHA.f and check_poles.f into MadLoop are gone, so its allow-list is empty. No run-time
+  program of an mg7 output calls a generated Fortran matrix element. What G7 still needs is the
+  removal of MadLoop's files from the output (step 8).
+
+Not checked yet: check_sudakov and an EW process through the bridge (step 4), Linux (the
+version script and the `-z defs` of `libmc_born_support`).
 
 ## Changes to the plan's Phase 3d
 

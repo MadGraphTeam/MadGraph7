@@ -139,6 +139,51 @@ class TestNloVirtual(unittest.TestCase):
         header = 'inline void FFV1_0( const int a ) {}\nvoid VVV1P0_1(int b);\n'
         self.assertEqual(nlo_virtual.undefined_routines(header, ['FFV1_0', 'VVV1P0_1', 'R2_GG_1_0']), ['R2_GG_1_0'])
 
+    MANIFEST = {'library_process_id': 'PMM_B1_V', 'library_model': 'loop_sm',
+                'fingerprint': '8d1f1e2dd877cd14', 'split_order_names': ['QCD', 'QED'],
+                'filter_prefix': ''}
+
+    def test_bridge_include(self):
+        """nlo_virtual.inc names the library for virtual_madmatrix.f, in fixed form"""
+        text = nlo_virtual.bridge_include(self.MANIFEST, 2)
+        self.assertIn("      PARAMETER (NLO_VIRTUAL_LIBRARY=\n     $ 'PMM_B1_V')", text)
+        self.assertIn("      PARAMETER (NLO_VIRTUAL_SPLIT_ORDERS=\n     $ 'QCD,QED')", text)
+        self.assertIn("      PARAMETER (NLO_VIRTUAL_FILTER_PREFIX=\n     $ '')", text)
+        self.assertIn('      PARAMETER (NLO_VIRTUAL_NSQSO_BORN=2)', text)
+        self.assertTrue(all(len(line) <= 72 for line in text.splitlines()))
+        self.assertRaises(nlo_virtual.NloVirtualError, nlo_virtual.bridge_include,
+                          dict(self.MANIFEST, library_model="it's"), 1)
+
+    def test_bridge_fragment_in_the_makefile(self):
+        """The makefile of an mg7 output includes nlo_virtual.mk after LIBDIR. The fragment
+        links the bridge in place of MadLoop and keeps the makefile's default goal
+        (make 3.81 included); NLO_VIRTUAL=fortran keeps MadLoop, and another value stops"""
+        template = pjoin(os.path.dirname(nlo_virtual.__file__), os.pardir, 'Template', 'NLO',
+                         'SubProcesses', 'makefile_fks_dir')
+        with open(template) as stream:
+            text = stream.read()
+        makefile = pjoin(self.tmp, 'makefile_fks_dir')
+        with open(makefile, 'w') as stream:
+            stream.write(text)
+        nlo_virtual.include_bridge_fragments(makefile)
+        with open(makefile) as stream:
+            self.assertIn('LIBDIR = $(abspath ../../lib/)/\n# the C++ virtual (madmatrix/nlo_virtual.py)\n'
+                          '-include nlo_virtual.mk\n', stream.read())
+        make = shutil.which('make')
+        if not make:
+            return
+        with open(pjoin(self.tmp, 'nlo_virtual.mk'), 'w') as stream:
+            stream.write(nlo_virtual.bridge_fragment(self.MANIFEST))
+        with open(pjoin(self.tmp, 'makefile'), 'w') as stream:
+            stream.write('LIBDIR = lib/\nlibmadloop = libMadLoop.a\n-include nlo_virtual.mk\n'
+                         'first:\n\t@echo goal $(libmadloop) [$(libcuttools)]\n')
+        import subprocess
+        def run(*args):
+            return subprocess.run([make, '-s'] + list(args), cwd=self.tmp, capture_output=True, text=True)
+        self.assertEqual(run().stdout.strip(), 'goal virtual_madmatrix.o []')
+        self.assertEqual(run('NLO_VIRTUAL=fortran').stdout.strip(), 'goal libMadLoop.a []')
+        self.assertNotEqual(run('NLO_VIRTUAL=other').returncode, 0)
+
 
 if __name__ == '__main__':
     unittest.main()

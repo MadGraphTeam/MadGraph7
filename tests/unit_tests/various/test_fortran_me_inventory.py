@@ -388,18 +388,13 @@ class TestGateG7(unittest.TestCase):
     that is gone as on a new one.
     """
 
-    VIRTUAL = '3d: virtual numerator (and the 3e rescue row)'
     # The Born, its linked forms and its extra counterterms are evaluated by
     # the MadMatrix NLO Born libraries, through glue that is no matrix
     # element (Phase 3e, "The Born part": born_facades.f and the adapters of
-    # libmc_born_support)
-    ALLOWED = {
-        ('binothlha', 'SubProcesses/P*/BinothLHA.f', 'virtual'): VIRTUAL,
-        ('driver', 'SubProcesses/P*/check_poles.f', 'virtual'): VIRTUAL,
-        # MadLoop's return codes and helicity double check
-        ('binothlha', 'SubProcesses/P*/BinothLHA.f', 'virtual_glue'):
-            '3d step 0: the reduction calls and MadLoop machinery',
-    }
+    # libmc_born_support). The virtual is the C++ one, through MadLoop's
+    # entry points in virtual_madmatrix.f (Phase 3d, the bridge): MadLoop's
+    # files are still written (G7) but no executable links them.
+    ALLOWED = {}
 
     @classmethod
     def setUpClass(cls):

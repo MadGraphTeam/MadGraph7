@@ -1,0 +1,344 @@
+! The C++ virtual of a P directory of an mg7 output (Phase 3d, the bridge,
+! dev/notes/nlo_madmatrix_virtual_phase3d.md): its MadMatrix library
+! (PMM_B<n>_V, the nlo_virtual_manifest.json of the P directory) in place of
+! MadLoop's virtual. The P directory's virtual_madmatrix.f gives MadLoop's
+! entry points (SLOOPMATRIX(HEL)_THRES_FLAVOR and the others BinothLHA.f,
+! check_poles.f and check_sudakov.f call), so that those files are those of
+! a Fortran output, and calls this module with the constants of its
+! nlo_virtual.inc. The P directory links it instead of libMadLoop.a
+! (nlo_virtual.mk): NLO_VIRTUAL=fortran keeps MadLoop, for comparisons, until
+! the mg7 output has no Fortran virtual (G7).
+!
+! A call is one call of umami_matrix_element (LoopUmami.h): MadLoop's
+! SLOOPMATRIXHEL_THRES_FLAVOR with FORCE_STABILITY_CHECK, at the strong
+! coupling G and the scale MU_R of the model's COMMON blocks when it is made
+! (MadLoop's UV counterterms take the MU_R of the last UPDATE_AS_PARAM with
+! UPDATELOOP, which BinothLHA.f makes just before). The library finds the
+! filter files and MadLoopParams.dat where MadLoop finds them
+! (madloop_path), and its rescue library beside it. ANS(0, 1:) (the Born per
+! squared order, which no caller reads) is zero.
+!
+! The library, its backend (MG7_NLO_BORN_BACKEND) and the parameter card are
+! found as the Born libraries are (mc_born_madmatrix). One driving thread:
+! the reductions of the library keep global state.
+module mc_virtual_madmatrix
+  use iso_c_binding
+  use mc_born_madmatrix, only: mmb_backend, mmb_card, mmb_library_file, mmb_open, &
+       mmb_symbol, mmb_instance, mmb_c_string, umami_get_meta_t, umami_matrix_element_t, &
+       umami_set_parameter_t
+  implicit none
+  private
+
+  ! UMAMI 1.6 (madspace/include/madspace/umami.h), checked by
+  ! tests/unit_tests/iolibs/test_nlo_real_offload_contract.py
+  integer(c_int), parameter :: umami_success = 0
+  integer(c_int), parameter :: umami_major = 1, umami_minor = 6
+  integer(c_int), parameter :: meta_particle_count = 1, meta_abi_major_version = 6, &
+       meta_abi_minor_version = 7, meta_process_fingerprint = 8, meta_squared_order_count = 9, &
+       meta_squared_order_powers = 10, meta_coupling_names = 11, meta_loop_scheme = 15, &
+       meta_squared_order_selected = 17
+  integer(c_int), parameter :: in_momenta = 0, in_flavor_index = 2, in_helicity_index = 6, &
+       in_scale = 12, in_g_strong = 17
+  integer(c_int), parameter :: out_matrix_element = 0, out_loop = 17, out_loop_accuracy = 29, &
+       out_loop_return_code = 30
+
+  abstract interface
+     function set_paths_t(handle, params, filters, rescue) bind(C) result(status)
+       import :: c_int, c_ptr
+       type(c_ptr), value :: handle, params, filters, rescue
+       integer(c_int) :: status
+     end function set_paths_t
+     function error_t(handle) bind(C) result(message)
+       import :: c_ptr
+       type(c_ptr), value :: handle
+       type(c_ptr) :: message
+     end function error_t
+  end interface
+
+  ! 0 not loaded, 1 ready
+  integer, save :: status = 0
+  character(len=:), allocatable, save :: path
+  type(c_ptr), save :: library = c_null_ptr, handle = c_null_ptr
+  procedure(umami_get_meta_t), pointer, save :: get_meta => null()
+  procedure(umami_matrix_element_t), pointer, save :: evaluate => null()
+  procedure(umami_set_parameter_t), pointer, save :: set_parameter => null()
+  procedure(error_t), pointer, save :: last_error => null()
+  ! the particles, squared orders of the loop and of the Born, split orders;
+  ! the powers (split order, squared order) and the chosen squared orders
+  integer, save :: npar = 0, nsqso = 0, nsqso_born = 0, nsplit = 0
+  integer, allocatable, save :: powers(:,:)
+  logical, allocatable, save :: selected(:)
+  ! PREC_ASKED of the last call; the options of MadLoop's initialisation
+  ! (-1 not set, 0 false, 1 true), which the library reads at its first
+  ! evaluation
+  real(8), save :: threshold = 0d0
+  logical, save :: threshold_set = .false., evaluated = .false.
+  integer, save :: forbid_double_check = -1, collier_uv = -1, collier_ir = -1
+  integer, save :: last_code = 0
+
+  public :: mmv_load, mmv_evaluate, mmv_option, mmv_nsqso, mmv_answer_dimension, &
+       mmv_power, mmv_code_library
+
+contains
+
+  ! The library of the P directory, once: process_id its PMM_B<n>_V, model
+  ! its model, fingerprint and split_orders (comma-separated) those of its
+  ! nlo_virtual_manifest.json, born_squared_orders MadLoop's NSQSO_BORN,
+  ! filter_prefix MadLoop's PROC_PREFIX
+  subroutine mmv_load(process_id, model, fingerprint, split_orders, born_squared_orders, &
+       filter_prefix)
+    character(len=*), intent(in) :: process_id, model, fingerprint, split_orders, filter_prefix
+    integer, intent(in) :: born_squared_orders
+    character(len=:), allocatable :: backend, card, reason, resources
+    character(kind=c_char, len=:), allocatable, target :: params, filters
+    procedure(set_paths_t), pointer :: set_paths
+    type(c_funptr) :: symbol
+    integer(c_int), allocatable, target :: buffer(:)
+    logical(c_bool), allocatable, target :: flags(:)
+    integer :: value
+    if (status == 1) return
+    backend = mmb_backend(reason)
+    if (len(reason) > 0) call fail(reason)
+    card = mmb_card(reason)
+    if (len(reason) > 0) call fail(reason)
+    path = mmb_library_file(model, process_id, backend, 'd', '')
+    call mmb_open(path, library, get_meta, evaluate, reason)
+    if (len(reason) > 0) call fail(reason)
+    if (.not. meta_int(meta_abi_major_version, value) .or. value /= umami_major) &
+         call fail(path//': UMAMI major version')
+    if (.not. meta_int(meta_abi_minor_version, value) .or. value < umami_minor) &
+         call fail(path//': UMAMI minor version below 6')
+    if (meta_string(meta_process_fingerprint) /= fingerprint) &
+         call fail(path//' is not the virtual of this output (process fingerprint)')
+    if (meta_string(meta_coupling_names) /= split_orders) &
+         call fail(path//': split orders '//meta_string(meta_coupling_names)//', not '//split_orders)
+    if (meta_string(meta_loop_scheme) /= 'CDR') &
+         call fail(path//': the loop is not in CDR')
+    if (.not. meta_int(meta_particle_count, npar) .or. &
+         .not. meta_int(meta_squared_order_count, nsqso)) call fail(path//': dimensions')
+    nsplit = 0
+    if (len(split_orders) > 0) nsplit = count([(split_orders(value:value) == ',', &
+         value = 1, len(split_orders))]) + 1
+    allocate(buffer(max(1, nsplit*nsqso)), flags(max(1, nsqso)))
+    if (get_meta(meta_squared_order_powers, c_loc(buffer)) /= umami_success .or. &
+         get_meta(meta_squared_order_selected, c_loc(flags)) /= umami_success) &
+         call fail(path//': squared orders')
+    ! UMAMI's powers are split-order-major: power of order j in squared order i
+    ! at (i - 1) + nsqso*(j - 1), so (nsqso, nsplit) in Fortran order
+    powers = transpose(reshape(buffer(1:nsplit*nsqso), [nsqso, nsplit]))
+    selected = logical(flags(1:nsqso))
+    nsqso_born = born_squared_orders
+    symbol = mmb_symbol(path, library, 'umami_set_parameter', reason)
+    if (len(reason) > 0) call fail(reason)
+    call c_f_procpointer(symbol, set_parameter)
+    symbol = mmb_symbol(path, library, 'madmatrix_loop_error', reason)
+    if (len(reason) > 0) call fail(reason)
+    call c_f_procpointer(symbol, last_error)
+    symbol = mmb_symbol(path, library, 'madmatrix_loop_set_paths', reason)
+    if (len(reason) > 0) call fail(reason)
+    call c_f_procpointer(symbol, set_paths)
+    handle = mmb_instance(path, library, card, reason)
+    if (len(reason) > 0) call fail(reason)
+    resources = madloop_path()
+    params = resources//'MadLoopParams.dat'//c_null_char
+    filters = resources//filter_prefix//c_null_char
+    if (set_paths(handle, c_loc(params), c_loc(filters), c_null_ptr) /= umami_success) &
+         call fail(path//': cannot set the paths of MadLoop5_resources')
+    status = 1
+    call apply('umami:loop_forbid_helicity_double_check', forbid_double_check)
+    call apply('umami:loop_collier_uv_poles', collier_uv)
+    call apply('umami:loop_collier_ir_poles', collier_ir)
+    write(*,'(4a)') 'MG7 NLO virtual: ', process_id, ' uses ', path
+  end subroutine mmv_load
+
+  ! MadLoop's SLOOPMATRIXHEL_THRES_FLAVOR(P, HEL, FLAV_IDX, ANS, PREC_ASKED,
+  ! PREC_FOUND, RET_CODE): hel = -1 sums the helicities (virtual_madmatrix.f
+  ! gives MadLoop's USERHEL)
+  subroutine mmv_evaluate(p, hel, flavour, g, mu_r, prec_asked, ans, prec_found, ret_code)
+    real(8), intent(in) :: p(0:3,*), g, mu_r, prec_asked
+    integer, intent(in) :: hel, flavour
+    real(8), intent(out) :: ans(0:3,0:*), prec_found(0:*)
+    integer, intent(out) :: ret_code
+    real(c_double), allocatable, target :: momenta(:,:), loop(:,:), accuracy(:)
+    real(c_double), target :: born, scale, g_strong
+    integer(c_int), target :: row, helicity, code
+    integer(c_int) :: input_keys(5), output_keys(4)
+    type(c_ptr) :: inputs(5), outputs(4)
+    integer(c_size_t) :: ninputs
+    integer :: i, k
+    if (status /= 1) call fail('the virtual is called before it is loaded')
+    if (.not. threshold_set .or. prec_asked /= threshold) then
+       if (set_parameter(handle, 'umami:loop_threshold'//c_null_char, prec_asked, 0d0) &
+            /= umami_success) call fail('umami:loop_threshold')
+       threshold = prec_asked
+       threshold_set = .true.
+    end if
+    allocate(momenta(npar, 0:3), loop(nsqso, 3), accuracy(0:nsqso))
+    do i = 1, npar
+       momenta(i, :) = p(:, i)
+    end do
+    row = flavour - 1
+    scale = mu_r
+    g_strong = g
+    input_keys(1:4) = [in_momenta, in_flavor_index, in_scale, in_g_strong]
+    inputs(1:4) = [c_loc(momenta), c_loc(row), c_loc(scale), c_loc(g_strong)]
+    ninputs = 4
+    if (hel /= -1) then
+       helicity = hel - 1
+       input_keys(5) = in_helicity_index
+       inputs(5) = c_loc(helicity)
+       ninputs = 5
+    end if
+    output_keys = [out_matrix_element, out_loop, out_loop_accuracy, out_loop_return_code]
+    outputs = [c_loc(born), c_loc(loop), c_loc(accuracy), c_loc(code)]
+    if (evaluate(handle, 1_c_size_t, 1_c_size_t, 0_c_size_t, ninputs, input_keys, inputs, &
+         4_c_size_t, output_keys, outputs) /= umami_success) &
+         call fail('the evaluation failed: '//mmb_c_string(last_error(handle)))
+    evaluated = .true.
+    ans(:, 0:max(nsqso, nsqso_born)) = 0d0
+    ans(0, 0) = born
+    do k = 1, 3
+       do i = 1, nsqso
+          ans(k, i) = loop(i, k)
+          if (selected(i)) ans(k, 0) = ans(k, 0) + loop(i, k)
+       end do
+    end do
+    prec_found(0:nsqso) = accuracy
+    ret_code = code
+    last_code = code
+  end subroutine mmv_evaluate
+
+  ! FORCE_STABILITY_CHECK, SET_FORBID_HEL_DOUBLECHECK,
+  ! COLLIER_COMPUTE_UV_POLES and COLLIER_COMPUTE_IR_POLES: what MadLoop reads
+  ! at its initialisation the library reads at its first evaluation
+  subroutine mmv_option(name, on)
+    character(len=*), intent(in) :: name
+    logical, intent(in) :: on
+    integer :: value
+    value = merge(1, 0, on)
+    select case (name)
+    case ('force_stability_check')
+       ! the only mode of the C++ virtual (UMAMI and BinothLHA.f's)
+       if (.not. on) call fail('FORCE_STABILITY_CHECK(.FALSE.): the C++ virtual always checks')
+    case ('forbid_helicity_double_check')
+       call keep('umami:loop_forbid_helicity_double_check', forbid_double_check, value)
+    case ('collier_uv_poles')
+       call keep('umami:loop_collier_uv_poles', collier_uv, value)
+    case ('collier_ir_poles')
+       call keep('umami:loop_collier_ir_poles', collier_ir, value)
+    case default
+       call fail('unknown option '//name)
+    end select
+  end subroutine mmv_option
+
+  integer function mmv_nsqso()
+    mmv_nsqso = nsqso
+  end function mmv_nsqso
+
+  ! MadLoop's ANS_DIMENSION
+  integer function mmv_answer_dimension()
+    mmv_answer_dimension = max(nsqso, nsqso_born)
+  end function mmv_answer_dimension
+
+  ! GETORDPOWFROMINDEX_ML5(order, squared_order)
+  integer function mmv_power(order, squared_order)
+    integer, intent(in) :: order, squared_order
+    if (order < 1 .or. order > nsplit .or. squared_order < 1 .or. squared_order > nsqso) &
+         call fail('GETORDPOWFROMINDEX_ML5 out of range')
+    mmv_power = powers(order, squared_order)
+  end function mmv_power
+
+  ! ML_GET_RET_CODE_LIBRARY: MadLoop's MLReductionLib behind the U digit of
+  ! the last return code (SET_RET_CODE_U), 0 for an unstable point. The C++
+  ! virtual has no IREGI: a U of 3 is TIRust.
+  integer function mmv_code_library()
+    integer :: u
+    u = mod(last_code, 10)
+    select case (u)
+    case (2)
+       mmv_code_library = 8
+    case (3)
+       mmv_code_library = 9
+    case (8)
+       mmv_code_library = 6
+    case (9)
+       mmv_code_library = 1
+    case default
+       mmv_code_library = u
+    end select
+  end function mmv_code_library
+
+  ! An option set before the library reads it, or the same again
+  subroutine keep(name, option, value)
+    character(len=*), intent(in) :: name
+    integer, intent(inout) :: option
+    integer, intent(in) :: value
+    if (option == value) return
+    if (evaluated) call fail(name//' changed after the first evaluation, which reads it')
+    option = value
+    call apply(name, option)
+  end subroutine keep
+
+  subroutine apply(name, option)
+    character(len=*), intent(in) :: name
+    integer, intent(in) :: option
+    if (status /= 1 .or. option < 0) return
+    if (set_parameter(handle, name//c_null_char, dble(option), 0d0) /= umami_success) &
+         call fail('cannot set '//name)
+  end subroutine apply
+
+  ! Where MadLoop finds MadLoop5_resources (SETMADLOOPPATH, 'auto'): ./,
+  ! ./MadLoop5_resources/, ../MadLoop5_resources/, then the same beside the
+  ! executable
+  function madloop_path() result(resources)
+    character(len=:), allocatable :: resources
+    character(len=4096) :: executable
+    character(len=:), allocatable :: candidates(:)
+    integer :: i, slash
+    logical :: exists
+    call get_command_argument(0, executable)
+    slash = index(executable, '/', back=.true.)
+    allocate(character(len=4096) :: candidates(6))
+    candidates = [character(len=4096) :: './', './MadLoop5_resources/', &
+         '../MadLoop5_resources/', executable(1:slash), &
+         executable(1:slash)//'/MadLoop5_resources/', &
+         executable(1:slash)//'/../MadLoop5_resources/']
+    do i = 1, size(candidates)
+       inquire(file=trim(candidates(i))//'MadLoopParams.dat', exist=exists)
+       if (exists) then
+          resources = trim(candidates(i))
+          return
+       end if
+    end do
+    call fail('MadLoopParams.dat is not in ./, ./MadLoop5_resources/, '// &
+         '../MadLoop5_resources/ or beside the executable')
+  end function madloop_path
+
+  logical function meta_int(key, value)
+    integer(c_int), intent(in) :: key
+    integer, intent(out) :: value
+    integer(c_int), target :: buffer
+    buffer = 0
+    meta_int = get_meta(key, c_loc(buffer)) == umami_success
+    value = buffer
+  end function meta_int
+
+  function meta_string(key) result(string)
+    integer(c_int), intent(in) :: key
+    character(len=:), allocatable :: string
+    type(c_ptr), target :: pointer
+    pointer = c_null_ptr
+    string = '?'
+    if (get_meta(key, c_loc(pointer)) /= umami_success) return
+    string = mmb_c_string(pointer)
+  end function meta_string
+
+  ! The run stops: an mg7 output evaluates its virtual with its library
+  subroutine fail(reason)
+    character(len=*), intent(in) :: reason
+    write(*,'(3a)') 'MG7 NLO virtual: the MadMatrix library cannot serve the run: ', reason, &
+         '. NLO_VIRTUAL=fortran (make) links MadLoop instead.'
+    error stop 1
+  end subroutine fail
+
+end module mc_virtual_madmatrix

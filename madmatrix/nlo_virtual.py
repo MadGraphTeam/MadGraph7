@@ -352,3 +352,77 @@ def write_export_lists(dirpath, rescue):
             stream.write(''.join('_%s\n' % s for s in symbols))
         with open(pjoin(dirpath, name + '.map'), 'w') as stream:
             stream.write('{\n  global: %s;\n  local: *;\n};\n' % '; '.join(symbols))
+
+
+# The Fortran bridge of the virtual (Template/NLO/SubProcesses/virtual_madmatrix.f,
+# Template/NLO/Source/BornSupport/mc_virtual_madmatrix.f90): what a P directory with a
+# C++ virtual holds besides its manifest
+BRIDGE_SOURCE = 'virtual_madmatrix.f'
+
+
+def _fortran_string(name, value):
+    """A CHARACTER*(*) PARAMETER of fixed-form Fortran, its value on a line of its own."""
+    if "'" in value or len(value) > 60:
+        raise NloVirtualError('cannot write %s=%r in nlo_virtual.inc' % (name, value))
+    return ["      CHARACTER*(*) %s" % name,
+            "      PARAMETER (%s=" % name,
+            "     $ '%s')" % value]
+
+
+def bridge_include(manifest, born_squared_orders):
+    """nlo_virtual.inc of a P directory: its library (manifest, from
+    generate_virtual_process) and MadLoop's NSQSO_BORN and PROC_PREFIX."""
+    lines = ['c The C++ virtual of this P directory (virtual_madmatrix.f)']
+    for name, value in (('NLO_VIRTUAL_LIBRARY', manifest['library_process_id']),
+                        ('NLO_VIRTUAL_MODEL', manifest['library_model']),
+                        ('NLO_VIRTUAL_FINGERPRINT', manifest['fingerprint']),
+                        ('NLO_VIRTUAL_SPLIT_ORDERS', ','.join(manifest['split_order_names'])),
+                        ('NLO_VIRTUAL_FILTER_PREFIX', manifest['filter_prefix'])):
+        lines += _fortran_string(name, value)
+    lines += ['      INTEGER NLO_VIRTUAL_NSQSO_BORN',
+              '      PARAMETER (NLO_VIRTUAL_NSQSO_BORN=%d)' % born_squared_orders]
+    return '\n'.join(lines) + '\n'
+
+
+def bridge_fragment(manifest):
+    """nlo_virtual.mk of a P directory, which the makefile of an mg7 output
+    includes before its rules: the bridge (virtual_madmatrix.o) in place of
+    MadLoop's virtual (libMadLoop.a and its reductions). make NLO_VIRTUAL=fortran
+    links MadLoop instead, for comparisons, until the output has no Fortran
+    virtual (G7); the programs are linked again when it changes."""
+    return '\n'.join([
+        '# The C++ virtual of this P directory (%s, nlo_virtual_manifest.json)'
+        % manifest['library_process_id'],
+        '# in place of MadLoop\'s (madmatrix/nlo_virtual.py). NLO_VIRTUAL=fortran',
+        '# links MadLoop\'s virtual instead.',
+        'NLO_VIRTUAL ?= madmatrix',
+        'ifeq ($(NLO_VIRTUAL),madmatrix)',
+        'libmadloop = virtual_madmatrix.o',
+        'libcuttools =',
+        'virtual_madmatrix.o: virtual_madmatrix.f nlo_virtual.inc coupl.inc $(LIBDIR)mc_virtual_madmatrix.mod',
+        '\t$(FC) $(FFLAGS) -c -I$(LIBDIR) $< -o $@',
+        'else ifneq ($(NLO_VIRTUAL),fortran)',
+        '$(error NLO_VIRTUAL is madmatrix or fortran, not $(NLO_VIRTUAL))',
+        'endif',
+        '.PHONY: nlo_virtual_force',
+        'nlo_virtual_identity: nlo_virtual_force',
+        '\t@echo \'$(NLO_VIRTUAL)\' > $@.new; cmp -s $@.new $@ || mv $@.new $@; rm -f $@.new',
+        'check_poles check_sudakov check_sudakov_angle2 madevent_mintFO madevent_mintMC: nlo_virtual_identity',
+        '# the makefile\'s first rule stays its default goal',
+        '.DEFAULT_GOAL :=',
+        '']) + '\n'
+
+
+def include_bridge_fragments(makefile):
+    """The makefile of the P directories of an mg7 output (makefile_fks_dir)
+    includes their nlo_virtual.mk, before its rules read libmadloop and
+    after it sets LIBDIR."""
+    with open(makefile) as stream:
+        text = stream.read()
+    anchor = 'LIBDIR = $(abspath ../../lib/)/\n'
+    if text.count(anchor) != 1:
+        raise NloVirtualError('%s does not set LIBDIR once as expected' % makefile)
+    text = text.replace(anchor, anchor + '# the C++ virtual (madmatrix/nlo_virtual.py)\n'
+                        '-include nlo_virtual.mk\n')
+    with open(makefile, 'w') as stream:
+        stream.write(text)

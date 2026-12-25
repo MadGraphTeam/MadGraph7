@@ -1223,6 +1223,10 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
 
         if self.opt.get('nlo_real_offload'):
             remove_fortran_real_rules(pjoin(old_pos, self.dir_path))
+            # the P directories with a C++ virtual link it (nlo_virtual.mk)
+            from madmatrix import nlo_virtual
+            nlo_virtual.include_bridge_fragments(
+                pjoin(old_pos, self.dir_path, 'SubProcesses', 'makefile_fks_dir'))
 
         # Run "make" to generate madevent.tar.gz file
         if os.path.exists(pjoin('SubProcesses', 'subproc.mg')):

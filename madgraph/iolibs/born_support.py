@@ -3324,6 +3324,10 @@ def write_wrappers(root, r, members, model_layout=None, full_model=None, staged=
             path.unlink()
 
 
+# The loader modules of an mg7 output's BornSupport (Template/NLO/Source/BornSupport)
+MADMATRIX_SOURCES = ('mc_born_madmatrix.f90', 'mc_virtual_madmatrix.f90')
+
+
 def write_build(root, support, providers, model_commons, records, madmatrix=False):
     """The build of libmc_born_support. madmatrix: an mg7 output, whose
     providers are adapters of MadMatrix NLO Born libraries, without HELAS
@@ -3377,12 +3381,15 @@ def write_build(root, support, providers, model_commons, records, madmatrix=Fals
                 modules[match[1].lower()] = obj
     if madmatrix:
         # The adapters of the providers with a MadMatrix NLO Born library
-        # use the loader module of Template/NLO/Source/BornSupport.
-        (support/'mc_born_madmatrix.f90').write_text(
-            (template/'mc_born_madmatrix.f90').read_text())
+        # use the loader module of Template/NLO/Source/BornSupport, and
+        # the P directories with a C++ virtual (virtual_madmatrix.f) that of
+        # the virtual, which shares it.
+        for name in MADMATRIX_SOURCES:
+            (support/name).write_text((template/name).read_text())
         modules['mc_born_madmatrix'] = 'mc_born_madmatrix.o'
     else:
-        (support/'mc_born_madmatrix.f90').unlink(missing_ok=True)
+        for name in MADMATRIX_SOURCES:
+            (support/name).unlink(missing_ok=True)
     for obj in objects:
         module_uses[obj] = list(statements((support/Path(obj).with_suffix('.f')).read_text()))
     for obj, lines in module_uses.items():
@@ -3396,5 +3403,6 @@ def write_build(root, support, providers, model_commons, records, madmatrix=Fals
             rules.append('%s: %s' % (obj, ' '.join(sorted(required))))
     (support/'providers.mk').write_text('PROVIDER_OBJECTS = '+' '.join(objects)+'\n'+
         'DEPENDENCY_OBJECTS = '+' '.join(dep_objects)+'\n'+
-        ('MADMATRIX_OBJECTS = mc_born_madmatrix.o\n' if madmatrix else '')+
+        ('MADMATRIX_OBJECTS = mc_born_madmatrix.o mc_virtual_madmatrix.o\n'
+         'mc_virtual_madmatrix.o: mc_born_madmatrix.o\n' if madmatrix else '')+
         '\n'.join(rules)+'\n')

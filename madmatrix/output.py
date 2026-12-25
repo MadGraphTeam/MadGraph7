@@ -1243,6 +1243,13 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                 'loop_routines': sorted(writer.used_routines()),
                 'tree_routines': sorted(writer.used_tree_routines()),
             })
+            # the Fortran bridge (virtual_madmatrix.f) in place of MadLoop
+            with open(pjoin(process_path, 'nlo_virtual.inc'), 'w') as stream:
+                stream.write(nlo_virtual.bridge_include(manifest, writer.nsqso_born))
+            with open(pjoin(process_path, 'nlo_virtual.mk'), 'w') as stream:
+                stream.write(nlo_virtual.bridge_fragment(manifest))
+            files.ln(pjoin(self.dir_path, 'SubProcesses', nlo_virtual.BRIDGE_SOURCE),
+                     process_path)
         with open(pjoin(process_path, 'nlo_virtual_manifest.json'), 'w') as stream:
             json.dump(manifest, stream, sort_keys=True, indent=2)
             stream.write('\n')

@@ -15,7 +15,8 @@ else
   SUPPORT_LIBS = $(if $(MADMATRIX_OBJECTS),-ldl)
 endif
 TARGET = ../../lib/libmc_born_support.$(SUPPORT_EXT)
-MODULE_TARGETS = ../../lib/mc_born_types.mod ../../lib/mc_born_support.mod
+MODULE_TARGETS = ../../lib/mc_born_types.mod ../../lib/mc_born_support.mod \
+  $(if $(filter mc_virtual_madmatrix.o,$(MADMATRIX_OBJECTS)),../../lib/mc_virtual_madmatrix.mod)
 OBJECTS = mc_born_types.o $(DEPENDENCY_OBJECTS) $(MADMATRIX_OBJECTS) $(PROVIDER_OBJECTS) mc_born_support.o
 
 .PHONY: all clean
@@ -67,4 +68,4 @@ mc_born_madmatrix_build.inc: mc_born_madmatrix_force
 mc_born_madmatrix.o: mc_born_types.o mc_born_madmatrix_build.inc mc_born_madmatrix_table.inc
 
 clean:
-	rm -f *.o *.mod p*/*.o c*/*.o deps/*.o mc_born_madmatrix_build.inc $(TARGET) ../../lib/mc_born_types.mod ../../lib/mc_born_support.mod
+	rm -f *.o *.mod p*/*.o c*/*.o deps/*.o mc_born_madmatrix_build.inc $(TARGET) ../../lib/mc_born_types.mod ../../lib/mc_born_support.mod ../../lib/mc_virtual_madmatrix.mod
