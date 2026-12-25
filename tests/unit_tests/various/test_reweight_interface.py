@@ -15,6 +15,7 @@
 """Unit tests for the reweight interface helpers."""
 from __future__ import absolute_import
 
+import copy
 import itertools
 import os
 import shutil
@@ -23,6 +24,7 @@ import unittest
 
 import madgraph.interface.reweight_interface as rwgt_interface
 import madgraph.various.banner as banner
+import madgraph.various.lhe_parser as lhe_parser
 
 
 class FakeEvent(object):
@@ -367,6 +369,60 @@ class TestFindMatrixElement(unittest.TestCase):
                                          self.obj.id_to_path,
                                          self.obj.cross_resolve),
             self.folded)
+
+    def test_folded_crossing_order(self):
+        """the flavor index of c~ s~ > z s~ c~ fixes the flavor of each leg,
+        so each particle has to get the momentum and the helicity of its own
+        leg whatever the order of the event is. They used to be taken in the
+        order of the merged codes: c~ s~ > z c~ s~ had the ones of the final
+        c~ and s~ exchanged (weights wrong, or 0: 'Invalid matrix element')"""
+        merged = [[-81, -81], [23, -81, -81]]
+        self.obj.cross_resolve = {((-81, -81), (-81, -81, 23)): [
+            (merged, 'rw_me/SubProcesses', {}, 1, 59, [-4, -3, 23, -3, -4])]}
+        self.obj.keep_ordering = False
+        # 'change boost' reads the momenta again
+        self.obj.boost_event = lhe_parser.FourMomentum(5., 0., 0., 3.)
+        legs = {(-1, -4): (7., 0., 0., 7.), (-1, -3): (5., 0., 0., -5.),
+                (1, 23): (6., 1., 2., 3.), (1, -3): (4., 0., 4., 0.),
+                (1, -4): (2., -1., -6., -1.)}
+        helicity = {(-1, -4): 1, (-1, -3): -1, (1, 23): 0, (1, -3): 1,
+                    (1, -4): -1}
+        for initial in itertools.permutations([-4, -3]):
+            for final in itertools.permutations([23, -3, -4]):
+                event = lhe_parser.Event()
+                for key in [(-1, pdg) for pdg in initial] + \
+                           [(1, pdg) for pdg in final]:
+                    part = lhe_parser.Particle(event=event)
+                    part.status, part.pid = key
+                    part.E, part.px, part.py, part.pz = legs[key]
+                    part.helicity = helicity[key]
+                    part.mother1 = part.mother2 = 0
+                    event.append(part)
+                tag, _ = event.get_tag_and_order(self.obj.revert_merged)
+                phys, _ = event.get_tag_and_order(None)
+                order = self.obj.find_matrix_element(
+                    tag, phys, {}, self.obj.cross_resolve)[0]
+                wanted = [(-1, -4), (-1, -3), (1, 23), (1, -3), (1, -4)]
+                merged_map = self.obj.get_merged_map(order)
+                all_p = event.get_all_momenta(order, merged_map=merged_map,
+                                              decay_chain=True)
+                self.assertEqual(all_p, [[legs[key] for key in wanted]])
+                boosted = copy.deepcopy(event)
+                boosted.boost(self.obj.boost_event)
+                boosted = dict(((part.status, part.pid),
+                                (part.E, part.px, part.py, part.pz))
+                               for part in boosted)
+                self.assertEqual(
+                    self.obj.method_boost_event(event, all_p, order, 1),
+                    [[boosted[key] for key in wanted]])
+                self.assertEqual(
+                    event.get_helicity(order, merged_map=merged_map,
+                                       decay_chain=True),
+                    [helicity[key] for key in wanted])
+
+        # an order with merged codes still needs the map
+        self.assertEqual(self.obj.get_merged_map(merged),
+                         self.obj.revert_merged)
 
     def test_direct_entry_and_legacy_fallback(self):
         self.assertEqual(

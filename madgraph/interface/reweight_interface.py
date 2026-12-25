@@ -2215,14 +2215,14 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
             if not found:
                 return self.missing_matrix_element(tag_orig)
         orig_order, Pdir, hel_dict, procindex, flav_idx = found
-
+        merged_map = self.get_merged_map(orig_order)
 
         base = os.path.basename(os.path.dirname(Pdir))
         module = self.get_library(Pdir, hypp_id)
         if self.keep_ordering:
-            all_p = [event.get_momenta(orig_order, merged_map=self.revert_merged)]
+            all_p = [event.get_momenta(orig_order, merged_map=merged_map)]
         else:
-            all_p = event.get_all_momenta(orig_order, merged_map=self.revert_merged,
+            all_p = event.get_all_momenta(orig_order, merged_map=merged_map,
                                           decay_chain=True)
             if len(all_p) >1:
                 if self.helicity_reweighting:
@@ -2230,7 +2230,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                 self.helicity_reweighting = False
 
         # add helicity information
-        hel_order = event.get_helicity(orig_order, merged_map=self.revert_merged,
+        hel_order = event.get_helicity(orig_order, merged_map=merged_map,
                                        decay_chain=not self.keep_ordering)
         if self.helicity_reweighting and 9 not in hel_order:
             nhel = hel_dict[tuple(hel_order)]
@@ -2669,10 +2669,11 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
             if self.boost_event is not True:
                 new_event = copy.deepcopy(event)
                 new_event.boost(self.boost_event)
+                merged_map = self.get_merged_map(orig_order)
                 if self.keep_ordering:
-                    new_all_p = [new_event.get_momenta(orig_order, merged_map=self.revert_merged)]
+                    new_all_p = [new_event.get_momenta(orig_order, merged_map=merged_map)]
                 else:     
-                    new_all_p = new_event.get_all_momenta(orig_order, merged_map=self.revert_merged,
+                    new_all_p = new_event.get_all_momenta(orig_order, merged_map=merged_map,
                                                           decay_chain=True)
 
                 return new_all_p
@@ -4020,7 +4021,12 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         share the merged flavor pattern, so the physical PDGs pick which flavor
         of the merged matrix element the event actually is -- the matrix element
         is not flavor blind. A candidate leg that the flavor index does not
-        resolve keeps its merged label and matches any member of the group."""
+        resolve keeps its merged label and matches any member of the group.
+
+        flav_idx says which flavor sits on which leg, and SMATRIXHEL_IDX does
+        not move the legs: the order returned is the one of the physical PDGs,
+        for the u~ and the b~ of u~ b~ > z b~ u~ to get their own momenta and
+        helicities."""
         candidates = cross_data.get(tag) if cross_data else None
         if not candidates:
             return None
@@ -4028,7 +4034,19 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         ninitial = 1 if self.is_decay else 2
         for (order, Pdir, hel, procindex, flav_idx, pdgs) in candidates:
             if self.pdgs_match_event(pdgs, ninitial, phys_tag, merged):
+                if not any(abs(pdg) in merged for pdg in pdgs):
+                    order = [list(pdgs[:ninitial]), list(pdgs[ninitial:])]
                 return order, Pdir, hel, procindex, flav_idx
+        return None
+
+    def get_merged_map(self, order):
+        """The {pdg: merged code} map to place the particles of an event on
+        the legs `order` of a matrix element: None if these legs are physical
+        PDGs (see resolve_folded_crossing)."""
+
+        merged = self.revert_merged_groups()
+        if any(abs(pdg) in merged for side in order for pdg in side):
+            return self.revert_merged
         return None
 
     def revert_merged_groups(self):

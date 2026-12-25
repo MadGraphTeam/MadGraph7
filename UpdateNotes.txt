@@ -50,6 +50,10 @@ ANNOUNCEMENT:
    OM: LO flavour grouping: of two decays of one particle written separately with the same
        grouped particles (w+ > e+ ve a, w+ > mu+ vm a), the second was dropped silently.
        Decays that have only some flavours in common are refused.
+   OM: reweighting with LO flavour grouping: an event evaluated by crossing symmetry with two
+       different quarks of a group on one side (u~ b~ > z b~ u~ in p p > z j j) had the momenta
+       of the two exchanged. Its weight was wrong, or the run stopped with 'Invalid matrix
+       element'.
    OM: check flavor: a model restriction (sm-no_b_mass) was lost for the ungrouped
        reference, so the comparison failed for the b quark. check language says why when a
        process gives nothing to check.
