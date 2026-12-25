@@ -8,6 +8,7 @@ c and shower invariants stay local.
       private
       public :: set_QCD_flows,compute_MCsubtraction_kl,compute_delta,
      $     bogus_probne_fun
+      public :: mbar_born_momenta
       public :: prepare_mc_kinematics,fill_father_and_ileg,get_qMC,
      $     mc_shower_scale_mass,fksfather,gfactsf,gfactcl,gfactazi
 
@@ -1996,6 +1997,28 @@ c     For Pythia: IF is identical to II.
 
 
 
+      subroutine mbar_born_momenta(p_born,me_boosted,p_used)
+c The momenta get_mbar takes the Born of initial-state emission at:
+c p_born, or with me_boosted unset and FKS parent leg 2, p_born turned
+c around the y axis: that rotates the second incoming leg into the
+c matrix-element convention.
+c Exclude 2->1 Born processes, whose nonzero helicity configurations
+c can flip even though their matrix elements have no momentum dependence.
+      implicit none
+      include 'nexternal.inc'
+      double precision,intent(in) :: p_born(0:3,nexternal-1)
+      logical,intent(in) :: me_boosted
+      double precision,intent(out) :: p_used(0:3,nexternal-1)
+      integer i_fks,j_fks
+      common/fks_indices/i_fks,j_fks
+      p_used=p_born
+      if (j_fks.eq.2.and.nexternal-1.ne.3.and..not.me_boosted) then
+         p_used(1,:)=-p_born(1,:)
+         p_used(3,:)=-p_born(3,:)
+      endif
+      end
+
+
       subroutine get_mbar(p,xi_i_fks,y_ij_fks,p_born,ileg,iflow,iord,
      $     born_weights,born_spin_weights)
 c Return the scalar and azimuthal split amplitudes for one selected
@@ -2013,7 +2036,7 @@ c Born flow and correction order, using Odagiri's prescription.
       double precision, external :: mc_born_flow_weight
       double complex czero,ximag
       parameter (czero=(0d0,0d0),ximag=(0d0,1d0))
-      double precision p_born_rot(0:3,nexternal-1),wgt_born
+      double precision p_used(0:3,nexternal-1),wgt_born
       double precision born,amp_split_born(amp_split_size)
       double complex borntilde,amp_split_borntilde(amp_split_size)
       double complex azifact
@@ -2049,22 +2072,10 @@ c Born flow and correction order, using Odagiri's prescription.
       endif
 
       call me_frame_born_boost(p_born,pboost,me_boosted)
-c Rotate the second incoming leg into the matrix-element convention.
-c Exclude 2->1 Born processes, whose nonzero helicity configurations
-c can flip even though their matrix elements have no momentum dependence.
-      if ((ileg.eq.1.or.ileg.eq.2).and.
-     $    (j_fks.eq.2.and.nexternal-1.ne.3).and.
-     $    .not.me_boosted) then
-         do i=1,nexternal-1
-            p_born_rot(0,i)=p_born(0,i)
-            p_born_rot(1,i)=-p_born(1,i)
-            p_born_rot(2,i)=p_born(2,i)
-            p_born_rot(3,i)=-p_born(3,i)
-         enddo
-         call sborn_frame(p_born_rot,wgt_born)
-      else
-         call sborn_frame(p_born,wgt_born)
-      endif
+      p_used=p_born
+      if (ileg.eq.1.or.ileg.eq.2)
+     $     call mbar_born_momenta(p_born,me_boosted,p_used)
+      call sborn_frame(p_used,wgt_born)
 
       born=dble(ans_cnt(1,iord))
       borntilde=ans_cnt(2,iord)

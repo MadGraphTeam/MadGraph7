@@ -14,7 +14,8 @@ c**************************************************************************
      $     report_context_memory
       use mc_event_queues, only: event_queue_base_bytes
       use mc_shower_state, only: shower_heap_bound
-      use mc_born_support, only: born_model_dimensions
+      use mc_born_support, only: born_model_dimensions,
+     $     born_prefetch_report
       use mc_born_types, only: born_set_cache_lanes
       use mc_native_context, only: real_cache_size
       use mc_native_generation, only: write_requested_event,
@@ -424,6 +425,7 @@ c Randomly pick the contribution that will be written in the event file
       tTot=job_finished-job_started
       call timing_report(tTot)
       call report_native_draws()
+      call born_prefetch_report()
       call report_context_memory()
 
       open (unit=12, file='res.dat',status='unknown')
@@ -756,7 +758,7 @@ c     Older native event jobs continue directly with the integer pair.
      $     mc_fold_complete
       use mc_point_state, only: real_waiting,complete_native_real
       use mc_native_context, only: mc_prepare_provider_request,
-     $     mc_consume_provider_result
+     $     mc_consume_provider_result,native_epoch
       use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
       use fks_phase_space_data, only: p_born,p1_cnt
       use fks_phase_space, only: fks_phase_space_point,
@@ -776,24 +778,26 @@ c     Older native event jobs continue directly with the integer pair.
       include 'orders.inc'
       include 'fks_info.inc'
       include 'mc_histories.inc'
-      logical firsttime,passcuts,passcuts_native_born,
+      logical passcuts,passcuts_native_born,
      $     passcuts_nbody,passcuts_n1body
       type(native_mc_point),intent(inout) :: point
       logical weights_valid,born_cuts_for_flow,
-     $     calibrating_spread,folded
-      save folded
+     $     calibrating_spread,prepared
       double precision raw_total,raw_split(amp_split_size)
-      integer i,ifl,proc_map(0:fks_configs,0:fks_configs),nFKS_picked_nbody,nFKS_in,nFKS_out,izero,mohdr,iFKS,sum,
+      integer i,ifl,nFKS_picked_nbody,izero,mohdr,iFKS,
      $     first_native_H,
      $     born_group_count,igroup
       double precision xx(ndimmax),vegas_wgt,f(nintegrals),jac,p(0:3,nexternal),rwgt,x_local(99),probne,
      $     n1body_wgt,p_lab(0:3,nexternal),p_cms(0:3,nexternal),jacPS
-      save proc_map,sum
+      integer proc_map(0:fks_configs,0:fks_configs),sum
+      logical folded
+      common/c_native_proc_map/proc_map,sum,folded
+      integer native_nbody_sector
+      external native_nbody_sector
       integer             ini_fin_fks
       common/fks_channels/ini_fin_fks
       external passcuts,passcuts_native_born
       parameter (izero=0,mohdr=-100)
-      data firsttime/.true./
 c fold is unused; it keeps the /cfl/ layout shared with other files.
       integer     fold,ifold_counter
       common /cfl/fold,ifold_counter
@@ -842,8 +846,11 @@ c fold is unused; it keeps the /cfl/ layout shared with other files.
 c
       if(point%status.ne.mc_wait_real)then
 c Each fold owns its Born sample; compatible sectors can reuse it.
+c The prepare stage of a cohort has sampled that of the first fold.
+      prepared=point%prepared.and.ifl.eq.0
+      point%prepared=.false.
       if(ifl.ne.2)then
-         point%outer%born%valid=.false.
+         if(.not.prepared)point%outer%born%valid=.false.
          point%has_chart=.false.
       endif
       have_sum_born=.false.
@@ -852,24 +859,7 @@ c Each fold owns its Born sample; compatible sectors can reuse it.
       if (new_point .and. ifl.ne.2) then
          pass_cuts_check=.false.
       endif
-c Find the nFKSprocess for which we compute the Born-like contributions
-      if (firsttime) then
-         firsttime=.false.
-         folded=any(ifold(1:ndim).gt.1)
-c Determines the proc_map that sets which FKS configuration can be
-c summed explicitly and which by MC-ing.
-         call setup_proc_map(sum,proc_map,ini_fin_fks)
-c For the S-events, we can combine processes when they give identical
-c processes at the Born. Make sure we check that we get indeed identical
-c IRPOC's
-         call find_iproc_map()
-c For FxFx matching with pythia8, set the correct attributes
-c for the <event> tag in the LHEF file. "npNLO" are the number of Born
-c partons in this multiplicity when running the code at NLO accuracy
-c ("npLO" is -1 in that case). When running LO only, invert "npLO" and
-c "npNLO".
-         call setup_event_attributes
-      endif
+      call setup_native_integrand()
 
       if (.not.allocated(point%sample%partner))allocate(point%sample%partner(fks_configs))
       if(ifl.ne.0)then
@@ -942,21 +932,17 @@ c "npNLO".
      $        x_local(ndim-1)**2)
          born_spread_bin_fold(ifold_counter)=born_spread_current_bin
          born_spread_sector_fold(ifold_counter)=1
-         if (ifl.eq.0)
+         if (ifl.eq.0.and..not.prepared)
      &        call get_MC_integer(1,proc_map(0,0),point%sample%group,point%sample%group_probability)
 
 c The nbody contributions
          if (abrv.eq.'real') goto 11
          nbody=.true.
-c Pick the first one because that's the one with the soft singularity
-         nFKS_picked_nbody=proc_map(point%sample%group,1)
-         if (sum.eq.0) then
-c For sum=0, determine nFKSprocess so that the soft limit gives a non-zero Born
-            nFKS_in=nFKS_picked_nbody
-            call get_born_nFKSprocess(nFKS_in,nFKS_out)
-            nFKS_picked_nbody=nFKS_out
-         endif
+         nFKS_picked_nbody=native_nbody_sector(point%sample%group)
          call update_fks_dir(nFKS_picked_nbody)
+c The prepare stage sampled the Born point in this same sector. Selecting
+c it again renews the epoch of the Born flavours in a grouped output.
+         if (prepared) point%outer%born%epoch=native_epoch
 c Native QED sectors can change the Born photon/fermion identity.
 c Refresh model charges and IDs before constructing recoil scales.
          if (qed_matching) call init_process_module_nbody_wrapper()
@@ -1371,6 +1357,178 @@ c and virtual-only runs never reach the real-emission sector loop.
          stop 1
       endif
       end subroutine check_event_projection
+      end
+
+
+      subroutine setup_native_integrand()
+c The FKS groups and event attributes of the job, set up at its first
+c point: by the prepare stage of a cohort, or by a point outside one.
+      use mint_module, only: ndim,ifold
+      implicit none
+      include 'nexternal.inc'
+      include 'nFKSconfigs.inc'
+      integer proc_map(0:fks_configs,0:fks_configs),sum
+      logical folded
+      common/c_native_proc_map/proc_map,sum,folded
+      integer             ini_fin_fks
+      common/fks_channels/ini_fin_fks
+      logical firsttime
+      save firsttime
+      data firsttime/.true./
+      if(.not.firsttime)return
+      firsttime=.false.
+      folded=any(ifold(1:ndim).gt.1)
+c Determines the proc_map that sets which FKS configuration can be
+c summed explicitly and which by MC-ing.
+      call setup_proc_map(sum,proc_map,ini_fin_fks)
+c For the S-events, we can combine processes when they give identical
+c processes at the Born. Make sure we check that we get indeed identical
+c IRPOC's
+      call find_iproc_map()
+c For FxFx matching with pythia8, set the correct attributes
+c for the <event> tag in the LHEF file. "npNLO" are the number of Born
+c partons in this multiplicity when running the code at NLO accuracy
+c ("npLO" is -1 in that case). When running LO only, invert "npLO" and
+c "npNLO".
+      call setup_event_attributes
+      end
+
+
+      integer function native_nbody_sector(group)
+c The FKS configuration of the n-body contributions of a group.
+      implicit none
+      include 'nexternal.inc'
+      include 'nFKSconfigs.inc'
+      integer group,nFKS_in,nFKS_out
+      integer proc_map(0:fks_configs,0:fks_configs),sum
+      logical folded
+      common/c_native_proc_map/proc_map,sum,folded
+c Pick the first one because that's the one with the soft singularity
+      native_nbody_sector=proc_map(group,1)
+      if (sum.eq.0) then
+c For sum=0, determine nFKSprocess so that the soft limit gives a non-zero Born
+         nFKS_in=native_nbody_sector
+         call get_born_nFKSprocess(nFKS_in,nFKS_out)
+         native_nbody_sector=nFKS_out
+      endif
+      end
+
+
+c The prepare stage of a cohort (prepare_native_borns of
+c mc_native_cohort.f90). Before any draw of the cohort starts, it chooses
+c the FKS group of every draw, samples its Born momenta and records the
+c two Borns that nearly every request of the draw is a part of, so that
+c one library call evaluates those of all draws. They depend on the Born
+c coordinates of the draw only, not on any Born value. The draws then run
+c as they would alone: they find these Borns in the cache of
+c mc_born_madmatrix, and one that the stage missed is evaluated alone.
+c See dev/notes/nlo_mcatnlo_born_batches.md.
+
+      subroutine choose_native_group(sample,sector)
+c The FKS group of the active draw and the sector of its n-body Born.
+      use mc_point_state, only: native_fold_sample
+      implicit none
+      include 'nexternal.inc'
+      include 'nFKSconfigs.inc'
+      type(native_fold_sample),intent(inout) :: sample
+      integer,intent(out) :: sector
+      integer proc_map(0:fks_configs,0:fks_configs),sum
+      logical folded
+      common/c_native_proc_map/proc_map,sum,folded
+      integer native_nbody_sector
+      external native_nbody_sector
+      call setup_native_integrand()
+      call get_MC_integer(1,proc_map(0,0),sample%group,
+     $     sample%group_probability)
+      sector=native_nbody_sector(sample%group)
+      end
+
+
+      subroutine enter_native_born_sector(sector)
+c The sector and integration channel of the draws whose Born points
+c sample_native_born samples next.
+      use fks_phase_space, only: initialize_fks_phase_space
+      use mint_module, only: iconfig
+      implicit none
+      integer,intent(in) :: sector
+      call update_fks_dir(sector)
+      call initialize_fks_phase_space(iconfig)
+      end
+
+
+      subroutine sample_native_born(xx,born)
+c Sample the Born point of a draw, which generate_born_contribution
+c reuses, and record its Born and EW Sudakov amplitudes. No point of the
+c lepton maps without event projection is reusable (born%valid).
+      use fks_phase_space, only: fks_born_point,sample_fks_born_point
+      use mint_module, only: ndimmax
+      implicit none
+      include 'nexternal.inc'
+      include 'has_ewsudakov.inc'
+      double precision,intent(in) :: xx(ndimmax)
+      type(fks_born_point),intent(inout) :: born
+      double precision x(99),wgt
+      logical pass
+      integer         nndim
+      common/tosigint/nndim
+      character*4      abrv
+      common /to_abrv/ abrv
+      integer sud_mod
+      common /to_sud_mod/ sud_mod
+      x=0d0
+      x(1:nndim)=xx(1:nndim)
+      call sample_fks_born_point(nndim,x,born,pass)
+      if(.not.pass.or..not.born%event_projection)then
+         born%valid=.false.
+         return
+      endif
+      call sborn_frame(born%p,wgt)
+c One evaluation gives both values of sud_mod (compute_ewsudakov)
+      if (has_ewsudakov.and.abrv.ne.'born'.and.abrv.ne.'bovi'.and.
+     $     abrv(1:2).ne.'vi') then
+         sud_mod=0
+         call sudakov_wrapper(born%p)
+      endif
+      end
+
+
+      integer function native_mbar_sector(group)
+c The first sector of a group whose MC counterterms take the Born at
+c other momenta than the n-body one (mbar_born_momenta), 0 if none.
+      implicit none
+      include 'nexternal.inc'
+      include 'nFKSconfigs.inc'
+      include 'fks_info.inc'
+      integer group,i
+      integer proc_map(0:fks_configs,0:fks_configs),sum
+      logical folded
+      common/c_native_proc_map/proc_map,sum,folded
+      character*4      abrv
+      common /to_abrv/ abrv
+      native_mbar_sector=0
+      if (abrv.eq.'born'.or.abrv(1:2).eq.'vi') return
+      do i=1,proc_map(group,0)
+         if (fks_j_d(proc_map(group,i)).ne.2) cycle
+         native_mbar_sector=proc_map(group,i)
+         return
+      enddo
+      end
+
+
+      subroutine record_native_mbar(born)
+c Record the Born of the MC counterterms (get_mbar) of a draw whose Born
+c point sample_native_born sampled, in the sector of native_mbar_sector.
+      use fks_phase_space, only: fks_born_point
+      use mc_counterterms, only: mbar_born_momenta
+      implicit none
+      include 'nexternal.inc'
+      type(fks_born_point),intent(in) :: born
+      double precision p_used(0:3,nexternal-1),wgt,pboost(0:3,2)
+      logical boosted
+      if(.not.born%valid)return
+      call me_frame_born_boost(born%p,pboost,boosted)
+      call mbar_born_momenta(born%p,boosted,p_used)
+      call sborn_frame(p_used,wgt)
       end
 
       subroutine advance_native_histories(h,flow,emission,first_native,p,p_lab,p_cms,
