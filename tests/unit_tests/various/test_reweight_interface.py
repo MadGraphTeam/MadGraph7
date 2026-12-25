@@ -370,6 +370,27 @@ class TestFindMatrixElement(unittest.TestCase):
                                          self.obj.cross_resolve),
             self.folded)
 
+    def test_folded_crossing_with_decay(self):
+        """z > c c~ with d d~ and z > d d~ with c c~ are two flavors of one
+        matrix element, with the same physical PDGs"""
+        order = lhe_parser.LegOrder([[-81, 81], [81, -81, 81, -81]],
+                                    {'m0_': [(23, (2, 3))]})
+        candidates = [(order, 'rw_me/SubProcesses', {}, 1, index,
+                       [-2, 2, z, -z, q, -q])
+                      for index, (z, q) in enumerate(((1, 4), (4, 1)))]
+        tag = ((-81, 81), (-81, -81, 81, 81))
+        for z, q in ((1, 4), (4, 1)):
+            event = lhe_parser.Event('\n'.join(
+                ['<event>', ' 7 1 1. 100. 7.5e-3 0.12'] +
+                [' %d %d %d %d 0 0 0. 0. 0. 1. 0. 0. 1' % line for line in
+                 ((-2, -1, 0, 0), (2, -1, 0, 0), (q, 1, 1, 2), (-q, 1, 1, 2),
+                  (23, 2, 1, 2), (z, 1, 5, 5), (-z, 1, 5, 5))] + ['</event>']))
+            found = self.obj.find_matrix_element(
+                tag, event.get_tag_and_order(None)[0], {}, {tag: candidates},
+                event=event)
+            self.assertEqual(found[0], ([-2, 2], [z, -z, q, -q]))
+            self.assertEqual(found[4], 0 if z == 1 else 1)
+
     def test_folded_crossing_order(self):
         """the flavor index of c~ s~ > z s~ c~ fixes the flavor of each leg,
         so each particle has to get the momentum and the helicity of its own

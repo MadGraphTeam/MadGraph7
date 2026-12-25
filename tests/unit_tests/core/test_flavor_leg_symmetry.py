@@ -31,6 +31,7 @@ import unittest.mock as mock
 
 import madgraph.core.diagram_generation as diagram_generation
 import madgraph.core.helas_objects as helas_objects
+import madgraph.interface.reweight_interface as reweight_interface
 import madgraph.iolibs.export_v4 as export_v4
 from madgraph import InvalidCmd, MG5DIR
 
@@ -260,17 +261,18 @@ class TestFlavorLegSymmetry(FlavorLegSymmetryCase):
 class TestFlavorOutputs(FlavorLegSymmetryCase):
     """The directories written for the matrix elements"""
 
-    def output(self, lines, output_format, grouping=True):
+    def output(self, lines, output_format, grouping=True, options=''):
         """names of the subprocess directories"""
         tmpdir = tempfile.mkdtemp(prefix='test_mg7')
         self.addCleanup(shutil.rmtree, tmpdir)
         self.addCleanup(os.chdir, os.getcwd())
         self.generate(lines, grouping)
         self.get_cmd(grouping).exec_cmd(
-            'output %s %s -f -nojpeg' % (output_format, pjoin(tmpdir, 'PROC')),
+            'output %s %s -f -nojpeg %s' % (output_format,
+                                            pjoin(tmpdir, 'PROC'), options),
             precmd=False, printcmd=False, errorhandling=False)
-        return sorted(name for name in
-                      os.listdir(pjoin(tmpdir, 'PROC', 'SubProcesses'))
+        self.subproc = pjoin(tmpdir, 'PROC', 'SubProcesses')
+        return sorted(name for name in os.listdir(self.subproc)
                       if re.match(r'P\d+_', name))
 
     def test_group_without_flavor(self):
@@ -283,6 +285,9 @@ class TestFlavorOutputs(FlavorLegSymmetryCase):
     def test_one_directory_per_matrix_element(self):
         """QCD and electroweak u u~ > z d d~ are two matrix elements: with the
         same number the second one replaced the first one"""
+        # not the session of the other tests: the gauge chosen for each process
+        # depends on the outputs before, and one gauge makes one directory
+        self.cmds = {}
         cwd = os.getcwd()
         lines = ['generate u u~ > z d d~ QCD=2 QED=1 @1',
                  'add process u u~ > z d d~ QCD=0 QED=3 @%i']
@@ -295,6 +300,16 @@ class TestFlavorOutputs(FlavorLegSymmetryCase):
         self.assertEqual(len(self.output([lines[0], lines[1] % 2],
                                          'standalone_fortran')), 2)
 
+    def test_decay_legs(self):
+        """decay_legs.dat, for the reweighting"""
+        read = reweight_interface.ReweightInterface.read_decay_legs
+        self.output(['generate g g > t g t~, (t > b w+, w+ > q qx), t~ > b~ w-'],
+                    'standalone_fortran', options='--prefix=int')
+        (decays,), = [slot.values() for slot in read(self.subproc).values()]
+        self.assertEqual(decays, [(6, (2, 3, 4)), (24, (3, 4)), (-6, (6, 7))])
+        self.output(['generate g g > t t~'], 'standalone_fortran',
+                    options='--prefix=int')
+        self.assertEqual(read(self.subproc), {})
 
     def test_long_names(self):
         """Names that are too long are cut, with the number of the matrix

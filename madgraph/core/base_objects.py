@@ -5423,6 +5423,27 @@ class Process(PhysicsObject):
             tree.append((leg, products))
         return tree
 
+    def get_decay_legs(self):
+        """[(id of the decaying particle, (position, ...))] for each decay, the
+        ones inside another decay included: the positions of its products in
+        get_legs_with_decays, starting at 0."""
+
+        decays = []
+
+        def walk(tree, position):
+            for leg, products in tree:
+                if products is None:
+                    position += 1
+                    continue
+                index = len(decays)
+                decays.append(None)
+                first, position = position, walk(products, position)
+                decays[index] = (leg.get('id'), tuple(range(first, position)))
+            return position
+
+        walk(self.get_final_state_tree(), self.get_ninitial())
+        return decays
+
     def get_leg_symmetry(self):
         """See LegSymmetry"""
 

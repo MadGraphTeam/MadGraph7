@@ -1,6 +1,7 @@
 from __future__ import division
 from __future__ import absolute_import
 import collections
+import itertools
 import codecs
 import random
 import re
@@ -2692,6 +2693,40 @@ def _collapse_newlines(text):
     return _newline_runs.sub('\n', text) if '\n\n' in text else text
 
 
+class LegOrder(tuple):
+    """The (initial, final) leg codes of a matrix element, as asked to
+    Event.get_mapping, with what the codes do not say when several legs have
+    the same one:
+    decays: {prefix: [(pdg of the decaying particle, positions of its products
+        in initial + final)]}, one entry for each matrix element with these
+        codes;
+    flavors: with flavor grouping, the pdgs on the grouped legs for each flavor
+        of these matrix elements, 0 for the other legs (None: not known)."""
+
+    def __new__(cls, order, decays=None, flavors=None):
+        obj = super().__new__(cls, (list(order[0]), list(order[1])))
+        obj.decays = decays or {}
+        obj.flavors = flavors
+        return obj
+
+    @classmethod
+    def conjugate(cls, order, conj, event):
+        """The charge conjugate of `order` for the external particles (conj)
+        and for the resonances of `event`"""
+
+        found = set(part.pid for part in event)
+        decays = dict(
+            (prefix, [(pdg if pdg in found and -pdg not in found else -pdg,
+                       slots) for pdg, slots in all_decays])
+            for prefix, all_decays in (getattr(order, 'decays', None)
+                                       or {}).items())
+        flavors = getattr(order, 'flavors', None)
+        if flavors:
+            flavors = set(tuple(-pdg for pdg in row) for row in flavors)
+        return cls([[conj(pdg) for pdg in side] for side in order], decays,
+                   flavors)
+
+
 class Event(list):
     """Class storing a single event information (list of particles + global information)"""
 
@@ -4879,8 +4914,10 @@ class Event(list):
 
             With decay_chain, identical final-state particles coming from
             different resonances are dealt their slots so that the decay
-            products of every resonance of the event sit on consecutive slots
-            (see _follow_decay_chains) instead of in the event's line order.
+            products of every resonance of the event sit on the slots of a
+            decay of get_order (see LegOrder and _follow_decays), or on
+            consecutive slots if it has no decays (see _follow_decay_chains),
+            instead of in the event's line order.
         """
 
         if not merged_map:
@@ -4932,8 +4969,7 @@ class Event(list):
                     # fits it).
                     pids = set(map(p.pid) for p in self if abs(p.status) == 1)
                     conj = lambda i: i if (i in pids and -i not in pids) else -i
-                    order = [[conj(i) for i in get_order[0]],
-                             [conj(i) for i in get_order[1]]]
+                    order = LegOrder.conjugate(get_order, conj, self)
                     try:
                         return self.get_mapping(order, False, allow_crossing,
                                                 merged_map, decay_chain)
@@ -4953,16 +4989,161 @@ class Event(list):
             out1[curr_pos] = position   
             out2[position] = curr_pos
         if decay_chain:
-            out1 = self._follow_decay_chains(out1, map)
+            out1 = self._follow_decays(out1, map, get_order)
             out2 = dict((v, k) for k, v in out1.items())
         return out1, out2
 
            
 
-    def _follow_decay_chains(self, event_pos2order, map_pdg, max_trials=5040):
-        """Re-deal the slots of identical final-state particles (same leg code
-        map_pdg(pdg): the c of a decay and the u of the production, with
-        flavor grouping) that come from
+    def _follow_decays(self, event_pos2order, map_pdg, order):
+        """Re-deal the slots of the final-state particles with the same leg
+        code (map_pdg(pdg): with flavor grouping, the c of a decay and the u of
+        the production) so that the products of each resonance (status 2 line)
+        are on the slots of a decay of the same particle in `order`.
+
+        For an event without the resonances of the matrix element, the first
+        assignment that gives flavors that it has. The mapping is not changed
+        when nothing is known on the decays of `order`: there are none, and
+        the legs with the same code are exchangeable."""
+
+        for decays in (getattr(order, 'decays', None) or {}).values():
+            mapping = self._fill_decays(event_pos2order, map_pdg, decays)
+            if mapping:
+                return mapping
+        if getattr(order, 'flavors', None):
+            return self._find_flavors(event_pos2order, map_pdg, order.flavors)
+        return self._follow_decay_chains(event_pos2order)
+
+    def has_decays(self, order, merged_map=None):
+        """Whether the event has the resonances of the matrix element `order`
+        (a LegOrder), with products that fit its legs"""
+
+        if merged_map:
+            map_pdg = lambda pdg: merged_pdg(pdg, merged_map)
+        else:
+            map_pdg = lambda pdg: pdg
+        try:
+            mapping, _ = self.get_mapping(order, allow_reversed=False,
+                                          merged_map=merged_map)
+        except ValueError:
+            return False
+        return any(self._fill_decays(mapping, map_pdg, decays)
+                   for decays in order.decays.values())
+
+    def _get_movable(self, event_pos2order):
+        """(external particles, positions among them of the final-state ones
+        that are on a final-state slot: the others are crossed)"""
+
+        externals = [part for part in self if abs(part.status) == 1]
+        ninitial = sum(1 for part in externals if part.status == -1)
+        return externals, [pos for pos, part in enumerate(externals)
+                           if part.status == 1 and
+                           event_pos2order[pos] >= ninitial]
+
+    def _get_resonances(self, externals):
+        """[(pdg, positions in externals of the final-state descendants)] of
+        the resonances (status 2 lines)"""
+
+        def ancestors(part):
+            seen, todo = [], [part]
+            while todo:
+                last = todo.pop()
+                for mother in (last.mother1, last.mother2):
+                    if hasattr(mother, 'status') and \
+                                          not any(mother is m for m in seen):
+                        seen.append(mother)
+                        todo.append(mother)
+            return seen
+
+        lineage = [ancestors(part) if part.status == 1 else []
+                   for part in externals]
+        return [(resonance.pid, set(pos for pos, mothers in enumerate(lineage)
+                                    if any(resonance is m for m in mothers)))
+                for resonance in self if resonance.status == 2]
+
+    def _fill_decays(self, event_pos2order, map_pdg, decays):
+        """The mapping with the products of the resonances on the slots of the
+        `decays` [(pdg of the decaying particle, slots)], None if the event
+        does not have all of them. The rest (which of two equal decays, or of
+        two quarks of one decay) follows the line order of the event."""
+
+        externals, movable = self._get_movable(event_pos2order)
+        code = dict((pos, map_pdg(externals[pos].pid)) for pos in movable)
+        slot_code = dict((event_pos2order[pos], code[pos]) for pos in movable)
+        # a decay comes before those of its products
+        decays = sorted(((mother, set(slots)) for mother, slots in decays),
+                        key=lambda decay: -len(decay[1]))
+        if not decays or \
+                    not all(slots.issubset(slot_code) for _, slots in decays):
+            return None
+        resonances = sorted(((pdg, products) for pdg, products
+                             in self._get_resonances(externals)
+                             if products and products.issubset(movable)),
+                            key=lambda resonance: min(event_pos2order[pos]
+                                                      for pos in resonance[1]))
+
+        def choose(chosen):
+            """The products for each decay, from those of the first ones"""
+            if len(chosen) == len(decays):
+                return chosen
+            mother, slots = decays[len(chosen)]
+            codes = sorted(slot_code[slot] for slot in slots)
+            for pdg, products in resonances:
+                if pdg == mother and \
+                   sorted(code[pos] for pos in products) == codes and \
+                   all(products < others if slots < other_slots
+                       else products.isdisjoint(others)
+                       for others, (_, other_slots) in zip(chosen, decays)):
+                    found = choose(chosen + [products])
+                    if found:
+                        return found
+            return None
+
+        chosen = choose([])
+        if not chosen:
+            return None
+
+        def innermost(pos, groups):
+            return max([i for i, group in enumerate(groups) if pos in group],
+                       default=None)
+
+        free = {}
+        for slot in sorted(slot_code):
+            free.setdefault((innermost(slot, [slots for _, slots in decays]),
+                             slot_code[slot]), []).append(slot)
+        mapping = dict(event_pos2order)
+        for pos in movable:
+            mapping[pos] = free[innermost(pos, chosen), code[pos]].pop(0)
+        return mapping
+
+    def _find_flavors(self, event_pos2order, map_pdg, flavors,
+                      max_trials=5040):
+        """The first mapping (line order first) that gives one of `flavors`
+        (see LegOrder); the mapping itself when there is none"""
+
+        externals, movable = self._get_movable(event_pos2order)
+        groups = {}
+        for pos in movable:
+            pdg = externals[pos].pid
+            if map_pdg(pdg) != pdg:
+                groups.setdefault(map_pdg(pdg), []).append(pos)
+        trials = itertools.product(*[
+            itertools.permutations([event_pos2order[pos] for pos in group])
+            for group in groups.values()])
+        for trial in itertools.islice(trials, max_trials):
+            mapping = dict(event_pos2order)
+            for group, slots in zip(groups.values(), trial):
+                mapping.update(zip(group, slots))
+            found = [0] * len(externals)
+            for pos, part in enumerate(externals):
+                if map_pdg(part.pid) != part.pid:
+                    found[mapping[pos]] = part.pid
+            if tuple(found) in flavors:
+                return mapping
+        return event_pos2order
+
+    def _follow_decay_chains(self, event_pos2order, max_trials=5040):
+        """Re-deal the slots of identical final-state particles that come from
         different resonances, so that the decay products of every resonance
         (status 2 line) of the event take consecutive slots.
 
@@ -5012,14 +5193,12 @@ class Event(list):
         if not chains:
             return event_pos2order
 
-        # the identical particles that can be swapped: same code, not all
+        # the identical particles that can be swapped: same pdg, not all
         # from the same mother
         groups = []
-        codes = [map_pdg(part.pid) for part in externals]
-        for code in set(code for code, part in zip(codes, externals)
-                        if part.status == 1):
+        for pid in set(part.pid for part in externals if part.status == 1):
             members = [pos for pos, part in enumerate(externals)
-                       if part.status == 1 and codes[pos] == code]
+                       if part.status == 1 and part.pid == pid]
             if len(members) < 2:
                 continue
             direct = [mothers(externals[pos]) for pos in members]

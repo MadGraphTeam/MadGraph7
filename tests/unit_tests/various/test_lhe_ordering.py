@@ -39,6 +39,7 @@ tie-breaking, that breaks the agreement fails here whichever order it breaks.
 from __future__ import absolute_import
 import inspect
 import itertools
+import pickle
 import unittest
 
 import madgraph.various.lhe_parser as lhe_parser
@@ -365,35 +366,6 @@ class TestDecayChainLayout(unittest.TestCase):
             self.assertEqual(hel[2], 1, layout)
             self.assertEqual(hel[4], -1, layout)
 
-    def test_grouped_particles_of_other_flavors(self):
-        """With flavor grouping the legs have merged codes: the u of the
-        production is not identical to the c of the decay, and only one
-        assignment is right, wherever the event writes them"""
-        head = [' 1 -1 0 0 0 0 0. 0. 300. 300. 0. 0. 1',
-                ' 21 -1 0 0 0 0 0. 0. -200. 200. 0. 0. 1',
-                ' 23 2 1 2 0 0 30. -20. 60. 240. 91.2 0. 1']
-        jet = ' %d 1 1 2 0 0 -30. 20. 40. 260. 0. 0. 1'
-        decay = [' 4 1 3 3 0 0 50. 10. 20. 120. 0. 0. 1',
-                 ' -4 1 3 3 0 0 -20. -30. 40. 120. 0. 0. 1']
-        merged = dict((pdg, 81) for pdg in range(1, 5))
-        gluon = [' 21 1 1 2 0 0 5. 5. 5. 9. 0. 0. 1']
-        order = [(81, 21), (81, -81, 21, 81)]
-        for flavor, number in ((1, 1), (4, 2)):
-            for lines in ([jet % flavor] + decay, decay + [jet % flavor]):
-                lines = lines + gluon
-                event = lhe_parser.Event('<event>\n 7 1 1. 100. 7.5e-3 0.12\n'
-                                         + '\n'.join(head + lines) +
-                                         '\n</event>')
-                all_p = event.get_all_momenta(order, merged_map=merged,
-                                              decay_chain=True)
-                # the same flavor twice is ambiguous, as without grouping
-                self.assertEqual(len(all_p), number)
-                if number == 1:
-                    self.assertEqual([p[1] for p in all_p[0][2:]],
-                                     [50., -20., 5., -30.])
-                    self.assertEqual(event.get_pdg(all_p[0]),
-                                     [1, 21, 4, -4, 21, 1])
-
     def test_the_default_keeps_the_line_order(self):
         """MadSpin relies on the k-th e+ taking the k-th e+ slot; without the
         option nothing changes"""
@@ -410,6 +382,122 @@ class TestDecayChainLayout(unittest.TestCase):
             event = _chain_event(layout)
             self.assertEqual(event.get_momenta(order, decay_chain=True),
                              event.get_momenta(order), layout)
+
+
+class TestGroupedDecayLayout(unittest.TestCase):
+    """With flavor grouping the legs have merged codes, which do not say if a
+    quark goes on a leg of a decay or of the production: LegOrder does. A
+    wrong leg is 'Invalid matrix element', or a wrong weight without message
+    (z j j with z > j j)."""
+
+    merged = dict((pdg, 81) for pdg in range(1, 5))
+
+    @staticmethod
+    def event(*finals):
+        """finals: [pdg, products] for a resonance and pdg for a stable
+        particle, written in this order. The energy of a particle is 10 times
+        its position among the external ones, from 1."""
+        lines = [' 21 -1 0 0 0 0 0. 0. 10. 10. 0. 0. 1',
+                 ' 21 -1 0 0 0 0 0. 0. -20. 20. 0. 0. 1']
+        count = [2]
+
+        def write(particles, mothers):
+            for particle in particles:
+                pdg, products = particle if isinstance(particle, list) else \
+                                                              (particle, None)
+                if products is None:
+                    count[0] += 1
+                energy = 10. * count[0] if products is None else 500.
+                lines.append(' %d %d %d %d 0 0 0. 0. 0. %r 0. 0. 1' % (
+                    (pdg, 1 if products is None else 2) + mothers + (energy,)))
+                if products is not None:
+                    write(products, (len(lines), len(lines)))
+
+        write(finals, (1, 2))
+        return lhe_parser.Event('<event>\n %d 1 1. 100. 7.5e-3 0.12\n%s\n'
+                                '</event>' % (len(lines), '\n'.join(lines)))
+
+    def pdgs(self, event, final, decays, flavors=None):
+        """The pdgs on the final legs, for each assignment"""
+        order = lhe_parser.LegOrder([(21, 21), final], {'m0_': decays}, flavors)
+        order = pickle.loads(pickle.dumps(order))
+        all_p = event.get_all_momenta(order, merged_map=self.merged,
+                                      decay_chain=True)
+        self.assertEqual(all_p[0], event.get_momenta(
+            order, merged_map=self.merged, decay_chain=True))
+        return [event.get_pdg(p)[2:] for p in all_p]
+
+    def test_jet_and_decay(self):
+        """no leg between the decay and the jet: three consecutive legs"""
+        z = [23, [4, -4]]
+        for event in (self.event(z, 1), self.event(1, z)):
+            self.assertEqual(self.pdgs(event, (81, -81, 81), [(23, (2, 3))]),
+                             [[4, -4, 1]])
+            self.assertEqual(self.pdgs(event, (81, 81, -81), [(23, (3, 4))]),
+                             [[1, 4, -4]])
+
+    def test_same_flavor_is_ambiguous(self):
+        """as without grouping"""
+        event = self.event(4, [23, [4, -4]])
+        self.assertEqual(self.pdgs(event, (81, -81, 81), [(23, (2, 3))]),
+                         [[4, -4, 4]] * 2)
+
+    def test_decays_in_the_other_order(self):
+        """w+ w- events for a w- w+ matrix element"""
+        event = self.event([24, [2, -1]], [-24, [3, -4]])
+        self.assertEqual(self.pdgs(event, (81, -81, 81, -81),
+                                   [(-24, (2, 3)), (24, (4, 5))]),
+                         [[3, -4, 2, -1]])
+
+    def test_two_pairs(self):
+        """the pair of the production also has two consecutive legs"""
+        for event in (self.event([23, [4, -4]], 1, -1),
+                      self.event(1, -1, [23, [4, -4]]),
+                      self.event(-1, [23, [-4, 4]], 1)):
+            for final, decay, pdgs in (
+                    ((81, -81, 81, -81), (2, 3), [4, -4, 1, -1]),
+                    ((81, -81, 81, -81), (4, 5), [1, -1, 4, -4])):
+                self.assertEqual(self.pdgs(event, final, [(23, decay)]),
+                                 [pdgs])
+
+    def test_decay_inside_a_decay(self):
+        event = self.event([-6, [[-24, [1, -2]], -3]],
+                           [6, [3, [24, [4, -1]]]])
+        self.assertEqual(
+            self.pdgs(event, (81, 81, -81, -81, 81, -81),
+                      [(6, (2, 3, 4)), (24, (3, 4)),
+                       (-6, (5, 6, 7)), (-24, (6, 7))]),
+            [[3, 4, -1, -3, 1, -2]])
+
+    def test_other_resonances(self):
+        """a resonance that is not a decay of the matrix element"""
+        event = self.event([25, [1, -1]], [23, [4, -4]])
+        self.assertEqual(self.pdgs(event, (81, -81, 81, -81), [(23, (2, 3))]),
+                         [[4, -4, 1, -1]])
+
+    def test_event_without_the_resonances(self):
+        """w+ > c s~ with a d: only one assignment is a flavor of the matrix
+        element"""
+        event = self.event(1, 4, -3)
+        self.assertEqual(self.pdgs(event, (81, -81, 81), [(24, (2, 3))],
+                                   {(0, 0, 2, -1, 3), (0, 0, 4, -3, 1)}),
+                         [[4, -3, 1]])
+
+    def test_charge_conjugation(self):
+        """the event has the antiparticles of the matrix element"""
+        event = self.event(-1, [-24, [3, -4]])
+        order = lhe_parser.LegOrder([(21, 21), (81, -81, 81)],
+                                    {'m0_': [(24, (2, 3))]})
+        p = event.get_momenta(order, merged_map=self.merged, decay_chain=True)
+        self.assertEqual(event.get_pdg(p)[2:], [-4, 3, -1])
+
+    def test_has_decays(self):
+        """physical codes: z > c c~ with d d~ is not z > d d~ with c c~"""
+        event = self.event([23, [4, -4]], 1, -1)
+        for decay, found in (((2, 3), False), ((4, 5), True)):
+            order = lhe_parser.LegOrder([(21, 21), (1, -1, 4, -4)],
+                                        {'m0_': [(23, decay)]})
+            self.assertEqual(event.has_decays(order), found)
 
 
 class TestBasicEventAccessors(unittest.TestCase):

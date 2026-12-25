@@ -7477,6 +7477,8 @@ class ProcessExporterFortranSA(ProcessExporterFortran):
         # same (merged) codes, each for its own flavors: g q > z q g $$ b has
         # other diagrams for q = b.
         self.same_pdg_info = {}
+        # {key of prefix_info: {proc_prefix: Process.get_decay_legs()}}
+        self.decay_legs = {}
         # proc_prefix -> {crossing-table row K, 0 for the process itself:
         # (classes, exchanges)}, the exchanges of legs that only rename them
         # (see get_leg_exchanges)
@@ -8503,6 +8505,7 @@ C       stays correct for split-order processes.
                     'f2py_prefix': f2py_prefix})
 
         self.write_crossing_records()
+        self.write_decay_legs()
 
     # The switch of the EIK_HOOK of the matrix elements (--color_links, see
     # get_eikonal_link_routine): SET_EIKONAL(K, 1) makes every smatrixhel call
@@ -8876,6 +8879,26 @@ C     of a density move with their legs).
       end
 ''' % {'fp': f2py_prefix}
 
+    def write_decay_legs(self):
+        """Write in decay_legs.dat which legs come from which decay, for the
+        reweighting: the codes of get_pdg_order do not say if the quark of an
+        event goes on a leg of the z or of the production. One line for each
+        decay (1-based):
+
+            <get_pdg_order slot> <proc_prefix> <decaying particle> <leg> ...
+
+        No file when there is no decay."""
+
+        lines = ['%d %s %d %s\n' % (slot, prefix, mother,
+                                    ' '.join(str(leg + 1) for leg in legs))
+                 for slot, key in enumerate(self.prefix_info, 1)
+                 for prefix, decays in self.decay_legs.get(key, {}).items()
+                 for mother, legs in decays]
+        if lines:
+            with open(pjoin(self.dir_path, 'SubProcesses', 'decay_legs.dat'),
+                      'w') as fsock:
+                fsock.writelines(lines)
+
     def write_crossing_records(self):
         """List the folded crossed subprocesses for the python consumers of the
         combined f2py module (see recorded_crossing_codes).
@@ -9090,6 +9113,8 @@ C     of a density move with their legs).
                                                     0, self.prefix_info[key])
                 self.prefix_info[key] = [proc_prefix,
                         proc.get_tag(), ncomb, iden, ninitial, nflav]
+                self.decay_legs.setdefault(key, {})[proc_prefix] = \
+                                                          proc.get_decay_legs()
             # Which CROSS codes of this matrix element name a crossed subprocess
             # this generation actually requested. Only a python caller holding
             # them can walk the folded crossings without also evaluating the
