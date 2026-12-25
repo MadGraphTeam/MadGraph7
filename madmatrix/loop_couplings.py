@@ -10,6 +10,7 @@ double-double (the card's values promoted, as MadLoop's MP__ parameters).
 The widths that an NLO run compiles as zero (output.py, zero_nlo_widths) are zero here too.
 """
 
+import functools
 import re
 
 from madgraph.iolibs import ufo_expression_parsers
@@ -27,9 +28,17 @@ RENAMES = (('std::complex<double>', 'Cx<R>'), ('M_PI', 'pi<R>()'))
 EVENT_INPUTS = ('aS', 'G', 'MU_R')
 
 
+@functools.lru_cache(maxsize=None)
+def _parser():
+    """One parser for every expression: building ply's tables costs about 25 ms, as much as
+    an output's whole C++ virtual otherwise"""
+    return ufo_expression_parsers.UFOExpressionParserCPP()
+
+
+@functools.lru_cache(maxsize=None)
 def cpp(expression):
     """The C++ of a UFO expression for LoopModel.h: every constant an R"""
-    text = ufo_expression_parsers.UFOExpressionParserCPP().parse(expression)
+    text = _parser().parse(expression)
     for old, new in RENAMES:
         text = text.replace(old, new)
     # an integer as a double constant (the parser writes 65536 for 65536.)
