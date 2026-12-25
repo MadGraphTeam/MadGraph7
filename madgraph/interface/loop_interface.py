@@ -941,6 +941,7 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
         # Now make sure the process is acceptable
         proc = " ".join(argss[1:i+1])
         myprocdef = self.extract_process(proc)
+        myprocdef.check_nlo_flavor_restrictions()
         self.proc_validity(myprocdef,'ML5_check_cms' if argss[0]=='cms' else \
                                                                     'ML5_check')
         
@@ -1019,6 +1020,7 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
         if myprocdef.has_multiparticle_label():
             # split it in a loop
             succes, failed = 0, 0
+            last_error = None
             for base_proc in myprocdef:
                 command = "add process %s" % base_proc.nice_string(prefix=False, print_weighted=True)
                 if '@' not in command:
@@ -1031,11 +1033,12 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
                     else:
                         self.exec_cmd(command)
                     succes += 1
-                except Exception:
+                except Exception as error:
                     failed +=1
+                    last_error = error
             logger.info("%s/%s processes succeeded" % (succes, failed+succes))
             if succes == 0:
-                raise
+                raise last_error or self.InvalidCmd('No process to generate')
             else:
                 return
              

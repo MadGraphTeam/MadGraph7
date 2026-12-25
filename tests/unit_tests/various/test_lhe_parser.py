@@ -1261,6 +1261,38 @@ class TestFourMomentum(unittest.TestCase):
         self.assertAlmostEqual(out.E, p.E, places=6)
         self.assertAlmostEqual(out.pz, p.pz, places=6)
 
+    def test_event_boost(self):
+        """Event.boost selects the particles with a function that returns a
+        bool, as its default one, or a list, and leaves the momenta alone if
+        their system is at rest."""
+
+        momenta = [(-1, (50., 0., 0., 50.)), (-1, (50., 0., 0., -50.)),
+                   (1, (70., 30., 0., 40.)), (1, (30., -30., 0., -40.))]
+
+        def boosted(*args):
+            event = lhe_parser.Event()
+            for status, momentum in momenta:
+                part = lhe_parser.Particle(event=event)
+                part.status = status
+                part.E, part.px, part.py, part.pz = momentum
+                event.append(part)
+            event.boost(*args)
+            return [(p.E, p.px, p.py, p.pz) for p in event]
+
+        # the beams are at rest already
+        wanted = [momentum for _, momentum in momenta]
+        self.assertEqual(boosted(), wanted)
+        self.assertEqual(boosted(lambda p: p.status == 1), wanted)
+        self.assertEqual(boosted(FourMomentum(100., 0., 0., 0.)), wanted)
+
+        # the first final state particle, of mass sqrt(2400)
+        selected = boosted(lambda p: p.E == 70.)
+        self.assertAlmostEqual(selected[2][0], math.sqrt(2400.))
+        for value in selected[2][1:]:
+            self.assertAlmostEqual(value, 0.)
+        self.assertEqual(boosted(lambda p: [1] if p.E == 70. else []),
+                         selected)
+
     def test_y_eta_massless(self):
         """test that rapidity and pseudorapidity coincide for
         a massless particle. At 45 degrees, they both should be equal to .88"""
