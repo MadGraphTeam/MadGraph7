@@ -30,6 +30,39 @@ short-distance cross section. User documentation is in
      requires a successful matching check in every job log before output
      collection, including on batch clusters, and reports the event summaries.
 
+## Shower masses of an accepted event
+
+`add_write_info` puts the accepted event on the shower's mass shell. For an H
+event of an initial-state sector, `put_on_MC_mshell_Hevin` boosts the beams and
+`i_fks` from the Born c.m. frame to the event c.m. frame, sets the masses there
+and boosts back.
+
+* That boost has `exp(2|y|) = 1/(1-xi)`. The map samples `log(1-xi)` down to
+  `xbar_j`, so 1e8 and more occurs for a light Born system. A boost written with
+  `cosh` and `sinh` then has a relative error `epsilon/(1-xi)`: at
+  `1-xi = 1.3e-8` the beams missed each other by 1.05e-6 GeV out of 77.5 GeV and
+  `Error #1` stopped the run, about once in 4000 events of `u u~ > a g [QCD]`.
+  `boost_z_onshell` takes the large light-cone component from the momentum and
+  the small one from `p+ p- = m^2 + pt^2`, which keeps full precision. The check
+  on the two beams is relative to their energy.
+* The boost of the event to the lab frame in `add_write_info` undoes the same
+  rapidity, so it uses `boost_z_onshell` too, with the masses that are written.
+  With `cosh` and `sinh` the events of this process violated momentum
+  conservation by up to 1e-7 of the largest energy and a 300 GeV photon had
+  `m^2 = -0.01 GeV^2`. In 80000 events it is now at most 5e-12, and the mass
+  shells hold to 6e-16 `E^2`.
+* These points are physical and must not be rejected. With `ptj` or `ptgmin`,
+  `set_tau_min` leaves the cuts out of the Born bound of initial-state sectors,
+  because an H event can pass them when its Born does not. A hard photon and a
+  hard gluon with a second, very soft gluon has a photon + soft gluon "Born" of
+  MeV mass in the sector where the hard gluon is `i_fks`.
+* `Inconsistent shat [nocms]` with `ecm computed = 0` is unrelated to the boost:
+  `dot()` returns 0 below 1e-6, so `phspncheck_nocms` rejects any configuration
+  with `shat < 2e-6 GeV^2` (`ecm < 1.41 MeV`).
+
+`test_momentum_maps` (`mc_mass_shell_boost`) compares the routine with quadruple
+precision for `1-xi` down to 1e-11, and checks momentum conservation in the lab.
+
 ## The matching contract
 
 | Field | Meaning |

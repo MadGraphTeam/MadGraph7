@@ -80,6 +80,11 @@ program check_momentum_maps
      write(*,*) 'PASS isr_onshell_boost'
      stop
   endif
+  if (mode.eq.'mc_mass_shell_boost') then
+     call check_mc_mass_shell_boost()
+     write(*,*) 'PASS mc_mass_shell_boost'
+     stop
+  endif
   if (mode.eq.'wjet_boundary') then
      call check_wjet_boundary_projection()
      write(*,*) 'PASS wjet_boundary'
