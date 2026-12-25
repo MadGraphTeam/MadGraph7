@@ -332,6 +332,12 @@ class TestFlavorSymmetryFactor(FlavorLegSymmetryCase):
             'generate e+ e- > z z z, z > q qx, z > q qx, z > e+ e-')
         self.assertEqual(self.factors(me), [1, 2, 1])
 
+    def test_decays_with_other_diagrams(self):
+        """The two decays have the same grouped legs, not the same number of
+        diagrams: one criterion for the common factor and for BROKEN_SYM"""
+        self.assertEqual(self.symmetry_factors(
+            'generate e+ e- > z z, z > e+ e- ve ve~, z > e+ e- vm vm~'), [1])
+
     def test_polarized_decaying_particles(self):
         """z{0} z{T} are not identical, z{T} z{T} with the same decay are. The
         same with one decay for all the z and with one for each of them. The

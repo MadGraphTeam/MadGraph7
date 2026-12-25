@@ -91,6 +91,8 @@ ANNOUNCEMENT:
        w+{T} w-{0} as w+{0} w-{T}; without grouping q q > z q{L} q{R} was 9% too small.
        With a decay given for each of them, z{0} z{T} had the symmetry factor of identical
        particles: e+ e- > z{0} z{T}, z > l+ l-, z > l+ l- was 2 times too small.
+   OM: flavour grouping: two decays of one particle with the same grouped legs but other diagrams
+       (MSSM: p p > go go, go > j j n1, go > b b~ n1) had a rate 2 times too large.
    OM: python library of standalone_fortran (all_matrix.f, since 0.2.0): with the flavours in
        another order than the tabulated one, momenta were exchanged between legs that are not
        identical, or not exchanged when needed (z > q q~ q q~, z z with two decays), and the

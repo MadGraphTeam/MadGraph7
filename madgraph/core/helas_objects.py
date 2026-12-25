@@ -5530,13 +5530,33 @@ class HelasMatrixElement(base_objects.PhysicsObject):
             first, polarization = chains.pop(0)
             others = [(decay, pol) for (decay, pol) in chains
                       if pol != polarization or not
-                      self.check_equal_decay_processes(first, decay)]
+                      self.are_identical_decays(first, decay)]
             factor *= math.factorial(1 + len(chains) - len(others))
             chains = others
 
         for decay in decay_dict.values():
             factor *= decay.get('identical_particle_factor')
         self['identical_particle_factor'] = factor
+
+    @staticmethod
+    def are_identical_decays(decay1, decay2):
+        """True if the exchange of two particles with these decays gives a
+        factor of the matrix element. With merged particles, the outputs undo
+        this factor for the flavors that are not the same in the two decays
+        (BROKEN_SYM), looking at the legs only. So do it here: the diagrams of
+        go > j j n1 and go > b b~ n1 are different, not those for a given
+        flavor."""
+
+        processes = [decay.get('processes')[0] for decay in (decay1, decay2)]
+        merged = processes[0].get('model').get('merged_particles') or {}
+        if not any(abs(leg.get('id')) in merged
+                   for leg in processes[0].get_legs_with_decays()):
+            return HelasMatrixElement.check_equal_decay_processes(decay1,
+                                                                  decay2)
+        ids = [process.get_initial_ids() for process in processes]
+        shapes = [process.get_leg_symmetry().final.shape()
+                  for process in processes]
+        return ids[0] == ids[1] and shapes[0] == shapes[1]
 
     def calculate_fermionfactors(self):
         """Generate the fermion factors for all diagrams in the matrix element
