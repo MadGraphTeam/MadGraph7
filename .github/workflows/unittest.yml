@@ -742,11 +742,14 @@ jobs:
             cd $GITHUB_WORKSPACE
             ./tests/test_manager.py test_madmatrix_writer test_mg7_gridpack_compression test_mg7_launcher_script AlohaModelPathTest DDMColorFlowMG7Test CPPTemplateWriterTest TestBornGscale F2PYSplitterFlavorOrderTest OptimiseJampTest AxialGaugeReferenceTest CombineNameHashTest test_flavor_mask_placeholders_present_in_nonstandalone_templates test_splitorders_entry_points_agree_with_their_callers test_standalone_files_next_to_matrix_file test_UFO_cpp_flavor_mask_prefix_uses_index_bits test_UFO_fortran_flavor_mask_prefix_uses_index_bits TestFlavorTableGuard -t0
 
+      # test_loop_numerator_tables compiles MadLoop's BROKEN_SYM with gfortran (a
+      # skip without it fails the step).
       - name: "unittest_loop_madevent_uncovered"
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_loop_induced_output test_loop_induced_x_tree test_loop_f2py_makefile test_hel_recycle test_transpole test_copy_events_no_blank_line test_combine_grid test_gen_ximprove_resubmit -t0
+            gfortran --version
+            ./tests/test_manager.py test_loop_induced_output test_loop_induced_x_tree test_loop_f2py_makefile test_hel_recycle test_transpole test_copy_events_no_blank_line test_combine_grid test_gen_ximprove_resubmit test_loop_numerator_tables -t0
 
       - name: "unittest_various_uncovered"
         if: ${{ !cancelled() }}

@@ -65,17 +65,19 @@ extern "C"
   // The rescue of n events, each with its own momenta, row and helicity: 0, or 1 with a message
   // in error where MadLoop stops
   int madmatrix_loop_rescue_run( void* rescue, int n, const madmatrix_loop_rescue_event* events, char* error, int nerror );
-  // For the validation, what MP_COMPUTE_LOOP_COEFS computes for one event, as pairs of doubles: the
-  // improved momenta p [nexternal][4][2], the coefficients [ngroups][nsqso][loopmaxcoefs][4] and
-  // the counterterms [3][nsqso + 1][2]. 0, or 1 with a message in error
-  int madmatrix_loop_rescue_coefficients( void* rescue, const madmatrix_loop_rescue_event* event, double* p, double* coefficients,
-                                          double* counterterms, char* error, int nerror );
+  // For the validation, what MP_COMPUTE_LOOP_COEFS computes for each of n events, in pages as
+  // madmatrix_loop_rescue_run forms them, as pairs of doubles: the improved momenta p
+  // [n][nexternal][4][2], the coefficients [n][ngroups][nsqso][loopmaxcoefs][4] and the
+  // counterterms [n][3][nsqso + 1][2]. 0, or 1 with a message in error
+  int madmatrix_loop_rescue_coefficients( void* rescue, int n, const madmatrix_loop_rescue_event* events, double* p,
+                                          double* coefficients, double* counterterms, char* error, int nerror );
   void madmatrix_loop_rescue_delete( void* rescue );
 
   // their types, for dlsym
   typedef void* ( *madmatrix_loop_rescue_new_t )( const char*, char*, int );
   typedef int ( *madmatrix_loop_rescue_run_t )( void*, int, const madmatrix_loop_rescue_event*, char*, int );
-  typedef int ( *madmatrix_loop_rescue_coefficients_t )( void*, const madmatrix_loop_rescue_event*, double*, double*, double*, char*, int );
+  typedef int ( *madmatrix_loop_rescue_coefficients_t )( void*, int, const madmatrix_loop_rescue_event*, double*, double*, double*, char*,
+                                                         int );
   typedef void ( *madmatrix_loop_rescue_delete_t )( void* );
 }
 
@@ -111,13 +113,15 @@ namespace madmatrix
       {
       }
 
-      // the rescue of n events, a page of nlanes at a time
+      // the rescue of n events, a page of up to nlanes at a time: consecutive events with the same
+      // parameters (the kernel reads them once per page); each lane has its event's couplings
       void run( const int n, const madmatrix_loop_rescue_event* events )
       {
         constexpr int ns = Kernel::nsqso, ncol = ( Kernel::nsqso > Kernel::nsqsoborn ? Kernel::nsqso : Kernel::nsqsoborn ) + 1;
-        for( int first = 0; first < n; first += Page::nlanes )
+        for( int first = 0, lanes = 0; first < n; first += lanes )
         {
-          const int lanes = std::min( Page::nlanes, n - first );
+          lanes = 1;
+          while( lanes < Page::nlanes && first + lanes < n && sameParameters( events[first], events[first + lanes] ) ) lanes++;
           compute( events + first, lanes );
           for( int l = 0; l < lanes; l++ )
           {
@@ -159,13 +163,20 @@ namespace madmatrix
         }
       }
 
-      // what MP_COMPUTE_LOOP_COEFS computes for one event (madmatrix_loop_rescue_coefficients)
-      void coefficients( const madmatrix_loop_rescue_event& e, double* p, double* coefficients, double* counterterms )
+      // what MP_COMPUTE_LOOP_COEFS computes for n events (madmatrix_loop_rescue_coefficients), in
+      // the pages of run
+      void coefficients( const int n, const madmatrix_loop_rescue_event* events, double* p, double* coefficients, double* counterterms )
       {
-        compute( &e, 1 );
-        std::copy( m_p.begin(), m_p.begin() + 8 * Kernel::nexternal, p );
-        std::copy( m_coefs.begin(), m_coefs.begin() + 4 * Page::ncoefficients, coefficients );
-        std::copy( m_ct.begin(), m_ct.begin() + 2 * Page::ncounterterms, counterterms );
+        constexpr int np = 8 * Kernel::nexternal, nc = 4 * Page::ncoefficients, nt = 2 * Page::ncounterterms;
+        for( int first = 0, lanes = 0; first < n; first += lanes )
+        {
+          lanes = 1;
+          while( lanes < Page::nlanes && first + lanes < n && sameParameters( events[first], events[first + lanes] ) ) lanes++;
+          compute( events + first, lanes );
+          std::copy( m_p.begin(), m_p.begin() + lanes * np, p + first * np );
+          std::copy( m_coefs.begin(), m_coefs.begin() + lanes * nc, coefficients + first * nc );
+          std::copy( m_ct.begin(), m_ct.begin() + lanes * nt, counterterms + first * nt );
+        }
       }
 
     private:
@@ -184,6 +195,15 @@ namespace madmatrix
 
       static fptype dd( const double* pair ) { return fptype( pair[0], pair[1] ); }
 
+      // whether two events have the same parameters in double-double (by value: each event may
+      // have its own copy)
+      static bool sameParameters( const madmatrix_loop_rescue_event& a, const madmatrix_loop_rescue_event& b )
+      {
+        if( a.dd_parameters == b.dd_parameters ) return true;
+        if( !a.dd_parameters || !b.dd_parameters ) return false;
+        return std::memcmp( a.dd_parameters, b.dd_parameters, 2 * Kernel::nparameters * sizeof( double ) ) == 0;
+      }
+
       // SET_MP_PS and MP_COMPUTE_LOOP_COEFS for the events e[0..lanes) of one page: their improved
       // momenta into m_p, their coefficients and counterterms into m_coefs and m_ct (the double
       // ones promoted when the integrand is in double), and, with the integrand in quadruple
@@ -193,11 +213,12 @@ namespace madmatrix
       {
         constexpr int nl = Page::nlanes, next = Kernel::nexternal;
         for( int l = 0; l < lanes; l++ )
-          if( e[l].dd_parameters != e[0].dd_parameters || e[l].dd_couplings != e[0].dd_couplings ||
-              e[l].dd_ncouplings != e[0].dd_ncouplings )
-            throw std::runtime_error( "the events of a page of the rescue have different couplings or parameters" );
-        if( e[0].dd_ncouplings < Kernel::ncouplings || !e[0].dd_parameters || !e[0].dd_couplings )
-          throw std::runtime_error( "the rescue needs the kernel's couplings and parameters in double-double" );
+        {
+          if( e[l].dd_ncouplings < Kernel::ncouplings || !e[l].dd_parameters || !e[l].dd_couplings )
+            throw std::runtime_error( "the rescue needs the kernel's couplings and parameters in double-double" );
+          if( e[l].dd_ncouplings != e[0].dd_ncouplings || !sameParameters( e[l], e[0] ) )
+            throw std::logic_error( "a page of the rescue with different parameters" );
+        }
         for( int l = 0; l < nl; l++ )
         {
           // a short page repeats its last event
@@ -237,18 +258,21 @@ namespace madmatrix
         }
         const int ncoup = e[0].dd_ncouplings;
         if( static_cast<int>( m_coup.size() ) < ncoup + 1 ) m_coup.resize( ncoup + 1 );
+        // each lane its event's couplings (alpha_s may differ from event to event); a short page
+        // repeats its last event
         for( int c = 0; c < ncoup; c++ )
         {
-          const double* q = e[0].dd_couplings + 4 * c;
 #ifdef MADMATRIX_SIMD
           fptype_sv re{}, im{};
           for( int l = 0; l < nl; l++ )
           {
+            const double* q = e[std::min( l, lanes - 1 )].dd_couplings + 4 * c;
             re[l] = dd( q );
             im[l] = dd( q + 2 );
           }
           m_coup[c] = cxmake( re, im );
 #else
+          const double* q = e[0].dd_couplings + 4 * c;
           m_coup[c] = cxmake( dd( q ), dd( q + 2 ) );
 #endif
         }
@@ -304,12 +328,12 @@ namespace madmatrix
     }
 
     template<class Kernel>
-    int rescueCoefficients( void* rescue, const madmatrix_loop_rescue_event* event, double* p, double* coefficients, double* counterterms,
-                            char* error, const int nerror )
+    int rescueCoefficients( void* rescue, const int n, const madmatrix_loop_rescue_event* events, double* p, double* coefficients,
+                            double* counterterms, char* error, const int nerror )
     {
       try
       {
-        static_cast<Rescue<Kernel>*>( rescue )->coefficients( *event, p, coefficients, counterterms );
+        static_cast<Rescue<Kernel>*>( rescue )->coefficients( n, events, p, coefficients, counterterms );
         return 0;
       }
       catch( const std::exception& x )
@@ -334,9 +358,9 @@ namespace madmatrix
     return madmatrix::loop::rescueRun<KERNEL>( r, n, e, error, nerror );                                                          \
   }                                                                                                                               \
   extern "C" __attribute__( ( visibility( "default" ) ) ) int madmatrix_loop_rescue_coefficients(                                \
-    void* r, const madmatrix_loop_rescue_event* e, double* p, double* c, double* t, char* error, int nerror )                     \
+    void* r, int n, const madmatrix_loop_rescue_event* e, double* p, double* c, double* t, char* error, int nerror )              \
   {                                                                                                                               \
-    return madmatrix::loop::rescueCoefficients<KERNEL>( r, e, p, c, t, error, nerror );                                           \
+    return madmatrix::loop::rescueCoefficients<KERNEL>( r, n, e, p, c, t, error, nerror );                                        \
   }                                                                                                                               \
   extern "C" __attribute__( ( visibility( "default" ) ) ) void madmatrix_loop_rescue_delete( void* r )                           \
   {                                                                                                                               \

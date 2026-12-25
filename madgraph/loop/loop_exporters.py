@@ -2062,21 +2062,10 @@ C               ENDIF""")%replace_dict
             n_flavors = 1
             flav_table_flat = [1] * nexternal
         replace_dict['nvirtual_flavors'] = n_flavors
-        # IDEN is the identical-particle factor of the representative row.
-        # The Born (SMATRIXHEL_SPLITORDERS) corrects it per row with
-        # BROKEN_SYM; the loop parts need the same correction, or the grouped
-        # u d > u d virtual is normalised as u u > u u. A single row needs it
-        # too when two of its flavours belong to one merged particle (u d >
-        # u d alone has the final state _quark _quark). Otherwise BROKEN_SYM
-        # is 1, so ungrouped outputs leave it out.
         process = matrix_element.get('processes')[0]
-        sym_data = self._get_broken_symmetry_data(
-            process, matrix_element.get_nexternal_ninitial()[1])
-        merged = process.get('model').get('merged_particles') or {}
+        sym_data = self.virtual_broken_sym_data(matrix_element, n_flavors)
         replace_dict['virtual_broken_sym_function'] = ''
-        if n_flavors > 1 or (
-                max(sym_data['component_old_factors']) > 1 and
-                any(abs(pid) in merged for pid in sym_data['pid_list'])):
+        if sym_data:
             replace_dict['virtual_broken_sym_decl'] = \
                 ',%sBROKEN_SYM' % replace_dict['proc_prefix']
             replace_dict['virtual_iden_broken_sym'] = \
@@ -2155,6 +2144,31 @@ C               ENDIF""")%replace_dict
         replace_dict['virtual_flavor_mask_decl'] = mask_decl
         replace_dict['virtual_flavor_mask_setup'] = mask_setup
         replace_dict['virtual_flavor_mask_common'] = mask_common
+
+    @staticmethod
+    def virtual_broken_sym_data(matrix_element, n_flavors):
+        """The data of BROKEN_SYM (ProcessExporterFortran.
+        _get_broken_symmetry_data) when the virtual of matrix_element, with
+        n_flavors flavour rows, multiplies IDEN by BROKEN_SYM(FLAVOR), None
+        otherwise. MadMatrix's C++ virtual (madmatrix/loop_numerator.py)
+        follows the same rule.
+
+        IDEN is the identical-particle factor of the representative row. The
+        Born (SMATRIXHEL_SPLITORDERS) corrects it per row with BROKEN_SYM; the
+        loop parts need the same correction, or the grouped u d > u d virtual
+        is normalised as u u > u u. A single row needs it too when two of its
+        flavours belong to one merged particle (u d > u d alone has the final
+        state _quark _quark). Otherwise BROKEN_SYM is 1, so ungrouped outputs
+        leave it out."""
+        process = matrix_element.get('processes')[0]
+        sym_data = export_v4.ProcessExporterFortran._get_broken_symmetry_data(
+            process, matrix_element.get_nexternal_ninitial()[1])
+        merged = process.get('model').get('merged_particles') or {}
+        if n_flavors > 1 or (
+                max(sym_data['component_old_factors']) > 1 and
+                any(abs(pid) in merged for pid in sym_data['pid_list'])):
+            return sym_data
+        return None
 
     @staticmethod
     def get_virtual_filter_rows(matrix_element):

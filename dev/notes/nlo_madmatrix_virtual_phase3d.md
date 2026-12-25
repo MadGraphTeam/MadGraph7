@@ -1482,7 +1482,8 @@ The code, on top of `bb268f5607` (steps 1 and 2), committed after the parent's r
 - `madgraph/iolibs/template_files/madmatrix/backend/common/LoopFlavour.h` (new): the flavour helpers
   per lane;
 - `madgraph/iolibs/template_files/madmatrix/backend/common/LoopPolynomial.h`: `loop::constant( hi, lo )`,
-  a constant with its low word under `FPTYPE=dd`;
+  a constant with its low word under `FPTYPE=dd` (since step 4 `fpconstant( hi, lo )` in each backend's
+  `MadMatrixFptypes.h`);
 - `tests/input_files/loop_numerator_harness.py`: the SIMD and dd drivers (`--backend simd`,
   `--fptype dd`, `--xdw`), a timing mode (`--time N`), and the settings that make MadLoop's quadruple
   precision a reference (below). It builds dd at `-O2` without CompleXDW's forced inlining ("Timing on
@@ -1534,7 +1535,8 @@ Making MadLoop's quadruple precision a reference took one fix in the C++ and two
 - **Colour constants (C++).** The colour factors of the counterterm sums and of the closings were double
   literals: a factor such as 1/3 was rounded to double, and the dd kernel agreed with quadruple precision
   to 5.6e-17 only. The generator now writes each factor as an exact fraction: two words under dd
-  (`loop::constant( hi, lo )`), the same double as before otherwise. u u~ > t t~ then agrees to 9e-32.
+  (`loop::constant( hi, lo )`, since step 4 `fpconstant( hi, lo )`), the same double as before otherwise.
+  u u~ > t t~ then agrees to 9e-32.
 - **The library of the rescue (harness).**
   - `MP_COMPUTE_LOOP_COEFS` computes in quadruple precision only when the current reduction library
     takes a quadruple-precision integrand: CutTools, Ninja, NinjaRS or TIRust, each with its
@@ -1905,6 +1907,11 @@ Deliberate differences from MadLoop:
 - Where MadLoop stops on a loop that does not conserve momentum (CTLOOP and NINJA_LOOP: CT692, CT95;
   MP_NINJA_LOOP: CT968; TIRLOOP), the C++ flags the event as unstable (D2). NinjaRS's and TIRust's own
   checks flag it in MadLoop too.
+- The test of momentum conservation on a loop line for COLLIER and CutTools (`loopConserves` and its
+  use in `collierIntegrals`) compares the signed sum of the momenta with 1e-6 of their sizes, not its
+  absolute value, as MadLoop does: a sum of -1e-3 of the sizes on one loop line is not seen, and the
+  answer comes back wrong and stable. It stays so for
+  parity with MadLoop; whether MadLoop's test should change is a question for the user.
 - The rescue refuses `UseQPIntegrandFor<its first library>` = .FALSE. when Ninja, NinjaRS or TIRust is
   one of its libraries. These read `MP_PL` from `MP_W`, which MadLoop then does not compute: MadLoop
   would read the wavefunctions of an earlier call.
@@ -2267,6 +2274,61 @@ sorted by name (`Declaration_list.tolist()`). It changes no IOTest golden: in no
 more than one coupling. It does change the code of grouped MadMatrix outputs, LO included, so it is
 proposed as a change of its own.
 
+### The parent's review of step 4 (2026-12-25)
+
+The parent session had 7bbaf06421 reviewed against MadLoop's Fortran. Nothing harms existing outputs; ten
+findings, fixed on this branch:
+
+1. **BROKEN_SYM of a single row.** `set_driver_tables` set it to 1 whenever the table had one row, but
+   MadLoop multiplies by it whenever two flavours of the row belong to one merged particle (91c69da6ce).
+   Grouped u d > u d [virt=QCD] (IDEN 72, row [2, 1, 2, 1]) came out at half of MadLoop's with a stable
+   code. The rule is now one function, `LoopProcessExporterFortranSA.virtual_broken_sym_data`, that the
+   Fortran exporter and `set_driver_tables` both call. `TestDriverTables` builds the process and
+   checks the table (2) and `loop_matrix.f`; the harness passes on it (200 points, codes equal, answers
+   within 3.8e-5 of the bound).
+2. **A rescue page with different couplings.** `LoopRescue.h` refused a page whose events did not
+   share one coupling array, which stops the run, so an alpha_s per event would have ended it at the
+   second rescued event. Each lane now reads its own event's couplings. A page holds consecutive events
+   with equal parameters (by value): the kernel reads them once per page, and they do not depend on
+   alpha_s. `madmatrix_loop_rescue_coefficients` takes n events, in the pages that the run forms, and
+   the harness checks a page of two events whose couplings differ by a factor 2, every helicity summed:
+   each lane equals its event alone to the bit, and the coefficients change (1030, 377 and 260 of them in
+   the rows, u u~ > t t~ and u d > u d cases).
+3. **COLLIER's state per library.** `collierSystem()` is static in each library built from
+   `LoopVirtual.cc`, while one COLLIER (a HEPTools dylib) can serve several libraries, which would
+   then reset each other's caches and hand out the same cache numbers. The constructor now refuses a
+   COLLIER that is not in the library's own image (`dladdr` of a COLLIER module variable, whose address
+   `LoopCollier.f90` returns, against that of the state): the bridge must link COLLIER statically, with
+   hidden symbols. `Virtual::shareCollier` lifts the check for a program that keeps the uses apart
+   itself: the harness, where MadLoop and the C++ share COLLIER in turn. With the check on, the harness
+   is refused as expected (LOOP_VIRTUAL_HARNESS_OWN_COLLIER).
+4. **A floating-point exception without the stability test.** With CTModeRun 1 or 2 the answer was a
+   partial sum with H = 1, as MadLoop returns it; it now has H = 4 and accuracy 1 (a deliberate
+   difference from MadLoop), with the ##W03 message. In the check phase, a point with an exception in
+   any configuration no longer sets the filters up: the slot is put back as it was before the point
+   (NTRY included, so a first point counts as a failed attempt), and a double check's file is deleted
+   only after a point without one.
+5. **A momentum failure in a cached COLLIER event.** The loop returns before TNten, so the event's
+   calls differ from those the cache is (or will be) set up for; COLLIER 1.2.9 then writes out of
+   bounds at the next event with more calls. The rest of the event now goes without the cache, and the
+   cache system is set up again when the event had used it (`collierBrokenEvent`). No point of the
+   harness's validation fails momentum conservation; the parent tested the fix outside the repository
+   with forced failures (scalar build only): 22 patterns on u u~ > t t~ and on the grouped
+   p p > e+ e- j, 15 on p p > j j with ten caches, and about 4300 random failures, half of the stress
+   runs with a bounds-checked COLLIER. With the fix no event makes more cached calls than its set-up,
+   and every good event keeps its answer. Without it COLLIER writes out of bounds, and two failures in
+   a row give wrong answers (up to 0.5 of the sum of sizes) with an unchanged return code.
+6. **##W03 without quadruple precision.** An unstable point that stays in double precision now prints
+   MadLoop's message (the first ten, then the line that suppresses the rest).
+7. **The Born pointer.** The check phase fails with a message without `Event::born`; the rescue leaves
+   the Born columns at zero, as `startAnswer` does.
+8. **CI.** `test_loop_numerator_tables` is in the step `unittest_loop_madevent_uncovered`, which now
+   prints `gfortran --version` (the BROKEN_SYM test compiles Fortran; a skip fails the step).
+9. **NaN in the harness.** The answers of every point, Born included, are counted for NaN and
+   infinities on both sides; one fails the answers' check.
+10. **Names.** The note says `fpconstant( hi, lo )` where step 4 has it; `loop_numerator.py` cites
+    `LoopVirtual.h`.
+
 ### Left in step 4
 
 - The UMAMI keys and the bridge, once PR #512's author agrees; then the virtual's own library (plan
@@ -2292,6 +2354,12 @@ proposed as a change of its own.
   6|7|1: 96 points at threshold 1e-3 (codes equal, answers within 2.2e-4 of the bound, the 4 filter
   files equal), and 20 points forced to the rescue (all rescued, stable, coefficients within 5.0e-16
   of the group norm against the bound 1e-12).
+- The bridge's build: the reduction shims (`Loop*.f90`) and `LoopQuadKinematics.inc` are not copied into
+  outputs yet (only the `.h` and `.cc` files are); COLLIER must be linked statically into the
+  virtual's library, with hidden symbols (`-Wl,-load_hidden,<path>/libcollier.a` with ld64, since
+  `-Wl,-hidden-lcollier` takes the dylib when HEPTools has both libraries; `--exclude-libs` with GNU
+  ld), or the constructor refuses it; and every Virtual of a program must be driven from one thread
+  (COLLIER, CutTools, Ninja and the filters' state are global).
 - The GPU build is step 5.
 
 ## Changes to the plan's Phase 3d
@@ -2450,7 +2518,7 @@ rescued), design point 6 and the "Order" line:
       virtuals has such a constant.
 
     Done in step 4 (`madmatrix/model_handling.py`, tests in `test_madmatrix_writer.py`): such a constant is
-    written as two words, through `loop::constant( hi, lo )`, now in each backend's
+    written as two words, through `fpconstant( hi, lo )` (step 3's `loop::constant`), now in each backend's
     `MadMatrixFptypes.h`; the other constants keep every digit.
 17. **The virtual in its own library (step 4, macOS).** On macOS, C++ compiled by clang and linked by
     gfortran cannot catch an exception. gfortran passes `-no_compact_unwind` to the linker, and clang's

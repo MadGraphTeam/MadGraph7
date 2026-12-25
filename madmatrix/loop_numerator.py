@@ -475,7 +475,7 @@ class LoopNumeratorWriter(object):
         self.nwavefuncs = max(numbers + [m for n in self.nodes.values() for m in n.tree_mothers] + [0])
 
     #---------------------------------------------------------------------------
-    # what the driver reads besides the coefficients (LoopDriver.h)
+    # what the C++ virtual reads besides the coefficients (LoopVirtual.h: Process)
     def group_reduction(self, number, lamps, row_mask):
         """The reduction call of the loop group number (1-based) with the loop
         amplitudes lamps, as MadLoop writes it: LOOP_<n> of the reference
@@ -563,13 +563,9 @@ class LoopNumeratorWriter(object):
         if self.n_mask and self.n_mask != len(table):
             raise LoopNumeratorError('%d flavour rows, masks of %d' % (len(table), self.n_mask))
         self.flavour_rows = table
-        if len(table) > 1:
-            data = export_v4.ProcessExporterFortran._get_broken_symmetry_data(
-                process, me.get_nexternal_ninitial()[1])
-            self.broken_sym = [broken_symmetry_factor(data, row) for row in table]
-        else:
-            # MadLoop leaves BROKEN_SYM out of an ungrouped virtual
-            self.broken_sym = [1]
+        # MadLoop's rule, single rows of merged particles included
+        data = loop_exporters.LoopProcessExporterFortranSA.virtual_broken_sym_data(me, len(table))
+        self.broken_sym = [broken_symmetry_factor(data, row) for row in table] if data else [1] * len(table)
         self.iden = me.get_denominator_factor()
         self.helavgfactor = me.get_hel_avg_factor()
         self.beams_helavgfactor = list(me.get_beams_hel_avg_factor())

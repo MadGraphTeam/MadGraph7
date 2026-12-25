@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -32,6 +33,10 @@
 #include <map>
 #include <sstream>
 #include <stdexcept>
+
+#ifdef MADMATRIX_LOOP_COLLIER
+#include <dlfcn.h>
+#endif
 
 #if defined( __FAST_MATH__ ) || ( defined( __FINITE_MATH_ONLY__ ) && __FINITE_MATH_ONLY__ )
 #error "LoopVirtual.cc tests NaN and thresholds: compile it with -fno-fast-math"
@@ -80,6 +85,7 @@ extern "C"
   void madmatrix_collier_set_mu_ir2( double mu2 );
   void madmatrix_collier_tnten( std::complex<double>* tn, const std::complex<double>* momvec, const std::complex<double>* mominv,
                                 const std::complex<double>* masses2, int n, int rank, double* tnerr );
+  std::intptr_t madmatrix_collier_data_address();
 }
 #endif
 
@@ -349,9 +355,13 @@ namespace madmatrix
           for( int k = 0; k < 4; k++ ) pden[i][k] = p[i][k];
       }
 
-      // COLLIER's global state, which every Virtual of the program shares: its initialisation
-      // (INITCOLLIER) for the largest loop and rank of the processes, the caches handed out, and
-      // the cache switched on. COLLIER runs on one thread.
+      // COLLIER's global state, which every Virtual of the loaded image (the library or program
+      // this file is built into) shares: its initialisation (INITCOLLIER) for the largest loop and
+      // rank of the processes, the caches handed out, and the cache switched on. It is right only
+      // when the image has its own COLLIER (linked statically, with hidden symbols): two images
+      // sharing one COLLIER would set each other's caches up again and hand out the same cache
+      // numbers. collierInOwnImage checks it, unless Virtual::shareCollier says that the program
+      // keeps the images' COLLIER use apart itself. COLLIER runs on one thread.
       struct CollierSystem
       {
         bool initialised = false;
@@ -366,6 +376,20 @@ namespace madmatrix
       {
         static CollierSystem system;
         return system;
+      }
+      bool& collierShared()
+      {
+        static bool shared = false;
+        return shared;
+      }
+      // whether the COLLIER that this image calls is in this image (see CollierSystem)
+      bool collierInOwnImage()
+      {
+        Dl_info mine{}, theirs{};
+        if( !dladdr( reinterpret_cast<const void*>( &collierSystem() ), &mine ) ||
+            !dladdr( reinterpret_cast<const void*>( madmatrix_collier_data_address() ), &theirs ) )
+          return false;
+        return mine.dli_fbase == theirs.dli_fbase;
       }
       // the global cache, as INITCOLLIER sets it up: every cache switched off
       void collierCaches( CollierSystem& c )
@@ -948,6 +972,9 @@ namespace madmatrix
         // used by the first library of a call only: when a later library redoes the point, the
         // cache is off for the rest of the call and its calls are not counted (MadLoop since its
         // PR 685), so that the cache sees one sequence of calls in every event.
+        if( !collierShared() && !collierInOwnImage() )
+          fail( "COLLIER is not in the library of the virtual: link it statically, with hidden symbols (two libraries sharing "
+                "one COLLIER would reset each other's caches)" );
         CollierSystem& c = collierSystem();
         const double reqacc = p.collier_required_accuracy == -1. ? p.mlstabthres * 1.0e-3 : p.collier_required_accuracy;
         if( c.initialised && ( c.reqacc != reqacc || c.mode != p.collier_mode || c.global_cache != p.collier_global_cache ||
@@ -1325,6 +1352,36 @@ namespace madmatrix
 #endif
     }
 
+    void Virtual::shareCollier()
+    {
+#ifdef MADMATRIX_LOOP_COLLIER
+      collierShared() = true;
+#endif
+    }
+
+    void Virtual::collierBrokenEvent()
+    {
+      // A loop of the event skips TNten (its momenta are not conserved), so the event's sequence
+      // of COLLIER calls is not the one the cache was set up for, or will be set up for when this
+      // is the cache's first event: COLLIER 1.2.9 then writes out of bounds at the next event that
+      // makes more calls. The rest of the event goes without the cache, and the cache system is set
+      // up again when the event had already used it.
+      const bool used = m_collier_open == 1;
+      collierCacheOff();
+#ifdef MADMATRIX_LOOP_COLLIER
+      if( used && m_params.collier_global_cache != 0 )
+      {
+        CollierSystem& c = collierSystem();
+        collierCaches( c );
+        std::fill( m_ncalls_first.begin(), m_ncalls_first.end(), -1 );
+        std::fill( m_ncalls.begin(), m_ncalls.end(), 0 );
+        m_collier_generation = c.generation;
+      }
+#else
+      (void)used;
+#endif
+    }
+
     void Virtual::collierEnd()
     {
 #ifdef MADMATRIX_LOOP_COLLIER
@@ -1522,6 +1579,7 @@ namespace madmatrix
           {
             state = -1;
             fpe = true;
+            collierBrokenEvent();
             return nullptr;
           }
       for( int k = 0; k < 4; k++ )
@@ -1942,9 +2000,16 @@ namespace madmatrix
         // answer has no accuracy (H = 1), so call makes it again
         Slot& s = slot( ev.row );
         double ref = 0.; // REF: the Born of the helicity asked for, summed over its squared orders
+        if( !ev.born ) fail( "the set-up of the filters needs the Born of the event (Event::born)" );
         for( int i = 1; i <= P.nsqsoborn; i++ ) ref = ref + ev.born[i];
         clearCaches();
         m_checking = true;
+        // a point whose evaluation of any configuration has a floating-point exception teaches the
+        // filters nothing: the slot is put back as it was before begin counted the point, and no
+        // filter file is deleted (MadLoop uses the point)
+        const Slot before = s;
+        m_check_fpe = false;
+        m_check_remove.clear();
         for( int h = 1; h <= P.ncomb; h++ )
         {
           for( int k = 0; k < P.ncomb; k++ ) mult[k] = k + 1 == h ? 1 : 0;
@@ -1952,6 +2017,14 @@ namespace madmatrix
           checkHelicity( s, ev.row, ev, h, ref );
         }
         m_checking = false;
+        if( m_check_fpe )
+        {
+          s = before;
+          s.ntry--; // begin counted the point (at 0 again, it counts as a failed attempt below)
+          std::cerr << " ##W03 WARNING A floating point exception in the set-up of the filters: the point is not used for it." << std::endl;
+        }
+        else if( !m_check_remove.empty() )
+          std::remove( m_check_remove.c_str() );
         if( m_collier ) collierEnd();
         if( s.ntry == 0 )
         {
@@ -2001,6 +2074,11 @@ namespace madmatrix
       // over the squared orders asked for
       bool fpe = false;
       pass( ev, 0, p.ctmode_init, m_res[0].data(), fpe, nullptr, false );
+      if( fpe || m_check_fpe )
+      {
+        m_check_fpe = true; // the point is not used (callOnce puts the slot back)
+        return;
+      }
       double* saved = &m_helsaved[3 * ( h - 1 )];
       saved[0] = saved[1] = saved[2] = 0.;
       for( int i = 1; i <= ns; i++ )
@@ -2119,7 +2197,7 @@ namespace madmatrix
                        "helicity configurations.\n"
                     << " ##MadLoop will try to reset the Helicity filter with the next PS points it receives." << std::endl;
           s.ntry = 0;
-          std::remove( file.c_str() );
+          m_check_remove = file; // deleted after the point, unless it had a floating-point exception
         }
         if( goodhel[h - 1] < -HELOFFSET && s.ntry != 0 &&
             isSame( saved, &m_helsaved[3 * ( std::abs( goodhel[h - 1] + HELOFFSET ) - 1 )], ref, true, p.hel_init_start_over, zt ) == 0 )
@@ -2129,7 +2207,7 @@ namespace madmatrix
                        "dependence relations.\n"
                     << " ##MadLoop will try to reset the Helicity filter with the next PS points it receives." << std::endl;
           s.ntry = 0;
-          std::remove( file.c_str() );
+          m_check_remove = file; // deleted after the point, unless it had a floating-point exception
         }
         if( h == P.ncomb && ( s.ntry != 0 || !p.hel_init_start_over ) ) s.done_double_check = true;
       }
@@ -2150,6 +2228,14 @@ namespace madmatrix
         bool fpe = false;
         pass( ev, 0, m_params.ctmode_run, m_res[0].data(), fpe, goodamp );
         estimate = m_res[0];
+        if( fpe )
+        {
+          // a partial sum (MadLoop returns it with H = 1): unstable, with the accuracy of an FPE
+          accuracy.assign( nc, 1.0 );
+          H = 4;
+          U = 0;
+          unstableDoubleMessage( ev, m_res, 1, true );
+        }
       }
       else
       {
@@ -2220,6 +2306,7 @@ namespace madmatrix
             accuracy = acc;
             H = 4;
             U = 0;
+            unstableDoubleMessage( ev, m_res, 2, fpe );
             break;
           }
           accuracy = acc;
@@ -2235,6 +2322,53 @@ namespace madmatrix
       m_acc = accuracy;
       if( m_collier ) collierEnd(); // SET_COLLIER_GLOBAL_CACHE(.FALSE.)
       return true;
+    }
+
+    void Virtual::unstableDoubleMessage( const Event& ev, const std::vector<std::vector<double>>& res, const int nevals, const bool fpe )
+    {
+      // MadLoop's ##W03 on an unstable point without quadruple precision (its first ten NEPS)
+      const Process& P = m_process;
+      const int ns = P.nsqso, nc = ns + 1;
+      m_neps++;
+      if( m_neps <= 10 )
+      {
+        std::vector<double> acc( nc ), estimate( 3 * nc );
+        computeAccuracy( res, nevals, nc, P.chosen_sqso, false, acc, estimate );
+        std::ostringstream m;
+        m << " ##W03 WARNING An unstable PS point was detected.\n ##W03 WARNING No quadruple precision will be used.\n";
+        if( fpe ) m << " ## The last DP reduction was deemed unstable because a floating point exception was encountered.\n";
+        if( ns != 1 )
+        {
+          m << " Accuracies for each split order, starting with the summed case\n DP accuracies (for each split order): ";
+          for( int s = 0; s < nc; s++ ) m << listed( acc[s] );
+          m << "\n";
+        }
+        else
+          m << " DP accuracy: " << listed( acc[1] ) << "\n";
+        for( int s = 0; s < nc; s++ )
+        {
+          if( ns == 1 && s == 0 ) continue;
+          if( s == 0 )
+            m << " Details for all split orders summed :\n";
+          else
+            m << " Details for split order index :" << std::setw( 12 ) << s << "\n";
+          m << " Best estimate (fin,1eps,2eps):";
+          for( int k = 0; k < 3; k++ ) m << listed( estimate[k * nc + s] );
+          m << "\n Finite double precision evaluations :";
+          for( int j = 0; j < nevals; j++ ) m << listed( res[j][s] );
+          m << "\n";
+        }
+        m << " PS point specification :\n Renormalization scale MU_R=" << listed( ev.mu_r ) << "\n";
+        for( int i = 0; ev.p && i < P.nexternal; i++ )
+        {
+          char line[160];
+          std::snprintf( line, sizeof( line ), "%2d %27.17E%27.17E%27.17E%27.17E\n", i + 1, ev.p[4 * i], ev.p[4 * i + 1], ev.p[4 * i + 2],
+                         ev.p[4 * i + 3] );
+          m << line;
+        }
+        std::cerr << m.str();
+      }
+      if( m_neps == 10 ) std::cerr << " Further output of the details of these unstable PS points will now be suppressed." << std::endl;
     }
 
     void Virtual::rescue( const Event& ev, const double* evaluations, Answer& out )
@@ -2253,7 +2387,8 @@ namespace madmatrix
       out.evaluations.clear();
       if( ev.row < 0 || ev.row >= P.nflavors ) fail( "the rescue of flavour row " + std::to_string( ev.row + 1 ) + ", which the process lacks" );
       if( ev.hel != -1 && ( ev.hel < 1 || ev.hel > P.ncomb ) ) fail( "no helicity configuration " + std::to_string( ev.hel ) );
-      for( int s = 0; s <= P.nsqsoborn; s++ ) out.ans[s] = ev.born[s];
+      if( ev.born )
+        for( int s = 0; s <= P.nsqsoborn; s++ ) out.ans[s] = ev.born[s];
       const double thres = ev.prec_asked > 0. ? ev.prec_asked : m_params.mlstabthres;
       const int nlib = static_cast<int>( m_params.libraries.size() );
       std::vector<double> accuracy( nc ), acc( nc ), estimate( 3 * nc );

@@ -61,6 +61,16 @@ contains
     call SwitchOffErrStop_cll()
   end subroutine mm_switch_off_err_stop
 
+  ! The address of a variable of COLLIER's cache module, to tell which loaded image holds this
+  ! COLLIER: LoopVirtual.cc keeps COLLIER's state in its own image, so COLLIER must be in that image
+  ! too (linked statically, with hidden symbols), not shared with another library. LOC is an
+  ! extension of gfortran and the other Fortran compilers MadLoop supports.
+  function mm_data_address() bind(C, name='madmatrix_collier_data_address') result(address)
+    use cache, only: ncache_max
+    integer(c_intptr_t) :: address
+    address = loc(ncache_max)
+  end function mm_data_address
+
   ! InitEvent_cll(cache), or InitEvent_cll() for cache 0 (no global cache)
   subroutine mm_init_event(cache) bind(C, name='madmatrix_collier_init_event')
     integer(c_int), value :: cache

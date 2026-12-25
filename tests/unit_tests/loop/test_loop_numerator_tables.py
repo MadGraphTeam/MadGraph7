@@ -122,6 +122,48 @@ class TestBrokenSymmetryFactor(unittest.TestCase):
             self.assertEqual(loop_numerator.broken_symmetry_factor(data, row), factor)
 
 
+class TestDriverTables(unittest.TestCase):
+    """set_driver_tables against the MadLoop output of the same process: the
+    C++ virtual multiplies by BROKEN_SYM wherever loop_matrix.f does, single
+    rows included (LoopProcessExporterFortranSA.virtual_broken_sym_data)"""
+
+    def test_single_row_of_merged_quarks(self):
+        """Grouped u d > u d [virt=QCD] has one row, [2, 1, 2, 1], and IDEN 72
+        (that of _quark _quark > _quark _quark): MadLoop multiplies by
+        BROKEN_SYM = 2, so the C++ tables must too, or every finite part and
+        pole is half of MadLoop's"""
+        from madgraph.interface.master_interface import MasterCmd
+        output = tempfile.mkdtemp(prefix='loop_tables_')
+        self.addCleanup(shutil.rmtree, output, True)
+        cmd = MasterCmd()
+        for line in ('set automatic_html_opening False', 'set nlo_flavor_grouping True',
+                     'import model loop_sm', 'generate u d > u d [virt=QCD]',
+                     'output standalone_fortran %s -f' % os.path.join(output, 'ud')):
+            cmd.exec_cmd(line, errorhandling=False)
+        mes = cmd._curr_matrix_elements.get_matrix_elements()
+        self.assertEqual(len(mes), 1)
+        writer = loop_numerator.LoopNumeratorWriter(mes[0], 'ud')
+        self.assertEqual(writer.flavour_rows, [[2, 1, 2, 1]])
+        self.assertEqual(writer.iden, 72)
+        self.assertEqual(writer.broken_sym, [2])
+        # loop_matrix.f divides by IDEN and multiplies by BROKEN_SYM
+        subprocesses = os.path.join(output, 'ud', 'SubProcesses')
+        [pdir] = [d for d in os.listdir(subprocesses) if d.startswith('P')]
+        with open(os.path.join(subprocesses, pdir, 'loop_matrix.f')) as stream:
+            self.assertIn('BROKEN_SYM(FLAVOR))', stream.read())
+
+    def test_rule_without_merged_particles(self):
+        """One row without merged particles: no BROKEN_SYM, on both sides"""
+        me = Mock()
+        me.get.return_value = [process((2, 2), (2, 2))]
+        me.get_nexternal_ninitial.return_value = (4, 2)
+        model = Mock()
+        model.get.return_value = {}
+        me.get.return_value[0].set('model', model)
+        self.assertIsNone(loop_exporters.LoopProcessExporterFortranSA.virtual_broken_sym_data(me, 1))
+        self.assertIsNotNone(loop_exporters.LoopProcessExporterFortranSA.virtual_broken_sym_data(me, 2))
+
+
 class TestHEFTVertex(unittest.TestCase):
     """loop_group_has_HEFT_vertex: whether a loop of a group has a vertex of
     massless vectors and massive scalars only, at least one of each, for which

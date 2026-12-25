@@ -174,6 +174,9 @@ int main( int argc, char** argv )
   typedef KernelPage<Kernel, PageMomenta, HostAccessWavefunctions, HostAccessAmplitudes> VirtualPage;
   const Process process = describe<Kernel>();
   Params params;
+  // MadLoop and the C++ use one COLLIER in turn, the harness keeping them apart, before any Virtual
+  // (Virtual::shareCollier). With LOOP_VIRTUAL_HARNESS_OWN_COLLIER set, the check of the refusal
+  if( !std::getenv( "LOOP_VIRTUAL_HARNESS_OWN_COLLIER" ) ) Virtual::shareCollier();
   try
   {
     params = Params::read( "MadLoop5_resources/MadLoopParams.dat" );
@@ -302,6 +305,9 @@ int main( int argc, char** argv )
   std::map<int, int> codes_ml, codes_cpp;
   int same = 0, differ = 0, differ_near = 0, rescue = 0, compared = 0, shown = 0;
   double worst_ratio = 0, worst_rel = 0, born_diff = 0, acc_lo = 1e300, acc_hi = 0;
+  // NaN and infinities among the answers (Born, finite part, poles) of every point, MadLoop's and the
+  // C++'s: the comparisons take maxima, which a NaN would pass
+  long nonfinite_ml = 0, nonfinite_cpp = 0;
   int worst_point = -1;
   // the worst number's point in full, and the worst difference in units of the larger of the two
   // codes' accuracy estimates of its point (reported only: criterion (b) takes MadLoop's)
@@ -497,6 +503,13 @@ int main( int argc, char** argv )
                       a.ret_code, acc_ml, acc_cpp, pt.nrs[0], pt.nrs[1], pt.nrs[2], pt.nrs[3], pt.nrs_acc[0], pt.nrs_acc[1], r.count,
                       r.pass, r.fail, r.hard_skip, r.native_acc, r.comp_acc );
       }
+      for( int s = 0; s < NCOLS; s++ )
+        for( int k = 0; k < 4; k++ )
+        {
+          const double ml = pt.ans[s][k], cpp = a.at( k, s );
+          nonfinite_ml += nonfinite( &ml, 1 );
+          nonfinite_cpp += nonfinite( &cpp, 1 );
+        }
       if( a.ret_code != pt.ret )
       {
         differ++;
@@ -609,7 +622,7 @@ int main( int argc, char** argv )
           r.dd_ncouplings = 2 * Kernel::ncouplings;
           r.dd_couplings = dd_coup.data();
           char error[512] = "";
-          if( rescue_coefficients( rescue_handle, &r, pr.data(), lr[h].data(), ctr.data(), error, sizeof( error ) ) != 0 )
+          if( rescue_coefficients( rescue_handle, 1, &r, pr.data(), lr[h].data(), ctr.data(), error, sizeof( error ) ) != 0 )
           {
             std::printf( "FAILED: the rescue's coefficients: %%s\n", error );
             return 2;
@@ -737,6 +750,57 @@ int main( int argc, char** argv )
                      over_failed == 0 ? "PASSED" : "FAILED", over, over_failed, DD_OVER_IEEE, over_ratio );
     }
   }
+  // A page of the rescue whose events have different couplings, as with an alpha_s per event:
+  // each lane must give, to the bit, what its event gives alone, and the couplings must matter.
+  // The second event's couplings are the first's times 2, exact in double-double.
+  bool page_ok = true;
+  if( rescue_handle && Virtual( process, params, true ).quadIntegrand() )
+  {
+    const int idx[2] = { rescued_points.empty() ? 0 : rescued_points[0],
+                         rescued_points.size() > 1 ? rescued_points[1] : std::min( 1, npoints - 1 ) };
+    std::vector<double> dd_coup2( dd_coup );
+    for( auto& x: dd_coup2 ) x *= 2;
+    madmatrix_loop_rescue_event r[2] = {};
+    for( int k = 0; k < 2; k++ )
+    {
+      const Point& pt = points[idx[k]];
+      r[k].row = pt.row;
+      r[k].hel = -1; // every helicity: one alone may have no coefficient (u d > u d at helicity 1)
+      r[k].mu_r = pt.mur;
+      r[k].p_user = &pt.p[0][0];
+      r[k].p = improved[idx[k]].data();
+      r[k].dd_parameters = dd_param.data();
+      r[k].dd_ncouplings = 2 * Kernel::ncouplings;
+      r[k].dd_couplings = k ? dd_coup2.data() : dd_coup.data();
+    }
+    constexpr int np = 8 * NEXTERNAL, nc = 4 * NLC, nt = 2 * NANS;
+    std::vector<double> pp( 2 * np ), cc( 2 * nc ), tt( 2 * nt ), p1( np ), c1( nc ), t1( nt ), c0( nc );
+    char error[512] = "";
+    bool failed = rescue_coefficients( rescue_handle, 2, r, pp.data(), cc.data(), tt.data(), error, sizeof( error ) ) != 0;
+    long lane_differ = 0, nonfinite_page = nonfinite( cc.data(), 2 * nc ) + nonfinite( tt.data(), 2 * nt );
+    for( int k = 0; k < 2 && !failed; k++ )
+    {
+      failed = rescue_coefficients( rescue_handle, 1, &r[k], p1.data(), c1.data(), t1.data(), error, sizeof( error ) ) != 0;
+      for( int n = 0; n < np && !failed; n++ ) lane_differ += std::memcmp( &pp[k * np + n], &p1[n], sizeof( double ) ) != 0;
+      for( int n = 0; n < nc && !failed; n++ ) lane_differ += std::memcmp( &cc[k * nc + n], &c1[n], sizeof( double ) ) != 0;
+      for( int n = 0; n < nt && !failed; n++ ) lane_differ += std::memcmp( &tt[k * nt + n], &t1[n], sizeof( double ) ) != 0;
+    }
+    // the second event with the first's couplings: its coefficients must change
+    madmatrix_loop_rescue_event same = r[1];
+    same.dd_couplings = dd_coup.data();
+    if( !failed ) failed = rescue_coefficients( rescue_handle, 1, &same, p1.data(), c0.data(), t1.data(), error, sizeof( error ) ) != 0;
+    long changed = 0;
+    for( int n = 0; n < nc && !failed; n++ ) changed += c0[n] != cc[nc + n];
+    if( failed )
+    {
+      std::printf( "FAILED: the rescue's coefficients of a page with two couplings: %%s\n", error );
+      return 2;
+    }
+    page_ok = lane_differ == 0 && changed > 0 && nonfinite_page == 0;
+    std::printf( "%%s rescue page with two sets of couplings (an alpha_s per event): points %%d and %%d, the second's couplings doubled; "
+                 "%%ld numbers of a lane differ from its event alone, %%ld coefficients change with the couplings, %%ld NaN or infinite\n",
+                 page_ok ? "PASSED" : "FAILED", idx[0], idx[1], lane_differ, changed, nonfinite_page );
+  }
   if( params.improve_ps_point >= 0 )
   {
     // MadLoop's own improvement of each point (IMPROVE_PS_POINT_PRECISION, in real*16)
@@ -775,10 +839,11 @@ int main( int argc, char** argv )
   const bool codes_ok = differ == differ_near && rescue == 0;
   std::printf( "%%s return codes: %%d points the same, %%d differ (%%d with an accuracy within a factor 10 of the threshold %%.1e), %%d need the rescue\n",
                codes_ok ? "PASSED" : "FAILED", same, differ, differ_near, thres, rescue );
-  const bool ans_ok = same > 0 && worst_ratio <= 1. && born_diff == 0.;
-  std::printf( "%%s answers: %%d (point, squared order, order in epsilon) compared; worst difference %%.3e of max(1e-9, MadLoop's accuracy)%%s, %%.3e of the sum of sizes; Born copied exactly: %%s\n",
+  const bool ans_ok = same > 0 && worst_ratio <= 1. && born_diff == 0. && nonfinite_ml == 0 && nonfinite_cpp == 0;
+  std::printf( "%%s answers: %%d (point, squared order, order in epsilon) compared; worst difference %%.3e of max(1e-9, MadLoop's accuracy)%%s, %%.3e of the sum of sizes; Born copied exactly: %%s; NaN or infinite answers: MadLoop %%ld, C++ %%ld\n",
                ans_ok ? "PASSED" : "FAILED", compared, worst_ratio,
-               worst_point >= 0 ? ( " at point " + std::to_string( worst_point ) ).c_str() : "", worst_rel, born_diff == 0. ? "yes" : "no" );
+               worst_point >= 0 ? ( " at point " + std::to_string( worst_point ) ).c_str() : "", worst_rel, born_diff == 0. ? "yes" : "no",
+               nonfinite_ml, nonfinite_cpp );
   if( worst_line[0] ) std::printf( "%%s\n", worst_line );
   if( worst_either_point >= 0 )
     std::printf( "answers against the larger accuracy of the two codes: worst difference %%.3e of max(1e-9, accuracy) at point %%d\n",
@@ -809,7 +874,7 @@ int main( int argc, char** argv )
   slowest( "C++ events through Virtual::call", slow_calls );
   slowest( "C++ pages (their first point and its code)", slow_pages );
   if( dump ) std::fclose( dump );
-  return codes_ok && ans_ok && rescue_ok ? 0 : 1;
+  return codes_ok && ans_ok && rescue_ok && page_ok ? 0 : 1;
 }
 """
 

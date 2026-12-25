@@ -164,6 +164,13 @@ namespace madmatrix
       // <filters>HelFilter_<row>.dat and <filters>LoopFilter_<row>.dat with a filter per row
       Virtual( const Process& process, const Params& params, bool rescue = false, const std::string& filters = "" );
 
+      // The constructor refuses a COLLIER that is not in the library (or program) of this file:
+      // the library keeps COLLIER's state, its initialisation and caches, for every Virtual it has,
+      // so it must have its own COLLIER, linked statically with hidden symbols. shareCollier, before
+      // the first Virtual, lifts the check for a program that keeps the use of one COLLIER apart
+      // itself: the validation harness, which calls MadLoop's Fortran and this file in turn.
+      static void shareCollier();
+
       // One call of MadLoop's SLOOPMATRIXHEL_THRES_FLAVOR with ALWAYS_TEST_STABILITY (BinothLHA's
       // FORCE_STABILITY_CHECK) for each event. A call reads and sets the state of MadLoop's filters
       // and of its last return code (COMMON ACC), so the events go to Virtual in MadLoop's order, by
@@ -307,7 +314,12 @@ namespace madmatrix
       Params m_params;
       bool m_quad = false;                       // QP_TOOLS_AVAILABLE
       bool m_rescue = false;                     // the rescue library's Virtual
-      int m_neps = 0;                            // the rescue's messages on unstable points: its NEPS
+      int m_neps = 0;                            // the messages on unstable points (##W03): MadLoop's NEPS
+      bool m_check_fpe = false;                  // a floating-point exception in the check phase's point
+      std::string m_check_remove;                // the filter file its double check failed, deleted after the point
+      // MadLoop's ##W03 message on an unstable point that stays in double precision: the nevals
+      // evaluations res[j][k * (nsqso + 1) + s]
+      void unstableDoubleMessage( const Event& ev, const std::vector<std::vector<double>>& res, int nevals, bool fpe );
       std::vector<double> m_pl;                  // scratch: the loop momenta of a group
       std::vector<std::complex<double>> m_coefs; // scratch: the coefficients of one integral
       std::vector<std::vector<double>> m_res;    // the evaluations of the stability test
@@ -339,6 +351,7 @@ namespace madmatrix
       // later library redoes the point); and the end of the event (CLEAR_COLLIER_CACHE)
       void collierEvent( const Event& event );
       void collierCacheOff();
+      void collierBrokenEvent(); // a loop of the event skipped COLLIER: its cache off, set up again if used
       void collierEnd();
       bool m_collier = false;                    // COLLIER is in MLReductionLib
       bool m_collier_uv = true, m_collier_ir = true; // the poles COLLIER computes (ML_LOOP_POLE_FLAGS)
