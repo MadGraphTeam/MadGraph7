@@ -3,6 +3,14 @@
 - 1.0.1 (XX/XX/XX):
    OM: The first launch of a scripted run (./bin/madgraph FILE) use precompiled wheel instead 
        of compiling from source
+   OM: LO flavour grouping (the default): a restriction that names only some of the grouped
+       flavours was silently ignored. 
+   OM: reweighting: 'change boost' stopped with a function that returns True or False (lambda p:
+       p.pid==23), and gave wrong momenta if the selected particles were at rest already.
+       A single selected particle is now exactly at rest after the boost: with helicity
+       reweighting, the weights depended on the rounding of its momentum.
+   OM: an 'add process' refused as a duplicate no longer leaves its first subprocesses in the
+       process list (they were written by the next output).
        
 - 1.0.0 (16/12/26)
    MG7: First release of MG7

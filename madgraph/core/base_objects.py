@@ -4502,6 +4502,86 @@ class Process(PhysicsObject):
 
         return super(Process, self).set(name, value) # call the mother routine
 
+    # Number of this process among those with the same name (see shell_string)
+    # and other flavors of the merged particles, set by
+    # MultiProcess.set_flavor_parts
+    flavor_part = 1
+
+    def get_flavor_suffix(self):
+        """What tells the directory of this process (with its decays) from the
+        one of a process with the same particles and other flavors"""
+
+        suffix = '_f%d' % self.flavor_part if self.flavor_part > 1 else ''
+        return suffix + ''.join(decay.get_flavor_suffix() for decay in
+                                self.get('decay_chains'))
+
+    # Restrictions on the propagators, compared with the ids of the diagrams
+    propagator_restrictions = ('forbidden_particles', 'forbidden_s_channels',
+                               'required_s_channels')
+
+    def _merged_members(self):
+        """{signed merged code: [signed member codes]} of the model"""
+
+        merged = self.get('model').get('merged_particles') or {}
+        return dict((sign * code, [sign * pdg for pdg in members])
+                    for code, members in merged.items() for sign in (1, -1))
+
+    def get_physical_restriction(self, name):
+        """The ids of a restriction ('forbidden_particles',
+        'forbidden_s_channels' or 'required_s_channels') as real particles:
+        a merged particle (flavour grouping) is replaced by its members."""
+
+        members = self._merged_members()
+        if name == 'required_s_channels':
+            return [list(ids) for id_list in self.get(name) for ids in
+                    itertools.product(*[members.get(i, [i]) for i in id_list])]
+        return [pdg for i in self.get(name) for pdg in members.get(i, [i])]
+
+    def get_diagram_restriction(self, name):
+        """The ids of a restriction as the diagrams carry them. With flavour
+        grouping a u propagator has the code of the merged quark, never 2. A
+        merged particle is forbidden when all its members are; when only some
+        are, the restriction depends on the flavours of the external legs (see
+        Amplitude.split_by_flavor_restrictions). A required member is replaced
+        by its merged particle, the flavour being checked there as well."""
+
+        members = self._merged_members()
+        if not members:
+            return self.get(name)
+        if name == 'required_s_channels':
+            codes = dict((pdg, code) for code, pdgs in members.items()
+                         for pdg in pdgs)
+            res = []
+            for id_list in self.get(name):
+                ids = [codes.get(i, i) for i in id_list]
+                if ids not in res:
+                    res.append(ids)
+            return res
+        physical = self.get_physical_restriction(name)
+        return physical + [code for code, pdgs in members.items()
+                           if all(pdg in physical for pdg in pdgs)]
+
+    def get_split_merged_particles(self):
+        """The (positive) codes of the merged particles of which a restriction
+        on the propagators names some members only: the diagrams then depend on
+        the flavours of the external legs. Empty without flavour grouping."""
+
+        # flavour grouping is refused for the loops
+        if self.get('perturbation_couplings'):
+            return frozenset()
+        res = []
+        members = self._merged_members()
+        for name in self.propagator_restrictions if members else ():
+            if name == 'required_s_channels':
+                physical = sum(self.get_physical_restriction(name), [])
+                res.extend(abs(code) for code, pdgs in members.items()
+                           if any(pdg in physical for pdg in pdgs))
+            else:
+                physical = self.get_physical_restriction(name)
+                res.extend(abs(code) for code, pdgs in members.items()
+                           if 0 < sum(pdg in physical for pdg in pdgs) < len(pdgs))
+        return frozenset(res)
+
     def get_squared_order_type(self, order):
         """ Return what kind of squared order constraint was specified for the
         order 'order'."""
@@ -4965,6 +5045,10 @@ class Process(PhysicsObject):
         # Just to be safe, remove all spaces
         mystr = mystr.replace(' ', '')
 
+        # Same particles as another process, for other flavors
+        if self.flavor_part > 1:
+            mystr += '_f%d' % self.flavor_part
+
         for decay in self.get('decay_chains'):
             mystr = mystr + "_" + decay.shell_string(schannel,forbid, main=False,
                                                      pdg_order=pdg_order)
@@ -5294,6 +5378,40 @@ class Process(PhysicsObject):
 
         return sorted_list
 
+    def flavors_for_sort(self):
+        """The flavor restrictions of the legs (flavour grouping), decays
+        included, in an order that does not depend on the one of the legs.
+        list_for_sort, hence ==, only has the ids: the decays z > u u~ g and
+        z > d d~ g are both z > _quark _quark~ g there."""
+
+        res = [sorted((leg.get('id'), sorted(leg.get('flavor')))
+                      for leg in self.get('legs') if leg.get('state') == state)
+               for state in (False, True)]
+        res.extend(sorted(decay.flavors_for_sort()
+                          for decay in self.get('decay_chains')))
+        return res
+
+    def restrictions_for_sort(self):
+        """What decides the diagrams and the helicities of the process for given
+        ids and flavors (list_for_sort, flavors_for_sort): the orders, the
+        s-channels and particles asked for or forbidden, the polarizations;
+        decays included, in an order that does not depend on the one of the
+        legs."""
+
+        res = [sorted(self.get(name).items()) for name in
+               ('orders', 'overall_orders', 'squared_orders', 'sqorders_types',
+                'constrained_orders')]
+        res.extend(sorted(self.get(name)) for name in
+                   ('required_s_channels', 'forbidden_onsh_s_channels',
+                    'forbidden_s_channels', 'forbidden_particles'))
+        res.append(sorted((leg.get('id'), leg.get('state'),
+                           sorted(leg.get('polarization')))
+                          for leg in self.get('legs')))
+        res.append([decay.restrictions_for_sort() for decay in
+                    sorted(self.get('decay_chains'),
+                           key=lambda decay: decay.list_for_sort())])
+        return res
+
     def compare_for_sort(self, other):
         """Sorting routine which allows to sort processes for
         comparison. Compare only process id and legs."""
@@ -5525,7 +5643,7 @@ class ProcessDefinition(Process):
 
         # Find s-channel propagators corresponding to the different orders
         max_order_prop = []
-        for idlist in self.get('required_s_channels'):
+        for idlist in self.get_diagram_restriction('required_s_channels'):
             max_order_prop.append([0,0])
             for id in idlist:
                 for parts, value in zip(particles, hierarchy):
