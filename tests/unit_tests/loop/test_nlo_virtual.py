@@ -141,7 +141,7 @@ class TestNloVirtual(unittest.TestCase):
 
     MANIFEST = {'library_process_id': 'PMM_B1_V', 'library_model': 'loop_sm',
                 'fingerprint': '8d1f1e2dd877cd14', 'split_order_names': ['QCD', 'QED'],
-                'filter_prefix': ''}
+                'filter_prefix': '', 'flavour_count': 3}
 
     def test_bridge_include(self):
         """nlo_virtual.inc names the library for virtual_madmatrix.f, in fixed form"""
@@ -149,6 +149,7 @@ class TestNloVirtual(unittest.TestCase):
         self.assertIn("      PARAMETER (NLO_VIRTUAL_LIBRARY=\n     $ 'PMM_B1_V')", text)
         self.assertIn("      PARAMETER (NLO_VIRTUAL_SPLIT_ORDERS=\n     $ 'QCD,QED')", text)
         self.assertIn("      PARAMETER (NLO_VIRTUAL_FILTER_PREFIX=\n     $ '')", text)
+        self.assertIn('      PARAMETER (NLO_VIRTUAL_NFLAVOURS=3)', text)
         self.assertIn('      PARAMETER (NLO_VIRTUAL_NSQSO_BORN=2)', text)
         self.assertTrue(all(len(line) <= 72 for line in text.splitlines()))
         self.assertRaises(nlo_virtual.NloVirtualError, nlo_virtual.bridge_include,

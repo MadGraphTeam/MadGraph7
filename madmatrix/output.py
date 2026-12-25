@@ -1237,6 +1237,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                 'filter_prefix': filter_prefix,
                 'split_order_names': list(writer.split_orders),
                 'squared_order_count': len(writer.sqso),
+                'flavour_count': len(writer.flavour_rows),
                 'reductions': sorted(set(
                     m for macros, _, _ in libraries for m in macros)),
                 'rescue': rescue,

@@ -39,7 +39,7 @@ c SLOOPMATRIXHEL_FLAVOR does (check_sudakov.f resets it to -1).
 
       subroutine sloopmatrix_thres_flavor(p, flav_idx, ans, prec_asked,
      $     prec_found, ret_code)
-      use mc_virtual_madmatrix, only: mmv_evaluate
+      use mc_virtual_madmatrix, only: mmv_evaluate, mmv_answer_dimension
       implicit none
       double precision p(0:3,*), ans(0:3,0:*), prec_asked
       double precision prec_found(0:*)
@@ -47,7 +47,14 @@ c SLOOPMATRIXHEL_FLAVOR does (check_sudakov.f resets it to -1).
       integer userhel
       common/userchoice/userhel
       include 'coupl.inc'
+      include 'nlo_virtual.inc'
       call virtual_madmatrix_load()
+c As MadLoop: a flavour it does not have gives zeros, and the return code
+c and accuracies are left as they are
+      if (flav_idx.lt.1.or.flav_idx.gt.nlo_virtual_nflavours) then
+         ans(0:3,0:mmv_answer_dimension()) = 0d0
+         return
+      endif
       call mmv_evaluate(p, userhel, flav_idx, g, mu_r, prec_asked, ans,
      $     prec_found, ret_code)
       end

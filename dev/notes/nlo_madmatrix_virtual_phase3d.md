@@ -2556,7 +2556,11 @@ The P directory of an mg7 output calls its C++ virtual through MadLoop's own ent
   `madmatrix_loop_set_paths`.
 - A call is one event of `umami_matrix_element`. The scale and g are `MU_R` and `G` of the
   model's COMMON blocks at the time of the call. ANS(k, 0) is the sum over the chosen squared
-  orders, and ANS(0, 1:), which no caller reads, is zero. PREC_ASKED changes
+  orders, and ANS(0, 1:) is zero. MadLoop gives the Born of each Born squared order there; its
+  one reader, `born_hel_from_virt` in `BinothLHA.f`'s sampled helicities, feeds only a check
+  that is commented out. A flavour outside 1 to `NLO_VIRTUAL_NFLAVOURS` (MadLoop's
+  `NVIRTUAL_FLAVORS`) gives zeros, as in MadLoop; the return code and accuracies are then left
+  as they are, where MadLoop copies those of its previous call. PREC_ASKED changes
   `umami:loop_threshold` when it changes. The options MadLoop reads at its initialisation are
   kept until the library is loaded. A change after the first evaluation, or
   `FORCE_STABILITY_CHECK(.FALSE.)`, stops the run. `ML_GET_RET_CODE_LIBRARY` inverts
@@ -2596,8 +2600,57 @@ from MadLoop on every point after a helicity call.
   program of an mg7 output calls a generated Fortran matrix element. What G7 still needs is the
   removal of MadLoop's files from the output (step 8).
 
-Not checked yet: check_sudakov and an EW process through the bridge (step 4), Linux (the
-version script and the `-z defs` of `libmc_born_support`).
+Not checked yet: Linux (the version script and the `-z defs` of `libmc_born_support`).
+
+### Step 4: per-point validation
+
+Each output below is `--me_exporter=mg7`, generated and compiled with `compile FO`, whose
+check_poles goes through the bridge. In every P directory a driver of MadLoop's interface,
+`SLOOPMATRIXHEL_THRES_FLAVOR`, is linked twice: once with `virtual_madmatrix.o` and once with
+`libMadLoop.a` (`make NLO_VIRTUAL=fortran libMadLoop.a`). Each link starts from empty filters
+and evaluates the same RAMBO points (MadLoop's `check_sa.f`) at mu_R = sqrt(s), with every
+virtual flavour of the directory (`VIRTUAL_FLAVOR_INDEX_D`). Criteria (b) and (c) are taken
+per (point, flavour) and squared order; the filter files are compared byte for byte.
+
+| Output (laptop, arm64, `simd_128`) | P dirs | check_poles | Rows | Return codes | (b) worst / bound | Born |
+|---|---|---|---|---|---|---|
+| p p > t t~ [QCD], grouped | 3 | 3 x 20/20 | 90 | 216, 236 | 6.5e-6 | 1.1e-14 |
+| p p > t t~ [QCD], ungrouped | 3 | 3 x 20/20 | 90 | 216, 236 | 6.5e-6 | 1.1e-14 |
+| p p > e+ e- j [QCD], grouped (2 flavours) | 6 | 6 x 20/20 | 240 | 216, 236 | 1.5e-5 | 9.0e-14 |
+| p p > e+ e- j [QCD], ungrouped | 12 | 12 x 20/20 | 240 | 216, 236 | 2.6e-5 | 8.5e-14 |
+| p p > w+ j [QCD], CKM, grouped (4 flavours) | 6 | 6 x 20/20 | 480 | 216, 236 | 1.1e-5 | 2.4e-14 |
+| p p > w+ j [QCD], CKM, ungrouped | 18 | 18 x 20/20 | 360 | 216, 236 | 1.1e-5 | 2.4e-14 |
+| p p > t t~ j [QCD], grouped | 7 | 7 x 20/20 | 105 | 216, 236 | 2.2e-4 | 8.1e-14 |
+| p p > t t~ QCD^2<=99 QED^2<=99 [QCD], loop_qcd_qed_sm, grouped (flavours 1, 2, 5; 4 loop and 3 Born squared orders) | 6 | 6 x 20/20 | 150 | 216, 236 | 2.1e-4 | 1.6e-14 |
+| u u~ > e+ e- [QED] --ewsudakov, loop_qcd_qed_sm_Gmu_forSudakov (EW loops), with helicities 1, 4, 13, 16 | 1 | 20/20 | 110 | 216, 236 | 3.4e-5 | 7.5e-14 |
+| p p > e+ e- j j [QCD], grouped | 11 | 11 x 20/20 | 540 | 216, 236, 237 | 0.11 | 2.6e-14 |
+
+Every return code and `ML_GET_RET_CODE_LIBRARY` is the same, and every filter file is identical.
+"(b) worst / bound" is the largest difference of the finite part or a pole, over the sum of
+their sizes, divided by max(1e-9, the accuracy of the point): 1 would fail. "Born" is the
+relative difference of ANS(0, 0). The driver and its scripts are in `~/Documents/p3d_work/bridge/vck`
+(not in the repository).
+
+**Forced rescue** (PREC_ASKED = 1e-16, mu_R = MZ, 12 points): u u~ > t t~, a grouped
+e+ e- j directory (u u~ and d d~ rows) and the EW virtual. Every call goes to quadruple
+precision in both virtuals, with the same codes (329 and 349), (b) passed, and identical filters.
+At the default threshold no RAMBO point above needs the rescue. The rescue fraction of a run is
+counted in steps 5 and 7.
+
+**check_sudakov** does not link in an mg7 output, whichever virtual it takes: the mg7 Sudakov
+wrapper has no `sdk_get_ncomb` and `sdk_get_hels` (Phase 3f, "Left" item 2: check_sudakov keeps
+its Fortran). Its virtual calls, the sum and `SLOOPMATRIXHEL_THRES_FLAVOR` with one helicity,
+are those of the driver above, checked on the EW process.
+
+Found and changed in this step:
+
+- The C++ entry point refused a flavour or helicity index out of range with an empty
+  `madmatrix_loop_error`; it now names the index and the library's count.
+- MadLoop gives zeros for a flavour outside 1 to `NVIRTUAL_FLAVORS`, and the bridge stopped.
+  The bridge now gives zeros too. The count is `flavour_count` in the manifest, which
+  `nlo_virtual.inc` passes as `NLO_VIRTUAL_NFLAVOURS`. No run asks for such a flavour:
+  `BinothLHA.f` stops on a flavour below 1, and the zeros of `VIRTUAL_FLAVOR_INDEX_D` are the
+  padding after the last FKS configuration.
 
 ## Changes to the plan's Phase 3d
 

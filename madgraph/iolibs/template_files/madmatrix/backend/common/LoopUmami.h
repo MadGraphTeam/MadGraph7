@@ -232,8 +232,18 @@ namespace madmatrix
           if( std::string( Kernel::split_order_names[o] ) == "QED" ) qed = o;
         for( std::size_t e = 0; e < count; e++ )
         {
-          if( flavor_in && flavor_in[offset + e] >= unsigned( Kernel::nflavors ) ) return UMAMI_ERROR;
-          if( helicity_in && helicity_in[offset + e] >= Kernel::ncomb ) return UMAMI_ERROR;
+          if( flavor_in && flavor_in[offset + e] >= unsigned( Kernel::nflavors ) )
+          {
+            m_error = "MadMatrix virtual: flavour index " + std::to_string( flavor_in[offset + e] ) + " of event " +
+                      std::to_string( offset + e ) + ", the library has " + std::to_string( Kernel::nflavors );
+            return UMAMI_ERROR;
+          }
+          if( helicity_in && helicity_in[offset + e] >= Kernel::ncomb )
+          {
+            m_error = "MadMatrix virtual: helicity index " + std::to_string( helicity_in[offset + e] ) + " of event " +
+                      std::to_string( offset + e ) + ", the library has " + std::to_string( Kernel::ncomb );
+            return UMAMI_ERROR;
+          }
         }
         if( !m_virtual ) setUp();
         for( std::size_t first = 0; first < count; first += nl )

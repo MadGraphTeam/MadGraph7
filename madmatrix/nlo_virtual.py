@@ -371,7 +371,8 @@ def _fortran_string(name, value):
 
 def bridge_include(manifest, born_squared_orders):
     """nlo_virtual.inc of a P directory: its library (manifest, from
-    generate_virtual_process) and MadLoop's NSQSO_BORN and PROC_PREFIX."""
+    generate_virtual_process), its number of virtual flavours (MadLoop's
+    NVIRTUAL_FLAVORS) and MadLoop's NSQSO_BORN and PROC_PREFIX."""
     lines = ['c The C++ virtual of this P directory (virtual_madmatrix.f)']
     for name, value in (('NLO_VIRTUAL_LIBRARY', manifest['library_process_id']),
                         ('NLO_VIRTUAL_MODEL', manifest['library_model']),
@@ -379,7 +380,9 @@ def bridge_include(manifest, born_squared_orders):
                         ('NLO_VIRTUAL_SPLIT_ORDERS', ','.join(manifest['split_order_names'])),
                         ('NLO_VIRTUAL_FILTER_PREFIX', manifest['filter_prefix'])):
         lines += _fortran_string(name, value)
-    lines += ['      INTEGER NLO_VIRTUAL_NSQSO_BORN',
+    lines += ['      INTEGER NLO_VIRTUAL_NFLAVOURS',
+              '      PARAMETER (NLO_VIRTUAL_NFLAVOURS=%d)' % manifest['flavour_count'],
+              '      INTEGER NLO_VIRTUAL_NSQSO_BORN',
               '      PARAMETER (NLO_VIRTUAL_NSQSO_BORN=%d)' % born_squared_orders]
     return '\n'.join(lines) + '\n'
 
