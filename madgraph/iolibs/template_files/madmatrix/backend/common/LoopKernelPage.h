@@ -100,7 +100,7 @@ namespace madmatrix
       KernelPage()
         : m_w( ALOHAOBJ::nw6 * Kernel::nwavefuncs ), m_pw( 4 * Kernel::nwavefuncs ), m_W( Kernel::nwavefuncs ),
           m_amp( Kernel::nbornamps + 1 ), m_ampl( 3 * Kernel::nctamps + 1 ), m_ct( ncounterterms ), m_ct1( ncounterterms ),
-          m_lc( ncoefficients ), m_lc1( ncoefficients )
+          m_lc( ncoefficients ), m_lc1( ncoefficients ), m_born( Kernel::nsqsoborn + 1 ), m_born1( Kernel::nsqsoborn + 1 )
       {
         for( int n = 0; n < Kernel::nwavefuncs; n++ ) m_W[n] = ALOHAOBJ( &m_pw[4 * n], &m_w[ALOHAOBJ::nw6 * n] );
       }
@@ -114,7 +114,10 @@ namespace madmatrix
       // stops the page before the kernel reads outside its tables (plan change 15 of
       // dev/notes/nlo_madmatrix_virtual_phase3d.md): every lane needs a row of the process, a lane
       // that takes no helicity too.
-      void run( const fptype_momenta* momenta, const int* rows, const cxtype_sv* couplings, const fptype* parameters, const int* mult )
+      // loops false: the Born alone (laneBorn), without the counterterms and coefficients, for a call
+      // that needs the Born of every helicity configuration (the set-up of the filters, an output)
+      void run( const fptype_momenta* momenta, const int* rows, const cxtype_sv* couplings, const fptype* parameters, const int* mult,
+                const bool loops = true )
       {
         for( int l = 0; l < nlanes; l++ )
         {
@@ -125,6 +128,7 @@ namespace madmatrix
         }
         for( auto& c: m_ct ) c = fptype_sv{};
         for( auto& c: m_lc ) c = cxzero_sv();
+        for( auto& c: m_born ) c = fptype_sv{};
         for( int h = 0; h < Kernel::ncomb; h++ )
         {
           bool any = false;
@@ -137,6 +141,10 @@ namespace madmatrix
           if( !any ) continue;
           Kernel::template tree_amplitudes<M_ACCESS, W_ACCESS, A_ACCESS>( momenta, Kernel::helicities[h], m_flavours, rows, couplings,
                                                                           parameters, m_W.data(), m_amp.data(), m_ampl.data() );
+          for( auto& c: m_born1 ) c = fptype_sv{};
+          Kernel::born_sum( m_amp.data(), fptype( 1 ), m_born1.data() );
+          for( int n = 1; n <= Kernel::nsqsoborn; n++ ) m_born[n] += m * m_born1[n];
+          if( !loops ) continue;
           for( auto& c: m_ct1 ) c = fptype_sv{};
           Kernel::counterterm_sum( m_amp.data(), m_ampl.data(), fptype( 1 ), m_ct1.data() );
           for( int n = 0; n < ncounterterms; n++ ) m_ct[n] += m * m_ct1[n];
@@ -153,6 +161,24 @@ namespace madmatrix
         for( int n = 0; n < ncoefficients; n++ ) coefficients[n] = laneOf( m_lc[n], l );
         for( int n = 0; n < ncounterterms; n++ ) counterterms[n] = laneOf( m_ct[n], l );
         for( int n = 0; n < 4 * Kernel::nwavefuncs; n++ ) momenta[n] = laneOf( m_pw[n], l );
+      }
+
+      // The Born of lane l summed over the helicity configurations of the page with their
+      // multipliers, normalised as born_matrix.f's call with the row and helicity hel (USERHEL) of
+      // the lane: born[nsqsoborn + 1], MadLoop's ANS(0, 0..nsqsoborn) when the page took every
+      // configuration (hel -1) or hel's alone with multiplier 1 (a page with loops false, say).
+      // The kernel takes it at the momenta it was given (improved when ImprovePSPoint >= 0),
+      // MadLoop at P_USER.
+      void laneBorn( const int l, const int row, const int hel, double* born ) const
+      {
+        born[0] = 0;
+        for( int s = 1; s <= Kernel::nsqsoborn; s++ )
+        {
+          born[s] = laneOf( m_born[s], l ) / Kernel::iden * Kernel::broken_sym[row];
+          if( Kernel::chosen_sqso_born[s - 1] ) born[0] += born[s];
+        }
+        if( hel != -1 )
+          for( int s = 0; s <= Kernel::nsqsoborn; s++ ) born[s] *= Kernel::helavgfactor;
       }
 
 #ifdef MADMATRIX_DOUBLEDOUBLE
@@ -196,6 +222,7 @@ namespace madmatrix
       std::vector<cxtype_sv> m_amp, m_ampl;
       std::vector<fptype_sv> m_ct, m_ct1;
       std::vector<cxtype_sv> m_lc, m_lc1;
+      std::vector<fptype_sv> m_born, m_born1; // the Born per squared order (born_sum), [0] unused
       int m_flavours[nlanes * Kernel::nexternal] = {}; // the flavours of each lane's legs, from its row
     };
   }

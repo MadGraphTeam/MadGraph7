@@ -372,11 +372,22 @@ int main( int argc, char** argv )
       pws( NL, std::vector<double>( 4 * Kernel::nwavefuncs ) ), borns( NL, std::vector<double>( NCOLS ) );
     std::vector<Event> events( NL );
     std::vector<Virtual::NinjaRSRetry> retries( NL ); // each event's, before the next call resets it
+    // the Born of each event, as the library computes it: a page of the kernel without loops, with
+    // the event's helicity configuration or all of them (MadLoop's ANS(0, :), born_matrix.f)
+    {
+      std::vector<int> bmult( NCOMB * NL, 0 );
+      for( int l = 0; l < NL; l++ )
+      {
+        const Point& pt = points[std::min( first + l, npoints - 1 )];
+        for( int h = 0; h < NCOMB; h++ ) bmult[h * NL + l] = ( pt.hel == -1 || pt.hel == h + 1 ) ? 1 : 0;
+      }
+      page.run( momenta.data(), rows, ccoup.data(), fparam.data(), bmult.data(), false );
+      for( int l = 0; l < lanes; l++ ) page.laneBorn( l, points[first + l].row, points[first + l].hel, borns[l].data() );
+    }
     for( int l = 0; l < lanes; l++ )
     {
       const int i = first + l;
       const Point& pt = points[i];
-      for( int s = 0; s < NCOLS; s++ ) borns[l][s] = pt.ans[s][0];
       Event& ev = events[l];
       ev.row = pt.row;
       ev.hel = pt.hel;
@@ -567,7 +578,10 @@ int main( int argc, char** argv )
           worst_rel = std::max( worst_rel, rel );
         }
       }
-      for( int s = 0; s < NCOLS; s++ ) born_diff = std::max( born_diff, std::abs( a.at( 0, s ) - pt.ans[s][0] ) );
+      // the Born, against MadLoop's (born_matrix.f at P_USER, the C++ at the improved momenta)
+      for( int s = 0; s <= Kernel::nsqsoborn; s++ )
+        if( pt.ans[s][0] != 0 || a.at( 0, s ) != 0 )
+          born_diff = std::max( born_diff, std::abs( a.at( 0, s ) - pt.ans[s][0] ) / std::max( std::abs( pt.ans[s][0] ), std::abs( a.at( 0, s ) ) ) );
       if( shown < 3 || show_points.count( i ) )
       {
         if( shown < 3 ) shown++;
@@ -850,10 +864,10 @@ int main( int argc, char** argv )
   const bool codes_ok = differ == differ_near && rescue == 0;
   std::printf( "%%s return codes: %%d points the same, %%d differ (%%d with an accuracy within a factor 10 of the threshold %%.1e), %%d need the rescue\n",
                codes_ok ? "PASSED" : "FAILED", same, differ, differ_near, thres, rescue );
-  const bool ans_ok = same > 0 && worst_ratio <= 1. && born_diff == 0. && nonfinite_ml == 0 && nonfinite_cpp == 0;
-  std::printf( "%%s answers: %%d (point, squared order, order in epsilon) compared; worst difference %%.3e of max(1e-9, MadLoop's accuracy)%%s, %%.3e of the sum of sizes; Born copied exactly: %%s; NaN or infinite answers: MadLoop %%ld, C++ %%ld\n",
+  const bool ans_ok = same > 0 && worst_ratio <= 1. && born_diff <= 1e-10 && nonfinite_ml == 0 && nonfinite_cpp == 0;
+  std::printf( "%%s answers: %%d (point, squared order, order in epsilon) compared; worst difference %%.3e of max(1e-9, MadLoop's accuracy)%%s, %%.3e of the sum of sizes; Born computed, largest relative difference %%.3e (bound 1e-10); NaN or infinite answers: MadLoop %%ld, C++ %%ld\n",
                ans_ok ? "PASSED" : "FAILED", compared, worst_ratio,
-               worst_point >= 0 ? ( " at point " + std::to_string( worst_point ) ).c_str() : "", worst_rel, born_diff == 0. ? "yes" : "no",
+               worst_point >= 0 ? ( " at point " + std::to_string( worst_point ) ).c_str() : "", worst_rel, born_diff,
                nonfinite_ml, nonfinite_cpp );
   if( worst_line[0] ) std::printf( "%%s\n", worst_line );
   if( worst_either_point >= 0 )

@@ -615,6 +615,11 @@ class LoopNumeratorWriter(object):
                 if key not in squared:
                     squared.append(key)
         self.nsqso_born = max(1, len(squared))
+        # born_matrix.f's CHOSEN_SO_CONFIGS, which its ANS(0) sums
+        self.chosen_sqso_born = export_v4.chosen_squared_orders(process, squared) if squared else [True]
+        # born_matrix.f divides by the polarizations of polarized beams: not ported
+        if any(leg.get('polarization') for leg in process.get('legs') if not leg.get('state')):
+            raise LoopNumeratorError('a virtual with polarized beams is not ported')
         self.max_spin_connected_to_loop = me.get_max_spin_connected_to_loop()
         # what MadLoop's IMPROVE_PS_POINT_PRECISION gets from its template
         # (loop_exporters.LoopProcessOptimizedExporterFortranSA.write_improve_ps):
@@ -915,6 +920,73 @@ class LoopNumeratorWriter(object):
                 lines.append('}')
         return [indent + line for line in lines]
 
+    def born_sum_lines(self, me, indent):
+        """ANSB[s] += hel_mult sum_{M,N} Re( sum_I conj(JAMP(I, N)) sum_J CF(I, J) JAMP(J, M) ) / DENOM(I)
+        for s the Born squared order of the amplitude orders M and N (0: their sum), the colour sum
+        of born_matrix.f's MATRIX on the Born amplitudes AMP, before its IDEN, BROKEN_SYM and
+        HELAVGFACTOR (the caller's): the Born that MadLoop's call returns in ANS(0, :)"""
+        import fractions
+        import madgraph.core.color_amp as color_amp
+        born_orders = [(so, amps) for so, amps in me.get_split_orders_mapping()[1]['born_amp_orders']]
+        if born_orders:
+            amp_order = {}
+            for index, (so, amps) in enumerate(born_orders):
+                for number in amps:
+                    amp_order[number] = index
+            squared = []
+            for i, (a, _) in enumerate(born_orders):
+                for b, _ in born_orders[:i + 1]:
+                    key = tuple(x + y for x, y in zip(a, b))
+                    if key not in squared:
+                        squared.append(key)
+            norders = len(born_orders)
+            sqso = [[squared.index(tuple(x + y for x, y in zip(born_orders[m][0], born_orders[n][0]))) + 1
+                     for n in range(norders)] for m in range(norders)]
+        else:
+            amp_order = collections.defaultdict(int)
+            norders, sqso = 1, [[1]]
+        if len(set(v for row in sqso for v in row)) != self.nsqso_born:
+            raise LoopNumeratorError('the Born has %d squared orders, its sum %d'
+                                     % (self.nsqso_born, len(set(v for row in sqso for v in row))))
+        jamps = me.get_born_color_amplitudes()
+        matrix = color_amp.ColorMatrix(me.get('born_color_basis'))
+        denominators = matrix.get_line_denominators()
+        ncolor = len(jamps)
+        if len(denominators) != ncolor:
+            raise LoopNumeratorError('%d Born colour flows, a colour matrix of %d' % (ncolor, len(denominators)))
+        lines = ['cxtype_sv jamp[%d][%d];' % (norders, ncolor),
+                 'for( int m = 0; m < %d; m++ )' % norders,
+                 '  for( int i = 0; i < %d; i++ ) jamp[m][i] = cxzero_sv();' % ncolor]
+        for i, flow in enumerate(jamps):
+            for coefficient, number in flow:
+                fermion, frac, imaginary, nc_power = coefficient
+                value = fractions.Fraction(fermion) * fractions.Fraction(frac) * fractions.Fraction(3) ** nc_power
+                amp = 'AMP[%d]' % (number - 1)
+                if imaginary:
+                    term = 'cxmake( fptype( 0 ), %s ) * %s' % (exact_constant(value), amp)
+                elif value == 1:
+                    term = amp
+                elif value == -1:
+                    term = '-' + amp
+                else:
+                    term = '%s * %s' % (amp, exact_constant(value))
+                lines.append('jamp[%d][%d] += %s;' % (amp_order[number], i, term))
+        for i in range(ncolor):
+            numerators = matrix.get_line_numerators(i, denominators[i])
+            terms = ['%s * jamp[m][%d]' % (exact_constant(fractions.Fraction(n)), j)
+                     for j, n in enumerate(numerators) if n != 0]
+            if not terms:
+                continue
+            lines.append('{')
+            lines.append('  cxtype_sv ztemp[%d];' % norders)
+            lines.append('  for( int m = 0; m < %d; m++ ) ztemp[m] = %s;' % (norders, ' + '.join(terms)))
+            for m in range(norders):
+                for n in range(norders):
+                    lines.append('  ANSB[%d] += hel_mult * cxreal( ztemp[%d] * cxconj( jamp[%d][%d] ) ) / fptype( %d );'
+                                 % (sqso[m][n], m, n, i, denominators[i]))
+            lines.append('}')
+        return [indent + line for line in lines]
+
     #---------------------------------------------------------------------------
     def closing_lines(self, index, T, NW, indent):
         """C += CONST * T for one loop amplitude"""
@@ -1070,6 +1142,8 @@ class LoopNumeratorWriter(object):
                '  // squared orders, whose values ANS(0, 1..nsqsoborn) the caller gives',
                '  static constexpr bool chosen_sqso[nsqso] = %s;' % bools(self.chosen_sqso),
                '  static constexpr int nsqsoborn = %d;' % self.nsqso_born,
+               '  // the Born\'s squared orders that born_matrix.f sums into ANS(0, 0) (its CHOSEN_SO_CONFIGS)',
+               '  static constexpr bool chosen_sqso_born[nsqsoborn] = %s;' % bools(self.chosen_sqso_born),
                '  // MadLoop\'s helicity and loop filters (loop_exporters.get_virtual_filter_flavor): filter_flavor',
                '  // is the only row they describe (1-based), 0 when there are none (the filters are off), -1',
                '  // for a filter per row: filter_slots[row] is then its slot (1-based), 0 for a row never evaluated',
@@ -1245,6 +1319,14 @@ class LoopNumeratorWriter(object):
         out.append('  {')
         out.append('    const fptype two_mult = 2 * hel_mult;')
         out += self.counterterm_sum_lines('    ')
+        out.append('  }')
+        out.append('')
+        out.append('  // ANSB[s] += the Born of one helicity, weighted by hel_mult: s its squared split order,')
+        out.append('  // 1..nsqsoborn in born_matrix.f\'s order (ANSB[0] is the caller\'s), the colour sum of')
+        out.append('  // born_matrix.f before its IDEN, BROKEN_SYM and HELAVGFACTOR')
+        out.append('  static void born_sum( const cxtype_sv* AMP, const fptype hel_mult, fptype_sv* ANSB )')
+        out.append('  {')
+        out += self.born_sum_lines(self.matrix_element, '    ')
         out.append('  }')
         out.append('')
         out.append('  // LOOPCOEFS[group][squared order][coefficient] += the coefficients of one helicity and row')
