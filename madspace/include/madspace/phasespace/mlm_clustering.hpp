@@ -133,6 +133,19 @@ struct ClusteringLine {
     double width;
 };
 
+// Two propagators that different diagrams put on the same internal line (the
+// external legs of `mask`, bit i for leg i) and that the history over every
+// diagram cannot tell apart: it keeps one of them (pdg_id1, met first, unless
+// pdg_id2 is the only one with a width) for every diagram, and with it the QCD
+// vertex, merging-jet or resonance status of the other. See lines_conflict in
+// mlm_clustering.cpp for which differences count.
+struct LineConflict {
+    int mask;
+    int pdg_id1;
+    int pdg_id2;
+    bool operator==(const LineConflict&) const = default;
+};
+
 // The diagrams one assignment of external flavours (and colour flow) of a
 // subprocess can be clustered along, given line by line.
 struct ClusteringClass {
@@ -317,6 +330,12 @@ public:
     // the density it evaluates; see the flavour-class comment in
     // mlm_clustering.cpp.
     const std::vector<int>& pdf_absolute_pdgs() const { return _pdf_absolute_pdgs; }
+    // The lines on which the diagrams disagree in a way the history over every
+    // diagram cannot follow (LineConflict), found while compiling it. Empty for
+    // the usual merged samples; when not, ClusteringHistory::diagram is the
+    // history that clusters each diagram along its own lines. Computed
+    // whatever the clustering_history, at no cost per event.
+    const std::vector<LineConflict>& line_conflicts() const { return _line_conflicts; }
 
 private:
     NamedVector<Value> build_function_impl(
@@ -355,6 +374,7 @@ private:
     std::vector<double> _prop_widths;
     std::vector<me_int_t> _pick_tables;
     std::vector<int> _pdf_absolute_pdgs;
+    std::vector<LineConflict> _line_conflicts;
     bool _has_same_flavor = false;
     int _beam_flags;
     int _jet_leg_mask;
