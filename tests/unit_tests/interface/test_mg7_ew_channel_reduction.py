@@ -198,6 +198,10 @@ class SubchannelNameTest(unittest.TestCase):
         subproc.multi_channel_data = None
         subproc.cuts = None
         subproc.mirror_beams = False
+        # s and the boost of the beams, per subprocess since massive beams
+        # (MadgraphProcess.beam_kinematics)
+        subproc.e_cm = process.e_cm
+        subproc.beam_rapidity = process.beam_rapidity
         return subproc
 
     def test_subchannels_have_their_own_names(self):

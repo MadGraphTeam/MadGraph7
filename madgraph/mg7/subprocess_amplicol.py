@@ -658,6 +658,13 @@ class AmplicolSubprocess(MadgraphSubprocess):
                 "dressed-lepton beams (beam.lepton_density) are not supported "
                 "with the AmpliCol output; use the madmatrix one"
             )
+        if getattr(self.process, "eva", False):
+            # the same for the effective vector bosons, whose densities need
+            # the helicity the matrix element picks
+            raise NotImplementedError(
+                "EVA beams (beam.eva) are not supported with the AmpliCol "
+                "output; use the madmatrix one"
+            )
         if self.process.upc_flux:
             # the same for the gamma-UPC luminosity
             raise NotImplementedError(
@@ -671,7 +678,7 @@ class AmplicolSubprocess(MadgraphSubprocess):
         for topology, color_order, _ in channel_topologies(self.meta, self.process):
             mappings.append(ms.PhaseSpaceMapping(
                 topology,
-                self.process.e_cm,
+                self.e_cm,
                 leptonic=self.process.leptonic,
                 invariant_power=phasespace_args["invariant_power"],
                 t_channel_mode=ms.PhaseSpaceMapping.color_ordered,
@@ -681,7 +688,7 @@ class AmplicolSubprocess(MadgraphSubprocess):
                     color_order,
                     mass_invariant_power=phasespace_args["color_ordered_mass_invariant_power"],
                 ),
-                beam_rapidity=self.process.beam_rapidity,
+                beam_rapidity=self.beam_rapidity,
                 mirror_beams=self.mirror_beams,
             ))
         if any(flavor["channels"][0] != 0 for flavor in flavors):

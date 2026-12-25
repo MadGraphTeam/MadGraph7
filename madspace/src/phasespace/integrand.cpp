@@ -358,6 +358,18 @@ Integrand::Integrand(
                         own_grid ? "" : pdf2_prefix
                     );
                 }
+            } else if (auto eva = std::get_if<EvaFlux>(&pdf_grid)) {
+                if (pdf_grid2) {
+                    throw std::invalid_argument(
+                        "pdf_grid2 cannot be combined with EVA beams"
+                    );
+                }
+                int beam = static_cast<int>(i);
+                _eva = true;
+                _pdfs.at(i) = PartonDensity(*eva, pid_vec, beam);
+                // the two lepton beams differ (charge, polarisation, energy),
+                // so mirrored events need the other beam's density
+                _pdfs_swapped.at(i) = PartonDensity(*eva, pid_vec, 1 - beam);
             } else {
                 if (pdf_grid2) {
                     throw std::invalid_argument(
@@ -372,6 +384,35 @@ Integrand::Integrand(
                 _pdfs_swapped.at(i) = PartonDensity(custom_pdf, pid_vec, 1 - beam);
             }
         }
+    }
+    for (auto& xs : diff_xs) {
+        if (xs.eva() != _eva) {
+            throw std::invalid_argument(
+                "EVA beams need EVA differential cross sections, and vice versa"
+            );
+        }
+        // the mapping puts massive incoming particles on their mass shells, and
+        // the flux of the cross sections has to be that of the same masses
+        std::vector<double> mapping_masses;
+        if (_mapping.massive_incoming()) {
+            for (double mass : _mapping.incoming_masses()) {
+                mapping_masses.push_back(std::abs(mass));
+            }
+        }
+        if (xs.incoming_masses() != mapping_masses) {
+            throw std::invalid_argument(
+                "the differential cross sections need the incoming_masses of the "
+                "phase-space mapping"
+            );
+        }
+    }
+    if (_eva && energy_scale && energy_scale->is_mlm()) {
+        throw std::invalid_argument("EVA beams cannot be combined with MLM merging");
+    }
+    if (_eva && !(diff_xs.at(0).has_pdf(0) && diff_xs.at(0).has_pdf(1))) {
+        throw std::invalid_argument(
+            "EVA differential cross sections take both beam densities (CachedPdf)"
+        );
     }
     if (parton_density_output) {
         if (std::holds_alternative<std::monostate>(pdf_grid) || !energy_scale ||
@@ -658,7 +699,7 @@ NamedVector<Type> Integrand::compute_channel_part_ret_types() const {
     ret.push_back("x1_acc", acc_float);
     ret.push_back("x2_acc", acc_float);
     ret.push_back("flavor_id", acc_int);
-    if (_mapping_chan_weights && _mapping.mirror_beams()) {
+    if ((_mapping_chan_weights || _eva) && _mapping.mirror_beams()) {
         ret.push_back("mirror_index_acc", acc_int);
     }
     ret.push_back("weight_after_cuts", acc_float);
@@ -1146,7 +1187,7 @@ NamedVector<Value> Integrand::build_channel_part(
     out.push_back("x1_acc", x_acc.at(0));
     out.push_back("x2_acc", x_acc.at(1));
     out.push_back("flavor_id", flavor_id);
-    if (_mapping_chan_weights && _mapping.mirror_beams()) {
+    if ((_mapping_chan_weights || _eva) && _mapping.mirror_beams()) {
         out.push_back("mirror_index_acc", fb.batch_gather(indices_acc, mirror_index));
     }
     out.push_back("weight_after_cuts", weight_after_cuts);
@@ -1539,6 +1580,16 @@ NamedVector<Value> Integrand::build_common_part(
             }
         }
         xs_args.push_back(alpha);
+        if (_diff_xs.at(0).eva()) {
+            // the densities of the helicity the matrix element picks
+            xs_args.push_back(fact_scales_acc.at(0));
+            xs_args.push_back(fact_scales_acc.at(1));
+            xs_args.push_back(
+                _mapping.mirror_beams()
+                    ? args.at("mirror_index_acc")
+                    : fb.full({static_cast<me_int_t>(0), fb.batch_size({momenta_acc})})
+            );
+        }
         return xs_args;
     };
     ValueVec xs_args = make_xs_args(pdfs_acc, alpha_qcd_acc);
