@@ -197,6 +197,28 @@ class TestFlavorLegSymmetry(FlavorLegSymmetryCase):
             self.assertSameProcesses(line, number)
             self.assertSameProcesses(line, number, expand=True)
 
+    def test_mirror_of_another_definition(self):
+        """u~ u~ > u~ u~, a crossing of u u > u u, is its own mirror: the one of
+        the second definition was taken for the mirror of the first one's,
+        which was counted twice while the other one was lost"""
+        lines = ['generate p p > j j QED=0 @1', 'add process p p > j j QCD=0 @%i']
+        for second in (2, 1):
+            for grouping in (True, False):
+                content = []
+                for option in ('', ' --use_crossing=False'):
+                    amplitudes = diagram_generation.AmplitudeList(self.generate(
+                        [lines[0] + option, lines[1] % second + option],
+                        grouping))
+                    cmd = self.get_cmd(grouping)
+                    with mock.patch.object(cmd, '_output_folds_crossings',
+                                           return_value=False):
+                        amplitudes = cmd._expand_recorded_crossings(amplitudes)
+                    content.append(sorted(
+                        (amp.get('process').get_beam_key(),
+                         sorted(amp.get('process').get('orders').items()),
+                         amp.get('has_mirror_process')) for amp in amplitudes))
+                self.assertEqual(content[0], content[1])
+
     def test_beam_key(self):
         """the mirror keeps the flavors and polarizations of each beam"""
         def keys(line):

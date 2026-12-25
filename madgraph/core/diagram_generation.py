@@ -2891,7 +2891,8 @@ class MultiProcess(base_objects.PhysicsObject):
     # (MadGraphCmd._expand_recorded_crossings) puts them back at that position,
     # so the expanded output -- its P directories, and the iproc.dat that
     # offsets each one's random seed -- matches a --use_crossing=False one.
-    _generation_rank = itertools.count()
+    # It is (number of the process definition, position in it).
+    _definition_rank = itertools.count()
 
     def default_setup(self):
         """Default values for all properties"""
@@ -3029,6 +3030,8 @@ class MultiProcess(base_objects.PhysicsObject):
 
         processes = base_objects.ProcessList()
         amplitudes = AmplitudeList()
+        # for generation_rank
+        definition, rank = next(MultiProcess._definition_rank), itertools.count()
 
         # failed_procs and success_procs are sorted processes that have
         # already failed/succeeded based on crossing symmetry
@@ -3337,7 +3340,7 @@ class MultiProcess(base_objects.PhysicsObject):
                                 permutations[crossed_index],
                                 permutation)
                             amplitude.get('process').generation_rank = \
-                                next(MultiProcess._generation_rank)
+                                (definition, next(rank))
                             amplitudes.append(amplitude)
                             success_procs.append(sorted_legs)
                             permutations.append(permutation)
@@ -3353,7 +3356,7 @@ class MultiProcess(base_objects.PhysicsObject):
                             # contribution is not lost, unlike merge_crossing=True).
                             index, (base_perm, crossed_perm) = record
                             process.generation_rank = \
-                                next(MultiProcess._generation_rank)
+                                (definition, next(rank))
                             amplitudes[index].get('crossed_processes')\
                                 .append((process, base_perm, crossed_perm))
                             logger.info("Crossed process %s recorded on %s "
@@ -3382,7 +3385,7 @@ class MultiProcess(base_objects.PhysicsObject):
                     # Succeeded in generating diagrams
                     if amplitude.get('diagrams'):
                         amplitude.get('process').generation_rank = \
-                            next(MultiProcess._generation_rank)
+                            (definition, next(rank))
                         amplitudes.append(amplitude)
                         success_procs.append(sorted_legs)
                         permutations.append(permutation)

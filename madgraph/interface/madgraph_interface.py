@@ -14743,7 +14743,14 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                        sorted(zip(ranks, range(len(entries)), entries))]
 
         expanded = diagram_generation.AmplitudeList()
-        seen = {}   # Process.get_beam_key -> amplitude, for mirror fold
+
+        def beam_key(proc, mirror=False):
+            """For the mirror fold, between the processes of one definition:
+            u u > u u of another one is not the mirror of this one"""
+            definition = proc.generation_rank[0] if None not in ranks else None
+            return (definition, proc.get('id'), proc.get_beam_key(mirror))
+
+        seen = {}   # beam_key -> amplitude
         for proc, amp, record, kept in entries:
             if record is None:
                 # a base, with the crossings it still folds
@@ -14751,19 +14758,19 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                 if 'crossed_processes' in amp:
                     amp.set('crossed_processes', kept)
                 expanded.append(amp)
-                seen[proc.get_beam_key()] = amp
+                seen[beam_key(proc)] = amp
                 continue
             _proc, base_perm, cross_perm = record
             xamp = diagram_generation.MultiProcess.\
                 cross_amplitude(amp, proc, base_perm, cross_perm)
             xamp.set('crossed_processes', [])
-            mirror = seen.get(proc.get_beam_key(mirror=True))
+            mirror = seen.get(beam_key(proc, mirror=True))
             if collect_mirror and mirror is not None:
                 mirror.set('has_mirror_process', True)
                 continue
             xamp.set('has_mirror_process', False)
             expanded.append(xamp)
-            seen[proc.get_beam_key()] = xamp
+            seen[beam_key(proc)] = xamp
         return expanded
 
     @staticmethod

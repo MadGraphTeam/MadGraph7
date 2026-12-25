@@ -93,6 +93,10 @@ ANNOUNCEMENT:
        particles: e+ e- > z{0} z{T}, z > l+ l-, z > l+ l- was 2 times too small.
    OM: flavour grouping: two decays of one particle with the same grouped legs but other diagrams
        (MSSM: p p > go go, go > j j n1, go > b b~ n1) had a rate 2 times too large.
+   OM: output madevent and standalone_fortran of two definitions with the same particles
+       (p p > j j QED=0 @1, add process p p > j j QCD=0 @2): the q~ q~ channels of the first one
+       were counted twice and those of the second one were lost, with or without grouping,
+       since 0.4.0 (--use_crossing=False was right).
    OM: python library of standalone_fortran (all_matrix.f, since 0.2.0): with the flavours in
        another order than the tabulated one, momenta were exchanged between legs that are not
        identical, or not exchanged when needed (z > q q~ q q~, z z with two decays), and the
