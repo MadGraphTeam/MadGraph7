@@ -477,9 +477,10 @@ def main(argv: list[str] | None = None) -> None:
     elif args.source:
         from_source = True
     elif args.yes:
-        from_source = (
-            saved.get("mode", "bin" if bin_available else "source") == "source"
-        )
+        # The saved mode, else the wheel when there is one. A saved "bin"
+        # without a matching wheel (a git checkout, another Python) builds
+        # from source rather than fail or install a wheel of other sources.
+        from_source = not bin_available or saved.get("mode", "bin") == "source"
     else:
         print("Welcome to the pyAmpliCol installer")
         from_source = not (
