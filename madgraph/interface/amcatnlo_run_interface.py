@@ -1709,7 +1709,38 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                             'c.m. of the Born and stays infrared safe for the '
                             'real emission.' % legs)
 
-        return super(aMCatNLOCmd,self).do_treatcards(line, amcatnlo)
+        # The variables which follow from the eMELA set (pdfscheme, ...) are
+        # set by compile() on the run_card in memory, and most of them are
+        # system parameters, not written in Cards/run_card.dat. A
+        # 'treatcards run' in another process (e.g. the Source makefile
+        # rebuilding run_card.inc because Cards/run_card.dat is newer) would
+        # then write the include file with their default values (pdfscheme=0
+        # instead of 6 for the Delta-scheme sets, etc.). Set them here, so
+        # that run_card.inc is always consistent with the PDF set.
+        tmode, topt = self.check_treatcards(self.split_arg(line))
+        loaded_here = False
+        if tmode in ['run', 'all']:
+            run_card = getattr(self, 'run_card', None)
+            if not isinstance(run_card, banner_mod.RunCard):
+                run_card = banner_mod.RunCard(topt['run_card'])
+                loaded_here = True
+            if self.uses_emela(run_card):
+                banner = getattr(self, 'banner', None)
+                if loaded_here or banner is None or \
+                   getattr(banner, 'run_card', None) is not run_card:
+                    banner = banner_mod.Banner()
+                    banner.add(pjoin(self.me_dir, 'Cards', 'param_card.dat'))
+                    banner.run_card = run_card
+                self.apply_emela_settings(banner, quiet=True)
+        if not loaded_here:
+            return super(aMCatNLOCmd,self).do_treatcards(line, amcatnlo)
+        # hand the updated card over to the common code, which otherwise
+        # reads it again from file
+        self.run_card = run_card
+        try:
+            return super(aMCatNLOCmd,self).do_treatcards(line, amcatnlo)
+        finally:
+            del self.run_card
     
     ############################################################################
     def set_configuration(self, amcatnlo=True, **opt):
@@ -5905,6 +5936,45 @@ RESTART = %(mint_mode)s
             input_files.append(pdfinput)            
         return input_files, output_files, required_output,  args
 
+    @staticmethod
+    def uses_emela(run_card):
+        """True if the run uses the eMELA densities for dressed leptons"""
+        return abs(run_card['lpp1']) == abs(run_card['lpp2']) in [3, 4] and \
+               run_card['pdlabel'].startswith('emela')
+
+    def get_emela_info(self, lhaid):
+        """the eMELA_info of the (last) set in lhaid, read from the copy in
+        lib/PDFsets if present (see link_and_copy_epdf), otherwise from the
+        eMELA data directory"""
+        epdfdatadir = subprocess.Popen([self.options['eMELA'], '--data'],
+                 stdout = subprocess.PIPE).stdout.read().decode().strip()
+        pdfsets = self.get_lhapdf_pdfsets_list_static(epdfdatadir, '6.2')
+        setname = pdfsets[lhaid[-1]]['filename']
+        info = pjoin(self.me_dir, 'lib', 'PDFsets', setname, setname + '.info')
+        if not os.path.exists(info):
+            info = pjoin(epdfdatadir, setname, setname + '.info')
+        return banner_mod.eMELA_info(info, self.me_dir)
+
+    def apply_emela_settings(self, banner, emela_info=None, quiet=False):
+        """set the run_card variables that follow from the eMELA set
+        (pdfscheme, alphascheme, flavours in the running of alpha, ...).
+        Most of them are system parameters, which are not written in
+        Cards/run_card.dat: they must be set again whenever the include
+        files are written (see do_treatcards)"""
+        if emela_info is None:
+            emela_info = self.get_emela_info(banner.run_card['lhaid'])
+        # find the uv scheme of the model. if a file called 'TOYXS' exists, use msbar
+        #  (for testing purposes only)
+        if os.path.exists(pjoin(self.me_dir, 'TOYXS')):
+            uvscheme = 0
+        else:
+            try:
+                Gmu = banner.get_detail('param_card', 'sminputs', 2)
+                uvscheme = 2 # Gmu scheme
+            except KeyError:
+                uvscheme = 1 # Alpha(mz) scheme
+        emela_info.update_epdf_emela_variables(banner, uvscheme, quiet=quiet)
+
     def link_and_copy_epdf(self, pdlabel, lhaid, libdir):
         """links and copies the libraries/PDFs from ePDF/eMELA
         pdlabel is in the form epdf:setname
@@ -6105,18 +6175,8 @@ RESTART = %(mint_mode)s
                 # and link eMELA
                 emela_info = self.link_and_copy_epdf(self.run_card['pdlabel'], self.run_card['lhaid'], libdir)
 
-                # find the uv scheme of the model. if a file called 'TOYXS' exists, use msbar
-                #  (for testing purposes only) 
-                if os.path.exists(pjoin(self.me_dir, 'TOYXS')):
-                    uvscheme = 0
-                else:
-                    try:
-                        Gmu = self.banner.get_detail('param_card', 'sminputs', 2)
-                        uvscheme = 2 # Gmu scheme
-                    except KeyError:
-                        uvscheme = 1 # Alpha(mz) scheme
                 # update the run_card variables (PDFscheme, alpha running params, etc) accordingly
-                emela_info.update_epdf_emela_variables(self.banner, uvscheme)
+                self.apply_emela_settings(self.banner, emela_info)
                 self.banner.write(pjoin(self.me_dir, 'Events', self.run_name, 
                           '%s_%s_banner2.txt' % (self.run_name, self.run_tag)))
 
