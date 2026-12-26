@@ -11,6 +11,10 @@
        reweighting, the weights depended on the rounding of its momentum.
    OM: an 'add process' refused as a duplicate no longer leaves its first subprocesses in the
        process list (they were written by the next output).
+   OM: LO flavour grouping (the default), madevent output: some resonances written in the event
+       had the wrong charge (w+ > d u~), and with sde_strategy=2 also the wrong flavours
+       (z > u d~). The momenta, colour flow and cross-section were right. With sde_strategy=2
+       a flavour is now only generated in the channels of its own diagrams.
        
 - 1.0.0 (16/12/26)
    MG7: First release of MG7

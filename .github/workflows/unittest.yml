@@ -759,6 +759,14 @@ jobs:
             cd $GITHUB_WORKSPACE
             ./tests/test_manager.py test_flavor_restrictions -t0
 
+      # Resonances written in the madevent events with flavor grouping. Named by
+      # module, so tests added to it later run too.
+      - name: "unittest_flavor_propagators"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_flavor_propagators -t0
+
       # gamma-UPC run_card labels, makefiles and exporters, plus the gamma-UPC
       # Fortran library compiled and checked directly (needs gfortran: the
       # module would be skipped without it, which fails the step).

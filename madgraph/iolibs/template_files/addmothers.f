@@ -80,6 +80,15 @@ c     is there and is used.
       integer nslot,ccode,idig,icleg,ialeg,itag
       include 'colorflow.inc'
 
+c     Propagators of the flavors that do not have the diagram behind
+c     SPROP: one diagram per configuration is not enough once several
+c     flavors share a matrix element (w+ > u d~ and w- > d u~ on the
+c     same legs). See write_flavor_propagators_file in export_v4.py
+      include 'flavor_propagators.inc'
+c     pdg codes of the s-channel propagators for the flavor of the event
+      integer prop_id(-nexternal:-1)
+      integer iclass
+
       logical             OnBW(-nexternal:0)     !Set if event is on B.W.
       common/to_BWEvents/ OnBW
       CHARACTER temp*600,temp0*7,integ*1,float*18
@@ -128,6 +137,33 @@ c     ...unless the diagram is passed in igraphs(1); then use that diagram
          endif
          lconfig = vec_igraph(ivec)
          if (lconfig.eq.0.and.igraphs(1).ne.i.and.ivec.eq.1) lconfig = igraphs(1)
+      endif
+c
+c   Propagators of this config for the flavor of the event (row ip)
+c
+      do i=-nexternal,-1
+         prop_id(i) = 0
+      enddo
+      do i=-nexternal+3,-1
+         prop_id(i) = sprop(numproc,i,lconfig)
+      enddo
+      if (NFLVPROP.gt.0.and.ip.ge.1.and.ip.le.NFLVROW) then
+         iclass = FLVROW_CLASS(ip,numproc)
+         if (iclass.gt.0) then
+            do k=1,NFLVPROP
+               if (FLVPROP_PROC(k).eq.numproc.and.
+     $             (FLVPROP_CONFIG(k).eq.lconfig.or.
+     $              FLVPROP_CONFIG(k).eq.0)) then
+                  if (btest(FLVPROP_CLASS((iclass-1)/NFLVBIT+1,k),
+     $                      mod(iclass-1,NFLVBIT))) then
+                     do i=-nexternal+3,-1
+                        prop_id(i) = FLVPROP_ID(-i,k)
+                     enddo
+                     exit
+                  endif
+               endif
+            enddo
+         endif
       endif
       is_LC=.true.
       maxcolor=0
@@ -238,8 +274,8 @@ c            Set idij (needed to keep track of BWs)
           endif
 c       Decide s- or t-channel (for not LC -> set to none
           if(i.gt.-nexternal+2.and.is_LC.and.
-     $         iabs(sprop(numproc,i,lconfig)).gt.0) then ! s-channel propagator
-            jpart(1,i)=sprop(numproc,i,lconfig)
+     $         iabs(prop_id(i)).gt.0) then ! s-channel propagator
+            jpart(1,i)=prop_id(i)
             ns=ns+1
           else if(nres.gt.0.and.maxcolor.gt.maxorg.and.is_LC) then
 c         For t-channel propagators, just check that the colors are ok
