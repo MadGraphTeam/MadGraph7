@@ -1681,6 +1681,20 @@ class Model(PhysicsObject):
         return label + ('x' if pdg < 0 else '')
     
 
+    # a member of the usual merged groups, and the pseudo-PDG preferred for it
+    conventional_merged_pdg = {1: 81, 11: 82, 12: 83}
+
+    def get_conventional_merged_pdg(self, pdg):
+        """The (signed) 81/82/83 a merged pseudo-PDG stands for, whatever code
+        define_merge_particle_for had to give it in this model (92 for the
+        charged leptons of loop_sm, whose ghost is 82). Any other code is
+        returned as it is."""
+        members = self.get('merged_particles').get(abs(pdg), ())
+        for member, code in self.conventional_merged_pdg.items():
+            if member in members:
+                return code if pdg > 0 else -code
+        return pdg
+
     def define_merge_particle_for(self, ids):
         """ this is an helper function for the merge_flavor function. It will
         return the particle,anti-particle that should be merged for the given list of ids."""
@@ -1695,13 +1709,13 @@ class Model(PhysicsObject):
         new_part = Particle()
         if 1 in ids:
             name = '_quark'
-            pdg_code = 81
+            pdg_code = self.conventional_merged_pdg[1]
         elif 11 in ids:
             name = '_lepton'
-            pdg_code = 82
+            pdg_code = self.conventional_merged_pdg[11]
         elif 12 in ids:
             name = '_neutrino'
-            pdg_code = 83
+            pdg_code = self.conventional_merged_pdg[12]
         else:
             name = '_merged%d' % nb_merged
             pdg_code = 90 + nb_merged

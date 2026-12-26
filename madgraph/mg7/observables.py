@@ -25,32 +25,29 @@ class HistItem:
     from_weight: bool = False
 
 
-# Flavor-merged legs carry a group id instead of a pdg. Every member of a group
-# shares the same mass -- that is what makes them mergeable -- so any member is
-# a valid representative for the kinematics.
-_MERGED_PID_REPRESENTATIVE = {
-    81: 1,   # light quarks   d u s c
-    82: 11,  # charged leptons e mu
-    83: 12,  # neutrinos      ve vm vt
-    92: 11,  # charged leptons when ghost owns 82 (loop_sm)
-}
+def merged_members(pid: int, meta: dict) -> list[int]:
+    """The particles a flavor-merged leg or propagator stands for, [] for a real
+    pdg id. The group ids depend on the model (81, 82 and 83 for the quarks,
+    charged leptons and neutrinos, unless the model has a particle with that
+    code: loop_sm has its charged leptons under 92), so they are read from the
+    "merged_particles" the exporter wrote in the metadata. Metadata without
+    them ([amplicol]) has real pdg ids only."""
+    return meta.get("merged_particles", {}).get(str(abs(pid)), [])
 
 
-def clean_pids(pids: list[int]) -> list[int]:
-    pids_out = []
-    for pid in pids:
-        pid = abs(pid)
-        if pid in _MERGED_PID_REPRESENTATIVE:
-            pid = _MERGED_PID_REPRESENTATIVE[pid]
-        elif 81 <= pid <= 99:
-            # Reserved for flavor merging. Anything outside this window is a
-            # real pdg (BSM models use codes in the millions), so let it pass.
-            raise ValueError(
-                f"unknown flavor-merged particle id {pid}; add its "
-                "representative to _MERGED_PID_REPRESENTATIVE"
-            )
-        pids_out.append(pid)
-    return pids_out
+def clean_pids(pids: list[int], meta: dict) -> list[int]:
+    """Unsigned pdg ids, with a member of its group for each flavor-merged id.
+    Every member of a group shares the same mass -- that is what makes them
+    mergeable -- so any of them is a valid representative for the kinematics."""
+    return [(merged_members(pid, meta) or [abs(pid)])[0] for pid in pids]
+
+
+def topology_pid(pid: int, meta: dict) -> int:
+    """The signed pdg id of a line as madspace knows it: it has 81 for a merged
+    light quark (MLM clustering), whatever the code of the model."""
+    if 1 in merged_members(pid, meta):
+        return 81 if pid > 0 else -81
+    return pid
 
 
 # observables that tell a particle from its antiparticle, and so need the signed
@@ -87,9 +84,9 @@ def observable_pids(
     assignment, provided every assignment of the subprocess forms the same
     pairs -- the cut is applied once to momenta that all of them share.
     """
-    all_pids = clean_pids(meta["incoming"]) + clean_pids(meta["outgoing"])
+    all_pids = clean_pids(meta["incoming"] + meta["outgoing"], meta)
     if observable_kwargs.get("observable") not in _SIGNED_OBSERVABLES:
-        if not any(abs(pid) >= 81 and abs(pid) <= 99 for pid in meta["outgoing"]):
+        if not any(merged_members(pid, meta) for pid in meta["outgoing"]):
             return all_pids
         return _merged_group_pids(
             meta, observable_kwargs, unmerged_meta, all_pids, strict
@@ -217,4 +214,5 @@ def decay_products(meta: dict, unmerged_meta: dict | None = None) -> set[int]:
 
 
 def pid_is_qcd(pid: int):
+    """For the ids of topology_pid."""
     return abs(pid) in [21, 1, 2, 3, 4, 5, 6, 81]

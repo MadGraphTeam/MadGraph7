@@ -582,11 +582,13 @@ class OneProcessExporterMG7(export_cpp.OneProcessExporterCPP):
         return (
             {
                 "incoming": self.incoming,
-                "merged_incoming": [
-                    abs(pdg) in self.model.get("merged_particles")
-                    for pdg in self.incoming
-                ],
                 "outgoing": self.outgoing,
+                # the particles of each flavor-merged id of the model, for the
+                # runtime to resolve the ids of the legs and propagators
+                "merged_particles": {
+                    str(pdg): list(members) for pdg, members
+                    in self.model.get("merged_particles").items()
+                },
                 "channels": self.channels,
                 "me_path": lib_me_path,
                 "path": proc_dir,
