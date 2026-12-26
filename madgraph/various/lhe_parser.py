@@ -2716,13 +2716,33 @@ class LegOrder(tuple):
         codes;
     flavors: with flavor grouping, {prefix: the pdgs on the grouped legs for
         each flavor of this matrix element, 0 for the other legs}; None: not
-        known."""
+        known.
+    The reweighting also sets
+    slot: the position in get_pdg_order, from 1;
+    procid: the process number that the library knows it by;
+    number: the process number (@N) in the banner of the events;
+    prefixes: all the matrix elements with these codes and this number
+        (None: not known);
+    states: the helicity states of each leg (None: not known);
+    shared: whether another slot has the same particles."""
+
+    slot = procid = number = prefixes = states = None
+    shared = False
 
     def __new__(cls, order, decays=None, flavors=None):
         obj = super().__new__(cls, (list(order[0]), list(order[1])))
         obj.decays = decays or {}
         obj.flavors = flavors
         return obj
+
+    def with_codes(self, codes):
+        """This matrix element with other codes on its legs"""
+
+        new = LegOrder(codes, self.decays)
+        new.slot, new.procid = self.slot, self.procid
+        new.number, new.prefixes = self.number, self.prefixes
+        new.states = self.states
+        return new
 
     @classmethod
     def conjugate(cls, order, conj, event):
@@ -3886,6 +3906,7 @@ class Event(list):
         # The helas sign flip is applied to locals rather than to a copy of the
         # boost momentum, which saves the copy and leaves the caller's object
         # untouched exactly as the copy did.
+        selected = []
         if isinstance(filter, FourMomentum):
             bpx, bpy, bpz, bE = -filter.px, -filter.py, -filter.pz, filter.E
         else:
@@ -3893,6 +3914,7 @@ class Event(list):
             for p in self:
                 if filter(p):
                     pboost += p
+                    selected.append(p)
             bpx, bpy, bpz, bE = -pboost.px, -pboost.py, -pboost.pz, pboost.E
 
         pnorm = bpx * bpx + bpy * bpy + bpz * bpz
@@ -3914,6 +3936,11 @@ class Event(list):
                 p.px = px + bpx * lf
                 p.py = py + bpy * lf
                 p.pz = pz + bpz * lf
+            if len(selected) == 1:
+                # exactly at rest: its helicity axis would be the direction of
+                # the rounding error (about 1e-14 GeV) otherwise
+                p = selected[0]
+                p.E, p.px, p.py, p.pz = mass, 0., 0., 0.
         # else: the system is at rest already, and the boost is the identity
         # (as in FourMomentum.boost)
 
@@ -5066,7 +5093,8 @@ class Event(list):
 
     def has_decays(self, order, merged_map=None):
         """Whether the event has the resonances of the matrix element `order`
-        (a LegOrder), with products that fit its legs"""
+        (a LegOrder), with products that fit its legs (and its flavors, when
+        they are known)"""
 
         if merged_map:
             map_pdg = lambda pdg: merged_pdg(pdg, merged_map)
@@ -5077,8 +5105,31 @@ class Event(list):
                                           merged_map=merged_map)
         except ValueError:
             return False
-        return any(True for decays in order.decays.values()
-                   for _ in self._fill_decays(mapping, map_pdg, decays))
+        flavors = order.flavors or {}
+        return any(prefix not in flavors or
+                   self._fit_flavors(mapping, map_pdg, groups, flavors[prefix])
+                   for prefix, decays in order.decays.items()
+                   for groups in self._fill_decays(mapping, map_pdg, decays))
+
+    def has_order(self, order, merged_map=None):
+        """Whether the final state of the event is written in the order of
+        `order` (a LegOrder with the codes of the event), for its flavors when
+        they are known"""
+
+        if merged_map:
+            map_pdg = lambda pdg: merged_pdg(pdg, merged_map)
+        else:
+            map_pdg = lambda pdg: pdg
+        if order[1] != [map_pdg(part.pid) for part in self
+                        if part.status == 1]:
+            return False
+        flavors = getattr(order, 'flavors', None)
+        if not flavors:
+            return True
+        mapping, _ = self.get_mapping(order, allow_reversed=False,
+                                      merged_map=merged_map)
+        row = self._get_flavor(mapping, map_pdg)
+        return any(row in rows for rows in flavors.values())
 
     def _get_movable(self, event_pos2order):
         """(external particles, positions among them of the final-state ones

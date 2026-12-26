@@ -187,12 +187,14 @@ class LoopPoleFortranTest(unittest.TestCase):
                 self.assertIn('REDUCTION DIAGNOSTIC PASSED', result.stdout)
 
     def write_collier_wrapper(self, source, nloop_groups=1, flavor_slots=1,
-                              slot_declaration='', slot='1'):
+                              slot_declaration='', slot='1',
+                              unique_id=1):
         """Render COLLIER_interface.inc source as TEST_ wrapper.f, with its includes.
 
         flavor_slots, slot_declaration, slot: the number of cache sets, and the
         declaration and expression of the set of the active virtual flavour row
-        (by default those of an ungrouped virtual: one set)."""
+        (by default those of an ungrouped virtual: one set).
+        unique_id: the number of the virtual, the last one of the output."""
         replacements = {
             'proc_prefix': 'TEST_', 'info_lines': '', 'process_lines': '',
             'real_dp_format': 'REAL*8', 'complex_dp_format': 'COMPLEX*16',
@@ -213,11 +215,11 @@ class LoopPoleFortranTest(unittest.TestCase):
         (self.work / 'coupl.inc').write_text(
             '      REAL*8 MU_R\n      COMMON/TEST_COUPL/MU_R\n')
         (self.work / 'unique_id.inc').write_text(
-            '      INTEGER UNIQUE_ID\n      PARAMETER(UNIQUE_ID=1)\n')
+            '      INTEGER UNIQUE_ID\n      PARAMETER(UNIQUE_ID=%d)\n' % unique_id)
         (self.work / 'global_specs.inc').write_text(
             '      INTEGER NPROCS,MAXNEXTERNAL,MAXCOLLIERSLOTS\n'
-            '      PARAMETER(NPROCS=1,MAXNEXTERNAL=3,MAXCOLLIERSLOTS=%d)\n'
-            % flavor_slots)
+            '      PARAMETER(NPROCS=%d,MAXNEXTERNAL=3,MAXCOLLIERSLOTS=%d)\n'
+            % (unique_id, flavor_slots))
 
     def test_collier_projection_and_mode_changes_invalidate_cached_tensors(self):
         # Compile the production wrapper against a deterministic COLLIER double.
@@ -498,11 +500,21 @@ C         With the cache off, as in a stability rescue.
         # the event, as recorded on the first cached events: one more call
         # reads past CachePoint (the SIGBUS of check_poles for p p > t t~
         # QCD^2=99 QED^2=99 [QCD] with loop_sm). The double below stops there.
+        # Each subprocess of an output has its own cache, number UNIQUE_ID here.
+        for unique_id in (1, 2):
+            with self.subTest(unique_id=unique_id):
+                self.check_collier_global_cache_during_rescue(unique_id)
+
+    def check_collier_global_cache_during_rescue(self, unique_id):
         self.write_collier_wrapper(
-            (TEMPLATES / 'COLLIER_interface.inc').read_text(), nloop_groups=8)
+            (TEMPLATES / 'COLLIER_interface.inc').read_text(), nloop_groups=8,
+            unique_id=unique_id)
+        # As in COLLIER, a switch of a cache that does not exist is ignored and
+        # nothing is recorded before the first event.
         module = '''module collier
 implicit none
-logical :: cache_on(4)=.false.
+integer,parameter :: mine=%d
+logical :: cache_on(mine)=.false.
 integer :: nevent=0,nmax=0,nmas=0,resets=0
 interface TNten_cll
 module procedure tensor,tadpole
@@ -515,7 +527,7 @@ real(8) :: e(0:r)
 t=1d0
 u=0d0
 e=0d0
-if(.not.cache_on(1)) return
+if(.not.cache_on(mine).or.nevent.eq.0) return
 nmas=nmas+1
 if(nevent.eq.1) then
   nmax=max(nmax,nmas)
@@ -534,7 +546,8 @@ end subroutine
 subroutine InitEvent_cll(i)
 integer,optional :: i
 if(.not.present(i)) return
-if(i.ne.1.or..not.cache_on(1)) return
+if(i.ne.mine) return
+if(.not.cache_on(mine)) return
 nevent=nevent+1
 nmas=0
 end subroutine
@@ -546,11 +559,11 @@ nmax=0
 end subroutine
 subroutine SwitchOnCache_cll(i)
 integer :: i
-cache_on(i)=.true.
+if(i.le.mine) cache_on(i)=.true.
 end subroutine
 subroutine SwitchOffCache_cll(i)
 integer :: i
-cache_on(i)=.false.
+if(i.le.mine) cache_on(i)=.false.
 end subroutine
 subroutine SwitchOffCacheSystem_cll()
 cache_on=.false.
@@ -561,7 +574,7 @@ end subroutine
 subroutine SetDeltaIR_cll(v,w)
 real(8) :: v,w
 end subroutine
-'''
+''' % unique_id
         for name in ('SetMuUV2_cll', 'SetMuIR2_cll'):
             module += ('subroutine %s(v)\nreal(8) :: v\nend subroutine\n') % name
         module += ('end module\nsubroutine INITCOLLIER()\nend subroutine\n'

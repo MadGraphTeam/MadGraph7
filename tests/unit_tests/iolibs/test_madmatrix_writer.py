@@ -783,6 +783,64 @@ class TestPropagatorDenominators(unittest.TestCase):
             self.assertRaises(aloha.ALOHAERROR,
                               lambda: self.routines([(('FFV2',), [tag], 3)], gauge=3))
 
+class TestConjugateOfExternalParameter(unittest.TestCase):
+    """External parameters are declared as real numbers, also those of
+    type='complex' in the UFO model, and the conj of cxsmpl takes no real."""
+
+    @staticmethod
+    def converter(running=(), wanted_couplings=()):
+        """The converter of a model with a complex-typed external mdl_y, which
+        the terms of running evolve (running.py)"""
+        from madgraph.core import base_objects
+        from madmatrix.model_handling import MadMatrixUFOModelConverter
+        variable = base_objects.ModelVariable
+        # as the import of a model writes it
+        dependence = ('y',) if running else ()
+        external = base_objects.ParamCardVariable('mdl_y', 0.1, 'YUK', [1, 1])
+        external.type = 'complex'
+        model = base_objects.Model()
+        model.set('name', 'conj_external')
+        model.set('parameters', {
+            ('external',): [external],
+            dependence: [variable('mdl_conjg__y', ' complexconjugate(mdl_y) ', 'complex'),
+                         variable('mdl_z', 'complex(1,2)*mdl_y', 'complex'),
+                         variable('mdl_conjg__z', ' complexconjugate(mdl_z) ', 'complex')]})
+        model.set('couplings', {
+            dependence: [variable('GC_1', 'complexconjugate(mdl_y)*complexconjugate(mdl_z)',
+                                  'complex')]})
+        if running:
+            model['running_elements'] = list(running)
+        return MadMatrixUFOModelConverter(model, '.', wanted_couplings=list(wanted_couplings))
+
+    def test_conj_only_of_complex_parameters(self):
+        converter = self.converter()
+        self.assertIn('double mdl_y;', converter.write_parameters(converter.params_indep))
+        lines = converter.write_set_parameters(converter.params_indep)
+        self.assertIn('mdl_conjg__y = mdl_y;', lines)
+        self.assertIn('mdl_conjg__z = conj( mdl_z );', lines)
+        self.assertIn('GC_1 = mdl_y * conj( mdl_z );',
+                      converter.write_set_parameters(converter.coups_indep))
+
+    def test_conj_of_running_parameter(self):
+        """What depends on a parameter that runs is written per event"""
+        from types import SimpleNamespace
+
+        class RunObject(SimpleNamespace):
+            def __str__(self):
+                return self.name
+
+        y, g_s = RunObject(name='y', lhablock='YUK'), RunObject(name='aS', lhablock=None)
+        running = [SimpleNamespace(value='-1.', run_objects=[[y, y, g_s]])]
+        converter = self.converter(running)
+        self.assertIn('mdl_conjg__y', [p.name for p in converter.params_dep])
+        lines = converter.write_dependent_assignments(converter.params_dep)
+        self.assertIn('mdl_conjg__y = mdl_y;', lines)
+        self.assertIn('mdl_conjg__z = conj( mdl_z );', lines)
+        converter = self.converter(running, ['GC_1'])
+        lines = converter.write_dependent_assignments(list(converter.coups_dep.values()))
+        self.assertIn('GC_1 = mdl_y * conj( mdl_z );', lines)
+
+
 class TestCustomPropagatorParameters(unittest.TestCase):
     """A custom propagator reads its extra model parameters as routine
     arguments, so they are runtime parameters like masses and widths."""

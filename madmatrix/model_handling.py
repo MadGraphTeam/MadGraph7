@@ -2093,6 +2093,17 @@ Parameters::getDerivativeByName( std::string, double*, double* )
         return "\n  ".join(def_flv)
 
     # AV - overload export_cpp.UFOModelConverterCPP method (improve formatting)
+    def drop_real_conj(self, expr):
+        """The C++ expression without the conj of its real parameters: every
+        external parameter is declared as a real number, also when the UFO model
+        says type='complex', because the param_card holds reals, and the conj of
+        the cxsmpl class does not accept a real argument (unlike std::conj)."""
+
+        real_names = set(p.name for p in self.params_indep + self.params_dep
+                         if p.type == 'real')
+        return re.sub(r'\bconj\((\w+)\)', lambda match: match.group(1)
+                      if match.group(1) in real_names else match.group(0), expr)
+
     def write_set_parameters(self, params):
         # Independent, SLHA-card-level parameters (self.params_ext_names) get
         # an inline check for a runtime override (e.g. set by name via the
@@ -2115,7 +2126,7 @@ Parameters::getDerivativeByName( std::string, double*, double* )
                     res_strings.append('seedDerivative("%s", %s);' %
                                        (param.name, param.name))
             else:
-                res_strings.append(param.expr)
+                res_strings.append(self.drop_real_conj(param.expr))
         res = "\n".join(res_strings)
         res = res.replace('ABS(','std::abs(') # for SMEFT #614 and #616
         res = res.replace('(','( ')
@@ -2145,7 +2156,7 @@ Parameters::getDerivativeByName( std::string, double*, double* )
     def write_dependent_assignments(self, params):
         """'name = expr;' per aS-dependent parameter or coupling, as written in
         computeDependentCouplings_fromG (the caller prepends the declaration)."""
-        res = '\n'.join(param.expr for param in params)
+        res = '\n'.join(self.drop_real_conj(param.expr) for param in params)
         res = res.replace('ABS(','std::abs(') # for SMEFT #614 and #616
         res = res.replace('std::complex<','cxsmpl<') # custom simplex complex class (with constexpr arithmetics)
         res = res.replace('sqrt(','constexpr_sqrt(') # constexpr sqrt (based on iterative Newton-Raphson approximation)
