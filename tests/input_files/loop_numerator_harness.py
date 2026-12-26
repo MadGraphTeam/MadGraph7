@@ -2118,7 +2118,7 @@ def generate(directory, output, pname, mg_root, madmatrix_output, model_name=Non
         raise RuntimeError('%s predates the exact constants: write the MadMatrix output again' % madmatrix_output)
     # the loop headers of this tree (the MadMatrix output may predate them)
     for header in ('LoopPolynomial.h', 'LoopFlavour.h', 'LoopVirtual.h', 'LoopVirtual.cc', 'LoopKernelPage.h', 'LoopModel.h',
-                   'LoopModelValues.h', 'LoopModelValues.cc', 'LoopUmami.h',
+                   'LoopModelValues.h', 'LoopModelValues.cc', 'LoopUmami.h', 'MatrixExponential.h',
                    'LoopRescue.h', 'LoopCollier.f90', 'LoopCutTools.f90', 'LoopNinjaQuad.f90', 'LoopNinjaRS.f90',
                    'LoopTIRust.f90', 'LoopQuadKinematics.inc'):
         shutil.copy(pjoin(mg_root, 'madgraph', 'iolibs', 'template_files', 'madmatrix', 'backend', 'common', header),

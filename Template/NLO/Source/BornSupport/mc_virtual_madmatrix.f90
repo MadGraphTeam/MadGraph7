@@ -12,7 +12,11 @@
 ! SLOOPMATRIXHEL_THRES_FLAVOR with FORCE_STABILITY_CHECK, at the strong
 ! coupling G and the scale MU_R of the model's COMMON blocks when it is made
 ! (MadLoop's UV counterterms take the MU_R of the last UPDATE_AS_PARAM with
-! UPDATELOOP, which BinothLHA.f makes just before). The library finds the
+! UPDATELOOP, which BinothLHA.f makes just before), and at the strong coupling
+! GOTHER at the extra scale of running.py of that UPDATE_AS_PARAM, to which the
+! library evolves the parameters that running.py evolves, as the model's
+! C_RUNNING does for MadLoop (mmv_set_running: the constants of their
+! evolution). The library finds the
 ! filter files and MadLoopParams.dat where MadLoop finds them
 ! (madloop_path), and its rescue library beside it. ANS(0, 1:) (the Born per
 ! squared order, which no caller reads) is zero.
@@ -29,7 +33,7 @@
 ! in the order of the record pass (one call for the page: the library makes
 ! its SIMD pages, its reductions one event at a time). The calls of the
 ! integrand then take the answer of the request with the same inputs, every
-! bit of them (momenta, helicity, flavour, g, mu_r, threshold); one without
+! bit of them (momenta, helicity, flavour, g, g', mu_r, threshold); one without
 ! a match is evaluated alone. The library computes each event alone and in
 ! the order of the calls of the integrand, so the answers are the bytes of
 ! those without the prefetch. mmv_begin starts a cohort and counts the
@@ -51,7 +55,7 @@ module mc_virtual_madmatrix
        meta_squared_order_powers = 10, meta_coupling_names = 11, meta_loop_scheme = 15, &
        meta_squared_order_selected = 17
   integer(c_int), parameter :: in_momenta = 0, in_flavor_index = 2, in_helicity_index = 6, &
-       in_scale = 12, in_g_strong = 17
+       in_scale = 12, in_g_strong = 17, in_g_strong_extra_scale = 21
   integer(c_int), parameter :: out_matrix_element = 0, out_loop = 17, out_loop_accuracy = 29, &
        out_loop_return_code = 30
 
@@ -93,7 +97,7 @@ module mc_virtual_madmatrix
   integer, save :: nrequests = 0, ndispatched = 0, next_request = 1
   real(8), allocatable, save :: req_p(:,:,:)            ! (0:3, npar, request)
   integer, allocatable, save :: req_hel(:), req_flavour(:), req_code(:)
-  real(8), allocatable, save :: req_g(:), req_mu(:), req_prec(:), req_born(:)
+  real(8), allocatable, save :: req_g(:), req_gx(:), req_mu(:), req_prec(:), req_born(:)
   real(8), allocatable, save :: req_loop(:,:,:)         ! (nsqso, 3, request)
   real(8), allocatable, save :: req_accuracy(:,:)       ! (0:nsqso, request)
   logical, allocatable, save :: req_used(:)
@@ -102,7 +106,7 @@ module mc_virtual_madmatrix
   real(8), save :: t_library = 0d0
 
   public :: mmv_load, mmv_evaluate, mmv_option, mmv_nsqso, mmv_answer_dimension, &
-       mmv_power, mmv_code_library, mmv_record, mmv_begin, mmv_report
+       mmv_power, mmv_code_library, mmv_record, mmv_begin, mmv_report, mmv_set_running
 
 contains
 
@@ -178,24 +182,25 @@ contains
 
   ! MadLoop's SLOOPMATRIXHEL_THRES_FLAVOR(P, HEL, FLAV_IDX, ANS, PREC_ASKED,
   ! PREC_FOUND, RET_CODE): hel = -1 sums the helicities (virtual_madmatrix.f
-  ! gives MadLoop's USERHEL)
-  subroutine mmv_evaluate(p, hel, flavour, g, mu_r, prec_asked, ans, prec_found, ret_code)
-    real(8), intent(in) :: p(0:3,*), g, mu_r, prec_asked
+  ! gives MadLoop's USERHEL); gx the strong coupling at the extra scale of
+  ! running.py (MadFKS's GOTHER, 0 without running)
+  subroutine mmv_evaluate(p, hel, flavour, g, gx, mu_r, prec_asked, ans, prec_found, ret_code)
+    real(8), intent(in) :: p(0:3,*), g, gx, mu_r, prec_asked
     integer, intent(in) :: hel, flavour
     real(8), intent(out) :: ans(0:3,0:*), prec_found(0:*)
     integer, intent(out) :: ret_code
     real(c_double), allocatable, target :: momenta(:,:), loop(:,:), accuracy(:)
-    real(c_double), target :: born, scale, g_strong
+    real(c_double), target :: born, scale, g_strong, g_extra
     integer(c_int), target :: row, helicity, code
-    integer(c_int) :: input_keys(5), output_keys(4)
-    type(c_ptr) :: inputs(5), outputs(4)
+    integer(c_int) :: input_keys(6), output_keys(4)
+    type(c_ptr) :: inputs(6), outputs(4)
     integer(c_size_t) :: ninputs
     integer :: i, k, j
     real(8) :: t0, t1
     if (status /= 1) call fail('the virtual is called before it is loaded')
     if (ndispatched < nrequests) call dispatch()
     if (nrequests > 0) then
-       j = find(p, hel, flavour, g, mu_r, prec_asked)
+       j = find(p, hel, flavour, g, gx, mu_r, prec_asked)
        if (j > 0) then
           req_used(j) = .true.
           n_served = n_served + 1
@@ -213,14 +218,15 @@ contains
     row = flavour - 1
     scale = mu_r
     g_strong = g
-    input_keys(1:4) = [in_momenta, in_flavor_index, in_scale, in_g_strong]
-    inputs(1:4) = [c_loc(momenta), c_loc(row), c_loc(scale), c_loc(g_strong)]
-    ninputs = 4
+    g_extra = gx
+    input_keys(1:5) = [in_momenta, in_flavor_index, in_scale, in_g_strong, in_g_strong_extra_scale]
+    inputs(1:5) = [c_loc(momenta), c_loc(row), c_loc(scale), c_loc(g_strong), c_loc(g_extra)]
+    ninputs = 5
     if (hel /= -1) then
        helicity = hel - 1
-       input_keys(5) = in_helicity_index
-       inputs(5) = c_loc(helicity)
-       ninputs = 5
+       input_keys(6) = in_helicity_index
+       inputs(6) = c_loc(helicity)
+       ninputs = 6
     end if
     output_keys = [out_matrix_element, out_loop, out_loop_accuracy, out_loop_return_code]
     outputs = [c_loc(born), c_loc(loop), c_loc(accuracy), c_loc(code)]
@@ -264,6 +270,33 @@ contains
     threshold_set = .true.
   end subroutine set_threshold
 
+  ! The constants of the evolution of the parameters that running.py evolves
+  ! (LoopUmami.h), as the Born and real libraries take them: the number of
+  ! flavours of beta0, and the strong coupling g0(k) at the scale of the k-th
+  ! param card block of blocks (comma-separated, nlo_virtual.inc)
+  subroutine mmv_set_running(flavours, g0, blocks)
+    real(8), intent(in) :: flavours, g0(*)
+    character(len=*), intent(in) :: blocks
+    integer :: first, last, k
+    if (status /= 1) call fail('the running is set before the virtual is loaded')
+    if (set_parameter(handle, 'umami:running_flavours'//c_null_char, flavours, 0d0) &
+         /= umami_success) call fail('umami:running_flavours')
+    first = 1
+    k = 0
+    do while (first <= len(blocks))
+       last = index(blocks(first:), ',')
+       if (last == 0) then
+          last = len(blocks)
+       else
+          last = first + last - 2
+       end if
+       k = k + 1
+       if (set_parameter(handle, 'umami:running_g0:'//blocks(first:last)//c_null_char, &
+            g0(k), 0d0) /= umami_success) call fail('umami:running_g0:'//blocks(first:last))
+       first = last + 2
+    end do
+  end subroutine mmv_set_running
+
   ! A cohort begins: the answers of the last that no call took are counted
   subroutine mmv_begin()
     if (nrequests > 0) n_unused = n_unused + count(.not. req_used(:nrequests))
@@ -273,8 +306,8 @@ contains
   end subroutine mmv_begin
 
   ! A request of the record pass: SLOOPMATRIXHEL_THRES_FLAVOR's inputs
-  subroutine mmv_record(p, hel, flavour, g, mu_r, prec_asked)
-    real(8), intent(in) :: p(0:3,*), g, mu_r, prec_asked
+  subroutine mmv_record(p, hel, flavour, g, gx, mu_r, prec_asked)
+    real(8), intent(in) :: p(0:3,*), g, gx, mu_r, prec_asked
     integer, intent(in) :: hel, flavour
     integer :: n
     if (status /= 1) call fail('the virtual is recorded before it is loaded')
@@ -285,6 +318,7 @@ contains
     req_hel(n) = hel
     req_flavour(n) = flavour
     req_g(n) = g
+    req_gx(n) = gx
     req_mu(n) = mu_r
     req_prec(n) = prec_asked
     req_used(n) = .false.
@@ -311,17 +345,17 @@ contains
 
   subroutine evaluate_requests(first, last)
     integer, intent(in) :: first, last
-    real(c_double), allocatable, target :: momenta(:,:,:), scale(:), g_strong(:), born(:), &
-         loop(:,:,:), accuracy(:,:)
+    real(c_double), allocatable, target :: momenta(:,:,:), scale(:), g_strong(:), g_extra(:), &
+         born(:), loop(:,:,:), accuracy(:,:)
     integer(c_int), allocatable, target :: row(:), helicity(:), code(:)
-    integer(c_int) :: input_keys(5), output_keys(4)
-    type(c_ptr) :: inputs(5), outputs(4)
+    integer(c_int) :: input_keys(6), output_keys(4)
+    type(c_ptr) :: inputs(6), outputs(4)
     integer :: m, e, i, j
     real(8) :: t0, t1
     m = last - first + 1
     call set_threshold(req_prec(first))
-    allocate(momenta(m, npar, 0:3), scale(m), g_strong(m), born(m), loop(m, nsqso, 3), &
-         accuracy(m, 0:nsqso), row(m), helicity(m), code(m))
+    allocate(momenta(m, npar, 0:3), scale(m), g_strong(m), g_extra(m), born(m), &
+         loop(m, nsqso, 3), accuracy(m, 0:nsqso), row(m), helicity(m), code(m))
     do e = 1, m
        j = first + e - 1
        do i = 1, npar
@@ -330,15 +364,18 @@ contains
        row(e) = req_flavour(j) - 1
        scale(e) = req_mu(j)
        g_strong(e) = req_g(j)
+       g_extra(e) = req_gx(j)
        ! a negative index sums the helicities, as a call without one
        helicity(e) = merge(-1, req_hel(j) - 1, req_hel(j) == -1)
     end do
-    input_keys = [in_momenta, in_flavor_index, in_scale, in_g_strong, in_helicity_index]
-    inputs = [c_loc(momenta), c_loc(row), c_loc(scale), c_loc(g_strong), c_loc(helicity)]
+    input_keys = [in_momenta, in_flavor_index, in_scale, in_g_strong, in_g_strong_extra_scale, &
+         in_helicity_index]
+    inputs = [c_loc(momenta), c_loc(row), c_loc(scale), c_loc(g_strong), c_loc(g_extra), &
+         c_loc(helicity)]
     output_keys = [out_matrix_element, out_loop, out_loop_accuracy, out_loop_return_code]
     outputs = [c_loc(born), c_loc(loop), c_loc(accuracy), c_loc(code)]
     call cpu_time(t0)
-    if (evaluate(handle, int(m, c_size_t), int(m, c_size_t), 0_c_size_t, 5_c_size_t, input_keys, &
+    if (evaluate(handle, int(m, c_size_t), int(m, c_size_t), 0_c_size_t, 6_c_size_t, input_keys, &
          inputs, 4_c_size_t, output_keys, outputs) /= umami_success) &
          call fail('the evaluation of a cohort failed: '//mmb_c_string(last_error(handle)))
     call cpu_time(t1)
@@ -356,8 +393,8 @@ contains
 
   ! The unused request with these inputs (0: none), from the one after the
   ! last taken: the integrand asks in the order of the record pass
-  integer function find(p, hel, flavour, g, mu_r, prec_asked)
-    real(8), intent(in) :: p(0:3,*), g, mu_r, prec_asked
+  integer function find(p, hel, flavour, g, gx, mu_r, prec_asked)
+    real(8), intent(in) :: p(0:3,*), g, gx, mu_r, prec_asked
     integer, intent(in) :: hel, flavour
     integer :: k, j
     find = 0
@@ -365,8 +402,8 @@ contains
        j = mod(next_request - 1 + k, nrequests) + 1
        if (req_used(j)) cycle
        if (req_hel(j) /= hel .or. req_flavour(j) /= flavour) cycle
-       if (.not. same(req_g(j), g) .or. .not. same(req_mu(j), mu_r) .or. &
-            .not. same(req_prec(j), prec_asked)) cycle
+       if (.not. same(req_g(j), g) .or. .not. same(req_gx(j), gx) .or. &
+            .not. same(req_mu(j), mu_r) .or. .not. same(req_prec(j), prec_asked)) cycle
        if (.not. all(same_bits(req_p(:, :, j), p(0:3, 1:npar)))) cycle
        find = j
        next_request = mod(j, nrequests) + 1
@@ -397,7 +434,7 @@ contains
     capacity = max(64, 2*capacity, n)
     if (.not. allocated(req_hel)) then
        allocate(req_p(0:3, npar, capacity), req_hel(capacity), req_flavour(capacity), &
-            req_code(capacity), req_g(capacity), req_mu(capacity), req_prec(capacity), &
+            req_code(capacity), req_g(capacity), req_gx(capacity), req_mu(capacity), req_prec(capacity), &
             req_born(capacity), req_loop(nsqso, 3, capacity), req_accuracy(0:nsqso, capacity), &
             req_used(capacity))
        return
@@ -413,6 +450,7 @@ contains
     allocate(i1(capacity)); i1(:nrequests) = req_flavour(:nrequests); call move_alloc(i1, req_flavour)
     allocate(i1(capacity)); i1(:nrequests) = req_code(:nrequests); call move_alloc(i1, req_code)
     allocate(r1(capacity)); r1(:nrequests) = req_g(:nrequests); call move_alloc(r1, req_g)
+    allocate(r1(capacity)); r1(:nrequests) = req_gx(:nrequests); call move_alloc(r1, req_gx)
     allocate(r1(capacity)); r1(:nrequests) = req_mu(:nrequests); call move_alloc(r1, req_mu)
     allocate(r1(capacity)); r1(:nrequests) = req_prec(:nrequests); call move_alloc(r1, req_prec)
     allocate(r1(capacity)); r1(:nrequests) = req_born(:nrequests); call move_alloc(r1, req_born)

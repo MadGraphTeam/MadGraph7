@@ -368,26 +368,82 @@ def bridge_include(manifest, born_squared_orders):
                         ('NLO_VIRTUAL_SPLIT_ORDERS', ','.join(manifest['split_order_names'])),
                         ('NLO_VIRTUAL_FILTER_PREFIX', manifest['filter_prefix'])):
         lines += _fortran_string(name, value)
+    running = manifest.get('running') or []
+    lines += _fortran_string('NLO_VIRTUAL_RUNNING_BLOCKS',
+                             ','.join(entry['block'] for entry in running))
     lines += ['      INTEGER NLO_VIRTUAL_NFLAVOURS',
               '      PARAMETER (NLO_VIRTUAL_NFLAVOURS=%d)' % manifest['flavour_count'],
               '      INTEGER NLO_VIRTUAL_NSQSO_BORN',
-              '      PARAMETER (NLO_VIRTUAL_NSQSO_BORN=%d)' % born_squared_orders]
+              '      PARAMETER (NLO_VIRTUAL_NSQSO_BORN=%d)' % born_squared_orders,
+              'c the param card blocks of NLO_VIRTUAL_RUNNING_BLOCKS, at whose scales',
+              'c the strong coupling is a constant of the running (LoopUmami.h)',
+              '      INTEGER NLO_VIRTUAL_NRUNNING_SCALES',
+              '      PARAMETER (NLO_VIRTUAL_NRUNNING_SCALES=%d)' % len(running)]
+    return '\n'.join(lines) + '\n'
+
+
+RUNNING_SOURCE = 'nlo_virtual_running.f'
+
+
+def running_source(manifest):
+    """nlo_virtual_running.f of a P directory: the running of the parameters
+    that running.py evolves in its C++ virtual (manifest['running'], the
+    blocks of output.py's running_entry), as the model's C_RUNNING computes
+    it for MadLoop: the constants of their evolution, the number of flavours
+    of beta0 and the strong coupling at the scale of each block
+    (MG7_NLO_VIRTUAL_RUNNING_CONSTANTS), and the strong coupling GOTHER at the
+    extra scale that the model's UPDATE_AS_PARAM sets for each event
+    (MG7_NLO_VIRTUAL_EXTRA_SCALE_G). Without them, nothing and zero. Fixed
+    form, for the model's input.inc."""
+    running = manifest.get('running') or []
+    lines = ['c The running of the parameters that running.py evolves in the C++',
+             'c virtual of this P directory (virtual_madmatrix.f, madmatrix/nlo_virtual.py)',
+             '      SUBROUTINE MG7_NLO_VIRTUAL_RUNNING_CONSTANTS(FLAVOURS,G0)',
+             '      IMPLICIT NONE']
+    if running:
+        lines += ["      INCLUDE 'cuts.inc'",
+                  "      INCLUDE '../../Source/MODEL/input.inc'",
+                  '      DOUBLE PRECISION FLAVOURS,G0(%d),PI,ALPHAS' % len(running),
+                  '      PARAMETER (PI=3.141592653589793D0)',
+                  '      EXTERNAL ALPHAS',
+                  '      FLAVOURS=MAXJETFLAVOR']
+        lines += ['      G0(%d)=SQRT(4.0D0*PI*ALPHAS(%s))' % (index, entry['scale'].upper())
+                  for index, entry in enumerate(running, start=1)]
+    else:
+        lines += ['      DOUBLE PRECISION FLAVOURS,G0(*)',
+                  '      FLAVOURS=0D0']
+    lines += ['      END',
+              '',
+              '      DOUBLE PRECISION FUNCTION MG7_NLO_VIRTUAL_EXTRA_SCALE_G()']
+    if running:
+        lines += ['      USE COUPLINGS, ONLY: GOTHER',
+                  '      IMPLICIT NONE',
+                  '      MG7_NLO_VIRTUAL_EXTRA_SCALE_G=GOTHER']
+    else:
+        lines += ['      IMPLICIT NONE',
+                  '      MG7_NLO_VIRTUAL_EXTRA_SCALE_G=0D0']
+    lines.append('      END')
     return '\n'.join(lines) + '\n'
 
 
 def bridge_fragment(manifest):
     """nlo_virtual.mk of a P directory, which the makefile of an mg7 output
-    includes before its rules: the bridge (virtual_madmatrix.o) in place of
-    MadLoop's virtual (libMadLoop.a and its reductions), which an mg7 output
-    does not have (G7)."""
+    includes before its rules: the bridge (virtual_madmatrix.o, and the
+    running of its parameters, nlo_virtual_running.o) in place of MadLoop's
+    virtual (libMadLoop.a and its reductions), which an mg7 output does not
+    have (G7)."""
+    # the running reads GOTHER of the couplings module, which couplmod links here
+    module = ' | couplmod' if manifest.get('running') else ''
     return '\n'.join([
         '# The C++ virtual of this P directory (%s, nlo_virtual_manifest.json)'
         % manifest['library_process_id'],
         '# in place of MadLoop\'s (madmatrix/nlo_virtual.py)',
-        'libmadloop = virtual_madmatrix.o',
+        'libmadloop = virtual_madmatrix.o nlo_virtual_running.o',
         'libcuttools =',
         'virtual_madmatrix.o: virtual_madmatrix.f nlo_virtual.inc coupl.inc $(LIBDIR)mc_virtual_madmatrix.mod',
         '\t$(FC) $(FFLAGS) -c -I$(LIBDIR) $< -o $@',
+        'nlo_virtual_running.o: nlo_virtual_running.f%s' % module,
+        '\t$(FC) $(FFLAGS) -c -I. -I$(LIBDIR) $< -o $@',
         '# the makefile\'s first rule stays its default goal',
         '.DEFAULT_GOAL :=',
         '']) + '\n'

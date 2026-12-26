@@ -213,7 +213,7 @@ class TestNloVirtual(unittest.TestCase):
         import subprocess
         def run(*args):
             return subprocess.run([make, '-s'] + list(args), cwd=self.tmp, capture_output=True, text=True)
-        self.assertEqual(run().stdout.strip(), 'goal virtual_madmatrix.o []')
+        self.assertEqual(run().stdout.strip(), 'goal virtual_madmatrix.o nlo_virtual_running.o []')
 
 
 if __name__ == '__main__':

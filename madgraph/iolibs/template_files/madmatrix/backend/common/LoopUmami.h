@@ -14,14 +14,23 @@
 // table of UMAMI_META_HELICITIES, -1 (or without it) for the sum; UMAMI_IN_SCALE, the
 // renormalisation scale MU_R (the card's without it); UMAMI_IN_G_STRONG or UMAMI_IN_ALPHA_S (the
 // card's without them; the card of an NLO output has neither, so its calls give both);
-// UMAMI_IN_G_EW, which scales each squared order by its QED power.
+// UMAMI_IN_G_EW, which scales each squared order by its QED power; UMAMI_IN_G_STRONG_EXTRA_SCALE,
+// the strong coupling g' at the extra scale of running.py, to which the parameters that running.py
+// evolves go from their card values (ModelValues::evolve, as the tree matrix elements' do), and
+// which, not positive (MadFKS's GOTHER before the model sets one) or without it, leaves them at
+// their card values, as MadLoop does.
 // Outputs: UMAMI_OUT_LOOP, UMAMI_OUT_LOOP_ACCURACY, UMAMI_OUT_LOOP_RETURN_CODE and
 // UMAMI_OUT_MATRIX_ELEMENT, the Born of the chosen squared orders (MadLoop's ANS(0, 0)).
 // Options (umami_set_parameter): umami:loop_threshold (PREC_ASKED, the card's MLStabThres when not
 // positive), before the first call umami:loop_forbid_helicity_double_check
 // (SET_FORBID_HEL_DOUBLECHECK), umami:loop_collier_uv_poles and umami:loop_collier_ir_poles
 // (COLLIER_COMPUTE_UV_POLES, COLLIER_COMPUTE_IR_POLES), and umami:loop_force_stability_check, which
-// must be 1 (the only mode of the C++); the external parameters of the model by name.
+// must be 1 (the only mode of the C++); the external parameters of the model by name; and, for a
+// process whose couplings use parameters that running.py evolves, the constants of their evolution
+// as the tree libraries take them (RunningEvolution.h): umami:running_flavours, the number of
+// flavours of beta0, and umami:running_g0:<block>, the strong coupling at the scale of the param
+// card block <block> (ModelValues::runningScaleBlock), which an event with a positive
+// UMAMI_IN_G_STRONG_EXTRA_SCALE needs.
 //
 // MadLoop5_resources (MadLoopParams.dat, and the filter files that the first calls set up) and the
 // rescue library are found beside the library, or where madmatrix_loop_set_paths says.
@@ -133,6 +142,15 @@ namespace madmatrix
           return UMAMI_SUCCESS;
         }
         if( name == "umami:loop_force_stability_check" ) return value == 1 ? UMAMI_SUCCESS : UMAMI_ERROR;
+        const int running_index = runningIndex( name );
+        if( running_index >= 0 )
+        {
+          // a number of flavours is an integer of [0,6], a g0 positive (RunningConstants::set)
+          if( running_index == 0 ? !( value >= 0 && value <= 6 && value == std::floor( value ) ) : !( value > 0 ) ) return UMAMI_ERROR;
+          m_running_constants[running_index] = value;
+          m_last_g = std::nan( "" ); // the couplings of the next event again
+          return UMAMI_SUCCESS;
+        }
         std::optional<bool>* option = name == "umami:loop_forbid_helicity_double_check" ? &m_forbid_double_check
                                       : name == "umami:loop_collier_uv_poles"            ? &m_collier_uv
                                       : name == "umami:loop_collier_ir_poles"            ? &m_collier_ir
@@ -158,6 +176,12 @@ namespace madmatrix
         if( name == "umami:loop_threshold" )
         {
           *value = m_prec_asked;
+          return UMAMI_SUCCESS;
+        }
+        const int running_index = runningIndex( name );
+        if( running_index >= 0 )
+        {
+          *value = m_running_constants[running_index];
           return UMAMI_SUCCESS;
         }
         for( int i = 0; i < ModelValues::nexternal(); i++ )
@@ -188,7 +212,8 @@ namespace madmatrix
                             const UmamiInputKey* input_keys, const void* const* inputs, const std::size_t output_count,
                             const UmamiOutputKey* output_keys, void* const* outputs )
       {
-        const double *momenta_in = nullptr, *scale_in = nullptr, *g_strong_in = nullptr, *alpha_s_in = nullptr, *g_ew_in = nullptr;
+        const double *momenta_in = nullptr, *scale_in = nullptr, *g_strong_in = nullptr, *alpha_s_in = nullptr, *g_ew_in = nullptr,
+                     *g_extra_in = nullptr;
         const unsigned int* flavor_in = nullptr;
         const int* helicity_in = nullptr;
         for( std::size_t i = 0; i < input_count; i++ )
@@ -199,6 +224,7 @@ namespace madmatrix
             case UMAMI_IN_G_STRONG: g_strong_in = static_cast<const double*>( inputs[i] ); break;
             case UMAMI_IN_ALPHA_S: alpha_s_in = static_cast<const double*>( inputs[i] ); break;
             case UMAMI_IN_G_EW: g_ew_in = static_cast<const double*>( inputs[i] ); break;
+            case UMAMI_IN_G_STRONG_EXTRA_SCALE: g_extra_in = static_cast<const double*>( inputs[i] ); break;
             case UMAMI_IN_FLAVOR_INDEX: flavor_in = static_cast<const unsigned int*>( inputs[i] ); break;
             case UMAMI_IN_HELICITY_INDEX: helicity_in = static_cast<const int*>( inputs[i] ); break;
             default: return UMAMI_ERROR_UNSUPPORTED_INPUT;
@@ -249,7 +275,8 @@ namespace madmatrix
         for( std::size_t first = 0; first < count; first += nl )
         {
           const int lanes = int( std::min<std::size_t>( nl, count - first ) );
-          page( momenta_in, scale_in, g_strong_in, alpha_s_in, flavor_in, helicity_in, stride, offset + first, lanes, born_out != nullptr );
+          page( momenta_in, scale_in, g_strong_in, alpha_s_in, g_extra_in, flavor_in, helicity_in, stride, offset + first, lanes,
+                born_out != nullptr );
           for( int l = 0; l < lanes; l++ )
           {
             const std::size_t e = offset + first + l;
@@ -285,7 +312,35 @@ namespace madmatrix
         m_model->event( g, as, mur, c.data(), m_parameters.data() );
         m_model->eventQuad( g, as, mur, cq.data(), m_dd_parameters.data() );
         m_fparameters.assign( m_parameters.begin(), m_parameters.end() );
-        m_last_g = m_last_as = m_last_mur = std::nan( "" );
+        m_last_g = m_last_as = m_last_mur = m_last_gx = std::nan( "" );
+      }
+
+      // the index of umami:running_flavours (0) or umami:running_g0:<block> (1 + k) in
+      // m_running_constants, -1 for another name or a process without running
+      static int runningIndex( const std::string& name )
+      {
+        if( ModelValues::nrunning() == 0 ) return -1;
+        if( name == "umami:running_flavours" ) return 0;
+        for( int k = 0; k < ModelValues::nrunningScales(); k++ )
+          if( name == std::string( "umami:running_g0:" ) + ModelValues::runningScaleBlock( k ) ) return 1 + k;
+        return -1;
+      }
+
+      // the parameters that running.py evolves at the extra scale of an event where the strong
+      // coupling is gx: m_last_running, null (their card values) for gx not positive or a process
+      // without them
+      const double* running( const double gx )
+      {
+        if( ModelValues::nrunning() == 0 || !( gx > 0 ) ) return nullptr;
+        for( const double constant: m_running_constants )
+          if( std::isnan( constant ) )
+            throw std::runtime_error( "MadMatrix virtual: an event at the extra scale of running.py, before umami:running_flavours and "
+                                      "umami:running_g0 of every block are set" );
+        m_last_running.resize( ModelValues::nrunning() );
+        if( !m_model->evolve( m_running_constants.data(), gx, m_last_running.data() ) )
+          throw std::runtime_error( "MadMatrix virtual: the parameters that running.py evolves overflow at the extra scale g' = " +
+                                    std::to_string( gx ) );
+        return m_last_running.data();
       }
 
       void setUp()
@@ -298,28 +353,35 @@ namespace madmatrix
         m_virtual.reset( new Virtual( describe<Kernel>(), params, false, m_filters ) );
       }
 
-      // the couplings of an event, the last ones again when its strong coupling and scale are the last's
-      const std::complex<double>* couplings( const double g, const double as, const double mu_r )
+      // the couplings of an event, the last ones again when its strong couplings and scale are the
+      // last's; m_last_evolved: whether they read the parameters that running.py evolves at the
+      // extra scale, m_last_running
+      const std::complex<double>* couplings( const double g, const double as, const double mu_r, const double gx )
       {
-        if( !( g == m_last_g && as == m_last_as && mu_r == m_last_mur ) )
+        if( !( g == m_last_g && as == m_last_as && mu_r == m_last_mur && gx == m_last_gx ) )
         {
           m_couplings.resize( Kernel::ncouplings + 1 );
           std::vector<double> p( Kernel::nparameters + 1 );
-          m_model->event( g, as, mu_r, m_couplings.data(), p.data() );
+          const double* evolved = running( gx );
+          m_model->event( g, as, mu_r, m_couplings.data(), p.data(), evolved );
+          m_last_evolved = evolved != nullptr;
           m_last_g = g;
           m_last_as = as;
           m_last_mur = mu_r;
+          m_last_gx = gx;
         }
         return m_couplings.data();
       }
 
       // the rescue's couplings of an event in double-double, then its double ones as the rescue's
-      // flavour table reads them (LoopRescue.h, dd_couplings)
-      void quadCouplings( const double g, const double as, const double mu_r, const std::complex<double>* c, std::vector<double>& out ) const
+      // flavour table reads them (LoopRescue.h, dd_couplings); evolved: the parameters that
+      // running.py evolves, as the double couplings c read them (null: their card values)
+      void quadCouplings( const double g, const double as, const double mu_r, const double* evolved, const std::complex<double>* c,
+                          std::vector<double>& out ) const
       {
         out.assign( 8 * Kernel::ncouplings + 4, 0. );
         std::vector<double> p( 2 * Kernel::nparameters + 2 );
-        m_model->eventQuad( g, as, mu_r, out.data(), p.data() );
+        m_model->eventQuad( g, as, mu_r, out.data(), p.data(), evolved );
         for( int n = 0; n < Kernel::ncouplings; n++ )
         {
           out[4 * ( Kernel::ncouplings + n )] = c[n].real();
@@ -342,15 +404,15 @@ namespace madmatrix
 
       // one page of lanes events from event first: m_answers
       void page( const double* momenta_in, const double* scale_in, const double* g_strong_in, const double* alpha_s_in,
-                 const unsigned int* flavor_in, const int* helicity_in, const std::size_t stride, const std::size_t first, const int lanes,
-                 const bool born_wanted )
+                 const double* g_extra_in, const unsigned int* flavor_in, const int* helicity_in, const std::size_t stride,
+                 const std::size_t first, const int lanes, const bool born_wanted )
       {
         constexpr int nexternal = Kernel::nexternal, ncomb = Kernel::ncomb;
         Virtual& virt = *m_virtual;
         m_answers.assign( nl, Answer() );
         std::vector<Event> events( nl );
         std::array<int, nl> rows{}, hels{};
-        std::array<double, nl> gs{}, ass{}, murs{};
+        std::array<double, nl> gs{}, ass{}, murs{}, gxs{};
         m_p_user.assign( nl * nexternal * 4, 0. );
         m_p.assign( nl * nexternal * 4, 0. );
         std::vector<int> mult( ncomb * nl, 0 ), lane_mult( ncomb );
@@ -364,6 +426,9 @@ namespace madmatrix
           // G and alpha_s as MadFKS gives them to MadLoop: the one the caller has, the other from it
           ass[l] = alpha_s_in ? alpha_s_in[e] : g_strong_in ? g_strong_in[e] * g_strong_in[e] / ( 4 * M_PI ) : m_card_as;
           gs[l] = alpha_s_in ? std::sqrt( 4 * M_PI * alpha_s_in[e] ) : g_strong_in ? g_strong_in[e] : m_card_g;
+          // the extra scale only matters to the parameters that running.py evolves, and not without
+          // a positive g' (their card values): 0 for all those events, which share their couplings
+          gxs[l] = ModelValues::nrunning() > 0 && g_extra_in && g_extra_in[e] > 0 ? g_extra_in[e] : 0.;
           for( int i = 0; i < nexternal; i++ )
             for( int k = 0; k < 4; k++ ) m_p_user[( l * nexternal + i ) * 4 + k] = momenta_in[stride * ( nexternal * k + i ) + e];
           std::memcpy( &m_p[l * nexternal * 4], &m_p_user[l * nexternal * 4], sizeof( double ) * nexternal * 4 );
@@ -381,10 +446,15 @@ namespace madmatrix
             for( int k = 0; k < 4; k++ ) m_momenta[( i * 4 + k ) * nl + l] = m_p[( l * nexternal + i ) * 4 + k];
         // the couplings of each lane
         m_lane_couplings.assign( nl * ( Kernel::ncouplings + 1 ), std::complex<double>() );
+        const int nrunning = ModelValues::nrunning();
+        m_lane_running.assign( nl * ( nrunning + 1 ), 0. );
+        std::array<bool, nl> evolved{};
         for( int l = 0; l < nl; l++ )
         {
-          const std::complex<double>* c = couplings( gs[l], ass[l], murs[l] );
+          const std::complex<double>* c = couplings( gs[l], ass[l], murs[l], gxs[l] );
           std::copy( c, c + Kernel::ncouplings, &m_lane_couplings[l * ( Kernel::ncouplings + 1 )] );
+          evolved[l] = m_last_evolved;
+          if( m_last_evolved ) std::copy( m_last_running.begin(), m_last_running.end(), &m_lane_running[l * ( nrunning + 1 )] );
         }
         m_ccoup.assign( Kernel::ncouplings + 1, cxtype_sv{} );
         for( int n = 0; n < Kernel::ncouplings; n++ )
@@ -429,7 +499,8 @@ namespace madmatrix
         }
         std::vector<std::vector<double>> dd_couplings( nl );
         auto rescueEvent = [&]( const int l, const Event& ev, Answer& a ) {
-          quadCouplings( gs[l], ass[l], murs[l], &m_lane_couplings[l * ( Kernel::ncouplings + 1 )], dd_couplings[l] );
+          quadCouplings( gs[l], ass[l], murs[l], evolved[l] ? &m_lane_running[l * ( nrunning + 1 )] : nullptr,
+                         &m_lane_couplings[l * ( Kernel::ncouplings + 1 )], dd_couplings[l] );
           madmatrix_loop_rescue_event r{};
           r.row = ev.row;
           r.hel = ev.hel;
@@ -494,8 +565,13 @@ namespace madmatrix
       std::unique_ptr<ModelValues> m_model;
       std::vector<double> m_parameters, m_dd_parameters;
       std::vector<fptype> m_fparameters;
-      double m_last_g = 0, m_last_as = 0, m_last_mur = 0;
+      double m_last_g = 0, m_last_as = 0, m_last_mur = 0, m_last_gx = 0;
       std::vector<std::complex<double>> m_couplings, m_lane_couplings;
+      // the constants of the running (runningIndex: nf, then g0 of each scale block), NaN until set;
+      // the parameters that running.py evolves of the last couplings and of the lanes of a page
+      std::vector<double> m_running_constants = std::vector<double>( 1 + ModelValues::nrunningScales(), std::nan( "" ) );
+      std::vector<double> m_last_running, m_lane_running;
+      bool m_last_evolved = false;
       double m_prec_asked = -1;
       std::optional<bool> m_forbid_double_check, m_collier_uv, m_collier_ir;
       Params m_params;
@@ -603,7 +679,7 @@ namespace madmatrix
       static const auto data = [] {                                                                                                          \
         std::array<bool, UMAMI_INPUT_KEY_COUNT> keys{};                                                                                      \
         for( auto key: { UMAMI_IN_MOMENTA, UMAMI_IN_ALPHA_S, UMAMI_IN_FLAVOR_INDEX, UMAMI_IN_HELICITY_INDEX, UMAMI_IN_SCALE, UMAMI_IN_G_STRONG, \
-                         UMAMI_IN_G_EW } )                                                                                                   \
+                         UMAMI_IN_G_EW, UMAMI_IN_G_STRONG_EXTRA_SCALE } )                                                                    \
           keys[key] = true;                                                                                                                  \
         return keys;                                                                                                                         \
       }();                                                                                                                                   \

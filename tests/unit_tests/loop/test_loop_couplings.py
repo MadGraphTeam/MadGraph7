@@ -59,7 +59,7 @@ class TestLoopCouplings(unittest.TestCase):
         self.assertEqual(int(card.group(1)), len(externals) + 2)
         self.assertTrue(card.group(2).endswith('{ "sminputs", 1, { 3, 0 } }, { "loop", 1, { 1, 0 } }'), card.group(2))
         self.assertIn('{ "mass", 1, { 6, 0 } }', card.group(2))
-        self.assertIn('const R& G, [[maybe_unused]] const R& aS, [[maybe_unused]] const R& MU_R, Cx<R>* couplings', text)
+        self.assertIn('const R& G, [[maybe_unused]] const R& aS, [[maybe_unused]] const R& MU_R, [[maybe_unused]] const double* running, Cx<R>* couplings', text)
         self.assertNotIn('G * G', text)
         self.assertIn('m.ew_reference = sqrt( R( 4. ) * pi<R>() / fabs( toReal( m.aEWM1 ) ) );', text)
         self.assertIn('static constexpr bool parameters_per_event = false;', text)

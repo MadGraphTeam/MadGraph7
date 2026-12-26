@@ -1174,9 +1174,17 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                     '(loop_optimized_output is off)')
             text, writer = loop_numerator.write_loop_numerator(
                 loop_me, struct, complex_mass)
+            # the parameters that running.py evolves, which the couplings of
+            # the virtual follow to the extra scale of each event as the
+            # Born's and the reals' do (MadLoop's, through C_RUNNING)
+            try:
+                running = model_handling.running_blocks(
+                    model, set(writer.coupling_names))
+            except InvalidCmd as error:
+                raise loop_couplings.LoopCouplingsError(str(error))
             couplings_text, _ = loop_couplings.write_loop_couplings(
                 model, directory, writer.coupling_names,
-                writer.parameter_names, self.nlo_zero_widths(process))
+                writer.parameter_names, self.nlo_zero_widths(process), running)
             fc = self.opt.get('fortran_compiler') or 'gfortran'
             libdir = pjoin(self.dir_path, 'lib') + os.sep
             words = nlo_virtual.madloop_link_words(
@@ -1241,10 +1249,13 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             'rescue': rescue,
             'loop_routines': sorted(writer.used_routines()),
             'tree_routines': sorted(writer.used_tree_routines()),
+            'running': self.running_entry(running),
         }
         # the Fortran bridge (virtual_madmatrix.f) in place of MadLoop
         with open(pjoin(process_path, 'nlo_virtual.inc'), 'w') as stream:
             stream.write(nlo_virtual.bridge_include(manifest, writer.nsqso_born))
+        with open(pjoin(process_path, nlo_virtual.RUNNING_SOURCE), 'w') as stream:
+            stream.write(nlo_virtual.running_source(manifest))
         with open(pjoin(process_path, 'nlo_virtual.mk'), 'w') as stream:
             stream.write(nlo_virtual.bridge_fragment(manifest))
         files.ln(pjoin(self.dir_path, 'SubProcesses', nlo_virtual.BRIDGE_SOURCE),

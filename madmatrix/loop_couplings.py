@@ -8,6 +8,11 @@ event from G and MU_R (event). The virtual's library takes them in double, its r
 double-double (the card's values promoted, as MadLoop's MP__ parameters).
 
 The widths that an NLO run compiles as zero (output.py, zero_nlo_widths) are zero here too.
+
+The parameters that running.py evolves (running_blocks, madmatrix/model_handling.py) are those of
+each event too: event takes them at the extra scale of the event, which LoopModelValues.cc
+evolves them to from their card values as RunningEvolution.h does for the tree matrix elements
+(runningMatrices, runningCard), or at their card values.
 """
 
 import functools
@@ -72,8 +77,23 @@ def cpp(expression):
     return LITERAL.sub(lambda m: 'R( %s )' % (m.group(1) if re.search(r'[.eE]', m.group(1)) else m.group(1) + '.'), text)
 
 
-def write_loop_couplings(model, name, coupling_names, parameter_names, zero_widths=()):
-    """LoopCouplings_<name>: (header text, the names of the external parameters it reads)"""
+def running_entry(entry, variables):
+    """An entry of M1 or M2 of a RunningBlock (a float, or a Python expression of the UFO
+    parameters) as LoopModel.h's C++ of the model's variables"""
+    if not isinstance(entry, str):
+        return 'R( %r )' % float(entry)
+    from madmatrix.model_handling import model_parameter_name
+
+    def rename(match):
+        renamed = model_parameter_name(match.group(1))
+        return renamed if renamed in variables else match.group(1)
+    return IDENTIFIER.sub(rename, cpp(entry))
+
+
+def write_loop_couplings(model, name, coupling_names, parameter_names, zero_widths=(),
+                         running=()):
+    """LoopCouplings_<name>: (header text, the names of the external parameters it reads).
+    running: the RunningBlocks of the couplings (model_handling.running_blocks)."""
     variables = {}
     order = []
     for key, objects in list(model['parameters'].items()) + list(model['couplings'].items()):
@@ -99,9 +119,26 @@ def write_loop_couplings(model, name, coupling_names, parameter_names, zero_widt
     for var in order:
         if var not in external:
             expressions[var] = cpp(variables[var].expr)
+    # the parameters that running.py evolves, block after block, and the C++ of the entries of
+    # their matrices that are not zero: (matrix, index, text)
+    running_names = [p for block in running for p in block.parameters]
+    running_set = set(running_names)
+    entries, first = [], 0
+    for block in running:
+        size = len(block.parameters)
+        for matrix in ('m1', 'm2'):
+            entries += [(matrix, first + size * row + column, running_entry(value, variables))
+                        for row, values in enumerate(getattr(block, matrix))
+                        for column, value in enumerate(values) if value]
+        first += size * size
+    nentry = first
+    entry_reads = set(n for _, _, text in entries for n in IDENTIFIER.findall(text) if n in variables)
+    # the extra scale mu' of running.py (block LOOP, code 2), which the Fortran sets for each event
+    extra_scales = set(p.name for p in model['parameters'].get(('external',), [])
+                       if running and p.lhablock.lower() == 'loop' and tuple(p.lhacode) == (2,))
     # the closure of what the kernel reads
     needed = set()
-    todo = list(coupling_names) + [var for var, _ in parts]
+    todo = list(coupling_names) + [var for var, _ in parts] + running_names + sorted(entry_reads)
     # the electric charge that UMAMI_IN_G_EW is relative to, as MadMatrix's ewReference
     # (model_handling.py): from aEWM1, else ee
     ew_name = next((n for n in ('aEWM1', 'mdl_ee') if n in variables), None)
@@ -124,12 +161,29 @@ def write_loop_couplings(model, name, coupling_names, parameter_names, zero_widt
     needed.update(n for n in EVENT_INPUTS if n in variables)
     if 'aS' not in variables or 'G' not in variables or 'MU_R' not in variables:
         raise LoopCouplingsError('the model has no aS, G or MU_R')
-    # those of each event: the inputs and what depends on them
-    event = set(EVENT_INPUTS)
+    reads_extra = sorted(needed & extra_scales)
+    if reads_extra:
+        raise LoopCouplingsError('the couplings read %s, the extra scale of running.py, which the '
+                                 'C++ virtual does not set for each event' % ', '.join(reads_extra))
+    # those of each event: the inputs, the parameters that running.py evolves and what depends
+    # on them
+    event = set(EVENT_INPUTS) | running_set
     for var in order:
         if var in expressions and var in needed and \
                 any(n in event for n in IDENTIFIER.findall(expressions[var])):
             event.add(var)
+    running_dependent = set(running_set)
+    for var in order:
+        if var in expressions and var in needed and \
+                any(n in running_dependent for n in IDENTIFIER.findall(expressions[var])):
+            running_dependent.add(var)
+    running_masses = sorted(set(var for var, _ in parts) & running_dependent)
+    if running_masses:
+        raise LoopCouplingsError('the masses or widths %s depend on the parameters that '
+                                 'running.py evolves' % ', '.join(running_masses))
+    if entry_reads & event:
+        raise LoopCouplingsError('running.py evolves %s with terms that depend on %s'
+                                 % (', '.join(running_names), ', '.join(sorted(entry_reads & event))))
     # in an order where each comes after what it reads
     done = set(n for n in needed if n in external)
     ordered = []
@@ -156,8 +210,11 @@ def write_loop_couplings(model, name, coupling_names, parameter_names, zero_widt
         return 'Cx<R>' if variables[var].type == 'complex' else 'R'
 
     def member(text):
-        # the constants are members of the model, m.<name>, in the expressions of an event
-        return IDENTIFIER.sub(lambda match: 'm.' + match.group(1) if match.group(1) in constants else match.group(1), text)
+        # the constants are members of the model, m.<name>, in the expressions of an event; the
+        # parameters that running.py evolves are those of the event
+        return IDENTIFIER.sub(lambda match: 'm.' + match.group(1)
+                              if match.group(1) in constants and match.group(1) not in running_set
+                              else match.group(1), text)
 
     def value(var, text):
         return '%s( %s )' % ('toComplex' if kind(var) == 'Cx<R>' else 'toReal', text)
@@ -216,13 +273,42 @@ def write_loop_couplings(model, name, coupling_names, parameter_names, zero_widt
     else:
         out.append('    m.ew_reference = R( 0. );')
     out.append('  }')
+    scales = list(dict.fromkeys(block.scale_block for block in running))
+    out.append('  // the parameters that running.py evolves, block after block (running_blocks,')
+    out.append('  // madmatrix/model_handling.py): C(mu\') = exp( M1 r1 + M2 r2 ) C(Q), from the scale Q of the')
+    out.append('  // param card block running_scale_blocks[running_block_scale[b]] of their block b')
+    out.append('  static constexpr int nrunning = %d, nrunning_scale = %d, nrunning_block = %d, nrunning_entry = %d;'
+               % (len(running_names), len(scales), len(running), nentry))
+    out.append('  static constexpr const char* running_scale_blocks[%d] = { %s };'
+               % (max(1, len(scales)), ', '.join('"%s"' % s for s in scales) or 'nullptr'))
+    out.append('  static constexpr int running_block_size[%d] = { %s };'
+               % (max(1, len(running)), ', '.join(str(len(b.parameters)) for b in running) or '0'))
+    out.append('  static constexpr int running_block_scale[%d] = { %s };'
+               % (max(1, len(running)), ', '.join(str(scales.index(b.scale_block)) for b in running) or '0'))
+    out.append('  // their card values C(Q), and M1 and M2 of their blocks, block after block, each row major')
+    out.append('  static void runningCard( [[maybe_unused]] const Model<double>& m, [[maybe_unused]] double* c )')
+    out.append('  {')
+    for i, var in enumerate(running_names):
+        out.append('    c[%d] = m.%s;' % (i, var))
+    out.append('  }')
+    out.append('  static void runningMatrices( [[maybe_unused]] const Model<double>& m, [[maybe_unused]] double* m1, '
+               '[[maybe_unused]] double* m2 )')
+    out.append('  {')
+    if entries:
+        out.append('    typedef double R;')
+    for matrix, index, text in entries:
+        out.append('    %s[%d] = toReal( %s );' % (matrix, index, member(text)))
+    out.append('  }')
     out.append('  // the couplings[ncouplings] and parameters[nparameters] of one event: the kernel\'s')
     out.append('  // coupling_names and parameter_names at the strong coupling G, alpha_s aS and the scale MU_R')
-    out.append('  // (MadLoop\'s G and AS, which its quadruple-precision rescue promotes: MP__G = G, MP__AS = AS)')
+    out.append('  // (MadLoop\'s G and AS, which its quadruple-precision rescue promotes: MP__G = G, MP__AS = AS),')
+    out.append('  // and the parameters that running.py evolves at running[nrunning] (their card values for null)')
     out.append('  template<class R>')
     out.append('  static void event( [[maybe_unused]] const Model<R>& m, [[maybe_unused]] const R& G, [[maybe_unused]] const R& aS, '
-               '[[maybe_unused]] const R& MU_R, Cx<R>* couplings, R* parameters )')
+               '[[maybe_unused]] const R& MU_R, [[maybe_unused]] const double* running, Cx<R>* couplings, R* parameters )')
     out.append('  {')
+    for i, var in enumerate(running_names):
+        out.append('    [[maybe_unused]] const R %s = running ? R( running[%d] ) : m.%s;' % (var, i, var))
     for var in per_event:
         if var == 'G':
             continue

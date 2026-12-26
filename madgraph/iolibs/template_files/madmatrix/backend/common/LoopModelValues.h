@@ -34,16 +34,31 @@ namespace madmatrix
       static bool parametersPerEvent();
       // the card's electric charge, which UMAMI_IN_G_EW is relative to (0: the model has none)
       double ewReference() const;
+      // the parameters that the couplings read and running.py evolves with the strong coupling (0:
+      // none), and the param card blocks, lower case, at whose scales the strong coupling g0 is a
+      // constant of their evolution (RunningEvolution.h's scaleBlocks)
+      static int nrunning();
+      static int nrunningScales();
+      static const char* runningScaleBlock( int k );
       // the constants of the run from the card's values external[nexternal()], in their order
       explicit ModelValues( const double* external );
       ~ModelValues();
+      // the parameters that running.py evolves at the extra scale of an event, where the strong
+      // coupling is g, from their card values at the scale of their block, as RunningEvolution.h
+      // evolves those of the tree matrix elements: running[nrunning()]. constants[0] is the number
+      // of flavours nf of beta0, constants[1 + k] g0 at the scale of runningScaleBlock( k ). False,
+      // setting nothing, if g is not positive or so far from g0 that the evolution may overflow.
+      bool evolve( const double* constants, double g, double* running ) const;
       // the couplings and parameters of an event at the strong coupling g, alpha_s as (as MadLoop has
-      // them both: its G and AS) and the scale mu_r
-      void event( double g, double as, double mu_r, std::complex<double>* couplings, double* parameters ) const;
+      // them both: its G and AS) and the scale mu_r, with the parameters that running.py evolves at
+      // running[nrunning()] (evolve), their card values for null
+      void event( double g, double as, double mu_r, std::complex<double>* couplings, double* parameters,
+                  const double* running = nullptr ) const;
       // the same in double-double, as pairs of doubles (hi, lo): couplings[ncouplings()][4] (re hi,
       // re lo, im hi, im lo) and parameters[nparameters()][2] (the rescue's dd_couplings and
-      // dd_parameters, LoopRescue.h)
-      void eventQuad( double g, double as, double mu_r, double* couplings, double* parameters ) const;
+      // dd_parameters, LoopRescue.h); the evolved parameters are those of evolve, in double
+      void eventQuad( double g, double as, double mu_r, double* couplings, double* parameters,
+                      const double* running = nullptr ) const;
 
     private:
       struct Constants;
