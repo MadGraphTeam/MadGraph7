@@ -1,4 +1,6 @@
 *~
+# Default work area of tools/tirust_benchmark*.py and the NinjaRS pole tests.
+.benchmark-work/
 .ninjars-build/
 .tirust-build/
 # Local TIRust benchmark workspace, restored from the release bundle
