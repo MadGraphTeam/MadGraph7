@@ -16,7 +16,8 @@ class TestNativeScheduler(unittest.TestCase):
 
     def test_prepare_stage_records_each_draw_and_selects_each_sector_once(self):
         """The FKS group of every draw is chosen in the order of the draws,
-        before any starts, and the uniforms of its virtual are drawn. Then
+        before any starts, then its order of the s-channel masses and the
+        uniforms of its virtual are drawn. The draw keeps its order. Then
         each sector and channel is selected once, its Borns recorded, then
         those of its MC counterterms; one dispatch follows. Then each sector
         is selected once more and the virtuals of its draws are recorded,
@@ -132,17 +133,21 @@ module mint_module
      integer(int64) :: id
      integer :: ifl=0,config=1
      logical :: complete=.false.
+     integer :: order=0
      real(8) :: coordinates(3)=0d0,volume=1d0,integrals(2)=0d0
   end type
-  integer :: drawn=0,channel=0
+  integer :: drawn=0,channel=0,order=0
 contains
   subroutine activate_mint_draw(draw)
     type(mint_draw) :: draw
     drawn=int(draw%id)
     channel=draw%config
+    order=draw%order
   end subroutine
   subroutine park_mint_draw(draw)
     type(mint_draw) :: draw
+    if (drawn/=draw%id) error stop 'Parking wrong draw'
+    draw%order=order
   end subroutine
   subroutine finish_mint_fold(draw)
     type(mint_draw) :: draw
@@ -204,6 +209,16 @@ subroutine choose_native_group(sample,sector)
   call note(trim(text))
 end subroutine
 
+subroutine draw_native_order()
+  use mc_born_support, only: note
+  use mint_module, only: drawn,order
+  character(8) :: text
+  if (order/=0) error stop 'A draw has the order of another'
+  order=7*drawn
+  write(text,'(a,i0)') 'o',drawn
+  call note(trim(text))
+end subroutine
+
 subroutine enter_native_born_sector(sector)
   use mc_born_support, only: note
   use mint_module, only: channel
@@ -216,9 +231,11 @@ end subroutine
 subroutine sample_native_born(x,born)
   use mc_native_points, only: born_fixture
   use mc_born_support, only: note,recording
+  use mint_module, only: order
   real(8) :: x(3)
   type(born_fixture) :: born
   character(8) :: text
+  if (order/=7*nint(x(1))) error stop 'Born sampled with the order of another draw'
   if (.not.recording) error stop 'Born sampled outside record mode'
   born%x=x(1)
   write(text,'(a,i0)') 'b',nint(x(1))
@@ -258,12 +275,13 @@ end function
 subroutine record_native_virtual(x,outer)
   use mc_native_points, only: outer_fixture
   use mc_born_support, only: note,recording
-  use mint_module, only: drawn,virtual_lane
+  use mint_module, only: drawn,virtual_lane,order
   real(8) :: x(3)
   type(outer_fixture) :: outer
   character(8) :: text
   if (recording) error stop 'Virtual recorded before the Born dispatch'
   if (virtual_lane/=drawn) error stop 'Virtual recorded for another lane'
+  if (order/=7*drawn) error stop 'Virtual recorded with the order of another draw'
   if (nint(outer%born%x)/=nint(x(1))) error stop 'Virtual of another Born'
   write(text,'(a,i0)') 'r',nint(x(1))
   call note(trim(text))
@@ -280,13 +298,14 @@ end subroutine
 
 subroutine sigintF_advance(point,x,vol,ifl,f)
   use mc_native_points
-  use mint_module, only: virtual_lane
+  use mint_module, only: virtual_lane,order
   type(native_mc_point) :: point
   real(8) :: x(3),vol,f(2)
   integer :: ifl
   if (active/=point%draw_id) error stop 'Callback owner'
   if (virtual_lane/=active) error stop 'The virtual reads another lane'
   if (.not.point%prepared) error stop 'Started a draw without its FKS group'
+  if (order/=7*active) error stop 'A draw lost its order'
   if (point%sample%group/=merge(1,2,mod(point%draw_id,2_8)==1)) error stop 'Wrong FKS group'
   if (ifl==2) then
      closed=closed+1
@@ -334,23 +353,23 @@ program check
      enddo
      call prepare(many)
      if (mode=='stage') then
-        if (trim(trace)/=' g1 v1 g2 v2 g3 v3 g4 v4 g5 v5 begin s10/1 b1 b5 u17 m1 m5 s20/1 b2 b4 s10/2 b3 '// &
+        if (trim(trace)/=' g1 o1 v1 g2 o2 v2 g3 o3 v3 g4 o4 v4 g5 o5 v5 begin s10/1 b1 b5 u17 m1 m5 s20/1 b2 b4 s10/2 b3 '// &
              'u17 m3 dispatch u10 r1 r3 r5 u20 r2 r4') then
            print *,trim(trace)
            error stop 'Wrong prepare stage'
         endif
      else if (mode=='stage-novirtual') then
-        if (trim(trace)/=' g1 v1 g2 v2 g3 v3 g4 v4 g5 v5 begin s10/1 b1 b5 u17 m1 m5 s20/1 b2 b4 s10/2 b3 '// &
+        if (trim(trace)/=' g1 o1 v1 g2 o2 v2 g3 o3 v3 g4 o4 v4 g5 o5 v5 begin s10/1 b1 b5 u17 m1 m5 s20/1 b2 b4 s10/2 b3 '// &
              'u17 m3 dispatch') then
            print *,trim(trace)
            error stop 'Virtuals were recorded'
         endif
      else if (mode=='stage-off') then
-        if (trim(trace)/=' g1 v1 g2 v2 g3 v3 g4 v4 g5 v5') then
+        if (trim(trace)/=' g1 o1 v1 g2 o2 v2 g3 o3 v3 g4 o4 v4 g5 o5 v5') then
            print *,trim(trace)
            error stop 'Borns were recorded'
         endif
-     else if (trim(trace)/=' g1 g2 g3 g4 g5') then
+     else if (trim(trace)/=' g1 o1 g2 o2 g3 o3 g4 o4 g5 o5') then
         print *,trim(trace)
         error stop 'Borns were recorded'
      endif
@@ -359,6 +378,7 @@ program check
   endif
   do i=1,3
      draws(i)%id=i
+     draws(i)%coordinates=i
   enddo
   call evaluate_native_cohort(draws)
   if (any(calls/=[1,1,0,0,0]).or..not.all(draws%complete)) error stop 'Wave widths'

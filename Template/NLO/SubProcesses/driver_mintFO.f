@@ -1594,7 +1594,8 @@ c each FKS configuration its Born at p_born and p_born_coll, and at the
 c projected p_born_ev and p_born_norad of an event that passes the cuts.
 c The colour- and charge-linked Borns of sigint are parts of the same
 c library result.
-      use fks_phase_space, only: fks_phase_space_point
+      use fks_phase_space, only: fks_phase_space_point,
+     $     draw_schannel_order
       use fks_phase_space_data, only: p_born,p_born_coll,p_born_ev,
      $     p_born_norad
       use mint_module
@@ -1647,6 +1648,9 @@ c library result.
      $        ini_fin_fks_map(nFKS_sector,0),iran_picked,vol)
          n=1
       endif
+c The order of the s-channel masses, whether the requests are recorded or
+c not. It stays with the draw, so that sigint samples the same Born.
+      call draw_schannel_order(iconfig)
       if (.not.collect) return
       call update_vegas_x(xx,x)
       if (abrv.ne.'real') then

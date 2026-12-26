@@ -1445,6 +1445,16 @@ c The FKS group of the active draw and the sector of its n-body Born.
       end
 
 
+      subroutine draw_native_order()
+c The order of the s-channel masses of the active draw, before any of its
+c Born points is sampled.
+      use fks_phase_space, only: draw_schannel_order
+      use mint_module, only: iconfig
+      implicit none
+      call draw_schannel_order(iconfig)
+      end
+
+
       subroutine enter_native_born_sector(sector)
 c The sector and integration channel of the draws whose Born points
 c sample_native_born samples next.
