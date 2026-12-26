@@ -2777,12 +2777,68 @@ per output:
   evaluation (mode 1), and it is older than this step: the same output generated at
   `de87356eb8` gives mode 2 and mode 1 HwU files that differ in one scale-variation weight at
   the last printed digit (1078.5114 against 1078.5115). Phase 3c checked mode 1 against mode 2
-  for Drell-Yan, t t̄, W+j and t t̄ j, not for e⁺e⁻ j. A follow-up for the Born and real
-  batches.
+  for Drell-Yan, t t̄, W+j and t t̄ j, not for e⁺e⁻ j. The cause is below ("The e⁺e⁻ j
+  difference between real modes 1 and 2").
 
 The number of virtuals per library call follows `vector_size` × the virtual fraction: 3.8 for
 gg → t t̄ at 16 lanes and 12 %, 1.1 for the e⁺e⁻ j channels at 3 %. A larger `vector_size`
 batches more; the GPU will need it.
+
+#### The e⁺e⁻ j difference between real modes 1 and 2
+
+Found 2026-12-26, older than step 5. It comes from the real matrix elements: from the helicity
+filter that a MadMatrix library learns at run time, not from the order of a sum.
+
+**Where it is.** It is reproduced on the one job alone: MINT0 of `all_G1`, then the split job
+`G1_3` from its grids, at seed 42.
+
+- MINT0 writes bitwise the same grids in modes 1 and 2, and with the kinematics reuse off.
+- From those grids, `G1_3` gives 81.414366 (mode 2, and mode 2 without kinematics reuse)
+  against 81.413720 (mode 1).
+
+With `MG7_ME_JOURNAL=1` (every real request, inputs and result in hexadecimal) both modes
+evaluate the same 199,040 real requests in the first iteration of `G1_3`, in another order. All
+results are bitwise equal except two: the first two requests of the job (the two flavours of the
+first point, the first call of their library).
+
+| | the job's first real (row 3) | its other flavour (row 4) |
+|---|---|---|
+| mode 2 | `3F630F8B0E9EF42E` | `3F86725A1407FFB3` |
+| mode 1 | `3F630F8B0E8CA02F` | `3F86725A13F8CDF3` |
+
+They agree to 2.7e-10 (relative). The first iteration's sums then differ in their last bits, and
+so do the grids that MINT adapts on them. Every later point moves by a few ulps of √s (tail
+5e-9), and the job's result moves by 8e-6 relative, well inside its error. The Born is not
+involved: the bridge installs its helicities (`learned = nlearn`), and MINT0, which evaluates the
+same Borns, is bitwise identical.
+
+**Why.** A MadMatrix library learns its good helicities from the first `goodHelScanEvents` (16)
+events it is called with (`learn_good_helicities`, `backend/*/umami.cc`, madevent's `limhel`
+rule). Every call, the learning call included, is evaluated with the helicities learned so far:
+
+- mode 1 calls the real library with one event, so the first event is evaluated with the
+  helicities that this event alone keeps;
+- mode 2's first call holds a batch, so the same event is evaluated with the helicities that its
+  first 16 events keep.
+
+A helicity below `limhel/ncomb` of the sum at the first point, but above it at another of the 16,
+is thus in one result and not in the other. From the 16th event on the two modes use the same
+set. Every MadMatrix library behaves this way, LO included: an event's result depends, below
+`limhel`, on how the first 16 events of the run are grouped into calls. The Fortran standalone
+(`matrix_standalone_v4.inc`) instead sums every helicity in its learning calls.
+
+**Not corrected here.** The fix belongs in the three `umami.cc` backends (simd, cpu, gpu), shared
+by LO and NLO, and it is not a small change:
+
+- cap the scan at the events still to learn (`nlearn - learned`), so that the learned set is that
+  of the first 16 events whatever the calls;
+- evaluate those events with every helicity, as the Fortran does, and the other events of the
+  same call with the learned set. That is two `sigmaKin` passes in a learning call, with their
+  squared orders, diagram weights and drawn helicities.
+
+It interacts with helicity recycling (`hrStale`) and the C-parity verdict. Its effect is below
+`limhel` on at most 16 events per library per job. It changes the first results of every
+MadMatrix output (LO too); no IOTest golden contains `umami.cc`. Proposed as a follow-up.
 
 ### Step 6: the virtual of an MC@NLO cohort in one call (2026-12-26)
 
