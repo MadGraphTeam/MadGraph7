@@ -240,8 +240,10 @@ def rare_me(momenta):
     return 1.0 * (np.mod(momenta[:, 3, 1] * 1e4, 1.0) < 1e-4)
 
 
-def test_survey_with_zeros_only(tmp_path, reference):
-    """About half of the surveys only find zeros."""
+@pytest.mark.parametrize("survey_max_iters", [3, 4])
+def test_survey_with_zeros_only(tmp_path, reference, survey_max_iters):
+    """About half of the surveys only find zeros. Without optional iterations, the last
+    one must not fix a part of the integral to zero either."""
     exact = reference / (1.0 + TAIL_FRACTION * TAIL_WEIGHT) * 1e-4
     results = [
         generate(
@@ -250,7 +252,10 @@ def test_survey_with_zeros_only(tmp_path, reference):
             target_count=100,
             seed=1000 + seed,
             threads=4,
-            config_kwargs={"cpu_batch_size": 1000},
+            config_kwargs={
+                "cpu_batch_size": 1000,
+                "survey_max_iters": survey_max_iters,
+            },
         )
         for seed in range(12)
     ]
@@ -260,6 +265,7 @@ def test_survey_with_zeros_only(tmp_path, reference):
         assert np.all(events["weight"] > 0.0)
     pulls = [(status.mean - exact) / status.error for status, _, _ in results]
     assert abs(np.mean(pulls)) < 4.0 / np.sqrt(len(pulls))
+    assert np.sqrt(np.mean(np.square(pulls))) < 1.7
 
 
 def make_channels(run_dir, matrix_element, count, threads=1, histograms=None, **kwargs):
@@ -341,6 +347,71 @@ def test_survey_reaches_the_precision(tmp_path):
     assert counts[1] < 30 * counts[0]
 
 
+def rare_tail_me(momenta):
+    return 1.0 + 200.0 * (np.mod(momenta[:, 3, 1] * 1e4, 1.0) < 1e-3)
+
+
+def mild_tail_me(momenta):
+    return (np.mod(momenta[:, 3, 1] * 1e4, 1.0) + 1e-12) ** -0.45
+
+
+@pytest.mark.parametrize(
+    # with the relative standard deviation of the weights
+    "matrix_element, precision, rel_std_dev",
+    [(rare_tail_me, 0.02, 8.0), (mild_tail_me, 0.003, 2.4)],
+    ids=["rare_tail", "mild_tail"],
+)
+@pytest.mark.parametrize("target_count", [100, 100000])
+def test_optional_iterations_improve_the_integral(
+    tmp_path, matrix_element, precision, rel_std_dev, target_count
+):
+    """With tails, more iterations are needed than the first ones suggest. They have to
+    improve the integral, whatever the number of events that may be generated later."""
+    for seed in range(8):
+        context, channels, config = make_channels(
+            str(tmp_path / str(seed)),
+            matrix_element,
+            1,
+            threads=4,
+            target_count=target_count,
+            survey_max_iters=30,
+            survey_target_precision=precision,
+        )
+        generator = ms.EventGenerator([context], channels, seed=seed, config=config)
+        generator.survey()
+        status = channels[0].status()
+        assert status.iterations < 30
+        assert status.error < precision * status.mean
+        # not many more points than needed
+        assert status.count < 2.0 * (rel_std_dev / precision) ** 2
+
+
+def test_generation_keeps_the_survey_precision(tmp_path, reference):
+    """The survey has more than enough events, and stops long before its last possible
+    iteration. The weight left for those must not go to a batch that is too small."""
+    exact = reference / (1.0 + TAIL_FRACTION * TAIL_WEIGHT)
+    pulls = []
+    for seed in range(8):
+        context, channels, config = make_channels(
+            str(tmp_path / str(seed)),
+            flat_me,
+            1,
+            threads=4,
+            target_count=100,
+            survey_max_iters=30,
+            survey_target_precision=0.01,
+        )
+        generator = ms.EventGenerator([context], channels, seed=seed, config=config)
+        generator.survey()
+        survey_count = generator.status().count
+        generator.generate()
+        status = generator.status()
+        assert status.error < 0.01 * status.mean
+        assert status.count < 3 * survey_count
+        pulls.append((status.mean - exact) / status.error)
+    assert abs(np.mean(pulls)) < 4.0 / np.sqrt(len(pulls))
+
+
 def test_dropped_closing_batches(tmp_path):
     """The survey gives most channels their events, about 1400, but does not complete
     their integrals. The closing batches are queued, but most of them are not started
@@ -386,15 +457,11 @@ def test_error_with_a_growing_maximum(tmp_path):
     """The maximum weight grows until the end, so that far more points are needed than
     the efficiency of the survey suggests. If this is not foreseen, most of them do not
     improve the integral."""
-
-    def growing_me(momenta):
-        return (np.mod(momenta[:, 3, 1] * 1e4, 1.0) + 1e-12) ** -0.45
-
     ratios = []
     for seed in range(4):
         context, channels, config = make_channels(
             str(tmp_path / str(seed)),
-            growing_me,
+            mild_tail_me,
             2,
             threads=4,
             target_count=10000,

@@ -46,11 +46,12 @@ The choice of the shares affects the variance and the number of points, never th
 expectation value:
 
 - **VEGAS iterations** (`plan_vegas_batch`): `n^2 / (n^2 + later)`, with `later` the
-  larger of the sum of the squared sizes of the iterations expected to follow and the
+  larger of the sum of the squared sizes of all iterations that may follow and the
   square of `integral_reserve` (1.2) times the points expected to be needed for the
   target. The squares are there because the variance per point falls about like 1/n while
-  the grid adapts. The first iteration gets 0 if more follow and its grid is flat or
-  nothing is known about the later points.
+  the grid adapts. The first iteration gets 0 if more follow and its grid is flat. Without
+  an efficiency (only zeros so far) nothing is known about the later points, and the share
+  is 0 as well.
 - **Generation batches** (`plan_generation_batch`): `n / remaining`, i.e. the same
   weight per point. `remaining` is at least the size of a closing batch, so that a tiny
   last batch cannot get a large weight.
@@ -62,7 +63,8 @@ expectation value:
   maximum weight that keeps growing" below.
 - **Closing batch** (`closing_batch_count`): `integral_closing_fraction` (0.25) of
   the points that would give the left-over weight the weight per point of the rest.
-  Larger values cost points, smaller ones precision.
+  Larger values cost points, smaller ones precision. More after optional iterations, see
+  "Precision of the survey".
 - **Unknown channel** (nothing known about its efficiency): 0, a pilot batch.
   `set_expected()` gives a channel the integral and the efficiency to expect. They only
   plan its first batch and do not enter the results. Used for the channels that MadNIS
@@ -101,10 +103,22 @@ ratio then comes from the few events of a closing batch.
 The survey goes on after `survey_min_iters` until the *quoted* error of each channel is
 below `survey_target_precision`, at most up to `survey_max_iters`. The condition was
 inverted before, so that the survey stopped when no channel had reached the precision.
-`missing_point_count()` predicts the iterations that are still needed for the weights of
-the batches. This matters for partial widths (`compute_decay_widths`), which only use the
-survey: with the error of the last iteration as criterion, more than `max_batch_size`
-points would never improve the result.
+
+When an iteration is planned, it is not known whether it is the last one. A guess from
+the error so far does not work: if a batch that is expected to be the last one gets most
+of the weight, and then finds a rare large weight or just misses the precision, the error
+cannot fall any more, and the survey runs up to `survey_max_iters` for nothing. The
+shares therefore leave room for all iterations up to `survey_max_iters`. For the same
+reason, the points expected for the event target are not updated after the first batch
+with a weight if there are optional iterations: a rare weight would increase them and
+take the weight from all later iterations. The relative weights of the iterations are then
+`n^2`, wherever the survey stops, and the error falls with the points.
+
+The estimate of a survey alone (partial widths, `compute_decay_widths`) is normalised to
+the weights used, so the weight left over costs nothing. If events are generated, it goes
+to these, or to the closing batch. That batch is made large enough to keep the precision
+of the survey (`closing_batch_count()`), which costs up to about as many points as the
+survey. None of this concerns the default of 3 iterations at least and at most.
 
 ### Gridpacks
 
@@ -127,17 +141,33 @@ counts, and that must not reach the weights.
 carry 20 % of the integral. The old code is 11-14 % low there, with errors half as
 large as the spread; the new one agrees with the exact value. The same file tests the
 cases below, a survey with zeros only (one point in 1e4 with a nonzero matrix element),
-non-finite weights in a batch without weight, and the histograms.
+non-finite weights in a batch without weight, the histograms, and that optional iterations
+improve the integral.
 
-Toys of the same kind, 40 seeds, result / exact value; "first version" is the
-first commit of this change:
+Toys of the same kind, 40 seeds (200 for the first line now), result / exact value; "first
+version" is the first commit of this change:
 
 | case | first version | now |
 |---|---|---|
-| step after a survey with up to 4 iterations, 2 events per channel | 1.106 +- 0.006 | 0.998 +- 0.004 |
-| the same, 20 events per channel | 1.108 +- 0.005 | 1.000 +- 0.005 |
-| event target lowered from 600 to 300 before the first round | 1.064 +- 0.010 | 0.998 +- 0.007 |
-| one point in 1e4 nonzero | half of the runs 0 with 1 event | 0.988 +- 0.016 |
+| step after a survey with up to 4 iterations, 2 events per channel | 1.102 +- 0.006 | 0.994 +- 0.001 |
+| the same, 20 events per channel | 1.104 +- 0.005 | 0.992 +- 0.003 |
+| event target lowered from 600 to 300 before the first round | 1.061 +- 0.010 | 1.004 +- 0.012 |
+| one point in 1e4 nonzero | half of the runs 0 with 1 event | 0.986 +- 0.015 |
+| the same, survey with 3 iterations at most | not run | 0.982 +- 0.014 |
+
+(For the first two lines see the ratio estimate under "Limits".)
+
+Survey alone with up to 30 iterations, 1 channel, 12-16 seeds. "Guess" is the version that
+planned for the expected number of iterations only:
+
+| weights | target | requested | guess: missed | points (median) | now: missed | points (median) |
+|---|---|---|---|---|---|---|
+| 1 + 30 on 2.5e-3 of the points | 100 | 1 % | 9 of 16 | 1599k | 0 | 127k |
+| 1 + 200 on 1e-3 | 1000 | 2 % | 14 of 16 | 1599k | 0 | 191k |
+| 1 + 1000 on 2.5e-4 | 10000 | 2 % | 10 of 16 | 1599k | 0 | 863k |
+| 1 + 100 on 1e-3 | 10000 | 1 % | 3 of 12 | 255k | 0 | 255k |
+| `u^-0.45` | 1000 | 0.3 % | 4 of 12 | 511k | 0 | 447k |
+| flat | 1000 | 0.3 % | 1 of 12 | 191k | 0 | 191k |
 
 LO, 13 TeV, fixed scales, MadNIS off, `sm-no_b_mass`; mean +- error of the mean over
 the seeds, spread and quoted error of a single run, generated points:
@@ -186,7 +216,11 @@ Partial widths (`--decay-widths`), 12 seeds, `h > w+ e- ve~ a` with `pt(a) > 5` 
 | `t > b u d~` | 0.1 % | before | 0.57 % | 0.35 % | 7k |
 | | | now | 0.09 % | 0.12 % | 159k |
 | `h > w+ e- ve~ a` | 1 % | before | 1.89 % | 2.27 % | 74k |
-| | | now | 0.75 % | 0.80 % | 185k |
+| | | now | 0.70 % | 0.67 % | 158k |
+
+With 4 seeds: 0.2 % for `h > w+ e- ve~ a` takes 14 iterations and 1.2M points (0.19 %),
+while 0.03 % for `t > b u d~` is not reached with the 30 iterations and 0.83M points that
+`compute_decay_widths` allows (0.04 %).
 
 Without the `dR` cut the second one is collinear divergent. The three iterations of the old
 code gave a meaningless number with an error between 2 and 42 %; with more points a weight
@@ -202,7 +236,7 @@ Quoted error, same seeds:
 |---|---|---|---|
 | 10k events | 0.27 % | 0.51 % | 0.33 % |
 | 100k events | 0.093 % | 0.30 % | 0.098 % |
-| 1k events, 97 % zeros | 1.11 % | 2.07 % | 1.67 % |
+| 1k events, 97 % zeros | 1.11 % | 2.07 % | 1.64 % |
 
 The remaining loss is probably that of channels whose largest weight so far already
 exceeds the truncation budget: the next larger one cannot be predicted.
@@ -222,14 +256,35 @@ alternating in one job, 10 seeds (`w+ w+ j j`: 6, at 100k 5), wall time in s:
 
 The number of points grows by 4-6 % at 1k events, 9-15 % at 10k and 5-6 % at 100k, by up to
 15 % for a small gridpack run and by 50 % with trained MadNIS at 1k events. The extra points
-are mostly the closing batches, which enter the integral.
+are mostly the closing batches, which enter the integral. A card with more iterations at
+most than at least costs more if few events follow, e.g. 272k instead of 190k points for
+1k events of `p p > e+ e-` with a precision of 0.3 % and up to 30 iterations.
 
 ## Limits
 
 - A survey without generation (partial widths, `survey()` alone) and a run stopped by
   the user quote the average over the weights used so far, normalised to their sum.
-  With a fixed number of iterations this is unbiased; a stop by the user's request or
-  by `survey_target_precision` is not covered by the argument above.
+  With a fixed number of iterations this is unbiased. A stop by the user's request or by
+  `survey_target_precision` is not covered by the argument above: a channel that missed
+  its rare large weights has a small quoted error and stops. This concerns the partial
+  widths of `compute_widths`, which stopped after 3 iterations before, whatever the
+  precision. Survey alone, up to 30 iterations, 150 seeds, result / exact value:
+
+  | weights | requested 5 % | requested 2 % | 3 iterations |
+  |---|---|---|---|
+  | 1 + 1000 on 2.5e-4 of the points | 0.890 +- 0.008 | 0.913 +- 0.008 | 1.017 +- 0.025 |
+  | 1 + 200 on 1e-3 | 0.964 +- 0.005 | 0.991 +- 0.003 | 0.981 +- 0.009 |
+
+  These toys are extreme, no bias is visible in the decays above. A smaller requested
+  precision reduces it. Avoiding it needs a new batch after each stop, that is, about
+  twice the points.
+- The ratio of a weighting step is a quotient of sums over the accepted events, which has a
+  bias of the order of one over their number. With 100 times larger weights on 2.5e-3 of
+  the points and 2 events per channel, the result is low by 0.5 % in the old code, by
+  0.4 % now, and by 0.9 % with optional iterations, where fewer points carry the integral
+  (errors 0.1 %, 200 seeds). With 10 times larger weights on 2.5e-2 it is 0.1 % or less.
+- A process whose matrix element is zero everywhere never ends in `generate()`, as before:
+  it cannot be told from one with rare nonzero weights.
 - The error is not always as small as with all points of the last grid, see "A maximum
   weight that keeps growing": weights fixed in advance cannot follow a tail that shows up
   later. The quoted error includes this.

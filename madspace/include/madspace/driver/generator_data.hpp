@@ -117,6 +117,10 @@ public:
     }
     /// Weight of the current batch.
     double batch() const { return _batch; }
+    /// Weight left over after the current batch, see @ref complete.
+    double open(std::size_t batch_count) const {
+        return batch_count > 0 ? _open : _open + _batch;
+    }
     /// Points needed for the weight left over, if they are to have the same weight
     /// per point as the points so far, and at most as many as there are.
     double closing_count(std::size_t batch_count) const;
@@ -152,6 +156,8 @@ public:
     IntegralEstimate estimate() const;
     /// See @ref PlannedWeights::closing_count.
     double closing_count() const { return _weights.closing_count(_batch.count()); }
+    /// See @ref PlannedWeights::open.
+    double open_weight() const { return _weights.open(_batch.count()); }
 
 private:
     void close_batch();
@@ -282,7 +288,9 @@ struct GeneratorConfig {
     /// do not improve its integral; if it needs fewer, a closing batch follows.
     double integral_reserve = 1.2;
     /// Size of the closing batch, relative to @ref PlannedIntegral::closing_count.
-    /// The other batches do not get more weight per point than it either.
+    /// The other batches do not get more weight per point than it either. The batch is
+    /// larger if a channel reached `survey_target_precision` in optional iterations
+    /// (`survey_max_iters` > `survey_min_iters`) and would lose it otherwise.
     double integral_closing_fraction = 0.25;
     /// MLM merging: write the event's hardest scale as the pt_clust of the
     /// outgoing particles that are not light partons; see

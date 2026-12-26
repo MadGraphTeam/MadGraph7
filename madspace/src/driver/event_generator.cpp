@@ -206,7 +206,8 @@ void EventGenerator::run_generate(GenerateMode mode) {
                     channel->plan_vegas_batch(
                         batch_event_count,
                         later_batches,
-                        mode != GenerateMode::optimize_only
+                        mode != GenerateMode::optimize_only,
+                        true
                     );
                     _ready_jobs.push_back({
                         .channel_index = channel_index,
@@ -368,25 +369,20 @@ void EventGenerator::survey(std::size_t survey_pass) {
 
     auto iterates = [&](auto& channel, std::size_t iter) {
         return channel->status().iterations <= iter &&
-            (iter < min_iters || channel->missing_point_count(target_precision) > 0.);
+            (iter < min_iters || !(channel->first_step_rel_error() < target_precision));
     };
-    // Batch sizes of the iterations that are expected after iteration `iter`, judging
-    // from the iterations before it, see iterates().
-    auto later_batches =
-        [&](auto& channel, std::size_t vegas_batch_size, std::size_t iter) {
-            std::vector<std::size_t> batches;
-            std::size_t next_batch_size = channel->batch_size();
-            double missing =
-                channel->missing_point_count(target_precision) - vegas_batch_size;
-            for (std::size_t next = iter + 1;
-                 next < min_iters || (next < max_iters && missing > 0.);
-                 ++next) {
-                batches.push_back(next_batch_size);
-                missing -= next_batch_size;
-                next_batch_size = std::min(next_batch_size * 2, _config.max_batch_size);
-            }
-            return batches;
-        };
+    // Batch sizes of all iterations that may follow iteration `iter`. A guess when
+    // iterates() will stop is not good enough: with a wrong one, the weights are used
+    // up and the later iterations do not improve the integral.
+    auto later_batches = [&](auto& channel, std::size_t iter) {
+        std::vector<std::size_t> batches;
+        std::size_t batch_size = channel->batch_size();
+        for (std::size_t next = iter + 1; next < max_iters; ++next) {
+            batches.push_back(batch_size);
+            batch_size = std::min(batch_size * 2, _config.max_batch_size);
+        }
+        return batches;
+    };
     std::size_t iter = 0;
     for (; !done && iter < max_iters; ++iter) {
         for (std::size_t i = 0; auto channel : _channels) {
@@ -397,8 +393,9 @@ void EventGenerator::survey(std::size_t survey_pass) {
             std::size_t vegas_batch_size = channel->next_vegas_batch_size();
             channel->plan_vegas_batch(
                 vegas_batch_size,
-                later_batches(channel, vegas_batch_size, iter),
-                iter >= min_iters - 1
+                later_batches(channel, iter),
+                iter >= min_iters - 1,
+                min_iters == max_iters
             );
             _ready_jobs.push_back({
                 .channel_index = i,

@@ -360,17 +360,19 @@ public:
         _planned_step_sums.reopen(keep);
     }
     /// Fix the weight in the integral of a VEGAS batch of `batch_count` points,
-    /// before it is started. `later_batches` are the sizes of the batches that are
-    /// expected to follow whatever the number of events. With `unweight`, its events
-    /// go through the weighting steps.
+    /// before it is started. `later_batches` are the sizes of all batches that may
+    /// follow whatever the number of events. With `unweight`, its events go through
+    /// the weighting steps. Unless `update_plan`, the points planned for the target
+    /// count stay those of the first batch that had a weight, so that the relative
+    /// weights of the batches only depend on their sizes.
     void plan_vegas_batch(
         std::size_t batch_count,
         const std::vector<std::size_t>& later_batches,
-        bool unweight
+        bool unweight,
+        bool update_plan
     );
-    /// Points of the current grid still missing for the relative error `precision` of
-    /// the absolute @ref first_step_integral, infinite if not known.
-    double missing_point_count(double precision) const;
+    /// Relative error of the absolute @ref first_step_integral.
+    double first_step_rel_error() const;
     /// Fix the weight in the integral of a generation batch of `batch_count` points,
     /// before it is started.
     void plan_generation_batch(std::size_t batch_count);
@@ -655,6 +657,8 @@ private:
     // see set_expected()
     double _expected_abs_integral = 0.;
     double _expected_efficiency = 0.;
+    // for the target count, see plan_vegas_batch()
+    double _planned_count = std::numeric_limits<double>::infinity();
     std::optional<std::pair<double, double>> _integral_prior;
     std::size_t _count_requested_opt = 0;
     // Monotonic per-job counters keying each job's deterministic random stream;

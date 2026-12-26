@@ -863,20 +863,9 @@ double ChannelEventGenerator::remaining_point_count(double count_unweighted) con
     return std::ceil(missing / efficiency);
 }
 
-double ChannelEventGenerator::missing_point_count(double precision) const {
+double ChannelEventGenerator::first_step_rel_error() const {
     auto integral = first_step_integral();
-    double rel_error =
-        std::sqrt(integral.variance_abs / integral.count) / integral.mean_abs;
-    if (rel_error < precision) {
-        return 0.;
-    }
-    double rel_std_dev = _abs_cross_section.rel_std_dev();
-    double count = std::pow(rel_std_dev / precision, 2);
-    if (_integral.has_estimate()) {
-        // the points of the current grid that would give the present error
-        count -= std::pow(rel_std_dev / rel_error, 2);
-    }
-    return std::isnan(count) ? std::numeric_limits<double>::infinity() : count;
+    return std::sqrt(integral.variance_abs / integral.count) / integral.mean_abs;
 }
 
 void ChannelEventGenerator::start_batch(double share, bool unweight) {
@@ -888,24 +877,23 @@ void ChannelEventGenerator::start_batch(double share, bool unweight) {
 void ChannelEventGenerator::plan_vegas_batch(
     std::size_t batch_count,
     const std::vector<std::size_t>& later_batches,
-    bool unweight
+    bool unweight,
+    bool update_plan
 ) {
-    // the batch replaces the events so far
-    double planned = _config.integral_reserve * remaining_point_count(0.);
-    // The first iteration of a grid that is still flat has a much larger variance,
-    // and without an efficiency nothing is known about the later points.
+    if (update_plan || !_integral.has_estimate()) {
+        // the batch replaces the events so far
+        _planned_count = _config.integral_reserve * remaining_point_count(0.);
+    }
+    // The first iteration of a grid that is still flat has a much larger variance.
     bool flat_grid = _status.iterations == 0 && needs_optimization();
-    if (!later_batches.empty() && (flat_grid || !std::isfinite(planned))) {
+    if (!std::isfinite(_planned_count) || (flat_grid && !later_batches.empty())) {
+        // without an efficiency nothing is known about the later points
         start_batch(0., unweight);
         return;
     }
-    if (later_batches.empty() && planned <= batch_count) {
+    if (later_batches.empty() && _planned_count <= batch_count) {
         start_batch(1., unweight);
         return;
-    }
-    if (!std::isfinite(planned)) {
-        // at least the next iteration, see next_vegas_batch_size()
-        planned = static_cast<double>(_batch_size);
     }
     // The variance per point falls roughly like the inverse of the batch size as long
     // as the grid improves, so the best weight of a batch goes with the square of its
@@ -915,7 +903,7 @@ void ChannelEventGenerator::plan_vegas_batch(
     for (double later_size : later_batches) {
         later_squares += std::pow(later_size / batch_size, 2);
     }
-    later_squares = std::max(later_squares, std::pow(planned / batch_size, 2));
+    later_squares = std::max(later_squares, std::pow(_planned_count / batch_size, 2));
     start_batch(1. / (1. + later_squares), unweight);
 }
 
@@ -944,6 +932,18 @@ std::size_t ChannelEventGenerator::closing_batch_count() const {
             count = std::max(count, _planned_step_sums.closing_count());
         }
         count *= _config.integral_closing_fraction;
+
+        double rel_error = first_step_rel_error();
+        double precision = _config.survey_target_precision;
+        if (_config.survey_max_iters > _config.survey_min_iters &&
+            rel_error < precision) {
+            // The survey iterated until the channel had this precision. Do not lose it
+            // to the weight that was kept for the iterations that did not follow.
+            double open = _integral.open_weight();
+            double needed = std::pow(open * _abs_cross_section.rel_std_dev(), 2) /
+                (std::pow(precision, 2) - std::pow((1. - open) * rel_error, 2));
+            count = std::max(count, _config.integral_reserve * needed);
+        }
     }
     return std::max<std::size_t>(1, std::ceil(count * request_fraction));
 }
