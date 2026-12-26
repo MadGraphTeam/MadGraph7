@@ -2784,6 +2784,94 @@ The number of virtuals per library call follows `vector_size` × the virtual fra
 gg → t t̄ at 16 lanes and 12 %, 1.1 for the e⁺e⁻ j channels at 3 %. A larger `vector_size`
 batches more; the GPU will need it.
 
+### Step 6: the virtual of an MC@NLO cohort in one call (2026-12-26)
+
+An MC@NLO cohort (`vector_size` > 1) now evaluates the virtuals of its draws in one call of the
+library too. It reuses the prepare stage of the cohort (`prepare_native_borns`,
+`mc_native_cohort.f90`, `16484b38e3`, merged as `6b597a0f9f`) and the store of step 5. It adds
+no second mechanism: no suspension point in the draw, no new cohort stage.
+
+- **Draw, both modes.** In the loop that chooses the FKS group of each draw,
+  `native_virtual_draws` draws the two uniforms of the draw's virtual: the decision of the
+  virtual trick in `bornsoftvirtual` (`fks_singular.f`) and the helicity pick. It does this
+  whether the virtual is prefetched or not. MC@NLO evaluates one virtual per draw, the one of
+  the n-body sector of its group, so there is one Born class.
+- **Record pass, after the Born dispatch** (`record_native_virtuals`). Each sector is selected
+  once for all its draws, as for the Borns. For each draw, `record_native_virtual` repeats the
+  steps of `sigintF_advance` up to its call of `bornsoftvirtual`, on a copy of the draw's point:
+  - the decision, with the draw's uniform;
+  - `generate_born_contribution`, which reuses the Born point that the stage sampled;
+  - `set_cms_stuff`, the cuts of the n-body point, and `set_alphaS`.
+
+  It then calls `binothlha_frame` in record mode, which picks the helicity from the Born (now
+  in the cache) and records the request.
+- **The draws** run as before with `virtual_lane` set to their lane. The first virtual of the
+  cohort evaluates every recorded request in one call per precision. The others take their
+  answer from the cache.
+
+A request whose state the draw does not reproduce is left unused, and the draw evaluates its
+virtual alone. So a miss costs time and never changes a result. The record pass is left out:
+
+- with FxFx (`ickkw` 3), whose scales the draw sets later;
+- during the training and validation of the Born spread (`born_spread_phase` 1 and 2), which
+  draw no decision;
+- with `MG7_MC_VIRTUAL_PREFETCH=0` (the check that the prefetch changes no result);
+- with `MG7_MC_BORN_PREFETCH=0`, which leaves out the whole stage after the group choice.
+
+The uniforms are drawn only in an output whose Borns the stage can batch
+(`born_prefetch_available`, mg7). An output with `--me_exporter=fortran` keeps `ran2()` where
+the virtual is evaluated, so its events are unchanged.
+
+Each job prints:
+
+- `MC@NLO virtual prefetch: left to the draws (set-up) N`;
+- the `MG7 NLO virtual prefetch` line of step 5.
+
+`mmv_report` now prints that line also when nothing was recorded but virtuals were evaluated
+alone.
+
+#### Random numbers
+
+At `vector_size` > 1 the two uniforms come before the draws of the cohort. The events of an mg7
+output at a given seed therefore change against those before this step. They do not change:
+
+- at `vector_size` 1, where there is no cohort;
+- for `--me_exporter=fortran`.
+
+#### Checks
+
+Laptop (Apple M-series, `simd_128`), seed 42, 1000 events without shower, `vector_size` 8.
+The md5 is that of the event file without its header. Three runs per output:
+
+- `on`: everything prefetched;
+- `voff`: `MG7_MC_VIRTUAL_PREFETCH=0`;
+- `off`: `MG7_MC_BORN_PREFETCH=0`, nothing prefetched.
+
+| Output | on, voff, off | σ (pb) | virtuals recorded / unused / alone = set-up |
+|---|---|---|---|
+| p p → t t̄, grouped | byte-identical (`79534ac03edd`) | 623.6 ± 3.0 | 5,468 / 0 / 62 (run before the set-up line) |
+| p p → t t̄, physical flavours | byte-identical (`da7a4f880415`) | 623.6 ± 3.0 | 5,468 / 0 / 62 = 62 |
+| p p → e⁺e⁻ j, grouped, several flavours per cohort | byte-identical (`d0c898b22952`) | 1126 ± 11 | 49,848 / 0 / 173 = 173 |
+
+- **Set-up calls**: the record pass of the first cohort of a job runs before any draw. Each of
+  its draws whose flavour has not been checked yet is a set-up call, so a job evaluates up to 8
+  virtuals alone per flavour.
+- **Rescued points**: grouped t t̄ with `PrecisionVirtualAtRunTime` 1e-13 rescues 844 points in
+  quadruple precision. on and voff give the same events (`a5c6b57a31b7`). That run has 1 miss
+  in 5,465 requests. For a flavour that sums its helicities, `BinothLHA.f` checks the poles at
+  every point. A point that fails the check marks the flavour unchecked again, and the next call
+  is a first point (summed, at the looser first-point precision). The q q̄ job of the grid
+  set-up made three first-point calls instead of one, and one of them came after its lane had
+  been recorded. That behaviour is MadLoop's, shared with Fortran outputs, and it changed nothing
+  in the events. At the run tolerance (1e-3) there was no miss.
+- **Cohorts that are not full**: 5 of the 87 jobs of the t t̄ and e⁺e⁻ j runs have one (their
+  draws are not a multiple of 8).
+- **A virtual fraction below 1**: the virtual is evaluated for 4.2 % of the t t̄ draws (5,530
+  of 131,062) and 2.6 % of the e⁺e⁻ j draws. That is 2.4 virtuals per library call for t t̄ at 8
+  lanes.
+- **`vector_size` 1**: the events are byte-identical to those of the G7 output (`de87356eb8`),
+  622.2 ± 2.9 pb, with the same helicity filters (`210f388641ef`).
+
 ### Step 8: G7, no MadLoop in the mg7 output (2026-12-26)
 
 An `--me_exporter=mg7` output now has no MadLoop file. Gone are:

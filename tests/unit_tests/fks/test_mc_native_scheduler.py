@@ -16,13 +16,22 @@ class TestNativeScheduler(unittest.TestCase):
 
     def test_prepare_stage_records_each_draw_and_selects_each_sector_once(self):
         """The FKS group of every draw is chosen in the order of the draws,
-        before any starts. Then each sector and channel is selected once, its
-        Borns recorded, then those of its MC counterterms; one dispatch follows."""
+        before any starts, and the uniforms of its virtual are drawn. Then
+        each sector and channel is selected once, its Borns recorded, then
+        those of its MC counterterms; one dispatch follows. Then each sector
+        is selected once more and the virtuals of its draws are recorded,
+        each as its own lane."""
         self.check('stage')
+
+    def test_virtuals_can_be_left_out_of_the_prepare_stage(self):
+        """MG7_MC_VIRTUAL_PREFETCH=0: the uniforms are drawn as before, the
+        Borns recorded, no virtual."""
+        self.check('stage-novirtual', MG7_MC_VIRTUAL_PREFETCH='0')
 
     def test_borns_can_be_left_out_of_the_prepare_stage(self):
         """MG7_MC_BORN_PREFETCH=0, and an output whose Borns have no library:
-        the groups are chosen as before, nothing is recorded."""
+        the groups are chosen as before, nothing is recorded. The uniforms of
+        the virtuals are drawn in the first case, not in the second."""
         self.check('stage-off', MG7_MC_BORN_PREFETCH='0')
         self.check('stage-off', MG7_MC_BORN_PREFETCH='off')
         self.check('stage-unavailable')
@@ -118,7 +127,7 @@ end module
 module mint_module
   use iso_fortran_env, only: int64
   implicit none
-  integer :: imode=2,surplus=0
+  integer :: imode=2,surplus=0,virtual_lane=0
   type mint_draw
      integer(int64) :: id
      integer :: ifl=0,config=1
@@ -229,6 +238,37 @@ subroutine update_fks_dir(sector)
   call note(trim(text))
 end subroutine
 
+! The virtuals of the stage (driver_mintMC.f)
+subroutine native_virtual_draws(lane)
+  use mc_born_support, only: note,available
+  integer :: lane
+  character(8) :: text
+  if (.not.available) return
+  write(text,'(a,i0)') 'v',lane
+  call note(trim(text))
+end subroutine
+
+logical function native_virtual_prefetch_on()
+  character(16) :: value
+  value=' '
+  call get_environment_variable('MG7_MC_VIRTUAL_PREFETCH',value)
+  native_virtual_prefetch_on=value/='0'.and.value/='off'
+end function
+
+subroutine record_native_virtual(x,outer)
+  use mc_native_points, only: outer_fixture
+  use mc_born_support, only: note,recording
+  use mint_module, only: drawn,virtual_lane
+  real(8) :: x(3)
+  type(outer_fixture) :: outer
+  character(8) :: text
+  if (recording) error stop 'Virtual recorded before the Born dispatch'
+  if (virtual_lane/=drawn) error stop 'Virtual recorded for another lane'
+  if (nint(outer%born%x)/=nint(x(1))) error stop 'Virtual of another Born'
+  write(text,'(a,i0)') 'r',nint(x(1))
+  call note(trim(text))
+end subroutine
+
 subroutine record_native_mbar(born)
   use mc_native_points, only: born_fixture
   use mc_born_support, only: note
@@ -240,10 +280,12 @@ end subroutine
 
 subroutine sigintF_advance(point,x,vol,ifl,f)
   use mc_native_points
+  use mint_module, only: virtual_lane
   type(native_mc_point) :: point
   real(8) :: x(3),vol,f(2)
   integer :: ifl
   if (active/=point%draw_id) error stop 'Callback owner'
+  if (virtual_lane/=active) error stop 'The virtual reads another lane'
   if (.not.point%prepared) error stop 'Started a draw without its FKS group'
   if (point%sample%group/=merge(1,2,mod(point%draw_id,2_8)==1)) error stop 'Wrong FKS group'
   if (ifl==2) then
@@ -292,9 +334,21 @@ program check
      enddo
      call prepare(many)
      if (mode=='stage') then
-        if (trim(trace)/=' g1 g2 g3 g4 g5 begin s10/1 b1 b5 u17 m1 m5 s20/1 b2 b4 s10/2 b3 u17 m3 dispatch') then
+        if (trim(trace)/=' g1 v1 g2 v2 g3 v3 g4 v4 g5 v5 begin s10/1 b1 b5 u17 m1 m5 s20/1 b2 b4 s10/2 b3 '// &
+             'u17 m3 dispatch u10 r1 r3 r5 u20 r2 r4') then
            print *,trim(trace)
            error stop 'Wrong prepare stage'
+        endif
+     else if (mode=='stage-novirtual') then
+        if (trim(trace)/=' g1 v1 g2 v2 g3 v3 g4 v4 g5 v5 begin s10/1 b1 b5 u17 m1 m5 s20/1 b2 b4 s10/2 b3 '// &
+             'u17 m3 dispatch') then
+           print *,trim(trace)
+           error stop 'Virtuals were recorded'
+        endif
+     else if (mode=='stage-off') then
+        if (trim(trace)/=' g1 v1 g2 v2 g3 v3 g4 v4 g5 v5') then
+           print *,trim(trace)
+           error stop 'Borns were recorded'
         endif
      else if (trim(trace)/=' g1 g2 g3 g4 g5') then
         print *,trim(trace)
