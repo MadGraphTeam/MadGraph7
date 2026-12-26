@@ -342,10 +342,12 @@ class TestJobOnNode(JobDirectoryFixture):
         (self.p_dir / 'ajob1').chmod(0o755)
 
     def check_log(self, log, directory, common=None, card=None, content=None):
-        """The job evaluates the library of directory"""
+        """The job evaluates the library of directory. On Linux the loader
+        reports a relative path as such: it is relative to the channel"""
         self.assertEqual(log.get('FALLBACK'), None)
         self.assertEqual(
-            [os.path.realpath(log[key]) for key in ('LIBRARY', 'COMMON', 'CARD')],
+            [os.path.realpath(self.p_dir / 'GF1.0' / log[key])
+             for key in ('LIBRARY', 'COMMON', 'CARD')],
             [str(directory / 'libmadmatrix_sm_PMM_B1_R1_scalar_d.so'),
              str(directory / 'libmadmatrix_common_sm_scalar_d.so'),
              str(card or directory / 'param_card.dat')])
@@ -405,6 +407,13 @@ class TestJobOnNode(JobDirectoryFixture):
             self.cmd.run_exe('ajob1', list(arguments), 'run', cwd=str(self.p_dir))
         log = self.read_log(self.p_dir / channel / 'log_MINT0.txt')
         self.check_log(log, self.me_dir / 'custom', card=self.card)
+        # the libraries next to ajob1, as on a node, but not the card
+        for path in (self.me_dir / 'custom').iterdir():
+            path.rename(self.p_dir / path.name)
+        with mock.patch.dict(os.environ, {'MG7_NLO_REAL_LIBRARY_DIR': '..'}):
+            self.cmd.run_exe('ajob1', list(arguments), 'run', cwd=str(self.p_dir))
+        log = self.read_log(self.p_dir / channel / 'log_MINT0.txt')
+        self.check_log(log, self.p_dir, card=self.card)
 
     def test_condor_job(self):
         """Condor transfers the files in every run, without cluster_temp_path.

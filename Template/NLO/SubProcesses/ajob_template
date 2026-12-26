@@ -99,12 +99,14 @@ TAGTAGTAGTAGTAGTAGTAG for i in 1 ; do
     # Output of --me_exporter=mg7, job in a directory of its own on the node:
     # its MadMatrix libraries and their param card were copied next to this
     # script (madmatrix_job_files in amcatnlo_run_interface.py)
-    if compgen -G '../libmadmatrix*' > /dev/null; then
+    # (both are there: a user can keep the libraries in the P directory)
+    card=${MG7_NLO_REAL_PARAM_CARD##*/}
+    if [[ -z $card || $card == auto ]]; then
+        card=param_card.dat
+    fi
+    if [[ -e ../$card ]] && compgen -G '../libmadmatrix*' > /dev/null; then
         export MG7_NLO_REAL_LIBRARY_DIR="$(cd .. && pwd)"
-        if [[ -z $MG7_NLO_REAL_PARAM_CARD || $MG7_NLO_REAL_PARAM_CARD == auto ]]; then
-            MG7_NLO_REAL_PARAM_CARD=param_card.dat
-        fi
-        export MG7_NLO_REAL_PARAM_CARD="$MG7_NLO_REAL_LIBRARY_DIR/${MG7_NLO_REAL_PARAM_CARD##*/}"
+        export MG7_NLO_REAL_PARAM_CARD="$MG7_NLO_REAL_LIBRARY_DIR/$card"
     fi
 
     T="$(date +%s)"
