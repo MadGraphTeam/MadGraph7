@@ -14,7 +14,7 @@ from madgraph.mg7.common import (
     logger, me_parameters, mlm_clustering_history, mlm_diagram_weight, ms
 )
 from madgraph.iolibs.template_files.mg7.custom_function_loader import load_surrogate
-from madgraph.mg7.observables import _flavor_options, build_observable, clean_pids, decay_products, observable_pids, pid_is_qcd
+from madgraph.mg7.observables import _flavor_options, build_observable, clean_pids, decay_products, observable_pids, pid_is_qcd, topology_pid
 
 # madnis.enable = "auto" weighs the cost of training against the generation
 # time it saves (see madnis_cost_estimate). The constants were calibrated on an
@@ -206,11 +206,12 @@ def build_topologies(
     incoming_masses: list[float],
     outgoing_masses: list[float],
     channel: dict,
-    process: MadgraphProcess
+    process: MadgraphProcess,
+    meta: dict
 ) -> list[ms.Topology]:
     propagators = []
     for i, (pid, signed_pid) in enumerate(zip(
-        clean_pids(channel["propagators"]), channel["propagators"]
+        clean_pids(channel["propagators"], meta), channel["propagators"]
     )):
         mass = process.get_mass(pid)
         width = process.get_width(pid)
@@ -234,7 +235,7 @@ def build_topologies(
             integration_order=0,
             e_min=e_min,
             e_max=e_max,
-            pdg_id=signed_pid,
+            pdg_id=topology_pid(signed_pid, meta),
             flat_window=flat_window,
         ))
     vertices = channel["vertices"]
@@ -248,10 +249,10 @@ def build_multi_channel_data(
     meta: dict, process: MadgraphProcess, unmerged_meta: dict | None = None
 ) -> MultiChannelData:
     incoming_masses = [
-        process.get_mass(pid) for pid in clean_pids(meta["incoming"])
+        process.get_mass(pid) for pid in clean_pids(meta["incoming"], meta)
     ]
     outgoing_masses = [
-        process.get_mass(pid) for pid in clean_pids(meta["outgoing"])
+        process.get_mass(pid) for pid in clean_pids(meta["outgoing"], meta)
     ]
 
     if unmerged_meta is None:
@@ -282,7 +283,7 @@ def build_multi_channel_data(
             topo_channel_index = channel["channel"]
             topo_channel = unmerged_meta[topo_subproc]["channels"][topo_channel_index]
         chan_topologies = build_topologies(
-            incoming_masses, outgoing_masses, topo_channel, process
+            incoming_masses, outgoing_masses, topo_channel, process, meta
         )
         topo_count = len(chan_topologies)
         if topo_count == 0:
@@ -293,7 +294,7 @@ def build_multi_channel_data(
         non_qcd = [False] * len(topo.decays)
         pdg_ids = [decay.pdg_id for decay in topo.decays]
         for i, pid in zip(topo.outgoing_indices, meta["outgoing"]):
-            pdg_ids[i] = pid
+            pdg_ids[i] = topology_pid(pid, meta)
         for decay in reversed(topo.decays):
             if len(decay.child_indices) == 0:
                 continue
@@ -402,10 +403,10 @@ class MadgraphSubprocess:
                 self.unmerged_meta = unmerged_meta
 
         self.incoming_masses = [
-            self.process.get_mass(pid) for pid in clean_pids(self.meta["incoming"])
+            self.process.get_mass(pid) for pid in clean_pids(self.meta["incoming"], self.meta)
         ]
         self.outgoing_masses = [
-            self.process.get_mass(pid) for pid in clean_pids(self.meta["outgoing"])
+            self.process.get_mass(pid) for pid in clean_pids(self.meta["outgoing"], self.meta)
         ]
         self.particle_count = len(self.incoming_masses) + len(self.outgoing_masses)
         # MadEvent's cut_decays = F: the decay products of on-shell propagators
@@ -544,8 +545,8 @@ class MadgraphSubprocess:
         """The ms.MLMClustering of the subprocess with the given run card
         options, along its Feynman diagrams."""
         mc_data = self.build_multi_channel_data()
-        all_pids = (clean_pids(self.meta["incoming"])
-                    + clean_pids(self.meta["outgoing"]))
+        all_pids = clean_pids(
+            self.meta["incoming"] + self.meta["outgoing"], self.meta)
         return ms.MLMClustering(
             topologies=[topo[0] for topo in mc_data.topologies],
             permutations=mc_data.permutations,
@@ -1596,7 +1597,7 @@ class MadgraphSubprocess:
     def non_photon_incoming(self) -> list[int]:
         """The incoming partons of this subprocess, over all its flavours, that
         are not photons (which a gamma-UPC luminosity gives no flux)."""
-        n_in = len(clean_pids(self.meta["incoming"]))
+        n_in = len(self.meta["incoming"])
         return sorted({pid for option in _flavor_options(self.meta, self.unmerged_meta)
                        for pid in option[:n_in] if pid != 22})
 
