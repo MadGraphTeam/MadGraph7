@@ -6375,3 +6375,95 @@ class TestAsymmetricFlavorRestriction(unittest.TestCase):
         amps, mes = self.generate('define qa = u c~', 'define qb = d~ s',
                                   'generate w+ > qa qb')
         self.assertEqual(self.all_rows(mes), {((24,), (-1, 2))})
+
+
+#===============================================================================
+# TestLeptoquarkFlavorClasses
+#===============================================================================
+class TestLeptoquarkFlavorClasses(unittest.TestCase):
+    """Two flavors share a matrix element only if all their couplings are the
+    same. In a quark-lepton-leptoquark vertex the two flavors are independent,
+    and the position of a merged particle among the mothers is not its slot in
+    the interaction (the leptoquark comes first in the vertices below)."""
+
+    LQ = 9000100
+
+    def get_groups(self, coupling, initial, final):
+        """The flavor classes, as sets of external PDG codes, of the
+        leptoquark exchange in initial > final. coupling(q, l) is the name of
+        the coupling of the quark q to the lepton l."""
+
+        model = import_ufo.import_model(
+            'sm', options={'apply_flavor_grouping': False})
+        lepto = copy.deepcopy(model.get_particle(24))
+        for key, value in {'name': 'lq', 'antiname': 'lq~', 'color': 3,
+                           'pdg_code': self.LQ, 'charge': 5. / 3.,
+                           'mass': 'MT', 'width': 'WT'}.items():
+            lepto.set(key, value)
+        model.get('particles').append(lepto)
+        model.reset_dictionaries()
+        model.get('order_hierarchy')['NP'] = 1
+        # massless, to be merged with the electron and the muon
+        model.get_particle(15).set('mass', 'ZERO')
+        model.get_particle(15).set('width', 'ZERO')
+
+        for quark in (2, 4):
+            for lepton in (11, 13, 15):
+                for pdgs in ([self.LQ, -quark, lepton],
+                             [-self.LQ, -lepton, quark]):
+                    model.get('interactions').append(base_objects.Interaction({
+                        'id': 1 + max(i.get('id')
+                                      for i in model.get('interactions')),
+                        'particles': base_objects.ParticleList(
+                            [model.get_particle(pdg) for pdg in pdgs]),
+                        'color': [color.ColorString([
+                            color.T(0, 1) if pdgs[0] > 0 else color.T(2, 0)])],
+                        'lorentz': ['VFF1'],
+                        'couplings': {(0, 0): coupling(quark, lepton)},
+                        'orders': {'NP': 1}}))
+        model.merge_flavor([1, 2, 3, 4])
+        model.merge_flavor([11, 13, 15])
+
+        merged = {sign * pdg: sign * new for new, ids in
+                  model.get('merged_particles').items()
+                  for pdg in ids for sign in (1, -1)}
+        legs = [base_objects.Leg({'id': merged[pdg], 'state': state})
+                for state, pdgs in ((False, initial), (True, final))
+                for pdg in pdgs]
+        amplitude = diagram_generation.Amplitude(base_objects.Process({
+            'legs': base_objects.LegList(legs), 'model': model,
+            'orders': {'QCD': 0, 'QED': 0}}))
+        matrix_element = helas_objects.HelasMatrixElement(amplitude,
+                                                          gen_color=False)
+        groups = matrix_element.get_external_flavors_with_iden(
+                                                       return_pdgs=True)[1]
+        groups = [frozenset(tuple(pdgs) for pdgs in group) for group in groups]
+        self.assertEqual(sum(len(group) for group in groups), 36)
+        return groups
+
+    @staticmethod
+    def one_per_flavor(quark, lepton):
+        """A different coupling for each pair of flavors"""
+        return 'GC_LQ_%d_%d' % (quark, lepton)
+
+    def test_t_channel(self):
+        """u u~ > e- e+: a coupling for each of the two quark-lepton pairs, so
+        no two of the 36 flavors have the same matrix element."""
+
+        groups = self.get_groups(self.one_per_flavor, (2, -2), (11, -11))
+        self.assertEqual(len(groups), 36)
+
+    def test_s_channel(self):
+        """u e+ > u e+: the same through an s-channel leptoquark."""
+
+        groups = self.get_groups(self.one_per_flavor, (2, -11), (2, -11))
+        self.assertEqual(len(groups), 36)
+
+    def test_equal_couplings_are_grouped(self):
+        """One coupling for all the pairs. The six pairs are spread over three
+        interactions of two pairs each, so there are nine diagrams, each with
+        four flavors that share their matrix element."""
+
+        groups = self.get_groups(lambda quark, lepton: 'GC_LQ',
+                                 (2, -2), (11, -11))
+        self.assertEqual([len(group) for group in groups], [4] * 9)

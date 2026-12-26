@@ -192,6 +192,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         # folded nothing.
         self.cross_resolve = {}
         self.cross_resolve_second = {}
+        self.served_flavors = {} # cache of serves_flavors
         self.scale2_is_rooted = set() # loop libraries expecting mu^4 (see load_module)
         self.fxfx_clustered_final_states = set()
         self.fxfx_clustered_decay_processes = set()
@@ -2187,8 +2188,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         tag_orig, order = event.get_tag_and_order(None)
         tag, order = event.get_tag_and_order(self.revert_merged)
         if self.keep_ordering:
-            old_tag = tuple(tag)
-            tag = (tag[0], tuple(order[1]))
+            tag = self.get_ordered_tag(tag, order)
 
         if is_virtual_tag:
             tag = (tag,'V')
@@ -2203,37 +2203,25 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         # procindex / flav_idx stay None for every ordinary lookup.
         if (not self.second_model and not self.second_process and not self.dedicated_path) or hypp_id==0:
             found = self.find_matrix_element(tag, tag_orig, self.id_to_path,
-                                             self.cross_resolve)
+                                             self.cross_resolve, hypp_id)
             if not found:
                 logger.critical('The following initial/final state %s matches no matrix element generated for the reweighting.', tag)
                 raise Exception('no matrix element for %s' % (tag,))
         else:
             found = self.find_matrix_element(tag, tag_orig,
                                              self.id_to_path_second,
-                                             self.cross_resolve_second)
+                                             self.cross_resolve_second, hypp_id)
             if not found:
-                if self.options['allow_missing_finalstate']:
-                    return 0.0
-                else:
-                    logger.critical('The following initial/final state %s can not be found in the new model/process. If you want to set the weights of such events to zero use "change allow_missing_finalstate False"', tag)
-                    raise Exception
+                return self.missing_matrix_element(tag_orig)
         orig_order, Pdir, hel_dict, procindex, flav_idx = found
-
+        merged_map = self.get_merged_map(orig_order)
 
         base = os.path.basename(os.path.dirname(Pdir))
-        # rw_me and rw_mevirt have one module per parameter set (2: original,
-        # 3: new); the second-library directories (rw_me_<N>, rw_mevirt_<N>)
-        # only have module 2, which carries the new parameters.
-        if base in ['rw_me', 'rw_mevirt']:
-            moduletag = (base, 2+hypp_id)
-        else:
-            moduletag = (base, 2)
-        
-        module = self.f2pylib[moduletag]
+        module = self.get_library(Pdir, hypp_id)
         if self.keep_ordering:
-            all_p = [event.get_momenta(orig_order, merged_map=self.revert_merged)]
+            all_p = [event.get_momenta(orig_order, merged_map=merged_map)]
         else:
-            all_p = event.get_all_momenta(orig_order, merged_map=self.revert_merged,
+            all_p = event.get_all_momenta(orig_order, merged_map=merged_map,
                                           decay_chain=True)
             if len(all_p) >1:
                 if self.helicity_reweighting:
@@ -2241,7 +2229,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                 self.helicity_reweighting = False
 
         # add helicity information
-        hel_order = event.get_helicity(orig_order, merged_map=self.revert_merged,
+        hel_order = event.get_helicity(orig_order, merged_map=merged_map,
                                        decay_chain=not self.keep_ordering)
         if self.helicity_reweighting and 9 not in hel_order:
             nhel = hel_dict[tuple(hel_order)]
@@ -2369,7 +2357,101 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
             return me_value
         
 
-    def find_matrix_element(self, tag, phys_tag, id_to_path, cross_resolve):
+    def missing_matrix_element(self, tag):
+        """The matrix element of an event whose initial/final state tag is not
+        in the new hypothesis: 0 if the user allows it, stop otherwise"""
+
+        if self.options['allow_missing_finalstate']:
+            return 0.0
+        message = ('The following initial/final state %s can not be found in '
+                   'the new model/process. If you want to set the weights of '
+                   'such events to zero use "change allow_missing_finalstate '
+                   'True"' % (tag,))
+        logger.critical(message)
+        raise Exception(message)
+
+    def get_library(self, Pdir, hypp_id):
+        """The f2py library of the SubProcesses directory Pdir"""
+
+        base = os.path.basename(os.path.dirname(Pdir))
+        # rw_me and rw_mevirt have one module per parameter set (2: original,
+        # 3: new); the second-library directories (rw_me_<N>, rw_mevirt_<N>)
+        # only have module 2, which carries the new parameters.
+        if base in ['rw_me', 'rw_mevirt']:
+            return self.f2pylib[(base, 2+hypp_id)]
+        return self.f2pylib[(base, 2)]
+
+    def serves_flavors(self, module, phys_tag):
+        """Whether a matrix element of the f2py library has the physical
+        initial/final state phys_tag in its flavor table (without its folded
+        crossings). With flavor grouping an entry of id_to_path only says that
+        the merged codes exist: g b > z b has those of g q > z q / b. True when
+        the library can not tell (no GET_PDG_FOR_FLAVOR in it)."""
+
+        key = (module, phys_tag)
+        if key not in self.served_flavors:
+            self.served_flavors[key] = self._serves_flavors(module, phys_tag)
+        return self.served_flavors[key]
+
+    @staticmethod
+    def get_flavor_prefixes(module):
+        """The prefixes of the matrix elements of a f2py library, the ones that
+        get_prefix does not list (same_pdg_info of the exporter) included"""
+
+        return [name[len('py_'):-len('get_flavor_layout')] for name in
+                dir(module) if name.startswith('py_') and
+                name.endswith('get_flavor_layout')]
+
+    @staticmethod
+    def get_flavor_rows(module, prefix):
+        """The physical pdg codes of the flavors of a matrix element"""
+
+        nflav = int(getattr(module, 'py_%sget_flavor_layout' % prefix)()[0])
+        get_pdg = getattr(module, 'py_%sget_pdg_for_flavor' % prefix)
+        return [[int(pdg) for pdg in get_pdg(flav)]
+                for flav in range(1, nflav + 1)]
+
+    def have_different_flavors(self, module, *prefixes):
+        """Whether two matrix elements of a library have no flavor in common
+        (the beams are ordered). With flavor grouping there can be several for
+        the same merged codes, and the library finds the one of an event."""
+
+        if not set(prefixes).issubset(self.get_flavor_prefixes(module)):
+            return False
+        ninitial = 1 if self.is_decay else 2
+        first, second = [[(row[:ninitial], sorted(row[ninitial:])) for row in
+                          self.get_flavor_rows(module, prefix)]
+                         for prefix in prefixes]
+        return not any(row in second for row in first)
+
+    def _serves_flavors(self, module, phys_tag):
+        """serves_flavors, without its cache"""
+
+        if not hasattr(module, 'get_prefix') or \
+                not hasattr(module, 'get_pdg_order'):
+            return True
+        merged = self.revert_merged_groups()
+        ninitial = 1 if self.is_decay else 2
+        prefixes = self.get_flavor_prefixes(module)
+        listed = [bytes(name).decode(errors='ignore').strip().lower()
+                  for name in module.get_prefix()]
+        if not set(listed).issubset(prefixes):
+            return True
+        # the processes of a prefix with other codes than its flavor table
+        entries = {}
+        for prefix, pdgs in zip(listed, module.get_pdg_order()[0]):
+            entries.setdefault(prefix, []).append([int(p) for p in pdgs if p])
+        for prefix in prefixes:
+            for row in self.get_flavor_rows(module, prefix):
+                for codes in entries.get(prefix, []) or [row]:
+                    pdgs = [r if abs(c) in merged else c
+                            for r, c in zip(row, codes)]
+                    if self.pdgs_match_event(pdgs, ninitial, phys_tag, merged):
+                        return True
+        return False
+
+    def find_matrix_element(self, tag, phys_tag, id_to_path, cross_resolve,
+                            hypp_id=None):
         """(orig_order, Pdir, hel_dict, procindex, flav_idx) of the matrix
         element that evaluates an event of (merged) tag `tag` and physical tag
         `phys_tag`, among `id_to_path` and the crossings folded into it
@@ -2385,12 +2467,20 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         averages -- instead of through the crossing the generation folded. The
         legacy lookup also searches `id_to_path` only: the second hypothesis'
         must not fall back on the original matrix elements, whose library is
-        not even loaded with the second card (load_module stops at MENUM=2)."""
-        if tag in id_to_path:
+        not even loaded with the second card (load_module stops at MENUM=2).
+
+        A matrix element with the (merged) codes of the event may not have its
+        flavors (see serves_flavors, for the libraries of hypp_id; None: not
+        checked). A folded crossing can have them; if none does, the event is
+        not in this hypothesis."""
+        if tag in id_to_path and (hypp_id is None or self.serves_flavors(
+                self.get_library(id_to_path[tag][1], hypp_id), phys_tag)):
             return tuple(id_to_path[tag]) + (None, None)
         folded = self.resolve_folded_crossing(tag, phys_tag, cross_resolve)
         if folded:
             return folded
+        if tag in id_to_path or (cross_resolve and tag in cross_resolve):
+            return None
         cross_tag = self.get_crossing_tag(tag, id_to_path)
         if cross_tag:
             return tuple(id_to_path[cross_tag]) + (None, None)
@@ -2578,10 +2668,11 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
             if self.boost_event is not True:
                 new_event = copy.deepcopy(event)
                 new_event.boost(self.boost_event)
+                merged_map = self.get_merged_map(orig_order)
                 if self.keep_ordering:
-                    new_all_p = [new_event.get_momenta(orig_order, merged_map=self.revert_merged)]
+                    new_all_p = [new_event.get_momenta(orig_order, merged_map=merged_map)]
                 else:     
-                    new_all_p = new_event.get_all_momenta(orig_order, merged_map=self.revert_merged,
+                    new_all_p = new_event.get_all_momenta(orig_order, merged_map=merged_map,
                                                           decay_chain=True)
 
                 return new_all_p
@@ -3693,7 +3784,9 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                             misc.sprint(data[tag][:-1])
                             misc.sprint(order, pdir,)
                             raise Exception                                
-                    else: 
+                    elif not self.have_different_flavors(mymod,
+                            all_prefix[all_pdgs.index(oldpdg)], prefix) or \
+                            all_pids[all_pdgs.index(oldpdg)] != pid:
                         misc.sprint(all_prefix[all_pdgs.index(pdg)])
                         misc.sprint(all_prefix[all_pdgs.index(oldpdg)])
                         misc.sprint(tag, onedir)
@@ -3732,7 +3825,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         PY_<prefix>GET_FLAVOR_LAYOUT / GET_PDG_FOR_FLAVOR let us walk that index
         space and ask each entry which process it evaluates, over the rows the
         generation recorded (crossed_flavors.dat, which also gives each row's
-        permutation).
+        permutation, and its flavors when not all of them were asked for).
 
         A matrix element covers several subprocesses in two independent ways, and
         the crossing has to be applied to each: as FLAVOR indices inside one
@@ -3767,6 +3860,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         if not codes:
             return
         perms = self.read_crossing_perms(pdir)
+        flavors = self.read_crossing_flavors(pdir)
         ninitial = 1 if self.is_decay else 2
         # merged codes (81, ...) as they appear in a base entry, i.e. the legs
         # whose flavor a base entry leaves open and the flavor index resolves.
@@ -3821,7 +3915,10 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                         states = leg_states[D[k]]
                         code = code * len(states) + states.index(row[D[k]])
                     hel[xrow] = code + 1
+                allowed = flavors.get(prefix, {}).get(cross)
                 for flav in range(1, nflav+1):
+                    if allowed is not None and flav not in allowed:
+                        continue       # not in the generated processes
                     crossed = [int(x) for x in get_pdg(cross*nflav + flav)]
                     if not any(crossed):
                         continue       # names no valid flavor/crossing
@@ -3872,7 +3969,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         records = {}
         for line in open(path):
             line = line.split('#', 1)[0].split()
-            if not line or line[0] == 'perm':
+            if not line or line[0] in ('perm', 'flav'):
                 continue
             records[line[0].lower()] = ([int(c) for c in line[2:]],
                                         line[1] == '1')
@@ -3883,17 +3980,33 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         """{prefix: {K: D}} from the 'perm' lines of crossed_flavors.dat: D[k]
         the 0-based base leg sitting in crossed leg k for crossing-table row
         K."""
+        return dict((prefix, dict((K, tuple(d - 1 for d in legs))
+                                  for K, legs in rows.items()))
+                    for prefix, rows in ReweightInterface.read_crossing_rows(
+                        pdir, 'perm').items())
+
+    @staticmethod
+    def read_crossing_flavors(pdir):
+        """{prefix: {K: (flavor, ...)}} from the 'flav' lines of
+        crossed_flavors.dat: the only flavors (1-based) to use with the
+        crossing-table row K. A row without such a line takes all of them."""
+        return ReweightInterface.read_crossing_rows(pdir, 'flav')
+
+    @staticmethod
+    def read_crossing_rows(pdir, keyword):
+        """{prefix: {K: (integer, ...)}} from the lines
+        '<keyword> <prefix> <K> <integer> ...' of crossed_flavors.dat"""
         path = pjoin(pdir, 'crossed_flavors.dat')
+        rows = {}
         if not os.path.exists(path):
-            return {}
-        perms = {}
-        for line in open(path):
-            line = line.split('#', 1)[0].split()
-            if len(line) < 3 or line[0] != 'perm':
-                continue
-            perms.setdefault(line[1].lower(), {})[int(line[2])] = \
-                tuple(int(d) - 1 for d in line[3:])
-        return perms
+            return rows
+        with open(path) as fsock:
+            for line in fsock:
+                line = line.split('#', 1)[0].split()
+                if len(line) >= 3 and line[0] == keyword:
+                    rows.setdefault(line[1].lower(), {})[int(line[2])] = \
+                        tuple(int(value) for value in line[3:])
+        return rows
 
     def get_recorded_crossings(self, pdir):
         """{prefix: [crossing rows K]} of the crossed subprocesses folded into the
@@ -3927,7 +4040,12 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         share the merged flavor pattern, so the physical PDGs pick which flavor
         of the merged matrix element the event actually is -- the matrix element
         is not flavor blind. A candidate leg that the flavor index does not
-        resolve keeps its merged label and matches any member of the group."""
+        resolve keeps its merged label and matches any member of the group.
+
+        flav_idx says which flavor sits on which leg, and SMATRIXHEL_IDX does
+        not move the legs: the order returned is the one of the physical PDGs,
+        for the u~ and the b~ of u~ b~ > z b~ u~ to get their own momenta and
+        helicities."""
         candidates = cross_data.get(tag) if cross_data else None
         if not candidates:
             return None
@@ -3935,7 +4053,28 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         ninitial = 1 if self.is_decay else 2
         for (order, Pdir, hel, procindex, flav_idx, pdgs) in candidates:
             if self.pdgs_match_event(pdgs, ninitial, phys_tag, merged):
+                if not any(abs(pdg) in merged for pdg in pdgs):
+                    order = [list(pdgs[:ninitial]), list(pdgs[ninitial:])]
                 return order, Pdir, hel, procindex, flav_idx
+        return None
+
+    def get_ordered_tag(self, tag, order):
+        """The key of id_to_path with 'change keep_ordering True': the final
+        state (order[1], physical PDGs) as the event has it, in the codes of
+        the matrix elements (81, ... with flavor grouping)"""
+
+        merged = self.revert_merged or {}
+        return (tag[0], tuple(merged.get(pdg, -merged[-pdg] if -pdg in merged
+                                         else pdg) for pdg in order[1]))
+
+    def get_merged_map(self, order):
+        """The {pdg: merged code} map to place the particles of an event on
+        the legs `order` of a matrix element: None if these legs are physical
+        PDGs (see resolve_folded_crossing)."""
+
+        merged = self.revert_merged_groups()
+        if any(abs(pdg) in merged for side in order for pdg in side):
+            return self.revert_merged
         return None
 
     def revert_merged_groups(self):
@@ -4809,8 +4948,7 @@ class DensityInterface(ReweightInterface):
 
         tag, order = event.get_tag_and_order(self.revert_merged)
         if self.keep_ordering:
-            old_tag = tuple(tag)
-            tag = (tag[0], tuple(order[1]))
+            tag = self.get_ordered_tag(tag, order)
 
         if tag in self.id_to_path:
             orig_order, Pdir, hel_dict = self.id_to_path[tag]

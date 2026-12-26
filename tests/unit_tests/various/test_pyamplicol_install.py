@@ -230,6 +230,20 @@ class TestMain(unittest.TestCase):
         self.main('-y')
         self.assertEqual(json.loads(install.SETTINGS_FILE.read_text()), {'mode': 'source'})
 
+    def test_saved_bin_without_wheel_builds_from_source(self):
+        """--yes (what a scripted first launch passes) must not try a wheel
+        that is not there just because an earlier install saved "bin"."""
+        install.save_settings({'mode': 'bin'})
+        with mock.patch.object(install, '_release_info', return_value={}):
+            self.main('-y')
+        self.assertEqual(json.loads(install.SETTINGS_FILE.read_text()), {'mode': 'source'})
+
+    def test_saved_source_is_kept_in_a_release(self):
+        self.release()
+        install.save_settings({'mode': 'source'})
+        self.main('-y')
+        self.assertEqual(json.loads(install.SETTINGS_FILE.read_text()), {'mode': 'source'})
+
     def test_bin_is_refused_outside_a_release(self):
         with mock.patch.object(install, '_release_info', return_value={}), \
                 self.assertRaisesRegex(SystemExit, 'no pre-compiled pyamplicol'):
