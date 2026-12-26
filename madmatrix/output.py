@@ -691,19 +691,23 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
     def generate_real_processes(self, fks_matrix_element,
                                 cpp_helas_call_writer, born_number,
                                 process_id, global_squared_orders,
-                                born_registry=None, quad_libraries=None):
+                                born_registry=None, quad_libraries=None,
+                                virtual=True):
         """Write all distinct real MEs and the exact physical-row manifest,
         then the NLO Born library of the P directory, if it writes one
         (generate_born_process: born_registry is born_support's). A process
         without real emission ([LOonly]) has no real library, no manifest and
         no bridge: its Fortran chooser returns zero (None). Its P directory
-        still builds its Born library (_write_nlo_born_build)."""
+        still builds its Born library (_write_nlo_born_build). Without
+        virtual (output standalone_fortran --fks, whose checks never call
+        it), no C++ virtual is written."""
         if not fks_matrix_element.real_processes:
             born = self.generate_born_process(
                 fks_matrix_element, cpp_helas_call_writer, born_number,
                 process_id, born_registry)
             virtual = self.generate_virtual_process(
-                fks_matrix_element, born_number, process_id, quad_libraries)
+                fks_matrix_element, born_number, process_id,
+                quad_libraries) if virtual else None
             if (born and born['library_process_id']) or \
                     self.virtual_library_directories(virtual):
                 self._write_nlo_born_build(
@@ -804,7 +808,8 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             fks_matrix_element, cpp_helas_call_writer, born_number,
             process_id, born_registry)
         virtual = self.generate_virtual_process(
-            fks_matrix_element, born_number, process_id, quad_libraries)
+            fks_matrix_element, born_number, process_id,
+            quad_libraries) if virtual else None
         # The P directory's build makes its Born and virtual libraries with
         # its reals
         born_directories = self.born_library_directories(born)

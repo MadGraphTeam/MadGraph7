@@ -210,6 +210,9 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
     # density_matrix_wrapper.f, the EW Sudakov spin-interference kernel, is
     # written only for the reweighting library (ProcessExporterEWSudakovSA).
     sudakov_density_kernel = False
+    # An mg7 output (--me_exporter=mg7) writes the C++ virtual of each P
+    # directory (madmatrix/output.py, generate_virtual_process)
+    writes_virtuals = True
 
 #===============================================================================
 # copy the Template in a new directory.
@@ -861,7 +864,8 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                 matrix_element, second_helas, me_number, borndir,
                 amp_split_orders,
                 born_registry=getattr(self, 'born_support_registry', None),
-                quad_libraries=quad() if quad else None)
+                quad_libraries=quad() if quad else None,
+                virtual=self.writes_virtuals)
             if manifest is not None:
                 self.check_real_channels_of(matrix_element, manifest, borndir)
         self.proc_characteristic['ninitial'] = ninitial
@@ -7103,7 +7107,8 @@ class ProcessExporterEWSudakovSA(ProcessOptimizedExporterFortranFKS):
                 matrix_element, second_helas, me_number, borndir,
                 amp_split_orders,
                 born_registry=getattr(self, 'born_support_registry', None),
-                quad_libraries=quad() if quad else None)
+                quad_libraries=quad() if quad else None,
+                virtual=self.writes_virtuals)
             if manifest is not None:
                 self.check_real_channels_of(matrix_element, manifest, borndir)
         self.proc_characteristic['ninitial'] = ninitial
@@ -7175,6 +7180,10 @@ class _ProcessExporterFortranFKSSAMixin(object):
     Born-only 'check_fks' executable printing, for one phase-space point,
     the Born B, the spin-correlated Born BORNTILDE and the linked Borns B_ij.
     """
+
+    # Neither check_fks nor test_soft_col_limits uses a virtual: an mg7
+    # output (--me_exporter=mg7) writes no C++ virtual (PMM_B<n>_V)
+    writes_virtuals = False
 
     def generate_directories_fks(self, matrix_element, fortran_model, me_number,
                                  me_ntot, path=os.getcwd(), OLP='MadLoop',
