@@ -1411,7 +1411,7 @@ C
       PARAMETER (NCOMB=%(ncomb)d)
       INTEGER IDEN
       %(den_factor_line)s
-      INTEGER I, SOINDEX
+      INTEGER I, SOINDEX%(density_broken_sym_decl)s
 C     
 C     ARGUMENTS
 C     
@@ -1438,7 +1438,7 @@ C     Initialise JAMPL1 and JAMPL2
 
       DO SOINDEX = 0, NSQUAREDSO
         DO I=0, 3
-          INTER(I, SOINDEX) = INTER(I, SOINDEX)/IDEN
+          INTER(I, SOINDEX) = INTER(I, SOINDEX)/IDEN%(virtual_iden_broken_sym)s
         ENDDO
       ENDDO
       

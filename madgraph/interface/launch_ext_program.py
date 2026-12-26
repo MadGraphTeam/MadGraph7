@@ -695,19 +695,41 @@ class FKSSALauncher(ExtLauncher):
     @staticmethod
     def _set_nlo_real_backend(me_dir):
         """For an output made with --me_exporter=mg7, compile the run_card
-        nlo_real_backend into the real-emission wrapper, as the aMC@NLO run
-        interface does. The run_card is the only source of the backend."""
+        nlo_real_backend into the real-emission wrapper, with the rules of
+        the aMC@NLO run interface (check_real_backend): auto is the best CPU
+        backend, fortran is refused, and so is a GPU backend for real matrix
+        elements with several squared orders or with parameters that
+        running.py evolves. The run_card is the only source of the backend."""
         if not misc.glob(pjoin(me_dir, 'SubProcesses', 'P*',
                                'nlo_real_offload.mk')):
             return
+        import madgraph.interface.amcatnlo_run_interface as amcatnlo_run
         run_card_path = pjoin(me_dir, 'Cards', 'run_card.dat')
-        backend = 'fortran'
+        backend = 'auto'
         if os.path.isfile(run_card_path):
             backend = banner_mod.RunCardNLO(run_card_path)['nlo_real_backend']
+        if backend == 'fortran':
+            raise MadGraph5Error(
+                'nlo_real_backend = fortran: an output made with '
+                '--me_exporter=mg7 has no Fortran real matrix elements. Choose '
+                'a MadMatrix backend (auto by default), or make the output '
+                'with --me_exporter=fortran.')
+        subprocesses = pjoin(me_dir, 'SubProcesses')
+        p_dirs = [os.path.basename(path)
+                  for path in misc.glob('P*', subprocesses)]
+        backend = amcatnlo_run.resolve_nlo_real_backend(
+            subprocesses, p_dirs, backend)
+        for p_dir, manifest in amcatnlo_run.nlo_real_manifests(
+                subprocesses, p_dirs).items():
+            refusal = amcatnlo_run.gpu_refusal(manifest, backend, p_dir)
+            if refusal:
+                raise MadGraph5Error(refusal)
         import madgraph.interface.common_run_interface as common_run_interface
         common_run_interface.CommonRunCmd.update_make_opts_full(
             pjoin(me_dir, 'Source', 'make_opts'),
-            {'NLO_REAL_RUNTIME_BACKEND': backend})
+            {'NLO_REAL_RUNTIME_BACKEND': backend,
+             'NLO_BORN_RUNTIME_BACKEND': amcatnlo_run.resolve_nlo_born_backend(
+                 subprocesses, p_dirs, backend)})
         logger.info('NLO real-emission backend (run_card nlo_real_backend): '
                     '%s' % backend)
 
@@ -726,10 +748,6 @@ class FKSSALauncher(ExtLauncher):
                 stdout=stdout, stderr=subprocess.STDOUT)
         with open(log, errors='replace') as fsock:
             content = fsock.read()
-        if returncode:
-            logger.error('%s: test_soft_col_limits exited with status %d; '
-                         'see %s' % (pdir, returncode, log))
-            return False
         if 'incoming j_fks, but fixed shat' in content:
             # an initial-state FKS parton needs a varying momentum fraction,
             # i.e. PDF beams; for incoming leptons ([QED]) that means lepton
@@ -737,6 +755,10 @@ class FKSSALauncher(ExtLauncher):
             logger.error('%s: soft/collinear limit test NOT RUN: an FKS '
                 'parton is in the initial state, which needs PDF beams '
                 '(set lpp1/lpp2 in Cards/run_card.dat). See %s' % (pdir, log))
+            return False
+        if returncode:
+            logger.error('%s: test_soft_col_limits exited with status %d; '
+                         'see %s' % (pdir, returncode, log))
             return False
         npass, nfail = content.count('PASSED'), content.count('FAILED')
         if nfail or not npass:

@@ -49,7 +49,8 @@ import madgraph.iolibs.ufo_expression_parsers as parsers
 import madgraph.iolibs.export_v4 as export_v4
 import madgraph.iolibs.born_support as born_support
 from madgraph.iolibs.export_ewsud_density import (colour_matrix,
-    DensityExporter, sudakov_term_expressions)
+    DensityExporter, sudakov_gmu_scheme, sudakov_lo_orders,
+    sudakov_term_expressions)
 import madgraph.loop.loop_exporters as loop_exporters
 import madgraph.various.q_polynomial as q_polynomial
 import madgraph.various.banner as banner_mod
@@ -119,6 +120,80 @@ def make_jpeg_async(args):
 #=================================================================================
 # Class for used of the (non-optimized) Loop process
 #=================================================================================
+FORTRAN_REAL_MARKERS = ('# begin Fortran real matrix elements',
+                        '# end Fortran real matrix elements')
+
+
+def remove_fortran_real_rules(dir_path):
+    """An --me_exporter=mg7 output has no Fortran real matrix elements:
+    remove the rules that compile them, marked in SubProcesses/makefile_fks_dir,
+    and Utilities/build_openmp_benchmark.sh, which rebuilds them with OpenMP."""
+    path = pjoin(dir_path, 'SubProcesses', 'makefile_fks_dir')
+    with open(path) as stream:
+        text = stream.read()
+    begin, end = FORTRAN_REAL_MARKERS
+    block = re.compile(r'^%s\n.*?^%s\n' % (re.escape(begin), re.escape(end)),
+                       re.M | re.S)
+    blocks = block.findall(text)
+    if not blocks or len(blocks) != text.count(begin) or \
+       len(blocks) != text.count(end) or any(block.count(begin) != 1 for block in blocks):
+        raise MadGraph5Error('%s does not mark the rules of the Fortran real matrix '
+                             'elements as pairs of "%s" and "%s" lines.' % (path, begin, end))
+    with open(path, 'w') as stream:
+        stream.write(block.sub('', text))
+    script = pjoin(dir_path, 'Utilities', 'build_openmp_benchmark.sh')
+    if os.path.exists(script):
+        os.remove(script)
+
+
+def check_real_channel_numbering(pdir, manifest, reals):
+    """Stop the output of P directory pdir when the diagram weights of its
+    MadMatrix real libraries cannot serve its Fortran real channels.
+
+    The Fortran multi-channel of the reals reads REAL_AMP2(n) as the weight
+    of diagram number n (get_real_channels), and the bridge fills REAL_AMP2
+    with the diagram weights of the library, which adds the first amplitude
+    of each channel diagram of its multi-channel map
+    (dev/notes/nlo_mg7_fortran_free_phase3e.md, item 2b). Both agree when the
+    diagrams are numbered 1..n, every Fortran channel diagram is a channel
+    of the library, and has one amplitude.
+
+    manifest is the nlo_real_manifest.json of pdir; reals, one per real
+    matrix element in its order, gives 'process' (for the message),
+    'numbers' (the diagram numbers in order), 'channels' (the diagram
+    numbers of its Fortran channels) and 'amplitudes' (diagram number ->
+    number of amplitudes)."""
+    libraries = manifest['real_matrix_elements']
+    if len(libraries) != len(reals):
+        raise InvalidCmd('%s has %d real matrix elements and %d MadMatrix '
+                         'real libraries: use --me_exporter=fortran.'
+                         % (pdir, len(reals), len(libraries)))
+    for library, real in zip(libraries, reals):
+        problems = []
+        numbers = list(real['numbers'])
+        if library['diagram_count'] != len(numbers):
+            problems.append('%d diagrams in the library, %d in the process'
+                            % (library['diagram_count'], len(numbers)))
+        if numbers != list(range(1, len(numbers) + 1)):
+            problems.append('diagram numbers %s are not 1..%d'
+                            % (numbers, len(numbers)))
+        missing = sorted(set(real['channels']) - set(library['channel_diagrams']))
+        if missing:
+            problems.append('channel diagrams %s are no channel of the library'
+                            % missing)
+        several = sorted(number for number in set(real['channels'])
+                         if real['amplitudes'].get(number, 0) != 1)
+        if several:
+            problems.append('channel diagrams %s have more than one amplitude'
+                            % several)
+        if problems:
+            raise InvalidCmd(
+                'The diagram weights of the MadMatrix real %s of %s (%s) '
+                'cannot serve its multi-channel: %s. Use --me_exporter=fortran.'
+                % (library['library_process_id'], pdir, real['process'],
+                   '; '.join(problems)))
+
+
 class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
     """Class to take care of exporting a set of matrix elements to
     Fortran (v4) format."""
@@ -135,6 +210,9 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
     # density_matrix_wrapper.f, the EW Sudakov spin-interference kernel, is
     # written only for the reweighting library (ProcessExporterEWSudakovSA).
     sudakov_density_kernel = False
+    # An mg7 output (--me_exporter=mg7) writes the C++ virtual of each P
+    # directory (madmatrix/output.py, generate_virtual_process)
+    writes_virtuals = True
 
 #===============================================================================
 # copy the Template in a new directory.
@@ -381,6 +459,11 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
             cp(pjoin(_file_path,cp_file),
                 pjoin(self.dir_path,'bin','internal',os.path.basename(cp_file)))
 
+    def fortran_aloha_routines(self):
+        """An mg7 output has no Fortran matrix element: its MadMatrix
+        libraries have the routines in C++ (G7)."""
+        return not self.opt.get('nlo_real_offload')
+
     def convert_model(self, model, wanted_lorentz = [], 
                                             wanted_couplings = [], **opts):
 
@@ -602,7 +685,26 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
         if matrix_element.virt_matrix_element:
                     matrix_element.virt_matrix_element.evaluated_flavor_pdgs = \
                         self.get_virtual_evaluated_flavor_pdgs(matrix_element)
-                    calls += self.generate_virt_directory( \
+                    if self.opt.get('nlo_real_offload'):
+                        # the C++ virtual (second_exporter) in place of
+                        # MadLoop's: no V directory (G7). Its numerator
+                        # reads the ranks of the loop wave functions, which
+                        # MadLoop's writer would compute, with the same
+                        # cached ALOHA model
+                        loop_me = matrix_element.virt_matrix_element
+                        loop_me.compute_all_analytic_information(
+                            self.get_aloha_model(
+                                loop_me.get('processes')[0].get('model')))
+                        # the row of its helicity filters, which
+                        # write_fks_info_file reads for
+                        # HELFILTER_PER_VIRTUAL_FLAVOR, from where the C++
+                        # library takes its own (MadLoop's writer would
+                        # set it)
+                        from madmatrix import loop_numerator
+                        loop_numerator.virtual_filter_flavor(loop_me)
+                        self.write_madloop_resources(os.path.join(path, borndir))
+                    else:
+                        calls += self.generate_virt_directory( \
                             matrix_element.virt_matrix_element, \
                             fortran_model, \
                             os.path.join(path, borndir))
@@ -722,10 +824,16 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
 #write the wrappers for real ME's
         filename_me = 'real_me_chooser.f'
         filename_lum = 'parton_lum_chooser.f'
-        self.write_real_wrappers(writers.FortranWriter(filename_me), 
-                                 writers.FortranWriter(filename_lum),
-                                   matrix_element, sqsorders_list,
-                                   fortran_model)
+        if self.opt.get('nlo_real_offload') and matrix_element.real_processes:
+            # the MadMatrix exporter writes real_me_chooser.f
+            # (generate_real_processes)
+            self.write_parton_lum_chooser(writers.FortranWriter(filename_lum),
+                                          matrix_element)
+        else:
+            self.write_real_wrappers(writers.FortranWriter(filename_me),
+                                     writers.FortranWriter(filename_lum),
+                                     matrix_element, sqsorders_list,
+                                     fortran_model)
 
         filename = 'nexternal.inc'
         (nexternal, ninitial) = matrix_element.get_nexternal_ninitial()
@@ -758,9 +866,15 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                             writers.FortranWriter(filename),
                             amp_split_orders)
         if second_exporter is not None:
-            second_exporter.generate_real_processes(
+            quad = getattr(self, 'quad_precision_libraries', None)
+            manifest = second_exporter.generate_real_processes(
                 matrix_element, second_helas, me_number, borndir,
-                amp_split_orders)
+                amp_split_orders,
+                born_registry=getattr(self, 'born_support_registry', None),
+                quad_libraries=quad() if quad else None,
+                virtual=self.writes_virtuals)
+            if manifest is not None:
+                self.check_real_channels_of(matrix_element, manifest, borndir)
         self.proc_characteristic['ninitial'] = ninitial
         self.proc_characteristic['nexternal'] = max(self.proc_characteristic['nexternal'], nexternal)
         
@@ -839,6 +953,7 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                      'mint_module.f90',
                      'mc_decision_ledger.f90',
                      'mc_batch_trace.f90',
+                     'me_journal.f90',
                      'mc_point_state.f',
                      'mc_shower_state.f',
                      'mc_context_memory.f90', 'mc_event_records.f90',
@@ -871,6 +986,7 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                      'write_event.f',
                      'fill_MC_mshell.f',
                      'cluster.f',
+                     'row_topologies.inc',
                      'randinit',
                      'pineappl_maxproc.inc',
                      'pineappl_maxproc.h',
@@ -885,8 +1001,18 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
 
         if matrix_element.ewsudakov:
             linkfiles.append('ewsudakov_functions.f')
+            if self.has_madmatrix_born():
+                # what the ewsudakov_wrapper.f of an mg7 output calls
+                linkfiles.append('ewsudakov_madmatrix.f')
         else:
             linkfiles.append('ewsudakov_functions_dummy.f')
+            if self.has_madmatrix_born():
+                # instead of an ewsudakov_wrapper.f, which calls the Fortran
+                # Born (generate_ewsudakov_fks_files)
+                linkfiles.append('ewsudakov_wrapper_absent.f')
+
+        if self.has_madmatrix_born() and not matrix_element.real_processes:
+            linkfiles.append('nlo_born_prefetch.f')
 
         for file in linkfiles:
             ln('../' + file , '.')
@@ -951,9 +1077,9 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
             run_card.set(
                 'vector_size', max(1, requested_vector_size), user=True)
         if self.opt.get('nlo_real_offload'):
-            # Show the real-ME backend of the MadMatrix offload in the run
-            # card, with the safe Fortran default.
-            run_card.set('nlo_real_backend', 'fortran', user=True)
+            # Show the real-ME backend of the MadMatrix reals in the run
+            # card: auto is the best CPU backend of the machine.
+            run_card.set('nlo_real_backend', 'auto', user=True)
         
         run_card.write(pjoin(self.dir_path, 'Cards', 'run_card_default.dat'))
         run_card.write(pjoin(self.dir_path, 'Cards', 'run_card.dat'))
@@ -1019,8 +1145,15 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                                                  matrix_elements['ewsudakov']
         
         self.proc_characteristic['grouped_matrix'] = False
+        self.proc_characteristic['me_exporter'] = \
+            'mg7' if self.opt.get('nlo_real_offload') else 'fortran'
         self.proc_characteristic['complex_mass_scheme'] = mg5options['complex_mass_scheme']
         self.proc_characteristic['nlo_mixed_expansion'] = mg5options['nlo_mixed_expansion']
+        # whether the output really is grouped: nlo_flavor_grouping may still
+        # give physical flavours (apply_flavor_grouping False, unsupported model)
+        model = getattr(self, 'model', None)
+        self.proc_characteristic['nlo_flavor_grouping'] = bool(
+            model and model.get('merged_particles'))
         # determine perturbation order
         perturbation_order = []
         firstprocess = history.get('generate')
@@ -1117,6 +1250,13 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
 
         subprocess.call(['perl', '-w', os.path.join(old_pos, self.dir_path, 'bin', 'internal', 'gen_cardhtml-pl')],
                         stdout = devnull)
+
+        if self.opt.get('nlo_real_offload'):
+            remove_fortran_real_rules(pjoin(old_pos, self.dir_path))
+            # the P directories with a C++ virtual link it (nlo_virtual.mk)
+            from madmatrix import nlo_virtual
+            nlo_virtual.include_bridge_fragments(
+                pjoin(old_pos, self.dir_path, 'SubProcesses', 'makefile_fks_dir'))
 
         # Run "make" to generate madevent.tar.gz file
         if os.path.exists(pjoin('SubProcesses', 'subproc.mg')):
@@ -1627,10 +1767,79 @@ As a result, the default card will not be tailored to the process generated.""")
         writer.writelines(lines)
 
 
+    @staticmethod
+    def get_configurations(me):
+        """The configurations of a matrix element: its diagrams with the
+        smallest vertices only, as a list of (index of the diagram, s-channel
+        vertices, t-channel vertices)."""
+        ninitial = me.get_nexternal_ninitial()[1]
+        diagrams = me.get('base_amplitude').get('diagrams')
+        model = me.get('base_amplitude').get('process').get('model')
+        sizes = [max([len(vert.get('legs')) for vert in diag.get('vertices')])
+                 for diag in diagrams]
+        return [(idiag,) + tuple(
+                    me.get('diagrams')[idiag].get('amplitudes')[0].\
+                    get_s_and_t_channels(ninitial, model, 990))
+                for idiag, size in enumerate(sizes) if size == min(sizes)]
+
+    @staticmethod
+    def get_row_propagator_ids(me, configurations, flavor):
+        """The PDG codes of the propagators in the configurations of a matrix
+        element (get_configurations) for one row of external flavors.
+
+        In a grouped model the propagators carry the code of a merged
+        particle, while the clustering of the run time compares them with the
+        physical external particles of a row. Returns one entry per
+        configuration: None if its diagram vanishes for the row, otherwise
+        {leg number: PDG code}, without sign for the t-channels (as in SPROP
+        and TPRID)."""
+        legs = frozenset(range(1, me.get_nexternal_ninitial()[0] + 1))
+        merged = me.get('processes')[0].get('model').get('merged_particles')
+        propagators = me.get_physical_propagators(flavor)
+        rows = []
+        for idiag, schannels, tchannels in configurations:
+            if propagators[idiag] is None:
+                rows.append(None)
+                continue
+            below = dict((leg, frozenset([leg])) for leg in legs)
+            ids = {}
+            for i, vertex in enumerate(schannels + tchannels[:-1]):
+                last_leg = vertex.get('legs')[-1]
+                number, pdg = last_leg.get('number'), last_leg.get('id')
+                below[number] = frozenset().union(
+                    *[below[leg.get('number')]
+                      for leg in vertex.get('legs')[:-1]])
+                particle = abs(pdg)
+                if particle in merged:
+                    # the wavefunction of this propagator is built from the
+                    # legs on either of its sides
+                    below_or_above = below[number]
+                    if below_or_above not in propagators[idiag]:
+                        below_or_above = legs - below_or_above
+                    particle = abs(propagators[idiag][below_or_above])
+                ids[number] = -particle if pdg < 0 and i < len(schannels) \
+                    else particle
+            rows.append(ids)
+        if all(ids is None for ids in rows):
+            # The integration channels are the configurations: such a row
+            # would silently be left out of the cross section.
+            raise MadGraph5Error(
+                'Flavor grouping: none of the integration channels of %s '
+                'exists for the external particles %s. Generate this process '
+                'with "set nlo_flavor_grouping False".' %
+                (me.get('processes')[0].nice_string().replace('Process: ', ''),
+                 list(flavor)))
+        return rows
+
     def write_configs_and_props_info_file(self, filename, matrix_element):
         """writes the configs_and_props_info.inc file that contains
         all the (real-emission) configurations (IFOREST) as well as
-        the masses and widths of intermediate particles"""
+        the masses and widths of intermediate particles. For a grouped
+        model, the particles are those of the physical row of each FKS
+        configuration (get_row_propagator_ids), and the file also has the
+        propagators of its underlying Born, whose topologies are written
+        once for all rows (write_born_conf_file), and the configurations of
+        both that vanish for the row (row_topologies.inc)."""
         lines = []
         lines.append("# C -> MAPCONFIG_D") 
         lines.append("# F/D -> IFOREST_D") 
@@ -1644,6 +1853,23 @@ As a result, the default card will not be tailored to the process generated.""")
         max_iconfig=0
         max_leg_number=0
 
+        # the configurations of each real matrix element and of the Born, and
+        # their propagators for each row of external flavors
+        configurations = {}
+        row_ids = {}
+        def get_row_ids(key, me, flavor):
+            if key not in configurations:
+                configurations[key] = self.get_configurations(me)
+            if (key, tuple(flavor)) not in row_ids:
+                row_ids[key, tuple(flavor)] = self.get_row_propagator_ids(
+                    me, configurations[key], flavor)
+            return row_ids[key, tuple(flavor)]
+
+        if any('flavor_class' in conf
+               for conf in matrix_element.get_fks_info_list()):
+            lines.append("# U -> UBORN_PROP")
+            lines.append("# V -> VANISHING/UBORN_VANISHING")
+
         ########################################################
         # this is for standard processes with [(real=)XXX]
         ########################################################
@@ -1653,18 +1879,20 @@ As a result, the default card will not be tailored to the process generated.""")
             s_and_t_channels = []
             mapconfigs = []
             fks_matrix_element=matrix_element.real_processes[conf['n_me'] - 1].matrix_element
-            base_diagrams = fks_matrix_element.get('base_amplitude').get('diagrams')
-            model = fks_matrix_element.get('base_amplitude').get('process').get('model')
-            minvert = min([max([len(vert.get('legs')) for vert in \
-                                    diag.get('vertices')]) for diag in base_diagrams])
+            if conf['n_me'] not in configurations:
+                configurations[conf['n_me']] = \
+                    self.get_configurations(fks_matrix_element)
+            flavor_class = conf.get('flavor_class')
+            if flavor_class:
+                real_ids = get_row_ids(conf['n_me'], fks_matrix_element,
+                                       flavor_class['real_flavor'])
+            else:
+                real_ids = [{}] * len(configurations[conf['n_me']])
     
             lines.append("# ")
             lines.append("# nFKSprocess %d" % iFKS)
-            for idiag, diag in enumerate(base_diagrams):
-                if any([len(vert.get('legs')) > minvert for vert in
-                        diag.get('vertices')]):
-                # Only 3-vertices allowed in configs.inc
-                    continue
+            for (idiag, schannels, tchannels), ids in zip(
+                                    configurations[conf['n_me']], real_ids):
                 iconfig = iconfig + 1
                 helas_diag = fks_matrix_element.get('diagrams')[idiag]
                 mapconfigs.append(helas_diag.get('number'))
@@ -1674,12 +1902,14 @@ As a result, the default card will not be tailored to the process generated.""")
                 lines.append("C   %4d   %4d   %4d " % (iFKS,iconfig,
                                                            helas_diag.get('number')))
     
-                # Need to reorganize the topology so that we start with all
-                # final state external particles and work our way inwards
-                schannels, tchannels = helas_diag.get('amplitudes')[0].\
-                    get_s_and_t_channels(ninitial, model, 990)
-    
-                s_and_t_channels.append([schannels, tchannels])
+                # The topology is reorganized (get_configurations) so that we
+                # start with all final state external particles and work our
+                # way inwards
+                if ids is None:
+                    # the diagram vanishes for the flavors of this row
+                    lines.append("V   %4d   %4d   %4d" % (iFKS,1,iconfig))
+                    ids = {}
+                s_and_t_channels.append([schannels, tchannels, ids])
     
                 # Write out propagators for s-channel and t-channel vertices
                 allchannels = schannels
@@ -1690,6 +1920,7 @@ As a result, the default card will not be tailored to the process generated.""")
                 for vert in allchannels:
                     daughters = [leg.get('number') for leg in vert.get('legs')[:-1]]
                     last_leg = vert.get('legs')[-1]
+                    pdg = ids.get(last_leg.get('number'), last_leg.get('id'))
                     lines.append("F   %4d   %4d   %4d   %4d" % \
                                      (iFKS,last_leg.get('number'), iconfig, len(daughters)))
                     for d in daughters:
@@ -1697,11 +1928,11 @@ As a result, the default card will not be tailored to the process generated.""")
                     if vert in schannels:
                         lines.append("S   %4d   %4d   %4d   %10d" % \
                                          (iFKS,last_leg.get('number'), iconfig,
-                                          last_leg.get('id')))
+                                          pdg))
                     elif vert in tchannels[:-1]:
                         lines.append("T   %4d   %4d   %4d   %10d" % \
                                          (iFKS,last_leg.get('number'), iconfig,
-                                          abs(last_leg.get('id'))))
+                                          abs(pdg)))
 
                 # update what the array sizes (mapconfig,iforest,etc) will be
                     max_leg_number = min(max_leg_number,last_leg.get('number'))
@@ -1710,6 +1941,18 @@ As a result, the default card will not be tailored to the process generated.""")
             # Write out number of configs
             lines.append("# Number of configs for nFKSprocess %d" % iFKS)
             lines.append("C   %4d   %4d   %4d" % (iFKS,0,iconfig))
+
+            if flavor_class:
+                lines.append("# Underlying Born of nFKSprocess %d" % iFKS)
+                for iconf, ids in enumerate(get_row_ids(
+                        'born', matrix_element.born_me,
+                        flavor_class['born_flavor']), 1):
+                    if ids is None:
+                        lines.append("V   %4d   %4d   %4d" % (iFKS,0,iconf))
+                        continue
+                    for number, pdg in ids.items():
+                        lines.append("U   %4d   %4d   %4d   %10d" % \
+                                         (iFKS,number,iconf,pdg))
             
             # write the props.inc information
             lines2.append("# ")
@@ -1728,7 +1971,9 @@ As a result, the default card will not be tailored to the process generated.""")
                         pow_part = 1 + int(particle.is_boson())
     
                     lines2.append("M   %4d   %4d   %4d   %10d " % \
-                                     (iFKS,leg.get('number'), iconf + 1, leg.get('id')))
+                                     (iFKS,leg.get('number'), iconf + 1,
+                                      configs[2].get(leg.get('number'),
+                                                     leg.get('id'))))
                     lines2.append("P   %4d   %4d   %4d   %4d " % \
                                      (iFKS,leg.get('number'), iconf + 1, pow_part))
 
@@ -1955,13 +2200,14 @@ As a result, the default card will not be tailored to the process generated.""")
         maxproc = 0
         maxflow = 0
         for i, conf in enumerate(matrix_element.get_fks_info_list()):
-            physical_pdgs = None
+            physical_rows = None
             if conf.get('flavor_class'):
-                physical_pdgs = conf['flavor_class']['real_pdgs']
+                physical_rows = [row['real_pdgs'] for row in
+                                 conf['flavor_class']['class_rows']]
             (newlines, nprocs, nflows) = self.get_leshouche_lines(
                     matrix_element.real_processes[
                         conf['n_me'] - 1].matrix_element,
-                    i + 1, physical_pdgs=physical_pdgs)
+                    i + 1, physical_rows=physical_rows)
             lines.extend(newlines)
             maxproc = max(maxproc, nprocs)
             maxflow = max(maxflow, nflows)
@@ -2006,19 +2252,6 @@ As a result, the default card will not be tailored to the process generated.""")
              integer ivec
              integer nfksprocess, real_flav_idx
             """ 
-        # the pdf wrapper
-        text1 = \
-            """\n\ndouble precision function dlum()
-            implicit none
-            integer nfksprocess
-            common/c_nfksprocess/nfksprocess
-            """
-        # the pdf wrapper
-        text1_vec = \
-            """\n\ndouble precision function dlum_vec(nfksprocess)
-            implicit none
-            integer nfksprocess
-            """
 
         if matrix_element.real_processes:
             for n, info in enumerate(matrix_element.get_fks_info_list()):
@@ -2030,14 +2263,6 @@ As a result, the default card will not be tailored to the process generated.""")
                     """if (nfksprocess.eq.%(n)d) then
                     call smatrix%(n_me)d_amp_vec(p, ret_amp_split, wgt, ivec,
      $                   real_flav_idx, nfksprocess)
-                    else""" % {'n': n + 1, 'n_me' : info['n_me']}
-                text1 += \
-                    """if (nfksprocess.eq.%(n)d) then
-                    call dlum_%(n_me)d(dlum)
-                    else""" % {'n': n + 1, 'n_me' : info['n_me']}
-                text1_vec += \
-                    """if (nfksprocess.eq.%(n)d) then
-                    call dlum_%(n_me)d(dlum_vec)
                     else""" % {'n': n + 1, 'n_me' : info['n_me']}
 
             text += \
@@ -2052,16 +2277,6 @@ As a result, the default card will not be tailored to the process generated.""")
                 stop\n endif
                 return \n end
                 """
-            text1 += \
-                """
-                write(*,*) 'ERROR: invalid n in dlum :', nfksprocess\n stop\n endif
-                return \nend
-                """
-            text1_vec += \
-                """
-                write(*,*) 'ERROR: invalid n in dlum_vec :', nfksprocess\n stop\n endif
-                return \nend
-                """
         else:
             text += \
                 """
@@ -2072,18 +2287,6 @@ As a result, the default card will not be tailored to the process generated.""")
             text_vec += \
                 """
                 wgt=0d0
-                return
-                end
-                """
-            text1 += \
-                """
-                call dlum_0(dlum)
-                return
-                end
-                """
-            text1_vec += \
-                """
-                call dlum_0(dlum_vec)
                 return
                 end
                 """
@@ -2126,13 +2329,13 @@ As a result, the default card will not be tailored to the process generated.""")
               mc_provider_can_batch=.false.
               end
 
-              subroutine mc_evaluate_provider_batch(p,g,ew,row,flav,n,
-     $             wgt,amps,ok)
+              subroutine mc_evaluate_provider_batch(p,g,g_extra,ew,rows,
+     $             flavs,n,wgt,amps,ok)
               implicit none
               include 'nexternal.inc'
               include 'orders.inc'
-              integer row,flav,n
-              double precision p(0:3,nexternal,n),g(n),ew
+              integer n,rows(n),flavs(n)
+              double precision p(0:3,nexternal,n),g(n),g_extra(n),ew
               double precision wgt(n),amps(amp_split_size,n)
               logical ok
               ok=.false.
@@ -2140,14 +2343,107 @@ As a result, the default card will not be tailored to the process generated.""")
               amps=0d0
               end
 
+c The strong coupling at the extra scale of running.py: an input of the
+c MadMatrix real matrix elements only (--me_exporter=mg7). The Fortran ones
+c read it from the model.
+              double precision function mg7_nlo_real_extra_scale_g(slot)
+              implicit none
+              integer slot
+              mg7_nlo_real_extra_scale_g=0d0
+              end
+
               logical function mg7_nlo_real_is_fortran()
               implicit none
               mg7_nlo_real_is_fortran=.true.
               end
               """)
+        # An mg7 output without real emission has nlo_born_prefetch.f instead
+        # (generate_directories_fks)
+        if not self.has_madmatrix_born():
+            writer_me.writelines("""c Fixed-order real prefetch: available only with --me_exporter=mg7
+              integer function mg7_fo_real_prefetch_mode()
+              implicit none
+              mg7_fo_real_prefetch_mode=0
+              end
+
+              subroutine mg7_fo_real_prefetch_begin()
+              implicit none
+              end
+
+              subroutine mg7_fo_real_prefetch_record(lane)
+              implicit none
+              integer lane
+              end
+
+              subroutine mg7_fo_real_prefetch_consume(lane)
+              implicit none
+              integer lane
+              end
+
+              subroutine mg7_fo_real_prefetch_dispatch()
+              implicit none
+              end
+
+              subroutine mg7_fo_real_prefetch_report()
+              implicit none
+              end
+              """)
+        self.write_parton_lum_chooser(writer_lum, matrix_element)
+        return 0
+
+
+    def write_parton_lum_chooser(self, writer_lum, matrix_element):
+        """writes the wrapper which allows to chose among the parton
+        luminosities of the FKS configurations (parton_lum_chooser.f)"""
+        # the pdf wrapper
+        text1 = \
+            """\n\ndouble precision function dlum()
+            implicit none
+            integer nfksprocess
+            common/c_nfksprocess/nfksprocess
+            """
+        # the pdf wrapper
+        text1_vec = \
+            """\n\ndouble precision function dlum_vec(nfksprocess)
+            implicit none
+            integer nfksprocess
+            """
+
+        if matrix_element.real_processes:
+            for n, info in enumerate(matrix_element.get_fks_info_list()):
+                text1 += \
+                    """if (nfksprocess.eq.%(n)d) then
+                    call dlum_%(n_me)d(dlum)
+                    else""" % {'n': n + 1, 'n_me' : info['n_me']}
+                text1_vec += \
+                    """if (nfksprocess.eq.%(n)d) then
+                    call dlum_%(n_me)d(dlum_vec)
+                    else""" % {'n': n + 1, 'n_me' : info['n_me']}
+            text1 += \
+                """
+                write(*,*) 'ERROR: invalid n in dlum :', nfksprocess\n stop\n endif
+                return \nend
+                """
+            text1_vec += \
+                """
+                write(*,*) 'ERROR: invalid n in dlum_vec :', nfksprocess\n stop\n endif
+                return \nend
+                """
+        else:
+            text1 += \
+                """
+                call dlum_0(dlum)
+                return
+                end
+                """
+            text1_vec += \
+                """
+                call dlum_0(dlum_vec)
+                return
+                end
+                """
         writer_lum.writelines(text1)
         writer_lum.writelines(text1_vec)
-        return 0
 
 
     def draw_feynman_diagrams(self, matrix_element):
@@ -2180,6 +2476,14 @@ As a result, the default card will not be tailored to the process generated.""")
                                      matrix_element)
         self.write_real_channels_structure('real_channels_structure.json',
                                            matrix_element)
+        if self.opt.get('nlo_real_offload') and matrix_element.real_processes:
+            # The MadMatrix libraries evaluate the reals of an mg7 output
+            # (generate_real_processes writes the chooser, the diagram
+            # weights and their BLOCK DATA): no Fortran real matrix element
+            # (dev/notes/nlo_mg7_fortran_free_phase3e.md, item 2b)
+            for fksreal in matrix_element.real_processes:
+                self.update_max_n_matched_jets(fksreal.matrix_element)
+            return []
         max_diagrams = max([1] + [real.matrix_element.get_number_of_amplitudes()
                                  for real in matrix_element.real_processes])
         weights_writer = writers.FortranWriter('real_matrix_weights.inc')
@@ -2210,6 +2514,23 @@ As a result, the default card will not be tailored to the process generated.""")
             writer.close()
             sqsorders_list.append(nsqsplitorders)
         return sqsorders_list
+
+    def check_real_channels_of(self, matrix_element, manifest, pdir):
+        """check_real_channel_numbering for the FKS matrix element of pdir
+        and the manifest of its MadMatrix real libraries."""
+        channels = self.get_real_channels(matrix_element)[0]
+        reals = []
+        for ime, fksreal in enumerate(matrix_element.real_processes, 1):
+            diagrams = fksreal.matrix_element.get('diagrams')
+            reals.append({
+                'process': fksreal.matrix_element.get('processes')[0].base_string().strip(),
+                'numbers': [diagram.get('number') for diagram in diagrams],
+                'channels': sorted(set(diagram for real, sector, config, diagram
+                                       in channels if real == ime)),
+                'amplitudes': dict((diagram.get('number'),
+                                    len(diagram.get('amplitudes')))
+                                   for diagram in diagrams)})
+        check_real_channel_numbering(pdir, manifest, reals)
 
     def get_real_channels(self, matrix_element):
         """Return independent real topologies and their locally owned sectors.
@@ -2443,6 +2764,29 @@ As a result, the default card will not be tailored to the process generated.""")
     #===========================================================================
     # write_split_me_fks
     #===========================================================================
+    def update_max_n_matched_jets(self, matrix_element):
+        """Raise proc_characteristic['max_n_matched_jets'], which FxFx and
+        the shower read, to the number of final-state light jets that
+        matrix_element can match: its maximum QCD power, at most its number of
+        massless coloured final-state particles. Every matrix element that
+        write_split_me_fks writes counts, and the reals of an mg7 output,
+        which it does not write, too (for t t~, only the reals give 1)."""
+        if not matrix_element.get('processes') or \
+               not matrix_element.get('diagrams'):
+            return
+        max_qcd_order = 0
+        for diag in matrix_element.get('diagrams'):
+            orders = diag.calculate_orders()
+            if 'QCD' in orders:
+                max_qcd_order = max(max_qcd_order,orders['QCD'])
+        max_n_light_final_partons = max(len([1 for id in proc.get_final_ids()
+        if proc.get('model').get_particle(id).get('mass')=='ZERO' and
+               proc.get('model').get_particle(id).get('color')>1])
+                                    for proc in matrix_element.get('processes'))
+        self.proc_characteristic['max_n_matched_jets'] = max(
+                               self.proc_characteristic['max_n_matched_jets'],
+                                   min(max_qcd_order,max_n_light_final_partons))
+
     def write_split_me_fks(self, writer, matrix_element, fortran_model,
                                     proc_type, proc_prefix='',start_dict={}):
         """Export a matrix element using the split_order format
@@ -2460,22 +2804,7 @@ As a result, the default card will not be tailored to the process generated.""")
         if 'sa_symmetry 'not  in self.opt:
             self.opt['sa_symmetry']=False
 
-
-        # Add information relevant for FxFx matching:
-        # Maximum QCD power in all the contributions
-        max_qcd_order = 0
-        for diag in matrix_element.get('diagrams'):
-            orders = diag.calculate_orders()
-            if 'QCD' in orders:
-                max_qcd_order = max(max_qcd_order,orders['QCD'])  
-        max_n_light_final_partons = max(len([1 for id in proc.get_final_ids() 
-        if proc.get('model').get_particle(id).get('mass')=='ZERO' and
-               proc.get('model').get_particle(id).get('color')>1])
-                                    for proc in matrix_element.get('processes'))
-        # Maximum number of final state light jets to be matched
-        self.proc_characteristic['max_n_matched_jets'] = max(
-                               self.proc_characteristic['max_n_matched_jets'],
-                                   min(max_qcd_order,max_n_light_final_partons))   
+        self.update_max_n_matched_jets(matrix_element)
 
         # Set lowercase/uppercase Fortran code
         writers.FortranWriter.downcase = False
@@ -2806,6 +3135,13 @@ As a result, the default card will not be tailored to the process generated.""")
 
         self.generate_ewsudakov_fks_files(matrix_element, fortran_model)
 
+    def has_madmatrix_born(self):
+        """Are the Born amplitudes of the output in MadMatrix libraries, with
+        those of the EW Sudakov approximation: an NLO output with
+        --me_exporter=mg7. The EW Sudakov standalone, which has no Born
+        provider, keeps its Fortran ones."""
+        return bool(self.opt.get('nlo_real_offload')) and self.born_support_record is not None
+
     def generate_ewsudakov_fks_files(self, matrix_element, fortran_model):
         """Write context-local EW files, also for a reused Born provider."""
         if matrix_element.ewsudakov:
@@ -2819,6 +3155,16 @@ As a result, the default card will not be tailored to the process generated.""")
 
         filename = 'ewsudakov_haslo.inc'
         has_lo = self.write_ewsud_has_lo(writers.FortranWriter(filename), matrix_element)
+
+        if self.has_madmatrix_born():
+            # An mg7 output has these amplitudes and their derivatives in the
+            # MadMatrix library of the Born (madmatrix/nlo_ewsudakov.py), and
+            # links ewsudakov_wrapper_absent.f without them
+            # (generate_directories_fks)
+            if matrix_element.ewsudakov:
+                self.write_sudakov_wrapper_madmatrix(
+                    writers.FortranWriter('ewsudakov_wrapper.f'), matrix_element)
+            return
 
         for j, sud_me in enumerate([me for me in matrix_element.sudakov_matrix_elements if me['type'] == 'goldstone']):
             filename = "ewsudakov_goldstone_me_%d.f" % (j + 1)
@@ -3049,6 +3395,17 @@ As a result, the default card will not be tailored to the process generated.""")
             files.cp(nsqso_born, pjoin(os.path.dirname(nsqso_born),
                                        os.path.pardir))
         return calls
+
+    def write_madloop_resources(self, dir_name):
+        """MadLoop5_resources of the P directory dir_name in an mg7 output,
+        which has no V directory: MadLoopParams.dat, a link to the output's
+        SubProcesses/MadLoopParams.dat as generate_virt_directory makes it,
+        and later the filter files that the C++ virtual writes at its first
+        calls (virtual_madmatrix.f)"""
+        dirpath = os.path.join(dir_name, 'MadLoop5_resources')
+        os.mkdir(dirpath)
+        os.symlink(pjoin(os.path.pardir, os.path.pardir, 'MadLoopParams.dat'),
+                   pjoin(dirpath, 'MadLoopParams.dat'))
 
     def generate_virt_directory(self, loop_matrix_element, fortran_model, dir_name):
         """writes the V**** directory inside the P**** directories specified in
@@ -3857,15 +4214,6 @@ Parameters              %(params)s\n\
                 ('comp_idfac', 'double precision comp_idfac'))
             if re.search(r'\b%s\b' % name, calls_to_me, re.IGNORECASE))
 
-        # FKS providers own their amplitude cache. Standalone Sudakov
-        # exports keep the original Born evaluator and its shared flag.
-        standalone_born = not hasattr(self, 'born_support_registry')
-        replace_dict['born_cache_declarations'] = (
-            'LOGICAL CALCULATEDBORN\nCOMMON/CCALCULATEDBORN/CALCULATEDBORN'
-            if standalone_born else '')
-        replace_dict['reset_born_cache'] = (
-            'CALCULATEDBORN=.FALSE.' if standalone_born else '')
-
         file = open(os.path.join(_file_path, \
                           'iolibs/template_files/ewsudakov_wrapper.inc')).read()
         file = file % replace_dict
@@ -3874,6 +4222,43 @@ Parameters              %(params)s\n\
         writer.writelines(file)
 
         return
+
+
+    def write_sudakov_wrapper_madmatrix(self, writer, matrix_element):
+        """Write the ewsudakov_wrapper.f of an mg7 output: the description of
+        the Sudakov amplitudes, for the routine that takes them from the
+        MadMatrix library of the Born (ewsudakov_madmatrix.f)."""
+        from madmatrix import nlo_ewsudakov
+        process = matrix_element.born_me['processes'][0]
+        bases, partners = nlo_ewsudakov.amplitudes(matrix_element)
+        nlegs = len(process['legs'])
+        name = born_dir_name(process)
+
+        def data(array, rows):
+            """A DATA statement for each column of a table"""
+            return '\n'.join('data (%s(i,%d),i=1,%d) /%s/' % (
+                array, column, len(row), ','.join(map(str, row)))
+                for column, row in enumerate(rows, 1))
+
+        template = open(os.path.join(
+            _file_path, 'iolibs/template_files/ewsudakov_wrapper_madmatrix.inc')).read()
+        writer.writelines(template % {
+            'provider': self.born_support_registry[name]['provider'],
+            'nbases': len(bases), 'npartners': len(partners),
+            # an array has at least one column
+            'partner_columns': max(1, len(partners)),
+            'iflist': ','.join('1' if leg['state'] else '-1' for leg in process['legs']),
+            'base_ids': data('base_ids', [
+                [leg['id'] for leg in base['matrix_element']['processes'][0]['legs']]
+                for base in bases]),
+            'base_legs': data('base_legs', [
+                [int(leg in base['legs']) for leg in range(1, nlegs + 1)] for base in bases]),
+            'partners': data('partners', [
+                [nlo_ewsudakov.PARTNER_TYPES.index(partner['type']) + 1, partner['base'] + 1] +
+                [value for leg in zip(partner['legs'], *partner['pdgs']) for value in leg] +
+                [0] * (6 - 3 * len(partner['legs']))
+                for partner in partners] or [[0] * 8]),
+            'gmu_scheme': '.true.' if sudakov_gmu_scheme(process['model']) else '.false.'})
 
 
     def check_sudakov_beams(self, matrix_element):
@@ -3931,7 +4316,7 @@ Parameters              %(params)s\n\
                 '      DOUBLE COMPLEX SAVED_AMPLITUDES(NGRAPHS,MAX_BHEL)')
             replace_dict['saved_amplitude_argument'] = ',SAVED_AMPLITUDES'
 
-        if not 'Gmu' in  self.model.get('name'):
+        if not sudakov_gmu_scheme(self.model):
             logger.warning('Warning, the parameter renormalisation should be done in the alpha(MZ) scheme')
             file = open(os.path.join(_file_path, \
                               'iolibs/template_files/ewsudakov_numder_me_alphamz.inc')).read()
@@ -3970,53 +4355,16 @@ Parameters              %(params)s\n\
         position (iamp)
         """
 
+        has_lo1 = has_lo2 = False
+        lo1_pos = lo2_pos = -100
         if matrix_element.ewsudakov:
-            # get the coupling combination of the born
-            squared_orders_born, amp_orders = matrix_element.born_me.get_split_orders_mapping()
-            split_orders = \
-                    matrix_element.born_me['processes'][0]['split_orders']
-
-            # compute the born orders
-            born_orders = []
-            split_orders = matrix_element.born_me['processes'][0]['split_orders'] 
-            for ordd in split_orders:
-                born_orders.append(matrix_element.born_me['processes'][0]['born_sq_orders'][ordd])
-
-            # check that there is at most one coupling combination
-            # that satisfies the born_orders constraints 
-            # (this is a limitation of the current implementation of the EW sudakov
-            nborn = 0
-            for orders in squared_orders_born:
-                if all([orders[i] <= born_orders[i] for i in range(len(born_orders))]):
-                    nborn += 1
-
-            if nborn > 1:
-                raise MadGraph5Error("ERROR: Sudakov approximation does not support cases where" + \
-                        " the Born has more than one coupling combination, found %d)" % nborn)
-
-            # now we can see if the process has a LO1
-            has_lo1 = bool(nborn)
+            squared_orders_born, _ = matrix_element.born_me.get_split_orders_mapping()
+            lo1, lo2 = sudakov_lo_orders(matrix_element.born_me)
+            has_lo1, has_lo2 = lo1 is not None, lo2 is not None
             if has_lo1:
-                lo1_pos = squared_orders_born.index(tuple(born_orders)) + 1
-            else:
-                lo1_pos = -100
-
-            # now determine the LO2 orders
-            lo2_orders = born_orders
-            lo2_orders[split_orders.index('QCD')] += -2
-            lo2_orders[split_orders.index('QED')] += 2
-
-            has_lo2 = tuple(lo2_orders) in squared_orders_born
-
+                lo1_pos = squared_orders_born.index(lo1) + 1
             if has_lo2:
-                lo2_pos = squared_orders_born.index(tuple(lo2_orders)) + 1
-            else:
-                lo2_pos = -100
-        else:
-            has_lo1 = False
-            has_lo2 = False
-            lo1_pos = -100
-            lo2_pos = -100
+                lo2_pos = squared_orders_born.index(lo2) + 1
 
         bool_dict = {True: '.true.', False: '.false.'}
 
@@ -4470,6 +4818,51 @@ Parameters              %(params)s\n\
     #===============================================================================
     # write_fks_info_file
     #===============================================================================
+    @staticmethod
+    def get_fks_row_table(fks_info_list, nexternal):
+        """Row tables of fks_info.inc (K13): for each FKS configuration, the
+        physical rows whose PDFs it sums (the class rows of a grouped
+        configuration, otherwise its first process), with their initial-state
+        PDGs, the position of their underlying Born row in its Born class and
+        the PDGs of that Born row. Only the grouped run time reads them.
+        """
+        rows = []
+        for info in fks_info_list:
+            flavor_class = info.get('flavor_class')
+            if flavor_class:
+                rows.append([(row['real_pdgs'][:2], row['born_row_position'],
+                              row['born_pdgs'])
+                             for row in flavor_class['class_rows']])
+            else:
+                rows.append([(info['pdgs'][:2], 1, [0] * (nexternal - 1))])
+        if not rows:
+            rows = [[([0, 0], 1, [0] * (nexternal - 1))]]
+        max_rows = max(len(config) for config in rows)
+        lines = ['DATA FKS_NPROC_D / %s /' %
+                 ', '.join('%d' % len(config) for config in rows)]
+        # Each statement covers its own rows only (FKS_NPROC_D): the run time
+        # reads no further, and native_histories.py can then stitch sectors
+        # of directories with different MAX_FKS_CLASS_ROWS.
+        for i, config in enumerate(rows, 1):
+            lines.append(
+                'DATA ((FKS_ROW_PDG_D(%d, IPOS, IROW), IPOS=1, 2), '
+                'IROW=1, %d) / %s /' %
+                (i, len(config), ', '.join('%d, %d' % tuple(pdgs)
+                                           for pdgs, unused, unused2
+                                           in config)))
+            lines.append(
+                'DATA (FKS_BORN_ROW_D(%d, IROW), IROW=1, %d) / %s /' %
+                (i, len(config), ', '.join('%d' % position for unused,
+                                           position, unused2 in config)))
+            lines.append(
+                'DATA ((FKS_ROW_BORN_PDG_D(%d, IPOS, IROW), '
+                'IPOS=1, NEXTERNAL-1), IROW=1, %d) / %s /' %
+                (i, len(config), ', '.join(
+                    ', '.join('%d' % pdg for pdg in born_pdgs)
+                    for unused, unused2, born_pdgs in config)))
+        return {'max_fks_class_rows': max_rows,
+                'fks_row_lines': '\n'.join(lines)}
+
     def write_fks_info_file(self, writer, fksborn, fortran_model): #test_written
         """Writes the content of fks_info.inc, which lists the information on the
         possible splittings of the born ME.
@@ -4677,8 +5070,10 @@ Parameters              %(params)s\n\
                 tag_lines.append( \
                     'DATA (PARTICLE_TAG_D(%d, IPOS), IPOS=1, NEXTERNAL) / %s /' \
                     % (i + 1, ', '.join(bool_dict[tag] for tag in fksborn.real_processes[info['n_me']-1].particle_tags) ))
-                fks_j_from_i_lines.extend(self.get_fks_j_from_i_lines(fksborn.real_processes[info['n_me']-1],\
-                                                i + 1))
+                real_process = fksborn.real_processes[info['n_me']-1]
+                fks_j_from_i_lines.extend(self.get_fks_j_from_i_lines(
+                    real_process, i + 1, fks_common.physical_fks_j_from_i(
+                        real_process, info)))
                 split_type_lines.append( \
                     'DATA (SPLIT_TYPE_D (%d, IPOS), IPOS=1, %d) / %s /' %
                       (i + 1, len(split_orders), 
@@ -4799,6 +5194,9 @@ Parameters              %(params)s\n\
         replace_dict['tag_lines'] = '\n'.join(tag_lines)
         replace_dict['fks_j_from_i_lines'] = '\n'.join(fks_j_from_i_lines)
         replace_dict['split_type_lines'] = '\n'.join(split_type_lines)
+        replace_dict.update(self.get_fks_row_table(
+            fks_info_list,
+            fksborn.born_me.get_nexternal_ninitial()[0] + 1))
 
         content = open(os.path.join(_file_path, \
                     'iolibs/template_files/fks_info.inc')).read() % replace_dict
@@ -4883,7 +5281,8 @@ Parameters              %(params)s\n\
                 groups.append([])
                 allowed_pairs.append(set())
             group = group_keys.index(key)
-            allowed_pairs[group].update((i, j) for i, js in real.fks_j_from_i.items()
+            fks_j_from_i = fks_common.physical_fks_j_from_i(real, info)
+            allowed_pairs[group].update((i, j) for i, js in fks_j_from_i.items()
                                         for j in js if i > nincoming and i != j)
             sector_groups.append(group)
             states = tuple(tuple(proc[1][leg] for proc in processes)
@@ -5358,12 +5757,15 @@ Parameters              %(params)s\n\
     # get_fks_j_from_i_lines
     #===============================================================================
 
-    def get_fks_j_from_i_lines(self, me, i = 0): #test written
+    def get_fks_j_from_i_lines(self, me, i = 0, fks_j_from_i = None): #test written
         """generate the lines for fks.inc describing initializing the
-        fks_j_from_i array"""
+        fks_j_from_i array (by default the one of me; a grouped sector passes
+        the pairs of its physical row, see fks_common.physical_fks_j_from_i)"""
         lines = []
+        if fks_j_from_i is None:
+            fks_j_from_i = me.fks_j_from_i
         if not me.isfinite:
-            for ii, js in me.fks_j_from_i.items():
+            for ii, js in fks_j_from_i.items():
                 if js:
                     lines.append('DATA (FKS_J_FROM_I_D(%d, %d, JPOS), JPOS = 0, %d)  / %d, %s /' \
                              % (i, ii, len(js), len(js), ', '.join(["%d" % j for j in js])))
@@ -5378,14 +5780,15 @@ Parameters              %(params)s\n\
     #===============================================================================
     # get_leshouche_lines
     #===============================================================================
-    def get_leshouche_lines(self, matrix_element, ime, physical_pdgs=None):
+    def get_leshouche_lines(self, matrix_element, ime, physical_rows=None):
         #test written
         """Write the leshouche.inc file for MG4.
 
-        Grouped FKS output exports one executable physical class per
-        ``NFKSPROCESS``.  Its IDUP_D row must therefore contain that class's
-        physical PDGs, not the merged pseudo-PDGs carried by the topology
-        process used to generate the matrix element.
+        Grouped FKS output exports one class of physical rows with identical
+        matrix elements per ``NFKSPROCESS`` (``physical_rows``, the
+        representative first). Its IDUP_D rows, one per IPROC, must contain
+        these physical PDGs, not the merged pseudo-PDGs carried by the
+        topology process used to generate the matrix element.
         """
     
         # Extract number of external particles
@@ -5393,17 +5796,17 @@ Parameters              %(params)s\n\
     
         lines = []
         processes = matrix_element.get('processes')
-        if physical_pdgs is not None:
-            if len(physical_pdgs) != nexternal:
-                raise fks_common.FKSProcessError(
-                    'Physical Les Houches row has %d PDGs, expected %d' %
-                    (len(physical_pdgs), nexternal))
-            # A grouped FKS class already denotes one physical subprocess.
-            # Keep only one topology process for its mothers/color flows.
-            processes = processes[:1]
+        if physical_rows is not None:
+            for pdgs in physical_rows:
+                if len(pdgs) != nexternal:
+                    raise fks_common.FKSProcessError(
+                        'Physical Les Houches row has %d PDGs, expected %d' %
+                        (len(pdgs), nexternal))
+            # The rows share the topology process's mothers/color flows.
+            processes = [processes[0]] * len(physical_rows)
         for iproc, proc in enumerate(processes):
             legs = proc.get_legs_with_decays()
-            pdgs = (physical_pdgs if physical_pdgs is not None else
+            pdgs = (physical_rows[iproc] if physical_rows is not None else
                     [leg.get('id') for leg in legs])
             lines.append("I   %4d   %4d       %s" % \
                          (ime, iproc + 1,
@@ -5667,9 +6070,8 @@ Parameters              %(params)s\n\
         processes = matrix_element.get('processes')
         model = processes[0].get('model')
 
-        if ninitial == 2 and model.get('merged_particles') and \
-                not subproc_group:
-            return self.get_grouped_pdf_lines_mir(mirror=mirror)
+        if model.get('merged_particles') and not subproc_group:
+            return self.get_grouped_pdf_lines_mir(ninitial, mirror=mirror)
 
         pdf_definition_lines = ""
         ee_pdf_definition_lines = ""
@@ -5831,19 +6233,28 @@ Parameters              %(params)s\n\
         # Remove last line break from pdf_lines
         return pdf_definition_lines[:-1], pdf_data_lines[:-1], pdf_lines[:-1], ee_pdf_definition_lines
 
-    def get_grouped_pdf_lines_mir(self, mirror=False):
+    def get_grouped_pdf_lines_mir(self, ninitial=2, mirror=False):
         """Return NLO luminosity code selected by the physical FKS class.
 
         A grouped topology carries pseudo-PDGs whose names are neither valid
-        Fortran identifiers nor valid PDF flavors.  ``PDG_TYPE_D`` is the
-        authoritative physical row, so resolve both incoming PDF codes from
-        ``NFKSPROCESS`` at runtime instead of creating topology-named scalar
-        variables.
+        Fortran identifiers nor valid PDF flavors. An FKS configuration of a
+        grouped directory is a class of physical rows with identical matrix
+        elements: resolve the incoming PDF codes of each of its rows
+        (FKS_ROW_PDG_D) from ``NFKSPROCESS`` at runtime, one IPROC per row,
+        instead of creating topology-named scalar variables. The rows of a
+        decay have weight one.
         """
 
         pdf_vars = """INTEGER NFKSPROCESS
       COMMON/C_NFKSPROCESS/NFKSPROCESS
-      INCLUDE 'fks_info.inc'
+      INCLUDE 'fks_info.inc'"""
+        if ninitial == 1:
+            return pdf_vars, '', """IPROC=FKS_NPROC_D(NFKSPROCESS)
+      PD(1:IPROC)=1D0
+      PD(0)=DBLE(IPROC)""", ''
+
+        pdf_vars += """
+      INTEGER FKS_ROW
       INTEGER FKS_PDF_PDG1,FKS_PDF_PDG2
       DOUBLE PRECISION FKS_PDF1,FKS_PDF2"""
         ee_vars = """DOUBLE PRECISION DUMMY_COMPONENTS(N_EE)
@@ -5852,7 +6263,7 @@ Parameters              %(params)s\n\
 
         def beam_lines(beam):
             pdf_beam = 3 - beam if mirror else beam
-            return """FKS_PDF_PDG%(beam)d=PDG_TYPE_D(NFKSPROCESS,%(beam)d)
+            return """FKS_PDF_PDG%(beam)d=FKS_ROW_PDG_D(NFKSPROCESS,%(beam)d,FKS_ROW)
       IF (FKS_PDF_PDG%(beam)d.EQ.21) THEN
         FKS_PDF_PDG%(beam)d=0
       ELSEIF (FKS_PDF_PDG%(beam)d.EQ.22) THEN
@@ -5886,28 +6297,27 @@ Parameters              %(params)s\n\
         ENDIF
       ENDIF""" % {'beam': beam, 'pdf_beam': pdf_beam}
 
-        pdf_lines = """IF (PDG_TYPE_D(NFKSPROCESS,1).EQ.22.AND.
-     $    PDG_TYPE_D(NFKSPROCESS,2).EQ.22.AND.
+        pdf_lines = """PD(0)=0D0
+      IPROC=0
+      DO FKS_ROW=1,FKS_NPROC_D(NFKSPROCESS)
+      IF (FKS_ROW_PDG_D(NFKSPROCESS,1,FKS_ROW).EQ.22.AND.
+     $    FKS_ROW_PDG_D(NFKSPROCESS,2,FKS_ROW).EQ.22.AND.
      $    ABS(LPP(1)).EQ.2.AND.ABS(LPP(2)).EQ.2.AND.
      $    (PDLABEL(1:2).EQ.'ed'.OR.PDLABEL(1:2).EQ.'ch')) THEN
         FKS_PDF1=DSQRT(PHOTONPDFSQUARE(XBK(1),XBK(2)))
         FKS_PDF2=FKS_PDF1
-      ENDIF
-      IF (.NOT.(PDG_TYPE_D(NFKSPROCESS,1).EQ.22.AND.
-     $    PDG_TYPE_D(NFKSPROCESS,2).EQ.22.AND.
-     $    ABS(LPP(1)).EQ.2.AND.ABS(LPP(2)).EQ.2.AND.
-     $    (PDLABEL(1:2).EQ.'ed'.OR.PDLABEL(1:2).EQ.'ch'))) THEN
+      ELSE
 %(beam1)s
 %(beam2)s
       ENDIF
-      PD(0)=0D0
-      IPROC=1
+      IPROC=IPROC+1
       PD(IPROC)=FKS_PDF1*FKS_PDF2
       IF (ABS(LPP(1)).EQ.ABS(LPP(2)).AND.
      $   (ABS(LPP(1)).EQ.3.OR.ABS(LPP(1)).EQ.4).AND.
      $    PDLABEL.NE.'none')
      $  PD(IPROC)=EE_COMP_PROD(FKS_PDF1_COMPONENTS,
-     $                         FKS_PDF2_COMPONENTS)""" % {
+     $                         FKS_PDF2_COMPONENTS)
+      ENDDO""" % {
             'beam1': beam_lines(1),
             'beam2': beam_lines(2),
         }
@@ -6141,9 +6551,12 @@ class ProcessOptimizedExporterFortranFKS(loop_exporters.LoopProcessOptimizedExpo
     # COMMON.  prepare_dp_terminal_batch must still recognize every producer
     # call, and dp_terminal_selection_is_terminal checks, in the batches of
     # each loop directory, that no updater reads a selected wavefunction and
-    # that each reaches CREATE_LOOP_COEFS.  Other template or writer drift is caught by the proof in
-    # test_export_fks.test_w_nlo_gen_qcd rather than at every output: across
-    # all the V directories it was quadratic in the process count.  With
+    # that each reaches CREATE_LOOP_COEFS.  Other template or writer drift in
+    # the loop directories, MODEL and DHELAS is caught by the proof in
+    # test_export_fks (test_w_nlo_gen_qcd, and test_w_nlo_gen_qcd_mg7 for an
+    # --me_exporter=mg7 output), not at every output.  When the proof also
+    # scanned the whole export, running it on every V directory was
+    # quadratic in the process count.  With
     # loop_optimized_tensor_ops False nothing is selected, so only the dense
     # updaters are written and finalize_dp_terminal_updates does not run.
     dp_terminal_rendered_proof = False
@@ -6320,10 +6733,14 @@ class ProcessOptimizedExporterFortranFKS(loop_exporters.LoopProcessOptimizedExpo
         shutil.copy(os.path.join(self.mgme_dir,'vendor','SudGen','sudakov.f'), \
                     os.path.join(self.dir_path,'SubProcesses','sudakov.f'),follow_symlinks=True)
         
-        # We add here the user-friendly MadLoop option setter.
-        cpfiles= ["SubProcesses/MadLoopParamReader.f",
-                  "Cards/MadLoopParams.dat",
-                  "SubProcesses/MadLoopParams.inc"]
+        # We add here the user-friendly MadLoop option setter. An mg7 output
+        # has the C++ virtual (G7), which reads only MadLoopParams.dat: none
+        # of MadLoop's Fortran.
+        madloop = not self.opt.get('nlo_real_offload')
+        cpfiles= ["Cards/MadLoopParams.dat"]
+        if madloop:
+            cpfiles += ["SubProcesses/MadLoopParamReader.f",
+                        "SubProcesses/MadLoopParams.inc"]
 
         for file in cpfiles:
             shutil.copy(os.path.join(self.loop_dir,'StandAlone/', file),
@@ -6344,28 +6761,29 @@ class ProcessOptimizedExporterFortranFKS(loop_exporters.LoopProcessOptimizedExpo
                 self.MadLoopparam.write(pjoin(self.dir_path,"SubProcesses",
                                                            "MadLoopParams.dat"))
 
-        # We need minimal editing of MadLoopCommons.f
-        MadLoopCommon = open(os.path.join(self.loop_dir,'StandAlone', 
+        if madloop:
+            # We need minimal editing of MadLoopCommons.f
+            MadLoopCommon = open(os.path.join(self.loop_dir,'StandAlone', 
                                     "SubProcesses","MadLoopCommons.inc")).read()
-        writer = writers.FortranWriter(os.path.join(self.dir_path, 
+            writer = writers.FortranWriter(os.path.join(self.dir_path, 
                                              "SubProcesses","MadLoopCommons.f"))
-        writer.writelines(MadLoopCommon%{
+            writer.writelines(MadLoopCommon%{
                                    'print_banner_commands':self.MadLoop_banner},
                context={'collier_available':self.tir_available_dict['collier']})
-        writer.close()
+            writer.close()
 
-        # link the files from the MODEL
-        model_path = self.dir_path + '/Source/MODEL/'
-        # Note that for the [real=] mode, these files are not present
-        if os.path.isfile(os.path.join(model_path,'mp_coupl.inc')):
-            ln(model_path + '/mp_coupl.inc', self.dir_path + '/SubProcesses')
-        if os.path.isfile(os.path.join(model_path,'mp_coupl_same_name.inc')):
-            ln(model_path + '/mp_coupl_same_name.inc', \
+            # link the files from the MODEL
+            model_path = self.dir_path + '/Source/MODEL/'
+            # Note that for the [real=] mode, these files are not present
+            if os.path.isfile(os.path.join(model_path,'mp_coupl.inc')):
+                ln(model_path + '/mp_coupl.inc', self.dir_path + '/SubProcesses')
+            if os.path.isfile(os.path.join(model_path,'mp_coupl_same_name.inc')):
+                ln(model_path + '/mp_coupl_same_name.inc', \
                                                 self.dir_path + '/SubProcesses')
 
-        # Write the cts_mpc.h and cts_mprec.h files imported from CutTools
-        self.write_mp_files(writers.FortranWriter('cts_mprec.h'),\
-                            writers.FortranWriter('cts_mpc.h'),)
+            # Write the cts_mpc.h and cts_mprec.h files imported from CutTools
+            self.write_mp_files(writers.FortranWriter('cts_mprec.h'),\
+                                writers.FortranWriter('cts_mpc.h'),)
 
         self.copy_python_files()
 
@@ -6691,9 +7109,15 @@ class ProcessExporterEWSudakovSA(ProcessOptimizedExporterFortranFKS):
                             writers.FortranWriter(filename),
                             amp_split_orders)
         if second_exporter is not None:
-            second_exporter.generate_real_processes(
+            quad = getattr(self, 'quad_precision_libraries', None)
+            manifest = second_exporter.generate_real_processes(
                 matrix_element, second_helas, me_number, borndir,
-                amp_split_orders)
+                amp_split_orders,
+                born_registry=getattr(self, 'born_support_registry', None),
+                quad_libraries=quad() if quad else None,
+                virtual=self.writes_virtuals)
+            if manifest is not None:
+                self.check_real_channels_of(matrix_element, manifest, borndir)
         self.proc_characteristic['ninitial'] = ninitial
         self.proc_characteristic['nexternal'] = max(self.proc_characteristic['nexternal'], nexternal)
         
@@ -6764,6 +7188,10 @@ class _ProcessExporterFortranFKSSAMixin(object):
     the Born B, the spin-correlated Born BORNTILDE and the linked Borns B_ij.
     """
 
+    # Neither check_fks nor test_soft_col_limits uses a virtual: an mg7
+    # output (--me_exporter=mg7) writes no C++ virtual (PMM_B<n>_V)
+    writes_virtuals = False
+
     def generate_directories_fks(self, matrix_element, fortran_model, me_number,
                                  me_ntot, path=os.getcwd(), OLP='MadLoop',
                                  second_exporter=None, second_helas=None):
@@ -6808,9 +7236,13 @@ class _ProcessExporterFortranFKSSAMixin(object):
         super(_ProcessExporterFortranFKSSAMixin, self).write_born_dirs(borndirs)
         for borndir in borndirs:
             born_path = os.path.join(self.dir_path, 'SubProcesses', borndir)
-            if self.opt.get('fks_limits'):
+            if self.opt.get('fks_limits') or self.opt.get('nlo_real_offload'):
                 # keep the real-emission / counterterm chain that
-                # test_soft_col_limits links; only the virtuals are never used
+                # test_soft_col_limits links; only the virtuals are never used.
+                # An mg7 output (--me_exporter=mg7) keeps it too: it has no
+                # Fortran Born, and check_fks evaluates its MadMatrix Born
+                # through the facades and the Born support glue
+                # (dev/notes/nlo_mg7_fortran_free_phase3e.md)
                 self.drop_virtuals(born_path)
             else:
                 # strip the Born directory down to just what 'check_fks' needs

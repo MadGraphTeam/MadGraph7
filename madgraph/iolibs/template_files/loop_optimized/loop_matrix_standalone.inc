@@ -278,7 +278,7 @@ C QP_RES STORES THE QUADRUPLE PRECISION RESULT OBTAINED FROM DIFFERENT EVALUATIO
 	  DATA NATTEMPTS/0/
 	  DATA IC/NEXTERNAL*1/
 	  INTEGER FLAVOR(NEXTERNAL),BORN_FLAV_IDX
-	  INTEGER %(proc_prefix)sGET_FLAVOR_INDEX
+	  INTEGER %(proc_prefix)sGET_FLAVOR_INDEX%(virtual_broken_sym_decl)s
 	  COMMON/%(proc_prefix)sACTIVE_VIRTUAL_FLAVOR/FLAVOR
 %(virtual_flavor_mask_decl)s
 	  %(real_dp_format)s HELSAVED(3,NCOMB)
@@ -1827,7 +1827,7 @@ DO K=ITEMP,3
 DO K=1,3
 ## }
   DO I=0,NSQUAREDSO
-    ANS(K,I)=ANS(K,I)/DBLE(IDEN)
+    ANS(K,I)=ANS(K,I)/DBLE(IDEN)%(virtual_iden_broken_sym)s
     IF (USERHEL.NE.-1) THEN
       ANS(K,I)=ANS(K,I)*HELAVGFACTOR
 	ELSE
@@ -1860,7 +1860,7 @@ C We should finish by the summed orders
 ## } else {
     DO K=0,3
 ## }
-      RES_FROM_JAMP(K,I)=RES_FROM_JAMP(K,I)/DBLE(IDEN)
+      RES_FROM_JAMP(K,I)=RES_FROM_JAMP(K,I)/DBLE(IDEN)%(virtual_iden_broken_sym)s
       IF (USERHEL.NE.-1) THEN
         RES_FROM_JAMP(K,I)=RES_FROM_JAMP(K,I)*HELAVGFACTOR
 	  ELSE
@@ -2078,6 +2078,11 @@ C         One explicit compensated DP retry with the same stability checks.
                 STAB_INDEX=0
                 CTMODE=1
                 DP_RES=0D0
+## if(collier_available){
+C               The retry repeats the COLLIER calls of
+C               loops NinjaRS cannot reduce: cache off.
+                CALL %(proc_prefix)sSET_COLLIER_GLOBAL_CACHE(.FALSE.)
+## }
                 IF(NROTATIONS_DP.GE.1) THEN
                   GOTO 200
                 ELSE
@@ -2093,6 +2098,12 @@ C           Mode is off before advancing a backend or entering genuine QP.
 	IF(MAXVAL(ACC).GE.MLSTABTHRES) THEN
 ## }
 	  I_LIB=I_LIB+1
+## if(collier_available){
+C   A new library redoes this PS point: it sends other
+C   loops to COLLIER than its global cache recorded, and
+C   COLLIER reads out of bounds past them. Cache off.
+	  CALL %(proc_prefix)sSET_COLLIER_GLOBAL_CACHE(.FALSE.)
+## }
 	  IF((I_LIB.GT.NLOOPLIB.OR.MLReductionLib(I_LIB).EQ.0).AND.QP_TOOLS_AVAILABLE)THEN
 	        I_LIB=INDEX_QP_TOOLS(1)
 C       A new reduction tool will be used. Reinitialize the FPE flags.
@@ -3406,4 +3417,4 @@ c arrays
         CONTINUE
 	  END
 
-%(virtual_flavor_array_function)s
+%(virtual_flavor_array_function)s%(virtual_broken_sym_function)s

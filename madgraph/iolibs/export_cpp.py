@@ -149,6 +149,12 @@ class UFOModelConverterCPP(object):
 
     # Routines for preparing parameters and couplings from the model
 
+    def is_event_dependent(self, key):
+        """True if the parameters and couplings of this dependence key (the
+        names of the external parameters they depend on) are computed event by
+        event: those depending on alphaS."""
+        return 'aS' in key
+
     def prepare_parameters(self):
         """Extract the parameters from the model, and store them in
         the two lists params_indep and params_dep"""
@@ -160,7 +166,7 @@ class UFOModelConverterCPP(object):
         for key in keys:
             if key == ('external',):
                 params_ext += [p for p in self.model['parameters'][key] if p.name]
-            elif 'aS' in key:
+            elif self.is_event_dependent(key):
                 for p in self.model['parameters'][key]:
                     self.params_dep.append(base_objects.ModelVariable(p.name,
                                               p.name + " = " + \
@@ -219,7 +225,7 @@ class UFOModelConverterCPP(object):
         keys = list(self.model['couplings'].keys())
         keys.sort(key=len)
         for key, coup_list in self.model['couplings'].items():
-            if "aS" in key:
+            if self.is_event_dependent(key):
                 for c in coup_list:
                     if not wanted_couplings or c.name in wanted_couplings \
                         or f"-{c.name}" in wanted_couplings:
@@ -238,13 +244,13 @@ class UFOModelConverterCPP(object):
                                                                    c.type,
                                                                    c.depend))
 
-        # Handle flavor couplings
-        # strategy picke one of the actual coupling and check if this is a running one or not
+        # Handle flavor couplings: a flavored coupling is evaluated event by
+        # event when any of its members is (a merged lepton can couple through
+        # a running parameter for one flavor only)
         flavor_couplings = [c for c in wanted_couplings if isinstance(c, base_objects.FLV_Coupling)]
         deps = [c.name for c in self.coups_dep.values()]
         for one_flv in flavor_couplings:
-            one_coupling = one_flv.get_one_coupling()
-            if one_coupling in deps:
+            if any(str(c) in deps for c in one_flv.get_all_couplings()):
                 self.coups_flv_dep.append( one_flv)
             else:
                 self.coups_flv_indep.append(one_flv)
@@ -1217,6 +1223,8 @@ class OneProcessExporterCPP(object):
         process_string = process_string.replace('|', '_or_')
         if proc_number != 0:
             process_string = "%d_%s" % (proc_number, process_string)
+        # same particles as another process, see Process.shell_string
+        process_string += self.processes[0].get_flavor_suffix()
 
         #process_string = "Sigma_%s_%s" % (self.model_name,
                                           #process_string)
@@ -2561,7 +2569,11 @@ class ProcessExporterCPP(VirtualExporter):
                                          os.path.join(self.dir_path, 'src'),
                                          wanted_lorentz,
                                          wanted_couplings)
+        self.configure_model_builder(model_builder)
         model_builder.write_files()
+
+    def configure_model_builder(self, model_builder):
+        """Hook for the options of the output that the model files depend on."""
     
     def compile_model(self):
         make_model_cpp(self.dir_path)
@@ -2775,10 +2787,7 @@ class ProcessExporterCPP(VirtualExporter):
         proc_dir_name = "P%d_%s" % (process_exporter_cpp.process_number, 
                                     process_exporter_cpp.process_name)
         dirpath = pjoin(self.dir_path, 'SubProcesses', proc_dir_name)
-        try:
-            os.mkdir(dirpath)
-        except os.error as error:
-            logger.warning(error.strerror + " " + dirpath)
+        self.make_subprocess_directory(dirpath)
     
         with misc.chdir(dirpath):
             logger.info('Creating files in directory %s' % dirpath)
@@ -2963,10 +2972,7 @@ class ProcessExporterMG7(ProcessExporterCPP):
         # substituted from too (via copy_template()'s model parameter).
         model = matrix_element.get('processes')[0].get('model')
 
-        try:
-            os.mkdir(dirpath)
-        except os.error as error:
-            logger.warning(error.strerror + " " + dirpath)
+        self.make_subprocess_directory(dirpath)
         with misc.chdir(dirpath):
             logger.info('Creating files in directory %s' % dirpath)
             process_exporter_mg7.path = dirpath

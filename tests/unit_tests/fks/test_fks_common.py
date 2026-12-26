@@ -2500,6 +2500,11 @@ class TestFKSCommon(unittest.TestCase):
             fks_common.map_real_to_born_pdgs(
                 [2, -2, 24, 3, -3], gluon_mother_info, model),
             [2, -2, 24, 21])
+        # d d~ > w+ d s~ has a CKM matrix, but no gluon that splits into d s~
+        self.assertRaises(
+            fks_common.FKSFlavorNotInTopology,
+            fks_common.map_real_to_born_pdgs,
+            [2, -2, 24, 1, -3], gluon_mother_info, model)
 
         # Extra counterterms can replace the primary mother by another one
         # while retaining the same real daughters (e.g. g/a -> q q~).

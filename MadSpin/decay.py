@@ -1547,9 +1547,31 @@ class AllMatrixElement(dict):
                 return decay
 
             
+    @staticmethod
+    def check_flavors(matrix_elements):
+        """Refuse two matrix elements (production, or production and decay)
+        with the same merged particles for different flavors: g q > z q g $$ b
+        has other diagrams for b. The matrix elements are found here from the
+        ids of the particles: one would be used for all the flavors."""
+
+        flavors = {}
+        for me in matrix_elements:
+            for process in me.get('processes'):
+                tag = (process.get_initial_final_ids(),
+                       process.get_initial_final_ids_after_decay())
+                current = process.flavors_for_sort()
+                other, known = flavors.setdefault(tag, (me, current))
+                if other is not me and known != current:
+                    raise MadSpinError(
+                        "The spinmode of this decay (madspin_v1) can not handle "
+                        "%s: its diagrams depend on the flavor of the quarks or "
+                        "leptons. Use 'set spinmode madspin' instead." %
+                        process.nice_string().replace('Process: ', ''))
+
     def adding_me(self, matrix_elements, path):
         """Adding one element to the list based on the matrix element"""
         
+        self.check_flavors(matrix_elements)
         for me in matrix_elements:
             skip = [] # due to particles/anti-particles some me need to be add
                       # as a separate matrix element in the instance.
@@ -3590,6 +3612,8 @@ class decay_all_events(object):
 
 
         # 5. add the decay information to the all_topology object --------------                        
+        self.all_ME.check_flavors(
+                              mgcmd._curr_matrix_elements.get_matrix_elements())
         for matrix_element in mgcmd._curr_matrix_elements.get_matrix_elements():
             me_path = pjoin(path_me,'full_me', 'SubProcesses', \
                        "P%s" % matrix_element.get('processes')[0].shell_string())
@@ -5716,6 +5740,13 @@ class decay_all_events_onshell(decay_all_events):
                               zero_width))
             cached = self.load_me_cache(cache_key)
             if cached is not None:
+                # a madmatrix output that fell back to the Fortran keeps the
+                # key of its madmatrix request
+                for tree in (pjoin(path_me, ms_me_subdir),
+                             pjoin(path_me, ms_me_decay_subdir)):
+                    if not madmatrix_density.is_output(tree):
+                        self.mscmd.check_fortran_me(
+                            'the Fortran density matrix elements of %s' % tree)
                 self.all_me = cached
                 self._me_from_cache = True
                 logger.info('MadSpin: reusing the matrix elements in %s',
@@ -5786,6 +5817,7 @@ class decay_all_events_onshell(decay_all_events):
         if '[' in commandline:
             # a loop-induced production (get_LO_definition_from_NLO leaves its
             # [sqrvirt=...]/[virt=...] in place): MadLoop, only in the Fortran
+            self.mscmd.check_fortran_me('a loop-induced production')
             return 'fortran'
         if zero_width:
             # auto_zero_width_PA: only the Fortran output writes propagators
@@ -5830,10 +5862,14 @@ class decay_all_events_onshell(decay_all_events):
                              nb_core=self.mgcmd.options['nb_core'])
                 return backend
             except Exception as error:
+                reason = str(error).strip().split('\n')[0]
+                self.mscmd.check_fortran_me(
+                    'the Fortran density matrix elements',
+                    'MadSpin could not write or build its density matrix '
+                    'elements with madmatrix: %s.' % reason)
                 logger.warning('MadSpin could not write or build its density matrix '
                                'elements with madmatrix (%s): falling back to the '
-                               'Fortran standalone output.',
-                               str(error).strip().split('\n')[0])
+                               'Fortran standalone output.', reason)
                 logger.debug('madmatrix failure: %s', error)
                 if os.path.exists(path):
                     shutil.rmtree(path)

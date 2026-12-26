@@ -240,6 +240,25 @@ class CrossingTable(object):
         """Every assignment of every record, in record order."""
         return [a for r in self.records for a in r.assignments]
 
+    def recorded_flavors(self, base_entries, model):
+        """{K: [flav, ...]} of the base flavors (base_entries, see build_table)
+        that each recorded row evaluates for a physical process of a record, or
+        for its beam-swapped partner. A row is there for the flavors of some
+        record: with the others it can evaluate a process nobody asked for (in
+        ub p > z ub j, ub = u b), which a consumer that looks a process up by
+        its flavors must not find."""
+        anti = make_anti(model)
+        keys = set()
+        for a in self.assignments():
+            pdgs = a.pdgs
+            keys.add(physical_key(pdgs, self.ninitial))
+            if self.ninitial == 2:
+                keys.add(physical_key((pdgs[1], pdgs[0]) + pdgs[2:], 2))
+        return dict((K, sorted(set(
+                        flav for flav, row in base_entries if physical_key(
+                            self[K].crossed(row, anti), self.ninitial) in keys)))
+                    for K in self.recorded_rows())
+
     def demo_ids(self, nflav, one_based=False):
         """One extended flavor index per recorded crossed process -- its first
         physical row -- the beam-swapped partner of one already listed being
@@ -498,7 +517,9 @@ def build_table(nexternal, ninitial, base_labels, base_entries, records,
                     processes, their leg ids in their own order (decays
                     expanded to leaves) and the diagram pairing (or None); a
                     fourth element, when not None, lists the TARGET rows of
-                    the record -- see below;
+                    the record -- see below; a fifth one gives the flavors its
+                    process has on each slot, as a set of unsigned PDGs, or
+                    None for a slot which has all those of its label;
     fixed        -- slots that no crossing moves (decay-block leaves);
     all_applicable -- also add every applicable_perms() row.
 
@@ -528,6 +549,9 @@ def build_table(nexternal, ninitial, base_labels, base_entries, records,
     for entry in records:
         process, dep_labels, seed = entry[:3]
         targets = entry[3] if len(entry) > 3 else None
+        flavors = entry[4] if len(entry) > 4 else None
+        flavors = [(k, allowed) for k, allowed in enumerate(flavors or ())
+                   if allowed is not None]
         record = CrossingRecord(process, dep_labels)
         table.records.append(record)
         if len(dep_labels) != nexternal:
@@ -563,7 +587,9 @@ def build_table(nexternal, ninitial, base_labels, base_entries, records,
             for flav, row in base_entries:
                 xrow = perm.crossed(row, anti)
                 if not all(leg_matches(dep_labels[k], xrow[k])
-                           for k in range(nexternal)):
+                           for k in range(nexternal)) or \
+                        any(abs(xrow[k]) not in allowed
+                            for k, allowed in flavors):
                     continue
                 key = physical_key(xrow, ninitial)
                 if key in taken:

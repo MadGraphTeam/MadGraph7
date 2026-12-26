@@ -55,6 +55,32 @@ ifneq ($(words $(filter $(FPTYPE), $(SUPPORTED_FPTYPES))),1)
   $(error Invalid fptype FPTYPE='$(FPTYPE)': supported fptypes are $(foreach fptype,$(SUPPORTED_FPTYPES),'$(fptype)'))
 endif
 
+# DUAL=1: values with a derivative (output --derivatives=True, see src/Arithmetics/MadMatrixDual.h).
+# A library of its own next to that of the same BACKEND and FPTYPE: DUALTAG is in the build
+# directory and in the library names.
+ifneq ($(filter-out 0,$(DUAL)),)
+  override DUALTAG = _dual
+  ifneq ($(DUAL),1)
+    $(error Invalid DUAL='$(DUAL)': only '0' and '1' are supported)
+  endif
+  ifneq ($(filter cuda hip,$(BACKEND)),)
+    $(error DUAL=1 is not supported with BACKEND='$(BACKEND)': CPU backends only)
+  endif
+  ifeq ($(FPTYPE),dd)
+    $(error DUAL=1 is not supported with FPTYPE=dd)
+  endif
+  ifeq ($(DENSITY),1)
+    $(error DUAL=1 is not supported with DENSITY=1: the spin-density matrices have no derivative)
+  endif
+  ifeq ($(wildcard ../../src/Arithmetics/MadMatrixDual.h),)
+    $(error DUAL=1 needs an output written with --derivatives=True)
+  endif
+else
+  override DUALTAG =
+endif
+export DUAL
+export DUALTAG
+
 override SUPPORTED_HELINLS = 0 1
 ifneq ($(words $(filter $(HELINL), $(SUPPORTED_HELINLS))),1)
   $(error Invalid helinl HELINL='$(HELINL)': supported helinls are $(foreach helinl,$(SUPPORTED_HELINLS),'$(helinl)'))
@@ -101,7 +127,7 @@ endif
 # backend coexist (an mg7 run with [run] precision_check builds its FPTYPE and FPTYPE=d),
 # and a change of FPTYPE needs no 'make clean'
 ifeq ($(USEBUILDDIR),1)
-  override MADMATRIX_BUILDDIR = build.$(BACKEND)_$(FPTYPE)
+  override MADMATRIX_BUILDDIR = build.$(BACKEND)_$(FPTYPE)$(DUALTAG)
 else
   override MADMATRIX_BUILDDIR = .
 endif
@@ -528,7 +554,7 @@ endif
 # LIBTAG (empty by default) goes into the name of every library of this output: the
 # dynamic loader identifies a library by its name, so two outputs loaded into one
 # process (MadSpin's production and decay matrix elements) need different ones.
-MADMATRIX_COMMONLIB = madmatrix_common$(LIBTAG)_%(model)s_$(BACKEND)_$(FPTYPE)
+MADMATRIX_COMMONLIB = madmatrix_common$(LIBTAG)_%(model)s_$(BACKEND)_$(FPTYPE)$(DUALTAG)
 LIBFLAGS = -L$(LIBDIR) -l$(MADMATRIX_COMMONLIB)
 INCFLAGS += -I$(SRC) -I$(SRC)/rambo
 
@@ -754,6 +780,11 @@ else
   $(error Unknown FPTYPE='$(FPTYPE)': supported fptypes are $(foreach fptype,$(SUPPORTED_FPTYPES),'$(fptype)'))
 endif
 
+ifneq ($(DUALTAG),)
+  $(info DUAL='$(DUAL)')
+  CXXFLAGS += -DMADMATRIX_DUAL
+endif
+
 # Set the build flags appropriate to each HELINL choice (example: "make HELINL=1")
 $(info HELINL='$(HELINL)')
 ifeq ($(HELINL),1)
@@ -798,8 +829,8 @@ GPUFLAGS += $(BLASCXXFLAGS)
 # could be linked was settled when this directory was written out; it is only
 # taken for processes whose color matrix is large enough to be worth it, and for
 # those the generated color_sum.cc carries both paths (example: "make CPPBLAS=hasNoBlas").
-# BLAS has no double-double SYMM: FPTYPE=dd sums colours in its own loop.
-ifeq ($(FPTYPE),dd)
+# BLAS has no double-double SYMM: FPTYPE=dd sums colours in its own loop, and so does DUAL=1.
+ifneq ($(filter dd,$(FPTYPE))$(DUALTAG),)
   override CPPBLAS = hasNoBlas
 endif
 ifeq ($(CPPBLAS),)
@@ -849,7 +880,7 @@ endif
 
 # Build lockfile "full" tag (defines full specification of object-file builds that cannot be intermixed)
 # NB: the backend name is used as-is ('simd_128', 'scalar', 'cuda', 'hip'...)
-override TAG = $(BACKEND)_$(FPTYPE)_inl$(HELINL)_cpp$(CPPBLAS)_fm$(FASTMATH)$(if $(filter cuda,$(BACKEND)),_sw$(SHAREDWF))$(if $(filter 1,$(NLO_REAL_STRICT)),_strict1,)
+override TAG = $(BACKEND)_$(FPTYPE)$(DUALTAG)_inl$(HELINL)_cpp$(CPPBLAS)_fm$(FASTMATH)$(if $(filter cuda,$(BACKEND)),_sw$(SHAREDWF))$(if $(filter 1,$(NLO_REAL_STRICT)),_strict1,)
 
 # Export TAG (so that there is no need to check/define it again in src/Makefile)
 export TAG
@@ -913,17 +944,95 @@ processid_short=$(shell basename $(CURDIR))
 # --hel_recycling build for other parameters than the output's own is named after
 # its filter, so that a process that has loaded the library of one filter loads the
 # other one too, rather than the one it already has under the same name.
-# FPTYPE=dd builds the plain matrix element, so its name has no filter.
-ifneq ($(FPTYPE),dd)
+# FPTYPE=dd and DUAL=1 build the plain matrix element, so its name has no filter.
+ifeq ($(filter dd,$(FPTYPE))$(DUALTAG),)
 -include HelRecyclingTag.mk
 endif
-MADMATRIX_LIB = madmatrix$(LIBTAG)_%(model)s_$(processid_short)$(HRTAG)_$(BACKEND)_$(FPTYPE)
+MADMATRIX_LIB = madmatrix$(LIBTAG)_%(model)s_$(processid_short)$(HRTAG)_$(BACKEND)_$(FPTYPE)$(DUALTAG)
 objects_lib=$(BUILDDIR)/CPPProcess.o $(BUILDDIR)/color_sum.o $(BUILDDIR)/umami.o $(BUILDDIR)/SigmaKin.o
 # The spin-density matrices for MadSpin (backend/common/Density.h): C++ backends,
 # and only in the builds madmatrix/density.py asks for (DENSITY=1, the scalar
 # libraries MadSpin loads), not in every library of every output
 ifeq ($(DENSITY)$(GPUCC),1)
   objects_lib += $(BUILDDIR)/Density.o
+endif
+# The colour links, spin correlations and helicities of an NLO Born
+# (backend/common/NloBorn.h): C++ backends except FPTYPE=dd, in the libraries of
+# the P directories that hold NloBornData.h (the Born of an NLO output). umami.cc
+# tests for the same header and the same build.
+ifeq ($(GPUCC),)
+ifneq ($(FPTYPE),dd)
+ifneq ($(wildcard NloBornData.h),)
+  objects_lib += $(BUILDDIR)/NloBorn.o
+endif
+# The EW Sudakov amplitudes of an NLO Born (backend/common/EWSudakov.h), in the
+# libraries of the P directories that hold EWSudakovData.h: their evaluation, and
+# one unit for each directory EWSudakov/<unit>. DUAL=1 has the derivative of the
+# base amplitudes, and none of the partner amplitudes.
+ifneq ($(wildcard EWSudakovData.h),)
+  ewsudakov_units = $(notdir $(patsubst %%/,%%,$(wildcard EWSudakov/$(if $(DUALTAG),base*,*)/)))
+  objects_lib += $(BUILDDIR)/EWSudakov.o $(patsubst %%,$(BUILDDIR)/EWSudakovUnit_%%.o,$(ewsudakov_units))
+endif
+endif
+endif
+
+# The C++ virtual of an NLO output (madmatrix/nlo_virtual.py), in the P directories that hold
+# LoopNumerator.h: the kernel and its UMAMI entry point (LoopUmami.cc), the reductions
+# (backend/common/LoopVirtual.cc and the Fortran shims of LoopBuild.mk) and the couplings
+# (LoopModelValues.cc), these two with strict arithmetic whatever the kernel's, every symbol
+# hidden but the entry points (LoopExports). With a reduction in quadruple precision, the
+# double-double rescue library (LoopRescue.cc) next to it, which the library loads when an event
+# needs it: the kernel with CompleXDW's default modes (dev/notes/nlo_madmatrix_virtual_phase3d.md,
+# plan change 12), at -O2 and without clang's SLP vectorizer in the scalar build.
+ifneq ($(wildcard LoopNumerator.h),)
+  ifneq ($(GPUCC),)
+    $(error the C++ virtual has no GPU build (BACKEND=$(BACKEND)))
+  endif
+  ifneq ($(FPTYPE)$(DUALTAG),d)
+    $(error the C++ virtual is built with FPTYPE=d, not FPTYPE=$(FPTYPE)$(if $(DUALTAG), DUAL=1))
+  endif
+  include LoopBuild.mk
+  override LOOP_STRICTFLAGS = $(filter-out -ffast-math,$(CXXFLAGS)) -fno-fast-math -ffp-contract=off
+  override objects_lib = $(BUILDDIR)/LoopUmami.o $(BUILDDIR)/LoopVirtual.o $(BUILDDIR)/LoopModelValues.o \
+    $(patsubst %%.f90,$(BUILDDIR)/%%.o,$(LOOP_SHIMS))
+  # the Fortran runtime of the shims and of the reductions, and the compiler's support library
+  # (the software quadruple precision of CutTools under clang++)
+  override LOOP_FCLIBDIR := $(dir $(shell $(FC) -print-file-name=libgfortran.$(if $(filter Darwin,$(UNAME_S)),dylib,so)))
+  override LOOP_FCLIBS = -L$(LOOP_FCLIBDIR) -Wl,-rpath,$(LOOP_FCLIBDIR) -lgfortran $(if $(wildcard $(LOOP_FCLIBDIR)libquadmath.*),-lquadmath) \
+    $(shell $(FC) -print-libgcc-file-name)
+  ifeq ($(UNAME_S),Darwin)
+    override LOOP_EXPORTS = -Wl,-exported_symbols_list,LoopExports.txt
+    override LOOP_RESCUE_EXPORTS = -Wl,-exported_symbols_list,LoopRescueExports.txt
+  else
+    override LOOP_EXPORTS = -Wl,--version-script=LoopExports.map
+    override LOOP_RESCUE_EXPORTS = -Wl,--version-script=LoopRescueExports.map
+  endif
+  override LOOP_LIBFLAGS = $(LOOP_LINK) $(LOOP_FCLIBS) $(LOOP_EXPORTS)
+  ifeq ($(LOOP_RESCUE),1)
+    override LOOP_RESCUE_LIB = lib$(MADMATRIX_LIB)_rescue.so
+    override LOOP_RESCUE_OBJECTS = $(BUILDDIR)/rescue/LoopRescue.o $(BUILDDIR)/rescue/LoopVirtual.o \
+      $(patsubst %%.f90,$(BUILDDIR)/rescue/%%.o,$(LOOP_RESCUE_SHIMS))
+    # CompleXDW's division mode 3 takes an FMA: the backend's, the host's, or its exact software one
+    override LOOP_DDFLAGS = $(OPTFLAGS:-O3=-O2) -std=c++20 -fPIC $(AVXFLAGS) -fno-fast-math -ffp-contract=off \
+      -DMADMATRIX_FPTYPE_DOUBLE -DMADMATRIX_FPTYPE2_DOUBLE -DMADMATRIX_DOUBLEDOUBLE -fvisibility=hidden -fvisibility-inlines-hidden
+    ifeq ($(UNAME_M),x86_64)
+      ifneq ($(filter scalar simd_128,$(BACKEND)),)
+        ifeq ($(shell grep -m1 -cw fma /proc/cpuinfo 2>/dev/null),1)
+          override LOOP_DDFLAGS += -mfma
+        else
+          override LOOP_DDFLAGS += -DXDW_ALLOW_SOFTWARE_FMA
+        endif
+      endif
+    endif
+    ifeq ($(BACKEND),scalar)
+      ifneq ($(shell $(CXX) --version | grep -c clang),0)
+        override LOOP_DDFLAGS += -fno-slp-vectorize
+      endif
+    endif
+    ifneq ($(shell $(CXX) --version | egrep '^Apple clang'),)
+      override LOOP_DDFLAGS += -mmacosx-version-min=11.3
+    endif
+  endif
 endif
 
 # --gpu_chunk: the diagrams of a large subprocess as device functions in
@@ -942,10 +1051,10 @@ endif
 # their own so that they build in parallel (see HelRecyclingChunks.h). CPU only:
 # the GPU backend ignores the recycled build, and so does the warm-up probe.
 ifeq ($(GPUCC),)
-ifeq ($(FPTYPE),dd)
+ifneq ($(filter dd,$(FPTYPE))$(DUALTAG),)
 ifneq ($(wildcard HelRecycling.inc),)
 ifeq ($(filter clean cleanall cleancommon cleanallcommon,$(MAKECMDGOALS)),)
-$(info INFO: --hel_recycling is off for FPTYPE=dd: this build of $(notdir $(CURDIR)) is the plain matrix element (see backend/{cpu,simd}/SigmaKin.cc))
+$(info INFO: --hel_recycling is off for $(if $(DUALTAG),DUAL=1,FPTYPE=dd): this build of $(notdir $(CURDIR)) is the plain matrix element (see backend/{cpu,simd}/SigmaKin.cc))
 endif
 endif
 else ifneq ($(HRPROBE),1)
@@ -993,7 +1102,7 @@ vpath %%.cc ../../src/rambo
 .DEFAULT_GOAL := all.$(TAG)
 
 # First target (default goal): build the process library (which also builds the common library as a dependency)
-all.$(TAG): $(BUILDDIR)/.build.$(TAG) $(LIBDIR)/lib$(MADMATRIX_LIB).so
+all.$(TAG): $(BUILDDIR)/.build.$(TAG) $(LIBDIR)/lib$(MADMATRIX_LIB).so $(if $(LOOP_RESCUE_LIB),$(LIBDIR)/$(LOOP_RESCUE_LIB))
 
 # Target: the process library alone, whatever the default goal of the makefile
 # including this one (the standalone one adds check_sa.exe to it)
@@ -1133,6 +1242,38 @@ $(BUILDDIR)/SigmaKin.o : SigmaKin.cc *.h ../../backend/$(BACKENDDIR)/*.h ../../b
 endif
 endif
 
+# One EW Sudakov amplitude (backend/common/EWSudakovUnit.cc). The directory of the
+# unit takes the place of this one in the include path: a file that it lacks must
+# not be taken from the Born.
+ifeq ($(GPUCC),)
+$(BUILDDIR)/EWSudakovUnit_%%.o : ../../backend/common/EWSudakovUnit.cc EWSudakov/%%/CPPProcess.cc *.h EWSudakov/*/*.h EWSudakov/*/*.inc ../../backend/$(BACKENDDIR)/*.h ../../backend/common/*.h $(SRC)/*.h $(wildcard $(SRC)/Arithmetics/*.h $(SRC)/Arithmetics/CompleXDW/*.h $(SRC)/Arithmetics/CompleXDW/src/*.h) $(BUILDDIR)/.build.$(TAG) $(PCHFILE)
+	@if [ ! -d $(BUILDDIR) ]; then echo "mkdir -p $(BUILDDIR)"; mkdir -p $(BUILDDIR); fi
+	$(CXX) $(CPPFLAGS) -IEWSudakov/$* $(filter-out -I.,$(INCFLAGS)) $(CXXFLAGS) $(PCHFLAGS) -DMADMATRIX_EWSUDAKOV_UNIT=$* -c $< -o $@
+endif
+
+# The C++ virtual (see above): its strict objects, its shims, and its rescue library
+ifneq ($(wildcard LoopNumerator.h),)
+$(BUILDDIR)/LoopUmami.o: CXXFLAGS += $(if $(LOOP_RESCUE_LIB),-DMADMATRIX_LOOP_RESCUE_LIBRARY='"$(LOOP_RESCUE_LIB)"')
+$(BUILDDIR)/LoopVirtual.o: ../../backend/common/LoopVirtual.cc ../../backend/common/*.h LoopBuild.mk $(BUILDDIR)/.build.$(TAG)
+	$(CXX) $(CPPFLAGS) $(INCFLAGS) $(LOOP_STRICTFLAGS) $(LOOP_DEFINES) -c $< -o $@
+$(BUILDDIR)/LoopModelValues.o: ../../backend/common/LoopModelValues.cc LoopCouplings.h ../../backend/common/*.h $(wildcard $(SRC)/Arithmetics/CompleXDW/*.h $(SRC)/Arithmetics/CompleXDW/src/*.h) $(BUILDDIR)/.build.$(TAG)
+	$(CXX) $(CPPFLAGS) $(INCFLAGS) $(LOOP_STRICTFLAGS) -DMADMATRIX_LOOP_MODEL_DOUBLEDOUBLE -c $< -o $@
+$(BUILDDIR)/Loop%%.o: ../../backend/common/Loop%%.f90 LoopBuild.mk $(BUILDDIR)/.build.$(TAG)
+	$(FC) -O2 -fPIC $(LOOP_SHIM_INCLUDE_Loop$*) -J$(BUILDDIR) -c $< -o $@
+ifeq ($(LOOP_RESCUE),1)
+$(BUILDDIR)/rescue/.dir: $(BUILDDIR)/.build.$(TAG)
+	@mkdir -p $(BUILDDIR)/rescue && touch $@
+$(BUILDDIR)/rescue/LoopRescue.o: LoopRescue.cc LoopNumerator.h ../../backend/$(BACKENDDIR)/*.h ../../backend/common/*.h $(SRC)/*.h $(wildcard $(SRC)/Arithmetics/*.h $(SRC)/Arithmetics/CompleXDW/*.h $(SRC)/Arithmetics/CompleXDW/src/*.h) $(BUILDDIR)/rescue/.dir
+	$(CXX) $(CPPFLAGS) $(INCFLAGS) $(LOOP_DDFLAGS) -c $< -o $@
+$(BUILDDIR)/rescue/LoopVirtual.o: ../../backend/common/LoopVirtual.cc ../../backend/common/*.h LoopBuild.mk $(BUILDDIR)/rescue/.dir
+	$(CXX) $(CPPFLAGS) $(INCFLAGS) $(LOOP_STRICTFLAGS) $(LOOP_RESCUE_DEFINES) -fvisibility=hidden -fvisibility-inlines-hidden -c $< -o $@
+$(BUILDDIR)/rescue/Loop%%.o: ../../backend/common/Loop%%.f90 LoopBuild.mk $(BUILDDIR)/rescue/.dir
+	$(FC) -O2 -fPIC $(LOOP_SHIM_INCLUDE_Loop$*) -J$(BUILDDIR)/rescue -c $< -o $@
+$(LIBDIR)/$(LOOP_RESCUE_LIB): $(LOOP_RESCUE_OBJECTS) LoopRescueExports.txt LoopRescueExports.map
+	$(CXX) -shared -o $@ $(LOOP_RESCUE_OBJECTS) $(LOOP_RESCUE_LINK) $(LOOP_FCLIBS) $(LOOP_RESCUE_EXPORTS)
+endif
+endif
+
 #-------------------------------------------------------------------------------
 
 # Target (and build rules): common (src) library
@@ -1167,7 +1308,7 @@ endif
 # Target (and build rules): process shared library (C++ or CUDA/HIP, selected by GPUCC)
 ifeq ($(GPUCC),)
 $(LIBDIR)/lib$(MADMATRIX_LIB).so: $(LIBDIR)/lib$(MADMATRIX_COMMONLIB).so $(objects_lib)
-	$(CXX) -shared -o $@ $(objects_lib) $(CXXLIBFLAGSNAME) $(CXXLIBFLAGSRPATH2) -L$(LIBDIR) -l$(MADMATRIX_COMMONLIB) $(CPPBLASLIBFLAGS)
+	$(CXX) -shared -o $@ $(objects_lib) $(CXXLIBFLAGSNAME) $(CXXLIBFLAGSRPATH2) -L$(LIBDIR) -l$(MADMATRIX_COMMONLIB) $(CPPBLASLIBFLAGS) $(LOOP_LIBFLAGS)
 else
 $(LIBDIR)/lib$(MADMATRIX_LIB).so: $(LIBDIR)/lib$(MADMATRIX_COMMONLIB).so $(objects_lib)
 	$(GPUCC) --shared $(GPULINKFLAGSRDC) -o $@ $(objects_lib) $(GPULIBFLAGSNAME) $(GPULIBFLAGSRPATH2) -L$(LIBDIR) -l$(MADMATRIX_COMMONLIB) $(BLASLIBFLAGS)

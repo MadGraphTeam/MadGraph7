@@ -11,6 +11,7 @@
 #define SIGMAKIN_H 1
 
 #include <cstddef>
+#include "FlavorPages.h" // mixed_flavor_page_error, for JampsPreamble.h
 #include "MadMatrixConfig.h"
 #include "MadMatrixCxtypes.h" // for cxtype
 #include "MadMatrixVectors.h" // for fptype_amp_sv
@@ -23,7 +24,10 @@ namespace madmatrix
   computeDependentCouplings( const ProcessParameters& params, // input: parameters of the process
                              const fptype* allgs,  // input: Gs[nevt]
                              fptype* allcouplings, // output: couplings[nevt*ndcoup*2]
-                             const int nevt );     // input: #events (for cuda: nevt == ndim == gpublocks*gputhreads)
+                             const int nevt,       // input: #events (for cuda: nevt == ndim == gpublocks*gputhreads)
+                             // input: the parameters that running.py evolves, running[nevt/neppV][nrunning][neppV]
+                             // (RunningEvolution.h), or nullptr for their param card values
+                             const fptype* allrunning = nullptr );
 
   // The events sigmaKin_getGoodHel looks at, which umami_initialize makes for it
   // (choose_good_helicities): one constant, so that the two never disagree.

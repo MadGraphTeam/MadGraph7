@@ -10,9 +10,15 @@
 // umami_set_parameter) they are evaluated with, and which keeps their helicity
 // filters and beam polarisation: the instances of a library are independent.
 // Momenta are event major: momenta[count][npar][4],
-// (E, px, py, pz) per particle, in the leg order of the process. alpha_s and
-// flavor are per event, flavor being the index of the flavor combination
-// (ProcessData::flavorPDGs) of that event.
+// (E, px, py, pz) per particle, in the leg order of the process. alpha_s,
+// g_extra and flavor are per event, flavor being the index of the flavor
+// combination (ProcessData::flavorPDGs) of that event.
+//
+// g_extra is the strong coupling at the extra scale of each event, to which the
+// parameters that running.py evolves are taken for a process whose couplings use
+// them (RunningEvolution.h, with the constants the handle was given through
+// umami_set_parameter, as for UMAMI_IN_G_STRONG_EXTRA_SCALE); nullptr keeps their
+// param card values. madmatrix_running_blocks tells such a process.
 //
 // With crossing (an output folding crossed processes, --use_crossing) flavor is
 // the extended id cross * nmaxflavor + flavor, cross a row of the crossing table
@@ -48,11 +54,20 @@ extern "C"
 {
 #endif
 
-  // Returns 0, or non-zero (nothing written) for an invalid request.
+  // Returns 0, or for a request it refuses, without writing anything:
+  //   1 n_changing or n_comb invalid, or no handle;
+  //   2 a pos out of [1, npar];
+  //   3 a flavor out of the table;
+  //   4 g_extra while the constants of the evolution are not all set, or with
+  //     a g_extra that is not positive; also for one so far from g0 that the
+  //     evolution may overflow, found while evaluating (inter is then partly
+  //     written);
+  //   5 g_extra for a process whose couplings do not run.
   int madmatrix_density( void* handle,
                          size_t count,
                          const double* momenta,
                          const double* alpha_s,
+                         const double* g_extra,
                          const unsigned int* flavor,
                          int n_changing,
                          const int* pos,
@@ -68,6 +83,7 @@ extern "C"
                                  const double* momenta,
                                  const double* boosts,
                                  const double* alpha_s,
+                                 const double* g_extra,
                                  const unsigned int* flavor,
                                  int n_changing,
                                  const int* pos,
@@ -77,13 +93,20 @@ extern "C"
 
   // |M|^2 summed over helicities and colors, averaged as the Fortran SMATRIX:
   // divided by iden, times the identical-particle factor of the flavor and with
-  // the beam polarisation. Returns 0, or non-zero for an invalid request.
+  // the beam polarisation. Returns 0, or the status of madmatrix_density.
   int madmatrix_matrix_element( void* handle,
                                 size_t count,
                                 const double* momenta,
                                 const double* alpha_s,
+                                const double* g_extra,
                                 const unsigned int* flavor,
                                 double* me );
+
+  // The param card blocks (lower case) whose scales the parameters that
+  // running.py evolves start from, in *names: the g0 the evolution needs
+  // (umami_set_parameter "umami:running_g0:<block>"). Returns their number, 0
+  // (names nullptr) for a process whose couplings do not run.
+  int madmatrix_running_blocks( const char* const** names );
 
   // Beam polarisation of the two incoming legs for the calls on handle. Same
   // convention as madevent and the Fortran density: 1 (or anything with

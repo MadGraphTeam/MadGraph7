@@ -101,30 +101,34 @@ subroutine mc_prepare_provider_request(req,p,owner,sequence,fold)
   req%ready=.false.
   req%consumed=.false.
   req%immediate=.false.
-  req%fallback=.false.
   req%trace_id=0
   call mc_prepare_local_real(req,p)
 end subroutine
 
 logical function mc_compatible_real(a,b) result(ok)
+  ! One batch is one real matrix element (evaluator): its FKS rows and their
+  ! flavours may differ, as each event carries its own row and flavour to
+  ! the provider, and every row of a real matrix element has the same order
+  ! map (dev/notes/nlo_flavour_grouping_validation.md, Phase 3).
   type(native_provider_request),intent(in) :: a,b
-  ok=a%row==b%row.and.a%evaluator==b%evaluator.and.a%flavour==b%flavour.and.a%alias==b%alias.and. &
+  ok=a%evaluator==b%evaluator.and. &
      a%context==b%context.and.a%history==b%history.and.transfer(a%e,0_8)==transfer(b%e,0_8).and. &
      a%model%configuration_epoch==b%model%configuration_epoch
 end function
 
 subroutine mc_dispatch_provider_wave(requests)
-  use mc_batch_trace, only: trace_bind,trace_result,trace_cancel,real_profile_active,mc_real_profile_step
+  use mc_batch_trace, only: trace_bind,trace_result,real_profile_active,mc_real_profile_step
   type(native_provider_request),intent(inout) :: requests(:)
   integer :: i,j,k,n,count
   logical :: ok
   n=size(requests)
   if(n==0) return
   if(allocated(wave_index)) then
-     if(size(wave_index)<n) deallocate(wave_index,wave_requests,wave_p,wave_g,wave_total,wave_components)
+     if(size(wave_index)<n) deallocate(wave_index,wave_rows,wave_flavours,wave_requests,wave_p,wave_g, &
+        wave_g_extra,wave_total,wave_components)
   endif
-  if(.not.allocated(wave_index)) allocate(wave_index(n),wave_requests(n),wave_p(0:3,provider_legs,n), &
-     wave_g(n),wave_total(n),wave_components(provider_orders,n))
+  if(.not.allocated(wave_index)) allocate(wave_index(n),wave_rows(n),wave_flavours(n),wave_requests(n), &
+     wave_p(0:3,provider_legs,n),wave_g(n),wave_g_extra(n),wave_total(n),wave_components(provider_orders,n))
   do i=1,n
      if(requests(i)%ready) cycle
      if(real_profile_active) call mc_real_profile_step(1,.true.)
@@ -133,24 +137,26 @@ subroutine mc_dispatch_provider_wave(requests)
         if(requests(j)%ready.or..not.mc_compatible_real(requests(i),requests(j))) cycle
         count=count+1
         wave_index(count)=j
+        wave_rows(count)=requests(j)%row
+        wave_flavours(count)=requests(j)%flavour
         wave_requests(count)=requests(j)%trace_id
         wave_p(:,:,count)=requests(j)%momenta
         wave_g(count)=requests(j)%g
+        wave_g_extra(count)=requests(j)%g_extra
      enddo
      if(real_profile_active) call mc_real_profile_step(1,.false.)
      if(count==0) error stop 'Cannot dispatch a non-reflexive native real bucket'
      if(wave_requests(1)/=0) call trace_bind(wave_requests(:count))
-     call mc_evaluate_provider_batch(wave_p,wave_g,requests(i)%e,requests(i)%row,requests(i)%flavour, &
-          count,wave_total,wave_components,ok)
+     call mc_evaluate_provider_batch(wave_p,wave_g,wave_g_extra,requests(i)%e,wave_rows, &
+          wave_flavours,count,wave_total,wave_components,ok)
+     ! Only an output whose reals the MadMatrix bridge evaluates dispatches
+     ! waves (mc_provider_can_batch), and its bridge stops on any failure:
+     ! a refused wave is an internal error, with no Fortran real to fall
+     ! back to (dev/notes/nlo_mg7_fortran_free_phase3e.md, item 2b).
      if(.not.ok) then
-        ! The bridge aborts internally after any previous successful dispatch.
-        ! Evaluate this first-use fallback under its restored owner instead.
-        if(wave_requests(1)/=0) call trace_cancel()
-        do k=1,count
-           requests(wave_index(k))%ready=.true.
-           requests(wave_index(k))%fallback=.true.
-        enddo
-        cycle
+        write(*,*) 'MC real provider refused a wave of',count,'requests of real matrix element', &
+           requests(i)%evaluator,', FKS row',requests(i)%row
+        error stop 'MC real provider refused a wave'
      endif
      if(real_profile_active) call mc_real_profile_step(3,.true.)
      do k=1,count
@@ -165,25 +171,13 @@ subroutine mc_dispatch_provider_wave(requests)
 end subroutine
 
 subroutine mc_consume_provider_result(req,total,components,owner,sequence,fold)
-  use mc_batch_trace, only: trace_consume,trace_bind,trace_result,mc_oracle_sample,mc_oracle_report
+  use mc_batch_trace, only: trace_consume
   type(native_provider_request),intent(inout) :: req
   integer(8),intent(in) :: owner
   integer,intent(in) :: sequence,fold
   real(8),intent(out) :: total,components(provider_orders)
-  real(8) :: oracle_total,oracle_components(provider_orders)
   if(req%owner/=owner.or.req%sequence/=sequence.or.req%fold/=fold) error stop 'Wrong native real result owner'
   if(.not.req%ready.or.req%consumed) error stop 'Missing or repeated native real result'
-  if(req%fallback) then
-     if(req%trace_id/=0) call trace_bind([req%trace_id])
-     call mc_execute_native_fallback(req)
-     if(req%trace_id/=0) call trace_result(1,req%trace_id,req%total,req%components)
-  endif
-  if(.not.req%immediate.and..not.req%fallback) then
-     if(mc_oracle_sample()) then
-        call mc_native_oracle(req,oracle_total,oracle_components)
-        call mc_oracle_report(owner,req%row,req%total,req%components,oracle_total,oracle_components)
-     endif
-  endif
   if(.not.req%immediate) call mc_commit_local_real(req)
   total=req%total
   components=req%components

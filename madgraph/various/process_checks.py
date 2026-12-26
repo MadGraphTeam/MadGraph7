@@ -2372,6 +2372,15 @@ def get_flavor_choices(multileg, model):
             choices.append((pid, sign * abs(pdg)))
     return choices
 
+def get_flavor_leg(pid, state, pdg=None, **opts):
+    """A leg of the particle pid, with the flavour pdg (signed, None: no
+    restriction) if it is a merged one. The convention of the 'flavor' of a Leg
+    is the one of MultiProcess.generate_multi_amplitudes: the sign is the one of
+    the outgoing particle, so an incoming u has -2 and an outgoing u~ as well."""
+
+    flavor = [] if pdg is None else [pdg if state else -pdg]
+    return base_objects.Leg(dict(opts, id=pid, state=state, flavor=flavor))
+
 def run_multiprocs_no_crossings(function, multiprocess, stored_quantities,
                                 opt=None, options=None):
     """A wrapper function for running an iteration of a function over
@@ -2415,12 +2424,10 @@ def run_multiprocs_no_crossings(function, multiprocess, stored_quantities,
             # (get_process carries over the polarization of the multi-legs)
             process = multiprocess.get_process([pid for pid, _ in is_prod],
                                                [pid for pid, _ in fs_prod])
-            # Tag the flavour of the merged legs, with the convention of
-            # MultiProcess.generate_multi_amplitudes (initial-state flavour
-            # stored with the sign of the crossed particle).
+            # Tag the flavour of the merged legs
             for leg, (pid, pdg) in zip(process.get('legs'), is_prod + fs_prod):
-                if pdg is not None:
-                    leg.set('flavor', [pdg if leg.get('state') else -pdg])
+                leg.set('flavor', get_flavor_leg(pid, leg.get('state'), pdg).
+                                                                get('flavor'))
 
             if opt is not None:
                 if isinstance(opt, dict):
@@ -4200,7 +4207,7 @@ def check_flavor(process_definition, param_card=None, options=None,
     # Using unmerge_flavors() on a deep-copy can leave color-algebra objects in
     # an array form that the color module cannot handle.  Importing the model
     # fresh with apply_flavor_grouping=False gives clean color objects.
-    model_path = merged_model.get('modelpath')
+    model_path = merged_model.get('modelpath+restriction')
     unmerged_model = import_ufo.import_model(model_path,
                                              options={'apply_flavor_grouping': False})
 
@@ -4245,6 +4252,7 @@ def check_flavor(process_definition, param_card=None, options=None,
                 'forbidden_particles': multiprocess.get('forbidden_particles'),
                 'forbidden_onsh_s_channels': multiprocess.get('forbidden_onsh_s_channels'),
                 'forbidden_s_channels': multiprocess.get('forbidden_s_channels'),
+                'required_s_channels': multiprocess.get('required_s_channels'),
                 'perturbation_couplings': multiprocess.get('perturbation_couplings'),
             })
             for i, leg in enumerate(unmerged_proc.get('legs')):
@@ -4269,34 +4277,13 @@ def check_flavor(process_definition, param_card=None, options=None,
             # Map each individual-flavor id back to the merged-particle id (if
             # it belongs to a merged group) and set the flavor attribute on the
             # leg so the ALOHA routine selects the correct coupling entry.
-            # The FLV_Coupling convention always uses the POSITIVE (particle)
-            # PDG code as the flavor key, even for antiparticle legs.
             merged_legs_list = []
-            for is_id_individual in is_flavor_ids:
-                merged_id = is_id_individual
-                flav_tag = []
-                for mpdg, sub_ids in merged_particles.items():
-                    if abs(is_id_individual) in sub_ids:
-                        # Use the merged-particle id (preserving sign for
-                        # particle/anti-particle), and the POSITIVE individual
-                        # pdg as the flavor tag.
-                        merged_id = mpdg if is_id_individual > 0 else -mpdg
-                        flav_tag = [abs(is_id_individual)]
-                        break
-                merged_legs_list.append(
-                    base_objects.Leg({'id': merged_id, 'state': False,
-                                      'flavor': flav_tag}))
-            for fs_id_individual in fs_flavor_ids:
-                merged_id = fs_id_individual
-                flav_tag = []
-                for mpdg, sub_ids in merged_particles.items():
-                    if abs(fs_id_individual) in sub_ids:
-                        merged_id = mpdg if fs_id_individual > 0 else -mpdg
-                        flav_tag = [abs(fs_id_individual)]
-                        break
-                merged_legs_list.append(
-                    base_objects.Leg({'id': merged_id, 'state': True,
-                                      'flavor': flav_tag}))
+            for state, pdgs in [(False, is_flavor_ids), (True, fs_flavor_ids)]:
+                for pdg in pdgs:
+                    codes = [code if pdg > 0 else -code for code, members in
+                             merged_particles.items() if abs(pdg) in members]
+                    merged_legs_list.append(get_flavor_leg(codes[0], state, pdg)
+                                    if codes else get_flavor_leg(pdg, state))
 
             merged_proc = base_objects.Process({
                 'legs': base_objects.LegList(merged_legs_list),
@@ -4305,6 +4292,7 @@ def check_flavor(process_definition, param_card=None, options=None,
                 'forbidden_particles': multiprocess.get('forbidden_particles'),
                 'forbidden_onsh_s_channels': multiprocess.get('forbidden_onsh_s_channels'),
                 'forbidden_s_channels': multiprocess.get('forbidden_s_channels'),
+                'required_s_channels': multiprocess.get('required_s_channels'),
                 'perturbation_couplings': multiprocess.get('perturbation_couplings'),
             })
             for i, leg in enumerate(merged_proc.get('legs')):
@@ -5539,9 +5527,11 @@ def check_language(process_definition, param_card=None, options=None,
     # ── resolve process list ──────────────────────────────────────────────────
     if isinstance(process_definition, base_objects.ProcessDefinition):
         model = process_definition.get('model')
-        is_id_options = [leg.get('ids') for leg in process_definition.get('legs')
+        multilegs = [leg for state in (False, True) for leg in
+                     process_definition.get('legs') if leg.get('state') == state]
+        is_id_options = [leg.get('ids') for leg in multilegs
                          if not leg.get('state')]
-        fs_id_options = [leg.get('ids') for leg in process_definition.get('legs')
+        fs_id_options = [leg.get('ids') for leg in multilegs
                          if leg.get('state')]
         proc_list = []
         checked   = set()
@@ -5552,8 +5542,10 @@ def check_language(process_definition, param_card=None, options=None,
                     continue
                 checked.add(key)
                 legs = base_objects.LegList(
-                    [base_objects.Leg({'id': i, 'state': False}) for i in is_ids] +
-                    [base_objects.Leg({'id': i, 'state': True})  for i in fs_ids])
+                    [base_objects.Leg({'id': i, 'state': leg.get('state'),
+                        'flavor': diagram_generation.MultiProcess.
+                                              get_leg_flavors(i, leg, model)})
+                     for i, leg in zip(is_ids + fs_ids, multilegs)])
                 proc = base_objects.Process({
                     'legs': legs,
                     'model': model,
@@ -5564,6 +5556,8 @@ def check_language(process_definition, param_card=None, options=None,
                         process_definition.get('forbidden_onsh_s_channels'),
                     'forbidden_s_channels':
                         process_definition.get('forbidden_s_channels'),
+                    'required_s_channels':
+                        process_definition.get('required_s_channels'),
                     'perturbation_couplings':
                         process_definition.get('perturbation_couplings'),
                 })
@@ -5601,25 +5595,38 @@ def check_language(process_definition, param_card=None, options=None,
         merged_particles = {}
 
     results = []
-    # Cache SA output text (stdout of ./check <energy>) keyed by the leg-id
-    # tuple.  All individual-flavor procs share the same matrix element code.
+    # Cache SA output text (stdout of ./check <energy>) keyed by the leg ids and
+    # their flavours.
     sa_f_output_cache   = {}
     sa_cpp_output_cache = {}
     # Cache of MG7 (standalone / madmatrix) check_sa.exe matrix-mode output text.
     sa_mg7_output_cache = {}
 
+    # With flavour grouping, a restriction on the propagators can make several
+    # amplitudes of one process (Amplitude.split_by_flavor_restrictions)
+    amplitudes, error = [], None
     for proc in proc_list:
+        amplitude = diagram_generation.Amplitude({'process': proc})
         try:
-            amplitude = diagram_generation.Amplitude(proc)
-        except InvalidCmd:
+            amplitude.generate_diagrams(split_flavors=False)
+        except InvalidCmd as err:
+            error = err
             continue
-        if not amplitude.get('diagrams'):
+        if amplitude.get('diagrams'):
+            amplitudes.extend(amplitude.split_by_flavor_restrictions())
+    if not amplitudes and error:
+        logger.warning('Language check: %s' % error)
+
+    for amplitude in amplitudes:
+        proc = amplitude.get('process')
+        me = helas_objects.HelasMatrixElement(amplitude, gen_color=True)
+        me.populate_flavor_validity()
+        if not me['allowed_flavors']:
+            # no diagram for the flavours of these legs
             continue
 
         logger.info("Language check: %s" %
                     proc.nice_string().replace('Process:', 'process'))
-
-        me = helas_objects.HelasMatrixElement(amplitude, gen_color=True)
         wl = misc.make_unique(me.get_used_lorentz())
         _seen_wc = set()
         wc = []
@@ -5630,7 +5637,8 @@ def check_language(process_definition, param_card=None, options=None,
                     _seen_wc.add(key_c)
                     wc.append(c)
 
-        sa_key = tuple(leg.get('id') for leg in proc.get('legs'))
+        sa_key = tuple((leg.get('id'), tuple(leg.get('flavor')))
+                       for leg in proc.get('legs'))
 
         # One energy for every backend, decided here: each driver (and
         # get_momenta) has its own rule for an energy too close to threshold,
@@ -5804,7 +5812,7 @@ def check_language(process_definition, param_card=None, options=None,
         from collections import OrderedDict as _OD
         flavors_f   = _parse_all_flavors_dict(out_f_text)   if out_f_text   else _OD()
         flavors_cpp = _parse_all_flavors_dict(out_cpp_text) if out_cpp_text else _OD()
-        flavors_mg7 = { b: _parse_all_flavors_dict(mg7_text) if mg7_text else _OD() for b, mg7_text in out_mg7_text.items() }
+        flavors_mg7 = { b: _parse_all_flavors_dict(mg7_text) if mg7_text else _OD() for b, mg7_text in (out_mg7_text or {}).items() }
 
         # Build the Python phase-space point using the same RAMBO RNG seed as
         # check_sa (Fortran/C++), so all backends compare on the same point.
@@ -5843,15 +5851,11 @@ def check_language(process_definition, param_card=None, options=None,
             for key in keys_for_python:
                 new_legs = base_objects.LegList()
                 for idx, src_leg in enumerate(orig_legs):
-                    leg_data = {
-                        'id':     src_leg.get('id'),
-                        'state':  src_leg.get('state'),
-                        'number': idx + 1,
-                    }
-                    if (key is not None and
-                            abs(src_leg.get('id')) in merged_particles):
-                        leg_data['flavor'] = [abs(key[idx])]
-                    new_legs.append(base_objects.Leg(leg_data))
+                    tagged = key is not None and \
+                        abs(src_leg.get('id')) in merged_particles
+                    new_legs.append(get_flavor_leg(
+                        src_leg.get('id'), src_leg.get('state'),
+                        key[idx] if tagged else None, number=idx + 1))
                 proc_py = base_objects.Process({
                     'legs':  new_legs,
                     'model': model,
@@ -5860,6 +5864,7 @@ def check_language(process_definition, param_card=None, options=None,
                     'forbidden_onsh_s_channels':
                         proc.get('forbidden_onsh_s_channels'),
                     'forbidden_s_channels': proc.get('forbidden_s_channels'),
+                    'required_s_channels': proc.get('required_s_channels'),
                     'perturbation_couplings':
                         proc.get('perturbation_couplings'),
                 })

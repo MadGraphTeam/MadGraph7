@@ -12,6 +12,9 @@
 #ifdef MADMATRIX_DOUBLEDOUBLE
 #include "Arithmetics/MadMatrixDoubleSIMD.h"
 #endif
+#ifdef MADMATRIX_DUAL
+#include "Arithmetics/MadMatrixDualSIMD.h"
+#endif
 
 #include <cassert>
 #include <iostream>
@@ -53,6 +56,8 @@ namespace madmatrix
   // For clang: https://clang.llvm.org/docs/LanguageExtensions.html#vectors-and-extended-vectors
 #ifdef MADMATRIX_DOUBLEDOUBLE
   typedef dd_v fptype_v;
+#elif defined MADMATRIX_DUAL
+  typedef DualLanes<fptype::value_type, neppV> fptype_v;
 #elif defined __clang__
   typedef fptype fptype_v __attribute__( ( ext_vector_type( neppV ) ) ); // RRRR
 #else
@@ -64,7 +69,9 @@ namespace madmatrix
   const int neppV2 = MADMATRIX_SIMD * 2;
   static_assert( madmatrix::cppAlign % ( neppV2 * sizeof( fptype2 ) ) == 0 );
   static_assert( ispoweroftwo( neppV2 ), "neppV2 is not a power of 2" );
-#ifdef __clang__
+#if defined MADMATRIX_DUAL
+  typedef DualLanes<fptype2::value_type, neppV2> fptype2_v;
+#elif defined __clang__
   typedef fptype2 fptype2_v __attribute__( ( ext_vector_type( neppV2 ) ) ); // RRRRRRRR
 #else
   typedef fptype2 fptype2_v __attribute__( ( vector_size( neppV2 * sizeof( fptype2 ) ), aligned( neppV2 * sizeof( fptype2 ) ) ) ); // RRRRRRRR
@@ -78,11 +85,11 @@ namespace madmatrix
   constexpr int neppVD = neppV / 2;
   static_assert( neppV % 2 == 0, "neppV must be even for SIMD denom64" );
 #ifdef __clang__
-  typedef fptype_momenta fptype_denom_sv __attribute__( ( ext_vector_type( neppV ), aligned( neppVD * sizeof( fptype_momenta ) ) ) );
+  typedef fptype_momenta fptype_momenta_nv __attribute__( ( ext_vector_type( neppV ), aligned( neppVD * sizeof( fptype_momenta ) ) ) );
 #else
-  typedef fptype_momenta fptype_denom_sv __attribute__( ( vector_size( neppV * sizeof( fptype_momenta ) ), aligned( neppVD * sizeof( fptype_momenta ) ) ) );
+  typedef fptype_momenta fptype_momenta_nv __attribute__( ( vector_size( neppV * sizeof( fptype_momenta ) ), aligned( neppVD * sizeof( fptype_momenta ) ) ) );
 #endif
-  static_assert( sizeof( fptype_denom_sv ) == neppV * sizeof( fptype_momenta ), "fptype_denom_sv must hold one FP64 value per FP32 lane" );
+  static_assert( sizeof( fptype_momenta_nv ) == neppV * sizeof( fptype_momenta ), "fptype_momenta_nv must hold one FP64 value per FP32 lane" );
   // Broadcast in one native register, then copy it into both halves: a broadcast straight into
   // the double-width type goes through one scalar store per lane (store-forwarding stalls).
 #ifdef __clang__
@@ -90,21 +97,29 @@ namespace madmatrix
 #else
   typedef fptype_momenta fptype_denom_hv __attribute__( ( vector_size( neppVD * sizeof( fptype_momenta ) ) ) );
 #endif
-  inline fptype_denom_sv fpdenom_bcast( fptype_momenta s )
+  inline fptype_momenta_nv fpdenom_bcast( fptype_momenta s )
   {
     const fptype_denom_hv half = fptype_denom_hv{} + s;
-    fptype_denom_sv out;
+    fptype_momenta_nv out;
     __builtin_memcpy( &out, &half, sizeof( half ) );
     __builtin_memcpy( reinterpret_cast<char*>( &out ) + sizeof( half ), &half, sizeof( half ) );
     return out;
   }
+#ifndef MADMATRIX_DUAL
+  typedef fptype_momenta_nv fptype_denom_sv;
   inline fptype_v fpdenom_narrow( const fptype_denom_sv& p ) { return __builtin_convertvector( p, fptype_v ); }
   inline fptype_denom_sv fpdenom_widen( const fptype_v& f ) { return __builtin_convertvector( f, fptype_denom_sv ); }
+#else // the momenta have no derivative, the denominators do
+  typedef Dual<dualnum::native_t<fptype_momenta, neppV>> fptype_denom_sv;
+  inline fptype_denom_sv fpdenom_bcast( const fptype_denom& s ) { return fptype_denom_sv( fpdenom_bcast( s.val() ), fpdenom_bcast( s.tan() ) ); }
+#endif
 #endif
 
   // --- Type definition (using vector compiler extensions: need -march=...)
 #ifdef MADMATRIX_DOUBLEDOUBLE
   typedef cxdd_v cxtype_v;
+#elif defined MADMATRIX_DUAL
+  typedef cxDual<dualnum::native_t<fptype::value_type, neppV>> cxtype_v;
 #else
   class cxtype_v // no need for "class alignas(2*sizeof(fptype_v)) cxtype_v"
   {
@@ -160,7 +175,9 @@ namespace madmatrix
   };
 #endif
 
-#ifdef MADMATRIX_SIMD_DENOM64
+#if defined MADMATRIX_SIMD_DENOM64 and defined MADMATRIX_DUAL
+  typedef cxDual<dualnum::native_t<fptype_momenta, neppV>> cxtype_denom_sv;
+#elif defined MADMATRIX_SIMD_DENOM64
   // complex type to hold 2x the SIMD lane, operators work on both halves (autovector) narrow to cxtype
   class cxtype_denom_sv
   {
@@ -281,7 +298,7 @@ namespace madmatrix
   }
 #endif
 
-#ifndef MADMATRIX_DOUBLEDOUBLE
+#if not defined MADMATRIX_DOUBLEDOUBLE and not defined MADMATRIX_DUAL
   inline std::ostream&
   operator<<( std::ostream& out, const cxtype_v& v )
   {
@@ -308,7 +325,7 @@ namespace madmatrix
 
   //--------------------------------------------------------------------------
 
-#ifndef MADMATRIX_DOUBLEDOUBLE
+#if not defined MADMATRIX_DOUBLEDOUBLE and not defined MADMATRIX_DUAL
   // Functions and operators for fptype_v
 
   inline fptype_v
@@ -742,7 +759,25 @@ namespace madmatrix
 
   // Functions and operators for fptype2_v
 
-#if defined MADMATRIX_FPTYPE_DOUBLE and defined MADMATRIX_FPTYPE2_FLOAT
+#if defined MADMATRIX_DUAL and defined MADMATRIX_FPTYPE_DOUBLE and defined MADMATRIX_FPTYPE2_FLOAT
+
+  template<typename V>
+  inline fptype2_v
+  fpvmerge( const Dual<V>& v1, const Dual<V>& v2 )
+  {
+    return Dual<fptype2_v::V>( dualnum::merge<fptype2_v::V>( v1.val(), v2.val() ), dualnum::merge<fptype2_v::V>( v1.tan(), v2.tan() ) );
+  }
+
+  template<int First>
+  inline fptype_v
+  fpvsplit( const Dual<fptype2_v::V>& v )
+  {
+    return Dual<fptype_v::V>( dualnum::split<fptype_v::V, First>( v.val() ), dualnum::split<fptype_v::V, First>( v.tan() ) );
+  }
+  inline fptype_v fpvsplit0( const fptype2_v& v ) { return fpvsplit<0>( v ); }
+  inline fptype_v fpvsplit1( const fptype2_v& v ) { return fpvsplit<neppV>( v ); }
+
+#elif defined MADMATRIX_FPTYPE_DOUBLE and defined MADMATRIX_FPTYPE2_FLOAT
 
   inline fptype2_v
   fpvmerge( const fptype_v& v1, const fptype_v& v2 )
@@ -842,7 +877,19 @@ namespace madmatrix
   typedef cxtype_v cxtype_amp_v;              typedef cxtype_v cxtype_amp_sv;
   typedef fptype2_v fptype_colour_v;          typedef fptype2_v fptype_colour_sv;
   typedef cxtype_v cxtype_colour_v;           typedef cxtype_v cxtype_colour_sv;
+#if defined MADMATRIX_DUAL
+  // Momenta: native vectors, without a derivative. Denominators: with the derivative of the masses and widths.
 #ifdef MADMATRIX_SIMD_DENOM64
+  typedef fptype_momenta_nv fptype_momenta_v;   typedef fptype_momenta_nv fptype_momenta_sv;
+  typedef fptype_denom_sv fptype_denom_v;
+#else
+  typedef fptype_v::V fptype_momenta_v;         typedef fptype_v::V fptype_momenta_sv;
+  typedef Dual<fptype_v::V> fptype_denom_v;     typedef Dual<fptype_v::V> fptype_denom_sv;
+  typedef cxtype_v cxtype_denom_sv;
+#endif
+  typedef cxtype_denom_sv cxtype_momenta_v;     typedef cxtype_denom_sv cxtype_momenta_sv;
+  typedef cxtype_denom_sv cxtype_denom_v;
+#elif defined MADMATRIX_SIMD_DENOM64
   // FPTYPE=v: momenta computed 2x to fill for rest
   typedef fptype_denom_sv fptype_momenta_v;     typedef fptype_denom_sv fptype_momenta_sv;
   typedef fptype_denom_sv fptype_denom_v;
@@ -857,7 +904,10 @@ namespace madmatrix
 #endif
 
   // narrowing/casting operators for unification
-#ifdef MADMATRIX_SIMD_DENOM64
+#if defined MADMATRIX_DUAL
+  inline fptype_amp_sv fpamp_of_mom( const fptype_momenta_sv& p ) { return dualnum::to<fptype_v::V>( p ); }
+  inline fptype_amp_sv fpamp_of_mom( const fptype_denom_sv& p ) { return Dual<fptype_v::V>( p ); }
+#elif defined MADMATRIX_SIMD_DENOM64
   inline fptype_amp_sv fpamp_of_mom( const fptype_momenta_sv& p ) { return fpdenom_narrow( p ); } 
 #else
   inline __host__ __device__ fptype_amp_sv fpamp_of_mom( const fptype_momenta_sv& p ) { return static_cast<fptype_amp_sv>( p ); } 

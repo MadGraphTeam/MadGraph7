@@ -76,7 +76,7 @@ endif
 # model's Parameters implementation. FPTYPE is appended too, purely for naming
 # consistency with MADMATRIX_LIB (SubProcesses/madmatrix.mk); FPTYPE is exported from
 # there, same as BACKEND. LIBTAG as well, see madmatrix.mk.
-MADMATRIX_COMMONLIB = madmatrix_common$(LIBTAG)_%(model)s_$(BACKEND)_$(FPTYPE)
+MADMATRIX_COMMONLIB = madmatrix_common$(LIBTAG)_%(model)s_$(BACKEND)_$(FPTYPE)$(DUALTAG)
 
 # Name recorded in the library itself, and hence in whatever links against it.
 # Without it the linker bakes in the absolute build path (LIBDIR), so the process

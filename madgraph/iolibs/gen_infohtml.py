@@ -16,6 +16,7 @@
 
 from __future__ import absolute_import
 import string
+import json
 import os
 import re
 import sys
@@ -367,10 +368,18 @@ class make_info_html_nlo(make_info_html):
                           'virt': [os.path.join('V' + proc[1:], 'loop_matrix.f')],
                           'real': [file for file in os.listdir(os.path.join(self.dir,'SubProcesses', proc)) if 
                                    file.startswith('matrix_') and file.endswith('.f')]}
+            # the MadMatrix reals of an --me_exporter=mg7 output, which has no matrix_<N>.f
+            madmatrix_reals = {} if files_dict['real'] else self.get_madmatrix_reals(proc)
+            files_dict['real'] = files_dict['real'] or sorted(
+                madmatrix_reals, key=lambda name: int(name[len('matrix_'):-len('.f')]))
             
             for type in ['born', 'virt', 'real']:
                 for file in files_dict[type]:
-                    idnames = self.get_subprocesses_info_from_file(proc, file)
+                    if file in madmatrix_reals:
+                        idnames, diagrams = madmatrix_reals[file]
+                    else:
+                        idnames = self.get_subprocesses_info_from_file(proc, file)
+                        diagrams = None
                
                     for id in range(1,len(idnames)+1):
 
@@ -389,7 +398,8 @@ class make_info_html_nlo(make_info_html):
                             id = ''
                         line_dict['type'] = type
                         line_dict['id'] = str(id)     
-                        line_dict['diag'] = self.get_diagram_nb_from_file(proc, file.replace('.f', '.ps'))
+                        line_dict['diag'] = diagrams if diagrams is not None else \
+                            self.get_diagram_nb_from_file(proc, file.replace('.f', '.ps'))
                         line_dict['subproc'] = sum([len(data) for data in names])
                         self.rep_rule['nb_diag'] += line_dict['diag'] * line_dict['subproc']
                         self.rep_rule['nb_gen_diag'] += line_dict['diag']
@@ -399,6 +409,25 @@ class make_info_html_nlo(make_info_html):
                         text += line_template.substitute(line_dict)
         return text
 
+
+    def get_madmatrix_reals(self, proc):
+        """The reals of an --me_exporter=mg7 output, which its MadMatrix
+        libraries evaluate (nlo_real_manifest.json): for each, under the name of
+        the matrix_<N>.f the Fortran output has instead, its processes (the
+        '// Process:' lines of the library) and its number of diagrams."""
+        path = os.path.join(self.dir, 'SubProcesses', proc, 'nlo_real_manifest.json')
+        if not os.path.exists(path):
+            return {}
+        with open(path) as stream:
+            reals = json.load(stream)['real_matrix_elements']
+        result = {}
+        for real in reals:
+            header = os.path.join(self.dir, 'SubProcesses', real['library_process_id'],
+                                  'CPPProcess.h')
+            names = [line.split('// Process:', 1)[1].strip() for line in open(header)
+                     if line.strip().startswith('// Process:')]
+            result['matrix_%d.f' % real['id']] = ({'': [names]}, real['diagram_count'])
+        return result
 
     def get_subprocesses_info_from_file(self, proc, filename):
         """ return the list of processes with their name in case without grouping

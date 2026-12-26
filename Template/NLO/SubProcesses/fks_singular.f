@@ -227,13 +227,16 @@ c   approximation
         orders_qcd(:) = orders_ew(:)
         ! we have two arrays of orders, one for the contributions
         ! of EW origin (from LO1) and one for those of QCD origin
-        ! (from LO2)
+        ! (from LO2). Each is added at the position of its own LO
+        ! only: elsewhere it vanishes, and its orders (e.g. those of
+        ! LO1 with two more powers of g) may not exist in amp_split,
+        ! as for [LOonly], in which case get_orders_tag stops
 
         !!!! first the contribution of EW origin
         ! increase the EW-coupling of 2, since until here
         ! the EW sudakov amp_split has the same positions of 
         ! those for the Born
-        if (has_lo1) then
+        if (has_lo1.and.iamp.eq.lo1_pos) then
           orders_ew(qed_pos)=orders_ew(qed_pos)+2
           QCD_power=orders_ew(qcd_pos)
           wgtcpower=0d0
@@ -250,7 +253,7 @@ c   approximation
         ! increase the QCD-coupling of 2, since until here
         ! the EW sudakov amp_split has the same positions of 
         ! those for the Born, and for QCD this is LO2
-        if (has_lo2) then
+        if (has_lo2.and.iamp.eq.lo2_pos) then
           orders_qcd(qcd_pos)=orders_qcd(qcd_pos)+2
           QCD_power=orders_qcd(qcd_pos)
           !!wgtcpower=0d0
@@ -2438,8 +2441,9 @@ C Secondly, the more advanced filter
       endif
 
       
-c Report invalid weights to the NLOPS driver, which rejects all folds
-c after restoring the native state. A partial subtraction is not valid.
+c Report invalid weights to the driver, which rejects the complete point
+c (NLOPS: all folds, after restoring the native state). A partial
+c subtraction is not valid.
       if (.not.is_finite(wgt1).or.
      $     .not.is_finite(wgt2).or.
      $     .not.is_finite(wgt3)) then
@@ -3089,8 +3093,9 @@ c save also the separate contributions to the PDFs and the corresponding
 c PDG codes
       hist=native_ids(3,ict)
       niproc(ict)=iproc
-      if (HAS_PHYSICAL_FKS_CLASSES.and.iproc.ne.1)
-     $     stop 'Physical FKS class requires one PDF row'
+c A grouped FKS configuration has one PDF row per physical row of its class
+      if (HAS_PHYSICAL_FKS_CLASSES.and.iproc.ne.FKS_NPROC_D(iFKS))
+     $     stop 'Physical FKS class: wrong number of PDF rows'
       do j=1,iproc
          if (nincoming.eq.2) then
             parton_iproc(j,ict)=pd(j)*conv
@@ -3107,7 +3112,7 @@ c           Keep GeV's for decay processes (no conv. factor needed)
             endif
             if (HAS_PHYSICAL_FKS_CLASSES) then
                if (k.lt.nexternal) then
-                  parton_pdg_uborn(k,j,ict)=BORN_PDG_TYPE_D(iFKS,k)
+                  parton_pdg_uborn(k,j,ict)=FKS_ROW_BORN_PDG_D(iFKS,k,j)
                elseif (split_type_d(iFKS,qcd_pos)) then
                   parton_pdg_uborn(k,j,ict)=21
                elseif (split_type_d(iFKS,qed_pos)) then
@@ -6875,8 +6880,8 @@ c For tests of virtuals
       double precision xnormsv
       common/cxnormsv/xnormsv
 
-      double precision virt_wgt,ran2
-      external ran2
+      double precision virt_wgt,ran2,virtual_decision_uniform
+      external ran2,virtual_decision_uniform
 
       character*4 abrv
       common /to_abrv/ abrv
@@ -7254,7 +7259,9 @@ c polynomial when the channel's fit has not been selected.
          ! Training and validation keep the Born-based approximate
          ! virtual below, but exclude the one-loop residual from the fit.
          if (born_spread_phase.ne.1.and.born_spread_phase.ne.2) then
-          if ((ran2().le.virtual_fraction(ichan) .and.
+c The uniform of the virtual trick: in a native cohort drawn by its prepare
+c stage (mint_module draw_virtual_uniforms), otherwise ran2()
+          if ((virtual_decision_uniform().le.virtual_fraction(ichan) .and.
      $         abrv(1:3).ne.'nov').or.abrv(1:4).eq.'virt') then
             if(timing_sampled)call timing_enter(timing_virtual)
             call binothlha_frame(p_born,born_wgt,virt_wgt)

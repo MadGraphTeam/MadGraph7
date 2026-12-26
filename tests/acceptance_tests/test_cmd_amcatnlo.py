@@ -79,8 +79,8 @@ class MECmdShell(IOTests.IOTestManager):
             shutil.rmtree(self.tmpdir)
     
     
-    def generate(self, process, model, multiparticles=[]):
-        """Create a process"""
+    def generate(self, process, model, multiparticles=[], options=''):
+        """Create a process, options being those of the output command"""
 
         def run_cmd(cmd):
             interface.exec_cmd(cmd, errorhandling=False, printcmd=False, 
@@ -111,7 +111,7 @@ class MECmdShell(IOTests.IOTestManager):
         #    stdout=devnull
         #    stderr=devnull
 
-        interface.onecmd('output %s -f' % self.path)
+        interface.onecmd('output %s -f %s' % (self.path, options))
         proc_card = open('%s/Cards/proc_card_mg5.dat' % self.path).read()
         self.assertTrue('generate' in proc_card or 'add process' in proc_card)
         run_cmd('set automatic_html_opening False --no_save')
@@ -301,7 +301,37 @@ class MECmdShell(IOTests.IOTestManager):
         open('%s/Cards/reweight_card.dat' % self.path, 'w').write(card)
         self.do('reweight run_01 -from_cards')
 
-
+    def test_ewsudakov_mg7_matches_fortran(self):
+        """The fixed-order run of an output with --ewsudakov is the same with the
+        amplitudes of the Sudakov approximation from MadMatrix and from the
+        Fortran: W pairs have all the kinds of them (Goldstone bosons, their
+        mixing, the neutral and charged SU(2) partners, the derivatives)."""
+        changes = {'ebeam1': 1000, 'ebeam2': 1000, 'pdlabel': 'nn23nlo', 'iseed': 7, 'req_acc_FO': -1,
+                   'npoints_FO_grid': 200, 'niters_FO_grid': 2, 'npoints_FO': 200, 'niters_FO': 2,
+                   'fixed_ren_scale': True, 'fixed_fac_scale': True, 'reweight_scale': False}
+        results = {}
+        for exporter in ('mg7', 'fortran'):
+            self.generate(['u u~ > w+ w- [LOonly=QCD] --ewsudakov'], 'loop_qcd_qed_sm_Gmu_forSudakov',
+                          options='--me_exporter=%s' % exporter)
+            card = banner.RunCard(pjoin(self.path, 'Cards', 'run_card_default.dat'))
+            for name, value in changes.items():
+                card.set(name, value, user=True)
+            card.write(pjoin(self.path, 'Cards', 'run_card.dat'),
+                       pjoin(self.path, 'Cards', 'run_card_default.dat'))
+            # The Fortran picks one helicity row at each point by default, MadMatrix
+            # evaluates them all
+            functions = pjoin(self.path, 'SubProcesses', 'ewsudakov_functions.f')
+            text, count = re.subn(r'(DATA sud_mc_hel */ *)\.true\.', r'\1.false.', open(functions).read())
+            self.assertEqual(count, 1)
+            open(functions, 'w').write(text)
+            self.do('calculate_xsect NLO -f')
+            wrapper = misc.glob('ewsudakov_me_*.f', pjoin(self.path, 'SubProcesses', 'P0_uux_wpwm'))
+            self.assertEqual(bool(wrapper), exporter == 'fortran')
+            path = pjoin(self.path, 'SubProcesses', 'P0_uux_wpwm', 'all_G1', 'res_1.dat')
+            results[exporter] = [float(x) for x in open(path).readline().split()[:4]]
+        self.assertGreater(results['fortran'][0], 0.)
+        for value, reference in zip(results['mg7'], results['fortran']):
+            self.assertAlmostEqual(value / reference, 1., delta=1e-7)
 
     def test_gen_evt_onlygen(self):
         """test that the event generation splitting works"""
@@ -787,8 +817,8 @@ class MECmdShell(IOTests.IOTestManager):
 
         Reference: MG5 v3.8.0 with its default run card for this process,
         changed only as below (pdlabel nn23nlo, iseed 42, no reweighting)
-        with req_acc_FO 0.001: 2093.77 +/- 1.91 pb.  Grouped flavours are the
-        MG7 default.
+        with req_acc_FO 0.001: 2093.77 +/- 1.91 pb.  The process is generated
+        with physical flavours: nlo_flavor_grouping is off by default.
         """
         self.generate('p p > e+ e- [QCD]', 'loop_sm')
 

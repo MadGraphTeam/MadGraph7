@@ -1,9 +1,12 @@
 module mc_native_cohort
-  use mint_module, only: mint_draw, activate_mint_draw, park_mint_draw, finish_mint_fold, imode
+  use mint_module, only: mint_draw, activate_mint_draw, park_mint_draw, finish_mint_fold, imode, &
+       virtual_lane
   use mc_native_points, only: native_mc_point, activate_native_point, park_native_point, mc_fold_complete, mc_wait_real, &
-       recycle_native_point, settle_native_points, release_native_points
+       recycle_native_point, settle_native_points, release_native_points, begin_native_stage
   use mc_native_context, only: native_provider_request, mc_dispatch_provider_wave
   use iso_fortran_env, only: int64
+  use mc_born_support, only: born_prefetch_begin,born_prefetch_recording,born_prefetch_dispatch, &
+       born_prefetch_available
   use mc_context_memory, only: enter_context,release_contexts
   implicit none
   private
@@ -29,6 +32,11 @@ module mc_native_cohort
        integer,intent(in) :: sampled,lanes
      end subroutine
      subroutine timing_end_real_wave()
+     end subroutine
+     subroutine timing_begin_stage()
+     end subroutine
+     subroutine timing_end_stage(born)
+       logical,intent(in) :: born
      end subroutine
   end interface
 contains
@@ -83,6 +91,93 @@ contains
     call park_native_point(lane%physics)
   end subroutine
 
+  subroutine prepare_native_borns(draws)
+    ! The prepare stage of a cohort (driver_mintMC.f, choose_native_group):
+    ! no draw has started. The stage always chooses the FKS groups and draws
+    ! the uniforms of the virtuals (native_virtual_draws), so that the random
+    ! numbers do not depend on whether the Borns and the virtuals are
+    ! batched; MG7_MC_BORN_PREFETCH=0 leaves out the rest, to check that it
+    ! changes no result, and MG7_MC_VIRTUAL_PREFETCH=0 the virtuals.
+    type(mint_draw),intent(inout) :: draws(:)
+    integer :: sectors(size(draws)),i,j,mbar
+    integer,external :: native_mbar_sector
+    logical :: todo(size(draws)),selected(size(draws))
+    integer,save :: batched=-1
+    character(16) :: value
+    if (batched<0) then
+       value=' '
+       call get_environment_variable('MG7_MC_BORN_PREFETCH',value)
+       batched=merge(1,0,born_prefetch_available().and.value/='0'.and.value/='off')
+    endif
+    call timing_begin_stage()
+    call begin_native_stage()
+    do i=1,size(draws)
+       call activate_mint_draw(draws(i))
+       call choose_native_group(lanes(i)%physics%sample,sectors(i))
+       call native_virtual_draws(i)
+       lanes(i)%physics%prepared=.true.
+    enddo
+    if (batched==0) then
+       call timing_end_stage(born=.false.)
+       return
+    endif
+    call born_prefetch_begin()
+    call born_prefetch_recording(.true.)
+    ! Selecting a sector costs more than the Born it is selected for: select
+    ! each once, for all its draws
+    todo=.true.
+    do i=1,size(draws)
+       if (.not.todo(i)) cycle
+       selected=todo.and.sectors==sectors(i).and.draws%config==draws(i)%config
+       where (selected) todo=.false.
+       call activate_mint_draw(draws(i))
+       call enter_native_born_sector(sectors(i))
+       do j=i,size(draws)
+          if (selected(j)) call sample_native_born(draws(j)%coordinates,lanes(j)%physics%outer%born)
+       enddo
+       mbar=native_mbar_sector(lanes(i)%physics%sample%group)
+       if (mbar==0) cycle
+       call update_fks_dir(mbar)
+       do j=i,size(draws)
+          if (selected(j)) call record_native_mbar(lanes(j)%physics%outer%born)
+       enddo
+    enddo
+    call timing_end_stage(born=.false.)
+    call timing_begin_stage()
+    call born_prefetch_dispatch()
+    call timing_end_stage(born=.true.)
+    call record_native_virtuals(draws,sectors)
+  end subroutine
+
+  subroutine record_native_virtuals(draws,sectors)
+    ! The record pass of the virtuals of the cohort (driver_mintMC.f,
+    ! record_native_virtual), after the Born dispatch: the helicity pick of
+    ! a virtual reads its Born. Each sector is selected once, for all its
+    ! draws, as for the Borns.
+    type(mint_draw),intent(inout) :: draws(:)
+    integer,intent(in) :: sectors(:)
+    logical :: todo(size(draws)),selected(size(draws))
+    logical,external :: native_virtual_prefetch_on
+    integer :: i,j
+    if (.not.native_virtual_prefetch_on()) return
+    call timing_begin_stage()
+    todo=.true.
+    do i=1,size(draws)
+       if (.not.todo(i)) cycle
+       selected=todo.and.sectors==sectors(i)
+       where (selected) todo=.false.
+       call update_fks_dir(sectors(i))
+       do j=i,size(draws)
+          if (.not.selected(j)) cycle
+          call activate_mint_draw(draws(j))
+          virtual_lane=j
+          call record_native_virtual(draws(j)%coordinates,lanes(j)%physics%outer)
+       enddo
+    enddo
+    virtual_lane=0
+    call timing_end_stage(born=.false.)
+  end subroutine
+
   subroutine evaluate_native_cohort(draws)
     type(mint_draw),intent(inout) :: draws(:)
     integer :: i,j,count,status,sampled
@@ -99,12 +194,15 @@ contains
     do i=1,size(draws)
        lanes(i)%physics%draw_id=draws(i)%id
     enddo
+    call prepare_native_borns(draws)
     do
        count=0
        do i=1,size(draws)
           if (draws(i)%ifl==2) cycle
           call enter_context(i)
+          virtual_lane=i
           call advance_to_request(draws(i),lanes(i))
+          virtual_lane=0
           if (lanes(i)%physics%status/=mc_wait_real) cycle
           count=count+1
           owners(count)=i
@@ -126,7 +224,9 @@ contains
     do i=1,size(draws)
        call enter_context(i)
        if (draws(i)%ifl/=2) error stop 'Native scheduler lost an unfinished fold'
+       virtual_lane=i
        call advance_to_request(draws(i),lanes(i))
+       virtual_lane=0
        if (.not.draws(i)%complete) error stop 'Native scheduler lost a closing call'
     enddo
     call settle_native_points()

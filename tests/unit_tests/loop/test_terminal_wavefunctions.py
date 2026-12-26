@@ -11,6 +11,16 @@ from madgraph.iolibs.helas_call_writers import FortranUFOHelasCallWriterOptimize
 from madgraph.loop.loop_exporters import LoopProcessOptimizedExporterFortranSA as Exporter
 from madgraph.loop.loop_helas_objects import LoopHelasMatrixElement
 
+# The flavour guard of a grouped virtual: rows 1 and 3 of 3.
+GUARD = ('IF ((ACTIVE_VIRTUAL_FLAVOR_INDEX.GE.1.AND.ACTIVE_VIRTUAL_FLAVOR_INDEX'
+         '.LE.3.AND.BTEST(5_8,ACTIVE_VIRTUAL_FLAVOR_INDEX-1)))')
+
+
+def fixed(statement):
+    """A statement as continued fixed-form lines."""
+    return '      '+statement[:66]+'\n'+''.join(
+        '     $'+statement[i:i+66]+'\n' for i in range(66, len(statement), 66))
+
 
 class Wavefunction(dict):
     def __init__(self, number, mother=None, is_loop=True):
@@ -108,6 +118,112 @@ class TerminalWavefunctionGraphTest(unittest.TestCase):
         self.assertFalse(any('TERMINAL_WL_' in call for call in rejected))
 
 
+class GuardedWavefunction(Wavefunction):
+    """A loop wavefunction of a grouped virtual, with the flavour rows it
+    serves."""
+    def __init__(self, number, mother=None, mask=None):
+        super().__init__(number, mother)
+        self.update(spin=2, pdg_code=6, coupling=['GC_5'])
+        if mask is not None:
+            self['flavor_mask'] = mask
+
+    def get_aloha_info(self, *args):
+        return (['FFV1'], ['L1'], 2)
+
+
+class GuardedCoefficientConstructionTest(unittest.TestCase):
+    """The real writer guards the calls of a grouped virtual (rows 1 and 3
+    of 3) and checks that each reader runs only where its writer ran."""
+
+    def construct(self, first_mask=0b101, final_mask=0b101, loop_mask=0b101,
+                  cut_seed=None):
+        from unittest.mock import patch
+        from madgraph.core import base_objects
+        from madgraph.iolibs import helas_call_writers
+
+        seed = GuardedWavefunction(0)
+        first = GuardedWavefunction(1, seed, first_mask)
+        final = GuardedWavefunction(2, first, final_mask)
+        born = Mock()
+        born.get.side_effect = {'number': 1}.get
+        amp = Mock()
+        amp.get_final_loop_wavefunction.return_value = final
+        amp.get_starting_loop_wavefunction.return_value = seed
+        # The guard is the mask of the loop, not that of its diagram, whose
+        # counterterms can be there for more rows.
+        amp_values = {'loop_group_id': 0, 'amplitudes': [born],
+                      'loopsymmetryfactor': 1, 'multiplier': 1,
+                      'flavor_mask': loop_mask}
+        amp.get.side_effect = amp_values.get
+        amp.__contains__ = lambda self, key: key in amp_values
+        amp.__getitem__ = lambda self, key: amp_values[key]
+        amp.get_analytic_info.return_value = 2
+        amp.get_lcut_size.return_value = 4
+        values = {'loop_wavefunctions': [first, final], 'number': 1,
+                  'flavor_mask': 0b111}
+        diagram = Mock()
+        diagram.get.side_effect = values.get
+        diagram.__contains__ = lambda self, key: key in values
+        diagram.__getitem__ = lambda self, key: values[key]
+        diagram.get_loop_amplitudes.return_value = [amp]
+        me = Mock(spec=LoopHelasMatrixElement)
+        me.get_loop_diagrams.return_value = [diagram]
+        me.get_all_wavefunctions.return_value = []
+        me.get.side_effect = {'processes': [{'has_born': True}]}.get
+
+        writer = Writer(base_objects.Model())
+        writer.use_flavor_mask = True
+        writer.me_n_flavors = 3
+        writer.use_direct_flavor_mask = True
+        plain = {wf['number']:
+                 ('CALL VERTEX(PL(0,{loop_mother_number}),COEFS)\n'
+                  'CALL %(proc_prefix)sUPDATE_WL_1_1(WL(1,0,1,{loop_mother_number}),'
+                  '4,COEFS,4,4,WL(1,0,1,{out}))').format(**wf.get_helas_call_dict())
+                 for wf in (first, final)}
+        parent = helas_call_writers.FortranUFOHelasCallWriter.__mro__[1]
+        with patch.object(parent, 'get_wavefunction_call',
+                          side_effect=lambda wf, **opts: plain[wf['number']]), \
+             patch.object(writer, '_open_loop_flavor_seed', return_value=cut_seed), \
+             patch.object(writer, 'get_sqso_target_skip_code', return_value=[]):
+            terminal = Writer.get_terminal_wavefunctions(me)
+            self.assertEqual(set(terminal), {2})
+            return '\n'.join(writer.get_coef_construction_calls(
+                me, terminal_wavefunctions=terminal)[0]).split('\n')
+
+    def test_guarded_terminal_keeps_its_guard(self):
+        # Built by the diagram itself, or by the rebuild for a merged cut.
+        for cut_seed in (None, 'W(1)%%FLV_INDEX'):
+            with self.subTest(cut_seed=cut_seed):
+                lines = self.construct(cut_seed=cut_seed)
+                terminal = [line for line in lines if 'TERMINAL_WL_' in line]
+                self.assertEqual(terminal, [
+                    GUARD+' CALL %(proc_prefix)sTERMINAL_WL_1_1(WL(1,0,1,1),'
+                    '4,COEFS,4,4,WL(1,0,1,2),WL_ENTRY_INEXACT)'])
+                self.assertFalse(any('WL(1,0,1,2))' in line and 'UPDATE_WL_' in line
+                                     for line in lines))
+                # Every statement of the guarded wavefunctions keeps the guard.
+                self.assertEqual(sum(line.startswith(GUARD+' CALL ')
+                                     for line in lines), 5)
+
+    def test_rows_outside_the_writer_are_refused(self):
+        from madgraph import MadGraph5Error
+        # The diagram's own construction is checked, and so is the rebuild
+        # for a merged cut, which then builds the diagram's wavefunctions.
+        for cut_seed in (None, 'W(1)%%FLV_INDEX'):
+            with self.subTest(cut_seed=cut_seed):
+                self.construct(first_mask=0b111, final_mask=0b101,
+                               loop_mask=0b001, cut_seed=cut_seed)
+                with self.assertRaisesRegex(MadGraph5Error,
+                        'Loop wavefunction 2 is computed for flavour rows '
+                        'where its mother 1 is not'):
+                    self.construct(first_mask=0b001, cut_seed=cut_seed)
+                with self.assertRaisesRegex(MadGraph5Error,
+                        'Loop diagram 1 is closed for flavour rows where its '
+                        'loop wavefunction 2 is not computed'):
+                    self.construct(final_mask=0b001, first_mask=0b111,
+                                   loop_mask=0b101, cut_seed=cut_seed)
+
+
 class RenderedTerminalGraphTest(unittest.TestCase):
     def write_ieee_batches(self, work, prefix):
         (work/'batch.inc').write_text(
@@ -169,6 +285,32 @@ class RenderedTerminalGraphTest(unittest.TestCase):
             '      END\n')
         return {2: dict(loop_mother_rank=1, vertex_rank=1, loop_mother_number=1,
                         lcut_size=4, in_size=4, out_size=4, out=2)}
+
+    def test_flavor_guards_and_repeated_full_producers(self):
+        full = 'CALL MP_TEST_UPDATE_WL_1_1(WL(1,0,1,0),4,COEFS,4,4,WL(1,0,1,1))'
+        terminal = ('CALL MP_TEST_TERMINAL_WL_1_1(WL(1,0,1,1),4,COEFS,4,4,'
+                    'WL(1,0,1,2),WL_ENTRY_INEXACT)')
+        create = 'CALL MP_TEST_CREATE_LOOP_COEFS(WL(1,0,1,2),2,4,1)'
+        # A grouped virtual guards its calls by flavour rows, and computes a
+        # wavefunction again, the same way, for another cut flavour: never a
+        # private one.
+        accepted = ([GUARD+' '+full, GUARD+' '+terminal, GUARD+' '+create],
+                    [full, 'IF (.FALSE.) '+full, terminal, create])
+        refused = ([full, full.replace('WL(1,0,1,0)', 'WL(1,0,1,-1)'), terminal, create],
+                   [full, terminal, terminal, create],
+                   [full, terminal, 'CALL MP_TEST_UPDATE_WL_1_1(WL(1,0,1,1),4,COEFS,4,4,'
+                    'WL(1,0,1,2))', create],
+                   ['IF (X) '+full, terminal, create],
+                   [full, terminal, 'IF (WL_ENTRY_INEXACT) '+create])
+        for lines, valid in ([(lines, True) for lines in accepted] +
+                             [(lines, False) for lines in refused]):
+            with self.subTest(lines=lines), tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp)
+                expected = self.fixture(work)
+                (work/'mp_coef_construction_1.f').write_text(
+                    ''.join(fixed(line) for line in lines))
+                self.assertEqual(Exporter.validate_terminal_wavefunctions(
+                    tmp, 'TEST_', expected), valid)
 
     def test_known_diagonal_graph(self):
         with tempfile.TemporaryDirectory() as tmp:

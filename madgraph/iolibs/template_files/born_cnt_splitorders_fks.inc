@@ -173,6 +173,7 @@ C MZ      DATA jamp2(0,0) /   %(ncolor)d/
       common/cBorn_CNT%(proc_prefix)s/hel_fac,get_hel,skip
       integer nfksprocess
       common/c_nfksprocess/nfksprocess
+      logical learnhel
 C ----------
 C BEGIN CODE
 C ----------
@@ -181,6 +182,10 @@ C ----------
       %(hel_index_setup)s
       glu_ij = ij_values(nfksprocess)
       NTRY(HEL_INDEX)=NTRY(HEL_INDEX)+1
+C The filter is learned only at valid momenta (every energy positive).
+C A counter-event that is not set has zero momenta, at which every
+C helicity vanishes: learning there would drop every helicity.
+      learnhel=all(p1(0,1:nexternal-1).gt.0d0)
       if (NTRY(HEL_INDEX).lt.2) then
          skip=1			 
          do while(nhel(glu_ij ,skip).ne.1)
@@ -213,11 +218,11 @@ c MZ      ENDDO
                 ANS(1,I)=ANS(1,I)+T(1,I)
                 ANS(2,I)=ANS(2,I)+T(2,I)
             ENDDO
-            if ( borns(1,1).ne.0d0 .AND.
+            if ( learnhel .AND. borns(1,1).ne.0d0 .AND.
      $           .NOT. GOODHEL(IHEL,HEL_INDEX) ) then
               GOODHEL(IHEL,HEL_INDEX)=.TRUE.
             endif
-            if ( borns(2,1).ne.0d0 .AND.
+            if ( learnhel .AND. borns(2,1).ne.0d0 .AND.
      $           .NOT. GOODHEL(IHEL+SKIP,HEL_INDEX) ) then
               GOODHEL(IHEL+SKIP,HEL_INDEX)=.TRUE.
             endif
@@ -230,6 +235,9 @@ c MZ      ENDDO
       ANS(1,0)=ANS(1,0)+ANS(1,I)
       ANS(2,0)=ANS(2,0)+ANS(2,I)
       ENDDO
+C A call that found no good helicity (invalid momenta, or a Born that
+C vanishes at this point) does not count: learn again at the next one.
+      if (.not.any(goodhel(:,HEL_INDEX))) ntry(HEL_INDEX)=0
       END
        
        

@@ -248,7 +248,11 @@ C read the various information from the configs_and_props_info.dat file
       integer ndau, idau, dau, id
       character *200 buff
       double precision get_mass_from_id, get_width_from_id
+      include 'maxparticles.inc'
+      include 'maxconfigs.inc'
+      include 'nFKSconfigs.inc'
       include 'configs_and_props_decl.inc'
+      include 'row_topologies.inc'
       mapconfig_d=0
       iforest_d=0
       sprop_d=0
@@ -256,6 +260,9 @@ C read the various information from the configs_and_props_info.dat file
       pmass_d=0d0
       pwidth_d=0d0
       pow_d=0
+      uborn_prop=0
+      vanishing=.false.
+      uborn_vanishing=.false.
       open(unit=78, file='configs_and_props_info.dat', status='old')
       do while (.true.)
         read(78,'(a)',end=999) buff
@@ -306,6 +313,21 @@ C read the various information from the configs_and_props_info.dat file
         ! P  i   j   k  id -> POW_D(i,j,k)=id
           read(buff(2:),*) i,j,k,id
           pow_d(i,j,k) = id
+        else if (buff(:1).eq.'U') then
+        ! propagators of the underlying Born
+        ! U  i   j   k  id -> UBORN_PROP(j,k,i)=id
+          read(buff(2:),*) i,j,k,id
+          uborn_prop(j,k,i) = id
+        else if (buff(:1).eq.'V') then
+        ! configurations that vanish for the flavours of i
+        ! V  i   j   k -> VANISHING(k,i) if j=1 (real),
+        !                 UBORN_VANISHING(k,i) if j=0 (underlying Born)
+          read(buff(2:),*) i,j,k
+          if (j.eq.0) then
+            uborn_vanishing(k,i) = .true.
+          else
+            vanishing(k,i) = .true.
+          endif
         endif
       enddo
  999  continue
@@ -465,6 +487,20 @@ C the type and charges of the mother particle
       return
       end
 
+
+
+      integer function uborn_row(iFKS)
+c The flavour rows of a grouped output share the topologies of the Born.
+c Returns the FKS configuration that represents the Born row of iFKS, or 0
+c in an output without grouped rows.
+      implicit none
+      include 'nexternal.inc'
+      include 'fks_info.inc'
+      integer iFKS
+      uborn_row=0
+      if (HAS_PHYSICAL_FKS_CLASSES) uborn_row=BORN_FKS_MAP_D(iFKS)
+      return
+      end
 
 
       subroutine set_pdg(ict,iFKS)

@@ -103,6 +103,7 @@ STATE = {
     'storeChannelWeights': ('bool {}', False),
     'iflavor': ('unsigned int {}', False),
     'iflavor_ext': ('unsigned int {}', False),
+    'page_flv_bits': ('const unsigned long long* {}', False),
     'ievt': ('int {}', False),
     'ihel': ('int {}', False),
     'nevt': ('int {}', False),

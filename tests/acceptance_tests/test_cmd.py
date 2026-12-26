@@ -3861,7 +3861,10 @@ print(json.dumps(out))
         # the six flavours, every one of them non-zero
         self.assertEqual(len(fortran), 6, sorted(fortran))
         self.assertTrue(all(me > 0 for me in fortran.values()), fortran)
+        # the recycled calls test the flavour of the page (one flavour a
+        # page), the plain ones the flavours of its lanes (page_flavour_guard)
         guard = '>> iflavor ) & 0x1ULL ) {'
+        page_guard = 'ULL & page_flv_bits[0] )'
 
         def text(path):
             with open(path) as fsock:
@@ -3880,7 +3883,7 @@ print(json.dumps(out))
                 glob.glob(pjoin(proc_dir, 'HelRecyclingChunks_*.cc'))
             if name == 'plain':
                 self.assertFalse(recycled, '--hel_recycling=False still recycled')
-                self.assertIn(guard, text(pjoin(proc_dir, 'EvaluateDiagrams.inc')))
+                self.assertIn(page_guard, text(pjoin(proc_dir, 'EvaluateDiagrams.inc')))
                 continue
             self.assertTrue(os.path.exists(pjoin(proc_dir, 'HelRecycling.inc')),
                             'the --hel_recycling warm-up did not produce the '
@@ -4021,6 +4024,7 @@ print(json.dumps(out))
         assert_close(nomask, fortran, 'fortran --mask=False')
 
         guard = '>> iflavor ) & 0x1ULL ) {'
+        page_guard = 'page_flv_bits['
         for name in ('plain', 'recycled'):
             proc_dirs, madmatrix = values(dirs[name], False)
             self.assertEqual(sorted(madmatrix), sorted(fresh), name)
@@ -4028,8 +4032,9 @@ print(json.dumps(out))
             # what was compared: code without a flavour guard, recycled or not
             for proc_dir in proc_dirs:
                 recycled = glob.glob(pjoin(proc_dir, 'HelRecycling*.inc'))
-                self.assertNotIn(guard, text(pjoin(proc_dir, 'EvaluateDiagrams.inc')))
-                self.assertNotIn(guard, ''.join(text(f) for f in recycled))
+                for each in (guard, page_guard):
+                    self.assertNotIn(each, text(pjoin(proc_dir, 'EvaluateDiagrams.inc')))
+                    self.assertNotIn(each, ''.join(text(f) for f in recycled))
                 if name == 'plain':
                     self.assertFalse(recycled, '--hel_recycling=False still recycled')
                 else:
@@ -6671,7 +6676,6 @@ json.dump(res, open(outfile, 'w'))
                 check('dec', pdgs, decay(mt, mw), [1], two)
         # a decay at rest boosted by the library (MadSpin's decays) is the decay
         # boosted beforehand
-        self.assertTrue(mm['dec'].supports_boost)
         w, b = two_body(171., 79., 4.7)
         l, v = (boost(q, w) for q in two_body(79., 0, 0))
         at_rest = [(171., 0., 0., 0.), b, l, v]

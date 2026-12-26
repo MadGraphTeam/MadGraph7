@@ -240,6 +240,16 @@ class TestRealChannelJobs(unittest.TestCase):
                                     {'reweightonly': False}, ['test_MC'],
                                     'madevent_mintFO', 0)
 
+    def test_crashed_gensym_does_not_drop_the_directory(self):
+        """Without channels.txt the run goes on without this contribution."""
+        with mock.patch.object(amcatnlo.misc, 'compile'), \
+                mock.patch.object(amcatnlo.misc, 'call', return_value=1):
+            with self.assertRaisesRegex(amcatnlo.aMCatNLOError,
+                                        'gensym stopped with exit status 1 in P0_test'):
+                amcatnlo.compile_dir(self.directory.name, 'P0_test', 'NLO',
+                                    {'reweightonly': False}, [],
+                                    'madevent_mintFO', 0)
+
     def test_reweight_only_preserves_compiled_markers(self):
         self.write_compiled_setting('0.1')
         with mock.patch.object(amcatnlo.misc, 'compile') as compile, \
@@ -252,7 +262,7 @@ class TestRealChannelJobs(unittest.TestCase):
 
     def test_legacy_rebuild_does_not_create_incomplete_markers(self):
         with mock.patch.object(amcatnlo.misc, 'compile'), \
-                mock.patch.object(amcatnlo.misc, 'call'):
+                mock.patch.object(amcatnlo.misc, 'call', return_value=0):
             amcatnlo.compile_dir(self.directory.name, 'P0_test', 'NLO',
                                 {'reweightonly': False}, [], 'madevent_mintFO', 0)
         self.command.run_card['real_channels_x0'] = -1.
@@ -322,6 +332,69 @@ class TestRealChannelJobs(unittest.TestCase):
         self.assertEqual([job['channel_type'] for job in merged], [0, 1])
         self.assertTrue(all(job['real_channels_x0'] == 0.1 for job in merged))
         self.assertTrue(all(job['split'] == 0 for job in merged))
+
+    def test_fixed_number_of_points_drops_zero_jobs(self):
+        """as with a required accuracy, a job with a zero cross section is not
+        run again, and has no plots to combine"""
+        for name, value in (('req_acc_FO', -1.), ('npoints_FO', 500), ('niters_FO', 3)):
+            self.command.run_card[name] = value
+        self.command.results = mock.Mock()
+        self.command.cross_sect_dict = {}
+        zero, job = (dict(p_dir='P0_test', channel=channel, split=0, resultABS=result,
+                          errorABS=0.1*result, result=result, error=0.1*result)
+                     for channel, result in (('1', 0.), ('2', 5.)))
+        summary = dict(xsect=5., errt=.5, xseca=5., erra=.5)
+        with mock.patch.object(self.command, 'append_the_results'), \
+                mock.patch.object(self.command, 'write_res_txt_file', return_value=summary), \
+                mock.patch.object(self.command, 'make_make_all_html_results', return_value=(5., .5)), \
+                mock.patch.object(self.command, 'prepare_directories') as prepare, \
+                mock.patch.object(self.command, 'print_summary'):
+            run, collected = self.command.collect_the_results({}, -1, [zero, job], [zero, job],
+                                                              0, 'NLO', 'all')
+        self.assertEqual(run, [job])
+        self.assertEqual(collected, [job])
+        self.assertEqual((job['mint_mode'], job['npoints'], job['niters']), (-1, 500, 3))
+        prepare.assert_called_once_with([job], 'NLO', True)
+
+    def test_zero_job_gets_no_events(self):
+        """next to other jobs, one with a zero cross section goes through the
+        generation steps without any event"""
+        self.command.run_card['nevents'] = 50
+        self.command.cross_sect_dict = dict(xsect=5., errt=.5, xseca=5., erra=.5)
+        jobs = [{'resultABS': 0.}, {'resultABS': 5.}]
+        with mock.patch.object(self.command, 'get_randinit_seed', return_value=1):
+            for step in (0, 1):
+                self.assertEqual(self.command.update_jobs_to_run(
+                    .01, step, jobs, fixed_order=False), jobs)
+                self.assertEqual([job['mint_mode'] for job in jobs], [step+1]*2)
+                self.assertEqual([job['accuracy'] for job in jobs], [.2, .01])
+        self.assertEqual([job['nevents'] for job in jobs], [0, 50])
+
+    def test_zero_total_cross_section(self):
+        self.command.cross_sect_dict = dict(xsect=0., errt=0., xseca=0., erra=0.)
+        jobs = [{'resultABS': 0., 'errorABS': 0.}]
+        for req_acc in (-1, .01):
+            self.assertEqual(self.command.update_jobs_to_run(req_acc, 0, jobs), [])
+        with self.assertRaisesRegex(amcatnlo.aMCatNLOError, 'cross section is zero'):
+            self.command.update_jobs_to_run(-1, 0, jobs, fixed_order=False)
+
+    def test_zero_total_has_no_results_to_collect(self):
+        """a fixed-order run without any cross section ends with 0: its jobs
+        wrote no scale_pdf_dependence.dat"""
+        self.command.results = mock.Mock()
+        self.command.cross_sect_dict = {}
+        self.assertTrue(any(self.command.run_card['reweight_scale']))
+        job = dict(p_dir='P0_test', channel='1', split=0, dirname=self.subprocess,
+                   resultABS=0., errorABS=0., result=0., error=0., wgt_frac=1.)
+        summary = dict(xsect=0., errt=0., xseca=0., erra=0.)
+        for req_acc in (-1, .01):
+            with mock.patch.object(self.command, 'append_the_results'), \
+                    mock.patch.object(self.command, 'write_res_txt_file', return_value=summary), \
+                    mock.patch.object(self.command, 'make_make_all_html_results', return_value=(0., 0.)), \
+                    mock.patch.object(self.command, 'print_summary') as print_summary:
+                self.assertEqual(self.command.collect_the_results(
+                    {}, req_acc, [job], [job], 0, 'NLO', 'all'), ([], []))
+            self.assertTrue(print_summary.call_args[1]['done'])
 
     def test_mixed_grid_group_rejected_before_files_are_read(self):
         common = dict(p_dir='P0_test', channel='1', configs='1', real_channels_x0=0.1)

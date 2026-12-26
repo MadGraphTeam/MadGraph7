@@ -42,6 +42,7 @@ import datetime
 import tarfile
 import traceback
 import io
+import json
 try:
     import cpickle as pickle
 except:
@@ -170,21 +171,165 @@ def check_pythia8_fxfx_plugin(pythia8_path, reference_header):
                            'See http://cern.ch/amcatnlo/FxFx_merging.htm')
 
 
+def nlo_library_dirs(subprocesses, p_dir, backend):
+    """The MadMatrix NLO libraries (real emission, and the Born libraries
+    of an mg7 output) that the P* directory p_dir builds for this run-card
+    backend (GPU backends build only the GPU-capable ones), from its
+    nlo_real.mk."""
+    key = 'NLO_REAL_GPU_DIRS' if backend in ('cuda', 'hip') else 'NLO_REAL_DIRS'
+    path = pjoin(subprocesses, p_dir, 'nlo_real.mk')
+    if not os.path.isfile(path):
+        return []
+    with open(path) as stream:
+        for line in stream:
+            name, separator, value = line.partition(':=')
+            if separator and name.strip() == key:
+                return value.split()
+    return []
+
+
+def nlo_born_dirs(subprocesses, p_dir, variable='NLO_BORN_DIRS'):
+    """The MadMatrix NLO Born libraries that the P* directory p_dir of an
+    mg7 output builds, from its nlo_real.mk (NLO_BORN_DIRS)."""
+    path = pjoin(subprocesses, p_dir, 'nlo_real.mk')
+    if not os.path.isfile(path):
+        return []
+    with open(path) as stream:
+        for line in stream:
+            name, separator, value = line.partition(':=')
+            if separator and name.strip() == variable:
+                return value.split()
+    return []
+
+
+def compilation_batches(subprocesses, p_dirs):
+    """p_dirs, in the groups to compile one after the other. P* directories
+    with the same Born (the same process under two process numbers) share its
+    MadMatrix library, which only one of them builds: the directories that
+    build one come first. The tests, gensym and the integrands of the others
+    load it."""
+    builders = [p_dir for p_dir in p_dirs if nlo_born_dirs(subprocesses, p_dir)]
+    others = [p_dir for p_dir in p_dirs if p_dir not in builders]
+    return [batch for batch in (builders, others) if batch]
+
+
 def nlo_real_commonlib_dir(subprocesses, p_dirs, backend):
     """The first P* directory of a --me_exporter=mg7 output that builds a
-    MadMatrix real-emission library for this run-card backend (GPU backends
-    build only the GPU-capable ones), or None if no directory builds one."""
-    key = 'NLO_REAL_GPU_DIRS' if backend in ('cuda', 'hip') else 'NLO_REAL_DIRS'
+    MadMatrix NLO library for this run-card backend (nlo_library_dirs), or
+    None if no directory builds one."""
     for p_dir in p_dirs:
-        path = pjoin(subprocesses, p_dir, 'nlo_real.mk')
-        if not os.path.isfile(path):
-            continue
-        with open(path) as stream:
-            for line in stream:
-                name, separator, value = line.partition(':=')
-                if separator and name.strip() == key and value.split():
-                    return p_dir
+        if nlo_library_dirs(subprocesses, p_dir, backend):
+            return p_dir
     return None
+
+
+def nlo_commonlib_dirs(subprocesses, p_dirs, backend):
+    """The P* directories whose nlo_real_commonlib target builds, together,
+    every MadMatrix common library of the output: nlo_real_commonlib_dir,
+    and the first one with EW Sudakov amplitudes. Only its target builds the
+    library with derivatives (DUAL=1), which the other processes of the
+    output may not need."""
+    sudakov = [p_dir for p_dir in p_dirs
+               if nlo_born_dirs(subprocesses, p_dir, 'NLO_SUDAKOV_DIRS')]
+    first = nlo_real_commonlib_dir(subprocesses, p_dirs, backend)
+    dirs = [first] if first else []
+    return dirs + [p_dir for p_dir in sudakov[:1] if p_dir != first]
+
+
+def nlo_real_manifests(subprocesses, p_dirs):
+    """The nlo_real_manifest.json of the P* directories of a
+    --me_exporter=mg7 output, by directory."""
+    manifests = {}
+    for p_dir in p_dirs:
+        path = pjoin(subprocesses, p_dir, 'nlo_real_manifest.json')
+        if os.path.isfile(path):
+            with open(path) as stream:
+                manifests[p_dir] = json.load(stream)
+    return manifests
+
+
+def gpu_refusal(manifest, backend, p_dir):
+    """Why the GPU backend cannot evaluate real matrix elements of the
+    nlo_real_manifest.json of p_dir, None if it can evaluate them all: the
+    GPU kernels return a single squared order, and do not evolve the
+    parameters of running.py."""
+    if backend not in ('cuda', 'hip'):
+        return None
+    reasons = []
+    for running, reason in ((False, 'have several squared orders, which the %s '
+                                    'kernels do not return'),
+                            (True, 'use parameters that running.py evolves, '
+                                   'which the %s kernels do not evaluate')):
+        refused = [str(real['id']) for real in manifest['real_matrix_elements']
+                   if not real['backend_capabilities'][backend] and
+                   bool(real['running']) == running]
+        if refused:
+            reasons.append('the real matrix elements %s of %s %s' % (
+                ', '.join(refused), p_dir, reason % backend))
+    if not reasons:
+        return None
+    return 'nlo_real_backend = %s: %s. Choose a CPU backend.' % (
+        backend, '; '.join(reasons))
+
+
+def detect_cpu_backend(build):
+    """The best CPU backend of this machine, as the MadMatrix makefile of
+    the library directory build detects it (madmatrix.mk, detect-backend)."""
+    result = subprocess.run(
+        ['make', '-n', 'BACKEND=auto', 'detect-backend'], cwd=build,
+        capture_output=True, text=True)
+    match = re.search(r'^BACKEND=(\S+) \(was auto\)$', result.stdout,
+                      re.MULTILINE)
+    if result.returncode or not match or match.group(1) == 'auto':
+        raise aMCatNLOError(
+            'Cannot resolve nlo_real_backend = auto in %s:\n%s'
+            % (build, (result.stdout + result.stderr).strip()))
+    return match.group(1)
+
+
+def resolve_nlo_real_backend(subprocesses, p_dirs, backend):
+    """The MadMatrix backend that the real-emission libraries are built for:
+    the run-card nlo_real_backend, with auto the best CPU backend of this
+    machine as the MadMatrix makefile detects it (madmatrix.mk,
+    detect-backend), as for a leading-order mg7 output. An output without
+    real emission ([LOonly]) resolves it with its Born libraries."""
+    if backend != 'auto':
+        return backend
+    for p_dir in p_dirs:
+        for library in nlo_library_dirs(subprocesses, p_dir, backend):
+            return detect_cpu_backend(pjoin(subprocesses, library))
+    return backend
+
+
+def resolve_nlo_born_backend(subprocesses, p_dirs, real_backend):
+    """The MadMatrix backend of the NLO Born libraries of an mg7 output
+    (NLO_BORN_RUNTIME_BACKEND): the resolved real backend real_backend, but
+    for a GPU one the best CPU backend of this machine. The Born is
+    evaluated on the CPU, one point at a time (mc_born_madmatrix)."""
+    if real_backend not in ('cuda', 'hip'):
+        return real_backend
+    for p_dir in p_dirs:
+        for library in nlo_born_dirs(subprocesses, p_dir):
+            return detect_cpu_backend(pjoin(subprocesses, library))
+    return 'scalar'
+
+
+def max_fks_configs(subprocesses, default=50):
+    """The largest number of FKS configurations of the P* directories in
+    subprocesses (read from their nFKSconfigs.inc), and at least default.
+
+    test_soft_col_limits asks for a Born graph once per integrated FKS
+    configuration (FKS_INTEGRATED, never more than FKS_CONFIGS), so its input
+    needs that many answers; unread ones are ignored. A flavour-grouped
+    directory gives every flavour of a merged parton its own configuration
+    and can have more than the default (p p > e+ e- j: 70 integrated)."""
+    nconfs = default
+    for path in misc.glob(pjoin('P*', 'nFKSconfigs.inc'), subprocesses):
+        with open(path) as stream:
+            match = re.search(r'FKS_CONFIGS\s*=\s*(\d+)', stream.read())
+        if match:
+            nconfs = max(nconfs, int(match.group(1)))
+    return nconfs
 
 
 def compile_dir(*arguments):
@@ -216,8 +361,10 @@ def compile_dir(*arguments):
             # skip check_poles for LOonly dirs
             if test == 'check_poles' and os.path.exists(pjoin(this_dir, 'parton_lum_0.f')):
                 continue
-            # skip check_poles for no virtual
-            if test == 'check_poles' and len(misc.glob(pjoin(this_dir, 'V*'))) == 0:
+            # skip check_poles for no virtual: MadLoop's (a V directory) or
+            # the C++ one of an mg7 output both have MadLoop5_resources
+            if test == 'check_poles' and \
+                    not os.path.isdir(pjoin(this_dir, 'MadLoop5_resources')):
                 continue
             if test == 'test_ME' or test == 'test_MC':
                 test_exe='test_soft_col_limits'
@@ -254,9 +401,20 @@ def compile_dir(*arguments):
             misc.compile(['gensym'] + external, cwd=this_dir, job_specs = False)
             #compile madevent_mintMC/mintFO
             misc.compile([exe] + external, cwd=this_dir, job_specs = False)
-            misc.call(['./gensym', mode],cwd= this_dir,
-                     stdout=open(pjoin(this_dir, 'gensym.log'), 'w'),
-                     close_fds=True) 
+            # Without open phase space gensym stops (exit status 0) before it
+            # writes them: do not keep the channels of an earlier launch.
+            for name in ('channels.txt', 'channels_hard.txt'):
+                if os.path.exists(pjoin(this_dir, name)):
+                    os.remove(pjoin(this_dir, name))
+            log = pjoin(this_dir, 'gensym.log')
+            with open(log, 'w') as stdout:
+                status = misc.call(['./gensym', mode], cwd=this_dir,
+                                   stdout=stdout, close_fds=True)
+            # It writes the integration channels. Without them this directory
+            # would be left out of the cross section, with only a warning.
+            if status:
+                raise aMCatNLOError('gensym stopped with exit status %s in %s; see %s'
+                                    % (status, p_dir, log))
             if has_real_channels:
                 shutil.copyfile(marker, executable_marker)
         if mode in ['aMC@NLO', 'aMC@LO', 'noshower', 'noshowerLO']:
@@ -1031,6 +1189,24 @@ class AskRunNLO(cmd.ControlSwitch):
         return ('QED' in self.proc_characteristics['splitting_types'] and
                 not self.allow_qed_ps)
 
+    # The switch values that run generated Fortran matrix elements: an output
+    # without them (fortran_me_refusal) neither offers nor accepts them.
+    fortran_me_values = {'madspin': common_run.MADSPIN_V1_SPINMODES,
+                         'reweight': ['ON', 'NLO', 'NLO_TREE', 'LO']}
+
+    @property
+    def fortran_me_refusal(self):
+        return common_run.fortran_me_refusal(self.proc_characteristics)
+
+    def check_value(self, key, value):
+        """A value of fortran_me_values is refused, with the reason, for an
+        output without generated Fortran matrix elements."""
+        if self.fortran_me_refusal and key in self.fortran_me_values and \
+                value.lower() in [v.lower() for v in self.fortran_me_values[key]]:
+            logger.warning(self.fortran_me_refusal, '%s = %s' % (key, value))
+            return False
+        return super(AskRunNLO, self).check_value(key, value)
+
     @property
     def answer(self):
         
@@ -1393,7 +1569,9 @@ class AskRunNLO(cmd.ControlSwitch):
             if 'QED' in self.proc_characteristics['splitting_types']:
                 self.allowed_madspin = ['OFF']
             else:
-                self.allowed_madspin = ['OFF', 'ON','full', 'onshell', 'PA','madspin_v1', 'onshell_v1']
+                self.allowed_madspin = ['OFF', 'ON','full', 'onshell', 'PA']
+                if not self.fortran_me_refusal:
+                    self.allowed_madspin += self.fortran_me_values['madspin']
             return  self.allowed_madspin
         
     def check_value_madspin(self, value):
@@ -1458,20 +1636,32 @@ class AskRunNLO(cmd.ControlSwitch):
             self.available_module.remove('reweight')
             self.allowed_reweight.append('OFF')
             return self.allowed_reweight
+        elif self.fortran_me_refusal:
+            self.allowed_reweight = ['OFF']
+            return self.allowed_reweight
         else:
-            self.allowed_reweight = [ 'OFF', 'ON', 'NLO', 'NLO_TREE','LO']
+            self.allowed_reweight = ['OFF'] + self.fortran_me_values['reweight']
             return self.allowed_reweight     
     
+    def print_options_reweight(self):
+        if self.fortran_me_refusal:
+            return 'No reweighting: needs --me_exporter=fortran'
+        return self.print_options('reweight', keep_default=True)
+
     def set_default_reweight(self):
         """initialise the switch for reweight"""
         
         if 'QED' in self.proc_characteristics['splitting_types']:
             self.switch['reweight'] = 'Not Avail'
         elif 'reweight' in self.available_module:
-            if os.path.exists(pjoin(self.me_dir,'Cards','reweight_card.dat')):
-                self.switch['reweight'] = 'ON'
-            else:
+            if not os.path.exists(pjoin(self.me_dir,'Cards','reweight_card.dat')):
                 self.switch['reweight'] = 'OFF'
+            elif self.fortran_me_refusal:
+                logger.warning(self.fortran_me_refusal,
+                               'Reweighting with Cards/reweight_card.dat')
+                self.switch['reweight'] = 'OFF'
+            else:
+                self.switch['reweight'] = 'ON'
         else:
             self.switch['reweight'] = 'Not Avail'      
             
@@ -2164,6 +2354,93 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
             job['channel_type'] = kind
             job['real_channels_x0'] = saved
 
+    def nlo_real_backend(self):
+        """The MadMatrix backend of the real matrix elements of a
+        --me_exporter=mg7 output: the run-card nlo_real_backend, with auto
+        resolved once per run (resolve_nlo_real_backend)."""
+        backend = self.run_card['nlo_real_backend']
+        if backend != 'auto':
+            return backend
+        resolved = getattr(self, '_nlo_real_auto_backend', None)
+        if resolved is None:
+            subprocesses = pjoin(self.me_dir, 'SubProcesses')
+            p_dirs = [os.path.basename(path)
+                      for path in misc.glob('P*', subprocesses)]
+            resolved = resolve_nlo_real_backend(subprocesses, p_dirs, backend)
+            self._nlo_real_auto_backend = resolved
+        return resolved
+
+    def nlo_born_backend(self):
+        """The MadMatrix backend of the NLO Born libraries of a
+        --me_exporter=mg7 output (resolve_nlo_born_backend), once per run."""
+        resolved = getattr(self, '_nlo_born_backend', None)
+        real = self.nlo_real_backend()
+        if resolved is None or resolved[0] != real:
+            subprocesses = pjoin(self.me_dir, 'SubProcesses')
+            p_dirs = [os.path.basename(path)
+                      for path in misc.glob('P*', subprocesses)]
+            resolved = (real, resolve_nlo_born_backend(subprocesses, p_dirs,
+                                                       real))
+            self._nlo_born_backend = resolved
+        return resolved[1]
+
+    def check_real_backend(self, p_dirs, exe, nocompile):
+        """An output made with --me_exporter=mg7 evaluates its real matrix
+        elements with MadMatrix only: nlo_real_backend selects the backend
+        (auto: the best CPU one) and fortran is refused. A GPU backend is
+        refused when a real matrix element has several squared orders, which
+        the GPU kernels do not return, or uses parameters that running.py
+        evolves, which they do not evaluate (gpu_refusal). A Fortran output
+        takes auto or fortran only. An executable reused with --nocompile must
+        have been compiled for the backend. Both madevent_mintFO and
+        madevent_mintMC call the real matrix elements through the same
+        bridge."""
+        requested = self.run_card['nlo_real_backend']
+        subprocesses = pjoin(self.me_dir, 'SubProcesses')
+        manifests = nlo_real_manifests(subprocesses, p_dirs)
+        has_born_library = any(nlo_born_dirs(subprocesses, p_dir)
+                               for p_dir in p_dirs)
+        for p_dir in p_dirs:
+            directory = pjoin(subprocesses, p_dir)
+            if p_dir not in manifests and (has_born_library or os.path.isfile(
+                    pjoin(directory, 'nlo_real_offload.mk'))):
+                # An mg7 output without real emission ([LOonly]): only the
+                # MadMatrix Born libraries, on a CPU backend. A directory that
+                # loads the library of another one has no fragment.
+                if requested == 'fortran' or requested in ('cuda', 'hip'):
+                    raise aMCatNLOError(
+                        'nlo_real_backend = %s: the MadMatrix Born libraries of '
+                        '%s run on a CPU backend. Choose one (auto by default), '
+                        'or make the output with --me_exporter=fortran.'
+                        % (requested, p_dir))
+                continue
+            if p_dir not in manifests:
+                if requested not in ('auto', 'fortran'):
+                    raise aMCatNLOError(
+                        'nlo_real_backend = %s needs an output made with '
+                        '--me_exporter=mg7.' % requested)
+                continue
+            if requested == 'fortran':
+                raise aMCatNLOError(
+                    'nlo_real_backend = fortran: an output made with '
+                    '--me_exporter=mg7 has no Fortran real matrix elements. '
+                    'Choose a MadMatrix backend (auto by default), or make '
+                    'the output with --me_exporter=fortran.')
+            backend = self.nlo_real_backend()
+            refusal = gpu_refusal(manifests[p_dir], backend, p_dir)
+            if refusal:
+                raise aMCatNLOError(refusal)
+            if nocompile and os.path.isfile(pjoin(directory, exe)):
+                marker = pjoin(directory, 'nlo_real_backend.inc')
+                try:
+                    with open(marker) as stream:
+                        compiled = re.search(r'default_backend\s*=\s*"([^"]+)"', stream.read())
+                except OSError:
+                    compiled = None
+                if compiled is None or compiled.group(1) != backend:
+                    raise aMCatNLOError('The compiled real backend in %s differs from the '
+                                        'run card. Rerun without --nocompile.' % p_dir)
+
     def check_real_channels_nocompile(self,p_dirs,exe='madevent_mintFO'):
         """Keep job construction consistent with the setting in existing binaries."""
         requested_x0 = self.run_card['real_channels_x0'] if 'real_channels_x0' in self.run_card else -1.0
@@ -2191,6 +2468,35 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                                           'in %s. Rerun without --nocompile to update the '
                                           'executable and integration channels.' % p_dir)
 
+    def restore_compiled_card(self, p_dirs, exe):
+        """--nocompile: give the MadMatrix libraries the card that the
+        executables exe were compiled with.
+
+        The last compilation may have been that of the other mode, fixed order
+        or event generation, with another card. The makefile of a P* directory
+        keeps the card of each executable that it links, by hand or not.
+        compile() removes it before it rebuilds the executables: one is missing
+        after a compilation that did not finish. That matters for Fortran
+        outputs too: every executable has the run_card compiled in."""
+        cards = set()
+        for p_dir in p_dirs:
+            try:
+                with open(pjoin(self.me_dir, 'SubProcesses', p_dir,
+                                exe + '.param_card.dat')) as stream:
+                    cards.add(stream.read())
+            except FileNotFoundError:
+                cards.add(None)
+        if len(cards) == 1 and None not in cards:
+            compiled = pjoin(self.me_dir, 'Source', 'param_card_compiled.dat')
+            with open(compiled + '.tmp', 'w') as stream:
+                stream.write(cards.pop())
+            os.replace(compiled + '.tmp', compiled)
+        else:
+            raise self.InvalidCmd('Cannot reuse %s: its P* directories were not all %s. '
+                                  'Rerun without --nocompile.' % (exe,
+                                  'rebuilt by the last compilation' if None in cards else
+                                  'compiled with the same param_card'))
+
     def native_mint_widths(self, integration=None):
         if integration is None:
             integration = int(self.run_card['vector_size']) if 'vector_size' in self.run_card else 1
@@ -2200,6 +2506,7 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
         if requested < 0:
             raise aMCatNLOError('nlo_gen_vector_size must be non-negative')
         if not requested:
+            # auto is always a CPU backend
             requested = integration if self.run_card['nlo_real_backend'] in ('cuda', 'hip') else 8
         return integration, min(integration, requested)
 
@@ -2235,8 +2542,12 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                                     'Start a fresh integration.')
             if job.get('vecsize', 1) != integration:
                 raise aMCatNLOError('Native integration width changed. Start a fresh integration.')
-            backend = self.run_card['nlo_real_backend']
             directory = pjoin(self.me_dir, 'SubProcesses', job['p_dir'])
+            backend = self.run_card['nlo_real_backend']
+            if os.path.isfile(pjoin(directory, 'nlo_real_offload.mk')):
+                # the MadMatrix libraries of an mg7 output, Born libraries
+                # included
+                backend = self.nlo_real_backend()
             grid = job['dirname']
             paths = [pjoin(directory, 'madevent_mintMC'), pjoin(grid, 'mint_grids'),
                      pjoin(grid, 'grid.MC_integer')]
@@ -2245,12 +2556,16 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                 paths.append(spread)
             for name in ('FKS_params.dat', 'MadLoopParams.dat', 'param_card.dat'):
                 paths.append(pjoin(self.me_dir, 'Cards', name))
+            # the card that the MadMatrix libraries read (do_treatcards)
+            compiled_card = pjoin(self.me_dir, 'Source', 'param_card_compiled.dat')
+            if os.path.exists(compiled_card):
+                paths.append(compiled_card)
             for pattern in ('libnlo_real_bridge.*', 'nlo_real_backend.inc'):
                 paths.extend(glob.glob(pjoin(directory, pattern)))
             paths.extend(glob.glob(pjoin(self.me_dir, 'lib', 'libmc_born_support.*')))
             library_dir = pjoin(self.me_dir, 'lib')
             overrides = {}
-            if backend != 'fortran' and os.path.isfile(pjoin(directory, 'nlo_real_backend.inc')):
+            if os.path.isfile(pjoin(directory, 'nlo_real_backend.inc')):
                 # The generated bridge resolves explicit relative overrides in
                 # the worker's channel directory (the native process cwd).
                 for variable in ('MG7_NLO_REAL_LIBRARY_DIR', 'MG7_NLO_REAL_PARAM_CARD'):
@@ -2464,6 +2779,12 @@ RESTART = %(mint_mode)s
               % job
             if job.get('channel_type', 0) == 1:
                 content = content.replace('\nCHANNEL =', '\nCHANNEL_TYPE = 1\nCHANNEL =')
+            # madevent_mintFO batches the real matrix elements of this many
+            # draws when they are offloaded (--me_exporter=mg7); one draw at
+            # a time otherwise.
+            integration, _ = self.native_mint_widths()
+            if integration > 1:
+                content += 'VECTOR_SIZE = %d\n' % integration
         else:
             if job['mint_mode'] == 0:
                 job['fold_string']='1 1 1'
@@ -2573,9 +2894,12 @@ RESTART = %(mint_mode)s
                 pickle.dump(jobs_to_collect,f)
 # Print summary
         if (not jobs_to_run_new) and fixed_order:
+            # a job without cross section has no results to collect
+            jobs_to_collect=[job for job in jobs_to_collect if job['resultABS']!=0]
             # print final summary of results (for fixed order)
             scale_pdf_info=self.collect_scale_pdf_info(options,jobs_to_collect)
-            self.print_summary(options,integration_step,mode,scale_pdf_info,done=True)
+            self.print_summary(options,integration_step,mode,scale_pdf_info,done=True,
+                               jobs=jobs_to_collect)
             return jobs_to_run_new,jobs_to_collect
         elif jobs_to_run_new:
             # print intermediate summary of results
@@ -2610,6 +2934,9 @@ RESTART = %(mint_mode)s
             if fixed_order and self.run_card['req_acc_FO'] > 0:
                 jobs_to_run_new,jobs_to_collect= \
                     self.split_jobs_fixed_order(jobs_to_run_new,jobs_to_collect)
+            elif fixed_order:
+                # as split_jobs_fixed_order: jobs with 0 xsec have no plots to combine
+                jobs_to_collect=[job for job in jobs_to_collect if job['resultABS']!=0]
             self.prepare_directories(jobs_to_run_new,mode,fixed_order)
             jobs_to_collect_new=jobs_to_collect
         if fixed_order:
@@ -2946,12 +3273,21 @@ RESTART = %(mint_mode)s
         errABS=self.cross_sect_dict['erra']
         totABS=self.cross_sect_dict['xseca']
         jobs_new=[]
+        if totABS == 0.:
+            # e.g. a Born without any of the requested orders
+            if not fixed_order:
+                raise aMCatNLOError('The cross section is zero: there are no events to generate.')
+            logger.warning('The cross section is zero.')
+            return jobs_new
         if fixed_order:
             if req_acc == -1:
                 if step+1 == 1:
                     npoints = self.run_card['npoints_FO']
                     niters = self.run_card['niters_FO']
                     for job in jobs:
+                        # skip jobs with 0 xsec
+                        if job['resultABS'] == 0.:
+                            continue
                         job['mint_mode']=-1
                         job['niters']=niters
                         job['npoints']=npoints
@@ -3001,7 +3337,10 @@ RESTART = %(mint_mode)s
             if step+1 == 1 or step+1 == 2 :
                 # determine the req. accuracy for each of the jobs for Mint-step = 1
                 for job in jobs:
-                    accuracy=min(math.sqrt(totABS/(req_acc2_inv*job['resultABS'])),0.2)
+                    accuracy=0.2
+                    # a job with 0 xsec ends at once and gets no events
+                    if job['resultABS'] != 0.:
+                        accuracy=min(math.sqrt(totABS/(req_acc2_inv*job['resultABS'])),accuracy)
                     job['accuracy']=accuracy
             if step+1 == 2:
                 # Randomly (based on the relative ABS Xsec of the job) determine the 
@@ -3547,10 +3886,56 @@ RESTART = %(mint_mode)s
         return
 
 
-    def print_summary(self, options, step, mode, scale_pdf_info=[], done=True):
+    def nonfinite_points_summary(self, jobs):
+        """Lines of the fixed-order run summary about the phase-space points that
+        driver_mintFO.f rejected because a weight was NaN or infinite ('' if there
+        are none). These points count as zero. The missing cross section is not
+        known; its scale is the average weight of the other points of the same
+        job. The lines are a WARNING unless this is below a tenth of the
+        integration error. A job without any valid point stops the run."""
+
+        finder = re.compile(
+            r"points rejected for nonfinite weights:\s*(\d+)\s+of\s+(\d+)\s+"
+            r"First rejected contribution type, sector, native history:"
+            r"\s*(-?\d+)\s+(-?\d+)")
+        step = lambda log: int(re.search(r'log_MINT(\d+)\.txt$', log).group(1))
+        nrejected, njobs, missing, worst = 0, 0, 0., (0.,)
+        for job in jobs:
+            # the result of a job is the one of its last integration step
+            logs = misc.glob('log_MINT*.txt', job['dirname'])
+            if not logs:
+                continue
+            log = max(logs, key=step)
+            with open(log) as stream:
+                found = finder.search(stream.read())
+            if not found:
+                continue
+            rejected, points, contribution, sector = map(int, found.groups())
+            nrejected += rejected
+            njobs += 1
+            missing += job['resultABS']*job['wgt_frac']*rejected/max(points-rejected, 1)
+            worst = max(worst, (100.*rejected/points, contribution, sector,
+                                pjoin(job['p_dir'], *log.split(os.sep)[-2:])))
+        if not nrejected:
+            return ''
+        error = self.cross_sect_dict['errt']
+        percent = 100./(abs(self.cross_sect_dict['xsect']) or 1e-99)
+        return ('\n      %s: %d phase-space points had a NaN or infinite weight and were rejected'
+                '\n          (in %d of the %d integration jobs). They count as zero. If their weight'
+                '\n          is average, %.1e %s are missing: %.2g%% of the total cross section'
+                '\n          (integration error: %.2g%%). Points in a singular region can weigh more.'
+                '\n          Largest fraction in a job: %.2g%%, first for contribution type %d of'
+                '\n          FKS sector %d; see SubProcesses/%s'
+                '\n   --------------------------------------------------------------') % \
+                (('WARNING' if missing > 0.1*error else 'Note', nrejected, njobs, len(jobs),
+                  missing, self.cross_sect_dict['unit'], missing*percent, error*percent) + worst)
+
+
+    def print_summary(self, options, step, mode, scale_pdf_info=[], done=True, jobs=[]):
         """print a summary of the results contained in self.cross_sect_dict.
         step corresponds to the mintMC step, if =2 (i.e. after event generation)
-        some additional infos are printed"""
+        some additional infos are printed. jobs is the list of the jobs in the
+        final result of a fixed-order run."""
         # find process name
         # ProcCard joins the lines older versions wrapped at 70 characters
         proc_card_lines = banner_mod.ProcCard(pjoin(self.me_dir, 'Cards', 'proc_card_mg5.dat'))
@@ -3655,6 +4040,8 @@ RESTART = %(mint_mode)s
            (mode in ['aMC@NLO', 'aMC@LO', 'noshower', 'noshowerLO'] and step!=2):
             logger.info(message+'\n')
             return
+
+        message = message + self.nonfinite_points_summary(jobs)
 
         # Some advanced general statistics are shown in the debug message at the
         # end of the run
@@ -5722,6 +6109,10 @@ RESTART = %(mint_mode)s
             input_files.append(args[0])
             input_files.extend(sorted(glob.glob(pjoin(self.me_dir, 'lib',
                                                       'libmc_born_support.*'))))
+            # An output made with --me_exporter=mg7 links the real-ME bridge
+            # of its P directory; the executable finds it next to itself.
+            input_files.extend(sorted(glob.glob(pjoin(cwd, os.path.pardir,
+                                                      'libnlo_real_bridge.*'))))
             # Cluster paths are relative to cwd; truncate stale outputs.
             rwgt_files = ['%s.rwgt' % os.path.basename(args[0]),
                           'reweight_xsec_events.output',
@@ -5827,6 +6218,9 @@ RESTART = %(mint_mode)s
 
         input_files.extend(sorted(glob.glob(pjoin(self.me_dir, 'lib',
                                                   'libmc_born_support.*'))))
+        # An output made with --me_exporter=mg7 links the real-ME bridge of
+        # the P directory; the executable finds it next to itself.
+        input_files.extend(sorted(glob.glob(pjoin(cwd, 'libnlo_real_bridge.*'))))
 
         # For GoSam interface, we must copy the SLHA card as well
         if os.path.exists(pjoin(self.me_dir,'OLP_virtuals','gosam.rc')):
@@ -6006,11 +6400,14 @@ RESTART = %(mint_mode)s
                           not os.path.exists(pjoin(self.me_dir,'OLP_virtuals')):
             self.make_opts_var['madloop'] = 'true'
         # Outputs made with --me_exporter=mg7: the run-card real-ME backend
-        # selects the MadMatrix libraries built and the wrapper default.
+        # selects the MadMatrix libraries built and the wrapper default; the
+        # Born libraries take the same one, but a CPU one for a GPU backend.
         if misc.glob(pjoin(self.me_dir, 'SubProcesses', 'P*',
                            'nlo_real_offload.mk')):
             self.make_opts_var['NLO_REAL_RUNTIME_BACKEND'] = \
-                self.run_card['nlo_real_backend']
+                self.nlo_real_backend()
+            self.make_opts_var['NLO_BORN_RUNTIME_BACKEND'] = \
+                self.nlo_born_backend()
 
         self.update_status('Compiling the code', level=None, update_results=True)
 
@@ -6040,32 +6437,19 @@ RESTART = %(mint_mode)s
 
         if exe == 'madevent_mintMC':
             integration, _ = self.native_mint_widths()
-            backend = self.run_card['nlo_real_backend']
             for p_dir in p_dirs:
                 directory = pjoin(self.me_dir, 'SubProcesses', p_dir)
                 if integration > 1 and not os.path.isfile(pjoin(directory, 'mc_native_cohort.f90')):
                     raise aMCatNLOError('This output predates native multi-point MINT. '
                                         'Regenerate the process or use vector_size=1.')
-                offload = os.path.isfile(pjoin(directory, 'nlo_real_offload.mk'))
-                if backend != 'fortran' and not offload:
-                    raise aMCatNLOError('The selected real backend requires an output '
-                                        'generated with --me_exporter=mg7.')
-                if offload and options['nocompile'] and os.path.isfile(pjoin(directory, exe)):
-                    marker = pjoin(directory, 'nlo_real_backend.inc')
-                    try:
-                        with open(marker) as stream:
-                            compiled = re.search(r'default_backend\s*=\s*"([^"]+)"', stream.read())
-                    except OSError:
-                        compiled = None
-                    if compiled is None or compiled.group(1) != backend:
-                        raise aMCatNLOError('The compiled real backend in %s differs from the '
-                                            'run card. Rerun without --nocompile.' % p_dir)
+        self.check_real_backend(p_dirs, exe, options['nocompile'])
 
         # if --nocompile option is specified, check here that all exes exists. 
         # If they exists, return
         if all([os.path.exists(pjoin(self.me_dir, 'SubProcesses', p_dir, exe)) \
                 for p_dir in p_dirs]) and options['nocompile']:
             self.check_real_channels_nocompile(p_dirs,exe)
+            self.restore_compiled_card(p_dirs, exe)
             return
 
         # rm links to lhapdflib/ PDFsets if exist
@@ -6137,6 +6521,12 @@ RESTART = %(mint_mode)s
                     banner_mod.check_upc_neutron_tagging(self.run_card, self.run_card['pdlabel'])
 
             self.make_opts_var['lhapdf'] = ""
+
+        # The link of exe writes this card again: a directory without it has
+        # an executable of older cards, or none (restore_compiled_card)
+        if not options['reweightonly']:
+            for p_dir in p_dirs:
+                files.rm(pjoin(self.me_dir, 'SubProcesses', p_dir, exe + '.param_card.dat'))
 
         # create param_card.inc and run_card.inc
         self.do_treatcards('', amcatnlo=True, mode=mode)
@@ -6273,10 +6663,9 @@ RESTART = %(mint_mode)s
         # MadMatrix common library (src/). Build it once here: the P*
         # directories compiled in parallel below would otherwise all rebuild
         # it at the same time and link half-written objects.
-        commonlib_dir = nlo_real_commonlib_dir(
-            pjoin(self.me_dir, 'SubProcesses'), p_dirs,
-            self.run_card['nlo_real_backend'])
-        if commonlib_dir:
+        for commonlib_dir in nlo_commonlib_dirs(
+                pjoin(self.me_dir, 'SubProcesses'), p_dirs,
+                self.nlo_real_backend()):
             logger.info('Compiling the MadMatrix common library...')
             misc.compile(['nlo_real_commonlib'],
                          cwd=pjoin(self.me_dir, 'SubProcesses', commonlib_dir))
@@ -6310,16 +6699,17 @@ RESTART = %(mint_mode)s
         logger.info('Compiling on %d cores' % self.nb_core)
 
         update_status = lambda i, r, f: self.donothing(i,r,f)
-        for p_dir in p_dirs:
-            compile_cluster.submit(prog = compile_dir, 
+        for batch in compilation_batches(pjoin(self.me_dir, 'SubProcesses'), p_dirs):
+            for p_dir in batch:
+                compile_cluster.submit(prog = compile_dir, 
                                argument = [self.me_dir, p_dir, mode, options, 
                     tests, exe, self.options['run_mode']])
-        try:
-            compile_cluster.wait(self.me_dir, update_status)
-        except Exception as  error:
-            logger.warning("Compilation of the Subprocesses failed")
-            compile_cluster.remove()
-            raise aMCatNLOError(error)
+            try:
+                compile_cluster.wait(self.me_dir, update_status)
+            except Exception as  error:
+                logger.warning("Compilation of the Subprocesses failed")
+                compile_cluster.remove()
+                raise aMCatNLOError(error)
 
         logger.info('Checking test output:')
         for p_dir in p_dirs:
@@ -6343,7 +6733,7 @@ RESTART = %(mint_mode)s
             return self.parse_test_mx_log(pjoin(dir, '%s.log' % test)) 
         # we must ensure there is virtual. Otherwise, we skip the pole checks
         elif test == 'check_poles' and not os.path.exists(pjoin(dir,'parton_lum_0.f')) \
-          and len(misc.glob(pjoin(dir,'V*'))) > 0:
+          and os.path.isdir(pjoin(dir, 'MadLoop5_resources')):
             return self.parse_check_poles_log(pjoin(dir, '%s.log' % test)) 
 
 
@@ -6389,7 +6779,9 @@ RESTART = %(mint_mode)s
             content = "-2 -2\n" #generate randomly energy/angle
             content+= "100 100\n" #run 100 points for soft and collinear tests
             content+= "0\n" #all FKS configs
-            content+= '\n'.join(["-1"] * 50) #random diagram (=first diagram)
+            # one answer per FKS configuration: -1 = first non-zero diagram
+            nconfs = max_fks_configs(pjoin(self.me_dir, 'SubProcesses'))
+            content+= '\n'.join(["-1"] * nconfs)
         elif test == 'check_poles':
             content = '20 \n -1\n'
         elif test == 'check_sudakov':

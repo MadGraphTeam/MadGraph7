@@ -21,6 +21,16 @@
 
 using namespace madmatrix;
 
+namespace
+{
+  // UFO expressions take re() and im() of real parameters and of complex ones,
+  // such as the masses in the complex-mass scheme (loop_qcd_qed_sm_Gmu)
+  [[maybe_unused]] inline %(fpmodel)s real( const %(fpmodel)s& x ) { return x; }
+  [[maybe_unused]] inline %(fpmodel)s imag( const %(fpmodel)s& ) { return %(fpmodel)s( 0. ); }
+  [[maybe_unused]] inline %(fpmodel)s real( const cxsmpl<%(fpmodel)s>& x ) { return x.real(); }
+  [[maybe_unused]] inline %(fpmodel)s imag( const cxsmpl<%(fpmodel)s>& x ) { return x.imag(); }
+}
+
 void
 Parameters::setIndependentParameters( SLHAReader& slha )
 {
@@ -86,12 +96,20 @@ Parameters::setParameterByName( std::string name, double real, double imag )
 bool
 Parameters::getParameterByName( std::string name, double* real, double* imag )
 {
+  // The electroweak coupling that UMAMI_IN_G_EW is relative to. The NLO real
+  // bridge compares it with the Fortran GAL(1) (nlo_real_bridge.cc).
+  if( name == "umami:ew_reference" )
+  {
+    *real = ewReference();
+    if( imag ) *imag = 0.;
+    return true;
+  }
   std::string resolved;
   if( resolveSlhaKey( name, resolved ) ) name = resolved;
-  std::map<std::string, double*>::iterator real_it = m_real_params.find( name );
+  std::map<std::string, %(fpmodel)s*>::iterator real_it = m_real_params.find( name );
   if( real_it != m_real_params.end() )
   {
-    *real = *( real_it->second );
+    *real = %(to_double)s*( real_it->second );
     if( imag ) *imag = 0.;
     return true;
   }
@@ -110,12 +128,12 @@ Parameters::getParameterByName( std::string name, double* real, double* imag )
   // above) -- see m_complex_model_params' own declaration comment for why
   // this is a second, separate map/type rather than sharing
   // m_complex_params.
-  std::map<std::string, cxsmpl<double>*>::iterator complex_model_it =
+  std::map<std::string, cxsmpl<%(fpmodel)s>*>::iterator complex_model_it =
       m_complex_model_params.find( name );
   if( complex_model_it != m_complex_model_params.end() )
   {
-    *real = complex_model_it->second->real();
-    if( imag ) *imag = complex_model_it->second->imag();
+    *real = %(to_double)scomplex_model_it->second->real();
+    if( imag ) *imag = %(to_double)scomplex_model_it->second->imag();
     return true;
   }
   return false;
@@ -124,9 +142,9 @@ Parameters::getParameterByName( std::string name, double* real, double* imag )
 void
 Parameters::resetParameterOverrides()
 {
-  m_param_overrides.clear();
+  m_param_overrides.clear();%(derivative_reset)s
 }
-
+%(derivative_functions)s
 // Routines for printing out parameters
 void
 Parameters::printIndependentParameters()

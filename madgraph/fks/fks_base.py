@@ -297,6 +297,7 @@ class FKSMultiProcess(diagram_generation.MultiProcess): #test written
             leptons = []
 
         #generate reals, but combine them after having combined the borns
+        no_physical_flavors = False
         for i, amp in enumerate(amps):
             # skip amplitudes with two initial leptons unless the init_lep_split option is True
             if not self['init_lep_split'] and \
@@ -322,6 +323,10 @@ class FKSMultiProcess(diagram_generation.MultiProcess): #test written
                                    diagram_filter = self['diagram_filter'],
                                    loop_diagram_filter = loop_diagram_filter,
                                    loop_filter = self['loop_filter'])
+            born.set_flavor_rows()
+            if not self.has_new_flavors(born):
+                no_physical_flavors = no_physical_flavors or not born.flavor_rows
+                continue
             self['born_processes'].append(born)
 
             born.generate_reals(self['pdgs'], self['real_amplitudes'], combine = False)
@@ -329,11 +334,19 @@ class FKSMultiProcess(diagram_generation.MultiProcess): #test written
             # finally combine the real amplitudes
             born.combine_real_amplitudes()
 
+        if no_physical_flavors and not self['born_processes']:
+            raise NoBornException('Born diagrams could not be generated for the ' + \
+                self['process_definitions'][0].nice_string().replace('Process', 'process'))
+
         # the borns which fks_j_from_i looks for: those of this process
         # definition only (not those added by another 'add process')
         born_pdg_list = [born.get_pdg_codes() for born in self['born_processes']]
+        born_flavor_rows = set(tuple(tuple(leg[0] for leg in legs) for legs in row)
+                               for born in self['born_processes']
+                               for row in born.flavor_rows or [])
         for born in self['born_processes']:
             born.born_pdg_list = born_pdg_list
+            born.born_flavor_rows = born_flavor_rows
 
         nlo_mode = self['process_definitions'][0].get('NLO_mode') if amps else None
         if amps and nlo_mode not in ['all', 'real', 'LOonly']:
@@ -360,7 +373,7 @@ class FKSMultiProcess(diagram_generation.MultiProcess): #test written
 
             for born in self['born_processes']:
                 for real in born.real_amps:
-                    real.find_fks_j_from_i(born_pdg_list)
+                    real.find_fks_j_from_i(born_pdg_list, born_flavor_rows)
             if amps:
                 if nlo_mode == 'all':
                     self.generate_virtuals()
@@ -382,12 +395,61 @@ class FKSMultiProcess(diagram_generation.MultiProcess): #test written
         self['has_isr'] = any([proc.isr for proc in self['born_processes']])
         self['has_fsr'] = any([proc.fsr for proc in self['born_processes']])
 
+    def has_new_flavors(self, born):
+        """Whether the born has physical flavours that the borns of self do not
+        have, for a grouped model. If only some of them are new, InvalidCmd.
+
+        Two equal processes are not combined later as in the ungrouped mode,
+        unless all their flavours agree."""
+        if born.flavor_rows is None:
+            return True
+        process = born.born_amp['process']
+
+        def constraints(amplitude):
+            """What the orders, forbidden particles... of amplitude select,
+            however they are written. The squared orders are in the identity."""
+            process = copy.copy(amplitude['process'])
+            process['orders'] = {}
+            for key in ('forbidden_particles', 'forbidden_s_channels',
+                        'forbidden_onsh_s_channels'):
+                process[key] = sorted(process[key] or [])
+            return (fks_common.external_process_identity(process)[0],
+                    set(tuple(sorted((order, power) for order, power
+                                     in diagram.get('orders').items()
+                                     if power and order != 'WEIGHTED'))
+                        for diagram in amplitude['diagrams']))
+
+        same = [other for other in self['born_processes']
+                if constraints(other.born_amp) == constraints(born.born_amp)]
+        known = set()
+        for other in same:
+            known |= other.flavor_rows or set()
+        if born.flavor_rows <= known:
+            logger.info('Its physical flavours are those of the processes before it' \
+                        if born.flavor_rows else 'It has no physical flavours')
+            return False
+        if born.flavor_rows & known:
+            raise InvalidCmd('Some of the physical flavours of%s are those of a process before ' \
+                'it: this is not supported with grouped flavours. Use "set nlo_flavor_grouping ' \
+                'False" before the first process.' % \
+                process.nice_string(print_weighted=False).replace('Process:', ''))
+        if any(other.born_amp['process'].shell_string() == process.shell_string()
+               for other in same):
+            # both would be written in one directory
+            raise InvalidCmd('The flavours of%s are in the same merged groups as those of a ' \
+                'process before it: ask for all of them with one multiparticle label, or use ' \
+                '"set nlo_flavor_grouping False" before the first process.' % \
+                process.nice_string(print_weighted=False).replace('Process:', ''))
+        return True
+
+
     def add(self, other):
         """combines self and other, extending the lists of born/real amplitudes"""
         check_generation_mode(self, other['ncores_for_proc_gen'])
+        new_borns = [born for born in other['born_processes'] if self.has_new_flavors(born)]
         self['process_definitions'].extend(other['process_definitions'])
         self['amplitudes'].extend(other['amplitudes'])
-        self['born_processes'].extend(other['born_processes'])
+        self['born_processes'].extend(new_borns)
         self['real_amplitudes'].extend(other['real_amplitudes'])
         self['pdgs'].extend(other['pdgs'])
         self['has_isr'] = self['has_isr'] or other['has_isr']
@@ -560,6 +622,8 @@ class FKSRealProcess(object):
         self.is_to_integrate = True
         self.is_nbody_only = False
         self.fks_j_from_i = {}
+        self.fks_mothers = {}
+        self.born_flavor_rows = set()
         self.missing_borns = []
 
 
@@ -570,10 +634,17 @@ class FKSRealProcess(object):
         return self.amplitude
 
 
-    def find_fks_j_from_i(self, born_pdg_list): #test written
+    def find_fks_j_from_i(self, born_pdg_list, born_flavor_rows=()): #test written
         """Returns a dictionary with the entries i : [j_from_i], if the born pdgs are in 
-        born_pdg_list"""
+        born_pdg_list.
+        For a grouped model, fks_common.physical_fks_j_from_i then finds the pairs of
+        a physical row from the ids of the mothers of each pair and from
+        born_flavor_rows, the physical rows of these borns: the pdgs of the initial
+        legs, and the sorted ones of the final legs"""
         fks_j_from_i = {}
+        grouped = bool(self.process.get('model').get('merged_particles'))
+        self.fks_mothers = {}
+        self.born_flavor_rows = born_flavor_rows
         for i in self.process.get('legs'):
             fks_j_from_i[i.get('number')] = []
             if i.get('state'):
@@ -590,8 +661,12 @@ class FKSRealProcess(object):
                             born_leglist.remove(j)
                             born_leglist.insert(ij.get('number') - 1, ij)
                             born_leglist.sort(pert = self.perturbation)
-                            if [leg['id'] for leg in born_leglist] in born_pdg_list \
-                               and not j.get('number') in fks_j_from_i[i.get('number')]:
+                            if [leg['id'] for leg in born_leglist] not in born_pdg_list:
+                                continue
+                            if grouped:
+                                self.fks_mothers.setdefault((i.get('number'), j.get('number')),
+                                                            []).append(ij.get('id'))
+                            if not j.get('number') in fks_j_from_i[i.get('number')]:
                                 fks_j_from_i[i.get('number')].append(\
                                                         j.get('number'))                                
 
@@ -663,6 +738,38 @@ class FKSProcess(object):
                     leg in self.born_amp['process']['legs']]                    
 
 
+    def set_flavor_rows(self):
+        """Set flavor_rows, the set of the physical rows of the born of a grouped
+        model, None if the model is not grouped. A row is the
+        external_leg_identity, with the physical pdg, of its initial legs and of
+        its final legs, the latter sorted: the borns z > Q Q~ and z > Q~ Q have
+        the same rows.
+
+        A multiparticle label that leaves out members of a merged group
+        restricts its own leg only. Some borns then have no physical flavours
+        (u d~ > z g, for p = g u d~), and two can have the same ones: for
+        bb = b b~ and j with all partons, the two borns of e+ e- > bb j, with
+        the quark from bb and from j, are both e+ e- > b b~."""
+        process = self.born_amp['process']
+        if not process['model'].get('merged_particles'):
+            self.flavor_rows = None
+            return
+        self.flavor_rows = set()
+        matrix_element = helas_objects.HelasMatrixElement(
+            self.born_amp, gen_color=False, ordered_initial_flavors=True)
+        try:
+            rows = matrix_element.get_external_flavors(return_pdgs=True)[1]
+        except matrix_element.NoFlavorError:
+            return
+        for row in rows:
+            legs = {True: [], False: []}
+            for pdg, leg in zip(row, process['legs']):
+                legs[bool(leg['state'])].append(
+                    (pdg,) + fks_common.external_leg_identity(leg)[1:])
+            self.flavor_rows.add((tuple(legs[False]),
+                tuple(sorted(legs[True], key=lambda leg: (leg[0], str(leg))))))
+
+
     def get_is_tagged(self):
         """return the list of the 'is_tagged' keys
         of each leg in born_amp"""
@@ -708,9 +815,12 @@ class FKSProcess(object):
         self.virt_amp = None
         # the process of virt_amp (see FKSMultiProcess.set_virtual_processes)
         self.virt_process = None
-        # the pdgs of the borns of the process definition, for
-        # FKSRealProcess.find_fks_j_from_i (low_mem_multicore_nlo_generation)
+        self.flavor_rows = None
+        # the pdgs of the borns of the process definition and their physical
+        # rows, for FKSRealProcess.find_fks_j_from_i
+        # (low_mem_multicore_nlo_generation)
         self.born_pdg_list = None
+        self.born_flavor_rows = set()
         self.perturbation = 'QCD'
         self.born_amp = diagram_generation.Amplitude()
         self.extra_cnt_amp_list = diagram_generation.AmplitudeList()
@@ -795,11 +905,11 @@ class FKSProcess(object):
 
         no_diags_amps = []
         for amp in self.real_amps:
-            identity = fks_common.external_process_identity(amp.process)
+            identity = fks_common.real_amplitude_identity(amp.process)
             try:
                 index = next(index for index, pdgs in enumerate(pdg_list)
                              if pdgs == amp.pdgs_pols and
-                             fks_common.external_process_identity(
+                             fks_common.real_amplitude_identity(
                                  real_amp_list[index]['process']) == identity)
                 amp.amplitude = real_amp_list[index]
             except StopIteration:
@@ -821,7 +931,7 @@ class FKSProcess(object):
         real_amps = []
         old_real_amps = copy.copy(self.real_amps)
         for amp in old_real_amps:
-            identity = fks_common.external_process_identity(amp.process)
+            identity = fks_common.real_amplitude_identity(amp.process)
             try:
                 real_amps[identities.index(identity)].fks_infos.extend(amp.fks_infos)
             except ValueError:
@@ -906,6 +1016,8 @@ class FKSProcess(object):
                     cnt_process['legs'][i]['id'] = mom_cnt
                     cnt_process['legs'] = fks_common.to_fks_legs(
                             cnt_process['legs'], cnt_process['model'])
+                    # not the legs of the Born, if it has cached them
+                    cnt_process['legs_with_decays'] = MG.LegList()
                     cnt_process['squared_orders'] = \
                             copy.copy(born_proc['squared_orders'])
 
@@ -1126,7 +1238,29 @@ class FKSProcess(object):
         #find the initial number of real configurations
         ninit = len(self.real_amps)
         remove = self.remove_reals
-        
+
+        # Merged particles of several flavours (flavour grouping). Two
+        # configurations that differ by moving such a leg are the same only
+        # for the physical rows where the moved legs have equal flavours
+        # (d~ s~ > d~ s~ g: the gluon next to the final d~ or the final s~).
+        # Keep the second one too, marked merged_symmetric:
+        # get_fks_flavor_map drops its rows whose physical sector another
+        # configuration already has (K17).
+        merged = {}
+        if self.real_amps:
+            merged = self.real_amps[0].process.get('model').get(
+                'merged_particles') or {}
+        flavoured = set(abs(pdg) for pdg, members in merged.items()
+                        if len(set(abs(member) for member in members)) > 1)
+
+        def is_duplicate(dropped, kept, legs, positions):
+            """Set is_to_integrate, or mark a merged-level duplicate."""
+            if any(p != q and abs(legs[p-1][0]) in flavoured
+                   for p, q in positions):
+                self.real_amps[dropped].fks_infos[0]['merged_symmetric'] = True
+            else:
+                self.real_amps[dropped].is_to_integrate = False
+
         for m in range(ninit):
             for n in range(m + 1, ninit):
                 real_m = self.real_amps[m]
@@ -1171,16 +1305,18 @@ class FKSProcess(object):
                     if (ij_id_m != ij_id_n):
                         continue
                     if same_pair or reversed_pair:
+                        positions = ([(i_m, i_n), (j_m, j_n)] if same_pair
+                                     else [(i_m, j_n), (j_m, i_n)])
                         if i_m > i_n:
                             if real_m.get_leg_i()['id'] == -real_m.get_leg_j()['id']:
-                                self.real_amps[m].is_to_integrate = False
+                                is_duplicate(m, n, legs_m, positions)
                             else:
-                                self.real_amps[n].is_to_integrate = False
+                                is_duplicate(n, m, legs_m, positions)
                         elif i_m == i_n and j_m > j_n:
                             if real_m.get_leg_i()['id'] == -real_m.get_leg_j()['id']:
-                                self.real_amps[m].is_to_integrate = False
+                                is_duplicate(m, n, legs_m, positions)
                             else:
-                                self.real_amps[n].is_to_integrate = False
+                                is_duplicate(n, m, legs_m, positions)
                         # in case of g(a) > ffx splitting, keep the lowest ij
                         elif i_m == i_n and j_m == j_n and \
                           not real_m.get_leg_j()['self_antipart'] and \
@@ -1191,16 +1327,17 @@ class FKSProcess(object):
                                 real_n.is_to_integrate = False
                         else:
                             if real_m.get_leg_i()['id'] == -real_m.get_leg_j()['id']:
-                                self.real_amps[n].is_to_integrate = False
+                                is_duplicate(n, m, legs_m, positions)
                             else:
-                                self.real_amps[m].is_to_integrate = False
+                                is_duplicate(m, n, legs_m, positions)
                          # self.real_amps[m].is_to_integrate = False
                 elif j_m <= self.nincoming and j_n == j_m:
                     if same_pair:
+                        positions = [(i_m, i_n)]
                         if i_m > i_n:
-                            self.real_amps[n].is_to_integrate = False
+                            is_duplicate(n, m, legs_m, positions)
                         else:
-                            self.real_amps[m].is_to_integrate = False
+                            is_duplicate(m, n, legs_m, positions)
         if remove:
             newreal_amps = []
             for real in self.real_amps:

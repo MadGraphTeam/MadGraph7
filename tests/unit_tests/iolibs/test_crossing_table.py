@@ -100,6 +100,31 @@ class TestBuildTableTargets(unittest.TestCase):
         self.assertFalse(record.complete())
         self.assertFalse(table.complete())
 
+    def test_flavors_of_a_record(self):
+        """q q~ > b b~ crossed to q b~ > q b~: the labels of the record take any
+        flavor, its flavors do not. The row serves the ones asked for only."""
+        self.model['merged_particles'] = {81: [2, 5]}
+        base = (81, -81, 81, -81)
+        entries = [(0, (2, -2, 5, -5)), (1, (5, -5, 5, -5)),
+                   (2, (2, -2, 2, -2))]
+        record = (None, base, None, None, [set([5]), set([5]), None, set([5])])
+        table = self.build([record[:3]], base, entries)
+        self.assertGreater(len(table.assignments()), 1)
+        table = self.build([record], base, entries)
+        self.assertEqual([crossing_table.physical_key(a.pdgs, 2)
+                          for a in table.assignments()],
+                         [((5, -5), (-5, 5))])
+
+        # u b~ > u b~ only: its row can evaluate the two other base flavors,
+        # which are not for the consumers
+        record = (None, base, None, None,
+                  [set([2]), set([5]), set([2]), set([5])])
+        table = self.build([record], base, entries)
+        self.assertEqual([a.pdgs for a in table.assignments()],
+                         [(2, -5, 2, -5)])
+        flavors = table.recorded_flavors(entries, self.model)
+        self.assertEqual(list(flavors.values()), [[0]])
+
     def test_empty_targets_serve_nothing(self):
         """An empty target list (a beam-swap partner folded into another
         record's mirror) gets no row at all."""

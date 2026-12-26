@@ -244,6 +244,10 @@ class TestNoFileOutsideOutputDir(unittest.TestCase):
         os.mkdir(libdir)
         born_library = pjoin(libdir, 'libmc_born_support.so')
         open(born_library, 'w').close()
+        # an --me_exporter=mg7 output: the executable links the bridge
+        bridge = pjoin(self.tmpdir, 'SubProcesses', 'P0_gg_ttx',
+                       'libnlo_real_bridge.so')
+        open(bridge, 'w').close()
         cmd.cluster = FakeCluster()
         cmd.get_pdf_input_filename = lambda: ''
         cmd.run_exe('reweight_xsec_events.local', ['events.lhe', '1'],
@@ -259,6 +263,9 @@ class TestNoFileOutsideOutputDir(unittest.TestCase):
         submitted = cmd.cluster.submitted
         self.assertEqual(submitted['cwd'], jobdir)
         self.assertIn(born_library, submitted['input_files'])
+        self.assertIn(os.path.normpath(bridge),
+                      [os.path.normpath(path) for path in
+                       submitted['input_files']])
         # copied back from the node into cwd, so relative to it
         self.assertEqual(submitted['output_files'], job_files)
         self.assertEqual(submitted['required_output'], job_files)
@@ -408,3 +415,81 @@ class TestMergeProcCharacteristics(unittest.TestCase):
         self.assertRaises(madgraph.MadGraph5Error,
                           mecmd.merge_proc_characteristics, proc_charac, workers,
                           [[], [], []])
+
+
+class TestRealBackendCheck(unittest.TestCase):
+    """The run-card real-ME backend is checked for fixed order as well as for
+    MC@NLO: madevent_mintFO and madevent_mintMC share the bridge."""
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp(prefix='mg_real_backend_')
+        self.p_dir = pjoin(self.tmpdir, 'SubProcesses', 'P0_uux_ttx')
+        os.makedirs(self.p_dir)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmpdir)
+
+    def check(self, backend, exe, nocompile):
+        cmd = amcatnlo_run.aMCatNLOCmd.__new__(amcatnlo_run.aMCatNLOCmd)
+        cmd.stop_for_runweb = True
+        cmd.me_dir = self.tmpdir
+        cmd.run_card = {'nlo_real_backend': backend}
+        cmd.check_real_backend(
+            sorted(os.listdir(pjoin(self.tmpdir, 'SubProcesses'))), exe, nocompile)
+
+    def test_directory_that_loads_the_born_library_of_another_one(self):
+        """[LOonly] mg7 output: only one of the directories with the same Born
+        has the build fragment, but all of them run on a CPU backend."""
+        builder = pjoin(self.tmpdir, 'SubProcesses', 'P0_ddx_ttx')
+        os.makedirs(builder)
+        Path(builder, 'nlo_real_offload.mk').write_text('')
+        Path(builder, 'nlo_real.mk').write_text('NLO_BORN_DIRS := PMM_B1_B\n')
+        self.check('scalar', 'madevent_mintFO', False)
+        self.check('auto', 'madevent_mintFO', False)
+        for backend in ('fortran', 'cuda'):
+            self.assertRaisesRegex(amcatnlo_run.aMCatNLOError, 'CPU backend',
+                self.check, backend, 'madevent_mintFO', False)
+
+    def test_backend_needs_an_mg7_output(self):
+        for exe in ('madevent_mintFO', 'madevent_mintMC'):
+            self.check('fortran', exe, False)
+            self.assertRaisesRegex(amcatnlo_run.aMCatNLOError,
+                '--me_exporter=mg7', self.check, 'simd_128', exe, False)
+
+    def test_nocompile_needs_the_compiled_backend(self):
+        # an --me_exporter=mg7 output is known by its real manifest
+        Path(self.p_dir, 'nlo_real_manifest.json').write_text(
+            '{"real_matrix_elements": []}')
+        Path(self.p_dir, 'nlo_real_backend.inc').write_text(
+            'character(*), parameter :: default_backend="scalar"\n')
+        for exe in ('madevent_mintFO', 'madevent_mintMC'):
+            with self.subTest(exe=exe):
+                self.assertRaisesRegex(amcatnlo_run.aMCatNLOError,
+                    'no Fortran real matrix elements', self.check, 'fortran',
+                    exe, False)
+                # nothing compiled yet, or compiling anyway: no constraint
+                self.check('simd_128', exe, True)
+                Path(self.p_dir, exe).write_text('')
+                self.check('simd_128', exe, False)
+                self.check('scalar', exe, True)
+                self.assertRaisesRegex(amcatnlo_run.aMCatNLOError,
+                    'differs from the run card', self.check, 'simd_128',
+                    exe, True)
+
+    def test_cluster_jobs_stage_the_real_bridge(self):
+        """An integration job of an --me_exporter=mg7 output, run from local
+        disk, gets the real-ME bridge its executable links next to it."""
+        cmd = amcatnlo_run.aMCatNLOCmd.__new__(amcatnlo_run.aMCatNLOCmd)
+        cmd.stop_for_runweb = True
+        cmd.me_dir = self.tmpdir
+        cmd.options = {}
+        cmd.run_card = {}
+        cmd.get_pdf_input_filename = lambda: ''
+        bridge = pjoin(self.p_dir, 'libnlo_real_bridge.so')
+        Path(bridge).write_text('')
+        # an MC@NLO (F) and a fixed-order (all) job
+        for args, exe in ((['1', 'F', '0', '0'], 'madevent_mintMC'),
+                          (['1', 'all', '0', '0'], 'madevent_mintFO')):
+            input_files = cmd.getIO_ajob('ajob1', self.p_dir, args)[0]
+            self.assertIn(pjoin(self.p_dir, exe), input_files)
+            self.assertIn(bridge, input_files)

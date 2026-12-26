@@ -13,6 +13,69 @@ ANNOUNCEMENT:
        CUDA. g g > g g g g g now builds in 3 min and runs at 1.7e4 ME/s, g g > t t~ g g g g in
        10 min (make -j8, H100, 3 GB at most). Such a subprocess has its color flows written one
        amplitude at a time (as --jamp_optim=False), on the CPU too. hip builds keep one kernel.
+   OM: MadLoop standalone output of loop-induced and ordinary virtuals together, e.g.
+       "generate p p > e+ e- j [virt=QCD]", which keeps g g > e+ e- g: the loop-induced
+       MadLoop settings (MLReductionLib 7|6|1, COLLIER poles off) were written for the whole
+       output, so COLLIER returned the ordinary virtuals without their loop poles (no double
+       pole; the single pole was the counterterm part only). They are now written only when
+       every virtual of the output is loop-induced.
+   OM: NLO flavour grouping: a grouped loop-induced virtual with several flavour rows, e.g.
+       g g > l+ l- g [sqrvirt=QCD] (rows e and mu), did not link in standalone output:
+       loop_matrix.f called BROKEN_SYM, which only born_matrix.f defines. loop_matrix.f now
+       defines it when the process has no Born. The madevent output of such a process, which
+       would evaluate the first row only, now stops with an error.
+   OM: NLO flavour grouping: a grouped virtual with a single flavour row but two flavours of
+       one merged particle, e.g. u d > u d [virt=QCD] (final state _quark _quark), was half
+       its value: IDEN counted two identical particles, and the per-row correction
+       (BROKEN_SYM) was only applied for several rows. It is now applied for one row too.
+   OM: NLO flavour grouping: a [virt=] multiprocess, e.g. "generate p p > e+ e- j [virt=QCD]",
+       is split into its processes, which lost the flavours asked for on merged legs: e+ e-
+       also gave the mu+ mu- rows, and "define qa = u d~" every quark flavour. The processes
+       now keep them, and u u~ and d~ d from "qa qb" are no longer taken for one process. A
+       process that this leaves without any flavour (u u~ > w+ from u u~ > v, v = z w+) is
+       dropped. "add process u u~ > mu+ mu- [virt=QCD]" after u u~ > e+ e- is no longer
+       dropped as already generated.
+   OM: Flavour grouping: "generate u u~ > v v" with "define v = z w+ w-" stopped "output madevent"
+       with NoFlavorError: the subprocess group of u u~ > z w+, which no flavour allows, was
+       kept. Such a group is now dropped.
+   OM: The split of a [virt=] multiprocess kept one of the processes that differ only by the
+       polarisation of their legs: "u d~ > v{0} v{T} [virt=QCD]" (v = z w+) lost w+{0} z{T}.
+   OM: MadLoop standalone output of several loop-induced processes ([noborn=] or [LIxtree=]):
+       they all had the prefix ML5_0_, so they overwrote each other's colour factors and
+       helicity configurations in MadLoop5_resources (wrong values or a crash). Each process
+       now has its own prefix, the one that its SubProcesses folder now also carries
+       (e.g. P2_gg_h).
+   OM: EW Sudakov (--ewsudakov): in the terms where a longitudinal W becomes a photon, the
+       photon had helicity 0, for which HELAS returns the average of the two helicity vectors.
+       These terms are now zero. They contributed in processes without a Goldstone amplitude:
+       for u d~ > w+ g at 500 GeV the correction goes from -2.265 % to -2.314 % of the Born.
+   OM: MadMatrix: models that take abs, re or im of a complex parameter now compile, such as
+       loop_qcd_qed_sm_Gmu in the complex-mass scheme (its alpha comes from G_F).
+   OM: NLO flavour grouping is now an opt-in session option: "set nlo_flavor_grouping True"
+       keeps the merged flavours of the model (apply_flavor_grouping) for NLO, [virt=] and
+       [noborn=] processes, instead of reloading the model with physical flavours (default
+       False, experimental). A model whose grouping NLO does not support is reloaded with
+       physical flavours. proc_characteristics records whether an NLO output is grouped.
+       MC@NLO runs of a grouped output no longer stop with "FKSExplicitSum requires one
+       physical Born class": the explicit FKS sum runs within each Born flavour class.
+   OM: MadLoop with COLLIER: a phase-space point that failed the stability test and was redone
+       with the next reduction library (or by the NinjaRS compensated retry) sent more loops
+       to COLLIER than its global cache had recorded for that point, and COLLIER read past the
+       end of its cache: check_poles of p p > t t~ QCD^2=99 QED^2=99 [QCD] stopped with a
+       SIGSEGV/SIGBUS in P0_uxu_ttx and P0_ddx_ttx. The COLLIER global cache is now switched
+       off for the rest of such a point.
+   OM: aMC@NLO outputs whose Born has several squared orders ([LOonly=QCD QED], [QCD QED],
+       [real=QCD QED], ...): the Born is again limited to the orders that were asked for. In
+       v0.4.0, v0.9.9 and v1.0.0 all of them (LO2, LO3, ...) were added to the cross section,
+       at fixed order and in event generation: p p > t t~ [LOonly=QCD QED] at 13 TeV gave
+       LO1+LO2+LO3 = 506.8 pb instead of LO1 = 500.4 pb. Outputs with a single squared
+       order, such as p p > t t~ [QCD], were not affected. A subprocess left without any Born
+       (g a > t t~ in this example) no longer stops the run with a ZeroDivisionError.
+   OM: EW Sudakov at fixed order: an [LOonly=QCD QED] --ewsudakov output with both LO1 and LO2
+       stopped with "orders_to_amp_split_pos: Could not find orders 6 0".
+   OM: pyamplicol: a MadGraph release no longer ships a pre-compiled pyamplicol for Intel Macs
+       (macOS x86_64): `install pyamplicol` builds it from source there, as for madspace.
+       Apple silicon and Linux x86_64 keep their wheels.
    TH: pyamplicol: the pre-compiled wheels of a release were refused by the [amplicol] output
        ("source hash mismatch"), since they recorded the hash of the sdist they are built
        from, where maturin rewrites Cargo.toml files. The sdist now carries the hash of the
@@ -30,6 +93,12 @@ ANNOUNCEMENT:
        of 6.81% of the beams radiate at FCC-ee 240 GeV). It now has its own double-precision
        generator, seeded per job from the run seed. The element is written with 15
        significant digits by madevent, mg7 and MadSpin (was 7 for madevent, 8 for the others).
+   OM: output mg7 (the default) with flavour grouping: identical particles that decay to different
+       members of a group had the symmetry factor of the identical case. The rate of these
+       channels was 2 times too small for two identical particles, 3 times for three:
+       p p > z z, z > l+ l- was 25% too low (half of e+ e- mu+ mu-), also p p > w+ w+ j j,
+       w+ > l+ vl, and e+ e- > z z z, z > l+ l- was 50% too low. All releases up to 1.0.0;
+       madevent and apply_flavor_grouping False were right.
    OM: NLO reweighting: the FKS soft counterterms are rescaled with the ratio of their
        eikonal sums of colour-linked Borns, sum_l E_l B_l, computed from the colour-linked
        Borns of the new hypothesis (MadGraph7 paper, sect. 7.1), instead of the real emission
@@ -38,6 +107,106 @@ ANNOUNCEMENT:
        elements (new output option --color_links of standalone/standalone_rw). The remaining
        fallbacks to the ratio of the Borns (decays, a user 'change boost', a library without
        colour-linked Borns) are now logged and counted.
+   OM: LO flavour grouping (the default): a restriction that names only some of the grouped
+       flavours was silently ignored. g q > z q / b kept the b process, g q > z q g $$ b
+       kept 8 diagrams instead of 3 for b, p p > z j / b was p p > z j; the same for a
+       decay (z > q qx g / b), for the leptons, and for a whole group given as a list
+       (/ u d s c b). g q > b > z q found no diagram. All releases up to 1.0.0 are
+       concerned, unless apply_flavor_grouping is False. The flavours left with the same
+       diagrams stay grouped; the others get a matrix element of their own. Without a
+       possible split (interference processes) the request is now refused. So is it for NLO,
+       [virt=] and [noborn=] processes with "set nlo_flavor_grouping True"; there, a restriction
+       on a whole group (/ u d s c b), ignored before, is now applied.
+       The python library of a standalone output finds every matrix element when several
+       have the same grouped particles (only the last one was reachable: NaN otherwise),
+       in any order of the legs.
+       A reweighting to such a process gives weight 0 (allow_missing_finalstate True) or the
+       usual message for the flavours it does not have. madspin_v1 refuses such a process.
+   OM: LO flavour grouping: processes were counted twice when a label has a quark and an
+       antiquark of the same group, but not all of the group. define bb = b b~;
+       p p > bb j j had g d > b b~ d in two matrix elements, p p > z bb j had
+       u u~ > z b b~ twice. Each flavour assignment is now kept once.
+   OM: LO flavour grouping: of two decays of one particle written separately with the same
+       grouped particles (w+ > e+ ve a, w+ > mu+ vm a), the second was dropped silently.
+       Decays that have only some flavours in common, or common flavours with another
+       restriction, are refused.
+   OM: reweighting with LO flavour grouping: an event evaluated by crossing symmetry with two
+       different quarks of a group on one side (u~ b~ > z b~ u~ in p p > z j j) had the momenta
+       of the two exchanged. Its weight was wrong, or the run stopped with 'Invalid matrix
+       element'.
+   OM: reweighting with LO flavour grouping: 'change keep_ordering True' stopped the run when
+       several matrix elements have the same grouped particles (p p > z j j).
+   OM: reweighting: 'change boost' stopped with a function that returns True or False (lambda p:
+       p.pid==23), and gave wrong momenta if the selected particles were at rest already.
+   OM: a [virt=] multiprocess without any diagram, e.g. p p > e+ e- $$ z a [virt=QCD], stopped
+       with "No active exception to reraise" instead of saying so.
+   OM: check flavor: a model restriction (sm-no_b_mass) was lost for the ungrouped
+       reference, so the comparison failed for the b quark. check language says why when a
+       process gives nothing to check.
+   OM: flavour grouping (the default): two processes that differ by which leg has which quark were
+       taken for the same one also when these legs can not be exchanged, and only one was kept.
+       Silent, in all releases up to 1.0.0 (the grouped result differed from
+       apply_flavor_grouping False):
+       - different quarks in the production and in a decay, or in the decays of different
+         particles: in e+ e- > z q q~, z > q q~, of z u u~, z > d d~ and z d d~, z > u u~ only
+         one was kept (z u u~, z > u u~ was not affected): 15 of the 25 processes for five
+         flavours; for q = u d 0.0390 pb instead of 0.0509 pb at 500 GeV;
+       - different quarks with different polarisations: in q q > z q{L} q{R}, of u{L} d{R} and
+         d{L} u{R} only one was kept;
+       - beams with some flavours in common only: with q3 = u d s, q2 = u d, q3 q2 > z q3 q2
+         had one of the two beam orders u d and d u (-20%).
+       The flavour-dependent symmetry factor had the same defects (since 0.1.4):
+       e+ e- > z z z, z > q q~, z > q q~, z > e+ e- was 2.3 times too small.
+   OM: beam exchange (mirror) of the grouped processes: polarised beams were exchanged without
+       their polarisation (q{L} q{R} > z q q, +10%); output madevent with crossings (since
+       0.4.0) compared the grouped particles only, so with bb = b b~, p bb > z j j took
+       b q for the exchange of q b~ (+8%).
+   OM: polarised processes, with or without grouping: a process that reuses the diagrams of
+       another one kept its polarisations. e+ e- > vv{0} vv{T} with vv = w+ w- computed
+       w+{T} w-{0} as w+{0} w-{T}; without grouping q q > z q{L} q{R} was 9% too small.
+       With a decay given for each of them, z{0} z{T} had the symmetry factor of identical
+       particles: e+ e- > z{0} z{T}, z > l+ l-, z > l+ l- was 2 times too small.
+       Which polarised particle has which decay was ignored when equal matrix elements are
+       combined: e+ e- > z{0} z{T} z{T}, z > e+ e-, z > u u~ was 27% too small, and did not
+       compile in output madevent.
+   OM: flavour grouping: two decays of one particle with the same grouped legs but other diagrams
+       (MSSM: p p > go go, go > j j n1, go > b b~ n1) had a rate 2 times too large.
+   OM: output madevent and standalone_fortran of two definitions with the same particles
+       (p p > j j QED=0 @1, add process p p > j j QCD=0 @2): the q~ q~ channels of the first one
+       were counted twice and those of the second one were lost, with or without grouping,
+       since 0.4.0 (--use_crossing=False was right).
+   OM: reweighting with flavour grouping: in an event with a quark from a decay and another one
+       from the production (p p > z j, z > j j), the two were exchanged and the weight was
+       wrong (20 to 40% of the events of this process).
+   OM: reweighting with flavour grouping: the run stopped with 'Invalid matrix element' for two
+       processes with the same grouped particles and other decays (p p > w+ j, w+ > j j and
+       p p > w- j, w- > j j), and for an event with a W of the wrong charge (e+ e- > j j j j
+       reweighted to w+ w-). An event without the lines of the decaying particles that fits
+       several decays (z > u u~ with d d~, or z > d d~ with u u~) is refused, as without
+       grouping: it could get the weight of the wrong one (e+ e- > z h, h > z z).
+   OM: without flavour grouping (apply_flavor_grouping False): long names of decay chains
+       (4 tops) gave the same directory to several matrix elements, of which only one was
+       kept; decay chains with beams that have some flavours in common only (define us = u s;
+       us q3 > z us q3, z > e+ e-) lost or added a beam order.
+   OM: output standalone and standalone_fortran with flavour grouping: crossed processes with
+       identical particles that decay to different members of a group had the symmetry factor of
+       the identical case: with p p > z z j, z > l+ l-, the |M|^2 of u u~ > z z g with
+       e+ e- mu+ mu- was 2 times too small. Rates (mg7, madevent) were right.
+   OM: python library of standalone_fortran (all_matrix.f, since 0.2.0): with the flavours in
+       another order than the tabulated one, momenta were exchanged between legs that are not
+       identical, or not exchanged when needed (z > q q~ q q~, z z with two decays), and the
+       value was wrong. Without process id, only the first of two definitions with the same
+       grouped particles was found (NaN for the others).
+   OM: flavour grouping: output madevent and standalone_fortran stopped with "No diagram left after
+       trimming for flavor" when a group of processes without decay has no flavour at all
+       (g d > b j j): this group is now left out.
+   OM: two different matrix elements with the same number @N and the same particles (u u~ > z d d~
+       with QCD=2 QED=1 @1 and QCD=0 QED=3 @1) had the same directory, and the first one was
+       lost silently, with or without grouping. The output now stops and asks for different
+       numbers (which is the default when no @N is given).
+   OM: flavour grouping: the flavours of a process without decay are now built from the diagrams
+       as those of a decay chain, instead of checking each combination on each diagram.
+       generate p p > w+ w+ j j / d QCD=0 with a CKM matrix: 8-9 minutes -> 73 seconds.
    VH: loop_sm: the seven R2 couplings R2_GGGpGm_* of the g g G+ G- vertex were four times
        too large (their Vector_/Axial_ parameters are twice the q q' G+ couplings) and are
        divided by 4, the G G G0 G0 normalisation. Only Feynman-gauge processes with two

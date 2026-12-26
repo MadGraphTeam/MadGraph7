@@ -2503,11 +2503,13 @@ class Model(PhysicsObject):
         return any(name in names for name in dependence)
 
     def get_rge_parameters_used(self, couplings):
-        """Names of the parameters evolved by the RGE of running.py (aS
-        excluded) on which at least one of these couplings depends. Only the
-        madevent/aMC@NLO Fortran outputs evolve them event by event."""
+        """Names of the parameters evolved by the RGE of running.py (the
+        strong coupling, aS or G, excluded) on which at least one of these
+        couplings depends. The madevent/aMC@NLO Fortran outputs and the
+        MadMatrix libraries that take the extra scale (running_blocks of
+        madmatrix/model_handling.py) evolve them event by event."""
 
-        names = self.get_scale_dependent_parameters() - set(['aS'])
+        names = self.get_scale_dependent_parameters() - set(['aS', 'G'])
         if not names:
             return set()
         coupling_dep = self.get('coupling_dep')
@@ -2533,7 +2535,8 @@ class Model(PhysicsObject):
         for element in self['running_elements']:
             for param_list in element.run_objects:
                 for param in param_list:
-                    if param.lhablock.upper() != 'SMINPUTS' and \
+                    # G, the coupling of the M1 terms, is in no block
+                    if param.lhablock and param.lhablock.upper() != 'SMINPUTS' and \
                        (param.lhablock.lower(), tuple(param.lhacode)) in external:
                         blocks.add(param.lhablock)
         return blocks
@@ -4015,12 +4018,17 @@ class Diagram(PhysicsObject):
         return external_legs
         
     def renumber_legs(self, perm_map, leg_list):
-        """Renumber legs in all vertices according to perm_map"""
+        """Renumber legs in all vertices according to perm_map. leg_list: the
+        external legs with their new numbers, which give the state and the
+        polarization (w+{0} w-{T} and w-{0} w+{T} have the same diagrams)."""
 
         vertices = VertexList()
         min_dict = copy.copy(perm_map)
         # Dictionary from leg number to state
         state_dict = dict([(l.get('number'), l.get('state')) for l in leg_list])
+        # and to polarization, for those not used in a vertex yet
+        pol_dict = dict([(l.get('number'), l.get('polarization'))
+                         for l in leg_list])
         # First renumber all legs in the n-1->1 vertices
         for vertex in self.get('vertices')[:-1]:
             vertex = copy.copy(vertex)
@@ -4028,6 +4036,8 @@ class Diagram(PhysicsObject):
             for leg in leg_list[:-1]:
                 leg.set('number', min_dict[leg.get('number')])
                 leg.set('state', state_dict[leg.get('number')])
+                if leg.get('number') in pol_dict:
+                    leg.set('polarization', pol_dict.pop(leg.get('number')))
             min_number = min([leg.get('number') for leg in leg_list[:-1]])
             leg = leg_list[-1]
             min_dict[leg.get('number')] = min_number
@@ -4045,6 +4055,8 @@ class Diagram(PhysicsObject):
         for leg in leg_list:
             leg.set('number', min_dict[leg.get('number')])
             leg.set('state', state_dict[leg.get('number')])
+            if leg.get('number') in pol_dict:
+                leg.set('polarization', pol_dict.pop(leg.get('number')))
         vertex.set('legs', leg_list)
         vertices.append(vertex)
         # Finally create new diagram
@@ -4275,6 +4287,150 @@ class DiagramList(PhysicsObjectList):
         return list(values)
 
 #===============================================================================
+# LegSymmetry
+#===============================================================================
+class LegSymmetry(object):
+    """The exchanges of external legs that only rename the legs of a process
+    whose merged particles (flavour grouping) have a flavour each.
+
+    Two legs can be exchanged alone if they have the same id and polarization,
+    are both initial or both final, and are products of the same decay: the q
+    of the core process and the q of the decay in 'z q q~, z > q q~' can not.
+    Two decaying particles with the same id, polarization and products are
+    exchanged with all their products. Legs are read by position, from 0, in
+    the order of Process.get_legs_with_decays."""
+
+    class Node(object):
+        """The legs of one state, or the products of one decay (tree: see
+        Process.get_final_state_tree, positions: iterator on those left)"""
+
+        def __init__(self, tree, positions):
+            legs, decays = {}, {}
+            for leg, products in tree:
+                label = (leg.get('id'), tuple(sorted(leg.get('polarization'))))
+                if products is None:
+                    legs.setdefault(label, []).append(next(positions))
+                else:
+                    decays.setdefault(label, []).append(
+                                  LegSymmetry.Node(products, positions))
+            # [(label, positions of the stable legs)]
+            self.legs = sorted(legs.items())
+            # [(label, Nodes of the decaying ones)], equal ones side by side
+            self.decays = [(label, sorted(nodes, key=LegSymmetry.Node.shape))
+                           for label, nodes in sorted(decays.items())]
+
+        def shape(self):
+            """Equal for two decays with the same products"""
+            return ([(label, len(legs)) for label, legs in self.legs],
+                    [(label, [node.shape() for node in nodes])
+                     for label, nodes in self.decays])
+
+        def signature(self, values):
+            return (tuple((label, tuple(sorted([values[i] for i in legs])))
+                          for label, legs in self.legs),
+                    tuple((label, tuple(sorted([node.signature(values)
+                                                for node in nodes])))
+                          for label, nodes in self.decays))
+
+        def leg_groups(self):
+            """The positions of the legs, those with one label in one decay
+            together. Two nodes of one shape give the same list of lengths."""
+            return [legs for _, legs in self.legs] + [
+                legs for _, nodes in self.decays for node in nodes
+                for legs in node.leg_groups()]
+
+        def block_exchanges(self):
+            """The exchanges of decays with all their products, inside this
+            node: {slot: leg that goes there}"""
+            res = [{}]
+            for _, nodes in self.decays:
+                shapes = [node.shape() for node in nodes]
+                blocks = [sum(node.leg_groups(), []) for node in nodes]
+                exchanges = []
+                for order in itertools.permutations(range(len(nodes))):
+                    if [shapes[i] for i in order] != shapes:
+                        continue
+                    moved = dict(item for i, j in enumerate(order)
+                                 for item in zip(blocks[i], blocks[j]))
+                    # the exchanges inside a block act on what it receives
+                    for inner in itertools.product(*[node.block_exchanges()
+                                                     for node in nodes]):
+                        inner = dict(item for exchange in inner
+                                     for item in exchange.items())
+                        exchanges.append(dict((slot, moved[inner.get(slot, slot)])
+                                              for slot in moved))
+                res = [dict(list(done.items()) + list(new.items()))
+                       for done in res for new in exchanges]
+            return res
+
+    def __init__(self, process):
+        self.nexternal = len(process.get_legs_with_decays())
+        positions = iter(range(self.nexternal))
+        self.initial = self.Node([(leg, None) for leg in process.get('legs')
+                                  if not leg.get('state')], positions)
+        self.final = self.Node(process.get_final_state_tree(), positions)
+        self.mirror_beams = process.has_same_initial_multiparticle()
+
+    def signature(self, values):
+        """Hashable, equal for two lists of flavours of the external legs if an
+        exchange of legs turns one into the other.
+
+        The beams are not only names: u d and d u are two contributions. They
+        have one signature if the outputs add the second from the first
+        (Process.has_same_initial_multiparticle), as for 'q q', and not for
+        'q u' with a q that can be a u."""
+        if self.mirror_beams:
+            initial = self.initial.signature(values)
+        else:
+            initial = tuple(values[i] for _, legs in self.initial.legs
+                            for i in legs)
+        return (initial, self.final.signature(values))
+
+    def leg_order(self, other):
+        """The leg of this process in each slot of another one that has the
+        same legs (and decays) in another order, None if it has other legs."""
+
+        order = {}
+        for mine, theirs in ((self.initial, other.initial),
+                             (self.final, other.final)):
+            if mine.shape() != theirs.shape():
+                return None
+            order.update(zip(sum(theirs.leg_groups(), []),
+                             sum(mine.leg_groups(), [])))
+        return [order[slot] for slot in range(self.nexternal)]
+
+    def leg_classes(self, crossing=None, anti=None):
+        """For each leg a number, from 1, equal for those that can be exchanged
+        alone.
+
+        With crossing, those of the crossed process that has in its slot k the
+        leg crossing[k] of this one (the decays stay in the final state); anti
+        gives the code of the antiparticle."""
+        if crossing is None:
+            crossing, anti = range(self.nexternal), lambda pdg: pdg
+        labels = dict((i, legs) for legs in map(tuple, self.final.leg_groups())
+                      for i in legs)
+        # the legs of the core process, read as outgoing
+        labels.update((i, (pol, anti(pdg))) for (pdg, pol), legs in
+                      self.initial.legs for i in legs)
+        labels.update((i, (pol, pdg)) for (pdg, pol), legs in self.final.legs
+                      for i in legs)
+        ninitial = sum(len(legs) for _, legs in self.initial.legs)
+        numbers = {}
+        return [numbers.setdefault((k < ninitial, labels[i]), len(numbers) + 1)
+                for k, i in enumerate(crossing)]
+
+    def block_exchanges(self, crossing=None):
+        """The exchanges of decays with all their products, as lists giving
+        the leg that goes to each slot. The first one is the identity.
+        crossing: see leg_classes."""
+        if crossing is None:
+            crossing = range(self.nexternal)
+        slot = dict((i, k) for k, i in enumerate(crossing))
+        return [[slot[exchange.get(i, i)] for i in crossing]
+                for exchange in self.final.block_exchanges()]
+
+#===============================================================================
 # Process
 #===============================================================================
 class Process(PhysicsObject):
@@ -4501,6 +4657,99 @@ class Process(PhysicsObject):
                 value = [value]
 
         return super(Process, self).set(name, value) # call the mother routine
+
+    # Number of this process among those with the same name (see shell_string)
+    # and other flavors of the merged particles, set by
+    # MultiProcess.set_flavor_parts
+    flavor_part = 1
+
+    def get_flavor_suffix(self):
+        """What tells the directory of this process (with its decays) from the
+        one of a process with the same particles and other flavors"""
+
+        suffix = '_f%d' % self.flavor_part if self.flavor_part > 1 else ''
+        return suffix + ''.join(decay.get_flavor_suffix() for decay in
+                                self.get('decay_chains'))
+
+    # Restrictions on the propagators, compared with the ids of the diagrams
+    propagator_restrictions = ('forbidden_particles', 'forbidden_s_channels',
+                               'required_s_channels')
+
+    def _merged_members(self):
+        """{signed merged code: [signed member codes]} of the model"""
+
+        merged = self.get('model').get('merged_particles') or {}
+        return dict((sign * code, [sign * pdg for pdg in members])
+                    for code, members in merged.items() for sign in (1, -1))
+
+    def get_physical_restriction(self, name):
+        """The ids of a restriction ('forbidden_particles',
+        'forbidden_s_channels' or 'required_s_channels') as real particles:
+        a merged particle (flavour grouping) is replaced by its members."""
+
+        members = self._merged_members()
+        if name == 'required_s_channels':
+            return [list(ids) for id_list in self.get(name) for ids in
+                    itertools.product(*[members.get(i, [i]) for i in id_list])]
+        return [pdg for i in self.get(name) for pdg in members.get(i, [i])]
+
+    def get_diagram_restriction(self, name):
+        """The ids of a restriction as the diagrams carry them. With flavour
+        grouping a u propagator has the code of the merged quark, never 2. A
+        merged particle is forbidden when all its members are; when only some
+        are, the restriction depends on the flavours of the external legs (see
+        Amplitude.split_by_flavor_restrictions). A required member is replaced
+        by its merged particle, the flavour being checked there as well."""
+
+        members = self._merged_members()
+        if not members:
+            return self.get(name)
+        if name == 'required_s_channels':
+            codes = dict((pdg, code) for code, pdgs in members.items()
+                         for pdg in pdgs)
+            res = []
+            for id_list in self.get(name):
+                ids = [codes.get(i, i) for i in id_list]
+                if ids not in res:
+                    res.append(ids)
+            return res
+        physical = self.get_physical_restriction(name)
+        return physical + [code for code, pdgs in members.items()
+                           if all(pdg in physical for pdg in pdgs)]
+
+    def get_split_merged_particles(self):
+        """The (positive) codes of the merged particles of which a restriction
+        on the propagators names some members only: the diagrams then depend on
+        the flavours of the external legs. Empty without flavour grouping."""
+
+        res = []
+        members = self._merged_members()
+        for name in self.propagator_restrictions if members else ():
+            if name == 'required_s_channels':
+                physical = sum(self.get_physical_restriction(name), [])
+                res.extend(abs(code) for code, pdgs in members.items()
+                           if any(pdg in physical for pdg in pdgs))
+            else:
+                physical = self.get_physical_restriction(name)
+                res.extend(abs(code) for code, pdgs in members.items()
+                           if 0 < sum(pdg in physical for pdg in pdgs) < len(pdgs))
+        return frozenset(res)
+
+    def check_nlo_flavor_restrictions(self):
+        """Refuse a perturbed process (NLO, [virt=], [noborn=]) with a
+        restriction that depends on the flavours of the external legs: the FKS
+        configurations, the reals and the loops are not split as the LO
+        amplitudes are (Amplitude.split_by_flavor_restrictions), and would
+        ignore it."""
+
+        if self.get('perturbation_couplings') and \
+                self.get_split_merged_particles():
+            raise InvalidCmd(
+                "%s: with grouped flavors at NLO, a restriction on the "
+                "propagators (/ $$ or > X >) can not name some flavors only of "
+                "a merged particle. Use 'set nlo_flavor_grouping False' and "
+                "generate the process again." %
+                self.nice_string().replace('Process: ', ''))
 
     def get_squared_order_type(self, order):
         """ Return what kind of squared order constraint was specified for the
@@ -4965,6 +5214,10 @@ class Process(PhysicsObject):
         # Just to be safe, remove all spaces
         mystr = mystr.replace(' ', '')
 
+        # Same particles as another process, for other flavors
+        if self.flavor_part > 1:
+            mystr += '_f%d' % self.flavor_part
+
         for decay in self.get('decay_chains'):
             mystr = mystr + "_" + decay.shell_string(schannel,forbid, main=False,
                                                      pdg_order=pdg_order)
@@ -5083,7 +5336,8 @@ class Process(PhysicsObject):
         
     def get_initial_leg_signature(self, number):
         """Return a flavor signature for one initial leg: the (sorted) content of
-        its multiparticle definition when it has one, else its concrete pdg.
+        its multiparticle definition when it has one, else its concrete pdg,
+        followed by its polarization (q{L} and q{R} are two different beams).
 
         The pdgs are kept *signed*. A beam that can only be an e+ does not span
         the same flavors as one that can only be an e-, so "e+ e- > e+ e-" must
@@ -5091,13 +5345,16 @@ class Process(PhysicsObject):
         both beams look like "an electron", the e+ e- flavor got mirrored and the
         cross-section came out twice too large."""
 
+        polarization = tuple(tuple(sorted(leg.get('polarization'))) for leg in
+                             self.get('legs') if not leg.get('state') and
+                             leg.get('number') == number)
         flavor = self.get_initial_flavor(number)
         if flavor:
-            return tuple(sorted(flavor))
+            return tuple(sorted(flavor)) + polarization
         pdg = self.get_initial_pdg(number)
         if pdg is None:
             return tuple()
-        return (pdg,)
+        return (pdg,) + polarization
 
     def has_same_initial_multiparticle(self):
         """True when both initial legs range over the *same* set of flavors.
@@ -5166,6 +5423,82 @@ class Process(PhysicsObject):
 
         return [leg for leg in self.get('legs') if leg.get('state') == True]
     
+    def get_final_state_tree(self):
+        """The final state with its decays: a list of (leg, products) with
+        products None for a stable leg, and the list of the decay otherwise.
+        Read depth first, the stable legs are those of get_legs_with_decays."""
+
+        decays = list(self.get('decay_chains'))
+        tree = []
+        for leg in self.get_final_legs():
+            ids = [decay.get('legs')[0].get('id') for decay in decays]
+            products = None
+            if leg.get('id') in ids:
+                products = decays.pop(ids.index(leg.get('id'))).\
+                                                         get_final_state_tree()
+            tree.append((leg, products))
+        return tree
+
+    def get_decay_legs(self):
+        """[(id of the decaying particle, (position, ...))] for each decay, the
+        ones inside another decay included: the positions of its products in
+        get_legs_with_decays, starting at 0."""
+
+        decays = []
+
+        def walk(tree, position):
+            for leg, products in tree:
+                if products is None:
+                    position += 1
+                    continue
+                index = len(decays)
+                decays.append(None)
+                first, position = position, walk(products, position)
+                decays[index] = (leg.get('id'), tuple(range(first, position)))
+            return position
+
+        walk(self.get_final_state_tree(), self.get_ninitial())
+        return decays
+
+    def get_decay_polarizations(self):
+        """For each leg of get_legs_with_decays, the polarizations of the
+        decaying particles it comes from, the first one first"""
+
+        def walk(tree, mothers):
+            for leg, products in tree:
+                if products is None:
+                    polarizations.append(mothers)
+                else:
+                    walk(products, mothers + (canonical_polarization(
+                                                 leg.get('polarization')),))
+
+        polarizations = [()] * self.get_ninitial()
+        walk(self.get_final_state_tree(), ())
+        return polarizations
+
+    def get_leg_symmetry(self):
+        """See LegSymmetry"""
+
+        return LegSymmetry(self)
+
+    def get_beam_key(self, mirror=False):
+        """What tells apart two processes of one definition when the outputs
+        call one of them with the beams exchanged (has_mirror_process): the
+        ids, flavor restrictions and polarizations of the legs, in order. With
+        mirror, those of the process with the two beams exchanged, or None if
+        there is no second beam. The ids alone are not enough with flavour
+        grouping: with bb = b b~, the mirror of _quark _quark~[b~] is
+        _quark~[b~] _quark, not _quark~ _quark[b]."""
+
+        key = [(leg.get('id'), tuple(sorted(leg.get('flavor'))),
+                tuple(sorted(leg.get('polarization'))))
+               for leg in self.get('legs')]
+        if mirror:
+            if self.get_ninitial() != 2:
+                return None
+            key[:2] = key[1::-1]
+        return tuple(key)
+
     def get_final_ids(self):
         """Gives the pdg codes for final state particles"""
 
@@ -5293,6 +5626,40 @@ class Process(PhysicsObject):
                                        self.get('decay_chains')]))
 
         return sorted_list
+
+    def flavors_for_sort(self):
+        """The flavor restrictions of the legs (flavour grouping), decays
+        included, in an order that does not depend on the one of the legs.
+        list_for_sort, hence ==, only has the ids: the decays z > u u~ g and
+        z > d d~ g are both z > _quark _quark~ g there."""
+
+        res = [sorted((leg.get('id'), sorted(leg.get('flavor')))
+                      for leg in self.get('legs') if leg.get('state') == state)
+               for state in (False, True)]
+        res.extend(sorted(decay.flavors_for_sort()
+                          for decay in self.get('decay_chains')))
+        return res
+
+    def restrictions_for_sort(self):
+        """What decides the diagrams and the helicities of the process for given
+        ids and flavors (list_for_sort, flavors_for_sort): the orders, the
+        s-channels and particles asked for or forbidden, the polarizations;
+        decays included, in an order that does not depend on the one of the
+        legs."""
+
+        res = [sorted(self.get(name).items()) for name in
+               ('orders', 'overall_orders', 'squared_orders', 'sqorders_types',
+                'constrained_orders')]
+        res.extend(sorted(self.get(name)) for name in
+                   ('required_s_channels', 'forbidden_onsh_s_channels',
+                    'forbidden_s_channels', 'forbidden_particles'))
+        res.append(sorted((leg.get('id'), leg.get('state'),
+                           sorted(leg.get('polarization')))
+                          for leg in self.get('legs')))
+        res.append([decay.restrictions_for_sort() for decay in
+                    sorted(self.get('decay_chains'),
+                           key=lambda decay: decay.list_for_sort())])
+        return res
 
     def compare_for_sort(self, other):
         """Sorting routine which allows to sort processes for
@@ -5525,7 +5892,7 @@ class ProcessDefinition(Process):
 
         # Find s-channel propagators corresponding to the different orders
         max_order_prop = []
-        for idlist in self.get('required_s_channels'):
+        for idlist in self.get_diagram_restriction('required_s_channels'):
             max_order_prop.append([0,0])
             for id in idlist:
                 for parts, value in zip(particles, hierarchy):
@@ -5568,27 +5935,53 @@ class ProcessDefinition(Process):
                  if leg['state'] == False]
         fspols = [leg['polarization'] for leg in self['legs'] \
                  if leg['state'] == True]
+        # So does the flavour restriction of a merged particle: e+ is
+        # _anti_lepton restricted to [-11]. Each leg keeps the flavours of its
+        # multi-leg that belong to its merged particle, as in
+        # generate_multi_amplitudes (the initial-state ones crossed), and they
+        # are part of the double-counting tags: with `define qa = u d~` and
+        # `define qb = u~ d`, qa qb gives u u~ and d~ d, both _quark
+        # _anti_quark.
+        isflavors = [leg['flavor'] for leg in self['legs'] \
+                 if leg['state'] == False]
+        fsflavors = [leg['flavor'] for leg in self['legs'] \
+                 if leg['state'] == True]
+        merged = self['model'].get('merged_particles') if self['model'] \
+                 else {}
+
+        def leg_flavors(pdg, flavors):
+            members = merged.get(abs(pdg), [])
+            return tuple(sorted(f for f in flavors
+                                if abs(f) in members and f * pdg > 0))
 
         red_isidlist = []
         # Generate all combinations for the initial state
         for prod in itertools.product(*isids):
+            isflav = [leg_flavors(id, flavors)
+                      for id, flavors in zip(prod, isflavors)]
             # list() so that every yielded process owns its polarization
             # rather than sharing the definition's list object
-            islegs = [Leg({'id':id, 'state': False, 'polarization': list(pol)})
-                      for id, pol in zip(prod, ispols)]
-            if tuple(sorted(prod)) in red_isidlist:
+            islegs = [Leg({'id':id, 'state': False, 'polarization': list(pol),
+                           'flavor': [-f for f in flav]})
+                      for id, pol, flav in zip(prod, ispols, isflav)]
+            tag = tuple(sorted(zip(prod, isflav, map(tuple, ispols))))
+            if tag in red_isidlist:
                     continue
-            red_isidlist.append(tuple(sorted(prod)))
+            red_isidlist.append(tag)
             red_fsidlist = []
             for prod in itertools.product(*fsids):
+                fsflav = [leg_flavors(id, flavors)
+                          for id, flavors in zip(prod, fsflavors)]
                 # Remove double counting between final states
-                if tuple(sorted(prod)) in red_fsidlist:
+                tag = tuple(sorted(zip(prod, fsflav, map(tuple, fspols))))
+                if tag in red_fsidlist:
                     continue
-                red_fsidlist.append(tuple(sorted(prod)))
+                red_fsidlist.append(tag)
                 leg_list = [copy.copy(leg) for leg in islegs]
                 leg_list.extend([Leg({'id':id, 'state': True,
-                                      'polarization': list(pol)})
-                                 for id, pol in zip(prod, fspols)])
+                                      'polarization': list(pol),
+                                      'flavor': list(flav)})
+                                 for id, pol, flav in zip(prod, fspols, fsflav)])
                 legs = LegList(leg_list)
                 process = self.get_process_with_legs(legs)
                 yield process

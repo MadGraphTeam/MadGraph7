@@ -45,6 +45,12 @@ class TestRealHelicityFilter(unittest.TestCase):
         self.run_driver(4, 1, MIRROR_WEIGHTS_DRIVER, nhel=MIRROR_NHEL,
                         diagram_weights=True)
 
+    def test_mask_is_learned_only_at_a_valid_point(self):
+        # An unset counter-event has zero momenta. Called right after a model
+        # change, it reset the mask and taught it that every helicity
+        # vanishes, so the real stayed zero until the next model change.
+        self.run_driver(4, 2, ZERO_MOMENTA_DRIVER)
+
     def test_matrix_scaling_certifies_each_squared_order(self):
         model = import_ufo.import_model('sm')
         external = dict(mothers=[], coupling=[], interaction_id=0)
@@ -384,6 +390,71 @@ end subroutine
 '''
 
 
+ZERO_MOMENTA_DRIVER = '''\
+program check
+  implicit none
+  real(8) width,p(0:3,1)
+  complex(8) coupling
+  logical goodhel(4,1),helready(1)
+  integer t_ident(4,1)
+  common/test_model/coupling,width
+  common/to_helfilter1/goodhel,t_ident,helready
+  p=0d0
+  width=0d0
+  coupling=(1d0,0d0)
+  ! Momenta that are not set: every helicity vanishes. The sum is right,
+  ! but the point teaches nothing, and the vector routine keeps summing
+  ! every helicity.
+  call check_point(p,4)
+  if (helready(1)) stop 10
+  p(0,1)=2d0
+  call check_point(p,4)
+  if (.not.helready(1)) stop 11
+  call check_point(p,2)
+  ! A model change, then an unset counter-event, then the real itself.
+  coupling=(0.5d0,0.1d0)
+  p(0,1)=0d0
+  call check_point(p,4)
+  if (helready(1)) stop 12
+  p(0,1)=2d0
+  call check_point(p,4)
+  call check_point(p,2)
+  ! Invalid momenta at which a helicity does not vanish teach nothing
+  ! either: learning there would keep helicity 3 only.
+  width=1d0
+  p(0,1)=0d0
+  call check_point(p,4)
+  if (helready(1)) stop 13
+  p(0,1)=2d0
+  call check_point(p,4)
+  call check_point(p,3)
+  print *, 'PASS real helicity filtering'
+end program
+''' + DRIVER[DRIVER.index('subroutine check_point'):DRIVER.index('subroutine matrix_1')] + '''\
+subroutine matrix_1(p,nhel,t)
+  implicit none
+  real(8) p(0:3,1),t(0:2),width,norm
+  complex(8) coupling
+  integer nhel(1),calls
+  common/test_model/coupling,width
+  common/test_calls/calls
+  calls=calls+1
+  norm=real(coupling*conjg(coupling),8)
+  t=0d0
+  select case(nhel(1))
+  case(1)
+    t(1)=norm*p(0,1)*(p(0,1)+1d0)
+  case(2)
+    t(1)=norm*p(0,1)*(3d0+p(0,1))
+    t(2)=norm*p(0,1)
+  case(3)
+    t(1)=width**2
+  end select
+  t(0)=sum(t(1:2))
+end subroutine
+''' + DRIVER[DRIVER.index('subroutine mc_capture_model_state'):]
+
+
 CONFIGURATION_DRIVER = '''\
 program check
   implicit none
@@ -472,12 +543,13 @@ program check
   mass=10d0
   call check_point(p,4)
   call check_point(p,3)
-  ! A zero strong coupling needs a new mask on entry and on exit.
+  ! A zero strong coupling needs a new mask on entry and on exit. Every
+  ! helicity vanishes there, which teaches nothing: each call sums them all.
   g=0d0
   gc1=(0d0,0d0)
   gc2=(0d0,0d0)
   call check_point(p,4)
-  call check_point(p,0)
+  call check_point(p,4)
   g=2d0
   gc1=(2d0,0d0)
   gc2=(0d0,4d0)
@@ -641,6 +713,7 @@ program check
   real(8) violation,p(0:3,2)
   common/test_model/violation
   p=0d0
+  p(0,2)=1d0
   violation=0d0
   ! Parity: each mirror pair is computed once after the first point.
   p(0,1)=1d0
@@ -726,6 +799,7 @@ program check
   real(8) p(0:3,2),ans(0:1)
   get_real_diagram_weights=.true.
   p=0d0
+  p(0,2)=1d0
   p(0,1)=1d0
   call smatrix1_splitorders(p,ans)
   ! the first point counts the representatives (rows 1 and 2) only,

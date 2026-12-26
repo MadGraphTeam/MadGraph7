@@ -53,8 +53,7 @@ class TestIEEEScope(unittest.TestCase):
         # call of a routine that uses an IEEE module, about 0.2 microseconds:
         # the NLO code tests finiteness with is_finite of mc_finite. Only its
         # fallback for representations other than binary64 uses
-        # ieee_arithmetic, and the oracle report of mc_batch_trace, a debug
-        # trace that stays a self-contained module.
+        # ieee_arithmetic.
         use = re.compile(r'^[ \t]*use\b[^!\n]*\bieee_(arithmetic|exceptions|features)\b',
                          re.IGNORECASE | re.MULTILINE)
         nlo = TEMPLATE.parent
@@ -62,5 +61,4 @@ class TestIEEEScope(unittest.TestCase):
                        for path in nlo.rglob('*')
                        if path.suffix.lower() in ('.f', '.f90', '.inc') and path.is_file()
                        for _ in use.finditer(path.read_text(errors='replace')))
-        self.assertEqual(found, ['Source/BornSupport/mc_finite.f90',
-                                 'SubProcesses/mc_batch_trace.f90'])
+        self.assertEqual(found, ['Source/BornSupport/mc_finite.f90'])

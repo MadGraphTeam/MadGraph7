@@ -40,7 +40,9 @@ class NativeIntegrandFixture(unittest.TestCase):
             fortran_routine(TEMPLATE / 'fks_singular.f', 'get_born_flow') +
             fortran_routine(TEMPLATE / 'fks_singular.f', 'get_born_flow_weights') +
             fortran_routine(TEMPLATE / 'driver_mintMC.f', 'sigintF') +
-            fortran_routine(TEMPLATE / 'driver_mintMC.f', 'sigintF_advance'))
+            fortran_routine(TEMPLATE / 'driver_mintMC.f', 'sigintF_advance') +
+            fortran_routine(TEMPLATE / 'driver_mintMC.f', 'setup_native_integrand') +
+            fortran_routine(TEMPLATE / 'driver_mintMC.f', 'native_nbody_sector'))
         # These operations do not participate in the rejection protocol. The
         # fixture below supplies the Born proposals and contribution records.
         noops = ('find_iproc_map', 'setup_event_attributes',

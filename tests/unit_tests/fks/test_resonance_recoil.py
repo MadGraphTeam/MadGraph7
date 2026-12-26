@@ -149,6 +149,105 @@ class TestResonancePartition(unittest.TestCase):
             self.assertIn("PASS resonance partitions and mixed Born orders", result.stdout)
 
 
+RECOIL_GROUPS_CHECK = """module mint_module
+  integer :: iconfig=0
+end module
+
+program check_groups
+  implicit none
+  include 'genps.inc'
+  include 'nexternal.inc'
+  include 'born_conf.inc'
+  include 'nFKSconfigs.inc'
+  include 'row_topologies.inc'
+  include 'fks_info.inc'
+  integer :: nfksprocess,i,ngroups,group_config(lmaxconfigs),group_of(lmaxconfigs)
+  common/c_nfksprocess/nfksprocess
+  mapconfig=0
+  mapconfig(0:4)=[4,1,2,3,4]
+  uborn_vanishing=.false.
+  ! The first diagram vanishes for the second Born row. The diagrams of the
+  ! real emission that vanish have no part in this.
+  uborn_vanishing(1,2)=.true.
+  vanishing=.true.
+  do i=1,fks_configs
+    nfksprocess=i
+    group_config=0
+    call native_recoil_groups(ngroups,group_config,group_of)
+    if (ngroups.ne.2) error stop 'number of groups'
+    if (has_physical_fks_classes.and.born_fks_map_d(i).eq.2) then
+      if (any(group_of.ne.[0,1,2,1,0])) error stop 'groups of the row'
+      if (any(group_config(:2).ne.[2,3])) error stop 'representatives of the row'
+    else
+      if (any(group_of.ne.[1,1,2,1,0])) error stop 'groups'
+      if (any(group_config(:2).ne.[1,3])) error stop 'representatives'
+    endif
+  enddo
+  print *,'PASS native recoil groups'
+end program
+
+! The third diagram has another recoil than the other ones.
+subroutine select_native_recoil(i)
+  use fks_phase_space_data, only: resonance_members,initial_recoil_leg
+  use mint_module, only: iconfig
+  implicit none
+  integer :: i
+  if (iconfig.ne.i) error stop 'channel of the diagram'
+  resonance_members=.false.
+  resonance_members(3:4)=i.ne.3
+  initial_recoil_leg=0
+end subroutine
+"""
+
+
+@unittest.skipUnless(shutil.which("gfortran"), "requires gfortran")
+class TestNativeRecoilGroups(unittest.TestCase):
+    """The diagram that stands for a group of recoil histories is clustered:
+    in a grouped output, it must exist for the flavour row."""
+
+    includes = {
+        "nexternal.inc": "integer nexternal,nincoming\nparameter(nexternal=6,nincoming=2)",
+        "genps.inc": "integer max_branch,lmaxconfigs\n"
+                     "parameter(max_branch=3,lmaxconfigs=5)",
+        "nFKSconfigs.inc": "integer fks_configs\nparameter(fks_configs=3)",
+        "born_conf.inc": "integer mapconfig(0:lmaxconfigs)\ncommon/test_born_conf/mapconfig",
+        "fks_info.inc": "logical has_physical_fks_classes\n"
+                        "parameter(has_physical_fks_classes=%s)\n"
+                        "integer born_fks_map_d(3)\n"
+                        "data born_fks_map_d/1,2,1/",
+    }
+
+    def check_groups(self, grouped):
+        with tempfile.TemporaryDirectory(prefix="mg5_recoil_groups_") as tmp:
+            work = Path(tmp)
+            for name, source in self.includes.items():
+                if name == "fks_info.inc":
+                    source = source % (".true." if grouped else ".false.")
+                (work / name).write_text("".join(
+                    "      " + line + "\n" for line in source.splitlines()))
+            shutil.copy(TEMPLATE / "row_topologies.inc", work)
+            (work / "check.f90").write_text(RECOIL_GROUPS_CHECK)
+            (work / "groups.f").write_text("\n".join(
+                fortran_routine(TEMPLATE / filename, name) for filename, name in (
+                    ("resonance_histories.f", "native_recoil_groups"),
+                    ("chooser_functions.f", "uborn_row"))))
+            result = subprocess.run([
+                shutil.which("gfortran"), "-O0", "-std=legacy", "-fcheck=all",
+                "-ffixed-line-length-none", "-I", str(work),
+                str(TEMPLATE / "fks_phase_space_data.f"), "check.f90", "groups.f",
+                "-o", "check"], cwd=work, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            result = subprocess.run([str(work / "check")], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("PASS native recoil groups", result.stdout)
+
+    def test_recoil_groups_without_rows(self):
+        self.check_groups(grouped=False)
+
+    def test_recoil_groups_leave_out_vanishing_diagrams(self):
+        self.check_groups(grouped=True)
+
+
 def spin_frame_routines():
     """Keep the real frame/phase consumers; only generated masks are supplied."""
     return [fortran_routine(TEMPLATE / "boost_to_frame.f", name) for name in

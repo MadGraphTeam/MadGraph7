@@ -1059,6 +1059,7 @@ class HelpToCmd(cmd.HelpCmd):
         logger.info("      --hel_recycling_jamp=rows|fold|expanded: [standalone|mg7] how the recycled build makes the color flows: rows (default) stores every amplitude per helicity row and runs the plain color code once per row, as the fortran recycler does; fold adds each amplitude into per-row shared sub-expressions; expanded into every color flow.")
         logger.info("      --hel_recycling_tables=False: [standalone|mg7] write the recycled amplitudes as straight-line code instead of tables (default True; straight-line code stops fitting in the caches on large processes).")
         logger.info("      --hel_recycling_max=<n>: [standalone|mg7] keep the plain code when the recycled block would exceed n statements, which no longer runs from the caches and is slower (default 300000, 0 for no limit).")
+        logger.info("      --derivatives=True: [standalone|mg7] write an output that can also be built with DUAL=1 (make variable, CPU/SIMD backends): a second library, next to the plain one, whose evaluations return the matrix element and its exact derivative along one direction in the param_card inputs (default False).")
         logger.info("      --axial_gauge=True: [madevent|standalone_fortran|standalone|mg7] build the polarisation of massless vectors in the axial gauge of another external leg, and quantise the spin of the massive final-state fermions along the reference shared by at least two of the massless vectors they couple to, instead of along their own momentum, so that whole diagrams and helicity configurations vanish (default:False). The two spin states of such a fermion are not helicity states: its helicity is written as 9 (unknown) in the event file.")
         logger.info("      --fermion_reference=False: with --axial_gauge=True, keep the massive fermions in the helicity basis (default:True; always False for a polarised process and with --density).")
         logger.info("      --mask=False: [madevent|standalone_fortran] disable flavor-mask optimization for grouped/merged flavors (default:True).")
@@ -2510,6 +2511,10 @@ This will take effect only in a NEW terminal
             return 'amcatnlo_fks_sa'
         if os.path.isfile(pjoin(bin_path,'madevent')):
             return 'madevent'
+        elif os.path.isfile(pjoin(bin_path,'aMCatNLO')):
+            # Before the src/ catch-all: an NLO output made with
+            # --me_exporter=mg7 also ships the MadMatrix src/ directory.
+            return 'aMC@NLO'
         elif os.path.isfile(pjoin(subproc_path, 'madmatrix_standalone.mk')):
             # the `standalone` (madmatrix) export writes
             # SubProcesses/madmatrix_standalone.mk (the regular mg7 export only
@@ -2527,8 +2532,6 @@ This will take effect only in a NEW terminal
             return 'standalone_cpp_family'
         elif os.path.isdir(mw_path):
             return 'madweight'
-        elif os.path.isfile(pjoin(bin_path,'aMCatNLO')):
-            return 'aMC@NLO'
         elif os.path.isdir(card_path):
             return 'standalone_fortran'
 
@@ -2696,7 +2699,7 @@ This will take effect only in a NEW terminal
             if not args[1].isdigit():
                 raise self.InvalidCmd('%s values should be an integer' % args[0])
             
-        if args[0] in ['loop_optimized_output', 'loop_optimized_tensor_ops', 'loop_color_flows', 'low_mem_multicore_nlo_generation', 'nlo_mixed_expansion', 'auto_gauge']:
+        if args[0] in ['loop_optimized_output', 'loop_optimized_tensor_ops', 'loop_color_flows', 'low_mem_multicore_nlo_generation', 'nlo_mixed_expansion', 'nlo_flavor_grouping', 'auto_gauge']:
             try:
                 args[1] = banner_module.ConfigFile.format_variable(args[1], bool, args[0])
             except Exception:
@@ -3798,7 +3801,7 @@ class CompleteForCmd(cmd.CompleteCmd):
     @cmd.debug()
     def complete_output(self, text, line, begidx, endidx,
                         possible_options = ['f', 'noclean', 'nojpeg'],
-                        possible_options_full = ['-f', '-noclean', '-nojpeg', '--noeps=True','--hel_recycling=False', '--hel_recycling=True', '--hel_recycling_chunk=', '--hel_recycling_max=', '--hel_recycling_jamp=', '--hel_recycling_tables=False',
+                        possible_options_full = ['-f', '-noclean', '-nojpeg', '--noeps=True','--hel_recycling=False', '--hel_recycling=True', '--hel_recycling_chunk=', '--hel_recycling_max=', '--hel_recycling_jamp=', '--hel_recycling_tables=False', '--derivatives=True',
                                                  '--jamp_optim=', '--jamp_orbit=', '--gpu_chunk=', '--gpu_chunk_size=', '--t_strategy=', '--vector_size=4', '--nb_warp=1',
                                                  '--mask=False', '--prefix=', '--use_crossing=True', '--use_crossing=False',
                                                  '--crossing_table=all', '--axial_gauge=True', '--fermion_reference=False']):
@@ -3904,7 +3907,8 @@ class CompleteForCmd(cmd.CompleteCmd):
             if args[1] in ['complex_mass_scheme',\
                            'loop_optimized_output', 'loop_optimized_tensor_ops', 'loop_color_flows',\
                            'include_lepton_initiated_processes',\
-                           'low_mem_multicore_nlo_generation', 'nlo_mixed_expansion']:
+                           'low_mem_multicore_nlo_generation', 'nlo_mixed_expansion',
+                           'nlo_flavor_grouping']:
                 return self.list_completion(text, ['False', 'True', 'default'])
             elif args[1] in ['group_subprocesses']:
                 return self.list_completion(text, ['False', 'True', 'Auto', 'gpu', 'nlo'])
@@ -4314,6 +4318,7 @@ class MadGraphCmd(HelpToCmd, CheckValidForCmd, CompleteForCmd, CmdExtended):
                     'zerowidth_external',
                     'default_unset_couplings',
                     'nlo_mixed_expansion',
+                    'nlo_flavor_grouping',
                     'color_basis',
                     'merge_same_topologies',
                     'merge_quartic_vertices'
@@ -4406,6 +4411,10 @@ class MadGraphCmd(HelpToCmd, CheckValidForCmd, CompleteForCmd, CmdExtended):
                           'zerowidth_external': True,
                           'nlo_mixed_expansion':True,
                           'apply_flavor_grouping': True,
+                          # NLO, [virt=] and [noborn=] processes keep the
+                          # merged flavours of the model (opt-in, see
+                          # dev/plans/nlo_flavour_grouping_madmatrix_reactivation.md)
+                          'nlo_flavor_grouping': False,
                           'color_basis': 'auto',
                           'merge_same_topologies': True,
                           'merge_quartic_vertices': False
@@ -4937,8 +4946,13 @@ This implies that with decay chains:
                         "[treextree]: there is no interference to compute." %
                         myprocdef.nice_string(prefix=False))
     
+                previous_amps = list(self._curr_amps)
                 for amp in amplitudes:
                     if amp not in self._curr_amps:
+                        if amp.shares_flavors(previous_amps):
+                            raise self.InvalidCmd("Duplicate process %s found "
+                                "for some of its flavors. Please check your "
+                                "processes." % amp.nice_string_processes())
                         if warning_duplicate and self._curr_amplicol_defs:
                             check_amplicol_overlap(
                                 amp.get('process'), list(self._curr_amplicol_defs),
@@ -4947,6 +4961,7 @@ This implies that with decay chains:
                     elif warning_duplicate:
                         raise self.InvalidCmd( "Duplicate process %s found. Please check your processes." % \
                                                     amp.nice_string_processes())
+                diagram_generation.MultiProcess.set_flavor_parts(self._curr_amps)
             except Exception:
                 self._curr_proc_defs.pop(-1)
                 raise
@@ -9609,11 +9624,24 @@ This implies that with decay chains:
 
     def warn_rge_not_supported(self):
         """The RGE of running.py is only implemented in the madevent and
-        aMC@NLO Fortran code: say loudly that the other outputs keep the
-        running parameters at their param_card value."""
+        aMC@NLO Fortran code, and in the MadMatrix libraries of 'output
+        standalone' for a caller that gives them the extra scale: say loudly
+        that the other outputs keep the running parameters at their
+        param_card value."""
 
         used = self.get_rge_parameters_used()
         if not used:
+            return
+        if self._export_format == 'standalone':
+            logger.warning(
+                "The model evolves some parameters with the scale (running.py), "
+                "and the process depends on %s. The libraries of 'output "
+                "standalone' evolve them only for a caller that gives the strong "
+                "coupling at the extra scale of each event "
+                "(UMAMI_IN_G_STRONG_EXTRA_SCALE, with the constants "
+                "umami:running_flavours and umami:running_g0:<block>); otherwise, "
+                "as in check_sa.exe, they keep the values given in the param_card "
+                "(at the scale Q= of their block)." % ', '.join(sorted(used)))
             return
         logger.warning(
             "The model evolves some parameters with the scale (running.py), "
@@ -13144,6 +13172,25 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         self.check_set(args)
         self.options[args[0]] = banner_module.ConfigFile.format_variable(args[1],bool,args[0])
         
+    def help_set2_nlo_flavor_grouping(self):
+        logger.info("nlo_flavor_grouping True|False",'$MG:color:GREEN')
+        logger.info(" > (default: False) keep the merged flavours of the model")
+        logger.info("   (apply_flavor_grouping) for NLO, [virt=] and [noborn=]")
+        logger.info("   processes, instead of reloading it with physical flavours.")
+        logger.info(" > No effect when apply_flavor_grouping is False, or for a model")
+        logger.info("   whose flavour grouping NLO does not support (reloaded with")
+        logger.info("   physical flavours). Set it before the first NLO generate:")
+        logger.info("   that generate reloads a grouped model with physical flavours.")
+
+    def set2_nlo_flavor_grouping(self, args, log=True):
+        """Set whether NLO, [virt=] and [noborn=] processes keep the merged
+        flavours of the model. Default: False.
+        Example: set nlo_flavor_grouping True
+        """
+        args = ['nlo_flavor_grouping'] + args
+        self.check_set(args)
+        self.options[args[0]] = banner_module.ConfigFile.format_variable(args[1],bool,args[0])
+
     def help_set2_loop_color_flows(self):
         """Help for set loop_color_flows command"""
         logger.info("loop_color_flows True|False",'$MG:color:GREEN')
@@ -14711,9 +14758,6 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         else:
             collect_mirror = self.options['group_subprocesses']
 
-        def _fastproc(amp):
-            return tuple(l.get('id') for l in amp.get('process').get('legs'))
-
         folds = self._output_folds_crossings()
         originals = []
         for amp in amps:
@@ -14742,7 +14786,14 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                        sorted(zip(ranks, range(len(entries)), entries))]
 
         expanded = diagram_generation.AmplitudeList()
-        seen = {}   # fast_proc -> amplitude, for mirror fold
+
+        def beam_key(proc, mirror=False):
+            """For the mirror fold, between the processes of one definition:
+            u u > u u of another one is not the mirror of this one"""
+            definition = proc.generation_rank[0] if None not in ranks else None
+            return (definition, proc.get('id'), proc.get_beam_key(mirror))
+
+        seen = {}   # beam_key -> amplitude
         for proc, amp, record, kept in entries:
             if record is None:
                 # a base, with the crossings it still folds
@@ -14750,21 +14801,19 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                 if 'crossed_processes' in amp:
                     amp.set('crossed_processes', kept)
                 expanded.append(amp)
-                seen[_fastproc(amp)] = amp
+                seen[beam_key(proc)] = amp
                 continue
             _proc, base_perm, cross_perm = record
             xamp = diagram_generation.MultiProcess.\
                 cross_amplitude(amp, proc, base_perm, cross_perm)
             xamp.set('crossed_processes', [])
-            fp = _fastproc(xamp)
-            mirror = (fp[1], fp[0]) + fp[2:]
-            if collect_mirror and mirror in seen and \
-                    proc.get_ninitial() == 2:
-                seen[mirror].set('has_mirror_process', True)
+            mirror = seen.get(beam_key(proc, mirror=True))
+            if collect_mirror and mirror is not None:
+                mirror.set('has_mirror_process', True)
                 continue
             xamp.set('has_mirror_process', False)
             expanded.append(xamp)
-            seen[fp] = xamp
+            seen[beam_key(proc)] = xamp
         return expanded
 
     @staticmethod
@@ -14786,12 +14835,9 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                 seen = set()
                 for record in a.get('crossed_processes'):
                     xproc = record[0]
-                    initial = xproc.get_initial_ids()
-                    if len(initial) == 2:
-                        key = (tuple(sorted(initial)), tuple(xproc.get_final_ids()))
-                        if key in seen:
-                            continue
-                        seen.add(key)
+                    if xproc.get_beam_key(mirror=True) in seen:
+                        continue
+                    seen.add(xproc.get_beam_key())
                     pairs.append((a, xproc))
         return pairs
 
@@ -15190,6 +15236,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                         subproc_groups.extend(dc_subproc_group.\
                                     generate_helas_decay_chain_subproc_groups())
 
+                    subproc_groups.remove_groups_without_flavor()
                     ndiags = sum([len(m.get('diagrams')) for m in \
                               subproc_groups.get_matrix_elements()])
                     
@@ -15197,20 +15244,11 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                         subproc_groups = subproc_groups.split_nonidentical_grouping()
 
                     self._curr_matrix_elements = subproc_groups
-                    # assign a unique id number to all groups
-                    uid = 0
-                    last_error = None
-                    for group in subproc_groups:
-                        try:
-                            groupme = group.get('matrix_elements')
-                        except  helas_objects.HelasMatrixElement.NoFlavorError as error:
-                            last_error = error
-                            continue
-                        uid += 1 # update the identification number
-                        for me in groupme:
-                            me.get('processes')[0].set('uid', uid)
-                    if uid == 0 and last_error:
-                        raise last_error
+                    # assign a unique id number to all matrix elements: it is
+                    # part of the names that are too long (shell_string)
+                    for uid, me in enumerate(
+                                      subproc_groups.get_matrix_elements()):
+                        me.get('processes')[0].set('uid', uid + 1)
                 else: # Not grouped subprocesses
                     # Same automatic expansion as the grouped path above: an
                     # ungrouped output (e.g. the ungrouped madevent) cannot read
@@ -15307,6 +15345,14 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         made = not self._curr_matrix_elements.get_matrix_elements()
         generated_amps = self._curr_amps
         ndiags, cpu_time = generate_matrix_elements(self,group_processes)
+        if isinstance(self._curr_exporter,
+                      loop_exporters.LoopProcessExporterFortranSA) and \
+                not isinstance(self._curr_exporter,
+                               loop_exporters.LoopInducedExporterME):
+            # One MadLoop prefix per matrix element, as LoopInterface.ML5export
+            # gives them ([noborn=] and [LIxtree=] processes come here).
+            self._curr_exporter.set_unique_process_ids(
+                self._curr_matrix_elements.get_matrix_elements())
         if made:
             self._trimmed_amps = None
             if any(getattr(me, '_flavor_allow_trimming', False) for me in

@@ -680,6 +680,9 @@ class Switcher(object):
     def help_set2_nlo_mixed_expansion(self, *args, **opts):
         return self.cmd.help_set2_nlo_mixed_expansion(self, *args, **opts)
 
+    def help_set2_nlo_flavor_grouping(self, *args, **opts):
+        return self.cmd.help_set2_nlo_flavor_grouping(self, *args, **opts)
+
     def help_set2_output_dependencies(self, *args, **opts):
         return self.cmd.help_set2_output_dependencies(self, *args, **opts)
 

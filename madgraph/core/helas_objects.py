@@ -118,8 +118,15 @@ class IdentifyMETag(diagram_generation.DiagramTag):
                      for p in sorted_tags[1:]]
         else:
             perms = []
-        
-        
+
+        # The diagrams do not show the polarization of a decaying particle:
+        # tell which legs come from the z{0} and which from the z{T}
+        decay_pols = []
+        if sorted_tags and process.get('decay_chains'):
+            decay_pols = process.get_decay_polarizations()
+            decay_pols = [decay_pols[n - 1] for n in
+                          sorted_tags[0].get_external_numbers()]
+
         return [amplitude.get('has_mirror_process'),
                 process.get('id'),
                 process.get_gauge(),
@@ -136,6 +143,7 @@ class IdentifyMETag(diagram_generation.DiagramTag):
                 # every process that was never told anything, so ordinary
                 # flavor combination is untouched.
                 getattr(process, '_excluded_flavors', ()),
+                decay_pols,
                 perms,
                 sorted_tags]
 
@@ -4193,6 +4201,13 @@ class HelasMatrixElement(base_objects.PhysicsObject):
     # only genuinely unphysical diagrams (supporting no flavor at all, e.g.
     # charge-forbidden) are still trimmed.
     enumerate_all_flavors = False
+    # The representative of a permutation class sorts the initial legs too:
+    # at LO the mirror process restores the other order of two different
+    # incoming flavours of one merged particle. NLO has no mirror process,
+    # so FKS keeps the initial legs in their order (d~ s~ and s~ d~ are two
+    # rows of its Born, as in the physical output). Only the final legs are
+    # then permuted.
+    ordered_initial_flavors = False
 
     def default_setup(self):
         """Default values for all properties"""
@@ -4299,7 +4314,8 @@ class HelasMatrixElement(base_objects.PhysicsObject):
 
     # Customized constructor
     def __init__(self, amplitude=None, optimization=1,
-                 decay_ids=[], gen_color=True, enumerate_all_flavors=None):
+                 decay_ids=[], gen_color=True, enumerate_all_flavors=None,
+                 ordered_initial_flavors=None):
         """Constructor for the HelasMatrixElement. In particular allows
         generating a HelasMatrixElement from an Amplitude, with
         automatic generation of the necessary wavefunctions
@@ -4311,6 +4327,8 @@ class HelasMatrixElement(base_objects.PhysicsObject):
         # standalone/LO callers retain their existing class-level default.
         if enumerate_all_flavors is not None:
             self.enumerate_all_flavors = bool(enumerate_all_flavors)
+        if ordered_initial_flavors is not None:
+            self.ordered_initial_flavors = bool(ordered_initial_flavors)
 
         if amplitude != None:
             if isinstance(amplitude, diagram_generation.Amplitude):
@@ -4967,7 +4985,7 @@ class HelasMatrixElement(base_objects.PhysicsObject):
 
         # Calculate identical particle factors for
         # this matrix element
-        self.identical_decay_chain_factor(list(decay_dict.values()))
+        self.identical_decay_chain_factor(decay_dict)
         
     
     def get_nb_flavors(self):
@@ -5502,85 +5520,61 @@ class HelasMatrixElement(base_objects.PhysicsObject):
             if key in new_wf_keys:
                 old_wf.set(key, new_wf[key])
 
-    def identical_decay_chain_factor(self, decay_chains):
-        """Calculate the denominator factor from identical decay chains"""
+    def identical_decay_chain_factor(self, decay_dict):
+        """Calculate the denominator factor from identical decay chains.
+        decay_dict: {number of the decaying leg: its decay}"""
 
-        final_legs = [leg.get('id') for leg in \
-                      [leg for leg in self.get('processes')[0].get('legs') if leg.get('state') == True]]
+        final_legs = self.get('processes')[0].get_final_legs()
+        polarizations = dict((leg.get('number'),
+                              tuple(sorted(leg.get('polarization'))))
+                             for leg in final_legs)
 
-        final_pols = [leg.get('polarization') for leg in \
-                      [leg for leg in self.get('processes')[0].get('legs') if leg.get('state') == True]]
-        
-        pols_by_id = {}
-        for id, pol in zip(final_legs, final_pols):
-            if id not in pols_by_id:
-                pols_by_id[id]  = {tuple(pol):1}
-            else:
-                if tuple(pol) in pols_by_id[id]:
-                    pols_by_id[id][tuple(pol)] += 1
-                else:
-                    pols_by_id[id][tuple(pol)] = 1 
-                
-        # Leg ids for legs being replaced by decay chains
-        decay_ids = [decay.get('legs')[0].get('id') for decay in \
-                     self.get('processes')[0].get('decay_chains')]
+        # Identical particle factor for legs not being decayed (with different
+        # polarizations they are not identical, see
+        # Process.identical_particle_factor)
+        identical_indices = collections.Counter(
+            (leg.get('id'), polarizations[leg.get('number')])
+            for leg in final_legs if leg.get('number') not in decay_dict)
+        factor = 1
+        for multiplicity in identical_indices.values():
+            factor *= math.factorial(multiplicity)
 
-        # Find all leg ids which are not being replaced by decay chains
-        non_decay_legs = [id for id in final_legs if id not in decay_ids]
-
-        # Identical particle factor for legs not being decayed
-        identical_indices = {}
-        for id in non_decay_legs:
-            if id in identical_indices:
-                identical_indices[id] = \
-                                    identical_indices[id] + 1
-            else:
-                identical_indices[id] = 1
-        non_chain_factor = reduce(lambda x, y: x * y,
-                                  [ math.factorial(val) for val in \
-                                    identical_indices.values() ], 1)
-
-        # Identical particle factor for decay chains
-        # Go through chains to find identical ones
-        chains = copy.copy(decay_chains)
-        iden_chains_factor = 1
+        # Identical particle factor for decay chains: the same decay of
+        # particles with the same polarization (z{0} and z{T} are never
+        # identical, whether a decay is given for each of them or not)
+        chains = [(decay, polarizations[number])
+                  for number, decay in decay_dict.items()]
         while chains:
-            ident_copies = 1
-            first_chain = chains.pop(0)
-            i = 0
-            while i < len(chains):
-                chain = chains[i]
-                if HelasMatrixElement.check_equal_decay_processes(\
-                                                 first_chain, chain):
-                    ident_copies = ident_copies + 1
-                    chains.pop(i)
-                else:
-                    i = i + 1
-                    
-            # check if all those identical decay are originated from the 
-            # same set of polarization state
-            pid = first_chain.get('processes')[0].get('legs')[0].get('id')
-            if len(pols_by_id[pid]) !=1 and ident_copies == sum(pols_by_id[pid].values())\
-               and not self.ordering_for_pol[pid]:
-                nb_tot = 0
-                #tmp = 1
-                for value in pols_by_id[pid].values():
-                    iden_chains_factor *= math.factorial(value)
-                    #tmp /= math.factorial(value)
-                    nb_tot += value
-                iden_chains_factor /= math.factorial(nb_tot)
-                #tmp *= math.factorial(nb_tot)
-                
+            first, polarization = chains.pop(0)
+            others = [(decay, pol) for (decay, pol) in chains
+                      if pol != polarization or not
+                      self.are_identical_decays(first, decay)]
+            factor *= math.factorial(1 + len(chains) - len(others))
+            chains = others
 
-            
-            iden_chains_factor = iden_chains_factor * \
-                                 math.factorial(ident_copies)
+        for decay in decay_dict.values():
+            factor *= decay.get('identical_particle_factor')
+        self['identical_particle_factor'] = factor
 
-        self['identical_particle_factor'] = non_chain_factor * \
-                                    iden_chains_factor * \
-                                    reduce(lambda x1, x2: x1 * x2,
-                                    [me.get('identical_particle_factor') \
-                                     for me in decay_chains], 1)
+    @staticmethod
+    def are_identical_decays(decay1, decay2):
+        """True if the exchange of two particles with these decays gives a
+        factor of the matrix element. With merged particles, the outputs undo
+        this factor for the flavors that are not the same in the two decays
+        (BROKEN_SYM), looking at the legs only. So do it here: the diagrams of
+        go > j j n1 and go > b b~ n1 are different, not those for a given
+        flavor."""
+
+        processes = [decay.get('processes')[0] for decay in (decay1, decay2)]
+        merged = processes[0].get('model').get('merged_particles') or {}
+        if not any(abs(leg.get('id')) in merged
+                   for leg in processes[0].get_legs_with_decays()):
+            return HelasMatrixElement.check_equal_decay_processes(decay1,
+                                                                  decay2)
+        ids = [process.get_initial_ids() for process in processes]
+        shapes = [process.get_leg_symmetry().final.shape()
+                  for process in processes]
+        return ids[0] == ids[1] and shapes[0] == shapes[1]
 
     def calculate_fermionfactors(self):
         """Generate the fermion factors for all diagrams in the matrix element
@@ -5622,7 +5616,8 @@ class HelasMatrixElement(base_objects.PhysicsObject):
             
         return diagram_generation.Amplitude({\
             'process': self.get('processes')[0],
-            'diagrams': diagrams})
+            'diagrams': diagrams,
+            'has_mirror_process': self.get('has_mirror_process')})
 
     # Helper methods
 
@@ -5689,8 +5684,8 @@ class HelasMatrixElement(base_objects.PhysicsObject):
     def get_all_wavefunctions(self):
         """Gives a list of all wavefunctions for this ME"""
 
-        return sum([d.get('wavefunctions') for d in \
-                       self.get('diagrams')], [])
+        return [wf for diagram in self.get('diagrams')
+                for wf in diagram.get('wavefunctions')]
 
 
     def get_all_mass_widths(self):
@@ -5867,8 +5862,8 @@ class HelasMatrixElement(base_objects.PhysicsObject):
     def get_all_amplitudes(self):
         """Gives a list of all amplitudes for this ME"""
 
-        return sum([d.get('amplitudes') for d in \
-                       self.get('diagrams')], [])
+        return [amp for diagram in self.get('diagrams')
+                for amp in diagram.get('amplitudes')]
 
     def get_external_wavefunctions(self):
         """Gives the external wavefunctions for this ME"""
@@ -6119,25 +6114,36 @@ class HelasMatrixElement(base_objects.PhysicsObject):
         - one_flavor : per-leg merged-flavor-index tuple (the value passed to
           HelasDiagram.check_flavor and stored in valid_flavors).
         - signed_pdg : per-leg signed physical pdg codes (for allowed_flavors_pdgs).
-        - signature  : the initial/final-sorted signed-pdg tuple callers use to
-          deduplicate permutation-equivalent assignments.
+        - signature  : equal for the assignments that only differ by an exchange
+          of identical legs (base_objects.LegSymmetry), used by the callers to
+          keep one of them.
 
         This is the single place that knows how to enumerate flavor candidates
         and apply the per-leg restriction; callers layer their own dedup and
         validity checking on top of the signature.
         """
+        symmetry = self.get_flavor_symmetry()
         for one_flavor, one_flavor_pdg in zip(
             itertools.product(*[to_map.get(abs(id), [1]) for id in pdgs]),
             itertools.product(*[to_map.get(abs(id), [abs(id)]) for id in pdgs]),
         ):
             candidate = self._flavor_candidate(one_flavor, one_flavor_pdg,
-                                    pdgs, pdg_signs, restrictions, ninit)
+                              pdgs, pdg_signs, restrictions, ninit, symmetry)
             if candidate is not None:
                 yield (one_flavor,) + candidate
 
+    def get_flavor_symmetry(self):
+        """The exchanges of external legs that give the same flavor row: those
+        of the process, without the beams if ordered_initial_flavors."""
+
+        symmetry = self.get('processes')[0].get_leg_symmetry()
+        if self.ordered_initial_flavors:
+            symmetry.mirror_beams = False
+        return symmetry
+
     @staticmethod
     def _flavor_candidate(one_flavor, one_flavor_pdg, pdgs, pdg_signs,
-                          restrictions, ninit):
+                          restrictions, ninit, symmetry):
         """(signed_pdg, signature) of one external-flavor assignment, or None
         if the per-leg restriction rejects it (see _iter_candidate_flavors)."""
 
@@ -6154,12 +6160,10 @@ class HelasMatrixElement(base_objects.PhysicsObject):
         signed_pdg = [flav * sign
                       for flav, sign in zip(one_flavor_pdg, pdg_signs)]
 
-        # dedup signature: flip initial states, then sort init/final apart
         for i in range(ninit):
             pdg[i] = -pdg[i]
-        signature = tuple(sorted(pdg[:ninit]) + sorted(pdg[ninit:]))
 
-        return signed_pdg, signature
+        return signed_pdg, symmetry.signature(pdg)
 
     class FlavorTreeUnsupported(Exception):
         """The diagram structure is outside what _valid_flavors_per_diagram
@@ -6181,6 +6185,9 @@ class HelasMatrixElement(base_objects.PhysicsObject):
         valid assignments of each decay rather than the product of the flavors
         of all the merged legs (4^10 candidates for p p > w+ w+ w- w- with
         hadronic decays).
+
+        Returns this list and get_tag(wavefunction, assignment), the flavortag
+        a wavefunction of a diagram has for an assignment valid for it.
 
         Raises FlavorTreeUnsupported if two mothers share an external leg or
         an amplitude does not cover every leg.  Lets the
@@ -6288,7 +6295,8 @@ class HelasMatrixElement(base_objects.PhysicsObject):
                                for node in extra):
                             valid.add(assignment)
                 out.append(valid)
-            return out
+            return out, lambda wf, assignment: \
+                                     tables[id(wf)][project(assignment, wf)]
         finally:
             for node in tagged:
                 node.pop('flavortag', None)
@@ -6427,19 +6435,9 @@ class HelasMatrixElement(base_objects.PhysicsObject):
         # rebuilding the matrix element from the amplitude.
         excluded_flavors = getattr(self.get('processes')[0],
                                    '_excluded_flavors', ())
-        # signature -> whether some diagram is valid for it, used to skip
-        # permutation-equivalent assignments we have already decided on.
-        checked = {}
-
-        # The init/final-sorted dedup signature (from _iter_candidate_flavors) is
-        # only a sound equivalence key when every leg sharing a signature slot is
-        # genuinely interchangeable.  In a decay-chain matrix element the final
-        # legs belong to distinct decay sub-trees, so two assignments can share
-        # the same sorted final-state multiset yet describe different sub-tree
-        # content (e.g. WW->4j: `w+ > c s~, w- > d u~` vs `w+ > d s~` [invalid]
-        # collapse to one signature).  A cached *False* must therefore not be
-        # trusted to skip a sibling assignment for a decay-chain ME.
-        is_decay_chain = bool(self.get('processes')[0].get('decay_chains'))
+        # signatures already seen, to skip the assignments that are the same
+        # up to an exchange of identical legs.
+        checked = set()
 
         # In enumerate_all_flavors mode (the `--mask=False` standalone case) we
         # keep *every* raw flavor combination rather than one representative per
@@ -6450,38 +6448,37 @@ class HelasMatrixElement(base_objects.PhysicsObject):
         # at all remain orphans.
         enumerate_all = self.enumerate_all_flavors
 
-        # For a decay chain every invalid assignment is re-checked (see above),
-        # so the enumeration (else branch) costs (product of the per-leg
-        # flavors) x (number of diagrams): hours for p p > w+ w+ w- w- with
-        # hadronic decays.  Build the valid assignments bottom-up instead and
-        # visit only those, in the same (product) order: as the enumeration
-        # keeps the first *valid* assignment of each signature of a decay
-        # chain, this gives the same result.
+        # The enumeration (last branch) costs (product of the per-leg flavors)
+        # x (number of diagrams): hours for p p > w+ w+ w- w- with hadronic
+        # decays, minutes for p p > w+ w+ j j with a CKM matrix.  Build the
+        # valid assignments bottom-up instead and visit only those, in the
+        # same (product) order: the assignments of one signature are all valid
+        # or all invalid, so this gives the same result.
         diag_flavors = None
-        if is_decay_chain:
-            try:
-                diag_flavors = self._valid_flavors_per_diagram(model, pdgs,
-                                                               to_map)
-            except (self.FlavorTreeUnsupported,
-                    HelasWavefunction.FlavorTagError) as error:
-                # A FlavorTagError may come from a wavefunction that only
-                # appears in diagrams the enumeration rejects before reaching
-                # it (check_flavor stops at the first invalid wavefunction):
-                # leave it to the enumeration, which raises it if it does.
-                logger.debug('flavors of %s: full enumeration (%s)' % (
-                    self.get('processes')[0].nice_string().replace(
-                        'Process: ', ''), error))
+        try:
+            diag_flavors, _ = self._valid_flavors_per_diagram(model, pdgs,
+                                                              to_map)
+        except (self.FlavorTreeUnsupported,
+                HelasWavefunction.FlavorTagError) as error:
+            # A FlavorTagError may come from a wavefunction that only appears
+            # in diagrams the enumeration rejects before reaching it
+            # (check_flavor stops at the first invalid wavefunction): leave it
+            # to the enumeration, which raises it if it does.
+            logger.debug('flavors of %s: full enumeration (%s)' % (
+                self.get('processes')[0].nice_string().replace(
+                    'Process: ', ''), error))
         if diag_flavors is not None:
             position = [dict((value, i) for i, value in
                              enumerate(to_map.get(abs(pdg), [1])))
                         for pdg in pdgs]
             valid = {flavor for flavors in diag_flavors for flavor in flavors}
+            symmetry = self.get_flavor_symmetry()
             for one_flavor in sorted(valid,
                     key=lambda f: [pos[v] for pos, v in zip(position, f)]):
                 one_flavor_pdg = tuple(value if abs(pdg) in to_map else abs(pdg)
                                        for value, pdg in zip(one_flavor, pdgs))
                 candidate = self._flavor_candidate(one_flavor, one_flavor_pdg,
-                                    pdgs, pdg_signs, restrictions, ninit)
+                              pdgs, pdg_signs, restrictions, ninit, symmetry)
                 if candidate is None:
                     continue
                 signed_pdg, signature = candidate
@@ -6496,21 +6493,15 @@ class HelasMatrixElement(base_objects.PhysicsObject):
                 if tuple(one_flavor) not in excluded_flavors:
                     flavor_list.append(one_flavor)
                     pdg_list.append(signed_pdg)
-                checked[signature] = True
+                checked.add(signature)
         else:
             for one_flavor, signed_pdg, signature in \
                     self._iter_candidate_flavors(pdgs, pdg_signs, to_map,
                                                  restrictions, ninit):
                 if not enumerate_all and signature in checked:
-                    if checked[signature]:
-                        # genuine permutation duplicate of a validated flavor
-                        continue
-                    elif not is_decay_chain:
-                        # known-invalid signature; sound to skip for a plain ME
-                        continue
-                    # decay-chain ME: a cached False may hide a valid sibling
-                    # assignment sharing this (too coarse) signature, so fall
-                    # through and re-check this specific flavor assignment.
+                    # the same up to an exchange of identical legs, whether
+                    # it was valid or not
+                    continue
 
                 # populate every diagram's store for this flavor
                 if self.check_flavor_for_all_diagrams(one_flavor, model):
@@ -6526,9 +6517,7 @@ class HelasMatrixElement(base_objects.PhysicsObject):
                     if tuple(one_flavor) not in excluded_flavors:
                         flavor_list.append(one_flavor)
                         pdg_list.append(signed_pdg)
-                    checked[signature] = True
-                else:
-                    checked[signature] = False
+                checked.add(signature)
 
         self['allowed_flavors'] = flavor_list
         self['allowed_flavors_pdgs'] = pdg_list
@@ -6626,6 +6615,70 @@ class HelasMatrixElement(base_objects.PhysicsObject):
             return None
         return source[index - 1]
 
+    def get_physical_propagators(self, flavor, diagrams=None):
+        """The propagators of every diagram for one row of external flavors.
+
+        A propagator of a merged particle stands for several physical
+        particles: the external flavors fix which one, along its fermion
+        line. ``flavor`` is a row of get_external_flavors(), or another
+        assignment given to check_flavor_for_all_diagrams(). Returns a list
+        with one entry per diagram: None if the diagram vanishes for these
+        flavors, otherwise {external legs: PDG code} over the internal
+        wavefunctions of its first amplitude. The legs (a frozenset of leg
+        numbers) are those the wavefunction is built from, and the PDG code
+        is the one of get_pdg_code(), with the physical particle in place of
+        the merged one.
+
+        diagrams: positions of the diagrams known to be there for this flavor.
+        Only these are returned, and the flavor store of the diagrams is not
+        read.
+        """
+        model = self.get('processes')[0].get('model')
+        merged = model.get('merged_particles')
+        legs = {}        # id(wavefunction) -> its external legs
+        pdgs = {}        # id(wavefunction) -> its physical PDG code
+        tagged = []      # wavefunctions whose 'flavortag' is dropped at the end
+
+        def tag(wf):
+            if id(wf) in legs:
+                return
+            tagged.append(wf)
+            mothers = wf.get('mothers')
+            if not mothers:
+                wf.tag_external_flavor(flavor, model)
+                legs[id(wf)] = frozenset([wf.get('number_external')])
+                return
+            for mother in mothers:
+                tag(mother)
+            wf.propagate_flavor_tag(model)
+            legs[id(wf)] = frozenset().union(*[legs[id(m)] for m in mothers])
+            pdg = wf.get_pdg_code()
+            if abs(pdg) in merged:
+                physical = merged[abs(pdg)][wf['flavortag'] - 1]
+                pdg = physical if pdg > 0 else -physical
+            pdgs[id(wf)] = pdg
+
+        def collect(wfs, propagators):
+            for wf in wfs:
+                tag(wf)
+                if wf.get('mothers'):
+                    propagators[legs[id(wf)]] = pdgs[id(wf)]
+                    collect(wf.get('mothers'), propagators)
+            return propagators
+
+        # a tag left by an earlier computation belongs to other flavors
+        self._clear_flavor_tags(self.get_all_wavefunctions())
+        try:
+            all_diagrams = self.get('diagrams')
+            if diagrams is None:
+                diagrams = [i if diag.has_flavor(flavor) else None
+                            for i, diag in enumerate(all_diagrams)]
+            return [None if i is None else
+                    collect(all_diagrams[i].get('amplitudes')[0].get('mothers'), {})
+                    for i in diagrams]
+        finally:
+            self._clear_flavor_tags(tagged)
+
     def get_external_flavors_with_iden(self, return_pdgs=False):
         if self['allowed_flavors_with_iden']:
             if return_pdgs:
@@ -6638,7 +6691,10 @@ class HelasMatrixElement(base_objects.PhysicsObject):
         map_all_flv = {}
         map_all_flv_pdgs = {}
         for i, (flv1, flv1_pdgs) in  enumerate(zip(all_flv, all_flv_pdgs)):
-            coup = self.get_coupling_for_flv(flv1, model)
+            # the outputs evaluate |M|^2 with its symmetry factor once for each
+            # group: z z > e+ e- mu+ mu- is not grouped with e+ e- e+ e-
+            coup = (self.get_coupling_for_flv(flv1, model),
+                    self.get_identical_flavor_factor(flv1))
             if coup in map_all_flv:
                 map_all_flv[coup].append(flv1)
                 map_all_flv_pdgs[coup].append(flv1_pdgs)
@@ -6652,6 +6708,46 @@ class HelasMatrixElement(base_objects.PhysicsObject):
             return self['allowed_flavors_with_iden'], self['allowed_flavors_with_iden_pdgs']
         else:
             return self['allowed_flavors_with_iden']
+
+    def get_identical_flavor_factor(self, flavor, decays_only=False):
+        """The symmetry factor of the final state for this flavor of the
+        external legs: the exchanges of identical particles, and of particles
+        with identical decays. 1 for the empty flavor of a matrix element
+        without diagram.
+        decays_only: without the exchanges of the final legs that do not decay,
+        the part that a crossing does not change."""
+
+        if not flavor:
+            return 1
+        flavor = iter(flavor)
+
+        def content(process, decays_only=False):
+            """What identifies the products of a process, and its factor"""
+            chains = list(process.get('decay_chains'))
+            products, factor = collections.Counter(), 1
+            for leg in process.get('legs'):
+                if not leg.get('state'):
+                    continue
+                key = (leg.get('id'), tuple(sorted(leg.get('polarization'))))
+                for chain in chains:
+                    if chain.get('legs')[0].get('id') == leg.get('id'):
+                        chains.remove(chain)
+                        inside, inner_factor = content(chain)
+                        key += (inside,)
+                        factor *= inner_factor
+                        break
+                else:
+                    key += (next(flavor),)
+                products[key] += 1
+            for key, multiplicity in products.items():
+                if not decays_only or isinstance(key[-1], frozenset):
+                    factor *= math.factorial(multiplicity)
+            return frozenset(products.items()), factor
+
+        process = self.get('processes')[0]
+        for _ in range(process.get_ninitial()):
+            next(flavor)
+        return content(process, decays_only)[1]
 
     def get_flavor_pdg_combinations(self, model=None):
         """Return every physical external-PDG combination this matrix element
@@ -6739,6 +6835,54 @@ class HelasMatrixElement(base_objects.PhysicsObject):
             else:
                 if debug: misc.sprint('diag', i, 'not ok')
         return any_valid
+
+    def get_propagator_flavors(self):
+        """For every external-flavor assignment some diagram supports, the
+        real particles of the propagators of these diagrams. All assignments
+        are listed, permutations of identical ones included. Returns a list of
+        (flavors, signature, propagators):
+
+        - flavors: per external leg, the member of its merged particle, signed
+          as the leg 'flavor' restriction; None for a leg that is not merged,
+        - signature: equal for the permutations of one assignment,
+        - propagators: {position of the diagram: its propagators}, see
+          get_physical_propagators.
+
+        Used by Amplitude.split_by_flavor_restrictions on a matrix element
+        built for that purpose: the per-diagram flavor store can be
+        overwritten.
+        """
+
+        model = self.get('processes')[0].get('model')
+        pdgs, pdg_signs, to_map, restrictions, ninit = \
+            self._flavor_enumeration_context(model)
+        try:
+            diag_flavors, _ = self._valid_flavors_per_diagram(model, pdgs,
+                                                              to_map)
+            valid = frozenset().union(*diag_flavors)
+        except (self.FlavorTreeUnsupported, HelasWavefunction.FlavorTagError):
+            # check every assignment instead
+            valid = None
+
+        rows = []
+        for flavor, _, signature in self._iter_candidate_flavors(
+                              pdgs, pdg_signs, to_map, restrictions, ninit):
+            if valid is None:
+                if not self.check_flavor_for_all_diagrams(flavor, model):
+                    continue
+                supported = [i for i, diag in enumerate(self.get('diagrams'))
+                             if diag.has_flavor(flavor)]
+            elif flavor in valid:
+                supported = [i for i, flavors in enumerate(diag_flavors)
+                             if flavor in flavors]
+            else:
+                continue
+            propagators = dict(zip(supported,
+                      self.get_physical_propagators(flavor, supported)))
+            rows.append((tuple((f if pdg > 0 else -f) if abs(pdg) in to_map
+                               else None for f, pdg in zip(flavor, pdgs)),
+                         signature, propagators))
+        return rows
 
     def flavor_error_with_process(self, error):
         """The AmbiguousFlavorError error with the process of this matrix
@@ -6987,14 +7131,23 @@ class HelasMatrixElement(base_objects.PhysicsObject):
                 if diag.has_flavor(flavor):
                     mask |= (1 << flav_idx)
             diag['flavor_mask'] = mask
-            # amplitudes of a diagram share the diagram's flavor validity
-            pending = list(diag.get('amplitudes'))
+            # amplitudes of a diagram share the diagram's flavor validity, but
+            # for the loops that check_flavor found not to close
+            pending = [(amp, mask, diag.valid_flavors)
+                       for amp in diag.get('amplitudes')]
             while pending:
-                amp = pending.pop()
-                amp['flavor_mask'] = mask
-                amp.valid_flavors = set(diag.valid_flavors)
+                amp, amp_mask, valid = pending.pop()
+                excluded = getattr(amp, 'open_flavors', None)
+                if excluded:
+                    valid = valid - excluded
+                    for flav_idx, flavor in enumerate(allowed_flavors):
+                        if tuple(flavor) in excluded:
+                            amp_mask &= ~(1 << flav_idx)
+                amp['flavor_mask'] = amp_mask
+                amp.valid_flavors = set(valid)
                 if 'amplitudes' in amp:
-                    pending.extend(amp['amplitudes'])
+                    pending.extend((nested, amp_mask, valid)
+                                   for nested in amp['amplitudes'])
 
         # 2) Initialise every wavefunction mask to 0, then OR each amplitude's
         # mask into all reachable ancestor wavefunctions via the 'mothers'
@@ -8118,6 +8271,71 @@ class HelasDecayChainProcess(base_objects.PhysicsObject):
                 decay_chain))
             
 
+    @staticmethod
+    def remove_repeated_decays(definitions):
+        """All decays of one particle, given for each decay definition the list
+        of its matrix elements, each of them once: a decay that a previous
+        definition already has is dropped, as in 'z > l+ l-, z > e+ e-'.
+        Without flavor grouping these are equal processes. With it, equal ids do
+        not make equal decays (z > u u~ and z > d d~): the flavors are compared.
+        In 'z > e+ e-, z > l+ l-' the second decay replaces the first one, if
+        both have the same restrictions (the diagrams of e+ e- are the ones of
+        the first definition). Otherwise two definitions with only some flavors
+        in common are refused, they would be counted twice."""
+
+        flavors = {}
+        def get_flavors(me):
+            if id(me) not in flavors:
+                me.populate_flavor_validity()
+                flavors[id(me)] = frozenset(tuple(sorted(pdgs)) for pdgs in
+                                            me['allowed_flavors_pdgs'])
+            return flavors[id(me)]
+
+        def union(mes):
+            return frozenset(pdgs for me in mes for pdgs in get_flavors(me))
+
+        res = []
+        for decays in definitions:
+            # the decays with the same ids of this definition go together: the
+            # flavors can be shared between several matrix elements
+            groups = []
+            for decay in decays:
+                process = decay.get('processes')[0]
+                for first, group in groups:
+                    if first == process:
+                        group.append(decay)
+                        break
+                else:
+                    groups.append((process, [decay]))
+            previous = list(res)
+            for process, group in groups:
+                same = [me for me in previous
+                        if me.get('processes')[0] == process]
+                if same:
+                    known = union(same)
+                    group = [me for me in group if not get_flavors(me) <= known]
+                    new = union(group)
+                    replaced = [me for me in same if get_flavors(me) & new]
+                    restrictions = [me.get('processes')[0].
+                                    restrictions_for_sort()
+                                    for me in replaced + group]
+                    if replaced and (not union(replaced) <= new or
+                                     any(restriction != restrictions[0]
+                                         for restriction in restrictions)):
+                        raise InvalidCmd(
+                            "The decay %s has some flavors in common with "
+                            "another decay of the same particle: they would be "
+                            "counted twice. Use definitions without common "
+                            "flavors, or generate the process without flavor "
+                            "grouping: 'set apply_flavor_grouping False', "
+                            "import the model again and generate the process "
+                            "again." % process.nice_string().
+                                                     replace('Process: ', ''))
+                    res = [me for me in res
+                           if not any(me is old for old in replaced)]
+                res.extend(group)
+        return res
+
     def combine_decay_chain_processes(self, combine=True):
         """Recursive function to generate complete
         HelasMatrixElements, combining the core process with the decay
@@ -8224,21 +8442,12 @@ class HelasDecayChainProcess(base_objects.PhysicsObject):
                     # In second case, or no chains are found
                     # (e.g. because the order of decays is reversed),
                     # all decays for this particle type are used
-                    chain = sum([[me for me in decay_chain if me.get('processes')[0].\
+                    chain = self.remove_repeated_decays(
+                                [[me for me in decay_chain if me.get('processes')[0].\
                                         get_initial_ids()[0] == fs_id] for decay_chain in \
-                                 decay_elements], [])
+                                 decay_elements])
 
                     chains = [chain] * len(fs_numbers[fs_id])
-                    
-                    ordered_for_pol = False
-                else:
-                    ordered_for_pol = True
-
-                # for process like p p > w+{T} w+{0}, w+ > l+ vl you need to forbid to combine the two process
-                # the tag does not handle the breaking of symmetry due to the polarization shift
-                if not ordered_for_pol and combine:
-                    if any(len(pol) for pol in fs_pols_dict.values()):
-                        combine = False
 
                 red_decay_chains = []
                 for prod in itertools.product(*chains):
@@ -8247,16 +8456,16 @@ class HelasDecayChainProcess(base_objects.PhysicsObject):
                     # (a>de, a>bc)                    
                     pols = fs_pols_dict[fs_id]
                     # Remove double counting between final states
-                    if sorted([(p.get('processes')[0], str(pols[i])) for i,p in enumerate(prod)],
-                              key=lambda x: x[0].list_for_sort()) \
-                              in red_decay_chains:
+                    combination = sorted(
+                        (p.get('processes')[0].list_for_sort(), str(pols[i]),
+                         [process.flavors_for_sort() for process in
+                          p.get('processes')])
+                        for i, p in enumerate(prod))
+                    if combination in red_decay_chains:
                         continue
 
                     # Store already used combinations
-                    red_decay_chains.append(\
-                        sorted([(p.get('processes')[0], str(pols[i])) for i,p in enumerate(prod)],
-                        key=lambda x: x[0].list_for_sort())
-                        )      
+                    red_decay_chains.append(combination)
                     # Add the decays to the list
                     decay_list.append(list(zip(fs_numbers[fs_id], prod)))
                 decay_lists.append(decay_list)
@@ -8293,14 +8502,6 @@ class HelasDecayChainProcess(base_objects.PhysicsObject):
                                         replace('Process: ', '') \
                                         for d in decay_dict.values()])))
                 
-                for fs_id in misc.make_unique(fs_ids):
-                    if fs_pols_dict[fs_id]:
-                        if hasattr(matrix_element,'ordering_for_pol'):
-                            matrix_element.ordering_for_pol[fs_id] = ordered_for_pol
-                        else:
-                            matrix_element.ordering_for_pol = {fs_id: ordered_for_pol}
-                        
-                    
                 matrix_element.insert_decay_chains(decay_dict)
                 # The diagram structure is now final for this decay-chain matrix
                 # element; populate the per-diagram flavor store (deferred from
@@ -8592,7 +8793,8 @@ class HelasMultiProcess(base_objects.PhysicsObject):
                         continue
                     # Create IdentifyMETag
                     amplitude_tag = IdentifyMETag.create_tag(\
-                                           matrix_element.get_base_amplitude())
+                              matrix_element.get_base_amplitude(),
+                              matrix_element.get('identical_particle_factor'))
                     try:
                         if not combine:
                             raise ValueError
@@ -8700,7 +8902,12 @@ class HelasMultiProcess(base_objects.PhysicsObject):
             # so it is a cheap no-op for plain (non-merged, unrestricted)
             # matrix elements.
             try:
-                matrix_element.get_external_flavors()
+                # A loop matrix element is not trimmed: without any allowed
+                # flavor, its list is empty.
+                if not matrix_element.get_external_flavors():
+                    raise HelasMatrixElement.NoFlavorError(
+                        'No flavor allowed for %s' % matrix_element.get(
+                            'processes')[0].nice_string())
             except HelasMatrixElement.NoFlavorError as error:
                 # One leg combination of a multiparticle definition can allow
                 # no flavor at all, e.g. w+ > c~ s from `define qa = u c~` and

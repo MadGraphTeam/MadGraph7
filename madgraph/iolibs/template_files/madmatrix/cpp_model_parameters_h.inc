@@ -32,9 +32,23 @@
 
 #include "read_slha.h"
 
+#include <cmath>
 #include <map>
 #include <set>
 #include <string>
+
+namespace std
+{
+  // std::abs is written out in the expressions of the parameters, here and in
+  // Parameters.cc. In the complex-mass scheme they can be complex: alpha(G_F)
+  // of loop_qcd_qed_sm_Gmu has the modulus of a product of masses squared
+  template<typename FP>
+  inline __host__ FP
+  abs( const madmatrix::cxsmpl<FP>& c )
+  {
+    return sqrt( c.real() * c.real() + c.imag() * c.imag() );
+  }
+}
 
 namespace madmatrix
 {
@@ -62,7 +76,7 @@ namespace madmatrix
   public:
 
     // Define "zero"
-    double zero, ZERO;
+    %(fpmodel)s zero, ZERO;
 
     %(independent_parameters)s
     double ewReference() const { return %(ew_reference)s; }
@@ -91,7 +105,7 @@ namespace madmatrix
 
     // BSM parameters that do not depend on alphaS but are needed in the computation of alphaS-dependent couplings;
     static constexpr int nBsmIndepParam = %(nbsmip)i;
-    %(hasbsmip)sdouble mdl_bsmIndepParam[nBsmIndepParam];
+    %(hasbsmip)s%(fpmodel)s mdl_bsmIndepParam[nBsmIndepParam];
 
     // Set the value of an independent, SLHA-card-level parameter by name at
     // runtime (overriding the value read from the param card), and recompute
@@ -109,15 +123,16 @@ namespace madmatrix
     // setParameterByName). NB: dependent (aS-dependent) parameters and
     // couplings are not stored here at all in this backend (they are
     // recomputed fresh every event batch by computeDependentCouplings()), so
-    // they cannot be retrieved by name; only independent ones can. Returns
-    // false if "name" is unknown.
+    // they cannot be retrieved by name; only independent ones can. The
+    // param card parameters are always there, a parameter derived from them
+    // only if the process needs it. Returns false if "name" is unknown.
     bool getParameterByName( std::string name, double* real, double* imag );
     // Drop all overrides previously set via setParameterByName(), so that the
     // next setIndependentParameters(slha) call starts from a clean slate (e.g.
     // when (re-)initializing from a param card). Does not itself recompute
     // anything; the caller is expected to call setIndependentParameters()/
     // setIndependentCouplings() afterward (as initProc() does).
-    void resetParameterOverrides();
+    void resetParameterOverrides();%(derivative_methods)s
 
   private:
 
@@ -129,7 +144,7 @@ namespace madmatrix
     // Name-keyed lookup tables populated by registerParameters(), backing
     // setParameterByName()/getParameterByName() above.
     void registerParameters();
-    std::map<std::string, double*> m_real_params;
+    std::map<std::string, %(fpmodel)s*> m_real_params;
     // Two separate maps, not one: independent *couplings* (eg GC_72 below)
     // are declared cxtype, which resolves to cxsmpl<float> at FPTYPE=f, so
     // this map's value_type has to be cxtype too (a mismatched hardcoded
@@ -141,9 +156,9 @@ namespace madmatrix
     // see write_register_parameters()'s own doc comment (export_cpp.py)
     // for why these can't share one map/type.
     std::map<std::string, cxtype*> m_complex_params;
-    std::map<std::string, cxsmpl<double>*> m_complex_model_params;
+    std::map<std::string, cxsmpl<%(fpmodel)s>*> m_complex_model_params;
     std::set<std::string> m_settable_params;
-    std::map<std::string, double> m_param_overrides;
+    std::map<std::string, double> m_param_overrides;%(derivative_members)s
     std::map<std::string, std::string> m_slha_key_to_name;
     SLHAReader m_slha;
   };
@@ -151,7 +166,7 @@ namespace madmatrix
   // Generic readers for initProc: dereference an array of pointer-to-Parameters-member
   // (a per-process compile-time table) into a matching array of tIPD/tIPC values.
   template<int N, typename T>
-  inline void gatherFptype( const Parameters* pars, double Parameters::* const ( &members )[N], T ( &out )[N] )
+  inline void gatherFptype( const Parameters* pars, %(fpmodel)s Parameters::* const ( &members )[N], T ( &out )[N] )
   {
     for( int i = 0; i < N; ++i ) out[i] = (T)( pars->*members[i] );
   }
@@ -184,7 +199,7 @@ namespace madmatrix
 #pragma nv_diagnostic push
 #pragma nv_diag_suppress 177 // e.g. <<warning #177-D: variable "mdl_G__exp__2" was declared but never referenced>>
 #endif
-    __host__ __device__ inline const DependentCouplings_sv computeDependentCouplings_fromG( const fptype_sv& G_sv, const double* bsmIndepParamPtr )
+    __host__ __device__ inline const DependentCouplings_sv computeDependentCouplings_fromG( const fptype_sv& G_sv, const %(fpmodel)s* bsmIndepParamPtr%(fromg_running)s )
     {%(eftspecial0)s
       // NB: hardcode cxtype cI(0,1) instead of cxtype (or hardcoded cxsmpl) mdl_complexi (which exists in Parameters) because:
       // (1) mdl_complexi is always (0,1); (2) mdl_complexi is undefined in device code; (3) need cxsmpl conversion to cxtype in code below
@@ -240,12 +255,12 @@ namespace madmatrix
   __device__ inline void
   G2COUP( const fptype gs[],
           fptype couplings[],
-          const double* bsmIndepParamPtr )
+          const %(fpmodel)s* bsmIndepParamPtr%(g2coup_running)s )
   {
     mgDebug( 0, __FUNCTION__ );
     using namespace Parameters_dependentCouplings;
     const fptype_sv& gs_sv = G_ACCESS::kernelAccessConst( gs );
-    DependentCouplings_sv couplings_sv = computeDependentCouplings_fromG( gs_sv, bsmIndepParamPtr );
+    DependentCouplings_sv couplings_sv = computeDependentCouplings_fromG( gs_sv, bsmIndepParamPtr%(running_arg)s );
 %(dcoupaccessbuffer)s%(dcoupkernelaccess)s%(dcoupcompute)s
     mgDebug( 1, __FUNCTION__ );
     return;

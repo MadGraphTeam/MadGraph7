@@ -16,6 +16,9 @@
 
 #include "CPPProcess.h" // ProcessData.h, Parameters.h, HelAmps_<model>.h transitively
 #include "ProcessTables.h"
+#if __has_include( "RunningBlocks.h" )
+#include "RunningBlocks.h" // defines MADMATRIX_RUNNING_PROCESS
+#endif
 #include "CrossingBlend.h" // xblend, for the crossed externals
 
 #include "MemoryAccessAmplitudes.h"
@@ -47,10 +50,8 @@
 #include <type_traits>
 #include <vector>
 
-// FPTYPE=dd: plain matrix element. The recycled build skips the amplitudes the FP64
-// warm-up judged vanishing, an error of up to ~1e-14 on a double-double result.
-#if __has_include( "HelRecycling.inc" ) and !defined MG_HR_PROBE and !defined MADMATRIX_DOUBLEDOUBLE
-#define MADMATRIX_HR_BUILD 1
+#include "HelRecyclingBuild.h" // MADMATRIX_HR_BUILD
+#ifdef MADMATRIX_HR_BUILD
 #include "HelRecyclingScratch.h" // --hel_recycling: the per-thread tables, shared by the subprocess libraries
 #endif
 
@@ -163,7 +164,7 @@ namespace madmatrix
   // flavor. FLAVOR is not permuted, so input slot k reads the base leg
   // pinv[k] it is fed to: cFlavors[iflavor][pinv[k]]. A decay-block leaf
   // (countable_tab 0) is skipped -- a crossing never moves one, and the
-  // resonance-level symmetry of the blocks is the constant ident_resonance --
+  // resonance-level symmetry of the blocks is ident_resonance_tab[iflavor] --
   // exactly as the fortran GET_IDENT_CROSS.
   int
   ident_cross( int cross, int iflavor )
@@ -175,7 +176,7 @@ namespace madmatrix
       bpid[k] = ( ic[k] == 1 ) ? ids_base[perm[k]] : antipid_base[perm[k]];
     bool used[npar];
     for( int k = 0; k < npar; k++ ) used[k] = false;
-    int fact = ident_resonance;
+    int fact = ident_resonance_tab[iflavor];
     for( int k = npari; k < npar; k++ )
     {
       if( used[k] || !countable_tab[perm[k]] ) continue;
@@ -329,6 +330,31 @@ namespace madmatrix
   quiet_nan_bits<fptype>() { return fptype( quiet_nan_bits<double>(), 0. ); }
 #endif
 
+#ifdef MADMATRIX_DUAL
+  // DUAL=1: the choices are made on the values; an undefined |M|^2 has no derivative either.
+  template<typename T>
+  inline bool
+  selectable_total( const Dual<T>& total ) { return selectable_total( total.val() ); }
+
+  template<>
+  inline fptype
+  quiet_nan_bits<fptype>() { return fptype( quiet_nan_bits<fptype::value_type>(), quiet_nan_bits<fptype::value_type>() ); }
+
+  // What the good-helicity scan compares of a |M|^2: the value and, on its own, the
+  // derivative. A row can have a negligible or vanishing |M|^2 (an interference of split
+  // orders, a cancellation at these parameters) and a derivative that is not.
+  typedef fptype::value_type fptype_scan;
+  constexpr int nscanpart = 2;
+  inline fptype_scan
+  scan_part( const fptype& me, const int part ) { return part == 0 ? me.val() : me.tan(); }
+#else
+  // What the good-helicity scan compares of a |M|^2: its value (DUAL=1: and its derivative)
+  typedef fptype fptype_scan;
+  constexpr int nscanpart = 1;
+  inline const fptype&
+  scan_part( const fptype& me, const int ) { return me; }
+#endif
+
   // Whether an event's flavor id names a flavor of this process: an index of
   // cFlavors or, with crossing, an extended id whose crossing-table row exists.
   // An id past the table is a process that does not exist: |M|^2 = 0, as in the
@@ -468,7 +494,7 @@ namespace madmatrix
   //--------------------------------------------------------------------------
 
   __global__ void
-  computeDependentCouplings( const ProcessParameters& params, const fptype* allgs, fptype* allcouplings, const int nevt )
+  computeDependentCouplings( const ProcessParameters& params, const fptype* allgs, fptype* allcouplings, const int nevt, [[maybe_unused]] const fptype* allrunning )
   {
     using G_ACCESS = HostAccessGs;
     using C_ACCESS = HostAccessCouplings;
@@ -477,7 +503,12 @@ namespace madmatrix
       const int ievt0 = ipagV * neppV;
       const fptype* gs = MemoryAccessGs::ieventAccessRecordConst( allgs, ievt0 );
       fptype* couplings = MemoryAccessCouplings::ieventAccessRecord( allcouplings, ievt0 );
+#ifdef MADMATRIX_RUNNING_PROCESS
+      const fptype* running = allrunning ? allrunning + ievt0 * Parameters_dependentCouplings::nrunning : nullptr;
+      G2COUP<G_ACCESS, C_ACCESS>( gs, couplings, params.bsmIndepParam, running );
+#else
       G2COUP<G_ACCESS, C_ACCESS>( gs, couplings, params.bsmIndepParam );
+#endif
     }
   }
 
@@ -714,129 +745,7 @@ namespace madmatrix
 #define MG_HR_WF( K ) true
 #define MG_HR_AMP( N ) true
 
-  // Evaluate QCD partial amplitudes jamps for this given helicity from Feynman diagrams.
-  // Also compute running sums over helicities adding jamp2, numerator, denominator
-  // (NB: this function no longer handles matrix elements as the color sum has now been
-  // moved to a separate function/kernel). This function processes a single event "page"
-  // or SIMD vector (or for two in "mixed" precision mode, nParity=2). Accepts a SCALAR
-  // channelId because it is GUARANTEED that all events in a SIMD vector have the same
-  // channelId #898. The helicity, on the other hand, may differ from one event (SIMD lane)
-  // to the next: the external wavefunctions are branch-free in the helicity (see helas.h),
-  // so that the events of a page with different helicities are computed in lock-step.
-  void
-  calculate_jamps( const ProcessParameters& params,    // input: parameters of the process
-                   const short* hel,                   // input: helicity of each leg, hel[npar], of all events (if allihel == nullptr): a row of cHel, or not (see Density.cc)
-                   const int* allihel,                 // input: helicity index [0,ncomb) of each event[nevt] (nullptr: hel for all events)
-                   const fptype_momenta* allmomenta,   // input: momenta[nevt*npar*4]
-                   const fptype* allcouplings,         // input: couplings[nevt*ndcoup*2]
-                   const unsigned int* iflavorVec,     // input: indices of the flavor combinations
-                   cxtype_amp_sv* allJamp_sv,          // output: jamp_sv[njampso] (float/double) or jamp_sv[2*njampso] (mixed) for this helicity
-                   bool storeChannelWeights,
-                   fptype_amp* allNumerators,          // input/output: multichannel numerators[nevt], add helicity ihel
-                   fptype_amp* allDenominators,        // input/output: multichannel denominators[nevt], add helicity ihel
-                   fptype_amp_sv* jamp2_sv,            // output: jamp2[nParity][ncolor_flow][neppV] for color choice (nullptr if disabled)
-                   const int ievt00 )                  // input: first event number in current C++ event page
-  {
-    using M_ACCESS = HostAccessMomenta;         // non-trivial access: buffer includes all events
-    using W_ACCESS = HostAccessWavefunctions;   // TRIVIAL ACCESS (no kernel splitting yet): buffer for one event
-    using A_ACCESS = HostAccessAmplitudes;      // TRIVIAL ACCESS (no kernel splitting yet): buffer for one event
-    using CD_ACCESS = HostAccessCouplings;      // non-trivial access (dependent couplings): buffer includes all events
-    using CI_ACCESS = HostAccessCouplingsFixed; // TRIVIAL access (independent couplings): buffer for one event
-    using CDPF_ACCESS = CD_ACCESS;              // the running flavor couplings gathered into dpf_value (one event page, as CD_ACCESS)
-    using F_ACCESS = HostAccessIflavorVec;      // non-trivial access: buffer includes all events
-    using NUM_ACCESS = HostAccessNumerators;    // non-trivial access: buffer includes all events
-    mgDebug( 0, __FUNCTION__ );
-
-    // The parameters of the process, under the names EvaluateDiagrams.inc uses. The
-    // independent parameters are copied: a local array cannot alias the buffers written
-    // below, so that they are not read again after every store.
-    fptype_denom cIPD[ProcessParameters::nIPD];
-    for( int i = 0; i < ProcessParameters::nIPD; i++ ) cIPD[i] = params.IPD[i];
-    const fptype* cIPC = params.IPC;
-    const int* cIPF_partner1 = params.IPF_partner1;
-    const int* cIPF_partner2 = params.IPF_partner2;
-    const fptype* cIPF_value = params.IPF_value;
-    [[maybe_unused]] const fptype cBWCUTOFF = params.bwcutoff; // the $-excluded propagators (ALOHA P1D tag)
-
-    // Local TEMPORARY variables for a subset of Feynman diagrams in the given C++ event
-    // page (ipagV) [NB these variables are reused several times (and re-initialised each
-    // time) within the same event or event page]. Create memory for both momenta and
-    // wavefunctions separately, and later wrap them in ALOHAOBJ.
-    fptype_momenta_sv pvec_sv[nwf][np4];
-    cxtype_amp_sv w_sv[nwf][nw6]; // particle wavefunctions within Feynman diagrams
-    cxtype_amp_sv amp_sv[1];      // invariant amplitude for one given Feynman diagram
-    ALOHAOBJ aloha_obj[nwf];
-    for( int iwf = 0; iwf < nwf; iwf++ ) aloha_obj[iwf] = ALOHAOBJ{ pvec_sv[iwf], w_sv[iwf] };
-    fptype_amp* amp_fp = reinterpret_cast<fptype_amp*>( amp_sv );
-
-    // special temporary ALOHAOBJ to hold F/Vtmp values in the combined vertex functions
-    // while using the FD gauge (harmless, unused, when the model doesn't need it)
-    fptype_momenta_sv pvec_sv_tmp[1][np4];
-    cxtype_amp_sv w_sv_tmp[1][nw6];
-    ALOHAOBJ aloha_obj_tmp[1];
-    aloha_obj_tmp[0] = ALOHAOBJ{ pvec_sv_tmp[0], w_sv_tmp[0] };
-    cxtype_amp_sv amp_tmp_sv[1]; // to ensure proper alignment for vector instructions
-    fptype_amp* amp_tmp_fp = reinterpret_cast<fptype_amp*>( amp_tmp_sv );
-
-    // jamp: sum (for one event or event page) of the invariant amplitudes for all Feynman
-    // diagrams in a given color combination (NB: vector cxtype_v IS initialized to 0, but
-    // scalar cxtype is NOT, if "= {}" is missing!)
-    // (njampso = ncolor * nampso: one vector per amplitude split order, just ncolor without them)
-    cxtype_amp_sv jamp_sv[njampso] = {};
-    // jampTmp: partial sums of amplitudes that several color flows share, so that they are
-    // computed only once (see MadMatrixUFOHelasCallWriter.build_jamp_plan); no "= {}", each
-    // one is assigned before it is ever read.
-    cxtype_amp_sv jampTmp_sv[ProcessTables::nb_tmp_jamp > 0 ? ProcessTables::nb_tmp_jamp : 1];
-
-    // === Calculate wavefunctions and amplitudes for all diagrams in all processes
-    // === (for one event page in C++, or for two in mixed mode)
-
-    // START LOOP ON IPARITY
-    for( int iParity = 0; iParity < nParity; ++iParity )
-    {
-      const int ievt0 = ievt00 + iParity * neppV;
-
-#include "JampsPreamble.h" // a fragment of the iParity loop body, not a header
-      fptype_amp* numerators = NUM_ACCESS::ieventAccessRecord( allNumerators, ievt0 * ndiagrams );
-      // The helicities of the external legs for the events of this page, one per SIMD lane:
-      // the same helicities hel for all of them, or the helicity allihel of each event
-      fptype_amp_sv hel_sv[npar];
-      fillHelicities( hel_sv, hel, allihel, iflavorVec, ievt0 );
-
-      // Reset color flows (reset jamp_sv) at the beginning of a new event or event page
-      for( int i = 0; i < njampso; i++ ) { jamp_sv[i] = cxzero_sv<cxtype_amp_sv>(); }
-
-      // Numerators for the current event page (C++); denominators are no longer
-      // accumulated here: they are derived as the sum of numerators later.
-      fptype_amp_sv* numerators_sv = NUM_ACCESS::kernelAccessP( numerators );
-#include "EvaluateDiagrams.inc"
-#ifdef MG_HR_PROBE
-      // the probe runs from sigmaKin_getGoodHel, which passes the rows of cHel
-      assert( allihel == nullptr && hel >= cHel[0] && hel < cHel[0] + ncomb * npar );
-      hr_probe_close( (int)( ( hel - cHel[0] ) / npar ) );
-#elif defined MADMATRIX_HR_CHECK
-      // the run-time check runs from sigmaKin_getGoodHel, which passes the rows of cHel
-      if( hrCheck && allihel == nullptr ) hrCheck->close( (int)( ( hel - cHel[0] ) / npar ) );
-#endif
-#include "ColorFlows.inc" // defines jampflow_sv[ncolor_flow], which is not jamp_sv on the DDM basis
-
-      // *** COLOR CHOICE BELOW ***
-      // Store the leading color flows for choice of color
-      if( jamp2_sv ) // disable color choice if nullptr
-      {
-        for( int icol = 0; icol < ncolor_flow; icol++ )
-          jamp2_sv[ncolor_flow * iParity + icol] += cxabs2( jampflow_sv[icol] ); // may underflow #831
-      }
-
-      // *** PREPARE OUTPUT JAMPS ***
-      // In C++, copy the local jamp to the output array passed as function argument
-      for( int icol = 0; icol < njampso; icol++ )
-        allJamp_sv[iParity * njampso + icol] = jamp_sv[icol];
-    }
-    // END LOOP ON IPARITY
-
-    mgDebug( 1, __FUNCTION__ );
-  }
+#include "CalculateJamps.h" // calculate_jamps (a fragment of this namespace, not a header)
 
 #undef NUM_ATOMIC_ADD
 #undef MG_HR_PROBE_AMP
@@ -1490,17 +1399,19 @@ namespace madmatrix
       // only above both FP32 tolerances (1e-5): the cut against the largest
       // |M|^2 stays ~15x above the roundoff (as the verdict latches, one
       // harder point of the run must not switch the dedup off).
+      for( int part = 0; part < nscanpart; part++ )
       {
 #if defined MADMATRIX_FPTYPE_FLOAT
-        const fptype csymRel = (fptype)1e-5, csymAbs = (fptype)1e-5;
+        const fptype_scan csymRel = (fptype_scan)1e-5, csymAbs = (fptype_scan)1e-5;
 #else
-        const fptype csymRel = (fptype)1e-6, csymAbs = (fptype)1e-12;
+        const fptype_scan csymRel = (fptype_scan)1e-6, csymAbs = (fptype_scan)1e-12;
 #endif
-        fptype mmax = (fptype)0.;
+        fptype_scan mmax = (fptype_scan)0.;
         for( int h = 0; h < ncomb; h++ )
           for( int ie = 0; ie < neppV; ++ie )
           {
-            const fptype v = me_scan[h][ie] < (fptype)0. ? -me_scan[h][ie] : me_scan[h][ie];
+            const fptype_scan me = scan_part( me_scan[h][ie], part );
+            const fptype_scan v = me < (fptype_scan)0. ? -me : me;
             if( v > mmax ) mmax = v;
           }
         for( int h = 0; h < ncomb; h++ )
@@ -1509,12 +1420,12 @@ namespace madmatrix
           {
             for( int ie = 0; ie < neppV; ++ie )
             {
-              const fptype a = me_scan[h][ie];
-              const fptype b = me_scan[cFlip[h]][ie];
-              fptype d = a - b;
-              if( d < (fptype)0. ) d = -d;
-              const fptype aa = a < (fptype)0. ? -a : a;
-              const fptype bb = b < (fptype)0. ? -b : b;
+              const fptype_scan a = scan_part( me_scan[h][ie], part );
+              const fptype_scan b = scan_part( me_scan[cFlip[h]][ie], part );
+              fptype_scan d = a - b;
+              if( d < (fptype_scan)0. ) d = -d;
+              const fptype_scan aa = a < (fptype_scan)0. ? -a : a;
+              const fptype_scan bb = b < (fptype_scan)0. ? -b : b;
               if( d > csymRel * ( aa + bb ) && d > csymAbs * mmax )
                 cCsymBad = true;
             }
@@ -1529,11 +1440,12 @@ namespace madmatrix
     const double relhel = hel_massive ? 0. : limhel;
     bool* isGoodHelThisFlavor = isGoodHelFlavor != nullptr ? isGoodHelFlavor + ( iflav % nmaxflavor ) * ncomb : nullptr;
     for( int ievt = 0; ievt < maxtry; ++ievt )
+    for( int part = 0; part < nscanpart; part++ )
     {
-      fptype sumhel = 0;
-      for( int ihel = 0; ihel < ncomb; ihel++ ) sumhel += std::abs( helMEs[(size_t)ihel * maxtry0 + ievt] );
+      fptype_scan sumhel = 0;
+      for( int ihel = 0; ihel < ncomb; ihel++ ) sumhel += std::abs( scan_part( helMEs[(size_t)ihel * maxtry0 + ievt], part ) );
       for( int ihel = 0; ihel < ncomb; ihel++ )
-        if( std::abs( helMEs[(size_t)ihel * maxtry0 + ievt] ) > sumhel * relhel / ncomb )
+        if( std::abs( scan_part( helMEs[(size_t)ihel * maxtry0 + ievt], part ) ) > sumhel * relhel / ncomb )
         {
           isGoodHel[ihel] = true;
           if( isGoodHelThisFlavor != nullptr ) isGoodHelThisFlavor[ihel] = true;
@@ -2228,8 +2140,12 @@ namespace madmatrix
       {
         fptype* values = E_ACCESS::ieventAccessRecord( output, ievt0 );
         fptype_sv& output_sv = E_ACCESS::kernelAccess( values );
-      if constexpr( !use_crossing ) // the flavor the page was evaluated with (JampsPreamble.h)
-        output_sv = output_sv * static_cast<fptype>( broken_symmetry_factor( iflavorVec[ievt0] % nmaxflavor ) ) / static_cast<fptype>( helcolDenominators[0] );
+      if constexpr( !use_crossing ) // the flavor of each lane (JampsPreamble.h: a page may hold several)
+        for( int ieppV = 0; ieppV < neppV; ++ieppV )
+        {
+          fptype& me = reinterpret_cast<fptype*>( &output_sv )[ieppV];
+          me = me * static_cast<fptype>( broken_symmetry_factor( iflavorVec[ievt0 + ieppV] % nmaxflavor ) ) / static_cast<fptype>( helcolDenominators[0] );
+        }
       else
       {
         // Per-event crossing-aware denominator: the crossing may differ per

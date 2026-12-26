@@ -2,6 +2,13 @@
 
 Run on job-local traces made with MG7_MC_BATCH_TRACE=1. Distinct jobs may reuse
 draw and request numbers. Each job must preserve its own issue/commit order.
+
+Only the traces of an mg7 output (--me_exporter=mg7) qualify: it evaluates
+every real through UMAMI, with no Fortran fallback, so a PROVIDER line of
+another backend and a CANCEL line (a call given back to the Fortran real
+matrix elements, which an mg7 output no longer has) are errors
+(dev/notes/nlo_mg7_fortran_free_phase3e.md). A Fortran output writes no
+PROVIDER lines.
 """
 import argparse
 from collections import Counter
@@ -80,20 +87,17 @@ def read_job(lines):
                 bound.update(ids)
                 require(len({requests[req][0] for req in ids}) == len(ids), "repeated MINT owner")
                 last_call = call
-                calls[call] = dict(ids=ids, inputs={}, outputs={}, scatter={}, mapping={})
+                calls[call] = dict(ids=ids, inputs={}, outputs={}, scatter={}, mapping={}, flavours=set())
             elif tag == "CANCEL":
-                call = int(args[0])
-                state = calls.pop(call)
-                require(args[1:] == ["first_use_unavailable"] and not state["outputs"] and not state["scatter"],
-                        "cancelling an evaluated real batch")
-                bound.difference_update(state["ids"])
+                raise TraceError("cancelled real call %s: mg7 runs have no fallback" % args[0])
             elif tag == "PROVIDER":
                 call, n, evaluator = map(int, args[:3])
                 backend = args[3]
                 state = calls[call]
                 require(n == len(state["ids"]) and "backend" not in state, "provider count differs from packed call")
-                require(evaluator > 0 and backend in ("fortran", "umami"), "invalid provider")
-                require(backend != "fortran" or n == 1, "native scalar dispatch reported as batched")
+                require(evaluator > 0, "invalid provider")
+                require(backend == "umami", "real call %d evaluated by %s: an mg7 output evaluates "
+                        "every real through UMAMI" % (call, backend))
                 state["backend"] = backend
                 occupancy[(backend, n)] += 1
             elif tag in ("INPUT", "OUTPUT", "MAP", "SCATTER"):
@@ -114,6 +118,7 @@ def read_job(lines):
                     require(slot not in state["inputs"] and (flavour, sample) == requests[req][1:],
                             "provider momentum, couplings or flavour differ from the request")
                     state["inputs"][slot] = sample[2:]
+                    state["flavours"].add(flavour)
                 elif tag == "OUTPUT":
                     require(slot in state["inputs"] and slot not in state["outputs"], "unmatched physical output")
                     state["outputs"][slot] = tuple(args[2:])
@@ -121,32 +126,32 @@ def read_job(lines):
                     require(int(args[2]) == req, "scatter owner differs from submitted lane")
                     require(slot in state["outputs"] and slot not in state["scatter"], "unmatched scatter")
                     target = tuple(args[3:])
-                    raw = state["outputs"][slot]
-                    if state["backend"] == "fortran":
-                        require(target == raw, "native scalar output changed on scatter")
-                    else:
-                        values = list(map(binary64, raw))
-                        require(values and all(math.isfinite(v) for v in values), "nonfinite physical result")
-                        require(set(state["mapping"]) == set(range(1,len(values)+1)), "incomplete order projection")
-                        projected = [0.] * (len(target)-1)
+                    values = list(map(binary64, state["outputs"][slot]))
+                    require(values and all(math.isfinite(v) for v in values), "nonfinite physical result")
+                    require(set(state["mapping"]) == set(range(1,len(values)+1)), "incomplete order projection")
+                    projected = [0.] * (len(target)-1)
+                    total = 0.
+                    threshold = max(map(abs,values)) * 1.e-12
+                    for order, value in enumerate(values, 1):
+                        dest = state["mapping"][order]
+                        if dest:
+                            require(dest <= len(projected), "invalid global order slot")
+                            total += value
+                            if abs(value) > threshold:
+                                projected[dest-1] = value
+                    if abs(total) < threshold:
                         total = 0.
-                        threshold = max(map(abs,values)) * 1.e-12
-                        for order, value in enumerate(values, 1):
-                            dest = state["mapping"][order]
-                            if dest:
-                                require(dest <= len(projected), "invalid global order slot")
-                                total += value
-                                if abs(value) > threshold:
-                                    projected[dest-1] = value
-                        if abs(total) < threshold:
-                            total = 0.
-                        require(list(map(binary64,target)) == [total]+projected, "physical result scattered to another lane or order")
+                    require(list(map(binary64,target)) == [total]+projected, "physical result scattered to another lane or order")
                     state["scatter"][slot] = target
                     owner, flavour, sample = requests[req]
                     requests[req] = owner, target
                     if len(state["scatter"]) == len(state["ids"]):
-                        if state["backend"] == "umami" and len(set(state["inputs"].values())) > 1:
+                        if len(set(state["inputs"].values())) > 1:
                             counts["distinct_point_calls"] += 1
+                        # one real matrix element, several of its flavours
+                        # (dev/notes/nlo_flavour_grouping_validation.md, Phase 3)
+                        if len(state["flavours"]) > 1:
+                            counts["mixed_flavour_calls"] += 1
                         del calls[call]
             elif tag == "CONSUME":
                 owner, req = map(int,args[:2])
