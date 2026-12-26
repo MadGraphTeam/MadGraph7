@@ -2982,21 +2982,33 @@ have one row per P directory and are not affected.
 | e⁺e⁻ j (s) | ~~77.6, 70.3, 98.6~~ * | ~~76.5, 76.3, 95.1~~ * | ~~95.7, 67.7, 71.8~~ * | 79.4, 72.6, 85.4 | ~~5.8-6.0 / 7.2-7.5 / 6.4-7.3 %~~ * |
 | W⁺ j (s) | ~~73.8, 55.9, 59.6~~ * | ~~80.8, 64.2, 60.6~~ * | ~~67.8, 76.6, 84.9~~ * | 62.5, 60.1, 69.1 | ~~3.8-4.3 / 4.7-5.5 / 5.7-6.2 %~~ * |
 | t t̄ j (s) | 301, 267 | 313, 282 | 366, 361 | 429, 431 | 49.2-50.8 / 50.2-52.3 / 33.6-37.3 % |
-| e⁺e⁻ j j (s) | ~~1853~~ * | ~~2219~~ * | ~~2625~~ * | running | ~~60.7 / 70.0 / 58.8 %~~ * |
+| e⁺e⁻ j j (s) | ~~1853, 1883~~ * | ~~2219, 2418~~ * | ~~2625, 3054~~ * | 2236 †, 2442 | ~~60.7-61.2 / 70.0-70.5 / 58.8-63.5 %~~ * |
 
 \* Not valid: these mg7 outputs summed the virtual over the helicities (fix 9). The Fortran times
-and all the rates stay valid. The mg7 rows of e⁺e⁻ j, W⁺ j and e⁺e⁻ j j are to be rerun with an
-output after `546dfa36b5`, and so are the e⁺e⁻ j j figures in the list below.
+and all the rates stay valid. The mg7 rows of e⁺e⁻ j, W⁺ j and e⁺e⁻ j j are rerun with an output
+of `11cfd52f47` (the NLO branch with this phase merged): jobs 12482487 (P2, P5) and 12482492 (e⁺e⁻
+j j), on the same Silver 4214 nodes, with the Fortran output in the same job.
+
+† Seed 42. The job printed no report line for this run, but its log ends with the rate, 41.71 ±
+0.61 pb. The time is from that log: 06:24:12 to 07:01:28.
 
 - **t t̄ j.** mg7 v16 on takes 284 s against 430 s for F, 1.51 times faster.
   - Batching the virtual gains 4.5 % of the wall time (297.5 s voff): it saves 4-6.5 % of the
     library's CPU (1423 against 1483 s, 912 against 976 s).
   - The virtual is half the CPU. Even a free virtual would make the whole run at most 2 times
     faster.
-- **e⁺e⁻ j j** (seed 42, the job is still running).
-  - Batched: 1853 s against 2219 s one by one, 16.5 % less wall time.
-  - The library's CPU drops by 34 % (12963 against 19736 s).
-  - The virtual is 61 % of the CPU, so the bound on a whole run is 2.5 times.
+- **e⁺e⁻ j j** (job 12476011, mb-cas216, done after 13 h 18 min, every run rc 0).
+  - The rates of all 14 runs agree: 41.7 to 42.8 pb, with errors of 0.5 to 0.8 pb.
+  - Its mg7 times are not valid (see above): batched 1853 and 1883 s against 2219 and 2418 s
+    one by one, and the library at 61 % of the CPU (70 % one by one), all summed over the
+    helicities.
+  - Batched and one by one are not identical, at either seed or backend:
+    - AVX2: 42.71 against 42.76 pb at seed 42, 42.61 against 42.59 pb at seed 43;
+    - AVX-512: 42.01 against 42.76 pb, 42.63 against 42.59 pb.
+
+    One by one gives the same rate with both backends; batched does not. All are within the
+    errors. About 2.5 % of the recorded requests went unused (54337 of 2184881). Not
+    investigated; the rerun shows whether it remains.
 - **The 2 → 2 and 2 → 2+1 cells.** The virtual is 4-10 % of the CPU, so its batching cannot
   gain more than that. The wall times (10-100 s on 24 cores) differ between seeds by more than
   between modes. The run-level differences there (F against mg7 in e⁺e⁻ j and W⁺ j) are noise
@@ -3004,7 +3016,9 @@ output after `546dfa36b5`, and so are the e⁺e⁻ j j figures in the list below
 - **AVX-512 is slower** for every whole run on these Silver 4214 nodes:
   - t t̄ j v16 on: 347 and 323 s against 301 and 267 s for AVX2;
   - v1: 597 and 623 s;
-  - e⁺e⁻ j v16 on: 93.5 against 77.6 s.
+  - e⁺e⁻ j v16 on: 93.5 against 77.6 s;
+  - e⁺e⁻ j j: 1.30 times AVX2's time batched, 1.63-1.78 one by one, 2.01-2.09 at vector size
+    1 (all summed over the helicities).
 
   The virtual's share rises with AVX-512 (t t̄ 10.4-11.5 %, e⁺e⁻ j 9.2-9.6 %), so the vector
   units run slower there (frequency) rather than the rest of the code.
@@ -3135,6 +3149,11 @@ Each figure is ms per event one by one, then in one call, then their ratio.
 | g q → W⁺ q, AVX-512 | 0.22 / 0.13, 1.67 | 1.66 | 1.67 | 0.50 / 0.17, 3.01 |
 | g g → t t̄ g, AVX2 | 10.0 / 8.9, 1.13 | 1.13 | 1.13 | 49.5 / 18.4, 2.69 |
 | g g → t t̄ g, AVX-512 | 11.7 / 8.6, 1.36 | 1.36 | 1.36 | 101.8 / 19.8, 5.13 |
+| g g → e⁻ Q Q̄ e⁺ (e⁺e⁻ j j), AVX2 | 4.26 / 3.19, 1.33 | 1.33 | 1.32 | 24.9 / 8.34, 2.98 |
+| g g → e⁻ Q Q̄ e⁺ (e⁺e⁻ j j), AVX-512 | 6.22 / 3.30, 1.89 | 1.87 | 1.90 | 51.7 / 8.98, 5.76 |
+
+These timings call the library directly with the helicities given, so the helicity flag of the
+e⁺e⁻ j j output (fix 9) does not affect them (job 12476011, 16 good helicities).
 
 - **The per-lane kernel (step 5)** makes mixed pages as fast as pages of one helicity.
   - On the step-4 code (union of helicities, job 12475416's cells), mixed pages gave 1.03 (t t̄,
