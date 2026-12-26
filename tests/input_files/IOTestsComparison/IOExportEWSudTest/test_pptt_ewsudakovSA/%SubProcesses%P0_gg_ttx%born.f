@@ -115,9 +115,8 @@ C
       COMPLEX*16 ANS(2,0:NSQAMPSO)
       LOGICAL KEEP_ORDER(NSQAMPSO), KEEP_ORDER_CNT(NSPLITORDERS,
      $  NSQAMPSO), FIRSTTIME
-      DATA KEEP_ORDER / NSQAMPSO * .TRUE. /
-      LOGICAL KEEP_ORDER_BORN(NSQAMPSO)
-      COMMON /C_KEEP_ORDER_B/ KEEP_ORDER_BORN
+C     both filters are filled by FIRSTTIME_SETUP
+      COMMON /C_KEEP_ORDER_B/ KEEP_ORDER
       COMMON /C_KEEP_ORDER_CNT/ KEEP_ORDER_CNT
       INTEGER ORD_SUBTRACT
       DATA FIRSTTIME / .TRUE. /
@@ -275,9 +274,8 @@ C
       COMPLEX*16 ANS(2,0:NSQAMPSO)
       LOGICAL KEEP_ORDER(NSQAMPSO), KEEP_ORDER_CNT(NSPLITORDERS,
      $  NSQAMPSO), FIRSTTIME
-      DATA KEEP_ORDER / NSQAMPSO * .TRUE. /
-      LOGICAL KEEP_ORDER_BORN(NSQAMPSO)
-      COMMON /C_KEEP_ORDER_B/ KEEP_ORDER_BORN
+C     both filters are filled by FIRSTTIME_SETUP
+      COMMON /C_KEEP_ORDER_B/ KEEP_ORDER
       COMMON /C_KEEP_ORDER_CNT/ KEEP_ORDER_CNT
       INTEGER ORD_SUBTRACT
       DATA FIRSTTIME / .TRUE. /
@@ -1262,13 +1260,24 @@ C       .0) then
               ANS(1,I)=ANS(1,I)+T(1,I)
               ANS(2,I)=ANS(2,I)+T(2,I)
             ENDDO
-            IF ( LEARNHEL .AND. BORNS(1,0).NE.0D0 .AND. .NOT.
-     $        GOODHEL(IHEL,NFKSPROCESS) ) THEN
-              GOODHEL(IHEL,NFKSPROCESS)=.TRUE.
+C           Keep a helicity as soon as one of its diagrams is not
+C            zero, even if
+C           they cancel in its squared sum (rounding noise at most
+C            points, exactly
+C           0 at some): the diagrams enter AMP2, the weights of the
+C            integration
+C           channels. Each channel job learns its own filter, and the
+C            weights of
+C           the jobs add up to one only if they all sum the same
+C            helicities.
+            IF ( LEARNHEL .AND. .NOT. GOODHEL(IHEL,NFKSPROCESS) ) THEN
+              GOODHEL(IHEL,NFKSPROCESS)=ANY(RET_SAVEAMP(:,IHEL)
+     $         .NE.(0D0,0D0))
             ENDIF
-            IF ( LEARNHEL .AND. BORNS(2,0).NE.0D0 .AND. .NOT.
-     $        GOODHEL(IHEL+SKIP(NFKSPROCESS),NFKSPROCESS) ) THEN
-              GOODHEL(IHEL+SKIP(NFKSPROCESS),NFKSPROCESS)=.TRUE.
+            IF ( LEARNHEL .AND. .NOT. GOODHEL(IHEL+SKIP(NFKSPROCESS)
+     $       ,NFKSPROCESS) ) THEN
+              GOODHEL(IHEL+SKIP(NFKSPROCESS),NFKSPROCESS)
+     $         =ANY(RET_SAVEAMP(:,IHEL+SKIP(NFKSPROCESS)).NE.(0D0,0D0))
             ENDIF
           ENDIF
         ENDIF
@@ -1438,13 +1447,15 @@ C        then
               ANS(1,I)=ANS(1,I)+T(1,I)
               ANS(2,I)=ANS(2,I)+T(2,I)
             ENDDO
-            IF ( LEARNHEL .AND. BORNS(1,0).NE.0D0 .AND. .NOT.
-     $        GOODHEL(IHEL,IFKS) ) THEN
-              GOODHEL(IHEL,IFKS)=.TRUE.
+C           On the diagrams, not on their sum: see
+C            SBORN_SPLITORDERS_NTRY.
+            IF ( LEARNHEL .AND. .NOT. GOODHEL(IHEL,IFKS) ) THEN
+              GOODHEL(IHEL,IFKS)=ANY(RET_SAVEAMP(:,IHEL).NE.(0D0,0D0))
             ENDIF
-            IF ( LEARNHEL .AND. BORNS(2,0).NE.0D0 .AND. .NOT.
-     $        GOODHEL(IHEL+SKIP(IFKS),IFKS) ) THEN
-              GOODHEL(IHEL+SKIP(IFKS),IFKS)=.TRUE.
+            IF ( LEARNHEL .AND. .NOT. GOODHEL(IHEL+SKIP(IFKS),IFKS) )
+     $        THEN
+              GOODHEL(IHEL+SKIP(IFKS),IFKS)=ANY(RET_SAVEAMP(:,IHEL
+     $         +SKIP(IFKS)).NE.(0D0,0D0))
             ENDIF
           ENDIF
         ENDIF
