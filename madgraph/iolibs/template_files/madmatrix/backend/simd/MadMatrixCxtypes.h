@@ -175,18 +175,6 @@ namespace madmatrix
     return cxsmpl<FP>( a, 0 ) * b;
   }
 
-  inline __host__ __device__ constexpr cxsmpl<float>
-  operator*( const double& a, const cxsmpl<float>& b )
-  {
-    return cxsmpl<float>( a, 0 ) * b;
-  }
-
-  inline __host__ __device__ constexpr cxsmpl<float>
-  operator*( const cxsmpl<float>& a, const double& b )
-  {
-    return a * cxsmpl<float>( b, 0 );
-  }
-
   template<typename FP>
   inline __host__ __device__ constexpr cxsmpl<FP>
   operator/( const cxsmpl<FP>& a, const cxsmpl<FP>& b )
@@ -229,6 +217,67 @@ namespace madmatrix
   operator/( const cxsmpl<FP>& a, const FP& b )
   {
     return a / cxsmpl<FP>( b, 0 );
+  }
+
+  // Real operand of another arithmetic type (double literal or parameter with cxsmpl<float>, integer, long double
+  // of constexpr_math.h): converted to the precision of the complex one, which is also that of the result.
+  template<typename FP, typename FP2>
+  using enable_if_other_real = std::enable_if_t<std::is_arithmetic<FP2>::value && !std::is_same<FP, FP2>::value, int>;
+
+  template<typename FP, typename FP2, enable_if_other_real<FP, FP2> = 0>
+  inline __host__ __device__ constexpr cxsmpl<FP>
+  operator+( const cxsmpl<FP>& a, const FP2& b )
+  {
+    return a + static_cast<FP>( b );
+  }
+
+  template<typename FP, typename FP2, enable_if_other_real<FP, FP2> = 0>
+  inline __host__ __device__ constexpr cxsmpl<FP>
+  operator+( const FP2& a, const cxsmpl<FP>& b )
+  {
+    return static_cast<FP>( a ) + b;
+  }
+
+  template<typename FP, typename FP2, enable_if_other_real<FP, FP2> = 0>
+  inline __host__ __device__ constexpr cxsmpl<FP>
+  operator-( const cxsmpl<FP>& a, const FP2& b )
+  {
+    return a - static_cast<FP>( b );
+  }
+
+  template<typename FP, typename FP2, enable_if_other_real<FP, FP2> = 0>
+  inline __host__ __device__ constexpr cxsmpl<FP>
+  operator-( const FP2& a, const cxsmpl<FP>& b )
+  {
+    return static_cast<FP>( a ) - b;
+  }
+
+  template<typename FP, typename FP2, enable_if_other_real<FP, FP2> = 0>
+  inline __host__ __device__ constexpr cxsmpl<FP>
+  operator*( const cxsmpl<FP>& a, const FP2& b )
+  {
+    return a * static_cast<FP>( b );
+  }
+
+  template<typename FP, typename FP2, enable_if_other_real<FP, FP2> = 0>
+  inline __host__ __device__ constexpr cxsmpl<FP>
+  operator*( const FP2& a, const cxsmpl<FP>& b )
+  {
+    return static_cast<FP>( a ) * b;
+  }
+
+  template<typename FP, typename FP2, enable_if_other_real<FP, FP2> = 0>
+  inline __host__ __device__ constexpr cxsmpl<FP>
+  operator/( const cxsmpl<FP>& a, const FP2& b )
+  {
+    return a / static_cast<FP>( b );
+  }
+
+  template<typename FP, typename FP2, enable_if_other_real<FP, FP2> = 0>
+  inline __host__ __device__ constexpr cxsmpl<FP>
+  operator/( const FP2& a, const cxsmpl<FP>& b )
+  {
+    return static_cast<FP>( a ) / b;
   }
 }
 

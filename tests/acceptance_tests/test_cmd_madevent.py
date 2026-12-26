@@ -3165,7 +3165,7 @@ C
 
         with open(pjoin(self.run_dir, 'src', 'Parameters.h')) as fsock:
             text = fsock.read()
-        self.assertIn('const cxtype_sv mdl_G__exp__2 =', text)
+        self.assertIn('const cxtype_coup mdl_G__exp__2 =', text)
         # no live (uncommented) constexpr assignment from aS is left
         self.assertFalse(re.search(r'^\s*constexpr cxsmpl<double> '
                                    r'(G|mdl_sqrt__aS|mdl_G__exp__2) =',
