@@ -6026,6 +6026,75 @@ class TestFlavorStoreDecayChain(unittest.TestCase):
 
 
 #===============================================================================
+# TestIdenticalFlavorFactor
+#===============================================================================
+class TestIdenticalFlavorFactor(unittest.TestCase):
+    """The flavors of get_external_flavors_with_iden have one |M|^2, with its
+    symmetry factor: the mg7 output evaluates the first one of each group for
+    all of them. p p > z z, z > l+ l- was 25% too low, with half of the value
+    for e+ e- mu+ mu-."""
+
+    @classmethod
+    def setUpClass(cls):
+        import madgraph.interface.master_interface as Cmd
+        cls.cmd = Cmd.MasterCmd()
+        cls.cmd.exec_cmd('import model sm-no_b_mass')
+
+    def groups(self, process):
+        """[(final flavors, factor of each)] of the groups of the flavors, for
+        the first flavor of the beams"""
+        self.cmd.exec_cmd('generate %s --no_crossing' % process)
+        me = helas_objects.HelasMultiProcess(
+            self.cmd._curr_amps).get('matrix_elements')[0]
+        beams = me.get_external_flavors()[0][:2]
+        res = []
+        for group in me.get_external_flavors_with_iden():
+            group = [flavor for flavor in group if flavor[:2] == beams]
+            if group:
+                res.append((sorted(flavor[2:] for flavor in group),
+                            set(me.get_identical_flavor_factor(flavor)
+                                for flavor in group)))
+        return sorted(res)
+
+    def test_two_leptonic_decays(self):
+        """e+ e- e+ e- and mu+ mu- mu+ mu- have a factor 1/2 for the two z"""
+        groups = self.groups('u u~ > z z, z > l+ l-')
+        self.assertEqual([factor for _, factor in groups], [{2}, {1}])
+        for (flavors, _), number in zip(groups, (2, 1)):
+            self.assertEqual(len(flavors), number)
+            for lp1, lm1, lp2, lm2 in flavors:
+                self.assertEqual((lp1, lp2), (lm1, lm2))
+                self.assertEqual(lp1 == lp2, number == 2)
+
+    def test_only_identical_decays(self):
+        """no group is split without identical particles"""
+        groups = self.groups('u u~ > w+ w-, w+ > l+ vl, w- > l- vl~')
+        self.assertEqual([(len(flavors), factor) for flavors, factor in groups],
+                         [(4, {1})])
+        groups = self.groups('e+ e- > z z z, z > l+ l-, z > l+ l-, z > u u~')
+        self.assertEqual([(len(flavors), factor) for flavors, factor in groups],
+                         [(2, {2}), (1, {1})])
+
+    def test_same_as_broken_symmetry(self):
+        """The outputs correct the common factor of the matrix element with
+        BROKEN_SYM: the same factor for each flavor"""
+        import madgraph.iolibs.export_v4 as export_v4
+        import tests.unit_tests.iolibs.test_export_v4 as test_export_v4
+        for process in ('u u~ > z z, z > l+ l-', 'u u~ > z u u~, z > l+ l-',
+                        'e+ e- > z z z, z > l+ l-'):
+            self.cmd.exec_cmd('generate %s --no_crossing' % process)
+            me, = helas_objects.HelasMultiProcess(
+                self.cmd._curr_amps).get('matrix_elements')
+            data = export_v4.ProcessExporterFortran.\
+                _get_broken_symmetry_data(me.get('processes')[0], 2)
+            for flavor in me.get_external_flavors():
+                broken = test_export_v4.BrokenSymmetryDecayChainTest.\
+                    _evaluate_broken_symmetry(data, flavor)
+                self.assertEqual(me.get('identical_particle_factor'),
+                    broken * me.get_identical_flavor_factor(flavor))
+
+
+#===============================================================================
 # TestDecayChainFlavorTree  (bottom-up flavor pass of decay-chain MEs)
 #===============================================================================
 class TestDecayChainFlavorTree(unittest.TestCase):
