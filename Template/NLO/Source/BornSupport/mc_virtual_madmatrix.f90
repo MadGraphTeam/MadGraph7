@@ -98,6 +98,8 @@ module mc_virtual_madmatrix
   real(8), allocatable, save :: req_accuracy(:,:)       ! (0:nsqso, request)
   logical, allocatable, save :: req_used(:)
   integer(8), save :: n_recorded = 0, n_served = 0, n_alone = 0, n_unused = 0, n_batches = 0
+  ! CPU seconds in the library (batched and alone), for its share of a run
+  real(8), save :: t_library = 0d0
 
   public :: mmv_load, mmv_evaluate, mmv_option, mmv_nsqso, mmv_answer_dimension, &
        mmv_power, mmv_code_library, mmv_record, mmv_begin, mmv_report
@@ -189,6 +191,7 @@ contains
     type(c_ptr) :: inputs(5), outputs(4)
     integer(c_size_t) :: ninputs
     integer :: i, k, j
+    real(8) :: t0, t1
     if (status /= 1) call fail('the virtual is called before it is loaded')
     if (ndispatched < nrequests) call dispatch()
     if (nrequests > 0) then
@@ -221,9 +224,12 @@ contains
     end if
     output_keys = [out_matrix_element, out_loop, out_loop_accuracy, out_loop_return_code]
     outputs = [c_loc(born), c_loc(loop), c_loc(accuracy), c_loc(code)]
+    call cpu_time(t0)
     if (evaluate(handle, 1_c_size_t, 1_c_size_t, 0_c_size_t, ninputs, input_keys, inputs, &
          4_c_size_t, output_keys, outputs) /= umami_success) &
          call fail('the evaluation failed: '//mmb_c_string(last_error(handle)))
+    call cpu_time(t1)
+    t_library = t_library + (t1 - t0)
     evaluated = .true.
     call answer(born, loop, accuracy, code, ans, prec_found, ret_code)
   end subroutine mmv_evaluate
@@ -311,6 +317,7 @@ contains
     integer(c_int) :: input_keys(5), output_keys(4)
     type(c_ptr) :: inputs(5), outputs(4)
     integer :: m, e, i, j
+    real(8) :: t0, t1
     m = last - first + 1
     call set_threshold(req_prec(first))
     allocate(momenta(m, npar, 0:3), scale(m), g_strong(m), born(m), loop(m, nsqso, 3), &
@@ -330,9 +337,12 @@ contains
     inputs = [c_loc(momenta), c_loc(row), c_loc(scale), c_loc(g_strong), c_loc(helicity)]
     output_keys = [out_matrix_element, out_loop, out_loop_accuracy, out_loop_return_code]
     outputs = [c_loc(born), c_loc(loop), c_loc(accuracy), c_loc(code)]
+    call cpu_time(t0)
     if (evaluate(handle, int(m, c_size_t), int(m, c_size_t), 0_c_size_t, 5_c_size_t, input_keys, &
          inputs, 4_c_size_t, output_keys, outputs) /= umami_success) &
          call fail('the evaluation of a cohort failed: '//mmb_c_string(last_error(handle)))
+    call cpu_time(t1)
+    t_library = t_library + (t1 - t0)
     evaluated = .true.
     n_batches = n_batches + 1
     do e = 1, m
@@ -408,15 +418,18 @@ contains
     allocate(r1(capacity)); r1(:nrequests) = req_born(:nrequests); call move_alloc(r1, req_born)
   end subroutine reserve
 
-  ! The counters of the prefetch, at the end of the run (nothing without it)
+  ! The counters of the prefetch, at the end of the run (nothing without it),
+  ! and the CPU seconds of the library against those of the whole job
   subroutine mmv_report()
+    real(8) :: t_job
     if (nrequests > 0) n_unused = n_unused + count(.not. req_used(:nrequests))
     nrequests = 0
     ndispatched = 0
     if (n_recorded == 0 .and. n_alone == 0) return
-    write(*,'(a,5(a,i0))') 'MG7 NLO virtual prefetch:', ' recorded ', n_recorded, &
+    call cpu_time(t_job)
+    write(*,'(a,5(a,i0),2(a,f0.3))') 'MG7 NLO virtual prefetch:', ' recorded ', n_recorded, &
          ', taken ', n_served, ', unused ', n_unused, ', evaluated alone ', n_alone, &
-         ', library calls ', n_batches
+         ', library calls ', n_batches, ', library CPU s ', t_library, ' of ', t_job
   end subroutine mmv_report
 
   ! FORCE_STABILITY_CHECK, SET_FORBID_HEL_DOUBLECHECK,
