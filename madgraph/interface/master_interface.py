@@ -520,19 +520,31 @@ class Switcher(object):
     def do_install(self, *args, **opts):
         self.cmd.do_install(self, *args, **opts)
         
+    def is_amcatnlo_output(self, path):
+        """True if path is an aMC@NLO run directory."""
+        try:
+            return self.cmd.find_output_type(self, path) == 'aMC@NLO'
+        except self.InvalidCmd:
+            return False
+
     def do_launch(self, line, *argss, **opts):
         args = cmd.Cmd.split_arg(line)
-        # check if a path is given
-        path = None
-        if args and not args[0].startswith('-'):
-            if os.path.isdir(args[0]):
-                path = os.path.realpath(args[0])
-            elif os.path.isdir(pjoin(MG5DIR,args[0])):
-                path = pjoin(MG5DIR,args[0])
-            elif  MG4DIR and os.path.isdir(pjoin(MG4DIR,args[0])):
-                path = pjoin(MG4DIR,args[0])
-        if not path and not any(not a.startswith('-') for a in args) \
-                                            and getattr(self, '_done_export', None):
+        # check if a path is given, also after options ('launch -f DIR'):
+        # looking at the first argument only left the interface of the last
+        # generation in charge, so that 'launch -f DIR' after a [QCD]
+        # generation ran a full aMC@NLO job on an 'output standalone_fortran
+        # --fks --limits' directory instead of its FKS standalone check
+        parsers = [amcatnloCmd._launch_parser]
+        path = MGcmd.find_launch_dir(args, parsers)
+        positionals = MGcmd.launch_positionals(args, parsers)
+        last_output = getattr(self, '_done_export', None)
+        # 'launch -f NLO' is the last aMC@NLO output in that run mode, even if
+        # a directory has the name of the mode ('launch NLO' is that directory)
+        run_mode = len(positionals) == 1 and last_output and \
+                positionals[0] in amcatnloCmd.LAUNCH_MODES and \
+                (not path or args[0].startswith('-')) and \
+                self.is_amcatnlo_output(last_output[0])
+        if run_mode or (not path and not positionals and last_output):
             # no directory on the line: reuse the directory of the last output
             # and inject it as an explicit path, so the principal command is
             # selected from the actual output type. Without this, a bare
@@ -541,8 +553,11 @@ class Switcher(object):
             # interface (the principal command set by the [QCD] generation) and
             # wrongly prompts for the MC@NLO/shower run configuration instead of
             # building/running the lightweight FKS 'check_fks'.
-            path = self._done_export[0]
+            path = last_output[0]
             line = ('%s %s' % (path, line)).strip()
+        # the launch must not take the generated process away from its interface:
+        # give it back afterwards, so that a later 'output' of it still works
+        restore = self.current_interface
         # if there is a path, find what output has been done
         if path:
             type = self.cmd.find_output_type(self, path)
@@ -558,7 +573,11 @@ class Switcher(object):
             elif type == 'MadLoop':
                 self.change_principal_cmd('MadLoop')
 
-        return self.cmd.do_launch(self, line, *argss, **opts)
+        try:
+            return self.cmd.do_launch(self, line, *argss, **opts)
+        finally:
+            if restore:
+                self.change_principal_cmd(restore)
         
     def do_load(self, *args, **opts):
         return self.cmd.do_load(self, *args, **opts)

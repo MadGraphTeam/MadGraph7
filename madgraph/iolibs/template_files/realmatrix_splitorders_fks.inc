@@ -291,6 +291,7 @@ C
       DATA NTRY/HEL_CONFIGS*0/
       INTEGER NFKSPROCESS
       COMMON/C_NFKSPROCESS/NFKSPROCESS
+      LOGICAL LEARNHEL
 C  
 C GLOBAL VARIABLES
 C  
@@ -308,6 +309,9 @@ C ----------
       %(hel_index_setup)s
 %(flavor_den_factor_setup)s
       NTRY(HEL_INDEX)=NTRY(HEL_INDEX)+1
+C The filter is learned only at valid momenta (every energy positive):
+C at momenta that are not set, every helicity vanishes.
+      LEARNHEL=ALL(P(0,1:NEXTERNAL).GT.0D0)
       if (get_real_diagram_weights) real_amp2(:)=0d0
       DO I=0,NSQAMPSO
       	ANS(I) = 0D0	  
@@ -333,7 +337,7 @@ C add to the sum of helicities
 	  DO I=1,NSQAMPSO !keep loop from 1!!
              ANS(I)=ANS(I)+T(I)
 	  ENDDO
-          IF (T(0) .NE. 0D0 .AND.
+          IF (LEARNHEL .AND. T(0) .NE. 0D0 .AND.
      $        .NOT. GOODHEL(IHEL,HEL_INDEX)) THEN
             GOODHEL(IHEL,HEL_INDEX)=.TRUE.
           ENDIF
@@ -355,8 +359,13 @@ C at the first point, so that they depend on P only
           ENDIF
         ENDDO
       ENDIF
-C GOODHEL and T_IDENT do not change after the first point
-      HELREADY(HEL_INDEX)=.TRUE.
+C GOODHEL and T_IDENT do not change after the first point at which a
+C helicity does not vanish. A point at which every helicity vanishes
+C (invalid momenta, or a real that vanishes there) does not count:
+C the filter is learned again at the next one, and until then
+C SMATRIX%(proc_prefix)s_SPLITORDERS_VEC sums every helicity.
+      HELREADY(HEL_INDEX)=ANY(GOODHEL(:,HEL_INDEX))
+      IF (.NOT.HELREADY(HEL_INDEX)) NTRY(HEL_INDEX)=0
       DO I=1,NSQAMPSO			
         ANS(I)=ANS(I)/DBLE(IDEN)
         ANS(0)=ANS(0)+ANS(I)

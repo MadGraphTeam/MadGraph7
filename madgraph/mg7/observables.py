@@ -32,6 +32,7 @@ _MERGED_PID_REPRESENTATIVE = {
     81: 1,   # light quarks   d u s c
     82: 11,  # charged leptons e mu
     83: 12,  # neutrinos      ve vm vt
+    92: 11,  # charged leptons when ghost owns 82 (loop_sm)
 }
 
 
