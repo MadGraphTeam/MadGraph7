@@ -194,7 +194,7 @@ jobs:
         run: |
             cd $GITHUB_WORKSPACE
             cp Template/LO/Source/.make_opts Template/LO/Source/make_opts
-            ./tests/test_manager.py test_level_with_flipping_triangle test_loop_convert_diagram test_loadingLoopToyModel test_get_aloha_input test_get_analytic_info test_helas_diagrams_ddx_uux test_helas_diagrams_dxd_gz test_helas_diagrams_gd_gd test_helas_diagrams_gd_ggd test_helas_diagrams_gg_gg test_helas_diagrams_gg_ggg test_helas_diagrams_gg_wpwmttx test_helas_diagrams_ud_ggdu test_startfromalpha0_attribute -t0
+            ./tests/test_manager.py test_level_with_flipping_triangle test_loop_convert_diagram test_loadingLoopToyModel test_get_aloha_input test_get_analytic_info test_fermionfactor_flipped_lcut_fermion test_helas_diagrams_ddx_uux test_helas_diagrams_dxd_gz test_helas_diagrams_gd_gd test_helas_diagrams_gd_ggd test_helas_diagrams_gg_gg test_helas_diagrams_gg_ggg test_helas_diagrams_gg_wpwmttx test_helas_diagrams_ud_ggdu test_startfromalpha0_attribute -t0
 
       # ---- unittest_31 ----
       # Uncovered unit tests in tests/unit_tests/various/test_process_checks.py

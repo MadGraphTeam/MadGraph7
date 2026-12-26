@@ -1929,8 +1929,10 @@ class HelasWavefunction(base_objects.PhysicsObject):
                                                     " external wavefunctions.")
         return_dict = {}
         if self.get('is_loop'):
-            return_dict['conjugate'] = ('C' if self.needs_hermitian_conjugate() \
-                                                                        else '')
+            # A starting L-cut fermion with flipped fermion flow is the charge
+            # conjugate of the unit currents (LCUT_CF and LCUT_CAF)
+            return_dict['conjugate'] = 'C' if (self.is_fermion() and
+                                          self.get('fermionflow') < 0) else ''
             return_dict['lcutspinletter'] = self.get_lcutspinletter()
         return_dict['number'] = self.get('number')
         return_dict['me_id'] = self.get('me_id')
@@ -2145,6 +2147,7 @@ class HelasWavefunction(base_objects.PhysicsObject):
             res.append(self.get_loop_index())
             if not self.get('mothers'):
                 res.append(self.get('is_part'))
+                res.append(self.get('fermionflow'))
 
         res.append(tuple(self.get('polarization')) )
         res.append(tuple(self.get('flavor')))
@@ -2597,10 +2600,8 @@ class HelasWavefunction(base_objects.PhysicsObject):
         indices = fermions.majorana_conjugates()
 
         # Check for fermions with negative fermion flow
-        for i in range(0,len(fermions), 2):
-            if fermions[i].get('fermionflow') < 0 or \
-               fermions[i+1].get('fermionflow') < 0:
-                indices.append(i//2 + 1)
+        indices.extend(fermions.negative_flow_conjugates())
+
         return tuple(sorted(indices))
 
     def get_vertex_leg_numbers(self, 
@@ -2943,6 +2944,36 @@ class HelasWavefunctionList(base_objects.PhysicsObjectList):
 
         # Return list 1,2,... for which indices are needed
         conjugates = [i+1 for (i,c) in enumerate(conjugates) if c]
+
+        return conjugates
+
+    def negative_flow_conjugates(self):
+        """Returns a list [1,2,...] of fermion lines that need
+         conjugate wfs due to a fermion with negative fermion flow.
+
+         The first fermion of a line is the incoming (I) spinor of the
+         Lorentz structure and the second one the outgoing (O) spinor, so
+         the conjugate is needed when the line ends up in O, I order. A
+         flip gives that order, except in a fermion number violating vertex
+         of two Dirac fermions with the same state (e.g. the leptoquark
+         vertex u e- S1~, where both are O): there exactly one of the two
+         is flipped, and flipping the first O (or the second I) gives the
+         I, O order of the Lorentz structure."""
+
+        conjugates = []
+
+        for i in range(0, len(self), 2):
+            first, second = self[i], self[i+1]
+            if first.get('fermionflow') >= 0 and \
+               second.get('fermionflow') >= 0:
+                continue
+            if not first.is_majorana() and not second.is_majorana() and \
+               first.get('state') == second.get('state') and \
+               first.get_spin_state_number() < 0 and \
+               second.get_spin_state_number() > 0:
+                # Already in I, O order
+                continue
+            conjugates.append(i//2 + 1)
 
         return conjugates
 
@@ -3442,7 +3473,16 @@ class HelasAmplitude(base_objects.PhysicsObject):
             while len(lcuf_wf_1.get('mothers'))>0:
                 lcuf_wf_1 = lcuf_wf_1.get_loop_mother()
             lcut_wf1_number = lcuf_wf_1.get('number_external')
-            
+
+            # A starting L-cut fermion with flipped fermion flow is written as
+            # the charge conjugate of the unit currents: WL(*,*,*,-1) in
+            # loop_matrix_standalone.inc, or LCUT_CF and LCUT_CAF in the
+            # non-optimized output. This is the matrix D of the flip of
+            # an incoming spinor, O = D.I. The flip of an outgoing one is
+            # I = C.O with C = D^-1 = -D, which needs an extra minus sign.
+            if lcuf_wf_1.get('fermionflow') < 0 and \
+               lcuf_wf_1.get('state') == 'outgoing':
+                fermion_loop_factor = -1
             
             # We must now close the loop fermion flow, if there is any.
             # This means merging the two lists representing the fermion flow of
@@ -3471,7 +3511,7 @@ class HelasAmplitude(base_objects.PhysicsObject):
                 # fermion flow goes clockwise or counter-clockwise) and not
                 # consider the fermion loop line in the fermion connection list.
                 fermion_number_list.extend(fermion_numbers[iferm_to_replace][1])
-                fermion_loop_factor = -1
+                fermion_loop_factor *= -1
             else:
                 # The fermion flow escape the loop in this case.
                 fermion_number_list = \
@@ -3683,11 +3723,8 @@ class HelasAmplitude(base_objects.PhysicsObject):
         indices = fermions.majorana_conjugates()
 
         # Check for fermions with negative fermion flow
-        for i in range(0,len(fermions), 2):
-            if fermions[i].get('fermionflow') < 0 or \
-               fermions[i+1].get('fermionflow') < 0:
-                indices.append(i//2 + 1)
-                
+        indices.extend(fermions.negative_flow_conjugates())
+
         return tuple(sorted(indices))
 
     def get_nb_t_channel(self):

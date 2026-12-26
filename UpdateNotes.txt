@@ -1,6 +1,15 @@
 # Update notes for MadGraph7 (in reverse time order)
 
 - 1.0.1 (XX/XX/XX):
+   OM: wrong matrix elements for vertices of two Dirac fermions that violate fermion number
+       (leptoquarks, diquarks, charginos), at LO and NLO. With flavor grouping (the default)
+       the flavor was read from the wrong leg: u u~ > e+ e- by S1 exchange gave 0, and
+       s s~ > x1+ x1- in the MSSM was wrong. With a vector leptoquark or diquark, the left-
+       and right-handed couplings were exchanged, with and without flavor grouping.
+   OM: NLO: wrong virtual for some orders of the external legs in processes with Majorana
+       fermions or fermion number violation (g u~ > ul~ go in the MSSM, e+ e- > u u~ with a
+       leptoquark): loops cut on a fermion with flipped fermion flow had the wrong sign. With
+       'loop_optimized_output False' they were wrong for more processes (g u > ul go).
    OM: The first launch of a scripted run (./bin/madgraph FILE) use precompiled wheel instead 
        of compiling from source
    OM: LO flavour grouping (the default): a restriction that names only some of the grouped
