@@ -33,6 +33,9 @@ FUNCTIONS = frozenset((
     'real', 'imag', 'conj', 'arg', 'phase', 'ABS', 'COND', 'condif', 'nonzero', 'RECMS',
     'reglog', 'reglogp', 'reglogm', 'regsqrt', 'grreglog'))
 CALL = re.compile(r'(?<![\w.:])([A-Za-z_]\w*)\s*\(')
+# a parameter of the kernel that is a part of a complex one: in the complex-mass scheme, the
+# real and imaginary parts of MadLoop's CMASS_<mass> (loop_numerator.py, complex_mass_parts)
+PART = re.compile(r'^(DBLE|DIMAG)\((\w+)\)$')
 
 
 class LoopModelExpressionParser(ufo_expression_parsers.UFOExpressionParserCPP):
@@ -80,13 +83,25 @@ def write_loop_couplings(model, name, coupling_names, parameter_names, zero_widt
             variables[obj.name] = obj
             order.append(obj.name)
     external = set(obj.name for obj in model['parameters'].get(('external',), []))
+    # the kernel's parameters: (the model's variable, its part: None, 'real' or 'imag'); a
+    # CMASS_<mass> that the model lacks (no width) is the mass, real
+    parts = []
+    for parameter in parameter_names:
+        match = PART.match(parameter)
+        if not match:
+            parts.append((parameter, None))
+            continue
+        var, part = match.group(2), 'real' if match.group(1) == 'DBLE' else 'imag'
+        if var not in variables and var.startswith('CMASS_') and var[len('CMASS_'):] in variables:
+            var, part = var[len('CMASS_'):], part if part == 'real' else 'zero'
+        parts.append((var, part))
     expressions = {}
     for var in order:
         if var not in external:
             expressions[var] = cpp(variables[var].expr)
     # the closure of what the kernel reads
     needed = set()
-    todo = list(coupling_names) + list(parameter_names)
+    todo = list(coupling_names) + [var for var, _ in parts]
     # the electric charge that UMAMI_IN_G_EW is relative to, as MadMatrix's ewReference
     # (model_handling.py): from aEWM1, else ee
     ew_name = next((n for n in ('aEWM1', 'mdl_ee') if n in variables), None)
@@ -171,7 +186,7 @@ def write_loop_couplings(model, name, coupling_names, parameter_names, zero_widt
     out.append('  static constexpr int ncouplings = %d, nparameters = %d;' % (len(coupling_names), len(parameter_names)))
     out.append('  // the masses and widths do not depend on the strong coupling or the scale: one set for a run')
     out.append('  static constexpr bool parameters_per_event = %s;'
-               % ('true' if any(v in event for v in parameter_names) else 'false'))
+               % ('true' if any(v in event for v, _ in parts) else 'false'))
     out.append('  // the model\'s values that no event changes')
     out.append('  template<class R>')
     out.append('  struct Model')
@@ -214,8 +229,13 @@ def write_loop_couplings(model, name, coupling_names, parameter_names, zero_widt
         out.append('    [[maybe_unused]] const %s %s = %s;' % (kind(var), var, value(var, member(expressions[var]))))
     for i, var in enumerate(coupling_names):
         out.append('    couplings[%d] = toComplex( %s );' % (i, 'm.' + var if var in constants else var))
-    for i, var in enumerate(parameter_names):
-        out.append('    parameters[%d] = toReal( %s );' % (i, 'm.' + var if var in constants else var))
+    for i, (var, part) in enumerate(parts):
+        text = 'm.' + var if var in constants else var
+        if part == 'zero':
+            text = 'R( 0. )'
+        elif part:
+            text = '%s( toComplex( %s ) )' % (part, text)
+        out.append('    parameters[%d] = toReal( %s );' % (i, text))
     out.append('  }')
     out.append('};')
     out.append('// the process\'s, for LoopModelValues.cc')

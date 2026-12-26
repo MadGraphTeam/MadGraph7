@@ -465,17 +465,17 @@ class LoopNumeratorWriter(object):
         self.check_reduction_masks()
         self.set_driver_tables()
         if self.complex_mass:
-            # the complex mass of each massive loop line, as its real and
-            # imaginary parts (Fortran expressions of MadLoop's CMASS_<mass>)
-            parameters = set(part for n in self.nodes.values() if n.mass.upper() != 'ZERO'
-                             for part in self.complex_mass_parts(n.mass))
-            for call in self.tree_calls:
-                if call.kind == 'wavefunction' and call.mass.upper() != 'ZERO':
-                    raise LoopNumeratorError('complex-mass scheme: the massive tree propagator %s (%s) '
-                                             'is not ported yet' % (call.routine, call.mass))
+            # the complex mass of each massive loop line and tree propagator, as
+            # its real and imaginary parts (Fortran expressions of MadLoop's
+            # CMASS_<mass>), the mass alone without a width
+            parameters = set(part for n in self.nodes.values()
+                             for part in self.complex_mass_parts(n.mass, n.width) if part)
+            parameters |= set(part for c in self.tree_calls if c.kind == 'wavefunction'
+                              for part in self.complex_mass_parts(c.mass, c.width) if part)
+            parameters |= set(c.mass for c in self.tree_calls if c.kind != 'wavefunction')
         else:
             parameters = set(p for n in self.nodes.values() for p in (n.mass, n.width))
-        parameters |= set(p for c in self.tree_calls for p in (c.mass, c.width))
+            parameters |= set(p for c in self.tree_calls for p in (c.mass, c.width))
         parameters |= set(p for r in self.reductions for mass in r['masses'] for p in mass if p is not None)
         # and the masses of the legs, for the driver's IMPROVE_PS_POINT_PRECISION
         parameters |= set(self.external_masses)
@@ -547,7 +547,7 @@ class LoopNumeratorWriter(object):
             if name.upper() == 'ZERO':
                 masses.append((None, None))
             elif name.startswith('CMASS_'):
-                masses.append(self.complex_mass_parts(name[len('CMASS_'):]))
+                masses.append(self.complex_mass_parts(name[len('CMASS_'):], None))
             else:
                 masses.append((name, None))
         return dict(group=number, nloopline=nloopline, rank=lamp.get_analytic_info('wavefunction_rank'),
@@ -850,8 +850,21 @@ class LoopNumeratorWriter(object):
 
     #---------------------------------------------------------------------------
     @staticmethod
-    def complex_mass_parts(mass):
+    def complex_mass_parts(mass, width):
+        """The real and imaginary parts of the complex mass that MadLoop passes in the
+        complex-mass scheme, as names of parameters (None: zero): CMASS_<mass> with a
+        width (helas_objects get_helas_call_dict, loop_helas_objects get_loop_mass), the
+        mass itself without (width ZERO; None for a width not known)"""
+        if mass.upper() == 'ZERO':
+            return (None, None)
+        if width is not None and width.upper() == 'ZERO':
+            return (mass, None)
         return ('DBLE(CMASS_%s)' % mass, 'DIMAG(CMASS_%s)' % mass)
+
+    def complex_mass_argument(self, mass, width):
+        """The complex mass of a call, cxmake( re, im ), in the complex-mass scheme"""
+        return 'cxmake( %s )' % ', '.join('0.' if part is None else 'PARAM[%d]' % self.parameter_names.index(part)
+                                          for part in self.complex_mass_parts(mass, width))
 
     def parameter(self, name):
         return '0.' if name.upper() == 'ZERO' else 'PARAM[%d]' % self.parameter_names.index(name)
@@ -877,7 +890,13 @@ class LoopNumeratorWriter(object):
                                           % (call.number - 1, call.leg - 1)], '')
         args = ['W[%d]' % (m - 1) for m in call.mothers] + self.coupling_arguments(call.couplings)
         if call.kind == 'wavefunction':
-            args += [self.parameter(call.mass), self.parameter(call.width), 'W[%d]' % (call.number - 1)]
+            # the routine's mass: complex in the complex-mass scheme (aloha_writers,
+            # MadMatrix's tree calls pass m_pars->CMASS_<mass>)
+            if self.complex_mass:
+                args += [self.complex_mass_argument(call.mass, call.width)]
+            else:
+                args += [self.parameter(call.mass), self.parameter(call.width)]
+            args += ['W[%d]' % (call.number - 1)]
             return self.guard(call.mask, ['%s<W_ACCESS, C_ACCESS>( %s );' % (call.routine, ', '.join(args))], '')
         if call.kind == 'born':
             target = 'AMP[%d]' % (call.number - 1)
@@ -1033,11 +1052,7 @@ class LoopNumeratorWriter(object):
                 value = 'loop::flv_select( %s, %s )' % (condition, value)
             args.append(('-' if sign else '') + value)
         if self.complex_mass:
-            if node.mass.upper() == 'ZERO':
-                args.append('cxmake( 0., 0. )')
-            else:
-                args.append('cxmake( %s )' % ', '.join('PARAM[%d]' % self.parameter_names.index(part)
-                                                       for part in self.complex_mass_parts(node.mass)))
+            args.append(self.complex_mass_argument(node.mass, node.width))
         else:
             args += ['%s' % ('0.' if p.upper() == 'ZERO' else 'PARAM[%d]' % self.parameter_names.index(p))
                      for p in (node.mass, node.width)]
