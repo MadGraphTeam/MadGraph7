@@ -2723,9 +2723,10 @@ class LegOrder(tuple):
     number: the process number (@N) in the banner of the events;
     prefixes: all the matrix elements with these codes and this number
         (None: not known);
+    states: the helicity states of each leg (None: not known);
     shared: whether another slot has the same particles."""
 
-    slot = procid = number = prefixes = None
+    slot = procid = number = prefixes = states = None
     shared = False
 
     def __new__(cls, order, decays=None, flavors=None):
@@ -2740,6 +2741,7 @@ class LegOrder(tuple):
         new = LegOrder(codes, self.decays)
         new.slot, new.procid = self.slot, self.procid
         new.number, new.prefixes = self.number, self.prefixes
+        new.states = self.states
         return new
 
     @classmethod

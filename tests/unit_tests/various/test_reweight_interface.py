@@ -520,9 +520,11 @@ class SeveralSlotsCase(unittest.TestCase):
 
     library = """
 import math
+import itertools
 slots = %r
 values = %r
 others = %r
+leg_states = %r
 def get_pdg_order():
     return [codes for _, codes, _, _ in slots], [pid for pid, _, _, _ in slots]
 def get_prefix():
@@ -539,7 +541,8 @@ class Config(object): pass
 for _i, (_, _codes, _flavors, _) in list(enumerate(slots)) + [
         (_n + 10, (0, slots[_n - 1][1], _f, 0)) for _n, _f in others.items()]:
     _config = Config()
-    setattr(_config, 'm%%d_nhel' %% _i, [[1, -1]] * len(_codes))
+    setattr(_config, 'm%%d_nhel' %% _i, [[1, -1]] * len(_codes) if not
+            leg_states else list(zip(*itertools.product(*leg_states[_i]))))
     globals()['m%%d_process_nhel' %% _i] = _config
     globals()['m%%d_get_nhel_entry' %% _i] = lambda: None
     globals()['py_m%%d_get_flavor_layout' %% _i] = \\
@@ -549,8 +552,9 @@ for _i, (_, _codes, _flavors, _) in list(enumerate(slots)) + [
 """
 
     def load(self, slots, merged=None, values=None, others=None, numbers=None,
-             **opts):
-        """numbers: {process number of the library: the one of the events}"""
+             leg_states=None, **opts):
+        """numbers: {process number of the library: the one of the events}
+        leg_states: helicity states of each leg, for each slot"""
         self.path = tempfile.mkdtemp(prefix='rwgt_slots')
         self.addCleanup(shutil.rmtree, self.path)
         subproc = os.path.join(self.path, 'rw_me', 'SubProcesses')
@@ -562,7 +566,8 @@ for _i, (_, _codes, _flavors, _) in list(enumerate(slots)) + [
                                      if i + 1 in others else '')
                     for i in range(len(slots))]
         library = self.library % (slots, values or
-                                  [i + 1. for i in range(len(slots))], others)
+                                  [i + 1. for i in range(len(slots))], others,
+                                  leg_states)
         if numbers:
             rwgt_interface.ReweightInterface.write_process_numbers(subproc,
                                                                    numbers)
@@ -699,6 +704,16 @@ class TestSameCodes(SeveralSlotsCase):
         self.assertRaisesRegex(Exception, "use_eventid.*(0).*@1, @2",
             self.calculate, self.event(self.beams, -13, 13, pid=0))
 
+    def test_number_zero(self):
+        """the 0 of the mg7 events is not the @0 of a definition"""
+        self.load([self.zz, self.zh], use_eventid=True, numbers={1: 1, 2: 0})
+        z = [23, self.tau]
+        self.assertEqual(self.calculate(self.event(
+            self.beams, z, [25, self.tau], pid=0)), 2)
+        self.obj.banner = {'mg7runcard': ''}
+        self.assertRaisesRegex(Exception, 'use_eventid.*mg7',
+            self.calculate, self.event(self.beams, z, z, pid=0))
+
     def test_no_decay(self):
         """p p > t t~ QED=0 and p p > t t~ QCD=0: refused, the matrix element
         of the first one was used"""
@@ -734,6 +749,28 @@ class TestSameCodes(SeveralSlotsCase):
         event[2].helicity = 9
         self.assertRaises(rwgt_interface.AmbiguousMatrixElements,
                           self.calculate, event)
+
+    def test_polarisations_of_one_definition(self):
+        """u d~ > v{0} v{T} with v = w+ z is w+{0} z{T} and z{0} w+{T}, with
+        one process number: without the helicities the first one was used for
+        all the events"""
+        slots = [(1, [2, -1, 24, 23], [], []), (1, [2, -1, 23, 24], [], [])]
+        event = self.event((2, -1), 24, 23)
+        event[2].helicity, event[3].helicity = 0, 1
+        for helicity in (True, False):
+            self.load(slots, helicity_reweighting=helicity, leg_states=[
+                [[1, -1], [1, -1], [0], [1, -1]]] * 2)
+            if helicity:
+                self.assertEqual(self.calculate(event), 1)
+                event[2].helicity, event[3].helicity = 1, 0
+                self.assertEqual(self.calculate(event), 2)
+            else:
+                self.assertRaisesRegex(rwgt_interface.AmbiguousMatrixElements,
+                                       'helicity', self.calculate, event)
+        # the same process with the legs in another order: given once
+        self.load(slots, leg_states=[[[1, -1], [1, -1], [0], [1, -1]],
+                                     [[1, -1], [1, -1], [1, -1], [0]]])
+        self.assertEqual(self.calculate(event), 1)
 
     def test_line_of_another_particle(self):
         """e+ e- > z z z has no h line. The z of h > z ta+ ta- can be written

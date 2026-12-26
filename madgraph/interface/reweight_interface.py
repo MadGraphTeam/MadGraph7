@@ -97,7 +97,9 @@ class AmbiguousMatrixElements(lhe_parser.AmbiguousDecays):
                      "Feynman Diagram). Then you can add inside your "
                      "reweight_card the line 'change keep_ordering True'. ")
         else:
-            text += "nothing in the event tells which one gives it. "
+            text += ("nothing in the event tells which one gives it (for "
+                     "polarised particles the helicities do, unless the "
+                     "reweight_card has 'change helicity False'). ")
         if self.number > 0:
             text += ("If the process numbers of the events (@%d for this one) "
                      "are the ones of the matrix elements, add the line "
@@ -1329,9 +1331,19 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         pol = list(pol)
         model = getattr(self, 'original_model', None) or self.model
         self.beampol_legs = []
+        orders = []
+        for key, (order, Pdir, _) in self.id_to_path.items():
+            if isinstance(key[1], str):
+                continue
+            # id_to_path has one of the matrix elements with the same
+            # particles: take the first of each definition (e- a > e- a and
+            # a e- > a e-), the next ones are its mirror processes
+            first = {}
+            for same, _ in self.shared_tags.get((Pdir, key), [(order, None)]):
+                first.setdefault(getattr(same, 'procid', None), same)
+            orders += first.values()
         for j in (0, 1):
-            partons = set(order[0][j] for key, (order, _, _) in self.id_to_path.items()
-                          if not isinstance(key[1], str))
+            partons = set(order[0][j] for order in orders)
             self.beampol_legs.append(all(self._is_fermion(model, pid) for pid in partons))
             if not self.beampol_legs[-1]:
                 logger.warning('As in madevent, incoming leg %i of the processes has no '
@@ -2649,8 +2661,9 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
             found = [one for one in found
                      if self.has_helicity(event, one)] or found
 
-        # One definition has each subprocess once: the same decays are the
-        # same subprocess
+        # One definition has each subprocess once: the same decays and the
+        # same polarisations are the same subprocess (v{0} v{T} with v = w+ z
+        # gives w+{0} z{T} and z{0} w+{T})
         different = {}
         for one in found:
             order, _, _, _, flav_idx = one
@@ -2659,18 +2672,44 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                    tuple(sorted(order.get_decay_content(prefix)
                                 for prefix in decays)),
                    # the codes of the legs do not give the flavors
-                   order.slot if decays and flav_idx is None else None)
+                   order.slot if decays and flav_idx is None else None,
+                   None if decays else self.get_event_states(event, order))
             different.setdefault(key, one)
         return list(different.values())
 
-    @staticmethod
-    def choose_process_number(found, event):
+    def get_event_states(self, event, order):
+        """The helicity states that the matrix element `order` has for each
+        particle of the event, without the order of the legs: they tell the
+        polarisations apart. None when they are not known."""
+
+        states = getattr(order, 'states', None)
+        if not states:
+            return None
+        try:
+            mapping, _ = event.get_mapping(order,
+                                        merged_map=self.get_merged_map(order))
+        except ValueError:
+            return None # legacy crossing (get_crossing_tag)
+        return tuple(sorted(
+            (part.status, part.pid, states[mapping[pos]]) for pos, part in
+            enumerate(part for part in event if abs(part.status) == 1)))
+
+    def choose_process_number(self, found, event):
         """'change use_eventid True': the ones of `found` with the process
-        number of the event"""
+        number of the event. The 0 of the mg7 events is not a process number:
+        it is not the @0 of a definition."""
 
         numbers = [getattr(one[0], 'number', None) for one in found]
         chosen = [one for one, number in zip(found, numbers)
                   if number == event.ievent]
+        if event.ievent == 0 and \
+                        'mg7runcard' in (getattr(self, 'banner', None) or {}):
+            raise Exception("'change use_eventid True': the mg7 events do not "
+                'have the process number of the matrix element that gives them '
+                '(0 for all of them, here for one of %s). Please remove this '
+                'line of the reweight_card.\n%s' % (', '.join(
+                    '@%s' % number for number in
+                    misc.make_unique(numbers)), event))
         if not chosen:
             raise Exception("'change use_eventid True': the process number of "
                 'an event (%s) is not one of the matrix elements that have its '
@@ -3987,6 +4026,8 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
             slot_prefixes = self.read_slot_prefixes(pdir)
             numbers = self.read_process_numbers(pdir)
             slots = {} # {tag: [(order, helicities)]}
+            leg_states = dict((prefix, self.get_leg_states(hel))
+                              for prefix, hel in hel_dict.items())
             for i,(pdg,pid) in enumerate(zip(all_pdgs,all_pids)):
                 if self.is_decay:
                     incoming = [pdg[0]]
@@ -4010,6 +4051,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                 order.slot, order.procid = i + 1, int(pid)
                 order.number = numbers.get(order.procid, order.procid)
                 order.prefixes = slot_prefixes.get(i + 1)
+                order.states = leg_states.get(prefix)
                 slots.setdefault(tag, []).append((order, hel))
             for tag, same in slots.items():
                 data[tag] = same[0][0], pdir, same[0][1]
@@ -4176,6 +4218,9 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                             for name, decays in
                             decay_legs.get(procindex, {}).items()
                             if name == prefix))
+                        if all(leg_states):
+                            order.states = [tuple(sorted(leg_states[D[k]]))
+                                            for k in range(nexternal)]
                         if all_pids is not None:
                             order.procid = int(all_pids[procindex - 1])
                             order.number = numbers.get(order.procid,
@@ -4215,6 +4260,14 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                         prefix.lower(), []).append(
                         (int(mother), tuple(int(leg) - 1 for leg in legs)))
         return decays
+
+    @staticmethod
+    def get_leg_states(hel_dict):
+        """The helicity states of each leg in the helicity table of a matrix
+        element ({helicities: code}), None without a table"""
+
+        rows = [row for row in hel_dict if isinstance(row, tuple)]
+        return [tuple(sorted(set(leg))) for leg in zip(*rows)] or None
 
     @staticmethod
     def read_slot_prefixes(pdir):
