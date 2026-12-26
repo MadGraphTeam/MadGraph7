@@ -150,6 +150,26 @@ def mask_words(mask, nrows):
     return ['0x%xULL' % ((mask >> (64 * word)) & ((1 << 64) - 1)) for word in range((nrows + 63) // 64)]
 
 
+def virtual_filter_flavor(matrix_element):
+    """MadLoop's FILTER_FLAV_IDX of a virtual (loop_exporters
+    get_virtual_filter_flavor over its flavour rows, as
+    set_virtual_flavor_replace_dict_entries counts them): the row of its
+    helicity and loop filters, -1 for one filter per evaluated row, 0 for
+    none. The C++ library (LoopNumerator::filter_flavor) and the FKS
+    exporter take it from here. It is kept on the matrix element, as
+    MadLoop's writer keeps it, since fks_info.inc's
+    HELFILTER_PER_VIRTUAL_FLAVOR reads it there: without it, the drivers
+    of an output with several virtual rows sum over the helicities."""
+    import madgraph.loop.loop_exporters as loop_exporters
+    if not matrix_element._flavor_is_populated():
+        matrix_element.populate_flavor_validity()
+    rows = len(matrix_element.get('allowed_flavors') or []) or 1
+    flavor = loop_exporters.LoopProcessOptimizedExporterFortranSA.get_virtual_filter_flavor(
+        matrix_element, rows)
+    matrix_element.virtual_filter_flavor = flavor
+    return flavor
+
+
 def broken_symmetry_factor(data, flavor):
     """BROKEN_SYM(FLAVOR) of a Fortran matrix element
     (template_files/fortran_matrix_broken_sym_fct.inc) for the flavour row
@@ -601,8 +621,7 @@ class LoopNumeratorWriter(object):
         self.iden = me.get_denominator_factor()
         self.helavgfactor = me.get_hel_avg_factor()
         self.beams_helavgfactor = list(me.get_beams_hel_avg_factor())
-        self.filter_flavor = loop_exporters.LoopProcessOptimizedExporterFortranSA.get_virtual_filter_flavor(
-            me, len(table))
+        self.filter_flavor = virtual_filter_flavor(me)
         rows = loop_exporters.LoopProcessOptimizedExporterFortranSA.get_virtual_filter_rows(me) \
             if self.filter_flavor == -1 else []
         self.filter_slots = [rows.index(r) + 1 if r in rows else 0 for r in range(1, len(table) + 1)]

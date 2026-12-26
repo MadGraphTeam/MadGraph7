@@ -695,6 +695,13 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                         loop_me.compute_all_analytic_information(
                             self.get_aloha_model(
                                 loop_me.get('processes')[0].get('model')))
+                        # the row of its helicity filters, which
+                        # write_fks_info_file reads for
+                        # HELFILTER_PER_VIRTUAL_FLAVOR, from where the C++
+                        # library takes its own (MadLoop's writer would
+                        # set it)
+                        from madmatrix import loop_numerator
+                        loop_numerator.virtual_filter_flavor(loop_me)
                         self.write_madloop_resources(os.path.join(path, borndir))
                     else:
                         calls += self.generate_virt_directory( \
