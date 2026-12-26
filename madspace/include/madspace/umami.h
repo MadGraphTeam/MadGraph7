@@ -268,10 +268,19 @@ typedef enum {
      * `UMAMI_IN_G_EW`. The caller keeps the leading colour flows (provisional),
      * type: `double`, shape: `(color count)` */
     UMAMI_OUT_COLOR_FLOW_WEIGHTS,
+    /** stability of the one-loop matrix element of `UMAMI_OUT_LOOP` at a point: 0
+     * stable, 1 stable at higher precision, 2 with an accuracy not established or
+     * worse than requested, 3 failed, with a finite part of zero (provisional),
+     * type: `int`, shape: `()` */
+    UMAMI_OUT_LOOP_STATUS,
+    /** estimated relative accuracy of the finite part of `UMAMI_OUT_LOOP` at a
+     * point, the worst of its squared coupling orders, negative if unknown
+     * (provisional), type: `double`, shape: `()` */
+    UMAMI_OUT_LOOP_ACCURACY,
 } UmamiOutputKey;
 
 /** Number of values in `UmamiOutputKey` */
-#define UMAMI_OUTPUT_KEY_COUNT (UMAMI_OUT_COLOR_FLOW_WEIGHTS + 1)
+#define UMAMI_OUTPUT_KEY_COUNT (UMAMI_OUT_LOOP_ACCURACY + 1)
 
 /** Implementation-defined pointer to a matrix element instance */
 typedef void* UmamiHandle;

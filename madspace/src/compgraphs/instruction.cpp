@@ -1059,6 +1059,7 @@ TypeVec MatrixElementInstruction::signature(const ValueVec& args) const {
         case UMAMI_OUT_PDF:
         case UMAMI_OUT_BIAS:
         case UMAMI_OUT_MATRIX_ELEMENT_RATIO:
+        case UMAMI_OUT_LOOP_ACCURACY:
             dtype = DataType::dt_float64;
             shape = {};
             break;
@@ -1103,6 +1104,7 @@ TypeVec MatrixElementInstruction::signature(const ValueVec& args) const {
         case UMAMI_OUT_HELICITY_INDEX:
         case UMAMI_OUT_DIAGRAM_INDEX:
         case UMAMI_OUT_FLAVOR_INDEX:
+        case UMAMI_OUT_LOOP_STATUS:
             dtype = DataType::dt_int32;
             shape = {};
             break;

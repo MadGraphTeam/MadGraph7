@@ -29,6 +29,8 @@ OUTPUTS = [
     "color_correlated",
     "spin_correlated",
     "loop",
+    "loop_status",
+    "loop_accuracy",
 ]
 
 
@@ -70,6 +72,8 @@ def expected(momenta, alpha_s, legs, vectors, scale, g_ew):
         color_correlated=color,
         spin_correlated=spin,
         loop=loop,
+        loop_status=legs[:, 0] % 4,
+        loop_accuracy=1e-3 / scale,
     )
 
 
@@ -113,6 +117,8 @@ ME_OUTPUTS = [
     ms.MatrixElement.color_correlated_out,
     ms.MatrixElement.spin_correlated_out,
     ms.MatrixElement.loop_out,
+    ms.MatrixElement.loop_status_out,
+    ms.MatrixElement.loop_accuracy_out,
 ]
 
 

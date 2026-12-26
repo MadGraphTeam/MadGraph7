@@ -66,6 +66,11 @@ namespace madspace {
  *   weight of each color flow, the squared color-flow amplitude at leading
  *   color with which MC@NLO picks the color flow of the Born (provisional
  *   UMAMI key, see umami.h).
+ * - `loop_status` – `int`, shape `(batch,)` – the stability of the one-loop
+ *   matrix element, 0 stable, 1 stable at higher precision, 2 accuracy not
+ *   established, 3 failed; `loop_accuracy` – `float`, shape `(batch,)` – its
+ *   estimated relative accuracy, negative if unknown (provisional UMAMI keys,
+ *   see umami.h).
  *
  * **References**
  * - [1] S. Hageböck et al., "Data-parallel leading-order event generation in
@@ -135,7 +140,13 @@ public:
         ew_sudakov_interference_out,
         /// Weights of the color flows with which MC@NLO picks the color flow
         /// of the Born (provisional).
-        color_flow_weights_out
+        color_flow_weights_out,
+        /// Stability of the one-loop matrix element: 0 stable, 1 stable at higher
+        /// precision, 2 accuracy not established, 3 failed (provisional).
+        loop_status_out,
+        /// Estimated relative accuracy of the one-loop matrix element, negative
+        /// if unknown (provisional).
+        loop_accuracy_out
     };
 
     /**

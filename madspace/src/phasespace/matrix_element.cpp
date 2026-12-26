@@ -255,6 +255,12 @@ MatrixElement::MatrixElement(
                         "color_flow_weights", batch_float_array(color_flow_count)
                     );
                     break;
+                case loop_status_out:
+                    ret_types.push_back("loop_status", batch_int);
+                    break;
+                case loop_accuracy_out:
+                    ret_types.push_back("loop_accuracy", batch_float);
+                    break;
                 default:
                     throw std::invalid_argument("unknown output type");
                 }
@@ -538,6 +544,12 @@ NamedVector<Value> MatrixElement::build_function_impl(
         case color_flow_weights_out:
             output_key = UMAMI_OUT_COLOR_FLOW_WEIGHTS;
             size_arg = _color_flow_count;
+            break;
+        case loop_status_out:
+            output_key = UMAMI_OUT_LOOP_STATUS;
+            break;
+        case loop_accuracy_out:
+            output_key = UMAMI_OUT_LOOP_ACCURACY;
             break;
         }
         matrix_args.push_back(static_cast<me_int_t>(output_key));
