@@ -392,8 +392,8 @@ class TestGateG7(unittest.TestCase):
     # the MadMatrix NLO Born libraries, through glue that is no matrix
     # element (Phase 3e, "The Born part": born_facades.f and the adapters of
     # libmc_born_support). The virtual is the C++ one, through MadLoop's
-    # entry points in virtual_madmatrix.f (Phase 3d, the bridge): MadLoop's
-    # files are still written (G7) but no executable links them.
+    # entry points in virtual_madmatrix.f (Phase 3d, the bridge); the output
+    # has no MadLoop file (test_no_fortran_virtual_files).
     ALLOWED = {}
 
     @classmethod
@@ -484,6 +484,31 @@ class TestGateG7(unittest.TestCase):
             self.output, 'SubProcesses', 'P*', 'born_facades.f')))
         self.assertEqual(sorted(path for path, kind in self.result['files'].items()
                                 if kind in ('born', 'born_colour', 'extra_cnt')), [])
+
+    def test_no_fortran_virtual_files(self):
+        """Phase 3d, G7: no MadLoop virtual (V directory), quadruple-precision
+        model or Fortran ALOHA routine, in the output or its archive. A P
+        directory with a virtual keeps MadLoop5_resources, where the C++
+        virtual reads MadLoopParams.dat and writes its filters."""
+        self.assertEqual(glob.glob(os.path.join(
+            self.output, 'SubProcesses', 'P*', 'V*')), [])
+        self.assertEqual(glob.glob(os.path.join(
+            self.output, 'Source', 'DHELAS', '*_[0-9].f')), [])
+        self.assertEqual(glob.glob(os.path.join(
+            self.output, 'Source', 'MODEL', 'mp_*.f')), [])
+        virtuals = glob.glob(os.path.join(
+            self.output, 'SubProcesses', 'P*', 'nlo_virtual_manifest.json'))
+        self.assertTrue(virtuals)
+        for manifest in virtuals:
+            self.assertTrue(os.path.exists(os.path.join(
+                os.path.dirname(manifest), 'MadLoop5_resources',
+                'MadLoopParams.dat')))
+        with tarfile.open(os.path.join(self.output, 'amcatnlo.tar.gz')) as tar:
+            self.assertEqual([name for name in tar.getnames()
+                              if re.search(r'SubProcesses/P[^/]*/V[^/]*/', name)], [])
+        # G7 over the files: none of a matrix-element kind is left
+        self.assertEqual(sorted(path for path, kind in self.result['files'].items()
+                                if kind in inventory.ME_KINDS), [])
 
     def test_allowed_entries_are_current(self):
         observed = inventory.gated_signatures(self.result)

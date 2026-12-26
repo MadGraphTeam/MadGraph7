@@ -2493,7 +2493,7 @@ header is not needed. The low-memory multicore generation merges the loop routin
 tree ones: with it, p p > t t~ [QCD] gives the same files. At finalize, each `nlo_virtual_manifest.json` is checked against both headers: a routine
 without a C++ form stops the output. A virtual that the generator cannot write (a
 `LoopNumeratorError`, or an OLP) keeps the Fortran one, with its reason in the manifest. At G7 this
-becomes a refusal, as for the Born.
+becomes a refusal, as for the Born (done in step 8).
 
 `madmatrix.mk` builds the library when the directory holds `LoopNumerator.h`. The build uses the
 backend's flags in double (`FPTYPE=d`; a GPU backend or DUAL=1 is refused) and the run's
@@ -2569,7 +2569,7 @@ The P directory of an mg7 output calls its C++ virtual through MadLoop's own ent
   `libmadloop = virtual_madmatrix.o` and empties `libcuttools`. MadLoop's virtual is then
   neither compiled nor linked, and the reductions live in the C++ library only.
   `make NLO_VIRTUAL=fortran` links MadLoop instead (an identity file relinks the programs when
-  it changes), for comparisons until G7. A Fortran output is unchanged: its makefile is the
+  it changes), for comparisons until G7 (removed in step 8). A Fortran output is unchanged: its makefile is the
   template's, and it has no `nlo_virtual.*`. Only `libmc_born_support`'s export list gains a
   pattern.
 
@@ -2651,6 +2651,99 @@ Found and changed in this step:
   `nlo_virtual.inc` passes as `NLO_VIRTUAL_NFLAVOURS`. No run asks for such a flavour:
   `BinothLHA.f` stops on a flavour below 1, and the zeros of `VIRTUAL_FLAVOR_INDEX_D` are the
   padding after the last FKS configuration.
+
+### Step 8: G7, no MadLoop in the mg7 output (2026-12-26)
+
+An `--me_exporter=mg7` output now has no MadLoop file. Gone are:
+
+- the V directory of each P directory: MadLoop's virtual, its quadruple-precision copy, its Born
+  and its run-time machinery;
+- the `MP_` HELAS routines and the quadruple-precision model (`mp_couplings*.f`, `mp_coupl.inc`,
+  `mp_input.inc`, `mp_intparam_definition.inc`);
+- every Fortran ALOHA routine: no Fortran of an mg7 output calls one, the EW Sudakov wrapper
+  included, so `Source/DHELAS` keeps only `aloha_functions.f`, and `libdhelas` holds only that;
+- from `SubProcesses`: `MadLoopCommons.f`, `MadLoopParamReader.f`, `MadLoopParams.inc`,
+  `cts_mprec.h`, `cts_mpc.h` and the `mp_coupl` links.
+
+What stays:
+
+- `MadLoop5_resources` in each P directory with a virtual, holding the link to
+  `MadLoopParams.dat`. The C++ virtual reads that card there and writes its filter files beside
+  it;
+- `Cards/MadLoopParams.dat`;
+- `SubProcesses/makefile_loop`, whose link line the C++ build reads;
+- CutTools' `libcts.a` and `mpmodule.mod`: both the virtual's library and its rescue link
+  CutTools statically.
+
+How the output does it:
+
+- The FKS exporter of an mg7 output does not call `generate_virt_directory`. It writes
+  `MadLoop5_resources` (`write_madloop_resources`) instead. It also computes the analytic
+  information of the loop wave functions with its cached ALOHA model, which MadLoop's writer used
+  to do. The numerator reads the ranks from that information.
+- `loop_numerator` asks for the loop groups before it reads each loop amplitude's
+  `loop_group_id`. Identifying the groups on the first `get('loop_groups')` is what sets those
+  ids. MadLoop's writer used to make that first call.
+- The C++ generator no longer reads a V directory:
+  - the link line comes from `SubProcesses/makefile_loop` (`madloop_link_words`; every `-L`
+    directory there is absolute);
+  - the quadruple-precision table comes from the loop exporter (`quad_precision_libraries`).
+    `get_context` and the templates now take the same values from `quad_precision_support`;
+  - the filter prefix is empty, as MadLoop's is in an NLO output.
+
+  The manifest loses `madloop_directory` and `fortran_reason`.
+- The exporter's `mp` option is off for mg7, and `fortran_aloha_routines()` is False, so
+  `write_aloha_library` writes the helper file and the makefile with an empty routine list.
+- What the C++ cannot write now stops the output: "MadMatrix cannot evaluate the virtual of
+  P..: use --me_exporter=fortran". There is no silent fallback (plan, Phase 3e). An output with
+  `loop_optimized_output` off is refused in the same way.
+- `make NLO_VIRTUAL=fortran` is gone: `nlo_virtual.mk` only sets `libmadloop =
+  virtual_madmatrix.o`. A comparison with MadLoop now needs an `--me_exporter=fortran` output,
+  which is the two-output comparison of Phase 3e.
+- The run interface decides whether a P directory runs check_poles by its `MadLoop5_resources`,
+  which both kinds of output have, not by a V directory.
+
+Checks:
+
+- **The C++ virtual is unchanged.** Grouped p p > t t~ [QCD] gives the same `LoopNumerator.h`,
+  `LoopCouplings.h`, `LoopUmami.cc`, `LoopRescue.cc` and export lists, byte for byte, as the
+  step 4 output generated from MadLoop's directory. `LoopBuild.mk` differs only in its comment.
+- **A fixed-order run is unchanged.** Grouped p p > t t~ [QCD], with `iseed` 42 and
+  `req_acc_FO` 0.01, was run on the new output and on the step 4 output. Both give
+  626.8 ± 3.0 pb, with check_poles at 20/20.
+  - The g g and q q~ channels are byte-identical, histograms included.
+  - The q~ q channel differed at first. Its `HelFilter.dat`, which the first program of a P
+    directory writes from its own first points, kept helicities 4 and 13 as two independent
+    helicities, where the step 4 output (and the q q~ channel) mapped 13 onto 4. Both filters
+    give the same sum. With four helicities left, the run then stays on MC over helicities,
+    so its random numbers part from the step 4 run's.
+  - Run again with the step 4 output's filter, the three channels are byte-identical.
+  - That the filter depends on the first points is MadLoop's behaviour, which the C++ keeps:
+    the comparison of two helicities is near its tolerance here.
+- **Gate G7 over the files.** `TestGateG7.test_no_fortran_virtual_files` (grouped
+  p p > e+ e- [QCD]) checks the output and its archive:
+  - no V directory, `MP_` file, ALOHA routine or `mp_*.f`;
+  - `MadLoopParams.dat` in each P directory with a virtual;
+  - no file of a matrix-element kind in the inventory.
+- **Unit tests.** The 14 modules that build or read these outputs pass (`test_nlo_virtual`,
+  `test_loop_couplings`, `test_loop_numerator_tables`, `test_madmatrix_build`,
+  `test_born_support`, `test_nlo_real_offload_contract`, `test_nlo_mg7_no_fortran_reals`,
+  `test_nlo_real_commonlib_once`, `test_nlo_single_lane_preparation`,
+  `test_nlo_provider_packing`, `test_madmatrix_sudakov`, `test_amcatnlo`,
+  `test_loop_induced_output`, `test_dp_terminal_wavefunctions`), but for one case of the
+  last: `test_model_source_is_scanned_and_cannot_be_omitted_from_manifest`, which fails the
+  same way on the commit before G7. The IOTests were not run: `get_context` gives the
+  Fortran templates the same values as before.
+- **Generation time.** In a profiled grouped p p > e+ e- j generation, MadLoop's writer
+  (`generate_virt_directory`) took 8.5 of the 219 s. The coupling parser, fixed in
+  `47a2ef5aca`, took 40 s.
+
+Left:
+
+- `SubProcesses/makefile_loop` stays as the source of the link line. The loop exporter could give
+  the words directly.
+- `libiregi.a` is still built by the template, though the C++ virtual does not call IREGI.
+- The EW Sudakov wrapper (`ewsudakov_wrapper.f`) is Phase 3f's part of G7.
 
 ## Changes to the plan's Phase 3d
 

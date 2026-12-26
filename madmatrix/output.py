@@ -691,7 +691,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
     def generate_real_processes(self, fks_matrix_element,
                                 cpp_helas_call_writer, born_number,
                                 process_id, global_squared_orders,
-                                born_registry=None):
+                                born_registry=None, quad_libraries=None):
         """Write all distinct real MEs and the exact physical-row manifest,
         then the NLO Born library of the P directory, if it writes one
         (generate_born_process: born_registry is born_support's). A process
@@ -703,7 +703,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                 fks_matrix_element, cpp_helas_call_writer, born_number,
                 process_id, born_registry)
             virtual = self.generate_virtual_process(
-                fks_matrix_element, born_number, process_id)
+                fks_matrix_element, born_number, process_id, quad_libraries)
             if (born and born['library_process_id']) or \
                     self.virtual_library_directories(virtual):
                 self._write_nlo_born_build(
@@ -804,7 +804,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             fks_matrix_element, cpp_helas_call_writer, born_number,
             process_id, born_registry)
         virtual = self.generate_virtual_process(
-            fks_matrix_element, born_number, process_id)
+            fks_matrix_element, born_number, process_id, quad_libraries)
         # The P directory's build makes its Born and virtual libraries with
         # its reals
         born_directories = self.born_library_directories(born)
@@ -1139,19 +1139,19 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         return [manifest['library_process_id']]
 
     def generate_virtual_process(self, fks_matrix_element, born_number,
-                                 process_id):
+                                 process_id, quad_libraries=None):
         """The C++ virtual of the P directory process_id, PMM_B<born>_V
-        (madmatrix/nlo_virtual.py), and its nlo_virtual_manifest.json, from
-        the loop matrix element of MadLoop's virtual, which the FKS exporter
-        has just written beside it (V<process>): its kernel, couplings, UMAMI
-        entry point and rescue, and the reductions that MadLoop's virtual
-        links (LoopBuild.mk). Its loop routines are those of
+        (madmatrix/nlo_virtual.py), and its nlo_virtual_manifest.json: its
+        kernel, couplings, UMAMI entry point and rescue, and the reductions
+        that MadLoop would link (LoopBuild.mk, from the link line of
+        SubProcesses/makefile_loop and quad_libraries, the loop exporter's
+        quad_precision_libraries). Its loop routines are those of
         src/LoopHelAmps_<model>.h, its tree routines among those of the
-        output's tree model (finalize_nlo_model). A virtual that the C++
-        cannot evaluate keeps MadLoop's (fortran_reason), until the mg7
-        output has no Fortran virtual
-        (dev/notes/nlo_mg7_fortran_free_phase3e.md, G7). Returns the
-        manifest, None without a virtual."""
+        output's tree model (finalize_nlo_model). The output has no
+        MadLoop virtual (G7, dev/notes/nlo_madmatrix_virtual_phase3d.md): a
+        virtual that the C++ cannot evaluate stops it, pointing to
+        --me_exporter=fortran. Returns the manifest, None without a
+        virtual."""
         loop_me = fks_matrix_element.virt_matrix_element
         if not loop_me:
             return None
@@ -1159,98 +1159,91 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         process_path = pjoin(self.dir_path, 'SubProcesses', process_id)
         process = loop_me.get('processes')[0]
         model = process.get('model')
-        madloop = 'V%s' % process.shell_string()
-        vdir = pjoin(process_path, madloop)
         directory = 'PMM_B%d_V' % (born_number + 1)
         struct = 'LoopNumerator_%s' % directory
-        manifest = {
-            'version': NLO_VIRTUAL_MANIFEST_VERSION,
-            'library_model': self.lib_model_name,
-            'process_id': process_id,
-            'madloop_directory': madloop,
-            'library_process_id': None,
-            'fortran_reason': None,
-        }
         complex_mass = bool(self.opt.get('complex_mass_scheme'))
-        if not os.path.isfile(pjoin(vdir, 'loop_matrix.f')):
-            # an output whose virtual is not MadLoop's (an OLP)
-            manifest['fortran_reason'] = 'no MadLoop virtual in %s' % madloop
         try:
-            if manifest['fortran_reason']:
-                raise loop_numerator.LoopNumeratorError(manifest['fortran_reason'])
+            if quad_libraries is None:
+                raise loop_numerator.LoopNumeratorError(
+                    'the loop exporter gives no quadruple-precision libraries '
+                    '(loop_optimized_output is off)')
             text, writer = loop_numerator.write_loop_numerator(
                 loop_me, struct, complex_mass)
             couplings_text, _ = loop_couplings.write_loop_couplings(
                 model, directory, writer.coupling_names,
                 writer.parameter_names, self.nlo_zero_widths(process))
-        except (loop_numerator.LoopNumeratorError,
-                loop_couplings.LoopCouplingsError) as error:
-            manifest['fortran_reason'] = str(error)
-            logger.warning('No C++ virtual for %s (it keeps the Fortran one): %s',
-                           process_id, error)
-        if manifest['fortran_reason'] is None:
             fc = self.opt.get('fortran_compiler') or 'gfortran'
             libdir = pjoin(self.dir_path, 'lib') + os.sep
-            words = nlo_virtual.madloop_link_words(vdir, libdir)
-            libraries = nlo_virtual.loop_libraries(words, self.dir_path, vdir, fc)
-            dirpath = pjoin(self.dir_path, 'SubProcesses', directory)
-            if os.path.exists(dirpath):
-                raise RuntimeError('duplicate MadMatrix NLO directory %s' %
-                                   dirpath)
-            os.makedirs(dirpath)
-            logger.info('Creating NLO virtual files in directory %s', dirpath)
-            tag = nlo_virtual.model_tag(model)
-            numerator = nlo_virtual.numerator_header(
-                text, writer, ['HelAmps_%s.h' % tag, 'LoopHelAmps_%s.h' % tag])
-            fingerprint = nlo_virtual.fingerprint(numerator + couplings_text)
-            with open(pjoin(vdir, 'proc_prefix.txt')) as stream:
-                filter_prefix = stream.read().strip()
-            rescue = nlo_virtual.has_rescue(libraries)
-            written = {
-                'LoopNumerator.h': numerator,
-                'LoopCouplings.h': couplings_text,
-                'LoopUmami.cc': nlo_virtual.umami_main(
-                    process_id, struct, filter_prefix, fingerprint),
-                'LoopBuild.mk': nlo_virtual.build_fragment(
-                    process_id, madloop, libraries,
-                    nlo_virtual.double_link_words(words, self.dir_path, dirpath),
-                    fc, self.dir_path, dirpath),
-            }
-            if rescue:
-                written['LoopRescue.cc'] = nlo_virtual.rescue_main(process_id, struct)
-            for name, content in written.items():
-                with open(pjoin(dirpath, name), 'w') as stream:
-                    stream.write(content)
-            nlo_virtual.write_export_lists(dirpath, rescue)
-            for name in self.to_link_in_P:
-                files.ln(pjoin(self.dir_path, 'SubProcesses', name), dirpath,
-                         name=name)
-            files.ln(pjoin(self.dir_path, 'SubProcesses', self.p_makefiles[0]),
-                     dirpath, name='makefile')
-            loop_routines = nlo_virtual.loop_routine_infos(loop_me)
-            self._append_unique(self._wanted_loop_lorentz, loop_routines)
-            self._append_unique(self._wanted_lorentz,
-                                nlo_virtual.tree_routine_infos(loop_me))
-            manifest.update({
-                'library_process_id': directory,
-                'fingerprint': fingerprint,
-                'filter_prefix': filter_prefix,
-                'split_order_names': list(writer.split_orders),
-                'squared_order_count': len(writer.sqso),
-                'flavour_count': len(writer.flavour_rows),
-                'reductions': sorted(set(
-                    m for macros, _, _ in libraries for m in macros)),
-                'rescue': rescue,
-                'loop_routines': sorted(writer.used_routines()),
-                'tree_routines': sorted(writer.used_tree_routines()),
-            })
-            # the Fortran bridge (virtual_madmatrix.f) in place of MadLoop
-            with open(pjoin(process_path, 'nlo_virtual.inc'), 'w') as stream:
-                stream.write(nlo_virtual.bridge_include(manifest, writer.nsqso_born))
-            with open(pjoin(process_path, 'nlo_virtual.mk'), 'w') as stream:
-                stream.write(nlo_virtual.bridge_fragment(manifest))
-            files.ln(pjoin(self.dir_path, 'SubProcesses', nlo_virtual.BRIDGE_SOURCE),
-                     process_path)
+            words = nlo_virtual.madloop_link_words(
+                pjoin(self.dir_path, 'SubProcesses', 'makefile_loop'), libdir)
+            libraries = nlo_virtual.loop_libraries(words, self.dir_path,
+                                                   quad_libraries, fc)
+        except (loop_numerator.LoopNumeratorError,
+                loop_couplings.LoopCouplingsError,
+                nlo_virtual.NloVirtualError) as error:
+            raise InvalidCmd('MadMatrix cannot evaluate the virtual of %s (%s): '
+                             'use --me_exporter=fortran' % (process_id, error))
+        dirpath = pjoin(self.dir_path, 'SubProcesses', directory)
+        if os.path.exists(dirpath):
+            raise RuntimeError('duplicate MadMatrix NLO directory %s' % dirpath)
+        os.makedirs(dirpath)
+        logger.info('Creating NLO virtual files in directory %s', dirpath)
+        tag = nlo_virtual.model_tag(model)
+        numerator = nlo_virtual.numerator_header(
+            text, writer, ['HelAmps_%s.h' % tag, 'LoopHelAmps_%s.h' % tag])
+        fingerprint = nlo_virtual.fingerprint(numerator + couplings_text)
+        # the start of the paths of the filter files in MadLoop5_resources,
+        # empty as MadLoop's in an NLO output
+        filter_prefix = ''
+        rescue = nlo_virtual.has_rescue(libraries)
+        written = {
+            'LoopNumerator.h': numerator,
+            'LoopCouplings.h': couplings_text,
+            'LoopUmami.cc': nlo_virtual.umami_main(
+                process_id, struct, filter_prefix, fingerprint),
+            'LoopBuild.mk': nlo_virtual.build_fragment(
+                process_id, libraries,
+                nlo_virtual.double_link_words(words, self.dir_path),
+                fc, self.dir_path, dirpath),
+        }
+        if rescue:
+            written['LoopRescue.cc'] = nlo_virtual.rescue_main(process_id, struct)
+        for name, content in written.items():
+            with open(pjoin(dirpath, name), 'w') as stream:
+                stream.write(content)
+        nlo_virtual.write_export_lists(dirpath, rescue)
+        for name in self.to_link_in_P:
+            files.ln(pjoin(self.dir_path, 'SubProcesses', name), dirpath,
+                     name=name)
+        files.ln(pjoin(self.dir_path, 'SubProcesses', self.p_makefiles[0]),
+                 dirpath, name='makefile')
+        self._append_unique(self._wanted_loop_lorentz,
+                            nlo_virtual.loop_routine_infos(loop_me))
+        self._append_unique(self._wanted_lorentz,
+                            nlo_virtual.tree_routine_infos(loop_me))
+        manifest = {
+            'version': NLO_VIRTUAL_MANIFEST_VERSION,
+            'library_model': self.lib_model_name,
+            'process_id': process_id,
+            'library_process_id': directory,
+            'fingerprint': fingerprint,
+            'filter_prefix': filter_prefix,
+            'split_order_names': list(writer.split_orders),
+            'squared_order_count': len(writer.sqso),
+            'flavour_count': len(writer.flavour_rows),
+            'reductions': sorted(set(
+                m for macros, _, _ in libraries for m in macros)),
+            'rescue': rescue,
+            'loop_routines': sorted(writer.used_routines()),
+            'tree_routines': sorted(writer.used_tree_routines()),
+        }
+        # the Fortran bridge (virtual_madmatrix.f) in place of MadLoop
+        with open(pjoin(process_path, 'nlo_virtual.inc'), 'w') as stream:
+            stream.write(nlo_virtual.bridge_include(manifest, writer.nsqso_born))
+        with open(pjoin(process_path, 'nlo_virtual.mk'), 'w') as stream:
+            stream.write(nlo_virtual.bridge_fragment(manifest))
+        files.ln(pjoin(self.dir_path, 'SubProcesses', nlo_virtual.BRIDGE_SOURCE),
+                 process_path)
         with open(pjoin(process_path, 'nlo_virtual_manifest.json'), 'w') as stream:
             json.dump(manifest, stream, sort_keys=True, indent=2)
             stream.write('\n')

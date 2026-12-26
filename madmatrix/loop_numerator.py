@@ -343,6 +343,9 @@ class LoopNumeratorWriter(object):
             return obj['flavor_mask']
         for node in self.nodes.values():
             node.mask = row_mask(node.wf)
+        # the loop groups first: identifying them (on the first get) sets the
+        # loop_group_id of each loop amplitude, which its closing reads
+        self.ngroups = len(matrix_element.get('loop_groups'))
         # the closings, in MadLoop's order of loop amplitudes
         self.closings = []
         lamps = []
@@ -364,7 +367,6 @@ class LoopNumeratorWriter(object):
                     raise LoopNumeratorError('loop amplitude closing %d: rank or sizes differ' % final)
                 node.closings.append(len(self.closings))
                 self.closings.append(closing)
-        self.ngroups = len(matrix_element.get('loop_groups'))
         # the number of loop propagators of each group (its closings share them)
         self.group_denominators = [0] * self.ngroups
         for closing in self.closings:

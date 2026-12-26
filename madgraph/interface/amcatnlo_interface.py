@@ -1047,6 +1047,8 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
                     output_options['vector_size']
             if madmatrix_reals:
                 self._curr_exporter.opt['nlo_real_offload'] = True
+                # no MadLoop, so no quadruple-precision model or HELAS (G7)
+                self._curr_exporter.opt['mp'] = False
 
             self._curr_exporter.pass_information_from_cmd(self)
 
@@ -1184,7 +1186,8 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
             self._me_curr_helas_model = None
         if self._fks_multi_proc['ncores_for_proc_gen']:
             #new NLO generation
-            if self._curr_matrix_elements['has_loops']:
+            if self._curr_matrix_elements['has_loops'] and \
+                    not self._curr_exporter.opt.get('nlo_real_offload'):
                 self._curr_exporter.opt['mp'] = True
             self._curr_exporter.model = self._curr_model
 

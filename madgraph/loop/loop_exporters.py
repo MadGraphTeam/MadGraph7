@@ -2419,27 +2419,41 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         
         self.loop_optimized_additional_template_setup()
 
+    def quad_precision_support(self):
+        """Which reduction libraries have a quadruple precision, as the
+        context entries of the templates (LOOPLIBS_QPAVAILABLE in
+        loop_matrix.f)"""
+        support = {}
+        try:
+            support['ninja_supports_quad_prec'] = \
+                     misc.get_ninja_quad_prec_support(getattr(self,'ninja_dir'))
+        except AttributeError:
+            support['ninja_supports_quad_prec'] = False
+        support['ninjars_supports_quad_prec'] = bool(
+            self.tir_available_dict.get('ninjars', False) and
+            ninjars_install.supports_quad_precision(getattr(self, 'ninjars_dir', '')))
+        support['tirust_supports_quad_prec'] = bool(
+            self.tir_available_dict.get('tirust', False) and
+            tirust_install.supports_quad_precision(getattr(self, 'tirust_dir', '')))
+        return support
+
+    def quad_precision_libraries(self):
+        """The numbers in MLReductionLib of the reduction libraries whose
+        quadruple precision MadLoop calls (LOOPLIBS_QPAVAILABLE): CutTools
+        (1) always, Ninja (6), NinjaRS (8) and TIRust (9) when theirs is
+        installed"""
+        support = self.quad_precision_support()
+        return {1} | {number for number, name in ((6, 'ninja'), (8, 'ninjars'),
+                                                 (9, 'tirust'))
+                      if support['%s_supports_quad_prec' % name]}
+
     def get_context(self,matrix_element, **opts):
         """ Additional contextual information which needs to be created for
         the optimized output."""
         
         context = LoopProcessExporterFortranSA.get_context(self, matrix_element, 
                                                                          **opts)
-
-        # For now assume Ninja always supports quadruple precision
-        try:
-            context['ninja_supports_quad_prec'] = \
-                     misc.get_ninja_quad_prec_support(getattr(self,'ninja_dir'))
-        except AttributeError:
-            context['ninja_supports_quad_prec'] = False
-
-        context['ninjars_supports_quad_prec'] = (
-            self.tir_available_dict.get('ninjars', False) and
-            ninjars_install.supports_quad_precision(getattr(self, 'ninjars_dir', '')))
-
-        context['tirust_supports_quad_prec'] = (
-            self.tir_available_dict.get('tirust', False) and
-            tirust_install.supports_quad_precision(getattr(self, 'tirust_dir', '')))
+        context.update(self.quad_precision_support())
 
         context['tirust_dp_route_statistics_available'] = (
             self.tir_available_dict.get('tirust', False) and

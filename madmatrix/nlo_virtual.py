@@ -150,31 +150,13 @@ def rescue_main(pname, struct):
 
 # --- the reduction libraries --------------------------------------------------------------------
 
-def loop_quad_libraries(pdir):
-    """The reduction libraries whose quadruple precision MadLoop's virtual calls, by their number in
-    MLReductionLib: LOOPLIBS_QPAVAILABLE in the loop_matrix.f of its directory pdir"""
-    with open(pjoin(pdir, 'loop_matrix.f')) as stream:
-        text = stream.read()
-    available = {}
-    for first, values in re.findall(r'DATA LOOPLIBS_QPAVAILABLE\((\d+)(?::\d+)?\)\s*/([^/]*)/', text):
-        flags = []
-        for item in values.replace(' ', '').split(','):
-            count, _, value = item.rpartition('*')
-            flags += [value.upper() == '.TRUE.'] * (int(count) if count else 1)
-        for k, flag in enumerate(flags):
-            available[int(first) + k] = flag
-    if not available:
-        raise NloVirtualError('no LOOPLIBS_QPAVAILABLE in %s' % pjoin(pdir, 'loop_matrix.f'))
-    return {library for library, flag in available.items() if flag}
-
-
-def link_directory(words, library, pdir):
-    """The directory of -l<library> in MadLoop's link line (words, run in pdir): its -L word, which
-    the exporter writes before it"""
+def link_directory(words, library):
+    """The directory of -l<library> in MadLoop's link line (words, madloop_link_words): its -L
+    word, which the exporter writes before it"""
     k = words.index('-l' + library)
     if k == 0 or not words[k - 1].startswith('-L'):
         raise NloVirtualError('-l%s without its -L directory in MadLoop\'s link line' % library)
-    return os.path.normpath(pjoin(pdir, words[k - 1][2:]))
+    return os.path.normpath(words[k - 1][2:])
 
 
 def module_directory(directories, module):
@@ -187,23 +169,24 @@ def module_directory(directories, module):
     return found
 
 
-def loop_libraries(words, output, pdir, fc):
-    """The reduction libraries of LoopVirtual.cc that MadLoop links (words: its link line, run in
-    pdir), as the virtual's builds take them: a list of (macros, shims, rescue), shims being the
-    Fortran sources of backend/common to compile with the directory of their library's module,
-    and rescue the words that link the library into the rescue library (None to leave it out).
-    The macros of the quadruple precisions follow LOOPLIBS_QPAVAILABLE (loop_quad_libraries)."""
-    quad = loop_quad_libraries(pdir)
+def loop_libraries(words, output, quad, fc):
+    """The reduction libraries of LoopVirtual.cc that MadLoop links (words: its link line,
+    madloop_link_words), as the virtual's builds take them: a list of (macros, shims, rescue),
+    shims being the Fortran sources of backend/common to compile with the directory of their
+    library's module, and rescue the words that link the library into the rescue library (None
+    to leave it out). The macros of the quadruple precisions follow quad, the numbers in
+    MLReductionLib of the libraries whose quadruple precision MadLoop would call
+    (LOOPLIBS_QPAVAILABLE, the loop exporter's quad_precision_libraries)."""
     found = []
     if '-lninja' in words:
         # Ninja's double precision, called directly; its quadruple precision through
         # LoopNinjaQuad.f90, against its quadninja module. The rescue shares the executable's
         # libninja when it is a shared library, and leaves the double-precision Ninja alone.
-        ninja = link_directory(words, 'ninja', pdir)
+        ninja = link_directory(words, 'ninja')
         if 6 in quad:
             rescue = ['-L' + ninja, '-lninja', '-Wl,-rpath,' + ninja]
             if '-lavh_olo' in words:
-                rescue += ['-L' + link_directory(words, 'avh_olo', pdir), '-lavh_olo']
+                rescue += ['-L' + link_directory(words, 'avh_olo'), '-lavh_olo']
             found.append((['-DMADMATRIX_LOOP_NINJA', '-DMADMATRIX_LOOP_NINJA_QUAD'],
                           [('LoopNinjaQuad.f90', module_directory([ninja], 'mninja.mod'))], rescue))
         else:
@@ -211,13 +194,13 @@ def loop_libraries(words, output, pdir, fc):
     if '-lcollier' in words:
         # LoopCollier.f90, against the modules of the COLLIER that MadLoop links. COLLIER has no
         # quadruple precision, and its state is global: the rescue leaves it alone.
-        dirs = [os.path.normpath(pjoin(pdir, w[2:])) for w in words if w.startswith('-L')] + [
+        dirs = [os.path.normpath(w[2:]) for w in words if w.startswith('-L')] + [
             pjoin(output, 'lib', 'collier_lib')]
         found.append((['-DMADMATRIX_LOOP_COLLIER'], [('LoopCollier.f90', module_directory(dirs, 'collier.mod'))], None))
     if '-lcts' in words or any(os.path.basename(w).startswith('libcts.') for w in words):
         # LoopCutTools.f90, on the CutTools that MadLoop links (its quadruple-precision build), and
         # the rescue's own copy of its static library
-        dirs = [os.path.normpath(pjoin(pdir, w[2:])) for w in words if w.startswith('-L')]
+        dirs = [os.path.normpath(w[2:]) for w in words if w.startswith('-L')]
         cts = next((pjoin(d, 'libcts.a') for d in dirs if os.path.isfile(pjoin(d, 'libcts.a'))), None)
         if cts is None:
             raise NloVirtualError('libcts.a is not where MadLoop links CutTools: %s' % dirs)
@@ -226,7 +209,7 @@ def loop_libraries(words, output, pdir, fc):
     if '-lninjars' in words:
         # NinjaRS through LoopNinjaRS.f90, against its module: the rescue links its own copy, with
         # NinjaRS's compiler runtime first as MadLoop's link line has it
-        ninjars = link_directory(words, 'ninjars', pdir)
+        ninjars = link_directory(words, 'ninjars')
         rescue = (list(ninjars_install.pre_link_flags(ninjars, fc)) + ['-L' + ninjars, '-lninjars'] +
                   list(ninjars_install.native_link_flags(ninjars)))
         found.append((['-DMADMATRIX_LOOP_NINJARS'] + (['-DMADMATRIX_LOOP_NINJARS_QUAD'] if 8 in quad else []),
@@ -234,7 +217,7 @@ def loop_libraries(words, output, pdir, fc):
     if '-ltirust' in words:
         # TIRust through LoopTIRust.f90, against its module: the rescue links its own copy of the
         # module, and the shared library of TIRust's Rust side
-        tirust = link_directory(words, 'tirust', pdir)
+        tirust = link_directory(words, 'tirust')
         rescue = (list(tirust_install.pre_link_flags(tirust)) + ['-L' + tirust, '-ltirust'] +
                   list(tirust_install.native_link_flags(tirust)) + ['-Wl,-rpath,' + tirust])
         found.append((['-DMADMATRIX_LOOP_TIRUST'] + (['-DMADMATRIX_LOOP_TIRUST_QUAD'] if 9 in quad else []),
@@ -248,21 +231,26 @@ def has_rescue(libraries):
                for macros, _, rescue in libraries if rescue is not None)
 
 
-def madloop_link_words(vdir, libdir):
-    """The words of the link line of MadLoop's virtual in vdir (its makefile's LINKLIBS), with
-    $(LIBDIR) the output's lib directory, relative to vdir"""
+def madloop_link_words(makefile, libdir):
+    """The words of the link line of MadLoop's virtual (the LINKLIBS of makefile, the output's
+    SubProcesses/makefile_loop, which the loop exporter writes from its reduction libraries), with
+    $(LIBDIR) the output's lib directory: every -L directory is absolute"""
     import shlex
-    with open(pjoin(vdir, 'makefile')) as stream:
+    with open(makefile) as stream:
         text = stream.read()
     match = re.search(r'^LINKLIBS\s*=(.*)$', text, re.M)
     if not match:
-        raise NloVirtualError('no LINKLIBS in %s' % pjoin(vdir, 'makefile'))
-    return [w.replace('$(LIBDIR)', libdir) for w in shlex.split(match.group(1))]
+        raise NloVirtualError('no LINKLIBS in %s' % makefile)
+    words = [w.replace('$(LIBDIR)', libdir) for w in shlex.split(match.group(1))]
+    relative = [w for w in words if w.startswith('-L') and not os.path.isabs(w[2:])]
+    if relative:
+        raise NloVirtualError('relative library directories in %s: %s' % (makefile, relative))
+    return words
 
 
-def double_link_words(words, output, vdir):
+def double_link_words(words, output):
     """The words that link the reductions into the virtual's double library, from MadLoop's link
-    line (words, run in vdir): its static CutTools and COLLIER (the state of both is global: the
+    line (words, madloop_link_words): its static CutTools and COLLIER (the state of both is global: the
     library has copies of its own, hidden by its export list), the other libraries as MadLoop
     links them, with their directories in the library's run path"""
     out = []
@@ -271,7 +259,7 @@ def double_link_words(words, output, vdir):
     while k < len(words):
         word = words[k]
         if word.startswith('-L'):
-            directory = os.path.normpath(pjoin(vdir, word[2:]))
+            directory = os.path.normpath(word[2:])
             dirs.append(directory)
             out.append('-L' + directory)
         elif word == '-lcts' or word == '-lcollier':
@@ -306,7 +294,7 @@ def relative_words(words, output, dirpath):
     return out
 
 
-def build_fragment(process_id, madloop, libraries, double_words, fc, output, dirpath):
+def build_fragment(process_id, libraries, double_words, fc, output, dirpath):
     """LoopBuild.mk, which madmatrix.mk includes in the directory of a C++ virtual: the reductions
     (libraries: loop_libraries) of the double library and of the rescue, and the words that link
     them (double_words: double_link_words; those of the rescue from libraries)"""
@@ -321,8 +309,8 @@ def build_fragment(process_id, madloop, libraries, double_words, fc, output, dir
     rescue_libraries = [entry for entry in libraries if entry[2] is not None]
     rescue_shims = [shim for _, entries, _ in rescue_libraries for shim in entries]
     lines = [
-        '# Generated by madmatrix/nlo_virtual.py: the reductions of the C++ virtual of %s, as' % process_id,
-        '# MadLoop\'s virtual %s links them' % madloop,
+        '# Generated by madmatrix/nlo_virtual.py: the reductions of the C++ virtual of %s, from' % process_id,
+        '# the link line of MadLoop (SubProcesses/makefile_loop)',
         '# the Fortran compiler of the reductions\' modules',
         'ifeq ($(origin FC),default)',
         'FC = %s' % fc,
@@ -390,27 +378,16 @@ def bridge_include(manifest, born_squared_orders):
 def bridge_fragment(manifest):
     """nlo_virtual.mk of a P directory, which the makefile of an mg7 output
     includes before its rules: the bridge (virtual_madmatrix.o) in place of
-    MadLoop's virtual (libMadLoop.a and its reductions). make NLO_VIRTUAL=fortran
-    links MadLoop instead, for comparisons, until the output has no Fortran
-    virtual (G7); the programs are linked again when it changes."""
+    MadLoop's virtual (libMadLoop.a and its reductions), which an mg7 output
+    does not have (G7)."""
     return '\n'.join([
         '# The C++ virtual of this P directory (%s, nlo_virtual_manifest.json)'
         % manifest['library_process_id'],
-        '# in place of MadLoop\'s (madmatrix/nlo_virtual.py). NLO_VIRTUAL=fortran',
-        '# links MadLoop\'s virtual instead.',
-        'NLO_VIRTUAL ?= madmatrix',
-        'ifeq ($(NLO_VIRTUAL),madmatrix)',
+        '# in place of MadLoop\'s (madmatrix/nlo_virtual.py)',
         'libmadloop = virtual_madmatrix.o',
         'libcuttools =',
         'virtual_madmatrix.o: virtual_madmatrix.f nlo_virtual.inc coupl.inc $(LIBDIR)mc_virtual_madmatrix.mod',
         '\t$(FC) $(FFLAGS) -c -I$(LIBDIR) $< -o $@',
-        'else ifneq ($(NLO_VIRTUAL),fortran)',
-        '$(error NLO_VIRTUAL is madmatrix or fortran, not $(NLO_VIRTUAL))',
-        'endif',
-        '.PHONY: nlo_virtual_force',
-        'nlo_virtual_identity: nlo_virtual_force',
-        '\t@echo \'$(NLO_VIRTUAL)\' > $@.new; cmp -s $@.new $@ || mv $@.new $@; rm -f $@.new',
-        'check_poles check_sudakov check_sudakov_angle2 madevent_mintFO madevent_mintMC: nlo_virtual_identity',
         '# the makefile\'s first rule stays its default goal',
         '.DEFAULT_GOAL :=',
         '']) + '\n'

@@ -6,8 +6,7 @@
 ! check_poles.f and check_sudakov.f call), so that those files are those of
 ! a Fortran output, and calls this module with the constants of its
 ! nlo_virtual.inc. The P directory links it instead of libMadLoop.a
-! (nlo_virtual.mk): NLO_VIRTUAL=fortran keeps MadLoop, for comparisons, until
-! the mg7 output has no Fortran virtual (G7).
+! (nlo_virtual.mk): an mg7 output has no MadLoop virtual (G7).
 !
 ! A call is one call of umami_matrix_element (LoopUmami.h): MadLoop's
 ! SLOOPMATRIXHEL_THRES_FLAVOR with FORCE_STABILITY_CHECK, at the strong
@@ -337,7 +336,7 @@ contains
   subroutine fail(reason)
     character(len=*), intent(in) :: reason
     write(*,'(3a)') 'MG7 NLO virtual: the MadMatrix library cannot serve the run: ', reason, &
-         '. NLO_VIRTUAL=fortran (make) links MadLoop instead.'
+         '. An output with --me_exporter=fortran has MadLoop''s virtual.'
     error stop 1
   end subroutine fail
 

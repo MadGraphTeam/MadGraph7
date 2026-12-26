@@ -456,6 +456,11 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
             cp(pjoin(_file_path,cp_file),
                 pjoin(self.dir_path,'bin','internal',os.path.basename(cp_file)))
 
+    def fortran_aloha_routines(self):
+        """An mg7 output has no Fortran matrix element: its MadMatrix
+        libraries have the routines in C++ (G7)."""
+        return not self.opt.get('nlo_real_offload')
+
     def convert_model(self, model, wanted_lorentz = [], 
                                             wanted_couplings = [], **opts):
 
@@ -677,7 +682,19 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
         if matrix_element.virt_matrix_element:
                     matrix_element.virt_matrix_element.evaluated_flavor_pdgs = \
                         self.get_virtual_evaluated_flavor_pdgs(matrix_element)
-                    calls += self.generate_virt_directory( \
+                    if self.opt.get('nlo_real_offload'):
+                        # the C++ virtual (second_exporter) in place of
+                        # MadLoop's: no V directory (G7). Its numerator
+                        # reads the ranks of the loop wave functions, which
+                        # MadLoop's writer would compute, with the same
+                        # cached ALOHA model
+                        loop_me = matrix_element.virt_matrix_element
+                        loop_me.compute_all_analytic_information(
+                            self.get_aloha_model(
+                                loop_me.get('processes')[0].get('model')))
+                        self.write_madloop_resources(os.path.join(path, borndir))
+                    else:
+                        calls += self.generate_virt_directory( \
                             matrix_element.virt_matrix_element, \
                             fortran_model, \
                             os.path.join(path, borndir))
@@ -839,10 +856,12 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                             writers.FortranWriter(filename),
                             amp_split_orders)
         if second_exporter is not None:
+            quad = getattr(self, 'quad_precision_libraries', None)
             manifest = second_exporter.generate_real_processes(
                 matrix_element, second_helas, me_number, borndir,
                 amp_split_orders,
-                born_registry=getattr(self, 'born_support_registry', None))
+                born_registry=getattr(self, 'born_support_registry', None),
+                quad_libraries=quad() if quad else None)
             if manifest is not None:
                 self.check_real_channels_of(matrix_element, manifest, borndir)
         self.proc_characteristic['ninitial'] = ninitial
@@ -3365,6 +3384,17 @@ c read it from the model.
             files.cp(nsqso_born, pjoin(os.path.dirname(nsqso_born),
                                        os.path.pardir))
         return calls
+
+    def write_madloop_resources(self, dir_name):
+        """MadLoop5_resources of the P directory dir_name in an mg7 output,
+        which has no V directory: MadLoopParams.dat, a link to the output's
+        SubProcesses/MadLoopParams.dat as generate_virt_directory makes it,
+        and later the filter files that the C++ virtual writes at its first
+        calls (virtual_madmatrix.f)"""
+        dirpath = os.path.join(dir_name, 'MadLoop5_resources')
+        os.mkdir(dirpath)
+        os.symlink(pjoin(os.path.pardir, os.path.pardir, 'MadLoopParams.dat'),
+                   pjoin(dirpath, 'MadLoopParams.dat'))
 
     def generate_virt_directory(self, loop_matrix_element, fortran_model, dir_name):
         """writes the V**** directory inside the P**** directories specified in
@@ -6692,10 +6722,14 @@ class ProcessOptimizedExporterFortranFKS(loop_exporters.LoopProcessOptimizedExpo
         shutil.copy(os.path.join(self.mgme_dir,'vendor','SudGen','sudakov.f'), \
                     os.path.join(self.dir_path,'SubProcesses','sudakov.f'),follow_symlinks=True)
         
-        # We add here the user-friendly MadLoop option setter.
-        cpfiles= ["SubProcesses/MadLoopParamReader.f",
-                  "Cards/MadLoopParams.dat",
-                  "SubProcesses/MadLoopParams.inc"]
+        # We add here the user-friendly MadLoop option setter. An mg7 output
+        # has the C++ virtual (G7), which reads only MadLoopParams.dat: none
+        # of MadLoop's Fortran.
+        madloop = not self.opt.get('nlo_real_offload')
+        cpfiles= ["Cards/MadLoopParams.dat"]
+        if madloop:
+            cpfiles += ["SubProcesses/MadLoopParamReader.f",
+                        "SubProcesses/MadLoopParams.inc"]
 
         for file in cpfiles:
             shutil.copy(os.path.join(self.loop_dir,'StandAlone/', file),
@@ -6716,28 +6750,29 @@ class ProcessOptimizedExporterFortranFKS(loop_exporters.LoopProcessOptimizedExpo
                 self.MadLoopparam.write(pjoin(self.dir_path,"SubProcesses",
                                                            "MadLoopParams.dat"))
 
-        # We need minimal editing of MadLoopCommons.f
-        MadLoopCommon = open(os.path.join(self.loop_dir,'StandAlone', 
+        if madloop:
+            # We need minimal editing of MadLoopCommons.f
+            MadLoopCommon = open(os.path.join(self.loop_dir,'StandAlone', 
                                     "SubProcesses","MadLoopCommons.inc")).read()
-        writer = writers.FortranWriter(os.path.join(self.dir_path, 
+            writer = writers.FortranWriter(os.path.join(self.dir_path, 
                                              "SubProcesses","MadLoopCommons.f"))
-        writer.writelines(MadLoopCommon%{
+            writer.writelines(MadLoopCommon%{
                                    'print_banner_commands':self.MadLoop_banner},
                context={'collier_available':self.tir_available_dict['collier']})
-        writer.close()
+            writer.close()
 
-        # link the files from the MODEL
-        model_path = self.dir_path + '/Source/MODEL/'
-        # Note that for the [real=] mode, these files are not present
-        if os.path.isfile(os.path.join(model_path,'mp_coupl.inc')):
-            ln(model_path + '/mp_coupl.inc', self.dir_path + '/SubProcesses')
-        if os.path.isfile(os.path.join(model_path,'mp_coupl_same_name.inc')):
-            ln(model_path + '/mp_coupl_same_name.inc', \
+            # link the files from the MODEL
+            model_path = self.dir_path + '/Source/MODEL/'
+            # Note that for the [real=] mode, these files are not present
+            if os.path.isfile(os.path.join(model_path,'mp_coupl.inc')):
+                ln(model_path + '/mp_coupl.inc', self.dir_path + '/SubProcesses')
+            if os.path.isfile(os.path.join(model_path,'mp_coupl_same_name.inc')):
+                ln(model_path + '/mp_coupl_same_name.inc', \
                                                 self.dir_path + '/SubProcesses')
 
-        # Write the cts_mpc.h and cts_mprec.h files imported from CutTools
-        self.write_mp_files(writers.FortranWriter('cts_mprec.h'),\
-                            writers.FortranWriter('cts_mpc.h'),)
+            # Write the cts_mpc.h and cts_mprec.h files imported from CutTools
+            self.write_mp_files(writers.FortranWriter('cts_mprec.h'),\
+                                writers.FortranWriter('cts_mpc.h'),)
 
         self.copy_python_files()
 
@@ -7063,10 +7098,12 @@ class ProcessExporterEWSudakovSA(ProcessOptimizedExporterFortranFKS):
                             writers.FortranWriter(filename),
                             amp_split_orders)
         if second_exporter is not None:
+            quad = getattr(self, 'quad_precision_libraries', None)
             manifest = second_exporter.generate_real_processes(
                 matrix_element, second_helas, me_number, borndir,
                 amp_split_orders,
-                born_registry=getattr(self, 'born_support_registry', None))
+                born_registry=getattr(self, 'born_support_registry', None),
+                quad_libraries=quad() if quad else None)
             if manifest is not None:
                 self.check_real_channels_of(matrix_element, manifest, borndir)
         self.proc_characteristic['ninitial'] = ninitial

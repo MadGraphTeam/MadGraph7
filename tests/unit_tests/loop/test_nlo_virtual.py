@@ -69,18 +69,17 @@ class TestNloVirtual(unittest.TestCase):
         and IREGI are left out, the other libraries are linked as MadLoop links them, with the run
         paths of the directories outside the output"""
         output = pjoin(self.tmp, 'out')
-        vdir = pjoin(output, 'SubProcesses', 'P0_x', 'V0_x')
         heptools = self.write_libraries('libcollier.a')
         words = ['-L%s/lib/' % output, '-lcts', '-ldhelas', '-lmodel', '-liregi', '-L%s' % heptools, '-lninja',
                  '-L%s' % heptools, '-lcollier']
         os.makedirs(pjoin(output, 'lib'))
         open(pjoin(output, 'lib', 'libcts.a'), 'w').close()
-        out = nlo_virtual.double_link_words(words, output, vdir)
+        out = nlo_virtual.double_link_words(words, output)
         self.assertEqual(out, ['-L%s/lib' % output, pjoin(output, 'lib', 'libcts.a'), '-L' + heptools, '-lninja',
                                '-L' + heptools, pjoin(heptools, 'libcollier.a'), '-Wl,-rpath,' + heptools])
         # no static CutTools: refused
         os.remove(pjoin(output, 'lib', 'libcts.a'))
-        self.assertRaises(nlo_virtual.NloVirtualError, nlo_virtual.double_link_words, words, output, vdir)
+        self.assertRaises(nlo_virtual.NloVirtualError, nlo_virtual.double_link_words, words, output)
 
     def test_relative_words(self):
         """The paths into the output are relative to the directory the build runs in"""
@@ -102,7 +101,7 @@ class TestNloVirtual(unittest.TestCase):
                      (['-DMADMATRIX_LOOP_CUTTOOLS'], [('LoopCutTools.f90', None)], ['%s/lib/libcts.a' % output])]
         self.assertTrue(nlo_virtual.has_rescue(libraries))
         self.assertFalse(nlo_virtual.has_rescue(libraries[:2]))
-        text = nlo_virtual.build_fragment('P0_x', 'V0_x', libraries, ['-L/h', '-lninja'], 'gfortran-14', output, dirpath)
+        text = nlo_virtual.build_fragment('P0_x', libraries, ['-L/h', '-lninja'], 'gfortran-14', output, dirpath)
         lines = text.splitlines()
         self.assertIn('FC = gfortran-14', lines)
         self.assertIn('LOOP_DEFINES = -DMADMATRIX_LOOP_NINJA -DMADMATRIX_LOOP_COLLIER -DMADMATRIX_LOOP_CUTTOOLS', lines)
@@ -129,11 +128,44 @@ class TestNloVirtual(unittest.TestCase):
         self.assertFalse(os.path.exists(pjoin(self.tmp, 'LoopRescueExports.txt')))
 
     def test_madloop_link_words(self):
-        """The words of LINKLIBS in MadLoop's makefile, $(LIBDIR) the output's lib directory"""
-        with open(pjoin(self.tmp, 'makefile'), 'w') as stream:
+        """The words of LINKLIBS in SubProcesses/makefile_loop, $(LIBDIR) the output's lib
+        directory; a relative library directory is refused"""
+        makefile = pjoin(self.tmp, 'makefile_loop')
+        with open(makefile, 'w') as stream:
             stream.write('LIBDIR = ../../../lib/\nLINKLIBS =  -L$(LIBDIR) -lcts -L/h/lib/ -lninja\nall: x\n')
-        self.assertEqual(nlo_virtual.madloop_link_words(self.tmp, '/o/lib/'),
+        self.assertEqual(nlo_virtual.madloop_link_words(makefile, '/o/lib/'),
                          ['-L/o/lib/', '-lcts', '-L/h/lib/', '-lninja'])
+        with open(makefile, 'w') as stream:
+            stream.write('LINKLIBS = -L$(LIBDIR) -lcts -Lh/lib -lninja\n')
+        self.assertRaises(nlo_virtual.NloVirtualError, nlo_virtual.madloop_link_words, makefile, '/o/lib/')
+
+    def test_loop_libraries_quad(self):
+        """The quadruple precisions follow the loop exporter's quad_precision_libraries: CutTools
+        (1) always, with the rescue's copy of its static library"""
+        output = pjoin(self.tmp, 'out')
+        os.makedirs(pjoin(output, 'lib'))
+        open(pjoin(output, 'lib', 'libcts.a'), 'w').close()
+        words = ['-L%s/lib/' % output, '-lcts']
+        self.assertEqual(nlo_virtual.loop_libraries(words, output, {1}, 'gfortran'),
+                         [(['-DMADMATRIX_LOOP_CUTTOOLS'], [('LoopCutTools.f90', None)],
+                           [pjoin(output, 'lib', 'libcts.a')])])
+
+    def test_quad_precision_libraries(self):
+        """The numbers in MLReductionLib of LOOPLIBS_QPAVAILABLE in loop_matrix.f"""
+        from madgraph.loop import loop_exporters
+        class Exporter(object):
+            quad_precision_libraries = \
+                loop_exporters.LoopProcessOptimizedExporterFortranSA.quad_precision_libraries
+            def __init__(self, support):
+                self.support = support
+            def quad_precision_support(self):
+                return self.support
+        none = dict.fromkeys(['ninja_supports_quad_prec', 'ninjars_supports_quad_prec',
+                              'tirust_supports_quad_prec'], False)
+        self.assertEqual(Exporter(none).quad_precision_libraries(), {1})
+        self.assertEqual(Exporter(dict(none, ninja_supports_quad_prec=True,
+                                       tirust_supports_quad_prec=True)).quad_precision_libraries(), {1, 6, 9})
+        self.assertEqual(Exporter(dict(none, ninjars_supports_quad_prec=True)).quad_precision_libraries(), {1, 8})
 
     def test_undefined_routines(self):
         header = 'inline void FFV1_0( const int a ) {}\nvoid VVV1P0_1(int b);\n'
@@ -158,7 +190,7 @@ class TestNloVirtual(unittest.TestCase):
     def test_bridge_fragment_in_the_makefile(self):
         """The makefile of an mg7 output includes nlo_virtual.mk after LIBDIR. The fragment
         links the bridge in place of MadLoop and keeps the makefile's default goal
-        (make 3.81 included); NLO_VIRTUAL=fortran keeps MadLoop, and another value stops"""
+        (make 3.81 included)"""
         template = pjoin(os.path.dirname(nlo_virtual.__file__), os.pardir, 'Template', 'NLO',
                          'SubProcesses', 'makefile_fks_dir')
         with open(template) as stream:
@@ -182,8 +214,6 @@ class TestNloVirtual(unittest.TestCase):
         def run(*args):
             return subprocess.run([make, '-s'] + list(args), cwd=self.tmp, capture_output=True, text=True)
         self.assertEqual(run().stdout.strip(), 'goal virtual_madmatrix.o []')
-        self.assertEqual(run('NLO_VIRTUAL=fortran').stdout.strip(), 'goal libMadLoop.a []')
-        self.assertNotEqual(run('NLO_VIRTUAL=other').returncode, 0)
 
 
 if __name__ == '__main__':
