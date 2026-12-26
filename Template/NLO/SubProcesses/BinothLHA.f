@@ -1415,3 +1415,13 @@ c               endif
  889  write (*,*) 'Error in contract file'
       stop
       end
+
+
+      logical function virtual_prefetchable()
+c The record pass of the virtual prefetch (driver_mintFO.f, driver_mintMC.f)
+c needs a virtual that records its request instead of evaluating it: the
+c C++ virtual of an mg7 output (virtual_madmatrix.f). BinothLHA_user.f and
+c BinothLHA_OLP.f would evaluate theirs twice.
+      implicit none
+      virtual_prefetchable=.true.
+      end

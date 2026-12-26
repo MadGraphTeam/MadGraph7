@@ -1576,10 +1576,13 @@ c or of a flavour (BinothLHA.f). mc_virtual_madmatrix reports the rest.
       logical function native_virtual_prefetch_on()
 c The record pass runs with the Born batches of the prepare stage, unless
 c MG7_MC_VIRTUAL_PREFETCH is 0 or off (the check that the prefetch changes
-c no result)
+c no result) or the P directory has no C++ virtual (BinothLHA_user.f,
+c BinothLHA_OLP.f, which would evaluate theirs twice)
       implicit none
       integer state,length,status
       character(len=16) value
+      logical virtual_prefetchable
+      external virtual_prefetchable
       save state
       data state/-1/
       if (state.lt.0) then
@@ -1588,6 +1591,7 @@ c no result)
      $        length,status)
          if (status.eq.0.and.(trim(value).eq.'0'.or.
      $        trim(value).eq.'off')) state=0
+         if (.not.virtual_prefetchable()) state=0
       endif
       native_virtual_prefetch_on=state.eq.1
       end

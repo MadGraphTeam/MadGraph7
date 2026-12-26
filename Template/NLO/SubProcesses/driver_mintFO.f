@@ -1810,10 +1810,13 @@ c the virtual (mc_virtual_madmatrix) instead of making it.
       logical function fo_virtual_prefetch_on()
 c The virtuals of a cohort are prefetched with its reals (mode 2 of
 c mg7_fo_real_prefetch_mode), unless MG7_FO_VIRTUAL_PREFETCH is 0 or off
-c (the check that the prefetch changes no result)
+c (the check that the prefetch changes no result) or the P directory has
+c no C++ virtual
       implicit none
       integer state,length,status,mg7_fo_real_prefetch_mode
       external mg7_fo_real_prefetch_mode
+      logical virtual_prefetchable
+      external virtual_prefetchable
       character(len=16) value
       save state
       data state/-1/
@@ -1824,6 +1827,8 @@ c (the check that the prefetch changes no result)
      $        length,status)
          if (status.eq.0.and.(trim(value).eq.'0'.or.
      $        trim(value).eq.'off')) state=0
+c nor without a C++ virtual (BinothLHA_user.f, BinothLHA_OLP.f)
+         if (.not.virtual_prefetchable()) state=0
       endif
       fo_virtual_prefetch_on=state.eq.1
       end
