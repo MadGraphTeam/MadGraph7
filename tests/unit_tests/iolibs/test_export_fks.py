@@ -1296,17 +1296,19 @@ class TestFKSOutput(unittest.TestCase):
         self.assert_same_output(*outputs)
 
     def test_w_nlo_gen_qcd_mg7(self):
-        """The same proof on an --me_exporter=mg7 output. Its MadMatrix files
-        (C++ sources, make programs, links into the installation) are outside
-        the proof, which reads the loop directories, MODEL and DHELAS only."""
+        """An --me_exporter=mg7 output has no MadLoop loop directory (G7,
+        dev/notes/nlo_madmatrix_virtual_phase3d.md): its virtual is the
+        MadMatrix library of PMM_<n>_V, so the DP terminal proof, which reads
+        the loop directories, has nothing to check there."""
         output, = self.output_both_modes(
                 ['set loop_optimized_tensor_ops True --no_save',
                  'generate p p > e+ ve QED^2=4 QCD^2=0 [QCD]'], 'W',
                 output_options='--me_exporter=mg7', modes=('serial',))
         self.assertTrue(glob.glob(os.path.join(output, 'SubProcesses', 'PMM_*')))
+        self.assertTrue(glob.glob(os.path.join(output, 'SubProcesses', 'PMM_*_V')))
         self.assertTrue(glob.glob(os.path.join(output, 'SubProcesses', 'P*',
                                                'nlo_real_offload.mk')))
-        self.assert_dp_terminal_proof(output)
+        self.assertEqual(glob.glob(os.path.join(output, 'SubProcesses', 'P*', 'V*')), [])
 
 
 #    @test_manager.bypass_for_py3
