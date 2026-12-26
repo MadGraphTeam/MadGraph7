@@ -19,8 +19,8 @@
        over all iterations with weights fixed before each batch, which add up to one before a
        channel may stop. The ratios of the second unweighting step ([surrogate], [amplicol])
        and the shares of the channels in the event sample had the same bias. Costs 4-15% more
-       points, and up to 50% when very few are needed (1k events with a trained MadNIS)
-       or with survey_max_iters > survey_min_iters.
+       points, about 50% when very few are needed (1k events with a trained MadNIS), and
+       up to twice the points of the survey with survey_max_iters > survey_min_iters.
        A gridpack has its own copy of madspace, so existing ones are unchanged.
        See dev/notes/madspace_integral_stopping.md.
    OM: mg7 (madspace): the survey stopped after survey_min_iters if no channel had reached

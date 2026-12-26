@@ -117,8 +117,10 @@ take the weight from all later iterations. The relative weights of the iteration
 The estimate of a survey alone (partial widths, `compute_decay_widths`) is normalised to
 the weights used, so the weight left over costs nothing. If events are generated, it goes
 to these, or to the closing batch. That batch is made large enough to keep the precision
-of the survey (`closing_batch_count()`), which costs up to about as many points as the
-survey. None of this concerns the default of 3 iterations at least and at most.
+that was requested (`closing_batch_count()`), which costs up to about as many points as the
+survey. If the survey was much more precise than requested (`survey_target_precision` left at
+0.1 with a larger `survey_max_iters`), the error of a run with few events can be up to about
+twice that of the survey; it is quoted correctly. None of this concerns the default of 3 iterations at least and at most.
 
 ### Gridpacks
 
