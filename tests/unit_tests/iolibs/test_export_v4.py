@@ -19,6 +19,7 @@ from __future__ import absolute_import
 import collections
 import copy
 import fractions
+import math
 import os
 import random
 import re
@@ -10493,6 +10494,79 @@ class UFO_model_to_mg4_Test(unittest.TestCase):
         finally:
             shutil.rmtree(tmpdir)
 
+    def test_create_intparam_loop(self):
+        """Long CT-parameter definitions go to separate subroutines/files.
+
+        create_intparam_loop writes [mp_]intparam_loop.f, which calls the
+        subroutines [mp_]intparam_loop<n> (one file each, with at most
+        intparam_loop_size characters of definitions, in the original order),
+        and lists their object files for makeinc.inc.
+        """
+        opt = {'export_format': 'madevent', 'mp': True,
+               'complex_mass': False, 'loop_induced': False,
+               'output_options': {}}
+        tmpdir = tempfile.mkdtemp()
+        try:
+            mg4_model = export_v4.UFO_model_to_mg4(self.mymodel, tmpdir, opt)
+            mg4_model.intparam_loop_size = 60
+            mg4_model.intparam_loop_files = []
+            defs = ['MDL_CT%d = %s\n' % (i, '+'.join(['MDL_MZ'] * 5))
+                    for i in range(5)]
+            mg4_model.create_intparam_loop(defs)
+            mg4_model.create_intparam_loop(defs, mp=True)
+            # 40 characters each: one definition per subroutine
+            self.assertEqual(mg4_model.intparam_loop_files,
+                ['intparam_loop.o'] +
+                ['intparam_loop%d.o' % i for i in range(1, 6)] +
+                ['mp_intparam_loop.o'] +
+                ['mp_intparam_loop%d.o' % i for i in range(1, 6)])
+            for prefix in ['', 'mp_']:
+                driver = open(os.path.join(tmpdir,
+                                     '%sintparam_loop.f' % prefix)).read()
+                calls = re.findall(r'CALL (\w+)\(\)', driver)
+                self.assertEqual(calls, ['%sINTPARAM_LOOP%d' %
+                                (prefix.upper(), i) for i in range(1, 6)])
+                for i in range(1, 6):
+                    text = open(os.path.join(tmpdir,
+                                 '%sintparam_loop%d.f' % (prefix, i))).read()
+                    self.assertIn('SUBROUTINE %sINTPARAM_LOOP%d()' %
+                                  (prefix.upper(), i), text)
+                    self.assertIn('MDL_CT%d = ' % (i - 1), text)
+                    self.assertIn("INCLUDE 'coupl.inc'", text)
+                    self.assertEqual("INCLUDE 'mp_coupl.inc'" in text,
+                                     prefix == 'mp_')
+                    # no vectorisation: no vector.inc
+                    self.assertNotIn("INCLUDE '../vector.inc'", text)
+        finally:
+            shutil.rmtree(tmpdir)
+
+    def test_create_intparam_loop_vector(self):
+        """With a vectorised output (loop-induced: vector_size=1) coupl.inc
+        declares arrays of size VECSIZE_MEMMAX, so each [mp_]intparam_loop<n>
+        subroutine includes ../vector.inc before coupl.inc."""
+        opt = {'export_format': 'madevent', 'mp': True,
+               'complex_mass': False, 'loop_induced': True,
+               'output_options': {'vector_size': 1}}
+        tmpdir = tempfile.mkdtemp()
+        try:
+            mg4_model = export_v4.UFO_model_to_mg4(self.mymodel, tmpdir, opt)
+            self.assertEqual(mg4_model.vector_size, 1)
+            mg4_model.intparam_loop_size = 60
+            mg4_model.intparam_loop_files = []
+            defs = ['MDL_CT%d = %s\n' % (i, '+'.join(['MDL_MZ'] * 5))
+                    for i in range(2)]
+            mg4_model.create_intparam_loop(defs)
+            mg4_model.create_intparam_loop(defs, mp=True)
+            for prefix in ['', 'mp_']:
+                for i in range(1, 3):
+                    text = open(os.path.join(tmpdir,
+                                 '%sintparam_loop%d.f' % (prefix, i))).read()
+                    self.assertEqual(text.count("INCLUDE '../vector.inc'"), 1)
+                    self.assertLess(text.index("INCLUDE '../vector.inc'"),
+                                    text.index("INCLUDE 'coupl.inc'"))
+        finally:
+            shutil.rmtree(tmpdir)
+
     def test_create_mod_coupl_without_running_coupling(self):
         """coupl.f90 compiles when the process has no running coupling.
 
@@ -11180,7 +11254,7 @@ class F2PYSplitterFlavorOrderTest(unittest.TestCase):
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
     def write(self, merged_particles, split_orders=False, crossed_rows=(),
-              output_options=None):
+              output_options=None, crossed_flavors=None):
         """Run write_f2py_splitter for a single `q q > z q q` matrix element
         (5 legs, 2 incoming, 12 tabulated flavors) and return all_matrix.f with
         the fortran continuations folded back into single lines. crossed_rows
@@ -11193,6 +11267,8 @@ class F2PYSplitterFlavorOrderTest(unittest.TestCase):
             exporter.crossing_records['M0_'] = (
                 list(crossed_rows), True,
                 dict((K, list(range(5))) for K in crossed_rows))
+        if crossed_flavors:
+            exporter.crossing_flavors['M0_'] = crossed_flavors
         exporter.model = self.FakeModel({'merged_particles': merged_particles,
                                          'parameters': {('external',): []},
                                          'running_elements': []})
@@ -11204,6 +11280,21 @@ class F2PYSplitterFlavorOrderTest(unittest.TestCase):
                                  'all_matrix.f')).read()
         text = re.sub(r'\n {5}[$&]', ' ', text)
         return re.sub(r'[ \t]+', ' ', text)
+
+    def test_crossing_flavors(self):
+        """The entries of the folded crossings skip the flavors of a crossing
+        row that give a process nobody asked for"""
+        merged = {81: [1, 2, 3, 4]}
+        self.assertNotIn('XUSE', self.write(merged, crossed_rows=[1, 2]))
+        text = self.write(merged, crossed_rows=[1, 2],
+                          crossed_flavors={2: [3, 5]})
+        # smatrixhel, density and get_all_inter
+        self.assertEqual(text.count('INTEGER M0_XUSE(24)'), 3)
+        self.assertEqual(text.count(
+            'IF (M0_XUSE((IK-1)*12 + F).EQ.0) CYCLE'), 3)
+        use = ''.join(re.findall(
+            r'DATA \(M0_XUSE\(IUSE\), *IUSE=\d+, *\d+\) */([^/]*)/', text)[:2])
+        self.assertEqual(re.sub('[ ,]', '', use), '1' * 12 + '001010000000')
 
     def test_repair_is_wired_into_every_entry_point(self):
         text = self.write({81: [1, 2, 3, 4]})
@@ -11458,6 +11549,78 @@ class RunningModelLibraryTest(unittest.TestCase):
                      'MAXJETFLAVOR', 'ASMZ', 'NLOOP']:
             self.assertIn('SUBROUTINE SET_%s(' % name, wrapper)
             self.assertIn('SUBROUTINE F77_SET_%s(' % name, splitter)
+
+
+class RunningMatrixPrefactorTest(unittest.TestCase):
+    """The entries of MAT1 and MAT2 that C_RUNNING evolves the parameters of
+    running.py with. In running.py (UFO 2.0, arXiv:2304.09883, eq. 13)
+    dX/dlog(mu) = value * (product of the other run_objects) * Y, so
+    [X, Y, aS] with value v and [X, Y, G, G] with value v/(4 pi) are the same
+    equation (aS = G**2/(4 pi)) and must give the same entry."""
+
+    @staticmethod
+    def matrices(elements, runparams):
+        """MAT1 and MAT2 of the block of runparams for these running.py
+        terms, (value, [names of the run_objects]), as {(X, Y): entry}"""
+        from types import SimpleNamespace
+
+        class RunObject(SimpleNamespace):
+            def __str__(self):
+                return self.name
+
+        objects = {}
+        for _, names in elements:
+            for name in names:
+                if name not in objects:
+                    block = None if name in ('G', 'aS') else 'DIM6'
+                    objects[name] = RunObject(name=name, lhablock=block)
+        model = base_objects.Model({'name': 'running_prefactor'})
+        mg4_model = export_v4.UFO_model_to_mg4(model, tempfile.gettempdir())
+        mg4_model.model = {'running_elements':
+            [SimpleNamespace(value=value,
+                             run_objects=[[objects[name] for name in names]])
+             for value, names in elements]}
+        text = mg4_model.write_one_running_block(0, runparams)
+        size = len(runparams)
+        result = {}
+        for matrix in ('mat1', 'mat2'):
+            # the routine without M1 terms has no MAT1
+            data = re.search(r'data %s /([^/]*)/' % matrix, text)
+            entries = [float(entry) for entry in data.group(1).split(',')] \
+                      if data else [0.] * size ** 2
+            # column major: MAT(j,i) is entry j + size*i
+            result[matrix] = dict(((runparams[j], runparams[i]), entries[j + size * i])
+                                  for i in range(size) for j in range(size)
+                                  if entries[j + size * i])
+        return result
+
+    def assertEntries(self, found, expected):
+        self.assertEqual(sorted(found), sorted(expected))
+        for key in expected:
+            # the DATA statements have 7 significant digits
+            self.assertAlmostEqual(found[key] / expected[key], 1., delta=1e-6)
+
+    def test_g_squared_is_alpha_s_times_4pi(self):
+        gamma = -8.
+        found = self.matrices(
+            [('%r/(4.*cmath.pi)' % gamma, ['cX', 'cY', 'aS']),
+             ('%r/(16.*cmath.pi**2)' % gamma, ['cY', 'cX', 'G', 'G'])],
+            ['cX', 'cY'])
+        # both terms are dC/dlog(mu) = gamma alpha_s/(4 pi) C: the entry of
+        # MAT2, which multiplies log(G0/G)/beta0, is gamma for both
+        self.assertEntries(found['mat2'], {('cX', 'cY'): gamma, ('cY', 'cX'): gamma})
+        self.assertEqual(found['mat1'], {})
+
+    def test_prefactors(self):
+        found = self.matrices([('2.', ['cX', 'cX', 'G']),
+                               ('3.', ['cY', 'cY', 'G', 'G']),
+                               ('5.', ['cX', 'cY', 'aS'])],
+                              ['cX', 'cY'])
+        # MAT1 multiplies (1/G - 1/G0)/beta0, of derivative G/(16 pi**2)
+        self.assertEntries(found['mat1'], {('cX', 'cX'): 2. * 16 * math.pi ** 2})
+        # MAT2 multiplies log(G0/G)/beta0, of derivative G**2/(16 pi**2)
+        self.assertEntries(found['mat2'], {('cY', 'cY'): 3. * 16 * math.pi ** 2,
+                                           ('cX', 'cY'): 5. * 4 * math.pi})
 
 
 class DressedLeptonBeamTest(unittest.TestCase):

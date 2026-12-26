@@ -2,6 +2,19 @@ name: pyAmpliCol
 
 # Ported from the standalone pyamplicol repository (tests.yml and
 # release-artifacts.yml). Every job runs inside pyamplicol/.
+#
+# What runs when:
+#  - push to main, workflow_dispatch: the full suite, every job below
+#    (Python 3.11-3.14, release-runtime with the Rust workspace tests, the
+#    Fortran oracle, the sdist and the manylinux and macOS wheels).
+#  - non-draft pull request: the light jobs always (Python 3.11 lightweight
+#    API and CI tools, source contracts, installer, prepared models, release
+#    preflight, Fortran oracle, sdist); release-runtime and the manylinux
+#    wheel only when the PR touches pyamplicol or a file it depends on (the
+#    `changes` job); never the macOS wheels nor the validated-artifact
+#    collection, which needs them. main's push run is the safety net.
+#  - release.yml (workflow_call with full_matrix, event `release`): only the
+#    release-artifact jobs; the gate already required main's green full run.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
@@ -26,6 +39,11 @@ permissions:
   actions: write
   contents: read
 
+# A pull request's newer push cancels its running build. On main a running
+# full suite (about 2-4 h) is never cancelled: the next merge's run waits as
+# pending, and a still newer merge replaces that pending run (GitHub keeps
+# one pending run per group). release.yml's gate re-dispatches a tagged
+# commit whose run was replaced (require_green_ci, redispatch_ref).
 concurrency:
   group: pyamplicol-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -39,8 +57,9 @@ env:
   SYMBOLICA_HIDE_BANNER: "1"
 
 jobs:
-  # Skips the heavy jobs unless pyamplicol changed; a job, not `paths:`, so every
-  # commit still gets a (green) run for release.yml's CI gate.
+  # On a pull request: does it touch pyamplicol or a file it depends on? If
+  # not, the heavy jobs are skipped. A job, not `paths:`, so every commit still
+  # gets a (green) run. Any other event: "true" (the full suite runs on main).
   changes:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
@@ -57,28 +76,25 @@ jobs:
       - id: diff
         env:
           EVENT: ${{ github.event_name }}
-          PUSH_BEFORE: ${{ github.event.before }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
-          # Release builds only build artifacts; main's run already tested them.
-          FULL_MATRIX: ${{ inputs.full_matrix && 'true' || 'false' }}
         run: |
           set -euo pipefail
-          if [[ "$FULL_MATRIX" == true ]]; then
-            echo "pyamplicol=false" | tee -a "$GITHUB_OUTPUT"
-            exit 0
-          fi
+          # Only a pull request is filtered; the job conditions below decide
+          # what a release call (event `release`) runs.
           case "$EVENT" in
-            push) base="$PUSH_BEFORE" ;;
             pull_request) base="$PR_BASE" ;;
             *) base="" ;;
           esac
           # The file list is read into a variable first: piped into `grep -q`,
           # a long list (pull requests) made git exit on SIGPIPE once grep had
           # matched, and pipefail then turned the match into "false".
+          # The paths: pyamplicol itself, its workflows and actions, umami.h
+          # (symlinked into pyamplicol), the MadGraph bootstrap that installs
+          # it, and VERSION (pyamplicol's version is <MadGraph VERSION>.<N>).
           if [[ -z "$base" || "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
             changed=true
           elif files=$(git diff --name-only "$base" HEAD) && grep -qE \
-              '^(pyamplicol/|\.github/workflows/pyamplicol|\.github/actions/(pyamplicol|build_pyamplicol|install_pyamplicol)|madspace/include/madspace/umami\.h$|madgraph/mg7/bootstrap\.py$|VERSION$)' \
+              '^(pyamplicol/|\.github/workflows/pyamplicol|\.github/actions/(pyamplicol|build_pyamplicol|install_pyamplicol|restore-pyamplicol-pip-cache)|madspace/include/madspace/umami\.h$|madgraph/mg7/bootstrap\.py$|VERSION$)' \
               <<< "$files"; then
             changed=true
           else
@@ -103,12 +119,14 @@ jobs:
   python-compatibility:
     name: Python ${{ matrix.python-version }} lightweight API
     needs: changes
-    if: ${{ (github.event_name != 'pull_request' && (needs.changes.outputs.pyamplicol == 'true')) || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
+        # A pull request checks the oldest supported Python only (3.11, which
+        # also runs the CI-tool tests); main checks all four.
+        python-version: ${{ fromJSON(github.event_name == 'pull_request' && '["3.11"]' || '["3.11", "3.12", "3.13", "3.14"]') }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -130,6 +148,7 @@ jobs:
           python -m pytest
           tests/unit/test_config_models.py
           tests/unit/test_config_resolution.py
+          tests/unit/test_declaration_fingerprint.py
           -q
       - name: Check the CI tools
         if: matrix.python-version == '3.11'
@@ -155,8 +174,10 @@ jobs:
 
   source-contracts:
     name: Python 3.11 source and release contracts
-    needs: changes
-    if: ${{ (github.event_name != 'pull_request' && (needs.changes.outputs.pyamplicol == 'true')) || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
+    # The packs come from the prepared-models job (an artifact), not from a
+    # regeneration of its own: three jobs used to regenerate them in parallel.
+    needs: [changes, prepared-models]
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -172,8 +193,12 @@ jobs:
           python-version: "3.11"
       - name: Install source-contract test dependency
         run: python -m pip install "pytest>=8.3,<9"
-      - name: Prepared models
-        uses: ./.github/actions/pyamplicol_prepared_models
+      - uses: actions/download-artifact@v5
+        with:
+          name: pyamplicol-prepared-models
+          path: pyamplicol/.artifacts/prepared-models
+      - name: Unpack the prepared models
+        run: python tools/release/prepared_models_archive.py unpack .artifacts/prepared-models/pyamplicol-prepared-models.tar.gz
       - name: Check the version is <MadGraph VERSION>.<N>
         run: python tools/release/sync_version.py --check
       - name: Check public source, repository, and release contracts
@@ -213,7 +238,7 @@ jobs:
   installer:
     name: MadGraph installer and Symbolica library key
     needs: changes
-    if: ${{ (github.event_name != 'pull_request' && (needs.changes.outputs.pyamplicol == 'true')) || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -242,6 +267,28 @@ jobs:
           bootstrap.check_pyamplicol_license()
           assert bootstrap.check_pyamplicol_source_hash()
           print("pyamplicol library key accepted; source hash matches")
+          EOF
+      - name: pyAmpliCol recognises MadGraph7's models/loop_sm as its shipped loop_sm
+        # models/loop_sm must keep the declarations digest of pyAmpliCol's
+        # shipped loop_sm (the first of its profile), so that a [QCD] request
+        # on it needs no [loop.model]. A re-sync that reorders or respells the
+        # declarations changes the digest. Checked here, where pyamplicol is
+        # installed, rather than in the unit suite, where it would be skipped.
+        env:
+          PYTHONPATH: ${{ github.workspace }}/pyamplicol/install
+        run: |
+          python - <<'EOF'
+          import os
+          from pyamplicol.loops.shipped_profiles import (
+              shipped_loop_profile, source_declarations_digest)
+          from pyamplicol.models.loop_import import load_raw_loop_model
+          path = os.path.join(os.environ["GITHUB_WORKSPACE"], "models", "loop_sm")
+          raw = load_raw_loop_model(path, restriction="default")
+          digest = source_declarations_digest(raw)
+          profile = shipped_loop_profile(raw)
+          assert profile is not None, f"models/loop_sm (digest {digest}) has no shipped pyAmpliCol profile"
+          assert digest == profile.source_digests[0], (digest, profile.source_digests)
+          print(f"models/loop_sm is pyAmpliCol's shipped loop_sm (digest {digest})")
           EOF
       - name: Warn before the library key expires
         run: |
@@ -282,7 +329,9 @@ jobs:
   release-runtime:
     name: Published-dependency generation, runtime, and native SDK
     needs: [changes, python-compatibility, source-contracts]
-    if: ${{ (github.event_name != 'pull_request' && (needs.changes.outputs.pyamplicol == 'true' && github.event_name != 'push')) || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
+    # Main and dispatch runs always; a pull request only when it touches
+    # pyamplicol (about 2 h, half of it the runtime build and the Rust tests).
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !github.event.pull_request.draft && needs.changes.outputs.pyamplicol == 'true') }}
     runs-on: ubuntu-24.04
     env:
       CARGO_INCREMENTAL: "0"
@@ -325,7 +374,16 @@ jobs:
           command -v make
       - name: Prepared models
         uses: ./.github/actions/pyamplicol_prepared_models
+      - name: Runner resources
+        run: |
+          { free -h; swapon --show; df -h / /mnt; nproc; } || true
       - name: Build and stage the published-dependency runtime (30 GiB RSS limit)
+        # One Cargo job on the 16 GB runner (see pyamplicol-eager-portability.yml):
+        # this build peaked at 14 GiB and lost its runner once. Only this step:
+        # with the prepared-model regeneration serialised too, the job would
+        # approach GitHub's 360-minute limit.
+        env:
+          PYAMPLICOL_BUILD_JOBS: "1"
         run: >-
           python tools/ci/memory_watchdog.py --limit-gib 30 --
           python dependencies/install_dependencies.py
@@ -393,9 +451,13 @@ jobs:
             tests/unit/test_generation_execution_schema.py \
             tests/unit/test_generation_stage_contract.py \
             tests/unit/test_model_loading.py \
+            tests/unit/test_model_builtin.py \
             tests/unit/test_sdk_config.py \
             tests/unit/test_selftest_fixture.py \
             tests/unit/test_symbolica_exact.py \
+            tests/unit/test_auxiliary_thread_start.py \
+            tests/unit/test_resource_exhaustion.py \
+            tests/unit/test_symbolica_log_capture.py \
             -q
       - name: Run eager prepared-model and runtime unit checks (30 GiB RSS limit)
         run: >-
@@ -427,6 +489,8 @@ jobs:
             tests/integration/test_correlators.py \
             tests/integration/test_correlator_colour_accuracy.py \
             tests/integration/test_otf_cache.py \
+            tests/integration/test_kernel_code_sharing.py \
+            tests/integration/test_reused_code_pages.py \
             tests/integration/test_adjoint_fft_runtime.py \
             tests/integration/test_generalized_adjoint_fft_runtime.py \
             tests/integration/test_recurrence_generation_runtime.py::test_ufo_sm_recurrence_refreshes_real_and_complex_derived_couplings \
@@ -580,7 +644,7 @@ jobs:
 
   prepared-models:
     name: Release prepared-model archive
-    if: ${{ (github.event_name != 'pull_request' && (inputs.full_matrix)) || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || inputs.full_matrix || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -675,7 +739,7 @@ jobs:
 
   independent-physics-oracle:
     name: Independent Fortran physics oracle
-    if: ${{ (github.event_name != 'pull_request' && (inputs.full_matrix)) || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || inputs.full_matrix || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -765,18 +829,23 @@ jobs:
           done
           gh run cancel "$RUN_ID" --repo "$REPO" || true
 
+  # main, dispatch and release only: 1.5-3.5 h on each of the two macOS
+  # runners (five macOS slots shared by the whole organization).
   macos-wheels:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    if: ${{ github.event_name != 'pull_request' }}
     name: macOS release wheel and native deployment (${{ matrix.target }})
     needs: retained-sdist
     strategy:
       fail-fast: false
       matrix:
+        # No macos-15-intel (x86_64) wheel since MG7 1.0.0: Apple no longer sells
+        # Intel Macs, Homebrew has no Intel bottles, and that job (85-125 min,
+        # 3 h more when it had to build gcc) set the pace of every main run and
+        # release while failing on runner losses. Intel Macs build from source
+        # (`install pyamplicol --source`), like madspace, which ships arm64 only.
         include:
           - runner: macos-15
             target: macos-arm64
-          - runner: macos-15-intel
-            target: macos-x86_64
     runs-on: ${{ matrix.runner }}
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
@@ -820,6 +889,13 @@ jobs:
           command -v make
           cxx="$(command -v c++)"
           fc="$(command -v gfortran || true)"
+          # The macOS images ship versioned Homebrew compilers (gfortran-13..15)
+          # but no plain gfortran. Use the newest of those rather than `brew
+          # install gcc`, which builds from source where Homebrew has no bottle
+          # (it took ~3 h on Intel, v0.9.9's main run).
+          if [[ -z "$fc" ]]; then
+            fc="$(ls "$(brew --prefix)"/bin/gfortran-[0-9]* 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
           if [[ -z "$fc" ]]; then
             brew install gcc
             prefix="$(brew --prefix gcc)"
@@ -876,10 +952,13 @@ jobs:
           done
           gh run cancel "$RUN_ID" --repo "$REPO" || true
 
+  # About 45 min (up to 2 h when the build cache is cold): on a pull request
+  # only when it touches pyamplicol, the only Linux test of a wheel built from
+  # the sdist (it catches a file missing from the sdist before the merge).
   manylinux-wheel:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    if: ${{ github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.changes.outputs.pyamplicol == 'true') }}
     name: manylinux release wheel and native deployment
-    needs: retained-sdist
+    needs: [changes, retained-sdist]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -887,6 +966,9 @@ jobs:
         with:
           name: pyamplicol-retained-sdist
           path: pyamplicol/.artifacts/retained
+      - name: Runner resources
+        run: |
+          { free -h; swapon --show; df -h / /mnt; nproc; } || true
       - name: Build and deploy-test in manylinux_2_28 x86_64
         # The wheel is built from the retained sdist only (--skip-checkout-wheel),
         # as the macOS wheels are. A second wheel from this checkout cannot be
@@ -897,6 +979,7 @@ jobs:
             -v "$PWD:/io" \
             -w /io \
             -e PYAMPLICOL_BUILD_MODE=release \
+            -e PYAMPLICOL_BUILD_JOBS=1 \
             quay.io/pypa/manylinux_2_28_x86_64@sha256:b04887b645dde99b9e955aeae3ff4da414992d0bd88259f046295b56361c5614 \
             /bin/bash -euxo pipefail -c '
               git config --global --add safe.directory "*"
@@ -950,8 +1033,9 @@ jobs:
           done
           gh run cancel "$RUN_ID" --repo "$REPO" || true
 
+  # Needs every platform's wheel (--require-all-targets), so not on a PR.
   validated-artifacts:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    if: ${{ github.event_name != 'pull_request' }}
     name: Collect validated release artifacts
     needs: [retained-sdist, macos-wheels, manylinux-wheel]
     runs-on: ubuntu-24.04
@@ -977,8 +1061,30 @@ jobs:
           --artifact-dir .artifacts/incoming
           --output-dir .artifacts/validated
           --no-build
-          --require-all-targets
           --skip-clean-install
+      # Not publish_dry_run's --require-all-targets: upstream pyAmpliCol still
+      # publishes a macOS x86_64 wheel to PyPI, MG7's release does not.
+      - name: Check the wheel set of an MG7 release
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          expected = {"macosx_11_0_arm64", "manylinux_2_28_x86_64"}
+          wheels = sorted(Path(".artifacts/validated").rglob("pyamplicol-*.whl"))
+          found = [next((tag for tag in expected if wheel.name.endswith(f"-{tag}.whl")), wheel.name) for wheel in wheels]
+          print("\n".join(wheel.name for wheel in wheels))
+          if sorted(found) != sorted(expected):
+              raise SystemExit(f"::error::expected one wheel for each of {sorted(expected)}, found {found}")
+          PY
+      # MadGraph7 refuses a pyamplicol whose hash is not that of its sources.
+      - name: Check the source hash of the wheels against the checkout
+        run: |
+          expected="SOURCE_HASH = \"$(python source_hash.py)\""
+          find .artifacts/validated -name 'pyamplicol-*.whl' | grep -q .
+          for wheel in $(find .artifacts/validated -name 'pyamplicol-*.whl'); do
+            found=$(unzip -p "$wheel" pyamplicol/_source_hash.py)
+            echo "$wheel: $found"
+            [ "$found" = "$expected" ] || { echo "::error::expected $expected"; exit 1; }
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: pyamplicol-validated-release

@@ -158,6 +158,21 @@ def _python_results():
     return res
 
 
+MODEL_OBJECT_STUB = """      MODULE MODEL_OBJECT
+      TYPE COUPPTR
+        SEQUENCE
+        DOUBLE COMPLEX, POINTER :: P
+      END TYPE COUPPTR
+      TYPE FLV_COUPLING
+        SEQUENCE
+        INTEGER :: PARTNER(0)
+        INTEGER :: PARTNER2(0)
+        TYPE(COUPPTR) :: VAL(0)
+      END TYPE FLV_COUPLING
+      END MODULE MODEL_OBJECT
+"""
+
+
 class TestFDGaugeDirectionAtRest(unittest.TestCase):
     """n ~ (1,0,0,-1) for a line at rest, in every backend."""
 
@@ -177,11 +192,15 @@ class TestFDGaugeDirectionAtRest(unittest.TestCase):
 
     @unittest.skipIf(misc.which('gfortran') is None, 'gfortran not available')
     def test_fortran(self):
+        # aloha_functions_fd.f uses MODEL_OBJECT, which an output writes in
+        # Source/MODEL/flavor_couplings.f: the same, for a model without
+        # flavour couplings
         res = self.run_compiled(
             {'aloha_functions_fd.f': pjoin(TEMPLATES, 'aloha_functions_fd.f')},
             'driver.f', FORTRAN_DRIVER,
             ['gfortran', '-O', '-ffixed-line-length-132', '-o', 'driver',
-             'aloha_functions_fd.f', 'driver.f'])
+             'model_object.f', 'aloha_functions_fd.f', 'driver.f'],
+            extra={'model_object.f': MODEL_OBJECT_STUB})
         self.check_backend(res, 'fortran')
         self.compare_projection(res, 'fortran')
 
@@ -220,11 +239,14 @@ class TestFDGaugeDirectionAtRest(unittest.TestCase):
                     abs(got[j] - exp[j]) / scale, 0., 12,
                     '%s vs python, %s, component %d' % (name, case, j))
 
-    def run_compiled(self, sources, driver_name, driver, command):
+    def run_compiled(self, sources, driver_name, driver, command, extra={}):
         path = tempfile.mkdtemp(prefix='test_fd_direction_')
         try:
             for target, source in sources.items():
                 shutil.copy(source, pjoin(path, target))
+            for target, text in extra.items():
+                with open(pjoin(path, target), 'w') as fsock:
+                    fsock.write(text)
             with open(pjoin(path, driver_name), 'w') as fsock:
                 fsock.write(driver)
             subprocess.check_output(command, cwd=path,

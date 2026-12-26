@@ -519,7 +519,7 @@ def test_the_lowered_model_cache_key_holds_the_gauge_off_the_default(
     keys = {
         gauge: loading._counterterm_ir(
             payload,
-            tree_kernel_variant="transverse",
+            tree_kernel_variant="full",
             u1_projected_vertices=frozenset(),
             cache_dir=tmp_path,
             gauge=gauge,
@@ -531,7 +531,7 @@ def test_the_lowered_model_cache_key_holds_the_gauge_off_the_default(
         keys["unitary"]
         == hashlib.sha256(
             json.dumps(
-                [payload, "transverse", [], loading._COUNTERTERM_IR_FINGERPRINT[0]],
+                [payload, "full", [], loading._COUNTERTERM_IR_FINGERPRINT[0]],
                 separators=(",", ":"),
             ).encode("utf-8")
         ).hexdigest()

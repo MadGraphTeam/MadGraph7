@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from itertools import permutations
+from dataclasses import replace
+from itertools import permutations, product
 
+from ..config.errors import ConfigurationError
 from ..processes.ir import CanonicalProcessIR, ProcessLegIR
 from .plan_types import (
     GenericColorPlan,
@@ -22,6 +24,151 @@ def build_color_plan(
     reference_color_order: Sequence[int] | None = None,
     fold_trace_reflections: bool = False,
     basis: str = "trace",
+    line_trace_partitions: Sequence[Sequence[Sequence[int]]] = (),
+) -> GenericColorPlan:
+    """``line_trace_partitions``: groupings of external gluons into closed
+    traces that the process's trees need beside its open lines (a colour
+    singlet exchanged between those gluons and the quark lines,
+    ``generation.singlet_exchange``); each adds ``"lines-and-traces"``
+    sectors after the open-line ones. Empty for every other process, whose
+    plan is unchanged.
+
+    ``reference_color_order`` relabels the trace-basis plan, nothing more:
+    the sector whose colour tensor the order spells (any cyclic rotation of
+    a trace, and its reflection where reflections are folded, is that same
+    sector) comes first, the others keep their order, and the set of
+    sectors is the plan's without a reference. ``max_sectors`` applies after
+    it, so a cap keeps the reference sector."""
+
+    if not isinstance(process, CanonicalProcessIR):
+        raise TypeError("color planning requires a model-resolved CanonicalProcessIR")
+    if reference_color_order is None or basis != "trace":
+        return _build_color_plan(
+            process,
+            color_accuracy=color_accuracy,
+            max_sectors=max_sectors,
+            reference_color_order=reference_color_order,
+            fold_trace_reflections=fold_trace_reflections,
+            basis=basis,
+            line_trace_partitions=line_trace_partitions,
+        )
+
+    def canonical(cap: int | None) -> GenericColorPlan:
+        return _build_color_plan(
+            process,
+            color_accuracy=color_accuracy,
+            max_sectors=cap,
+            reference_color_order=None,
+            fold_trace_reflections=fold_trace_reflections,
+            basis=basis,
+            line_trace_partitions=line_trace_partitions,
+        )
+
+    plan = canonical(max_sectors)
+    named = _reference_lc_color_sectors(process, reference_color_order)
+    if not named or not plan.sectors:
+        return plan
+    word = tuple(int(label) for label in reference_color_order)
+    index = _reference_sector_index(plan, named[0], word)
+    complete = plan
+    if index is None and plan.truncated:
+        complete = canonical(None)
+        index = _reference_sector_index(complete, named[0], word)
+    if index is None:
+        return plan
+    sectors = complete.sectors
+    ordered = (sectors[index], *sectors[:index], *sectors[index + 1 :])
+    cap = _normalize_sector_cap(max_sectors)
+    kept = ordered if cap is None else ordered[:cap]
+    renumbered = tuple(
+        replace(sector, id=position) for position, sector in enumerate(kept)
+    )
+    if complete is plan:
+        return replace(plan, sectors=renumbered)
+    return replace(
+        plan,
+        sectors=renumbered,
+        truncated=len(ordered) > len(kept),
+    )
+
+
+def _reference_sector_index(
+    plan: GenericColorPlan, named: LCColorSector, word: tuple[int, ...]
+) -> int | None:
+    """The position of the plan's sector with the colour tensor of ``named``
+    (a reference's spelling), preferring the one spelled ``word``."""
+
+    folded = plan.trace_reflections_folded
+    key = _sector_tensor_key(named, folded=folded)
+    matches = [
+        position
+        for position, sector in enumerate(plan.sectors)
+        if _sector_tensor_key(sector, folded=folded) == key
+    ]
+    if not matches:
+        return None
+    coloured = set(key_labels for key_labels in word)
+    for position in matches:
+        sector = plan.sectors[position]
+        spelled = tuple(
+            label
+            for label in (sector.word_labels or sector.trace_labels)
+            if label in coloured
+        )
+        if spelled == tuple(label for label in word if label in spelled):
+            return position
+    return matches[0]
+
+
+def _canonical_cycle(labels: Sequence[int], *, folded: bool) -> tuple[int, ...]:
+    """A trace's labels from its smallest one; with folded reflections the
+    smaller of the two orientations."""
+
+    word = tuple(int(label) for label in labels)
+    if not word:
+        return word
+    start = word.index(min(word))
+    rotated = word[start:] + word[:start]
+    if not folded or len(rotated) < 3:
+        return rotated
+    return min(rotated, (rotated[0], *reversed(rotated[1:])))
+
+
+def _sector_tensor_key(sector: LCColorSector, *, folded: bool) -> tuple[object, ...]:
+    """The colour tensor a sector stands for: its open lines (fundamental,
+    ordered adjoints, antifundamental) as a set, its single trace or closed
+    traces as cycles (reflections identified where folded), its singlets."""
+
+    lines = frozenset(
+        (
+            int(line.fundamental_label),
+            tuple(int(label) for label in line.adjoint_labels),
+            int(line.antifundamental_label),
+        )
+        for line in sector.open_color_lines
+    )
+    traces: tuple[tuple[int, ...], ...]
+    if sector.kind == "single-trace":
+        traces = (_canonical_cycle(sector.trace_labels, folded=folded),)
+    else:
+        traces = tuple(
+            sorted(
+                _canonical_cycle(trace, folded=False)
+                for trace in getattr(sector, "closed_traces", ())
+            )
+        )
+    return (sector.kind, lines, traces, tuple(sorted(sector.singlet_labels)))
+
+
+def _build_color_plan(
+    process: CanonicalProcessIR,
+    *,
+    color_accuracy: str,
+    max_sectors: int | None,
+    reference_color_order: Sequence[int] | None,
+    fold_trace_reflections: bool,
+    basis: str,
+    line_trace_partitions: Sequence[Sequence[Sequence[int]]],
 ) -> GenericColorPlan:
     if not isinstance(process, CanonicalProcessIR):
         raise TypeError("color planning requires a model-resolved CanonicalProcessIR")
@@ -58,13 +205,43 @@ def build_color_plan(
             ),
         )
     if not fundamental_legs:
-        return _build_no_fundamental_color_plan(
+        plan = _build_no_fundamental_color_plan(
             process_ir,
             adjoint_labels=adjoint_labels,
             singlet_labels=singlet_labels,
             max_sectors=max_sector_count,
             reference_color_order=reference_color_order,
             fold_trace_reflections=fold_trace_reflections,
+        )
+        if not line_trace_partitions or plan.truncated or not plan.sectors:
+            return plan
+        # Two or more closed traces without an open line (a colour singlet
+        # exchanged between two gluon groups): "lines-and-traces" sectors
+        # with no open line, after the single-trace ones, under the same cap.
+        traced, truncated = _capped_line_trace_sectors(
+            _line_trace_sectors(
+                (),
+                (),
+                adjoint_labels,
+                singlet_labels,
+                line_trace_partitions,
+                first_id=len(plan.sectors),
+                color_accuracy=color_accuracy,
+            ),
+            existing=len(plan.sectors),
+            max_sectors=max_sector_count,
+        )
+        if not truncated:
+            return replace(plan, sectors=(*plan.sectors, *traced))
+        return replace(
+            plan,
+            sectors=(*plan.sectors, *traced),
+            truncated=True,
+            diagnostics=(
+                *plan.diagnostics,
+                "leading-colour trace enumeration reached "
+                f"max_sectors={max_sector_count}",
+            ),
         )
 
     sectors: list[LCColorSector] = list(
@@ -105,16 +282,34 @@ def build_color_plan(
                 key = _sector_dedup_key(candidate)
                 if key in seen_sector_keys:
                     continue
-                seen_sector_keys.add(key)
-                sectors.append(candidate)
+                # A cap truncates the plan only when it leaves a sector out.
                 if max_sector_count is not None and len(sectors) >= max_sector_count:
                     truncated = True
                     break
+                seen_sector_keys.add(key)
+                sectors.append(candidate)
             if truncated:
                 break
         if truncated:
             break
 
+    if line_trace_partitions and not truncated:
+        # The lines-and-traces sectors follow the open-line sectors in the one
+        # ordered list that max_sectors caps.
+        traced, truncated = _capped_line_trace_sectors(
+            _line_trace_sectors(
+                fundamental_legs,
+                antifundamental_legs,
+                adjoint_labels,
+                singlet_labels,
+                line_trace_partitions,
+                first_id=len(sectors),
+                color_accuracy=color_accuracy,
+            ),
+            existing=len(sectors),
+            max_sectors=max_sector_count,
+        )
+        sectors.extend(traced)
     diagnostics: tuple[str, ...] = ()
     if truncated:
         diagnostics = (
@@ -127,6 +322,23 @@ def build_color_plan(
         diagnostics=diagnostics,
         truncated=truncated,
     )
+
+
+def _capped_line_trace_sectors(
+    sectors: Sequence[LCColorSector],
+    *,
+    existing: int,
+    max_sectors: int | None,
+) -> tuple[tuple[LCColorSector, ...], bool]:
+    """The lines-and-traces sectors that fit under ``max_sectors`` after
+    ``existing`` sectors, and whether the cap left one out (the list is
+    complete here, so a cap equal to the count truncates nothing)."""
+
+    sectors = tuple(sectors)
+    # The list is known here: a cap that leaves none out truncates nothing.
+    if max_sectors is None or not sectors or existing + len(sectors) <= max_sectors:
+        return sectors, False
+    return sectors[: max(max_sectors - existing, 0)], True
 
 
 def _normalize_sector_cap(value: int | None) -> int | None:
@@ -262,11 +474,12 @@ def _build_no_fundamental_color_plan(
         key = _sector_dedup_key(candidate)
         if key in seen_sector_keys:
             continue
-        seen_sector_keys.add(key)
-        sectors.append(candidate)
+        # A cap truncates the plan only when it leaves a sector out.
         if max_sectors is not None and len(sectors) >= max_sectors:
             truncated = True
             break
+        seen_sector_keys.add(key)
+        sectors.append(candidate)
     diagnostics: tuple[str, ...] = ()
     if truncated:
         diagnostics = (
@@ -290,6 +503,47 @@ def _legs_by_labels(
     return tuple(by_label[label] for label in labels)
 
 
+def validate_reference_color_order(
+    process: CanonicalProcessIR,
+    reference_color_order: Sequence[int] | None,
+) -> None:
+    """Refuse a malformed ``process.reference_color_order`` before any work.
+
+    A reference is an ordering of the process's coloured legs: each coloured
+    leg exactly once. Colourless legs of the process may stand anywhere in it
+    (each at most once) and are ignored, as the shipped examples write them.
+    A repeated label, a label the process does not have, or a missing
+    coloured leg is a configuration error. A well-formed ordering that spells
+    no colour sector (a quark line interrupted by another leg) keeps its
+    meaning: it reorders nothing. A process without coloured legs has nothing
+    to name: only colourless labels are well formed there, and order nothing.
+    """
+
+    if not reference_color_order:
+        return
+    reference = tuple(int(label) for label in reference_color_order)
+    labels = [int(leg.label) for leg in process.legs]
+    coloured = {
+        *process.fundamental_labels,
+        *process.antifundamental_labels,
+        *process.adjoint_labels,
+    }
+    problems: list[str] = []
+    repeated = sorted({label for label in reference if reference.count(label) > 1})
+    if repeated:
+        problems.append(f"repeats the labels {repeated}")
+    if foreign := sorted(set(reference) - set(labels)):
+        problems.append(f"names labels {foreign} the process does not have")
+    if missing := sorted(coloured - set(reference)):
+        problems.append(f"leaves out the coloured legs {missing}")
+    if problems:
+        raise ConfigurationError(
+            f"process.reference_color_order={list(reference)} is not an ordering "
+            f"of the coloured legs {sorted(coloured)} of {process.process!r} "
+            f"(legs {labels}): it " + " and ".join(problems)
+        )
+
+
 def _reference_lc_color_sectors(
     process: CanonicalProcessIR,
     reference_color_order: Sequence[int] | None,
@@ -306,7 +560,8 @@ def _reference_lc_color_sectors(
         *process.adjoint_labels,
     }
     coloured_word = tuple(label for label in reference if label in coloured_labels)
-    if sorted(coloured_word) != sorted(coloured_labels):
+    if not coloured_word or sorted(coloured_word) != sorted(coloured_labels):
+        # A colourless process has no sector to name.
         return ()
     if not process.fundamental_labels:
         if (
@@ -370,8 +625,11 @@ def _reference_open_lines(
             fundamental_label = start
             antifundamental_label = stop
         else:
+            # The same line read from its antiquark end: its gluons in the
+            # reverse order.
             fundamental_label = stop
             antifundamental_label = start
+            middle = tuple(reversed(middle))
         if by_label[fundamental_label].color_role != "fundamental":
             return None
         if by_label[antifundamental_label].color_role != "antifundamental":
@@ -404,7 +662,94 @@ def _sector_dedup_key(sector: LCColorSector) -> tuple[object, ...]:
         sector.trace_labels,
         sector.singlet_labels,
         sector.word_labels,
+        sector.closed_traces,
     )
+
+
+def _cyclic_words(labels: Sequence[int]) -> tuple[tuple[int, ...], ...]:
+    """Every cyclic order of ``labels``, written from the minimum label (an
+    unfolded orientation is its own word)."""
+
+    ordered = sorted(int(label) for label in labels)
+    first, rest = ordered[0], ordered[1:]
+    return tuple((first, *order) for order in permutations(rest))
+
+
+def _line_trace_sectors(
+    fundamental_legs,
+    antifundamental_legs,
+    adjoint_labels: Sequence[int],
+    singlet_labels: tuple[int, ...],
+    partitions: Sequence[Sequence[Sequence[int]]],
+    *,
+    first_id: int,
+    color_accuracy: str,
+) -> list[LCColorSector]:
+    """The ``"lines-and-traces"`` sectors of the given gluon groupings: the
+    open lines over the gluons outside the traces (as for open lines) times
+    every cyclic word of each trace; ordered by (number of traces, trace
+    words, open-line word)."""
+
+    candidates: list[tuple[tuple[object, ...], LCColorSector]] = []
+    seen: set[tuple[object, ...]] = set()
+    for partition in partitions:
+        groups = tuple(
+            tuple(sorted(int(label) for label in group)) for group in partition
+        )
+        traced = {label for group in groups for label in group}
+        if (
+            not groups
+            or any(len(group) < 2 for group in groups)
+            or len(traced) != sum(len(group) for group in groups)
+            or not traced <= set(adjoint_labels)
+        ):
+            raise ValueError(f"invalid closed-trace grouping {partition!r}")
+        remaining = tuple(label for label in adjoint_labels if label not in traced)
+        if not fundamental_legs and (remaining or len(groups) < 2):
+            raise ValueError(
+                f"closed-trace grouping {partition!r} without an open line must "
+                "trace every gluon in two or more traces"
+            )
+        trace_choices = [_cyclic_words(group) for group in sorted(groups)]
+        for antifundamental_permutation in permutations(antifundamental_legs):
+            for adjoint_allocation in _iter_ordered_adjoint_allocations(
+                remaining,
+                len(fundamental_legs),
+            ):
+                lines = tuple(
+                    LCOpenColorLine(
+                        fundamental_label=fundamental.label,
+                        antifundamental_label=antifundamental.label,
+                        adjoint_labels=tuple(adjoint_allocation[index]),
+                    )
+                    for index, (fundamental, antifundamental) in enumerate(
+                        zip(fundamental_legs, antifundamental_permutation, strict=True)
+                    )
+                )
+                for word_labels in _iter_open_line_color_words(
+                    lines,
+                    include_block_permutations=color_accuracy != "lc",
+                ):
+                    for traces in product(*trace_choices):
+                        closed = tuple(sorted(traces))
+                        sector = LCColorSector(
+                            id=0,
+                            kind="lines-and-traces",
+                            open_color_lines=lines,
+                            singlet_labels=singlet_labels,
+                            word_labels=word_labels,
+                            closed_traces=closed,
+                        )
+                        key = _sector_dedup_key(sector)
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        candidates.append(((len(closed), closed, word_labels), sector))
+    candidates.sort(key=lambda item: item[0])
+    return [
+        replace(sector, id=first_id + index)
+        for index, (_key, sector) in enumerate(candidates)
+    ]
 
 
 def _iter_open_line_color_words(

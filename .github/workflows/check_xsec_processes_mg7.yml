@@ -90,8 +90,9 @@ jobs:
         # Each job runs every process in the selected section and fails if any
         # process exceeds the tolerance.
         # decay_cuts: [cuts] cut_decays false/true on decay chains
+        # ckkwl: CKKW-L merging cuts (ktdurham, ptlund) on p p > e+ e- j j
         # lepton_collider: leptonic beams (no PDF), jets in the final state
-        section: [3jets, ttx1j, ttx2j, ttx_decay, dy1j, dy2j, decay_cuts, lepton_collider]
+        section: [3jets, ttx1j, ttx2j, ttx_decay, dy1j, dy2j, decay_cuts, ckkwl, lepton_collider]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/checkout_mg5

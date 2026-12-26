@@ -17,8 +17,11 @@ upstream sources (``src/pyamplicol/assets/models/PROVENANCE.toml``):
   MG5_aMC 3.7.0's ``models/sm/write_param_card.py``, then package-relative
   sibling imports); the patched one then has the patch's module-level value
   appends folded by ``tools/developer/fold_ufo_value_appends.py``;
-* MG5_aMC 3.7.0's ``models/loop_sm`` (git tag v3.7.0) in
-  ``MG5_aMC_v3_7_0/models/loop_sm``.
+* UFOmodeldb commit 60ee58bb's two archives in the same way (unpatched,
+  ``ufodb-60ee58bb/``);
+* MG5_aMC 3.7.0's ``models/loop_sm`` and ``models/sm`` (git tag v3.7.0) in
+  ``MG5_aMC_v3_7_0/models``: the models only, which is all that the tests
+  of ``PYAMPLICOL_MADGRAPH_SOURCE`` that CI selects read.
 
 Every download is pinned by commit and sha256 and checked before use; a
 mismatch fails the build (a cached download that does not match is fetched
@@ -57,6 +60,19 @@ UFODB_ARCHIVES = {
 }
 # The gist file at revision d887ff80 (gists strip the trailing newline of the
 # recorded ufomodeldb-issue-1.patch, sha256 4b5b1ef0...; same hunks).
+# The b-flavour R2 split alone (a recorded copy of the five-flavour models).
+UFODB_60EE58BB_URL = (
+    "https://github.com/mg5amcnlo/UFOmodeldb/raw/"
+    "60ee58bb2695c2f4a9b048de801db2caffc2fe6f/{}"
+)
+UFODB_60EE58BB_ARCHIVES = {
+    "loop_qcd_qed_sm.tgz": (
+        "23d3975a1b939de6deaa68f2ab53ad3fa292636e6efa8a6b0a76d632b2055ee9"
+    ),
+    "loop_qcd_qed_sm_Gmu.tgz": (
+        "cffc0916c8edda35e78e3d45156b5356e84459dc086cf4c71bff9c9b6bbf5955"
+    ),
+}
 PATCH_URL = (
     "https://gist.githubusercontent.com/ValentinHirschi/"
     "81a26a3c9a03ca38cd2f6d6cf6a2b75f/raw/"
@@ -139,10 +155,64 @@ MG5_LOOP_SM = {
         "628c1411379454931f6a1f4f4e29d2034da8ac095cc2d838e03a24834130bf5a"
     ),
 }
+MG5_SM = {
+    "__init__.py": "9479d2a94b3768fe1d20985a514a22ddb894fb95e3bf5665da26ce1290078ad3",
+    "build_restrict.py": (
+        "7ab830b794068cd90eba5e62c55a8c36b866b9f0bec9fa0f77d67a9bd004754e"
+    ),
+    "coupling_orders.py": (
+        "c89fc6f38d118a50a1e562da8653a2ccc96a9e00be22696bf5fb771a4df313b4"
+    ),
+    "couplings.py": "26ea8b77bc510057305420ec9e8424faf996888236e9cfd29f741da8921922dc",
+    "decays.py": "8202bda5e0bbf765d04c530b0345cc0010902135bda7e2c81eb70a2eea53dc24",
+    "function_library.py": (
+        "10a39383a5494a7acf9eb775ec4e8dd3c78d99be886f3488b044bdfb51d7b80b"
+    ),
+    "lorentz.py": "09f9eb3be5f2309936d4d3109ae204fd4fac89ad92af8b16e652521484e99ccc",
+    "object_library.py": (
+        "15844c4e89f687c6bac9ad82ba4ec6e6c989362ea9d92dcfdf78f01360b9da5d"
+    ),
+    "parameters.py": "2e4046c3566f1fb62fad92ffa705eef66a0124cc2a1cf4cc0d0ff2dc7f94c8fc",
+    "particles.py": "5a18af7aadba847f6b70749dcd2a787f95f9075c4c8de4406b2138314defe414",
+    "restrict_c_mass.dat": (
+        "69618093a3ab854b954dd7ceb4df4e0775324be736b581ef0694bc19c1077ee6"
+    ),
+    "restrict_ckm.dat": (
+        "4b1994e4a9a7f7ed14d009951d692e0f5886e5fa3efb0c86494ed533ec456102"
+    ),
+    "restrict_default.dat": (
+        "cc9e735d3dea306b31dcf3ef179719fceeefb505406bd163308324dc9aebda53"
+    ),
+    "restrict_lepton_masses.dat": (
+        "04bc11968becb9ef2ae5fd50bbbb0084c5183cdede10f0bdb2f5016bd1d23f81"
+    ),
+    "restrict_no_b_mass.dat": (
+        "b148870e061caf19704fc9557a00f05aa2e4d0c9c311291cd199ca0a057f4c8f"
+    ),
+    "restrict_no_masses.dat": (
+        "d4f95900620be187a774f582c1db05713832b4002826398cd296cbc30e97e725"
+    ),
+    "restrict_no_tau_mass.dat": (
+        "551cc43752848f3adbb8eb2cf8e5edcd734cc912c1ba2b2b918d1a2ea54f3e8b"
+    ),
+    "restrict_no_widths.dat": (
+        "318ef436ce6577add24fdda726aca26af9edcf908f588866d9ef0cb491f22c05"
+    ),
+    "restrict_zeromass_ckm.dat": (
+        "c0c5a5df7d6fb644f38c477e48d9f7b919bb90aad0e704854ca0f0a2a0bbb0c5"
+    ),
+    "vertices.py": "0a4d978fb87f251253b622f6ed01cb6b4ae09dec31a131632f9494eb54541721",
+    "write_param_card.py": (
+        "e804608eedfdafbcd024762cc5540d42e03ccc2f1d8058586a6d5ee64261705c"
+    ),
+}
 
 UNPATCHED = "ufodb-6ca4b120"
 PATCHED = "ufodb-6ca4b120-patched"
-LOOP_SM = "MG5_aMC_v3_7_0/models/loop_sm"
+UFODB_60EE58BB = "ufodb-60ee58bb"
+MG5 = "MG5_aMC_v3_7_0"
+LOOP_SM = f"{MG5}/models/loop_sm"
+SM = f"{MG5}/models/sm"
 # test variable -> copy (relative to OUTPUT); tests/conftest.py reads them.
 ENVIRONMENT = {
     "PYAMPLICOL_NLO_UFO_REFERENCE": LOOP_SM,
@@ -150,6 +220,11 @@ ENVIRONMENT = {
     "PYAMPLICOL_EW_NLO_UFO_REFERENCE": f"{PATCHED}/loop_qcd_qed_sm",
     "PYAMPLICOL_EW_UFO_UNPATCHED_REFERENCE": f"{UNPATCHED}/loop_qcd_qed_sm_Gmu_py3",
     "PYAMPLICOL_EW_NLO_UFO_UNPATCHED_REFERENCE": f"{UNPATCHED}/loop_qcd_qed_sm",
+    "PYAMPLICOL_EW_UFO_60EE58BB_REFERENCE": (
+        f"{UFODB_60EE58BB}/loop_qcd_qed_sm_Gmu_py3"
+    ),
+    "PYAMPLICOL_EW_NLO_UFO_60EE58BB_REFERENCE": f"{UFODB_60EE58BB}/loop_qcd_qed_sm",
+    "PYAMPLICOL_MADGRAPH_SOURCE": MG5,
 }
 
 
@@ -266,6 +341,12 @@ def build(output: Path, downloads: Path) -> dict[str, Path]:
         name: fetch(UFODB_URL.format(name), digest, downloads / "ufodb" / name)
         for name, digest in UFODB_ARCHIVES.items()
     }
+    later = {
+        name: fetch(
+            UFODB_60EE58BB_URL.format(name), digest, downloads / "ufodb-60ee58bb" / name
+        )
+        for name, digest in UFODB_60EE58BB_ARCHIVES.items()
+    }
     patch = fetch(PATCH_URL, PATCH_SHA256, downloads / "ufomodeldb-issue-1.patch")
     card_path, card_digest = MG5_WRITE_PARAM_CARD
     card = fetch(MG5_URL.format(card_path), card_digest, downloads / "mg5" / card_path)
@@ -275,9 +356,13 @@ def build(output: Path, downloads: Path) -> dict[str, Path]:
         )
         for name, digest in MG5_LOOP_SM.items()
     }
+    sm = {
+        name: fetch(MG5_URL.format(f"sm/{name}"), digest, downloads / "mg5/sm" / name)
+        for name, digest in MG5_SM.items()
+    }
     text = patch.read_text(encoding="utf-8")
-    for flavour in (UNPATCHED, PATCHED):
-        for archive in archives.values():
+    for flavour in (UNPATCHED, PATCHED, UFODB_60EE58BB):
+        for archive in (later if flavour == UFODB_60EE58BB else archives).values():
             extract(archive, output / flavour)
         if flavour == PATCHED:
             apply_patch(text, output / flavour)
@@ -289,10 +374,11 @@ def build(output: Path, downloads: Path) -> dict[str, Path]:
             # The upstream TeX names hold invalid escapes (SyntaxWarning).
             fold = [sys.executable, "-I", "-W", "ignore::SyntaxWarning", str(FOLD)]
             subprocess.run([*fold, str(py3)], check=True)
-    target = output / LOOP_SM
-    target.mkdir(parents=True)
-    for name, path in loop_sm.items():
-        shutil.copyfile(path, target / name)
+    for directory, files in ((LOOP_SM, loop_sm), (SM, sm)):
+        target = output / directory
+        target.mkdir(parents=True)
+        for name, path in files.items():
+            shutil.copyfile(path, target / name)
     return {variable: output / path for variable, path in ENVIRONMENT.items()}
 
 

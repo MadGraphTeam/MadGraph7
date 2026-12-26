@@ -62,10 +62,31 @@ def _pyamplicol_package():
     return package
 
 
+def _pyamplicol_source_hash() -> str:
+    """The hash of the pyamplicol sources in pyamplicol/."""
+    result = subprocess.run(
+        [sys.executable, str(PYAMPLICOL_DIR / "source_hash.py")],
+        capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            "cannot compute the hash of the pyamplicol sources:\n"
+            + result.stdout + result.stderr
+        )
+    return result.stdout.strip()
+
+
 def pyamplicol_is_installed() -> bool:
     """True when a compiled pyamplicol is already available to import, in
-    pyamplicol/install or system-wide (``install pyamplicol --system``)."""
-    return (PYAMPLICOL_INSTALL_DIR / "pyamplicol").is_dir() or _pyamplicol_package() is not None
+    pyamplicol/install or system-wide (``install pyamplicol --system``).
+
+    A system-wide one built from other sources (e.g. a pyamplicol from PyPI)
+    does not count: this MadGraph cannot use it, and pyamplicol/install takes
+    precedence over it."""
+    if (PYAMPLICOL_INSTALL_DIR / "pyamplicol").is_dir():
+        return True
+    return (_pyamplicol_package() is not None
+            and installed_pyamplicol()["source_hash"] == _pyamplicol_source_hash())
 
 
 def installed_pyamplicol() -> dict:
@@ -94,14 +115,16 @@ def _run_installer(name, source_dir, interactive, jobs) -> None:
     print()
 
     install_cmd = [sys.executable, str(source_dir / "install.py")]
-    # When the run is non-interactive (scripted / piped), install
-    # non-interactively with a source build and default options
-    # (--source --yes), and keep the installer away from our stdin (which
-    # may carry the run's scripted card-editing commands); when
-    # interactive, let it share the terminal so the user can answer.
+    # When the run is non-interactive (scripted / piped), install with
+    # --yes and keep the installer away from our stdin (which may carry the
+    # run's scripted card-editing commands); when interactive, let it share
+    # the terminal so the user can answer. --yes alone lets the installer
+    # pick the mode as its interactive default would: the pre-compiled wheel
+    # of a release tarball when one matches this platform and Python, a
+    # source build otherwise (always in a git checkout).
     install_stdin = None if interactive else subprocess.DEVNULL
     if not interactive:
-        install_cmd += ["--source", "--yes"]
+        install_cmd += ["--yes"]
     if jobs:
         install_cmd += ["-j", str(jobs)]
     # Expose madgraph on PYTHONPATH so the installer subprocess can import
@@ -147,6 +170,8 @@ def ensure_pyamplicol(interactive=None, jobs=None) -> None:
     while str(PYAMPLICOL_INSTALL_DIR) in sys.path:
         sys.path.remove(str(PYAMPLICOL_INSTALL_DIR))
     sys.path.insert(0, str(PYAMPLICOL_INSTALL_DIR))
+    # Python remembers that the directory did not exist before the installation
+    importlib.invalidate_caches()
 
 
 def check_pyamplicol_source_hash() -> dict:
@@ -156,16 +181,7 @@ def check_pyamplicol_source_hash() -> dict:
     Must run after :func:`ensure_pyamplicol`.
     """
     installed = installed_pyamplicol()
-    result = subprocess.run(
-        [sys.executable, str(PYAMPLICOL_DIR / "source_hash.py")],
-        capture_output=True, text=True,
-    )
-    if result.returncode != 0:
-        raise RuntimeError(
-            "cannot compute the hash of the pyamplicol sources:\n"
-            + result.stdout + result.stderr
-        )
-    if installed["source_hash"] != result.stdout.strip():
+    if installed["source_hash"] != _pyamplicol_source_hash():
         raise RuntimeError(
             "the installed pyamplicol was not built from the sources in "
             f"{PYAMPLICOL_DIR} (source hash mismatch): run `install pyamplicol` "

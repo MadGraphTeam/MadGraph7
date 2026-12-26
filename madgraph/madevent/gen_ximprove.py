@@ -70,6 +70,18 @@ def ow_clear_marker(me_dir, readonly=False):
     if os.path.exists(path):
         os.remove(path)
 
+def channel_result_formatter(Pdir, G):
+    """results.dat formatter for one channel. Unlike the combined results,
+    a NaN here must stop the run: written as 0 the channel would silently
+    drop out of the cross section."""
+    def fstr(nb):
+        if math.isnan(nb):
+            raise Exception("NaN cross section or weight in %s/G%s: cannot write its results.dat"
+                            % (os.path.basename(Pdir), G))
+        return sum_html.format_result(nb)
+    return fstr
+
+
 class gensym(object):
     """a class to call the fortran gensym executable and handle it's output
     in order to create the various job that are needed for the survey"""
@@ -1051,12 +1063,7 @@ For offline investigation, the problematic discarded events are stored in:
             luminosity = nunwgt/cross
             
         #format the results.dat
-        def fstr(nb):
-            data = '%E' % nb
-            nb, power = data.split('E')
-            nb = float(nb) /10
-            power = int(power) + 1
-            return '%.5fE%+03i' %(nb,power)
+        fstr = channel_result_formatter(Pdir, G)
         line = '%s %s %s %i %i %i %i %s %s %s %s 0.0 0\n' % \
             (fstr(cross), fstr(error*cross), fstr(error*cross), 
              nevents, nw, maxit,nunwgt,
@@ -1600,8 +1607,15 @@ class gen_ximprove_v4(gen_ximprove):
           all the channels (raised where it costs the fewest additional points).
         A channel left with fewer events than its share gets additional refine
         jobs, pooled with its events (one unit per job), until its share is
-        reached or ow_max_rounds is exhausted. Events are never discarded for
-        their weight: the large weights stay in the pool."""
+        reached or overweight_limit_max_rounds (default ow_max_rounds) is
+        exhausted. Events are never discarded for their weight: the large weights
+        stay in the pool. A topped-up channel keeps its first-pass cross-section
+        (ow_keep_first_pass): whether it gets top-up jobs depends on that
+        estimate, so pooling the estimates is biased.
+        With overweight_limit_max_rounds = 0 no top-up job is run: the budget is
+        met by raising the maximum weights only, which is unbiased for every
+        observable (the sample does not depend on its own outcome), at the price
+        of fewer events than requested in the channels whose maximum rose."""
 
         trunc = self.run_card['max_overweight_truncation']
         if trunc <= 0:
@@ -1610,6 +1624,8 @@ class gen_ximprove_v4(gen_ximprove):
         if not hasattr(self, 'ow_channels'):
             return # not an event generation (refine for a precision)
         mode = self.run_card['overweight_limit_mode']
+        max_rounds = max(0, int(self.run_card.get('overweight_limit_max_rounds',
+                                                  self.ow_max_rounds)))
         channels = list(self.ow_collect_channels().values())
         if not channels:
             return
@@ -1632,7 +1648,7 @@ class gen_ximprove_v4(gen_ximprove):
         start = time.time()
         nb_jobs = 0
         active = channels
-        for round in range(self.ow_max_rounds + 1):
+        for round in range(max_rounds + 1):
             # the channels' events (and those of their new jobs) under the budget;
             # in channel mode, only the channels with new jobs can change
             if mode == 'process':
@@ -1663,7 +1679,7 @@ class gen_ximprove_v4(gen_ximprove):
             # the others' unit, the event combination would raise the common maximum
             short = [e for e in channels if e['nunwgt'] <
                      (self.ow_short_margin if e['raised'] else 1.) * e['share']]
-            if not short or round == self.ow_max_rounds:
+            if not short or round == max_rounds:
                 break
             jobs = []
             for e in short:
@@ -1674,6 +1690,14 @@ class gen_ximprove_v4(gen_ximprove):
                         'running %i additional refine job(s) (round %i)', mode, len(short),
                         len(jobs), round + 1)
             self.run_ow_jobs(jobs)
+
+        # the cross-sections are the first-pass ones: the top-up jobs only add events
+        shift = sum(self.ow_keep_first_pass(e) for e in channels)
+        topped = [e for e in channels if e.get('topped_up')]
+        if topped:
+            logger.info('enforce_overweight_limit (%s): %i topped-up channel(s) keep their first-pass '
+                        'cross-section (pooling the top-up estimates would change the total by %.3g%%)',
+                        mode, len(topped), 100 * shift / axsec0 if axsec0 else 0)
 
         raised = [e for e in channels if e['raised']]
         still = [e for e in channels if e['nunwgt'] < e['share']]
@@ -1689,9 +1713,11 @@ class gen_ximprove_v4(gen_ximprove):
             shutil.rmtree(pjoin(e['gdir'], 'ow_grid'), ignore_errors=True)
         open(ow_marker_path(self.me_dir, getattr(self, 'readonly', False)), 'w').close()
         if still:
-            logger.warning('enforce_overweight_limit: %i channel(s) still below their share of '
-                           'events after %i rounds (%s): fewer events than requested may be '
-                           'generated', len(still), self.ow_max_rounds,
+            logger.warning('enforce_overweight_limit: %i channel(s) below their share of '
+                           'events %s (%s): fewer events than requested may be generated',
+                           len(still),
+                           'after %i rounds' % max_rounds if max_rounds else
+                           '(overweight_limit_max_rounds = 0: no top-up job)',
                            ', '.join('%s/%s %i/%i' % (e['P'], e['G'], e['nunwgt'], e['share'])
                                      for e in still[:5]))
 
@@ -1795,9 +1821,44 @@ class gen_ximprove_v4(gen_ximprove):
                                      sum((r.nevents * r.xerru)**2 for r in rs)) / p_tot
             result.nevents = p_tot
             result.timing += sum(r.timing for r in rs)
+        if 'first_pass' not in e:
+            # the channel's own estimate, before any top-up job (see ow_keep_first_pass)
+            e['first_pass'] = dict((key, getattr(result, key))
+                                   for key in ('axsec', 'xsec', 'xerrc', 'xerru'))
+        if new:
+            e['topped_up'] = True
         weights, min_wgt = combine_runs.pool_weights(sources)
         e.update(result=result, sources=sources, weights=weights, min_wgt=min_wgt,
                  njobs=e['njobs'] + len(new), sigma=sum(weights))
+
+    def ow_keep_first_pass(self, e):
+        """give a topped-up channel its first-pass cross-section and error back,
+        its events rescaled to sum to it.
+        A channel gets top-up jobs when a large weight raised its maximum, i.e.
+        when its first-pass estimate fluctuated up: pooling the estimates dilutes
+        the upward fluctuations and never the downward ones, which biases the
+        cross-section low (by 0.15% for pp > 4j at 1e5 events per run). The
+        first pass is unbiased; the top-up jobs only add events."""
+
+        if not e.get('topped_up'):
+            return 0.
+        result, first = e['result'], e['first_pass']
+        if result.axsec <= 0 or first['axsec'] <= 0:
+            return 0.
+        shift = result.axsec - first['axsec']
+        scale = first['axsec'] / result.axsec
+        if e['nunwgt']:
+            # max_wgt=0: every event kept, with its weight times scale
+            combine_runs.write_pool(e['gdir'], [(pjoin(e['gdir'], 'events.lhe'), scale)], 0.)
+        for key, value in first.items():
+            setattr(result, key, value)
+        result.maxwgt = e['m'] * scale
+        result.luminosity = result.nunwgt / result.axsec
+        sum_html.Combine_results.write_results_dat(result, pjoin(e['gdir'], 'results.dat'))
+        e['maxwgt'] = result.maxwgt
+        e['sigma'] *= scale
+        e['ow'] *= scale
+        return shift
 
     def ow_apply(self, e):
         """unweight the channel's pool at e['m']; update results.dat"""
@@ -2321,12 +2382,7 @@ class gen_ximprove_share(gen_ximprove, gensym):
             luminosity = nunwgt/cross
                       
         #format the results.dat
-        def fstr(nb):
-            data = '%E' % nb
-            nb, power = data.split('E')
-            nb = float(nb) /10
-            power = int(power) + 1
-            return '%.5fE%+03i' %(nb,power)
+        fstr = channel_result_formatter(Pdir, G)
         line = '%s %s %s %i %i %i %i %s %s %s 0.0 0.0 0\n' % \
             (fstr(cross), fstr(error*cross), fstr(error*cross), 
              nevents, nw, maxit,nunwgt,

@@ -249,6 +249,14 @@ C IF UNSTABLE IT GOES TO THE SAME PATTERN BUT STAB_INDEX IS THEN I+20.
       LOGICAL EVAL_DONE(MAXSTABILITYLENGTH)
 	  LOGICAL DOING_QP_EVALS
       INTEGER STAB_INDEX,BASIC_CT_MODE
+## if(UseDensity) {
+C Density mode: .TRUE. while a rotated copy of the PS point is
+C evaluated (stability test, NRotations_DP/QP > 0). Its helicity
+C amplitudes are in rotated helicity frames: not stored in JAMPL_ALL.
+C Shared with MP_COMPUTE_LOOP_COEFS (quadruple precision evaluations).
+      LOGICAL PS_ROTATED
+      COMMON/%(proc_prefix)sDENSITY_PS_ROTATED/PS_ROTATED
+## }
 
 ## if(LoopInduced){	  
 C This is used for loop-induced where the reference scale for comparisons is inferred from the first 100 points at most (notice that the weight of a  given kinematic configuration can appear more than once because of the stability tests).
@@ -1143,6 +1151,9 @@ ENDDO
 C Start by using the first available loop reduction library and qp library.
 I_LIB=1
 I_QP_LIB=1
+## if(UseDensity) {
+PS_ROTATED=.FALSE.
+## }
 
 goto 208
 C MadLoop jumps to this label during stability checks when it recomputes a rotated PS point
@@ -1433,7 +1444,8 @@ C The cumulative quantities must only be computed if that helicity contributes a
   CALL %(proc_prefix)sCOMPUTE_COLOR_FLOWS(HEL_MULT)
 
 ## if(UseDensity) {
-  IF ((HelicityFilterLevel.eq.0).OR.(HelicityFilterLevel.eq.1)) THEN
+C Only the unrotated PS point is stored (see PS_ROTATED)
+  IF (((HelicityFilterLevel.eq.0).OR.(HelicityFilterLevel.eq.1)).AND.(.NOT.PS_ROTATED)) THEN
     CALL %(proc_prefix)sFIND_H(NHEL, index_h)
     CALL %(proc_prefix)sSTORE_JAMP(H) !this functions fills COMMON JAMPL_ALL(3, NLOOPFLOWS,NLOOPAMPSO, NCOMB)
   ENDIF
@@ -1935,6 +1947,9 @@ C     If some TIR library would not support the loop direction test (they all do
 	EVAL_DONE(3)=.TRUE.
 	CALL %(proc_prefix)sROTATE_PS(PS,P,1)
 	IF (DOING_QP_EVALS) CALL %(proc_prefix)sMP_ROTATE_PS(MP_PS,MP_P,1)
+## if(UseDensity) {
+	PS_ROTATED=.TRUE.
+## }
 	goto 200
   ENDIF
 
@@ -1942,11 +1957,17 @@ C     If some TIR library would not support the loop direction test (they all do
 	EVAL_DONE(4)=.TRUE.
 	CALL %(proc_prefix)sROTATE_PS(PS,P,2)
 	IF (DOING_QP_EVALS) CALL %(proc_prefix)sMP_ROTATE_PS(MP_PS,MP_P,2)
+## if(UseDensity) {
+	PS_ROTATED=.TRUE.
+## }
 	goto 200
   ENDIF
 
   CALL %(proc_prefix)sROTATE_PS(PS,P,0)
   IF (DOING_QP_EVALS) CALL %(proc_prefix)sMP_ROTATE_PS(MP_PS,MP_P,0)
+## if(UseDensity) {
+  PS_ROTATED=.FALSE.
+## }
 
 C END OF THE DEFINITIONS OF THE DIFFERENT EVALUATION METHODS
 
@@ -2057,6 +2078,11 @@ C         One explicit compensated DP retry with the same stability checks.
                 STAB_INDEX=0
                 CTMODE=1
                 DP_RES=0D0
+## if(collier_available){
+C               The retry repeats the COLLIER calls of
+C               loops NinjaRS cannot reduce: cache off.
+                CALL %(proc_prefix)sSET_COLLIER_GLOBAL_CACHE(.FALSE.)
+## }
                 IF(NROTATIONS_DP.GE.1) THEN
                   GOTO 200
                 ELSE
@@ -2072,6 +2098,12 @@ C           Mode is off before advancing a backend or entering genuine QP.
 	IF(MAXVAL(ACC).GE.MLSTABTHRES) THEN
 ## }
 	  I_LIB=I_LIB+1
+## if(collier_available){
+C   A new library redoes this PS point: it sends other
+C   loops to COLLIER than its global cache recorded, and
+C   COLLIER reads out of bounds past them. Cache off.
+	  CALL %(proc_prefix)sSET_COLLIER_GLOBAL_CACHE(.FALSE.)
+## }
 	  IF((I_LIB.GT.NLOOPLIB.OR.MLReductionLib(I_LIB).EQ.0).AND.QP_TOOLS_AVAILABLE)THEN
 	        I_LIB=INDEX_QP_TOOLS(1)
 C       A new reduction tool will be used. Reinitialize the FPE flags.

@@ -12,15 +12,15 @@ import math
 import os
 import re
 import time
-import zipfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
+from decimal import Decimal
 from functools import cache
 from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, Literal, cast
 
-from pyamplicol.api.errors import CompatibilityError
+from pyamplicol.api.errors import CompatibilityError, ProcessIdCollisionError
 from pyamplicol.api.requests import ModelSource
 from pyamplicol.artifacts import (
     ArtifactBuilder,
@@ -44,6 +44,7 @@ from pyamplicol.config import (
     config_to_dict,
 )
 
+from .._internal.qed_order_weights import is_qed_order_weighted
 from .._internal.versions import (
     COMPILED_COLOR_CONTRACTION_WALSH_C2K_CAPABILITY,
     COMPILED_COLOR_CONTRACTION_WALSH_CAPABILITY,
@@ -54,11 +55,13 @@ from .._internal.versions import (
     COMPILED_PLANE_ARENA_RUNTIME_CAPABILITY,
     COMPILED_PLANE_DIRECT_APPLICATION_ABI,
     COMPILED_RUNTIME_SELECTORS_CAPABILITY,
+    COMPILED_ZERO_COLOR_FLOWS_CAPABILITY,
     EAGER_DIRECT_ARENA_RUNTIME_CAPABILITY,
     EAGER_DIRECT_TABLE_BINDING_ABI,
     EAGER_DIRECT_TABLE_DESCRIPTOR_ABI,
     EVALUATOR_RUNTIME_CAPABILITIES,
     LEGACY_LOOP_ARTIFACT_REMOVED,
+    LINE_TRACE_SECTORS_CAPABILITY,
     LOOP_V2_RUNTIME_CAPABILITIES,
     NATIVE_COMPILED_DIRECT_APPLICATION_ABI,
     ON_THE_FLY_CONTRACTED_COLOR_RUNTIME_CAPABILITY,
@@ -66,6 +69,7 @@ from .._internal.versions import (
     ON_THE_FLY_RUNTIME_CAPABILITY,
     PROCESS_ARTIFACT_SCHEMA_VERSION,
     PYTHON_API_VERSION,
+    QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY,
     RECURRENCE_BUILDER_INPUT_ABI,
     RECURRENCE_COLOR_RUNTIME_CAPABILITY,
     RECURRENCE_CONTRACTED_COLOR_RUNTIME_CAPABILITY,
@@ -97,6 +101,14 @@ from ..models.prepared import (
     PREPARED_KERNEL_PACK_IDENTITY_ABI,
     prepared_kernel_pack_manifest_identity_sha256,
 )
+from ..models.specialization_guards import (
+    GUARD_FILE_PATH,
+    GUARD_PAYLOAD_ROLE,
+    SpecializationGuard,
+    guard_file_payload,
+    guards_from_file_payload,
+)
+from .born_orders import COMPILED_AMPLITUDE_ORDERS_EXTENSION_KEY
 from .contracts import RuntimeExpressionSchema
 from .eager_columnar import EAGER_LOWERING_INPUT_ABI
 from .eager_lowering import EAGER_RUNTIME_KIND
@@ -114,7 +126,12 @@ from .loop_artifact import (
     LoopV2ProcessArtifact,
     loop_process_payloads,
 )
-from .process_grouping import PROCESS_GROUPS_PATH, PROCESS_GROUPS_ROLE, ProcessGroupMap
+from .process_grouping import (
+    PROCESS_GROUPS_PATH,
+    PROCESS_GROUPS_ROLE,
+    GroupMember,
+    ProcessGroupMap,
+)
 from .recurrence_schedule_sharing import (
     RECURRENCE_PROCESS_BINDING_ABI,
     RECURRENCE_SCHEDULE_INDEX_PATH,
@@ -269,6 +286,21 @@ class CompiledProcessArtifact:
     umami_physics: Mapping[str, object] | None = None
     umami_color_sectors: tuple[Mapping[str, object], ...] = ()
     umami_structural_keys: Mapping[str, str] | None = None
+    # LC flows the process evaluates as exact zeros (stage_planning
+    # ``lc_zero_color_sector_ids``); nonzero requires
+    # ``rusticol.compiled.zero-color-flows.v1``.
+    zero_color_flow_count: int = 0
+    #: LC flows that name closed gluon traces (``lines-and-traces`` sectors);
+    #: true requires ``rusticol.color.line-trace-sectors.v1``.
+    line_trace_flows: bool = False
+    #: Guards a generation-time producer recorded for this process
+    #: (``models.specialization_guards``); the model's own are added to every
+    #: process by the writer.
+    specialization_guards: tuple[SpecializationGuard, ...] = ()
+    #: The amplitude coupling order of every amplitude root of the primary
+    #: and helicity-sum executions (``born_orders.
+    #: compiled_amplitude_orders_extension``), a ``physics.json`` extension.
+    amplitude_orders: Mapping[str, object] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -298,6 +330,13 @@ class EagerPlanV3ProcessArtifact:
     umami_physics: Mapping[str, object] | None = None
     umami_color_sectors: tuple[Mapping[str, object], ...] = ()
     umami_structural_keys: Mapping[str, str] | None = None
+    #: Guards a generation-time producer recorded for this process
+    #: (``models.specialization_guards``); the model's own are added to every
+    #: process by the writer.
+    specialization_guards: tuple[SpecializationGuard, ...] = ()
+    #: LC flows that name closed gluon traces; requires
+    #: ``rusticol.color.line-trace-sectors.v1``.
+    line_trace_flows: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -340,6 +379,13 @@ class RecurrenceProcessArtifact:
     umami_physics: Mapping[str, object] | None = None
     umami_color_sectors: tuple[Mapping[str, object], ...] = ()
     umami_structural_keys: Mapping[str, str] | None = None
+    #: Guards a generation-time producer recorded for this process
+    #: (``models.specialization_guards``); the model's own are added to every
+    #: process by the writer.
+    specialization_guards: tuple[SpecializationGuard, ...] = ()
+    #: The plan carries "lines-and-traces" sectors; requires
+    #: ``rusticol.color.line-trace-sectors.v1``.
+    line_trace_sectors: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -402,6 +448,10 @@ class OnTheFlyProcessArtifact:
     umami_physics: Mapping[str, object] | None = None
     umami_color_sectors: tuple[Mapping[str, object], ...] = ()
     umami_structural_keys: Mapping[str, str] | None = None
+    #: Guards a generation-time producer recorded for this process
+    #: (``models.specialization_guards``); the model's own are added to every
+    #: process by the writer.
+    specialization_guards: tuple[SpecializationGuard, ...] = ()
 
 
 ProcessArtifact = (
@@ -962,6 +1012,10 @@ def _write_umami_bundle(
         )
 
 
+# The adjustment of ``generation.emit_api_bundle`` in a v2 one-loop artifact.
+_V2_NO_BUNDLE_REASON = "the standalone SDK does not evaluate v2 virtuals yet"
+
+
 def write_schema_v3_artifact(
     destination: str | Path,
     *,
@@ -1042,7 +1096,7 @@ def write_schema_v3_artifact(
         adjustments.append(
             {
                 "path": "generation.emit_api_bundle",
-                "reason": "the standalone SDK does not evaluate v2 virtuals yet"
+                "reason": _V2_NO_BUNDLE_REASON
                 if v2_loop
                 else "no root API-bundle emitter is installed",
             }
@@ -1100,6 +1154,15 @@ def write_schema_v3_artifact(
         adjustments=adjustments,
         processes=processes,
     )
+    # One owner per public ID (for an append, part (i) of its invariant).
+    _validate_public_process_ids(existing, processes, process_groups)
+    _validate_alias_spellings(existing, processes)
+    if existing is not None:
+        _validate_append_invariant(existing, processes, process_groups)
+    if existing is not None:
+        _require_stored_parameter_values(
+            output, compiled_model, _bound_parameters(loop_processes)
+        )
     if existing is not None:
         producer = _plain_mapping(existing.producer)
         model = _plain_mapping(existing.model)
@@ -1154,7 +1217,14 @@ def write_schema_v3_artifact(
                 compiled_model=compiled_model,
                 requested_bytes=requested_bytes,
                 effective_bytes=effective_bytes,
+                bound_parameters=_bound_parameters(loop_processes),
             )
+        _write_specialization_guards(
+            builder,
+            compiled_model=compiled_model,
+            processes=processes,
+            appending=existing is not None,
+        )
         retain_recurrence_templates = (
             RECURRENCE_DIRECT_ARENA_RUNTIME_CAPABILITY in required_runtime_capabilities
             or ON_THE_FLY_RUNTIME_CAPABILITY in required_runtime_capabilities
@@ -1391,8 +1461,9 @@ def _write_process_groups(
 ) -> ProcessGroupMap:
     """Stage ``process-groups.json`` covering every process of the artifact.
 
-    An append keeps the stored groups, and a newly generated process leaves a
-    group in which it was only an assumed member. Processes without a recorded
+    An append keeps the stored groups (the public-ID check refuses an
+    appended process that would take a served member's ID, so no group loses
+    a member here). Processes without a recorded
     group map to themselves.
     """
 
@@ -1444,13 +1515,96 @@ def _write_process_groups(
     return group_map
 
 
+def _bound_parameters(
+    processes: Sequence[LoopV2ProcessArtifact],
+) -> dict[str, str]:
+    """The external parameters the loop processes' amplitudes bind at fixed
+    values (``LoopV2ProcessArtifact.fixed_parameters``, exact decimal texts),
+    which every process of one artifact shares (one model, one preparation);
+    a parameter fixed to two values is refused."""
+
+    bound: dict[str, str] = {}
+    for process in processes:
+        for name, value in process.fixed_parameters.items():
+            found = bound.setdefault(name, value)
+            if Decimal(found) != Decimal(value):
+                raise ValueError(
+                    f"the loop processes of one artifact fix {name!r} to "
+                    f"{found} and {value}"
+                )
+    return bound
+
+
+def _parameter_record(
+    compiled_model: CompiledModel, bound: Mapping[str, str]
+) -> dict[str, list[float]]:
+    """The model parameter record (``model/parameters.json``) of processes
+    that bind ``bound``: every external parameter at the value they evaluate
+    it with, the model's own (its restriction applied) unless bound."""
+
+    return {
+        name: (
+            [float(bound[name]), 0.0]
+            if name in bound
+            else [float(value[0]), float(value[1])]
+        )
+        for name, value in sorted(compiled_model.parameter_defaults.items())
+    }
+
+
+def _require_stored_parameter_values(
+    output: Path, compiled_model: CompiledModel, bound: Mapping[str, str]
+) -> None:
+    """An appended process evaluates every model parameter at the value the
+    artifact's parameter record states (``model/parameters.json``, the one
+    parameter point of the artifact): the value it binds (``bound``) or, for
+    a parameter it does not bind, the model's own. Compared in both
+    directions; a difference is refused, naming the parameter and both
+    values."""
+
+    path = output / _MODEL_PARAMETERS_PATH
+    if not path.is_file():
+        # An artifact written before the record existed states no point.
+        return
+    stored = json.loads(path.read_text(encoding="utf-8")).get("parameters", {})
+    incoming = _parameter_record(compiled_model, bound)
+    for name in sorted(set(stored) | set(incoming)):
+        old, new = stored.get(name), incoming.get(name)
+        if old is not None and new is not None and [float(x) for x in old] == new:
+            continue
+        how = "binds" if name in bound else "takes the model's value"
+
+        def text(value: Sequence[float] | None) -> str:
+            if value is None:
+                return "no value"
+            real, imaginary = (float(item) for item in value)
+            return f"{real!r}" if imaginary == 0 else f"{real!r} + {imaginary!r}i"
+
+        raise ValueError(
+            f"cannot append: the appended processes evaluate {name} = "
+            f"{text(new)} (it {how}), but the artifact's processes evaluate it at "
+            f"{text(old)} (model/parameters.json); one artifact holds one "
+            f"parameter point: fix {name} to one value for both requests "
+            "([loop.preparation] fixed_parameters), or write a separate artifact"
+        )
+
+
 def _write_global_payloads(
     builder: ArtifactBuilder,
     *,
     compiled_model: CompiledModel,
     requested_bytes: bytes,
     effective_bytes: bytes,
+    bound_parameters: Mapping[str, str] | None = None,
 ) -> None:
+    """The artifact's global payloads: the configurations, the compiled
+    model and the model parameter record (``model/parameters.json``): every
+    external parameter's value, the model's own (its restriction applied)
+    except where the amplitudes bind a fixed value (``bound_parameters``:
+    a loop artifact's ``[loop.preparation] fixed_parameters``, stable
+    external widths and the model preparation's constants), which it states
+    instead."""
+
     builder.add_bytes(
         _CONFIG_REQUESTED_PATH,
         requested_bytes,
@@ -1468,17 +1622,56 @@ def _write_global_payloads(
         compiled_model.to_dict(),
         role="compiled-model",
     )
+    bound = dict(bound_parameters or {})
     builder.add_json(
         _MODEL_PARAMETERS_PATH,
         {
             "schema_version": 1,
             "kind": "pyamplicol-model-parameter-defaults",
-            "parameters": {
-                name: [float(value[0]), float(value[1])]
-                for name, value in sorted(compiled_model.parameter_defaults.items())
-            },
+            "parameters": _parameter_record(compiled_model, bound),
         },
         role="model-parameters",
+    )
+
+
+def _write_specialization_guards(
+    builder: ArtifactBuilder,
+    *,
+    compiled_model: CompiledModel,
+    processes: Sequence[ProcessArtifact],
+    appending: bool,
+) -> None:
+    """The artifact's specialisation guards (``GUARD_FILE_PATH``): the
+    model's (for every process) and each process's own, with those an
+    appended-to artifact already records. Written only when there is one, so
+    every other artifact is unchanged; its payload role is the gate that makes
+    a reader without guard evaluation refuse the artifact."""
+
+    guards: list[SpecializationGuard] = []
+    if appending:
+        staged = builder.staged_path(GUARD_FILE_PATH)
+        if staged.is_file():
+            guards.extend(
+                guards_from_file_payload(json.loads(staged.read_text(encoding="utf-8")))
+            )
+            builder.discard_payloads(GUARD_FILE_PATH)
+    guards.extend(compiled_model.specialization_guards)
+    for process in processes:
+        guards.extend(
+            guard.for_processes((process.process_id,))
+            for guard in getattr(process, "specialization_guards", ())
+        )
+    unique: dict[str, SpecializationGuard] = {}
+    for guard in guards:
+        unique.setdefault(
+            json.dumps(guard.to_dict(), sort_keys=True, allow_nan=False), guard
+        )
+    if not unique:
+        return
+    builder.add_json(
+        GUARD_FILE_PATH,
+        guard_file_payload([unique[key] for key in sorted(unique)]),
+        role=GUARD_PAYLOAD_ROLE,
     )
 
 
@@ -1582,12 +1775,15 @@ def _write_eager_kernel_pack(
         for record in (*selected, *selected_variants)
         for path in record.referenced_payload_paths
     }
-    with zipfile.ZipFile(bundle.path, "r") as archive:
+    # The payloads of the archive actually opened, verified against what the
+    # bundle recorded when it was loaded (``verified_payload_streams``): a
+    # pack replaced at its path since is refused before a byte is copied.
+    with bundle.verified_payload_streams() as payload_stream:
         for member_path in sorted(referenced_payloads):
-            with archive.open(member_path, "r") as stream:
+            with payload_stream(member_path) as stream:
                 evaluator_payloads.add_stream(
                     f"{_EAGER_KERNEL_PAYLOAD_ROOT}/{member_path}",
-                    cast("BinaryIO", stream),
+                    stream,
                     process_id=None,
                     media_type=_media_type(Path(member_path)),
                 )
@@ -1950,6 +2146,19 @@ def _write_process_payloads(
     else:
         schema = _runtime_schema_mapping(process.runtime_schema)
         physics = _mapping(schema.get("physics"))
+        if (
+            isinstance(process, CompiledProcessArtifact)
+            and process.amplitude_orders is not None
+        ):
+            physics = {
+                **physics,
+                "extensions": {
+                    **_mapping(physics.get("extensions", {})),
+                    COMPILED_AMPLITUDE_ORDERS_EXTENSION_KEY: _plain_mapping(
+                        process.amplitude_orders
+                    ),
+                },
+            }
     if physics.get("process_id") != process.process_id:
         raise ValueError(
             f"runtime physics process ID does not match {process.process_id!r}"
@@ -2375,7 +2584,25 @@ def _on_the_fly_execution_summary(
 ) -> bytes:
     capabilities = list(_on_the_fly_process_runtime_capabilities(process))
     selector_policy = _mapping(process.selector_policy)
-    if set(selector_policy) - {"color_basis"} != {
+    partitions = selector_policy.get("line_trace_partitions")
+    if partitions is not None and (
+        not isinstance(partitions, list)
+        or not partitions
+        or any(
+            not isinstance(grouping, list)
+            or not grouping
+            or any(
+                not isinstance(trace, list)
+                or len(trace) < 2
+                or trace != sorted(trace)
+                or not all(type(label) is int and label > 0 for label in trace)
+                for trace in grouping
+            )
+            for grouping in partitions
+        )
+    ):
+        raise ValueError("on-the-fly line-trace partitions are invalid")
+    if set(selector_policy) - {"color_basis", "line_trace_partitions"} != {
         "color_coverage",
         "reference_color_word",
         "trace_reflections_folded",
@@ -2550,6 +2777,11 @@ def _on_the_fly_execution_summary(
         ) from exc
 
 
+# The helicity-selector companion's view of a primary colour reducer whose
+# per-sector helicity blocks are incomplete; released readers refuse it.
+_RECURRENCE_PRIMARY_SPARSE_LOCAL_COLOR_VIEW = "primary-sparse-local-color-view-v1"
+
+
 def _recurrence_helicity_selector_companion_v2_manifest(
     process: RecurrenceProcessArtifact,
     companion: RecurrenceHelicitySelectorPlanArtifact,
@@ -2636,8 +2868,19 @@ def _recurrence_helicity_selector_companion_v2_manifest(
         "recurrence primary color-contraction component count",
         minimum=1,
     )
+    # A primary that keeps only the (sector, helicity) groups with diagrams (a
+    # colour flow that vanishes for some helicities) is stored expanded with
+    # several helicity components; its local colour view is sparse: one local
+    # group per active owner sector, the colour matrix the union of the
+    # per-component entries (the runtime checks that they agree).
+    sparse_primary_view = (
+        storage == "expanded" and factorization_raw is None and component_count > 1
+    )
     supported_primary_view = (
-        (storage == "expanded" and factorization_raw is None and component_count == 1)
+        sparse_primary_view
+        or (
+            storage == "expanded" and factorization_raw is None and component_count == 1
+        )
         or (
             storage == "repeated"
             and factorization_kind
@@ -2651,19 +2894,33 @@ def _recurrence_helicity_selector_companion_v2_manifest(
     if not supported_primary_view:
         raise ValueError(
             "recurrence helicity-selector primary local-color view requires a "
-            "direct, Walsh, or symmetric-group Fourier reducer"
+            "direct, sparse, Walsh, or symmetric-group Fourier reducer; the "
+            f"primary reducer is stored {storage!r} with {component_count} "
+            f"components and {primary_color.get('group_count')!r} groups"
         )
     group_count = _nonnegative_integer(
         primary_color.get("group_count"),
         "recurrence primary color-contraction group count",
         minimum=1,
     )
-    if group_count % component_count:
-        raise ValueError(
-            "recurrence primary color-contraction groups do not form complete "
-            "local component blocks"
+    if sparse_primary_view:
+        local_group_count = _nonnegative_integer(
+            primary_color.get("active_sector_count"),
+            "recurrence primary color-contraction active sector count",
+            minimum=1,
         )
-    local_group_count = group_count // component_count
+        if group_count < local_group_count:
+            raise ValueError(
+                "recurrence primary color-contraction has fewer groups than "
+                "active sectors"
+            )
+    else:
+        if group_count % component_count:
+            raise ValueError(
+                "recurrence primary color-contraction groups do not form complete "
+                "local component blocks"
+            )
+        local_group_count = group_count // component_count
     physical_destination_count = _nonnegative_integer(
         companion.physical_destination_count,
         "recurrence helicity-selector physical destination count",
@@ -2777,7 +3034,11 @@ def _recurrence_helicity_selector_companion_v2_manifest(
         "plan": plan,
         "color_contraction": {
             "source": "primary",
-            "view": "primary-local-color-view-v1",
+            "view": (
+                _RECURRENCE_PRIMARY_SPARSE_LOCAL_COLOR_VIEW
+                if sparse_primary_view
+                else "primary-local-color-view-v1"
+            ),
         },
     }
 
@@ -2785,10 +3046,11 @@ def _recurrence_helicity_selector_companion_v2_manifest(
 def _eager_execution_summary(
     process: EagerPlanV3ProcessArtifact,
 ) -> bytes:
+    manifest = _eager_plan_v3_execution_manifest(process)
     try:
         content = (
             json.dumps(
-                _eager_plan_v3_execution_manifest(process),
+                manifest,
                 ensure_ascii=True,
                 allow_nan=False,
                 separators=(",", ":"),
@@ -2832,7 +3094,7 @@ def _eager_plan_v3_execution_manifest(
         "Rust eager runtime payload size",
         minimum=1,
     )
-    capabilities = list(_EAGER_PLAN_V3_RUNTIME_CAPABILITIES)
+    capabilities = list(_eager_plan_v3_process_runtime_capabilities(process))
     plan = {
         "kind": EAGER_RUNTIME_KIND,
         "eager_plan_abi": EAGER_PLAN_V3_ABI,
@@ -2884,16 +3146,19 @@ def _bounded_recurrence_execution_summary(
     color_contraction_record: PayloadRecord | None,
     companion_binding: Mapping[str, object] | None = None,
 ) -> bytes:
+    # A refusal of the manifest itself surfaces with its own message; only the
+    # JSON encoding is reported as such.
+    manifest = _recurrence_execution_manifest(
+        process,
+        schedule_path=schedule_path,
+        binding=binding,
+        color_contraction_record=color_contraction_record,
+        companion_binding=companion_binding,
+    )
     try:
         content = (
             json.dumps(
-                _recurrence_execution_manifest(
-                    process,
-                    schedule_path=schedule_path,
-                    binding=binding,
-                    color_contraction_record=color_contraction_record,
-                    companion_binding=companion_binding,
-                ),
+                manifest,
                 ensure_ascii=True,
                 allow_nan=False,
                 separators=(",", ":"),
@@ -3147,6 +3412,12 @@ def _execution_manifest(
         required_runtime_capabilities.add(
             COMPILED_HELICITY_PRIMARY_RECURRENCE_CAPABILITY
         )
+    if process.zero_color_flow_count:
+        required_runtime_capabilities.add(COMPILED_ZERO_COLOR_FLOWS_CAPABILITY)
+    if _process_is_qed_order_weighted(process):
+        required_runtime_capabilities.add(QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY)
+    if process.line_trace_flows:
+        required_runtime_capabilities.add(LINE_TRACE_SECTORS_CAPABILITY)
     return {
         "schema_version": PROCESS_ARTIFACT_SCHEMA_VERSION,
         "kind": "pyamplicol-runtime-execution",
@@ -3544,6 +3815,13 @@ def _execution_plan(schema: Mapping[str, object]) -> dict[str, object]:
             "qcd_coupling_power": int(normalization.get("qcd_coupling_power", 0)),
             "electroweak_coupling_power": int(
                 normalization.get("electroweak_coupling_power", 0)
+            ),
+            # Only a QED-order-weighted normalization names its policy, so
+            # every other execution plan keeps its bytes.
+            **(
+                {"coupling_policy": str(normalization["coupling_policy"])}
+                if is_qed_order_weighted(normalization)
+                else {}
             ),
         },
         "parameter_layout": {
@@ -5013,12 +5291,56 @@ def _validate_append_compatibility(
         raise ValueError("append model provenance differs from the existing artifact")
     if existing_producer.get("target") != producer.get("target"):
         raise ValueError("append target differs from the existing artifact")
+    _validate_append_settings(
+        existing,
+        requested_bytes=requested_bytes,
+        effective_bytes=effective_bytes,
+        adjustments=adjustments,
+    )
+    existing_ids = {str(record["id"]) for record in existing.processes}
+    duplicates = existing_ids.intersection(process.process_id for process in processes)
+    if duplicates:
+        raise ValueError(
+            "append process IDs already exist: " + ", ".join(sorted(duplicates))
+        )
+
+
+def _validate_append_settings(
+    existing: ArtifactManifest,
+    *,
+    requested_bytes: bytes,
+    effective_bytes: bytes,
+    adjustments: Sequence[Mapping[str, str]],
+) -> None:
+    """An append generates with the settings ``existing`` records: its
+    requested and effective configurations and their adjustments, but for
+    ``_APPEND_INDEPENDENT_SETTINGS``; else a ``ValueError`` naming the first
+    setting that differs."""
+
     requested_path = existing.root / str(existing.configuration["requested_path"])
     effective_path = existing.root / str(existing.configuration["effective_path"])
-    if requested_path.read_bytes() != requested_bytes:
-        raise ValueError("append requested configuration differs from the artifact")
-    if effective_path.read_bytes() != effective_bytes:
-        raise ValueError("append effective configuration differs from the artifact")
+    for kind, stored, incoming in (
+        ("requested", requested_path.read_bytes(), requested_bytes),
+        ("effective", effective_path.read_bytes(), effective_bytes),
+    ):
+        differences = _append_setting_differences(stored, incoming)
+        if differences:
+            path, old, new = differences[0]
+            verb = "is" if kind == "requested" else "resolves to"
+            others = (
+                f" (and {len(differences) - 1} more: "
+                + ", ".join(item[0] for item in differences[1:4])
+                + (", ..." if len(differences) > 4 else "")
+                + ")"
+                if len(differences) > 1
+                else ""
+            )
+            raise ValueError(
+                f"append: setting {path} {verb} {_setting_text(new)} in this "
+                f"request but {_setting_text(old)} in the artifact{others}; an "
+                "append generates with the settings the artifact was generated "
+                "with: use them, or write a separate artifact"
+            )
     existing_adjustments: list[dict[str, str]] = []
     for item in _sequence(existing.configuration["adjustments"]):
         adjustment = _mapping(item)
@@ -5028,14 +5350,357 @@ def _validate_append_compatibility(
                 "reason": str(adjustment["reason"]),
             }
         )
-    if existing_adjustments != list(adjustments):
-        raise ValueError("append configuration adjustments differ from the artifact")
-    existing_ids = {str(record["id"]) for record in existing.processes}
-    duplicates = existing_ids.intersection(process.process_id for process in processes)
-    if duplicates:
-        raise ValueError(
-            "append process IDs already exist: " + ", ".join(sorted(duplicates))
+    stored_adjustments = [
+        item for item in existing_adjustments if not _append_independent(item["path"])
+    ]
+    incoming_adjustments = [
+        dict(item) for item in adjustments if not _append_independent(item["path"])
+    ]
+    if stored_adjustments != incoming_adjustments:
+        stored_paths = {item["path"] for item in stored_adjustments}
+        incoming_paths = {item["path"] for item in incoming_adjustments}
+        changed = sorted(stored_paths ^ incoming_paths) or sorted(
+            item["path"]
+            for item in incoming_adjustments
+            if item not in stored_adjustments
         )
+        raise ValueError(
+            "append: the configuration adjustments differ from the artifact's "
+            f"({', '.join(changed)}); an append generates with the settings the "
+            "artifact was generated with"
+        )
+
+
+# Settings of a generation that do not shape the processes it stores (how
+# and where the call runs, which processes it asks for, how the CLI reports),
+# so an append to an artifact may differ in them: the run mode itself, the
+# output, the requested entries, the resolved worker and evaluator-core
+# counts (resolved from the call's process count), and the reporting.
+_APPEND_INDEPENDENT_SETTINGS = (
+    ("action",),
+    ("process", "entries"),
+    ("generation", "mode"),
+    ("generation", "output"),
+    ("generation", "workers"),
+    ("evaluator", "optimization", "cores"),
+    ("output",),
+    ("symbolica",),
+)
+
+
+def _append_independent(path: str) -> bool:
+    parts = tuple(path.split("."))
+    return any(
+        parts[: len(setting)] == setting for setting in _APPEND_INDEPENDENT_SETTINGS
+    )
+
+
+def _append_settings(payload: bytes) -> dict[str, object]:
+    """A recorded configuration without ``_APPEND_INDEPENDENT_SETTINGS``."""
+
+    import tomllib
+
+    settings = tomllib.loads(payload.decode("utf-8"))
+    for path in _APPEND_INDEPENDENT_SETTINGS:
+        node: object = settings
+        for key in path[:-1]:
+            node = node.get(key) if isinstance(node, dict) else None
+        if isinstance(node, dict):
+            node.pop(path[-1], None)
+    return settings
+
+
+def _append_setting_differences(
+    stored: bytes, incoming: bytes
+) -> list[tuple[str, object, object]]:
+    """The settings (dotted path, the artifact's value, the request's) in
+    which a recorded configuration ``incoming`` differs from ``stored``,
+    in the order the configuration lists them; none for an append."""
+
+    if stored == incoming:
+        return []
+    missing = object()
+    differences: list[tuple[str, object, object]] = []
+
+    def walk(path: tuple[str, ...], old: object, new: object) -> None:
+        if isinstance(old, dict) and isinstance(new, dict):
+            for key in [*old, *(key for key in new if key not in old)]:
+                walk((*path, key), old.get(key, missing), new.get(key, missing))
+        elif old != new:
+            differences.append((".".join(path), old, new))
+
+    walk((), _append_settings(stored), _append_settings(incoming))
+    return [
+        (
+            path,
+            "unset" if old is missing else old,
+            "unset" if new is missing else new,
+        )
+        for path, old, new in differences
+    ]
+
+
+def _setting_text(value: object) -> str:
+    return "unset" if value == "unset" else json.dumps(value, default=str)
+
+
+def check_append_settings(
+    destination: str | Path,
+    configuration: _GenerationConfigProvenance,
+    *,
+    api_bundle: bool,
+) -> None:
+    """Before an append generates anything: the settings check the writer
+    makes (``_validate_append_settings``) of ``configuration`` against the
+    artifact at ``destination`` (none there: nothing to check, the writer
+    decides). ``api_bundle`` is whether the appended processes can carry
+    an API bundle (a one-loop v2 artifact carries none)."""
+
+    output = Path(destination).expanduser().resolve(strict=False)
+    if not (output / "artifact.json").is_file():
+        return
+    existing = load_manifest(output)
+    _reject_legacy_eager_append(existing)
+    bundle_requested = _bundle_requested(configuration.effective)
+    requested_config = _config_payload(configuration.requested)
+    effective_config = _effective_config_payload(
+        _config_payload(configuration.effective),
+        disable_api_bundle=bundle_requested and not api_bundle,
+    )
+    adjustments = [
+        {"path": adjustment.path, "reason": adjustment.reason}
+        for adjustment in configuration.adjustments
+    ]
+    if bundle_requested and not api_bundle:
+        adjustments.append(
+            {"path": "generation.emit_api_bundle", "reason": _V2_NO_BUNDLE_REASON}
+        )
+    _validate_append_settings(
+        existing,
+        requested_bytes=_toml_bytes(
+            cast(dict[str, object], _portable_paths(requested_config))
+        ),
+        effective_bytes=_toml_bytes(
+            cast(dict[str, object], _portable_paths(effective_config))
+        ),
+        adjustments=adjustments,
+    )
+
+
+def _validate_public_process_ids(
+    existing: ArtifactManifest | None,
+    processes: Sequence[ProcessArtifact],
+    process_groups: ProcessGroupMap | None = None,
+) -> None:
+    """Before anything is written: the public IDs of the artifact as it will
+    be are unique, as its loaders require; else a ``ProcessIdCollisionError``
+    naming both owners.
+
+    The public IDs are every ID the selectors resolve (the Python runtime's
+    and the native one's alike): process IDs, process alias IDs and the IDs
+    of the process-group members that are served through a representative
+    (not generated), of ``existing`` and of the call (``processes``,
+    ``process_groups``). An ID keeps what it serves: an append never reuses
+    one, not even for the same process (a stored ID serves the observables,
+    such as declared colour and spin correlations, and the values it was
+    generated with, which another generation need not reproduce)."""
+
+    owners: dict[str, str] = {}
+
+    def claim(public_id: str, owner: str) -> None:
+        previous = owners.get(public_id)
+        if previous is not None:
+            raise ProcessIdCollisionError(
+                f"public process ID {public_id!r} would name both {previous} "
+                f"and {owner}; nothing was written. An ID keeps what it "
+                "serves (an append never reuses one, not even for the same "
+                "process): name the process or alias differently (an unnamed "
+                "request takes a digest-suffixed name)",
+                process_ids=(public_id,),
+            )
+        owners[public_id] = owner
+
+    def served_members(
+        group_map: ProcessGroupMap | None,
+    ) -> Iterator[tuple[str, GroupMember]]:
+        if group_map is None:
+            return
+        for representative, group in group_map.groups.items():
+            for item in group.members:
+                if not item.generated and item.process_id != representative:
+                    yield representative, item
+
+    if existing is not None:
+        for record in existing.processes:
+            process_id = str(record["id"])
+            claim(process_id, f"the artifact's process {process_id!r}")
+            for alias in _sequence(record.get("aliases", ())):
+                claim(
+                    str(_mapping(alias)["id"]),
+                    f"an alias of the artifact's process {process_id!r}",
+                )
+        stored_groups = existing.root / PROCESS_GROUPS_PATH
+        if stored_groups.is_file():
+            for representative, item in served_members(
+                ProcessGroupMap.from_json(stored_groups.read_text(encoding="utf-8"))
+            ):
+                claim(
+                    item.process_id,
+                    f"the artifact's process {item.expression!r} (served "
+                    f"through {representative!r})",
+                )
+    incoming = "appended" if existing is not None else "generated"
+    for process in processes:
+        claim(
+            process.process_id,
+            f"the {incoming} process {process.process_id!r}",
+        )
+        for alias in process.aliases:
+            claim(
+                str(alias["id"]),
+                f"an alias of the {incoming} process {process.process_id!r}",
+            )
+    for representative, item in served_members(process_groups):
+        claim(
+            item.process_id,
+            f"the {incoming} process {item.expression!r} (served through "
+            f"{representative!r})",
+        )
+
+
+def _validate_alias_spellings(
+    existing: ArtifactManifest | None,
+    processes: Sequence[ProcessArtifact],
+) -> None:
+    """Before anything is written: no two alias records serve one spelling
+    that no stored process has. The selectors try stored expressions first,
+    then alias expressions, and count the matching alias records: two
+    aliases of one spelling (two maps of one target onto the same order, or
+    maps that differ only on identical particles) leave it ambiguous though
+    they serve one process. Such a second alias is refused
+    (``ProcessIdCollisionError`` naming both aliases and the spelling), in a
+    fresh generation and an append alike; an alias spelling the expression
+    of a stored process (a nickname of its target) is served by that
+    process and stays. Spellings compare as the selectors compare them
+    (whitespace-normalised, letter-case-insensitively)."""
+
+    from pyamplicol.loops.v2.artifact import _selector_text
+
+    def fold(expression: object) -> str:
+        return _selector_text(str(expression), fold=True)
+
+    records: list[tuple[Mapping[str, object], bool]] = [
+        (_plain_mapping(record), False)
+        for record in (existing.processes if existing is not None else ())
+    ]
+    records += [
+        (
+            {
+                "id": process.process_id,
+                "expression": process.expression,
+                "aliases": [dict(alias) for alias in process.aliases],
+            },
+            True,
+        )
+        for process in processes
+    ]
+    stored = {fold(record.get("expression", "")) for record, _incoming in records}
+    seen: dict[str, tuple[str, bool]] = {}
+    for record, incoming in records:
+        for alias in _sequence(record.get("aliases", ())):
+            entry = _mapping(alias)
+            spelling = fold(entry.get("expression", ""))
+            if spelling in stored:
+                continue
+            alias_id = str(entry["id"])
+            previous = seen.get(spelling)
+            if previous is None:
+                seen[spelling] = (alias_id, incoming)
+                continue
+            if incoming or previous[1]:
+                raise ProcessIdCollisionError(
+                    f"the aliases {previous[0]!r} and {alias_id!r} would both "
+                    f"serve {str(entry.get('expression', ''))!r}, which no stored "
+                    "process spells, and leave that expression ambiguous; "
+                    "nothing was written. Keep one alias per spelling (aliases "
+                    "that permute identical particles spell the same process)",
+                    process_ids=(previous[0], alias_id),
+                )
+
+
+def _validate_append_invariant(
+    existing: ArtifactManifest,
+    processes: Sequence[ProcessArtifact],
+    process_groups: ProcessGroupMap | None = None,
+) -> None:
+    """Before anything is written, the one rule of an append, stated on what
+    the selectors serve. A selector serves a public ID, or a spelling of a
+    process by the class it belongs to (``loops.v2.mapping.side_class``:
+    each side's particles as a multiset, any order, any letter case: the
+    native and the Python selector alike), through the class's owner: a
+    stored process (with its aliases, which are spellings of its class) or a
+    process-group member served through a representative.
+
+    The append is admitted iff after it (i) every public ID names one owner
+    (``_validate_public_process_ids``, run before) and (ii) every class has
+    one owner: an appended process or served member whose class the artifact
+    already owns, or another appended one owns, is refused
+    (``ProcessIdCollisionError``, naming the class and its owner) before
+    anything is written. Then every spelling and ID that resolved before
+    resolves to the same owner after (no class gains an owner, no ID
+    changes), and nothing after is ambiguous. An appended process and its
+    own aliases are one owner. A fresh generation keeps overlapping requests
+    as requested."""
+
+    from pyamplicol.loops.v2.mapping import side_class
+
+    owners: dict[tuple[tuple[str, ...], tuple[str, ...]], tuple[str, str, bool]] = {}
+
+    def own(expression: object, public_id: str, *, incoming: bool) -> None:
+        key = side_class(str(expression))
+        if key is None:
+            return
+        previous = owners.get(key)
+        if previous is None:
+            owners[key] = (public_id, str(expression), incoming)
+            return
+        if not incoming:
+            return
+        owner_id, owner_expression, owner_incoming = previous
+        if owner_incoming:
+            # Two processes of the batch: the artifact holds neither yet.
+            raise ProcessIdCollisionError(
+                f"the appended processes {owner_expression!r} ({owner_id!r}) and "
+                f"{str(expression)!r} ({public_id!r}) are spellings of one "
+                "process (any order of the particles on each side selects "
+                "either); nothing was written. Append one of them",
+                process_ids=(owner_id, public_id),
+            )
+        raise ProcessIdCollisionError(
+            f"the appended process {str(expression)!r} ({public_id!r}) is "
+            f"already in the artifact as {owner_id!r} (it is a spelling of "
+            "it: any order of the particles on each side selects it); "
+            "nothing was written. An artifact holds a process once: select "
+            "it by that ID",
+            process_ids=(owner_id, public_id),
+        )
+
+    for record in existing.processes:
+        own(record.get("expression", ""), str(record["id"]), incoming=False)
+    stored_groups = existing.root / PROCESS_GROUPS_PATH
+    if stored_groups.is_file():
+        group_map = ProcessGroupMap.from_json(stored_groups.read_text(encoding="utf-8"))
+        for representative, group in group_map.groups.items():
+            for item in group.members:
+                if not item.generated and item.process_id != representative:
+                    own(item.expression, item.process_id, incoming=False)
+    for process in processes:
+        own(process.expression, process.process_id, incoming=True)
+    if process_groups is not None:
+        for representative, group in process_groups.groups.items():
+            for item in group.members:
+                if not item.generated and item.process_id != representative:
+                    own(item.expression, item.process_id, incoming=True)
 
 
 def _reject_legacy_eager_append(existing: ArtifactManifest) -> None:
@@ -5105,6 +5770,12 @@ def _compiled_process_runtime_capabilities(
         )
     if _uses_primary_helicity_recurrence(process):
         capabilities.add(COMPILED_HELICITY_PRIMARY_RECURRENCE_CAPABILITY)
+    if process.zero_color_flow_count:
+        capabilities.add(COMPILED_ZERO_COLOR_FLOWS_CAPABILITY)
+    if _process_is_qed_order_weighted(process):
+        capabilities.add(QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY)
+    if process.line_trace_flows:
+        capabilities.add(LINE_TRACE_SECTORS_CAPABILITY)
     if process.color_selector_executions:
         capabilities.add(COMPILED_COLOR_TOPOLOGY_LANES_CAPABILITY)
         capabilities.add(COMPILED_RUNTIME_SELECTORS_CAPABILITY)
@@ -5230,8 +5901,45 @@ def _process_runtime_capabilities(
     if isinstance(process, RecurrenceProcessArtifact):
         return _recurrence_process_runtime_capabilities(process)
     if isinstance(process, EagerPlanV3ProcessArtifact):
-        return _EAGER_PLAN_V3_RUNTIME_CAPABILITIES
+        return _eager_plan_v3_process_runtime_capabilities(process)
     return _compiled_process_runtime_capabilities(process)
+
+
+def _process_normalization(process: ProcessArtifact) -> Mapping[str, object]:
+    """The runtime normalization payload a tree process artifact carries."""
+
+    if isinstance(process, RecurrenceProcessArtifact | OnTheFlyProcessArtifact):
+        return _mapping(process.runtime_metadata.get("normalization", {}))
+    if isinstance(process, EagerPlanV3ProcessArtifact):
+        extensions = _mapping(process.physics.get("extensions", {}))
+        return _mapping(extensions.get("normalization", {}))
+    if isinstance(process, CompiledProcessArtifact):
+        schema = _runtime_schema_mapping(process.runtime_schema)
+        return _mapping(schema.get("normalization", {}))
+    return {}
+
+
+def _process_is_qed_order_weighted(process: ProcessArtifact) -> bool:
+    return is_qed_order_weighted(_process_normalization(process))
+
+
+def _eager_plan_v3_process_runtime_capabilities(
+    process: EagerPlanV3ProcessArtifact,
+) -> tuple[str, ...]:
+    extra = {
+        capability
+        for capability, required in (
+            (
+                QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY,
+                _process_is_qed_order_weighted(process),
+            ),
+            (LINE_TRACE_SECTORS_CAPABILITY, process.line_trace_flows),
+        )
+        if required
+    }
+    if not extra:
+        return _EAGER_PLAN_V3_RUNTIME_CAPABILITIES
+    return tuple(sorted({*_EAGER_PLAN_V3_RUNTIME_CAPABILITIES, *extra}))
 
 
 def _on_the_fly_process_runtime_capabilities(
@@ -5251,6 +5959,10 @@ def _on_the_fly_process_runtime_capabilities(
     }
     if _uses_symmetric_group_fft_color_contraction(process):
         capabilities.add(SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY)
+    if _process_is_qed_order_weighted(process):
+        capabilities.add(QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY)
+    if _mapping(process.selector_policy).get("line_trace_partitions"):
+        capabilities.add(LINE_TRACE_SECTORS_CAPABILITY)
     return tuple(sorted(capabilities))
 
 
@@ -5270,6 +5982,10 @@ def _recurrence_process_runtime_capabilities(
         capabilities.add(RECURRENCE_HELICITY_SELECTOR_COMPANION_RUNTIME_CAPABILITY)
     if _uses_symmetric_group_fft_color_contraction(process):
         capabilities.add(SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY)
+    if _process_is_qed_order_weighted(process):
+        capabilities.add(QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY)
+    if process.line_trace_sectors:
+        capabilities.add(LINE_TRACE_SECTORS_CAPABILITY)
     return tuple(sorted(capabilities))
 
 

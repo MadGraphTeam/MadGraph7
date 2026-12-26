@@ -1637,6 +1637,10 @@ C          accuracies to 1.0
           ENDIF
           IF(MAXVAL(ACC).GE.MLSTABTHRES) THEN
             I_LIB=I_LIB+1
+C           A new library redoes this PS point: it sends other
+C           loops to COLLIER than its global cache recorded, and
+C           COLLIER reads out of bounds past them. Cache off.
+            CALL MG5_1_SET_COLLIER_GLOBAL_CACHE(.FALSE.)
             IF((I_LIB.GT.NLOOPLIB.OR.MLREDUCTIONLIB(I_LIB).EQ.0)
      $       .AND.QP_TOOLS_AVAILABLE)THEN
               I_LIB=INDEX_QP_TOOLS(1)

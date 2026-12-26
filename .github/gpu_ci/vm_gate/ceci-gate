@@ -181,8 +181,13 @@ def lock(name):
     os.makedirs(started, mode=0o700, exist_ok=True)
     now = time.time()
     for old in os.listdir(started):  # forget the locks older than 30 days
-        if now - os.stat(os.path.join(started, old)).st_mtime > 30 * 86400:
-            os.rmdir(os.path.join(started, old))
+        # the other cluster's start_runner of the same run prunes concurrently:
+        # a lock it removed between listdir and stat/rmdir is not an error
+        try:
+            if now - os.stat(os.path.join(started, old)).st_mtime > 30 * 86400:
+                os.rmdir(os.path.join(started, old))
+        except FileNotFoundError:
+            pass
     try:
         os.mkdir(os.path.join(started, name))
     except FileExistsError:

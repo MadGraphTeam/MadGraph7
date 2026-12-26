@@ -1056,7 +1056,7 @@ C
       common/ccalculatedBorn/calculatedBorn
       integer nfksprocess
       common/c_nfksprocess/nfksprocess
-      logical cond_ij
+      logical cond_ij,learnhel
 C ----------
 C BEGIN CODE
 C ----------
@@ -1067,6 +1067,10 @@ C ----------
             nhel_vec(:,1:NCOMB,i)=nhel(:,:)
       enddo
       NTRY(nFKSprocess)=NTRY(nFKSprocess)+1
+C The filter is learned only at valid momenta (every energy positive).
+C A counter-event that is not set has zero momenta, at which every
+C helicity vanishes: learning there would drop every helicity.
+      learnhel=all(p1(0,1:nexternal-1).gt.0d0)
       if (glu_ij.eq.0) then
             skip(nfksprocess)=0
       else
@@ -1117,10 +1121,10 @@ C ----------
                 ANS(1,I)=ANS(1,I)+T(1,I)
                 ANS(2,I)=ANS(2,I)+T(2,I)
             ENDDO
-            if ( borns(1,0).ne.0d0 .AND. .NOT. GOODHEL(IHEL,nFKSprocess) ) then
+            if ( learnhel .AND. borns(1,0).ne.0d0 .AND. .NOT. GOODHEL(IHEL,nFKSprocess) ) then
               GOODHEL(IHEL,nFKSprocess)=.TRUE.
             endif
-            if ( borns(2,0).ne.0d0 .AND. .NOT. GOODHEL(IHEL+SKIP(nFKSprocess),nFKSprocess) ) then
+            if ( learnhel .AND. borns(2,0).ne.0d0 .AND. .NOT. GOODHEL(IHEL+SKIP(nFKSprocess),nFKSprocess) ) then
               GOODHEL(IHEL+SKIP(nFKSprocess),nFKSprocess)=.TRUE.
             endif
 	  ENDIF
@@ -1132,6 +1136,9 @@ C ----------
       ANS(1,0)=ANS(1,0)+ANS(1,I)
       ANS(2,0)=ANS(2,0)+ANS(2,I)
       ENDDO
+C A call that found no good helicity (invalid momenta, or a Born that
+C vanishes at this point) does not count: learn again at the next one.
+      if (.not.any(goodhel(:,nFKSprocess))) ntry(nFKSprocess)=0
       calculatedBorn=.true.
       if(ntry(nFKSprocess).ge.max_try) then
             DO_TRY=.FALSE.
@@ -1201,13 +1208,17 @@ C
       common/ccalculatedBorn/calculatedBorn
       integer nfksprocess
       common/c_nfksprocess/nfksprocess
-      logical cond_ij
+      logical cond_ij,learnhel
 C ----------
 C BEGIN CODE
 C ----------
       iden=iden_values(IFKS)
       glu_ij = ij_values(IFKS)
       NTRY(IFKS)=NTRY(ifks)+1
+C The filter is learned only at valid momenta (every energy positive).
+C A counter-event that is not set has zero momenta, at which every
+C helicity vanishes: learning there would drop every helicity.
+      learnhel=all(p1(0,1:nexternal-1).gt.0d0)
       if (glu_ij.eq.0) then
             skip(ifks)=0
       else
@@ -1258,10 +1269,10 @@ C      endif
                 ANS(1,I)=ANS(1,I)+T(1,I)
                 ANS(2,I)=ANS(2,I)+T(2,I)
             ENDDO
-            if ( borns(1,0).ne.0d0 .AND. .NOT. GOODHEL(IHEL,ifks) ) then
+            if ( learnhel .AND. borns(1,0).ne.0d0 .AND. .NOT. GOODHEL(IHEL,ifks) ) then
               GOODHEL(IHEL,ifks)=.TRUE.
             endif
-            if ( borns(2,0).ne.0d0 .AND. .NOT. GOODHEL(IHEL+SKIP(ifks),ifks) ) then
+            if ( learnhel .AND. borns(2,0).ne.0d0 .AND. .NOT. GOODHEL(IHEL+SKIP(ifks),ifks) ) then
               GOODHEL(IHEL+SKIP(ifks),ifks)=.TRUE.
             endif
 	  ENDIF
@@ -1273,6 +1284,9 @@ C      endif
       ANS(1,0)=ANS(1,0)+ANS(1,I)
       ANS(2,0)=ANS(2,0)+ANS(2,I)
       ENDDO
+C A call that found no good helicity (invalid momenta, or a Born that
+C vanishes at this point) does not count: learn again at the next one.
+      if (.not.any(goodhel(:,ifks))) ntry(ifks)=0
 C      calculatedBorn=.true.
       if(ntry(ifks).ge.max_try) then
             DO_TRY=.FALSE.
@@ -1354,6 +1368,12 @@ C
 C FUNCTION
 C
       INTEGER SQSOINDEXB
+C     squared split-order index of each amplitude-order pair (M,N),
+C     filled on the first call: it depends only on the process
+      INTEGER SQSO_MN(NAMPSO,NAMPSO)
+      LOGICAL SQSO_MN_SET
+      SAVE SQSO_MN, SQSO_MN_SET
+      DATA SQSO_MN_SET /.FALSE./
 
 %(ij_lines)s
 C  
@@ -1364,6 +1384,14 @@ C ----------
 C BEGIN CODE
 C ----------
       IF (FORCE_IJGLU_ZERO) BORN_CACHE_OK=.FALSE.
+      IF (.NOT.SQSO_MN_SET) THEN
+        DO I = 1, NAMPSO
+          DO J = 1, NAMPSO
+            SQSO_MN(I,J) = SQSOINDEXB(I,J)
+          ENDDO
+        ENDDO
+        SQSO_MN_SET = .TRUE.
+      ENDIF
       jamp(:,:) = (0d0,0d0)
 ! For a massive father (glu_ij=0), only one JAMPH row is filled.
 ! Its unused spin interference must not retain another sector's values.
@@ -1447,7 +1475,7 @@ C        ret_saveamp(:,:) = saveamp(:,:)
             ZTEMP = ZTEMP + CF(CF_INDEX)*JAMP(J,M)
           ENDDO
 	      DO N = 1, NAMPSO
-              BORNS(2-(1+back_hel*ihel)/2,SQSOINDEXB(M,N))=BORNS(2-(1+back_hel*ihel)/2,SQSOINDEXB(M,N))+ZTEMP*DCONJG(JAMP(I,N))   
+              BORNS(2-(1+back_hel*ihel)/2,SQSO_MN(M,N))=BORNS(2-(1+back_hel*ihel)/2,SQSO_MN(M,N))+ZTEMP*DCONJG(JAMP(I,N))   
           ENDDO
         ENDDO
     ENDDO
@@ -1468,18 +1496,21 @@ C        ret_saveamp(:,:) = saveamp(:,:)
       borns(2,0)=borns(2,0)+borns(2,i)
       ans(1,i) = borns(1,i) + borns(2,i)
       enddo
+C     Spin-correlated Born: accumulate each (M,N) pair in a register,
+C     starting from ANS(2,K), so each squared order K receives the same
+C     additions in the same order as an element-wise accumulation.
       DO M = 1, NAMPSO
+      DO N = 1, NAMPSO
+      ZTEMP = ANS(2,SQSO_MN(M,N))
       CF_INDEX = 0
       DO I = 1, NCOLOR
-        ZTEMP = (0.D0,0.D0)
         DO J = I, NCOLOR
           CF_INDEX = CF_INDEX +1
-          DO  N = 1, NAMPSO
-             ANS(2,SQSOINDEXB(M,N))= ANS(2,SQSOINDEXB(M,N)) + CF(CF_INDEX)*(JAMPH(2,J,M)*DCONJG(JAMPH(1,I,N))+JAMPH(2,I,M)*DCONJG(JAMPH(1,J,N)))
-          ENDDO
+          ZTEMP = ZTEMP + CF(CF_INDEX)*(JAMPH(2,J,M)*DCONJG(JAMPH(1,I,N))+JAMPH(2,I,M)*DCONJG(JAMPH(1,J,N)))
         ENDDO
       ENDDO
-
+      ANS(2,SQSO_MN(M,N)) = ZTEMP
+      ENDDO
       ENDDO
       ANS(2,:) = ANS(2,:)/(2d0*DENOM)
       if (glu_ij.ne.0) nhel(glu_ij) = back_hel
@@ -1553,6 +1584,12 @@ C
 C FUNCTION
 C
       INTEGER SQSOINDEXB
+C     squared split-order index of each amplitude-order pair (M,N),
+C     filled on the first call: it depends only on the process
+      INTEGER SQSO_MN(NAMPSO,NAMPSO)
+      LOGICAL SQSO_MN_SET
+      SAVE SQSO_MN, SQSO_MN_SET
+      DATA SQSO_MN_SET /.FALSE./
 
 %(ij_lines)s
 C  
@@ -1562,6 +1599,14 @@ C
 C ----------
 C BEGIN CODE
 C ----------
+      IF (.NOT.SQSO_MN_SET) THEN
+        DO I = 1, NAMPSO
+          DO J = 1, NAMPSO
+            SQSO_MN(I,J) = SQSOINDEXB(I,J)
+          ENDDO
+        ENDDO
+        SQSO_MN_SET = .TRUE.
+      ENDIF
       jamp(:,:) = (0d0,0d0)
       jamph(:,:,:) = (0d0,0d0)
       borns(:,:) =0d0
@@ -1637,7 +1682,7 @@ C        endif
             ZTEMP = ZTEMP + CF(CF_INDEX)*JAMP(J,M)
           ENDDO
 	      DO N = 1, NAMPSO
-              BORNS(2-(1+back_hel*ihel)/2,SQSOINDEXB(M,N))=BORNS(2-(1+back_hel*ihel)/2,SQSOINDEXB(M,N))+ZTEMP*DCONJG(JAMP(I,N))
+              BORNS(2-(1+back_hel*ihel)/2,SQSO_MN(M,N))=BORNS(2-(1+back_hel*ihel)/2,SQSO_MN(M,N))+ZTEMP*DCONJG(JAMP(I,N))
           ENDDO
         ENDDO
     ENDDO
@@ -1658,18 +1703,21 @@ C        endif
       borns(2,0)=borns(2,0)+borns(2,i)
       ans(1,i) = borns(1,i) + borns(2,i) 
       enddo
+C     Spin-correlated Born: accumulate each (M,N) pair in a register,
+C     starting from ANS(2,K), so each squared order K receives the same
+C     additions in the same order as an element-wise accumulation.
       DO M = 1, NAMPSO
+      DO N = 1, NAMPSO
+      ZTEMP = ANS(2,SQSO_MN(M,N))
       CF_INDEX = 0
       DO I = 1, NCOLOR
-        ZTEMP = (0.D0,0.D0)
         DO J = I, NCOLOR
           CF_INDEX = CF_INDEX +1
-          DO  N = 1, NAMPSO
-             ANS(2,SQSOINDEXB(M,N))= ANS(2,SQSOINDEXB(M,N)) + CF(CF_INDEX)*(JAMPH(2,J,M)*DCONJG(JAMPH(1,I,N))+JAMPH(2,I,M)*DCONJG(JAMPH(1,J,N)))
-          ENDDO
+          ZTEMP = ZTEMP + CF(CF_INDEX)*(JAMPH(2,J,M)*DCONJG(JAMPH(1,I,N))+JAMPH(2,I,M)*DCONJG(JAMPH(1,J,N)))
         ENDDO
       ENDDO
-
+      ANS(2,SQSO_MN(M,N)) = ZTEMP
+      ENDDO
       ENDDO
       ANS(2,:) = ANS(2,:)/(2d0*DENOM)
       if (glu_ij.ne.0) NHEL(glu_ij) = back_hel

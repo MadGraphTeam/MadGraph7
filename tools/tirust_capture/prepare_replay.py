@@ -121,8 +121,9 @@ def prepare(workspace, sources, variant, headroom=None, build=False, jobs=4):
               "patch_manifest": json.loads((VENDOR / "patches" / "manifest.json").read_text())["upstream_revision"]}
     binary = workspace / "target" / "replay" / "replay"
     if build:
+        # Cargo's build-dir (intermediates) is left to the user's environment; the
+        # binary itself always lands in CARGO_TARGET_DIR.
         env = dict(os.environ, CARGO_TARGET_DIR=str(workspace / "target"), CARGO_BUILD_JOBS=str(jobs))
-        env.pop("CARGO_BUILD_BUILD_DIR", None)
         subprocess.run(["cargo", "build", "--profile", "replay", "--bin", "replay"], cwd=crate, env=env, check=True)
         destination = workspace / f"replay-{variant}.bin"
         shutil.copy2(binary, destination)
@@ -144,7 +145,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--workspace", type=Path, required=True)
     source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--sources", type=Path, help="patched TIRust tree (e.g. a snapshot of the installer stage)")
+    source.add_argument("--sources", type=Path, help="patched TIRust tree (e.g. a copy of <prefix>/.tirust-workspace/sources/tirust "
+                        "taken during installation)")
     source.add_argument("--fetch", action="store_true", help="fetch and patch the pinned upstream revision")
     parser.add_argument("--variant", required=True)
     parser.add_argument("--dd-headroom", type=int, help="override double_double_headroom_bits (default: production)")

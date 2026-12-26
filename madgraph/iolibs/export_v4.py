@@ -4791,7 +4791,8 @@ C     process's own leg, the view APPLY_CROSSING_TABLE takes.
         """What a crossing table of `matrix_element` is built from: the base
         legs (decay leaves, merged labels allowed), the slots no crossing
         moves (decay-block leaves), and the recorded crossed processes as
-        (process, leaf ids in their own order, diagram pairing D or None)."""
+        (process, leaf ids in their own order, diagram pairing D or None, None,
+        flavors of each leaf), see crossing_table.build_table."""
         process = matrix_element.get('processes')[0]
         model = process.get('model')
         legs = process.get_legs_with_decays() \
@@ -4809,24 +4810,36 @@ C     process's own leg, the view APPLY_CROSSING_TABLE takes.
         # base decays (they never cross) to get the crossed leaf ids.
         base_decays = process.get('decay_chains')
 
-        def crossed_leg_ids(proc):
+        def crossed_legs(proc):
             if not base_decays:
-                return tuple(l.get('id') for l in proc.get('legs'))
+                return proc.get('legs')
             expanded = copy.copy(proc)
             expanded.set('decay_chains', base_decays)
             expanded.set('legs_with_decays', base_objects.LegList())
-            return tuple(l.get('id') for l in expanded.get_legs_with_decays())
+            return expanded.get_legs_with_decays()
+
+        # The ids do not tell the flavors that a restricted multiparticle
+        # leaves to a merged leg (bb = b b~). The legs of the decays do not
+        # cross: the flavors of the base are the right ones.
+        def leg_flavors(slot, leg):
+            flavor = leg.get('flavor') if 'flavor' in leg else None
+            if not flavor or slot in fixed:
+                return None
+            return frozenset(abs(f) for f in flavor)
 
         records = []
         crossed = matrix_element.get('crossed_processes') \
             if 'crossed_processes' in matrix_element else []
         for (proc, base_perm, crossed_perm) in crossed or []:
-            dep = crossed_leg_ids(proc)
+            dep_legs = crossed_legs(proc)
+            dep = tuple(leg.get('id') for leg in dep_legs)
             seed = None
             if not base_decays:
                 seed = crossing_table.pairing_from_record(base_perm,
                                                           crossed_perm)
-            records.append((proc, dep, seed))
+            records.append((proc, dep, seed, None,
+                            [leg_flavors(slot, leg)
+                             for slot, leg in enumerate(dep_legs)]))
         return {'nexternal': nexternal, 'ninitial': ninitial,
                 'labels': labels, 'fixed': fixed, 'records': records,
                 'model': model}
@@ -7440,15 +7453,185 @@ class ProcessExporterFortranSA(ProcessExporterFortran):
             self.format = 'standalone_fortran'
 
         self.prefix_info = {}
+        # The other matrix elements written for a key of prefix_info, {key:
+        # [info]}. With flavor grouping several matrix elements can have the
+        # same (merged) codes, each for its own flavors: g q > z q g $$ b has
+        # other diagrams for q = b.
+        self.same_pdg_info = {}
         # proc_prefix -> (recorded crossing-table rows, complete flag, {K: D}),
         # filled per subprocess directory and written out by
         # write_crossing_records; see recorded_crossing_codes.
         self.crossing_records = {}
+        # {proc_prefix: {K: [1-based flavors]}}, see recorded_crossing_flavors
+        self.crossing_flavors = {}
         # proc_prefix of the matrix elements written from the split-orders
         # template: their GET_ALL_INTER returns one INTER per squared split
         # order, so the f2py dispatch calls GET_ALL_INTER_SUMSO instead.
         self.split_order_prefixes = set()
+        # proc_prefix of the matrix elements given an EIK_HOOK (--color_links)
+        self.eikonal_prefixes = set()
         ProcessExporterFortran.__init__(self, *args, **opts)
+        if self.color_link_multiplicities() is not None:
+            # the colour-link matrices are written in the trace basis
+            # (fks_common.born_basis_link_matrices), so the JAMPs have to be
+            # in it too
+            self.ddm_color_basis = 'never'
+
+    def color_link_multiplicities(self):
+        """The output option --color_links (asked by the NLO reweighting):
+        None without it, 'all' for --color_links=True, else the set of the
+        numbers of external legs of the matrix elements to give the
+        colour-linked Borns to (the Borns of the NLO processes; their real
+        emissions do not need them), e.g. --color_links=4,5."""
+        option = (self.cmd_options or {}).get('color_links') \
+            if isinstance(self.cmd_options, dict) else None
+        if option is None or option is False or \
+           str(option).strip().lower() in ('false', 'none', '0', ''):
+            return None
+        if option is True or str(option).strip().lower() == 'true':
+            return 'all'
+        return set(int(n) for n in str(option).split(',') if n.strip())
+
+    def get_eikonal_link_routine(self, matrix_element, replace_dict,
+                                 split_orders):
+        """(hook, routine) giving this matrix element the eikonal sum of its
+        colour-linked Borns, or None when it gets none (no --color_links for
+        its multiplicity, or fewer than two coloured legs).
+
+        The NLO reweighting (calculate_nlo_weight) rescales the FKS soft
+        counterterms with the ratio of
+            S = sum_l E_l B_l,   E_l = p_m.p_n / ((p_m.k)(p_n.k)),
+        over the colour links l = (m, n) of fks_common.find_color_links
+        (pairs of coloured legs once, the self-link of a massive one
+        included), the very links and colour-linked Borns B_l of sborn_sf.
+        These differ from E_l of eikonal_reduced by the factor 1 - y_ij,
+        which is common to all the links. k is the direction of the soft
+        parton, set from python with the f2py entry SET_EIKONAL
+        (/RW_EIKONAL/, see write_f2py_splitter).
+
+        B_l is the Born with the colour matrix of the link, in the colour
+        basis of the Born (fks_common.born_basis_link_matrices), so EIK_HOOK
+        only needs the JAMPs of MATRIX: called right after GET_MATRIX, it
+        replaces the |M|^2 of the helicity by S when SET_EIKONAL switched it
+        on, and returns at once otherwise. SMATRIX then sums the helicities,
+        selects the squared orders and normalises S as it does the Born."""
+        import madgraph.fks.fks_common as fks_common
+        import madgraph.iolibs.export_fks as export_fks
+
+        wanted = self.color_link_multiplicities()
+        nexternal = len(matrix_element.get('processes')[0].get('legs'))
+        if wanted is None or (wanted != 'all' and nexternal not in wanted):
+            return None
+        col_basis = matrix_element.get('color_basis')
+        if not col_basis:
+            return None
+        process = matrix_element.get('processes')[0]
+        links_info = fks_common.find_color_links(
+            fks_common.to_fks_legs(process.get('legs'), process.get('model')),
+            symm=True, pert='QCD')
+        if not links_info:
+            return None
+        links = fks_common.born_basis_link_matrices(col_basis, links_info)
+        ncolor = replace_dict['ncolor']
+        if links[0]['ncolor'] != ncolor:
+            raise MadGraph5Error('colour-link matrices of %s in a basis of %d '
+                                 'elements for %d JAMPs' % (
+                                 process.nice_string(), links[0]['ncolor'],
+                                 ncolor))
+        prefix = replace_dict['proc_prefix']
+        nlinks = len(links)
+        data = export_fks.ProcessExporterFortranFKS.get_color_link_data_lines(
+            [l['matrix'] for l in links], ncolor)
+        data += ['DATA (LINK_M(I),I=0,%d) /%s/' % (nlinks - 1,
+                 ','.join(str(l['link'][0]) for l in links)),
+                 'DATA (LINK_N(I),I=0,%d) /%s/' % (nlinks - 1,
+                 ','.join(str(l['link'][1]) for l in links))]
+
+        if split_orders:
+            jamp_decl = ['      INTEGER NAMPSO, NSQAMPSO',
+                         '      PARAMETER (NAMPSO=%d, NSQAMPSO=%d)' % (
+                             replace_dict['nAmpSplitOrders'],
+                             replace_dict['nSqAmpSplitOrders']),
+                         '      COMPLEX*16 JAMP(NCOLOR,NAMPSO)',
+                         '      REAL*8 RES(NSQAMPSO)',
+                         '      INTEGER M, N',
+                         '      INTEGER %sSQSOINDEX' % prefix]
+            contract = [
+                '      RES(:)=0D0',
+                '      DO M=1,NAMPSO',
+                '        CF_INDEX=0',
+                '        DO I=1,NCOLOR',
+                '          ZTEMP=(0D0,0D0)',
+                '          DO J=I,NCOLOR',
+                '            CF_INDEX=CF_INDEX+1',
+                '            ZTEMP=ZTEMP+W(CF_INDEX)*JAMP(J,M)',
+                '          ENDDO',
+                '          DO N=1,NAMPSO',
+                '            RES(%(p)sSQSOINDEX(M,N))=RES(%(p)sSQSOINDEX(M,N))'
+                '+DBLE(ZTEMP*DCONJG(JAMP(I,N)))' % {'p': prefix},
+                '          ENDDO',
+                '        ENDDO',
+                '      ENDDO']
+            hook = '\n       CALL %sEIK_HOOK(P,JAMP,RES)' % prefix
+        else:
+            jamp_decl = ['      COMPLEX*16 JAMP(NCOLOR)',
+                         '      REAL*8 RES']
+            contract = [
+                '      RES=0D0',
+                '      CF_INDEX=0',
+                '      DO I=1,NCOLOR',
+                '        ZTEMP=(0D0,0D0)',
+                '        DO J=I,NCOLOR',
+                '          CF_INDEX=CF_INDEX+1',
+                '          ZTEMP=ZTEMP+W(CF_INDEX)*JAMP(J)',
+                '        ENDDO',
+                '        RES=RES+DBLE(ZTEMP*DCONJG(JAMP(I)))',
+                '      ENDDO']
+            hook = '\n      CALL %sEIK_HOOK(P,JAMP,%sMATRIX)' % (prefix, prefix)
+
+        routine = [
+            '',
+            '      SUBROUTINE %sEIK_HOOK(P, JAMP, RES)' % prefix,
+            'C     The eikonal sum of the colour-linked Borns of this',
+            'C     helicity in place of RES, when /RW_EIKONAL/ is on: see',
+            'C     ProcessExporterFortranSA.get_eikonal_link_routine.',
+            '      IMPLICIT NONE',
+            '      INTEGER NEXTERNAL, NCOLOR, NLINKS, NCOLTRI',
+            '      PARAMETER (NEXTERNAL=%d, NCOLOR=%d, NLINKS=%d)' % (
+                nexternal, ncolor, nlinks),
+            '      PARAMETER (NCOLTRI=NCOLOR*(NCOLOR+1)/2)',
+            '      REAL*8 P(0:3,NEXTERNAL)'] + jamp_decl + [
+            '      DOUBLE PRECISION RW_EIK_K(0:3)',
+            '      INTEGER RW_EIK_ON, RW_EIK_NCALL',
+            '      COMMON/RW_EIKONAL/RW_EIK_K, RW_EIK_ON, RW_EIK_NCALL',
+            '      INTEGER CF(NCOLTRI,0:NLINKS-1), DENOM(0:NLINKS-1)',
+            '      INTEGER LINK_M(0:NLINKS-1), LINK_N(0:NLINKS-1)',
+            '      DOUBLE PRECISION W(NCOLTRI), E, PMN, PMK, PNK',
+            '      COMPLEX*16 ZTEMP',
+            '      INTEGER I, J, L, LM, LN, CF_INDEX'] + data + [
+            '      IF (RW_EIK_ON.EQ.0) RETURN',
+            '      DO I=1,NCOLTRI',
+            '        W(I)=0D0',
+            '      ENDDO',
+            '      DO L=0,NLINKS-1',
+            '        LM=LINK_M(L)',
+            '        LN=LINK_N(L)',
+            '        PMN=P(0,LM)*P(0,LN)-P(1,LM)*P(1,LN)-P(2,LM)*P(2,LN)'
+            '-P(3,LM)*P(3,LN)',
+            '        PMK=P(0,LM)*RW_EIK_K(0)-P(1,LM)*RW_EIK_K(1)'
+            '-P(2,LM)*RW_EIK_K(2)-P(3,LM)*RW_EIK_K(3)',
+            '        PNK=P(0,LN)*RW_EIK_K(0)-P(1,LN)*RW_EIK_K(1)'
+            '-P(2,LN)*RW_EIK_K(2)-P(3,LN)*RW_EIK_K(3)',
+            '        E=PMN/(PMK*PNK)/DENOM(L)',
+            '        DO I=1,NCOLTRI',
+            '          W(I)=W(I)+E*CF(I,L)',
+            '        ENDDO',
+            '      ENDDO'] + contract + [
+            '      RW_EIK_NCALL=RW_EIK_NCALL+1',
+            '      END',
+            '']
+        self.eikonal_prefixes.add(prefix)
+        return hook, '\n'.join(routine)
 
     def get_proc_prefix(self, matrix_element, default=''):
         """The prefix the entry points of this matrix element carry.
@@ -7835,7 +8018,7 @@ class ProcessExporterFortranSA(ProcessExporterFortran):
         alliden = [self.prefix_info[key][3] for key in allids] 
         min_nexternal = min([len(ids[0]) for ids in allids])
         max_nexternal = max([len(ids[0]) for ids in allids])
-        max_ncomb = max(allncomb)
+        max_ncomb = max(info[2] for _, info in self._all_prefix_info())
 
         info = []
         for (key, pid), value in self.prefix_info.items():
@@ -7894,6 +8077,7 @@ class ProcessExporterFortranSA(ProcessExporterFortran):
         text = []
         smtext = []
         smatrixhel_prefixes = set()
+        other_order = False
         # The matrix elements a crossed subprocess is folded into (see
         # crossed_smatrixhel_routine): their PDG chains get an `else` branch
         # trying the folded crossings before giving up on the PDG codes.
@@ -7916,16 +8100,30 @@ class ProcessExporterFortranSA(ProcessExporterFortran):
             text.append(line)
             smtext.append(line)
 
-            for ii,pdgs in enumerate(current_id):
-                pid = current_pid[ii]
+            # several matrix elements can serve the same codes, for different
+            # flavors (see same_pdg_info): the next one is tried (i_me > 0) if
+            # the flavor asked for is not in the table of the previous one
+            # me_pdgs: the codes of the matrix element if in another order
+            slots = []
+            for ii, key in enumerate(zip(current_id, current_pid)):
+                infos = [(self.prefix_info[key], None)]
+                if use_repair:
+                    infos += [(info_me, None) for info_me in
+                              self.same_pdg_info.get(key, [])]
+                    infos += self._other_order_info(key)
+                slots += [(ii, i_me, info_me, me_pdgs) for i_me,
+                          (info_me, me_pdgs) in enumerate(infos)]
+            for ii, i_me, info_me, me_pdgs in slots:
+                pdgs, pid = current_id[ii], current_pid[ii]
                 condition = '.and.'.join(['%i.eq.lpdgs(%i)' %(pdg, i+1) for i, pdg in enumerate(pdgs)])
-                if ii==0:
+                if i_me:
+                    line = ' if (.not.found) then\n found = .true.'
+                elif ii==0:
                     line = ' if(%s.and.(procid.le.0.or.procid.eq.%d)) then ! %i' % (condition, pid, ii)
                 else:
                     line = ' else if(%s.and.(procid.le.0.or.procid.eq.%d)) then ! %i' % (condition,pid,ii)
                 text.append(line)
                 smtext.append(line)
-                info_me = self.prefix_info[(pdgs,pid)]
                 prefix = info_me[0]
                 smatrixhel_prefixes.add(prefix)
                 if use_repair:
@@ -7934,6 +8132,15 @@ class ProcessExporterFortranSA(ProcessExporterFortran):
                               ' lpdgs, p, pfix, legof)' % (
                                   prefix, prefix, n_ext, info_me[4],
                                   info_me[5]))
+                    miss = '%sget_flavor_index(flavor).eq.0' % prefix
+                    if me_pdgs:
+                        other_order = True
+                        repair = (' call flavor_other_order(%sget_flavor_index,'
+                                  ' %sget_flavor, %i, %i, %i, (/%s/), flavor,'
+                                  ' lpdgs, p, pfix, legof, found)' % (
+                                      prefix, prefix, n_ext, info_me[4],
+                                      info_me[5], ','.join(map(str, me_pdgs))))
+                        miss = '.not.found'
                     text.append(repair)
                     # GET_ALL_INTER fixes the helicity of every other leg from
                     # NHEL, by leg position: the helicities move with their
@@ -7948,8 +8155,7 @@ class ProcessExporterFortranSA(ProcessExporterFortran):
                     text.append(self._f2py_pos_follow_legs)
                     # an ordering the table still does not hold is a miss:
                     # the crossed fallback, then NaN (FOUND, below)
-                    text.append(' if (%sget_flavor_index(flavor).eq.0) then'
-                                % prefix)
+                    text.append(' if (%s) then' % miss)
                     text.append(' found = .false.')
                     text.append(' else')
                     # a request for one helicity code names the helicity of
@@ -7960,16 +8166,24 @@ class ProcessExporterFortranSA(ProcessExporterFortran):
                     # as for the density: an ordering the repair could not
                     # resolve is a miss (crossed fallback, then NaN), not a
                     # SMATRIXHEL call with the 0 flavor index
-                    smtext.append(' if (%sget_flavor_index(flavor).eq.0) then'
-                                  % prefix)
+                    smtext.append(' if (%s) then' % miss)
                     smtext.append(' found = .false.')
                     smtext.append(' else')
                     smtext.append(' nhelfix = nhel')
                     smtext.append(' if (nhel.ge.1) then')
                     smtext.append(' call %sget_nhel_idx(%sget_flavor_index('
                                   'flavor), frden, frtab)' % (prefix, prefix))
-                    smtext.append(' call flavor_order_hel(nhel, %i, %i, frtab,'
-                                  ' legof, nhelfix)' % (n_ext, info_me[2]))
+                    if me_pdgs:
+                        # the code is one of the table in the caller's order
+                        smtext.append(' call %sget_nhel_idx(1, frden, frtab2)'
+                                      % self.prefix_info[(pdgs, pid)][0])
+                        smtext.append(' call flavor_other_hel(nhel, %i, %i, '
+                                      'frtab2, frtab, legof, nhelfix)' %
+                                      (n_ext, info_me[2]))
+                    else:
+                        smtext.append(' call flavor_order_hel(nhel, %i, %i, '
+                                      'frtab, legof, nhelfix)' %
+                                      (n_ext, info_me[2]))
                     smtext.append(' endif')
                 # a split-order GET_ALL_INTER fills INTER(NSQAMPSO,*): the
                 # f2py buffer holds one split-order sum, see
@@ -7985,6 +8199,9 @@ class ProcessExporterFortranSA(ProcessExporterFortran):
                                                  if use_repair else 'nhel',
                                                  prefix))
                 if use_repair:
+                    smtext.append(' endif')
+                if i_me:
+                    text.append(' endif')
                     smtext.append(' endif')
             # No PDG branch matched: try the folded crossings, and otherwise
             # report the miss (FOUND, see the template): every entry point
@@ -8033,6 +8250,13 @@ class ProcessExporterFortranSA(ProcessExporterFortran):
             flavor_repair_function = open(pjoin(MG5DIR, 'madgraph', 'iolibs',
                     'template_files', 'f2py_flavor_order_repair.inc')).read()
             flavor_repair_function %= {'maxpart': max_nexternal}
+            if other_order:
+                smatrixhel_decl += '\n  integer frtab2(%i)' % (
+                                                    max_nexternal * max_ncomb)
+                flavor_repair_function += '\n\n' + open(pjoin(MG5DIR,
+                    'madgraph', 'iolibs', 'template_files',
+                    'f2py_flavor_other_order.inc')).read() % {
+                                                    'maxpart': max_nexternal}
         else:
             flavor_repair_function = ''
             smatrixhel_decl = ''
@@ -8073,7 +8297,8 @@ class ProcessExporterFortranSA(ProcessExporterFortran):
         # part for the resetting of the helicity
         helreset_def = []
         helreset_setup = []
-        for prefix in set(allprefix):
+        for prefix in misc.make_unique(info[0] for _, info in
+                                       self._all_prefix_info()):
             helreset_setup.append(' %shelreset = .true. ' % prefix)
             helreset_def.append(' logical %shelreset \n common /%shelreset/ %shelreset' % (prefix, prefix, prefix))
         
@@ -8222,14 +8447,79 @@ C       stays correct for split-order processes.
                                     pjoin(self.dir_path, 'SubProcesses')))
                     fsock.write(open(wpath).read())
 
+        if self.eikonal_prefixes:
+            # the routines touching /RW_EIKONAL/ go in all_matrix.f, which is
+            # linked into the library of the matrix elements: in the f2py
+            # wrapper the common block would be another copy (as for
+            # f77_set_beampol)
+            with open(pjoin(self.dir_path, 'SubProcesses', 'all_matrix.f'),
+                      'a') as fsock:
+                fsock.write(self.F77_EIKONAL_ROUTINES % {
+                    'f2py_prefix': f2py_prefix})
+            with open(f2py_wrapper_path, 'a') as fsock:
+                fsock.write(self.F2PY_EIKONAL_WRAPPER % {
+                    'f2py_prefix': f2py_prefix})
+
         self.write_crossing_records()
+
+    # The switch of the EIK_HOOK of the matrix elements (--color_links, see
+    # get_eikonal_link_routine): SET_EIKONAL(K, 1) makes every smatrixhel call
+    # return the eikonal sum of the colour-linked Borns for the soft direction
+    # K (in the frame of the momenta handed to smatrixhel), SET_EIKONAL(K, 0)
+    # the Born again. GET_EIKONAL_NCALL counts the helicities EIK_HOOK replaced,
+    # so that the caller can tell a matrix element without one (whose call
+    # returned the Born).
+    F77_EIKONAL_ROUTINES = """
+      SUBROUTINE %(f2py_prefix)sF77_SET_EIKONAL(K, ON)
+      IMPLICIT NONE
+      DOUBLE PRECISION K(0:3)
+      INTEGER ON, I
+      DOUBLE PRECISION RW_EIK_K(0:3)
+      INTEGER RW_EIK_ON, RW_EIK_NCALL
+      COMMON/RW_EIKONAL/RW_EIK_K, RW_EIK_ON, RW_EIK_NCALL
+      DO I=0,3
+        RW_EIK_K(I)=K(I)
+      ENDDO
+      RW_EIK_ON=ON
+      RETURN
+      END
+
+      SUBROUTINE %(f2py_prefix)sF77_GET_EIKONAL_NCALL(NCALL)
+      IMPLICIT NONE
+      INTEGER NCALL
+      DOUBLE PRECISION RW_EIK_K(0:3)
+      INTEGER RW_EIK_ON, RW_EIK_NCALL
+      COMMON/RW_EIKONAL/RW_EIK_K, RW_EIK_ON, RW_EIK_NCALL
+      NCALL=RW_EIK_NCALL
+      RETURN
+      END
+"""
+    F2PY_EIKONAL_WRAPPER = """
+      SUBROUTINE %(f2py_prefix)sSET_EIKONAL(K, ON)
+CF2PY double precision, intent(in), dimension(0:3) :: K
+CF2PY integer, intent(in) :: ON
+      IMPLICIT NONE
+      DOUBLE PRECISION K(0:3)
+      INTEGER ON
+      CALL %(f2py_prefix)sF77_SET_EIKONAL(K, ON)
+      RETURN
+      END
+
+      SUBROUTINE %(f2py_prefix)sGET_EIKONAL_NCALL(NCALL)
+CF2PY integer, intent(out) :: NCALL
+      IMPLICIT NONE
+      INTEGER NCALL
+      CALL %(f2py_prefix)sF77_GET_EIKONAL_NCALL(NCALL)
+      RETURN
+      END
+"""
 
     def crossed_smatrixhel_prefixes(self):
         """{proc_prefix: (nexternal, nflav, recorded rows K, process ids,
         ninitial)} of the matrix elements a crossed subprocess was folded
         into."""
         out = {}
-        for (pdgs, pid), info in self.prefix_info.items():
+        for (pdgs, pid), info in self._all_prefix_info():
             rows = self.crossing_records.get(info[0], ((), True, {}))[0]
             if not rows or len(info) < 6:
                 continue
@@ -8291,8 +8581,38 @@ C       stays correct for split-order processes.
 
     def _prefix_ncomb(self, prefix):
         """NCOMB of the matrix element written with proc_prefix `prefix`."""
-        return max(info[2] for info in self.prefix_info.values()
+        return max(info[2] for _, info in self._all_prefix_info()
                    if info[0] == prefix)
+
+    def _all_prefix_info(self):
+        """The (key, info) of prefix_info and of same_pdg_info"""
+        return list(self.prefix_info.items()) + [
+            (key, info) for key, infos in self.same_pdg_info.items()
+            for info in infos]
+
+    def _other_order_info(self, key):
+        """[(info, codes)] of the matrix elements with the (merged) codes of key
+        in another order inside the initial and the final state, and which are
+        not listed for key. With flavor grouping they can have flavors that the
+        ones listed do not have: u u~ > z d d~ and b~ b > z d d~ have different
+        diagrams for the request / b (without mirrored beams)."""
+
+        def block_sorted(codes, ninitial):
+            return sorted(codes[:ninitial]), sorted(codes[ninitial:])
+
+        (pdgs, pid), info = key, self.prefix_info[key]
+        if not any(abs(pdg) in self.model['merged_particles'] for pdg in pdgs):
+            return []
+        used = [info[0]] + [i[0] for i in self.same_pdg_info.get(key, [])]
+        res = []
+        for (other, other_pid), other_info in self._all_prefix_info():
+            if other_pid == pid and other != pdgs and \
+                    other_info[0] not in used and \
+                    other_info[2] == info[2] and other_info[4] == info[4] and \
+                    block_sorted(other, info[4]) == block_sorted(pdgs, info[4]):
+                used.append(other_info[0])
+                res.append((other_info, other))
+        return res
 
     # The open legs POS of a density follow their legs through a repaired
     # order (LEGOF(J), the caller's leg in slot J): POSFIX(K) is the slot of
@@ -8373,9 +8693,11 @@ C       stays correct for split-order processes.
                                   f2py_prefix, repair):
         """The scan shared by the F77_CROSSED_* routines: for each matrix
         element a crossed subprocess was folded into (crossed_smatrixhel_prefixes)
-        and each recorded crossing row K and flavor, compare GET_PDG_FOR_FLAVOR
-        of the extended index with the caller's PDGS and run call(prefix) (the
-        lines evaluating it at IDX, with the momenta PFIX) on the first match.
+        and each recorded crossing row K and flavor (those of
+        recorded_crossing_flavors, table XUSE, if some are not to be used),
+        compare GET_PDG_FOR_FLAVOR of the extended index with the caller's PDGS
+        and run call(prefix) (the lines evaluating it at IDX, with the momenta
+        PFIX) on the first match.
         `head` is the subroutine line and its declarations, `init` the
         statement run first (the no-match answer).
 
@@ -8411,12 +8733,26 @@ C       stays correct for split-order processes.
             lines.append('      integer %sxrows(%i)' % (prefix, len(rows)))
             data.append('      data %sxrows /%s/' % (
                 prefix, ','.join('%i' % K for K in rows)))
+            restricted = self.crossing_flavors.get(prefix)
+            if restricted:
+                if '      integer iuse' not in lines:
+                    lines.append('      integer iuse')
+                lines.append('      integer %sxuse(%i)' % (
+                    prefix, len(rows) * nflav))
+                use = [1 if K not in restricted or f in restricted[K] else 0
+                       for K in rows for f in range(1, nflav + 1)]
+                data += ['      data (%sxuse(iuse), iuse=%i,%i) /%s/' % (
+                             prefix, i + 1, min(i + 20, len(use)),
+                             ','.join('%i' % u for u in use[i:i + 20]))
+                         for i in range(0, len(use), 20)]
             procs = ''.join('.or.procid.eq.%i' % pid for pid in sorted(pids))
             body += [
                 '      if (npdg.eq.%i.and.(procid.le.0%s)) then' % (nexternal,
                                                                     procs),
                 '        do ik = 1, %i' % len(rows),
-                '          do f = 1, %i' % nflav,
+                '          do f = 1, %i' % nflav] + ([
+                '            if (%sxuse((ik-1)*%i + f).eq.0) cycle' % (
+                    prefix, nflav)] if restricted else []) + [
                 '            idx = %sxrows(ik)*%i + f' % (prefix, nflav),
                 '            call %sget_pdg_for_flavor(idx, xpdgs)' % prefix,
                 '            call %sf77_crossed_order(npdg, %i, xpdgs, pdgs,'
@@ -8507,9 +8843,12 @@ C     fixed points first, so only the legs that must move do
 
             <proc_prefix> <complete> <crossing row K> ...
             perm <proc_prefix> <K> <base leg in input slot 1> ...
+            flav <proc_prefix> <K> <FLAV> ...
 
         with <complete> 0 when a recorded crossed process could not be matched
-        to a runtime crossing -- the consumer must then not trust the list to
+        to a runtime crossing, or when get_prefix does not name the matrix
+        element because another one has the same codes (same_pdg_info) -- the
+        consumer must then not trust the list to
         cover every folded subprocess. The file is always written (empty lists
         included) so that its absence means "produced before this existed", and
         a consumer can tell that apart from "nothing was folded".
@@ -8517,20 +8856,31 @@ C     fixed points first, so only the legs that must move do
         The codes are rows K of the matrix element's crossing table
         (FLAV_IDX = K*NFLAV + FLAV); a 'perm' line gives, for each row, the
         base leg sitting in each input slot, so the consumer never has to
-        re-derive the permutation."""
+        re-derive the permutation. A 'flav' line is only there for a row that
+        must not be used with every flavor, and lists the ones to use: the
+        others give processes that were not generated
+        (recorded_crossing_flavors)."""
         path = pjoin(self.dir_path, 'SubProcesses', 'crossed_flavors.dat')
+        named = [info[0] for info in self.prefix_info.values()]
         with open(path, 'w') as fsock:
             fsock.write('# folded crossed subprocesses, written by MadGraph7\n')
             fsock.write('# <proc_prefix> <complete> <crossing row K> ...\n')
             fsock.write('# perm <proc_prefix> <K> <base leg in input slot 1> '
                         '... (1-based)\n')
+            fsock.write('# flav <proc_prefix> <K> <flavor> ... (1-based, the '
+                        'only ones to use with this row)\n')
             for prefix in sorted(self.crossing_records):
                 codes, complete, perms = self.crossing_records[prefix]
+                complete = complete and (prefix in named or not codes)
                 fsock.write('%s %d%s\n' % (prefix, 1 if complete else 0,
                                            ''.join(' %d' % c for c in codes)))
                 for K in codes:
                     fsock.write('perm %s %d%s\n' % (
                         prefix, K, ''.join(' %d' % (d + 1) for d in perms[K])))
+                for K, flavors in sorted(
+                        self.crossing_flavors.get(prefix, {}).items()):
+                    fsock.write('flav %s %d%s\n' % (
+                        prefix, K, ''.join(' %d' % flav for flav in flavors)))
 
     def get_model_parameter(self, model):
         """ returns all the model parameter
@@ -8691,7 +9041,12 @@ C     fixed points first, so only the legs that must move do
             for proc in matrix_element.get('processes'):
                 ids = [l.get('id') for l in proc.get('legs_with_decays')]
                 iden = compute_iden_from_pdgs(ids, ninitial, self.model)
-                self.prefix_info[(tuple(ids), proc.get('id'))] = [proc_prefix,
+                key = (tuple(ids), proc.get('id'))
+                if key in self.prefix_info and \
+                                   self.prefix_info[key][0] != proc_prefix:
+                    self.same_pdg_info.setdefault(key, []).insert(
+                                                    0, self.prefix_info[key])
+                self.prefix_info[key] = [proc_prefix,
                         proc.get_tag(), ncomb, iden, ninitial, nflav]
             # Which CROSS codes of this matrix element name a crossed subprocess
             # this generation actually requested. Only a python caller holding
@@ -8699,6 +9054,8 @@ C     fixed points first, so only the legs that must move do
             # merely-applicable ones; write_f2py_splitter exports them.
             self.crossing_records[proc_prefix] = \
                 self.recorded_crossing_codes(matrix_element)
+            self.crossing_flavors[proc_prefix] = \
+                self.recorded_crossing_flavors(matrix_element)
             if self.get_matrix_template(matrix_element) == \
                                     'matrix_standalone_splitOrders_v4.inc':
                 self.split_order_prefixes.add(proc_prefix)
@@ -9049,7 +9406,11 @@ C     fixed points first, so only the legs that must move do
         replace_dict = {'global_variable':'', 'amp2_lines':'',
                                        'proc_prefix':proc_prefix, 'proc_id':'',
                                        'flavor_mask_decl':'',
-                                       'flavor_mask_setup':''}
+                                       'flavor_mask_setup':'',
+                                       # the call of EIK_HOOK, appended to the
+                                       # GET_MATRIX line of MATRIX (empty
+                                       # without --color_links)
+                                       'eik_hook':''}
 
         # Always-on flavor machinery: every matrix function takes FLAV_IDX and
         # rebuilds FLAVOR internally (consistent API). NFLAV is >= 1 (an ME with
@@ -9406,6 +9767,18 @@ C     fixed points first, so only the legs that must move do
         replace_dict['template_file'] = pjoin(_file_path, 'iolibs', 'template_files', matrix_template)
         replace_dict['template_file2'] = pjoin(_file_path, \
                                    'iolibs/template_files/split_orders_helping_functions.inc')
+        # the colour-linked Borns of the NLO reweighting (--color_links): only
+        # the plain and split-orders templates carry the hook, and the
+        # helicity-recycled MATRIX does not
+        eikonal = None
+        if not hel_recycling and matrix_template in (
+                'matrix_standalone_v4.inc',
+                'matrix_standalone_splitOrders_v4.inc') and \
+                matrix_element.get_nonia() == 0:
+            eikonal = self.get_eikonal_link_routine(matrix_element,
+                                                    replace_dict, split_orders)
+        if eikonal:
+            replace_dict['eik_hook'] = eikonal[0]
         if write and writer and hel_recycling:
             # Standalone helicity recycling: produce matrix.f via the madevent
             # DAG rewriter instead of a single template substitution.
@@ -9426,6 +9799,8 @@ C     fixed points first, so only the legs that must move do
                 content = '\n' + open(replace_dict['template_file2'])\
                                    .read()%replace_dict
                 writer.writelines(content)
+            if eikonal:
+                writer.writelines(eikonal[1])
             if return_replace_dict:
                 replace_dict['return_value'] = len([call for call in helas_calls if call.find('#') != 0])
                 return replace_dict
@@ -10133,6 +10508,21 @@ C     fixed points first, so only the legs that must move do
         table = self.output_crossing_table(matrix_element)
         rows = table.recorded_rows()
         return rows, table.complete(), dict((K, table[K].D) for K in rows)
+
+    def recorded_crossing_flavors(self, matrix_element):
+        """{K: [FLAV, ...]} (1-based) of the recorded crossing rows that have
+        flavors which no recorded crossed process asked for (see
+        CrossingTable.recorded_flavors): the flavors to use with these rows.
+        The other rows of recorded_crossing_codes take every flavor."""
+        table = self.output_crossing_table(matrix_element)
+        if not table.recorded_rows():
+            return {}
+        entries = self.crossing_base_entries(matrix_element, 'rows')
+        nflav = len(set(flav for flav, _ in entries))
+        flavors = table.recorded_flavors(
+            entries, matrix_element.get('processes')[0].get('model'))
+        return dict((K, [flav + 1 for flav in flavs])
+                    for K, flavs in flavors.items() if len(flavs) < nflav)
 
     def _crossed_demo_ids(self, matrix_element):
         """The extended FLAV_IDX (1-based, standalone NFLAV) the check_sa demo
@@ -16437,6 +16827,7 @@ class UFO_model_to_mg4(object):
         
         #write the definition of the parameter
         self.create_input()
+        self.intparam_loop_files = []
         self.create_intparam_def(dp=True,mp=False)
         if self.opt['mp']:
             self.create_intparam_def(dp=False,mp=True)
@@ -17040,6 +17431,76 @@ C
         fsock.write(template % masses)                 
         fsock.close()
 
+    # maximal size (in characters of the Fortran expressions) of the
+    # CT-parameter definitions put in one subroutine (and one file), see
+    # create_intparam_loop
+    intparam_loop_size = 20000
+
+    def create_intparam_loop(self, defs, mp=False):
+        """ create [mp_]intparam_loop.f, with the subroutine [mp_]intparam_loop
+        which computes the CT parameters (the parameters updated for the
+        loops) from their definitions defs (Fortran assignments), and
+        [mp_]intparam_loop<n>.f with the subroutines that it calls, each one
+        with at most intparam_loop_size characters of expressions. Several small files compile much faster than the same
+        expressions inlined in the routines of couplings.f, and they can be
+        compiled in parallel. The object files are added to makeinc.inc."""
+
+        prefix = 'mp_' if mp else ''
+        chunks = [[]]
+        size = 0
+        for line in defs:
+            if chunks[-1] and size + len(line) > self.intparam_loop_size:
+                chunks.append([])
+                size = 0
+            chunks[-1].append(line)
+            size += len(line)
+
+        # coupl.inc declares arrays of size VECSIZE_MEMMAX when the output is
+        # vectorised (e.g. loop-induced, vector_size=1): include vector.inc
+        # before it, as in create_couplings_part
+        header = """subroutine %(name)s()
+          use model_object
+          implicit none
+          include \'model_functions.inc\'
+          """
+        if self.vector_size:
+            header += """include \'../vector.inc\'
+          """
+        header += """double precision PI, ZERO
+          parameter  (PI=3.141592653589793d0)
+          parameter  (ZERO=0d0)
+          include \'input.inc\'
+          include \'coupl.inc\'
+          """
+        if mp:
+            header += """%s MP__PI, MP__ZERO
+                         parameter (MP__PI=3.1415926535897932384626433832795e0_16)
+                         parameter (MP__ZERO=0e0_16)
+                         include \'mp_input.inc\'
+                         include \'mp_coupl.inc\'
+                         """ % self.mp_real_format
+
+        names = ['%sintparam_loop%d' % (prefix, i + 1) for i in range(len(chunks))]
+        fsock = self.open('%sintparam_loop.f' % prefix, format='fortran')
+        fsock.writelines("""subroutine %sintparam_loop()
+          implicit none
+          """ % prefix)
+        for name in names:
+            fsock.writelines('call %s()\n' % name)
+        fsock.writelines('end\n')
+        fsock.close()
+        for name, chunk in zip(names, chunks):
+            fsock = self.open('%s.f' % name, format='fortran')
+            fsock.writelines(header % {'name': name})
+            for line in chunk:
+                fsock.writelines(line)
+            fsock.writelines('end\n')
+            fsock.close()
+
+        if not hasattr(self, 'intparam_loop_files'):
+            self.intparam_loop_files = []
+        self.intparam_loop_files += ['%s.o' % n for n in ['%sintparam_loop' % prefix] + names]
+
     def create_intparam_def(self, dp=True, mp=False):
         """ create intparam_definition.inc setting the internal parameters.
         Output the double precision and/or the multiple precision parameters
@@ -17103,14 +17564,25 @@ C
 
         # do not skip the evaluation of these parameters in MP
         if not mp and ct_params: fsock.writelines('if (updateloop) then')
+        ct_defs = []
         for param in ct_params:
             if dp:
-                fsock.writelines("%s = %s\n" % (param.name,
+                ct_defs.append("%s = %s\n" % (param.name,
                                             self.p_to_f.parse(param.expr)))
             elif mp:
-                fsock.writelines("%s%s = %s\n" % (self.mp_prefix,param.name,
+                ct_defs.append("%s%s = %s\n" % (self.mp_prefix,param.name,
                                             self.mp_p_to_f.parse(param.expr)))
-
+        # This file is included in several routines of couplings.f. Long CT
+        # expressions (e.g. the UV counterterms of the EW loop models) are
+        # computed in separate subroutines instead (see create_intparam_loop),
+        # otherwise compiling them in each of those routines takes most of the
+        # compilation time.
+        if sum(len(d) for d in ct_defs) > self.intparam_loop_size:
+            fsock.writelines('call %sintparam_loop()\n' % ('mp_' if mp and not dp else ''))
+            self.create_intparam_loop(ct_defs, mp=mp and not dp)
+        else:
+            for d in ct_defs:
+                fsock.writelines(d)
         if not mp and ct_params: fsock.writelines('endif')
 
         fsock.write_comments("\nDefinition of the EW coupling used in the write out of aqed\n")
@@ -17928,50 +18400,6 @@ C
       end
       """
     
-    def get_scales(self):
-
-        scales = set()
-        
-        for elements in self.model["running_elements"]:
-            for params in elements.run_objects:
-                sparams = [str(p) for p in params]
-                if not any(param in runparams for param in sparams):
-                    continue
-                if 'aS' in sparams or sparams.count('G') == 2:
-                    to_update = mat2
-                    prefact = 4*math.pi
-                    try:
-                        sparams.remove('aS')
-                    except:
-                        sparams.remove('G')
-                        sparams.remove('G')
-                else:
-                    to_update = mat1
-                    sparams.remove('G')
-                    prefact = 16*math.pi**2
-                    
-                if len(sparams) == 3:
-                    if len(set(sparams)) !=1:
-                        raise Exception( "Not supported type of running")
-                    mat3 = eval(elements.value)
-                    continue
-                elif len(sparams) !=2:
-                    raise Exception("Not supported type of running")
-                id1 = runparams.index(sparams[0])
-                id2 = runparams.index(sparams[1])
-                assert to_update[id1][id2] == 0
-                to_update[id1][id2] = eval(elements.value)*prefact
-                for param in params:
-                    scales.add(param.lhablock)
-
-        try:
-            scales.remove('SMINPUTS')
-        except Exception:
-            pass
-
-        return scales
-
-
     def write_one_running_block(self, block_nb, runparams):
                
         runparams = list(runparams)
@@ -17987,14 +18415,21 @@ C
                 sparams = [str(p) for p in params]
                 if not any(param in runparams for param in sparams):
                     continue
-                if 'aS' in sparams or sparams.count('G') == 2:
+                # running.py (UFO 2.0, arXiv:2304.09883, eq. 13):
+                # dX/dlog(mu) = value * (product of the other run_objects) * Y.
+                # MAT2 multiplies log(G0/G)/beta0 and MAT1 (1/G - 1/G0)/beta0,
+                # whose log(mu) derivatives are G**2/(16 pi**2) and G/(16 pi**2)
+                # at one loop. Hence the entries: 4 pi value for aS
+                # (= G**2/(4 pi)), 16 pi**2 value for G**2 and, in MAT1, for G.
+                if 'aS' in sparams:
                     to_update = mat2
                     prefact = 4*math.pi
-                    try:
-                        sparams.remove('aS')
-                    except:
-                        sparams.remove('G')
-                        sparams.remove('G')
+                    sparams.remove('aS')
+                elif sparams.count('G') == 2:
+                    to_update = mat2
+                    prefact = 16*math.pi**2
+                    sparams.remove('G')
+                    sparams.remove('G')
                 else:
                     to_update = mat1
                     sparams.remove('G')
@@ -19414,6 +19849,9 @@ c         segments from -DABS(tiny*Ga) to Ga
             couplings_files+=['mp_couplings%s.o' % (i+1) \
                                 for i in range(nb_coup_dep + nb_coup_indep) ]
         text += ' '.join(couplings_files)
+        # CT parameters, see create_intparam_loop
+        if getattr(self, 'intparam_loop_files', None):
+            text += ' ' + ' '.join(self.intparam_loop_files)
         fsock.writelines(text)
         
     def create_param_write(self):
@@ -19813,6 +20251,7 @@ def ExportV4Factory(cmd, noclean, output_type='default', group_subprocesses=True
       'output_dependencies':cmd.options['output_dependencies'],
       'SubProc_prefix':'P',
       'compute_color_flows':cmd.options['loop_color_flows'],
+      'loop_optimized_tensor_ops':cmd.options.get('loop_optimized_tensor_ops', True),
       'mode': 'reweight' if cmd._export_format == "standalone_rw" else '',
       'cluster_local_path': cmd.options['cluster_local_path'],
       'cvmfs_lhapdf_path': cmd.options.get('cvmfs_lhapdf_path',

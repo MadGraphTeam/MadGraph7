@@ -1547,9 +1547,31 @@ class AllMatrixElement(dict):
                 return decay
 
             
+    @staticmethod
+    def check_flavors(matrix_elements):
+        """Refuse two matrix elements (production, or production and decay)
+        with the same merged particles for different flavors: g q > z q g $$ b
+        has other diagrams for b. The matrix elements are found here from the
+        ids of the particles: one would be used for all the flavors."""
+
+        flavors = {}
+        for me in matrix_elements:
+            for process in me.get('processes'):
+                tag = (process.get_initial_final_ids(),
+                       process.get_initial_final_ids_after_decay())
+                current = process.flavors_for_sort()
+                other, known = flavors.setdefault(tag, (me, current))
+                if other is not me and known != current:
+                    raise MadSpinError(
+                        "The spinmode of this decay (madspin_v1) can not handle "
+                        "%s: its diagrams depend on the flavor of the quarks or "
+                        "leptons. Use 'set spinmode madspin' instead." %
+                        process.nice_string().replace('Process: ', ''))
+
     def adding_me(self, matrix_elements, path):
         """Adding one element to the list based on the matrix element"""
         
+        self.check_flavors(matrix_elements)
         for me in matrix_elements:
             skip = [] # due to particles/anti-particles some me need to be add
                       # as a separate matrix element in the instance.
@@ -2945,7 +2967,7 @@ class decay_all_events(object):
             decay_mw_for_event = decay_me.get('max_weight_per_flavor', {}).get(
                 flavor_index_full, decay_me['max_weight'])
             # ``carry``: the overweight safety net (section 14 of
-            # doc/madspin_sequential_plan.md). The Fortran
+            # dev/notes/madspin_sequential_plan.md). The Fortran
             # accept/reject (MadSpin/src/driver.f, "weight.gt.x*maxweight")
             # stops on a trial with probability min(1, weight/decay_mw_for_event), so a
             # weight above the bound is accepted with probability 1 and the
@@ -3590,6 +3612,8 @@ class decay_all_events(object):
 
 
         # 5. add the decay information to the all_topology object --------------                        
+        self.all_ME.check_flavors(
+                              mgcmd._curr_matrix_elements.get_matrix_elements())
         for matrix_element in mgcmd._curr_matrix_elements.get_matrix_elements():
             me_path = pjoin(path_me,'full_me', 'SubProcesses', \
                        "P%s" % matrix_element.get('processes')[0].shell_string())
@@ -6629,7 +6653,7 @@ class DensityMatrix:
         complex conjugate of the (i,j) one and the pair adds up to
         ``2 Re[rho_prod(i,j) rho_dec(i,j)]``. Summing ``P x D`` *alone* would
         give a complex number and is not a physical weight -- see
-        doc/madspin_sequential_plan.md section 13.
+        dev/notes/madspin_sequential_plan.md section 13.
         """
         self.hel_restriction = DensityMatrix.normalize_hel_restriction(restriction)
         return self
@@ -6651,7 +6675,7 @@ class DensityMatrix:
         keeps using the *production* trace, i.e. the symmetric restriction the
         production process' own braces impose (``None``, the full trace, for the
         unpolarised production this mode requires). See
-        doc/madspin_sequential_plan.md section 13.4.
+        dev/notes/madspin_sequential_plan.md section 13.4.
         """
         self.hel_restriction_trace = \
             DensityMatrix.normalize_hel_restriction(restriction)
@@ -6914,7 +6938,7 @@ class DensityMatrix:
         parent rest frame, and leaves the diagonal flat. So a particle whose
         decay has not been drawn yet contributes exactly this to the production
         contraction -- which is what lets the accept/reject be done one particle
-        at a time (see doc/madspin_sequential_plan.md).
+        at a time (see dev/notes/madspin_sequential_plan.md).
 
         Built through the normal constructor, so it shares the cached helicity
         map with the real density matrices of the same basis and keeps the

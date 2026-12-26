@@ -250,8 +250,34 @@ class MG7LaunchWiringTest(unittest.TestCase):
         self.assertEqual(stopped, [True])
         self.assertEqual(self.built[-1].commands, ['', 'quit'])
 
-    @unittest.skipUnless(__debug__, 'error_handling only consults '
-                         'crash_on_error for Ctrl-C in debug mode')
+    def test_keyboard_interrupt_is_not_reported_as_a_bug(self):
+        """Ctrl-C is the user's choice: no bug report and no debug file."""
+        self.interrupted_launch()
+        with self.assertLogs(level='DEBUG') as logs:
+            self.cmd.do_launch(self.me_dir)
+        text = '\n'.join(logs.output)
+        self.assertNotIn('report this bug', text)
+        self.assertFalse(any(r.levelno >= logging.CRITICAL for r in logs.records))
+        self.assertFalse(os.path.exists(os.path.join(self.tmpdir.name, 'debug')))
+
+    def test_keyboard_interrupt_moves_back_to_the_start_directory(self):
+        """A command interrupted after a chdir must not leave the shell
+        there, or the next command resolves relative paths wrongly."""
+        start = os.getcwd()
+        cmd = FakeMG7Cmd(self.me_dir)
+        cmd.stop_on_keyboard_stop = lambda: None
+        subdir = os.path.join(self.tmpdir.name, 'sub')
+        os.mkdir(subdir)
+
+        def interrupted(line):
+            os.chdir(subdir)
+            raise KeyboardInterrupt()
+
+        cmd.do_generate_events = interrupted
+        with self.assertLogs(level='DEBUG'):
+            cmd.onecmd('generate_events')
+        self.assertEqual(os.getcwd(), start)
+
     def test_keyboard_interrupt_with_crash_on_error_stops_mg5(self):
         """With crash_on_error = True the interrupt ends MG5, after the run
         has had its stop_on_keyboard_stop."""
@@ -365,7 +391,10 @@ class MG7BootstrapTest(unittest.TestCase):
             mg7_bootstrap.ensure_madspace(interactive=False)
         self.assertEqual(len(calls), 1)
         cmd, opts = calls[0]
-        self.assertIn('--source', cmd)
+        # --yes alone: the installer picks the release wheel when one
+        # matches, a source build otherwise
+        self.assertNotIn('--source', cmd)
+        self.assertNotIn('--bin', cmd)
         self.assertIn('--yes', cmd)
         # must not eat the caller's stdin, which carries the run's script
         self.assertEqual(opts['stdin'], subprocess.DEVNULL)
@@ -788,6 +817,17 @@ class MG7CmdTest(unittest.TestCase):
         self.assertEqual(dict(obj.run_card['cuts']['sqrt_s']), {'min': 500.0})
         self.assertEqual(dict(obj.run_card['histograms']['sqrt_s']),
                          {'min': 0., 'max': 2000., 'bin_count': 50})
+        self.generic_do_set.assert_not_called()
+
+    def test_set_madevent_gridpack_raises_train_batches(self):
+        """set gridpack true (madevent name of save_gridpack) acts like
+        set save_gridpack true"""
+        obj = self.cut_selector()
+        obj.do_set('gridpack true')
+        self.assertTrue(obj.run_card['gridpack.save_gridpack'])
+        self.assertEqual(obj.run_card['madnis.train_batches'], 10000)
+        obj.do_set('gridpack false')
+        self.assertEqual(obj.run_card['madnis.train_batches'], 1000)
         self.generic_do_set.assert_not_called()
 
     def test_set_madevent_cut_name_rejects_non_numbers(self):
@@ -1343,6 +1383,17 @@ class MG7ReweightingTest(unittest.TestCase):
         self.assertIsNone(self.prepare({'reweight': 'ON'}))  # no card
         self.write_card("# launch\n")
         self.assertIsNone(self.prepare({'reweight': 'ON'}))
+
+    def test_density_card_needs_no_launch(self):
+        import madgraph
+        template = os.path.join(madgraph.MG5DIR, 'Template', 'Common', 'Cards',
+                                'density_card_default.dat')
+        with open(template) as f:
+            self.write_card(f.read())
+        for value in ('density', 'ON'):
+            decision = self.prepare({'reweight': value})
+            self.assertEqual((decision.backend, decision.card_kind),
+                             ('classic', 'density'))
 
     def test_auto_prefers_madtrex(self):
         self.write_card(self.CARD)
@@ -1963,6 +2014,41 @@ class ReweightSwitchTest(unittest.TestCase):
         # a madevent output does not read the backend line
         q = self.question(self.madevent, True, True, card="change backend classic\nlaunch\n")
         self.assertEqual(q.switch['reweight'], 'ON')
+
+    def test_commented_density_option_is_not_density_mode(self):
+        import madgraph
+        from madgraph.interface import common_run_interface as common_run
+        template = os.path.join(madgraph.MG5DIR, 'madgraph', 'iolibs',
+                                'template_files', 'mg7', 'reweight_card_default.dat')
+        with open(template) as f:
+            default = f.read()
+        # the default card documents the option in a comment
+        self.assertIn('change particle_in_density_matrix', default)
+        self.assertFalse(common_run.is_density_reweight_card(default))
+        self.assertFalse(common_run.is_density_reweight_card(
+            "launch # change particle_in_density_matrix 3\n"))
+        self.assertTrue(common_run.is_density_reweight_card(
+            "# comment\n  change  particle_in_density_matrix [6, -6] # tops\nlaunch\n"))
+
+        q = self.question(self.mg7, True, True, card=default)
+        self.assertEqual(q.switch['reweight'], 'ON')
+
+        cards = os.path.join(self.mg7, 'Cards')
+        with open(os.path.join(cards, 'reweight_card_default.dat'), 'w') as f:
+            f.write(default)
+        with open(os.path.join(cards, 'density_card_default.dat'), 'w') as f:
+            f.write("change particle_in_density_matrix [6, -6]\nlaunch\n")
+        edited = default + "\nlaunch\nset MT 175\n"
+        path = os.path.join(cards, 'reweight_card.dat')
+        with open(path, 'w') as f:
+            f.write(edited)
+        # ON keeps the user's card, density replaces it
+        q.get_cardcmd_for_reweight('ON')
+        with open(path) as f:
+            self.assertEqual(f.read(), edited)
+        q.get_cardcmd_for_reweight('density')
+        with open(path) as f:
+            self.assertTrue(common_run.is_density_reweight_card(f.read()))
 
     def test_a_backend_picked_in_the_question_survives_the_card_sync(self):
         q = self.question(self.mg7, True, True, card="launch\nset MT 175\n")

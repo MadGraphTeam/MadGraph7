@@ -1039,3 +1039,100 @@ def test_topology_replay_layout_allows_exact_residual_only_sectors(
     assert result.table("replay_partitions").row_count == 0
     assert result.table("replay_targets").row_count == 0
     assert int(result.table("header").column("layout")[0]) == 0
+
+
+def _lines_and_traces_input(
+    logical_input: RecurrenceBuilderLogicalInputV1,
+) -> RecurrenceBuilderLogicalInputV1:
+    """``d d~ > g g`` through a colour singlet: line [0, 1] x trace [2, 3]."""
+
+    sector = RecurrencePhysicalLCSectorV1(
+        sector_id=2,
+        public_id="flow:1,2|3,4",
+        kind="lines-and-traces",
+        closure_source_slot=1,
+        closure_proof_algorithm="canonical-lc-closure-anchor-v2",
+        closure_proof_digest=_sha256("closure-anchor:2"),
+        open_strings=(RecurrenceLCOpenStringV1(0, 1),),
+        word_source_slots=(0, 1),
+        support_mask=0b1111,
+        closed_traces=((2, 3),),
+    )
+    flow = RecurrencePublicLCFlowV1(2, "flow:1,2|3,4", 2, (0, 1), (0, 1, 2, 3))
+    return replace(
+        logical_input,
+        layout="all-flow-union",
+        replay_partitions=(),
+        physical_sectors=(*logical_input.physical_sectors, sector),
+        public_flows=(*logical_input.public_flows, flow),
+        selected_public_flow_ids=(0, 1, 2),
+    )
+
+
+def test_closed_trace_table_is_written_only_for_lines_and_traces_sectors(
+    logical_input: RecurrenceBuilderLogicalInputV1,
+) -> None:
+    plain = build_recurrence_builder_input_v1(
+        replace(
+            logical_input,
+            layout="all-flow-union",
+            replay_partitions=(),
+            selected_public_flow_ids=(0, 1),
+        )
+    )
+    assert "lc_closed_traces" not in {table.name for table in plain.tables}
+    assert plain.optional_table("lc_closed_traces") is None
+
+    result = build_recurrence_builder_input_v1(_lines_and_traces_input(logical_input))
+    names = tuple(table.name for table in result.tables)
+    assert names == tuple(sorted(names))
+    traces = result.optional_table("lc_closed_traces")
+    assert traces is not None
+    assert tuple(int(value) for value in traces.column("sector_id")) == (2,)
+    assert tuple(int(value) for value in traces.column("ordinal")) == (0,)
+    sequence = int(traces.column("adjoint_sequence_id")[0])
+    ranges = result.table("u32_sequence_ranges")
+    start = int(ranges.column("start")[sequence])
+    count = int(ranges.column("count")[sequence])
+    values = result.table("u32_sequence_values").column("value")
+    assert tuple(int(value) for value in values[start : start + count]) == (2, 3)
+    kinds = tuple(
+        int(value) for value in result.table("physical_lc_sectors").column("kind")
+    )
+    assert kinds == (1, 1, 3)
+    assert result.digest != plain.digest
+    # Re-validating the frozen payload accepts the optional table in place and
+    # refuses it out of the sorted inventory order or when empty.
+    RecurrenceBuilderInputV1(abi=result.abi, tables=result.tables)
+    with pytest.raises(RecurrenceColumnarInputError, match="inventory"):
+        RecurrenceBuilderInputV1(abi=result.abi, tables=result.tables[::-1])
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    (
+        ({"closed_traces": ()}, "closed traces are required"),
+        ({"closed_traces": ((3, 2),)}, "minimum source slot"),
+        ({"closed_traces": ((2,),)}, "at least two"),
+        ({"closed_traces": ((2, 3), (2, 3))}, "ordered by their first"),
+        ({"closed_traces": ((1, 2),)}, "repeats a source slot"),
+        ({"kind": "open-lines"}, "closed traces are required"),
+        ({"open_strings": ()}, "at least one open string"),
+    ),
+)
+def test_lines_and_traces_sector_rejects_malformed_traces(
+    changes: dict[str, object], message: str
+) -> None:
+    base = {
+        "sector_id": 0,
+        "public_id": "flow:1,2|3,4",
+        "kind": "lines-and-traces",
+        "closure_source_slot": 1,
+        "closure_proof_algorithm": "canonical-lc-closure-anchor-v2",
+        "closure_proof_digest": _sha256("closure"),
+        "open_strings": (RecurrenceLCOpenStringV1(0, 1),),
+        "word_source_slots": (0, 1),
+        "closed_traces": ((2, 3),),
+    }
+    with pytest.raises(RecurrenceColumnarInputError, match=message):
+        RecurrencePhysicalLCSectorV1(**{**base, **changes})  # type: ignore[arg-type]

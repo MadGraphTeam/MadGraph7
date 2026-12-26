@@ -39,7 +39,7 @@ def _need(condition, message):
 
 
 def _compact(text):
-    return re.sub(r'\s+', '', text.upper())
+    return ''.join(text.upper().split())
 
 
 def _mentions(text, name):
@@ -59,6 +59,24 @@ def _inside(path, root):
 # and the parameter values (MODEL makefile, treatcards param).  The links and
 # INCLUDE statements naming them exist from the output on.
 _LAUNCH_GENERATED = ('Source/run_card.inc', 'Source/param_card.inc')
+
+
+def _under(text, root):
+    """Path(text).is_relative_to(Path(root)) for normalized absolute path
+    strings: the same lexical test without building a Path per parent."""
+    return text == root or text.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def _below(text, trees):
+    """Whether the normalized absolute path ``text`` is one of ``trees`` (a
+    set of such strings) or lies under one."""
+    while True:
+        if text in trees:
+            return True
+        parent = os.path.dirname(text)
+        if parent == text:
+            return False
+        text = parent
 
 
 def _launch_generated(path, export):
@@ -220,7 +238,43 @@ def _fixed_statements(text):
     return '\n'.join(joined)
 
 
-def _foreign_scan(export, directory, prefix):
+_FKSFiles = namedtuple('_FKSFiles', 'recipes sources hidden')
+
+
+def _fks_files(export):
+    """List shared inputs of a completed FKS export. The finalizer only edits file contents."""
+    subprocesses = export / 'SubProcesses'
+    excluded = {export / 'Source' / name for name in _TRUSTED_SOURCE_TREES}
+    excluded.update(path for path in subprocesses.glob('P*/V*') if path.is_dir())
+    hidden = {path.resolve() for path in excluded}
+    roots = [(export / root).resolve() for root in _FOREIGN_ROOTS]
+    recipes, sources = [], []
+    for top in _FOREIGN_ROOTS:
+        for dirpath, dirnames, filenames in os.walk(export / top):
+            here = Path(dirpath)
+            # Recipes can be anywhere. Foreign sources exclude the vendored
+            # libraries and the V* directories checked by the loop proof.
+            foreign = here not in excluded and excluded.isdisjoint(here.parents)
+            if foreign:
+                for name in dirnames:
+                    path = here / name
+                    if path not in excluded and path.is_symlink():
+                        target = path.resolve()
+                        _need(any(target.is_relative_to(root) for root in roots)
+                              and hidden.isdisjoint((target, *target.parents)),
+                              'Aliased foreign source directory')
+            for name in filenames:
+                lower = name.lower()
+                suffix = Path(name).suffix.lower()
+                if (lower.startswith(('makefile', 'gnumakefile')) or
+                        lower in ('make_opts', 'cmakelists.txt') or suffix in ('.mk', '.cmake')):
+                    recipes.append(here / name)
+                if foreign and suffix in _FOREIGN_SUFFIXES:
+                    sources.append(here / name)
+    return _FKSFiles(recipes, sources, hidden)
+
+
+def _foreign_scan(export, directory, prefix, files):
     """Every other source of the FKS program must not name the loop storage.
 
     A unit outside the loop directory can reach the DP COMMON, the protected
@@ -233,43 +287,25 @@ def _foreign_scan(export, directory, prefix):
     unmodified copies of generator templates.
     """
     subprocesses = export / 'SubProcesses'
-    excluded = [export / 'Source' / name for name in _TRUSTED_SOURCE_TREES]
-    loops = [path for path in subprocesses.glob('P*/V*') if path.is_dir()]
-    hidden = [path.resolve() for path in excluded + loops]
-    roots = [(export / root).resolve() for root in _FOREIGN_ROOTS]
     names = [prefix + name for name in ('CREATE_LOOP_COEFS', 'MERGE_WL', 'UPDATE_WL_',
                                         'DP_TERMINAL_WL_', 'POLYNOMIAL_CONSTANTS')]
     common = '/' + prefix + 'WL/'
     symbol = re.compile(r'(?<![A-Z0-9_$])_*' + re.escape(prefix) + r'WL_*(?![A-Z0-9_$])')
-    pending, seen = [], set()
-    for top in _FOREIGN_ROOTS:
-        if not (export / top).is_dir():
-            continue
-        for dirpath, dirnames, filenames in os.walk(export / top):
-            here = Path(dirpath)
-            for name in list(dirnames):
-                path = here / name
-                if path in excluded or path in loops:
-                    dirnames.remove(name)
-                elif path.is_symlink():
-                    # os.walk does not descend into it: its target must be
-                    # scanned through one of the roots.
-                    target = path.resolve()
-                    _need(any(target.is_relative_to(root) for root in roots)
-                          and not any(target.is_relative_to(tree) for tree in hidden),
-                          'Aliased foreign source directory')
-            for name in filenames:
-                if Path(name).suffix.lower() in _FOREIGN_SUFFIXES:
-                    pending.append(here / name)
+    pending, seen = list(files.sources), set()
+    # Include lookup is stable during this read-only scan. Keep the folder in
+    # the key so the same spelling in two search directories is checked twice.
+    searched = set()
+    # Containment on resolved path strings: one Path per parent level, for
+    # every queued file and loop directory, dominated large exports.
+    inside, hidden = str(export), {str(tree) for tree in files.hidden}
     while pending:
         path = pending.pop()
         target = path.resolve()
-        _need(target.is_relative_to(export) and
-              not any(target.is_relative_to(tree) for tree in hidden),
-              'Foreign source outside the scanned program')
         # Includes resolve relative to the referencing path as well.
         if (target, path.parent) in seen:
             continue
+        _need(_under(str(target), inside) and not _below(str(target), hidden),
+              'Foreign source outside the scanned program')
         seen.add((target, path.parent))
         if _launch_generated(target, export):
             continue
@@ -284,8 +320,15 @@ def _foreign_scan(export, directory, prefix):
         # own; an include found in none of them is external to the export.
         folders = {path.parent, target.parent, directory.parent, export / 'lib',
                    export / 'FixedOrderAnalysis', export / 'Source', subprocesses}
-        pending += [folder / item for item in _FOREIGN_CLEAN[key]
-                    for folder in folders if (folder / item).is_file()]
+        for item in _FOREIGN_CLEAN[key]:
+            for folder in folders:
+                query = (folder, item)
+                if query in searched:
+                    continue
+                searched.add(query)
+                candidate = folder / item
+                if candidate.is_file():
+                    pending.append(candidate)
 
 
 def _foreign_text(target, path, names, common, symbol):
@@ -398,7 +441,7 @@ def _recipe_templates():
     return digests
 
 
-def _fks_build_inputs(export, directory):
+def _fks_build_inputs(export, directory, recipe_paths):
     """The MC@NLO recipes: the generator's templates, verbatim or rendered.
 
     Every make input of the program's build tree must be a repository
@@ -440,20 +483,20 @@ def _fks_build_inputs(export, directory):
                   re.fullmatch(r'%s:(?: %s)+' % (objects, objects), line),
                   'Unknown Born support build input')
         rendered.add(providers.resolve())
-    excluded = [export / 'Source' / name for name in _TRUSTED_SOURCE_TREES]
-    for top in _FOREIGN_ROOTS:
-        for path in sorted((export / top).rglob('*')) if (export / top).is_dir() else ():
-            if any(_inside(path, tree) for tree in excluded) or not path.is_file():
-                continue
-            name = path.name.lower()
-            if not (name.startswith(('makefile', 'gnumakefile')) or name == 'make_opts' or
-                    path.suffix.lower() in ('.mk', '.cmake') or name == 'cmakelists.txt'):
-                continue
-            if path.resolve() in rendered:
-                continue
-            _need(_inside(path, export) and
-                  sha256(path.read_bytes()).hexdigest() in _recipe_templates(),
-                  'Modified build recipe')
+    # _inside(path, tree), with each tree and the export resolved only once.
+    excluded = {str((export / 'Source' / name).resolve()) for name in _TRUSTED_SOURCE_TREES}
+    inside, verbatim = str(export.resolve()), set()
+    for path in recipe_paths:
+        target = path.resolve()
+        if _below(str(target), excluded) or not path.is_file():
+            continue
+        if target in rendered or target in verbatim:
+            continue
+        _need(_under(str(target), inside) and
+              sha256(path.read_bytes()).hexdigest() in _recipe_templates(),
+              'Modified build recipe')
+        # Links to one recipe (every P* makefile) are read once.
+        verbatim.add(target)
     # The P* makefile includes proc_characteristics before make_opts; its
     # generated settings must not assign any variable that the recipes read.
     recipes = '\n'.join(text.read_text() for text in (subprocesses / 'makefile_fks_dir',
@@ -489,14 +532,12 @@ def _fks_build_inputs(export, directory):
 
 
 
-def _build_inputs(export, directory, layout):
+def _standalone_build_inputs(export, directory):
     """Accept the generator's standard recipes, not arbitrary make programs.
 
     Comparing current generator templates is a grammar boundary, not a frozen
     export hash. Compiler selection and linked reducer libraries remain trusted.
     """
-    if layout == 'fks':
-        return _fks_build_inputs(export, directory)
     repository = Path(__file__).resolve().parents[2]
     templates = {
         'SubProcesses': 'Template/loop_material/StandAlone/SubProcesses/makefile',
@@ -575,6 +616,8 @@ def _build_inputs(export, directory, layout):
 
 
 def _uncomment(text):
+    if '!' not in text:
+        return text
     quote = None
     index = 0
     while index < len(text):
@@ -1039,7 +1082,7 @@ def _aloha_modules(expanded, prefix):
                   for name in protected), 'Active/aliased model object export')
 
 
-def _proof(directory, prefix, expected, source_manifest, include_roots):
+def _proof(directory, prefix, expected, source_manifest, include_roots, fks_inventories):
     directory = Path(directory).resolve()
     _need(directory.is_dir() and re.fullmatch(r'(?:[A-Za-z][A-Za-z0-9_]*)?', prefix), 'Invalid proof scope')
     prefix = prefix.upper()
@@ -1051,9 +1094,14 @@ def _proof(directory, prefix, expected, source_manifest, include_roots):
               and all(item.get(key) == 4 for key in ('lcut_size', 'in_size', 'out_size')),
               'Unsupported terminal shape')
     export, layout, units, roots = _inventory(directory, source_manifest, include_roots)
-    _build_inputs(export, directory, layout)
     if layout == 'fks':
-        _foreign_scan(export, directory, prefix)
+        if export not in fks_inventories:
+            fks_inventories[export] = _fks_files(export)
+        files = fks_inventories[export]
+        _fks_build_inputs(export, directory, files.recipes)
+        _foreign_scan(export, directory, prefix, files)
+    else:
+        _standalone_build_inputs(export, directory)
     expanded = {unit: _expanded(unit, export, roots) for unit in units}
     polynomial = next((rows for unit, rows in expanded.items()
                        if unit.resolve() == (directory / 'polynomial.f').resolve()), None)
@@ -1214,7 +1262,7 @@ def _proof(directory, prefix, expected, source_manifest, include_roots):
 
 
 def validate_dp_terminal_wavefunctions(directory, prefix, expected,
-                                      source_manifest=None, include_roots=()):
+                                      source_manifest=None, include_roots=(), *, _fks_inventories=None):
     """Return whether a proposed DP rewrite has only diagonal consumers.
 
     ``directory`` is a standalone SubProcesses/P* directory or an MC@NLO
@@ -1232,7 +1280,8 @@ def validate_dp_terminal_wavefunctions(directory, prefix, expected,
     False.
     """
     try:
-        return _proof(directory, prefix, expected, source_manifest, include_roots)
+        return _proof(directory, prefix, expected, source_manifest, include_roots,
+                      {} if _fks_inventories is None else _fks_inventories)
     except _Unproved as error:
         logger.debug('DP terminal proof refused for %s: %s', directory, error)
         return False

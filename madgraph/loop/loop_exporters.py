@@ -102,6 +102,7 @@ class LoopExporterFortran(object):
                         'SubProc_prefix': 'P',
                         'output_dependencies': 'external',
                         'compute_color_flows': False,
+                        'loop_optimized_tensor_ops': True,
                         'mode':'',
                         'vector_size':0})
 
@@ -2252,6 +2253,11 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
     # The option below controls whether one wants to group together in one single
     # CutTools/TIR call the loops with same denominator structure
     forbid_loop_grouping = False
+
+    # Whether finalize_dp_terminal_updates keeps the private DP terminal calls
+    # only after the rendered-source proof (madgraph/loop/dp_terminal_proof.py)
+    # accepts the completed export.
+    dp_terminal_rendered_proof = True
     
     # List of potential TIR library one wants to link to.
     # Golem and Samurai will typically get obtained from gosam_contrib
@@ -2626,7 +2632,8 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         self.write_global_specs(matrix_element)
         # Model, ALOHA and shared include sources now exist. Until this final
         # rendered proof succeeds, every DP batch retains the ordinary call.
-        self.finalize_dp_terminal_updates()
+        if getattr(self, '_dp_terminal_pending', None):
+            self.finalize_dp_terminal_updates()
     
 
     
@@ -2773,6 +2780,8 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         output of processes with a Born. Subclasses with other templates or
         build recipes keep the dense updaters.
         """
+        if not self.opt.get('loop_optimized_tensor_ops', True):
+            return {}
         from madgraph.iolibs import export_fks
         if (type(self) not in (LoopProcessOptimizedExporterFortranSA,
                                export_fks.ProcessOptimizedExporterFortranFKS) or
@@ -2859,15 +2868,60 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
             raise ValueError('Unknown DP terminal batch scope')
         return candidate, found
 
+    @staticmethod
+    def dp_terminal_selection_is_terminal(sources, prefix, expected):
+        """Whether every selected wavefunction is terminal in the rendered
+        coefficient batches: only its own producer call and the diagonal
+        consumer CREATE_LOOP_COEFS name it, and it reaches that consumer.
+
+        A cheap subset of the rendered proof (dp_terminal_proof.py), local to
+        one loop directory, for the exporters that skip the full proof. It
+        catches a disagreement between the HELAS graph selection and the
+        batches actually written.
+        """
+        statements = []
+        for source in sources:
+            for raw in source.splitlines():
+                if not raw.strip() or raw[0] in 'cC*!':
+                    continue
+                text = re.sub(r'\s+', '', raw[6:]).upper()
+                if len(raw) > 5 and raw[5] not in ' 0' and statements:
+                    statements[-1] += text
+                else:
+                    statements.append(text)
+        stem = re.escape(prefix.upper())
+        reference = re.compile(r'WL\(1,0,1,(-?\d+)\)')
+        updater = re.compile(r'CALL' + stem + r'(?:UPDATE_WL|DP_TERMINAL_WL)_\d+_\d+'
+                             r'\(WL\(1,0,1,(-?\d+)\),.*,WL\(1,0,1,(\d+)\)'
+                             r'(?:,WL_ENTRY_INEXACT)?\)')
+        create = re.compile(r'CALL' + stem + r'CREATE_LOOP_COEFS\(WL\(1,0,1,(\d+)\),')
+        selected, consumed = set(expected), set()
+        for text in statements:
+            numbers = [int(number) for number in reference.findall(text)]
+            if selected.isdisjoint(numbers):
+                continue
+            producer = updater.fullmatch(text)
+            if producer and len(numbers) == 2 and int(producer[1]) not in selected:
+                continue
+            consumer = create.match(text)
+            if consumer and len(numbers) == 1:
+                consumed.add(int(consumer[1]))
+                continue
+            return False
+        return consumed >= selected
+
     def finalize_dp_terminal_updates(self):
-        """Promote only complete rendered proofs; otherwise restore dense bytes."""
+        """Promote the private calls once every producer is recognized and
+        the rendered proof (with dp_terminal_rendered_proof) or else the
+        terminal check of the batches accepts the export; otherwise restore
+        dense bytes."""
         pending = getattr(self, '_dp_terminal_pending', {})
         self._dp_terminal_pending = {}
+        fks_inventories = {}
         for directory, (prefix, expected) in sorted(pending.items()):
-            original, proposals, selected = {}, {}, set()
+            original, proposals, selected, texts = {}, {}, set(), []
             accepted = False
             try:
-                from madgraph.loop.dp_terminal_proof import validate_dp_terminal_wavefunctions
                 if os.path.realpath(directory) != os.path.abspath(directory):
                     raise ValueError('Aliased DP export directory')
                 for filename in sorted(glob.glob(pjoin(directory, 'coef_construction_*.f'))):
@@ -2876,6 +2930,7 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
                     with open(filename, 'rb') as stream:
                         source_bytes = stream.read()
                     source = source_bytes.decode('utf-8')
+                    texts.append(source)
                     candidate, found = self.prepare_dp_terminal_batch(source, prefix, expected)
                     if selected.intersection(found):
                         raise ValueError('Repeated DP terminal producer across batches')
@@ -2887,7 +2942,12 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
                 for filename, source in proposals.items():
                     with open(filename, 'wb') as stream:
                         stream.write(source)
-                accepted = validate_dp_terminal_wavefunctions(directory, prefix, expected)
+                if self.dp_terminal_rendered_proof:
+                    from madgraph.loop.dp_terminal_proof import validate_dp_terminal_wavefunctions
+                    accepted = validate_dp_terminal_wavefunctions(
+                        directory, prefix, expected, _fks_inventories=fks_inventories)
+                else:
+                    accepted = self.dp_terminal_selection_is_terminal(texts, prefix, expected)
             except (ImportError, OSError, ValueError, KeyError, TypeError):
                 accepted = False
             finally:

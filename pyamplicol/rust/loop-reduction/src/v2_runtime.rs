@@ -448,6 +448,47 @@ pub fn summarise(measures: &[LaneMeasure]) -> (Option<f64>, Option<f64>) {
     )
 }
 
+/// A point of an evaluation that a branch guard of the lowered
+/// counterterms refused (`TreeProgram::bind`, refusal
+/// `counterterm-parameter-branch`): a failed point whose reason is the
+/// refusal ([`V2Runtime::partitioned`]).
+pub(crate) trait RefusedPoint {
+    fn refused(reason: &str) -> Self;
+}
+
+impl<X> RefusedPoint for Result<X, PointFailure> {
+    fn refused(reason: &str) -> Self {
+        Err(PointFailure::from(vec![reason.to_owned()]))
+    }
+}
+
+impl<X, A> RefusedPoint for (Result<X, PointFailure>, Option<A>) {
+    fn refused(reason: &str) -> Self {
+        (Result::refused(reason), None)
+    }
+}
+
+impl<X, A, B> RefusedPoint for (Result<X, PointFailure>, Option<A>, Option<B>) {
+    fn refused(reason: &str) -> Self {
+        (Result::refused(reason), None, None)
+    }
+}
+
+/// `points`, or every one of `count` points refused when the batch's
+/// binding refused them for a branch guard (one scale's: a batch of mixed
+/// scales whose guards read the scale runs per scale).
+fn refusing<P: RefusedPoint>(
+    points: RusticolResult<Vec<P>>,
+    count: usize,
+) -> RusticolResult<Vec<P>> {
+    match points {
+        Err(error) if rusticol_core::loop_v2::trees::is_counterterm_branch(&error) => {
+            Ok((0..count).map(|_| P::refused(error.message())).collect())
+        }
+        other => other,
+    }
+}
+
 impl From<Vec<String>> for PointFailure {
     fn from(reasons: Vec<String>) -> Self {
         Self {
@@ -850,7 +891,7 @@ impl Runner {
             .ok_or_else(|| invalid("a tree runtime of another carrier"))?;
         let bound = self
             .trees
-            .bind(runtime, values, std::slice::from_ref(scale), zero)?;
+            .bind_masses(runtime, values, std::slice::from_ref(scale), zero)?;
         Ok(bound.leg_masses)
     }
 
@@ -1200,6 +1241,12 @@ pub(crate) fn loop_factor<A: Arith>(arith: &A, average: i64) -> C<A::N> {
 pub struct V2Runtime {
     path: PathBuf,
     artifact: LoadedLoopV2Artifact,
+    /// The selected process's leg of each stored leg (representative index
+    /// to public index, `ArtifactSelection::external_permutation`): the
+    /// identity unless a permutation alias, a stored expression in another
+    /// order within each side or a process-group member was selected, which
+    /// the stored process serves at the permuted momenta.
+    public: Vec<usize>,
     record: NativeRecord,
     process: Runner,
     /// The reduction backend of every evaluation ([`V2Runtime::set_reduction`]).
@@ -1208,12 +1255,23 @@ pub struct V2Runtime {
     target: f64,
     /// The unchecked mode of every evaluation ([`V2Runtime::set_unchecked`]).
     unchecked: bool,
+    /// [`V2Runtime::set_best_effort_pass`].
+    best_effort_pass: bool,
+    /// [`V2Runtime::set_rescue_kinematics`].
+    rescue_kinematics: Option<kinematics_improvement::Variant>,
     /// The lane rescue of every evaluation ([`V2Runtime::set_lane_rescue`]).
     lane_rescue: bool,
     /// Per point of the last executor call of a batch, whether the lane
     /// rescue served one of its lanes (`PointResult::rescued`; read by the
     /// stability monitor, `monitor::rescued_estimates`).
     pub(crate) rescued_last: Vec<bool>,
+    /// Per point of the evaluations since [`V2Runtime::take_uncertified`],
+    /// the reasons of its lanes served without accuracy evidence
+    /// (`PointResult::uncertified`, the companion's included), merged over
+    /// every executor call of the same points (a stability check's rotated
+    /// evaluations) and placed at the call's point index across the scale
+    /// partition (`partitioned`).
+    uncertified: Vec<BTreeSet<&'static str>>,
     backends: BTreeMap<V2Precision, V2Backends>,
     /// The other backend's, for the stability monitoring's cross-backend
     /// check (`monitor`), built on first use.
@@ -1229,6 +1287,10 @@ pub struct V2Runtime {
     /// The caller's model parameter values (exact; validated by
     /// [`checked_parameters`]).
     parameters: BTreeMap<String, Rational>,
+    /// The artifact's specialisation guards of this process
+    /// (`rusticol_core::specialization_guards`), evaluated at every
+    /// [`V2Runtime::set_parameters`].
+    specialization_guards: rusticol_core::specialization_guards::SpecializationGuards,
     /// Per declared Born order its squared Born order in the tree program
     /// (none: zero), per declared sector its record sector.
     born_index: Vec<Option<usize>>,
@@ -1286,6 +1348,11 @@ impl V2Runtime {
             &verified, process, threads,
         )?;
         let externals = model_externals(&verified)?;
+        let specialization_guards =
+            rusticol_core::specialization_guards::SpecializationGuards::load(
+                &verified,
+                &verified.select_process(process)?.process.id,
+            )?;
         let native = read_loop_v2_native_inputs(&verified, &artifact)?.ok_or_else(|| {
             invalid("the process has no native point inputs; regenerate the artifact")
         })?;
@@ -1451,16 +1518,29 @@ impl V2Runtime {
                         == rusticol_core::RusticolErrorKind::UnsupportedRuntimeCapability => {}
             Err(error) => return Err(error),
         }
-        Ok(Self {
+        let public = artifact.selection.external_permutation.clone();
+        if public.len() != record.legs.len()
+            || public.iter().copied().collect::<BTreeSet<_>>()
+                != (0..record.legs.len()).collect::<BTreeSet<_>>()
+        {
+            return Err(invalid(
+                "the process selection does not permute the stored legs",
+            ));
+        }
+        let runtime = Self {
             path,
             artifact,
+            public,
             record,
             process,
             reduction,
             target,
             unchecked: crate::reduction_policy::DEFAULT_UNCHECKED,
+            best_effort_pass: false,
+            rescue_kinematics: Some(kinematics_improvement::DEFAULT_VARIANT),
             lane_rescue: crate::reduction_policy::DEFAULT_LANE_RESCUE,
             rescued_last: Vec::new(),
+            uncertified: Vec::new(),
             backends,
             cross_backends: BTreeMap::new(),
             scaleless_inputs: native.scaleless.map(Arc::new),
@@ -1468,6 +1548,7 @@ impl V2Runtime {
             threads,
             externals,
             parameters: BTreeMap::new(),
+            specialization_guards,
             born_index,
             sector_index,
             process_inputs: Arc::new(LoopV2NativeTrees {
@@ -1478,7 +1559,9 @@ impl V2Runtime {
             observables: None,
             induced,
             induced_observables: None,
-        })
+        };
+        runtime.admit_specialization_guards()?;
+        Ok(runtime)
     }
 
     /// The companion of the certified-scaleless families, built on its
@@ -1529,6 +1612,45 @@ impl V2Runtime {
     pub fn metadata_json(&self) -> RusticolResult<String> {
         serde_json::to_string(&self.artifact.metadata)
             .map_err(|e| RusticolError::serialization(e.to_string()))
+    }
+
+    /// The selected process's leg of each stored leg (0-based; the
+    /// identity for a stored process selected as itself): the callers'
+    /// momenta, helicity rows and spin legs are in the selected process's
+    /// order and reach the stored process through it
+    /// ([`V2Runtime::to_stored`]).
+    pub fn external_permutation(&self) -> &[usize] {
+        &self.public
+    }
+
+    /// Whether the selected process is served by the stored process through
+    /// a leg permutation or a process-group relation (its public order or
+    /// labels differ from the stored process's).
+    pub fn remaps(&self) -> bool {
+        self.artifact.selection.remaps_public_process()
+    }
+
+    /// The selected process's id and expression as the caller selected it
+    /// (an alias's or member's own; a side-permuted expression keeps the
+    /// stored id, as the Python runtime does), and the stored process's id.
+    pub fn process_identity(&self) -> (&str, &str, &str) {
+        let selection = &self.artifact.selection;
+        (
+            &selection.requested_id,
+            &selection.public_expression,
+            &selection.process.id,
+        )
+    }
+
+    /// The stored process's values of the selected process's per-leg
+    /// `values` (`q[r] = p[public[r]]`): momenta of one point by leg, or any
+    /// other per-leg record. The evaluation entries of this runtime take the
+    /// stored process's order (a caller maps its points with this, as the
+    /// SDK does); [`V2Runtime::improve_kinematics`] takes the selected
+    /// process's (the Python API improves a mapped process's points in the
+    /// caller's legs).
+    pub fn to_stored<T: Clone>(&self, values: &[T]) -> Vec<T> {
+        self.public.iter().map(|&leg| values[leg].clone()).collect()
     }
 
     pub fn external_count(&self) -> usize {
@@ -1594,7 +1716,95 @@ impl V2Runtime {
             &self.record.fixed_parameters,
             &self.record.preparation_fixed_parameters,
         )?;
+        // A parameter generation specialised to its value keeps exactly that
+        // value: the exact rational bound here against the exact value of the
+        // recorded binary64 (no narrowing of the binding to binary64).
+        if !self.specialization_guards.is_empty() {
+            let bound = checked.iter().cloned().collect::<BTreeMap<_, _>>();
+            self.specialization_guards
+                .check_with(|parameter| guard_bound(bound.get(parameter.name), parameter.exact))?;
+        }
+        self.check_counterterm_binding(&checked)?;
         self.parameters.extend(checked);
+        Ok(())
+    }
+
+    /// Refuse an update whose merged binding (the defaults, the fixed
+    /// values, the current bindings, then `checked`) breaks a branch guard
+    /// of the lowered counterterms that does not read the scale
+    /// (`TreeProgram::check_counterterm_binding`, refusal
+    /// `counterterm-parameter-branch`: the Python runtime's words).
+    fn check_counterterm_binding(&self, checked: &[(String, Rational)]) -> RusticolResult<()> {
+        let trees = &self.process.trees;
+        let update: BTreeMap<&str, &Rational> = checked
+            .iter()
+            .map(|(name, value)| (name.as_str(), value))
+            .collect();
+        let values = trees
+            .parameter_names()
+            .iter()
+            .zip(trees.parameter_defaults())
+            .map(|(name, default)| {
+                if let Some(value) = self.record.fixed_parameters.get(name) {
+                    return parse_rational(value).map_err(|e| invalid(e.message()));
+                }
+                Ok(update
+                    .get(name.as_str())
+                    .map(|value| (*value).clone())
+                    .or_else(|| self.parameters.get(name).cloned())
+                    .unwrap_or_else(|| default.clone()))
+            })
+            .collect::<RusticolResult<Vec<_>>>()?;
+        trees.check_counterterm_binding(&values)
+    }
+
+    /// Admit the artifact's specialisation guards: a guarded parameter must
+    /// not be the per-point renormalisation scale (the guard could not be
+    /// checked at every point), and a parameter fixed at generation must be
+    /// fixed at its guarded value. Bindings are checked by `set_parameters`.
+    fn admit_specialization_guards(&self) -> RusticolResult<()> {
+        let scale = self.scale_parameter().map(str::to_string);
+        let defaults = self
+            .process
+            .trees
+            .parameter_names()
+            .iter()
+            .zip(self.process.trees.parameter_defaults())
+            .map(|(name, value)| (name.to_string(), value.clone()))
+            .collect::<BTreeMap<_, _>>();
+        for guard in self.specialization_guards.guards() {
+            for parameter in guard.guarded() {
+                let name = parameter.name;
+                if scale.as_deref() == Some(name) {
+                    return Err(invalid(format!(
+                        "a specialisation guard holds the renormalisation-scale parameter {name:?}, \
+                         which the one-loop runtime sets per point; regenerate the artifact from a \
+                         model compiled without that specialisation"
+                    )));
+                }
+                if let Some(default) = defaults.get(name)
+                    && !self.record.fixed_parameters.contains_key(name)
+                    && guard_bound(Some(default), parameter.exact).0
+                        == rusticol_core::specialization_guards::Bound::Changed
+                {
+                    return Err(invalid(format!(
+                        "the plan's default of {name:?} ({default}) is not the value a \
+                         specialisation guard holds; regenerate the artifact"
+                    )));
+                }
+                if let Some(fixed) = self.record.fixed_parameters.get(name) {
+                    let value = parse_rational(fixed).map_err(|e| invalid(e.message()))?;
+                    if guard_bound(Some(&value), parameter.exact).0
+                        == rusticol_core::specialization_guards::Bound::Changed
+                    {
+                        return Err(invalid(format!(
+                            "the parameter {name:?} is fixed at {fixed} but a specialisation \
+                             guard holds it at its generation value; regenerate the artifact"
+                        )));
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
@@ -1673,7 +1883,7 @@ impl V2Runtime {
         scales: &[Rational],
         mode: V2Poles,
     ) -> RusticolResult<Vec<V2Point>> {
-        self.partitioned(momenta, scales, mode, |runtime, momenta, scales| {
+        self.partitioned(momenta, scales, mode, 53, |runtime, momenta, scales| {
             runtime.evaluate_batch::<_, _, false>(
                 momenta,
                 scales,
@@ -1701,10 +1911,11 @@ impl V2Runtime {
         precision: V2Precision,
     ) -> RusticolResult<Vec<V2Point<Decimal>>> {
         let arith = DecimalArith::new(precision.working_digits());
+        let bits = precision.bits()?;
         match precision {
             V2Precision::Double => Err(invalid("binary64 evaluations are V2Runtime::evaluate's")),
             V2Precision::DoubleDouble => {
-                self.partitioned(momenta, scales, mode, |runtime, momenta, scales| {
+                self.partitioned(momenta, scales, mode, bits, |runtime, momenta, scales| {
                     runtime.evaluate_batch::<_, _, false>(
                         momenta,
                         scales,
@@ -1719,7 +1930,7 @@ impl V2Runtime {
             }
             V2Precision::Arbitrary(_) => {
                 let zero = Float::with_val(precision.bits()?, 0);
-                self.partitioned(momenta, scales, mode, |runtime, momenta, scales| {
+                self.partitioned(momenta, scales, mode, bits, |runtime, momenta, scales| {
                     runtime.evaluate_batch::<_, _, false>(
                         momenta,
                         scales,
@@ -1735,13 +1946,41 @@ impl V2Runtime {
         }
     }
 
+    /// Merge one executor call's per-point uncertified reasons
+    /// ([`V2Runtime::uncertified`]) at the call's point indices.
+    pub(crate) fn merge_uncertified<'a>(
+        &mut self,
+        points: impl Iterator<Item = impl Iterator<Item = &'static str> + 'a>,
+    ) {
+        for (index, reasons) in points.enumerate() {
+            if self.uncertified.len() <= index {
+                self.uncertified.resize_with(index + 1, BTreeSet::new);
+            }
+            self.uncertified[index].extend(reasons);
+        }
+    }
+
+    /// Per point of the evaluations since the last call (one entry per point
+    /// of the batch; empty: none of its lanes was served without accuracy
+    /// evidence), the reasons of its lanes served without accuracy evidence,
+    /// sorted and distinct: such a point's accuracy is not established (the
+    /// Python API's `VirtualLaneDiagnostic.uncertified`). Taken: the next
+    /// call starts empty.
+    pub fn take_uncertified(&mut self) -> Vec<Vec<&'static str>> {
+        std::mem::take(&mut self.uncertified)
+            .into_iter()
+            .map(|reasons| reasons.into_iter().collect())
+            .collect()
+    }
+
     /// The input checks of a batch and its evaluation, per exact `mu_R²`
     /// where the model needs it (`partitions`).
-    fn partitioned<P>(
+    fn partitioned<P: RefusedPoint>(
         &mut self,
         momenta: &[Vec<Rational>],
         scales: &[Rational],
         mode: V2Poles,
+        bits: u32,
         mut batch: impl FnMut(&mut Self, &[Vec<Rational>], &[Rational]) -> RusticolResult<Vec<P>>,
     ) -> RusticolResult<Vec<P>> {
         self.check_batch(momenta, scales)?;
@@ -1749,8 +1988,67 @@ impl V2Runtime {
         if momenta.is_empty() {
             return Ok(Vec::new());
         }
-        if scales.iter().all(|scale| *scale == scales[0]) || !self.partitions(mode)? {
-            return batch(self, momenta, scales);
+        let mixed = scales.iter().any(|scale| *scale != scales[0]);
+        let partitions = mixed && self.partitions(mode)?;
+        if !mixed || (!partitions && !self.process.trees.counterterm_guards_read_scale()) {
+            return refusing(batch(self, momenta, scales), momenta.len());
+        }
+        if !partitions {
+            // Branch guards that read the scale: every distinct scale decided
+            // once before the batch, by the decision `TreeProgram::bind`
+            // makes; the batch then runs whole, at full lane width, without
+            // the points of a refused scale, which fail alone (their reason
+            // the refusal). Where the run is still refused by a guard (a
+            // binding the pre-pass does not see: a split selection's
+            // regulated values, the companion's), the batch runs per scale
+            // below, so that only that scale's points fail.
+            let values = self.parameter_values()?;
+            let refused = self
+                .process
+                .trees
+                .counterterm_scale_refusals(&values, scales, bits);
+            let kept: Vec<usize> = (0..momenta.len())
+                .filter(|&i| refused[i].is_none())
+                .collect();
+            let saved = std::mem::take(&mut self.uncertified);
+            let whole = if kept.is_empty() {
+                Ok(Vec::new())
+            } else if kept.len() == momenta.len() {
+                batch(self, momenta, scales)
+            } else {
+                let part_momenta: Vec<Vec<Rational>> =
+                    kept.iter().map(|&i| momenta[i].clone()).collect();
+                let part_scales: Vec<Rational> = kept.iter().map(|&i| scales[i].clone()).collect();
+                batch(self, &part_momenta, &part_scales)
+            };
+            match whole {
+                Ok(points) => {
+                    let part = std::mem::take(&mut self.uncertified);
+                    let mut uncertified = saved;
+                    for (&index, reasons) in kept.iter().zip(part) {
+                        if uncertified.len() <= index {
+                            uncertified.resize_with(index + 1, BTreeSet::new);
+                        }
+                        uncertified[index].extend(reasons);
+                    }
+                    self.uncertified = uncertified;
+                    let mut points = points.into_iter();
+                    return Ok(refused
+                        .into_iter()
+                        .map(|reason| match reason {
+                            Some(reason) => P::refused(&reason),
+                            None => points.next().expect("a result per kept point"),
+                        })
+                        .collect());
+                }
+                Err(error) if rusticol_core::loop_v2::trees::is_counterterm_branch(&error) => {
+                    self.uncertified = saved;
+                }
+                Err(error) => {
+                    self.uncertified = saved;
+                    return Err(error);
+                }
+            }
         }
         // Exact partition by mu_R² (first-seen order); every part is a batch
         // of one scale.
@@ -1764,15 +2062,25 @@ impl V2Runtime {
             parts[part].1.push(index);
         }
         let mut out: Vec<Option<P>> = (0..momenta.len()).map(|_| None).collect();
+        // The parts' uncertified lanes at the call's point indices.
+        let mut uncertified = std::mem::take(&mut self.uncertified);
         for (scale, indices) in parts {
             let part_momenta: Vec<Vec<Rational>> =
                 indices.iter().map(|&i| momenta[i].clone()).collect();
             let part_scales = vec![scale.clone(); indices.len()];
-            let points = batch(self, &part_momenta, &part_scales)?;
+            let points = refusing(batch(self, &part_momenta, &part_scales), indices.len())?;
+            let part = std::mem::take(&mut self.uncertified);
+            for (&index, reasons) in indices.iter().zip(part) {
+                if uncertified.len() <= index {
+                    uncertified.resize_with(index + 1, BTreeSet::new);
+                }
+                uncertified[index].extend(reasons);
+            }
             for (index, point) in indices.into_iter().zip(points) {
                 out[index] = Some(point);
             }
         }
+        self.uncertified = uncertified;
         Ok(out
             .into_iter()
             .map(|point| point.expect("every point is in one part"))
@@ -1864,7 +2172,9 @@ impl V2Runtime {
     /// The kinematics improvement of a batch's points in `precision` (m-lit
     /// lit-psimprove; `rusticol_core::kinematics_improvement`, the one
     /// implementation): each point's physical momenta (`4 × legs` exact
-    /// rationals, label order, the initial states first) improved in that
+    /// rationals, the selected process's label order, the initial states
+    /// first, as the Python API improves a mapped process's points in the
+    /// caller's legs) improved in that
     /// carrier's arithmetic with `variant` (MadLoop's dispatch with
     /// `fallback`, the public chain) toward the squared masses an evaluation
     /// in that carrier binds (`TreeProgram::bind`'s leg masses, one source
@@ -1919,6 +2229,14 @@ impl V2Runtime {
                     .leg_masses(precision, &values, &scales[0], &zero)?
             }
         };
+        // The stored legs' masses on the selected process's legs.
+        let mut masses = masses;
+        if self.public.iter().enumerate().any(|(r, &p)| r != p) {
+            let stored = masses.clone();
+            for (r, &p) in self.public.iter().enumerate() {
+                masses[p] = stored[r].clone();
+            }
+        }
         let carrier = match precision {
             V2Precision::Double => Carrier::Binary64,
             V2Precision::DoubleDouble => Carrier::DoubleDouble,
@@ -1947,6 +2265,35 @@ impl V2Runtime {
         Ok((points, records))
     }
 
+    /// The refinement's kinematic inputs (`V2Options::refinement`): the
+    /// point improved in the backend's refinement carrier, the initial
+    /// states first in label order, whatever the lane rescue's setting
+    /// (NinjaRS's own rescue follows the checked mode alone, the backend
+    /// answering `refinement_carrier`); none when the legs do not put the
+    /// initial states first.
+    pub(crate) fn refinement_inputs(&self) -> RescueInputs {
+        let initial = self
+            .record
+            .legs
+            .iter()
+            .take_while(|&&(_, initial, _)| initial)
+            .count();
+        let ordered = !self.record.legs[initial..]
+            .iter()
+            .any(|&(_, initial, _)| initial);
+        match self.rescue_kinematics {
+            Some(variant) if ordered && initial > 0 && initial < self.record.legs.len() => {
+                RescueInputs::Improved {
+                    n_initial: initial,
+                    variant,
+                }
+            }
+            // The improvement "off", or no initial states first: none
+            // (NinjaRS's own repair serves its rescue).
+            _ => RescueInputs::Off,
+        }
+    }
+
     /// The lane rescue's kinematic inputs (`V2Options::rescue`): the point
     /// improved in the rescue carrier, the initial states first in label
     /// order as the kinematics improvement takes them; the exact inputs when
@@ -1964,10 +2311,16 @@ impl V2Runtime {
         let ordered = !self.record.legs[initial..]
             .iter()
             .any(|&(_, initial, _)| initial);
-        if ordered && initial > 0 && initial < self.record.legs.len() {
-            RescueInputs::Improved { n_initial: initial }
-        } else {
-            RescueInputs::Exact
+        match self.rescue_kinematics {
+            Some(variant) if ordered && initial > 0 && initial < self.record.legs.len() => {
+                RescueInputs::Improved {
+                    n_initial: initial,
+                    variant,
+                }
+            }
+            // The improvement "off" (as an evaluation in the rescue carrier
+            // then takes the given point), or no initial states first.
+            _ => RescueInputs::Exact,
         }
     }
 
@@ -1992,6 +2345,10 @@ impl V2Runtime {
         if !self.backends.contains_key(&precision) {
             let mut backend = precision.backend(self.reduction, &self.process.plan, self.target)?;
             backend.set_unchecked(self.unchecked);
+            backend.set_best_effort_pass(self.best_effort_pass);
+            // NinjaRS's cancellation rescue follows the target too (TIRust's
+            // acceptance was built with it).
+            backend.set_target(self.target);
             self.backends.insert(precision, backend);
         }
         Ok(self.backends.get_mut(&precision).expect("the backend"))
@@ -2071,8 +2428,8 @@ impl V2Runtime {
     /// accuracy of each point's result, `reduction_policy::DEFAULT_TARGET`
     /// by default; validated by `reduction_policy::target`): TIRust's
     /// method-choice acceptance follows it (`v2_tir::acceptance_of`), set on
-    /// the built backends (their plans stay); NinjaRS has no setting it
-    /// drives.
+    /// the built backends (their plans stay); NinjaRS's cancellation rescue
+    /// follows it per lane (`reduction_policy::rescue_lane_target`).
     pub fn set_target(&mut self, target: f64) -> RusticolResult<()> {
         let target = crate::reduction_policy::target(target).map_err(|refusal| match refusal {
             crate::reduction_policy::Refusal::Invalid(message)
@@ -2119,6 +2476,30 @@ impl V2Runtime {
     /// The unchecked mode of the following evaluations.
     pub fn unchecked(&self) -> bool {
         self.unchecked
+    }
+
+    /// The kinematics improvement of the rescues' points (the lane rescue's
+    /// and NinjaRS's cancellation rescue's, `V2Options::rescue` /
+    /// `refinement`): the call's variant, as an evaluation in the rescue
+    /// carrier improves its points; `None` (the setting "off"): the lane
+    /// rescue takes the given point and NinjaRS's rescue its own repair.
+    pub fn set_rescue_kinematics(&mut self, variant: Option<kinematics_improvement::Variant>) {
+        self.rescue_kinematics = variant;
+    }
+
+    /// The SDK's best-effort pass of the following evaluations
+    /// (`V2Reducer::set_best_effort_pass`).
+    pub fn set_best_effort_pass(&mut self, on: bool) {
+        if on != self.best_effort_pass {
+            self.best_effort_pass = on;
+            for backend in self
+                .backends
+                .values_mut()
+                .chain(self.cross_backends.values_mut())
+            {
+                backend.set_best_effort_pass(on);
+            }
+        }
     }
 
     /// The lane rescue of the following evaluations (on by default,
@@ -2196,6 +2577,7 @@ impl V2Runtime {
             contraction: contraction(&self.artifact.metadata.color_contraction),
             check,
             rescue: self.rescue_inputs(),
+            refinement: self.refinement_inputs(),
             ..V2Options::default()
         };
         self.backend(precision)?;
@@ -2285,6 +2667,13 @@ impl V2Runtime {
                         .is_some_and(|twin| served(&twin[index]))
             })
             .collect();
+        self.merge_uncertified(results.iter().enumerate().map(|(index, result)| {
+            result.uncertified.iter().map(|(_, reason)| *reason).chain(
+                twin_results
+                    .iter()
+                    .flat_map(move |twin| twin[index].uncertified.iter().map(|(_, r)| *r)),
+            )
+        }));
         let mut out = Vec::with_capacity(results.len());
         for (index, result) in results.into_iter().enumerate() {
             let twin = twin_results.as_ref().map(|twin| &twin[index]);
@@ -2809,5 +3198,27 @@ mod tests {
         assert!(!missing.exists());
         assert!(is_v2_artifact(&missing).is_err());
         assert!(V2Runtime::open(&missing, None, Some(1)).is_err());
+    }
+}
+
+/// How an exact loop binding treats a guarded parameter: unchanged only when
+/// the rational is exactly the producer's recorded decimal (`exact`, the
+/// guard record's text, parsed here; nothing formats a float), and the
+/// recorded imaginary part is zero.
+fn guard_bound(
+    value: Option<&Rational>,
+    exact: &[String; 2],
+) -> (rusticol_core::specialization_guards::Bound, String) {
+    use rusticol_core::specialization_guards::Bound;
+    let Some(value) = value else {
+        return (Bound::Untouched, String::new());
+    };
+    let real = decimal_parameter(&exact[0], "a guard's exact generation value").ok();
+    let imaginary_zero = decimal_parameter(&exact[1], "a guard's exact generation value")
+        .is_ok_and(|imaginary| imaginary == Rational::from(0));
+    if imaginary_zero && real.as_ref() == Some(value) {
+        (Bound::Unchanged, String::new())
+    } else {
+        (Bound::Changed, value.to_string())
     }
 }

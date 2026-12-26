@@ -562,6 +562,23 @@ def separated_exchange(partitions: Iterable[Partition], *, abelian: bool) -> boo
     return len(found) > 1
 
 
+def dressed_orders(
+    born: Iterable[Orders], sector: Orders, correction: str
+) -> frozenset[Orders]:
+    """The Born amplitude orders whose interferences the one-loop correction
+    ``correction`` of ``sector`` dresses (A0_a A0_b with a + b + 2c = sector,
+    c the correction)."""
+
+    born = frozenset(born)
+    return frozenset(
+        order
+        for a in born
+        for b in born
+        if add_orders(a, b, ((correction, 2),)) == sector
+        for order in (a, b)
+    )
+
+
 def sector_predictions(
     sectors: Sequence[tuple[Orders, Iterable[tuple[Orders, Orders]]]],
     born_orders: Iterable[Orders],
@@ -623,14 +640,7 @@ def sector_predictions(
                 break
         if reason is None:
             dressed = {
-                name: frozenset(
-                    order
-                    for a in born
-                    for b in born
-                    if add_orders(a, b, ((name, 2),)) == sector
-                    for order in (a, b)
-                )
-                for name in sorted(corrections)
+                name: dressed_orders(born, sector, name) for name in sorted(corrections)
             }
             if not all(
                 add_orders(a, ((name, 2),)) in loops
@@ -942,6 +952,7 @@ __all__ = [
     "colour_casimir",
     "coupling_value",
     "dressed_born",
+    "dressed_orders",
     "exact_charge",
     "has_poles",
     "photon_gamma",

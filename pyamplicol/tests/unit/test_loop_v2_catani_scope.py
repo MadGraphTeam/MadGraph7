@@ -314,6 +314,7 @@ def test_quark_lines_joined_by_two_weak_exchanges_have_no_prediction(
     Born DAG (``assemble._born_partitions``); generation only."""
 
     from pyamplicol.loops.v2.assemble import LoopSlice, SliceRequest
+    from pyamplicol.loops.v2.qcd_subset import subset_sectors
     from pyamplicol.models.loading import load_compiled_model
 
     compiled = load_compiled_model(loop_sm_compiled_model)
@@ -335,6 +336,7 @@ def test_quark_lines_joined_by_two_weak_exchanges_have_no_prediction(
         assert [found for found, _pairs in slice_.sectors] == [sector], process
         unpredicted = {sector: reason} if reason else {}
         assert slice_.unpredicted_sectors() == unpredicted, process
+        assert subset_sectors(compiled, request) == tuple(unpredicted), process
 
 
 @pytest.fixture(scope="module")

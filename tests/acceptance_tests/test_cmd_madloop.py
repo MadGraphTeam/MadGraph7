@@ -714,6 +714,86 @@ class TestCmdLoop(unittest.TestCase):
                     'ImprovePSPoint=%s): %s = %s'
                     % (leg, label, entry, mode, label, value))
 
+    def test_improve_ps_spares_the_density_legs(self):
+        """In density mode, IMPROVE_PS_POINT_PRECISION must not rebuild the
+        three-momentum of a leg of the density matrix.
+
+        The density reweighting evaluates the loop in the helicity frame of
+        a reference leg (ROTATIONP), where that leg and the one back-to-back
+        with it have exactly zero p_T. The PSMC branch restores momentum
+        conservation by rebuilding one leg from all the others; when that
+        was one of these two Z's of g g > z z, the ~1e-14 residual of an
+        LHE point became its p_T, HELAS gave it a random azimuth, and the
+        per-event density matrices were twisted relative to each other. 
+        The leg rebuilt in density mode is now the one with the largest p_T/|p|
+        among those not in the density matrix, which GET_DENSITY passes
+        through a common block; the V.H. method, which loads the residual
+        on an initial-state leg, steps aside when that leg is a density one.
+
+        The driver checks it exactly, for several choices of density legs,
+        both ImprovePSPoint settings and both entry points, plus a control
+        without density legs showing the residual does land on leg 3 or 4.
+        """
+        out_dir = pjoin(self.tmpdir, 'ML_improve_ps_density')
+        self.do('import model loop_sm')
+        self.do('generate g g > z z [sqrvirt=QCD]')
+        self.do('output standalone %s --density=1 -f' % out_dir)
+
+        proc_dir = pjoin(out_dir, 'SubProcesses', 'P0_gg_zz')
+        prefix = open(pjoin(proc_dir, 'proc_prefix.txt')).read().strip()
+
+        # GET_DENSITY must hand its legs to improve_ps for the duration of
+        # the loop evaluation only
+        flows = open(pjoin(proc_dir, 'compute_color_flows.f')).read()
+        get_density = flows.split('SUBROUTINE %sGET_DENSITY(' % prefix)[1]
+        get_density = get_density.split('\n      END\n')[0]
+        self.assertIn('COMMON/%sDENSITY_POS/' % prefix, get_density)
+        call = get_density.index('CALL %sSLOOPMATRIX' % prefix)
+        self.assertIn('DENS_POS(I) = POS(I)', get_density[:call])
+        self.assertIn('DENS_NPOS = 0', get_density[call:])
+
+        driver = open(pjoin(_pickle_path,
+                            'improve_ps_density_driver.f')).read()
+        driver = driver.replace('__PFX__', prefix)
+        driver_path = pjoin(proc_dir, 'improve_ps_density_driver.f')
+        open(driver_path, 'w').write(driver)
+
+        exe = pjoin(proc_dir, 'improve_ps_density')
+        compile = subprocess.Popen(
+            ['gfortran', '-ffixed-line-length-132',
+             '-I%s' % proc_dir, '-I%s' % pjoin(out_dir, 'SubProcesses'),
+             driver_path, pjoin(proc_dir, 'improve_ps.f'), '-o', exe],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=proc_dir)
+        (out, _) = compile.communicate()
+        self.assertEqual(compile.returncode, 0,
+                         'could not build the improve_ps driver:\n%s'
+                         % out.decode())
+
+        run = subprocess.Popen([exe], stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, cwd=proc_dir)
+        (out, _) = run.communicate()
+        out = out.decode()
+        self.assertEqual(run.returncode, 0, out)
+
+        results = [l.split() for l in out.split('\n')
+                   if l.startswith('RESULT ')]
+        # 10 points x 4 cases x 2 ImprovePSPoint x 2 entry points x 2 legs
+        self.assertEqual(len(results), 320, out)
+        density_legs = {'2': ('3', '4'), '3': ('3',), '4': ('4',)}
+        control_twisted = 0
+        for _, entry, point, case, mode, leg, px, py in results:
+            pt_is_zero = float(px) == 0.0 and float(py) == 0.0
+            if case == '1':
+                control_twisted += not pt_is_zero
+            elif leg in density_legs[case]:
+                self.assertTrue(pt_is_zero,
+                    'improve_ps gave the density leg %s a p_T (point %s, '
+                    'density legs %s, ImprovePSPoint=%s, entry %s): '
+                    'px = %s, py = %s' % (leg, point, density_legs[case],
+                                          mode, entry, px, py))
+        # without the fix the residual lands on leg 3 or 4: the check bites
+        self.assertGreater(control_twisted, 0, out)
+
     def test_polarised_rotation_stability_leg_at_rest(self):
         """MadLoop's rotation stability test must remain a symmetry when a
         polarised massive particle is exactly at rest.
@@ -2020,6 +2100,7 @@ class IOTestMadLoopOutputFromInterface(IOTests.IOTestManager):
         
         # the Tensor Integral libraries are fixed (see pinned_tir_libraries)
         with pinned_tir_libraries():
+            run_cmd('set loop_optimized_tensor_ops True --no_save')
             run_cmd('generate g g > t t~ [virt=QCD]')
             interface.onecmd('output %s -f' % str(pjoin(self.IOpath,'ggttx_IOTest')))
 

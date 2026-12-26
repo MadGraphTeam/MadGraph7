@@ -1833,7 +1833,7 @@ class MultiEventFile(EventFile):
                 % misc.get_pkg_info()['version']
         
         # cross_information:
-        cross_info = "%(cross)e %(error)e %(wgt)e %(id)i"
+        cross_info = "%(cross).10e %(error).10e %(wgt).10e %(id)i"
         init_information["cross_info"] = []
         for id in grouped_cross:
             conv = {"id": int(id), "cross": grouped_cross[id], "error": math.sqrt(grouped_error[id]),
@@ -3810,13 +3810,15 @@ class Event(list):
         # The helas sign flip is applied to locals rather than to a copy of the
         # boost momentum, which saves the copy and leaves the caller's object
         # untouched exactly as the copy did.
+        selected = []
         if isinstance(filter, FourMomentum):
             bpx, bpy, bpz, bE = -filter.px, -filter.py, -filter.pz, filter.E
         else:
             pboost = FourMomentum()
             for p in self:
-                if list(filter(p)):
+                if filter(p):
                     pboost += p
+                    selected.append(p)
             bpx, bpy, bpz, bE = -pboost.px, -pboost.py, -pboost.pz, pboost.E
 
         pnorm = bpx * bpx + bpy * bpy + bpz * bpz
@@ -3838,9 +3840,13 @@ class Event(list):
                 p.px = px + bpx * lf
                 p.py = py + bpy * lf
                 p.pz = pz + bpz * lf
-        elif not pnorm:
-            for p in self:
-                p.E, p.px, p.py, p.pz = bE, bpx, bpy, bpz
+            if len(selected) == 1:
+                # exactly at rest: its helicity axis would be the direction of
+                # the rounding error (about 1e-14 GeV) otherwise
+                p = selected[0]
+                p.E, p.px, p.py, p.pz = mass, 0., 0., 0.
+        # else: the system is at rest already, and the boost is the identity
+        # (as in FourMomentum.boost)
 
         return self
             
@@ -4331,7 +4337,7 @@ class Event(list):
         sequential accept/reject that is a failure to *report*: the caller owns
         the retry policy (redraw one decay's mass, or trash the whole set), so
         the resampling recursion inside reshuffle_production must not fire here.
-        See doc/madspin_sequential_plan.md.
+        See dev/notes/madspin_sequential_plan.md.
 
         Resonance aware, by construction: it runs the real code on a copy. In a
         production like ``p p > t t~ j`` where an onshell resonance decays into
@@ -6482,7 +6488,8 @@ class NLO_PARTIALWEIGHT(object):
             p = momenta[size_momenta*(key-1):key*size_momenta]
             evt = self.BasicEvent(p, wgts, self.event, self.real_type) 
             if len(evt) == size_momenta: #real type 
-                for wgt in wgts:
+                # a copy: moving a weight to its Born removes it from wgts
+                for wgt in list(wgts):
                     if not wgt.type in self.real_type:
                         continue
                     if evt.check_fks_singularity(wgt.to_merge_pdg[0]-1,
