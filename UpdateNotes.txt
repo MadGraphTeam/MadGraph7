@@ -15,6 +15,9 @@
        had the wrong charge (w+ > d u~), and with sde_strategy=2 also the wrong flavours
        (z > u d~). The momenta, colour flow and cross-section were right. With sde_strategy=2
        a flavour is now only generated in the channels of its own diagrams.
+   OM: MLM merging (ickkw=1) in madevent: the clustering could take a pair of partons for a
+       resonance because the previous event, from another channel, had one there. This gave
+       a few events with a wrong resonance and colour flow (4 of 6000 for g u > w+ w- > 5j).
        
 - 1.0.0 (16/12/26)
    MG7: First release of MG7

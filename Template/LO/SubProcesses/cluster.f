@@ -650,7 +650,12 @@ c**************************************************************************
       do i=0,3
         pcmsp(i)=0
       enddo
-c     Check if any resonances are on the BW, store results in to_checkbw
+c     Check if any resonances are on the BW, store results in to_checkbw.
+c     checkbw only sets the ones of this channel: forget the ones of the
+c     channel of the previous event
+      do i=1,n_max_cl
+         isbw(i)=.false.
+      enddo
       call checkbw(nbw,ibwlist,isbw,p)
       if(btest(mlevel,4).and.nbw.gt.0)
      $     write(*,*) 'Found BWs: ',(ibwlist(1,i),i=1,nbw)
