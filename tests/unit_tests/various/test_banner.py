@@ -3672,7 +3672,9 @@ class FakeModel(dict):
              22: 'a', 23: 'z', 24: 'w+', 25: 'h'}
 
     def __init__(self, masses=None):
-        super().__init__(parameter_dict=masses or {'MT': 173.0})
+        super().__init__(parameter_dict=masses or {'MT': 173.0},
+                         merged_particles={81: [1, 2, 3, 4], 82: [11, 13],
+                                           83: [12, 14, 16]})
 
     def get(self, key, default=None):
         return dict.get(self, key, default)
@@ -3951,6 +3953,28 @@ class TestRunCardMG7Histograms(unittest.TestCase):
         self.assertEqual([k for k in rc['histograms'] if k.endswith('-pt')],
                          ['lepton_1-pt', 'lepton_2-pt'])
         self.assertNotIn('e', rc['multiparticles'])
+
+    def test_merged_codes_of_the_model(self):
+        """the merged leptons of loop_sm are 92 (its ghost is 82): the card of
+        e+ e- > mu+ mu- is the one of the sm, for mg7 and madevent"""
+        import madgraph.core.base_objects as base_objects
+        mg7, madevent = [], []
+        for lepton in (82, 92):
+            model = base_objects.Model()
+            model.set('merged_particles', {81: [1, 2, 3, 4], lepton: [11, 13]})
+            for initial, final in (([-lepton, lepton], [-lepton, lepton]),
+                                   ([81, -81], [-lepton, lepton])):
+                rc = self.build([[mg7_proc(initial, final, model)]])
+                mg7.append((dict(rc['beam']), list(rc['cuts']),
+                            list(rc['histograms'])))
+            madevent.append([bannermod.conventional_pdg(
+                mg7_proc([], [], model), pdg) for pdg in (lepton, -lepton, 81, 23)])
+        self.assertEqual(mg7[:2], mg7[2:])
+        self.assertTrue(mg7[2][0]['leptonic'])
+        self.assertEqual(mg7[2][0]['ebeam1'], 500.)
+        self.assertIn('lepton-pt', mg7[3][1])
+        self.assertIn('lepton_2-pt', mg7[3][2])
+        self.assertEqual(madevent, [[82, -82, 81, 23]] * 2)
 
     def test_predefined_group_when_several_members(self):
         """p p > j j is one 'jet' group, not one group per flavour"""

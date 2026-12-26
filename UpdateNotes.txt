@@ -32,6 +32,14 @@
    OM: reweighting: 'change use_eventid True' stops if the events do not have the process numbers of
        the process card (mg7 events: 0). All events silently got the first process.
    OM: faster generation with flavour grouping (p p > w+ w+ j j with a CKM matrix: 8 min -> 73 s).
+   OM: LO flavour grouping: mg7 event generation (and MadSpin with the mg7 decay generator) stopped
+       for charged leptons in models with a particle of PDG code 82 (the ghost of loop_sm and of
+       many NLO models). The default run_card of such processes is also corrected.
+   OM: csc and sec in the parameters or couplings of a UFO model were swapped in the C++
+       (mg7, standalone) and quadruple precision Fortran outputs.
+   RW+OM: EW Sudakov corrections in aMC@NLO outputs with --ewsudakov: at fixed order the
+       parameter renormalization was missing, and the generation of events never finished
+       (both since v0.4.0). The reweighting (change include_sudakov True) was not affected.
    VD: density mode of the reweighting:it was helding the complex conjugate of the density matrix 
        
 - 1.0.0 (16/12/26)
