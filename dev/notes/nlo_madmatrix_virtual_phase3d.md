@@ -3021,6 +3021,64 @@ Left:
 - `libiregi.a` is still built by the template, though the C++ virtual does not call IREGI.
 - The EW Sudakov wrapper (`ewsudakov_wrapper.f`) is Phase 3f's part of G7.
 
+### The parent's review of the bridge (2026-12-26)
+
+The review of `761575ca97..e6ab0bbba4` found four regressions against `9f54a4e4a3`, which
+evaluated these processes, and four smaller points. Each has a commit and a test that fails on
+`e6ab0bbba4`. The rates are fixed-order runs of `~/Documents/p3d_work/review/rv.sh` (laptop,
+`req_acc_FO` 0.005, 0.002 for the running model), against `--me_exporter=fortran` at the same seed.
+
+1. **Running parameters** (models with `running.py`, `59457b7797`). The virtual kept them at their card values
+   while the Born and the reals evolve them, so the poles did not cancel once the scale left the
+   card's. Now `loop_couplings.py` takes the running blocks of the virtual's couplings
+   (`model_handling.running_blocks`). The evolved parameters are inputs of `event`, and every
+   coupling that reads them is computed per event. `ModelValues::evolve` evolves them to g' as
+   `RunningEvolution.h` does: `expmv` now lives in `MatrixExponential.h`, which both include.
+   `LoopUmami.h` takes `UMAMI_IN_G_STRONG_EXTRA_SCALE` and the constants
+   `umami:running_flavours` and `umami:running_g0:<block>`, and the rescue's double-double
+   couplings use the same evolved values. A g' that is not positive keeps the card values, as
+   MadLoop does before the model sets GOTHER. On the Fortran side, `nlo_virtual_running.f` (per P
+   directory) gives the constants, from `ALPHAS` at each block's scale and `MAXJETFLAVOR` as for
+   the reals, and GOTHER. GOTHER is part of a stored request's key. Masses or widths that depend
+   on the running parameters, and couplings that read the extra scale itself, are refused at
+   output. u u~ > e+ e- [QCD] in `tests/input_files/loop_sm_runningZe`: poles 20/20, mg7
+   503.1 ± 1.0 pb against 502.6 ± 1.0 pb. Test: `test_loop_running`.
+2. **Complex-mass scheme** (`d732e1d002`). The massive tree propagators now take their complex
+   mass `cxmake( DBLE(CMASS_m), DIMAG(CMASS_m) )`, as MadMatrix's tree calls do. Before, the
+   output refused them. `LoopCouplings.h` writes the parts of CMASS_<mass>, and the mass itself
+   for a particle without a width. Results, against Fortran:
+   - u u~ > t t~ [QCD]: poles 20/20, the single pole equal to 1e-14; mg7 226.8 ± 8.8 pb against
+     227.1 ± 7.9 pb. Both runs stop at the same "too many points" guard before they reach the
+     accuracy.
+   - u d~ > e+ ve [QCD]: poles 20/20, 4714 ± 18 pb against 4730 ± 16 pb.
+
+   Test: `test_loop_complex_mass`. P1D's `BWCUTOFF` routines are not in the virtual.
+3. **Loop-model expressions** (`5fa6fc2ea3`). `X if C else Y` is written `condif`, as MadLoop's
+   Fortran writes it. `LoopModel.h` has tan, atan, asin, acos, sinh, cosh, tanh, log10, cbrt, cot
+   and phase in double and double-double, and the complex functions. An expression that calls a
+   function `LoopModel.h` lacks is refused at output. Test: `test_loop_model_functions`.
+4. **test_automatic_storage** (`a523d86a79`): its driver stubs the record pass of BinothLHA.
+5. **No prefetch without a C++ virtual** (`c893a3988b`): `virtual_prefetchable` of the three
+   BinothLHA variants. Test: `test_virtual_prefetchable`.
+6. **standalone_fortran --fks writes no C++ virtual** (`300b01fc4e`). Test:
+   `test_w_nlo_standalone_fks_mg7_has_no_virtual`.
+7. **An entry missing from a block of the card** gives the default (`ecd996b0fb`, `read_slha.cc`).
+   The older copy `template_files/read_slha.cc` (standalone_cpp) has the same bug. Test:
+   `test_madmatrix_read_slha`.
+8. **check_poles** sets `/model_scale/` and is relinked when `$(LIBS)` changes (`db00044a2e`).
+   Test: `test_check_poles_template`.
+
+Found on the way, not changed:
+
+- `ufo_expression_parsers.py` swaps csc and sec in the quadruple-precision Fortran parser and in
+  the C++ parser (csc gives 1/cos). The double Fortran parser is right.
+- `tests/unit_tests/fks` as one run: the goldens of `testIO_test_pptt_ewsudakovSA` and
+  `testIO_test_ppzz_ewsudakov` drift. The bridge's diff touches none of the lines that drift
+  (`MC_EVALUATE_PROVIDER_BATCH`, `EWSUD_HELSELECT`). The ppzz line's `G_EXTRA` comes from
+  `8f940722a9` (EW Sudakov at the current couplings), which predates the bridge.
+  `TestTaggedPhotonStatistics.setUpClass` fails in that run ("loop_qcd_qed_sm is already
+  considered a Python library").
+
 ## Changes to the plan's Phase 3d
 
 The plan's Phase 3d was written on 2026-12-19, before the goal of 2026-12-22. It keeps generated Fortran
