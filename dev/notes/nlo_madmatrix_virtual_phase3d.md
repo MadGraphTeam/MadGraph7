@@ -2909,6 +2909,10 @@ The md5 is that of the event file without its header. Three runs per output:
 | p p → t t̄, physical flavours | byte-identical (`da7a4f880415`) | 623.6 ± 3.0 | 5,468 / 0 / 62 = 62 |
 | p p → e⁺e⁻ j, grouped, several flavours per cohort | byte-identical (`d0c898b22952`) | 1126 ± 11 | 49,848 / 0 / 173 = 173 |
 
+The grouped p p → e⁺e⁻ j outputs of steps 5 and 6 were written after G7, so they summed the
+virtual over the helicities (fix 9 of the review below). Their identity does not cover the pick
+of a helicity per row. Grouped p p → W⁺ j, after the fix, covers it in FO and MC@NLO.
+
 - **Set-up calls**: the record pass of the first cohort of a job runs before any draw. Each of
   its draws whose flavour has not been checked yet is a set-up call, so a job evaluates up to 8
   virtuals alone per flavour.
@@ -2965,6 +2969,12 @@ fluctuation. This is left for phase 4b. The v16 t t̄ j errors (3.0-3.7 pb) are 
 (2.4) at a similar number of points.
 
 #### Time per run and the virtual's share (AVX2)
+
+The mg7 outputs of P2 (e⁺e⁻ j, 2 virtual rows per P directory), P5 (W⁺ j, 4) and e⁺e⁻ j j (2 and
+10) ran with `HELFILTER_PER_VIRTUAL_FLAVOR = .FALSE.` (fix 9 of the review below), so their virtual
+summed over the helicities: their mg7 virtual times and shares below are too high. The Fortran
+outputs pick a helicity (".TRUE.", "Do MC over helicities" in their logs). P3 (t t̄) and t t̄ j
+have one row per P directory and are not affected.
 
 | process | v16 on | v16 voff | v1 | F | virtual, on / voff / v1 |
 |---|---|---|---|---|---|
@@ -3170,6 +3180,22 @@ evaluated these processes, and four smaller points. Each has a commit and a test
    `test_madmatrix_read_slha`.
 8. **check_poles** sets `/model_scale/` and is relinked when `$(LIBS)` changes (`db00044a2e`).
    Test: `test_check_poles_template`.
+9. **The helicity of the virtual with several flavour rows** (`546dfa36b5`, found by the review
+   of the physics runs). Since G7 (`de87356eb8`) nothing set `virtual_filter_flavor` on the loop
+   matrix element of an mg7 output: MadLoop's writer, which did, is no longer called there.
+   - fks_info.inc then had `HELFILTER_PER_VIRTUAL_FLAVOR = .FALSE.` for a P directory with
+     several virtual rows. `driver_mintFO`, `driver_mintMC` and `check_poles` summed the virtual
+     over the helicities, although the library keeps one filter per row (`HelFilter_<row>.dat`).
+   - Rates were right; the virtual cost 1.5 to 2 times more.
+   - `loop_numerator.virtual_filter_flavor` is now the one place that computes it, for the C++
+     library and for the FKS exporter's mg7 branch.
+   - Test: `test_virtual_helicity_filter_flag` (grouped p p > e+ e- [QCD]: each P directory's flag
+     equals the Fortran output's, and the library's `filter_flavor` is -1 exactly where it is
+     `.TRUE.`).
+   - Grouped p p > w+ j [QCD], `loop_sm-ckm`, seed 7: every log says "Do MC over helicities".
+     Batched and one by one are identical in FO (52760 ± 380 pb, 21 files) and in MC@NLO without
+     shower (54210 ± 1400 pb, 96 files with 24 event files), but for the CPU-time column of
+     `res_*.dat`.
 
 Found on the way, not changed:
 
