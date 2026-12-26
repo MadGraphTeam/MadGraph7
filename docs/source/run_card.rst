@@ -297,7 +297,8 @@ The files of a run: the event file format, its compression, and the name of the 
 
 ``survey_min_iters`` (``3``), ``survey_max_iters`` (``3``), ``survey_target_precision`` (``0.1``)
     The survey adapts the sampling before events are generated. These set the minimum and
-    maximum number of iterations and the relative precision the survey aims for.
+    maximum number of iterations and the relative precision the survey aims for: after the
+    minimum, it goes on until every channel has reached the precision.
 
 ``max_overweight_truncation`` (``0.001``)
     Fraction of the weight distribution's tail that is ignored when the maximum weight for

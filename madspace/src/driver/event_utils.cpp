@@ -222,10 +222,9 @@ void madspace::sum_channel_status(
     GeneratorStatus& status
 ) {
     double total_mean = 0., total_var = 0.;
-    double total_mean_abs = 0., total_var_abs = 0.;
+    double total_mean_abs = 0., total_var_abs = 0., total_var_abs_opt = 0.;
     std::size_t total_count = 0, total_count_opt = 0;
     std::size_t total_count_after_cuts = 0, total_count_after_cuts_opt = 0;
-    std::size_t total_integ_count = 0;
     std::size_t iterations = 0;
     std::size_t count_invalid_step_values = 0;
     bool optimized = true;
@@ -234,10 +233,12 @@ void madspace::sum_channel_status(
         auto& chan_status = channel->status();
         auto integral = channel->result_integral();
         // special case for channels with 0 samples, as they have nan variance
-        if (bad_channel == nullptr && integral.count > 0 &&
-            (!std::isfinite(integral.mean) || !std::isfinite(integral.variance) ||
-             !std::isfinite(integral.mean_abs) ||
-             !std::isfinite(integral.variance_abs))) {
+        if (bad_channel == nullptr &&
+            (!channel->weights_finite() ||
+             (integral.count > 0 &&
+              (!std::isfinite(integral.mean) || !std::isfinite(integral.variance) ||
+               !std::isfinite(integral.mean_abs) ||
+               !std::isfinite(integral.variance_abs))))) {
             bad_channel = channel.get();
         }
         if (channel->uses_integral_prior()) {
@@ -248,6 +249,7 @@ void madspace::sum_channel_status(
             total_var += error * error;
             total_mean_abs += mean_abs;
             total_var_abs += error_abs * error_abs;
+            total_var_abs_opt += error_abs * error_abs;
         } else {
             total_mean += integral.mean;
             total_mean_abs += integral.mean_abs;
@@ -255,12 +257,16 @@ void madspace::sum_channel_status(
                 total_var += integral.variance / integral.count;
                 total_var_abs += integral.variance_abs / integral.count;
             }
+            // with the points since the last reset of the event files only
+            double std_dev = chan_status.rel_std_dev * integral.mean_abs;
+            if (chan_status.count_opt > 0 && std::isfinite(std_dev)) {
+                total_var_abs_opt += std_dev * std_dev / chan_status.count_opt;
+            }
         }
         total_count += chan_status.count;
         total_count_opt += chan_status.count_opt;
         total_count_after_cuts += chan_status.count_after_cuts;
         total_count_after_cuts_opt += chan_status.count_after_cuts_opt;
-        total_integ_count += integral.count;
         iterations = std::max(chan_status.iterations, iterations);
         count_invalid_step_values += chan_status.count_invalid_step_values;
         if (!chan_status.optimized) {
@@ -273,9 +279,9 @@ void madspace::sum_channel_status(
             ? std::format(
                   "channel '{}' after {} samples (mean={}, variance={})",
                   bad_channel->status().name,
-                  bad_channel->result_integral().count,
-                  bad_channel->result_integral().mean,
-                  bad_channel->result_integral().variance
+                  bad_channel->cross_section().count(),
+                  bad_channel->cross_section().mean(),
+                  bad_channel->cross_section().variance()
               )
             : std::format("the sum over channels (mean={})", total_mean);
         throw std::runtime_error(
@@ -297,7 +303,8 @@ void madspace::sum_channel_status(
     status.error = std::sqrt(total_var);
     status.mean_abs = total_mean_abs;
     status.error_abs = std::sqrt(total_var_abs);
-    status.rel_std_dev = std::sqrt(total_var_abs * total_integ_count) / total_mean_abs;
+    status.rel_std_dev =
+        std::sqrt(total_var_abs_opt * total_count_opt) / total_mean_abs;
     status.count = total_count;
     status.count_opt = total_count_opt;
     status.count_after_cuts = total_count_after_cuts;

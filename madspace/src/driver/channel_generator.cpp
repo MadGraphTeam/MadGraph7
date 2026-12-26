@@ -214,8 +214,9 @@ ChannelEventGenerator::ChannelEventGenerator(
             runtimes.observable_histograms =
                 build_runtime(_histogram_function.value(), context, false);
         }
+        std::vector<Histogram> empty_histograms;
         for (auto& item : histograms.value().observables()) {
-            _histograms.push_back({
+            empty_histograms.push_back({
                 .name = item.observable.name(),
                 .min = item.min,
                 .max = item.max,
@@ -223,6 +224,7 @@ ChannelEventGenerator::ChannelEventGenerator(
                 .bin_errors = std::vector<double>(item.bin_count + 2),
             });
         }
+        _histograms = PlannedHistograms(empty_histograms);
     }
 }
 
@@ -439,6 +441,7 @@ void ChannelEventGenerator::unweight_file(MixMaxRandom& rand_gen) {
 void ChannelEventGenerator::integrate(const GeneratorBatchJob& job) {
     auto w_view = job.weights.view<double, 1>();
     std::size_t sample_count_after_cuts = 0;
+    RunningIntegral job_integral, job_abs_integral;
     for (std::size_t i = 0; i < w_view.size(); ++i) {
         if (w_view[i] != 0) {
             ++sample_count_after_cuts;
@@ -449,9 +452,12 @@ void ChannelEventGenerator::integrate(const GeneratorBatchJob& job) {
         if (_field_indices.bias != -1 && weight != 0.) {
             weight /= job.biases.view<double, 1>()[i];
         }
-        _cross_section.push(weight);
-        _abs_cross_section.push(std::abs(w_view[i]));
+        job_integral.push(weight);
+        job_abs_integral.push(std::abs(w_view[i]));
     }
+    _cross_section.merge(job_integral);
+    _abs_cross_section.merge(job_abs_integral);
+    _integral.add(job_integral, job_abs_integral);
     update_status_integrals();
     _status.count += w_view.size();
     _status.count_opt += w_view.size();
@@ -460,16 +466,17 @@ void ChannelEventGenerator::integrate(const GeneratorBatchJob& job) {
     _status.count_after_cuts_opt += sample_count_after_cuts;
 
     if (job.hists.size() > 0) {
-        for (std::size_t i = 0; i < job.hists.size() / 2; ++i) {
+        std::vector<Histogram> sums(job.hists.size() / 2);
+        for (std::size_t i = 0; auto& hist : sums) {
             auto hist_view = job.hists.at(2 * i).view<double, 2>()[0];
             auto hist2_view = job.hists.at(2 * i + 1).view<double, 2>()[0];
-            auto& chan_hist = _histograms.at(i);
             for (std::size_t j = 0; j < hist_view.size(); ++j) {
-                // raw sums; normalized in EventGenerator::histograms()
-                chan_hist.bin_values.at(j) += hist_view[j];
-                chan_hist.bin_errors.at(j) += hist2_view[j];
+                hist.bin_values.push_back(hist_view[j]);
+                hist.bin_errors.push_back(hist2_view[j]);
             }
+            ++i;
         }
+        _histograms.add(w_view.size(), sums);
     }
 
     if (job.vegas_hist.size() > 0) {
@@ -745,6 +752,202 @@ std::size_t ChannelEventGenerator::next_vegas_batch_size() {
     return batch_size;
 }
 
+void PlannedStepSums::start_batch(double share) {
+    _sums = estimate();
+    _weights.start_batch(share, _batch.count);
+    _batch = {};
+}
+
+void PlannedStepSums::reopen(double keep) {
+    auto sums = estimate();
+    _weights.reopen(keep, _batch.count);
+    _batch = {};
+    _sums.clear();
+    if (keep > 0.) {
+        _sums.resize(sums.size());
+        for (auto [total, old_sums] : zip(_sums, sums)) {
+            total.add_scaled(old_sums, keep);
+        }
+    }
+}
+
+void PlannedStepSums::add(const StepIntegral& integral) {
+    _batch.count += integral.count;
+    _batch.sums.resize(std::max(_batch.sums.size(), integral.sums.size()));
+    for (auto [batch_sums, sums] : zip(_batch.sums, integral.sums)) {
+        batch_sums += sums;
+    }
+}
+
+std::vector<StepSums> PlannedStepSums::estimate() const {
+    auto sums = _sums;
+    if (_weights.batch() > 0. && _batch.count > 0) {
+        sums.resize(std::max(sums.size(), _batch.sums.size()));
+        double factor = _weights.batch() / _batch.count;
+        for (auto [total, batch_sums] : zip(sums, _batch.sums)) {
+            total.add_scaled(batch_sums, factor);
+        }
+    }
+    return sums;
+}
+
+void ChannelEventGenerator::set_expected(double abs_integral, double efficiency) {
+    if (!(abs_integral >= 0.) || !(efficiency >= 0.) || !std::isfinite(abs_integral) ||
+        !std::isfinite(efficiency)) {
+        throw std::invalid_argument("The expected values must be finite");
+    }
+    _expected_abs_integral = abs_integral;
+    _expected_efficiency = efficiency;
+}
+
+double ChannelEventGenerator::expected_abs_integral() const {
+    if (_abs_cross_section.count() == 0) {
+        return _expected_abs_integral;
+    }
+    return result_integral().mean_abs;
+}
+
+double ChannelEventGenerator::expected_efficiency() const {
+    if (_abs_cross_section.count() == 0) {
+        return _expected_efficiency;
+    }
+    // from the weights, as the first iterations of the survey unweight no events
+    double mean = _abs_cross_section.mean();
+    if (!(mean > 0.) || !(_max_weight > 0.)) {
+        return 0.;
+    }
+    double efficiency = mean / _max_weight * _status.count_opt / _count_requested_opt;
+    if (!_step_settings.empty() && _first_step_count > 0. &&
+        _status.count_unweighted > 0.) {
+        efficiency *= _status.count_unweighted / _first_step_count;
+    }
+    return efficiency;
+}
+
+double ChannelEventGenerator::final_max_weight() const {
+    double max_weight = _max_weight;
+    if (_max_weight_fixed || _freeze_count > _config.freeze_max_weight_after) {
+        return max_weight;
+    }
+    // With all points, the budget of apply_truncation_budget() is the fraction
+    // max_overweight_truncation of the integral of the absolute weights.
+    double max_truncation = _config.max_overweight_truncation *
+        _abs_cross_section.mean() * _abs_cross_section.count();
+    double w_sum = 0.;
+    for (auto w : _large_weights) {
+        w_sum += w;
+        if (w <= max_weight || w_sum > max_truncation) {
+            return std::max(w, max_weight);
+        }
+    }
+    return max_weight;
+}
+
+double ChannelEventGenerator::remaining_point_count(double count_unweighted) const {
+    double missing = std::max(_status.count_target - count_unweighted, 0.);
+    if (missing == 0.) {
+        return 0.;
+    }
+    double efficiency = expected_efficiency();
+    if (_abs_cross_section.count() > 0 && _max_weight > 0.) {
+        // a larger maximum weight also takes away events that were accepted so far
+        double factor = _max_weight / final_max_weight();
+        efficiency *= factor;
+        missing = std::max(_status.count_target - factor * count_unweighted, 0.);
+    }
+    if (efficiency == 0.) {
+        return std::numeric_limits<double>::infinity();
+    }
+    // Whole points: the event counts can differ by rounding errors between runs with
+    // different thread counts, which must not reach the weights of the batches.
+    return std::ceil(missing / efficiency);
+}
+
+double ChannelEventGenerator::first_step_rel_error() const {
+    auto integral = first_step_integral();
+    return std::sqrt(integral.variance_abs / integral.count) / integral.mean_abs;
+}
+
+void ChannelEventGenerator::start_batch(double share, bool unweight) {
+    _integral.start_batch(share);
+    _histograms.start_batch(share);
+    _planned_step_sums.start_batch(unweight ? share : 0.);
+}
+
+void ChannelEventGenerator::plan_vegas_batch(
+    std::size_t batch_count,
+    const std::vector<std::size_t>& later_batches,
+    bool unweight,
+    bool update_plan
+) {
+    if (update_plan || !_integral.has_estimate()) {
+        // the batch replaces the events so far
+        _planned_count = _config.integral_reserve * remaining_point_count(0.);
+    }
+    // The first iteration of a grid that is still flat has a much larger variance.
+    bool flat_grid = _status.iterations == 0 && needs_optimization();
+    if (!std::isfinite(_planned_count) || (flat_grid && !later_batches.empty())) {
+        // without an efficiency nothing is known about the later points
+        start_batch(0., unweight);
+        return;
+    }
+    if (later_batches.empty() && _planned_count <= batch_count) {
+        start_batch(1., unweight);
+        return;
+    }
+    // The variance per point falls roughly like the inverse of the batch size as long
+    // as the grid improves, so the best weight of a batch goes with the square of its
+    // size.
+    double batch_size = batch_count;
+    double later_squares = 0.;
+    for (double later_size : later_batches) {
+        later_squares += std::pow(later_size / batch_size, 2);
+    }
+    later_squares = std::max(later_squares, std::pow(_planned_count / batch_size, 2));
+    start_batch(1. / (1. + later_squares), unweight);
+}
+
+void ChannelEventGenerator::plan_generation_batch(std::size_t batch_count) {
+    double planned = remaining_point_count(_status.count_unweighted);
+    // A small batch must not get all of a large weight that is left over.
+    planned = std::max(planned, static_cast<double>(closing_batch_count()));
+    double share = planned > batch_count ? batch_count / planned : 1.;
+    if (!std::isfinite(planned)) {
+        // Nothing is known about the channel, so this batch only serves to plan the
+        // next ones.
+        share = 0.;
+    }
+    start_batch(share, true);
+}
+
+std::size_t ChannelEventGenerator::closing_batch_count() const {
+    // from raw to requested points
+    double request_fraction = _status.count_opt > 0
+        ? static_cast<double>(_count_requested_opt) / _status.count_opt
+        : 1.;
+    double count = _status.count_opt;
+    if (_integral.has_estimate()) {
+        count = _integral.closing_count();
+        if (!_step_settings.empty()) {
+            count = std::max(count, _planned_step_sums.closing_count());
+        }
+        count *= _config.integral_closing_fraction;
+
+        double rel_error = first_step_rel_error();
+        double precision = _config.survey_target_precision;
+        if (_config.survey_max_iters > _config.survey_min_iters &&
+            rel_error < precision) {
+            // The survey iterated until the channel had this precision. Do not lose it
+            // to the weight that was kept for the iterations that did not follow.
+            double open = _integral.open_weight();
+            double needed = std::pow(open * _abs_cross_section.rel_std_dev(), 2) /
+                (std::pow(precision, 2) - std::pow((1. - open) * rel_error, 2));
+            count = std::max(count, _config.integral_reserve * needed);
+        }
+    }
+    return std::max<std::size_t>(1, std::ceil(count * request_fraction));
+}
+
 void ChannelEventGenerator::clear_events() {
     _status.count_unweighted = 0;
     if (!_max_weight_fixed) {
@@ -778,10 +981,7 @@ void ChannelEventGenerator::clear_events() {
         state.sums = {};
         state.freeze_count = 0.;
     }
-    for (auto& hist : _histograms) {
-        std::fill(hist.bin_values.begin(), hist.bin_values.end(), 0.);
-        std::fill(hist.bin_errors.begin(), hist.bin_errors.end(), 0.);
-    }
+    _histograms.clear_current();
 }
 
 void ChannelEventGenerator::update_max_weight(Tensor weights, bool unweight) {
@@ -1047,12 +1247,22 @@ void ChannelEventGenerator::save(const std::string& file_name) const {
 std::string ChannelEventGenerator::to_json(bool include_estimates) const {
     json j;
     j = *this;
+    if (double efficiency = expected_efficiency(); efficiency > 0.) {
+        j["expected"] = {
+            {"efficiency", efficiency},
+            {"abs_integral", expected_abs_integral()},
+        };
+    }
     if (include_estimates) {
         j["max_weight"] = _max_weight;
         auto integral = result_integral();
         double error = std::sqrt(integral.variance_abs / integral.count);
         if (integral.count > 1 && std::isfinite(error) && error > 0) {
-            j["abs_integral"] = {{"mean", integral.mean_abs}, {"error", error}};
+            j["abs_integral"] = {
+                {"mean", integral.mean_abs},
+                {"error", error},
+                {"count", integral.count},
+            };
             j["integral"] = {
                 {"mean", integral.mean},
                 {"error", std::sqrt(integral.variance / integral.count)}
@@ -1127,6 +1337,13 @@ ChannelEventGenerator ChannelEventGenerator::load_json(
     if (channel.contains("max_weight") && channel.at("max_weight").get<double>() > 0) {
         generator.set_fixed_max_weight(channel.at("max_weight").get<double>());
     }
+    if (channel.contains("expected")) {
+        auto& expected = channel.at("expected");
+        generator.set_expected(
+            expected.at("abs_integral").get<double>(),
+            expected.at("efficiency").get<double>()
+        );
+    }
     if (channel.contains("provided_indices")) {
         generator._provided_indices =
             channel.at("provided_indices").get<std::array<bool, 3>>();
@@ -1138,7 +1355,8 @@ ChannelEventGenerator ChannelEventGenerator::load_json(
     if (channel.contains("abs_integral")) {
         generator.set_abs_integral_prior(
             channel.at("abs_integral").at("mean").get<double>(),
-            channel.at("abs_integral").at("error").get<double>()
+            channel.at("abs_integral").at("error").get<double>(),
+            channel.at("abs_integral").at("count").get<std::size_t>()
         );
     }
     if (channel.contains("integral")) {
@@ -1160,11 +1378,15 @@ void ChannelEventGenerator::set_fixed_max_weight(double max_weight) {
     _unweighted_accept_count = 0;
 }
 
-void ChannelEventGenerator::set_abs_integral_prior(double mean, double error) {
-    if (!(mean > 0) || !(error > 0) || !std::isfinite(mean) || !std::isfinite(error)) {
+void ChannelEventGenerator::set_abs_integral_prior(
+    double mean, double error, std::size_t count
+) {
+    if (!(mean > 0) || !(error > 0) || count == 0 || !std::isfinite(mean) ||
+        !std::isfinite(error)) {
         throw std::invalid_argument("The integral prior must be positive and finite");
     }
     _abs_integral_prior = {mean, error};
+    _abs_integral_prior_count = count;
 }
 
 void ChannelEventGenerator::set_integral_prior(double mean, double error) {
@@ -1191,18 +1413,34 @@ double ChannelEventGenerator::abs_integral_estimate(bool final_step) const {
     if (!_abs_integral_prior) {
         return mean;
     }
-    auto [prior_mean, prior_error] = *_abs_integral_prior;
-    double error = std::sqrt(integral.variance_abs / integral.count);
+    double prior_mean = _abs_integral_prior->first;
     if (uses_integral_prior(final_step)) {
         return prior_mean;
     }
-    double prior_weight = 1. / (prior_error * prior_error);
-    double weight = 1. / (error * error);
+    auto prior_weight = static_cast<double>(_abs_integral_prior_count);
+    auto weight = static_cast<double>(integral.count);
     return (prior_mean * prior_weight + mean * weight) / (prior_weight + weight);
 }
 
-ChannelEventGenerator::IntegralEstimate
-ChannelEventGenerator::first_step_integral() const {
+IntegralEstimate ChannelEventGenerator::first_step_integral() const {
+    return uses_current_integral() ? current_integral() : _integral.estimate();
+}
+
+// The first nonzero weight may be in a batch that only serves to plan the next ones.
+// Without an integral, the channel would not get any events.
+bool ChannelEventGenerator::uses_current_integral() const {
+    return !_integral.has_estimate() ||
+        (_integral.estimate().mean_abs == 0. && _abs_cross_section.mean() > 0.);
+}
+
+bool ChannelEventGenerator::weights_finite() const {
+    return std::isfinite(_cross_section.mean()) &&
+        std::isfinite(_cross_section.variance()) &&
+        std::isfinite(_abs_cross_section.mean()) &&
+        std::isfinite(_abs_cross_section.variance());
+}
+
+IntegralEstimate ChannelEventGenerator::current_integral() const {
     return {
         .mean = _cross_section.mean(),
         .variance = _cross_section.variance(),
@@ -1212,8 +1450,27 @@ ChannelEventGenerator::first_step_integral() const {
     };
 }
 
-ChannelEventGenerator::IntegralEstimate ChannelEventGenerator::result_integral() const {
-    auto first = first_step_integral();
+IntegralEstimate ChannelEventGenerator::result_integral() const {
+    if (_step_settings.empty()) {
+        return first_step_integral();
+    }
+    auto step_sums = _planned_step_sums.estimate();
+    return add_step_ratios(
+        first_step_integral(), step_sums.empty() ? current_step_sums() : step_sums
+    );
+}
+
+std::vector<StepSums> ChannelEventGenerator::current_step_sums() const {
+    std::vector<StepSums> sums;
+    for (auto& state : _step_states) {
+        sums.push_back(state.sums);
+    }
+    return sums;
+}
+
+IntegralEstimate ChannelEventGenerator::add_step_ratios(
+    const IntegralEstimate& first, const std::vector<StepSums>& step_sums
+) const {
     if (_step_settings.empty() || first.count == 0) {
         return first;
     }
@@ -1224,13 +1481,13 @@ ChannelEventGenerator::IntegralEstimate ChannelEventGenerator::result_integral()
     double mean_abs = first.mean_abs;
     double var_abs = first.variance_abs / count;
     double mean = mean_abs, var = var_abs;
-    for (std::size_t i = 0; i < _step_states.size(); ++i) {
-        auto& sums = _step_states.at(i).sums;
+    for (std::size_t i = 0; i < step_sums.size(); ++i) {
+        auto& sums = step_sums.at(i);
         auto [ratio_abs, ratio_var_abs] = sums.ratio(false);
         if (!std::isfinite(ratio_abs) || !std::isfinite(ratio_var_abs)) {
             return first;
         }
-        bool last = i + 1 == _step_states.size();
+        bool last = i + 1 == step_sums.size();
         auto [ratio, ratio_var] = last
             ? sums.ratio(true)
             : std::pair<double, double>{ratio_abs, ratio_var_abs};
@@ -1260,7 +1517,12 @@ void ChannelEventGenerator::update_status_integrals() {
     _status.error = std::sqrt(integral.variance / integral.count);
     _status.mean_abs = integral.mean_abs;
     _status.error_abs = std::sqrt(integral.variance_abs / integral.count);
-    _status.rel_std_dev = std::sqrt(integral.variance_abs) / integral.mean_abs;
+    // of the current grid, without the earlier iterations
+    auto current = add_step_ratios(current_integral(), current_step_sums());
+    if (!(current.mean_abs > 0.)) {
+        current = integral;
+    }
+    _status.rel_std_dev = std::sqrt(current.variance_abs) / current.mean_abs;
 }
 
 void ChannelEventGenerator::set_weighting_steps(
@@ -1499,6 +1761,7 @@ void ChannelEventGenerator::add_step_integral(const StepIntegral& integral) {
     for (std::size_t i = 0; i < integral.sums.size(); ++i) {
         _step_states.at(i).sums += integral.sums.at(i);
     }
+    _planned_step_sums.add(integral);
     update_status_integrals();
 }
 
@@ -1644,7 +1907,7 @@ void madspace::to_json(nlohmann::json& j, const ChannelEventGenerator& channel) 
     json histogram_function;
     if (channel._histogram_function) {
         histogram_function = json(channel._histogram_function.value());
-        for (auto& hist : channel._histograms) {
+        for (auto& hist : channel.histograms()) {
             histograms.push_back(
                 json{
                     {"name", hist.name},
