@@ -109,6 +109,16 @@ ANNOUNCEMENT:
        reweighted to w+ w-). An event without the lines of the decaying particles that fits
        several decays (z > u u~ with d d~, or z > d d~ with u u~) is refused, as without
        grouping: it could get the weight of the wrong one (e+ e- > z h, h > z z).
+   OM: reweighting: when two matrix elements have the same initial/final state, the first one was
+       used for all the events, without a message. For e+ e- > z z plus e+ e- > z h, all decaying
+       to ta+ ta-, the z h events had the matrix element of z z, with or without flavour
+       grouping. The lines of the decaying particles now tell which one gives the event (also
+       in the density mode). An event that fits several of them, with different values, is
+       refused, also for processes without decay (p p > t t~ QED=0 plus p p > t t~ QCD=0):
+       'change use_eventid True' then takes the one with the process number of the event.
+   OM: reweighting: two processes with the same particles written in another order were refused:
+       p p > j w+ plus p p > w- j, w > j j with flavour grouping, p p > w+ w- plus p p > z z,
+       w > j j, z > j j without it.
    OM: without flavour grouping (apply_flavor_grouping False): long names of decay chains
        (4 tops) gave the same directory to several matrix elements, of which only one was
        kept; decay chains with beams that have some flavours in common only (define us = u s;

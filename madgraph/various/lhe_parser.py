@@ -2716,13 +2716,28 @@ class LegOrder(tuple):
         codes;
     flavors: with flavor grouping, {prefix: the pdgs on the grouped legs for
         each flavor of this matrix element, 0 for the other legs}; None: not
-        known."""
+        known.
+    The reweighting also sets
+    slot: the position in get_pdg_order, from 1;
+    procid: the process number (@N);
+    shared: whether another slot has the same particles;
+    hidden: whether a previous slot has the same codes in the same order."""
+
+    slot = procid = None
+    shared = hidden = False
 
     def __new__(cls, order, decays=None, flavors=None):
         obj = super().__new__(cls, (list(order[0]), list(order[1])))
         obj.decays = decays or {}
         obj.flavors = flavors
         return obj
+
+    def with_codes(self, codes):
+        """This matrix element with other codes on its legs"""
+
+        new = LegOrder(codes, self.decays)
+        new.slot, new.procid = self.slot, self.procid
+        return new
 
     @classmethod
     def conjugate(cls, order, conj, event):
@@ -5066,7 +5081,8 @@ class Event(list):
 
     def has_decays(self, order, merged_map=None):
         """Whether the event has the resonances of the matrix element `order`
-        (a LegOrder), with products that fit its legs"""
+        (a LegOrder), with products that fit its legs (and its flavors, when
+        they are known)"""
 
         if merged_map:
             map_pdg = lambda pdg: merged_pdg(pdg, merged_map)
@@ -5077,8 +5093,31 @@ class Event(list):
                                           merged_map=merged_map)
         except ValueError:
             return False
-        return any(True for decays in order.decays.values()
-                   for _ in self._fill_decays(mapping, map_pdg, decays))
+        flavors = order.flavors or {}
+        return any(prefix not in flavors or
+                   self._fit_flavors(mapping, map_pdg, groups, flavors[prefix])
+                   for prefix, decays in order.decays.items()
+                   for groups in self._fill_decays(mapping, map_pdg, decays))
+
+    def has_order(self, order, merged_map=None):
+        """Whether the final state of the event is written in the order of
+        `order` (a LegOrder with the codes of the event), for its flavors when
+        they are known"""
+
+        if merged_map:
+            map_pdg = lambda pdg: merged_pdg(pdg, merged_map)
+        else:
+            map_pdg = lambda pdg: pdg
+        if order[1] != [map_pdg(part.pid) for part in self
+                        if part.status == 1]:
+            return False
+        flavors = getattr(order, 'flavors', None)
+        if not flavors:
+            return True
+        mapping, _ = self.get_mapping(order, allow_reversed=False,
+                                      merged_map=merged_map)
+        row = self._get_flavor(mapping, map_pdg)
+        return any(row in rows for rows in flavors.values())
 
     def _get_movable(self, event_pos2order):
         """(external particles, positions among them of the final-state ones

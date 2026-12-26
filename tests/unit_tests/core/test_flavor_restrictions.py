@@ -453,40 +453,25 @@ class TestFlavorRestrictionReweight(unittest.TestCase):
         self.obj.options['allow_missing_finalstate'] = True
         self.assertEqual(self.obj.missing_matrix_element(self.tag), 0)
 
-    def test_have_different_flavors(self):
-        """Two matrix elements with the same merged codes are an ambiguity
-        only if they have a flavor in common"""
-        library = FakeLibrary()
-        library.py_m1_get_flavor_layout = lambda: (1, 4, 1)
-        library.py_m1_get_pdg_for_flavor = lambda flavor: [21, 5, 5, 23]
-        self.assertTrue(
-            self.obj.have_different_flavors(library, 'm0_', 'm1_'))
-        library.py_m1_get_pdg_for_flavor = lambda flavor: [21, 4, 4, 23]
-        self.assertFalse(
-            self.obj.have_different_flavors(library, 'm0_', 'm1_'))
-        # a library that can not tell
-        self.assertFalse(
-            self.obj.have_different_flavors(library, 'm0_', 'm2_'))
-
-    def test_find_matrix_element(self):
+    def test_find_matrix_elements(self):
         """The flavors decide between the matrix element with the merged codes
         of the event, a crossing folded in another one, and nothing"""
         merged = ((21, 81), (23, 81))
         direct = ([[21, 81], [23, 81]], '/tmp/rw_me_1/SubProcesses', {})
         folded = ([[21, 5], [23, 5]], '/tmp/rw_me_1/SubProcesses', {}, 1, 6)
         self.obj.f2pylib = {('rw_me_1', 2): FakeLibrary()}
-        find = lambda phys, cross: self.obj.find_matrix_element(
+        find = lambda phys, cross: self.obj.find_matrix_elements(
             merged, phys, {merged: direct}, cross, 1)
         light = ((2, 21), (2, 23))
-        self.assertEqual(find(light, {}), direct + (None, None))
-        self.assertIsNone(find(self.tag, {}))
+        self.assertEqual(find(light, {}), [direct + (None, None)])
+        self.assertEqual(find(self.tag, {}), [])
         cross = {merged: [folded + ([21, 5, 23, 5],)]}
-        self.assertEqual(find(light, cross), direct + (None, None))
-        self.assertEqual(find(self.tag, cross), folded)
+        self.assertEqual(find(light, cross), [direct + (None, None)])
+        self.assertEqual(find(self.tag, cross), [folded])
         # u u~ > g z: the crossings are known, not for b. The entry with the
         # same particles up to the side (get_crossing_tag) is not used
         annihilation = ((-81, 81), (21, 23))
-        self.assertIsNone(self.obj.find_matrix_element(
+        self.assertEqual([], self.obj.find_matrix_elements(
             annihilation, ((-5, 5), (21, 23)),
             {((21, 23), (-81, 81)): direct},
             {annihilation: [folded + ([2, -2, 23, 21],)]}, 1))
