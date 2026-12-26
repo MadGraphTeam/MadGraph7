@@ -14147,6 +14147,8 @@ c           This is dummy particle used in multiparticle vertices
         nsubprocs = len(configs[0])
 
         nconfigs = 0
+        # entry of mapconfigs of each configuration written
+        self.written_configs = []
 
         new_pdg = model.get_first_non_pdg()
 
@@ -14156,6 +14158,7 @@ c           This is dummy particle used in multiparticle vertices
                 # Only 3-vertices allowed in configs.inc
                 continue
             nconfigs += 1
+            self.written_configs.append(mapconfigs[iconfig])
 
             # Need s- and t-channels for all subprocesses, including
             # those that don't contribute to this config

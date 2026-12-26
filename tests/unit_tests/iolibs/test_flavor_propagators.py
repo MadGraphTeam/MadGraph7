@@ -132,14 +132,14 @@ class TestFlavorPropagators(unittest.TestCase):
         self.path = tempfile.mkdtemp(prefix='flavor_propagators')
         self.addCleanup(shutil.rmtree, self.path)
 
-    def output(self, model, *lines):
+    def output(self, model, *lines, grouping=True):
         """[path of the P directories] of a madevent output"""
         cmd = Cmd.MasterCmd()
         out = pjoin(self.path, 'out')
         # the P directories are complete before finalize, which is slow
         with mock.patch.object(export_v4.ProcessExporterFortranMEGroup,
                                'finalize'):
-            for line in ('set apply_flavor_grouping True --no_save',
+            for line in ('set apply_flavor_grouping %s --no_save' % grouping,
                          'import model %s' % model) + lines + \
                         ('output madevent %s -f -nojpeg --noeps=True' % out,):
                 cmd.exec_cmd(line, precmd=False, printcmd=False,
@@ -226,3 +226,50 @@ class TestFlavorPropagators(unittest.TestCase):
         self.assertEqual(tables.chan_flav, {1: None})
         self.assertFalse(any(tables.tables['FLVPROP_CONFIG'].values()))
         self.assertEqual(self.check(paths[0], 4), 0)
+
+    def test_bound_state(self):
+        """A bound state has its own routine for configs.inc. SPROP is enough
+        for it, also when an ordinary group is written before"""
+
+        # the states of a UFO model, without the download of sm_onia
+        states = pjoin(self.path, 'states')
+        os.mkdir(states)
+        with open(pjoin(states, 'object_library.py'), 'w') as stream:
+            stream.write("""all_boundstates = []
+
+class Boundstate(object):
+    def __init__(self, **opts):
+        self.__dict__.update(opts)
+        all_boundstates.append(self)
+
+    def get(self, name):
+        return self.__dict__[name]
+""")
+        with open(pjoin(states, 'boundstates.py'), 'w') as stream:
+            stream.write("""from object_library import all_boundstates, Boundstate
+
+psi = Boundstate(pdg_code=443, name='Jpsi(1|3S11)', particles=['c', 'c~'],
+                 mass=3.1, principal=1, spin=3, orbital=0, J=1, color=1,
+                 charge=0, ldme=1.16, texname='jpsi13S11')
+""")
+        group = export_v4.ProcessExporterFortranMEGroup
+        write = group.write_flavor_propagators_file
+        states = 'add model %s --fock_states_only' % states
+        onia = 'g g > Jpsi(1|3S11) g @2'
+        for lines in (('generate ' + onia,),
+                      ('generate u u~ > g g @1',
+                       'add process ' + onia)):
+            with mock.patch.object(group, 'write_flavor_propagators_file',
+                                   autospec=True, side_effect=write) as spy:
+                paths = self.output('sm-c_mass', states, *lines,
+                                    grouping=False)
+            self.assertEqual(len(paths), len(lines))
+            tables = IncludeFiles(paths[-1])
+            configs = tables.get('MAPCONFIG', 0)
+            self.assertTrue(configs)
+            # the configurations of this group, not of the previous one
+            written = [call[0][4] for call in spy.call_args_list
+                       if call[0][2][0].get_nonia()]
+            self.assertEqual(written, [[tables.get('MAPCONFIG', i + 1)
+                                        for i in range(configs)]])
+            self.assertFalse(any(tables.tables['FLVPROP_CONFIG'].values()))

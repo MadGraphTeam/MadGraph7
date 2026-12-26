@@ -2464,6 +2464,54 @@ class TestMECmdShell(unittest.TestCase):
             self.assertLess(abs(val - val0) / math.hypot(err, err0), 4,
                             '%s: %s +- %s vs hel_scalar %s +- %s' % (name, val, err, val0, err0))
 
+    def test_vector_mode_mlm_resonances(self):
+        """check that the events of u u~ > e+ e- e+ e- with MLM merging have the
+        same resonances in scalar and vector mode. In vector mode all the events
+        of a call are clustered before the first one is written, and with
+        nb_warp > 1 they come from channels with the resonances on different
+        legs: without the fix, 40% of the resonances were missing (nb_warp=4)
+        and a few were far off shell (also with nb_warp=1)."""
+
+        nb_res = {}
+        for vector_size, nb_warp in [(1, 1), (8, 1), (8, 4)]:
+            name = '%s_%s' % (vector_size, nb_warp)
+            self.run_dir = pjoin(self.path, 'MGPROC_%s' % name)
+            mg_cmd = MGCmd.MasterCmd()
+            mg_cmd.no_notification()
+            mg_cmd.exec_cmd('set automatic_html_opening False --no_save')
+            mg_cmd.exec_cmd('generate u u~ > e+ e- e+ e-')
+            mg_cmd.exec_cmd('output madevent %s' % self.run_dir)
+
+            run_card = banner.RunCardLO(pjoin(self.run_dir, 'Cards', 'run_card.dat'))
+            for key, value in [('nevents', 2000), ('iseed', 21), ('ickkw', 1),
+                               ('xqcut', 0), ('mmll', 60), ('use_syst', False),
+                               ('vector_size', vector_size),
+                               ('nb_warp', nb_warp)]:
+                run_card.set(key, value, user=True)
+            run_card.write(pjoin(self.run_dir, 'Cards', 'run_card.dat'))
+
+            self.cmd_line = MECmd.MadEventCmdShell(me_dir=self.run_dir)
+            self.cmd_line.no_notification()
+            self.cmd_line.exec_cmd('set automatic_html_opening False')
+            self.do('generate_events -f')
+
+            found = []
+            for event in lhe_parser.EventFile(pjoin(self.run_dir, 'Events',
+                                    'run_01', 'unweighted_events.lhe.gz')):
+                resonances = [p for p in event if p.status == 2]
+                found.append(len(resonances))
+                for p in resonances:
+                    self.assertEqual(p.pid, 23, name)
+                    self.assertLess(abs(p.mass - 91.188), 15 * 2.4414 + 0.01,
+                                    name)
+            self.assertEqual(len(found), 2000)
+            nb_res[name] = sum(found) / 2000.
+
+        # 1.86 per event, with a standard deviation of 0.36
+        for name in nb_res:
+            self.assertLess(abs(nb_res[name] - nb_res['1_1']), 0.05, nb_res)
+            self.assertGreater(nb_res[name], 1.8, nb_res)
+
     def test_e_p_collision(self):
         """check that e p > e j gives the correct result"""
         

@@ -386,18 +386,21 @@ c         write (*,*) ' at graph ',i
 
       subroutine checkbw(nbw,ibwlist,isbw,p)
 c**************************************************************************
-c      Checks if any resonances are on the BW for this configuration
+c      Checks if any resonances are on the BW for this configuration.
+c      Forgets the ones of the previous call, whose event can be from
+c      another configuration.
 c**************************************************************************
       implicit none
       include 'genps.inc'
       include 'maxconfigs.inc'
       include 'nexternal.inc'
+      include 'ncombs.inc'
       real*8 p(0:3,nexternal)
 C $B$ NGRAPHS $E$ !this is a tag for MadWeight
 
 c     ibwlist has ijid, propid
       integer nbw,ibwlist(2,nexternal)
-      logical isbw(*)
+      logical isbw(n_max_cl)
 
       logical             OnBW(-nexternal:0)     !Set if event is on B.W.
       common/to_BWEvents/ OnBW
@@ -416,10 +419,12 @@ C $B$ DECAYBW $E$ !this is a tag for MadWeight
       do i=1,nexternal
         icl(i)=ishft(1,i-1)
       enddo
+      do i=1,n_max_cl
+        isbw(i)=.false.
+      enddo
       do i=-1,-(nexternal-3),-1
         icl(i)=icl(iforest(1,i,this_config))+
      $     icl(iforest(2,i,this_config))
-        isbw(icl(i))=.false.
 C $B$ ONBW $B$ !this is a tag for MadWeight
         call cut_bw(p)
         if(OnBW(i))then
@@ -650,12 +655,7 @@ c**************************************************************************
       do i=0,3
         pcmsp(i)=0
       enddo
-c     Check if any resonances are on the BW, store results in to_checkbw.
-c     checkbw only sets the ones of this channel: forget the ones of the
-c     channel of the previous event
-      do i=1,n_max_cl
-         isbw(i)=.false.
-      enddo
+c     Check if any resonances are on the BW, store results in to_checkbw
       call checkbw(nbw,ibwlist,isbw,p)
       if(btest(mlevel,4).and.nbw.gt.0)
      $     write(*,*) 'Found BWs: ',(ibwlist(1,i),i=1,nbw)

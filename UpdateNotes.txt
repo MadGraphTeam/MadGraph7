@@ -18,6 +18,7 @@
    OM: MLM merging (ickkw=1) in madevent: the clustering could take a pair of partons for a
        resonance because the previous event, from another channel, had one there. This gave
        a few events with a wrong resonance and colour flow (4 of 6000 for g u > w+ w- > 5j).
+       With vector_size > 1 some resonances of the events were also missing or far off shell.
        
 - 1.0.0 (16/12/26)
    MG7: First release of MG7
