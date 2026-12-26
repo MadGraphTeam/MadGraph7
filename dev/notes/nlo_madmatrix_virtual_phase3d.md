@@ -2979,10 +2979,14 @@ have one row per P directory and are not affected.
 | process | v16 on | v16 voff | v1 | F | virtual, on / voff / v1 |
 |---|---|---|---|---|---|
 | t t̄ (s) | 9.7, 9.0, 8.3 | 12.7, 10.1, 8.7 | 12.1, 11.3, 11.3 | 13.0, 14.8, 11.3 | 9.0-9.9 / 9.5-10.4 / 9.3-10.2 % |
-| e⁺e⁻ j (s) | 77.6, 70.3, 98.6 | 76.5, 76.3, 95.1 | 95.7, 67.7, 71.8 | 79.4, 72.6, 85.4 | 5.8-6.0 / 7.2-7.5 / 6.4-7.3 % |
-| W⁺ j (s) | 73.8, 55.9, 59.6 | 80.8, 64.2, 60.6 | 67.8, 76.6, 84.9 | 62.5, 60.1, 69.1 | 3.8-4.3 / 4.7-5.5 / 5.7-6.2 % |
+| e⁺e⁻ j (s) | ~~77.6, 70.3, 98.6~~ * | ~~76.5, 76.3, 95.1~~ * | ~~95.7, 67.7, 71.8~~ * | 79.4, 72.6, 85.4 | ~~5.8-6.0 / 7.2-7.5 / 6.4-7.3 %~~ * |
+| W⁺ j (s) | ~~73.8, 55.9, 59.6~~ * | ~~80.8, 64.2, 60.6~~ * | ~~67.8, 76.6, 84.9~~ * | 62.5, 60.1, 69.1 | ~~3.8-4.3 / 4.7-5.5 / 5.7-6.2 %~~ * |
 | t t̄ j (s) | 301, 267 | 313, 282 | 366, 361 | 429, 431 | 49.2-50.8 / 50.2-52.3 / 33.6-37.3 % |
-| e⁺e⁻ j j (s) | 1853 | 2219 | 2625 | running | 60.7 / 70.0 / 58.8 % |
+| e⁺e⁻ j j (s) | ~~1853~~ * | ~~2219~~ * | ~~2625~~ * | running | ~~60.7 / 70.0 / 58.8 %~~ * |
+
+\* Not valid: these mg7 outputs summed the virtual over the helicities (fix 9). The Fortran times
+and all the rates stay valid. The mg7 rows of e⁺e⁻ j, W⁺ j and e⁺e⁻ j j are to be rerun with an
+output after `546dfa36b5`, and so are the e⁺e⁻ j j figures in the list below.
 
 - **t t̄ j.** mg7 v16 on takes 284 s against 430 s for F, 1.51 times faster.
   - Batching the virtual gains 4.5 % of the wall time (297.5 s voff): it saves 4-6.5 % of the
