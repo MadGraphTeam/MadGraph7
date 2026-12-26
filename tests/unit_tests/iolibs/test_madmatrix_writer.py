@@ -156,17 +156,160 @@ class TestRunningHelasParameters(unittest.TestCase):
                               if name in ('HP_aS', 'HP_G')}
         converter.generate_parameters_class_files()
         definitions = converter.default_replace_dict['dcoupsetdpar']
-        self.assertIn('const fptype_sv aS = G * G / 4. / M_PI;', definitions)
+        self.assertIn('const fptype_coup aS = G * G / 4. / M_PI;', definitions)
 
     def test_complex_parameter_names_are_matched_as_identifiers(self):
         converter = self.converter(['PZrun'])
         converter.generate_parameters_class_files()
         definitions = converter.default_replace_dict
-        for key in ('dcoupsetdpar', 'dcoupsetdpar2'):
-            self.assertIn('(cxtype)mdl_running ', definitions[key])
-        self.assertIn('out.HP_mdl_running_complex = mdl_running_complex;',
+        self.assertIn('(cxtype_coup)mdl_running ', definitions['dcoupsetdpar'])
+        self.assertIn('const cxtype_coup HP_mdl_running_complex = mdl_running_complex;',
                       definitions['dcoupsetdcoup'])
-        self.assertNotIn('HP_(cxtype)', definitions['dcoupsetdcoup'])
+        self.assertNotIn('HP_(cxtype', definitions['dcoupsetdcoup'])
+
+
+class TestDependentCouplingArithmetic(unittest.TestCase):
+    """An alpha_s-dependent coupling can mix G, double constants and parameters,
+    integers and complex numbers in any way: Parameters.h compiles for every
+    FPTYPE and gives the value of the expression. complex/(2.*parameter) did
+    not compile with FPTYPE=v, the default."""
+
+    # as written by the UFO converter; the names are also the Python ones below
+    expressions = [
+        'mdl_complexi*G',
+        '-G',
+        '(mdl_MT*mdl_complexi*G)/(1.*mdl_MT)',
+        '-(mdl_cw*mdl_ee*mdl_complexi*G)/(2.*mdl_sw)',
+        'mdl_complexi/G',
+        'G/(2.*mdl_complexi)',
+        '2.*mdl_complexi*G + 3.',
+        '3. - mdl_complexi*G/2.',
+        '1. + mdl_complexi*G - mdl_MT/mdl_MZ',
+        '(G + mdl_complexi)/(G - mdl_complexi*mdl_sw)',
+        'G/1000 + mdl_complexi*2',
+        'std::complex<double>(1.,2.)*G/(3.*mdl_MZ)',
+        'G/(std::complex<double>(3.,1.)*mdl_MT) + mdl_complexi',
+        'mdl_complexi*((G)*(G))/sqrt((G)*(G) + 1.)',
+        'mdl_complexi*aS*mdl_MT/(mdl_MZ + 4.)',
+    ]
+
+    probe = '''#include "Parameters.h"
+#include <cstdio>
+using namespace madmatrix;
+int main()
+{
+  const double params[] = { %(params)s, 0. };
+#ifdef MADMATRIX_SIMD
+  constexpr int nlane = neppV;
+  fptype_v g;
+  for( int i = 0; i < nlane; i++ ) g[i] = %(g)r * ( 1 + i );
+  const auto lane = []( const fptype_v& x, int i ) { return (double)x[i]; };
+#else
+  constexpr int nlane = 1;
+  const fptype g = %(g)r;
+  const auto lane = []( const fptype& x, int ) { return (double)x; };
+#endif
+  const auto out = Parameters_dependentCouplings::computeDependentCouplings_fromG( g, params );
+  for( int i = 0; i < nlane; i++ )
+  {
+%(prints)s
+  }
+}
+'''
+
+    def setUp(self):
+        if not shutil.which('g++'):
+            self.skipTest('requires a C++ compiler')
+
+    def variants(self):
+        """(name, backend, flags) that this machine can compile and run"""
+        import platform
+        found = [('scalar', 'cpu', [])]
+        machine = platform.machine().lower()
+        if machine in ('arm64', 'aarch64'):
+            found.append(('neon', 'simd', []))
+        elif machine in ('x86_64', 'amd64') and os.path.exists('/proc/cpuinfo'):
+            with open('/proc/cpuinfo') as stream:
+                features = stream.read()
+            if 'sse4_2' in features:
+                found.append(('sse4', 'simd', ['-march=nehalem']))
+            if 'avx2' in features:
+                found.append(('avx2', 'simd', ['-march=haswell']))
+        return found
+
+    def test_mixed_expressions(self):
+        import cmath
+        import math
+        import subprocess
+        import madgraph.models.import_ufo as import_ufo
+        from concurrent.futures import ThreadPoolExecutor
+        from madgraph import MG5DIR
+        from madgraph.core import base_objects
+        from madmatrix.model_handling import MadMatrixUFOModelConverter
+        directory = tempfile.mkdtemp(prefix='coupling_arithmetic_')
+        self.addCleanup(shutil.rmtree, directory)
+        converter = MadMatrixUFOModelConverter(import_ufo.import_model('sm'),
+                        directory, wanted_lorentz=[], wanted_couplings=['GC_11'])
+        names = ['GC_T%d' % i for i in range(len(self.expressions))]
+        converter.coups_dep = dict(
+            (name, base_objects.ModelVariable(name, '%s = %s;' % (name, expr), 'complex', ('aS',)))
+            for name, expr in zip(names, self.expressions))
+        header = converter.generate_parameters_class_files()[0]
+        with open(os.path.join(directory, 'Parameters.h'), 'w') as stream:
+            stream.write(header)
+
+        values = {'mdl_MT': 173., 'mdl_MZ': 91.188, 'mdl_ee': 0.3079, 'mdl_cw': 0.8815, 'mdl_sw': 0.4722}
+        slots = dict((int(i), name) for name, i in
+                     re.findall(r'(\w+) = bsmIndepParamPtr\[(\d+)\];', header))
+        self.assertEqual(set(slots.values()), set(values))
+        strong = 1.2177
+        prints = ['    printf( "%%.17g %%.17g\\n", lane( cxreal( out.%s ), i ), lane( cximag( out.%s ), i ) );'
+                  % (name, name) for name in names]
+        source = os.path.join(directory, 'probe.cc')
+        with open(source, 'w') as stream:
+            stream.write(self.probe % {'g': strong, 'prints': '\n'.join(prints),
+                'params': ', '.join(repr(values[slots[i]]) for i in range(len(slots)))})
+
+        def expected(lane):
+            g = strong * (1 + lane)
+            scope = dict(values, G=g, aS=g * g / 4. / math.pi,
+                         mdl_complexi=1j, sqrt=cmath.sqrt, complex=complex)
+            return [complex(eval(expr.replace('std::complex<double>', 'complex'), scope))
+                    for expr in self.expressions]
+
+        templates = os.path.join(MG5DIR, 'madgraph', 'iolibs', 'template_files', 'madmatrix')
+        precisions = {'d': ['-DMADMATRIX_FPTYPE_DOUBLE', '-DMADMATRIX_FPTYPE2_DOUBLE'],
+                      'm': ['-DMADMATRIX_FPTYPE_DOUBLE', '-DMADMATRIX_FPTYPE2_FLOAT'],
+                      'f': ['-DMADMATRIX_FPTYPE_FLOAT', '-DMADMATRIX_FPTYPE2_FLOAT'],
+                      'v': ['-DMADMATRIX_FPTYPE_FLOAT', '-DMADMATRIX_FPTYPE2_FLOAT',
+                            '-DMADMATRIX_FPTYPE_MOMENTA_DOUBLE']}
+
+        def run(case):
+            (name, backend, flags), fptype = case
+            executable = os.path.join(directory, '%s_%s' % (name, fptype))
+            built = subprocess.run(['g++', '-std=c++20', '-O1'] + flags + precisions[fptype] +
+                ['-I' + path for path in (directory, os.path.join(templates, 'backend', backend),
+                                          os.path.join(templates, 'backend', 'common'), templates)] +
+                [source, '-o', executable], capture_output=True, text=True)
+            if built.returncode:
+                return built.stderr, None
+            return '', subprocess.run([executable], capture_output=True, text=True).stdout
+
+        cases = [(variant, fptype) for variant in self.variants() for fptype in precisions]
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(run, cases))
+        for ((name, _, _), fptype), (errors, output) in zip(cases, results):
+            with self.subTest(backend=name, fptype=fptype):
+                self.assertEqual(errors, '')
+                lines = output.splitlines()
+                self.assertTrue(lines)
+                self.assertEqual(len(lines) % len(names), 0)
+                tolerance = 1e-6 if fptype in 'fv' else 1e-13
+                for i, line in enumerate(lines):
+                    lane, index = divmod(i, len(names))
+                    target = expected(lane)[index]
+                    self.assertLess(abs(complex(*map(float, line.split())) - target),
+                                    tolerance * abs(target), self.expressions[index])
 
 
 class TestMadMatrixProcessData(unittest.TestCase):

@@ -184,31 +184,37 @@ namespace madmatrix
 #pragma nv_diagnostic push
 #pragma nv_diag_suppress 177 // e.g. <<warning #177-D: variable "mdl_G__exp__2" was declared but never referenced>>
 #endif
+    // The couplings are computed in double and only the result is converted to fptype: an expression of the
+    // model mixes G with double constants and parameters in any combination, e.g. complex/(2.*param), and
+    // neither the fptype=float nor the SIMD types define all the operators this needs (see also #439).
+#ifdef MADMATRIX_DOUBLEDOUBLE
+    typedef fptype fptype_coup;
+    typedef cxtype cxtype_coup;
+#else
+    typedef double fptype_coup;
+    typedef cxsmpl<double> cxtype_coup;
+#endif
     __host__ __device__ inline const DependentCouplings_sv computeDependentCouplings_fromG( const fptype_sv& G_sv, const double* bsmIndepParamPtr )
     {%(eftspecial0)s
-      // NB: hardcode cxtype cI(0,1) instead of cxtype (or hardcoded cxsmpl) mdl_complexi (which exists in Parameters) because:
-      // (1) mdl_complexi is always (0,1); (2) mdl_complexi is undefined in device code; (3) need cxsmpl conversion to cxtype in code below
-      const cxtype cI( 0., 1. );
+      // NB: hardcode cI(0,1) instead of mdl_complexi (which exists in Parameters) because:
+      // (1) mdl_complexi is always (0,1); (2) mdl_complexi is undefined in device code
+      const cxtype_coup cI( 0., 1. );
       DependentCouplings_sv out;
-#if not( defined MADMATRIX_SIMD && defined MADMATRIX_FPTYPE_FLOAT )
-      // Couplings are (scalar, or vector of) doubles, or scalar floats - default implementation
+#ifndef MADMATRIX_SIMD
       {
-        const fptype_sv& G = G_sv;
+        const fptype_coup G = G_sv;
         // Model parameters dependent on aS
 %(dcoupsetdpar)s
         // Model couplings dependent on aS
 %(dcoupsetdcoup)s
       }
 #else
-      // Couplings are VECTORS OF FLOATS: #439 special handling is needed (variable Gs are vector floats, fixed parameters are scalar doubles)
-      // Use an explicit loop to avoid <<error: conversion of scalar ‘double’ to vector ‘fptype_sv’ {aka ‘__vector(8) float’} involves truncation>>
-      // Problems may come e.g. in EFTs from multiplying a vector float (related to aS-dependent G) by a scalar double (aS-independent parameters)
-      // (NB in pure SM processes this special handling is not needed, but we keep it here for simplicity, see PR #824)%(dcoupoutfptypev2)s
+      // One event of the SIMD vector at a time%(dcoupoutfptypev2)s
       for( int i = 0; i < neppV; i++ )
       {
-        const fptype& G = G_sv[i];
+        const fptype_coup G = G_sv[i];
         // Model parameters dependent on aS
-%(dcoupsetdpar2)s
+%(dcoupsetdpar)s
         // Model couplings dependent on aS
 %(dcoupsetdcoup2)s
       }%(dcoupoutdcoup2)s
