@@ -839,7 +839,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py TestReweightGenerationFoldsCrossings TestReweightGenerationUnfoldsIncompleteRecords TestFindMatrixElement TestCrossingRecordsCoverTheFoldedSubprocesses TestFoldedCrossingHelicity CrossingDisplayTest TestSvgCurls TestMultiSvgFiles -t0
+            ./tests/test_manager.py TestReweightGenerationFoldsCrossings TestReweightGenerationUnfoldsIncompleteRecords TestFindMatrixElement TestSameCodes TestSameGroupedCodes TestCrossingRecordsCoverTheFoldedSubprocesses TestFoldedCrossingHelicity CrossingDisplayTest TestSvgCurls TestMultiSvgFiles -t0
 
       # Leave /tmp empty for the next job on this self-hosted machine.
       - if: always()

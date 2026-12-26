@@ -2719,12 +2719,14 @@ class LegOrder(tuple):
         known.
     The reweighting also sets
     slot: the position in get_pdg_order, from 1;
-    procid: the process number (@N);
-    shared: whether another slot has the same particles;
-    hidden: whether a previous slot has the same codes in the same order."""
+    procid: the process number that the library knows it by;
+    number: the process number (@N) in the banner of the events;
+    prefixes: all the matrix elements with these codes and this number
+        (None: not known);
+    shared: whether another slot has the same particles."""
 
-    slot = procid = None
-    shared = hidden = False
+    slot = procid = number = prefixes = None
+    shared = False
 
     def __new__(cls, order, decays=None, flavors=None):
         obj = super().__new__(cls, (list(order[0]), list(order[1])))
@@ -2737,6 +2739,7 @@ class LegOrder(tuple):
 
         new = LegOrder(codes, self.decays)
         new.slot, new.procid = self.slot, self.procid
+        new.number, new.prefixes = self.number, self.prefixes
         return new
 
     @classmethod

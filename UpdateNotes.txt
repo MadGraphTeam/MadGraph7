@@ -26,6 +26,11 @@
        Two different matrix elements with the same @N and the same particles are now refused.
    OM: reweighting with flavour grouping: a quark of a decay and one of the production could be
        exchanged (p p > z j, z > j j), and some valid samples stopped with 'Invalid matrix element'.
+   OM: reweighting (density mode included): with several processes for the same particles, all events
+       could silently get the matrix element of one of them (e+ e- > z z plus e+ e- > z h, decays
+       to ta+ ta-). The decaying particles of the event now tell which one to use, else it stops.
+   OM: reweighting: 'change use_eventid True' stops if the events do not have the process numbers of
+       the process card (mg7 events: 0). All events silently got the first process.
    OM: faster generation with flavour grouping (p p > w+ w+ j j with a CKM matrix: 8 min -> 73 s).
    VD: density mode of the reweighting:it was helding the complex conjugate of the density matrix 
        

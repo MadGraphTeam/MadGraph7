@@ -8532,6 +8532,7 @@ C       stays correct for split-order processes.
 
         self.write_crossing_records()
         self.write_decay_legs()
+        self.write_slot_prefixes()
 
     # The switch of the EIK_HOOK of the matrix elements (--color_links, see
     # get_eikonal_link_routine): SET_EIKONAL(K, 1) makes every smatrixhel call
@@ -8924,6 +8925,22 @@ C     of a density move with their legs).
             with open(pjoin(self.dir_path, 'SubProcesses', 'decay_legs.dat'),
                       'w') as fsock:
                 fsock.writelines(lines)
+
+    def write_slot_prefixes(self):
+        """Write in slot_prefixes.dat the matrix elements of each slot of
+        get_pdg_order, for the reweighting: get_prefix gives only one, but
+        several can have the same (merged) codes and process number
+        (same_pdg_info). One line for each slot (1-based), the one of
+        get_prefix first:
+
+            <get_pdg_order slot> <proc_prefix> ..."""
+
+        with open(pjoin(self.dir_path, 'SubProcesses', 'slot_prefixes.dat'),
+                  'w') as fsock:
+            for slot, (key, info) in enumerate(self.prefix_info.items(), 1):
+                others = self.same_pdg_info.get(key, [])
+                fsock.write('%d %s\n' % (slot, ' '.join(
+                                one[0] for one in [info] + others)))
 
     def write_crossing_records(self):
         """List the folded crossed subprocesses for the python consumers of the

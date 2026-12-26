@@ -315,6 +315,95 @@ class TestFlavorOutputs(FlavorLegSymmetryCase):
                     options='--prefix=int')
         self.assertEqual(read(self.subproc), {})
 
+    def test_slot_prefixes(self):
+        """slot_prefixes.dat: all the matrix elements of each definition, also
+        those that get_prefix does not give"""
+        self.output(['generate u u~ > z j j / b @1',
+                     'add process d d~ > z j j / b @2'],
+                    'standalone_fortran', options='--prefix=int')
+        slots = reweight_interface.ReweightInterface.read_slot_prefixes(
+                                                                 self.subproc)
+        self.assertTrue(any(len(prefixes) > 1 for prefixes in slots.values()))
+        found = set()
+        for name in os.listdir(self.subproc):
+            if re.match(r'P\d+_', name):
+                with open(pjoin(self.subproc, name, 'matrix.f')) as fsock:
+                    prefix = re.search(r'SUBROUTINE (M\d+_)SMATRIXHEL',
+                                       fsock.read(), re.I).group(1).lower()
+                found.add(prefix)
+                # in the slots of its own definition only
+                with open(pjoin(self.subproc, 'all_matrix.f')) as fsock:
+                    pids = re.search(r'PIDS\s*/([^/]*)/', fsock.read(), re.I)
+                pids = re.findall(r'\d+', pids.group(1).replace('&', ''))
+                self.assertEqual(
+                    set(pids[slot - 1] for slot, prefixes in slots.items()
+                        if prefix in prefixes), {name[1]})
+        self.assertEqual(found, set(sum(slots.values(), [])))
+
+    def test_number_processes(self):
+        """The reweighting gives its own number to each process that the
+        library must know: the same @N twice, @0, and z z and z h of one
+        definition are one entry of the library, which has the matrix element
+        of the last one"""
+        interface = reweight_interface.ReweightInterface
+        z, h = ', z > ta+ ta-', ', h > ta+ ta-'
+        for lines, ends, numbers in (
+                (['generate e+ e- > z z @1' + z,
+                  'add process e+ e- > z h @1' + z + h], [1, 2], {1: 0, 2: 1}),
+                (['generate e+ e- > z z @1' + z,
+                  'add process e+ e- > z h @0' + z + h], [1, 2], {1: 0, 2: 1}),
+                (['define zh = z h', 'generate e+ e- > zh zh' + z + h],
+                 [1], {1: 0, 2: 0})):
+            amplitudes = self.generate(lines, False)
+            self.assertEqual(interface.number_processes(amplitudes, ends),
+                             numbers)
+            found = {}
+            for me in helas_objects.HelasMultiProcess(
+                                         amplitudes).get('matrix_elements'):
+                for process in me.get('processes'):
+                    found.setdefault(process.get('id'), set()).add(tuple(sorted(
+                        mother for mother, _ in process.get_decay_legs())))
+            self.assertEqual(sorted(found), sorted(numbers))
+            self.assertEqual(sorted(found.values()), [{(23, 23)}, {(23, 25)}])
+
+        # nothing to separate: identical matrix elements stay together
+        amplitudes = self.generate(['generate q q > z q q, z > e+ e-'], False)
+        self.assertEqual(interface.number_processes(
+                                        amplitudes, [len(amplitudes)]), {1: 0})
+        self.assertEqual([interface.get_process_number(line, 3) for line in (
+            'p p > z j @0', 'p p > z j @ 12, z > e+ e-', 'p p > z j QCD=1')],
+            [0, 12, 3])
+
+    def test_numbers_in_the_library(self):
+        """The numbers of number_processes are the ones of the library. The
+        output generates the processes again when they have two gauges, which
+        gave them back the @N of the user."""
+        interface = reweight_interface.ReweightInterface.__new__(
+                                       reweight_interface.ReweightInterface)
+        interface.exitted = True # nothing to do in __del__
+        interface.keep_ordering = interface.use_eventid = False
+        interface.flag_density_matrix = interface.inc_sudakov = False
+        interface.nb_rw, interface.path2prefix = 0, {}
+        # a new command: the automatic choice of the gauge is only for this test
+        with mock.patch.object(type(self), 'cmds', {}):
+            interface.mg5cmd = cmd = self.get_cmd(False)
+        cmd.options['auto_gauge'] = True
+        path = tempfile.mkdtemp(prefix='rwgt_numbers')
+        self.addCleanup(shutil.rmtree, path)
+        switch = cmd.switch_gauge_and_regenerate
+        with mock.patch.object(cmd, 'switch_gauge_and_regenerate',
+                               side_effect=switch) as regenerate:
+            interface.create_standalone_tree_directory({
+                'path': path, 'paths': ['rw_me', 'rw_mevirt'], 'processes': [
+                    'e+ e- > z z @1, z > ta+ ta-',
+                    'e+ e- > z h @1, z > ta+ ta-, h > ta+ ta-']})
+        self.assertEqual(regenerate.call_count, 2) # two gauges, then one
+        subproc = pjoin(path, 'rw_me', 'SubProcesses')
+        self.assertEqual(interface.read_process_numbers(subproc), {1: 1, 2: 1})
+        self.assertEqual(len(interface.read_slot_prefixes(subproc)), 2)
+        self.assertEqual(sorted(name[:3] for name in os.listdir(subproc)
+                                if re.match(r'P\d+_', name)), ['P1_', 'P2_'])
+
     def test_long_names(self):
         """Names that are too long are cut, with the number of the matrix
         element at the end: one directory for each"""
