@@ -17,7 +17,7 @@ Both depend on the Born coordinates of the draw, its FKS group and its integrati
 
 `prepare_native_borns` (`mc_native_cohort.f90`) runs once per cohort, before any draw starts:
 
-1. choose the FKS group of every draw, in the order of the draws (`choose_native_group`);
+1. make the random choices of every draw, in the order of the draws: its FKS group (`choose_native_group`), the order of its s-channel masses (`draw_native_order`) and the uniforms of its virtual (`native_virtual_draws`), then park the draw with them;
 2. for each distinct sector and integration channel, select the sector once, sample the Born point of each of its draws and record its Born, and its EW Sudakov amplitudes if any (`enter_native_born_sector`, `sample_native_born`);
 3. select the first sector of the group with `j_fks=2`, if any, and record the turned Borns (`native_mbar_sector`, `record_native_mbar`);
 4. evaluate what was recorded, one library call per provider (`born_prefetch_dispatch`, the call of the fixed-order prefetch).
@@ -28,13 +28,59 @@ Choices:
 
 - **Sector by sector, not draw by draw.** Selecting a sector for a lane costs as much as a Born or more (a full lane switch: 8 µs per draw for Drell-Yan, 37 for Z+jet, 77 for tt̄j). Draws of one sector share one selection, and no lane is parked or activated.
 - **The sampled Born point is kept** in the draw (`point%outer%born`) and `generate_born_contribution` reuses it, so sampling moves and is not done twice. The first fold renews its `native_epoch`, which every selection of a sector increases in a grouped output.
-- **The group is always chosen by the stage**, whatever evaluates the Borns, so that batching changes no random number.
+- **The random choices are always made by the stage**, whatever evaluates the Borns, so that batching changes no random number.
 
 ### Random numbers
 
 With more than one FKS group, the group draws of a cohort now come before the flow draws of its lanes. At `vector_size` > 1 the events of a given seed therefore differ from those of the previous code. At `vector_size` 1 (no cohort) they are byte-identical to it.
 
 Without virtual and real parts (`abrv='born'`), the group draw also comes before the three flat radiation numbers of the draw. Decisions recorded (`MG7_MC_DECISIONS`) at `vector_size` 1 or with the previous code can therefore not be replayed there at `vector_size` > 1: the replay does not stop, but gives other grids.
+
+### The order of the s-channel masses
+
+A Born with two independent s-channel branchings (at least four final-state particles: `w+ w- h h`, `l+ l- l+ l-`) can generate their masses in more than one order. `sChan_order` (`setcuts.f`) picks one at random at the first Born point of a draw. Two orders give two different Born points for the same integration variables, so every Born of a draw must use the same one.
+
+Until this was fixed, the stage sampled the Borns with the order of whichever draw was active, and parked no draw. The n-body sector then reused the Born of the stage, and the next FKS sector drew another order: MC@NLO runs at `vector_size` > 1 stopped with "Incompatible Born points in FKSExplicitSum". Now:
+
+- The order is a choice of the draw, made in step 1 (`draw_schannel_order`, `genps_fks.f`). It depends on the Born tree of the integration channel only, so no sector has to be selected first. A Born with one order takes no random number.
+- The draw is parked with its choices, and activated again before its Born is sampled. The same holds for the record pass of the virtuals.
+- Drawing it in step 1, not when the Born is sampled, is what keeps the events the same with `MG7_MC_BORN_PREFETCH=0`.
+- At `vector_size` 1 the first Born point still draws it, so nothing moves there.
+
+The rest of the state of a draw that the passes of the stage read or change:
+
+| State | Why it is safe |
+|---|---|
+| `new_point` | parked and activated with the order; it also tells the integrand to reset the cuts, and a fresh draw has them reset |
+| random numbers | the passes draw none: the group, the order and the uniforms of the virtual are drawn in step 1. The flat radiation variables of `abrv='born'` are drawn by the draw itself, and no recorded Born depends on them |
+| Born momenta (`p_born`, `p_born_l`) | set again from the draw's own point by each sector; `sum_born` is compared in each |
+| `fks_born_matches` | compares coordinates, sector, channel and cuts, not the order. This is enough because the order cannot change within a draw, and a Born is never kept from one draw to the next |
+
+The fixed-order prefetch had the same defect without the stop: `fo_prefetch_draw` drew an order, and the integrand drew another. Its n-body Born then differed from the recorded one, which was wasted, and from the Born of the real point it reused. `evaluate_fo_cohorts` now keeps the order with the lane, and `fo_prefetch_draw` draws it whether it records or not.
+
+Not covered: a real-channel job (`real_channel_type` 1) draws a new order at each call of `sample_real_channel`, so its prefetch pass and its integrand can still sample two different real points when the real tree has two orders. This would cost time, not change a rate. It was read in the code, not measured.
+
+**Checks** (base `11cfd52f47`, manneback, `simd_256`, 13 TeV, grouped outputs, 10,000 events or 20,000 for the single-order processes; events compared without their header).
+
+| Check | Result |
+|---|---|
+| pp→W⁺W⁻hh, MC@NLO, 16 lanes, before | stops in seconds (seed 42) |
+| the same, after | 9.437e-06 ± 3.0e-08 pb (seed 42), 9.486e-06 ± 3.2e-08 (seed 43) |
+| 1 lane, after | 9.456e-06 ± 3.3e-08 pb (seed 43), the digits of the previous code and of the Fortran output (both from earlier runs) |
+| `MG7_MC_BORN_PREFETCH=0`, 16 lanes | byte-identical events, seeds 42 and 43 |
+| `MG7_MC_VIRTUAL_PREFETCH=0`, 16 lanes | byte-identical events, seed 42 |
+| four leptons (l = e, μ), 16 lanes, after | completes: 2.392e-02 ± 1.1e-04 pb (seed 42). Fortran, seed 42: 2.394e-02 ± 1.0e-04; mean of its 12 grouped and ungrouped runs 2.419e-02 ± 0.3e-04, 2.4 standard deviations higher |
+| pp→e⁺e⁻ and pp→tt̄, MC@NLO, 16 lanes and 1 lane, before and after | byte-identical events (seed 42) |
+| the same, 16 lanes, `MG7_MC_BORN_PREFETCH=0`, after | byte-identical events |
+| the same, fixed order, 16 lanes, before and after | the same results in every job |
+
+Time of one grid job at 16 lanes, user instructions, before and after: pp→e⁺e⁻ +0.47 % (3 repetitions each), pp→tt̄ +0.03 % (2 each). This is the cost of parking and activating each draw once more. Cycles scatter by 1-2 % between repetitions, and are between -0.5 % and +1.1 % in the pairs.
+
+Fixed order, pp→W⁺W⁻hh, 16 lanes, before: 1,808,768 Borns evaluated alone and 29,028 prefetched virtuals unused, sum over 32 jobs.
+
+`tests/unit_tests/fks/test_schannel_order.py` runs the scheduler, the MINT module and the Born sampler of the template on a 2→4 Born with two independent pairs. With the previous `mc_native_cohort.f90` or `mint_module.f90` it fails with "Incompatible Born points".
+
+**Still running when this was written:** four leptons at seeds 43 and 44 and with `MG7_MC_BORN_PREFETCH=0` (seed 42); fixed order for pp→W⁺W⁻hh after the change, which has to show that no Born is evaluated alone and no virtual is wasted; the third timing repetition of pp→tt̄.
 
 ### Switch and counters
 

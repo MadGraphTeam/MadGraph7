@@ -93,10 +93,14 @@ contains
 
   subroutine prepare_native_borns(draws)
     ! The prepare stage of a cohort (driver_mintMC.f, choose_native_group):
-    ! no draw has started. The stage always chooses the FKS groups and draws
-    ! the uniforms of the virtuals (native_virtual_draws), so that the random
+    ! no draw has started. The stage always makes the random choices that
+    ! its record passes read: the FKS group, the order of the s-channel
+    ! masses (draw_native_order) and the uniforms of the virtual
+    ! (native_virtual_draws). Each draw is then parked with its choices, and
+    ! must be activated before a pass samples anything for it. So the random
     ! numbers do not depend on whether the Borns and the virtuals are
-    ! batched; MG7_MC_BORN_PREFETCH=0 leaves out the rest, to check that it
+    ! batched, and a pass sees the point that the draw will see.
+    ! MG7_MC_BORN_PREFETCH=0 leaves out the rest, to check that it
     ! changes no result, and MG7_MC_VIRTUAL_PREFETCH=0 the virtuals.
     type(mint_draw),intent(inout) :: draws(:)
     integer :: sectors(size(draws)),i,j,mbar
@@ -114,7 +118,9 @@ contains
     do i=1,size(draws)
        call activate_mint_draw(draws(i))
        call choose_native_group(lanes(i)%physics%sample,sectors(i))
+       call draw_native_order()
        call native_virtual_draws(i)
+       call park_mint_draw(draws(i))
        lanes(i)%physics%prepared=.true.
     enddo
     if (batched==0) then
@@ -133,7 +139,9 @@ contains
        call activate_mint_draw(draws(i))
        call enter_native_born_sector(sectors(i))
        do j=i,size(draws)
-          if (selected(j)) call sample_native_born(draws(j)%coordinates,lanes(j)%physics%outer%born)
+          if (.not.selected(j)) cycle
+          call activate_mint_draw(draws(j))
+          call sample_native_born(draws(j)%coordinates,lanes(j)%physics%outer%born)
        enddo
        mbar=native_mbar_sector(lanes(i)%physics%sample%group)
        if (mbar==0) cycle

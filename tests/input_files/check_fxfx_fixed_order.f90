@@ -68,6 +68,10 @@ contains
     type(fks_phase_space_point) :: phase_space
     call generate_born_contribution(ndim,config,jac,x,phase_space)
   end subroutine
+  subroutine draw_schannel_order(config)
+    ! One order only: nothing to draw
+    integer :: config
+  end subroutine
   subroutine initialize_fks_phase_space(config)
     integer :: config
     error stop 'no cohort in this test'

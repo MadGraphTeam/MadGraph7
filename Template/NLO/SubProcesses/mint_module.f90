@@ -151,6 +151,12 @@ module mint_module
   integer, allocatable, private :: fo_pick(:,:)
   double precision, allocatable, private :: fo_pick_vol(:)
   logical, allocatable, private :: fo_pick_set(:)
+  ! The order of the s-channel masses that the prefetch pass left (sChan_order)
+  type :: fo_lane_order
+     logical :: first=.true.
+     integer, allocatable :: order(:)
+  end type
+  type(fo_lane_order), allocatable, private :: fo_orders(:)
   ! The random numbers of the virtual of a draw of a cohort, fixed order
   ! or MC@NLO (Phase 3d, steps 5 and 6,
   ! dev/notes/nlo_madmatrix_virtual_phase3d.md): per Born class whose
@@ -508,13 +514,18 @@ contains
           fo_cohort_lane=lane
           virtual_lane=lane
           call hook(fo_hook_draw,lane,x,vol)
+          fo_orders(lane)%first=new_point
+          if (allocated(mint_schannel_order)) fo_orders(lane)%order=mint_schannel_order
           fo_cohort_lane=0
           virtual_lane=0
        enddo
        call hook(fo_hook_dispatch,0,x,vol)
        do lane=1,active
           call restore_fo_lane(lane,x,vol)
-          new_point=.true.
+          ! The integrand resets the cuts only for a point without an order
+          pass_cuts_check=.false.
+          new_point=fo_orders(lane)%first
+          if (.not.new_point) mint_schannel_order=fo_orders(lane)%order
           fo_cohort_lane=lane
           virtual_lane=lane
           call hook(fo_hook_point,lane,x,vol)
@@ -532,12 +543,12 @@ contains
     if (allocated(fo_lane_x)) then
        if (size(fo_lane_x,2).ge.capacity) return
        deallocate(fo_lane_config,fo_lane_cells,fo_lane_x,fo_lane_vol,fo_lane_rand, &
-            fo_lane_virtual,fo_pick,fo_pick_vol,fo_pick_set)
+            fo_lane_virtual,fo_pick,fo_pick_vol,fo_pick_set,fo_orders)
     endif
     allocate(fo_lane_config(2,capacity),fo_lane_cells(ndimmax,2,capacity), &
          fo_lane_x(ndimmax,capacity),fo_lane_vol(2,capacity),fo_lane_rand(ndimmax,capacity), &
          fo_lane_virtual(0:n_ave_virt,capacity),fo_pick(3,capacity), &
-         fo_pick_vol(capacity),fo_pick_set(capacity))
+         fo_pick_vol(capacity),fo_pick_set(capacity),fo_orders(capacity))
     fo_pick_set=.false.
   end subroutine allocate_fo_lanes
 
