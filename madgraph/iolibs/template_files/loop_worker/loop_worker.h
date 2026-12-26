@@ -1,29 +1,16 @@
 /* The interface between the MadLoop worker process (loop_worker.c) and the UMAMI
- * library that drives it (loop_umami.cpp): a shared memory block and a socket.
- *
- * The library fills `input` rows and sends one byte; the worker evaluates the rows
- * [first, count), raises `done` after each, and sends one byte back. */
+ * library that drives it (loop_umami.cpp): the shared memory of worker_process.h
+ * with the rows of a loop. */
 #ifndef LOOP_WORKER_H
 #define LOOP_WORKER_H 1
 
 #include "loop_worker_process.h"
+#include "worker_process.h"
 
-#define WORKER_MAGIC 0x4d4c5750
 #define WORKER_PROTOCOL 2
-#define WORKER_SOCKET_FD 3
-#define WORKER_MEMORY_FD 4
-/* exit status of a worker that was not used for WORKER_IDLE_SECONDS */
-#define WORKER_EXIT_IDLE 42
-#define WORKER_IDLE_SECONDS 300
 /* COLLIER's cache and the helicity filter of the Born (after 20 calls) are learned
  * on the first calls and change the last digits: every worker does so on one point */
 #define WORKER_WARM_UP_CALLS ( WORKER_LOOP_INDUCED ? 4 : 24 )
-
-enum
-{
-  WORKER_EVALUATE = 1,
-  WORKER_WARM_UP = 2
-};
 
 /* status of a point, worst last */
 enum
@@ -56,9 +43,7 @@ enum
 
 typedef struct
 {
-  int magic, protocol, inputs, outputs, capacity;
-  int command, first, count;
-  int done;
+  WorkerControl control;
   /* per helicity: 0 to skip it, else the 1-based helicity it is equal to */
   int helicity_map[WORKER_NCOMB];
   double masses[WORKER_NEXTERNAL];

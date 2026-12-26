@@ -426,7 +426,7 @@ class TestLoopInducedOutput(unittest.TestCase):
         proc_dir = pjoin(out_dir, os.path.dirname(subprocess['me_path']))
         self.assertTrue(proc_dir.endswith(pjoin('MadLoop', 'SubProcesses', 'P0_gg_hh')))
         for name in ['loop_worker.c', 'loop_worker.h', 'loop_umami.cpp',
-                     'umami.h', 'makefile_worker', 'loop_worker_interface.f',
+                     'worker_process.h', 'worker_process.hpp', 'umami.h', 'makefile_worker', 'loop_worker_interface.f',
                      'compute_color_flows.f', 'loop_matrix.f']:
             self.assertTrue(os.path.exists(pjoin(proc_dir, name)), name)
         with open(pjoin(proc_dir, 'loop_worker_process.h')) as header:

@@ -238,6 +238,7 @@ WORKER_TEMPLATES = pjoin(MG5DIR, 'madgraph', 'iolibs', 'template_files', 'loop_w
 def write_worker_sources(subprocesses_dir):
     """The files of the loop workers shared by all P* directories."""
     for name in ('loop_worker.h', 'loop_worker.c', 'loop_umami.cpp',
+                 'worker_process.h', 'worker_process.hpp',
                  'makefile_worker', 'makefile_workers'):
         files.cp(pjoin(WORKER_TEMPLATES, name), subprocesses_dir)
     files.cp(pjoin(MG5DIR, 'madgraph', 'iolibs', 'template_files', 'madmatrix',
@@ -289,7 +290,7 @@ def write_worker_process(proc_dir, matrix_element, context, channels=()):
     writer.writelines(text, context=context)
     writer.close()
     for name in ('loop_worker.h', 'loop_worker.c', 'loop_umami.cpp', 'umami.h',
-                 'makefile_worker'):
+                 'worker_process.h', 'worker_process.hpp', 'makefile_worker'):
         files.ln(pjoin('..', name), cwd=proc_dir)
 
 

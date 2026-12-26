@@ -9,13 +9,14 @@ loop: loop_worker libmadloop_umami.so
 loop_worker: loop_worker.o loop_worker_interface.o $(PROCESS) $(LIBS)
 	$(FC) $(FFLAGS) -o $@ loop_worker.o loop_worker_interface.o $(PROCESS) $(LINKLIBS) $(RPATH_LIBS)
 
-loop_worker.o: loop_worker.c loop_worker.h loop_worker_process.h
+loop_worker.o: loop_worker.c loop_worker.h loop_worker_process.h worker_process.h
 	$(CC) -O2 -c $< -o $@
 
 loop_worker_interface.o: loop_worker_interface.f $(POLYNOMIAL)
 	$(FC) $(FFLAGS) -c $< -o $@ $(LOOP_INCLUDE)
 
-libmadloop_umami.so: loop_umami.cpp loop_worker.h loop_worker_process.h umami.h
+libmadloop_umami.so: loop_umami.cpp loop_worker.h loop_worker_process.h \
+		worker_process.h worker_process.hpp umami.h
 	$(CXX) -O2 -std=c++17 -fPIC -shared $< -o $@ $(WORKER_LIBS)
 
 .PHONY: loop
