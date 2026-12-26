@@ -350,6 +350,25 @@ class TestFlavorRestrictions(FlavorRestrictionCase):
             self.assertRaisesRegex(madgraph.InvalidCmd, 'Duplicate process',
                                    self.generate, lines)
 
+    def test_duplicate_leaves_nothing(self):
+        """A refused 'add process' is removed completely: the subprocesses
+        before the refused one used to stay, and to be in the output"""
+        cmd = self.get_cmd(True)
+        self.generate(['generate q q > z q q / u @1'])
+        amplitudes = list(cmd._curr_amps)
+        names = [amp.get('process').shell_string() for amp in amplitudes]
+        self.assertRaisesRegex(madgraph.InvalidCmd, 'Duplicate process',
+                               self.generate, ['add process p p > z j j / b @1'])
+        self.assertEqual(len(cmd._curr_amps), len(amplitudes))
+        self.assertTrue(all(amp is old for amp, old in
+                            zip(cmd._curr_amps, amplitudes)))
+        self.assertEqual(names, [amp.get('process').shell_string()
+                                 for amp in cmd._curr_amps])
+        self.assertEqual(len(cmd._curr_proc_defs), 1)
+        # the session can go on
+        self.generate(['add process g g > z q qx / b @1'])
+        self.assertGreater(len(cmd._curr_amps), len(amplitudes))
+
     def test_interference_refused(self):
         """No silent answer for the interference processes"""
         self.assertRaisesRegex(

@@ -458,32 +458,33 @@ def helicity_coupling_degrees(model):
     return result
 
 
+def coupling_names(value):
+    """The scalar model couplings behind one HELAS coupling argument.
+
+    Grouped HELAS matrices return singleton lists and FLV_Coupling mappings.
+    A mapping is passed to HELAS as an FLV_COUPLING record whose VAL pointers
+    init_flv_couplings binds to these same scalars, one per flavour.
+    """
+    if isinstance(value, str):
+        return [value.lstrip('-').lower()]
+    if isinstance(value, (list, tuple)):
+        return [name for member in value for name in coupling_names(member)]
+    return [name for member in value.get('flavors').values()
+            for name in coupling_names(member)]
+
+
 def helicity_matrix_metadata(matrix, model):
-    """Certify uniform G scaling in each actual squared-order component."""
+    """Certify uniform G scaling in each actual squared-order component.
+
+    A flavour-grouped vertex reads one scalar coupling per flavour. It has a
+    G degree only when all of them share it; then every flavour row of the
+    matrix has the same amplitude degrees, and the proof is the physical one.
+    """
     degrees = helicity_coupling_degrees(model)
-    # Grouped HELAS matrices return singleton lists and FLV_Coupling mappings.
-    # Record their scalar dependencies, but keep exact model-state keys until
-    # a flavour-dependent graph has an explicit homogeneity proof.
-    names, grouped = set(), False
-
-    def collect(value):
-        nonlocal grouped
-        if isinstance(value, str):
-            names.add(value.lstrip('-').lower())
-        elif isinstance(value, (list, tuple)):
-            for member in value:
-                collect(member)
-        else:
-            grouped = True
-            for member in value.get('flavors').values():
-                collect(member)
-
-    for coupling in matrix.get_used_couplings(output='set'):
-        collect(coupling)
+    names = {name for coupling in matrix.get_used_couplings(output='set')
+             for name in coupling_names(coupling)}
     used = {name: degrees.get(name) for name in sorted(names)}
     result = dict(couplings=used, homogeneous=False)
-    if grouped:
-        return result
     # Form factors can read model state hidden from the matrix CALL arguments.
     used_lorentz = {name for names, _, _ in matrix.get_used_lorentz() for name in names}
     if any(getattr(lorentz, 'formfactors', None) for lorentz in model['lorentz']
@@ -497,7 +498,7 @@ def helicity_matrix_metadata(matrix, model):
 
     def node_degree(node):
         if id(node) not in cache:
-            local = {degrees.get(c.lstrip('-').lower()) for c in node['coupling']}
+            local = {degrees.get(name) for c in node['coupling'] for name in coupling_names(c)}
             if not node['mothers']:
                 value = 0
             elif node['interaction_id'] in (0, -1):
@@ -534,49 +535,65 @@ def helicity_matrix_metadata(matrix, model):
     return result
 
 
-def model_object_holds_only_types(root):
-    """True when Source/MODEL's MODEL_OBJECT module defines derived types only.
+def model_object_records(root):
+    """The FLV_COUPLING records of Source/MODEL's MODEL_OBJECT module.
 
     ALOHA_OBJECT uses MODEL_OBJECT for the flavour-coupling record types
-    (COUPPTR, FLV_COUPLING). A module of type definitions carries no model
-    state, so it cannot hide an input from the HELAS dependency proof. A
-    HELAS routine still cannot declare such a record (only ALOHA records are
-    certified declarations), so coupling values reached through FLV_COUPLING
-    pointers stay outside the certified helpers. Any module variable,
-    initializer, procedure or unknown line keeps the full model-state key.
+    (COUPPTR, FLV_COUPLING), and a flavour-grouped output declares one
+    FLV_COUPLING record per FLV_Coupling mapping there. Return the names of
+    those records (empty when the module only defines types), or None.
+
+    Nothing in the module gives a record a value: init_flv_couplings binds
+    its VAL pointers to the scalar couplings of the mapping, which the
+    coupling graph lists (see coupling_names), and fills the constant
+    PARTNER tables. A HELAS routine that receives a record as an argument
+    therefore reads those couplings only. Any other module variable,
+    initializer, attribute, procedure or unknown line returns None, which
+    keeps the full model-state key.
     """
     path = root/'Source'/'MODEL'/'flavor_couplings.f'
     if not path.exists():
-        return False
+        return None
     try:
         lines = expand(path)
     except (OSError, MadGraph5Error):
-        return False
+        return None
     member = re.compile(r'\s*(?:double\s+(?:precision|complex)|complex\*(?:16|32)|'
                         r'integer|logical|type\s*\(\s*\w+\s*\))'
                         r'\s*(?:,\s*pointer\s*)?::\s*\w+(?:\([0-9,:+\- ]*\))?\s*')
-    found, module, record = False, False, None
+    variables = re.compile(r'\s*type\s*\(\s*flv_coupling\s*\)\s*::\s*(\w+(?:\s*,\s*\w+)*)\s*')
+    found, module, record, records = False, False, None, set()
     for line in lines:
         line = line.split('!', 1)[0].lower()
         if not module:
             if re.fullmatch(r'\s*module\s+model_object\s*', line):
                 if found:
-                    return False
+                    return None
                 found = module = True
             continue
         if record is None:
             match = re.fullmatch(r'\s*type\s+(\w+)\s*', line)
+            declared = variables.fullmatch(line)
             if match:
                 record = match[1]
+            elif declared:
+                records.update(name.strip() for name in declared[1].split(','))
             elif re.fullmatch(r'\s*end\s*module(?:\s+model_object)?\s*', line):
                 module = False
             elif line.strip():
-                return False
+                return None
         elif re.fullmatch(r'\s*end\s*type(?:\s+'+record+r')?\s*', line):
             record = None
         elif not (line.strip() in ('', 'sequence') or member.fullmatch(line)):
-            return False
-    return found and not module and record is None
+            return None
+    if not found or module or record is not None:
+        return None
+    return frozenset(records)
+
+
+def model_object_holds_only_types(root):
+    """True when Source/MODEL's MODEL_OBJECT module defines derived types only."""
+    return model_object_records(root) == frozenset()
 
 
 def explicit_helas_dependencies(root):
@@ -587,14 +604,22 @@ def explicit_helas_dependencies(root):
     they share the generated ALOHA routines' dependency contract. Calls may
     only reach another inspected DHELAS routine or a numerical intrinsic.
     Unknown formats/declarations also retain the full model-state key.
+
+    A flavour-grouped vertex receives an FLV_COUPLING record (see
+    model_object_records). A helper may declare one as an argument and read
+    it, but never re-associate or assign it, nor name a MODEL_OBJECT record:
+    it then reads the couplings of the record it is given, as a scalar
+    helper reads the coupling it is given.
     """
     directory = root/'Source'/'DHELAS'
     sources = sorted(path for path in directory.iterdir()
                      if path.suffix.lower() in ('.f', '.f90', '.f95', '.for')) if directory.exists() else []
     routines, names = [], set()
+    flavour_records = model_object_records(root)
+    records = r'(?:mp_)?(?:aloha|aloha2d)' + ('|flv_coupling' if flavour_records is not None else '')
     declaration = re.compile(r'\s*(?:double\s+(?:precision|complex)|'
                              r'(?:real|complex|integer|logical)(?:\*\d+)?|'
-                             r'type\s*\(\s*(?:mp_)?(?:aloha|aloha2d)\s*\))'
+                             r'type\s*\(\s*(?:' + records + r')\s*\))'
                              r'\s*(?:::)?\s+(.+)', re.I)
     prepared, aloha_records = [], set()
     start = re.compile(r'\s*(?:[\w*]+\s+)*?(?:subroutine|function)\s+(\w+)', re.I)
@@ -635,9 +660,9 @@ def explicit_helas_dependencies(root):
                 # MP_ALOHA/MP_ALOHA2D (complex*32 members).
                 match = re.fullmatch(r'\s*type\s+((?:mp_)?(?:aloha|aloha2d))\s*', line)
                 if (record is None and re.fullmatch(r'\s*use\s+model_object\s*', line)
-                        and model_object_holds_only_types(root)):
-                    # Flavour-coupling record types only: see
-                    # model_object_holds_only_types.
+                        and flavour_records is not None):
+                    # Flavour-coupling record types and records: see
+                    # model_object_records.
                     pass
                 elif match and record is None:
                     record = match[1]
@@ -662,6 +687,11 @@ def explicit_helas_dependencies(root):
         for line in lines:
             if re.fullmatch(r'\s*use\s+aloha_object\s*', line) and 'aloha' in aloha_records:
                 continue
+            if re.fullmatch(r'\s*use\s+model_object\s*', line) and flavour_records is not None:
+                continue
+            # USE ALOHA_OBJECT also makes the MODEL_OBJECT records visible.
+            if flavour_records and flavour_records & set(re.findall(r'\b\w+\b', line)):
+                return False
             if re.search(r'\b(common|use|module|external|save|data|entry|equivalence|procedure)\b', line):
                 return False
             if ('::' in line and not declaration.match(line)) or re.search(r'\b(read|open|inquire|include)\b', line):
@@ -685,8 +715,9 @@ def explicit_helas_dependencies(root):
                      'max max0 max1 min min0 min1 mod nint real sign sin sinh '
                      'sqrt tan tanh'.split())
     syntax = {'if', 'elseif', 'while', 'parameter', 'dimension', 'write', 'format'}
+    flavour_argument = re.compile(r'\s*type\s*\(\s*flv_coupling\s*\)\s*(?:::)?\s+(.+)')
     for lines in routines:
-        arrays = set()
+        arrays, flavour = set(), set()
         for line in lines:
             if start.match(line):
                 continue
@@ -697,9 +728,29 @@ def explicit_helas_dependencies(root):
                 if '/' in body or '=' in body:
                     return False
                 arrays.update(re.findall(r'\b(\w+)\s*\(', body))
+            argument = flavour_argument.fullmatch(line)
+            if argument:
+                flavour.update(re.findall(r'\b(\w+)\b', re.sub(r'\([^)]*\)', '', argument[1])))
         for line in lines:
             if start.match(line) or declaration.match(line) or re.match(r'\s*dimension\b', line):
                 continue
+            if flavour:
+                # A record is read only: its VAL pointers stay bound to the
+                # couplings of its mapping, which are the graph's inputs.
+                if '=>' in line:
+                    return False
+                statement = line
+                condition = re.match(r'\s*if\s*\(', statement)
+                if condition:
+                    # The target of a logical IF follows its condition.
+                    depth, end = 1, condition.end()
+                    while depth and end < len(statement):
+                        depth += {'(': 1, ')': -1}.get(statement[end], 0)
+                        end += 1
+                    statement = statement[end:]
+                assignment = re.split(r'(?<![=/<>])=(?!=)', statement, 1)
+                if len(assignment) == 2 and flavour & set(re.findall(r'\b\w+\b', assignment[0])):
+                    return False
             if any(name not in names for name in re.findall(r'\bcall\s+(\w+)', line)):
                 return False
             # Components of a verified ALOHA record are argument/local data,

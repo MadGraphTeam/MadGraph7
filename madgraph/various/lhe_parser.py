@@ -3886,6 +3886,7 @@ class Event(list):
         # The helas sign flip is applied to locals rather than to a copy of the
         # boost momentum, which saves the copy and leaves the caller's object
         # untouched exactly as the copy did.
+        selected = []
         if isinstance(filter, FourMomentum):
             bpx, bpy, bpz, bE = -filter.px, -filter.py, -filter.pz, filter.E
         else:
@@ -3893,6 +3894,7 @@ class Event(list):
             for p in self:
                 if filter(p):
                     pboost += p
+                    selected.append(p)
             bpx, bpy, bpz, bE = -pboost.px, -pboost.py, -pboost.pz, pboost.E
 
         pnorm = bpx * bpx + bpy * bpy + bpz * bpz
@@ -3914,6 +3916,11 @@ class Event(list):
                 p.px = px + bpx * lf
                 p.py = py + bpy * lf
                 p.pz = pz + bpz * lf
+            if len(selected) == 1:
+                # exactly at rest: its helicity axis would be the direction of
+                # the rounding error (about 1e-14 GeV) otherwise
+                p = selected[0]
+                p.E, p.px, p.py, p.pz = mass, 0., 0., 0.
         # else: the system is at rest already, and the boost is the identity
         # (as in FourMomentum.boost)
 
