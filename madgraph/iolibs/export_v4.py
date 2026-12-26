@@ -18489,50 +18489,6 @@ C
       end
       """
     
-    def get_scales(self):
-
-        scales = set()
-        
-        for elements in self.model["running_elements"]:
-            for params in elements.run_objects:
-                sparams = [str(p) for p in params]
-                if not any(param in runparams for param in sparams):
-                    continue
-                if 'aS' in sparams or sparams.count('G') == 2:
-                    to_update = mat2
-                    prefact = 4*math.pi
-                    try:
-                        sparams.remove('aS')
-                    except:
-                        sparams.remove('G')
-                        sparams.remove('G')
-                else:
-                    to_update = mat1
-                    sparams.remove('G')
-                    prefact = 16*math.pi**2
-                    
-                if len(sparams) == 3:
-                    if len(set(sparams)) !=1:
-                        raise Exception( "Not supported type of running")
-                    mat3 = eval(elements.value)
-                    continue
-                elif len(sparams) !=2:
-                    raise Exception("Not supported type of running")
-                id1 = runparams.index(sparams[0])
-                id2 = runparams.index(sparams[1])
-                assert to_update[id1][id2] == 0
-                to_update[id1][id2] = eval(elements.value)*prefact
-                for param in params:
-                    scales.add(param.lhablock)
-
-        try:
-            scales.remove('SMINPUTS')
-        except Exception:
-            pass
-
-        return scales
-
-
     def write_one_running_block(self, block_nb, runparams):
                
         runparams = list(runparams)
@@ -18548,14 +18504,21 @@ C
                 sparams = [str(p) for p in params]
                 if not any(param in runparams for param in sparams):
                     continue
-                if 'aS' in sparams or sparams.count('G') == 2:
+                # running.py (UFO 2.0, arXiv:2304.09883, eq. 13):
+                # dX/dlog(mu) = value * (product of the other run_objects) * Y.
+                # MAT2 multiplies log(G0/G)/beta0 and MAT1 (1/G - 1/G0)/beta0,
+                # whose log(mu) derivatives are G**2/(16 pi**2) and G/(16 pi**2)
+                # at one loop. Hence the entries: 4 pi value for aS
+                # (= G**2/(4 pi)), 16 pi**2 value for G**2 and, in MAT1, for G.
+                if 'aS' in sparams:
                     to_update = mat2
                     prefact = 4*math.pi
-                    try:
-                        sparams.remove('aS')
-                    except:
-                        sparams.remove('G')
-                        sparams.remove('G')
+                    sparams.remove('aS')
+                elif sparams.count('G') == 2:
+                    to_update = mat2
+                    prefact = 16*math.pi**2
+                    sparams.remove('G')
+                    sparams.remove('G')
                 else:
                     to_update = mat1
                     sparams.remove('G')
