@@ -1217,6 +1217,8 @@ class OneProcessExporterCPP(object):
         process_string = process_string.replace('|', '_or_')
         if proc_number != 0:
             process_string = "%d_%s" % (proc_number, process_string)
+        # same particles as another process, see Process.shell_string
+        process_string += self.processes[0].get_flavor_suffix()
 
         #process_string = "Sigma_%s_%s" % (self.model_name,
                                           #process_string)

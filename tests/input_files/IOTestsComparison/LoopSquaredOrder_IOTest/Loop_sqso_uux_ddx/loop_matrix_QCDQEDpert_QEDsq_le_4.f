@@ -1730,6 +1730,9 @@ C          checks.
                 STAB_INDEX=0
                 CTMODE=1
                 DP_RES=0D0
+C               The retry repeats the COLLIER calls of
+C               loops NinjaRS cannot reduce: cache off.
+                CALL ML5_0_SET_COLLIER_GLOBAL_CACHE(.FALSE.)
                 IF(NROTATIONS_DP.GE.1) THEN
                   GOTO 200
                 ELSE
@@ -1743,6 +1746,10 @@ C           Mode is off before advancing a backend or entering genuine
 C            QP.
             NRS_RETRY_MODE=.FALSE.
             I_LIB=I_LIB+1
+C           A new library redoes this PS point: it sends other
+C           loops to COLLIER than its global cache recorded, and
+C           COLLIER reads out of bounds past them. Cache off.
+            CALL ML5_0_SET_COLLIER_GLOBAL_CACHE(.FALSE.)
             IF((I_LIB.GT.NLOOPLIB.OR.MLREDUCTIONLIB(I_LIB).EQ.0)
      $       .AND.QP_TOOLS_AVAILABLE)THEN
               I_LIB=INDEX_QP_TOOLS(1)

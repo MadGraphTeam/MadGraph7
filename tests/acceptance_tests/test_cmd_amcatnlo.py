@@ -14,6 +14,7 @@
 ################################################################################
 from __future__ import division
 from __future__ import absolute_import
+import glob
 import subprocess
 import unittest
 import os
@@ -300,6 +301,36 @@ class MECmdShell(IOTests.IOTestManager):
         card = card.replace('#change include_sudakov True', 'change include_sudakov True')
         open('%s/Cards/reweight_card.dat' % self.path, 'w').write(card)
         self.do('reweight run_01 -from_cards')
+
+
+    def test_ewsudakov_cross_section(self):
+        """The Sudakov corrections of an output with --ewsudakov, at fixed
+        order and in the event generation. The reference is main before pull
+        request 512, 0.00966(4) pb at fixed order and 0.00973(9) pb with
+        events. Without the parameter renormalization it is 0.0110 pb, without
+        any Sudakov correction 0.0197 pb."""
+        self.generate(['e+ e- > t t~ [QCD] --ewsudakov'],
+                      'loop_qcd_qed_sm_Gmu_forSudakov')
+        path = '%s/Cards/param_card.dat' % self.path
+        card, changed = re.subn(r'(?m)^(\s*1\s+)\S+(\s*# ntadpole)', r'\g<1>1.0\2',
+                                open(path).read())
+        self.assertEqual(changed, 1)
+        open(path, 'w').write(card)
+        path = '%s/Cards/run_card.dat' % self.path
+        card = banner.RunCardNLO('%s/Cards/run_card_default.dat' % self.path)
+        for name, value in (('ebeam1', 1500), ('ebeam2', 1500), ('nevents', 200),
+                            ('req_acc_fo', 0.005), ('req_acc', 0.01),
+                            ('parton_shower', 'PYTHIA8'), ('reweight_scale', 'False')):
+            card.set(name, value, user=True)
+        card.write(path)
+        for command in ('calculate_xsect NLO -f', 'generate_events aMC@NLO --parton -f'):
+            self.do(command)
+            summaries = glob.glob('%s/Events/*/summary.txt' % self.path)
+            text = open(max(summaries, key=os.path.getmtime)).read()
+            sigma, error = map(float, re.findall(
+                r'Total cross section:\s+(\S+)\s+\+-\s+(\S+)\s+pb', text)[-1])
+            self.assertLess(error, 0.02 * sigma, command)
+            self.assertLess(abs(sigma - 0.00966), 4 * error + 0.0001, command)
 
 
 
