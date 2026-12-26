@@ -167,10 +167,10 @@ The branch `madspace-fks` already has an NLO integrand that takes its matrix ele
 The split:
 
 - **In this phase:** build the shared layer with a list of commands instead of one fixed call, and test it on one NLO virtual at the level of single points (p p > t t~ [virt=QCD] against MadLoop standalone). This keeps the protocol honest at little extra cost.
-- **On `madspace-fks`, afterwards:** put `fks_provider.f` behind the shared layer. All its blocks then run on several workers without Python and without the lock.
+- **On `madspace-fks`, afterwards:** put `fks_provider.f` behind the shared layer. All its blocks then run on several workers without Python and without the lock. Done on 26 December: the process handling is in `worker_process.h` and `worker_process.hpp`, for both kinds of worker, see the [NLO plan](NLO_matrix_elements_through_UMAMI.md#the-fortran-provider-in-worker-processes).
 - **Not here:** Born and real from MadMatrix or pyAmpliCol. They are separate work with separate open questions in the NLO plan.
 
-Both branches append keys to `umami.h`. `OUT_LOOP_STATUS` is therefore provisional here: its position and meaning are settled with `madspace-fks`, which already appends `OUT_LOOP` and others, before this branch is merged. The NLO plan reserves the status key for MadLoop's raw `ret_code`, while section 7 uses a meaning common to all providers.
+Both branches append keys to `umami.h`. `OUT_LOOP_STATUS` is therefore provisional here. On `madspace-fks` it follows `OUT_LOOP` and the other NLO keys, with the meaning of section 7 common to all providers, and `OUT_LOOP_ACCURACY` after it.
 
 ## Milestones
 

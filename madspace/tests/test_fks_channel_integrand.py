@@ -25,7 +25,7 @@ import tempfile
 
 import numpy as np
 import pytest
-from fks_testing import fks_output
+from fks_testing import fks_output, replace_user_scale
 from madgraph.mg7.nlo.core import Runtime
 from nlo_reference import FKSReferenceRun, VirtualTrick
 from test_fks_cross_section import reference
@@ -193,17 +193,16 @@ def half_transverse_mass(momenta, valid=None):
 
 
 @pytest.mark.parametrize("choice", [0, 10])
-def test_user_scale(choice):
+def test_user_scale(choice, monkeypatch):
     """With the scale of the user the integrand calls the reference scale
     (a scale library of the provider through CustomFunction) at the event,
     the soft and the collinear counter-events where the reference does, and the
     Born and the virtual take it at the soft counter-event. The provider of
     the outputs has the fixed scale of user_dynamical_scale, so both take
     half_transverse_mass in its place."""
+    replace_user_scale(monkeypatch, half_transverse_mass)
     with fks_setup("pp_epem", dynamical_scale_choice=choice) as run:
-        for integrand in run.integrands:
-            assert integrand.user_scale
-            integrand.provider.reference_scales = half_transverse_mass
+        assert all(integrand.user_scale for integrand in run.integrands)
         compare_with_reference(run)
 
 

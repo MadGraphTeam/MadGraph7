@@ -479,7 +479,7 @@ def pole_check(provider, run_card, param_card, n_f, n_l, context, threshold, see
     if threshold < 0:
         return 0
     from madgraph.mg7.nlo.cs import correction_orders
-    from madgraph.mg7.nlo.provider import boost_z, partonic_rapidity
+    from madgraph.mg7.nlo.provider import partonic_frame
 
     ms = madspace()
     configurations = provider.fks_configurations
@@ -540,7 +540,7 @@ def pole_check(provider, run_card, param_card, n_f, n_l, context, threshold, see
     momenta = momenta[passes][: 4 * POLE_CHECK_POINTS]
     if not len(momenta):
         return 0
-    cm = boost_z(momenta, -partonic_rapidity(momenta, incoming))
+    cm, _ = partonic_frame(momenta, incoming)
     per_position, _, _ = provider.born(cm, np.zeros(len(cm), dtype=np.int32))
     born = provider.born_orders_of(per_position)
     keep = np.abs(born).sum(1) > 0
@@ -1331,6 +1331,7 @@ class NLORun:
             )
             self.after_integration(config)
             self.write_status("done")
+            self.warn_failed_virtuals()
             self.write_hwu()
             return self.result()
         finally:
@@ -1579,6 +1580,20 @@ class NLORun:
             integrand.name: integrand.matrix_element_calls()
             for integrand in self.integrands
         }
+
+    def warn_failed_virtuals(self):
+        """The points whose virtual is zero, since MadLoop gave it with an
+        accuracy worse than 5% or none at all (nlo/libraries.py)."""
+        for name, calls in self.matrix_element_calls().items():
+            virtual = calls.get("virtual", {})
+            failed = virtual.get("status", {}).get("failed", 0)
+            if failed:
+                logger.warning(
+                    "%s: the virtual failed at %d of %d points and is zero there",
+                    name,
+                    failed,
+                    virtual["points"],
+                )
 
     def write_status(self, status):
         nlo, error = self.total(self.process_value)

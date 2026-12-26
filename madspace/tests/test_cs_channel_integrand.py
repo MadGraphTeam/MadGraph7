@@ -20,7 +20,7 @@ import tempfile
 
 import numpy as np
 import pytest
-from fks_testing import fks_output
+from fks_testing import fks_output, replace_user_scale
 from madgraph.mg7.nlo.core import Runtime
 from nlo_reference import CSReferenceRun, VirtualTrick
 from test_cs_cross_section import reference
@@ -143,13 +143,7 @@ def test_user_scale(choice, monkeypatch):
     """The scale of the user (dynamical_scale_choice 0 and 10) on p p > e+ e-,
     with the fixed user_dynamical_scale of the provider replaced by half the
     sum of the transverse masses in the reference and in the library."""
-    from madgraph.mg7.nlo.provider import FortranProvider
-
-    monkeypatch.setattr(
-        FortranProvider,
-        "reference_scales",
-        lambda self, momenta, valid=None: half_transverse_mass(momenta, valid),
-    )
+    replace_user_scale(monkeypatch, half_transverse_mass)
     with cs_setup("pp_epem", dynamical_scale_choice=choice) as run:
         assert all(integrand.user_scale for integrand in run.integrands)
         compare_with_reference(run)

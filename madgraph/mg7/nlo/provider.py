@@ -1,10 +1,12 @@
 """The Fortran provider of the FKS integrand of madspace: the matrix-element
 blocks that FKSCrossSection takes, from the Fortran of an aMC@NLO output
 (output DIR of a process with [QCD]), until the matrix elements of MadMatrix
-and pyAmpliCol give them through UMAMI. The fixed-order drivers of madspace
-(nlo/fks.py, nlo/cs.py) take them as UMAMI libraries (nlo/libraries.py),
-the tests of madspace (madspace/tests, with the Python reference of the
-drivers in nlo_reference) also from here directly.
+and pyAmpliCol give them through UMAMI. The drivers of madspace (nlo/fks.py,
+nlo/cs.py, nlo/mcatnlo.py) take the matrix elements from UMAMI libraries
+(nlo/libraries.py), behind which the same Fortran runs in worker processes, and
+the data of the subprocess from here, the tests of madspace (madspace/tests,
+with the Python reference of the drivers in nlo_reference) also the matrix
+elements.
 
 fks_provider.f (template_files/mg7) is linked in a P* directory of the
 output as check_poles (make -f makefile_provider fks_provider) and answers
@@ -74,6 +76,7 @@ their Born.
 """
 
 import contextlib
+import filecmp
 import json
 import math
 import os
@@ -83,17 +86,34 @@ import time
 
 import numpy as np
 
-# madgraph/iolibs/template_files/mg7, from madgraph/mg7/nlo
-TEMPLATES = os.path.join(
+# madgraph/iolibs/template_files, from madgraph/mg7/nlo
+TEMPLATE_FILES = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))),
     "iolibs",
     "template_files",
-    "mg7",
 )
+TEMPLATES = os.path.join(TEMPLATE_FILES, "mg7")
+WORKER_TEMPLATES = os.path.join(TEMPLATE_FILES, "loop_worker")
 # the sources and their names in the P* directory
 SOURCES = {
     "fks_provider.f": os.path.join(TEMPLATES, "fks_provider.f"),
+    "fks_provider_worker.c": os.path.join(TEMPLATES, "fks_provider_worker.c"),
+    "fks_provider_worker.h": os.path.join(TEMPLATES, "fks_provider_worker.h"),
+    "worker_process.h": os.path.join(WORKER_TEMPLATES, "worker_process.h"),
     "makefile_provider": os.path.join(TEMPLATES, "makefile_fks_provider"),
+}
+# the same of the UMAMI libraries, in SubProcesses
+LIBRARY_SOURCES = {
+    "fks_provider_umami.cpp": os.path.join(TEMPLATES, "fks_provider_umami.cpp"),
+    "fks_provider_umami.h": os.path.join(TEMPLATES, "fks_provider_umami.h"),
+    "fks_provider_library.cpp": os.path.join(TEMPLATES, "fks_provider_library.cpp"),
+    "fks_provider_worker.h": os.path.join(TEMPLATES, "fks_provider_worker.h"),
+    "worker_process.h": os.path.join(WORKER_TEMPLATES, "worker_process.h"),
+    "worker_process.hpp": os.path.join(WORKER_TEMPLATES, "worker_process.hpp"),
+    "umami.h": os.path.join(TEMPLATES, "api.h"),
+    "makefile_provider_libraries": os.path.join(
+        TEMPLATES, "makefile_fks_provider_libraries"
+    ),
 }
 # the Sudakov approximation of the EW corrections, with and without
 # --ewsudakov
@@ -255,13 +275,28 @@ def write_if_changed(path, text):
         f.write(text)
 
 
+def copy_sources(sources, directory):
+    for name, path in sources.items():
+        with open(path) as f:
+            write_if_changed(os.path.join(directory, name), f.read())
+
+
+def make(directory, makefile, target, log):
+    with open(log or os.devnull, "a") as out:
+        subprocess.run(
+            ["make", "-f", makefile, target],
+            cwd=directory,
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            check=True,
+        )
+
+
 def build(directory, log=None):
     """Compiles fks_provider in a P* directory of an aMC@NLO output whose
     libraries are built (as a fixed-order run leaves them), returns its
     path."""
-    for name, path in SOURCES.items():
-        with open(path) as f:
-            write_if_changed(os.path.join(directory, name), f.read())
+    copy_sources(SOURCES, directory)
     with open(os.path.join(directory, "fks_configurations.json")) as f:
         info = json.load(f).get("ewsudakov")
     with open(EWSUDAKOV_SOURCES[info is not None]) as f:
@@ -270,15 +305,26 @@ def build(directory, log=None):
         os.path.join(directory, "fks_provider_ewsudakov_calls.f"),
         ewsudakov_calls(info),
     )
-    with open(log or os.devnull, "a") as out:
-        subprocess.run(
-            ["make", "-f", "makefile_provider", "fks_provider"],
-            cwd=directory,
-            stdout=out,
-            stderr=subprocess.STDOUT,
-            check=True,
-        )
+    make(directory, "makefile_provider", "fks_provider", log)
     return os.path.join(directory, "fks_provider")
+
+
+def build_libraries(directory, names, log=None):
+    """Compiles the UMAMI libraries of a P* directory with these matrix elements
+    (see nlo/libraries.py), returns their paths by name. Their code is compiled
+    once for the output, in SubProcesses."""
+    root = os.path.dirname(os.path.realpath(directory))
+    copy_sources(LIBRARY_SOURCES, root)
+    make(root, "makefile_provider_libraries", "all", log)
+    template = os.path.join(root, "libfks_library.so")
+    paths = {}
+    for name in names:
+        # a library is a copy, since links to one file are one library when loaded
+        paths[name] = path = os.path.join(directory, f"libfks_{name}.so")
+        if not os.path.isfile(path) or not filecmp.cmp(template, path, shallow=False):
+            shutil.copyfile(template, path + ".new")
+            os.replace(path + ".new", path)
+    return paths
 
 
 def momenta_at_rest(p):
@@ -304,24 +350,46 @@ def momenta_at_rest(p):
     return out
 
 
-def boost_z(p, y):
-    """The momenta p (..., 4) boosted along z by the rapidity y (per point)."""
-    y = np.asarray(y, dtype=float).reshape(np.shape(p)[:1] + (1,) * (p.ndim - 2))
+def boost_z(p, boost):
+    """The momenta p (batch, ..., 4) boosted along z, with the cosh and the sinh
+    of the rapidity of the boost per point (batch, 2)."""
+    shape = np.shape(p)[:1] + (1,) * (p.ndim - 2)
+    ch, sh = np.asarray(boost, dtype=float).T
+    ch, sh = ch.reshape(shape), sh.reshape(shape)
     out = np.array(p, dtype=float)
-    out[..., 0] = np.cosh(y) * p[..., 0] + np.sinh(y) * p[..., 3]
-    out[..., 3] = np.sinh(y) * p[..., 0] + np.cosh(y) * p[..., 3]
+    out[..., 0] = ch * p[..., 0] + sh * p[..., 3]
+    out[..., 3] = sh * p[..., 0] + ch * p[..., 3]
     return out
 
 
-def partonic_rapidity(p, incoming):
-    """The rapidity of the sum of the incoming momenta of p (batch, n, 4),
-    zero for a decay."""
-    if incoming == 1:
-        return np.zeros(len(p))
-    total = p[:, 0] + p[:, 1]
-    with np.errstate(divide="ignore", invalid="ignore"):
-        y = 0.5 * np.log((total[:, 0] + total[:, 3]) / (total[:, 0] - total[:, 3]))
-    return np.where(np.isfinite(y), y, 0.0)
+def partonic_frame(momenta, incoming):
+    """The momenta (batch, n, 4) in their partonic centre-of-mass frame, for a
+    decay as they are, and the boost for boost_z. The rounding is that of
+    to_partonic_frame of fks_provider_umami.cpp, so that the libraries evaluate
+    at the same momenta."""
+    momenta = np.asarray(momenta, dtype=float)
+    boost = np.zeros((len(momenta), 2))
+    boost[:, 0] = 1.0
+    if incoming == 2:
+        total = momenta[:, 0] + momenta[:, 1]
+        energy, z = total[:, 0], total[:, 3]
+        with np.errstate(invalid="ignore"):
+            mass = np.sqrt((energy - z) * (energy + z))
+        massive = mass > 0
+        boost[massive, 0] = energy[massive] / mass[massive]
+        boost[massive, 1] = -z[massive] / mass[massive]
+    return boost_z(momenta, boost), boost
+
+
+def transverse_square(mother, vector):
+    """The square of the part of vector (batch, 4) transverse to the
+    massless mother (batch, 4), in the frame of both, as helicity_phase takes
+    it: the vector without its part along the mother, then its spatial part
+    orthogonal to the direction of the mother."""
+    v = vector - (vector[:, :1] / mother[:, :1]) * mother
+    n = mother[:, 1:] / np.linalg.norm(mother[:, 1:], axis=1, keepdims=True)
+    spatial = v[:, 1:] - (v[:, 1:] * n).sum(1, keepdims=True) * n
+    return (spatial**2).sum(1)
 
 
 def helicity_phase(mother, k_perp):
@@ -632,8 +700,7 @@ class FortranProvider:
         if valid is not None:
             points = np.flatnonzero(np.asarray(valid, dtype=bool))
         if len(points):
-            p = momenta[points]
-            p = boost_z(p, -partonic_rapidity(p, self.incoming))
+            p, _ = partonic_frame(momenta[points], self.incoming)
             self._request(SCALE, len(points), 0, p)
             out[points] = self._read(FLOAT, len(points))
         return out
@@ -744,9 +811,7 @@ class FortranProvider:
         """Born kinematics (batch, n, 4) in their partonic center-of-mass
         frame, where compute_ewsudakov takes p_born."""
         momenta = self._momenta(momenta, self.particle_count - 1)
-        return np.ascontiguousarray(
-            boost_z(momenta, -partonic_rapidity(momenta, self.incoming))
-        )
+        return np.ascontiguousarray(partonic_frame(momenta, self.incoming)[0])
 
     def ew_sudakov(self, momenta, fks_index):
         """The matrix elements of the Sudakov approximation that
@@ -1116,8 +1181,7 @@ def fks_blocks(
         event &= np.asarray(real_mask, dtype=bool)
     event = np.flatnonzero(event)
     if len(event):
-        real = np.asarray(kinematics["momenta"])[event]
-        real = boost_z(real, -partonic_rapidity(real, incoming))
+        real, _ = partonic_frame(np.asarray(kinematics["momenta"])[event], incoming)
         blocks["matrix_element"][event] = provider.real_orders(real, fks_index[event])
     valid = np.asarray(kinematics["born_weight"]) != 0
     if born_mask is not None:
@@ -1125,9 +1189,8 @@ def fks_blocks(
     valid = np.flatnonzero(valid)
     if len(valid):
         born = np.asarray(kinematics["born_momenta"])[valid]
-        y = -partonic_rapidity(born, incoming)
-        born = boost_z(born, y)
-        direction = boost_z(np.asarray(k_perp)[valid][:, None], y)[:, 0]
+        born, boost = partonic_frame(born, incoming)
+        direction = boost_z(np.asarray(k_perp)[valid][:, None], boost)[:, 0]
         evaluated = provider.born(born, fks_index[valid])
         blocks["born"][valid], blocks["spin_correlated"][valid] = provider.born_inputs(
             born, direction, fks_index[valid], born=evaluated

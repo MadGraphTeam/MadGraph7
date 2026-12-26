@@ -10,8 +10,7 @@ import math
 import numpy as np
 from madgraph.mg7.nlo.core import Runtime, madspace, mapping_outputs
 from madgraph.mg7.nlo.cs import CSBornIntegrand, CSRealIntegrand, CSRun
-from madgraph.mg7.nlo.libraries import transverse_square
-from madgraph.mg7.nlo.provider import boost_z, partonic_rapidity
+from madgraph.mg7.nlo.provider import boost_z, partonic_frame, transverse_square
 
 INV_GEV2_TO_PB = 0.38937937217186e9
 
@@ -187,9 +186,7 @@ class CSBornReference(CSBornIntegrand):
         evaluated = valid & (rng.random(count) < trick.fraction)
         points = np.flatnonzero(valid)
         if len(points):
-            cm = boost_z(
-                momenta[points], -partonic_rapidity(momenta[points], self.incoming)
-            )
+            cm, _ = partonic_frame(momenta[points], self.incoming)
             configuration = np.zeros(len(points), dtype=np.int32)
             per_position, _, amp2[points] = self.provider.born(cm, configuration)
             born[points] = self.provider.born_orders_of(per_position)
@@ -413,9 +410,7 @@ class CSRealReference(CSRealIntegrand):
         points = np.flatnonzero(keep & passes)
         real_weight = np.zeros(count)
         if len(points):
-            cm = boost_z(
-                momenta[points], -partonic_rapidity(momenta[points], self.incoming)
-            )
+            cm, _ = partonic_frame(momenta[points], self.incoming)
             matrix_element = self.source.provider.real_orders(cm, fks_index[points])
             alpha_s = self.alpha_s(scales["ren_scale"][points])["alpha_s"]
             g_s = np.sqrt(4 * math.pi * alpha_s)
@@ -448,12 +443,11 @@ class CSRealReference(CSRealIntegrand):
             points = np.flatnonzero(active)
             if not len(points):
                 continue
-            y = -partonic_rapidity(me[points], self.incoming)
-            cm = boost_z(me[points], y)
+            cm, boost = partonic_frame(me[points], self.incoming)
             evaluated = born.provider.born(
                 cm, np.full(len(points), dipole.configuration)
             )
-            k_t = boost_z(projected["spin_vector"][points, m], y)
+            k_t = boost_z(projected["spin_vector"][points, m], boost)
             value = self.dipole_value(
                 dipole,
                 cm,

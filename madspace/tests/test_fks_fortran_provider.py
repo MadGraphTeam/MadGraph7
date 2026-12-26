@@ -415,7 +415,8 @@ def test_momenta_at_rest():
     p[:, 1] = np.stack([rs - e1, 0 * k, 0 * k, -k], 1)
     # a boost along the beam and back, and the rounding of a mapping
     y = rng.uniform(-3, 3, count)
-    p = boost_z(boost_z(p, y), -y)
+    for rapidity in (y, -y):
+        p = boost_z(p, np.stack([np.cosh(rapidity), np.sinh(rapidity)], 1))
     p[:, 2] = p[:, 0] + p[:, 1] + rng.normal(scale=1e-12, size=(count, 4))
     out = momenta_at_rest(p)
     np.testing.assert_array_equal(out[:, :, 1:3], 0.0)

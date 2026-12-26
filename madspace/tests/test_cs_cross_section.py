@@ -44,7 +44,7 @@ import pytest
 from fks_testing import fks_output
 from madgraph.mg7.nlo.core import Runtime, light_flavors, madspace
 from madgraph.mg7.nlo.cs import STREAMS, CSRun, spin_configuration
-from madgraph.mg7.nlo.provider import boost_z, partonic_rapidity
+from madgraph.mg7.nlo.provider import boost_z, partonic_frame
 from nlo_reference import CSReferenceRun, dipole_variables
 
 OUTPUTS = os.environ.get("MADSPACE_FKS_OUTPUTS")
@@ -433,9 +433,8 @@ def test_dipole_blocks(real_stream, name, reference, rtol):
         out = integrand.subtraction(momenta, x1, x2)
         for m, dipole in enumerate(integrand.dipoles):
             me = out["born_momenta"][:, m][:, dipole.order]
-            y = -partonic_rapidity(me, 2)
-            cm = boost_z(me, y)
-            k_t = boost_z(out["spin_vector"][:, m], y)
+            cm, boost = partonic_frame(me, 2)
+            k_t = boost_z(out["spin_vector"][:, m], boost)
             born = dipole.born.provider.born(
                 cm, np.full(len(points), dipole.configuration)
             )
@@ -490,9 +489,8 @@ def test_identical_gluon_spin(real_stream):
             if dipole.born.born_pdgs[other] != 21:
                 continue
             me = out["born_momenta"][:, m][:, dipole.order]
-            y = -partonic_rapidity(me, 2)
-            cm = boost_z(me, y)
-            k_t = boost_z(out["spin_vector"][:, m], y)
+            cm, boost = partonic_frame(me, 2)
+            k_t = boost_z(out["spin_vector"][:, m], boost)
             provider = dipole.born.provider
             born = provider.born(cm, np.full(len(points), dipole.configuration))
             weights = out["color_weight"][:, m], out["spin_weight"][:, m]

@@ -23,7 +23,7 @@ from fks_testing import fks_output
 from madgraph.mg7.nlo.cs import CSBornIntegrand, CSRun
 from madgraph.mg7.nlo.fks import FKSRun
 from madgraph.mg7.nlo.functions import Function, NLOFunctions
-from madgraph.mg7.nlo.provider import boost_z, partonic_rapidity
+from madgraph.mg7.nlo.provider import partonic_frame
 from test_fks_cross_section import reference
 
 import madspace as ms
@@ -174,7 +174,7 @@ def test_matrix_elements():
         born = kinematics["born_momenta"]
         valid = (kinematics["born"] != 0).any(axis=1)
         born = born[valid]
-        cm = boost_z(born, -partonic_rapidity(born, 2))
+        cm, _ = partonic_frame(born, 2)
         per_position, _, amp2 = provider.born(cm, np.zeros(len(born), dtype=int))
         ours = blocks["born"](momenta=born)
         np.testing.assert_allclose(
@@ -182,14 +182,14 @@ def test_matrix_elements():
         )
         np.testing.assert_allclose(ours["diagram_amp2"], amp2, rtol=1e-13)
         real = kinematics["momenta"][kinematics["event_weight"] != 0]
-        cm = boost_z(real, -partonic_rapidity(real, 2))
+        cm, _ = partonic_frame(real, 2)
         r = integrand.configurations["configurations"][0]["real_me"] - 1
         ours = blocks["reals"][r](momenta=real)
         theirs = provider.real_orders(cm, np.zeros(len(real), dtype=int))
         np.testing.assert_allclose(ours["squared_orders"], theirs, rtol=1e-13)
         scale = np.full(8, 173.0)
         ours = blocks["loop"](momenta=born[:8], scale=scale)
-        cm = boost_z(born[:8], -partonic_rapidity(born[:8], 2))
+        cm, _ = partonic_frame(born[:8], 2)
         theirs = provider.virtual_orders(cm, scale)
         np.testing.assert_allclose(ours["loop"][..., 0], theirs, rtol=1e-12)
 

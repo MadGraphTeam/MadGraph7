@@ -1,8 +1,15 @@
-"""The Fortran provider of a subprocess (nlo/provider.py) as UMAMI libraries
-of madspace, through madspace.PythonFunction with the provisional NLO keys of
-umami.h, until MadMatrix or pyAmpliCol give them. The C++ NLO integrands
-take their matrix elements through MatrixElement from these libraries, which
-the libraries of MadMatrix or pyAmpliCol then replace.
+"""The matrix elements of the Fortran provider of a subprocess (nlo/provider.py)
+as UMAMI libraries with the provisional NLO keys of umami.h, until MadMatrix or
+pyAmpliCol give them. The C++ NLO integrands take their matrix elements through
+MatrixElement from these libraries, which the libraries of MadMatrix or
+pyAmpliCol then replace.
+
+The libraries are C++ (fks_provider_umami.cpp of template_files/mg7) and run
+the Fortran in worker processes, as MadLoop runs for the loop-induced
+processes: the libraries of a P* directory share a pool of processes, from
+which each call takes one, so that the threads of madspace evaluate in
+parallel. ProviderLibraries writes the data of the subprocess that they need
+(fks_provider_libraries.dat), builds them (build_libraries) and loads them.
 
 One library per matrix element, as at LO, with no FKS rows: the scheme stays
 on the side of the caller.
@@ -14,12 +21,15 @@ on the side of the caller.
   spin-correlated Born (spin_correlated) with the polarization of the leg of
   spin_legs replaced by its vector. It reports the signed colour
   representations of the Born legs in the physical leg order.
-- real r: the real of the real matrix element r (real_me - 1 of the FKS
+- real_<r>: the real of the real matrix element r (real_me - 1 of the FKS
   configurations) per NLO order (squared_orders).
 - loop: the virtual per NLO order (loop), its finite part and the
   coefficients of 1/eps and 1/eps^2 as MadLoop gives them at the
-  renormalization scale of the input scale.
-- extra e: the Born of extra counterterm e of the mixed QCD-QED corrections
+  renormalization scale of the input scale, its status (loop_status) and the
+  accuracy MadLoop estimates (loop_accuracy). As in MadFKS the finite part of
+  an order with an accuracy worse than 5%, or that is not finite, is zero, and
+  the point has the status 3.
+- extra_<e>: the Born of extra counterterm e of the mixed QCD-QED corrections
   per order of that Born (squared_orders) and its spin correlation at the
   mother of the configurations with the counterterm (spin_correlated), the
   Born of MadFKS times the ratio of the identical-particle factors of the Born
@@ -63,75 +73,53 @@ leg is the mother of any configuration with the counterterm, A its
 azimuthal part at the counterterm of the second splitting type (zero for a
 quark mother).
 
-The pipes of a provider take one request at a time, while the runtime of
-madspace calls a library from several threads: a lock serializes the calls.
+UMAMI returns a status code without a message: the libraries print the reason of
+an error to stderr, and a worker writes to fks_provider_worker.log of its P*
+directory.
 """
 
+import ctypes
 import math
-import threading
+import os
 
 import numpy as np
 
-from madgraph.mg7.nlo.provider import boost_z, helicity_phase, partonic_rapidity
+from madgraph.mg7.nlo.provider import build_libraries, write_if_changed
 
 # the coupling of the blocks at g_s = 1
 ALPHA_S = 1 / (4 * math.pi)
-
-
-def check_coupling(alpha_s, name):
-    if not np.allclose(alpha_s, ALPHA_S, rtol=1e-12, atol=0):
-        raise ValueError(
-            f"{name}: the Fortran provider gives its blocks at g_s = 1, alpha_s = "
-            "1 / (4 pi)"
-        )
-
-
-def partonic_frame(momenta, incoming):
-    """The momenta (batch, n, 4) in their partonic centre-of-mass frame and
-    the rapidity of the boost."""
-    y = -partonic_rapidity(momenta, incoming)
-    return boost_z(momenta, y), y
+# the blocks of the statistics of fks_provider_umami.cpp, what it counts for each,
+# and the points of the virtual by loop_status
+STATISTICS = ("real", "born", "links", "virtual", "ew_sudakov")
+COUNTS = ("requests", "points", "evaluations", "seconds")
+LOOP_STATUS = ("stable", "rescued", "uncertain", "failed")
 
 
 class ProviderLibraries:
-    """The UMAMI libraries of a FortranProvider (see the module): born,
-    reals (one per real matrix element) and loop as madspace.PythonFunction,
-    and add_to adds them to a context."""
+    """The UMAMI libraries of a FortranProvider (see the module): add_to
+    builds them and adds them to a context."""
 
     def __init__(self, provider, name=None):
-        from madspace import PythonFunction
-
         self.provider = provider
         self.name = name or provider.directory
-        self.lock = threading.Lock()
         configurations = provider.configurations
-        extra_born = provider.orders.get("extra_born", [])
-        n = provider.particle_count - 1
         self.born_orders = len(provider.orders["born"])
         self.nlo_orders = len(provider.orders["nlo"])
-        # e of the blocks, and the power of e of each Born and NLO order
+        # e of the blocks
         _, alpha, _ = provider.couplings()
         self.e = math.sqrt(4 * math.pi * alpha)
-        qed = provider.qed_pos
-        self._e_powers = {
-            kind: None if qed < 0 else np.array([o[qed] for o in orders])
-            for kind, orders in (
-                ("born", provider.orders["born"]),
-                ("nlo", provider.orders["nlo"]),
-                *((("extra", e), orders) for e, orders in enumerate(extra_born)),
-            )
-        }
         self.color_representations = born_color_representations(provider)
-        self._colored = [
-            leg for leg, r in enumerate(self.color_representations) if r != 1
+        colored = [leg for leg, r in enumerate(self.color_representations) if r != 1]
+        self.color_pairs = [
+            (a, b) for k, a in enumerate(colored) for b in colored[k + 1 :]
         ]
         # colour correlations need two coloured legs
-        self.has_color = len(self._colored) >= 2
-        born_outputs = ["squared_orders", "diagram_amp2", "spin_correlated"]
-        if self.has_color:
-            born_outputs.insert(2, "color_correlated")
+        self.has_color = len(colored) >= 2
+        # per configuration its linked Borns, (m, n, pair)
+        self._links = [self._linked_borns(c) for c in range(len(configurations))]
         # per Born leg the configuration whose mother it is, a gluon or a
-        # photon with that correction in the split orders
+        # photon with that correction in the split orders, one with all linked
+        # Borns if there is one, whose Born then comes with them
         self.spin_configuration = {}
         for c, configuration in enumerate(configurations):
             mother = {21: provider.qcd_pos, 22: provider.qed_pos}.get(
@@ -139,9 +127,10 @@ class ProviderLibraries:
             )
             if mother is None or mother < 0:
                 continue
-            i_fks, j_fks = configuration["i_fks"], configuration["j_fks"]
-            leg = j_fks - 1 - (j_fks > i_fks)
-            self.spin_configuration.setdefault(leg, (c, mother))
+            leg = mother_leg(configuration)
+            first = self.spin_configuration.setdefault(leg, (c, mother))
+            if self._complete(c) and not self._complete(first[0]):
+                self.spin_configuration[leg] = (c, mother)
         # per real matrix element a configuration of it
         self.real_configuration = {}
         for c, configuration in enumerate(configurations):
@@ -150,137 +139,24 @@ class ProviderLibraries:
         missing = set(range(self.real_count)) - set(self.real_configuration)
         if missing:
             raise ValueError(f"{self.name}: no configuration of the reals {missing}")
-        self.born = PythonFunction(
-            self._born,
-            ["momenta", "alpha_s", "g_ew", "spin_legs", "spin_vectors"],
-            born_outputs,
-            particle_count=n,
-            diagram_count=provider.channel_count,
-            squared_order_count=self.born_orders,
-            color_representations=self.color_representations,
-            name=f"born of {self.name}",
-        )
-        self.reals = [
-            PythonFunction(
-                self._real(r),
-                ["momenta", "alpha_s", "g_ew"],
-                ["squared_orders"],
-                particle_count=n + 1,
-                squared_order_count=self.nlo_orders,
-                name=f"real {r} of {self.name}",
-            )
-            for r in range(self.real_count)
+        self.extra_count = len(provider.orders.get("extra_born", []))
+        self.color_count = provider.color_flow_count()
+        # the sizes of the Sudakov approximation of the EW corrections
+        self.ew_sudakov = provider.ew_sudakov_info()
+        self.names = [
+            "born",
+            "born_plain",
+            "born_mcatnlo",
+            "color_flows",
+            *(f"real_{r}" for r in range(self.real_count)),
+            "loop",
+            *(f"extra_{e}" for e in range(self.extra_count)),
+            "scale",
+            "born_scale",
         ]
-        self.loop = PythonFunction(
-            self._loop,
-            ["momenta", "alpha_s", "g_ew", "scale"],
-            ["loop"],
-            particle_count=n,
-            squared_order_count=self.nlo_orders,
-            name=f"loop of {self.name}",
-        )
-        # per extra counterterm the configurations with it, which take the
-        # same columns
-        self.extra_configurations = {}
-        for c, configuration in enumerate(configurations):
-            e = configuration.get("extra_cnt_index", -1)
-            if e >= 0:
-                self.extra_configurations.setdefault(e, []).append(c)
-        self._extra_columns = {}
-        for e in range(len(extra_born)):
-            if e not in self.extra_configurations:
-                raise ValueError(
-                    f"{self.name}: no configuration of extra counterterm {e}"
-                )
-            columns = [provider.extra_columns(c) for c in self.extra_configurations[e]]
-            local = [
-                [(row, position, factor) for _, row, position, factor in column]
-                for column in columns
-            ]
-            if any(entry != local[0] for entry in local):
-                raise ValueError(
-                    f"{self.name}: the configurations of extra counterterm {e} take "
-                    "different orders of its Born"
-                )
-            self._extra_columns[e] = local[0]
-        self.extras = [
-            PythonFunction(
-                self._extra(e),
-                ["momenta", "alpha_s", "g_ew", "spin_legs", "spin_vectors"],
-                ["squared_orders", "spin_correlated"],
-                particle_count=n,
-                squared_order_count=len(extra_born[e]),
-                name=f"extra counterterm {e} of {self.name}",
-            )
-            for e in range(len(extra_born))
-        ]
-        # with the inputs that CustomFunction passes
-        self.scale = PythonFunction(
-            self._scale,
-            ["momenta", "particle_count", "pdg_ids"],
-            ["ren_scale", "fact_scale1", "fact_scale2"],
-            particle_count=n + 1,
-            name=f"reference scale of {self.name}",
-        )
-        # the Born without spin correlations and the reference scale at the
-        # Born, for the n-body stream of Catani-Seymour
-        self.born_plain = PythonFunction(
-            self._born_plain,
-            ["momenta", "alpha_s", "g_ew"],
-            born_outputs[: 3 if self.has_color else 2],
-            particle_count=n,
-            diagram_count=provider.channel_count,
-            squared_order_count=self.born_orders,
-            color_representations=self.color_representations,
-            name=f"born of {self.name} without spin",
-        )
-        self.born_scale = PythonFunction(
-            self._scale,
-            ["momenta", "particle_count", "pdg_ids"],
-            ["ren_scale", "fact_scale1", "fact_scale2"],
-            particle_count=n,
-            name=f"reference scale at the Born of {self.name}",
-        )
-        # the weights of the colour flows of the Born, for MC@NLO, alone and
-        # with the outputs of the Born
-        color_count = provider.color_flow_count()
-        self.color_flows = PythonFunction(
-            self._color_flows,
-            ["momenta", "alpha_s", "g_ew"],
-            ["color_flow_weights"],
-            particle_count=n,
-            color_count=color_count,
-            name=f"colour flows of {self.name}",
-        )
-        self.born_mcatnlo = PythonFunction(
-            self._born_mcatnlo,
-            ["momenta", "alpha_s", "g_ew", "spin_legs", "spin_vectors"],
-            [*born_outputs, "color_flow_weights"],
-            particle_count=n,
-            diagram_count=provider.channel_count,
-            squared_order_count=self.born_orders,
-            color_representations=self.color_representations,
-            color_count=color_count,
-            name=f"born of {self.name} with colour flows",
-        )
-        # the blocks of the Sudakov approximation of the EW corrections
-        self.ew_sudakov = None
-        info = provider.ew_sudakov_info()
-        if info is not None:
-            self.ew_sudakov = PythonFunction(
-                self._ew_sudakov,
-                ["momenta", "alpha_s", "g_ew"],
-                [
-                    "ew_sudakov_diagonal",
-                    "ew_sudakov_lo2",
-                    "ew_sudakov_derivatives",
-                    "ew_sudakov_interference",
-                ],
-                particle_count=n,
-                helicity_count=info["helicity_count"],
-                interference_count=max(info["interference_count"], 1),
-                name=f"EW Sudakov blocks of {self.name}",
-            )
+        if self.ew_sudakov is not None:
+            self.names.append("ew_sudakov")
+        self._functions = None
 
     def real_indices(self):
         """Per FKS configuration its real matrix element, an index of
@@ -293,8 +169,7 @@ class ProviderLibraries:
         leg of its spin correlation, -1 for the others."""
         legs = []
         for configuration in self.provider.configurations:
-            i_fks, j_fks = configuration["i_fks"], configuration["j_fks"]
-            leg = j_fks - 1 - (j_fks > i_fks)
+            leg = mother_leg(configuration)
             vector = configuration["ij_pdg"] in (21, 22)
             legs.append(leg if vector and leg in self.spin_configuration else -1)
         return legs
@@ -307,12 +182,10 @@ class ProviderLibraries:
     def extra_spin_legs(self):
         """Per FKS configuration with an extra counterterm the Born leg of
         its mother (from 0), -1 for the others."""
-        legs = []
-        for configuration in self.provider.configurations:
-            i_fks, j_fks = configuration["i_fks"], configuration["j_fks"]
-            extra = configuration.get("extra_cnt_index", -1) >= 0
-            legs.append(j_fks - 1 - (j_fks > i_fks) if extra else -1)
-        return legs
+        return [
+            mother_leg(c) if c.get("extra_cnt_index", -1) >= 0 else -1
+            for c in self.provider.configurations
+        ]
 
     def add_to(self, context):
         """The MatrixElementApi of the libraries in context: born, reals (a
@@ -322,221 +195,196 @@ class ProviderLibraries:
         (the weights of the colour flows of the Born), born_mcatnlo (the
         Born with them, for MC@NLO) and ew_sudakov (None without
         --ewsudakov)."""
+        directory = self.provider.directory
+        write_if_changed(
+            os.path.join(directory, "fks_provider_libraries.dat"), self._table_text()
+        )
+        paths = build_libraries(directory, self.names, self.provider.log)
+        if self._functions is None:
+            self._functions = ctypes.CDLL(
+                os.path.join(os.path.dirname(directory), "libfks_provider.so")
+            )
+            self._start = self._counts()
+        card = os.path.join(directory, "param_card.dat")
+        apis = {
+            name: context.load_matrix_element(path, card)
+            for name, path in paths.items()
+        }
         return dict(
-            born=context.add_matrix_element(self.born),
-            reals=[context.add_matrix_element(real) for real in self.reals],
-            loop=context.add_matrix_element(self.loop),
-            extras=[context.add_matrix_element(extra) for extra in self.extras],
-            scale=context.add_matrix_element(self.scale),
-            born_plain=context.add_matrix_element(self.born_plain),
-            born_scale=context.add_matrix_element(self.born_scale),
-            color_flows=context.add_matrix_element(self.color_flows),
-            born_mcatnlo=context.add_matrix_element(self.born_mcatnlo),
-            ew_sudakov=(
-                None
-                if self.ew_sudakov is None
-                else context.add_matrix_element(self.ew_sudakov)
-            ),
+            born=apis["born"],
+            reals=[apis[f"real_{r}"] for r in range(self.real_count)],
+            loop=apis["loop"],
+            extras=[apis[f"extra_{e}"] for e in range(self.extra_count)],
+            scale=apis["scale"],
+            born_plain=apis["born_plain"],
+            born_scale=apis["born_scale"],
+            color_flows=apis["color_flows"],
+            born_mcatnlo=apis["born_mcatnlo"],
+            ew_sudakov=apis.get("ew_sudakov"),
         )
 
-    def _e_factors(self, g_ew, kind, name):
-        """(g_ew / e) to the power of e of each order (batch, orders) of the
-        Born or NLO orders, None for g_ew = e."""
-        g_ew = np.asarray(g_ew)
-        if np.all(g_ew == self.e):
-            return None
-        powers = self._e_powers[kind]
-        if powers is None:
-            raise ValueError(
-                f"{name}: no power of e in the split orders, so g_ew must be e of "
-                f"the model, {self.e!r}"
-            )
-        return (g_ew / self.e)[:, None] ** powers[None, :]
+    def _counts(self):
+        size = len(STATISTICS) * len(COUNTS)
+        values = (ctypes.c_double * (size + len(LOOP_STATUS)))()
+        self._functions.fks_provider_statistics(
+            os.fsencode(self.provider.directory), values
+        )
+        return np.array(values)
 
-    def _born(self, momenta, alpha_s, g_ew, legs, vectors):
+    def statistics(self):
+        """The calls of the blocks by the libraries since add_to, with those of
+        the provider itself, as FortranProvider.statistics: the seconds are
+        summed over the threads and those of the links, which come with the
+        Born, are in those of the Born. The virtual has the number of points
+        by status as well."""
+        result = {name: dict(entry) for name, entry in self.provider.statistics.items()}
+        if self._functions is None:
+            return result
+        counts = self._counts() - self._start
+        for name, row in zip(STATISTICS, counts.reshape(-1, len(COUNTS))):
+            for key, value in zip(COUNTS, row):
+                result[name][key] += float(value) if key == "seconds" else int(value)
+        status = counts[len(STATISTICS) * len(COUNTS) :]
+        result["virtual"]["status"] = dict(zip(LOOP_STATUS, (int(n) for n in status)))
+        return result
+
+    def _linked_borns(self, configuration):
+        """The linked Borns of a configuration (from 0) as (m, n, pair), the
+        legs of its real process and the index of the pair of coloured Born
+        legs."""
+        entry = self.provider.configurations[configuration]
+        if not entry["need_color_links"]:
+            return []
+        i_fks = entry["i_fks"]
+        links = []
+        for m, n in self.provider.link_pairs(configuration):
+            pair = tuple(sorted(v - 1 - (v > i_fks) for v in (m, n)))
+            if m != n and pair in self.color_pairs:
+                links.append((m, n, self.color_pairs.index(pair)))
+        return links
+
+    def _complete(self, configuration):
+        """Whether a configuration has the linked Borns of all pairs."""
+        pairs = {pair for _, _, pair in self._links[configuration]}
+        return self.has_color and len(pairs) == len(self.color_pairs)
+
+    def _positions(self, orders, correction=None):
+        """The split-order positions of orders, raised by the coupling of a
+        correction if given, -1 beyond the NLO orders."""
+        positions = []
+        for order in orders:
+            try:
+                positions.append(
+                    self.provider.position(order)
+                    if correction is None
+                    else self.provider.counterterm_position(order, correction)
+                )
+            except ValueError:
+                positions.append(-1)
+        return positions
+
+    def tables(self):
+        """The numbers of the subprocess for fks_provider_umami.cpp by name,
+        FKS configurations and legs of the real process from 1 as in the
+        Fortran, the others from 0."""
         provider = self.provider
-        check_coupling(alpha_s, self.born.name)
-        factors = self._e_factors(g_ew, "born", self.born.name)
-        momenta, y = partonic_frame(np.asarray(momenta), provider.incoming)
-        legs = np.asarray(legs)
-        if (legs[:, 1] != -1).any():
-            raise ValueError(f"{self.born.name}: one spin leg at most")
-        leg = legs[:, 0]
-        configuration = np.zeros(len(momenta), dtype=int)
-        for value in np.unique(leg[leg >= 0]):
-            if value not in self.spin_configuration:
+        born, nlo = provider.orders["born"], provider.orders["nlo"]
+        extra_born = provider.orders.get("extra_born", [])
+        tables = dict(
+            particles=[provider.particle_count],
+            incoming=[provider.incoming],
+            positions=[provider.size],
+            split_orders=[provider.split_order_count],
+            configurations=[provider.configuration_count],
+            channels=[provider.channel_count],
+            color_flows=[self.color_count],
+            e=[self.e],
+            color_representations=self.color_representations,
+            color_pairs=[len(self.color_pairs)],
+            born_positions=self._positions(born),
+            nlo_positions=self._positions(nlo),
+        )
+        if provider.qed_pos >= 0:
+            powers = dict(born=born, nlo=nlo)
+            powers.update((f"extra_{e}", orders) for e, orders in enumerate(extra_born))
+            for name, orders in powers.items():
+                tables[f"{name}_e_powers"] = [o[provider.qed_pos] for o in orders]
+        # the linked Borns: from the configuration of the Born, or from several
+        # that have all pairs together
+        linked = any(c["need_color_links"] for c in provider.configurations)
+        if linked and provider.qcd_pos < 0:
+            raise ValueError(f"{self.name}: no QCD in the split orders")
+        complete = [c for c in range(len(self._links)) if self._complete(c)]
+        tables["born_configuration"] = [complete[0] + 1 if complete else 1]
+        tables["link_positions"] = (
+            self._positions(born, provider.qcd_pos) if linked else [-1] * len(born)
+        )
+        for c in complete:
+            tables[f"links_{c + 1}"] = [v for link in self._links[c] for v in link]
+        seen, configurations = set(), []
+        for c, links in enumerate(self._links):
+            new = [link for link in links if link[2] not in seen]
+            if new:
+                seen.update(pair for _, _, pair in new)
+                configurations.append(c + 1)
+                tables[f"some_links_{c + 1}"] = [v for link in new for v in link]
+        tables["link_configurations"] = configurations
+        if linked and len(seen) != len(self.color_pairs):
+            raise ValueError(f"{self.name}: no colour link of some coloured Born legs")
+        for leg, (c, mother) in self.spin_configuration.items():
+            tables[f"spin_{leg}"] = [c + 1, mother, *self._positions(born, mother)]
+        for r, c in self.real_configuration.items():
+            tables[f"real_{r}"] = [c + 1]
+        for e in range(self.extra_count):
+            # the configurations with the counterterm take the same columns
+            columns = {
+                c: [column[1:] for column in provider.extra_columns(c)]
+                for c, entry in enumerate(provider.configurations)
+                if entry.get("extra_cnt_index", -1) == e
+            }
+            if not columns:
                 raise ValueError(
-                    f"{self.born.name}: no spin correlation of leg {value}, the "
-                    "mother of no configuration with a gluon or a photon"
+                    f"{self.name}: no configuration of extra counterterm {e}"
                 )
-            configuration[leg == value] = self.spin_configuration[value][0]
-        vector = boost_z(np.asarray(vectors)[:, 0], y)
-        with self.lock:
-            per_position, parts, amp2 = provider.born(momenta, configuration)
-            full = provider.color_correlated(momenta) if self.has_color else None
-        # the pairs i < j of the coloured legs, flattened as in umami.h
-        color = (
-            np.stack(
-                [
-                    full[:, :, a, b]
-                    for k, a in enumerate(self._colored)
-                    for b in self._colored[k + 1 :]
-                ],
-                axis=-1,
-            )
-            if self.has_color
-            else None
-        )
-        plain = provider.born_orders_of(per_position)
-        spin = np.zeros_like(plain)
-        for value in np.unique(leg[leg >= 0]):
-            points = np.flatnonzero(leg == value)
-            _, mother = self.spin_configuration[value]
-            phase, _ = helicity_phase(momenta[points, value], vector[points])
-            if value < provider.incoming:
-                phase = np.conj(phase)
-            transverse = transverse_square(momenta[points, value], vector[points])
-            for o, order in enumerate(provider.orders["born"]):
-                position = provider.counterterm_position(order, mother)
-                azimuthal = parts[points, mother, 1, position]
-                spin[points, o] = transverse * (
-                    plain[points, o] / 2 + (phase * azimuthal).real
+            first = min(columns)
+            if any(column != columns[first] for column in columns.values()):
+                raise ValueError(
+                    f"{self.name}: the configurations of extra counterterm {e} take "
+                    "different orders of its Born"
                 )
-        if factors is not None:
-            plain, spin = plain * factors, spin * factors
-            if color is not None:
-                color = color * factors[:, :, None]
-        values = [np.ascontiguousarray(plain), np.ascontiguousarray(amp2)]
-        if color is not None:
-            values.append(np.ascontiguousarray(color))
-        values.append(np.ascontiguousarray(spin))
-        return tuple(values)
+            row, _, factor = columns[first][0]
+            tables[f"extra_{e}"] = [first + 1, row, factor]
+            tables[f"extra_{e}_positions"] = [
+                -1 if position is None else position
+                for _, position, _ in columns[first]
+            ]
+        if self.ew_sudakov is not None:
+            tables["helicity_count"] = [self.ew_sudakov["helicity_count"]]
+            tables["interference_count"] = [self.ew_sudakov["interference_count"]]
+        return tables
 
-    def _born_plain(self, momenta, alpha_s, g_ew):
-        count = len(momenta)
-        legs = np.full((count, 2), -1, dtype=np.int32)
-        vectors = np.zeros((count, 2, 4))
-        # the outputs of _born without the spin correlation, the last one
-        return self._born(momenta, alpha_s, g_ew, legs, vectors)[:-1]
+    def _table_text(self):
+        # repr gives every digit
+        def text(value):
+            return repr(float(value)) if isinstance(value, float) else str(int(value))
 
-    def _real(self, r):
-        configuration = self.real_configuration[r]
-
-        def real(momenta, alpha_s, g_ew):
-            provider = self.provider
-            check_coupling(alpha_s, self.reals[r].name)
-            factors = self._e_factors(g_ew, "nlo", self.reals[r].name)
-            momenta, _ = partonic_frame(np.asarray(momenta), provider.incoming)
-            with self.lock:
-                orders = provider.real_orders(
-                    momenta, np.full(len(momenta), configuration)
-                )
-            if factors is not None:
-                orders = orders * factors
-            return np.ascontiguousarray(orders)
-
-        return real
-
-    def _extra(self, e):
-        configuration = self.extra_configurations[e][0]
-        columns = self._extra_columns[e]
-
-        def extra(momenta, alpha_s, g_ew, legs, vectors):
-            provider = self.provider
-            name = self.extras[e].name
-            check_coupling(alpha_s, name)
-            factors = self._e_factors(g_ew, ("extra", e), name)
-            momenta, y = partonic_frame(np.asarray(momenta), provider.incoming)
-            legs = np.asarray(legs)
-            if (legs[:, 1] != -1).any():
-                raise ValueError(f"{name}: one spin leg at most")
-            leg = legs[:, 0]
-            vector = boost_z(np.asarray(vectors)[:, 0], y)
-            with self.lock:
-                parts = provider.extra(momenta, np.full(len(momenta), configuration))
-            plain = np.zeros((len(momenta), len(columns)))
-            spin = np.zeros_like(plain)
-            for k, (row, position, factor) in enumerate(columns):
-                if position is not None:
-                    plain[:, k] = factor * parts[:, row, 0, position].real
-            for value in np.unique(leg[leg >= 0]):
-                points = np.flatnonzero(leg == value)
-                phase, _ = helicity_phase(momenta[points, value], vector[points])
-                if value < provider.incoming:
-                    phase = np.conj(phase)
-                transverse = transverse_square(momenta[points, value], vector[points])
-                for k, (row, position, factor) in enumerate(columns):
-                    if position is None:
-                        continue
-                    azimuthal = factor * parts[points, row, 1, position]
-                    spin[points, k] = transverse * (
-                        plain[points, k] / 2 + (phase * azimuthal).real
-                    )
-            if factors is not None:
-                plain, spin = plain * factors, spin * factors
-            return np.ascontiguousarray(plain), np.ascontiguousarray(spin)
-
-        return extra
-
-    def _scale(self, momenta, particle_count, pdg_ids):
-        with self.lock:
-            scale = self.provider.reference_scales(np.asarray(momenta))
-        scale = np.ascontiguousarray(scale)
-        return scale, scale, scale
-
-    def _color_flows(self, momenta, alpha_s, g_ew):
-        provider = self.provider
-        name = self.color_flows.name
-        check_coupling(alpha_s, name)
-        if not np.all(np.asarray(g_ew) == self.e):
-            raise ValueError(f"{name}: the weights take g_ew = e of the model only")
-        momenta, _ = partonic_frame(np.asarray(momenta), provider.incoming)
-        with self.lock:
-            weights = provider.color_flows(momenta)
-        return np.ascontiguousarray(weights)
-
-    def _born_mcatnlo(self, momenta, alpha_s, g_ew, legs, vectors):
-        values = self._born(momenta, alpha_s, g_ew, legs, vectors)
-        return (*values, self._color_flows(momenta, alpha_s, g_ew))
-
-    def _ew_sudakov(self, momenta, alpha_s, g_ew):
-        provider = self.provider
-        name = self.ew_sudakov.name
-        check_coupling(alpha_s, name)
-        if not np.all(np.asarray(g_ew) == self.e):
-            raise ValueError(f"{name}: the blocks take g_ew = e of the model only")
-        momenta, _ = partonic_frame(np.asarray(momenta), provider.incoming)
-        # the blocks of the Born, at configuration 0 (their identical-particle
-        # factor is that of their base amplitude)
-        with self.lock:
-            blocks = provider.ew_sudakov(momenta, np.zeros(len(momenta), dtype=int))
-        count, h = blocks["diagonal"].shape
-        interference = np.zeros((count, h, self.ew_sudakov.interference_count, 2))
-        t = blocks["interference"].shape[2]
-        interference[:, :, :t, 0] = blocks["interference"].real
-        interference[:, :, :t, 1] = blocks["interference"].imag
-        return (
-            np.ascontiguousarray(blocks["diagonal"]),
-            np.ascontiguousarray(blocks["lo2"]),
-            np.ascontiguousarray(blocks["derivatives"]),
-            interference,
+        lines = (
+            " ".join([name, *(text(v) for v in values)])
+            for name, values in self.tables().items()
         )
+        return "\n".join(lines) + "\n"
 
-    def _loop(self, momenta, alpha_s, g_ew, scale):
-        provider = self.provider
-        check_coupling(alpha_s, self.loop.name)
-        factors = self._e_factors(g_ew, "nlo", self.loop.name)
-        momenta, _ = partonic_frame(np.asarray(momenta), provider.incoming)
-        with self.lock:
-            values, _ = provider.virtual(momenta, np.asarray(scale))
-        positions = [provider.position(o) for o in provider.orders["nlo"]]
-        loop = np.stack(
-            [values[part][:, positions] for part in ("finite", "single", "double")],
-            axis=-1,
-        )
-        if factors is not None:
-            loop = loop * factors[:, :, None]
-        return np.ascontiguousarray(loop)
+
+def matrix_element_calls(provider, libraries):
+    """The calls of the matrix elements of a provider and of its libraries, None
+    before they are made."""
+    return provider.statistics if libraries is None else libraries.statistics()
+
+
+def mother_leg(configuration):
+    """The Born leg of the mother of an FKS configuration (from 0)."""
+    i_fks, j_fks = configuration["i_fks"], configuration["j_fks"]
+    return j_fks - 1 - (j_fks > i_fks)
 
 
 def born_color_representations(provider):
@@ -552,14 +400,3 @@ def born_color_representations(provider):
             del colors[i_fks - 1]
             return colors
     raise ValueError("no FKS configuration that emits a gluon or a photon")
-
-
-def transverse_square(mother, vector):
-    """The square of the part of vector (batch, 4) transverse to the
-    massless mother (batch, 4), in the frame of both, as helicity_phase takes
-    it: the vector without its part along the mother, then its spatial part
-    orthogonal to the direction of the mother."""
-    v = vector - (vector[:, :1] / mother[:, :1]) * mother
-    n = mother[:, 1:] / np.linalg.norm(mother[:, 1:], axis=1, keepdims=True)
-    spatial = v[:, 1:] - (v[:, 1:] * n).sum(1, keepdims=True) * n
-    return (spatial**2).sum(1)

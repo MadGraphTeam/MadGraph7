@@ -481,7 +481,9 @@ class MCatNLOSubprocessIntegrand:
         )
 
     def matrix_element_calls(self):
-        return self.provider.statistics
+        from madgraph.mg7.nlo.libraries import matrix_element_calls
+
+        return matrix_element_calls(self.provider, getattr(self, "_libraries", None))
 
     def generator_integrand(
         self,

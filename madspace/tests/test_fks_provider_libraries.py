@@ -1,19 +1,18 @@
-"""The Fortran provider as UMAMI libraries (madgraph/mg7/nlo/libraries.py,
-madspace.PythonFunction with the provisional NLO keys of umami.h), called
-through MatrixElement, against the blocks that the FKS driver takes from the
-provider (fks_blocks) at the kinematics of FKSKinematics: random points of
-the first channel of every subprocess with random FKS configurations. The
-driver asks the provider for the Born and the real with the configuration of
-each point, the libraries with one configuration per spin leg and per real
-matrix element (they have no FKS rows), and the provider evaluates in the
-frame of the configuration: the Born, its amp2, its colour and spin
-correlations and the reals agree to the rounding of that frame, the spin
-correlation of a gluon or photon mother with k_perp also to that of the
-square of the transverse part of k_perp (one), and the virtual, which takes
-no configuration, bit for bit. The colour correlations come as the pairs of
-coloured Born legs, and the coupling g_ew = e of the model gives the blocks as
-the provider has them, g_ew = 1 without e. The blocks of the Sudakov
-approximation of the EW corrections agree bit for bit.
+"""The UMAMI libraries of the Fortran provider (madgraph/mg7/nlo/libraries.py,
+fks_provider_umami.cpp), called through MatrixElement, against the blocks that
+the FKS driver takes from the provider (fks_blocks) at the kinematics of
+FKSKinematics: random points of the first channel of every subprocess with
+random FKS configurations. The blocks take the Born and the real with the
+configuration of each point, the libraries with one configuration per spin leg
+and per real matrix element (they have no FKS rows), and the provider evaluates
+in the frame of the configuration. The libraries also boost the points to the
+partonic frame themselves, whose rounding the reals near a singular limit
+amplify, so all blocks agree to LAB_TOL. Where the points are in the partonic
+frame already the reals and the virtual agree with the provider bit for bit.
+The colour correlations come as the pairs of coloured Born legs, and the
+coupling g_ew = e of the model gives the blocks as the provider has them,
+g_ew = 1 without e. The values do not depend on the number of threads, each of
+which has a worker process of its own, nor on a restart of a worker.
 
 The runs are those of test_fks_cross_section.py, set up and not run, on the
 aMC@NLO outputs of MADSPACE_FKS_OUTPUTS.
@@ -21,19 +20,20 @@ aMC@NLO outputs of MADSPACE_FKS_OUTPUTS.
 
 import contextlib
 import os
+import subprocess
 import tempfile
 
 import numpy as np
 import pytest
 from fks_testing import fks_output
 from madgraph.mg7.nlo.fks import FKSRun
-from madgraph.mg7.nlo.libraries import (
-    ALPHA_S,
-    ProviderLibraries,
+from madgraph.mg7.nlo.libraries import ALPHA_S, ProviderLibraries
+from madgraph.mg7.nlo.provider import (
+    boost_z,
+    fks_blocks,
     partonic_frame,
     transverse_square,
 )
-from madgraph.mg7.nlo.provider import boost_z, fks_blocks
 from test_fks_cross_section import reference
 
 import madspace as ms
@@ -47,8 +47,10 @@ DATA = os.path.join(os.path.dirname(__file__), "test_data", "fks_cross_section")
 # photon mothers (p p > e+ e- [QED]), a 2 > 1 process and a decay
 NAMES = ["pp_ttx", "epem_jjj", "pp_epem_qed", "pp_wp", "t_bw"]
 POINTS = 48
-# relative to the largest value of a block
+# relative to the largest value of a block, for g_ew = 1 and for points in the
+# frame of the lab
 RTOL = 2e-15
+LAB_TOL = 1e-9
 
 ME = ms.MatrixElement
 
@@ -79,7 +81,7 @@ def fks_setup(name, own_cards=False):
 
 @pytest.fixture(scope="module")
 def context():
-    # several threads, so that the lock of the provider serializes the calls
+    # several threads, each with a worker process of its own
     return ms.Context(device=ms.cpu_device(), thread_count=4)
 
 
@@ -103,11 +105,29 @@ def kinematics(integrand, rng):
     return out, fks_index, kernels["k_perp"], ren_scale
 
 
+def in_partonic_frame(momenta, incoming):
+    """The momenta in the partonic frame, and the points where they are in it
+    exactly, which the libraries take as they are."""
+    momenta, _ = partonic_frame(momenta, incoming)
+    if incoming == 1:
+        return momenta, np.ones(len(momenta), dtype=bool)
+    return momenta, momenta[:, 0, 3] + momenta[:, 1, 3] == 0
+
+
 def call(context, api, inputs, outputs, *values):
     """The outputs of the library through MatrixElement, a list."""
     element = ME(api, inputs, outputs)
     result = ms.FunctionRuntime(element.function(), context)(*values)
     return [result] if len(outputs) == 1 else result
+
+
+@contextlib.contextmanager
+def refusal(capfd, message):
+    """A call that a library refuses, with the reason on stderr."""
+    capfd.readouterr()
+    with pytest.raises(RuntimeError, match="unspecified error"):
+        yield
+    assert message in capfd.readouterr().err
 
 
 def assert_close(ours, theirs, rtol=0.0):
@@ -178,8 +198,8 @@ def test_libraries_against_blocks(name, context):
                 legs,
                 vectors,
             )
-            assert_close(orders, blocks["born"][valid, :b], RTOL)
-            assert_close(amp2, blocks["amp2"][valid], RTOL)
+            assert_close(orders, blocks["born"][valid, :b], LAB_TOL)
+            assert_close(amp2, blocks["amp2"][valid], LAB_TOL)
             # the pairs i < j of the coloured legs, zero without them
             colored = [
                 leg for leg, r in enumerate(libraries.color_representations) if r != 1
@@ -194,7 +214,7 @@ def test_libraries_against_blocks(name, context):
                     ],
                     axis=-1,
                 )
-                assert_close(color[0], pairs, RTOL)
+                assert_close(color[0], pairs, LAB_TOL)
             else:
                 assert (full == 0).all()
             spin = np.asarray(spin)
@@ -208,7 +228,7 @@ def test_libraries_against_blocks(name, context):
                 assert_close(
                     spin[spin_leg][has],
                     blocks["spin_correlated"][valid][spin_leg][has, :b],
-                    RTOL,
+                    LAB_TOL,
                 )
 
             # the reals of the events with a weight, per real matrix element
@@ -218,31 +238,57 @@ def test_libraries_against_blocks(name, context):
             )
             for r in np.unique(real_me):
                 points = events[real_me == r]
-                (real,) = call(
-                    context,
-                    apis["reals"][r],
-                    [ME.momenta_in, ME.alpha_s_in, ME.g_ew_in],
-                    [ME.squared_orders_out],
-                    np.asarray(out["momenta"])[points],
-                    np.full(len(points), ALPHA_S),
-                    np.full(len(points), libraries.e),
-                )
-                assert_close(real, blocks["matrix_element"][points], RTOL)
+
+                def real(momenta):
+                    return call(
+                        context,
+                        apis["reals"][r],
+                        [ME.momenta_in, ME.alpha_s_in, ME.g_ew_in],
+                        [ME.squared_orders_out],
+                        momenta,
+                        np.full(len(momenta), ALPHA_S),
+                        np.full(len(momenta), libraries.e),
+                    )[0]
+
+                momenta = np.asarray(out["momenta"])[points]
+                assert_close(real(momenta), blocks["matrix_element"][points], LAB_TOL)
+                momenta, exact = in_partonic_frame(momenta, provider.incoming)
+                if exact.any():
+                    configuration = libraries.real_configuration[r]
+                    theirs = provider.real_orders(
+                        momenta[exact], np.full(exact.sum(), configuration)
+                    )
+                    assert_close(real(momenta[exact]), theirs)
 
             # the virtual at the renormalization scale of the Born
-            (loop,) = call(
-                context,
-                apis["loop"],
-                [ME.momenta_in, ME.alpha_s_in, ME.g_ew_in, ME.scale_in],
-                [ME.loop_out],
-                born,
-                np.full(len(valid), ALPHA_S),
-                g_ew,
-                np.asarray(ren_scale)[valid],
-            )
+            def virtual(momenta, scale):
+                return call(
+                    context,
+                    apis["loop"],
+                    [ME.momenta_in, ME.alpha_s_in, ME.g_ew_in, ME.scale_in],
+                    [ME.loop_out, ME.loop_status_out, ME.loop_accuracy_out],
+                    momenta,
+                    np.full(len(momenta), ALPHA_S),
+                    np.full(len(momenta), libraries.e),
+                    scale,
+                )
+
+            scale = np.asarray(ren_scale)[valid]
+            loop, status, accuracy = virtual(born, scale)
             loop = np.asarray(loop)
             assert loop.shape == (len(valid), libraries.nlo_orders, 3)
-            assert_close(loop[..., 0], blocks["virtual"][valid])
+            assert_close(loop[..., 0], blocks["virtual"][valid], LAB_TOL)
+            # stable, some at higher precision only
+            assert (np.asarray(status) <= 1).all()
+            assert (np.asarray(accuracy) < 1e-3).all()
+            momenta, exact = in_partonic_frame(born, provider.incoming)
+            assert exact.any()
+            loop, _, accuracy = virtual(momenta[exact], scale[exact])
+            theirs, _ = provider.virtual(momenta[exact], scale[exact])
+            positions = [provider.position(o) for o in provider.orders["nlo"]]
+            for k, part in enumerate(("finite", "single", "double")):
+                assert_close(np.asarray(loop)[..., k], theirs[part][:, positions])
+            assert_close(accuracy, theirs["accuracy"][:, positions].max(1))
 
             # g_ew = 1 gives the Born without its powers of e
             assert provider.qed_pos >= 0
@@ -261,12 +307,92 @@ def test_libraries_against_blocks(name, context):
             assert_close(np.asarray(unit) * libraries.e**powers, orders, RTOL)
 
 
+def born_and_loop(context, run, rng):
+    """The Born with its colour correlations and the virtual of every
+    subprocess at random points, a list of arrays."""
+    values = []
+    for integrand in run.integrands:
+        libraries = ProviderLibraries(integrand.provider, integrand.name)
+        apis = libraries.add_to(context)
+        out, _, _, ren_scale = kinematics(integrand, rng)
+        valid = np.flatnonzero(np.asarray(out["born_weight"]) != 0)
+        inputs = [ME.momenta_in, ME.alpha_s_in, ME.g_ew_in]
+        arrays = (
+            np.asarray(out["born_momenta"])[valid],
+            np.full(len(valid), ALPHA_S),
+            np.full(len(valid), libraries.e),
+        )
+        outputs = [ME.squared_orders_out, ME.diagram_amp2_out]
+        if libraries.has_color:
+            outputs.append(ME.color_correlated_out)
+
+        def evaluate():
+            scale = np.asarray(ren_scale)[valid]
+            born = call(context, apis["born_plain"], inputs, outputs, *arrays)
+            loop = call(
+                context,
+                apis["loop"],
+                [*inputs, ME.scale_in],
+                [ME.loop_out],
+                *arrays,
+                scale,
+            )
+            return [np.array(value) for value in (*born, *loop)]
+
+        values += evaluate()
+        # a worker that dies is replaced by one that gives the same values
+        subprocess.run(["pkill", "-P", str(os.getpid()), "-f", "fks_provider worker"])
+        for before, after in zip(values[-len(outputs) - 1 :], evaluate()):
+            np.testing.assert_array_equal(before, after)
+    return values
+
+
+@pytest.mark.parametrize("name", ["epem_jjj", "pp_ttx"])
+def test_threads(name):
+    """The values of one thread and of several are the same bit for bit, also
+    after the worker processes died."""
+    results = []
+    for threads in (1, 4):
+        context = ms.Context(device=ms.cpu_device(), thread_count=threads)
+        with fks_setup(name) as run:
+            results.append(born_and_loop(context, run, np.random.default_rng(23)))
+    for one, several in zip(*results):
+        np.testing.assert_array_equal(one, several)
+
+
+def test_statistics(context):
+    """The calls of the libraries are counted per block."""
+    with fks_setup("epem_jjj") as run:
+        integrand = run.integrands[0]
+        libraries = ProviderLibraries(integrand.provider, integrand.name)
+        before = libraries.statistics()
+        apis = libraries.add_to(context)
+        out, _, _, _ = kinematics(integrand, np.random.default_rng(29))
+        valid = np.flatnonzero(np.asarray(out["born_weight"]) != 0)
+        count = len(valid)
+        call(
+            context,
+            apis["loop"],
+            [ME.momenta_in, ME.alpha_s_in, ME.g_ew_in, ME.scale_in],
+            [ME.loop_out],
+            np.asarray(out["born_momenta"])[valid],
+            np.full(count, ALPHA_S),
+            np.full(count, libraries.e),
+            np.full(count, 91.188),
+        )
+        after = libraries.statistics()
+        assert after["virtual"]["points"] == before["virtual"]["points"] + count
+        status = after["virtual"]["status"]
+        assert status["stable"] + status["rescued"] == count
+        assert after["virtual"]["seconds"] > 0
+        assert after["born"] == before["born"]
+
+
 def test_extra_counterterm_library(context):
     """g u > u a [QCD QED]: the library of the Born a u > u a of the extra
     counterterm gives the columns of the Born inputs of the provider for the
     configurations with it, the Born and B_perp at the mother of the
-    configuration, at g_ew = e and to the rounding of the transverse
-    square of k_perp."""
+    configuration, at g_ew = e."""
     with fks_setup("gu_ua_mix", own_cards=True) as run:
         integrand = run.integrands[0]
         provider = integrand.provider
@@ -301,15 +427,15 @@ def test_extra_counterterm_library(context):
             vectors,
         )
         b = len(provider.orders["born"])
-        partonic, y = partonic_frame(born, provider.incoming)
-        direction = boost_z(np.asarray(k_perp)[valid][:, None], y)[:, 0]
+        partonic, boost = partonic_frame(born, provider.incoming)
+        direction = boost_z(np.asarray(k_perp)[valid][:, None], boost)[:, 0]
         plain, perp = provider.born_inputs(partonic, direction, fks_index[valid])
         assert np.abs(plain[:, b:]).max() > 0
-        assert_close(ours[0], plain[:, b:], RTOL)
-        assert_close(ours[1], perp[:, b:], RTOL)
+        assert_close(ours[0], plain[:, b:], LAB_TOL)
+        assert_close(ours[1], perp[:, b:], LAB_TOL)
 
 
-def test_ew_sudakov_library(context):
+def test_ew_sudakov_library(context, capfd):
     """With --ewsudakov the library of the blocks of the Sudakov
     approximation gives those of the provider per helicity combination at the
     Born, the interferences as real and imaginary parts, at g_ew = e only, and
@@ -348,13 +474,13 @@ def test_ew_sudakov_library(context):
         partonic, _ = partonic_frame(born, provider.incoming)
         theirs = provider.ew_sudakov(partonic, np.zeros(count, dtype=int))
         assert np.abs(theirs["diagonal"]).max() > 0
-        assert_close(ours[0], theirs["diagonal"])
-        assert_close(ours[1], theirs["lo2"])
-        assert_close(ours[2], theirs["derivatives"])
+        assert_close(ours[0], theirs["diagonal"], LAB_TOL)
+        assert_close(ours[1], theirs["lo2"], LAB_TOL)
+        assert_close(ours[2], theirs["derivatives"], LAB_TOL)
         t = theirs["interference"].shape[2]
-        assert_close(ours[3][:, :, :t, 0], theirs["interference"].real)
-        assert_close(ours[3][:, :, :t, 1], theirs["interference"].imag)
-        with pytest.raises(RuntimeError, match="g_ew = e"):
+        assert_close(ours[3][:, :, :t, 0], theirs["interference"].real, LAB_TOL)
+        assert_close(ours[3][:, :, :t, 1], theirs["interference"].imag, LAB_TOL)
+        with refusal(capfd, "g_ew = e"):
             call(
                 context,
                 apis["ew_sudakov"],
@@ -387,10 +513,10 @@ def test_scale_library(context):
         theirs = integrand.provider.reference_scales(momenta)
         assert theirs.max() > 0
         for value in ours:
-            np.testing.assert_array_equal(value, theirs)
+            assert_close(value, theirs, LAB_TOL)
 
 
-def test_refusals(context):
+def test_refusals(context, capfd):
     """Other couplings and spin legs the provider has no correlation for."""
     with fks_setup("pp_epem_qed") as run:
         integrand = next(i for i in run.integrands if "aa" not in i.name)
@@ -411,7 +537,7 @@ def test_refusals(context):
         outputs = [ME.squared_orders_out]
         legs = np.full((len(valid), 2), -1, dtype=np.int32)
         vectors = np.zeros((len(valid), 2, 4))
-        with pytest.raises(RuntimeError, match="g_s = 1"):
+        with refusal(capfd, "g_s = 1"):
             call(
                 context,
                 apis["born"],
@@ -425,7 +551,7 @@ def test_refusals(context):
             )
         # a final-state lepton is the mother of no gluon or photon configuration
         legs[:, 0] = 2
-        with pytest.raises(RuntimeError, match="no spin correlation of leg 2"):
+        with refusal(capfd, "no spin correlation of leg 2"):
             call(
                 context,
                 apis["born"],
@@ -438,7 +564,7 @@ def test_refusals(context):
                 vectors,
             )
         legs[:, 0], legs[:, 1] = -1, 0
-        with pytest.raises(RuntimeError, match="one spin leg at most"):
+        with refusal(capfd, "one spin leg at most"):
             call(
                 context,
                 apis["born"],

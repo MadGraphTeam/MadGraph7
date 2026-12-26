@@ -3,10 +3,13 @@ c aMC@NLO output, for madgraph/mg7/nlo/provider.py, the Fortran provider
 c of the FKS integrand of madspace. It is linked in a P* directory as
 c check_poles (the objects of madevent_mintFO without its driver) and
 c serves requests over two pipes, whose file descriptors are its two
-c arguments. Every block is taken with the strong coupling g = 1, so
-c that each split-order position carries no power of g. The answers
-c are those of the calls that sigint of driver_mintFO.f and
-c fks_integrand_dump.f make:
+c arguments. With the arguments worker, a P* directory and a param_card
+c it is a worker process of the UMAMI libraries of that directory
+c (fks_provider_umami.cpp), which passes the momenta and the values
+c through shared memory (provider_worker_point). Every block is taken
+c with the strong coupling g = 1, so that each split-order position
+c carries no power of g. The answers are those of the calls that sigint
+c of driver_mintFO.f and fks_integrand_dump.f make:
 c - REAL: smatrix_real_frame at the event of one FKS configuration,
 c   amp_split per position.
 c - BORN: sborn_frame at the Born with the azimuthal part of the
@@ -140,12 +143,18 @@ c the sizes and the orders of the split-order positions.
       use fks_provider_io
       implicit none
       integer(c_int32_t) header(3)
-      character*32 arg
+      character*1024 arg,param_card
       call get_command_argument(1,arg)
+      if (arg.eq.'worker') then
+         call get_command_argument(2,arg)
+         call get_command_argument(3,param_card)
+c does not return
+         call fks_worker_run(trim(arg)//c_null_char,param_card)
+      endif
       read (arg,*) fd_in
       call get_command_argument(2,arg)
       read (arg,*) fd_out
-      call provider_init
+      call provider_init('param_card.dat')
       do
          call read_ints(3,header)
          select case (header(1))
@@ -190,7 +199,7 @@ c the sizes and the orders of the split-order positions.
 
 c The setup of init_test_limits of test_soft_col_limits.f at fixed
 c order, with g = 1.
-      subroutine provider_init
+      subroutine provider_init(param_card)
       use FKSParams, only: FKSParamReader,paramFileName,
      $     print_fks_isr_mapping,configure_fxfx_sudakov
       use mint_module
@@ -203,6 +212,7 @@ c order, with g = 1.
       include 'born_nhel.inc'
       include 'genps.inc'
       include 'coupl.inc'
+      character*(*) param_card
       logical Hevents
       common/SHevents/Hevents
       nlo_ps=.false.
@@ -211,7 +221,7 @@ c order, with g = 1.
       call FKSParamReader(paramFileName,.true.,.false.)
       call configure_fxfx_sudakov(ickkw,nlo_ps,shower_mc,.true.)
       call print_fks_isr_mapping(nlo_ps,shower_mc)
-      call setpara('param_card.dat')
+      call setpara(param_card)
       call setcuts
       call fill_configurations_common
       call check_amp_split
@@ -281,17 +291,25 @@ c nfks, the momenta in the order of its real process.
       include 'orders.inc'
       integer count,nfks,k
       double precision, allocatable :: p(:,:,:),out(:,:)
-      double precision wme
       allocate(p(0:3,nexternal,count),out(amp_split_size,count))
       call read_reals(4*nexternal*count,p)
       call provider_configuration(nfks)
       do k=1,count
-         call smatrix_real_frame(p(0,1,k),wme)
-         out(:,k)=amp_split(1:amp_split_size)
+         call provider_real_point(p(0,1,k),out(1,k))
       enddo
       call write_status(0)
       call write_reals(amp_split_size*count,out)
       deallocate(p,out)
+      end
+
+
+      subroutine provider_real_point(p,out)
+      implicit none
+      include 'nexternal.inc'
+      include 'orders.inc'
+      double precision p(0:3,nexternal),out(amp_split_size),wme
+      call smatrix_real_frame(p,wme)
+      out=amp_split(1:amp_split_size)
       end
 
 
@@ -301,6 +319,45 @@ c imaginary parts in the order of memory) and amp2 of the Born
 c diagrams of the channels.
       subroutine provider_born(count,nfks)
       use fks_provider_io
+      implicit none
+      include 'nexternal.inc'
+      integer count,nfks,k,width,provider_born_width
+      external provider_born_width
+      double precision, allocatable :: p(:,:,:),out(:,:)
+      width=provider_born_width()
+      allocate(p(0:3,nexternal-1,count),out(width,count))
+      call read_reals(4*(nexternal-1)*count,p)
+      call provider_configuration(nfks)
+      do k=1,count
+         call provider_born_point(p(0,1,k),out(1,k))
+      enddo
+      call write_status(0)
+      call write_reals(width*count,out)
+      deallocate(p,out)
+      end
+
+
+      integer function provider_born_width()
+      implicit none
+      include 'nexternal.inc'
+      include 'genps.inc'
+      include 'nFKSconfigs.inc'
+      include 'orders.inc'
+      double precision pmass(-nexternal:0,lmaxconfigs,0:fks_configs)
+      double precision pwidth(-nexternal:0,lmaxconfigs,0:fks_configs)
+      integer iforest(2,-max_branch:-1,lmaxconfigs,0:fks_configs)
+      integer sprop(-max_branch:-1,lmaxconfigs,0:fks_configs)
+      integer tprid(-max_branch:-1,lmaxconfigs,0:fks_configs)
+      integer mapconfig(0:lmaxconfigs,0:fks_configs)
+      common /c_configurations/pmass,pwidth,iforest,sprop,tprid
+     $     ,mapconfig
+      provider_born_width=amp_split_size*(1+4*nsplitorders)
+     $     +mapconfig(0,0)
+      end
+
+
+c One point of provider_born, provider_born_width values.
+      subroutine provider_born_point(p,out)
       implicit none
       include 'nexternal.inc'
       include 'genps.inc'
@@ -318,27 +375,17 @@ c diagrams of the channels.
       common/to_amps/amp2,jamp2
       logical calculatedBorn
       common/ccalculatedBorn/calculatedBorn
-      integer count,nfks,k,i,size_cnt,width
-      double precision, allocatable :: p(:,:,:),out(:,:)
-      double precision wme
+      double precision p(0:3,nexternal-1),out(*),wme
+      integer i,size_cnt
       size_cnt=4*amp_split_size*nsplitorders
-      width=amp_split_size+size_cnt+mapconfig(0,0)
-      allocate(p(0:3,nexternal-1,count),out(width,count))
-      call read_reals(4*(nexternal-1)*count,p)
-      call provider_configuration(nfks)
-      do k=1,count
-         calculatedBorn=.false.
-         call sborn_frame(p(0,1,k),wme)
-         out(1:amp_split_size,k)=amp_split(1:amp_split_size)
-         out(amp_split_size+1:amp_split_size+size_cnt,k)=
-     $        transfer(amp_split_cnt,0d0,size_cnt)
-         do i=1,mapconfig(0,0)
-            out(amp_split_size+size_cnt+i,k)=amp2(mapconfig(i,0))
-         enddo
+      calculatedBorn=.false.
+      call sborn_frame(p,wme)
+      out(1:amp_split_size)=amp_split(1:amp_split_size)
+      out(amp_split_size+1:amp_split_size+size_cnt)=
+     $     transfer(amp_split_cnt,0d0,size_cnt)
+      do i=1,mapconfig(0,0)
+         out(amp_split_size+size_cnt+i)=amp2(mapconfig(i,0))
       enddo
-      call write_status(0)
-      call write_reals(width*count,out)
-      deallocate(p,out)
       end
 
 
@@ -567,11 +614,8 @@ c in the order of memory), status 2 for a configuration without one.
       include 'orders.inc'
       integer iextra_cnt,isplitorder_born,isplitorder_cnt
       common /c_extra_cnt/iextra_cnt,isplitorder_born,isplitorder_cnt
-      logical calculatedBorn
-      common/ccalculatedBorn/calculatedBorn
       integer count,nfks,k,size_cnt
       double precision, allocatable :: p(:,:,:),out(:,:)
-      double complex cnts(2,nsplitorders)
       size_cnt=4*amp_split_size*nsplitorders
       allocate(p(0:3,nexternal-1,count),out(size_cnt,count))
       call read_reals(4*(nexternal-1)*count,p)
@@ -582,13 +626,28 @@ c in the order of memory), status 2 for a configuration without one.
          return
       endif
       do k=1,count
-         calculatedBorn=.false.
-         call extra_cnt_frame(p(0,1,k),iextra_cnt,cnts)
-         out(:,k)=transfer(amp_split_cnt,0d0,size_cnt)
+         call provider_extra_point(p(0,1,k),out(1,k))
       enddo
       call write_status(0)
       call write_reals(size_cnt*count,out)
       deallocate(p,out)
+      end
+
+
+      subroutine provider_extra_point(p,out)
+      implicit none
+      include 'nexternal.inc'
+      include 'orders.inc'
+      integer iextra_cnt,isplitorder_born,isplitorder_cnt
+      common /c_extra_cnt/iextra_cnt,isplitorder_born,isplitorder_cnt
+      logical calculatedBorn
+      common/ccalculatedBorn/calculatedBorn
+      double precision p(0:3,nexternal-1)
+      double precision out(4*amp_split_size*nsplitorders)
+      double complex cnts(2,nsplitorders)
+      calculatedBorn=.false.
+      call extra_cnt_frame(p,iextra_cnt,cnts)
+      out=transfer(amp_split_cnt,0d0,size(out))
       end
 
 
@@ -639,16 +698,42 @@ c estimates, zero outside the orders of the NLO. Without the pole
 c check of BinothLHA and the conversion of tagged photons.
       subroutine provider_virtual(count)
       use fks_provider_io
+      implicit none
+      include 'nexternal.inc'
+      include 'orders.inc'
+      integer count,k,ret_code
+      double precision, allocatable :: p(:,:,:),out(:,:,:),scales(:)
+      integer(c_int32_t), allocatable :: codes(:)
+      allocate(scales(count),p(0:3,nexternal-1,count)
+     $     ,out(4,amp_split_size,count),codes(count))
+      call read_reals(count,scales)
+      call read_reals(4*(nexternal-1)*count,p)
+      do k=1,count
+         call provider_virtual_point(p(0,1,k),scales(k),ret_code
+     $        ,out(1,1,k))
+         codes(k)=ret_code
+      enddo
+      call write_status(0)
+      call write_ints(count,codes)
+      call write_reals(4*amp_split_size*count,out)
+      deallocate(scales,p,out,codes)
+      end
+
+
+c One point of provider_virtual.
+      subroutine provider_virtual_point(p,ren_scale,ret_code,out)
       use FKSParams, only: PrecisionVirtualAtRunTime
       implicit none
       include 'nexternal.inc'
       include 'coupl.inc'
       include 'orders.inc'
+      double precision p(0:3,nexternal-1),ren_scale
+      double precision out(4,amp_split_size)
       double precision qes2
       common /coupl_es/ qes2
       logical updateloop
       common /to_updateloop/updateloop
-      integer count,k,i,j,ret_code,amp_orders(nsplitorders),pos
+      integer i,j,ret_code,amp_orders(nsplitorders),pos
       integer nsqso,MLResArrayDim,ntagph,qed_pow_b
       integer getordpowfromindex_ml5,orders_to_amp_split_pos
       integer get_n_tagged_photons
@@ -656,10 +741,8 @@ c check of BinothLHA and the conversion of tagged photons.
       external get_n_tagged_photons,get_virtual_a0Gmu_conv
       logical calculatedBorn
       common/ccalculatedBorn/calculatedBorn
-      double precision, allocatable :: p(:,:,:),out(:,:,:),scales(:)
       double precision pf(0:3,nexternal-1)
       integer ids(nexternal-1)
-      integer(c_int32_t), allocatable :: codes(:)
       double precision, allocatable, save :: virt_wgts(:,:)
       double precision, allocatable, save :: accuracies(:)
       logical, allocatable, save :: keep_order(:)
@@ -687,55 +770,155 @@ c the tagged photons of the Born, those of every configuration
             enddo
          enddo
       endif
-      allocate(scales(count),p(0:3,nexternal-1,count)
-     $     ,out(4,amp_split_size,count),codes(count))
-      call read_reals(count,scales)
-      call read_reals(4*(nexternal-1)*count,p)
       call get_frame_mask_born(ids)
       out=0d0
-      do k=1,count
 c the couplings of the loops as well, as BinothLHA updates them
-         mu_r=scales(k)
-         qes2=scales(k)**2
-         updateloop=.true.
-         call update_as_param()
-         updateloop=.false.
-         call boost_to_me_frame(p(0,1,k),nexternal-1,ids,pf)
-         call sloopmatrix_thres(pf,virt_wgts,PrecisionVirtualAtRunTime
-     $        ,accuracies,ret_code)
-         codes(k)=ret_code
-         do i=1,nsqso
-            if (.not.keep_order(i)) cycle
-            do j=1,nsplitorders
-               amp_orders(j)=getordpowfromindex_ml5(j,i)
-            enddo
-            pos=orders_to_amp_split_pos(amp_orders)
-            out(1:3,pos,k)=virt_wgts(1:3,i)
-            out(4,pos,k)=accuracies(i)
+      mu_r=ren_scale
+      qes2=ren_scale**2
+      updateloop=.true.
+      call update_as_param()
+      updateloop=.false.
+      call boost_to_me_frame(p,nexternal-1,ids,pf)
+      call sloopmatrix_thres(pf,virt_wgts,PrecisionVirtualAtRunTime
+     $     ,accuracies,ret_code)
+      do i=1,nsqso
+         if (.not.keep_order(i)) cycle
+         do j=1,nsplitorders
+            amp_orders(j)=getordpowfromindex_ml5(j,i)
          enddo
+         pos=orders_to_amp_split_pos(amp_orders)
+         out(1:3,pos)=virt_wgts(1:3,i)
+         out(4,pos)=accuracies(i)
+      enddo
 c the change of scheme of the couplings of tagged photons, per Born order
 c at the order of its QED correction
-         if (ntagph.ne.0 .and. qed_pos.gt.0) then
-            calculatedBorn=.false.
-            call sborn_frame(p(0,1,k),born_wgt)
-            do i=1,amp_split_size_born
-               call amp_split_pos_to_orders(i,amp_orders)
-               born_wgt=amp_split(i)
-               qed_pow_b=amp_orders(qed_pos)
-               amp_orders(qed_pos)=amp_orders(qed_pos)+2
-               if (amp_orders(qed_pos).gt.nlo_orders(qed_pos)) cycle
-               pos=orders_to_amp_split_pos(amp_orders)
-               out(1,pos,k)=out(1,pos,k)+
-     $              get_virtual_a0Gmu_conv(qed_pow_b,ntagph,0,born_wgt)
-               out(2,pos,k)=out(2,pos,k)+
-     $              get_virtual_a0Gmu_conv(qed_pow_b,ntagph,1,born_wgt)
-            enddo
-         endif
+      if (ntagph.ne.0 .and. qed_pos.gt.0) then
+         calculatedBorn=.false.
+         call sborn_frame(p,born_wgt)
+         do i=1,amp_split_size_born
+            call amp_split_pos_to_orders(i,amp_orders)
+            born_wgt=amp_split(i)
+            qed_pow_b=amp_orders(qed_pos)
+            amp_orders(qed_pos)=amp_orders(qed_pos)+2
+            if (amp_orders(qed_pos).gt.nlo_orders(qed_pos)) cycle
+            pos=orders_to_amp_split_pos(amp_orders)
+            out(1,pos)=out(1,pos)+
+     $           get_virtual_a0Gmu_conv(qed_pow_b,ntagph,0,born_wgt)
+            out(2,pos)=out(2,pos)+
+     $           get_virtual_a0Gmu_conv(qed_pow_b,ntagph,1,born_wgt)
+         enddo
+      endif
+      end
+
+
+c The requests of a worker process (fks_provider_worker.c, which calls
+c these two): provider_worker_prepare sets the FKS configuration nfks of
+c a request (0 for a block that depends on none), then
+c provider_worker_point evaluates a block at one point. The blocks have
+c the numbers of the commands above, and their rows are
+c - REAL: the momenta of the real process, amp_split per position,
+c - BORN: the momenta of the Born, the values of provider_born, jamp2 of
+c   the colour flows, then amp_split_soft per position for each of the
+c   npairs pairs of legs of the real process, as provider_links,
+c - VIRTUAL: the momenta of the Born and the renormalization scale, the
+c   return code of MadLoop, then the values of provider_virtual,
+c - EXTRA, SCALE and EWSUDAKOV: as provider_extra (for a configuration
+c   with an extra counterterm), provider_scale and provider_ewsudakov,
+c - MASSES (16): no input, the masses of the legs of the real process of
+c   the configuration, or for nfks = 0 of the Born.
+      subroutine provider_worker_prepare(nfks)
+      implicit none
+      integer nfks
+      call provider_configuration(max(nfks,1))
+      end
+
+
+      subroutine provider_worker_point(block,nfks,npairs,pairs,in,out)
+      use iso_c_binding
+      implicit none
+      include 'nexternal.inc'
+      include 'genps.inc'
+      include 'orders.inc'
+      integer block,nfks,npairs,pairs(2,*)
+      double precision in(*),out(*)
+      double precision amp_split_soft(amp_split_size)
+      common /to_amp_split_soft/amp_split_soft
+      double precision amp2(ngraphs),jamp2(0:ncolor)
+      common/to_amps/amp2,jamp2
+      double precision user_dynamical_scale,wme
+      integer provider_born_width
+      external user_dynamical_scale,provider_born_width
+      integer(c_int32_t) sizes(5)
+      integer l,n,ret_code
+      select case (block)
+      case (2)
+         call provider_real_point(in,out)
+      case (3)
+         call provider_born_point(in,out)
+         n=provider_born_width()
+         out(n+1:n+ncolor)=jamp2(1:ncolor)
+         n=n+ncolor
+         do l=1,npairs
+            call sborn_sf_frame(in,pairs(1,l),pairs(2,l),wme)
+            out(n+1:n+amp_split_size)=amp_split_soft
+            n=n+amp_split_size
+         enddo
+      case (5)
+         call provider_virtual_point(in,in(4*(nexternal-1)+1),ret_code
+     $        ,out(2))
+         out(1)=dble(ret_code)
+      case (7)
+         call provider_extra_point(in,out)
+      case (9)
+         out(1)=user_dynamical_scale(in)
+      case (11)
+         call provider_sdk_sizes(sizes)
+         call provider_sdk_evaluate(in,sizes(2),sizes(3),out)
+      case (16)
+         call provider_masses(nfks,out)
+      case default
+         write (*,*) 'fks_provider: unknown block',block
+         stop 1
+      end select
+      end
+
+
+      subroutine provider_masses(nfks,mass)
+      implicit none
+      include 'nexternal.inc'
+      include 'genps.inc'
+      include 'born_nhel.inc'
+      integer nfks,i
+      double precision mass(*),get_mass_from_id
+      external get_mass_from_id
+      integer idup(nexternal,maxproc),mothup(2,nexternal,maxproc),
+     &     dummy(2,nexternal,maxflow),niprocs
+      common /c_leshouche_inc/idup,mothup,dummy,niprocs
+      if (nfks.eq.0) then
+         call provider_born_masses(mass)
+         return
+      endif
+      do i=1,nexternal
+         mass(i)=get_mass_from_id(idup(i,1))
       enddo
-      call write_status(0)
-      call write_ints(count,codes)
-      call write_reals(4*amp_split_size*count,out)
-      deallocate(scales,p,out,codes)
+      end
+
+
+      subroutine provider_born_masses(mass)
+      implicit none
+      include 'nexternal.inc'
+      include 'genps.inc'
+      include 'born_nhel.inc'
+      integer i
+      double precision mass(*),get_mass_from_id
+      external get_mass_from_id
+      integer idup(nexternal-1,maxproc)
+      integer mothup(2,nexternal-1,maxproc)
+      integer icolup(2,nexternal-1,max_bcol)
+      include 'born_leshouche.inc'
+      do i=1,nexternal-1
+         mass(i)=get_mass_from_id(idup(i,1))
+      enddo
       end
 
 

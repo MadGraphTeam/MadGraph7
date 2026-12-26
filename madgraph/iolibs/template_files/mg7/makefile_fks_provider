@@ -1,14 +1,17 @@
 # The Fortran provider of the FKS integrand of madspace (fks_provider.f)
 # in a P* directory of an aMC@NLO output, linked as check_poles, where
-# madgraph/mg7/fks_provider.py copies it as makefile_provider. The
+# madgraph/mg7/nlo/provider.py copies it as makefile_provider. The
 # libraries of the output must be built, as a fixed-order run leaves them:
 #     make -f makefile_provider fks_provider
 include makefile
 
-PROVIDER = $(RUN) fks_provider.o fks_provider_ewsudakov.o \
+PROVIDER = $(RUN) fks_provider.o fks_provider_worker.o fks_provider_ewsudakov.o \
 	fks_provider_ewsudakov_calls.o BinothLHA.o write_event.o handling_lhe_events.o
 
 fks_provider.o: $(RUN) BinothLHA.o
+
+fks_provider_worker.o: fks_provider_worker.c fks_provider_worker.h worker_process.h
+	$(CC) -O2 -c $< -o $@
 
 fks_provider: $(PROVIDER) $(libmadloop) makefile $(LIBS)
 	$(FC) -o fks_provider $(PROVIDER) $(NLOLIBS) $(APPLLIBS) $(LINKLIBS) $(FJLIBS) $(FO_EXTRAPATHS) $(FO_EXTRALIBS) $(LDFLAGS)

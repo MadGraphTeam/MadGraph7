@@ -1,0 +1,20 @@
+# The library behind the UMAMI libraries of the Fortran provider, and the library that
+# madgraph/mg7/nlo/provider.py copies to the P* directories for each matrix element, in
+# SubProcesses of an aMC@NLO output:
+#     make -f makefile_provider_libraries
+CXX ?= c++
+# without fused multiply-adds, which numpy does not have: the momenta of the libraries
+# are those of provider.py bit for bit
+CXXFLAGS_PROVIDER = -O2 -std=c++17 -fPIC -shared -ffp-contract=off
+LIBS_PROVIDER = $(if $(filter Linux,$(shell uname -s)),-lrt -ldl)
+
+all: libfks_provider.so libfks_library.so
+
+libfks_provider.so: fks_provider_umami.cpp fks_provider_umami.h \
+		fks_provider_worker.h worker_process.h worker_process.hpp umami.h
+	$(CXX) $(CXXFLAGS_PROVIDER) $< -o $@ $(LIBS_PROVIDER)
+
+libfks_library.so: fks_provider_library.cpp fks_provider_umami.h umami.h
+	$(CXX) $(CXXFLAGS_PROVIDER) $< -o $@ $(LIBS_PROVIDER)
+
+.PHONY: all

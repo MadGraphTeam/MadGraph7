@@ -385,3 +385,39 @@ def born_inputs(data, rows, k_perp, key="born_blocks"):
 def alpha(data):
     """The QED coupling of the Fortran, gal(1)^2 / (4 pi)."""
     return data["gal"] ** 2 / (4 * np.pi)
+
+
+def replace_user_scale(monkeypatch, scale):
+    """scale(momenta, valid=None) as the reference scale of the user, instead of
+    user_dynamical_scale of the outputs: in the provider, which the Python
+    reference of the drivers asks, and in the libraries of the integrands."""
+    from madgraph.mg7.nlo.libraries import ProviderLibraries
+    from madgraph.mg7.nlo.provider import FortranProvider
+
+    def library(particle_count):
+        def scales(momenta, count, pdg_ids):
+            value = np.ascontiguousarray(scale(np.asarray(momenta)))
+            return value, value, value
+
+        return ms.PythonFunction(
+            scales,
+            ["momenta", "particle_count", "pdg_ids"],
+            ["ren_scale", "fact_scale1", "fact_scale2"],
+            particle_count=particle_count,
+        )
+
+    add_to = ProviderLibraries.add_to
+
+    def add_with_scale(self, context):
+        apis = add_to(self, context)
+        n = self.provider.particle_count
+        apis["scale"] = context.add_matrix_element(library(n))
+        apis["born_scale"] = context.add_matrix_element(library(n - 1))
+        return apis
+
+    monkeypatch.setattr(ProviderLibraries, "add_to", add_with_scale)
+    monkeypatch.setattr(
+        FortranProvider,
+        "reference_scales",
+        lambda self, momenta, valid=None: scale(momenta, valid),
+    )
