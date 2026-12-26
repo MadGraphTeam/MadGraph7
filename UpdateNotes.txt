@@ -20,6 +20,8 @@
    RW+OM: EW Sudakov corrections in aMC@NLO outputs with --ewsudakov: at fixed order the
        parameter renormalization was missing, and the generation of events never finished
        (both since v0.4.0). The reweighting (change include_sudakov True) was not affected.
+   OM: NLO outputs of --me_exporter=mg7: cluster jobs stopped with cluster_temp_path or on Condor
+       (the MadMatrix files were not copied to the node).
    VD: density mode of the reweighting:it was helding the complex conjugate of the density matrix 
        
 - 1.0.0 (16/12/26)

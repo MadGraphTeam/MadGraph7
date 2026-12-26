@@ -95,8 +95,18 @@ TAGTAGTAGTAGTAGTAGTAG for i in 1 ; do
     link1up OLE_order.olc
     link1up param_card.dat
     link1up initial_states_map.dat
-    
-    
+
+    # Output of --me_exporter=mg7, job in a directory of its own on the node:
+    # its MadMatrix libraries and their param card were copied next to this
+    # script (madmatrix_job_files in amcatnlo_run_interface.py)
+    if compgen -G '../libmadmatrix*' > /dev/null; then
+        export MG7_NLO_REAL_LIBRARY_DIR="$(cd .. && pwd)"
+        if [[ -z $MG7_NLO_REAL_PARAM_CARD || $MG7_NLO_REAL_PARAM_CARD == auto ]]; then
+            MG7_NLO_REAL_PARAM_CARD=param_card.dat
+        fi
+        export MG7_NLO_REAL_PARAM_CARD="$MG7_NLO_REAL_LIBRARY_DIR/${MG7_NLO_REAL_PARAM_CARD##*/}"
+    fi
+
     T="$(date +%s)"
     if [[ $run_mode == 'all' || $run_mode == 'born' ]]; then
         ../madevent_mintFO > log.txt <input_app.txt 2>&1
