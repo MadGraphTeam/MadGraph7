@@ -26,6 +26,8 @@
    OM: mg7 (madspace): the survey stopped after survey_min_iters if no channel had reached
        survey_target_precision, instead of going on up to survey_max_iters. compute_widths
        therefore ignored the requested precision: its error could be much larger.
+   OM: bug fix for flavor grouping (the default) in both madevent and mg7 outputs: in presence of leptoquarks
+   VD: density mode of the reweighting:it was helding the complex conjugate of the density matrix 
        
 - 1.0.0 (16/12/26)
    MG7: First release of MG7
