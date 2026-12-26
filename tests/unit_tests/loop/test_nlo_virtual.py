@@ -167,6 +167,22 @@ class TestNloVirtual(unittest.TestCase):
                                        tirust_supports_quad_prec=True)).quad_precision_libraries(), {1, 6, 9})
         self.assertEqual(Exporter(dict(none, ninjars_supports_quad_prec=True)).quad_precision_libraries(), {1, 8})
 
+    def test_massive_vector_loop_line(self):
+        """A loop routine with a massive vector line out reads OM, 1/M^2 of its propagator's P P / M^2,
+        0 for a massless one, which its momenta define, real or complex as the mass is: the W of
+        single top (u b > d t $$ w+ w- [QCD], FFV2L1_3), and any W or Z loop line, were refused"""
+        import madgraph.models.import_ufo as import_ufo
+        model = import_ufo.import_model('loop_sm', prefix=True)
+        for complex_mass, line in (
+                (False, 'const fptype OM3 = ( M3 == 0 ) ? fptype( 0 ) : fptype( 1 ) / ( M3 * M3 );'),
+                (True, 'const cxtype OM3 = ( cxreal( M3 ) == 0 && cximag( M3 ) == 0 ) ? cxmake( fptype( 0 ), fptype( 0 ) ) '
+                       ': fptype( 1 ) / ( M3 * M3 );')):
+            with self.subTest(complex_mass=complex_mass):
+                text, names = nlo_virtual.write_loop_helamps(model, [(('FFV2',), ('L1',), 3)], complex_mass)
+                self.assertIn('FFV2L1_3', ' '.join(names))
+                self.assertIn(line, text)
+                self.assertEqual(text.count('const fptype OM3') + text.count('const cxtype OM3'), 1)
+
     def test_undefined_routines(self):
         header = 'inline void FFV1_0( const int a ) {}\nvoid VVV1P0_1(int b);\n'
         self.assertEqual(nlo_virtual.undefined_routines(header, ['FFV1_0', 'VVV1P0_1', 'R2_GG_1_0']), ['R2_GG_1_0'])

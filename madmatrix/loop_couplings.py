@@ -12,10 +12,14 @@ The widths that an NLO run compiles as zero (output.py, zero_nlo_widths) are zer
 The parameters that running.py evolves (running_blocks, madmatrix/model_handling.py) are those of
 each event too: event takes them at the extra scale of the event, which LoopModelValues.cc
 evolves them to from their card values as RunningEvolution.h does for the tree matrix elements
-(runningMatrices, runningCard), or at their card values.
+(runningMatrices, runningCard), or at their card values. The extra scale mu' itself (the
+parameter of block LOOP, code 2, of a model with running.py, which its UV counterterms read in
+log(mu'^2/MU_R^2)) is an input of each event too, MU_EXTRA, as the model's UPDATE_AS_PARAM sets
+it for MadLoop (mue_ref_fixed, or mue_over_ref times the scale of the event).
 """
 
 import functools
+import math
 import re
 
 from madgraph.iolibs import ufo_expression_parsers
@@ -59,6 +63,31 @@ class LoopModelExpressionParser(ufo_expression_parsers.UFOExpressionParserCPP):
         "expression :   expression IF expression ELSE expression "
         p[0] = 'condif(nonzero(%s),%s,%s)' % (p[3], p[1], p[5])
 
+    def p_expression_func(self, p):
+        '''expression : CSC group
+                      | SEC group
+                      | ACSC group
+                      | ASEC group
+                      | TAN group
+                      | ATAN group
+                      | RE group
+                      | IM group
+                      | ARG group
+                      | SQRT group
+                      | CONJ group
+                      | REGLOG group
+                      | REGLOGP group
+                      | REGLOGM group
+                      | BUILTIN group '''
+        # cmath.sqrt, complexconjugate and arg of a complex argument, as MadLoop's Fortran
+        # writes them (sqrt(dcmplx(x)), conjg(DCMPLX(x)), arg(DCMPLX(x))): the square root of a
+        # negative real is imaginary, not NaN
+        functions = {'cmath.sqrt': 'sqrt', 'sqrt': 'sqrt', 'complexconjugate': 'conj', 'arg': 'arg'}
+        if p[1] in functions:
+            p[0] = '%s(toComplex%s)' % (functions[p[1]], p[2])
+        else:
+            super().p_expression_func(p)
+
 
 @functools.lru_cache(maxsize=None)
 def _parser():
@@ -92,8 +121,9 @@ def running_entry(entry, variables):
 
 def write_loop_couplings(model, name, coupling_names, parameter_names, zero_widths=(),
                          running=()):
-    """LoopCouplings_<name>: (header text, the names of the external parameters it reads).
-    running: the RunningBlocks of the couplings (model_handling.running_blocks)."""
+    """LoopCouplings_<name>: (header text, the names of the external parameters it reads, the
+    extra scale of running.py that its couplings read for each event or None). running: the
+    RunningBlocks of the couplings (model_handling.running_blocks)."""
     variables = {}
     order = []
     for key, objects in list(model['parameters'].items()) + list(model['couplings'].items()):
@@ -134,8 +164,10 @@ def write_loop_couplings(model, name, coupling_names, parameter_names, zero_widt
     nentry = first
     entry_reads = set(n for _, _, text in entries for n in IDENTIFIER.findall(text) if n in variables)
     # the extra scale mu' of running.py (block LOOP, code 2), which the Fortran sets for each event
+    # (export_v4.py, UPDATE_AS_PARAM) whether or not the couplings use the parameters it evolves
     extra_scales = set(p.name for p in model['parameters'].get(('external',), [])
-                       if running and p.lhablock.lower() == 'loop' and tuple(p.lhacode) == (2,))
+                       if model.get('running_elements') and p.lhablock.lower() == 'loop'
+                       and tuple(p.lhacode) == (2,))
     # the closure of what the kernel reads
     needed = set()
     todo = list(coupling_names) + [var for var, _ in parts] + running_names + sorted(entry_reads)
@@ -161,13 +193,12 @@ def write_loop_couplings(model, name, coupling_names, parameter_names, zero_widt
     needed.update(n for n in EVENT_INPUTS if n in variables)
     if 'aS' not in variables or 'G' not in variables or 'MU_R' not in variables:
         raise LoopCouplingsError('the model has no aS, G or MU_R')
-    reads_extra = sorted(needed & extra_scales)
-    if reads_extra:
-        raise LoopCouplingsError('the couplings read %s, the extra scale of running.py, which the '
-                                 'C++ virtual does not set for each event' % ', '.join(reads_extra))
+    # the extra scale, an input of each event (MU_EXTRA) rather than a card value
+    extra_scale = next(iter(sorted(needed & extra_scales)), None)
+    inputs = set(EVENT_INPUTS) | (set([extra_scale]) if extra_scale else set())
     # those of each event: the inputs, the parameters that running.py evolves and what depends
     # on them
-    event = set(EVENT_INPUTS) | running_set
+    event = inputs | running_set
     for var in order:
         if var in expressions and var in needed and \
                 any(n in event for n in IDENTIFIER.findall(expressions[var])):
@@ -187,19 +218,19 @@ def write_loop_couplings(model, name, coupling_names, parameter_names, zero_widt
     # in an order where each comes after what it reads
     done = set(n for n in needed if n in external)
     ordered = []
-    pending = [v for v in order if v in needed and v not in external and v not in EVENT_INPUTS]
+    pending = [v for v in order if v in needed and v not in external and v not in inputs]
     while pending:
         progress = False
         for var in list(pending):
             reads = set(n for n in IDENTIFIER.findall(expressions[var]) if n in variables)
-            if reads <= done | set(EVENT_INPUTS):
+            if reads <= done | inputs:
                 ordered.append(var)
                 done.add(var)
                 pending.remove(var)
                 progress = True
         if not progress:
             raise LoopCouplingsError('the parameters %s read one another' % ', '.join(sorted(pending)))
-    externals = [v for v in order if v in needed and v in external and v not in EVENT_INPUTS]
+    externals = [v for v in order if v in needed and v in external and v not in inputs]
     widths = set(zero_widths) - set(['ZERO'])
     constants = externals + [v for v in ordered if v not in event]
     per_event = [v for v in ordered if v in event]
@@ -236,11 +267,19 @@ def write_loop_couplings(model, name, coupling_names, parameter_names, zero_widt
     # scale's (the values without an input of the event) after the others
     def card_entry(var):
         codes = list(variables[var].lhacode) + [0, 0]
-        return '{ "%s", %d, { %d, %d } }' % (variables[var].lhablock.lower(), len(variables[var].lhacode), codes[0], codes[1])
+        # the model's value, which a card without the entry gives (the events give aS and MU_R)
+        fallback = 'std::numeric_limits<double>::quiet_NaN()'
+        if var not in ('aS', 'MU_R') and math.isfinite(complex(variables[var].value).real):
+            fallback = repr(complex(variables[var].value).real)
+        return '{ "%s", %d, { %d, %d }, %s }' % (variables[var].lhablock.lower(), len(variables[var].lhacode),
+                                                codes[0], codes[1], fallback)
     out.append('  static constexpr int ncard = %d; // external_names, aS, MU_R' % (len(externals) + 2))
     out.append('  static constexpr CardEntry card[%d] = { %s };'
                % (len(externals) + 2, ', '.join(card_entry(v) for v in externals + ['aS', 'MU_R'])))
     out.append('  static constexpr int ncouplings = %d, nparameters = %d;' % (len(coupling_names), len(parameter_names)))
+    out.append('  // the couplings read the extra scale of running.py, MU_EXTRA of event (%s)'
+               % (extra_scale or 'none'))
+    out.append('  static constexpr bool reads_extra_scale = %s;' % ('true' if extra_scale else 'false'))
     out.append('  // the masses and widths do not depend on the strong coupling or the scale: one set for a run')
     out.append('  static constexpr bool parameters_per_event = %s;'
                % ('true' if any(v in event for v, _ in parts) else 'false'))
@@ -300,13 +339,17 @@ def write_loop_couplings(model, name, coupling_names, parameter_names, zero_widt
         out.append('    %s[%d] = toReal( %s );' % (matrix, index, member(text)))
     out.append('  }')
     out.append('  // the couplings[ncouplings] and parameters[nparameters] of one event: the kernel\'s')
-    out.append('  // coupling_names and parameter_names at the strong coupling G, alpha_s aS and the scale MU_R')
+    out.append('  // coupling_names and parameter_names at the strong coupling G, alpha_s aS, the scale MU_R')
+    out.append('  // and the extra scale of running.py MU_EXTRA (reads_extra_scale)')
     out.append('  // (MadLoop\'s G and AS, which its quadruple-precision rescue promotes: MP__G = G, MP__AS = AS),')
     out.append('  // and the parameters that running.py evolves at running[nrunning] (their card values for null)')
     out.append('  template<class R>')
     out.append('  static void event( [[maybe_unused]] const Model<R>& m, [[maybe_unused]] const R& G, [[maybe_unused]] const R& aS, '
-               '[[maybe_unused]] const R& MU_R, [[maybe_unused]] const double* running, Cx<R>* couplings, R* parameters )')
+               '[[maybe_unused]] const R& MU_R, [[maybe_unused]] const R& MU_EXTRA, [[maybe_unused]] const double* running, '
+               'Cx<R>* couplings, R* parameters )')
     out.append('  {')
+    if extra_scale:
+        out.append('    [[maybe_unused]] const R %s = MU_EXTRA;' % extra_scale)
     for i, var in enumerate(running_names):
         out.append('    [[maybe_unused]] const R %s = running ? R( running[%d] ) : m.%s;' % (var, i, var))
     for var in per_event:
@@ -327,4 +370,4 @@ def write_loop_couplings(model, name, coupling_names, parameter_names, zero_widt
     out.append('// the process\'s, for LoopModelValues.cc')
     out.append('typedef LoopCouplings_%s LoopCouplingsOfProcess;' % name)
     out.append('}\n}\n}\n#endif')
-    return '\n'.join(out) + '\n', externals
+    return '\n'.join(out) + '\n', externals, extra_scale

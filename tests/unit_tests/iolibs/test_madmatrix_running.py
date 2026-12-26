@@ -361,7 +361,9 @@ class TestRunningLibrary(unittest.TestCase):
             library = self.libraries[name, 'uux_ttx']
             supported = self.flags(library.umami_supported_inputs)
             required = self.flags(library.umami_required_inputs)
-            self.assertEqual(len(supported), UMAMI_IN_G_STRONG_EXTRA_SCALE + 1)
+            # UMAMI_IN_EXTRA_SCALE, the last key, only for the C++ virtual (LoopUmami.h)
+            self.assertEqual(len(supported), UMAMI_IN_G_STRONG_EXTRA_SCALE + 2)
+            self.assertFalse(supported[UMAMI_IN_G_STRONG_EXTRA_SCALE + 1])
             self.assertEqual(supported[UMAMI_IN_G_STRONG_EXTRA_SCALE], running)
             # optional: without it, the param card values
             self.assertEqual([i for i, flag in enumerate(required) if flag], [UMAMI_IN_MOMENTA])

@@ -1182,7 +1182,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                     model, set(writer.coupling_names))
             except InvalidCmd as error:
                 raise loop_couplings.LoopCouplingsError(str(error))
-            couplings_text, _ = loop_couplings.write_loop_couplings(
+            couplings_text, _, extra_scale = loop_couplings.write_loop_couplings(
                 model, directory, writer.coupling_names,
                 writer.parameter_names, self.nlo_zero_widths(process), running)
             fc = self.opt.get('fortran_compiler') or 'gfortran'
@@ -1250,6 +1250,8 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             'loop_routines': sorted(writer.used_routines()),
             'tree_routines': sorted(writer.used_tree_routines()),
             'running': self.running_entry(running),
+            # the extra scale of running.py that its couplings read for each event
+            'extra_scale': extra_scale,
         }
         # the Fortran bridge (virtual_madmatrix.f) in place of MadLoop
         with open(pjoin(process_path, 'nlo_virtual.inc'), 'w') as stream:

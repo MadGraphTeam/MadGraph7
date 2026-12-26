@@ -49,12 +49,12 @@ int main()
   double untouched = -1.;
   std::printf( "evolve0 %%d %%.17g\\n", int( values.evolve( constants, 0., &untouched ) ), untouched );
   std::complex<double> card[1], at[1];
-  values.event( g, as, mu, card, p );
-  values.event( g, as, mu, at, p, evolved );
+  values.event( g, as, mu, mu, card, p );
+  values.event( g, as, mu, mu, at, p, evolved );
   std::printf( "card %%.17g %%.17g\\n", card[0].real(), card[0].imag() );
   std::printf( "evolved %%.17g %%.17g\\n", at[0].real(), at[0].imag() );
   double quad[4], qp[2];
-  values.eventQuad( g, as, mu, quad, qp, evolved );
+  values.eventQuad( g, as, mu, mu, quad, qp, evolved );
   std::printf( "quad %%.17g %%.17g %%.17g %%.17g\\n", quad[0], quad[1], quad[2], quad[3] );
   return 0;
 }
@@ -76,7 +76,7 @@ class TestLoopRunning(unittest.TestCase):
         """cZe is an input of each event, its card value without one, and the coupling that reads it
         is computed for each event; its block evolves from the scale of RUNTOY"""
         self.assertEqual([(b.parameters, b.scale_block) for b in self.running], [(['mdl_cZe'], 'runtoy')])
-        text, externals = self.write()
+        text, externals, _ = self.write()
         self.assertIn('mdl_cZe', externals)
         self.assertIn('static constexpr int nrunning = 1, nrunning_scale = 1, nrunning_block = 1, nrunning_entry = 1;', text)
         self.assertIn('running_scale_blocks[1] = { "runtoy" };', text)
@@ -87,7 +87,7 @@ class TestLoopRunning(unittest.TestCase):
 
     def test_without_running(self):
         """A virtual without them has none, and its couplings are those of the card"""
-        text, _ = loop_couplings.write_loop_couplings(self.model, 'test', [COUPLING], [])
+        text, _, _ = loop_couplings.write_loop_couplings(self.model, 'test', [COUPLING], [])
         self.assertIn('nrunning = 0,', text)
         self.assertIn('couplings[0] = toComplex( m.%s );' % COUPLING, text)
 
@@ -101,7 +101,7 @@ class TestLoopRunning(unittest.TestCase):
     def test_evolution_and_couplings(self):
         """ModelValues evolves cZe to g' as the closed form of its RGE, the coupling follows it in
         double and in double-double, and g' = 0 evolves nothing"""
-        text, externals = self.write()
+        text, externals, _ = self.write()
         values = dict((p.name, p.value) for p in self.model['parameters'][('external',)])
         g0, g = 1.2177, 1.08
         source = DRIVER % {'external': ', '.join(repr(float(values[name])) for name in externals),
@@ -163,15 +163,34 @@ class TestBridgeRunning(unittest.TestCase):
         source = nlo_virtual.running_source(manifest)
         self.assertNotIn('GOTHER', source)
         self.assertIn('      MG7_NLO_VIRTUAL_EXTRA_SCALE_G=0D0', source)
+        self.assertIn('      MG7_NLO_VIRTUAL_EXTRA_SCALE=0D0', source)
         self.assertIn('      PARAMETER (NLO_VIRTUAL_NRUNNING_SCALES=0)', nlo_virtual.bridge_include(manifest, 1))
         self.assertIn('nlo_virtual_running.o: nlo_virtual_running.f\n', nlo_virtual.bridge_fragment(manifest))
+
+    def test_extra_scale(self):
+        """The couplings of a virtual that read the extra scale of running.py (SMEFTatNLO_running's
+        UV counterterms) take the model's value that UPDATE_AS_PARAM sets for each event"""
+        manifest = dict(self.MANIFEST, running=None, extra_scale='mdl_muprime')
+        source = nlo_virtual.running_source(manifest)
+        function = source.split('FUNCTION MG7_NLO_VIRTUAL_EXTRA_SCALE()')[1]
+        self.assertIn("      INCLUDE '../../Source/MODEL/input.inc'", function)
+        self.assertIn('      MG7_NLO_VIRTUAL_EXTRA_SCALE=MDL_MUPRIME', function)
 
     @unittest.skipUnless(shutil.which('gfortran'), 'requires gfortran')
     def test_sources_compile(self):
         """The running source of a virtual without running compiles, and virtual_madmatrix.f with
-        it, against stubs of mc_virtual_madmatrix"""
-        manifest = dict(self.MANIFEST, running=None)
-        with tempfile.TemporaryDirectory(prefix='mg7_virtual_running_') as tmp:
+        it, against stubs of mc_virtual_madmatrix; and that of a virtual that reads the extra scale"""
+        self.compile_sources(dict(self.MANIFEST, running=None))
+        self.compile_sources(dict(self.MANIFEST, running=None, extra_scale='mdl_muprime'))
+
+    def compile_sources(self, manifest):
+        with tempfile.TemporaryDirectory(prefix='mg7_virtual_running_') as top:
+            # a P directory, for the model's input.inc at ../../Source/MODEL
+            tmp = os.path.join(top, 'SubProcesses', 'P0_test')
+            os.makedirs(tmp)
+            os.makedirs(os.path.join(top, 'Source', 'MODEL'))
+            with open(os.path.join(top, 'Source', 'MODEL', 'input.inc'), 'w') as stream:
+                stream.write('      DOUBLE PRECISION MDL_MUPRIME\n      COMMON/PARAMS_R/MDL_MUPRIME\n')
             with open(os.path.join(tmp, 'nlo_virtual.inc'), 'w') as stream:
                 stream.write(nlo_virtual.bridge_include(manifest, 1))
             with open(os.path.join(tmp, 'nlo_virtual_running.f'), 'w') as stream:
@@ -199,14 +218,14 @@ contains
     real(8), intent(in) :: flavours, g0(*)
     character(len=*), intent(in) :: blocks
   end subroutine
-  subroutine mmv_evaluate(p, hel, flavour, g, gx, mu_r, prec_asked, ans, prec_found, ret_code)
-    real(8), intent(in) :: p(0:3,*), g, gx, mu_r, prec_asked
+  subroutine mmv_evaluate(p, hel, flavour, g, gx, mux, mu_r, prec_asked, ans, prec_found, ret_code)
+    real(8), intent(in) :: p(0:3,*), g, gx, mux, mu_r, prec_asked
     integer, intent(in) :: hel, flavour
     real(8), intent(out) :: ans(0:3,0:*), prec_found(0:*)
     integer, intent(out) :: ret_code
   end subroutine
-  subroutine mmv_record(p, hel, flavour, g, gx, mu_r, prec_asked)
-    real(8), intent(in) :: p(0:3,*), g, gx, mu_r, prec_asked
+  subroutine mmv_record(p, hel, flavour, g, gx, mux, mu_r, prec_asked)
+    real(8), intent(in) :: p(0:3,*), g, gx, mux, mu_r, prec_asked
     integer, intent(in) :: hel, flavour
   end subroutine
   integer function mmv_answer_dimension()

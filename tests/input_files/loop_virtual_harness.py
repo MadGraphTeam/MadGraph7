@@ -279,7 +279,7 @@ int main( int argc, char** argv )
     madmatrix::loop::ModelValues values( card.data() );
     std::vector<std::complex<double>> lcc( Kernel::ncouplings + 1 );
     std::vector<double> lcp( Kernel::nparameters + 1 );
-    values.event( std::sqrt( 4 * M_PI * harness_card_as ), harness_card_as, harness_card_mur, lcc.data(), lcp.data() );
+    values.event( std::sqrt( 4 * M_PI * harness_card_as ), harness_card_as, harness_card_mur, harness_card_mux, lcc.data(), lcp.data() );
     auto rel = []( const double a, const double b ) { return a == b ? 0. : std::abs( a - b ) / std::max( std::abs( a ), std::abs( b ) ); };
     for( int n = 0; n < Kernel::ncouplings; n++ )
     {
@@ -301,7 +301,7 @@ int main( int argc, char** argv )
     // double-double: the pairs (hi, lo) of both, the difference over the size of the value
     std::vector<double> qc( 4 * Kernel::ncouplings + 4 ), qp( 2 * Kernel::nparameters + 2 ), mc( 4 * Kernel::ncouplings + 4 ),
       mp( 2 * Kernel::nparameters + 2 );
-    values.eventQuad( std::sqrt( 4 * M_PI * harness_card_as ), harness_card_as, harness_card_mur, qc.data(), qp.data() );
+    values.eventQuad( std::sqrt( 4 * M_PI * harness_card_as ), harness_card_as, harness_card_mur, harness_card_mux, qc.data(), qp.data() );
     ml_harness_mp_inputs( mc.data(), mp.data() );
     double quad_diff = 0;
     int quad_worst = -1;

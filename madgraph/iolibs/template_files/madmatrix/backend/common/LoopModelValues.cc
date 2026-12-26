@@ -44,9 +44,11 @@ namespace madmatrix
       *codes = Couplings::card[i].codes;
       return Couplings::card[i].block;
     }
+    double ModelValues::cardFallback( const int i ) { return Couplings::card[i].fallback; }
     int ModelValues::ncouplings() { return Couplings::ncouplings; }
     int ModelValues::nparameters() { return Couplings::nparameters; }
     bool ModelValues::parametersPerEvent() { return Couplings::parameters_per_event; }
+    bool ModelValues::readsExtraScale() { return Couplings::reads_extra_scale; }
     double ModelValues::ewReference() const { return m_constants->d.ew_reference; }
     int ModelValues::nrunning() { return Couplings::nrunning; }
     int ModelValues::nrunningScales() { return Couplings::nrunning_scale; }
@@ -91,23 +93,23 @@ namespace madmatrix
       return true;
     }
 
-    void ModelValues::event( const double g, const double as, const double mu_r, std::complex<double>* couplings, double* parameters,
-                             const double* running ) const
+    void ModelValues::event( const double g, const double as, const double mu_r, const double mu_extra, std::complex<double>* couplings,
+                             double* parameters, const double* running ) const
     {
       std::vector<model::Cx<double>> c( Couplings::ncouplings + 1 );
       std::vector<double> p( Couplings::nparameters + 1 );
-      Couplings::event( m_constants->d, g, as, mu_r, running, c.data(), p.data() );
+      Couplings::event( m_constants->d, g, as, mu_r, mu_extra, running, c.data(), p.data() );
       for( int n = 0; n < Couplings::ncouplings; n++ ) couplings[n] = std::complex<double>( c[n].re, c[n].im );
       for( int n = 0; n < Couplings::nparameters; n++ ) parameters[n] = p[n];
     }
 
-    void ModelValues::eventQuad( const double g, const double as, const double mu_r, double* couplings, double* parameters,
-                                 const double* running ) const
+    void ModelValues::eventQuad( const double g, const double as, const double mu_r, const double mu_extra, double* couplings,
+                                 double* parameters, const double* running ) const
     {
       typedef model::dd dd;
       std::vector<model::Cx<dd>> c( Couplings::ncouplings + 1 );
       std::vector<dd> p( Couplings::nparameters + 1 );
-      Couplings::event( m_constants->q, dd( g ), dd( as ), dd( mu_r ), running, c.data(), p.data() );
+      Couplings::event( m_constants->q, dd( g ), dd( as ), dd( mu_r ), dd( mu_extra ), running, c.data(), p.data() );
       for( int n = 0; n < Couplings::ncouplings; n++ )
       {
         couplings[4 * n] = c[n].re.hi();

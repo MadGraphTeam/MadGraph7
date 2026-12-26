@@ -228,10 +228,15 @@ typedef enum {
      * evolution may overflow; umami_set_parameter returns UMAMI_ERROR for an
      * invalid constant, UMAMI_ERROR_UNKNOWN_PARAMETER for another block. */
     UMAMI_IN_G_STRONG_EXTRA_SCALE,
+    /** 1.6 draft: the extra scale mu' of running.py itself, in GeV, type: `double`,
+     * shape: `()`. Supported by a library whose couplings read it (the parameter of
+     * param card block LOOP, code 2, as the UV counterterms of SMEFTatNLO_running do
+     * in log(mu'^2/MU_R^2)), which requires it; another library may ignore it. */
+    UMAMI_IN_EXTRA_SCALE,
 } UmamiInputKey;
 
 /** Number of values in `UmamiInputKey` */
-#define UMAMI_INPUT_KEY_COUNT (UMAMI_IN_G_STRONG_EXTRA_SCALE + 1)
+#define UMAMI_INPUT_KEY_COUNT (UMAMI_IN_EXTRA_SCALE + 1)
 
 typedef enum {
     /** value of the matrix element, type: `double`, shape: `()` */

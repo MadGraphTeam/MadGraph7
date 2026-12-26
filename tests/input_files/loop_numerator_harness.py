@@ -2144,7 +2144,7 @@ def generate(directory, output, pname, mg_root, madmatrix_output, model_name=Non
     # external parameters, at its strong coupling and scale (MadLoop's standalone output keeps them)
     from madmatrix import loop_couplings
     import madgraph.models.check_param_card as check_param_card
-    couplings_text, externals = loop_couplings.write_loop_couplings(
+    couplings_text, externals, extra_scale = loop_couplings.write_loop_couplings(
         model, pname, writer.coupling_names, writer.parameter_names)
     card = check_param_card.ParamCard(pjoin(output, 'Cards', 'param_card.dat'))
     by_name = dict((p.name, p) for p in model['parameters'][('external',)])
@@ -2159,6 +2159,9 @@ def generate(directory, output, pname, mg_root, madmatrix_output, model_name=Non
                      % (max(1, len(externals)), ', '.join(repr(float(card_value(n))) for n in externals) or '0.'))
         stream.write('static const double harness_card_as = %r, harness_card_mur = %r;\n'
                      % (float(card_value('aS')), float(card_value('MU_R'))))
+        # the extra scale of running.py, the card's in a standalone output (MadLoop reads it there)
+        stream.write('static const double harness_card_mux = %r;\n'
+                     % float(card_value(extra_scale) if extra_scale else card_value('MU_R')))
     values = dict(sizes)
     values['name'] = pname
     # the components of each Born wavefunction that both sides compute

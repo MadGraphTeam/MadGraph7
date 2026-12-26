@@ -55,7 +55,7 @@ class TestComplexMassVirtual(unittest.TestCase):
         [me] = cmd._curr_matrix_elements.get_matrix_elements()
         text, writer = loop_numerator.write_loop_numerator(me, 'LoopNumerator_%s' % name, True)
         model = me.get('processes')[0].get('model')
-        couplings, _ = loop_couplings.write_loop_couplings(
+        couplings, _, _ = loop_couplings.write_loop_couplings(
             model, name, writer.coupling_names, writer.parameter_names)
         return text, writer, couplings
 

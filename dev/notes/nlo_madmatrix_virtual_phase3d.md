@@ -3319,6 +3319,91 @@ Found on the way, not changed:
   `TestTaggedPhotonStatistics.setUpClass` fails in that run ("loop_qcd_qed_sm is already
   considered a Python library").
 
+### The parent's recheck of the corrections (2026-12-26)
+
+The recheck of `ab6a4984c0` (`9f54a4e4a3` + `aafa2338be`) found five defects and smaller points.
+Each correction has a test. The end-to-end checks compare `check_poles` of an mg7 and a Fortran
+output of the same process, 20 points each, with the finite part printed. The table gives the
+largest relative difference of the virtual between the two.
+
+1. **A second mg7 NLO output in one session** with another model or scheme stopped
+   (`'mdl_G_UVt_FIN_' calls cond`, `Syntax error at =`).
+   - Cause: ply's `yacc.parse` without `lexer=` takes the module's last lexer. That is the
+     lexer of whichever parser was built last, an ALOHA one say, while `loop_couplings._parser`
+     is cached.
+   - Fix: `UFOExpressionParser.parse` passes the parser's own lexer. This is the shared base
+     class, so every UFO parser reads with its own.
+   - Test: `test_parser_after_another_parser`. It fails without the fix ("Syntax error at
+     'if'").
+2. **and 3. The extra scale mu' of running.py** (block LOOP, code 2, `mdl_muprime`).
+   SMEFTatNLO_running's UV counterterms read it in log(mu'^2/MU_R^2).
+   - Before, the output refused a virtual whose couplings read it and whose couplings run.
+     Without running couplings, it read the card's value, which MadLoop does not use:
+     `UPDATE_AS_PARAM` replaces it (91.118 with the default run card, against the card's 555.5).
+     The recheck saw the run stop, or a finite part that was silently wrong.
+   - Now mu' is an input of each event, as `UPDATE_AS_PARAM` sets it for MadLoop
+     (`mue_ref_fixed`, or `mue_over_ref` times the scale of the event):
+     - `loop_couplings.py` takes it whenever the model has `running_elements`. `event` gets
+       `MU_EXTRA`, and `reads_extra_scale` says whether it reads it.
+     - UMAMI gets the key `UMAMI_IN_EXTRA_SCALE` (22, after `UMAMI_IN_G_STRONG_EXTRA_SCALE`),
+       which a library whose couplings read mu' requires. `LoopUmami.h` takes it per lane and in
+       the coupling cache, and the double-double rescue gets the same value.
+     - `mc_virtual_madmatrix.f90` keeps it in the key of a stored request, and in the inputs
+       of a batch and of a single call.
+     - `nlo_virtual_running.f` has `MG7_NLO_VIRTUAL_EXTRA_SCALE`, which returns the model's
+       parameter from `input.inc`. The manifest names the parameter (`extra_scale`).
+   - Tests: `test_extra_scale`, `test_sources_compile` (both running sources against
+     `virtual_madmatrix.f`), and the key's value in `test_nlo_real_offload_contract`.
+4. **cmath.sqrt of a negative real.** loop_MSSM's counterterms take it, and the library stopped
+   at initialisation ("Could not initialize the filters").
+   - MadLoop's Fortran writes it `sqrt(dcmplx(x))`, the imaginary root. The C++ parser now
+     writes `sqrt(toComplex(x))`, and `complexconjugate` and `arg` of a real the same way (they
+     did not compile).
+   - Outside their real domain, the other functions give NaN in MadLoop's Fortran too (gfortran,
+     double and quadruple precision): `x**0.5`, `x**1.5`, `x**(1/3)`, `log`, `log10`, `asin`
+     and `acos` of a real. So the C++ keeps them real.
+   - Tests: `test_loop_model_functions` has the roots, conj and arg, against cmath in double and
+     double-double. `test_outside_the_real_domain_as_madloop` checks the NaNs.
+5. **OM, 1/M^2 of a massive vector line out**, which ALOHA's loop routines read in the P P / M^2
+   of the propagator. The writer refused it, so single top and any W or Z loop line had no mg7
+   output.
+   - `loop_aloha.py` now defines it as ALOHA's Fortran does: 0 for a massless line, and complex
+     in the complex-mass scheme.
+   - Test: `test_massive_vector_loop_line` (FFV2L1_3, real and complex mass).
+
+Smaller points:
+
+- `==` and `!=` of a complex and a real compile (`LoopModel.h`), as Fortran's `.EQ.` and `.NE.`.
+- A double-double `0**1.5` is 0, not NaN.
+- An entry missing from the card gives the model's value rather than NaN: `CardEntry.fallback`,
+  NaN only for aS and MU_R. Test: `test_card_entry_fallback` (DECAY 23 of loop_sm).
+- The step `unittest_madmatrix_virtual` of `.github/workflows/unittest.yml` runs the tests of the
+  C++ virtual. None of them was named in a workflow before.
+
+End to end, mg7 against Fortran (laptop, 20 points of `check_poles`; all poles pass in both outputs):
+
+| process | model | extra scale | virtual | Born |
+|---|---|---|---|---|
+| u u~ > t t~ QED=0 NP^2<=2 [QCD] | SMEFTatNLO_running-4f | fixed 91.118 (card 555.5) | 4.7e-14 | 4e-16 |
+| same | same | `mue_over_ref` 2, dynamical | 4.9e-14 | 7e-16 |
+| e+ e- > t t~ QED=2 QCD=0 NP=2 NP^2<=2 [QCD] | SMEFTatNLO_running-NLO | fixed 91.118 | 4e-15 | 6e-16 |
+| same | same | `mue_over_ref` 2, dynamical | 4e-15 | 6e-16 |
+| e+ e- > t t~ [QCD], ebeam 750 | loop_MSSM | | 1.2e-14 | 2e-15 |
+| u b > d t $$ w+ w- [QCD] | loop_sm-no_b_mass | | 9e-16 | 1e-15 |
+| same, complex-mass scheme | same | | 4e-15 | 2e-15 |
+
+The virtual of each SMEFT process changes with the extra-scale setting (by 10 to 20 % for u u~,
+2 % for e+ e-), so these points do read mu'. Before the fix the u u~ output was refused, and
+the e+ e- one read 555.5 from the card.
+
+`tests/unit_tests/loop` as one run on the laptop: 8 failures and 35 errors, all in
+`test_tirust_benchmark_*` (`os.sched_getaffinity` is Linux only), `test_ninjars_install_prompt`
+and `test_dp_terminal_wavefunctions`. These tests fail on a clean copy of `d322e7d3bd` too:
+7 failures and 36 errors, one test counted as a failure in one run and an error in the other.
+
+Not changed here: csc and sec are swapped in the shared parsers, and the complex/real compile error
+with `FPTYPE=v`. Both exist in v1.0.1.
+
 ## Changes to the plan's Phase 3d
 
 The plan's Phase 3d was written on 2026-12-19, before the goal of 2026-12-22. It keeps generated Fortran

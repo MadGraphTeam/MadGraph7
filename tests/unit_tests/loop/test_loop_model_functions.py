@@ -45,7 +45,22 @@ EXPRESSIONS = [
     'cmath.sin(z)', 'cmath.cos(z)', 'cmath.tan(z)', 'cmath.asin(z)', 'cmath.acos(z)',
     'cmath.atan(z)', 'cmath.sinh(z)', 'cmath.cosh(z)', 'cmath.tanh(z)', 'cmath.log10(z)',
     'cmath.asin(w)', 'cmath.acos(w)', 'cmath.atan(w)', 'cmath.phase(w)',
+    # the square root of a negative real, imaginary as MadLoop's sqrt(dcmplx(x)) (loop_MSSM's
+    # gluino-stop-top counterterms), and of a complex
+    'cmath.sqrt(y)', 'cmath.sqrt(y) * MT', 'cmath.sqrt(z)', 'cmath.sqrt(w)', 'cmath.sqrt(MB)',
+    # complexconjugate and arg of a real or a complex (conjg(DCMPLX(x)), arg(DCMPLX(x)))
+    'complexconjugate(MT)', 'complexconjugate(MT) / MT', 'complexconjugate(z)', 'arg(y)', 'arg(z)',
+    # a complex compared with a real (Fortran's .EQ. and .NE.)
+    'x if z == 0 else y', 'x if z != 0 else y', 'x if 0 == w else y', 'x if 0 != w else y',
+    # a fractional power of a vanishing mass (exp(y log 0) is NaN in double-double)
+    'MB**1.5', 'MB**0.25', 'MB**0.5', 'MT**1.5',
 ]
+
+# outside the real domain of the function, as MadLoop's Fortran gives them (gfortran, double and
+# quadruple precision): NaN for a real argument, where cmath gives a complex value; only
+# cmath.sqrt takes the complex root (sqrt(dcmplx(x))), as the expressions above check
+OUTSIDE_THE_DOMAIN = ['y**0.5', 'y**1.5', 'y**0.25', 'cmath.log(y)', 'cmath.log10(y)',
+                      'cmath.asin(beta)', 'cmath.acos(beta)']
 
 # identities of the double-double functions, whose residuals are those of its precision
 IDENTITIES = '''
@@ -141,13 +156,40 @@ class TestLoopModelFunctions(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         values = [complex(*map(float, l.split())) for l in output if l and not l.startswith('IDENTITY')]
         self.assertEqual(len(values), 2 * len(EXPRESSIONS))
-        namespace = dict(VARIABLES, cmath=cmath)
+        namespace = dict(VARIABLES, cmath=cmath, complexconjugate=lambda v: complex(v).conjugate(),
+                         arg=lambda v: cmath.phase(complex(v)))
         for precision, start in (('double', 0), ('double-double', len(EXPRESSIONS))):
             for expression, value in zip(EXPRESSIONS, values[start:]):
                 expected = complex(eval(expression, namespace))
                 with self.subTest(expression=expression, precision=precision):
                     self.assertLess(abs(value - expected), 1e-14 * max(1., abs(expected)),
                                     '%s != %s' % (value, expected))
+
+    def test_outside_the_real_domain_as_madloop(self):
+        """A real argument outside the real domain of a function gives NaN, as in MadLoop's Fortran
+        (double and quadruple precision), in double and double-double"""
+        lines = ['  print( toComplex( %s ) );' % loop_couplings.cpp(e) for e in OUTSIDE_THE_DOMAIN]
+        source = DRIVER % {
+            'variables': '\n'.join(declaration(n, v) for n, v in VARIABLES.items()),
+            'expressions': '\n'.join(lines), 'identities': ''}
+        with tempfile.TemporaryDirectory(prefix='mg7_loop_model_') as tmp:
+            with open(os.path.join(tmp, 'driver.cc'), 'w') as stream:
+                stream.write(source)
+            executable = os.path.join(tmp, 'driver')
+            compiled = subprocess.run(
+                ['g++', '-std=c++20', '-O1', '-ffp-contract=off',
+                 '-DMADMATRIX_LOOP_MODEL_DOUBLEDOUBLE', '-I', TEMPLATE,
+                 '-I', os.path.join(TEMPLATE, 'backend', 'common'),
+                 os.path.join(tmp, 'driver.cc'), '-o', executable],
+                capture_output=True, text=True, timeout=300)
+            self.assertEqual(compiled.returncode, 0, compiled.stderr[-4000:])
+            result = subprocess.run([executable], capture_output=True, text=True, timeout=60)
+        values = [l.split() for l in result.stdout.split('\n') if l]
+        self.assertEqual(len(values), 2 * len(OUTSIDE_THE_DOMAIN))
+        for index, value in enumerate(values):
+            with self.subTest(expression=OUTSIDE_THE_DOMAIN[index % len(OUTSIDE_THE_DOMAIN)],
+                              precision='double' if index < len(OUTSIDE_THE_DOMAIN) else 'double-double'):
+                self.assertTrue(any(v.lower() in ('nan', '-nan') for v in value), value)
 
     def test_unsupported_function_is_refused(self):
         """An expression of the virtual that calls a function of no LoopModel.h is refused when the

@@ -393,9 +393,12 @@ def running_source(manifest):
     of beta0 and the strong coupling at the scale of each block
     (MG7_NLO_VIRTUAL_RUNNING_CONSTANTS), and the strong coupling GOTHER at the
     extra scale that the model's UPDATE_AS_PARAM sets for each event
-    (MG7_NLO_VIRTUAL_EXTRA_SCALE_G). Without them, nothing and zero. Fixed
-    form, for the model's input.inc."""
+    (MG7_NLO_VIRTUAL_EXTRA_SCALE_G). Without them, nothing and zero. And that
+    extra scale itself, the model's parameter manifest['extra_scale'] that the
+    couplings of the virtual read (MG7_NLO_VIRTUAL_EXTRA_SCALE), zero when they
+    do not. Fixed form, for the model's input.inc."""
     running = manifest.get('running') or []
+    extra_scale = manifest.get('extra_scale')
     lines = ['c The running of the parameters that running.py evolves in the C++',
              'c virtual of this P directory (virtual_madmatrix.f, madmatrix/nlo_virtual.py)',
              '      SUBROUTINE MG7_NLO_VIRTUAL_RUNNING_CONSTANTS(FLAVOURS,G0)',
@@ -422,6 +425,15 @@ def running_source(manifest):
     else:
         lines += ['      IMPLICIT NONE',
                   '      MG7_NLO_VIRTUAL_EXTRA_SCALE_G=0D0']
+    lines += ['      END',
+              '',
+              '      DOUBLE PRECISION FUNCTION MG7_NLO_VIRTUAL_EXTRA_SCALE()',
+              '      IMPLICIT NONE']
+    if extra_scale:
+        lines += ["      INCLUDE '../../Source/MODEL/input.inc'",
+                  '      MG7_NLO_VIRTUAL_EXTRA_SCALE=%s' % extra_scale.upper()]
+    else:
+        lines.append('      MG7_NLO_VIRTUAL_EXTRA_SCALE=0D0')
     lines.append('      END')
     return '\n'.join(lines) + '\n'
 

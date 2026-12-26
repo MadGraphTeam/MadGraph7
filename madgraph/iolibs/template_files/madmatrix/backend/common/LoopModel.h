@@ -203,12 +203,15 @@ namespace madmatrix
       template<class R>
       inline R phase( const R& x ) { return atan2( R( 0. ), x ); }
 
-      // an external parameter's place in the card: its block (lower case) and its one or two codes
+      // an external parameter's place in the card: its block (lower case) and its one or two codes,
+      // and the model's value, which a card without the entry gives (as Parameters.cc and the
+      // Fortran's reader do; NaN for the strong coupling and the scale, which the events give)
       struct CardEntry
       {
         const char* block;
         int ncodes;
         int codes[2];
+        double fallback;
       };
 
       // ---- the complex type of R ----
@@ -259,8 +262,20 @@ namespace madmatrix
       inline Cx<R> operator/( const Cx<R>& a, const R& b ) { return Cx<R>( a.re / b, a.im / b ); }
       template<class R>
       inline Cx<R> operator/( const R& a, const Cx<R>& b ) { return Cx<R>( a ) / b; }
+      // the comparisons of Python's conditional expressions, as Fortran's .EQ. and .NE. (a real
+      // operand promoted to a complex one)
       template<class R>
       inline bool operator==( const Cx<R>& a, const Cx<R>& b ) { return a.re == b.re && a.im == b.im; }
+      template<class R>
+      inline bool operator==( const Cx<R>& a, const R& b ) { return a == Cx<R>( b ); }
+      template<class R>
+      inline bool operator==( const R& a, const Cx<R>& b ) { return Cx<R>( a ) == b; }
+      template<class R>
+      inline bool operator!=( const Cx<R>& a, const Cx<R>& b ) { return !( a == b ); }
+      template<class R>
+      inline bool operator!=( const Cx<R>& a, const R& b ) { return !( a == b ); }
+      template<class R>
+      inline bool operator!=( const R& a, const Cx<R>& b ) { return !( a == b ); }
 
       template<class R>
       inline R real( const Cx<R>& z ) { return z.re; }
@@ -353,6 +368,8 @@ namespace madmatrix
       {
         const double n = leading( y );
         if( n == std::nearbyint( n ) && std::fabs( n ) < 64 ) return powInteger<R, R>( x, long( n ) );
+        // a power of zero, as Fortran's: exp( y log 0 ) is NaN in double-double
+        if( leading( x ) == 0 ) return n > 0 ? R( 0. ) : R( std::numeric_limits<double>::infinity() );
         return exp( R( y ) * log( x ) );
       }
       template<class R, class Y>
