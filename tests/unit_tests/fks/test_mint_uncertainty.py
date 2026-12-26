@@ -164,23 +164,46 @@ class TestMintUncertainty(unittest.TestCase):
         self.assertEqual(result['RESET'], [0., 0., 0.])
         self.assertEqual(result['RESTART'], [3., 2., 2.])
 
-    def test_mint1_resumes_after_rejected_iterations(self):
-        for mode, rejected in (('reject', (4,)), ('reject_fo', (4,)),
+    def test_large_fluctuations_rejected_only_on_adapting_grids(self):
+        for mode, outliers in (('reject', (4,)), ('reject_fo', (4,)),
                                ('reject_twice', (4, 5)),
                                ('reject_separate', (4, 7))):
             with self.subTest(mode=mode):
                 result = self.run_case(mode)
-                means = [10. * j for j in range(1, 11) if j not in rejected]
-                self.assertEqual(result['INCLUDED'], [len(means)])
                 if mode == 'reject_fo':
+                    means = [10. * j for j in range(1, 11) if j not in outliers]
+                    self.assertEqual(result['INCLUDED'], [len(means)])
                     self.assert_combined(result, means, [1.] * len(means))
                 else:
-                    # MINT step 1 of an MC@NLO run: fixed grids, equal
-                    # numbers of points, so a plain average.
-                    mean, error, _ = combine_points(means, [1.] * len(means),
-                                                    [1.] * len(means))
-                    self.assertAlmostEqual(result['TOTAL'][0], mean, places=12)
-                    self.assertAlmostEqual(result['TOTAL'][1], error, places=12)
+                    # MINT step 1 of an MC@NLO run (fixed grids) keeps every
+                    # iteration: dropping one for its large fluctuation selects
+                    # on the values. Equal numbers of points: a plain average.
+                    means = [1e6 if j in outliers else 10. * j for j in range(1, 11)]
+                    errors = [4e5 if j in outliers else 1. for j in range(1, 11)]
+                    self.assertEqual(result['INCLUDED'], [10.])
+                    mean, error, _ = combine_points(means, errors, [1.] * 10)
+                    self.assertAlmostEqual(result['TOTAL'][0] / mean, 1., places=12)
+                    self.assertAlmostEqual(result['TOTAL'][1] / error, 1., places=12)
+
+    def test_mint1_two_stage(self):
+        # MINT step 1 of an MC@NLO run with a requested accuracy (1%): pilot
+        # iterations (doubling from 80*ndim = 320 points, mean 10, variance
+        # per point s^2) until the pilot's error is <= 2% after at least 3
+        # iterations, then one final iteration (mean 20) whose size is
+        # 1.3 (s/(mean accuracy))^2, at least 31*320 points with the pilot and
+        # at most the points of itmax=12 doubling iterations. Only the final
+        # iteration enters the result.
+        first, pilot = 320, [320 * 2**k for k in range(11)]
+        for mode, s, calls in (
+                ('twostage', 9., pilot[:3] + [round(1.3 * (9. / 0.1)**2)]),
+                ('twostage_floor', 2., pilot[:3] + [31 * first - sum(pilot[:3])]),
+                ('twostage_cap', 1e3, pilot + [first * 4095 - sum(pilot)])):
+            with self.subTest(mode=mode):
+                result = self.run_case(mode)
+                self.assertEqual(result['CALLS'], calls)
+                self.assertEqual(result['INCLUDED'], [1.])
+                self.assertAlmostEqual(result['TOTAL'][0], 20., places=12)
+                self.assertAlmostEqual(result['TOTAL'][1], s / math.sqrt(calls[-1]), places=12)
 
     def test_mint_step1_weights_iterations_by_points(self):
         result = self.run_case('mint1')
@@ -223,8 +246,9 @@ program check_mint_errors
 use mint_module
 implicit none
 character(len=16) :: mode
-integer :: j,count,pattern
+integer :: j,count,pattern,calls(20)
 logical :: done1,done2
+double precision :: spread,value
 double precision :: means(5),errors(5),first_channel(5),e1,e2,total,total_squared,noise
 call get_command_argument(1,mode)
 fixed_order=.true.
@@ -274,6 +298,46 @@ if(index(mode,'reject').eq.1) then
  write(*,*) 'CHECK INCLUDED',nit_included
  write(*,*) 'CHECK TOTAL',ans(2,0),unc(2,0)
  write(*,*) 'CHECK NORM',iteration_weight_unc(2)
+ stop
+endif
+if(index(mode,'twostage').eq.1) then
+ fixed_order=.false.
+ nchans=1
+ imode=1
+ ndim=4
+ n_ord_virt=0
+ ifold=1
+ ncalls0=0
+ itmax=12
+ accuracy=0.01d0
+ iconfigs(1)=1
+ ans=1d0
+ virtual_fraction=1d0
+ nhits=0
+ nhits_in_grids=0
+ regridded=.false.
+ spread=9d0
+ if(mode.eq.'twostage_floor') spread=2d0
+ if(mode.eq.'twostage_cap') spread=1d3
+ call setup_basic_mint
+ call setup_imode_1
+ call setup_common
+ count=0
+ do while(nit.lt.itmax)
+  call start_iteration
+  count=count+1
+  calls(count)=ncalls
+  ntotcalls=ncalls
+  iteration_points=dble(ncalls)
+  value=10d0
+  if(mint1_final) value=20d0
+  vtot(1:2,0:1)=value
+  etot(1:2,0:1)=spread/sqrt(dble(ncalls))
+  call update_accumulated_results
+ enddo
+ write(*,*) 'CHECK CALLS',calls(1:count)
+ write(*,*) 'CHECK TOTAL',ans(2,0),unc(2,0)
+ write(*,*) 'CHECK INCLUDED',nit_included
  stop
 endif
 if(index(mode,'skewed').eq.1) then
