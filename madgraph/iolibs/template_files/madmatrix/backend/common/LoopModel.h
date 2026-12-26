@@ -7,8 +7,10 @@
 // double-double in its rescue (as MadLoop's quadruple-precision rescue computes its MP__
 // couplings from the card's values promoted), with a complex type of R, the UFO functions of
 // the loop models (MadLoop's model_functions.f: cond, condif, recms, reglog, reglogp, reglogm,
-// regsqrt, grreglog, arg) and, for double-double, the elementary functions that its
-// arithmetic lacks (exp, log, sin, cos, atan2), to its precision.
+// regsqrt, grreglog, arg, and condif for Python's conditional expressions) and, for
+// double-double, the elementary functions that its arithmetic lacks (exp, log, sin, cos, tan,
+// their inverses and hyperbolic forms, log10, cbrt), to its precision. A function that the
+// writer finds here is all it accepts (loop_couplings.py, FUNCTIONS): the output refuses others.
 //
 // These run on the host, once per run for the parameters that do not depend on the strong
 // coupling or the renormalisation scale, and once per event for the others.
@@ -39,7 +41,16 @@ namespace madmatrix
       inline double sqrt( const double x ) { return std::sqrt( x ); }
       inline double sin( const double x ) { return std::sin( x ); }
       inline double cos( const double x ) { return std::cos( x ); }
+      inline double tan( const double x ) { return std::tan( x ); }
+      inline double asin( const double x ) { return std::asin( x ); }
+      inline double acos( const double x ) { return std::acos( x ); }
+      inline double atan( const double x ) { return std::atan( x ); }
       inline double atan2( const double y, const double x ) { return std::atan2( y, x ); }
+      inline double sinh( const double x ) { return std::sinh( x ); }
+      inline double cosh( const double x ) { return std::cosh( x ); }
+      inline double tanh( const double x ) { return std::tanh( x ); }
+      inline double log10( const double x ) { return std::log10( x ); }
+      inline double cbrt( const double x ) { return std::cbrt( x ); }
       inline double fabs( const double x ) { return std::fabs( x ); }
       template<class R>
       inline R pi();
@@ -121,6 +132,12 @@ namespace madmatrix
         sincos( x, s, c );
         return c;
       }
+      inline dd tan( const dd& x )
+      {
+        dd s, c;
+        sincos( x, s, c );
+        return s / c;
+      }
       // atan2(y, x): one Newton step from the double angle t, t + (y cos t - x sin t) / (x cos t + y sin t)
       inline dd atan2( const dd& y, const dd& x )
       {
@@ -130,7 +147,61 @@ namespace madmatrix
         sincos( t, s, c );
         return t + ( y * c - x * s ) / ( x * c + y * s );
       }
+      inline dd atan( const dd& x ) { return atan2( x, dd( 1. ) ); }
+      // asin and acos from atan2, with 1 - x^2 = (1 - x)(1 + x) for |x| near 1; NaN beyond 1, as
+      // std::asin and std::acos
+      inline dd asin( const dd& x )
+      {
+        if( std::fabs( x.hi() ) > 1 ) return dd( std::asin( x.hi() ) );
+        return atan2( x, sqrt( ( dd( 1. ) - x ) * ( dd( 1. ) + x ) ) );
+      }
+      inline dd acos( const dd& x )
+      {
+        if( std::fabs( x.hi() ) > 1 ) return dd( std::acos( x.hi() ) );
+        return atan2( sqrt( ( dd( 1. ) - x ) * ( dd( 1. ) + x ) ), x );
+      }
+      // sinh from its Taylor series for |x| < 1/2 (exp(x) - exp(-x) cancels there), else from exp
+      inline dd sinh( const dd& x )
+      {
+        if( std::fabs( x.hi() ) < 0.5 )
+        {
+          const dd x2 = x * x;
+          dd term = x, sum = x;
+          for( int n = 1; n < 20; n++ )
+          {
+            term = term * x2 / dd( double( ( 2 * n ) * ( 2 * n + 1 ) ) );
+            sum = sum + term;
+            if( std::fabs( term.hi() ) < 1e-36 * std::fabs( sum.hi() ) ) break;
+          }
+          return sum;
+        }
+        const dd e = exp( x );
+        return ( e - dd( 1. ) / e ) / dd( 2. );
+      }
+      inline dd cosh( const dd& x )
+      {
+        const dd e = exp( x );
+        return ( e + dd( 1. ) / e ) / dd( 2. );
+      }
+      inline dd tanh( const dd& x )
+      {
+        if( std::fabs( x.hi() ) > 40 ) return dd( x.hi() > 0 ? 1. : -1. );
+        return sinh( x ) / cosh( x );
+      }
+      inline dd log10( const dd& x ) { return log( x ) / log( dd( 10. ) ); }
+      // cbrt(x): one Newton step from the double root y, y + (x - y^3) / (3 y^2)
+      inline dd cbrt( const dd& x )
+      {
+        if( x.hi() == 0 || !std::isfinite( x.hi() ) ) return dd( std::cbrt( x.hi() ) );
+        const dd y( std::cbrt( x.hi() ) );
+        return y + ( x - y * y * y ) / ( dd( 3. ) * y * y );
+      }
 #endif
+      // a cotangent, and Python's cmath.phase of a real number
+      template<class R>
+      inline R cot( const R& x ) { return cos( x ) / sin( x ); }
+      template<class R>
+      inline R phase( const R& x ) { return atan2( R( 0. ), x ); }
 
       // an external parameter's place in the card: its block (lower case) and its one or two codes
       struct CardEntry
@@ -227,6 +298,42 @@ namespace madmatrix
         const R m = exp( z.re );
         return Cx<R>( m * cos( z.im ), m * sin( z.im ) );
       }
+      // the functions of a complex argument, on the branches of Python's cmath
+      template<class R>
+      inline R phase( const Cx<R>& z ) { return arg( z ); }
+      template<class R>
+      inline Cx<R> sin( const Cx<R>& z ) { return Cx<R>( sin( z.re ) * cosh( z.im ), cos( z.re ) * sinh( z.im ) ); }
+      template<class R>
+      inline Cx<R> cos( const Cx<R>& z ) { return Cx<R>( cos( z.re ) * cosh( z.im ), -( sin( z.re ) * sinh( z.im ) ) ); }
+      template<class R>
+      inline Cx<R> tan( const Cx<R>& z ) { return sin( z ) / cos( z ); }
+      template<class R>
+      inline Cx<R> cot( const Cx<R>& z ) { return cos( z ) / sin( z ); }
+      template<class R>
+      inline Cx<R> sinh( const Cx<R>& z ) { return Cx<R>( sinh( z.re ) * cos( z.im ), cosh( z.re ) * sin( z.im ) ); }
+      template<class R>
+      inline Cx<R> cosh( const Cx<R>& z ) { return Cx<R>( cosh( z.re ) * cos( z.im ), sinh( z.re ) * sin( z.im ) ); }
+      template<class R>
+      inline Cx<R> tanh( const Cx<R>& z ) { return sinh( z ) / cosh( z ); }
+      // asin(z) = -i log(i z + sqrt(1 - z^2)), acos(z) = pi/2 - asin(z), atan(z) = i/2 log((i + z) / (i - z))
+      template<class R>
+      inline Cx<R> asin( const Cx<R>& z )
+      {
+        const Cx<R> one( R( 1. ) ), i( R( 0. ), R( 1. ) );
+        const Cx<R> l = log( i * z + sqrt( one - z * z ) );
+        return Cx<R>( l.im, -l.re );
+      }
+      template<class R>
+      inline Cx<R> acos( const Cx<R>& z ) { return Cx<R>( pi<R>() / R( 2. ) ) - asin( z ); }
+      template<class R>
+      inline Cx<R> atan( const Cx<R>& z )
+      {
+        const Cx<R> i( R( 0. ), R( 1. ) );
+        const Cx<R> l = log( ( i + z ) / ( i - z ) );
+        return Cx<R>( -l.im / R( 2. ), l.re / R( 2. ) );
+      }
+      template<class R>
+      inline Cx<R> log10( const Cx<R>& z ) { return log( z ) / log( R( 10. ) ); }
       // x^y as the expressions write it, pow(x, 6.): exact products for an integral y
       template<class T, class R>
       inline T powInteger( T x, long n )
@@ -284,6 +391,11 @@ namespace madmatrix
       }
       template<class R>
       inline Cx<R> condif_c( const bool condition, const Cx<R>& truecase, const Cx<R>& falsecase ) { return condition ? truecase : falsecase; }
+      // the truth of a value in Python's X if value else Y (Fortran's DCMPLX(value).NE.(0D0,0D0))
+      template<class R>
+      inline bool nonzero( const R& x ) { return leading( x ) != 0; }
+      template<class R>
+      inline bool nonzero( const Cx<R>& z ) { return leading( z.re ) != 0 || leading( z.im ) != 0; }
       template<class R>
       inline Cx<R> RECMS_c( const bool condition, const Cx<R>& expr ) { return condition ? expr : Cx<R>( expr.re ); }
       template<class R>

@@ -26,13 +26,37 @@ LITERAL = re.compile(r'(?<![\w.])(\d+\.\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+
 RENAMES = (('std::complex<double>', 'Cx<R>'), ('M_PI', 'pi<R>()'))
 # the scales of an event: the strong coupling (aS from G) and the renormalisation scale
 EVENT_INPUTS = ('aS', 'G', 'MU_R')
+# the functions of LoopModel.h, for R and Cx<R>: an expression that calls another is refused
+FUNCTIONS = frozenset((
+    'R', 'Cx', 'toReal', 'toComplex', 'pow', 'sqrt', 'cbrt', 'exp', 'log', 'log10',
+    'sin', 'cos', 'tan', 'cot', 'asin', 'acos', 'atan', 'sinh', 'cosh', 'tanh',
+    'real', 'imag', 'conj', 'arg', 'phase', 'ABS', 'COND', 'condif', 'nonzero', 'RECMS',
+    'reglog', 'reglogp', 'reglogm', 'regsqrt', 'grreglog'))
+CALL = re.compile(r'(?<![\w.:])([A-Za-z_]\w*)\s*\(')
+
+
+class LoopModelExpressionParser(ufo_expression_parsers.UFOExpressionParserCPP):
+    """The C++ parser, whose conditional expressions LoopModel.h writes as MadLoop's Fortran
+    parser does: condif (CONDIF), complex, rather than C++'s ?:, which a double-double
+    condition cannot take and two branches of different types cannot give"""
+
+    # ply would start from the rule of the lowest line, one of these
+    start = 'statement'
+
+    def p_expression_if(self, p):
+        "expression :   expression IF boolexpression ELSE expression "
+        p[0] = 'condif(%s,%s,%s)' % (p[3], p[1], p[5])
+
+    def p_expression_ifimplicit(self, p):
+        "expression :   expression IF expression ELSE expression "
+        p[0] = 'condif(nonzero(%s),%s,%s)' % (p[3], p[1], p[5])
 
 
 @functools.lru_cache(maxsize=None)
 def _parser():
     """One parser for every expression: building ply's tables costs about 25 ms, as much as
     an output's whole C++ virtual otherwise"""
-    return ufo_expression_parsers.UFOExpressionParserCPP()
+    return LoopModelExpressionParser()
 
 
 @functools.lru_cache(maxsize=None)
@@ -77,6 +101,10 @@ def write_loop_couplings(model, name, coupling_names, parameter_names, zero_widt
         needed.add(var)
         if var in expressions:
             todo += [n for n in IDENTIFIER.findall(expressions[var]) if n in variables]
+            unknown = set(CALL.findall(expressions[var])) - FUNCTIONS - set(variables)
+            if unknown:
+                raise LoopCouplingsError('%s calls %s, which LoopModel.h does not have'
+                                         % (var, ', '.join(sorted(unknown))))
     # the event inputs, whatever the model makes of them: aS from G
     needed.update(n for n in EVENT_INPUTS if n in variables)
     if 'aS' not in variables or 'G' not in variables or 'MU_R' not in variables:
