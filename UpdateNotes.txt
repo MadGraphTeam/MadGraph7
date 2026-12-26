@@ -12,6 +12,21 @@
    OM: an 'add process' refused as a duplicate no longer leaves its first subprocesses in the
        process list (they were written by the next output).
    OM: bug fix for flavor grouping (the default) in both madevent and mg7 outputs: in presence of leptoquarks
+   OM: LO flavour grouping (the default): wrong rates in processes with decays, polarised particles
+       or different beams, in all releases up to 1.0.0 (apply_flavor_grouping False was right):
+       - mg7: identical particles that decay to different members of a group had the symmetry
+         factor of the identical case (p p > z z, z > l+ l- was 25% too low);
+       - two processes that differ by which leg has which quark were taken for the same one
+         (e+ e- > z q q~, z > q q~; q q > z q{L} q{R}; beams with some flavours in common only);
+       - two decays with the same grouped legs but other diagrams were counted twice (MSSM).
+   OM: polarised processes: a process that reuses the diagrams of another one kept its polarisations
+       (e+ e- > w+{0} w-{T}), and which polarised particle has which decay was ignored.
+   OM: output madevent/standalone_fortran of two definitions with the same particles
+       (p p > j j QED=0 @1 plus p p > j j QCD=0 @2): some channels were counted twice, others lost.
+       Two different matrix elements with the same @N and the same particles are now refused.
+   OM: reweighting with flavour grouping: a quark of a decay and one of the production could be
+       exchanged (p p > z j, z > j j), and some valid samples stopped with 'Invalid matrix element'.
+   OM: faster generation with flavour grouping (p p > w+ w+ j j with a CKM matrix: 8 min -> 73 s).
    VD: density mode of the reweighting:it was helding the complex conjugate of the density matrix 
        
 - 1.0.0 (16/12/26)

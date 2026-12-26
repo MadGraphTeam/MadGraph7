@@ -14776,9 +14776,6 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         else:
             collect_mirror = self.options['group_subprocesses']
 
-        def _fastproc(amp):
-            return tuple(l.get('id') for l in amp.get('process').get('legs'))
-
         folds = self._output_folds_crossings()
         originals = []
         for amp in amps:
@@ -14807,7 +14804,14 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                        sorted(zip(ranks, range(len(entries)), entries))]
 
         expanded = diagram_generation.AmplitudeList()
-        seen = {}   # fast_proc -> amplitude, for mirror fold
+
+        def beam_key(proc, mirror=False):
+            """For the mirror fold, between the processes of one definition:
+            u u > u u of another one is not the mirror of this one"""
+            definition = proc.generation_rank[0] if None not in ranks else None
+            return (definition, proc.get('id'), proc.get_beam_key(mirror))
+
+        seen = {}   # beam_key -> amplitude
         for proc, amp, record, kept in entries:
             if record is None:
                 # a base, with the crossings it still folds
@@ -14815,21 +14819,19 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                 if 'crossed_processes' in amp:
                     amp.set('crossed_processes', kept)
                 expanded.append(amp)
-                seen[_fastproc(amp)] = amp
+                seen[beam_key(proc)] = amp
                 continue
             _proc, base_perm, cross_perm = record
             xamp = diagram_generation.MultiProcess.\
                 cross_amplitude(amp, proc, base_perm, cross_perm)
             xamp.set('crossed_processes', [])
-            fp = _fastproc(xamp)
-            mirror = (fp[1], fp[0]) + fp[2:]
-            if collect_mirror and mirror in seen and \
-                    proc.get_ninitial() == 2:
-                seen[mirror].set('has_mirror_process', True)
+            mirror = seen.get(beam_key(proc, mirror=True))
+            if collect_mirror and mirror is not None:
+                mirror.set('has_mirror_process', True)
                 continue
             xamp.set('has_mirror_process', False)
             expanded.append(xamp)
-            seen[fp] = xamp
+            seen[beam_key(proc)] = xamp
         return expanded
 
     @staticmethod
@@ -14851,12 +14853,9 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                 seen = set()
                 for record in a.get('crossed_processes'):
                     xproc = record[0]
-                    initial = xproc.get_initial_ids()
-                    if len(initial) == 2:
-                        key = (tuple(sorted(initial)), tuple(xproc.get_final_ids()))
-                        if key in seen:
-                            continue
-                        seen.add(key)
+                    if xproc.get_beam_key(mirror=True) in seen:
+                        continue
+                    seen.add(xproc.get_beam_key())
                     pairs.append((a, xproc))
         return pairs
 
@@ -15255,6 +15254,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                         subproc_groups.extend(dc_subproc_group.\
                                     generate_helas_decay_chain_subproc_groups())
 
+                    subproc_groups.remove_groups_without_flavor()
                     ndiags = sum([len(m.get('diagrams')) for m in \
                               subproc_groups.get_matrix_elements()])
                     
@@ -15262,20 +15262,11 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                         subproc_groups = subproc_groups.split_nonidentical_grouping()
 
                     self._curr_matrix_elements = subproc_groups
-                    # assign a unique id number to all groups
-                    uid = 0
-                    last_error = None
-                    for group in subproc_groups:
-                        try:
-                            groupme = group.get('matrix_elements')
-                        except  helas_objects.HelasMatrixElement.NoFlavorError as error:
-                            last_error = error
-                            continue
-                        uid += 1 # update the identification number
-                        for me in groupme:
-                            me.get('processes')[0].set('uid', uid)
-                    if uid == 0 and last_error:
-                        raise last_error
+                    # assign a unique id number to all matrix elements: it is
+                    # part of the names that are too long (shell_string)
+                    for uid, me in enumerate(
+                                      subproc_groups.get_matrix_elements()):
+                        me.get('processes')[0].set('uid', uid + 1)
                 else: # Not grouped subprocesses
                     # Same automatic expansion as the grouped path above: an
                     # ungrouped output (e.g. the ungrouped madevent) cannot read

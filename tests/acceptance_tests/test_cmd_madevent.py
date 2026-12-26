@@ -1430,8 +1430,9 @@ class TestMECmdShell(unittest.TestCase):
         self.assertEqual(0, single_qcd_order(
             ['generate e+ e- > mu+ mu-'], pjoin(self.path, 'MG7_nqcd_ee')))
         # mixed QCD/QED orders (QCD=2 and QED=2 contributions) -> not uniform
+        # (@2: with the same number the output is refused)
         self.assertEqual(-1, single_qcd_order(
-            ['generate u u~ > d d~', 'add process u u~ > d d~ QED=2'],
+            ['generate u u~ > d d~', 'add process u u~ > d d~ QED=2 @2'],
             pjoin(self.path, 'MG7_nqcd_mixed')))
 
     def _check_systematics_weights(self, lhe_path, expected_ids=None):
@@ -1549,7 +1550,7 @@ class TestMECmdShell(unittest.TestCase):
             ['set automatic_html_opening False --no_save',
              'import model sm',
              'generate u u~ > d d~',
-             'add process u u~ > d d~ QED=2'],
+             'add process u u~ > d d~ QED=2 @2'],
             pjoin(self.path, 'MG7_syst_mixed'), datadir,
             switch_lines=None,
             toml_edits=[(r'\npdf = \[[^\]]*\]', '\npdf = ["central"]')],
