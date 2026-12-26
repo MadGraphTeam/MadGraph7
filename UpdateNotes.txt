@@ -25,6 +25,12 @@ ANNOUNCEMENT:
        of 6.81% of the beams radiate at FCC-ee 240 GeV). It now has its own double-precision
        generator, seeded per job from the run seed. The element is written with 15
        significant digits by madevent, mg7 and MadSpin (was 7 for madevent, 8 for the others).
+   RW: EW Sudakov corrections in aMC@NLO outputs with --ewsudakov: at fixed order the
+       parameter renormalization was missing in v0.4.0, v0.9.9 and v1.0.0, since its
+       derivatives reused the amplitudes saved by the Born. e+ e- > t t~ [QCD] at 3 TeV
+       gave 0.01100(4) pb instead of 0.00966(4) pb. The generation of events did not
+       finish, since all helicities of the Born were taken to vanish. The reweighting with
+       Sudakov corrections (change include_sudakov True) was not affected.
    OM: NLO reweighting: the FKS soft counterterms are rescaled with the ratio of their
        eikonal sums of colour-linked Borns, sum_l E_l B_l, computed from the colour-linked
        Borns of the new hypothesis (MadGraph7 paper, sect. 7.1), instead of the real emission
