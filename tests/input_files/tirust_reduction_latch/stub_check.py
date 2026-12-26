@@ -71,6 +71,14 @@ def fragments(source):
 # comments, which FortranWriter writes as "C     ...". Not c$/cf2py directives,
 # nor "!C$", "!c$omp" or "!F2PY", which it turns into directives.
 DENSITY_ONLY = re.compile(r"(?i)\s*PS_ROTATED=\.(TRUE|FALSE)\.\s*|\s*|c\s*|c\s+[^=\s].*|\s*!(\s.*)?")
+# What a COLLIER branch may hold besides those: switching its global cache off.
+COLLIER_ONLY = re.compile(r"(?i)\s*CALL %\(proc_prefix\)sSET_COLLIER_GLOBAL_CACHE\(\.FALSE\.\)\s*"
+                          r"|\s*|c\s*|c\s+[^=\s].*|\s*!(\s.*)?")
+# The conditionals that are false in the stub: what their branch may hold.
+FALSE_BRANCHES = {
+    "## if(UseDensity) {": (DENSITY_ONLY, "Density branch does more than set PS_ROTATED: "),
+    "## if(collier_available){": (COLLIER_ONLY, "COLLIER branch does more than switch its global cache off: "),
+}
 # The template preprocessor's (FileWriter.preprocess_template) if/else/end lines.
 TEMPLATE_IF = re.compile(r"##\s*if\s*\(\s*(?P<body>.*?)\s*\)\s*{\s*")
 TEMPLATE_END = re.compile(r"##\s*}\s*(?P<endif>else)?\s*(?P<new_block>{)?\s*")
@@ -100,35 +108,39 @@ def density_declared_only_in_density_mode(source):
 
 
 def conditional(source, available):
-    """Render only the actual NinjaRS availability and density conditionals, fail closed.
+    """Render only the actual NinjaRS availability, density and COLLIER conditionals, fail closed.
 
-    The stub is a default output: UseDensity is false (no `output ... density`)
-    and the stub declares no PS_ROTATED. A density branch may only set
-    PS_ROTATED, which the template declares only in density mode, besides
-    blank and comment lines."""
+    The stub is a default output without COLLIER: UseDensity is false (no
+    `output ... density`) and the stub declares no PS_ROTATED;
+    collier_available is false and the stub has no COLLIER cache. Such a
+    branch may only hold what FALSE_BRANCHES allows: it sets PS_ROTATED, which
+    the template declares only in density mode, or switches COLLIER's global
+    cache off, besides blank and comment lines."""
     result, stack, active = [], [], True
     for line in source.splitlines():
         if line.startswith("## if(ninjars_available)"):
-            stack.append((active, available, False))
+            stack.append((active, available, None))
             active = active and available
-        elif line == "## if(UseDensity) {":
-            stack.append((active, False, True))
+        elif line in FALSE_BRANCHES:
+            stack.append((active, False, FALSE_BRANCHES[line]))
             active = False
         elif line == "## } else {":
             require(bool(stack), "Unmatched template else")
             parent, selected, _ = stack[-1]
-            stack[-1] = (parent, selected, False)
+            stack[-1] = (parent, selected, None)
             active = parent and not selected
         elif line == "## }":
             require(bool(stack), "Unmatched template end")
             active = stack.pop()[0]
         elif line.startswith("##"):
             raise ValueError("Unexpected conditional in extracted source: " + line)
-        elif any(density for _, _, density in stack):
-            require(DENSITY_ONLY.fullmatch(line) is not None,
-                    "Density branch does more than set PS_ROTATED: " + line)
-        elif active:
-            result.append(line)
+        else:
+            for _, _, allowed in stack:
+                if allowed:
+                    pattern, message = allowed
+                    require(pattern.fullmatch(line) is not None, message + line)
+            if active:
+                result.append(line)
     require(not stack, "Unclosed template conditional")
     return "\n".join(result) + "\n"
 

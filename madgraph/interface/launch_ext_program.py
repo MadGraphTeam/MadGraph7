@@ -48,6 +48,8 @@ class ExtLauncher(object):
     executable = ''  # path from program_dir
     
     force = False
+    # extra options of the card question (common_run_interface.AskforEditCard)
+    card_question_options = {}
     
     def __init__(self, cmd, running_dir, card_dir='', **options):
         """ initialize an object """
@@ -75,7 +77,8 @@ class ExtLauncher(object):
         if self.cards:
             common_run_interface.CommonRunCmd.ask_edit_card_static(self.cards,
                              mode='fixed',
-                             timeout=0, ask=self.cmd_int.ask, force=self.force)
+                             timeout=0, ask=self.cmd_int.ask, force=self.force,
+                             **self.card_question_options)
              
         #for card in self.cards:
         #    self.treat_input_file(card, default = 'n')
@@ -611,6 +614,12 @@ class FKSSALauncher(ExtLauncher):
     # (not MC) counterterms, random energy/angle, 100 soft and 100 collinear
     # points, all FKS configurations, first diagram
     limits_input = "2\n-2 -2\n100 100\n0\n" + "-1\n" * 50
+
+    # Closing the card question must leave the cards as 'launch -f' does,
+    # so that both give the same check: in particular, keep the alpha_s of
+    # the param_card (check_fks uses it) instead of the one of the run_card's
+    # PDF, which 'update dependent' would otherwise set.
+    card_question_options = {'alphas_from_pdf': False}
 
     def __init__(self, cmd_int, running_dir, **options):
         """initialize the FKS standalone version"""

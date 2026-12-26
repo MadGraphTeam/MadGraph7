@@ -805,7 +805,8 @@ class OneProcessExporterMG7(export_cpp.OneProcessExporterCPP):
 
         inputs = ProcessExporterFortran.crossing_table_inputs(self, me)
         table_records = []
-        for r, (proc, dep, seed) in enumerate(inputs['records']):
+        for r, record in enumerate(inputs['records']):
+            proc, dep, seed = record[:3]
             targets = [] if r in skipped else \
                 [tuple(option) for flavor in crossed[r]['xinfo']['flavors']
                  for option in flavor['options']]
