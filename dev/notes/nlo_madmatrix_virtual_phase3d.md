@@ -2928,6 +2928,109 @@ The md5 is that of the event file without its header. Three runs per output:
 - **`vector_size` 1**: the events are byte-identical to those of the G7 output (`de87356eb8`),
   622.2 ± 2.9 pb, with the same helicity filters (`210f388641ef`).
 
+### Step 7: rates and timing on manneback (2026-12-26)
+
+Jobs 12476009 (cells: P3 t t̄, P2 e⁺e⁻ j, P5 W⁺ j with CKM; seeds 42-44), 12476010 (t t̄ j, seeds
+42 43, and MC@NLO) and 12476011 (e⁺e⁻ j j, seeds 42 43). Each job had one exclusive CascadeLake node
+(Xeon Silver 4214, 24 cores) and ran `tree6` = `be9053c537` (steps 5 and 6). There is one grouped
+mg7 output per process, compiled for AVX2 (`simd_256`) and AVX-512 (`simd_512`), and one
+`--me_exporter=fortran` output (MadLoop, F). Per seed, in an order rotated by seed:
+
+- v16 on: `vector_size` 16, virtuals batched;
+- v16 voff: `vector_size` 16, virtuals one by one;
+- v1: `vector_size` 1;
+- F: in the AVX2 block only.
+
+Wall times are of `launch NLO -x` on 24 cores and compare only within a job. "Virtual" is the
+library's CPU share of the jobs' CPU, from the prefetch lines; F has no such line. Kit:
+`p3d/bridge7/kit` on manneback; logs in `bridge7/run_<id>/res`.
+
+#### Rates
+
+Every compile passed its pole checks: P3 60/60, P2, P5 120/120, t t̄ j 140/140, e⁺e⁻ j j 220/220.
+
+| process | phase 4a | v16 on (seeds 42, 43, 44) | v1 | F |
+|---|---|---|---|---|
+| t t̄ | 658.9(7) | 659.8(8), 660.0(9), 660.0(8) | 660.1, 659.5, 660.0 (8) | 660.4, 659.5, 660.0 (8) |
+| e⁺e⁻ j | 161.5(3) | 161.7(6), 161.6(5), 162.0(5) | 160.8(5), 160.9(7), 161.2(6) | 160.6(6), 161.1(6), 161.4(6) |
+| W⁺ j | 16104(31) | 15940(55), 15960(57), 16110(50) | 16140, 16100, 15990 (55) | 16150(60), 16050(53), 16120(50) |
+| t t̄ j | | 392.3(3.7), 394.7(3.0) | 394.0(2.5), 395.9(2.4) | 394.9(2.4), 396.1(2.3) |
+
+In pb, AVX2. AVX-512 gives the same rates to all printed digits at the same seed and mode.
+v16 voff gives the same rates as v16 on (within 0.5 pb for e⁺e⁻ j), so batching the virtual
+changes no rate. The v16 W⁺ j rates of seeds 42 and 43 sit 2.2 to 2.6 σ below phase 4a, and their
+mean 16003(31) sits 2.3 σ below. The v1 and F runs agree with phase 4a. Since on and voff are
+identical, the virtual is not the cause: it is `vector_size` 16 in the Born and the reals, or a
+fluctuation. This is left for phase 4b. The v16 t t̄ j errors (3.0-3.7 pb) are larger than v1's
+(2.4) at a similar number of points.
+
+#### Time per run and the virtual's share (AVX2)
+
+| process | v16 on | v16 voff | v1 | F | virtual, on / voff / v1 |
+|---|---|---|---|---|---|
+| t t̄ (s) | 9.7, 9.0, 8.3 | 12.7, 10.1, 8.7 | 12.1, 11.3, 11.3 | 13.0, 14.8, 11.3 | 9.0-9.9 / 9.5-10.4 / 9.3-10.2 % |
+| e⁺e⁻ j (s) | 77.6, 70.3, 98.6 | 76.5, 76.3, 95.1 | 95.7, 67.7, 71.8 | 79.4, 72.6, 85.4 | 5.8-6.0 / 7.2-7.5 / 6.4-7.3 % |
+| W⁺ j (s) | 73.8, 55.9, 59.6 | 80.8, 64.2, 60.6 | 67.8, 76.6, 84.9 | 62.5, 60.1, 69.1 | 3.8-4.3 / 4.7-5.5 / 5.7-6.2 % |
+| t t̄ j (s) | 301, 267 | 313, 282 | 366, 361 | 429, 431 | 49.2-50.8 / 50.2-52.3 / 33.6-37.3 % |
+| e⁺e⁻ j j (s) | 1853 | 2219 | 2625 | running | 60.7 / 70.0 / 58.8 % |
+
+- **t t̄ j.** mg7 v16 on takes 284 s against 430 s for F, 1.51 times faster.
+  - Batching the virtual gains 4.5 % of the wall time (297.5 s voff): it saves 4-6.5 % of the
+    library's CPU (1423 against 1483 s, 912 against 976 s).
+  - The virtual is half the CPU. Even a free virtual would make the whole run at most 2 times
+    faster.
+- **e⁺e⁻ j j** (seed 42, the job is still running).
+  - Batched: 1853 s against 2219 s one by one, 16.5 % less wall time.
+  - The library's CPU drops by 34 % (12963 against 19736 s).
+  - The virtual is 61 % of the CPU, so the bound on a whole run is 2.5 times.
+- **The 2 → 2 and 2 → 2+1 cells.** The virtual is 4-10 % of the CPU, so its batching cannot
+  gain more than that. The wall times (10-100 s on 24 cores) differ between seeds by more than
+  between modes. The run-level differences there (F against mg7 in e⁺e⁻ j and W⁺ j) are noise
+  and overhead, not the virtual.
+- **AVX-512 is slower** for every whole run on these Silver 4214 nodes:
+  - t t̄ j v16 on: 347 and 323 s against 301 and 267 s for AVX2;
+  - v1: 597 and 623 s;
+  - e⁺e⁻ j v16 on: 93.5 against 77.6 s.
+
+  The virtual's share rises with AVX-512 (t t̄ 10.4-11.5 %, e⁺e⁻ j 9.2-9.6 %), so the vector
+  units run slower there (frequency) rather than the rest of the code.
+
+#### MC@NLO
+
+The MC@NLO runs of job 12476010 stopped at once with rc 0 and no rate. The kit's `run7.sh` passed
+the mode (`launch aMC@NLO -x`), so no switch question came. Its answers (`fixed_order=OFF`,
+`shower=OFF`, ...) went to the card question, and the run took the default shower, Pythia8,
+which is not installed there. Now the kit launches `launch -p -f -x` (MC@NLO events, no shower)
+and reports "NO RATE" when the log has no rate. The rerun on the same cells is job 12478009. On
+the laptop, MC@NLO u u~ > e+ e- [QCD] in the running toy model gives 500.4 ± 1.8 pb (10000
+events), with the prefetch in both passes.
+
+#### Batched against single calls of the library (tim, 128 RAMBO points)
+
+Each figure is ms per event one by one, then in one call, then their ratio.
+
+| P dir, backend | one helicity | mixed | sorted | summed |
+|---|---|---|---|---|
+| g g → t t̄, AVX2 | 0.50 / 0.41, 1.21 | 1.21 | 1.21 | 0.90 / 0.51, 1.76 |
+| g g → t t̄, AVX-512 | 0.85 / 0.45, 1.90 | 1.90 | 1.89 | 1.80 / 0.57, 3.17 |
+| g q → q e⁺e⁻, AVX2 | 0.20 / 0.14, 1.44 | 1.43 | 1.44 | 0.78 / 0.29, 2.75 |
+| g q → q e⁺e⁻, AVX-512 | 0.37 / 0.18, 2.10 | 2.11 | 2.10 | 1.71 / 0.35, 4.96 |
+| g q → W⁺ q, AVX2 | 0.12 / 0.10, 1.28 | 1.28 | 1.29 | 0.25 / 0.13, 1.94 |
+| g q → W⁺ q, AVX-512 | 0.22 / 0.13, 1.67 | 1.66 | 1.67 | 0.50 / 0.17, 3.01 |
+| g g → t t̄ g, AVX2 | 10.0 / 8.9, 1.13 | 1.13 | 1.13 | 49.5 / 18.4, 2.69 |
+| g g → t t̄ g, AVX-512 | 11.7 / 8.6, 1.36 | 1.36 | 1.36 | 101.8 / 19.8, 5.13 |
+
+- **The per-lane kernel (step 5)** makes mixed pages as fast as pages of one helicity.
+  - On the step-4 code (union of helicities, job 12475416's cells), mixed pages gave 1.03 (t t̄,
+    AVX2), 1.03 (e⁺e⁻ j, AVX2), 1.52 and 1.14 (AVX-512).
+  - Now they give 1.21, 1.43, 1.90 and 2.11, the same as one helicity.
+  - Batched and single agree to 1e-15 or better.
+- **AVX-512 against AVX2 on these nodes.**
+  - Its gain from batching is larger: an event alone fills one lane of eight.
+  - Its batched time per event is no better than AVX2's: 0.45 against 0.41 ms for t t̄, 8.6
+    against 8.9 ms for t t̄ g.
+  - So AVX2 stays the better choice here.
+
 ### Step 8: G7, no MadLoop in the mg7 output (2026-12-26)
 
 An `--me_exporter=mg7` output now has no MadLoop file. Gone are:
