@@ -17,10 +17,12 @@ from __future__ import absolute_import
 
 import copy
 import itertools
+import logging
 import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 import madgraph.interface.reweight_interface as rwgt_interface
 import madgraph.various.banner as banner
@@ -121,11 +123,20 @@ class TestPdgForMeCall(unittest.TestCase):
 class FakeMG5Cmd(object):
     """Records the commands the reweight hands to its MG5 interface."""
 
+    _curr_amps = []
+    _export_format = None
+
     def __init__(self):
         self.commands = []
 
+    def single_gauge_for_output(self, args):
+        pass
+
     def exec_cmd(self, line, *args, **opts):
         self.commands.append(line)
+        if line.startswith('output'):
+            os.makedirs(os.path.join(line.split()[2], 'SubProcesses'),
+                        exist_ok=True)
 
 
 class TestReweightGenerationFoldsCrossings(unittest.TestCase):
@@ -267,7 +278,6 @@ class FakeOutputMG5Cmd(FakeMG5Cmd):
             return
         generate = [c for c in self.commands if c.startswith('generate')][-1]
         sub = os.path.join(line.split()[2], 'SubProcesses')
-        os.makedirs(sub)
         with open(os.path.join(sub, 'crossed_flavors.dat'), 'w') as f:
             f.write('# <proc_prefix> <complete> <crossing row K> ...\n')
             f.write('M0_ 1\n' if '--use_crossing=False' in generate
@@ -354,6 +364,8 @@ class TestFindMatrixElement(unittest.TestCase):
         # __del__ calls do_quit; keep it a no-op on this bare instance
         self.obj.exitted = True
         self.obj.is_decay = False
+        self.obj.keep_ordering = self.obj.use_eventid = False
+        self.obj.helicity_reweighting = False
         self.obj.revert_merged = dict((q, 81) for q in (1, 2, 3, 4))
         self.obj.id_to_path = {self.base_tag: self.base}
         self.obj.cross_resolve = {
@@ -365,10 +377,48 @@ class TestFindMatrixElement(unittest.TestCase):
 
     def test_folded_crossing_comes_first(self):
         self.assertEqual(
-            self.obj.find_matrix_element(self.tag, self.phys,
-                                         self.obj.id_to_path,
-                                         self.obj.cross_resolve),
-            self.folded)
+            self.obj.find_matrix_elements(self.tag, self.phys,
+                                          self.obj.id_to_path,
+                                          self.obj.cross_resolve),
+            [self.folded])
+
+    def test_folded_crossing_with_decay(self):
+        """z > c c~ with d d~ and z > d d~ with c c~ are two flavors of one
+        matrix element, with the same physical PDGs"""
+        order = lhe_parser.LegOrder([[-81, 81], [81, -81, 81, -81]],
+                                    {'m0_': [(23, (2, 3))]})
+        candidates = [(order, 'rw_me/SubProcesses', {}, 1, index,
+                       [-2, 2, z, -z, q, -q])
+                      for index, (z, q) in enumerate(((1, 4), (4, 1)))]
+        tag = ((-81, 81), (-81, -81, 81, 81))
+        for z, q in ((1, 4), (4, 1)):
+            event = lhe_parser.Event('\n'.join(
+                ['<event>', ' 7 1 1. 100. 7.5e-3 0.12'] +
+                [' %d %d %d %d 0 0 0. 0. 0. 1. 0. 0. 1' % line for line in
+                 ((-2, -1, 0, 0), (2, -1, 0, 0), (q, 1, 1, 2), (-q, 1, 1, 2),
+                  (23, 2, 1, 2), (z, 1, 5, 5), (-z, 1, 5, 5))] + ['</event>']))
+            [found] = self.obj.find_matrix_elements(
+                tag, event.get_tag_and_order(None)[0], {}, {tag: candidates},
+                event=event)
+            self.assertEqual(found[0], ([-2, 2], [z, -z, q, -q]))
+            self.assertEqual(found[4], 0 if z == 1 else 1)
+
+            # without the z it can be the one or the other: both are left
+            # (refused if they differ, see get_common_value), but for events
+            # in the order of the matrix element
+            event = lhe_parser.Event('\n'.join(
+                ['<event>', ' 6 1 1. 100. 7.5e-3 0.12'] +
+                [' %d %d %d %d 0 0 0. 0. 0. 1. 0. 0. 1' % line for line in
+                 ((-2, -1, 0, 0), (2, -1, 0, 0), (z, 1, 1, 2), (-z, 1, 1, 2),
+                  (q, 1, 1, 2), (-q, 1, 1, 2))] + ['</event>']))
+            args = (tag, event.get_tag_and_order(None)[0], {},
+                    {tag: candidates}, None, event)
+            self.obj.keep_ordering = False
+            self.assertEqual([one[4] for one in
+                              self.obj.find_matrix_elements(*args)], [0, 1])
+            self.obj.keep_ordering = True
+            self.assertEqual(self.obj.find_matrix_elements(*args), [found])
+            self.obj.keep_ordering = False
 
     def test_folded_crossing_order(self):
         """the flavor index of c~ s~ > z s~ c~ fixes the flavor of each leg,
@@ -400,8 +450,8 @@ class TestFindMatrixElement(unittest.TestCase):
                     event.append(part)
                 tag, _ = event.get_tag_and_order(self.obj.revert_merged)
                 phys, _ = event.get_tag_and_order(None)
-                order = self.obj.find_matrix_element(
-                    tag, phys, {}, self.obj.cross_resolve)[0]
+                order = self.obj.find_matrix_elements(
+                    tag, phys, {}, self.obj.cross_resolve)[0][0]
                 wanted = [(-1, -4), (-1, -3), (1, 23), (1, -3), (1, -4)]
                 merged_map = self.obj.get_merged_map(order)
                 all_p = event.get_all_momenta(order, merged_map=merged_map,
@@ -439,20 +489,383 @@ class TestFindMatrixElement(unittest.TestCase):
 
     def test_direct_entry_and_legacy_fallback(self):
         self.assertEqual(
-            self.obj.find_matrix_element(self.base_tag, ((21, 21), (-2, 1, 24)),
-                                         self.obj.id_to_path,
-                                         self.obj.cross_resolve),
-            self.base + (None, None))
+            self.obj.find_matrix_elements(self.base_tag,
+                                          ((21, 21), (-2, 1, 24)),
+                                          self.obj.id_to_path,
+                                          self.obj.cross_resolve),
+            [self.base + (None, None)])
         # nothing folded for it: the legacy lookup still answers
         self.assertEqual(
-            self.obj.find_matrix_element(self.tag, self.phys,
-                                         self.obj.id_to_path, {}),
-            self.base + (None, None))
+            self.obj.find_matrix_elements(self.tag, self.phys,
+                                          self.obj.id_to_path, {}),
+            [self.base + (None, None)])
 
     def test_second_hypothesis_does_not_use_the_original(self):
         """the legacy lookup searches the matrix elements it was given only"""
-        self.assertIsNone(
-            self.obj.find_matrix_element(self.tag, self.phys, {}, {}))
+        self.assertEqual(
+            self.obj.find_matrix_elements(self.tag, self.phys, {}, {}), [])
+
+
+class SeveralSlotsCase(unittest.TestCase):
+    """A f2py library where several entries of get_pdg_order have the same
+    initial/final state (the same key of id_to_path). smatrixhel answers as the
+    one of a reweighting: the first matrix element with these codes, and with
+    the process number when it is asked for one; its value is its slot.
+    others: {slot: flavors} of a second matrix element with the codes and the
+    number of this slot, which get_prefix does not give."""
+
+    # [(process number, pdg codes, flavors, decays of decay_legs.dat)]
+    slots = []
+    merged = {}
+
+    library = """
+import math
+slots = %r
+values = %r
+others = %r
+def get_pdg_order():
+    return [codes for _, codes, _, _ in slots], [pid for pid, _, _, _ in slots]
+def get_prefix():
+    return [b'M%%d_' %% i for i in range(len(slots))]
+def smatrixhel(pdgs, procid, p, alphas, scale2, nhel):
+    called.append((list(pdgs), procid, [x[0] for x in zip(*p)], nhel))
+    for i, (pid, codes, flavors, _) in enumerate(slots):
+        if procid in (-1, 0, pid) and list(pdgs) in \\
+                             (flavors or [codes]) + others.get(i + 1, []):
+            return values[i]
+    return math.nan
+called = []
+class Config(object): pass
+for _i, (_, _codes, _flavors, _) in list(enumerate(slots)) + [
+        (_n + 10, (0, slots[_n - 1][1], _f, 0)) for _n, _f in others.items()]:
+    _config = Config()
+    setattr(_config, 'm%%d_nhel' %% _i, [[1, -1]] * len(_codes))
+    globals()['m%%d_process_nhel' %% _i] = _config
+    globals()['m%%d_get_nhel_entry' %% _i] = lambda: None
+    globals()['py_m%%d_get_flavor_layout' %% _i] = \\
+        lambda f=_flavors or [_codes]: (len(f), len(f[0]), 1)
+    globals()['py_m%%d_get_pdg_for_flavor' %% _i] = \\
+        lambda flavor, f=_flavors or [_codes]: f[flavor - 1]
+"""
+
+    def load(self, slots, merged=None, values=None, others=None, numbers=None,
+             **opts):
+        """numbers: {process number of the library: the one of the events}"""
+        self.path = tempfile.mkdtemp(prefix='rwgt_slots')
+        self.addCleanup(shutil.rmtree, self.path)
+        subproc = os.path.join(self.path, 'rw_me', 'SubProcesses')
+        os.makedirs(subproc)
+        decays = ['%d M%d_ %s\n' % (i + 1, i, ' '.join(map(str, decay)))
+                  for i, slot in enumerate(slots) for decay in slot[3]]
+        others = others or {}
+        prefixes = ['%d M%d_%s\n' % (i + 1, i, ' M%d_' % (i + 11)
+                                     if i + 1 in others else '')
+                    for i in range(len(slots))]
+        library = self.library % (slots, values or
+                                  [i + 1. for i in range(len(slots))], others)
+        if numbers:
+            rwgt_interface.ReweightInterface.write_process_numbers(subproc,
+                                                                   numbers)
+        for name, text in (('all_matrix2py.py', library),
+                           ('all_matrix3py.py', library),
+                           ('slot_prefixes.dat', ''.join(prefixes)),
+                           ('decay_legs.dat', ''.join(decays))):
+            with open(os.path.join(subproc, name), 'w') as fsock:
+                fsock.write(text)
+        self.obj = obj = rwgt_interface.ReweightInterface.__new__(
+            rwgt_interface.ReweightInterface)
+        # __del__ calls do_quit; keep it a no-op on this bare instance
+        obj.exitted = True
+        model = FakeModel(merged or {})
+        for name, value in dict(
+                is_decay=False, keep_ordering=False, inc_sudakov=False,
+                second_model=None, second_process=None, dedicated_path=None,
+                model=model, original_model=model, merged_particles=None,
+                rwgt_dir=self.path, nb_library=1, path2prefix={}, f2pylib={},
+                f2py_suffix={}, served_flavors={}, scale2_is_rooted=(),
+                has_nlo=False, helicity_reweighting=False, use_eventid=False,
+                options={'identical_particle_in_prod_and_decay': 'average',
+                         'allow_missing_finalstate': False},
+                set_event_beampol=lambda *args, **opts: None,
+                method_boost_event=lambda event, all_p, *args: all_p).items():
+            setattr(obj, name, value)
+        for name, value in opts.items():
+            setattr(obj, name, value)
+        obj.load_module()
+        self.addCleanup(logging.disable, logging.root.manager.disable)
+        logging.disable(logging.CRITICAL)
+
+    @staticmethod
+    def event(initial, *finals, **opts):
+        """finals: [pdg, products] for a resonance and pdg for a stable
+        particle, written in this order. The energy of a particle is its
+        position among the external ones, from 1."""
+        lines = [' %d -1 0 0 0 0 0. 0. 0. %d. 0. 0. 1' % (pdg, i + 1)
+                 for i, pdg in enumerate(initial)]
+        count = [len(initial)]
+
+        def write(particles, mothers):
+            for particle in particles:
+                pdg, products = particle if isinstance(particle, list) else \
+                                                              (particle, None)
+                if products is None:
+                    count[0] += 1
+                lines.append(' %d %d %d %d 0 0 0. 0. 0. %d. 0. 0. 1' % (
+                    (pdg, 1 if products is None else 2) + mothers +
+                    (count[0] if products is None else 500,)))
+                if products is not None:
+                    write(products, (len(lines), len(lines)))
+
+        write(finals, (1, 2))
+        return lhe_parser.Event('<event>\n %d %d 1. 100. 7.5e-3 0.12\n%s\n'
+                                '</event>' % (len(lines), opts.get('pid', 1),
+                                              '\n'.join(lines)))
+
+    def calculate(self, event):
+        with mock.patch('madgraph.interface.reweight_interface.lhe_parser.'
+                        'project_massless_partons', lambda p, *a, **o: p):
+            return self.obj.calculate_matrix_element(event, 0)
+
+    @property
+    def called(self):
+        """The arguments of the last call"""
+        return self.obj.f2pylib['rw_me', 2].called[-1]
+
+
+class TestSameCodes(SeveralSlotsCase):
+    """e+ e- > z z and e+ e- > z h, all decaying to ta+ ta-: the z h events
+    had the matrix element of z z, without a message."""
+
+    codes = [-11, 11, -15, 15, -15, 15]
+    zz = (1, codes, [], [(23, 3, 4), (23, 5, 6)])
+    zh = (2, codes, [], [(23, 3, 4), (25, 5, 6)])
+    beams = (-11, 11)
+    tau = [-15, 15]
+
+    def test_the_resonances_tell(self):
+        for slots, zz, zh in (([self.zz, self.zh], 1, 2),
+                              ([(1,) + self.zh[1:], (2,) + self.zz[1:]],
+                               2, 1)):
+            self.load(slots)
+            for first in (23, 25):
+                self.assertEqual(self.calculate(self.event(
+                    self.beams, [first, self.tau], [23, self.tau])),
+                    zz if first == 23 else zh)
+            # the h of this one is on legs 5 and 6
+            self.calculate(self.event(self.beams, [25, self.tau],
+                                      [23, self.tau]))
+            self.assertEqual(self.called[2], [1, 2, 5, 6, 3, 4])
+
+    def test_without_the_resonances(self):
+        """refused if the matrix elements differ"""
+        event = self.event(self.beams, *(2 * self.tau))
+        self.load([self.zz, self.zh])
+        self.assertRaises(rwgt_interface.AmbiguousMatrixElements,
+                          self.calculate, event)
+        # only a part of them
+        self.assertRaises(rwgt_interface.AmbiguousMatrixElements,
+                          self.calculate, self.event(
+                              self.beams, [23, self.tau], *self.tau))
+        # the same process in two definitions
+        self.load([self.zz, self.zh], values=[3., 3. * (1 + 1e-9)])
+        self.assertEqual(self.calculate(event), 3.)
+
+    def test_use_eventid(self):
+        self.load([self.zz, self.zh], use_eventid=True)
+        for pid in (1, 2):
+            self.assertEqual(self.calculate(self.event(
+                self.beams, *(2 * self.tau), pid=pid)), pid)
+            self.assertEqual(self.called[1], pid)
+        # the numbers of the user are not the ones of the library
+        self.load([self.zz, self.zh], use_eventid=True, numbers={1: 7, 2: 0})
+        for pid, number in ((1, 7), (2, 0)):
+            self.assertEqual(self.calculate(self.event(
+                self.beams, *(2 * self.tau), pid=number)), pid)
+            self.assertEqual(self.called[1], pid)
+
+    def test_no_number_in_the_events(self):
+        """mg7 events have the process number 0: 'change use_eventid True' gave
+        the first matrix element to all of them, and it was recommended"""
+        slots = [(pid, [-11, 11, -13, 13], [], []) for pid in (1, 2)]
+        for number in (0, 1):
+            event = self.event(self.beams, -13, 13, pid=number)
+            self.load(slots)
+            with self.assertRaises(rwgt_interface.AmbiguousMatrixElements) \
+                                                                   as error:
+                self.calculate(event)
+            self.assertEqual('use_eventid' in str(error.exception), number > 0)
+            self.assertNotIn('keep_ordering', str(error.exception))
+        self.load(slots, use_eventid=True)
+        self.assertRaisesRegex(Exception, "use_eventid.*(0).*@1, @2",
+            self.calculate, self.event(self.beams, -13, 13, pid=0))
+
+    def test_no_decay(self):
+        """p p > t t~ QED=0 and p p > t t~ QCD=0: refused, the matrix element
+        of the first one was used"""
+        slots = [(pid, [21, 21, 6, -6], [], []) for pid in (1, 2)]
+        self.load(slots)
+        event = self.event((21, 21), 6, -6)
+        self.assertRaises(rwgt_interface.AmbiguousMatrixElements,
+                          self.calculate, event)
+        self.load(slots, values=[2., 2.])
+        self.assertEqual(self.calculate(event), 2.)
+
+    def test_with_and_without_decay(self):
+        """p p > e+ e- j $ z and p p > z j, z > e+ e-"""
+        codes = [21, 2, -11, 11, 2]
+        self.load([(1, codes, [], []), (2, codes, [], [(23, 3, 4)])])
+        self.assertEqual(self.calculate(self.event((21, 2), -11, 11, 2)), 1)
+        self.assertEqual(self.calculate(
+            self.event((21, 2), [23, [-11, 11]], 2)), 2)
+
+    def test_helicity(self):
+        """e+ e- > z{0} h and e+ e- > z{T} h: only one of them has the
+        helicities of the event"""
+        self.load([(pid, [-11, 11, 23, 25], [], []) for pid in (1, 2)],
+                  helicity_reweighting=True)
+        [slots] = self.obj.shared_tags.values()
+        for hel, (_, hel_dict) in zip((0, 1), slots):
+            hel_dict.clear()
+            hel_dict[(1, 1, hel, 1)] = 5
+        for hel in (0, 1):
+            event = self.event(self.beams, 23, 25)
+            event[2].helicity = hel
+            self.assertEqual(self.calculate(event), hel + 1)
+        event[2].helicity = 9
+        self.assertRaises(rwgt_interface.AmbiguousMatrixElements,
+                          self.calculate, event)
+
+    def test_line_of_another_particle(self):
+        """e+ e- > z z z has no h line. The z of h > z ta+ ta- can be written
+        also: both have three of the lines"""
+        codes = self.codes + self.tau
+        self.load([
+            (1, codes, [], [(23, 3, 4), (23, 5, 6), (23, 7, 8)]),
+            (2, codes, [], [(23, 3, 4), (25, 5, 6, 7, 8), (23, 5, 6)])])
+        z = [23, self.tau]
+        self.assertEqual(self.calculate(self.event(self.beams, z, z, z)), 1)
+        self.assertEqual(self.calculate(
+            self.event(self.beams, z, [25, [z, z]])), 2)
+
+    def test_two_decays_in_one_slot(self):
+        """h > v v, v > ta+ ta- with v = z a: the library can not be asked for
+        one of these decays, the last one was used for all the events"""
+        self.load([self.zz], others={1: [self.codes]})
+        path = os.path.join(self.path, 'rw_me', 'SubProcesses')
+        with open(os.path.join(path, 'decay_legs.dat'), 'a') as fsock:
+            fsock.write('1 M11_ 23 3 4\n1 M11_ 22 5 6\n')
+        self.obj.f2pylib, self.obj.served_flavors = {}, {}
+        self.obj.load_module()
+        self.assertRaisesRegex(Exception, 'add process', self.calculate,
+            self.event(self.beams, [23, self.tau], [23, self.tau]))
+
+    def test_one_matrix_element(self):
+        """the process number is only asked for when it is needed"""
+        self.load([self.zz])
+        self.calculate(self.event(self.beams, *(2 * self.tau)))
+        self.assertEqual(self.called[1], -1)
+
+
+class TestSameGroupedCodes(SeveralSlotsCase):
+    """With flavor grouping p p > w+ j and p p > w- j, w > j j are both
+    81 81 > 81 -81 81 81."""
+
+    merged = {81: [1, 2, 3, 4]}
+    w_plus = [[2, 4, 2, -1, 1, 4]]
+    w_minus = [[1, 4, 1, -2, 2, 4]]
+
+    def check(self, slots, legs, finals):
+        self.load(slots, self.merged)
+        for value, (initial, final) in enumerate(finals, 1):
+            for particles in (final, final[::-1]):
+                self.assertEqual(self.calculate(
+                    self.event(initial, *particles)), value)
+                self.assertEqual(self.called[0], legs[value - 1])
+
+    def test_each_has_its_decays(self):
+        self.load([(1, [81, 81, 81, -81, 81, 81], self.w_plus, [(24, 3, 4)]),
+                   (2, [81, 81, 81, -81, 81, 81], self.w_minus,
+                    [(-24, 3, 4)])], self.merged)
+        [slots] = self.obj.shared_tags.values()
+        self.assertEqual([order.decays for order, _ in slots],
+                         [{'m0_': [(24, (2, 3))]}, {'m1_': [(-24, (2, 3))]}])
+        self.assertEqual([order.procid for order, _ in slots], [1, 2])
+
+        # the flavors of each of them, with the beams in both orders
+        self.obj.revert_merged = dict((q, 81) for q in (1, 2, 3, 4))
+        for (order, _), prefix, row in zip(slots, ('m0_', 'm1_'),
+                                           (self.w_plus, self.w_minus)):
+            self.obj.set_order_flavors(order, self.obj.f2pylib['rw_me', 2],
+                                       self.obj.revert_merged)
+            [row] = row
+            self.assertEqual(order.flavors, {
+                prefix: {tuple(row), (row[1], row[0]) + tuple(row[2:])}})
+
+    def test_same_order(self):
+        """the flavors tell"""
+        self.check([(1, [81, 81, 81, -81, 81, 81], self.w_plus, [(24, 3, 4)]),
+                    (2, [81, 81, 81, -81, 81, 81], self.w_minus,
+                     [(-24, 3, 4)])],
+                   self.w_plus + self.w_minus,
+                   [((2, 4), ([24, [2, -1]], 1, 4)),
+                    ((1, 4), ([-24, [1, -2]], 2, 4))])
+
+    def test_other_order(self):
+        """p p > j w+ and p p > w- j: this was refused"""
+        w_plus = [[21, 2, 1, 4, -3]]
+        w_minus = [[21, 1, 3, -4, 2]]
+        self.check([(1, [21, 81, 81, 81, -81], w_plus, [(24, 4, 5)]),
+                    (2, [21, 81, 81, -81, 81], w_minus, [(-24, 3, 4)])],
+                   w_plus + w_minus,
+                   [((21, 2), (1, [24, [4, -3]])),
+                    ((21, 1), ([-24, [3, -4]], 2))])
+
+    def test_unlisted_matrix_element(self):
+        """u u~ > z j j / b and d d~ > z j j / b: each has several matrix
+        elements with the same codes, of which get_prefix gives only one. They
+        were given to both definitions: 'Invalid matrix element'"""
+        codes = [81, -81, 23, 81, -81]
+        uu, dd = [[2, -2, 23, 2, -2]], [[1, -1, 23, 1, -1]]
+        ud, du = [[2, -2, 23, 1, -1]], [[1, -1, 23, 2, -2]]
+        self.load([(1, codes, uu, []), (2, codes, dd, [])], self.merged,
+                  others={1: ud, 2: du})
+        for value, rows in ((1, uu + ud), (2, dd + du)):
+            for row in rows:
+                self.assertEqual(self.calculate(
+                    self.event(row[:2], *row[2:])), value)
+                self.assertEqual(self.called[1], value)
+
+    def test_same_flavors(self):
+        """w+ w- and z z have u u~ d d~ in common: the resonances tell, and
+        without them it is refused"""
+        self.load([
+            (1, [21, 21, 81, -81, 81, -81], [[21, 21, 2, -1, 1, -2]],
+             [(24, 3, 4), (-24, 5, 6)]),
+            (2, [21, 21, 81, -81, 81, -81], [[21, 21, 2, -2, 1, -1]],
+             [(23, 3, 4), (23, 5, 6)])], self.merged)
+        for value, finals in ((1, ([-24, [1, -2]], [24, [2, -1]])),
+                              (2, ([23, [2, -2]], [23, [1, -1]]))):
+            self.assertEqual(self.calculate(self.event((21, 21), *finals)),
+                             value)
+        self.assertRaises(rwgt_interface.AmbiguousMatrixElements,
+                          self.calculate,
+                          self.event((21, 21), 1, -1, 2, -2))
+        # in the order of the matrix elements
+        self.obj.keep_ordering = True
+        self.assertEqual(self.calculate(self.event((21, 21), 2, -1, 1, -2)), 1)
+        self.assertEqual(self.calculate(self.event((21, 21), 2, -2, 1, -1)), 2)
+
+    def test_same_resonance(self):
+        """z > u u~ in one definition and z > d d~ in the other: both can
+        give u u~ d d~, with the same resonance"""
+        codes = [21, 21, 81, -81, 81, -81]
+        self.load([(1, codes, [[21, 21, 2, -2, 1, -1]], [(23, 3, 4)]),
+                   (2, codes, [[21, 21, 1, -1, 2, -2]], [(23, 3, 4)])],
+                  self.merged)
+        self.assertEqual(self.calculate(
+            self.event((21, 21), 1, -1, [23, [2, -2]])), 1)
+        self.assertEqual(self.calculate(
+            self.event((21, 21), [23, [1, -1]], 2, -2)), 2)
 
 
 class TestCrossingRecordsCoverTheFoldedSubprocesses(unittest.TestCase):
