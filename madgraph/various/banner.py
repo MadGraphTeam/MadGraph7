@@ -4729,6 +4729,16 @@ def get_model_flavour_scheme(proc_def):
     return None
 
 
+def conventional_pdg(proc, pdg):
+    """The pdg code of a leg of ``proc``, with the usual 81/82/83 for merged
+    light quarks/charged leptons/neutrinos: the model gives them other codes
+    when it has a particle with that one (the ghost of loop_sm is 82)."""
+    try:
+        return proc.get('model').get_conventional_merged_pdg(pdg)
+    except (AttributeError, KeyError, TypeError):
+        return pdg
+
+
 def default_max_jet_flavor(nflav, beam_ids):
     """The heaviest quark flavour that is a jet, as madevent sets maxjetflavor:
     the flavour scheme ``nflav`` of the model (4 when unknown), raised to the
@@ -4843,12 +4853,14 @@ def mlm_matching_needed(proc_def):
     # take one of the processes with min_particle
     for procmin in proc_def:
         if len(procmin[0]['legs']) == min_particle:
-            idsmin = [l['id'] for l in procmin[0]['legs']]
+            idsmin = [conventional_pdg(procmin[0], l['id'])
+                      for l in procmin[0]['legs']]
             break
     for procmax in proc_def:
         if len(procmax[0]['legs']) != max_particle:
             continue
-        idsmax = [l['id'] for l in procmax[0]['legs']]
+        idsmax = [conventional_pdg(procmax[0], l['id'])
+                  for l in procmax[0]['legs']]
         for i in idsmin:
             if i in idsmax:
                 idsmax.remove(i)
@@ -5560,8 +5572,9 @@ class RunCardLO(RunCard):
                 for oneproc in proc:
                     for i,leg in enumerate(oneproc['legs']):
                         if not leg['state']:
-                            beam_id_split[i].add(leg['id'])
-                            beam_id.add(leg['id'])
+                            pdg = conventional_pdg(oneproc, leg['id'])
+                            beam_id_split[i].add(pdg)
+                            beam_id.add(pdg)
 
             if beam_id_split[0] != beam_id_split[1]:
                 b1 = [abs(x) for x in beam_id_split[0]]
@@ -5754,7 +5767,8 @@ class RunCardLO(RunCard):
                 elif proc[0].get('orders')['QCD'] != 0:
                     no_qcd = False 
                 #misc.sprint(proc.get_order())
-                if any(abs(j.get('id')) not in [11,12,13,14,15,16,22,82] for j in proc[0]['legs'][2:]):
+                if any(abs(conventional_pdg(proc[0], j.get('id')))
+                       not in [11,12,13,14,15,16,22,82] for j in proc[0]['legs'][2:]):
                     pure_lepton = False
                 if any(abs(j.get('id')) not in jet_id for j in proc[0]['legs'][:2]):
                     proton_initial = False
@@ -5814,7 +5828,8 @@ class RunCardLO(RunCard):
         for proc in proc_def:
             for oneproc in proc:
                 one_proc_cut = collections.defaultdict(int)
-                ids = oneproc.get_final_ids_after_decay()
+                ids = [conventional_pdg(oneproc, pdg)
+                       for pdg in oneproc.get_final_ids_after_decay()]
                 if oneproc['decay_chains']:
                     cut_class['d']  = 1
                 for pdg in ids:
@@ -9908,7 +9923,7 @@ class RunCardMG7(RunCard):
                 for oneproc in proc:
                     for leg in oneproc['legs']:
                         if not leg['state']:
-                            beam_id.add(leg['id'])
+                            beam_id.add(conventional_pdg(oneproc, leg['id']))
         except (TypeError, KeyError, IndexError):
             beam_id = set()
 
@@ -10102,17 +10117,13 @@ class RunCardMG7(RunCard):
                     return complex(namespace[name])
         raise KeyError(name)
 
-    # MadGraph gives a leg whose flavours were merged one of these codes; the
-    # mg7 runtime resolves them to the same representatives (clean_pids /
-    # _MERGED_PID_REPRESENTATIVE in madgraph/mg7/launch.py), so the
-    # observables have to be written in terms of those.
-    merged_pid_representative = {81: 1, 82: 11, 83: 12}
-
-    @classmethod
-    def _final_states(cls, proc_def):
+    @staticmethod
+    def _final_states(proc_def):
         """([[|pdg|, ...], ...], {|pdg| that stands for merged flavours}): the
         final state of every process, decays resolved (`p p > t t~, t > b w+`
-        is histogrammed as b w+ b~ w-)."""
+        is histogrammed as b w+ b~ w-). A leg whose flavours were merged is
+        given by the member of its group the mg7 runtime builds the
+        observables with (clean_pids in madgraph/mg7/observables.py)."""
 
         out = []
         merged = set()
@@ -10120,13 +10131,15 @@ class RunCardMG7(RunCard):
             for proc in plist:
                 try:
                     legs = proc.get('legs_with_decays') or proc.get('legs')
+                    model = proc.get('model')
+                    members = model.get('merged_particles') if model else None
                     state = []
                     for leg in legs:
                         if not leg.get('state'):
                             continue
                         pdg = abs(leg.get('id'))
-                        if pdg in cls.merged_pid_representative:
-                            pdg = cls.merged_pid_representative[pdg]
+                        if members and pdg in members:
+                            pdg = members[pdg][0]
                             merged.add(pdg)
                         state.append(pdg)
                 except (AttributeError, KeyError, TypeError):

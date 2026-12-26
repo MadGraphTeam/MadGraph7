@@ -100,6 +100,8 @@ class TestNLOFlavorGrouping(unittest.TestCase):
         self.assertEqual(grouped.get_merged_particle_kind(92), 'lepton')
         self.assertEqual(grouped.get_merged_particle_label(92), 'L')
         self.assertEqual(grouped.get_merged_particle_label(-92), 'Lx')
+        self.assertEqual([grouped.get_conventional_merged_pdg(pdg)
+                          for pdg in (92, -92, 81, 23)], [82, -82, 81, 23])
 
         # loop_sm's ghost occupies 82, moving the merged lepton to 92.  The
         # fallback number must not leak into user-visible P*/V* names.
