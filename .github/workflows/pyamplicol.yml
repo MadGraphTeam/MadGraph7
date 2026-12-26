@@ -845,11 +845,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # No macos-15-intel (x86_64) wheel since MG7 1.0.0: Apple no longer sells
+        # Intel Macs, Homebrew has no Intel bottles, and that job (85-125 min,
+        # 3 h more when it had to build gcc) set the pace of every main run and
+        # release while failing on runner losses. Intel Macs build from source
+        # (`install pyamplicol --source`), like madspace, which ships arm64 only.
         include:
           - runner: macos-15
             target: macos-arm64
-          - runner: macos-15-intel
-            target: macos-x86_64
     runs-on: ${{ matrix.runner }}
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
@@ -894,10 +897,9 @@ jobs:
           cxx="$(command -v c++)"
           fc="$(command -v gfortran || true)"
           # The macOS images ship versioned Homebrew compilers (gfortran-13..15)
-          # but no plain gfortran. Use the newest of those: Homebrew has no
-          # Intel bottles any more, so on macos-15-intel `brew install gcc`
-          # builds gcc and its dependencies from source, ~3 h, which pushed
-          # the x86_64 job past GitHub's 6-hour limit (v0.9.9's main run).
+          # but no plain gfortran. Use the newest of those rather than `brew
+          # install gcc`, which builds from source where Homebrew has no bottle
+          # (it took ~3 h on Intel, v0.9.9's main run).
           if [[ -z "$fc" ]]; then
             fc="$(ls "$(brew --prefix)"/bin/gfortran-[0-9]* 2>/dev/null | sort -V | tail -n 1 || true)"
           fi
@@ -1066,8 +1068,20 @@ jobs:
           --artifact-dir .artifacts/incoming
           --output-dir .artifacts/validated
           --no-build
-          --require-all-targets
           --skip-clean-install
+      # Not publish_dry_run's --require-all-targets: upstream pyAmpliCol still
+      # publishes a macOS x86_64 wheel to PyPI, MG7's release does not.
+      - name: Check the wheel set of an MG7 release
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          expected = {"macosx_11_0_arm64", "manylinux_2_28_x86_64"}
+          wheels = sorted(Path(".artifacts/validated").rglob("pyamplicol-*.whl"))
+          found = [next((tag for tag in expected if wheel.name.endswith(f"-{tag}.whl")), wheel.name) for wheel in wheels]
+          print("\n".join(wheel.name for wheel in wheels))
+          if sorted(found) != sorted(expected):
+              raise SystemExit(f"::error::expected one wheel for each of {sorted(expected)}, found {found}")
+          PY
       # MadGraph7 refuses a pyamplicol whose hash is not that of its sources.
       - name: Check the source hash of the wheels against the checkout
         run: |
