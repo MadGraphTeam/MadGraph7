@@ -2105,7 +2105,7 @@ C===============================================================================
 
       recursive subroutine LCUT_CF(Q,CFIG,W)
 C     Start from a fermion with flipped fermion flow: the charge conjugate
-C     of the unit current CFIG, as WL(*,*,*,-1) in the optimized output.
+C     of the unit current CFIG, as in the optimized output.
 
       USE ALOHA_OBJECT
       COMPLEX*16 Q(0:3)
@@ -2205,7 +2205,7 @@ C     of the unit current CFIG, as WL(*,*,*,-1) in the optimized output.
 
       recursive subroutine MP_LCUT_CF(Q,CFIG,W)
 C     Start from a fermion with flipped fermion flow: the charge conjugate
-C     of the unit current CFIG, as WL(*,*,*,-1) in the optimized output.
+C     of the unit current CFIG, as in the optimized output.
 
       USE ALOHA_OBJECT
       COMPLEX*32 Q(0:3)
