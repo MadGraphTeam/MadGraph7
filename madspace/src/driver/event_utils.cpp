@@ -233,10 +233,12 @@ void madspace::sum_channel_status(
         auto& chan_status = channel->status();
         auto integral = channel->result_integral();
         // special case for channels with 0 samples, as they have nan variance
-        if (bad_channel == nullptr && integral.count > 0 &&
-            (!std::isfinite(integral.mean) || !std::isfinite(integral.variance) ||
-             !std::isfinite(integral.mean_abs) ||
-             !std::isfinite(integral.variance_abs))) {
+        if (bad_channel == nullptr &&
+            (!channel->weights_finite() ||
+             (integral.count > 0 &&
+              (!std::isfinite(integral.mean) || !std::isfinite(integral.variance) ||
+               !std::isfinite(integral.mean_abs) ||
+               !std::isfinite(integral.variance_abs))))) {
             bad_channel = channel.get();
         }
         if (channel->uses_integral_prior()) {
@@ -277,9 +279,9 @@ void madspace::sum_channel_status(
             ? std::format(
                   "channel '{}' after {} samples (mean={}, variance={})",
                   bad_channel->status().name,
-                  bad_channel->result_integral().count,
-                  bad_channel->result_integral().mean,
-                  bad_channel->result_integral().variance
+                  bad_channel->cross_section().count(),
+                  bad_channel->cross_section().mean(),
+                  bad_channel->cross_section().variance()
               )
             : std::format("the sum over channels (mean={})", total_mean);
         throw std::runtime_error(

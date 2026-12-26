@@ -187,9 +187,8 @@ void EventGenerator::run_generate(GenerateMode mode) {
                 if (!channel->needs_optimization()) {
                     continue;
                 }
-            } else if (_channel_integral_fractions.at(channel_index) > 0 &&
-                       channel->status().count_unweighted >=
-                           channel->status().count_target) {
+            } else if (channel->status().count_unweighted >=
+                       channel->status().count_target) {
                 if (channel->integral_complete()) {
                     continue;
                 }
@@ -199,12 +198,14 @@ void EventGenerator::run_generate(GenerateMode mode) {
                 if (!_channel_optimizing.at(channel_index)) {
                     _channel_optimizing.at(channel_index) = true;
                     std::size_t batch_event_count = channel->next_vegas_batch_size();
+                    std::vector<std::size_t> later_batches;
+                    if (mode == GenerateMode::optimize_only) {
+                        // the number of iterations is not known
+                        later_batches.push_back(100 * _config.max_batch_size);
+                    }
                     channel->plan_vegas_batch(
                         batch_event_count,
-                        // the number of iterations is not known
-                        mode == GenerateMode::optimize_only
-                            ? 100 * _config.max_batch_size
-                            : 0,
+                        later_batches,
                         mode != GenerateMode::optimize_only
                     );
                     _ready_jobs.push_back({
@@ -325,13 +326,11 @@ void EventGenerator::run_generate(GenerateMode mode) {
         }
         update_counts();
 
-        // channels without any integral so far get no events
-        bool integrals_complete = true;
-        for (auto [channel, fraction] : zip(_channels, _channel_integral_fractions)) {
-            if (fraction > 0 && !channel->integral_complete()) {
-                integrals_complete = false;
-            }
-        }
+        // also for channels that had only zeros so far
+        bool integrals_complete =
+            std::all_of(_channels.begin(), _channels.end(), [](auto& channel) {
+                return channel->integral_complete();
+            });
         if (_status.done && integrals_complete) {
             unweight_all();
             if (_status.done) {
@@ -369,39 +368,25 @@ void EventGenerator::survey(std::size_t survey_pass) {
 
     auto iterates = [&](auto& channel, std::size_t iter) {
         return channel->status().iterations <= iter &&
-            !(iter >= min_iters &&
-              channel->abs_cross_section().rel_error() < target_precision);
+            (iter < min_iters || channel->missing_point_count(target_precision) > 0.);
     };
-    // points of the iterations that are expected after iteration `iter`, judging
-    // from the iterations before it, see iterates()
-    auto scheduled_count =
+    // Batch sizes of the iterations that are expected after iteration `iter`, judging
+    // from the iterations before it, see iterates().
+    auto later_batches =
         [&](auto& channel, std::size_t vegas_batch_size, std::size_t iter) {
-            std::size_t count = 0;
-            std::size_t next_batch_size = channel.batch_size();
-            for (std::size_t next = iter + 1; next < min_iters; ++next) {
-                count += next_batch_size;
+            std::vector<std::size_t> batches;
+            std::size_t next_batch_size = channel->batch_size();
+            double missing =
+                channel->missing_point_count(target_precision) - vegas_batch_size;
+            for (std::size_t next = iter + 1;
+                 next < min_iters || (next < max_iters && missing > 0.);
+                 ++next) {
+                batches.push_back(next_batch_size);
+                missing -= next_batch_size;
                 next_batch_size = std::min(next_batch_size * 2, _config.max_batch_size);
             }
-            if (count == 0 && iter + 1 < max_iters &&
-                !(channel.abs_cross_section().rel_std_dev() /
-                      std::sqrt(vegas_batch_size) <
-                  target_precision)) {
-                count = next_batch_size;
-            }
-            return count;
+            return batches;
         };
-    // the events for the steps, until it is known whether the channel iterates
-    // again and clears them
-    std::vector<std::vector<GeneratorBatchJob>> deferred_jobs(_channels.size());
-    auto release_deferred = [&](std::size_t channel_index, bool keep) {
-        auto& jobs = deferred_jobs.at(channel_index);
-        if (keep) {
-            for (auto& job : jobs) {
-                _pipeline->add_events(job);
-            }
-        }
-        jobs.clear();
-    };
     std::size_t iter = 0;
     for (; !done && iter < max_iters; ++iter) {
         for (std::size_t i = 0; auto channel : _channels) {
@@ -412,7 +397,7 @@ void EventGenerator::survey(std::size_t survey_pass) {
             std::size_t vegas_batch_size = channel->next_vegas_batch_size();
             channel->plan_vegas_batch(
                 vegas_batch_size,
-                scheduled_count(*channel, vegas_batch_size, iter),
+                later_batches(channel, vegas_batch_size, iter),
                 iter >= min_iters - 1
             );
             _ready_jobs.push_back({
@@ -486,12 +471,11 @@ void EventGenerator::survey(std::size_t survey_pass) {
                     order.pop_front();
                     auto& uw_job = _running_jobs.at(commit_id);
                     auto& channel = _channels.at(uw_job.channel_index);
-                    bool defer = false;
                     if (_pipeline && _pipeline->contains(uw_job.channel_index)) {
-                        defer = iter + 1 < max_iters;
-                        if (!defer) {
-                            _pipeline->add_events(uw_job);
-                        }
+                        // Even if the channel iterates again and drops the events:
+                        // this depends on their weights, and the ratios of the steps
+                        // must not.
+                        _pipeline->add_events(uw_job);
                     } else {
                         channel->write_events(
                             uw_job.unweighted_events, uw_job.max_weight
@@ -502,24 +486,16 @@ void EventGenerator::survey(std::size_t survey_pass) {
                         _channel_job_counts.at(uw_job.channel_index);
                     --channel_job_count;
                     --_context_job_counts.at(uw_job.context_index);
-                    if (channel_job_count == 0 &&
-                        channel->abs_cross_section().rel_error() < target_precision) {
-                        done = false;
-                    }
                     if (channel_job_count == 0) {
                         channel->optimize_vegas(uw_job);
                         done_event_count += uw_job.batch_event_count;
-                    }
-                    std::size_t channel_index = uw_job.channel_index;
-                    if (defer) {
-                        deferred_jobs.at(channel_index).push_back(std::move(uw_job));
+                        // a channel with only zeros has no precision to reach
+                        if (iterates(channel, iter + 1) &&
+                            channel->abs_cross_section().mean() > 0.) {
+                            done = false;
+                        }
                     }
                     _running_jobs.erase(commit_id);
-                    // otherwise it depends on the other channels, see below
-                    if (defer && channel_job_count == 0 &&
-                        (!done || !iterates(channel, iter + 1))) {
-                        release_deferred(channel_index, !iterates(channel, iter + 1));
-                    }
                 }
             }
             std::size_t job_id_refill = _job_id;
@@ -527,14 +503,6 @@ void EventGenerator::survey(std::size_t survey_pass) {
             in_flight += (_job_id - job_id_refill) + refill_unweight_dispatched +
                 start_pipeline_jobs();
             print_survey_update(false, done_event_count, total_event_count, iter);
-        }
-        for (std::size_t channel_index = 0; channel_index < _channels.size();
-             ++channel_index) {
-            release_deferred(
-                channel_index,
-                done || iter + 1 >= max_iters ||
-                    !iterates(_channels.at(channel_index), iter + 1)
-            );
         }
         update_counts();
         drain_pipeline();
@@ -947,7 +915,10 @@ void EventGenerator::update_integral_fractions(
     }
     for (auto [channel, integral_fraction] :
          zip(_channels, _channel_integral_fractions)) {
-        integral_fraction = channel->abs_integral_estimate(final_step) / total_estimate;
+        // all weights may have been zero so far
+        integral_fraction = total_estimate == 0.
+            ? 0.
+            : channel->abs_integral_estimate(final_step) / total_estimate;
     }
 
     // Distribute events between channels, ensure sum is exactly total_count
@@ -1482,21 +1453,14 @@ std::vector<Histogram> EventGenerator::histograms() const {
         std::fill(hist.bin_errors.begin(), hist.bin_errors.end(), 0.);
     }
     for (auto& channel : _channels) {
-        // The histograms have the points since the last reset of the event files,
-        // the integral those of all iterations.
-        double current_mean = channel->abs_cross_section().mean();
-        double norm = current_mean > 0.
-            ? channel->first_step_integral().mean_abs / current_mean
-            : 1.;
         for (auto [chan_hist, out_hist] : zip(channel->histograms(), hists)) {
-            for (auto [chan_w, chan_w2, val, err] :
+            for (auto [chan_val, chan_err2, val, err2] :
                  zip(chan_hist.bin_values,
                      chan_hist.bin_errors,
                      out_hist.bin_values,
                      out_hist.bin_errors)) {
-                auto n = channel->status().count_opt;
-                val += norm * chan_w / n;
-                err += norm * norm * (chan_w2 - chan_w * chan_w / n) / (n * n);
+                val += chan_val;
+                err2 += chan_err2;
             }
         }
     }

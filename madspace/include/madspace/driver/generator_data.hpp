@@ -109,8 +109,12 @@ public:
     void reopen(double keep, std::size_t batch_count);
     /// Whether @ref start_batch was called.
     bool started() const { return _started; }
-    /// Whether no weight is left over. The current batch counts as done.
-    bool complete() const { return _open == 0.; }
+    /// Whether no weight is left over after the current batch, which has
+    /// `batch_count` points. The weight of a batch without points, which was dropped,
+    /// is left over as well.
+    bool complete(std::size_t batch_count) const {
+        return _open == 0. && (_batch == 0. || batch_count > 0);
+    }
     /// Weight of the current batch.
     double batch() const { return _batch; }
     /// Points needed for the weight left over, if they are to have the same weight
@@ -139,7 +143,7 @@ public:
     /// See @ref PlannedWeights::started.
     bool started() const { return _weights.started(); }
     /// See @ref PlannedWeights::complete.
-    bool complete() const { return _weights.complete(); }
+    bool complete() const { return _weights.complete(_batch.count()); }
     /// Whether points with a nonzero weight were added, see @ref estimate.
     bool has_estimate() const {
         return _weight > 0. || (_weights.batch() > 0. && _batch.count() > 0);
@@ -159,6 +163,58 @@ private:
     double _mean_abs = 0., _error2_abs = 0.;
     std::size_t _count = 0;
     RunningIntegral _batch, _batch_abs;
+};
+
+/// One binned observable, accumulated during event generation; see @ref
+/// ObservableHistograms.
+struct Histogram {
+    /// Observable name.
+    std::string name;
+    /// Lower edge of the first bin.
+    double min;
+    /// Upper edge of the last bin.
+    double max;
+    /// Weight per bin, including the under/overflow bins.
+    std::vector<double> bin_values;
+    /// Standard error per bin.
+    std::vector<double> bin_errors;
+};
+
+/// Histograms averaged over batches with @ref PlannedWeights. With the weights of the
+/// @ref PlannedIntegral of the same points, the bins add up to the integral.
+class PlannedHistograms {
+public:
+    /// No histograms.
+    PlannedHistograms() = default;
+    /// Empty histograms with the names and bins of `histograms`.
+    explicit PlannedHistograms(const std::vector<Histogram>& histograms);
+    /// See @ref PlannedWeights::start_batch.
+    void start_batch(double share);
+    /// See @ref PlannedWeights::reopen.
+    void reopen(double keep);
+    /// Add `count` points to the current batch, with the sums of their weights as
+    /// `bin_values` and of their squared weights as `bin_errors`.
+    void add(std::size_t count, const std::vector<Histogram>& sums);
+    /// Forget the points that @ref estimate returns if no batch has a weight.
+    void clear_current();
+    /// The means of the bins, with the squared errors as `bin_errors`, normalized to
+    /// the weights used so far. With `current`, those of the points since
+    /// @ref clear_current instead.
+    std::vector<Histogram> estimate(bool current) const;
+
+private:
+    // sums over points, see add()
+    struct Sums {
+        std::size_t count = 0;
+        std::vector<Histogram> histograms;
+    };
+    void close_batch();
+
+    PlannedWeights _weights;
+    // sum over the batches before the current one, with squared errors
+    double _weight = 0.;
+    std::vector<Histogram> _mean;
+    Sums _batch, _current;
 };
 
 /// Tunable parameters of @ref EventGenerator.
@@ -225,11 +281,6 @@ struct GeneratorConfig {
     /// @ref PlannedIntegral. If a channel needs more than planned, the points beyond
     /// do not improve its integral; if it needs fewer, a closing batch follows.
     double integral_reserve = 1.2;
-    /// The same for the generation after the VEGAS iterations, as a fraction added to
-    /// the expected points: the maximum weight still grows, so the efficiency measured
-    /// so far is too high for many more points. Reduced if fewer points are expected
-    /// than there are already.
-    double integral_extrapolation_reserve = 0.5;
     /// Size of the closing batch, relative to @ref PlannedIntegral::closing_count.
     /// The other batches do not get more weight per point than it either.
     double integral_closing_fraction = 0.25;
@@ -353,16 +404,17 @@ struct GeneratorStatus {
     std::size_t subprocess;
     /// Name of the subprocess.
     std::string name;
-    /// Running mean weight, i.e. the cross-section estimate.
+    /// Cross-section estimate: the average of the weights over all batches, see
+    /// @ref PlannedIntegral, times the ratios of the weighting steps.
     double mean;
     /// Standard error of @ref mean.
     double error;
-    /// Running mean of `|weight|`.
+    /// Like @ref mean, for `|weight|`.
     double mean_abs;
     /// Standard error of @ref mean_abs.
     double error_abs;
     /// Relative standard deviation of the absolute weights since the last reset of
-    /// the event files.
+    /// the event files, i.e. not of all points behind @ref mean.
     double rel_std_dev;
     /// Weighted events generated so far.
     std::size_t count;
@@ -389,23 +441,6 @@ struct GeneratorStatus {
     /// Events given the weight 0 by a weighting step, because their matrix
     /// element ratio was not finite or the earlier matrix element was 0.
     std::size_t count_invalid_step_values = 0;
-};
-
-/// One binned observable, accumulated during event generation; see @ref
-/// ObservableHistograms.
-struct Histogram {
-    /// Observable name.
-    std::string name;
-    /// Lower edge of the first bin.
-    double min;
-    /// Upper edge of the last bin.
-    double max;
-    /// Weight per bin, including the under/overflow bins: raw sums in a
-    /// ChannelEventGenerator, normalized by EventGenerator::histograms().
-    std::vector<double> bin_values;
-    /// Standard error per bin (raw sums of squared weights in a
-    /// ChannelEventGenerator).
-    std::vector<double> bin_errors;
 };
 
 // Pending-work entry of EventGenerator::_ready_jobs, before start_jobs() has decided

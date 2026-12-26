@@ -143,7 +143,7 @@ public:
     /// Add finished events to the current batch.
     void add(const StepIntegral& integral);
     /// See @ref PlannedWeights::complete.
-    bool complete() const { return _weights.complete(); }
+    bool complete() const { return _weights.complete(_batch.count); }
     /// See @ref PlannedWeights::closing_count.
     double closing_count() const { return _weights.closing_count(_batch.count); }
     /// Per step, the sums per generated point. Empty if no points with a nonzero
@@ -232,8 +232,12 @@ public:
     /// Weighted events requested since the last reset of `count_opt`, counting
     /// each job at its nominal batch size rather than its raw point count.
     std::size_t count_requested_opt() const { return _count_requested_opt; }
-    /// The filled observable histograms, if any were requested.
-    const std::vector<Histogram>& histograms() const { return _histograms; }
+    /// The observable histograms, if any were requested, as the mean weight per bin
+    /// with the squared errors as `bin_errors`. They add up to
+    /// @ref first_step_integral.
+    std::vector<Histogram> histograms() const {
+        return _histograms.estimate(uses_current_integral());
+    }
     /// The event file. Throws if the channel was created without one.
     EventFile& event_file();
     /// The file with the per-event weights. Throws if the channel was created
@@ -331,30 +335,42 @@ public:
     /// assume that the estimates of the first step and of the steps are
     /// independent.
     IntegralEstimate result_integral() const;
-    /// The integral of the first step, see @ref PlannedIntegral. If no batch with a
-    /// planned weight was generated, the average over the points since the last
-    /// reset of the event files.
+    /// The integral of the first step, see @ref PlannedIntegral. If the batches with a
+    /// planned weight only had zeros so far, the average over the points since the
+    /// last reset of the event files.
     IntegralEstimate first_step_integral() const;
+    /// Whether the weights since the last reset of the event files are finite.
+    bool weights_finite() const;
     /// Whether generation may stop without biasing the integral, see
-    /// @ref PlannedIntegral.
+    /// @ref PlannedIntegral. A channel that was not sampled needs an integral from an
+    /// earlier run for that.
     bool integral_complete() const {
-        return !_integral.started() ||
-            (_integral.complete() &&
-             (_step_settings.empty() || _planned_step_sums.complete()));
+        if (!_integral.started()) {
+            return has_abs_integral_prior();
+        }
+        return _integral.complete() &&
+            (_step_settings.empty() || _planned_step_sums.complete());
     }
     /// Let the coming batches contribute to an integral that may be complete
     /// already, see @ref PlannedWeights::reopen. To be called when more points than
     /// planned are needed for a reason that does not depend on the weights.
     void reopen_integral(double keep) {
         _integral.reopen(keep);
+        _histograms.reopen(keep);
         _planned_step_sums.reopen(keep);
     }
     /// Fix the weight in the integral of a VEGAS batch of `batch_count` points,
-    /// before it is started. `scheduled_count` more points follow in any case. With
-    /// `unweight`, its events go through the weighting steps.
+    /// before it is started. `later_batches` are the sizes of the batches that are
+    /// expected to follow whatever the number of events. With `unweight`, its events
+    /// go through the weighting steps.
     void plan_vegas_batch(
-        std::size_t batch_count, std::size_t scheduled_count, bool unweight
+        std::size_t batch_count,
+        const std::vector<std::size_t>& later_batches,
+        bool unweight
     );
+    /// Points of the current grid still missing for the relative error `precision` of
+    /// the absolute @ref first_step_integral, infinite if not known.
+    double missing_point_count(double precision) const;
     /// Fix the weight in the integral of a generation batch of `batch_count` points,
     /// before it is started.
     void plan_generation_batch(std::size_t batch_count);
@@ -542,11 +558,18 @@ private:
         double freeze_count = 0.;
     };
 
+    // The maximum weight to expect once the target count is reached. It still grows
+    // until then, as the truncation budget is that of all events.
+    double final_max_weight() const;
     // Points still needed for the target count if `count_unweighted` events are
     // kept, infinite if the unweighting efficiency is not known.
     double remaining_point_count(double count_unweighted) const;
     // the points since the last reset of the event files
     IntegralEstimate current_integral() const;
+    // see first_step_integral()
+    bool uses_current_integral() const;
+    // Fix the weight of the next batch.
+    void start_batch(double share, bool unweight);
     IntegralEstimate add_step_ratios(
         const IntegralEstimate& first, const std::vector<StepSums>& step_sums
     ) const;
@@ -645,7 +668,8 @@ private:
     std::size_t _iters_without_improvement = 0;
     double _best_rsd = std::numeric_limits<double>::max();
     std::vector<double> _large_weights;
-    std::vector<Histogram> _histograms;
+    // with the same weights as _integral
+    PlannedHistograms _histograms;
     std::unordered_set<std::string> _used_globals;
     FieldIndices _field_indices;
     NamedVector<Type> _event_types;

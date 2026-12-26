@@ -3534,11 +3534,6 @@ PYBIND11_MODULE(_madspace_py, m) {
             pydoc::doc("GeneratorConfig::integral_reserve")
         )
         .def_readwrite(
-            "integral_extrapolation_reserve",
-            &GeneratorConfig::integral_extrapolation_reserve,
-            pydoc::doc("GeneratorConfig::integral_extrapolation_reserve")
-        )
-        .def_readwrite(
             "integral_closing_fraction",
             &GeneratorConfig::integral_closing_fraction,
             pydoc::doc("GeneratorConfig::integral_closing_fraction")

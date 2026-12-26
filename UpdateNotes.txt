@@ -18,9 +18,13 @@
        weights was kept and one that found it was replaced. The integral is now an average
        over all iterations with weights fixed before each batch, which add up to one before a
        channel may stop. The ratios of the second unweighting step ([surrogate], [amplicol])
-       and the shares of the channels in the event sample had the same bias. Costs 2-12%
-       more points. A gridpack has its own copy of madspace, so existing ones are unchanged.
+       and the shares of the channels in the event sample had the same bias. Costs 4-15% more
+       points, and up to 50% when very few are needed (1k events with a trained MadNIS).
+       A gridpack has its own copy of madspace, so existing ones are unchanged.
        See dev/notes/madspace_integral_stopping.md.
+   OM: mg7 (madspace): the survey stopped after survey_min_iters if no channel had reached
+       survey_target_precision, instead of going on up to survey_max_iters. compute_widths
+       therefore ignored the requested precision: its error could be much larger.
        
 - 1.0.0 (16/12/26)
    MG7: First release of MG7
