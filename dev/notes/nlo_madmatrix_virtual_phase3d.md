@@ -3034,9 +3034,92 @@ Job 12478009 (2026-12-26, 46 min, all rc 0), t t̄ j, seed 42, `launch -p` with 
 - The virtual is a fifth of the CPU here, so a free virtual would make the run at most 1.26 times
   faster.
 - With `vector_size` 16 the error is 2.5 times larger (7.7 against 3.1 pb), and the rate 1.5 σ
-  above v1 and F. on = voff, so the virtual is not the cause. Like the larger FO errors of v16 t t̄ j
-  and the low v16 W⁺ j rates, this is for phase 4b.
+  above v1 and F. One virtual point causes it (next subsection). The library's answer at that point
+  is right; the virtual surrogate's prediction there is not.
 - t t̄ j has one virtual row per P directory: the helicity flag (fix 9) does not affect it.
+
+#### The 7.7 pb error of MC@NLO v16: one virtual point (job 12478328)
+
+The error comes from P0_gg_ttxg/GF11.0, iteration 3 of MINT1 (3200 points). That iteration gives
+96.56 ± 53.58 against ABS 119.9 ± 3.5, and its virtual 54.47 ± 54.59. One point carries it.
+
+**Reproduction.** The run reproduces on SkyLake (mb-sky007), digit for digit: 405.1 ± 7.7 pb and
+the same iteration line. The cell is a copy of run_12476010's AVX2 t t̄ j cell, with print
+statements added to BinothLHA.f and fks_singular.f in the copy only. Its MINT integrand is
+f(3) = 3.49e5. The other 8 points of GF11.0 with |f(3)| > 2e3 stay below 4.4e3.
+
+**The point.** Born kinematics in the partonic frame (E, px, py, pz in GeV):
+
+```
+g   1066.027122347642   0                   0                  1066.027122347642
+g   1066.027122347642   0                   0                 -1066.027122347642
+t    711.110177375688 -22.665215809320     23.531481763578   -688.971147237394
+t~   386.154534283722 -15.588236434575     25.104831360919   -343.966682507301
+g   1034.789533035872  38.253452243895    -48.636313124497   1032.937829744694
+```
+
+- √ŝ = 2.13 TeV, with a forward gluon (pT 62 GeV).
+- μ_R = 206.72 GeV and α_s = 0.105064.
+- Helicity picked: MadLoop row 18, (+1, −1, −1, +1, +1), the same row in HelConfigs.dat and in
+  the library's table.
+- goodhel 1, volh 0.1747, so hel_fact = 1.431.
+- Return code 212 (stable, double precision, NinjaRS), accuracy 5.2e-12.
+
+**The same point everywhere (helicity 18).**
+
+| evaluation | Born | finite | single pole | double pole | rc |
+|---|---|---|---|---|---|
+| in the run (C++ library, double) | 1.10918018989516 | 1.3211471267437815 | 0.10634769966916521 | −0.16692431500317123 | 212 |
+| MadLoop Fortran, CTModeRun −1 | 1.10918018989516098 | 1.32114712674220813 | 0.106347699669211565 | −0.166924315003206369 | |
+| MadLoop Fortran, double (1) | 1.10918018989516098 | 1.32114712674125601 | 0.106347699669542967 | −0.166924315003222801 | |
+| MadLoop Fortran, quadruple (4) | 1.10918018989516098 | 1.32114712675017176 | 0.106347699671008419 | −0.166924315004071233 | |
+| C++ library alone, double (threshold 1e-3) | 1.10918018989516010 | 1.32114712674378154 | 0.106347699669165213 | −0.166924315003171231 | 232 |
+| C++ library alone, double-double (threshold 1e-40) | 1.10918018989516010 | 1.32114712675017176 | 0.106347699671008419 | −0.166924315004071233 | 342 |
+
+- The double-double result equals MadLoop's quadruple precision in every printed digit.
+- The double results are 5e-12 away from them, as the accuracy estimate says.
+- Summed over helicities, MadLoop and the library agree just as closely: Born 1.58718585623385,
+  finite 1.869122721401 to 1.869122721404.
+- So this is not an instability: the point is right in every precision.
+
+**Why the point weighs so much.** The virtual weight is
+`(V/B − r)·B / f_virt · f_nb · xlum`, with r the surrogate's prediction of V/B (VirtTrickSurrogate,
+`virtual_surrogate.f90`):
+
+| factor | this point | the other points of iteration 3 |
+|---|---|---|
+| V/B, with the helicity pick | 1.191 (1.178 summed) | −0.03 to 0.75, median 0.47 |
+| r, the surrogate | **−1.269** | 0.01 to 0.67, median 0.47 |
+| V/B − r | **2.46** | 0.01 to 0.4, most about 0.03 |
+| B, summed Born | 1.59 | 2e-4 to 5e-2 |
+| f_virt | 0.005 | 0.005 |
+| (V/B − r)·B / f_virt | 781 | 1e-3 to 2 |
+| f_nb · xlum | 447 | |
+
+- The helicity pick is harmless: it moves V/B by 1 % (1.191 against 1.178).
+- The Born is not small. It is large, but the Born-only part of the same point is ordinary
+  (|f(1)| = 9820).
+- The virtual fraction 0.005 multiplies any gap V/B − r by 200.
+- The gap is 2.46, 80 times the usual 0.03, and it has two parts:
+  - 0.72 because V/B itself is high here: 1.19 against the median 0.47 of the other points.
+  - 1.74 because the surrogate points the wrong way: it predicts −1.27.
+    - That prediction lies outside the range of every V/B the channel shows.
+    - The fit's features are B·log(s_kl/Q²) and B·log²(s_kl/Q²). At √ŝ = 2.13 TeV against
+      μ_R = 207 GeV, log(s₁₂/Q²) = 4.7, so the fit is extrapolating.
+- With r at the median 0.47, the point would still weigh 1.0e5, 3.4 times less. It would still be
+  23 times the next point.
+- So the surrogate's extrapolation makes the point large, and the 1/f_virt = 200 behind every gap
+  sets the scale.
+- The surrogate is not part of this branch: `virtual_surrogate.f90` is the same on main
+  (`59b88be394`). A Fortran output fed the same point and the same fit gives the same weight.
+- v1, v16 and F differ only in the order of the points. Only v16's sequence reached a point
+  where the fit's extrapolation fails.
+- Proposals for phase 4b, outside phase 3d:
+  - Clip r to the range of the V/B values the fit was trained on, or fall back to the channel's
+    average where the features lie outside the training range. Either would have cut this point
+    by about 3.4.
+  - What remains is |V/B − ⟨r⟩|·B/f_virt with f_virt = 0.005. It is a matter of how low the
+    virtual fraction may go in a channel whose V/B spreads this much.
 
 #### Batched against single calls of the library (tim, 128 RAMBO points)
 
@@ -3222,6 +3305,11 @@ evaluated these processes, and four smaller points. Each has a commit and a test
 
 Found on the way, not changed:
 
+- `launch NLO -n <name>` with a run name that already exists stops with `KeyError: '<name>'`
+  in `gen_crossxhtml.delete_run`. The cause is older than this branch: `do_launch` calls
+  `self.results.delete_run(self.run_name)` since `21bcc27c76` (2014). The branch touches neither the call nor
+  `madgraph/madevent/gen_crossxhtml.py`. It hit the step-7 kit twice: two runs stopped with rc 0
+  and the comparison read stale files.
 - `ufo_expression_parsers.py` swaps csc and sec in the quadruple-precision Fortran parser and in
   the C++ parser (csc gives 1/cos). The double Fortran parser is right.
 - `tests/unit_tests/fks` as one run: the goldens of `testIO_test_pptt_ewsudakovSA` and
