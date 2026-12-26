@@ -3010,10 +3010,29 @@ have one row per P directory and are not affected.
 The MC@NLO runs of job 12476010 stopped at once with rc 0 and no rate. The kit's `run7.sh` passed
 the mode (`launch aMC@NLO -x`), so no switch question came. Its answers (`fixed_order=OFF`,
 `shower=OFF`, ...) went to the card question, and the run took the default shower, Pythia8,
-which is not installed there. Now the kit launches `launch -p -f -x` (MC@NLO events, no shower)
+which is not installed there (rc 0, no rate). Now the kit launches `launch -p -f -x` (MC@NLO events, no shower)
 and reports "NO RATE" when the log has no rate. The rerun on the same cells is job 12478009. On
 the laptop, MC@NLO u u~ > e+ e- [QCD] in the running toy model gives 500.4 ± 1.8 pb (10000
 events), with the prefetch in both passes.
+
+Job 12478009 (2026-12-26, 46 min, all rc 0), t t̄ j, seed 42, `launch -p` with the run card's
+`nevents` (10000):
+
+| run | wall AVX2 | wall AVX-512 | σ (pb) | virtual's share AVX2 |
+|---|---|---|---|---|
+| v16 on | 231 s | 271 s | 405.1 ± 7.7 | 20.6 % |
+| v16 voff | 214 s | 273 s | 405.1 ± 7.7 | 22.3 % |
+| v1 | 432 s | 800 s | 393.0 ± 3.1 | 14.6 % |
+| F | 537 s | | 391.6 ± 3.2 | |
+
+- mg7 v16 is 2.3 times faster than F. Batching the virtual gains nothing visible: the library's
+  CPU drops 10 % (778 against 861 s), within the noise of a 4-minute wall time.
+- The virtual is a fifth of the CPU here, so a free virtual would make the run at most 1.26 times
+  faster.
+- With `vector_size` 16 the error is 2.5 times larger (7.7 against 3.1 pb), and the rate 1.5 σ
+  above v1 and F. on = voff, so the virtual is not the cause. Like the larger FO errors of v16 t t̄ j
+  and the low v16 W⁺ j rates, this is for phase 4b.
+- t t̄ j has one virtual row per P directory: the helicity flag (fix 9) does not affect it.
 
 #### Batched against single calls of the library (tim, 128 RAMBO points)
 
