@@ -12235,6 +12235,10 @@ class ProcessExporterFortranME(ProcessExporterFortran):
         self.write_config_nqcd_file(writers.FortranWriter(filename),
                                nqcd_list)
 
+        # one diagram per configuration: SPROP is right for every flavor
+        filename = pjoin(Ppath, 'flavor_propagators.inc')
+        self.write_flavor_propagators_file(writers.FortranWriter(filename))
+
         filename = pjoin(Ppath, 'config_subproc_map.inc')
         self.write_config_subproc_map_file(writers.FortranWriter(filename),
                                            s_and_t_channels)
@@ -12659,6 +12663,7 @@ class ProcessExporterFortranME(ProcessExporterFortran):
         self.fill_crossing_replace_dict_me(matrix_element, replace_dict,
                                            me_use_crossing, proc_id,
                                            xgrow_map=xgrow_map)
+        self.set_channel_flavor_cut(replace_dict, matrix_element, config_map)
 
  
         mask_decl, mask_setup, n_flavors, active_flavor_mask = \
@@ -13979,6 +13984,8 @@ c           This is dummy particle used in multiparticle vertices
         nsubprocs = len(configs[0])
 
         nconfigs = 0
+        # entry of mapconfigs of each configuration written
+        self.written_configs = []
 
         new_pdg = model.get_first_non_pdg()
 
@@ -13988,6 +13995,7 @@ c           This is dummy particle used in multiparticle vertices
                 # Only 3-vertices allowed in configs.inc
                 continue
             nconfigs += 1
+            self.written_configs.append(mapconfigs[iconfig])
 
             # Need s- and t-channels for all subprocesses, including
             # those that don't contribute to this config
@@ -14139,6 +14147,8 @@ c           This is dummy particle used in multiparticle vertices
         nsubprocs = len(configs[0])
 
         nconfigs = 0
+        # entry of mapconfigs of each configuration written
+        self.written_configs = []
 
         new_pdg = model.get_first_non_pdg()
 
@@ -14148,6 +14158,7 @@ c           This is dummy particle used in multiparticle vertices
                 # Only 3-vertices allowed in configs.inc
                 continue
             nconfigs += 1
+            self.written_configs.append(mapconfigs[iconfig])
 
             # Need s- and t-channels for all subprocesses, including
             # those that don't contribute to this config
@@ -14844,6 +14855,237 @@ c           This is dummy particle used in multiparticle vertices
         can supply the tags (see get_colorflow_lines)."""
         writer.writelines(self.get_leshouche_lines(matrix_element, 0,
                                                    drop_icolup=True))
+        return True
+
+    #===========================================================================
+    # flavour dependence of the integration channels
+    #===========================================================================
+    # flavour classes per integer of the bit masks below
+    FLAVOR_BITS = 30
+
+    @staticmethod
+    def _get_config_flavor_classes(matrix_element, diagram_map):
+        """{config: [(diagram position, set of flavour classes), ...]} for the
+        configurations of diagram_map (config number of each diagram, 0 for
+        none), and the set of the classes that have a configuration.
+
+        With merged flavours the diagrams of one configuration serve different
+        flavours (w+ > u d~ and w- > d u~ on the same legs): a class, i.e. an
+        entry of get_external_flavors_with_iden, only has some of them.
+        Returns (None, None) when there is nothing to distinguish."""
+
+        if matrix_element.get_nonia():
+            return None, None
+        classes = [tuple(flavors[0]) for flavors in
+                   matrix_element.get_external_flavors_with_iden()]
+        if len(classes) < 2:
+            return None, None
+        diagrams = matrix_element.get('diagrams')
+        valid = [frozenset(i for i, flavor in enumerate(classes)
+                           if diag.has_flavor(flavor)) for diag in diagrams]
+        if len(frozenset().union(*valid)) != len(classes):
+            # no information on the flavours of the diagrams
+            return None, None
+        config_classes = {}
+        for idiag, config in enumerate(diagram_map):
+            if config:
+                config_classes.setdefault(config, []).append(
+                                                        (idiag, valid[idiag]))
+        served = frozenset().union(*[v for diags in config_classes.values()
+                                     for _, v in diags])
+        return config_classes, served
+
+    @classmethod
+    def _flavor_bit_mask(cls, positions, size):
+        """The integers whose bits are the (0-based) positions."""
+
+        words = [0] * ((size - 1) // cls.FLAVOR_BITS + 1)
+        for pos in positions:
+            words[pos // cls.FLAVOR_BITS] |= 1 << (pos % cls.FLAVOR_BITS)
+        return words
+
+    @staticmethod
+    def _integer_column_data(name, column, values, per_line=20):
+        """DATA lines for name(1:n,column)."""
+
+        return ["DATA (%s(i,%d),i=%d,%d)/%s/" % (
+                    name, column, start + 1,
+                    min(start + per_line, len(values)),
+                    ",".join(str(v) for v in values[start:start + per_line]))
+                for start in range(0, len(values), per_line)]
+
+    def set_channel_flavor_cut(self, replace_dict, matrix_element, config_map):
+        """Fill the pieces of the SMATRIX templates that remove, for
+        sde_strategy 2, the channels without a diagram for the flavour of the
+        event. The weight of strategy 2 only knows the propagators, so without
+        this a flavour is also generated in the channels of the others, with
+        their resonances (z > u d~) in the event."""
+
+        replace_dict['me_channel_flavor_cut'] = ''
+        config_classes, served = self._get_config_flavor_classes(
+                                                matrix_element, config_map)
+        if not config_classes:
+            return
+        nclass = len(matrix_element.get_external_flavors_with_iden())
+        ndiag = len(matrix_element.get('diagrams'))
+        # diagrams (= AMP2 entries) of the configurations of each class. A class
+        # without any configuration keeps all of them.
+        removed = [[] for _ in range(nclass)]
+        for diags in config_classes.values():
+            has_config = frozenset().union(*[v for _, v in diags])
+            for iclass in served - has_config:
+                removed[iclass].extend(idiag for idiag, _ in diags)
+        if not any(removed):
+            return
+        masks = [self._flavor_bit_mask(
+                     frozenset(range(ndiag)).difference(r), ndiag)
+                 for r in removed]
+        decl = '\n'.join([
+            '', 'C     Bit J-1: AMP2(J) is a channel of the flavor (column)',
+            '      INTEGER CHAN_FLAV(%d,%d)' % (len(masks[0]), nclass)] +
+            ['      ' + line for i, mask in enumerate(masks)
+             for line in self._integer_column_data('CHAN_FLAV', i + 1, mask)])
+        replace_dict['smatrix_me_cross_decl'] += decl
+        replace_dict['smatrix_hel_cross_decl'] += decl
+        replace_dict['me_channel_flavor_cut'] = \
+            '\n      IF (.NOT.BTEST(CHAN_FLAV((J-1)/%(n)d+1,%(flav)s),' \
+            'MOD(J-1,%(n)d))) AMP2(J) = 0D0' % {
+                'n': self.FLAVOR_BITS, 'flav': replace_dict['me_flav_key']}
+
+    @staticmethod
+    def _get_schannel_ids(helas_diagram, nexternal, ninitial, model, new_pdg):
+        """{external legs behind the propagator: (number in configs.inc, pdg)}
+        for the s-channel propagators of a diagram."""
+
+        legs_of = dict((i, frozenset([i])) for i in range(1, nexternal + 1))
+        output = {}
+        schannels = helas_diagram.get('amplitudes')[0].get_s_and_t_channels(
+                                                ninitial, model, new_pdg)[0]
+        for vertex in schannels:
+            legs = vertex.get('legs')
+            number = legs[-1].get('number')
+            legs_of[number] = frozenset().union(
+                                *[legs_of[l.get('number')] for l in legs[:-1]])
+            if number < 0:
+                output[legs_of[number]] = (number, legs[-1].get('id'))
+        return output
+
+    def get_flavor_propagators(self, matrix_elements, diagram_maps,
+                               config_numbers):
+        """The s-channel propagators that differ from the ones of configs.inc
+        (SPROP) for some flavour classes. SPROP has the pdg codes of the first
+        diagram of the configuration, which these classes do not have.
+
+        config_numbers: the entry of diagram_maps for each configuration of
+        configs.inc, in the order of this file.
+        Returns a list of (configuration, subprocess, pdg codes, classes): 1-
+        based configuration (0 for any) and subprocess, codes of propagators
+        -1, -2, ..., and 0-based classes."""
+
+        nexternal, ninitial = matrix_elements[0].get_nexternal_ninitial()
+        nprop = max(1, nexternal - 3)
+        model = matrix_elements[0].get('processes')[0].get('model')
+        new_pdg = model.get_first_non_pdg()
+        output = []
+        for iproc, matrix_element in enumerate(matrix_elements):
+            config_classes, served = self._get_config_flavor_classes(
+                                        matrix_element, diagram_maps[iproc])
+            if not config_classes:
+                continue
+            nclass = len(matrix_element.get_external_flavors_with_iden())
+            no_config = frozenset(range(nclass)) - served
+            if no_config:
+                # none of the configurations describes these flavours
+                output.append((0, iproc + 1, [0] * nprop, sorted(no_config)))
+            # propagators of the diagrams, and all the ones of each class
+            schannels, class_ids = {}, [{} for _ in range(nclass)]
+            for diags in config_classes.values():
+                for idiag, valid in diags:
+                    schannels[idiag] = self._get_schannel_ids(
+                                matrix_element.get('diagrams')[idiag],
+                                nexternal, ninitial, model, new_pdg)
+                    for iclass in valid:
+                        for legs, (_, pdg) in schannels[idiag].items():
+                            class_ids[iclass].setdefault(legs, []).append(pdg)
+            for iconfig, config in enumerate(config_numbers):
+                diags = config_classes.get(config, [])
+                if not diags:
+                    continue
+                # numbered as in the first diagram, the one of SPROP: the order
+                # of the vertices is not the same in all of them
+                first = schannels[diags[0][0]]
+                classes = {}
+                for iclass in sorted(served - diags[0][1]):
+                    # the first diagram that the class has in this
+                    # configuration. It can have none: the clustering
+                    # (ickkw=1) ignores the charges when it selects one. The
+                    # propagators are then those of its other diagrams.
+                    own = [schannels[idiag] for idiag, valid in diags
+                           if iclass in valid]
+                    ids = [0] * nprop
+                    for legs, (number, pdg) in first.items():
+                        if -number > nprop:
+                            continue
+                        if own:
+                            pdg = own[0].get(legs, (0, pdg))[1]
+                        else:
+                            found = class_ids[iclass].get(legs, [pdg])
+                            if pdg not in found:
+                                pdg = -pdg if -pdg in found else found[0]
+                        ids[-number - 1] = pdg
+                    if any(ids[-number - 1] != pdg
+                           for number, pdg in first.values()
+                           if -number <= nprop):
+                        classes.setdefault(tuple(ids), []).append(iclass)
+                for ids, found in classes.items():
+                    output.append((iconfig + 1, iproc + 1, list(ids), found))
+        return output
+
+    def write_flavor_propagators_file(self, writer, matrix_elements=[],
+                                      diagram_maps={}, config_numbers=[]):
+        """Write flavor_propagators.inc (see get_flavor_propagators), which
+        addmothers.f uses for the resonances written in the event."""
+
+        entries, rows = [], []
+        if matrix_elements and not matrix_elements[0].get_nonia():
+            entries = self.get_flavor_propagators(matrix_elements, diagram_maps,
+                                                  config_numbers)
+            # class of each row of IDUP (leshouche.inc)
+            rows = [[i + 1 for i, flavors in
+                     enumerate(me.get_external_flavors_with_iden())
+                     for _ in flavors] for me in matrix_elements]
+            if not entries and max(row[-1] for row in rows) == 1:
+                rows = []
+        lines = ["C     Propagators of the flavor classes for which SPROP",
+                 "C     (configs.inc) has those of another flavor"]
+        nprop = len(entries[0][2]) if entries else 1
+        nrow = max([len(row) for row in rows] + [1])
+        nword = (max([row[-1] for row in rows] + [1]) - 1) \
+                                                     // self.FLAVOR_BITS + 1
+        size = max(1, len(entries))
+        lines += ["INTEGER NFLVPROP, MFLVPROP, NFLVROW, NFLVBIT",
+                  "PARAMETER (NFLVPROP=%d, MFLVPROP=%d)" % (len(entries), nprop),
+                  "PARAMETER (NFLVROW=%d, NFLVBIT=%d)" % (nrow,
+                                                          self.FLAVOR_BITS),
+                  "INTEGER FLVPROP_CONFIG(%d), FLVPROP_PROC(%d)" % (size, size),
+                  "INTEGER FLVPROP_ID(MFLVPROP,%d), FLVPROP_CLASS(%d,%d)" % (
+                      size, nword, size),
+                  "INTEGER FLVROW_CLASS(NFLVROW,%d)" % max(1, len(rows))]
+        if not entries:
+            lines += ["DATA FLVPROP_CONFIG/1*0/, FLVPROP_PROC/1*0/",
+                      "DATA FLVPROP_ID/1*0/, FLVPROP_CLASS/%d*0/" % nword]
+        if not rows:
+            lines.append("DATA FLVROW_CLASS/1*0/")
+        for iproc, row in enumerate(rows):
+            lines += self._integer_column_data('FLVROW_CLASS', iproc + 1,
+                                               row + [0] * (nrow - len(row)))
+        for i, (iconfig, iproc, ids, classes) in enumerate(entries):
+            lines.append("DATA FLVPROP_CONFIG(%d)/%d/, FLVPROP_PROC(%d)/%d/" % (
+                                                i + 1, iconfig, i + 1, iproc))
+            lines += self._integer_column_data('FLVPROP_ID', i + 1, ids)
+            lines += self._integer_column_data('FLVPROP_CLASS', i + 1,
+                    self._flavor_bit_mask(classes, nword * self.FLAVOR_BITS))
+        writer.writelines(lines)
         return True
 
     #===========================================================================
@@ -15785,6 +16027,12 @@ class ProcessExporterFortranMEGroup(ProcessExporterFortranME):
         filename = 'config_nqcd.inc'
         self.write_config_nqcd_file(writers.FortranWriter(filename),
                                     nqcd_list)
+
+        filename = 'flavor_propagators.inc'
+        self.write_flavor_propagators_file(writers.FortranWriter(filename),
+                                    matrix_elements,
+                                    subproc_group.get('diagram_maps'),
+                                    self.written_configs)
 
         filename = 'decayBW.inc'
         self.write_decayBW_file(writers.FortranWriter(filename),

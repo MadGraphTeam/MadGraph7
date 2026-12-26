@@ -11,6 +11,14 @@
        reweighting, the weights depended on the rounding of its momentum.
    OM: an 'add process' refused as a duplicate no longer leaves its first subprocesses in the
        process list (they were written by the next output).
+   OM: LO flavour grouping (the default), madevent output: some resonances written in the event
+       had the wrong charge (w+ > d u~), and with sde_strategy=2 also the wrong flavours
+       (z > u d~). The momenta, colour flow and cross-section were right. With sde_strategy=2
+       a flavour is now only generated in the channels of its own diagrams.
+   OM: MLM merging (ickkw=1) in madevent: the clustering could take a pair of partons for a
+       resonance because the previous event, from another channel, had one there. This gave
+       a few events with a wrong resonance and colour flow (4 of 6000 for g u > w+ w- > 5j).
+       With vector_size > 1 some resonances of the events were also missing or far off shell.
    OM: bug fix for flavor grouping (the default) in both madevent and mg7 outputs: in presence of leptoquarks
    VD: density mode of the reweighting:it was helding the complex conjugate of the density matrix 
        
