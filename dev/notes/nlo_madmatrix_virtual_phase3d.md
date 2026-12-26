@@ -3007,8 +3007,16 @@ j j), on the same Silver 4214 nodes, with the Fortran output in the same job.
     - AVX-512: 42.01 against 42.76 pb, 42.63 against 42.59 pb.
 
     One by one gives the same rate with both backends; batched does not. All are within the
-    errors. About 2.5 % of the recorded requests went unused (54337 of 2184881). Not
-    investigated; the rerun shows whether it remains.
+    errors.
+  - The difference is explained. A fixed-order total is not reproducible even at one seed:
+    the refine steps split their jobs by the CPU time they measure (found by phase 4b). Only
+    the grid step ("Setting up grids") can be compared digit by digit.
+    - At AVX2 seed 42, that step gives 41.17 ± 0.91 pb in both modes.
+    - In all 22 channels (`log_MINT0.txt`), every grid iteration's integral, absolute integral,
+      virtual, Born and χ² are the same in both modes, digit for digit.
+    - What differs is only print-outs: the scale and alpha_s of the first point, the virtual's
+      first-point lines (the record pass evaluates them in another order), the prefetch
+      counters and the times.
 - **The 2 → 2 and 2 → 2+1 cells.** The virtual is 4-10 % of the CPU, so its batching cannot
   gain more than that. The wall times (10-100 s on 24 cores) differ between seeds by more than
   between modes. The run-level differences there (F against mg7 in e⁺e⁻ j and W⁺ j) are noise
