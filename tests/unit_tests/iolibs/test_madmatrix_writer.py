@@ -172,7 +172,9 @@ class TestDependentCouplingArithmetic(unittest.TestCase):
     """An alpha_s-dependent coupling can mix G, double constants and parameters,
     integers and complex numbers in any way: Parameters.h compiles for every
     FPTYPE and gives the value of the expression. complex/(2.*parameter) did
-    not compile with FPTYPE=v, the default."""
+    not compile with FPTYPE=v, the default. Compiled with the optimisation flags
+    of madmatrix.mk: with gcc -O3 -ffast-math the square root of an expression of
+    G did not return for some values of G."""
 
     # as written by the UFO converter; the names are also the Python ones below
     expressions = [
@@ -190,6 +192,7 @@ class TestDependentCouplingArithmetic(unittest.TestCase):
         'std::complex<double>(1.,2.)*G/(3.*mdl_MZ)',
         'G/(std::complex<double>(3.,1.)*mdl_MT) + mdl_complexi',
         'mdl_complexi*((G)*(G))/sqrt((G)*(G) + 1.)',
+        'mdl_complexi*G/pow((G)*(G) + 1.,0.5)',
         'mdl_complexi*aS*mdl_MT/(mdl_MZ + 4.)',
     ]
 
@@ -209,6 +212,13 @@ int main()
   const fptype g = %(g)r;
   const auto lane = []( const fptype& x, int ) { return (double)x; };
 #endif
+  // many values of G first: whether an iteration converges depends on the value
+  volatile double sink = 0;
+  for( int k = 0; k < 400; k++ )
+  {
+    const auto scan = Parameters_dependentCouplings::computeDependentCouplings_fromG( g * (fptype)( 0.5 + k * 0.0031 ), params );
+%(sinks)s
+  }
   const auto out = Parameters_dependentCouplings::computeDependentCouplings_fromG( g, params );
   for( int i = 0; i < nlane; i++ )
   {
@@ -268,12 +278,14 @@ int main()
         source = os.path.join(directory, 'probe.cc')
         with open(source, 'w') as stream:
             stream.write(self.probe % {'g': strong, 'prints': '\n'.join(prints),
+                'sinks': '\n'.join('    sink = sink + lane( cxreal( scan.%s ), 0 ) + lane( cximag( scan.%s ), 0 );'
+                                   % (name, name) for name in names),
                 'params': ', '.join(repr(values[slots[i]]) for i in range(len(slots)))})
 
         def expected(lane):
             g = strong * (1 + lane)
             scope = dict(values, G=g, aS=g * g / 4. / math.pi,
-                         mdl_complexi=1j, sqrt=cmath.sqrt, complex=complex)
+                         mdl_complexi=1j, sqrt=cmath.sqrt, pow=pow, complex=complex)
             return [complex(eval(expr.replace('std::complex<double>', 'complex'), scope))
                     for expr in self.expressions]
 
@@ -287,13 +299,16 @@ int main()
         def run(case):
             (name, backend, flags), fptype = case
             executable = os.path.join(directory, '%s_%s' % (name, fptype))
-            built = subprocess.run(['g++', '-std=c++20', '-O1'] + flags + precisions[fptype] +
+            built = subprocess.run(['g++', '-std=c++20', '-O3', '-ffast-math'] + flags + precisions[fptype] +
                 ['-I' + path for path in (directory, os.path.join(templates, 'backend', backend),
                                           os.path.join(templates, 'backend', 'common'), templates)] +
                 [source, '-o', executable], capture_output=True, text=True)
             if built.returncode:
                 return built.stderr, None
-            return '', subprocess.run([executable], capture_output=True, text=True).stdout
+            try:
+                return '', subprocess.run([executable], capture_output=True, text=True, timeout=20).stdout
+            except subprocess.TimeoutExpired:
+                return 'the couplings are not computed within 20 s', None
 
         cases = [(variant, fptype) for variant in self.variants() for fptype in precisions]
         with ThreadPoolExecutor(2) as pool:
