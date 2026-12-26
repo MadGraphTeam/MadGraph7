@@ -65,6 +65,9 @@ ANNOUNCEMENT:
        (g a > t t~ in this example) no longer stops the run with a ZeroDivisionError.
    OM: EW Sudakov at fixed order: an [LOonly=QCD QED] --ewsudakov output with both LO1 and LO2
        stopped with "orders_to_amp_split_pos: Could not find orders 6 0".
+   OM: pyamplicol: a MadGraph release no longer ships a pre-compiled pyamplicol for Intel Macs
+       (macOS x86_64): `install pyamplicol` builds it from source there, as for madspace.
+       Apple silicon and Linux x86_64 keep their wheels.
    TH: pyamplicol: the pre-compiled wheels of a release were refused by the [amplicol] output
        ("source hash mismatch"), since they recorded the hash of the sdist they are built
        from, where maturin rewrites Cargo.toml files. The sdist now carries the hash of the
