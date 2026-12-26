@@ -1427,10 +1427,12 @@ IntegralEstimate ChannelEventGenerator::first_step_integral() const {
 }
 
 // The first nonzero weight may be in a batch that only serves to plan the next ones.
-// Without an integral, the channel would not get any events.
+// Without an integral, the channel would not get any events. Once the integral is
+// complete, 0 is the result: replacing it would only count that batch if it was high.
 bool ChannelEventGenerator::uses_current_integral() const {
     return !_integral.has_estimate() ||
-        (_integral.estimate().mean_abs == 0. && _abs_cross_section.mean() > 0.);
+        (!_integral.complete() && _integral.estimate().mean_abs == 0. &&
+         _abs_cross_section.mean() > 0.);
 }
 
 bool ChannelEventGenerator::weights_finite() const {

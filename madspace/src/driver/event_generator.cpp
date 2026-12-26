@@ -320,6 +320,19 @@ void EventGenerator::run_generate(GenerateMode mode) {
         }
         apply_pending_changes();
 
+        // Nonzero weights were found, but only in batches without a weight in the
+        // integrals, which are all 0: start them again, there would be no events.
+        if (std::all_of(_channels.begin(), _channels.end(), [](auto& channel) {
+                return channel->integral_complete() &&
+                    channel->abs_integral_estimate(false) == 0.;
+            }) &&
+            std::any_of(_channels.begin(), _channels.end(), [](auto& channel) {
+                return channel->abs_cross_section().mean() > 0.;
+            })) {
+            for (auto& channel : _channels) {
+                channel->reopen_integral(0.);
+            }
+        }
         update_integral_fractions();
         // only with the steps drained, they are not in the commit order of the jobs
         for (auto& channel : _channels) {

@@ -75,7 +75,9 @@ A batch that is planned and then dropped (the user lowers the event target) has 
 points, so its weight counts as left over. Channels that only had zeros have to complete
 their integral as well. If the first nonzero weight is in a pilot batch, the average over
 the current points (`uses_current_integral()`) stands in for the estimate of 0, since the
-channel would not get any events otherwise.
+channel would not get any events otherwise. That ends when the integral is complete: an
+estimate of 0 is then the result, as the pilot batch would only count if it was high. If
+all channels end like this, their integrals start again (`reopen_integral(0.)`).
 
 `optimize()`, `fix_max_weights()` and a larger event target set during the run
 generate more points than were planned, for a reason that does not depend on the

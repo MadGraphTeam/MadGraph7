@@ -268,6 +268,54 @@ def test_survey_with_zeros_only(tmp_path, reference, survey_max_iters):
     assert np.sqrt(np.mean(np.square(pulls))) < 1.7
 
 
+def test_pilot_batch_does_not_enter_the_integral(tmp_path, reference):
+    """Without a survey, the first batch of a channel only serves to plan the next
+    ones. It must not replace their integral if they only find zeros."""
+
+    def few_me(momenta):
+        return 1.0 * (np.mod(momenta[:, 3, 1] * 1e4, 1.0) < 5e-4)
+
+    exact = reference / (1.0 + TAIL_FRACTION * TAIL_WEIGHT) * 5e-4
+    count = 50
+    means = []
+    for seed in range(24):
+        _, _, channels = generate(
+            str(tmp_path / str(seed)),
+            [flat_me] + [few_me] * count,
+            target_count=100,
+            pt_mins=(20.0,) * (count + 1),
+            seed=100 + seed,
+            threads=4,
+            config_kwargs={"cpu_batch_size": 1000},
+            survey=False,
+        )
+        means.append(np.mean([channel.status().mean for channel in channels[1:]]))
+    error = np.std(means, ddof=1) / np.sqrt(len(means))
+    assert error / exact < 0.06
+    assert abs(np.mean(means) - exact) < 3.0 * error
+
+
+@pytest.mark.parametrize("count", [1, 3])
+def test_events_if_only_the_pilot_batch_was_nonzero(tmp_path, count):
+    """With one event, the batches with a weight often only find zeros. The run still
+    needs an integral and an event."""
+    for seed in range(12):
+        status, events, _ = generate(
+            str(tmp_path / str(seed)),
+            rare_me,
+            target_count=1,
+            pt_mins=(20.0,) * count,
+            seed=100 + seed,
+            threads=4,
+            config_kwargs={"cpu_batch_size": 1000},
+            survey=False,
+        )
+        assert status.done
+        assert status.mean > 0.0
+        assert len(events) == 1
+        assert np.all(events["weight"] > 0.0)
+
+
 def make_channels(run_dir, matrix_element, count, threads=1, histograms=None, **kwargs):
     os.makedirs(run_dir, exist_ok=True)
     context, alphas_file = make_context(run_dir, threads)

@@ -336,8 +336,8 @@ public:
     /// independent.
     IntegralEstimate result_integral() const;
     /// The integral of the first step, see @ref PlannedIntegral. If the batches with a
-    /// planned weight only had zeros so far, the average over the points since the
-    /// last reset of the event files.
+    /// planned weight only had zeros so far and the integral is not complete, the average
+    /// over the points since the last reset of the event files.
     IntegralEstimate first_step_integral() const;
     /// Whether the weights since the last reset of the event files are finite.
     bool weights_finite() const;
