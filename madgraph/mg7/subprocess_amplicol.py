@@ -144,8 +144,8 @@ def channel_topology(
 
 def channel_topologies(meta: dict, process: MadgraphProcess) -> list[tuple]:
     """channel_topology of every phase-space channel of a subprocess."""
-    incoming_masses = [process.get_mass(pid) for pid in clean_pids(meta["incoming"])]
-    outgoing_masses = [process.get_mass(pid) for pid in clean_pids(meta["outgoing"])]
+    incoming_masses = [process.get_mass(pid) for pid in clean_pids(meta["incoming"], meta)]
+    outgoing_masses = [process.get_mass(pid) for pid in clean_pids(meta["outgoing"], meta)]
     return [
         channel_topology(
             incoming_masses,
@@ -165,7 +165,7 @@ def active_resonances(meta: dict, get_mass, get_width) -> dict:
     apart: each is the channel of a copy of the flavours, in this subprocess or
     another one, and its density counts once in the weights of every copy."""
     leg_masses = [
-        get_mass(pid) for pid in clean_pids(meta["incoming"] + meta["outgoing"])
+        get_mass(pid) for pid in clean_pids(meta["incoming"] + meta["outgoing"], meta)
     ]
 
     def active(resonance):
@@ -381,8 +381,8 @@ def amplicol_subproc_args(meta: dict, process: MadgraphProcess) -> ms.SubprocArg
     else:
         layout = dict(
             topologies=[chain_topology(
-                [process.get_mass(pid) for pid in clean_pids(meta["incoming"])],
-                [process.get_mass(pid) for pid in clean_pids(meta["outgoing"])],
+                [process.get_mass(pid) for pid in clean_pids(meta["incoming"], meta)],
+                [process.get_mass(pid) for pid in clean_pids(meta["outgoing"], meta)],
             )],
             permutations=[[]],
             diagram_indices=[[]],
@@ -482,12 +482,12 @@ class AmplicolSubprocess(MadgraphSubprocess):
         share a matrix element into one channel, so its cuts, built for the
         first flavour, must select the same particles for all of them."""
         options = [
-            clean_pids(pdgs) for flavor in self.meta["flavors"]
+            clean_pids(pdgs, self.meta) for flavor in self.meta["flavors"]
             for pdgs in flavor["options"]
         ]
         # the flavours the events can be switched to as well
         if self.switch is not None:
-            options += [clean_pids(pdgs) for pdgs in self.switch["targets"]]
+            options += [clean_pids(pdgs, self.meta) for pdgs in self.switch["targets"]]
         for item in self.process.cut_data:
             for group in item.observable_kwargs["select_pids"]:
                 if len({tuple(pid in group for pid in pdgs) for pdgs in options}) > 1:

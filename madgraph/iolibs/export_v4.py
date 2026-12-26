@@ -12456,13 +12456,14 @@ class ProcessExporterFortranME(ProcessExporterFortran):
         
         # indicate the PDG of all initial particle
         try:
-            pdgs1 = [p.get_initial_pdg(1) for me in matrix_elements for m in me.get('matrix_elements') for p in m.get('processes') if p.get_initial_pdg(1)]
-            pdgs2 = [p.get_initial_pdg(2) for me in matrix_elements for m in me.get('matrix_elements') for p in m.get('processes') if p.get_initial_pdg(2)]
+            mes = [m for me in matrix_elements for m in me.get('matrix_elements')]
         except AttributeError:
-            pdgs1 = [p.get_initial_pdg(1) for m in matrix_elements.get('matrix_elements') for p in m.get('processes') if p.get_initial_pdg(1)]
-            pdgs2 = [p.get_initial_pdg(2) for m in matrix_elements.get('matrix_elements') for p in m.get('processes') if p.get_initial_pdg(2)]
-        self.proc_characteristic['pdg_initial1'] = pdgs1
-        self.proc_characteristic['pdg_initial2'] = pdgs2
+            mes = matrix_elements.get('matrix_elements')
+        for beam in (1, 2):
+            self.proc_characteristic['pdg_initial%d' % beam] = [
+                banner_mod.conventional_pdg(p, p.get_initial_pdg(beam))
+                for m in mes for p in m.get('processes')
+                if p.get_initial_pdg(beam)]
         
         
         modelname = self.opt['model']

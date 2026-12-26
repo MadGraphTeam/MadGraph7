@@ -2518,11 +2518,16 @@ class MG7ObservablePidsTest(unittest.TestCase):
         from madgraph.mg7 import launch as mg7_launch
         self.launch = mg7_launch
 
-    @staticmethod
-    def meta(outgoing, options):
+    MERGED = {'81': [1, 2, 3, 4], '82': [11, 13], '83': [12, 14, 16]}
+    # loop_sm: its ghost is 82
+    MERGED_LOOP = {'81': [1, 2, 3, 4], '92': [11, 13], '83': [12, 14, 16]}
+
+    @classmethod
+    def meta(cls, outgoing, options, merged=None):
         return {
             'incoming': [81, -81],
             'outgoing': outgoing,
+            'merged_particles': merged or cls.MERGED,
             'flavors': [{'index': i, 'options': [option], 'mirror': False}
                         for i, option in enumerate(options)],
         }
@@ -2537,6 +2542,26 @@ class MG7ObservablePidsTest(unittest.TestCase):
         self.assertEqual(
             self.launch.observable_pids(meta, self.kwargs('pair_mass')),
             [1, 1, 11, 11, 21, 21])
+
+    def test_the_group_ids_are_those_of_the_model(self):
+        # the merged leptons of loop_sm are 92, and 82 is a real particle there
+        meta = self.meta([-92, 92, 82], [[2, -2, -11, 11, 82],
+                                         [2, -2, -13, 13, 82]],
+                         merged=self.MERGED_LOOP)
+        self.assertEqual(self.launch.clean_pids(meta['outgoing'], meta),
+                         [11, 11, 82])
+        self.assertEqual(
+            self.launch.observable_pids(meta, self.kwargs('pair_mass'), strict=True),
+            [1, 1, 11, 11, 82])
+        electrons = self.kwargs('pt', ([11, -11],))
+        with self.assertRaises(ValueError):
+            self.launch.observable_pids(meta, electrons, strict=True)
+
+    def test_madspace_knows_the_merged_quark_as_81(self):
+        meta = {'merged_particles': {'94': [1, 2, 3, 4], '92': [11, 13]}}
+        self.assertEqual([self.launch.topology_pid(pid, meta)
+                          for pid in (94, -94, 92, 81, 23)],
+                         [81, -81, 92, 81, 23])
 
     def test_sfos_gets_the_signed_flavours(self):
         meta = self.meta([-82, 82, 21, 21], [[2, -2, -11, 11, 21, 21],
@@ -2557,6 +2582,7 @@ class MG7ObservablePidsTest(unittest.TestCase):
         member = self.meta([-82, 82, 81, -81], [[2, -2, -11, 11, 1, -1],
                                                  [2, -2, -13, 13, 3, -3]])
         merged = {'incoming': [81, -81], 'outgoing': [-82, 82, 81, -81],
+                  'merged_particles': self.MERGED,
                   'subprocesses': [0],
                   'flavors': [{'subprocess': 0, 'flavor': 0},
                               {'subprocess': 0, 'flavor': 1}]}

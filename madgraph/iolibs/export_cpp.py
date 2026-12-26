@@ -3207,6 +3207,8 @@ class ProcessExporterMG7(ProcessExporterCPP):
             merged_subproc_info.append({
                 "incoming": subproc_info["incoming"],
                 "outgoing": subproc_info["outgoing"],
+                # none in the [amplicol] entries, which have real pdg ids
+                "merged_particles": subproc_info.get("merged_particles", {}),
                 "subprocesses": subproc_indices,
                 "channels": channels,
                 "flavors": flavors,
@@ -3683,6 +3685,11 @@ class ProcessExporterMG7(ProcessExporterCPP):
                                 for pid in pc['pdg_initial1'] + pc['pdg_initial2'])
             pc['has_fsr'] = any(abs(fid) in colored
                                 for p in procs for fid in p.get_final_ids())
+            # the codes the readers of proc_characteristics know (81, 82, 83)
+            for beam in (1, 2):
+                pc['pdg_initial%d' % beam] = [
+                    banner_mod.conventional_pdg(p, p.get_initial_pdg(beam))
+                    for p in procs if p.get_initial_pdg(beam)]
             # the max_jet_flavor the MLM clustering needs (enforced at launch,
             # RunCardMG7.check_mlm_max_jet_flavor): the same value as the
             # run_card default, unknown (0) for a model with no flavour scheme
