@@ -241,7 +241,7 @@ check_sudakov_angle2: $(EWSUD2) $(libmadloop)
 	$(FC) -o check_sudakov_angle2 $(EWSUD2) $(NLOLIBS) $(APPLLIBS) $(LINKLIBS) $(FJLIBS) $(LDFLAGS)
 	strip check_sudakov_angle2
 
-check_poles: $(POLES) $(libmadloop)
+check_poles: $(POLES) $(libmadloop) makefile $(LIBS)
 	$(FC) -o check_poles $(POLES) $(NLOLIBS) $(APPLLIBS) $(LINKLIBS) $(FJLIBS) $(FO_EXTRAPATHS) $(FO_EXTRALIBS) $(LDFLAGS)
 	strip check_poles
 
