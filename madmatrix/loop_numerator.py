@@ -1288,15 +1288,15 @@ class LoopNumeratorWriter(object):
         out += self.driver_table_lines()
         out.append('')
         out.append('  // The Born wavefunctions W[n-1] (MadLoop\'s W(n)), the Born amplitudes AMP and the counterterm')
-        out.append('  // amplitudes AMPL[3 * (n - 1) + order in epsilon] (MadLoop\'s AMPL(order + 1, n)) of one helicity,')
-        out.append('  // the same in every lane, and the flavour row of each lane: hel[i] the helicity of leg i,')
+        out.append('  // amplitudes AMPL[3 * (n - 1) + order in epsilon] (MadLoop\'s AMPL(order + 1, n)) of one helicity')
+        out.append('  // configuration and one flavour row per lane: hel_sv[i] the helicity of leg i in each lane,')
         out.append('  // flavors[l * nexternal + i] the 0-based flavour index of leg i in lane l, rows[l] the 0-based')
         out.append('  // flavour row of lane l, which the masks test (neither is checked: the caller keeps them in')
         out.append('  // range). W holds nwavefuncs objects with their storage (a')
         out.append('  // wavefunction that no lane\'s row needs keeps its value); AMP and AMPL, with nbornamps and')
         out.append('  // 3 * nctamps amplitudes, are zeroed here.')
         out.append('  template<class M_ACCESS, class W_ACCESS, class A_ACCESS>')
-        out.append('  static void tree_amplitudes( const fptype_momenta* momenta, const int* hel, const int* flavors,')
+        out.append('  static void tree_amplitudes( const fptype_momenta* momenta, const fptype_amp_sv* hel_sv, const int* flavors,')
         out.append('                               [[maybe_unused]] const int* rows, [[maybe_unused]] const cxtype_sv* COUP,')
         out.append('                               [[maybe_unused]] const fptype* PARAM, ALOHAOBJ* W, cxtype_sv* AMP,')
         out.append('                               cxtype_sv* AMPL )')
@@ -1315,8 +1315,6 @@ class LoopNumeratorWriter(object):
             out += ['      FLV_COUPLING_VIEW( flv_partner1[%d], flv_partner2[%d], reinterpret_cast<const fptype*>( flv_values[%d] ) ),'
                     % (i, i, i) for i in range(len(tables))]
             out.append('    };')
-        out.append('    fptype_amp_sv hel_sv[%d];' % self.nexternal)
-        out.append('    for( int i = 0; i < %d; i++ ) hel_sv[i] = fptype_amp_sv{} + fptype_amp( hel[i] );' % self.nexternal)
         out.append('    for( int i = 0; i < %d; i++ ) AMP[i] = cxzero_sv();' % self.nborn)
         out.append('    for( int i = 0; i < %d; i++ ) AMPL[i] = cxzero_sv();' % (3 * self.nctamps))
         for call in self.tree_calls:

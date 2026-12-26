@@ -20,6 +20,20 @@
 ! The library, its backend (MG7_NLO_BORN_BACKEND) and the parameter card are
 ! found as the Born libraries are (mc_born_madmatrix). One driving thread:
 ! the reductions of the library keep global state.
+!
+! The prefetch of a fixed-order cohort (Phase 3d, step 5): the record pass of
+! the cohort (driver_mintFO.f, fo_virtual_prefetch_dispatch) asks for the
+! virtual of each of its draws through BinothLHA.f, which virtual_madmatrix.f
+! turns into requests (mmv_record). The first call of the integrand after
+! them evaluates them all, in calls of the library with one threshold each,
+! in the order of the record pass (one call for the page: the library makes
+! its SIMD pages, its reductions one event at a time). The calls of the
+! integrand then take the answer of the request with the same inputs, every
+! bit of them (momenta, helicity, flavour, g, mu_r, threshold); one without
+! a match is evaluated alone. The library computes each event alone and in
+! the order of the calls of the integrand, so the answers are the bytes of
+! those without the prefetch. mmv_begin starts a cohort and counts the
+! answers no call took.
 module mc_virtual_madmatrix
   use iso_c_binding
   use mc_born_madmatrix, only: mmb_backend, mmb_card, mmb_library_file, mmb_open, &
@@ -74,9 +88,19 @@ module mc_virtual_madmatrix
   logical, save :: threshold_set = .false., evaluated = .false.
   integer, save :: forbid_double_check = -1, collier_uv = -1, collier_ir = -1
   integer, save :: last_code = 0
+  ! The requests of the cohort (mmv_record), the first ndispatched of them
+  ! evaluated, and their answers; used once taken by a call
+  integer, save :: nrequests = 0, ndispatched = 0, next_request = 1
+  real(8), allocatable, save :: req_p(:,:,:)            ! (0:3, npar, request)
+  integer, allocatable, save :: req_hel(:), req_flavour(:), req_code(:)
+  real(8), allocatable, save :: req_g(:), req_mu(:), req_prec(:), req_born(:)
+  real(8), allocatable, save :: req_loop(:,:,:)         ! (nsqso, 3, request)
+  real(8), allocatable, save :: req_accuracy(:,:)       ! (0:nsqso, request)
+  logical, allocatable, save :: req_used(:)
+  integer(8), save :: n_recorded = 0, n_served = 0, n_alone = 0, n_unused = 0, n_batches = 0
 
   public :: mmv_load, mmv_evaluate, mmv_option, mmv_nsqso, mmv_answer_dimension, &
-       mmv_power, mmv_code_library
+       mmv_power, mmv_code_library, mmv_record, mmv_begin, mmv_report
 
 contains
 
@@ -164,14 +188,21 @@ contains
     integer(c_int) :: input_keys(5), output_keys(4)
     type(c_ptr) :: inputs(5), outputs(4)
     integer(c_size_t) :: ninputs
-    integer :: i, k
+    integer :: i, k, j
     if (status /= 1) call fail('the virtual is called before it is loaded')
-    if (.not. threshold_set .or. prec_asked /= threshold) then
-       if (set_parameter(handle, 'umami:loop_threshold'//c_null_char, prec_asked, 0d0) &
-            /= umami_success) call fail('umami:loop_threshold')
-       threshold = prec_asked
-       threshold_set = .true.
+    if (ndispatched < nrequests) call dispatch()
+    if (nrequests > 0) then
+       j = find(p, hel, flavour, g, mu_r, prec_asked)
+       if (j > 0) then
+          req_used(j) = .true.
+          n_served = n_served + 1
+          call answer(req_born(j), req_loop(:,:,j), req_accuracy(:,j), req_code(j), ans, &
+               prec_found, ret_code)
+          return
+       end if
     end if
+    n_alone = n_alone + 1
+    call set_threshold(prec_asked)
     allocate(momenta(npar, 0:3), loop(nsqso, 3), accuracy(0:nsqso))
     do i = 1, npar
        momenta(i, :) = p(:, i)
@@ -194,6 +225,16 @@ contains
          4_c_size_t, output_keys, outputs) /= umami_success) &
          call fail('the evaluation failed: '//mmb_c_string(last_error(handle)))
     evaluated = .true.
+    call answer(born, loop, accuracy, code, ans, prec_found, ret_code)
+  end subroutine mmv_evaluate
+
+  ! MadLoop's ANS, PREC_FOUND and RET_CODE from the outputs of one event
+  subroutine answer(born, loop, accuracy, code, ans, prec_found, ret_code)
+    real(8), intent(in) :: born, loop(:,:), accuracy(0:)
+    integer, intent(in) :: code
+    real(8), intent(out) :: ans(0:3,0:*), prec_found(0:*)
+    integer, intent(out) :: ret_code
+    integer :: i, k
     ans(:, 0:max(nsqso, nsqso_born)) = 0d0
     ans(0, 0) = born
     do k = 1, 3
@@ -202,10 +243,181 @@ contains
           if (selected(i)) ans(k, 0) = ans(k, 0) + loop(i, k)
        end do
     end do
-    prec_found(0:nsqso) = accuracy
+    prec_found(0:nsqso) = accuracy(0:nsqso)
     ret_code = code
     last_code = code
-  end subroutine mmv_evaluate
+  end subroutine answer
+
+  ! umami:loop_threshold, MadLoop's PREC_ASKED, when it changes
+  subroutine set_threshold(prec_asked)
+    real(8), intent(in) :: prec_asked
+    if (threshold_set .and. prec_asked == threshold) return
+    if (set_parameter(handle, 'umami:loop_threshold'//c_null_char, prec_asked, 0d0) &
+         /= umami_success) call fail('umami:loop_threshold')
+    threshold = prec_asked
+    threshold_set = .true.
+  end subroutine set_threshold
+
+  ! A cohort begins: the answers of the last that no call took are counted
+  subroutine mmv_begin()
+    if (nrequests > 0) n_unused = n_unused + count(.not. req_used(:nrequests))
+    nrequests = 0
+    ndispatched = 0
+    next_request = 1
+  end subroutine mmv_begin
+
+  ! A request of the record pass: SLOOPMATRIXHEL_THRES_FLAVOR's inputs
+  subroutine mmv_record(p, hel, flavour, g, mu_r, prec_asked)
+    real(8), intent(in) :: p(0:3,*), g, mu_r, prec_asked
+    integer, intent(in) :: hel, flavour
+    integer :: n
+    if (status /= 1) call fail('the virtual is recorded before it is loaded')
+    if (ndispatched > 0) call fail('a request recorded after its cohort was evaluated')
+    n = nrequests + 1
+    call reserve(n)
+    req_p(:, :, n) = p(0:3, 1:npar)
+    req_hel(n) = hel
+    req_flavour(n) = flavour
+    req_g(n) = g
+    req_mu(n) = mu_r
+    req_prec(n) = prec_asked
+    req_used(n) = .false.
+    nrequests = n
+    n_recorded = n_recorded + 1
+  end subroutine mmv_record
+
+  ! The requests of the cohort, in calls of the library with one threshold
+  ! each (one for a whole cohort in a run: PrecisionVirtualAtRunTime)
+  subroutine dispatch()
+    integer :: first, last
+    first = ndispatched + 1
+    do while (first <= nrequests)
+       last = first
+       do while (last < nrequests)
+          if (req_prec(last + 1) /= req_prec(first)) exit
+          last = last + 1
+       end do
+       call evaluate_requests(first, last)
+       first = last + 1
+    end do
+    ndispatched = nrequests
+  end subroutine dispatch
+
+  subroutine evaluate_requests(first, last)
+    integer, intent(in) :: first, last
+    real(c_double), allocatable, target :: momenta(:,:,:), scale(:), g_strong(:), born(:), &
+         loop(:,:,:), accuracy(:,:)
+    integer(c_int), allocatable, target :: row(:), helicity(:), code(:)
+    integer(c_int) :: input_keys(5), output_keys(4)
+    type(c_ptr) :: inputs(5), outputs(4)
+    integer :: m, e, i, j
+    m = last - first + 1
+    call set_threshold(req_prec(first))
+    allocate(momenta(m, npar, 0:3), scale(m), g_strong(m), born(m), loop(m, nsqso, 3), &
+         accuracy(m, 0:nsqso), row(m), helicity(m), code(m))
+    do e = 1, m
+       j = first + e - 1
+       do i = 1, npar
+          momenta(e, i, :) = req_p(:, i, j)
+       end do
+       row(e) = req_flavour(j) - 1
+       scale(e) = req_mu(j)
+       g_strong(e) = req_g(j)
+       ! a negative index sums the helicities, as a call without one
+       helicity(e) = merge(-1, req_hel(j) - 1, req_hel(j) == -1)
+    end do
+    input_keys = [in_momenta, in_flavor_index, in_scale, in_g_strong, in_helicity_index]
+    inputs = [c_loc(momenta), c_loc(row), c_loc(scale), c_loc(g_strong), c_loc(helicity)]
+    output_keys = [out_matrix_element, out_loop, out_loop_accuracy, out_loop_return_code]
+    outputs = [c_loc(born), c_loc(loop), c_loc(accuracy), c_loc(code)]
+    if (evaluate(handle, int(m, c_size_t), int(m, c_size_t), 0_c_size_t, 5_c_size_t, input_keys, &
+         inputs, 4_c_size_t, output_keys, outputs) /= umami_success) &
+         call fail('the evaluation of a cohort failed: '//mmb_c_string(last_error(handle)))
+    evaluated = .true.
+    n_batches = n_batches + 1
+    do e = 1, m
+       j = first + e - 1
+       req_born(j) = born(e)
+       req_loop(:, :, j) = loop(e, :, :)
+       req_accuracy(:, j) = accuracy(e, :)
+       req_code(j) = code(e)
+    end do
+  end subroutine evaluate_requests
+
+  ! The unused request with these inputs (0: none), from the one after the
+  ! last taken: the integrand asks in the order of the record pass
+  integer function find(p, hel, flavour, g, mu_r, prec_asked)
+    real(8), intent(in) :: p(0:3,*), g, mu_r, prec_asked
+    integer, intent(in) :: hel, flavour
+    integer :: k, j
+    find = 0
+    do k = 0, nrequests - 1
+       j = mod(next_request - 1 + k, nrequests) + 1
+       if (req_used(j)) cycle
+       if (req_hel(j) /= hel .or. req_flavour(j) /= flavour) cycle
+       if (.not. same(req_g(j), g) .or. .not. same(req_mu(j), mu_r) .or. &
+            .not. same(req_prec(j), prec_asked)) cycle
+       if (.not. all(same_bits(req_p(:, :, j), p(0:3, 1:npar)))) cycle
+       find = j
+       next_request = mod(j, nrequests) + 1
+       return
+    end do
+  end function find
+
+  elemental logical function same_bits(a, b)
+    real(8), intent(in) :: a, b
+    same_bits = transfer(a, 0_8) == transfer(b, 0_8)
+  end function same_bits
+
+  logical function same(a, b)
+    real(8), intent(in) :: a, b
+    same = same_bits(a, b)
+  end function same
+
+  ! Room for n requests
+  subroutine reserve(n)
+    integer, intent(in) :: n
+    integer :: capacity
+    real(8), allocatable :: p3(:,:,:), l3(:,:,:), a2(:,:), r1(:)
+    integer, allocatable :: i1(:)
+    logical, allocatable :: u1(:)
+    capacity = 0
+    if (allocated(req_hel)) capacity = size(req_hel)
+    if (n <= capacity) return
+    capacity = max(64, 2*capacity, n)
+    if (.not. allocated(req_hel)) then
+       allocate(req_p(0:3, npar, capacity), req_hel(capacity), req_flavour(capacity), &
+            req_code(capacity), req_g(capacity), req_mu(capacity), req_prec(capacity), &
+            req_born(capacity), req_loop(nsqso, 3, capacity), req_accuracy(0:nsqso, capacity), &
+            req_used(capacity))
+       return
+    end if
+    allocate(p3(0:3, npar, capacity)); p3(:, :, :nrequests) = req_p(:, :, :nrequests)
+    call move_alloc(p3, req_p)
+    allocate(l3(nsqso, 3, capacity)); l3(:, :, :nrequests) = req_loop(:, :, :nrequests)
+    call move_alloc(l3, req_loop)
+    allocate(a2(0:nsqso, capacity)); a2(:, :nrequests) = req_accuracy(:, :nrequests)
+    call move_alloc(a2, req_accuracy)
+    allocate(u1(capacity)); u1(:nrequests) = req_used(:nrequests); call move_alloc(u1, req_used)
+    allocate(i1(capacity)); i1(:nrequests) = req_hel(:nrequests); call move_alloc(i1, req_hel)
+    allocate(i1(capacity)); i1(:nrequests) = req_flavour(:nrequests); call move_alloc(i1, req_flavour)
+    allocate(i1(capacity)); i1(:nrequests) = req_code(:nrequests); call move_alloc(i1, req_code)
+    allocate(r1(capacity)); r1(:nrequests) = req_g(:nrequests); call move_alloc(r1, req_g)
+    allocate(r1(capacity)); r1(:nrequests) = req_mu(:nrequests); call move_alloc(r1, req_mu)
+    allocate(r1(capacity)); r1(:nrequests) = req_prec(:nrequests); call move_alloc(r1, req_prec)
+    allocate(r1(capacity)); r1(:nrequests) = req_born(:nrequests); call move_alloc(r1, req_born)
+  end subroutine reserve
+
+  ! The counters of the prefetch, at the end of the run (nothing without it)
+  subroutine mmv_report()
+    if (nrequests > 0) n_unused = n_unused + count(.not. req_used(:nrequests))
+    nrequests = 0
+    ndispatched = 0
+    if (n_recorded == 0 .and. n_alone == 0) return
+    write(*,'(a,5(a,i0))') 'MG7 NLO virtual prefetch:', ' recorded ', n_recorded, &
+         ', taken ', n_served, ', unused ', n_unused, ', evaluated alone ', n_alone, &
+         ', library calls ', n_batches
+  end subroutine mmv_report
 
   ! FORCE_STABILITY_CHECK, SET_FORBID_HEL_DOUBLECHECK,
   ! COLLIER_COMPUTE_UV_POLES and COLLIER_COMPUTE_IR_POLES: what MadLoop reads

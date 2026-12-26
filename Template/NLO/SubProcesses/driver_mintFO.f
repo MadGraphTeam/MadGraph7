@@ -415,6 +415,7 @@ c EW Sudakov amplitudes; runs without either keep the one-draw loop.
             call mint(sigint,capacity=fo_vector_size,
      $           fo_hook=fo_real_prefetch_hook)
             call fo_kin_report()
+            call fo_virtual_report()
             write (*,'(a,f12.3,a,f12.3,a)') 'Fixed-order cohort time: '/
      $           /'prefetch passes',fo_cohort_time(1),' s, real batches',
      $           fo_cohort_time(2),' s'
@@ -711,6 +712,7 @@ c that flavour is stratified rather than Monte Carlo sampled.
             if (ickkw.eq.3) call set_FxFx_scale(0,p)
 
             nFKS_born=BORN_FKS_CONFIG_D(iflav_config)
+            virtual_class=iflav_config
             born_class=BORN_FLAVOR_INDEX_D(nFKS_born)
 
 c The n-body contribution is independent of which topology was selected.
@@ -1017,6 +1019,7 @@ c generation evaluates it in amplitudes_vec): evaluate it here.
 c The nbody contributions
       if (abrv.eq.'real') goto 11
       nbody=.true.
+      virtual_class=1
       call get_born_nFKSprocess(nFKS_picked,nFKS_born)
       call update_fks_dir_FO(nFKS_born)
       if (ini_fin_fks(ichan).eq.0) then
@@ -1536,8 +1539,11 @@ c Time of the prefetch passes and of the batched real evaluations
       if (stage.eq.fo_hook_begin) then
          call mg7_fo_real_prefetch_begin()
          call fo_kin_begin()
+         call fo_virtual_begin()
       elseif (stage.eq.fo_hook_draw) then
          call system_clock(t0,rate)
+c The random numbers of the draw's virtuals, prefetched or not
+         call fo_virtual_draws(lane)
          if (mode.eq.2) call mg7_fo_real_prefetch_record(lane)
          if (reuse) then
             kin_mode=kin_record
@@ -1552,6 +1558,8 @@ c Time of the prefetch passes and of the batched real evaluations
       elseif (stage.eq.fo_hook_dispatch) then
          call system_clock(t0,rate)
          if (mode.eq.2) call mg7_fo_real_prefetch_dispatch()
+c The virtuals, once the Borns their helicities are picked from are there
+         if (mode.eq.2) call fo_virtual_prefetch_dispatch()
          call system_clock(t1)
          fo_cohort_time(2)=fo_cohort_time(2)+dble(t1-t0)/dble(rate)
       elseif (stage.eq.fo_hook_point) then
@@ -1644,13 +1652,13 @@ c library result.
       if (abrv.ne.'real') then
          if (grouped) then
             do i=1,NBORN_FLAVOR_CONFIGS
-               call fo_prefetch_born_nbody(BORN_FKS_CONFIG_D(i),x,
+               call fo_prefetch_born_nbody(BORN_FKS_CONFIG_D(i),i,x,
      $              vegas_wgt)
             enddo
          else
             call get_born_nFKSprocess(
      $           ini_fin_fks_map(nFKS_sector,iran_picked),nFKS_born)
-            call fo_prefetch_born_nbody(nFKS_born,x,vegas_wgt)
+            call fo_prefetch_born_nbody(nFKS_born,1,x,vegas_wgt)
          endif
       endif
 c sigint has no n+1-body contributions either (the other modes without
@@ -1687,23 +1695,31 @@ c Every FKS configuration of the picked group, whatever its Born class
       end
 
 
-      subroutine fo_prefetch_born_nbody(nFKS_born,x,vegas_wgt)
+      subroutine fo_prefetch_born_nbody(nFKS_born,iclass,x,vegas_wgt)
 c The n-body Born request of sigint for the Born of FKS configuration
 c nFKS_born, at the Born point it generates for it (its own phase-space
 c point: the real phase space of the prefetch pass builds its own Born).
+c Its virtual too, if sigint evaluates it (bornsoftvirtual_buffered, with
+c the uniform of Born class iclass): its request is made after the Born
+c dispatch (fo_virtual_prefetch_dispatch).
       use fks_phase_space, only: fks_phase_space_point,
      $     generate_born_contribution
       use fks_phase_space_data, only: p1_cnt,p_born
-      use mint_module, only: iconfig
+      use mint_module, only: iconfig,ichan,virtual_fraction,
+     $     virtual_class
       implicit none
       include 'nexternal.inc'
       include 'run.inc'
-      integer nFKS_born,izero
+      integer nFKS_born,iclass,izero
       parameter (izero=0)
       include 'genps.inc'
       include 'born_nhel.inc'
       include 'has_ewsudakov.inc'
       double precision x(99),vegas_wgt,jac,rwgt,born
+      double precision virtual_decision_uniform
+      external virtual_decision_uniform
+      logical fo_virtual_prefetch_on
+      external fo_virtual_prefetch_on
       double complex saveamp(ngraphs,max_bhel)
       type(fks_phase_space_point) phase_space
       logical passcuts
@@ -1723,6 +1739,17 @@ c point: the real phase space of the prefetch pass builds its own Born).
       if (ickkw.eq.3) call set_FxFx_scale(1,p1_cnt(0,1,0))
       if (.not.passcuts(p1_cnt(0,1,0),rwgt)) return
       call sborn_frame(p_born,born)
+c The virtual of bornsoftvirtual_buffered, with its decision, at the scale
+c and coupling of sigint (set_alphaS)
+      if (abrv.ne.'born'.and.abrv.ne.'bosk'.and.
+     $     fo_virtual_prefetch_on()) then
+         virtual_class=iclass
+         if ((virtual_decision_uniform().le.virtual_fraction(ichan).and.
+     $        abrv(1:3).ne.'nov').or.abrv(1:4).eq.'virt') then
+            call set_alphaS(p1_cnt(0,1,0))
+            call fo_virtual_request(nFKS_born,iclass,p_born)
+         endif
+      endif
 c The EW Sudakov amplitudes at the same point (compute_ewsudakov_buffered):
 c one evaluation gives both values of sud_mod
       if (has_ewsudakov.and.abrv.ne.'born'.and.abrv.ne.'bovi'.and.
@@ -1731,6 +1758,188 @@ c one evaluation gives both values of sud_mod
          call sudakov_wrapper_frame(p_born,saveamp)
       endif
       end
+
+      module fo_virtual_prefetch
+c The virtuals of a fixed-order cohort (Phase 3d, step 5,
+c dev/notes/nlo_madmatrix_virtual_phase3d.md): the prefetch pass of each
+c draw lists the virtuals its integrand will evaluate (fo_virtual_request),
+c with the state BinothLHA.f reads (the Born point, its FKS configuration,
+c g and the Ellis-Sexton scale); after the Born dispatch, the record pass
+c (fo_virtual_prefetch_dispatch) calls the integrand's binothlha_amp_frame
+c for each, which picks its helicity from the Born and records its call of
+c the virtual (mc_virtual_madmatrix) instead of making it.
+      implicit none
+      private
+      integer, public :: nvirtuals=0
+      integer, allocatable, public :: v_lane(:),v_class(:),v_fks(:)
+      double precision, allocatable, public :: v_p(:,:,:),v_g(:),
+     $     v_qes2(:)
+      integer*8, public :: n_virtual_requests=0
+      public :: fo_virtual_reserve
+      contains
+      subroutine fo_virtual_reserve(n,npar)
+      integer n,npar,capacity
+      integer, allocatable :: i1(:)
+      double precision, allocatable :: r1(:),p3(:,:,:)
+      capacity=0
+      if (allocated(v_lane)) capacity=size(v_lane)
+      if (n.le.capacity) return
+      capacity=max(64,2*capacity,n)
+      allocate(p3(0:3,npar,capacity))
+      if (nvirtuals.gt.0) p3(:,:,:nvirtuals)=v_p(:,:,:nvirtuals)
+      call move_alloc(p3,v_p)
+      allocate(i1(capacity))
+      if (nvirtuals.gt.0) i1(:nvirtuals)=v_lane(:nvirtuals)
+      call move_alloc(i1,v_lane)
+      allocate(i1(capacity))
+      if (nvirtuals.gt.0) i1(:nvirtuals)=v_class(:nvirtuals)
+      call move_alloc(i1,v_class)
+      allocate(i1(capacity))
+      if (nvirtuals.gt.0) i1(:nvirtuals)=v_fks(:nvirtuals)
+      call move_alloc(i1,v_fks)
+      allocate(r1(capacity))
+      if (nvirtuals.gt.0) r1(:nvirtuals)=v_g(:nvirtuals)
+      call move_alloc(r1,v_g)
+      allocate(r1(capacity))
+      if (nvirtuals.gt.0) r1(:nvirtuals)=v_qes2(:nvirtuals)
+      call move_alloc(r1,v_qes2)
+      end subroutine fo_virtual_reserve
+      end module fo_virtual_prefetch
+
+
+      logical function fo_virtual_prefetch_on()
+c The virtuals of a cohort are prefetched with its reals (mode 2 of
+c mg7_fo_real_prefetch_mode), unless MG7_FO_VIRTUAL_PREFETCH is 0 or off
+c (the check that the prefetch changes no result)
+      implicit none
+      integer state,length,status,mg7_fo_real_prefetch_mode
+      external mg7_fo_real_prefetch_mode
+      character(len=16) value
+      save state
+      data state/-1/
+      if (state.lt.0) then
+         state=0
+         if (mg7_fo_real_prefetch_mode().eq.2) state=1
+         call get_environment_variable('MG7_FO_VIRTUAL_PREFETCH',value,
+     $        length,status)
+         if (status.eq.0.and.(trim(value).eq.'0'.or.
+     $        trim(value).eq.'off')) state=0
+      endif
+      fo_virtual_prefetch_on=state.eq.1
+      end
+
+
+      subroutine fo_virtual_draws(lane)
+c The uniforms of the virtuals of draw lane (mint_module draw_virtual_uniforms):
+c a pair per Born class whose virtual sigint may evaluate
+      use mint_module, only: draw_virtual_uniforms
+      implicit none
+      include 'nexternal.inc'
+      include 'nFKSconfigs.inc'
+      include 'fks_info.inc'
+      integer lane
+      character*4 abrv
+      common /to_abrv/ abrv
+      integer real_channel_type
+      common /c_real_channel_type/ real_channel_type
+      if (real_channel_type.eq.1.or.abrv.eq.'real'.or.abrv.eq.'born'
+     $     .or.abrv.eq.'bosk') return
+      if (HAS_PHYSICAL_FKS_CLASSES) then
+         call draw_virtual_uniforms(lane,NBORN_FLAVOR_CONFIGS)
+      else
+         call draw_virtual_uniforms(lane,1)
+      endif
+      end
+
+
+      subroutine fo_virtual_report()
+c The virtuals the prefetch passes listed, and those the record passes left
+c to the integrand (the set-up of the run or of a flavour, BinothLHA.f);
+c mc_virtual_madmatrix reports what became of the requests
+      use fo_virtual_prefetch, only: n_virtual_requests
+      use mint_module, only: virtual_setup_calls
+      implicit none
+      if (n_virtual_requests.eq.0) return
+      write (*,'(a,i0,a,i0)') 'Fixed-order virtual prefetch: listed ',
+     $     n_virtual_requests,', left to the integrand (set-up) ',
+     $     virtual_setup_calls
+      end
+
+
+      subroutine fo_virtual_begin()
+      use fo_virtual_prefetch, only: nvirtuals
+      implicit none
+      nvirtuals=0
+      end
+
+
+      subroutine fo_virtual_request(nFKS_born,iclass,p_born)
+c A virtual of the prefetch pass of the cohort's current lane
+      use fo_virtual_prefetch
+      use mint_module, only: fo_cohort_lane
+      implicit none
+      include 'nexternal.inc'
+      include 'coupl.inc'
+      integer nFKS_born,iclass
+      double precision p_born(0:3,nexternal-1)
+      double precision qes2
+      common /coupl_es/ qes2
+      call fo_virtual_reserve(nvirtuals+1,nexternal-1)
+      nvirtuals=nvirtuals+1
+      v_lane(nvirtuals)=fo_cohort_lane
+      v_class(nvirtuals)=iclass
+      v_fks(nvirtuals)=nFKS_born
+      v_p(:,:,nvirtuals)=p_born
+      v_g(nvirtuals)=g
+      v_qes2(nvirtuals)=qes2
+      n_virtual_requests=n_virtual_requests+1
+      end
+
+
+      subroutine fo_virtual_prefetch_dispatch()
+c The record pass of the cohort's virtuals: for each, the call of
+c bornsoftvirtual_buffered (binothlha_amp_frame) in the state it will have
+c there, with the uniforms of its draw, records its request of the virtual
+c (mc_virtual_madmatrix). The first virtual of the integrand evaluates them.
+      use fo_virtual_prefetch
+      use mint_module, only: virtual_lane,virtual_class,
+     $     virtual_record_pass
+      implicit none
+      include 'nexternal.inc'
+      include 'coupl.inc'
+      include 'genps.inc'
+      include 'orders.inc'
+      include 'born_nhel.inc'
+      include 'timing_variables.inc'
+      double precision qes2
+      common /coupl_es/ qes2
+      double precision born_wgt,virt_wgt,ret_amp_split(amp_split_size),
+     $     finite(amp_split_size)
+      double complex ret_saveamp(ngraphs,max_bhel),
+     $     ret_amp_split_cnt(amp_split_size,2,nsplitorders)
+      integer i
+      if (nvirtuals.eq.0) return
+      if(timing_sampled)call timing_enter(timing_virtual)
+      virtual_record_pass=.true.
+      do i=1,nvirtuals
+         call update_fks_dir_FO(v_fks(i))
+         g=v_g(i)
+         qes2=v_qes2(i)
+         virtual_lane=v_lane(i)
+         virtual_class=v_class(i)
+         born_wgt=0d0
+         ret_amp_split=0d0
+         ret_saveamp=(0d0,0d0)
+         ret_amp_split_cnt=(0d0,0d0)
+         call binothlha_amp_frame(v_p(:,:,i),born_wgt,virt_wgt,
+     $        ret_amp_split,ret_saveamp,finite,ret_amp_split_cnt)
+      enddo
+      virtual_record_pass=.false.
+      virtual_lane=0
+      nvirtuals=0
+      if(timing_sampled)call timing_leave(timing_virtual)
+      end
+
 
       subroutine update_fks_dir_FO(nFKS)
 c Fixed-order variant of update_fks_dir: unlike the version in

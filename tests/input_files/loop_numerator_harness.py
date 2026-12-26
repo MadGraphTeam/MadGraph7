@@ -865,6 +865,16 @@ using namespace madmatrix;
 typedef std::complex<double> cplx;
 typedef LoopNumerator_%(name)s Kernel;
 
+// One helicity configuration in every lane, as tree_amplitudes takes it (hel_sv[i] per lane)
+struct Helicities
+{
+  fptype_amp_sv v[Kernel::nexternal];
+  explicit Helicities( const int* hel )
+  {
+    for( int i = 0; i < Kernel::nexternal; i++ ) v[i] = fptype_amp_sv{} + fptype_amp( hel[i] );
+  }
+};
+
 extern "C"
 {
   // flav_idx: MadLoop's 1-based flavour row
@@ -1006,7 +1016,7 @@ struct Page
     for( auto& c: cw ) c = cxmake( fptype_sv{} + nan, fptype_sv{} + nan );
     for( auto& f: cpw ) f = fptype_momenta_sv{} + nan;
     Kernel::tree_amplitudes<PageMomenta, HostAccessWavefunctions, HostAccessAmplitudes>(
-      momenta, hel, flv, rows, ccoup.data(), param, W.data(), camp.data(), campl.data() );
+      momenta, Helicities( hel ).v, flv, rows, ccoup.data(), param, W.data(), camp.data(), campl.data() );
     Kernel::counterterm_sum( camp.data(), campl.data(), mult, cans.data() );
     std::vector<cxtype_sv> one( NLC, cxzero_sv() );
     Kernel::loop_coefficients<HostAccessWavefunctions>( W.data(), camp.data(), rows, ccoup.data(), param, one.data() );
@@ -1585,7 +1595,7 @@ static int time_check( const double energy, const double* pm, std::mt19937_64& r
     for( int h = 1; h <= NCOMB; h++ )
     {
       Kernel::tree_amplitudes<PageMomenta, HostAccessWavefunctions, HostAccessAmplitudes>(
-        momenta.data(), &hels[( h - 1 ) * NEXTERNAL], flv, rows, page.ccoup.data(), param.data(), page.W.data(),
+        momenta.data(), Helicities( &hels[( h - 1 ) * NEXTERNAL] ).v, flv, rows, page.ccoup.data(), param.data(), page.W.data(),
         page.camp.data(), page.campl.data() );
       Kernel::counterterm_sum( page.camp.data(), page.campl.data(), fptype( 1 ), page.cans.data() );
       Kernel::loop_coefficients<HostAccessWavefunctions>( page.W.data(), page.camp.data(), rows, page.ccoup.data(),
@@ -1869,7 +1879,7 @@ int main( int argc, char** argv )
         for( auto& c: lc ) c = cxzero_sv();
         const auto t0 = std::chrono::steady_clock::now();
         Kernel::tree_amplitudes<PageMomenta, HostAccessWavefunctions, HostAccessAmplitudes>(
-          momenta.data(), hel, flv, rows, ccoup.data(), param.data(), W.data(), camp.data(), campl.data() );
+          momenta.data(), Helicities( hel ).v, flv, rows, ccoup.data(), param.data(), W.data(), camp.data(), campl.data() );
         const auto c0 = std::chrono::steady_clock::now();
         Kernel::counterterm_sum( camp.data(), campl.data(), fptype( 1 ), cans.data() );
         tct += std::chrono::duration<double>( std::chrono::steady_clock::now() - c0 ).count();

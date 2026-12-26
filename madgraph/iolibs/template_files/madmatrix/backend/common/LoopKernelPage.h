@@ -4,7 +4,10 @@
 // The kernel's part of the C++ virtual (LoopVirtual.h, dev/notes/nlo_madmatrix_virtual_phase3d.md,
 // step 4): the process tables of a kernel (describe), and for a page of events the counterterms,
 // the coefficients of the loop polynomials and the momenta of the Born wavefunctions of each lane,
-// summed over the helicities of the lane with MadLoop's multipliers (KernelPage). It is compiled
+// summed over the helicities of the lane with MadLoop's multipliers (KernelPage). Each lane takes its
+// own helicities, as the Born and reals of MadMatrix do (hel_sv per lane): a page of events with one
+// helicity each, different from lane to lane (MC over helicities), costs one helicity, not the
+// union of its lanes' helicities (dev/notes/nlo_madmatrix_virtual_phase3d.md, step 5). It is compiled
 // with the kernel, after the kernel's header, with the kernel's flags; Virtual is not (LoopVirtual.cc).
 // CPU backends: one event per page, or neppV on the SIMD backend. The rescue library runs the same
 // page in double-double (LoopRescue.h).
@@ -73,6 +76,7 @@ namespace madmatrix
     inline double laneOf( const V& v, const int l ) { return double( v[l] ); }
     inline std::complex<double> laneOf( const cxtype_sv& c, const int l ) { return { double( c.real()[l] ), double( c.imag()[l] ) }; }
     inline void setLane( fptype_sv& v, const int l, const fptype x ) { v[l] = x; }
+    inline void setHelicity( fptype_amp_sv& v, const int l, const int x ) { v[l] = fptype_amp( x ); }
     inline fptype valueOf( const fptype_sv& v, const int l ) { return v[l]; }
     inline fptype realOf( const cxtype_sv& c, const int l ) { return c.real()[l]; }
     inline fptype imagOf( const cxtype_sv& c, const int l ) { return c.imag()[l]; }
@@ -82,6 +86,7 @@ namespace madmatrix
     inline double laneOf( const V& v, const int ) { return double( v ); }
     inline std::complex<double> laneOf( const cxtype_sv& c, const int ) { return { double( cxreal( c ) ), double( cximag( c ) ) }; }
     inline void setLane( fptype_sv& v, const int, const fptype x ) { v = x; }
+    inline void setHelicity( fptype_amp_sv& v, const int, const int x ) { v = fptype_amp( x ); }
     inline fptype valueOf( const fptype_sv& v, const int ) { return v; }
     inline fptype realOf( const cxtype_sv& c, const int ) { return cxreal( c ); }
     inline fptype imagOf( const cxtype_sv& c, const int ) { return cximag( c ); }
@@ -108,8 +113,11 @@ namespace madmatrix
       // One page: the momenta (M_ACCESS's layout), rows[l] the 0-based flavour row of lane l, the
       // couplings of the kernel's coupling_names (one vector of lanes each) and the values of its
       // parameter_names; and mult[h * nlanes + l] the multiplier of helicity configuration h
-      // (0-based) in lane l, MadLoop's HEL_MULT, 0 where the lane does not take h. A configuration
-      // that no lane takes is not computed. The legs take the flavours of their lane's row
+      // (0-based) in lane l, MadLoop's HEL_MULT, 0 where the lane does not take h. Pass k of the
+      // page computes, in each lane, the k-th configuration that the lane takes (in increasing order,
+      // so that a lane sums its helicities in the order of a page of its own); a lane that has
+      // taken all of its configurations computes its last again with multiplier 0, and the page
+      // makes as many passes as its lanes take configurations at most. The legs take the flavours of their lane's row
       // (Kernel::flavours, as MadLoop's GET_VIRTUAL_FLAVOR gives them), and a row the process lacks
       // stops the page before the kernel reads outside its tables (plan change 15 of
       // dev/notes/nlo_madmatrix_virtual_phase3d.md): every lane needs a row of the process, a lane
@@ -129,18 +137,24 @@ namespace madmatrix
         for( auto& c: m_ct ) c = fptype_sv{};
         for( auto& c: m_lc ) c = cxzero_sv();
         for( auto& c: m_born ) c = fptype_sv{};
+        // the configurations of each lane, m_take[k * nlanes + l] the k-th of lane l
+        int count[nlanes] = {}, passes = 0;
         for( int h = 0; h < Kernel::ncomb; h++ )
+          for( int l = 0; l < nlanes; l++ )
+            if( mult[h * nlanes + l] != 0 ) m_take[count[l]++ * nlanes + l] = h;
+        for( int l = 0; l < nlanes; l++ ) passes = count[l] > passes ? count[l] : passes;
+        for( int k = 0; k < passes; k++ )
         {
-          bool any = false;
           fptype_sv m{};
+          fptype_amp_sv hel_sv[Kernel::nexternal];
           for( int l = 0; l < nlanes; l++ )
           {
-            any = any || mult[h * nlanes + l] != 0;
-            setLane( m, l, fptype( mult[h * nlanes + l] ) );
+            const int h = count[l] == 0 ? 0 : m_take[( k < count[l] ? k : count[l] - 1 ) * nlanes + l];
+            setLane( m, l, k < count[l] ? fptype( mult[h * nlanes + l] ) : fptype( 0 ) );
+            for( int i = 0; i < Kernel::nexternal; i++ ) setHelicity( hel_sv[i], l, Kernel::helicities[h][i] );
           }
-          if( !any ) continue;
-          Kernel::template tree_amplitudes<M_ACCESS, W_ACCESS, A_ACCESS>( momenta, Kernel::helicities[h], m_flavours, rows, couplings,
-                                                                          parameters, m_W.data(), m_amp.data(), m_ampl.data() );
+          Kernel::template tree_amplitudes<M_ACCESS, W_ACCESS, A_ACCESS>( momenta, hel_sv, m_flavours, rows, couplings, parameters,
+                                                                          m_W.data(), m_amp.data(), m_ampl.data() );
           for( auto& c: m_born1 ) c = fptype_sv{};
           Kernel::born_sum( m_amp.data(), fptype( 1 ), m_born1.data() );
           for( int n = 1; n <= Kernel::nsqsoborn; n++ ) m_born[n] += m * m_born1[n];
@@ -224,6 +238,7 @@ namespace madmatrix
       std::vector<cxtype_sv> m_lc, m_lc1;
       std::vector<fptype_sv> m_born, m_born1; // the Born per squared order (born_sum), [0] unused
       int m_flavours[nlanes * Kernel::nexternal] = {}; // the flavours of each lane's legs, from its row
+      int m_take[Kernel::ncomb * nlanes] = {};         // the configurations each lane takes (run)
     };
   }
 }

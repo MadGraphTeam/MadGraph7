@@ -101,8 +101,15 @@ class TestProviderHelicitySampler(unittest.TestCase):
                      'double precision helicity_orders(1,4)',
                      'common/c_born_hel_split/helicity_orders',
                      'helicity_orders(1,:)=[0d0,3d0,1d0,5d0]', 'ans=sum(helicity_orders)', 'end',
-                     'double precision function ran2()', 'ran2=0.8d0', 'end']
-            lines += support.provider_helicity_sampler(template_sampler(), self.record, work)
+                     'double precision function ran2()', 'ran2=0.8d0', 'end',
+                     # the uniform of the pick (mint_module.f90 in an output):
+                     # the draw's in a cohort, ran2() here
+                     'double precision function virtual_helicity_uniform()',
+                     'double precision ran2', 'virtual_helicity_uniform=ran2()', 'end']
+            sampler = support.provider_helicity_sampler(template_sampler(), self.record, work)
+            self.assertIn('target=virtual_helicity_uniform()',
+                          '\n'.join(sampler).lower().replace(' ', ''))
+            lines += sampler
             support.write_fortran(work/'sampler.f', lines)
             (work/'check.f90').write_text('''program check
 use, intrinsic :: ieee_arithmetic

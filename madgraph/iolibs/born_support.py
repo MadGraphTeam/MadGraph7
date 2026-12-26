@@ -2901,19 +2901,24 @@ def write_api(support, records, providers, sizes, histories, model_layout=None,
     # (prepare_native_borns): a cohort begins, its prefetch pass records the
     # Born requests (the providers answer nothing), one library call per
     # provider evaluates them, and the integrand finds them in the cache.
+    # The C++ virtual's prefetch (mc_virtual_madmatrix, Phase 3d step 5)
+    # begins and reports with the Born's: its requests are recorded after the
+    # Born dispatch (the helicity of the virtual needs the Born) and evaluated
+    # at the first request of the integrand.
     use = ['use mc_born_madmatrix'] if madmatrix else []
+    virtual = ['use mc_virtual_madmatrix, only: mmv_begin, mmv_report'] if madmatrix else []
     lines += ['logical function born_prefetch_available()',
               'born_prefetch_available=%s' % ('.true.' if madmatrix else '.false.'),
               'end function',
-              'subroutine born_prefetch_begin()', *use,
-              *(['call mmb_begin()'] if madmatrix else []), 'end subroutine',
+              'subroutine born_prefetch_begin()', *use, *virtual,
+              *(['call mmb_begin()', 'call mmv_begin()'] if madmatrix else []), 'end subroutine',
               'subroutine born_prefetch_recording(on)', 'logical,intent(in)::on',
               'born_recording=on', 'end subroutine',
               'subroutine born_prefetch_dispatch()', *use,
               'born_recording=.false.',
               *(['call mmb_dispatch()'] if madmatrix else []), 'end subroutine',
-              'subroutine born_prefetch_report()', *use,
-              *(['call mmb_report()'] if madmatrix else []), 'end subroutine']
+              'subroutine born_prefetch_report()', *use, *virtual,
+              *(['call mmb_report()', 'call mmv_report()'] if madmatrix else []), 'end subroutine']
     if running:
         # The constants of the evolution of the running Borns' parameters
         # (mc_born_running_constants of the P directories)
@@ -2997,21 +3002,28 @@ def provider_helicity_sampler(lines, r, directory):
     """
     if not any(re.match(r'(?i)\s*subroutine\s+pickhelicitymc\b', line) for line in lines):
         return lines
-    sampler, replaced, shared = [], 0, 0
+    sampler, replaced, shared, drawn = [], 0, 0, 0
     for line in lines:
         if re.match(r'(?i)\s*call\s+sborn_hel\(\s*p\s*,\s*born_wgt_recomp_direct\s*,'
                     r'\s*loc_saveamp\s*,\s*wgt_hel\s*\)\s*$', line):
             line = 'call sborn_hel(p,born_wgt_recomp_direct)'
             replaced += 1
+        # The virtual's pick takes the uniform its fixed-order draw drew
+        # (mint_module fo_virtual_uniform, Phase 3d step 5); ran2() otherwise
+        if re.match(r'(?i)\s*target\s*=\s*ran2\(\s*\)\s*$', line):
+            line = 'target=virtual_helicity_uniform()'
+            drawn += 1
         sampler.append(line)
         if re.match(r'(?i)\s*double\s+precision\s+wgt_hel\s*\(\s*nsqampso\s*,\s*max_bhel\s*\)\s*$',
                     line):
             sampler.append('common/c_born_hel_split/wgt_hel')
+            sampler.append('double precision virtual_helicity_uniform')
+            sampler.append('external virtual_helicity_uniform')
             shared += 1
-    if (replaced, shared) != (1, 1):
+    if (replaced, shared, drawn) != (1, 1, 1):
         raise MadGraph5Error('PickHelicityMC in %s no longer has the expected helicity-weight '
-                             'call and declaration (%d calls, %d declarations)'
-                             % (directory, replaced, shared))
+                             'call, declaration and draw (%d calls, %d declarations, %d draws)'
+                             % (directory, replaced, shared, drawn))
     nsqampso = re.findall(r'(?i)parameter\s*\(\s*nsqampso\s*=\s*(\d+)\s*\)', '\n'.join(sampler))
     max_bhel = re.findall(r'(?i)parameter\s*\(\s*max_bhel\s*=\s*(\d+)\s*\)',
                           (directory/'born_nhel.inc').read_text())

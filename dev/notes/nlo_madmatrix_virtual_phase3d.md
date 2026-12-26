@@ -2652,6 +2652,138 @@ Found and changed in this step:
   `BinothLHA.f` stops on a flavour below 1, and the zeros of `VIRTUAL_FLAVOR_INDEX_D` are the
   padding after the last FKS configuration.
 
+### Step 5: the virtual of a fixed-order cohort in one call (2026-12-26)
+
+The user's answer to "Postpone batching of the virtual to the GPU phase?" was "Batch it now".
+A fixed-order cohort (`vector_size` > 1) now evaluates the virtuals of its draws in one call of
+the library, as it does its Borns and reals.
+
+#### One helicity per lane in the numerator
+
+A page of the virtual used to take one helicity for all its lanes: `KernelPage::run` looped over
+every helicity that some lane needed and set it in all lanes. A page whose lanes asked for
+different helicities, which is what MC over helicities gives, therefore cost as many passes as
+it had distinct helicities. The step 7 measurement found batched and single equal (1.00x) on such
+pages.
+
+Two ways out were compared:
+
+- (a) each lane takes its own helicity, through the helicity of its external wavefunctions, as
+  the MadMatrix Born and reals of mg7 already do;
+- (b) the bridge or the library sorts the requests by helicity, so that each page has one.
+
+(a) is in. `tree_amplitudes` takes the helicity of each leg as a SIMD vector (`hel_sv`), and
+`KernelPage::run` gives each lane its own list of helicities. A page makes as many passes as
+its lane with the most helicities. That is one pass with MC over helicities, whatever the mix of
+the page, and the old number of passes when every lane sums. Reasons:
+
+- it is the code that stays: no ordering of the requests in the bridge or the library, no page
+  that waits for requests of its helicity, and the same scheme as the Born and the reals;
+- sorted pages are full only when 4 or 8 requests share a helicity. A t t̄ j cohort of 16
+  draws spreads over up to 32 helicities, so most sorted pages would be partial;
+- the per-lane kernel is not slower on pages of one helicity: the only extra work is filling the
+  helicity vector per lane once per pass.
+
+Laptop, `simd_128`, g g → t t̄ g, 64 events, ratio of 64 single calls to one batched call (the
+machine was loaded, so only the ratios mean something):
+
+| Requests | union of helicities (before) | per lane (now) |
+|---|---|---|
+| one helicity | 1.07 | 1.08 |
+| mixed helicities | 1.02 | 1.07 |
+| mixed, sorted by helicity | 1.09 | 1.11 |
+| summed over helicities | 1.85 | 1.79 |
+
+The values are bitwise the same before and after in all four modes, and batched equals single.
+The AVX2 and AVX-512 ratios on manneback belong to step 7.
+
+#### The prefetch
+
+The cohort (`mint_module` `evaluate_fo_cohorts`) has a draw stage, a dispatch and a point stage.
+The virtual uses all three:
+
+1. **Draw stage, both modes.** Each draw draws the two uniforms of its virtual per Born class:
+   the decision of the virtual trick (`fks_buffered.f`) and the helicity pick (the
+   `PickHelicityMC` of the mg7 output, rewritten by `born_support.py`). It draws them whether or
+   not the virtual is prefetched, so the random numbers do not depend on the prefetch.
+   `draw_virtual_uniforms` stores them per lane. `virtual_uniform` gives them to the draw whose
+   lane `virtual_lane` names. Outside a cohort it draws `ran2()` as before.
+2. **Prefetch pass.** After recording its Born, a draw with a virtual (decision taken with its
+   uniform) lists the virtual with its FKS configuration, Born point, g and Ellis-Sexton scale
+   (`fo_prefetch_born_nbody`, `fo_virtual_request`).
+3. **Dispatch.** After the Born and real dispatch, the record pass
+   (`fo_virtual_prefetch_dispatch`) calls `binothlha_amp_frame` for each listed virtual, in the
+   state the integrand will have. `BinothLHA.f` picks the helicity from the Born, which is now
+   in the cache. `virtual_madmatrix.f` then records the call (`mmv_record`) instead of making
+   it.
+4. **Point stage.** The first virtual of the integrand evaluates every recorded request: one
+   UMAMI call per requested precision, with one helicity or -1 (sum) per event, and per-event
+   accuracy and return code. Each virtual then takes its answer by matching every bit of its
+   momenta, helicity, flavour, g, scale and precision. A virtual that matches nothing is
+   evaluated alone, so a miss costs time and never changes a result.
+
+The calls that set up the run or a flavour (pole check, helicity filter, first point of a
+flavour) are never recorded. `BinothLHA.f` leaves them to the integrand.
+
+Switches: `MG7_FO_VIRTUAL_PREFETCH=0` turns off the record pass only. `MG7_FO_REAL_PREFETCH=0`
+(mode 1) turns off all prefetching but keeps the cohort's picks and draws. Each job prints:
+
+- `Fixed-order virtual prefetch: listed N, left to the integrand (set-up) M`;
+- `MG7 NLO virtual prefetch: recorded, taken, unused, evaluated alone, library calls`.
+
+The interface is the one the GPU will use: one call for all requests of a cohort, with
+per-event accuracy and return code. The reductions still run one event at a time on one thread.
+
+#### Random numbers
+
+At `vector_size` > 1 the two uniforms of a draw's virtual are now drawn in the draw stage, not
+where the virtual is evaluated. Results at a given seed therefore change within statistics
+against the cohort runs before this step. Not affected:
+
+- `vector_size` 1, where there is no cohort;
+- outputs with `--me_exporter=fortran`, whose fixed-order runs have no cohort (mode 0) and
+  whose `PickHelicityMC` is not rewritten.
+
+#### Checks
+
+Laptop (Apple M-series, `simd_128`), seed 42, `req_acc_FO` 0.01, `vector_size` 16. Three runs
+per output:
+
+- `on`: everything prefetched;
+- `voff`: `MG7_FO_VIRTUAL_PREFETCH=0`, the virtuals evaluated alone;
+- `off`: `MG7_FO_REAL_PREFETCH=0`, nothing prefetched.
+
+| Output | on, voff, off | σ (pb) | virtuals recorded / unused / alone = set-up |
+|---|---|---|---|
+| p p → t t̄, grouped | byte-identical (HwU, summary, results) | 625.7 ± 2.9 | 5,991 / 0 / 51 = 51 |
+| p p → t t̄, physical flavours | byte-identical | 625.3 ± 2.9 | 5,962 / 0 / 51 = 51 |
+| p p → e⁺e⁻ j, grouped, several flavours per page | on = voff byte-identical; off differs in one job at 5e-7 (below) | 1120 ± 5.7 | 89,931 / 0 / 98 = 98 |
+
+- **A last page that is not full**: 26,244 points per iteration is 1,640 pages of 16 and one
+  of 4.
+- **A virtual fraction below 1**: t t̄ evaluates the virtual at 12 % of its points (gg: 3,251
+  of 26,244), e⁺e⁻ j at 3 to 15 %.
+- **Rescued points**: with `PrecisionVirtualAtRunTime` 1e-13, the grid set-up of grouped t t̄
+  rescues 473 (gg), 105 and 100 points in quadruple precision. Its logs are byte-identical on
+  and voff. The integration jobs could not be compared: the run interface splits a job by its
+  set-up time, so the slower `on` run split gg into two jobs with their own seeds. At 1e-11 (two
+  rescues, no split) the whole run is byte-identical.
+- **`vector_size` 1** (no cohort): byte-identical to the G7 output (`de87356eb8`), 626.8 ± 3.0
+  pb, both with the same helicity filters.
+- **e⁺e⁻ j, `off` against `on`**: one job (`P0_Qg_Qemep`, `G1_3`) moves at the last digit of its
+  channel probabilities after its first iteration, and the total at 5e-7. The virtuals cannot
+  cause it: `off` and `voff` draw the same numbers and both evaluate every virtual alone, and
+  `on` = `voff`. The difference is between the Born and real batches (mode 2) and their single
+  evaluation (mode 1), and it is older than this step: the same output generated at
+  `de87356eb8` gives mode 2 and mode 1 HwU files that differ in one scale-variation weight at
+  the last printed digit (1078.5114 against 1078.5115). Phase 3c checked mode 1 against mode 2
+  for Drell-Yan, t t̄, W+j and t t̄ j, not for e⁺e⁻ j. A follow-up for the Born and real
+  batches.
+
+The number of virtuals per library call follows `vector_size` × the virtual fraction: 3.8 for
+gg → t t̄ at 16 lanes and 12 %, 1.1 for the e⁺e⁻ j channels at 3 %. A larger `vector_size`
+batches more; the GPU will need it.
+
 ### Step 8: G7, no MadLoop in the mg7 output (2026-12-26)
 
 An `--me_exporter=mg7` output now has no MadLoop file. Gone are:
