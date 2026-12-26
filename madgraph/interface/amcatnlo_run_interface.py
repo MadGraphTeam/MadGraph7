@@ -361,8 +361,10 @@ def compile_dir(*arguments):
             # skip check_poles for LOonly dirs
             if test == 'check_poles' and os.path.exists(pjoin(this_dir, 'parton_lum_0.f')):
                 continue
-            # skip check_poles for no virtual
-            if test == 'check_poles' and len(misc.glob(pjoin(this_dir, 'V*'))) == 0:
+            # skip check_poles for no virtual: MadLoop's (a V directory) or
+            # the C++ one of an mg7 output both have MadLoop5_resources
+            if test == 'check_poles' and \
+                    not os.path.isdir(pjoin(this_dir, 'MadLoop5_resources')):
                 continue
             if test == 'test_ME' or test == 'test_MC':
                 test_exe='test_soft_col_limits'
@@ -6731,7 +6733,7 @@ RESTART = %(mint_mode)s
             return self.parse_test_mx_log(pjoin(dir, '%s.log' % test)) 
         # we must ensure there is virtual. Otherwise, we skip the pole checks
         elif test == 'check_poles' and not os.path.exists(pjoin(dir,'parton_lum_0.f')) \
-          and len(misc.glob(pjoin(dir,'V*'))) > 0:
+          and os.path.isdir(pjoin(dir, 'MadLoop5_resources')):
             return self.parse_check_poles_log(pjoin(dir, '%s.log' % test)) 
 
 

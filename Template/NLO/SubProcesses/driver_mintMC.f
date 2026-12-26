@@ -426,6 +426,7 @@ c Randomly pick the contribution that will be written in the event file
       call timing_report(tTot)
       call report_native_draws()
       call born_prefetch_report()
+      call native_virtual_report()
       call report_context_memory()
 
       open (unit=12, file='res.dat',status='unknown')
@@ -1529,6 +1530,121 @@ c point sample_native_born sampled, in the sector of native_mbar_sector.
       call me_frame_born_boost(born%p,pboost,boosted)
       call mbar_born_momenta(born%p,boosted,p_used)
       call sborn_frame(p_used,wgt)
+      end
+
+
+c The virtual of a native cohort (Phase 3d, step 6,
+c dev/notes/nlo_madmatrix_virtual_phase3d.md). The prepare stage draws the
+c two uniforms of the virtual of each draw (the decision of the virtual
+c trick in bornsoftvirtual, the helicity pick of BinothLHA.f), whether the
+c virtual is prefetched or not, so that the draw and the record pass read
+c the same numbers. After the Born dispatch, the record pass calls
+c binothlha_frame in the state the draw will have and records the request
+c of the virtual (mc_virtual_madmatrix) instead of making it; the first
+c virtual of a draw evaluates them all in one library call. A request whose
+c state the draw does not reproduce is left unused, and the draw evaluates
+c its virtual alone: a miss costs time, never a result.
+
+      subroutine native_virtual_draws(lane)
+c The uniforms of the virtual of draw lane, in an output whose virtual can
+c be prefetched (mg7) and in a run with virtuals
+      use mint_module, only: draw_virtual_uniforms,
+     $     clear_virtual_uniforms
+      use mc_born_support, only: born_prefetch_available
+      implicit none
+      integer lane
+      character*4      abrv
+      common /to_abrv/ abrv
+      call clear_virtual_uniforms(lane)
+      if (.not.born_prefetch_available()) return
+      if (abrv.eq.'born'.or.abrv.eq.'real') return
+      call draw_virtual_uniforms(lane,1)
+      end
+
+
+      subroutine native_virtual_report()
+c The virtuals the record passes left to the draws: the set-up of the run
+c or of a flavour (BinothLHA.f). mc_virtual_madmatrix reports the rest.
+      use mint_module, only: virtual_setup_calls
+      implicit none
+      if (virtual_setup_calls.eq.0) return
+      write (*,'(a,i0)') 'MC@NLO virtual prefetch: left to the draws '//
+     $     '(set-up) ',virtual_setup_calls
+      end
+
+
+      logical function native_virtual_prefetch_on()
+c The record pass runs with the Born batches of the prepare stage, unless
+c MG7_MC_VIRTUAL_PREFETCH is 0 or off (the check that the prefetch changes
+c no result) or the P directory has no C++ virtual (BinothLHA_user.f,
+c BinothLHA_OLP.f, which would evaluate theirs twice)
+      implicit none
+      integer state,length,status
+      character(len=16) value
+      logical virtual_prefetchable
+      external virtual_prefetchable
+      save state
+      data state/-1/
+      if (state.lt.0) then
+         state=1
+         call get_environment_variable('MG7_MC_VIRTUAL_PREFETCH',value,
+     $        length,status)
+         if (status.eq.0.and.(trim(value).eq.'0'.or.
+     $        trim(value).eq.'off')) state=0
+         if (.not.virtual_prefetchable()) state=0
+      endif
+      native_virtual_prefetch_on=state.eq.1
+      end
+
+
+      subroutine record_native_virtual(xx,outer)
+c The record pass of the virtual of the active draw (virtual_lane), in the
+c sector update_fks_dir selected: the steps of sigintF_advance up to its
+c call of bornsoftvirtual, on a copy of the draw's point
+      use fks_phase_space, only: fks_phase_space_point,
+     $     generate_born_contribution
+      use fks_phase_space_data, only: p_born,p1_cnt
+      use mint_module, only: ndimmax,ichan,iconfig,virtual_fraction,
+     $     born_spread_phase,virtual_record_pass
+      use mc_native_context, only: native_epoch
+      use process_module, only: qed_matching
+      implicit none
+      include 'nexternal.inc'
+      include 'run.inc'
+      double precision,intent(in) :: xx(ndimmax)
+      type(fks_phase_space_point),intent(in) :: outer
+      type(fks_phase_space_point) :: point
+      double precision x(99),jac,rwgt,born_wgt,virt_wgt
+      integer izero
+      parameter (izero=0)
+      logical passcuts
+      external passcuts
+      double precision virtual_decision_uniform
+      external virtual_decision_uniform
+      integer         nndim
+      common/tosigint/nndim
+      character*4      abrv
+      common /to_abrv/ abrv
+      if (abrv.eq.'born'.or.abrv.eq.'real'.or.ickkw.eq.3) return
+      if (born_spread_phase.eq.1.or.born_spread_phase.eq.2) return
+      if (.not.outer%born%valid) return
+      if (.not.((virtual_decision_uniform().le.virtual_fraction(ichan)
+     $     .and.abrv(1:3).ne.'nov').or.abrv(1:4).eq.'virt')) return
+      if (qed_matching) call init_process_module_nbody_wrapper()
+      point=outer
+      point%born%epoch=native_epoch
+      x=0d0
+      x(1:nndim)=xx(1:nndim)
+      jac=1d0
+      call generate_born_contribution(nndim,iconfig,jac,x,point)
+      if (p_born(0,1).lt.0d0) return
+      call set_cms_stuff(izero)
+      if (.not.passcuts(p1_cnt(0,1,0),rwgt)) return
+      call set_alphaS(p1_cnt(0,1,0))
+      born_wgt=0d0
+      virtual_record_pass=.true.
+      call binothlha_frame(p_born,born_wgt,virt_wgt)
+      virtual_record_pass=.false.
       end
 
       subroutine advance_native_histories(h,flow,emission,first_native,p,p_lab,p_cms,

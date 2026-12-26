@@ -263,6 +263,33 @@ module mc_born_madmatrix
   ! the table of an output without EW Sudakov does not call it: public, or
   ! gfortran reports an unused procedure
   public :: describe_sudakov
+  ! The loader of the C++ virtual (mc_virtual_madmatrix.f90) shares these:
+  ! the backend and card of the Born libraries, the file of a library, and
+  ! how a library is opened and instantiated
+  public :: umami_get_meta_t, umami_matrix_element_t, umami_set_parameter_t
+  interface mmb_backend
+     module procedure born_backend
+  end interface mmb_backend
+  interface mmb_card
+     module procedure born_card
+  end interface mmb_card
+  interface mmb_library_file
+     module procedure library_file
+  end interface mmb_library_file
+  interface mmb_open
+     module procedure open_library
+  end interface mmb_open
+  interface mmb_symbol
+     module procedure library_symbol
+  end interface mmb_symbol
+  interface mmb_instance
+     module procedure new_instance
+  end interface mmb_instance
+  interface mmb_c_string
+     module procedure c_string
+  end interface mmb_c_string
+  public :: mmb_backend, mmb_card, mmb_library_file, mmb_open, mmb_symbol, mmb_instance
+  public :: mmb_c_string
 
 contains
 
@@ -1098,11 +1125,19 @@ contains
     type(MMBornLibrary), intent(in) :: lib
     character(len=*), intent(in) :: backend, tag
     character(len=:), allocatable :: path
+    path = library_file(lib%model, lib%process_id, backend, mmb_fptype, tag)
+  end function library_path
+
+  ! The file of the MadMatrix library of process_id (a PMM_* directory) of
+  ! model, built for backend and fptype
+  function library_file(model, process_id, backend, fptype, tag) result(path)
+    character(len=*), intent(in) :: model, process_id, backend, fptype, tag
+    character(len=:), allocatable :: path
     path = environment('MG7_NLO_REAL_LIBRARY_DIR', 'auto')
     if (path == 'auto') path = support_directory()
-    path = path//'/libmadmatrix'//mmb_libtag//'_'//lib%model//'_'// &
-         lib%process_id//'_'//backend//'_'//mmb_fptype//tag//'.so'
-  end function library_path
+    path = path//'/libmadmatrix'//mmb_libtag//'_'//model//'_'// &
+         process_id//'_'//backend//'_'//fptype//tag//'.so'
+  end function library_file
 
   subroutine open_library(path, library, get_meta, evaluate, reason)
     character(len=*), intent(in) :: path

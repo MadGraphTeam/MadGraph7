@@ -94,6 +94,8 @@ module mint_module
   logical :: new_point=.true.,pass_cuts_check=.false.
   logical :: vs_vcomp=.false.,vs_ratio_set=.false.
   double precision :: virt_wgt_mint(0:1)=0d0,born_wgt_mint(0:1)=0d0
+  double precision :: virtual_fraction(1)=1d0
+  integer :: virtual_class=1
 contains
   subroutine fo_MC_integer(this_dim,niint,iint,vol)
     use fo_fixture, only: pick
@@ -104,6 +106,22 @@ contains
     vol=1d0/niint
   end subroutine
 end module
+
+! The prefetch of the virtual (driver_mintFO.f) is off here: the scales are
+! those of the integrand
+logical function fo_virtual_prefetch_on()
+  fo_virtual_prefetch_on=.false.
+end function
+
+double precision function virtual_decision_uniform()
+  error stop 'the virtual is not prefetched here'
+end function
+
+subroutine fo_virtual_request(nfks_born,iclass,p_born)
+  integer :: nfks_born,iclass
+  double precision :: p_born(0:3,*)
+  error stop 'the virtual is not prefetched here'
+end subroutine
 
 program check_fo_scales
   use fo_fixture

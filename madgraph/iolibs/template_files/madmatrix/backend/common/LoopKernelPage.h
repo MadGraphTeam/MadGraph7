@@ -4,7 +4,10 @@
 // The kernel's part of the C++ virtual (LoopVirtual.h, dev/notes/nlo_madmatrix_virtual_phase3d.md,
 // step 4): the process tables of a kernel (describe), and for a page of events the counterterms,
 // the coefficients of the loop polynomials and the momenta of the Born wavefunctions of each lane,
-// summed over the helicities of the lane with MadLoop's multipliers (KernelPage). It is compiled
+// summed over the helicities of the lane with MadLoop's multipliers (KernelPage). Each lane takes its
+// own helicities, as the Born and reals of MadMatrix do (hel_sv per lane): a page of events with one
+// helicity each, different from lane to lane (MC over helicities), costs one helicity, not the
+// union of its lanes' helicities (dev/notes/nlo_madmatrix_virtual_phase3d.md, step 5). It is compiled
 // with the kernel, after the kernel's header, with the kernel's flags; Virtual is not (LoopVirtual.cc).
 // CPU backends: one event per page, or neppV on the SIMD backend. The rescue library runs the same
 // page in double-double (LoopRescue.h).
@@ -73,6 +76,7 @@ namespace madmatrix
     inline double laneOf( const V& v, const int l ) { return double( v[l] ); }
     inline std::complex<double> laneOf( const cxtype_sv& c, const int l ) { return { double( c.real()[l] ), double( c.imag()[l] ) }; }
     inline void setLane( fptype_sv& v, const int l, const fptype x ) { v[l] = x; }
+    inline void setHelicity( fptype_amp_sv& v, const int l, const int x ) { v[l] = fptype_amp( x ); }
     inline fptype valueOf( const fptype_sv& v, const int l ) { return v[l]; }
     inline fptype realOf( const cxtype_sv& c, const int l ) { return c.real()[l]; }
     inline fptype imagOf( const cxtype_sv& c, const int l ) { return c.imag()[l]; }
@@ -82,6 +86,7 @@ namespace madmatrix
     inline double laneOf( const V& v, const int ) { return double( v ); }
     inline std::complex<double> laneOf( const cxtype_sv& c, const int ) { return { double( cxreal( c ) ), double( cximag( c ) ) }; }
     inline void setLane( fptype_sv& v, const int, const fptype x ) { v = x; }
+    inline void setHelicity( fptype_amp_sv& v, const int, const int x ) { v = fptype_amp( x ); }
     inline fptype valueOf( const fptype_sv& v, const int ) { return v; }
     inline fptype realOf( const cxtype_sv& c, const int ) { return cxreal( c ); }
     inline fptype imagOf( const cxtype_sv& c, const int ) { return cximag( c ); }
@@ -100,7 +105,7 @@ namespace madmatrix
       KernelPage()
         : m_w( ALOHAOBJ::nw6 * Kernel::nwavefuncs ), m_pw( 4 * Kernel::nwavefuncs ), m_W( Kernel::nwavefuncs ),
           m_amp( Kernel::nbornamps + 1 ), m_ampl( 3 * Kernel::nctamps + 1 ), m_ct( ncounterterms ), m_ct1( ncounterterms ),
-          m_lc( ncoefficients ), m_lc1( ncoefficients )
+          m_lc( ncoefficients ), m_lc1( ncoefficients ), m_born( Kernel::nsqsoborn + 1 ), m_born1( Kernel::nsqsoborn + 1 )
       {
         for( int n = 0; n < Kernel::nwavefuncs; n++ ) m_W[n] = ALOHAOBJ( &m_pw[4 * n], &m_w[ALOHAOBJ::nw6 * n] );
       }
@@ -108,13 +113,19 @@ namespace madmatrix
       // One page: the momenta (M_ACCESS's layout), rows[l] the 0-based flavour row of lane l, the
       // couplings of the kernel's coupling_names (one vector of lanes each) and the values of its
       // parameter_names; and mult[h * nlanes + l] the multiplier of helicity configuration h
-      // (0-based) in lane l, MadLoop's HEL_MULT, 0 where the lane does not take h. A configuration
-      // that no lane takes is not computed. The legs take the flavours of their lane's row
+      // (0-based) in lane l, MadLoop's HEL_MULT, 0 where the lane does not take h. Pass k of the
+      // page computes, in each lane, the k-th configuration that the lane takes (in increasing order,
+      // so that a lane sums its helicities in the order of a page of its own); a lane that has
+      // taken all of its configurations computes its last again with multiplier 0, and the page
+      // makes as many passes as its lanes take configurations at most. The legs take the flavours of their lane's row
       // (Kernel::flavours, as MadLoop's GET_VIRTUAL_FLAVOR gives them), and a row the process lacks
       // stops the page before the kernel reads outside its tables (plan change 15 of
       // dev/notes/nlo_madmatrix_virtual_phase3d.md): every lane needs a row of the process, a lane
       // that takes no helicity too.
-      void run( const fptype_momenta* momenta, const int* rows, const cxtype_sv* couplings, const fptype* parameters, const int* mult )
+      // loops false: the Born alone (laneBorn), without the counterterms and coefficients, for a call
+      // that needs the Born of every helicity configuration (the set-up of the filters, an output)
+      void run( const fptype_momenta* momenta, const int* rows, const cxtype_sv* couplings, const fptype* parameters, const int* mult,
+                const bool loops = true )
       {
         for( int l = 0; l < nlanes; l++ )
         {
@@ -125,18 +136,29 @@ namespace madmatrix
         }
         for( auto& c: m_ct ) c = fptype_sv{};
         for( auto& c: m_lc ) c = cxzero_sv();
+        for( auto& c: m_born ) c = fptype_sv{};
+        // the configurations of each lane, m_take[k * nlanes + l] the k-th of lane l
+        int count[nlanes] = {}, passes = 0;
         for( int h = 0; h < Kernel::ncomb; h++ )
+          for( int l = 0; l < nlanes; l++ )
+            if( mult[h * nlanes + l] != 0 ) m_take[count[l]++ * nlanes + l] = h;
+        for( int l = 0; l < nlanes; l++ ) passes = count[l] > passes ? count[l] : passes;
+        for( int k = 0; k < passes; k++ )
         {
-          bool any = false;
           fptype_sv m{};
+          fptype_amp_sv hel_sv[Kernel::nexternal];
           for( int l = 0; l < nlanes; l++ )
           {
-            any = any || mult[h * nlanes + l] != 0;
-            setLane( m, l, fptype( mult[h * nlanes + l] ) );
+            const int h = count[l] == 0 ? 0 : m_take[( k < count[l] ? k : count[l] - 1 ) * nlanes + l];
+            setLane( m, l, k < count[l] ? fptype( mult[h * nlanes + l] ) : fptype( 0 ) );
+            for( int i = 0; i < Kernel::nexternal; i++ ) setHelicity( hel_sv[i], l, Kernel::helicities[h][i] );
           }
-          if( !any ) continue;
-          Kernel::template tree_amplitudes<M_ACCESS, W_ACCESS, A_ACCESS>( momenta, Kernel::helicities[h], m_flavours, rows, couplings,
-                                                                          parameters, m_W.data(), m_amp.data(), m_ampl.data() );
+          Kernel::template tree_amplitudes<M_ACCESS, W_ACCESS, A_ACCESS>( momenta, hel_sv, m_flavours, rows, couplings, parameters,
+                                                                          m_W.data(), m_amp.data(), m_ampl.data() );
+          for( auto& c: m_born1 ) c = fptype_sv{};
+          Kernel::born_sum( m_amp.data(), fptype( 1 ), m_born1.data() );
+          for( int n = 1; n <= Kernel::nsqsoborn; n++ ) m_born[n] += m * m_born1[n];
+          if( !loops ) continue;
           for( auto& c: m_ct1 ) c = fptype_sv{};
           Kernel::counterterm_sum( m_amp.data(), m_ampl.data(), fptype( 1 ), m_ct1.data() );
           for( int n = 0; n < ncounterterms; n++ ) m_ct[n] += m * m_ct1[n];
@@ -153,6 +175,24 @@ namespace madmatrix
         for( int n = 0; n < ncoefficients; n++ ) coefficients[n] = laneOf( m_lc[n], l );
         for( int n = 0; n < ncounterterms; n++ ) counterterms[n] = laneOf( m_ct[n], l );
         for( int n = 0; n < 4 * Kernel::nwavefuncs; n++ ) momenta[n] = laneOf( m_pw[n], l );
+      }
+
+      // The Born of lane l summed over the helicity configurations of the page with their
+      // multipliers, normalised as born_matrix.f's call with the row and helicity hel (USERHEL) of
+      // the lane: born[nsqsoborn + 1], MadLoop's ANS(0, 0..nsqsoborn) when the page took every
+      // configuration (hel -1) or hel's alone with multiplier 1 (a page with loops false, say).
+      // The kernel takes it at the momenta it was given (improved when ImprovePSPoint >= 0),
+      // MadLoop at P_USER.
+      void laneBorn( const int l, const int row, const int hel, double* born ) const
+      {
+        born[0] = 0;
+        for( int s = 1; s <= Kernel::nsqsoborn; s++ )
+        {
+          born[s] = laneOf( m_born[s], l ) / Kernel::iden * Kernel::broken_sym[row];
+          if( Kernel::chosen_sqso_born[s - 1] ) born[0] += born[s];
+        }
+        if( hel != -1 )
+          for( int s = 0; s <= Kernel::nsqsoborn; s++ ) born[s] *= Kernel::helavgfactor;
       }
 
 #ifdef MADMATRIX_DOUBLEDOUBLE
@@ -196,7 +236,9 @@ namespace madmatrix
       std::vector<cxtype_sv> m_amp, m_ampl;
       std::vector<fptype_sv> m_ct, m_ct1;
       std::vector<cxtype_sv> m_lc, m_lc1;
+      std::vector<fptype_sv> m_born, m_born1; // the Born per squared order (born_sum), [0] unused
       int m_flavours[nlanes * Kernel::nexternal] = {}; // the flavours of each lane's legs, from its row
+      int m_take[Kernel::ncomb * nlanes] = {};         // the configurations each lane takes (run)
     };
   }
 }

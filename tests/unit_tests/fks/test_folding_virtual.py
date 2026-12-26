@@ -32,8 +32,8 @@ def production_fixture():
       common /c_folded_virtual/ virtual_fold_ready
       double precision virt_wgt_save,amp_split_virt_save(amp_split_size)
       save virt_wgt_save,amp_split_virt_save
-      double precision ran2
-      external ran2
+      double precision ran2,virtual_decision_uniform
+      external ran2,virtual_decision_uniform
       use_surrogate=VirtTrickSurrogate.ge.1
       virt_wgt=0d0
       amp_split_virt=0d0
@@ -124,6 +124,11 @@ real(8) function ran2()
 use point_fixture,only: draws,next_draw
 draws=draws+1
 ran2=next_draw
+end function
+! the uniform of the virtual trick (mint_module.f90): ran2() outside a cohort
+real(8) function virtual_decision_uniform()
+real(8),external :: ran2
+virtual_decision_uniform=ran2()
 end function
 subroutine timing_enter(label)
 integer label

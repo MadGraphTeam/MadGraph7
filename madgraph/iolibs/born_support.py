@@ -2901,19 +2901,24 @@ def write_api(support, records, providers, sizes, histories, model_layout=None,
     # (prepare_native_borns): a cohort begins, its prefetch pass records the
     # Born requests (the providers answer nothing), one library call per
     # provider evaluates them, and the integrand finds them in the cache.
+    # The C++ virtual's prefetch (mc_virtual_madmatrix, Phase 3d step 5)
+    # begins and reports with the Born's: its requests are recorded after the
+    # Born dispatch (the helicity of the virtual needs the Born) and evaluated
+    # at the first request of the integrand.
     use = ['use mc_born_madmatrix'] if madmatrix else []
+    virtual = ['use mc_virtual_madmatrix, only: mmv_begin, mmv_report'] if madmatrix else []
     lines += ['logical function born_prefetch_available()',
               'born_prefetch_available=%s' % ('.true.' if madmatrix else '.false.'),
               'end function',
-              'subroutine born_prefetch_begin()', *use,
-              *(['call mmb_begin()'] if madmatrix else []), 'end subroutine',
+              'subroutine born_prefetch_begin()', *use, *virtual,
+              *(['call mmb_begin()', 'call mmv_begin()'] if madmatrix else []), 'end subroutine',
               'subroutine born_prefetch_recording(on)', 'logical,intent(in)::on',
               'born_recording=on', 'end subroutine',
               'subroutine born_prefetch_dispatch()', *use,
               'born_recording=.false.',
               *(['call mmb_dispatch()'] if madmatrix else []), 'end subroutine',
-              'subroutine born_prefetch_report()', *use,
-              *(['call mmb_report()'] if madmatrix else []), 'end subroutine']
+              'subroutine born_prefetch_report()', *use, *virtual,
+              *(['call mmb_report()', 'call mmv_report()'] if madmatrix else []), 'end subroutine']
     if running:
         # The constants of the evolution of the running Borns' parameters
         # (mc_born_running_constants of the P directories)
@@ -2997,21 +3002,28 @@ def provider_helicity_sampler(lines, r, directory):
     """
     if not any(re.match(r'(?i)\s*subroutine\s+pickhelicitymc\b', line) for line in lines):
         return lines
-    sampler, replaced, shared = [], 0, 0
+    sampler, replaced, shared, drawn = [], 0, 0, 0
     for line in lines:
         if re.match(r'(?i)\s*call\s+sborn_hel\(\s*p\s*,\s*born_wgt_recomp_direct\s*,'
                     r'\s*loc_saveamp\s*,\s*wgt_hel\s*\)\s*$', line):
             line = 'call sborn_hel(p,born_wgt_recomp_direct)'
             replaced += 1
+        # The virtual's pick takes the uniform its fixed-order draw drew
+        # (mint_module fo_virtual_uniform, Phase 3d step 5); ran2() otherwise
+        if re.match(r'(?i)\s*target\s*=\s*ran2\(\s*\)\s*$', line):
+            line = 'target=virtual_helicity_uniform()'
+            drawn += 1
         sampler.append(line)
         if re.match(r'(?i)\s*double\s+precision\s+wgt_hel\s*\(\s*nsqampso\s*,\s*max_bhel\s*\)\s*$',
                     line):
             sampler.append('common/c_born_hel_split/wgt_hel')
+            sampler.append('double precision virtual_helicity_uniform')
+            sampler.append('external virtual_helicity_uniform')
             shared += 1
-    if (replaced, shared) != (1, 1):
+    if (replaced, shared, drawn) != (1, 1, 1):
         raise MadGraph5Error('PickHelicityMC in %s no longer has the expected helicity-weight '
-                             'call and declaration (%d calls, %d declarations)'
-                             % (directory, replaced, shared))
+                             'call, declaration and draw (%d calls, %d declarations, %d draws)'
+                             % (directory, replaced, shared, drawn))
     nsqampso = re.findall(r'(?i)parameter\s*\(\s*nsqampso\s*=\s*(\d+)\s*\)', '\n'.join(sampler))
     max_bhel = re.findall(r'(?i)parameter\s*\(\s*max_bhel\s*=\s*(\d+)\s*\)',
                           (directory/'born_nhel.inc').read_text())
@@ -3324,6 +3336,10 @@ def write_wrappers(root, r, members, model_layout=None, full_model=None, staged=
             path.unlink()
 
 
+# The loader modules of an mg7 output's BornSupport (Template/NLO/Source/BornSupport)
+MADMATRIX_SOURCES = ('mc_born_madmatrix.f90', 'mc_virtual_madmatrix.f90')
+
+
 def write_build(root, support, providers, model_commons, records, madmatrix=False):
     """The build of libmc_born_support. madmatrix: an mg7 output, whose
     providers are adapters of MadMatrix NLO Born libraries, without HELAS
@@ -3377,12 +3393,15 @@ def write_build(root, support, providers, model_commons, records, madmatrix=Fals
                 modules[match[1].lower()] = obj
     if madmatrix:
         # The adapters of the providers with a MadMatrix NLO Born library
-        # use the loader module of Template/NLO/Source/BornSupport.
-        (support/'mc_born_madmatrix.f90').write_text(
-            (template/'mc_born_madmatrix.f90').read_text())
+        # use the loader module of Template/NLO/Source/BornSupport, and
+        # the P directories with a C++ virtual (virtual_madmatrix.f) that of
+        # the virtual, which shares it.
+        for name in MADMATRIX_SOURCES:
+            (support/name).write_text((template/name).read_text())
         modules['mc_born_madmatrix'] = 'mc_born_madmatrix.o'
     else:
-        (support/'mc_born_madmatrix.f90').unlink(missing_ok=True)
+        for name in MADMATRIX_SOURCES:
+            (support/name).unlink(missing_ok=True)
     for obj in objects:
         module_uses[obj] = list(statements((support/Path(obj).with_suffix('.f')).read_text()))
     for obj, lines in module_uses.items():
@@ -3396,5 +3415,6 @@ def write_build(root, support, providers, model_commons, records, madmatrix=Fals
             rules.append('%s: %s' % (obj, ' '.join(sorted(required))))
     (support/'providers.mk').write_text('PROVIDER_OBJECTS = '+' '.join(objects)+'\n'+
         'DEPENDENCY_OBJECTS = '+' '.join(dep_objects)+'\n'+
-        ('MADMATRIX_OBJECTS = mc_born_madmatrix.o\n' if madmatrix else '')+
+        ('MADMATRIX_OBJECTS = mc_born_madmatrix.o mc_virtual_madmatrix.o\n'
+         'mc_virtual_madmatrix.o: mc_born_madmatrix.o\n' if madmatrix else '')+
         '\n'.join(rules)+'\n')

@@ -2391,14 +2391,8 @@ Checks:
   estimate" in (c) covers every estimate along either code's path, so points 152 and 1765 pass; "the
   point's accuracy estimate" in (b) is the larger of the two codes' estimates, so point 234 passes.
 - The CutTools difference at one forced point of g g > t t~ g (1.2e-15 of the sizes, not explained).
-- The bridge must give the kernel its couplings from MadMatrix's `Parameters`. Since a74be42ce3 that
-  class keeps only the constant parameters that its couplings, masses, widths and custom propagators
-  need, so the loop, R2 and UV counterterm couplings must be in its coupling lists, or the parameters
-  they read are dropped. The harness takes every coupling from MadLoop, so it does not see this.
-- The bridge must fill `Event::parameters` with the run's widths: the C++ virtual reads every mass and
-  width there, so it zeroes none itself. They must follow the run's rule (eefebf0156): the widths of the
-  external particles, but only of the coloured ones without the mixed expansion. The harness takes them
-  from MadLoop's own COMMON.
+- The couplings and widths of the bridge: done in its step 1 (below), from the card rather than from
+  MadMatrix's `Parameters`; the widths follow eefebf0156 through `write_loop_couplings`'s zero_widths.
 - Committed on 2026-12-25 as 2c477ba9a7; 0341291e0a merges the integration tip e9e93f5acc into it
   without conflict (`loop_exporters.py`, `model_handling.py` and `test_madmatrix_writer.py` change on
   both sides, in separate places). Not pushed.
@@ -2415,6 +2409,1000 @@ Checks:
   ld), or the constructor refuses it; and every Virtual of a program must be driven from one thread
   (COLLIER, CutTools, Ninja and the filters' state are global).
 - The GPU build is step 5.
+
+## The bridge (2026-12-25)
+
+The plan of the bridge, with its keys, is phase3d-bridge-plan.md in the shared notes of the sessions.
+
+### Step 1: the couplings, the keys and the entry point
+
+**The couplings from the card.** The kernel's couplings (loop, R2, UV counterterm) and its masses and
+widths are not taken from MadMatrix's `Parameters`, as "Left in step 4" planned. That class computes its
+alpha_s-dependent couplings in SIMD code that has none of the UFO functions of the loop models (cond,
+reglog, recms, grreglog, ...), keeps MU_R at its card value (`event_scales`), and since a74be42ce3 drops
+the parameters its own couplings do not read. MadLoop instead recomputes the UV counterterms at each
+event's MU_R, and its rescue computes them again in quadruple precision. `madmatrix/loop_couplings.py`
+therefore writes `LoopCouplings.h` per process: the closure of the kernel's coupling_names and
+parameter_names in the model, from the card's external parameters, templated on the real type. The
+constants are computed once per run. What depends on aS, G or MU_R is computed per event, from G and aS
+as MadLoop has them (MP__G = G and MP__AS = AS in its rescue). `backend/common/LoopModel.h` holds the
+arithmetic: a complex type of R, the UFO functions of `model_functions.f`, and for double-double the exp,
+log, sin, cos and atan2 that CompleXDW lacks. `LoopModelValues.cc` evaluates the process's
+`LoopCouplings.h` in double and in double-double. It is compiled as `LoopVirtual.cc` is (strict
+arithmetic), because the kernel's build may use fast-math, which double-double does not survive, and
+the same file gives the rescue its double-double couplings. The rescue's C interface is therefore
+unchanged. The widths the run compiles as zero (eefebf0156) are zero here too. loop_sm, loop_sm-ckm and
+loop_qcd_qed_sm compile with every coupling, in both types.
+
+**The keys** (UMAMI 1.6 draft): UMAMI_OUT_LOOP_ACCURACY (29) and UMAMI_OUT_LOOP_RETURN_CODE (30); no new
+input or metadata key. The kernel gains MadLoop's split orders and the powers of each loop squared
+order (`nsplitorders`, `split_order_names`, `sqso_powers`) for the metadata.
+
+**The entry point** `backend/common/LoopUmami.h`: the class `UmamiLoop<Kernel>`, and the macro
+`MADMATRIX_LOOP_UMAMI_ENTRY_POINTS` that makes a library's UMAMI functions. For each call it does what
+the harness does: improve the momenta, plan the page, run the kernel, then evaluate or call, and run
+the rescue on the flagged events. The Born is computed only where the set-up of the filters needs it
+or the caller asks for it (UMAMI_OUT_MATRIX_ELEMENT). The couplings are cached while G, aS and MU_R
+repeat. A library-wide mutex lets only one thread drive the calls, since the reductions keep global
+state. Paths: `MadLoop5_resources` beside the library by default; `madmatrix_loop_set_paths` (outside
+UMAMI) sets MadLoopParams.dat, the filter prefix and the rescue library before the first call, because
+MadFKS's filters live in its P directory. `madmatrix_loop_ninjars_retry` and `madmatrix_loop_error`
+give the NinjaRS statistics of the last event and the last error. The options are those of the plan.
+The three that MadLoop reads at its initialisation are refused after the first call, and
+`umami:loop_force_stability_check` accepts only 1.
+
+**Validation** (the harness, 200 points, SIMD, libraries 6|7|1, threshold 1e-3, rows shuffled,
+ImprovePSPoint 2, HelicityFilterLevel 2):
+
+| Check | q q~ > w+ g (loop_sm-ckm, 17 couplings, 1 mass or width) | u q > u q [QCD QED] (loop_qcd_qed_sm, 39 couplings, 6 masses and widths) |
+|---|---|---|
+| Couplings and parameters against MadLoop's, double | identical | identical |
+| The same in double-double against MadLoop's MP__ | identical | identical |
+| UMAMI against MadLoop: codes equal, answers vs bound | 200 equal, 9.302e-04 | 200 equal, 4.193e-04 |
+| UMAMI against the direct C++, bit for bit | 200 of 200 | 200 of 200 |
+| Filter files of the UMAMI instance vs MadLoop's | 4 equal | 2 equal |
+| Forced rescue (threshold 1e-16, 24 points): rescued and stable, bit for bit | 24, 24 of 24 | 24, 24 of 24 |
+
+All points go in one `umami_matrix_element` call. In a first version the direct C++ computed its
+couplings in the fast-math driver, and in the CKM case it agreed bit for bit at only 1 point of 200
+(2e-13). Since both paths compute their couplings in `LoopModelValues.cc`, they agree everywhere.
+
+### Step 2: the virtual in the mg7 output
+
+`output --me_exporter=mg7` writes, for each P directory with a virtual, `SubProcesses/PMM_B<n>_V`
+beside its Born and reals (`ProcessExporterMadMatrixNLOReal.generate_virtual_process`,
+`madmatrix/nlo_virtual.py`). The Fortran virtual `V<process>` stays: its runtime switch and the
+bridge are step 3, its removal G7. The directory holds:
+
+- `LoopNumerator.h`, the kernel, with the rescue's second flavour table under
+  `MADMATRIX_LOOP_QP_FLAVOUR_COUPLINGS` (the harness's macro until now);
+- `LoopCouplings.h` (step 1), with the widths of `_configure_nlo_process_exporter`'s rule
+  (`nlo_zero_widths`, shared by both);
+- `LoopUmami.cc`, which expands `MADMATRIX_LOOP_UMAMI_ENTRY_POINTS`, with the filter prefix of
+  MadLoop's `proc_prefix.txt` (empty in FKS) and a fingerprint of the kernel and couplings;
+- `LoopRescue.cc`, when a reduction has a quadruple precision;
+- `LoopBuild.mk`, the reductions that MadLoop's virtual of the same P directory links (its
+  makefile's `LINKLIBS`, through `loop_libraries`, moved from the harness);
+- export lists for ld64 and GNU ld;
+- `makefile`, a link to `madmatrix.mk`.
+
+The loop routines are written once for the output, in `src/LoopHelAmps_<model>.h`, at
+`finalize_nlo_model`. The tree routines of the virtual's Born and counterterm calls are added to the
+output's tree model, so they are in `src/HelAmps_<model>.h` and the harness's `LoopTreeHelAmps`
+header is not needed. The low-memory multicore generation merges the loop routines as it merges the
+tree ones: with it, p p > t t~ [QCD] gives the same files. At finalize, each `nlo_virtual_manifest.json` is checked against both headers: a routine
+without a C++ form stops the output. A virtual that the generator cannot write (a
+`LoopNumeratorError`, or an OLP) keeps the Fortran one, with its reason in the manifest. At G7 this
+becomes a refusal, as for the Born (done in step 8).
+
+`madmatrix.mk` builds the library when the directory holds `LoopNumerator.h`. The build uses the
+backend's flags in double (`FPTYPE=d`; a GPU backend or DUAL=1 is refused) and the run's
+`NLO_REAL_STRICT=1`, so the kernel is compiled without fast-math, as the Born is.
+`LoopVirtual.cc` and `LoopModelValues.cc` are always strict. The Fortran shims are compiled with the
+reductions' modules. CutTools and COLLIER are linked statically, because their state is global: the
+library has its own copies, separate from the Fortran MadLoop's. Ninja is linked as MadLoop links it.
+The library exports only its entry points. The rescue library
+(`lib<library>_rescue.so`, in `lib/` beside it, which is where the entry point looks by default)
+has the kernel in double-double: CompleXDW's default modes, -O2, the backend's flags, the FMA
+rule of `madmatrix.mk`'s dd builds, and no SLP vectorizer for clang's scalar build. It exports
+only its four entry points. Both are linked by the C++ compiler, with the Fortran runtime and
+libgcc (CutTools' software quadruple precision under clang++). They are not linked by gfortran,
+which would drop the compact unwind tables on macOS. The P directory's `nlo_real.mk` builds
+the virtual for the Born's CPU backend, and its build depends on the virtual's sources. The NLO
+output copies the shims and `LoopQuadKinematics.inc` into `backend/common`; an LO output does
+not.
+
+The card of an NLO output has no `aS` or `MU_R` (the run sets them), so the entry point takes them
+from the card only when the card has them. Otherwise a call must give them, or it is refused.
+
+**Checks** (laptop, arm64, `simd_128`):
+
+- Unit tests: `tests/unit_tests/loop/test_nlo_virtual.py`.
+- The harness now writes its kernel and rescue with `nlo_virtual`. It passes as before: CKM 60
+  points and 12 forced to the rescue, u q > u q [QCD QED] 60 points, every check passed.
+- u u~ > t t~ [QCD]: the library of the output (a dlopen through UMAMI, 40 points at
+  mu_R = sqrt(s)) against the output's own MadLoop virtual (`libMadLoop.a` with a driver doing what
+  BinothLHA does: `FORCE_STABILITY_CHECK(.TRUE.)`, and `UPDATELOOP` set before
+  `UPDATE_AS_PARAM`). The Born agrees to 1e-15, the finite part and both poles to 2.3e-14. All 40
+  return codes are equal, and the helicity filter file is identical. A first driver without
+  `UPDATELOOP` left MadLoop's UV counterterms at the card's mu_R: the finite parts differed by
+  alpha_s/(2 pi) (4/3) log(s/M_Z^2) times the Born. A second without `FORCE_STABILITY_CHECK`
+  gave other codes in the filter set-up.
+- p p > t t~ [QCD] (grouped, three P directories): the three libraries build in 7 to 15 s each.
+  The library and rescue of u u~ > t t~ build in 8.5 s. Neither build gives a warning.
+
+Not done here: a P directory and its mirror (u u~ and u~ u) each have a library of their own, as
+each has its own Fortran virtual. One library could serve both, with the initial momenta swapped.
+
+### Step 3: the Fortran bridge
+
+The P directory of an mg7 output calls its C++ virtual through MadLoop's own entry points, so
+`BinothLHA.f`, `check_poles.f` and `check_sudakov.f` are those of a Fortran output.
+
+- `SubProcesses/virtual_madmatrix.f` (a template, linked into each P directory with a C++
+  virtual) defines `SLOOPMATRIX(HEL)_THRES_FLAVOR`, `GET_NSQSO_LOOP`, `GET_ANSWER_DIMENSION`,
+  `GETORDPOWFROMINDEX_ML5`, `ML_GET_RET_CODE_LIBRARY`, `FORCE_STABILITY_CHECK`,
+  `SET_FORBID_HEL_DOUBLECHECK` and `COLLIER_COMPUTE_UV/IR_POLES`. It also defines MadLoop's
+  `COMMON/USERCHOICE/USERHEL`. Its constants come from the P directory's `nlo_virtual.inc`.
+- `Source/BornSupport/mc_virtual_madmatrix.f90` (in `libmc_born_support`, which exports its
+  module) loads the library. It uses the Born's loader through public aliases
+  (`mmb_backend`, `mmb_card`, `mmb_library_file`, `mmb_open`, `mmb_instance`), so the virtual
+  finds its library, backend (`MG7_NLO_BORN_BACKEND`, `MG7_NLO_REAL_LIBRARY_DIR`) and card
+  as the Born does.
+- At load the module checks the UMAMI version, the fingerprint, the split orders and the CDR
+  scheme. It then reads the squared orders and their powers. It finds `MadLoop5_resources`
+  where MadLoop's `SETMADLOOPPATH('auto')` does (`./`, `./MadLoop5_resources/`,
+  `../MadLoop5_resources/`, then beside the executable) and passes it with `PROC_PREFIX` to
+  `madmatrix_loop_set_paths`.
+- A call is one event of `umami_matrix_element`. The scale and g are `MU_R` and `G` of the
+  model's COMMON blocks at the time of the call. ANS(k, 0) is the sum over the chosen squared
+  orders, and ANS(0, 1:) is zero. MadLoop gives the Born of each Born squared order there; its
+  one reader, `born_hel_from_virt` in `BinothLHA.f`'s sampled helicities, feeds only a check
+  that is commented out. A flavour outside 1 to `NLO_VIRTUAL_NFLAVOURS` (MadLoop's
+  `NVIRTUAL_FLAVORS`) gives zeros, as in MadLoop; the return code and accuracies are then left
+  as they are, where MadLoop copies those of its previous call. PREC_ASKED changes
+  `umami:loop_threshold` when it changes. The options MadLoop reads at its initialisation are
+  kept until the library is loaded. A change after the first evaluation, or
+  `FORCE_STABILITY_CHECK(.FALSE.)`, stops the run. `ML_GET_RET_CODE_LIBRARY` inverts
+  `SET_RET_CODE_U`: the C++ has no IREGI, so a U of 3 is TIRust.
+- `nlo_virtual.mk`, which the mg7 output's `makefile_fks_dir` includes after `LIBDIR`, sets
+  `libmadloop = virtual_madmatrix.o` and empties `libcuttools`. MadLoop's virtual is then
+  neither compiled nor linked, and the reductions live in the C++ library only.
+  `make NLO_VIRTUAL=fortran` links MadLoop instead (an identity file relinks the programs when
+  it changes), for comparisons until G7 (removed in step 8). A Fortran output is unchanged: its makefile is the
+  template's, and it has no `nlo_virtual.*`. Only `libmc_born_support`'s export list gains a
+  pattern.
+
+One trap: MadLoop's `SLOOPMATRIX_THRES_FLAVOR` is not "the sum". It evaluates helicity `USERHEL`,
+which `SLOOPMATRIXHEL_FLAVOR` sets and leaves set. After a helicity call, the next call without a
+helicity gets that helicity alone: this is why `BinothLHA.f` passes HEL = -1 and
+`check_sudakov.f` resets USERHEL. The bridge keeps this. A first version, which summed, differed
+from MadLoop on every point after a helicity call.
+
+**Checks** (laptop, arm64, `simd_128`, u u~ > t t~ [QCD]):
+
+- `compile FO` of the output builds the P directory without MadLoop: `V*/` has no object and
+  `check_poles` links no reduction library. Its check_poles passes 20 of 20 points and reports
+  `MG7 NLO virtual: PMM_B1_V uses .../libmadmatrix_loop_sm_PMM_B1_V_simd_128_d.so`.
+- check_poles linked with MadLoop (`NLO_VIRTUAL=fortran`), from the same empty filters: also
+  20 of 20. The poles of the virtual agree to 2.5e-13 (relative), the counterterms exactly,
+  and the helicity filter files are identical.
+- A point driver of MadLoop's interface, linked once with the bridge and once with
+  `libMadLoop.a`, on 40 points at mu_R = sqrt(s), with the sum and helicities 1 to 4 (200
+  calls). Every return code and `ML_GET_RET_CODE_LIBRARY` is the same. The Born agrees to
+  9.5e-15. The finite part and the poles agree to 1.5e-11 at worst, for a helicity of size 3e-5
+  whose accuracy MadLoop puts at 4e-11. The filter files are identical.
+- Unit tests: `tests/unit_tests/loop/test_nlo_virtual.py` (the include, the fragment, and
+  make's default goal with it), and the virtual loader's UMAMI enumerators in
+  `test_nlo_real_offload_contract.py`.
+- Gate G7 (`test_fortran_me_inventory.TestGateG7`, grouped p p > e+ e- [QCD]): the edges of
+  BinothLHA.f and check_poles.f into MadLoop are gone, so its allow-list is empty. No run-time
+  program of an mg7 output calls a generated Fortran matrix element. What G7 still needs is the
+  removal of MadLoop's files from the output (step 8).
+
+Not checked yet: Linux (the version script and the `-z defs` of `libmc_born_support`).
+
+### Step 4: per-point validation
+
+Each output below is `--me_exporter=mg7`, generated and compiled with `compile FO`, whose
+check_poles goes through the bridge. In every P directory a driver of MadLoop's interface,
+`SLOOPMATRIXHEL_THRES_FLAVOR`, is linked twice: once with `virtual_madmatrix.o` and once with
+`libMadLoop.a` (`make NLO_VIRTUAL=fortran libMadLoop.a`). Each link starts from empty filters
+and evaluates the same RAMBO points (MadLoop's `check_sa.f`) at mu_R = sqrt(s), with every
+virtual flavour of the directory (`VIRTUAL_FLAVOR_INDEX_D`). Criteria (b) and (c) are taken
+per (point, flavour) and squared order; the filter files are compared byte for byte.
+
+| Output (laptop, arm64, `simd_128`) | P dirs | check_poles | Rows | Return codes | (b) worst / bound | Born |
+|---|---|---|---|---|---|---|
+| p p > t t~ [QCD], grouped | 3 | 3 x 20/20 | 90 | 216, 236 | 6.5e-6 | 1.1e-14 |
+| p p > t t~ [QCD], ungrouped | 3 | 3 x 20/20 | 90 | 216, 236 | 6.5e-6 | 1.1e-14 |
+| p p > e+ e- j [QCD], grouped (2 flavours) | 6 | 6 x 20/20 | 240 | 216, 236 | 1.5e-5 | 9.0e-14 |
+| p p > e+ e- j [QCD], ungrouped | 12 | 12 x 20/20 | 240 | 216, 236 | 2.6e-5 | 8.5e-14 |
+| p p > w+ j [QCD], CKM, grouped (4 flavours) | 6 | 6 x 20/20 | 480 | 216, 236 | 1.1e-5 | 2.4e-14 |
+| p p > w+ j [QCD], CKM, ungrouped | 18 | 18 x 20/20 | 360 | 216, 236 | 1.1e-5 | 2.4e-14 |
+| p p > t t~ j [QCD], grouped | 7 | 7 x 20/20 | 105 | 216, 236 | 2.2e-4 | 8.1e-14 |
+| p p > t t~ QCD^2<=99 QED^2<=99 [QCD], loop_qcd_qed_sm, grouped (flavours 1, 2, 5; 4 loop and 3 Born squared orders) | 6 | 6 x 20/20 | 150 | 216, 236 | 2.1e-4 | 1.6e-14 |
+| u u~ > e+ e- [QED] --ewsudakov, loop_qcd_qed_sm_Gmu_forSudakov (EW loops), with helicities 1, 4, 13, 16 | 1 | 20/20 | 110 | 216, 236 | 3.4e-5 | 7.5e-14 |
+| p p > e+ e- j j [QCD], grouped | 11 | 11 x 20/20 | 540 | 216, 236, 237 | 0.11 | 2.6e-14 |
+
+Every return code and `ML_GET_RET_CODE_LIBRARY` is the same, and every filter file is identical.
+"(b) worst / bound" is the largest difference of the finite part or a pole, over the sum of
+their sizes, divided by max(1e-9, the accuracy of the point): 1 would fail. "Born" is the
+relative difference of ANS(0, 0). The driver and its scripts are in `~/Documents/p3d_work/bridge/vck`
+(not in the repository).
+
+**Forced rescue** (PREC_ASKED = 1e-16, mu_R = MZ, 12 points): u u~ > t t~, a grouped
+e+ e- j directory (u u~ and d d~ rows) and the EW virtual. Every call goes to quadruple
+precision in both virtuals, with the same codes (329 and 349), (b) passed, and identical filters.
+At the default threshold no RAMBO point above needs the rescue. The rescue fraction of a run is
+counted in steps 5 and 7.
+
+**check_sudakov** does not link in an mg7 output, whichever virtual it takes: the mg7 Sudakov
+wrapper has no `sdk_get_ncomb` and `sdk_get_hels` (Phase 3f, "Left" item 2: check_sudakov keeps
+its Fortran). Its virtual calls, the sum and `SLOOPMATRIXHEL_THRES_FLAVOR` with one helicity,
+are those of the driver above, checked on the EW process.
+
+Found and changed in this step:
+
+- The C++ entry point refused a flavour or helicity index out of range with an empty
+  `madmatrix_loop_error`; it now names the index and the library's count.
+- MadLoop gives zeros for a flavour outside 1 to `NVIRTUAL_FLAVORS`, and the bridge stopped.
+  The bridge now gives zeros too. The count is `flavour_count` in the manifest, which
+  `nlo_virtual.inc` passes as `NLO_VIRTUAL_NFLAVOURS`. No run asks for such a flavour:
+  `BinothLHA.f` stops on a flavour below 1, and the zeros of `VIRTUAL_FLAVOR_INDEX_D` are the
+  padding after the last FKS configuration.
+
+### Step 5: the virtual of a fixed-order cohort in one call (2026-12-26)
+
+The user's answer to "Postpone batching of the virtual to the GPU phase?" was "Batch it now".
+A fixed-order cohort (`vector_size` > 1) now evaluates the virtuals of its draws in one call of
+the library, as it does its Borns and reals.
+
+#### One helicity per lane in the numerator
+
+A page of the virtual used to take one helicity for all its lanes: `KernelPage::run` looped over
+every helicity that some lane needed and set it in all lanes. A page whose lanes asked for
+different helicities, which is what MC over helicities gives, therefore cost as many passes as
+it had distinct helicities. The step 7 measurement found batched and single equal (1.00x) on such
+pages.
+
+Two ways out were compared:
+
+- (a) each lane takes its own helicity, through the helicity of its external wavefunctions, as
+  the MadMatrix Born and reals of mg7 already do;
+- (b) the bridge or the library sorts the requests by helicity, so that each page has one.
+
+(a) is in. `tree_amplitudes` takes the helicity of each leg as a SIMD vector (`hel_sv`), and
+`KernelPage::run` gives each lane its own list of helicities. A page makes as many passes as
+its lane with the most helicities. That is one pass with MC over helicities, whatever the mix of
+the page, and the old number of passes when every lane sums. Reasons:
+
+- it is the code that stays: no ordering of the requests in the bridge or the library, no page
+  that waits for requests of its helicity, and the same scheme as the Born and the reals;
+- sorted pages are full only when 4 or 8 requests share a helicity. A t t̄ j cohort of 16
+  draws spreads over up to 32 helicities, so most sorted pages would be partial;
+- the per-lane kernel is not slower on pages of one helicity: the only extra work is filling the
+  helicity vector per lane once per pass.
+
+Laptop, `simd_128`, g g → t t̄ g, 64 events, ratio of 64 single calls to one batched call (the
+machine was loaded, so only the ratios mean something):
+
+| Requests | union of helicities (before) | per lane (now) |
+|---|---|---|
+| one helicity | 1.07 | 1.08 |
+| mixed helicities | 1.02 | 1.07 |
+| mixed, sorted by helicity | 1.09 | 1.11 |
+| summed over helicities | 1.85 | 1.79 |
+
+The values are bitwise the same before and after in all four modes, and batched equals single.
+The AVX2 and AVX-512 ratios on manneback belong to step 7.
+
+#### The prefetch
+
+The cohort (`mint_module` `evaluate_fo_cohorts`) has a draw stage, a dispatch and a point stage.
+The virtual uses all three:
+
+1. **Draw stage, both modes.** Each draw draws the two uniforms of its virtual per Born class:
+   the decision of the virtual trick (`fks_buffered.f`) and the helicity pick (the
+   `PickHelicityMC` of the mg7 output, rewritten by `born_support.py`). It draws them whether or
+   not the virtual is prefetched, so the random numbers do not depend on the prefetch.
+   `draw_virtual_uniforms` stores them per lane. `virtual_uniform` gives them to the draw whose
+   lane `virtual_lane` names. Outside a cohort it draws `ran2()` as before.
+2. **Prefetch pass.** After recording its Born, a draw with a virtual (decision taken with its
+   uniform) lists the virtual with its FKS configuration, Born point, g and Ellis-Sexton scale
+   (`fo_prefetch_born_nbody`, `fo_virtual_request`).
+3. **Dispatch.** After the Born and real dispatch, the record pass
+   (`fo_virtual_prefetch_dispatch`) calls `binothlha_amp_frame` for each listed virtual, in the
+   state the integrand will have. `BinothLHA.f` picks the helicity from the Born, which is now
+   in the cache. `virtual_madmatrix.f` then records the call (`mmv_record`) instead of making
+   it.
+4. **Point stage.** The first virtual of the integrand evaluates every recorded request: one
+   UMAMI call per requested precision, with one helicity or -1 (sum) per event, and per-event
+   accuracy and return code. Each virtual then takes its answer by matching every bit of its
+   momenta, helicity, flavour, g, scale and precision. A virtual that matches nothing is
+   evaluated alone, so a miss costs time and never changes a result.
+
+The calls that set up the run or a flavour (pole check, helicity filter, first point of a
+flavour) are never recorded. `BinothLHA.f` leaves them to the integrand.
+
+Switches: `MG7_FO_VIRTUAL_PREFETCH=0` turns off the record pass only. `MG7_FO_REAL_PREFETCH=0`
+(mode 1) turns off all prefetching but keeps the cohort's picks and draws. Each job prints:
+
+- `Fixed-order virtual prefetch: listed N, left to the integrand (set-up) M`;
+- `MG7 NLO virtual prefetch: recorded, taken, unused, evaluated alone, library calls`.
+
+The interface is the one the GPU will use: one call for all requests of a cohort, with
+per-event accuracy and return code. The reductions still run one event at a time on one thread.
+
+#### Random numbers
+
+At `vector_size` > 1 the two uniforms of a draw's virtual are now drawn in the draw stage, not
+where the virtual is evaluated. Results at a given seed therefore change within statistics
+against the cohort runs before this step. Not affected:
+
+- `vector_size` 1, where there is no cohort;
+- outputs with `--me_exporter=fortran`, whose fixed-order runs have no cohort (mode 0) and
+  whose `PickHelicityMC` is not rewritten.
+
+#### Checks
+
+Laptop (Apple M-series, `simd_128`), seed 42, `req_acc_FO` 0.01, `vector_size` 16. Three runs
+per output:
+
+- `on`: everything prefetched;
+- `voff`: `MG7_FO_VIRTUAL_PREFETCH=0`, the virtuals evaluated alone;
+- `off`: `MG7_FO_REAL_PREFETCH=0`, nothing prefetched.
+
+| Output | on, voff, off | σ (pb) | virtuals recorded / unused / alone = set-up |
+|---|---|---|---|
+| p p → t t̄, grouped | byte-identical (HwU, summary, results) | 625.7 ± 2.9 | 5,991 / 0 / 51 = 51 |
+| p p → t t̄, physical flavours | byte-identical | 625.3 ± 2.9 | 5,962 / 0 / 51 = 51 |
+| p p → e⁺e⁻ j, grouped, several flavours per page | on = voff byte-identical; off differs in one job at 5e-7 (below) | 1120 ± 5.7 | 89,931 / 0 / 98 = 98 |
+
+- **A last page that is not full**: 26,244 points per iteration is 1,640 pages of 16 and one
+  of 4.
+- **A virtual fraction below 1**: t t̄ evaluates the virtual at 12 % of its points (gg: 3,251
+  of 26,244), e⁺e⁻ j at 3 to 15 %.
+- **Rescued points**: with `PrecisionVirtualAtRunTime` 1e-13, the grid set-up of grouped t t̄
+  rescues 473 (gg), 105 and 100 points in quadruple precision. Its logs are byte-identical on
+  and voff. The integration jobs could not be compared: the run interface splits a job by its
+  set-up time, so the slower `on` run split gg into two jobs with their own seeds. At 1e-11 (two
+  rescues, no split) the whole run is byte-identical.
+- **`vector_size` 1** (no cohort): byte-identical to the G7 output (`de87356eb8`), 626.8 ± 3.0
+  pb, both with the same helicity filters.
+- **e⁺e⁻ j, `off` against `on`**: one job (`P0_Qg_Qemep`, `G1_3`) moves at the last digit of its
+  channel probabilities after its first iteration, and the total at 5e-7. The virtuals cannot
+  cause it: `off` and `voff` draw the same numbers and both evaluate every virtual alone, and
+  `on` = `voff`. The difference is between the Born and real batches (mode 2) and their single
+  evaluation (mode 1), and it is older than this step: the same output generated at
+  `de87356eb8` gives mode 2 and mode 1 HwU files that differ in one scale-variation weight at
+  the last printed digit (1078.5114 against 1078.5115). Phase 3c checked mode 1 against mode 2
+  for Drell-Yan, t t̄, W+j and t t̄ j, not for e⁺e⁻ j. The cause is below ("The e⁺e⁻ j
+  difference between real modes 1 and 2").
+
+The number of virtuals per library call follows `vector_size` × the virtual fraction: 3.8 for
+gg → t t̄ at 16 lanes and 12 %, 1.1 for the e⁺e⁻ j channels at 3 %. A larger `vector_size`
+batches more; the GPU will need it.
+
+#### The e⁺e⁻ j difference between real modes 1 and 2
+
+Found 2026-12-26, older than step 5. It comes from the real matrix elements: from the helicity
+filter that a MadMatrix library learns at run time, not from the order of a sum.
+
+**Where it is.** It is reproduced on the one job alone: MINT0 of `all_G1`, then the split job
+`G1_3` from its grids, at seed 42.
+
+- MINT0 writes bitwise the same grids in modes 1 and 2, and with the kinematics reuse off.
+- From those grids, `G1_3` gives 81.414366 (mode 2, and mode 2 without kinematics reuse)
+  against 81.413720 (mode 1).
+
+With `MG7_ME_JOURNAL=1` (every real request, inputs and result in hexadecimal) both modes
+evaluate the same 199,040 real requests in the first iteration of `G1_3`, in another order. All
+results are bitwise equal except two: the first two requests of the job (the two flavours of the
+first point, the first call of their library).
+
+| | the job's first real (row 3) | its other flavour (row 4) |
+|---|---|---|
+| mode 2 | `3F630F8B0E9EF42E` | `3F86725A1407FFB3` |
+| mode 1 | `3F630F8B0E8CA02F` | `3F86725A13F8CDF3` |
+
+They agree to 2.7e-10 (relative). The first iteration's sums then differ in their last bits, and
+so do the grids that MINT adapts on them. Every later point moves by a few ulps of √s (tail
+5e-9), and the job's result moves by 8e-6 relative, well inside its error. The Born is not
+involved: the bridge installs its helicities (`learned = nlearn`), and MINT0, which evaluates the
+same Borns, is bitwise identical.
+
+**Why.** A MadMatrix library learns its good helicities from the first `goodHelScanEvents` (16)
+events it is called with (`learn_good_helicities`, `backend/*/umami.cc`, madevent's `limhel`
+rule). Every call, the learning call included, is evaluated with the helicities learned so far:
+
+- mode 1 calls the real library with one event, so the first event is evaluated with the
+  helicities that this event alone keeps;
+- mode 2's first call holds a batch, so the same event is evaluated with the helicities that its
+  first 16 events keep.
+
+A helicity below `limhel/ncomb` of the sum at the first point, but above it at another of the 16,
+is thus in one result and not in the other. From the 16th event on the two modes use the same
+set. Every MadMatrix library behaves this way, LO included: an event's result depends, below
+`limhel`, on how the first 16 events of the run are grouped into calls. The Fortran standalone
+(`matrix_standalone_v4.inc`) instead sums every helicity in its learning calls.
+
+**Not corrected here.** The fix belongs in the three `umami.cc` backends (simd, cpu, gpu), shared
+by LO and NLO, and it is not a small change:
+
+- cap the scan at the events still to learn (`nlearn - learned`), so that the learned set is that
+  of the first 16 events whatever the calls;
+- evaluate those events with every helicity, as the Fortran does, and the other events of the
+  same call with the learned set. That is two `sigmaKin` passes in a learning call, with their
+  squared orders, diagram weights and drawn helicities.
+
+It interacts with helicity recycling (`hrStale`) and the C-parity verdict. Its effect is below
+`limhel` on at most 16 events per library per job. It changes the first results of every
+MadMatrix output (LO too); no IOTest golden contains `umami.cc`. Proposed as a follow-up.
+
+### Step 6: the virtual of an MC@NLO cohort in one call (2026-12-26)
+
+An MC@NLO cohort (`vector_size` > 1) now evaluates the virtuals of its draws in one call of the
+library too. It reuses the prepare stage of the cohort (`prepare_native_borns`,
+`mc_native_cohort.f90`, `16484b38e3`, merged as `6b597a0f9f`) and the store of step 5. It adds
+no second mechanism: no suspension point in the draw, no new cohort stage.
+
+- **Draw, both modes.** In the loop that chooses the FKS group of each draw,
+  `native_virtual_draws` draws the two uniforms of the draw's virtual: the decision of the
+  virtual trick in `bornsoftvirtual` (`fks_singular.f`) and the helicity pick. It does this
+  whether the virtual is prefetched or not. MC@NLO evaluates one virtual per draw, the one of
+  the n-body sector of its group, so there is one Born class.
+- **Record pass, after the Born dispatch** (`record_native_virtuals`). Each sector is selected
+  once for all its draws, as for the Borns. For each draw, `record_native_virtual` repeats the
+  steps of `sigintF_advance` up to its call of `bornsoftvirtual`, on a copy of the draw's point:
+  - the decision, with the draw's uniform;
+  - `generate_born_contribution`, which reuses the Born point that the stage sampled;
+  - `set_cms_stuff`, the cuts of the n-body point, and `set_alphaS`.
+
+  It then calls `binothlha_frame` in record mode, which picks the helicity from the Born (now
+  in the cache) and records the request.
+- **The draws** run as before with `virtual_lane` set to their lane. The first virtual of the
+  cohort evaluates every recorded request in one call per precision. The others take their
+  answer from the cache.
+
+A request whose state the draw does not reproduce is left unused, and the draw evaluates its
+virtual alone. So a miss costs time and never changes a result. The record pass is left out:
+
+- with FxFx (`ickkw` 3), whose scales the draw sets later;
+- during the training and validation of the Born spread (`born_spread_phase` 1 and 2), which
+  draw no decision;
+- with `MG7_MC_VIRTUAL_PREFETCH=0` (the check that the prefetch changes no result);
+- with `MG7_MC_BORN_PREFETCH=0`, which leaves out the whole stage after the group choice.
+
+The uniforms are drawn only in an output whose Borns the stage can batch
+(`born_prefetch_available`, mg7). An output with `--me_exporter=fortran` keeps `ran2()` where
+the virtual is evaluated, so its events are unchanged.
+
+Each job prints:
+
+- `MC@NLO virtual prefetch: left to the draws (set-up) N`;
+- the `MG7 NLO virtual prefetch` line of step 5.
+
+`mmv_report` now prints that line also when nothing was recorded but virtuals were evaluated
+alone.
+
+#### Random numbers
+
+At `vector_size` > 1 the two uniforms come before the draws of the cohort. The events of an mg7
+output at a given seed therefore change against those before this step. They do not change:
+
+- at `vector_size` 1, where there is no cohort;
+- for `--me_exporter=fortran`.
+
+#### Checks
+
+Laptop (Apple M-series, `simd_128`), seed 42, 1000 events without shower, `vector_size` 8.
+The md5 is that of the event file without its header. Three runs per output:
+
+- `on`: everything prefetched;
+- `voff`: `MG7_MC_VIRTUAL_PREFETCH=0`;
+- `off`: `MG7_MC_BORN_PREFETCH=0`, nothing prefetched.
+
+| Output | on, voff, off | σ (pb) | virtuals recorded / unused / alone = set-up |
+|---|---|---|---|
+| p p → t t̄, grouped | byte-identical (`79534ac03edd`) | 623.6 ± 3.0 | 5,468 / 0 / 62 (run before the set-up line) |
+| p p → t t̄, physical flavours | byte-identical (`da7a4f880415`) | 623.6 ± 3.0 | 5,468 / 0 / 62 = 62 |
+| p p → e⁺e⁻ j, grouped, several flavours per cohort | byte-identical (`d0c898b22952`) | 1126 ± 11 | 49,848 / 0 / 173 = 173 |
+
+The grouped p p → e⁺e⁻ j outputs of steps 5 and 6 were written after G7, so they summed the
+virtual over the helicities (fix 9 of the review below). Their identity does not cover the pick
+of a helicity per row. Grouped p p → W⁺ j, after the fix, covers it in FO and MC@NLO.
+
+- **Set-up calls**: the record pass of the first cohort of a job runs before any draw. Each of
+  its draws whose flavour has not been checked yet is a set-up call, so a job evaluates up to 8
+  virtuals alone per flavour.
+- **Rescued points**: grouped t t̄ with `PrecisionVirtualAtRunTime` 1e-13 rescues 844 points in
+  quadruple precision. on and voff give the same events (`a5c6b57a31b7`). That run has 1 miss
+  in 5,465 requests. For a flavour that sums its helicities, `BinothLHA.f` checks the poles at
+  every point. A point that fails the check marks the flavour unchecked again, and the next call
+  is a first point (summed, at the looser first-point precision). The q q̄ job of the grid
+  set-up made three first-point calls instead of one, and one of them came after its lane had
+  been recorded. That behaviour is MadLoop's, shared with Fortran outputs, and it changed nothing
+  in the events. At the run tolerance (1e-3) there was no miss.
+- **Cohorts that are not full**: 5 of the 87 jobs of the t t̄ and e⁺e⁻ j runs have one (their
+  draws are not a multiple of 8).
+- **A virtual fraction below 1**: the virtual is evaluated for 4.2 % of the t t̄ draws (5,530
+  of 131,062) and 2.6 % of the e⁺e⁻ j draws. That is 2.4 virtuals per library call for t t̄ at 8
+  lanes.
+- **`vector_size` 1**: the events are byte-identical to those of the G7 output (`de87356eb8`),
+  622.2 ± 2.9 pb, with the same helicity filters (`210f388641ef`).
+
+### Step 7: rates and timing on manneback (2026-12-26)
+
+Jobs 12476009 (cells: P3 t t̄, P2 e⁺e⁻ j, P5 W⁺ j with CKM; seeds 42-44), 12476010 (t t̄ j, seeds
+42 43, and MC@NLO) and 12476011 (e⁺e⁻ j j, seeds 42 43). Each job had one exclusive CascadeLake node
+(Xeon Silver 4214, 24 cores) and ran `tree6` = `be9053c537` (steps 5 and 6). There is one grouped
+mg7 output per process, compiled for AVX2 (`simd_256`) and AVX-512 (`simd_512`), and one
+`--me_exporter=fortran` output (MadLoop, F). Per seed, in an order rotated by seed:
+
+- v16 on: `vector_size` 16, virtuals batched;
+- v16 voff: `vector_size` 16, virtuals one by one;
+- v1: `vector_size` 1;
+- F: in the AVX2 block only.
+
+Wall times are of `launch NLO -x` on 24 cores and compare only within a job. "Virtual" is the
+library's CPU share of the jobs' CPU, from the prefetch lines; F has no such line. Kit:
+`p3d/bridge7/kit` on manneback; logs in `bridge7/run_<id>/res`.
+
+#### Rates
+
+Every compile passed its pole checks: P3 60/60, P2, P5 120/120, t t̄ j 140/140, e⁺e⁻ j j 220/220.
+
+| process | phase 4a | v16 on (seeds 42, 43, 44) | v1 | F |
+|---|---|---|---|---|
+| t t̄ | 658.9(7) | 659.8(8), 660.0(9), 660.0(8) | 660.1, 659.5, 660.0 (8) | 660.4, 659.5, 660.0 (8) |
+| e⁺e⁻ j | 161.5(3) | 161.7(6), 161.6(5), 162.0(5) | 160.8(5), 160.9(7), 161.2(6) | 160.6(6), 161.1(6), 161.4(6) |
+| W⁺ j | 16104(31) | 15940(55), 15960(57), 16110(50) | 16140, 16100, 15990 (55) | 16150(60), 16050(53), 16120(50) |
+| t t̄ j | | 392.3(3.7), 394.7(3.0) | 394.0(2.5), 395.9(2.4) | 394.9(2.4), 396.1(2.3) |
+
+In pb, AVX2. AVX-512 gives the same rates to all printed digits at the same seed and mode.
+v16 voff gives the same rates as v16 on (within 0.5 pb for e⁺e⁻ j), so batching the virtual
+changes no rate. The v16 W⁺ j rates of seeds 42 and 43 sit 2.2 to 2.6 σ below phase 4a, and their
+mean 16003(31) sits 2.3 σ below. The v1 and F runs agree with phase 4a. Since on and voff are
+identical, the virtual is not the cause: it is `vector_size` 16 in the Born and the reals, or a
+fluctuation. This is left for phase 4b. The v16 t t̄ j errors (3.0-3.7 pb) are larger than v1's
+(2.4) at a similar number of points.
+
+#### Time per run and the virtual's share (AVX2)
+
+The mg7 outputs of P2 (e⁺e⁻ j, 2 virtual rows per P directory), P5 (W⁺ j, 4) and e⁺e⁻ j j (2 and
+10) ran with `HELFILTER_PER_VIRTUAL_FLAVOR = .FALSE.` (fix 9 of the review below), so their virtual
+summed over the helicities: their mg7 virtual times and shares below are too high. The Fortran
+outputs pick a helicity (".TRUE.", "Do MC over helicities" in their logs). P3 (t t̄) and t t̄ j
+have one row per P directory and are not affected.
+
+| process | v16 on | v16 voff | v1 | F | virtual, on / voff / v1 |
+|---|---|---|---|---|---|
+| t t̄ (s) | 9.7, 9.0, 8.3 | 12.7, 10.1, 8.7 | 12.1, 11.3, 11.3 | 13.0, 14.8, 11.3 | 9.0-9.9 / 9.5-10.4 / 9.3-10.2 % |
+| e⁺e⁻ j (s) | ~~77.6, 70.3, 98.6~~ * | ~~76.5, 76.3, 95.1~~ * | ~~95.7, 67.7, 71.8~~ * | 79.4, 72.6, 85.4 | ~~5.8-6.0 / 7.2-7.5 / 6.4-7.3 %~~ * |
+| W⁺ j (s) | ~~73.8, 55.9, 59.6~~ * | ~~80.8, 64.2, 60.6~~ * | ~~67.8, 76.6, 84.9~~ * | 62.5, 60.1, 69.1 | ~~3.8-4.3 / 4.7-5.5 / 5.7-6.2 %~~ * |
+| t t̄ j (s) | 301, 267 | 313, 282 | 366, 361 | 429, 431 | 49.2-50.8 / 50.2-52.3 / 33.6-37.3 % |
+| e⁺e⁻ j j (s) | ~~1853~~ * | ~~2219~~ * | ~~2625~~ * | running | ~~60.7 / 70.0 / 58.8 %~~ * |
+
+\* Not valid: these mg7 outputs summed the virtual over the helicities (fix 9). The Fortran times
+and all the rates stay valid. The mg7 rows of e⁺e⁻ j, W⁺ j and e⁺e⁻ j j are to be rerun with an
+output after `546dfa36b5`, and so are the e⁺e⁻ j j figures in the list below.
+
+- **t t̄ j.** mg7 v16 on takes 284 s against 430 s for F, 1.51 times faster.
+  - Batching the virtual gains 4.5 % of the wall time (297.5 s voff): it saves 4-6.5 % of the
+    library's CPU (1423 against 1483 s, 912 against 976 s).
+  - The virtual is half the CPU. Even a free virtual would make the whole run at most 2 times
+    faster.
+- **e⁺e⁻ j j** (seed 42, the job is still running).
+  - Batched: 1853 s against 2219 s one by one, 16.5 % less wall time.
+  - The library's CPU drops by 34 % (12963 against 19736 s).
+  - The virtual is 61 % of the CPU, so the bound on a whole run is 2.5 times.
+- **The 2 → 2 and 2 → 2+1 cells.** The virtual is 4-10 % of the CPU, so its batching cannot
+  gain more than that. The wall times (10-100 s on 24 cores) differ between seeds by more than
+  between modes. The run-level differences there (F against mg7 in e⁺e⁻ j and W⁺ j) are noise
+  and overhead, not the virtual.
+- **AVX-512 is slower** for every whole run on these Silver 4214 nodes:
+  - t t̄ j v16 on: 347 and 323 s against 301 and 267 s for AVX2;
+  - v1: 597 and 623 s;
+  - e⁺e⁻ j v16 on: 93.5 against 77.6 s.
+
+  The virtual's share rises with AVX-512 (t t̄ 10.4-11.5 %, e⁺e⁻ j 9.2-9.6 %), so the vector
+  units run slower there (frequency) rather than the rest of the code.
+
+#### MC@NLO
+
+The MC@NLO runs of job 12476010 stopped at once with rc 0 and no rate. The kit's `run7.sh` passed
+the mode (`launch aMC@NLO -x`), so no switch question came. Its answers (`fixed_order=OFF`,
+`shower=OFF`, ...) went to the card question, and the run took the default shower, Pythia8,
+which is not installed there (rc 0, no rate). Now the kit launches `launch -p -f -x` (MC@NLO events, no shower)
+and reports "NO RATE" when the log has no rate. The rerun on the same cells is job 12478009. On
+the laptop, MC@NLO u u~ > e+ e- [QCD] in the running toy model gives 500.4 ± 1.8 pb (10000
+events), with the prefetch in both passes.
+
+Job 12478009 (2026-12-26, 46 min, all rc 0), t t̄ j, seed 42, `launch -p` with the run card's
+`nevents` (10000):
+
+| run | wall AVX2 | wall AVX-512 | σ (pb) | virtual's share AVX2 |
+|---|---|---|---|---|
+| v16 on | 231 s | 271 s | 405.1 ± 7.7 | 20.6 % |
+| v16 voff | 214 s | 273 s | 405.1 ± 7.7 | 22.3 % |
+| v1 | 432 s | 800 s | 393.0 ± 3.1 | 14.6 % |
+| F | 537 s | | 391.6 ± 3.2 | |
+
+- mg7 v16 is 2.3 times faster than F. Batching the virtual gains nothing visible: the library's
+  CPU drops 10 % (778 against 861 s), within the noise of a 4-minute wall time.
+- The virtual is a fifth of the CPU here, so a free virtual would make the run at most 1.26 times
+  faster.
+- With `vector_size` 16 the error is 2.5 times larger (7.7 against 3.1 pb), and the rate 1.5 σ
+  above v1 and F. One virtual point causes it (next subsection). The library's answer at that point
+  is right; the virtual surrogate's prediction there is not.
+- t t̄ j has one virtual row per P directory: the helicity flag (fix 9) does not affect it.
+
+#### The 7.7 pb error of MC@NLO v16: one virtual point (job 12478328)
+
+The error comes from P0_gg_ttxg/GF11.0, iteration 3 of MINT1 (3200 points). That iteration gives
+96.56 ± 53.58 against ABS 119.9 ± 3.5, and its virtual 54.47 ± 54.59. One point carries it.
+
+**Reproduction.** The run reproduces on SkyLake (mb-sky007), digit for digit: 405.1 ± 7.7 pb and
+the same iteration line. The cell is a copy of run_12476010's AVX2 t t̄ j cell, with print
+statements added to BinothLHA.f and fks_singular.f in the copy only. Its MINT integrand is
+f(3) = 3.49e5. The other 8 points of GF11.0 with |f(3)| > 2e3 stay below 4.4e3.
+
+**The point.** Born kinematics in the partonic frame (E, px, py, pz in GeV):
+
+```
+g   1066.027122347642   0                   0                  1066.027122347642
+g   1066.027122347642   0                   0                 -1066.027122347642
+t    711.110177375688 -22.665215809320     23.531481763578   -688.971147237394
+t~   386.154534283722 -15.588236434575     25.104831360919   -343.966682507301
+g   1034.789533035872  38.253452243895    -48.636313124497   1032.937829744694
+```
+
+- √ŝ = 2.13 TeV, with a forward gluon (pT 62 GeV).
+- μ_R = 206.72 GeV and α_s = 0.105064.
+- Helicity picked: MadLoop row 18, (+1, −1, −1, +1, +1), the same row in HelConfigs.dat and in
+  the library's table.
+- goodhel 1, volh 0.1747, so hel_fact = 1.431.
+- Return code 212 (stable, double precision, NinjaRS), accuracy 5.2e-12.
+
+**The same point everywhere (helicity 18).**
+
+| evaluation | Born | finite | single pole | double pole | rc |
+|---|---|---|---|---|---|
+| in the run (C++ library, double) | 1.10918018989516 | 1.3211471267437815 | 0.10634769966916521 | −0.16692431500317123 | 212 |
+| MadLoop Fortran, CTModeRun −1 | 1.10918018989516098 | 1.32114712674220813 | 0.106347699669211565 | −0.166924315003206369 | |
+| MadLoop Fortran, double (1) | 1.10918018989516098 | 1.32114712674125601 | 0.106347699669542967 | −0.166924315003222801 | |
+| MadLoop Fortran, quadruple (4) | 1.10918018989516098 | 1.32114712675017176 | 0.106347699671008419 | −0.166924315004071233 | |
+| C++ library alone, double (threshold 1e-3) | 1.10918018989516010 | 1.32114712674378154 | 0.106347699669165213 | −0.166924315003171231 | 232 |
+| C++ library alone, double-double (threshold 1e-40) | 1.10918018989516010 | 1.32114712675017176 | 0.106347699671008419 | −0.166924315004071233 | 342 |
+
+- The double-double result equals MadLoop's quadruple precision in every printed digit.
+- The double results are 5e-12 away from them, as the accuracy estimate says.
+- Summed over helicities, MadLoop and the library agree just as closely: Born 1.58718585623385,
+  finite 1.869122721401 to 1.869122721404.
+- So this is not an instability: the point is right in every precision.
+
+**Why the point weighs so much.** The virtual weight is
+`(V/B − r)·B / f_virt · f_nb · xlum`, with r the surrogate's prediction of V/B (VirtTrickSurrogate,
+`virtual_surrogate.f90`):
+
+| factor | this point | the other points of iteration 3 |
+|---|---|---|
+| V/B, with the helicity pick | 1.191 (1.178 summed) | −0.03 to 0.75, median 0.47 |
+| r, the surrogate | **−1.269** | 0.01 to 0.67, median 0.47 |
+| V/B − r | **2.46** | 0.01 to 0.4, most about 0.03 |
+| B, summed Born | 1.59 | 2e-4 to 5e-2 |
+| f_virt | 0.005 | 0.005 |
+| (V/B − r)·B / f_virt | 781 | 1e-3 to 2 |
+| f_nb · xlum | 447 | |
+
+- The helicity pick is harmless: it moves V/B by 1 % (1.191 against 1.178).
+- The Born is not small. It is large, but the Born-only part of the same point is ordinary
+  (|f(1)| = 9820).
+- The virtual fraction 0.005 multiplies any gap V/B − r by 200.
+- The gap is 2.46, 80 times the usual 0.03, and it has two parts:
+  - 0.72 because V/B itself is high here: 1.19 against the median 0.47 of the other points.
+  - 1.74 because the surrogate points the wrong way: it predicts −1.27.
+    - That prediction lies outside the range of every V/B the channel shows.
+    - The fit's features are B·log(s_kl/Q²) and B·log²(s_kl/Q²). At √ŝ = 2.13 TeV against
+      μ_R = 207 GeV, log(s₁₂/Q²) = 4.7, so the fit is extrapolating.
+- With r at the median 0.47, the point would still weigh 1.0e5, 3.4 times less. It would still be
+  23 times the next point.
+- So the surrogate's extrapolation makes the point large, and the 1/f_virt = 200 behind every gap
+  sets the scale.
+- The surrogate is not part of this branch: `virtual_surrogate.f90` is the same on main
+  (`59b88be394`). A Fortran output fed the same point and the same fit gives the same weight.
+- v1, v16 and F differ only in the order of the points. Only v16's sequence reached a point
+  where the fit's extrapolation fails.
+- Proposals for phase 4b, outside phase 3d:
+  - Clip r to the range of the V/B values the fit was trained on, or fall back to the channel's
+    average where the features lie outside the training range. Either would have cut this point
+    by about 3.4.
+  - What remains is |V/B − ⟨r⟩|·B/f_virt with f_virt = 0.005. It is a matter of how low the
+    virtual fraction may go in a channel whose V/B spreads this much.
+
+#### Batched against single calls of the library (tim, 128 RAMBO points)
+
+Each figure is ms per event one by one, then in one call, then their ratio.
+
+| P dir, backend | one helicity | mixed | sorted | summed |
+|---|---|---|---|---|
+| g g → t t̄, AVX2 | 0.50 / 0.41, 1.21 | 1.21 | 1.21 | 0.90 / 0.51, 1.76 |
+| g g → t t̄, AVX-512 | 0.85 / 0.45, 1.90 | 1.90 | 1.89 | 1.80 / 0.57, 3.17 |
+| g q → q e⁺e⁻, AVX2 | 0.20 / 0.14, 1.44 | 1.43 | 1.44 | 0.78 / 0.29, 2.75 |
+| g q → q e⁺e⁻, AVX-512 | 0.37 / 0.18, 2.10 | 2.11 | 2.10 | 1.71 / 0.35, 4.96 |
+| g q → W⁺ q, AVX2 | 0.12 / 0.10, 1.28 | 1.28 | 1.29 | 0.25 / 0.13, 1.94 |
+| g q → W⁺ q, AVX-512 | 0.22 / 0.13, 1.67 | 1.66 | 1.67 | 0.50 / 0.17, 3.01 |
+| g g → t t̄ g, AVX2 | 10.0 / 8.9, 1.13 | 1.13 | 1.13 | 49.5 / 18.4, 2.69 |
+| g g → t t̄ g, AVX-512 | 11.7 / 8.6, 1.36 | 1.36 | 1.36 | 101.8 / 19.8, 5.13 |
+
+- **The per-lane kernel (step 5)** makes mixed pages as fast as pages of one helicity.
+  - On the step-4 code (union of helicities, job 12475416's cells), mixed pages gave 1.03 (t t̄,
+    AVX2), 1.03 (e⁺e⁻ j, AVX2), 1.52 and 1.14 (AVX-512).
+  - Now they give 1.21, 1.43, 1.90 and 2.11, the same as one helicity.
+  - Batched and single agree to 1e-15 or better.
+- **AVX-512 against AVX2 on these nodes.**
+  - Its gain from batching is larger: an event alone fills one lane of eight.
+  - Its batched time per event is no better than AVX2's: 0.45 against 0.41 ms for t t̄, 8.6
+    against 8.9 ms for t t̄ g.
+  - So AVX2 stays the better choice here.
+
+### Step 8: G7, no MadLoop in the mg7 output (2026-12-26)
+
+An `--me_exporter=mg7` output now has no MadLoop file. Gone are:
+
+- the V directory of each P directory: MadLoop's virtual, its quadruple-precision copy, its Born
+  and its run-time machinery;
+- the `MP_` HELAS routines and the quadruple-precision model (`mp_couplings*.f`, `mp_coupl.inc`,
+  `mp_input.inc`, `mp_intparam_definition.inc`);
+- every Fortran ALOHA routine: no Fortran of an mg7 output calls one, the EW Sudakov wrapper
+  included, so `Source/DHELAS` keeps only `aloha_functions.f`, and `libdhelas` holds only that;
+- from `SubProcesses`: `MadLoopCommons.f`, `MadLoopParamReader.f`, `MadLoopParams.inc`,
+  `cts_mprec.h`, `cts_mpc.h` and the `mp_coupl` links.
+
+What stays:
+
+- `MadLoop5_resources` in each P directory with a virtual, holding the link to
+  `MadLoopParams.dat`. The C++ virtual reads that card there and writes its filter files beside
+  it;
+- `Cards/MadLoopParams.dat`;
+- `SubProcesses/makefile_loop`, whose link line the C++ build reads;
+- CutTools' `libcts.a` and `mpmodule.mod`: both the virtual's library and its rescue link
+  CutTools statically.
+
+How the output does it:
+
+- The FKS exporter of an mg7 output does not call `generate_virt_directory`. It writes
+  `MadLoop5_resources` (`write_madloop_resources`) instead. It also computes the analytic
+  information of the loop wave functions with its cached ALOHA model, which MadLoop's writer used
+  to do. The numerator reads the ranks from that information.
+- `loop_numerator` asks for the loop groups before it reads each loop amplitude's
+  `loop_group_id`. Identifying the groups on the first `get('loop_groups')` is what sets those
+  ids. MadLoop's writer used to make that first call.
+- The C++ generator no longer reads a V directory:
+  - the link line comes from `SubProcesses/makefile_loop` (`madloop_link_words`; every `-L`
+    directory there is absolute);
+  - the quadruple-precision table comes from the loop exporter (`quad_precision_libraries`).
+    `get_context` and the templates now take the same values from `quad_precision_support`;
+  - the filter prefix is empty, as MadLoop's is in an NLO output.
+
+  The manifest loses `madloop_directory` and `fortran_reason`.
+- The exporter's `mp` option is off for mg7, and `fortran_aloha_routines()` is False, so
+  `write_aloha_library` writes the helper file and the makefile with an empty routine list.
+- What the C++ cannot write now stops the output: "MadMatrix cannot evaluate the virtual of
+  P..: use --me_exporter=fortran". There is no silent fallback (plan, Phase 3e). An output with
+  `loop_optimized_output` off is refused in the same way.
+- `make NLO_VIRTUAL=fortran` is gone: `nlo_virtual.mk` only sets `libmadloop =
+  virtual_madmatrix.o`. A comparison with MadLoop now needs an `--me_exporter=fortran` output,
+  which is the two-output comparison of Phase 3e.
+- The run interface decides whether a P directory runs check_poles by its `MadLoop5_resources`,
+  which both kinds of output have, not by a V directory.
+
+Checks:
+
+- **The C++ virtual is unchanged.** Grouped p p > t t~ [QCD] gives the same `LoopNumerator.h`,
+  `LoopCouplings.h`, `LoopUmami.cc`, `LoopRescue.cc` and export lists, byte for byte, as the
+  step 4 output generated from MadLoop's directory. `LoopBuild.mk` differs only in its comment.
+- **A fixed-order run is unchanged.** Grouped p p > t t~ [QCD], with `iseed` 42 and
+  `req_acc_FO` 0.01, was run on the new output and on the step 4 output. Both give
+  626.8 ± 3.0 pb, with check_poles at 20/20.
+  - The g g and q q~ channels are byte-identical, histograms included.
+  - The q~ q channel differed at first. Its `HelFilter.dat`, which the first program of a P
+    directory writes from its own first points, kept helicities 4 and 13 as two independent
+    helicities, where the step 4 output (and the q q~ channel) mapped 13 onto 4. Both filters
+    give the same sum. With four helicities left, the run then stays on MC over helicities,
+    so its random numbers part from the step 4 run's.
+  - Run again with the step 4 output's filter, the three channels are byte-identical.
+  - That the filter depends on the first points is MadLoop's behaviour, which the C++ keeps:
+    the comparison of two helicities is near its tolerance here.
+- **Gate G7 over the files.** `TestGateG7.test_no_fortran_virtual_files` (grouped
+  p p > e+ e- [QCD]) checks the output and its archive:
+  - no V directory, `MP_` file, ALOHA routine or `mp_*.f`;
+  - `MadLoopParams.dat` in each P directory with a virtual;
+  - no file of a matrix-element kind in the inventory.
+- **Unit tests.** The 14 modules that build or read these outputs pass (`test_nlo_virtual`,
+  `test_loop_couplings`, `test_loop_numerator_tables`, `test_madmatrix_build`,
+  `test_born_support`, `test_nlo_real_offload_contract`, `test_nlo_mg7_no_fortran_reals`,
+  `test_nlo_real_commonlib_once`, `test_nlo_single_lane_preparation`,
+  `test_nlo_provider_packing`, `test_madmatrix_sudakov`, `test_amcatnlo`,
+  `test_loop_induced_output`, `test_dp_terminal_wavefunctions`), but for one case of the
+  last: `test_model_source_is_scanned_and_cannot_be_omitted_from_manifest`, which fails the
+  same way on the commit before G7. The IOTests were not run: `get_context` gives the
+  Fortran templates the same values as before.
+- **Generation time.** In a profiled grouped p p > e+ e- j generation, MadLoop's writer
+  (`generate_virt_directory`) took 8.5 of the 219 s. The coupling parser, fixed in
+  `47a2ef5aca`, took 40 s.
+
+Left:
+
+- `SubProcesses/makefile_loop` stays as the source of the link line. The loop exporter could give
+  the words directly.
+- `libiregi.a` is still built by the template, though the C++ virtual does not call IREGI.
+- The EW Sudakov wrapper (`ewsudakov_wrapper.f`) is Phase 3f's part of G7.
+
+### The parent's review of the bridge (2026-12-26)
+
+The review of `761575ca97..e6ab0bbba4` found four regressions against `9f54a4e4a3`, which
+evaluated these processes, and four smaller points. Each has a commit and a test that fails on
+`e6ab0bbba4`. The rates are fixed-order runs of `~/Documents/p3d_work/review/rv.sh` (laptop,
+`req_acc_FO` 0.005, 0.002 for the running model), against `--me_exporter=fortran` at the same seed.
+
+1. **Running parameters** (models with `running.py`, `59457b7797`). The virtual kept them at their card values
+   while the Born and the reals evolve them, so the poles did not cancel once the scale left the
+   card's. Now `loop_couplings.py` takes the running blocks of the virtual's couplings
+   (`model_handling.running_blocks`). The evolved parameters are inputs of `event`, and every
+   coupling that reads them is computed per event. `ModelValues::evolve` evolves them to g' as
+   `RunningEvolution.h` does: `expmv` now lives in `MatrixExponential.h`, which both include.
+   `LoopUmami.h` takes `UMAMI_IN_G_STRONG_EXTRA_SCALE` and the constants
+   `umami:running_flavours` and `umami:running_g0:<block>`, and the rescue's double-double
+   couplings use the same evolved values. A g' that is not positive keeps the card values, as
+   MadLoop does before the model sets GOTHER. On the Fortran side, `nlo_virtual_running.f` (per P
+   directory) gives the constants, from `ALPHAS` at each block's scale and `MAXJETFLAVOR` as for
+   the reals, and GOTHER. GOTHER is part of a stored request's key. Masses or widths that depend
+   on the running parameters, and couplings that read the extra scale itself, are refused at
+   output. u u~ > e+ e- [QCD] in `tests/input_files/loop_sm_runningZe`: poles 20/20, mg7
+   503.1 ± 1.0 pb against 502.6 ± 1.0 pb. Test: `test_loop_running`.
+2. **Complex-mass scheme** (`d732e1d002`). The massive tree propagators now take their complex
+   mass `cxmake( DBLE(CMASS_m), DIMAG(CMASS_m) )`, as MadMatrix's tree calls do. Before, the
+   output refused them. `LoopCouplings.h` writes the parts of CMASS_<mass>, and the mass itself
+   for a particle without a width. Results, against Fortran:
+   - u u~ > t t~ [QCD]: poles 20/20, the single pole equal to 1e-14; mg7 226.8 ± 8.8 pb against
+     227.1 ± 7.9 pb. Both runs stop at the same "too many points" guard before they reach the
+     accuracy.
+   - u d~ > e+ ve [QCD]: poles 20/20, 4714 ± 18 pb against 4730 ± 16 pb.
+
+   Test: `test_loop_complex_mass`. P1D's `BWCUTOFF` routines are not in the virtual.
+3. **Loop-model expressions** (`5fa6fc2ea3`). `X if C else Y` is written `condif`, as MadLoop's
+   Fortran writes it. `LoopModel.h` has tan, atan, asin, acos, sinh, cosh, tanh, log10, cbrt, cot
+   and phase in double and double-double, and the complex functions. An expression that calls a
+   function `LoopModel.h` lacks is refused at output. Test: `test_loop_model_functions`.
+4. **test_automatic_storage** (`a523d86a79`): its driver stubs the record pass of BinothLHA.
+5. **No prefetch without a C++ virtual** (`c893a3988b`): `virtual_prefetchable` of the three
+   BinothLHA variants. Test: `test_virtual_prefetchable`.
+6. **standalone_fortran --fks writes no C++ virtual** (`300b01fc4e`). Test:
+   `test_w_nlo_standalone_fks_mg7_has_no_virtual`.
+7. **An entry missing from a block of the card** gives the default (`ecd996b0fb`, `read_slha.cc`).
+   The older copy `template_files/read_slha.cc` (standalone_cpp) has the same bug. Test:
+   `test_madmatrix_read_slha`.
+8. **check_poles** sets `/model_scale/` and is relinked when `$(LIBS)` changes (`db00044a2e`).
+   Test: `test_check_poles_template`.
+9. **The helicity of the virtual with several flavour rows** (`546dfa36b5`, found by the review
+   of the physics runs). Since G7 (`de87356eb8`) nothing set `virtual_filter_flavor` on the loop
+   matrix element of an mg7 output: MadLoop's writer, which did, is no longer called there.
+   - fks_info.inc then had `HELFILTER_PER_VIRTUAL_FLAVOR = .FALSE.` for a P directory with
+     several virtual rows. `driver_mintFO`, `driver_mintMC` and `check_poles` summed the virtual
+     over the helicities, although the library keeps one filter per row (`HelFilter_<row>.dat`).
+   - Rates were right; the virtual cost 1.5 to 2 times more.
+   - `loop_numerator.virtual_filter_flavor` is now the one place that computes it, for the C++
+     library and for the FKS exporter's mg7 branch.
+   - Test: `test_virtual_helicity_filter_flag` (grouped p p > e+ e- [QCD]: each P directory's flag
+     equals the Fortran output's, and the library's `filter_flavor` is -1 exactly where it is
+     `.TRUE.`).
+   - Grouped p p > w+ j [QCD], `loop_sm-ckm`, seed 7: every log says "Do MC over helicities".
+     Batched and one by one are identical in FO (52760 ± 380 pb, 21 files) and in MC@NLO without
+     shower (54210 ± 1400 pb, 96 files with 24 event files), but for the CPU-time column of
+     `res_*.dat`.
+
+Found on the way, not changed:
+
+- `launch NLO -n <name>` with a run name that already exists stops with `KeyError: '<name>'`
+  in `gen_crossxhtml.delete_run`. The cause is older than this branch: `do_launch` calls
+  `self.results.delete_run(self.run_name)` since `21bcc27c76` (2014). The branch touches neither the call nor
+  `madgraph/madevent/gen_crossxhtml.py`. It hit the step-7 kit twice: two runs stopped with rc 0
+  and the comparison read stale files.
+- `ufo_expression_parsers.py` swaps csc and sec in the quadruple-precision Fortran parser and in
+  the C++ parser (csc gives 1/cos). The double Fortran parser is right.
+- `tests/unit_tests/fks` as one run: the goldens of `testIO_test_pptt_ewsudakovSA` and
+  `testIO_test_ppzz_ewsudakov` drift. The bridge's diff touches none of the lines that drift
+  (`MC_EVALUATE_PROVIDER_BATCH`, `EWSUD_HELSELECT`). The ppzz line's `G_EXTRA` comes from
+  `8f940722a9` (EW Sudakov at the current couplings), which predates the bridge.
+  `TestTaggedPhotonStatistics.setUpClass` fails in that run ("loop_qcd_qed_sm is already
+  considered a Python library").
+
+### The parent's recheck of the corrections (2026-12-26)
+
+The recheck of `ab6a4984c0` (`9f54a4e4a3` + `aafa2338be`) found five defects and smaller points.
+Each correction has a test. The end-to-end checks compare `check_poles` of an mg7 and a Fortran
+output of the same process, 20 points each, with the finite part printed. The table gives the
+largest relative difference of the virtual between the two.
+
+1. **A second mg7 NLO output in one session** with another model or scheme stopped
+   (`'mdl_G_UVt_FIN_' calls cond`, `Syntax error at =`).
+   - Cause: ply's `yacc.parse` without `lexer=` takes the module's last lexer. That is the
+     lexer of whichever parser was built last, an ALOHA one say, while `loop_couplings._parser`
+     is cached.
+   - Fix: `UFOExpressionParser.parse` passes the parser's own lexer. This is the shared base
+     class, so every UFO parser reads with its own.
+   - Test: `test_parser_after_another_parser`. It fails without the fix ("Syntax error at
+     'if'").
+2. **and 3. The extra scale mu' of running.py** (block LOOP, code 2, `mdl_muprime`).
+   SMEFTatNLO_running's UV counterterms read it in log(mu'^2/MU_R^2).
+   - Before, the output refused a virtual whose couplings read it and whose couplings run.
+     Without running couplings, it read the card's value, which MadLoop does not use:
+     `UPDATE_AS_PARAM` replaces it (91.118 with the default run card, against the card's 555.5).
+     The recheck saw the run stop, or a finite part that was silently wrong.
+   - Now mu' is an input of each event, as `UPDATE_AS_PARAM` sets it for MadLoop
+     (`mue_ref_fixed`, or `mue_over_ref` times the scale of the event):
+     - `loop_couplings.py` takes it whenever the model has `running_elements`. `event` gets
+       `MU_EXTRA`, and `reads_extra_scale` says whether it reads it.
+     - UMAMI gets the key `UMAMI_IN_EXTRA_SCALE` (22, after `UMAMI_IN_G_STRONG_EXTRA_SCALE`),
+       which a library whose couplings read mu' requires. `LoopUmami.h` takes it per lane and in
+       the coupling cache, and the double-double rescue gets the same value.
+     - `mc_virtual_madmatrix.f90` keeps it in the key of a stored request, and in the inputs
+       of a batch and of a single call.
+     - `nlo_virtual_running.f` has `MG7_NLO_VIRTUAL_EXTRA_SCALE`, which returns the model's
+       parameter from `input.inc`. The manifest names the parameter (`extra_scale`).
+   - Tests: `test_extra_scale`, `test_sources_compile` (both running sources against
+     `virtual_madmatrix.f`), and the key's value in `test_nlo_real_offload_contract`.
+4. **cmath.sqrt of a negative real.** loop_MSSM's counterterms take it, and the library stopped
+   at initialisation ("Could not initialize the filters").
+   - MadLoop's Fortran writes it `sqrt(dcmplx(x))`, the imaginary root. The C++ parser now
+     writes `sqrt(toComplex(x))`, and `complexconjugate` and `arg` of a real the same way (they
+     did not compile).
+   - Outside their real domain, the other functions give NaN in MadLoop's Fortran too (gfortran,
+     double and quadruple precision): `x**0.5`, `x**1.5`, `x**(1/3)`, `log`, `log10`, `asin`
+     and `acos` of a real. So the C++ keeps them real.
+   - Tests: `test_loop_model_functions` has the roots, conj and arg, against cmath in double and
+     double-double. `test_outside_the_real_domain_as_madloop` checks the NaNs.
+5. **OM, 1/M^2 of a massive vector line out**, which ALOHA's loop routines read in the P P / M^2
+   of the propagator. The writer refused it, so single top and any W or Z loop line had no mg7
+   output.
+   - `loop_aloha.py` now defines it as ALOHA's Fortran does: 0 for a massless line, and complex
+     in the complex-mass scheme.
+   - Test: `test_massive_vector_loop_line` (FFV2L1_3, real and complex mass).
+
+Smaller points:
+
+- `==` and `!=` of a complex and a real compile (`LoopModel.h`), as Fortran's `.EQ.` and `.NE.`.
+- A double-double `0**1.5` is 0, not NaN.
+- An entry missing from the card gives the model's value rather than NaN: `CardEntry.fallback`,
+  NaN only for aS and MU_R. Test: `test_card_entry_fallback` (DECAY 23 of loop_sm).
+- The step `unittest_madmatrix_virtual` of `.github/workflows/unittest.yml` runs the tests of the
+  C++ virtual. None of them was named in a workflow before.
+
+End to end, mg7 against Fortran (laptop, 20 points of `check_poles`; all poles pass in both outputs):
+
+| process | model | extra scale | virtual | Born |
+|---|---|---|---|---|
+| u u~ > t t~ QED=0 NP^2<=2 [QCD] | SMEFTatNLO_running-4f | fixed 91.118 (card 555.5) | 4.7e-14 | 4e-16 |
+| same | same | `mue_over_ref` 2, dynamical | 4.9e-14 | 7e-16 |
+| e+ e- > t t~ QED=2 QCD=0 NP=2 NP^2<=2 [QCD] | SMEFTatNLO_running-NLO | fixed 91.118 | 4e-15 | 6e-16 |
+| same | same | `mue_over_ref` 2, dynamical | 4e-15 | 6e-16 |
+| e+ e- > t t~ [QCD], ebeam 750 | loop_MSSM | | 1.2e-14 | 2e-15 |
+| u b > d t $$ w+ w- [QCD] | loop_sm-no_b_mass | | 9e-16 | 1e-15 |
+| same, complex-mass scheme | same | | 4e-15 | 2e-15 |
+
+The virtual of each SMEFT process changes with the extra-scale setting (by 10 to 20 % for u u~,
+2 % for e+ e-), so these points do read mu'. Before the fix the u u~ output was refused, and
+the e+ e- one read 555.5 from the card.
+
+`tests/unit_tests/loop` as one run on the laptop: 8 failures and 35 errors, all in
+`test_tirust_benchmark_*` (`os.sched_getaffinity` is Linux only), `test_ninjars_install_prompt`
+and `test_dp_terminal_wavefunctions`. These tests fail on a clean copy of `d322e7d3bd` too:
+7 failures and 36 errors, one test counted as a failure in one run and an error in the other.
+
+Not changed here: csc and sec are swapped in the shared parsers, and the complex/real compile error
+with `FPTYPE=v`. Both exist in v1.0.1.
 
 ## Changes to the plan's Phase 3d
 

@@ -1171,12 +1171,13 @@ class TestFKSOutput(unittest.TestCase):
     ignored_patterns = [r'_debug\.log$', r'\.pkl$']
 
     def output_both_modes(self, commands, name='PROC', output_options='',
-                          modes=('low_mem', 'serial')):
+                          modes=('low_mem', 'serial'), output_format=''):
         """Run the commands (the generation) and the output, with the
         low_mem_multicore_nlo_generation mode and then without it. Returns
         the two output directories, in this order (they have the same name,
-        in different directories: {dir} in the commands), written with the
-        output_options. modes restricts the outputs to some of the modes."""
+        in different directories: {dir} in the commands), written in
+        output_format with the output_options. modes restricts the outputs
+        to some of the modes."""
         import multiprocessing
         path = tempfile.mkdtemp('', 'TMPLowMemTest', None)
         self.addCleanup(shutil.rmtree, path, True)
@@ -1189,7 +1190,8 @@ class TestFKSOutput(unittest.TestCase):
             run_cmd('set low_mem_multicore_nlo_generation %s' % (mode == 'low_mem'))
             for command in commands:
                 run_cmd(command.replace('{dir}', os.path.join(path, mode)))
-            run_cmd('output %s %s' % (os.path.join(path, mode, name), output_options))
+            run_cmd('output %s %s %s' % (output_format, os.path.join(path, mode, name),
+                                         output_options))
 
         outputs = []
         for mode in modes:
@@ -1296,17 +1298,36 @@ class TestFKSOutput(unittest.TestCase):
         self.assert_same_output(*outputs)
 
     def test_w_nlo_gen_qcd_mg7(self):
-        """The same proof on an --me_exporter=mg7 output. Its MadMatrix files
-        (C++ sources, make programs, links into the installation) are outside
-        the proof, which reads the loop directories, MODEL and DHELAS only."""
+        """An --me_exporter=mg7 output has no MadLoop loop directory (G7,
+        dev/notes/nlo_madmatrix_virtual_phase3d.md): its virtual is the
+        MadMatrix library of PMM_<n>_V, so the DP terminal proof, which reads
+        the loop directories, has nothing to check there."""
         output, = self.output_both_modes(
                 ['set loop_optimized_tensor_ops True --no_save',
                  'generate p p > e+ ve QED^2=4 QCD^2=0 [QCD]'], 'W',
                 output_options='--me_exporter=mg7', modes=('serial',))
         self.assertTrue(glob.glob(os.path.join(output, 'SubProcesses', 'PMM_*')))
+        self.assertTrue(glob.glob(os.path.join(output, 'SubProcesses', 'PMM_*_V')))
         self.assertTrue(glob.glob(os.path.join(output, 'SubProcesses', 'P*',
                                                'nlo_real_offload.mk')))
-        self.assert_dp_terminal_proof(output)
+        self.assertEqual(glob.glob(os.path.join(output, 'SubProcesses', 'P*', 'V*')), [])
+
+    def test_w_nlo_standalone_fks_mg7_has_no_virtual(self):
+        """output standalone_fortran --fks --me_exporter=mg7: its checks
+        (check_fks, test_soft_col_limits) never call the virtual, so it
+        writes no C++ virtual (PMM_<n>_V) and no bridge to it, and a virtual
+        that the C++ cannot evaluate does not stop it."""
+        output, = self.output_both_modes(
+                ['set loop_optimized_tensor_ops True --no_save',
+                 'generate p p > e+ ve QED^2=4 QCD^2=0 [QCD]'], 'W',
+                output_format='standalone_fortran',
+                output_options='--fks --me_exporter=mg7', modes=('serial',))
+        subprocesses = os.path.join(output, 'SubProcesses')
+        self.assertTrue(glob.glob(os.path.join(subprocesses, 'PMM_*')))
+        self.assertEqual(glob.glob(os.path.join(subprocesses, 'PMM_*_V')), [])
+        for name in ('nlo_virtual.inc', 'nlo_virtual.mk', 'nlo_virtual_manifest.json'):
+            self.assertEqual(glob.glob(os.path.join(subprocesses, 'P*', name)), [], name)
+        self.assertTrue(glob.glob(os.path.join(subprocesses, 'P*', 'check_sa_fks.f')))
 
 
 #    @test_manager.bypass_for_py3

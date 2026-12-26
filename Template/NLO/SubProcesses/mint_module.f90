@@ -151,6 +151,32 @@ module mint_module
   integer, allocatable, private :: fo_pick(:,:)
   double precision, allocatable, private :: fo_pick_vol(:)
   logical, allocatable, private :: fo_pick_set(:)
+  ! The random numbers of the virtual of a draw of a cohort, fixed order
+  ! or MC@NLO (Phase 3d, steps 5 and 6,
+  ! dev/notes/nlo_madmatrix_virtual_phase3d.md): per Born class whose
+  ! virtual the draw may evaluate (sigint's iflav_config at fixed order, 1
+  ! without physical FKS classes and in MC@NLO), the uniform of the virtual
+  ! trick's decision (fks_buffered.f, fks_singular.f) and that of the
+  ! helicity pick (PickHelicityMC). The draw stage of the cohort draws them
+  ! (draw_virtual_uniforms), whether the virtual is prefetched or not, so
+  ! that the draw and the record pass of the virtual's prefetch read the
+  ! same numbers and a prefetched virtual gives the bytes of one evaluated
+  ! alone. virtual_lane is the draw whose numbers are read (0: none, ran2()
+  ! as before), virtual_class the class whose virtual is asked for, and
+  ! virtual_record_pass is set by the record pass (driver_mintFO.f,
+  ! fo_virtual_prefetch_dispatch; mc_native_cohort.f90), in which the
+  ! virtual is recorded, not evaluated.
+  integer, public :: virtual_lane=0
+  integer, public :: virtual_class=1
+  logical, public :: virtual_record_pass=.false.
+  ! set by BinothLHA.f around its PickHelicityMC, which the EW Sudakov
+  ! amplitudes call too: theirs keep drawing ran2()
+  logical, public :: virtual_picking=.false.
+  ! the virtuals the record pass left to the integrand (BinothLHA.f: the
+  ! set-up of the run or of a flavour)
+  integer(8), public :: virtual_setup_calls=0
+  double precision, allocatable, private :: lane_vrand(:,:,:)
+  integer, allocatable, private :: lane_vclasses(:)
 
 ! private variables
   character(len=13), parameter, dimension(nintegrals), private :: title=(/ &
@@ -273,6 +299,7 @@ module mint_module
 
 ! functions and subroutines:
   public :: mint,gen,read_grids_from_file,mint_vec,get_ave_virt,fo_MC_integer
+  public :: draw_virtual_uniforms,clear_virtual_uniforms,virtual_uniform
   public :: get_mint_wgt
   public :: born_spread_configure,born_spread_set_point
   public :: born_spread_observe_sample,born_spread_get_factor
@@ -477,19 +504,24 @@ contains
           call get_random_x(x,vol,kfold)
           call save_fo_lane(lane,x,vol)
           fo_pick_set(lane)=.false.
+          call clear_virtual_uniforms(lane)
           fo_cohort_lane=lane
+          virtual_lane=lane
           call hook(fo_hook_draw,lane,x,vol)
           fo_cohort_lane=0
+          virtual_lane=0
        enddo
        call hook(fo_hook_dispatch,0,x,vol)
        do lane=1,active
           call restore_fo_lane(lane,x,vol)
           new_point=.true.
           fo_cohort_lane=lane
+          virtual_lane=lane
           call hook(fo_hook_point,lane,x,vol)
           call compute_integrand(fun,x,vol)
           call accumulate_the_point(x)
           fo_cohort_lane=0
+          virtual_lane=0
        enddo
        call hook(fo_hook_end,0,x,vol)
     enddo
@@ -546,6 +578,67 @@ contains
        average_virtual(0:n_ord_virt,ichan)=fo_lane_virtual(0:n_ord_virt,lane)
     endif
   end subroutine restore_fo_lane
+
+  ! The uniforms of the virtuals of draw lane, two per Born class
+  ! (lane_vrand(1:2,class,lane): the decision, the helicity). The store
+  ! grows, keeping the numbers of the lanes already drawn.
+  subroutine draw_virtual_uniforms(lane,nclasses)
+    integer, intent(in) :: lane,nclasses
+    integer :: k,lanes,classes
+    double precision, allocatable :: rand(:,:,:)
+    integer, allocatable :: counts(:)
+    double precision, external :: ran2
+    lanes=0
+    classes=0
+    if (allocated(lane_vrand)) then
+       classes=size(lane_vrand,2)
+       lanes=size(lane_vrand,3)
+    endif
+    if (lane.gt.lanes.or.nclasses.gt.classes) then
+       allocate(rand(2,max(nclasses,classes,1),max(lane,2*lanes)), &
+            counts(max(lane,2*lanes)))
+       counts=0
+       if (lanes.gt.0) then
+          rand(:,:classes,:lanes)=lane_vrand
+          counts(:lanes)=lane_vclasses
+       endif
+       call move_alloc(rand,lane_vrand)
+       call move_alloc(counts,lane_vclasses)
+    endif
+    do k=1,nclasses
+       lane_vrand(1,k,lane)=ran2()
+       lane_vrand(2,k,lane)=ran2()
+    enddo
+    lane_vclasses(lane)=nclasses
+  end subroutine draw_virtual_uniforms
+
+  ! Lane has no numbers drawn (yet) in its cohort: its virtual draws ran2()
+  subroutine clear_virtual_uniforms(lane)
+    integer, intent(in) :: lane
+    if (.not.allocated(lane_vclasses)) return
+    if (lane.le.size(lane_vclasses)) lane_vclasses(lane)=0
+  end subroutine clear_virtual_uniforms
+
+  ! The uniform which (1: the decision, 2: the helicity) of the virtual of
+  ! Born class virtual_class: in a cohort that of the draw virtual_lane
+  ! (draw_virtual_uniforms), otherwise ran2() as before.
+  double precision function virtual_uniform(which)
+    integer, intent(in) :: which
+    double precision, external :: ran2
+    integer :: lane
+    lane=virtual_lane
+    if (lane.gt.0.and.allocated(lane_vclasses)) then
+       if (lane.le.size(lane_vclasses)) then
+          if (lane_vclasses(lane).gt.0) then
+             if (virtual_class.lt.1.or.virtual_class.gt.lane_vclasses(lane)) &
+                  error stop 'A draw has no virtual random numbers for its Born class'
+             virtual_uniform=lane_vrand(which,virtual_class,lane)
+             return
+          endif
+       endif
+    endif
+    virtual_uniform=ran2()
+  end function virtual_uniform
 
   ! get_MC_integer, except in a fixed-order cohort: there the prefetch
   ! pass of a draw makes the pick and its integrand reuses it, so both
@@ -3544,6 +3637,45 @@ contains
 
   
 end module mint_module
+
+! The uniforms of the virtual (mint_module virtual_uniform) and the
+! record pass of its prefetch, for the fixed-form callers (fks_buffered.f,
+! BinothLHA.f, the PickHelicityMC of an mg7 output, virtual_madmatrix.f)
+double precision function virtual_decision_uniform()
+  use mint_module, only: virtual_uniform
+  implicit none
+  virtual_decision_uniform=virtual_uniform(1)
+end function virtual_decision_uniform
+
+double precision function virtual_helicity_uniform()
+  use mint_module, only: virtual_uniform,virtual_picking
+  implicit none
+  double precision, external :: ran2
+  if (virtual_picking) then
+     virtual_helicity_uniform=virtual_uniform(2)
+  else
+     virtual_helicity_uniform=ran2()
+  endif
+end function virtual_helicity_uniform
+
+subroutine virtual_helicity_pick(on)
+  use mint_module, only: virtual_picking
+  implicit none
+  logical, intent(in) :: on
+  virtual_picking=on
+end subroutine virtual_helicity_pick
+
+logical function virtual_recording()
+  use mint_module, only: virtual_record_pass
+  implicit none
+  virtual_recording=virtual_record_pass
+end function virtual_recording
+
+subroutine virtual_note_setup()
+  use mint_module, only: virtual_setup_calls
+  implicit none
+  virtual_setup_calls=virtual_setup_calls+1
+end subroutine virtual_note_setup
   
 ! Dummy subroutine (normally used with vegas when resuming plots)
 subroutine resume()

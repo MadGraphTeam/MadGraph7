@@ -2780,6 +2780,12 @@ param_card.inc: ../Cards/param_card.dat\n\t../bin/madevent --allow-stdin treatca
         aloha.mp_precision=old_aloha_mp
     
 
+    def fortran_aloha_routines(self):
+        """Does Fortran of the output call the ALOHA routines? If not,
+        write_aloha_library writes only their helper file (aloha_functions.f)
+        and the makefile of the library."""
+        return True
+
     def write_aloha_library(self, model, wanted_lorentz, npwave=0, gauge=''):
         """The ALOHA routines of the matrix elements and their helper file:
         Source/DHELAS, Source/DHELAS<n> for P-wave onia, and for the other
@@ -2809,8 +2815,11 @@ param_card.inc: ../Cards/param_card.dat\n\t../bin/madevent --allow-stdin treatca
                 aloha_model = create_aloha.AbstractALOHAModel(model.get('modelpath'))
         aloha_model.add_Lorentz_object(model.get('lorentz'))
 
-        # Compute the subroutines
-        if wanted_lorentz:
+        # Compute the subroutines, unless no Fortran calls them
+        routines = self.fortran_aloha_routines()
+        if not routines:
+            pass
+        elif wanted_lorentz:
             aloha_model.compute_subset(wanted_lorentz)
         else:
             aloha_model.compute_all(save=False)
@@ -2826,7 +2835,8 @@ param_card.inc: ../Cards/param_card.dat\n\t../bin/madevent --allow-stdin treatca
                 os.mkdir(write_dir)
         options= {}
         options['vector.inc'] = True if self.opt['export_format']=='madevent' else False
-        aloha_model.write(write_dir, 'Fortran', options=options)
+        if routines:
+            aloha_model.write(write_dir, 'Fortran', options=options)
 
         # Revert the original aloha loop and dual modes
         aloha.loop_mode = old_loop_mode

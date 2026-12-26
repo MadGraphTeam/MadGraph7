@@ -288,7 +288,17 @@ class TestLoopGroupReductions(unittest.TestCase):
             cmd.exec_cmd(line, errorhandling=False)
         [me] = cmd._curr_matrix_elements.get_matrix_elements()
         writer = loop_numerator.LoopNumeratorWriter(me, 'wg')
-        self.assertIn('group_reduction', writer.write())
+        header = writer.write()
+        self.assertIn('group_reduction', header)
+        # the Born of the call (born_matrix.f's colour sum): one colour flow, one squared order
+        self.assertIn('static void born_sum( const cxtype_sv* AMP, const fptype hel_mult, fptype_sv* ANSB )', header)
+        self.assertIn('static constexpr bool chosen_sqso_born[nsqsoborn] = { true };', header)
+        self.assertIn('ANSB[1] += hel_mult * cxreal( ztemp[0] * cxconj( jamp[0][0] ) )', header)
+        # the loop's squared orders and their powers, for the bridge's metadata (GETORDPOWFROMINDEX_ML5)
+        self.assertIn('static constexpr int nsplitorders = %d;' % len(writer.split_orders), header)
+        self.assertIn('static constexpr int sqso_powers[nsqso][%d] = { %s };' % (
+            max(1, len(writer.split_orders)), ', '.join('{ %s }' % ', '.join(str(p) for p in (list(so) or [0]))
+                                                        for so in writer.sqso)), header)
         every = (1 << writer.n_mask) - 1
         ours = [(r['group'], every if r['mask'] is None else r['mask'], tuple(r['mothers']), r['rank'])
                 for r in writer.reductions]

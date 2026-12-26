@@ -44,6 +44,8 @@ c
       integer nbad, nbadmax
       double precision ran2
       external ran2
+      logical virtual_recording
+      external virtual_recording
       double precision hel_fact
 CCC      double precision wgt_hel(max_bhel)
 CCC      common/c_born_hel/wgt_hel
@@ -147,6 +149,17 @@ C     reset the various arrays
       amp_split_poles_ML(1:amp_split_size,1) = 0d0
       amp_split_poles_ML(1:amp_split_size,2) = 0d0
       prec_found(1:amp_split_size) = 0d0
+c The record pass of the prefetch of a fixed-order cohort (driver_mintFO.f,
+c fo_virtual_prefetch_dispatch) asks for the virtual of a point without
+c evaluating it: not one that sets up the run or a flavour (the pole check,
+c the helicity filter), which its integrand evaluates alone
+      if (virtual_recording()) then
+         if (firsttime_run.or.force_polecheck.or.
+     $        .not.virtual_flavor_checked(virtual_flavor)) then
+            call virtual_note_setup()
+            return
+         endif
+      endif
 c This is no longer needed, because now the Born has the correct symmetry factor:
       if (firsttime_run) then
 c The helicity double check should have been performed during the
@@ -227,6 +240,7 @@ c once the initial pole check is performed.
 
             call sloopmatrixhel_thres_flavor(p,-1,virtual_flavor,
      $           virt_wgts,tolerance,accuracies,ret_code)
+            if (virtual_recording()) return
             do i = 1, nsqso
               if (keep_order(i)) then
                 virt_wgt= virt_wgt + virt_wgts(1,i)
@@ -250,13 +264,18 @@ C          different coupling combinations
          elseif (mc_hel_flavor(virtual_flavor).eq.1) then
 c Use the Born helicity amplitudes to sample the helicities of the
 c virtual as flat as possible
+c (the uniform of an mg7 output's PickHelicityMC is the draw's in a
+c fixed-order cohort: mint_module virtual_uniform)
+            call virtual_helicity_pick(.true.)
             call PickHelicityMC(p,goodhel(:,virtual_flavor),
      $           hel(:,virtual_flavor),ihel,volh,loc_saveamp)
+            call virtual_helicity_pick(.false.)
             !
             fillh=.false.
             call sloopmatrixhel_thres_flavor(p,hel(ihel,virtual_flavor),
      $           virtual_flavor,virt_wgts_hel,tolerance,accuracies,
      $           ret_code)
+            if (virtual_recording()) return
             hel_fact = dble(goodhel(ihel,virtual_flavor))/volh/4d0
             do i = 1, nsqso
               if (keep_order(i)) then
@@ -1395,4 +1414,14 @@ c               endif
 
  889  write (*,*) 'Error in contract file'
       stop
+      end
+
+
+      logical function virtual_prefetchable()
+c The record pass of the virtual prefetch (driver_mintFO.f, driver_mintMC.f)
+c needs a virtual that records its request instead of evaluating it: the
+c C++ virtual of an mg7 output (virtual_madmatrix.f). BinothLHA_user.f and
+c BinothLHA_OLP.f would evaluate theirs twice.
+      implicit none
+      virtual_prefetchable=.true.
       end

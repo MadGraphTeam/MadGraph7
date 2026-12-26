@@ -150,6 +150,26 @@ def mask_words(mask, nrows):
     return ['0x%xULL' % ((mask >> (64 * word)) & ((1 << 64) - 1)) for word in range((nrows + 63) // 64)]
 
 
+def virtual_filter_flavor(matrix_element):
+    """MadLoop's FILTER_FLAV_IDX of a virtual (loop_exporters
+    get_virtual_filter_flavor over its flavour rows, as
+    set_virtual_flavor_replace_dict_entries counts them): the row of its
+    helicity and loop filters, -1 for one filter per evaluated row, 0 for
+    none. The C++ library (LoopNumerator::filter_flavor) and the FKS
+    exporter take it from here. It is kept on the matrix element, as
+    MadLoop's writer keeps it, since fks_info.inc's
+    HELFILTER_PER_VIRTUAL_FLAVOR reads it there: without it, the drivers
+    of an output with several virtual rows sum over the helicities."""
+    import madgraph.loop.loop_exporters as loop_exporters
+    if not matrix_element._flavor_is_populated():
+        matrix_element.populate_flavor_validity()
+    rows = len(matrix_element.get('allowed_flavors') or []) or 1
+    flavor = loop_exporters.LoopProcessOptimizedExporterFortranSA.get_virtual_filter_flavor(
+        matrix_element, rows)
+    matrix_element.virtual_filter_flavor = flavor
+    return flavor
+
+
 def broken_symmetry_factor(data, flavor):
     """BROKEN_SYM(FLAVOR) of a Fortran matrix element
     (template_files/fortran_matrix_broken_sym_fct.inc) for the flavour row
@@ -343,6 +363,9 @@ class LoopNumeratorWriter(object):
             return obj['flavor_mask']
         for node in self.nodes.values():
             node.mask = row_mask(node.wf)
+        # the loop groups first: identifying them (on the first get) sets the
+        # loop_group_id of each loop amplitude, which its closing reads
+        self.ngroups = len(matrix_element.get('loop_groups'))
         # the closings, in MadLoop's order of loop amplitudes
         self.closings = []
         lamps = []
@@ -364,7 +387,6 @@ class LoopNumeratorWriter(object):
                     raise LoopNumeratorError('loop amplitude closing %d: rank or sizes differ' % final)
                 node.closings.append(len(self.closings))
                 self.closings.append(closing)
-        self.ngroups = len(matrix_element.get('loop_groups'))
         # the number of loop propagators of each group (its closings share them)
         self.group_denominators = [0] * self.ngroups
         for closing in self.closings:
@@ -379,6 +401,7 @@ class LoopNumeratorWriter(object):
         squared_orders, amps_orders = matrix_element.get_split_orders_mapping()
         self.sqso = [sqso[0] for sqso in squared_orders]
         split_orders = process.get('split_orders')
+        self.split_orders = list(split_orders)
         basis = overall_split_order_basis(matrix_element, amps_orders, split_orders)
         self.amp_so_basis = basis
         self.born_so = {}
@@ -462,17 +485,17 @@ class LoopNumeratorWriter(object):
         self.check_reduction_masks()
         self.set_driver_tables()
         if self.complex_mass:
-            # the complex mass of each massive loop line, as its real and
-            # imaginary parts (Fortran expressions of MadLoop's CMASS_<mass>)
-            parameters = set(part for n in self.nodes.values() if n.mass.upper() != 'ZERO'
-                             for part in self.complex_mass_parts(n.mass))
-            for call in self.tree_calls:
-                if call.kind == 'wavefunction' and call.mass.upper() != 'ZERO':
-                    raise LoopNumeratorError('complex-mass scheme: the massive tree propagator %s (%s) '
-                                             'is not ported yet' % (call.routine, call.mass))
+            # the complex mass of each massive loop line and tree propagator, as
+            # its real and imaginary parts (Fortran expressions of MadLoop's
+            # CMASS_<mass>), the mass alone without a width
+            parameters = set(part for n in self.nodes.values()
+                             for part in self.complex_mass_parts(n.mass, n.width) if part)
+            parameters |= set(part for c in self.tree_calls if c.kind == 'wavefunction'
+                              for part in self.complex_mass_parts(c.mass, c.width) if part)
+            parameters |= set(c.mass for c in self.tree_calls if c.kind != 'wavefunction')
         else:
             parameters = set(p for n in self.nodes.values() for p in (n.mass, n.width))
-        parameters |= set(p for c in self.tree_calls for p in (c.mass, c.width))
+            parameters |= set(p for c in self.tree_calls for p in (c.mass, c.width))
         parameters |= set(p for r in self.reductions for mass in r['masses'] for p in mass if p is not None)
         # and the masses of the legs, for the driver's IMPROVE_PS_POINT_PRECISION
         parameters |= set(self.external_masses)
@@ -544,7 +567,7 @@ class LoopNumeratorWriter(object):
             if name.upper() == 'ZERO':
                 masses.append((None, None))
             elif name.startswith('CMASS_'):
-                masses.append(self.complex_mass_parts(name[len('CMASS_'):]))
+                masses.append(self.complex_mass_parts(name[len('CMASS_'):], None))
             else:
                 masses.append((name, None))
         return dict(group=number, nloopline=nloopline, rank=lamp.get_analytic_info('wavefunction_rank'),
@@ -598,8 +621,7 @@ class LoopNumeratorWriter(object):
         self.iden = me.get_denominator_factor()
         self.helavgfactor = me.get_hel_avg_factor()
         self.beams_helavgfactor = list(me.get_beams_hel_avg_factor())
-        self.filter_flavor = loop_exporters.LoopProcessOptimizedExporterFortranSA.get_virtual_filter_flavor(
-            me, len(table))
+        self.filter_flavor = virtual_filter_flavor(me)
         rows = loop_exporters.LoopProcessOptimizedExporterFortranSA.get_virtual_filter_rows(me) \
             if self.filter_flavor == -1 else []
         self.filter_slots = [rows.index(r) + 1 if r in rows else 0 for r in range(1, len(table) + 1)]
@@ -615,6 +637,11 @@ class LoopNumeratorWriter(object):
                 if key not in squared:
                     squared.append(key)
         self.nsqso_born = max(1, len(squared))
+        # born_matrix.f's CHOSEN_SO_CONFIGS, which its ANS(0) sums
+        self.chosen_sqso_born = export_v4.chosen_squared_orders(process, squared) if squared else [True]
+        # born_matrix.f divides by the polarizations of polarized beams: not ported
+        if any(leg.get('polarization') for leg in process.get('legs') if not leg.get('state')):
+            raise LoopNumeratorError('a virtual with polarized beams is not ported')
         self.max_spin_connected_to_loop = me.get_max_spin_connected_to_loop()
         # what MadLoop's IMPROVE_PS_POINT_PRECISION gets from its template
         # (loop_exporters.LoopProcessOptimizedExporterFortranSA.write_improve_ps):
@@ -842,8 +869,21 @@ class LoopNumeratorWriter(object):
 
     #---------------------------------------------------------------------------
     @staticmethod
-    def complex_mass_parts(mass):
+    def complex_mass_parts(mass, width):
+        """The real and imaginary parts of the complex mass that MadLoop passes in the
+        complex-mass scheme, as names of parameters (None: zero): CMASS_<mass> with a
+        width (helas_objects get_helas_call_dict, loop_helas_objects get_loop_mass), the
+        mass itself without (width ZERO; None for a width not known)"""
+        if mass.upper() == 'ZERO':
+            return (None, None)
+        if width is not None and width.upper() == 'ZERO':
+            return (mass, None)
         return ('DBLE(CMASS_%s)' % mass, 'DIMAG(CMASS_%s)' % mass)
+
+    def complex_mass_argument(self, mass, width):
+        """The complex mass of a call, cxmake( re, im ), in the complex-mass scheme"""
+        return 'cxmake( %s )' % ', '.join('0.' if part is None else 'PARAM[%d]' % self.parameter_names.index(part)
+                                          for part in self.complex_mass_parts(mass, width))
 
     def parameter(self, name):
         return '0.' if name.upper() == 'ZERO' else 'PARAM[%d]' % self.parameter_names.index(name)
@@ -869,7 +909,13 @@ class LoopNumeratorWriter(object):
                                           % (call.number - 1, call.leg - 1)], '')
         args = ['W[%d]' % (m - 1) for m in call.mothers] + self.coupling_arguments(call.couplings)
         if call.kind == 'wavefunction':
-            args += [self.parameter(call.mass), self.parameter(call.width), 'W[%d]' % (call.number - 1)]
+            # the routine's mass: complex in the complex-mass scheme (aloha_writers,
+            # MadMatrix's tree calls pass m_pars->CMASS_<mass>)
+            if self.complex_mass:
+                args += [self.complex_mass_argument(call.mass, call.width)]
+            else:
+                args += [self.parameter(call.mass), self.parameter(call.width)]
+            args += ['W[%d]' % (call.number - 1)]
             return self.guard(call.mask, ['%s<W_ACCESS, C_ACCESS>( %s );' % (call.routine, ', '.join(args))], '')
         if call.kind == 'born':
             target = 'AMP[%d]' % (call.number - 1)
@@ -915,6 +961,73 @@ class LoopNumeratorWriter(object):
                 lines.append('}')
         return [indent + line for line in lines]
 
+    def born_sum_lines(self, me, indent):
+        """ANSB[s] += hel_mult sum_{M,N} Re( sum_I conj(JAMP(I, N)) sum_J CF(I, J) JAMP(J, M) ) / DENOM(I)
+        for s the Born squared order of the amplitude orders M and N (0: their sum), the colour sum
+        of born_matrix.f's MATRIX on the Born amplitudes AMP, before its IDEN, BROKEN_SYM and
+        HELAVGFACTOR (the caller's): the Born that MadLoop's call returns in ANS(0, :)"""
+        import fractions
+        import madgraph.core.color_amp as color_amp
+        born_orders = [(so, amps) for so, amps in me.get_split_orders_mapping()[1]['born_amp_orders']]
+        if born_orders:
+            amp_order = {}
+            for index, (so, amps) in enumerate(born_orders):
+                for number in amps:
+                    amp_order[number] = index
+            squared = []
+            for i, (a, _) in enumerate(born_orders):
+                for b, _ in born_orders[:i + 1]:
+                    key = tuple(x + y for x, y in zip(a, b))
+                    if key not in squared:
+                        squared.append(key)
+            norders = len(born_orders)
+            sqso = [[squared.index(tuple(x + y for x, y in zip(born_orders[m][0], born_orders[n][0]))) + 1
+                     for n in range(norders)] for m in range(norders)]
+        else:
+            amp_order = collections.defaultdict(int)
+            norders, sqso = 1, [[1]]
+        if len(set(v for row in sqso for v in row)) != self.nsqso_born:
+            raise LoopNumeratorError('the Born has %d squared orders, its sum %d'
+                                     % (self.nsqso_born, len(set(v for row in sqso for v in row))))
+        jamps = me.get_born_color_amplitudes()
+        matrix = color_amp.ColorMatrix(me.get('born_color_basis'))
+        denominators = matrix.get_line_denominators()
+        ncolor = len(jamps)
+        if len(denominators) != ncolor:
+            raise LoopNumeratorError('%d Born colour flows, a colour matrix of %d' % (ncolor, len(denominators)))
+        lines = ['cxtype_sv jamp[%d][%d];' % (norders, ncolor),
+                 'for( int m = 0; m < %d; m++ )' % norders,
+                 '  for( int i = 0; i < %d; i++ ) jamp[m][i] = cxzero_sv();' % ncolor]
+        for i, flow in enumerate(jamps):
+            for coefficient, number in flow:
+                fermion, frac, imaginary, nc_power = coefficient
+                value = fractions.Fraction(fermion) * fractions.Fraction(frac) * fractions.Fraction(3) ** nc_power
+                amp = 'AMP[%d]' % (number - 1)
+                if imaginary:
+                    term = 'cxmake( fptype( 0 ), %s ) * %s' % (exact_constant(value), amp)
+                elif value == 1:
+                    term = amp
+                elif value == -1:
+                    term = '-' + amp
+                else:
+                    term = '%s * %s' % (amp, exact_constant(value))
+                lines.append('jamp[%d][%d] += %s;' % (amp_order[number], i, term))
+        for i in range(ncolor):
+            numerators = matrix.get_line_numerators(i, denominators[i])
+            terms = ['%s * jamp[m][%d]' % (exact_constant(fractions.Fraction(n)), j)
+                     for j, n in enumerate(numerators) if n != 0]
+            if not terms:
+                continue
+            lines.append('{')
+            lines.append('  cxtype_sv ztemp[%d];' % norders)
+            lines.append('  for( int m = 0; m < %d; m++ ) ztemp[m] = %s;' % (norders, ' + '.join(terms)))
+            for m in range(norders):
+                for n in range(norders):
+                    lines.append('  ANSB[%d] += hel_mult * cxreal( ztemp[%d] * cxconj( jamp[%d][%d] ) ) / fptype( %d );'
+                                 % (sqso[m][n], m, n, i, denominators[i]))
+            lines.append('}')
+        return [indent + line for line in lines]
+
     #---------------------------------------------------------------------------
     def closing_lines(self, index, T, NW, indent):
         """C += CONST * T for one loop amplitude"""
@@ -958,11 +1071,7 @@ class LoopNumeratorWriter(object):
                 value = 'loop::flv_select( %s, %s )' % (condition, value)
             args.append(('-' if sign else '') + value)
         if self.complex_mass:
-            if node.mass.upper() == 'ZERO':
-                args.append('cxmake( 0., 0. )')
-            else:
-                args.append('cxmake( %s )' % ', '.join('PARAM[%d]' % self.parameter_names.index(part)
-                                                       for part in self.complex_mass_parts(node.mass)))
+            args.append(self.complex_mass_argument(node.mass, node.width))
         else:
             args += ['%s' % ('0.' if p.upper() == 'ZERO' else 'PARAM[%d]' % self.parameter_names.index(p))
                      for p in (node.mass, node.width)]
@@ -1070,6 +1179,15 @@ class LoopNumeratorWriter(object):
                '  // squared orders, whose values ANS(0, 1..nsqsoborn) the caller gives',
                '  static constexpr bool chosen_sqso[nsqso] = %s;' % bools(self.chosen_sqso),
                '  static constexpr int nsqsoborn = %d;' % self.nsqso_born,
+               '  // the coupling orders of the split (MadLoop\'s split orders) and the powers of each squared',
+               '  // order of the loop (SQPLITORDERS, GETORDPOWFROMINDEX_ML5)',
+               '  static constexpr int nsplitorders = %d;' % len(self.split_orders),
+               '  static constexpr const char* split_order_names[%d] = { %s };'
+               % (max(1, len(self.split_orders)), ', '.join('"%s"' % o for o in self.split_orders) or 'nullptr'),
+               '  static constexpr int sqso_powers[nsqso][%d] = { %s };'
+               % (max(1, len(self.split_orders)), ', '.join(ints(list(so) or [0]) for so in self.sqso)),
+               '  // the Born\'s squared orders that born_matrix.f sums into ANS(0, 0) (its CHOSEN_SO_CONFIGS)',
+               '  static constexpr bool chosen_sqso_born[nsqsoborn] = %s;' % bools(self.chosen_sqso_born),
                '  // MadLoop\'s helicity and loop filters (loop_exporters.get_virtual_filter_flavor): filter_flavor',
                '  // is the only row they describe (1-based), 0 when there are none (the filters are off), -1',
                '  // for a filter per row: filter_slots[row] is then its slot (1-based), 0 for a row never evaluated',
@@ -1204,15 +1322,15 @@ class LoopNumeratorWriter(object):
         out += self.driver_table_lines()
         out.append('')
         out.append('  // The Born wavefunctions W[n-1] (MadLoop\'s W(n)), the Born amplitudes AMP and the counterterm')
-        out.append('  // amplitudes AMPL[3 * (n - 1) + order in epsilon] (MadLoop\'s AMPL(order + 1, n)) of one helicity,')
-        out.append('  // the same in every lane, and the flavour row of each lane: hel[i] the helicity of leg i,')
+        out.append('  // amplitudes AMPL[3 * (n - 1) + order in epsilon] (MadLoop\'s AMPL(order + 1, n)) of one helicity')
+        out.append('  // configuration and one flavour row per lane: hel_sv[i] the helicity of leg i in each lane,')
         out.append('  // flavors[l * nexternal + i] the 0-based flavour index of leg i in lane l, rows[l] the 0-based')
         out.append('  // flavour row of lane l, which the masks test (neither is checked: the caller keeps them in')
         out.append('  // range). W holds nwavefuncs objects with their storage (a')
         out.append('  // wavefunction that no lane\'s row needs keeps its value); AMP and AMPL, with nbornamps and')
         out.append('  // 3 * nctamps amplitudes, are zeroed here.')
         out.append('  template<class M_ACCESS, class W_ACCESS, class A_ACCESS>')
-        out.append('  static void tree_amplitudes( const fptype_momenta* momenta, const int* hel, const int* flavors,')
+        out.append('  static void tree_amplitudes( const fptype_momenta* momenta, const fptype_amp_sv* hel_sv, const int* flavors,')
         out.append('                               [[maybe_unused]] const int* rows, [[maybe_unused]] const cxtype_sv* COUP,')
         out.append('                               [[maybe_unused]] const fptype* PARAM, ALOHAOBJ* W, cxtype_sv* AMP,')
         out.append('                               cxtype_sv* AMPL )')
@@ -1231,8 +1349,6 @@ class LoopNumeratorWriter(object):
             out += ['      FLV_COUPLING_VIEW( flv_partner1[%d], flv_partner2[%d], reinterpret_cast<const fptype*>( flv_values[%d] ) ),'
                     % (i, i, i) for i in range(len(tables))]
             out.append('    };')
-        out.append('    fptype_amp_sv hel_sv[%d];' % self.nexternal)
-        out.append('    for( int i = 0; i < %d; i++ ) hel_sv[i] = fptype_amp_sv{} + fptype_amp( hel[i] );' % self.nexternal)
         out.append('    for( int i = 0; i < %d; i++ ) AMP[i] = cxzero_sv();' % self.nborn)
         out.append('    for( int i = 0; i < %d; i++ ) AMPL[i] = cxzero_sv();' % (3 * self.nctamps))
         for call in self.tree_calls:
@@ -1245,6 +1361,14 @@ class LoopNumeratorWriter(object):
         out.append('  {')
         out.append('    const fptype two_mult = 2 * hel_mult;')
         out += self.counterterm_sum_lines('    ')
+        out.append('  }')
+        out.append('')
+        out.append('  // ANSB[s] += the Born of one helicity, weighted by hel_mult: s its squared split order,')
+        out.append('  // 1..nsqsoborn in born_matrix.f\'s order (ANSB[0] is the caller\'s), the colour sum of')
+        out.append('  // born_matrix.f before its IDEN, BROKEN_SYM and HELAVGFACTOR')
+        out.append('  static void born_sum( const cxtype_sv* AMP, const fptype hel_mult, fptype_sv* ANSB )')
+        out.append('  {')
+        out += self.born_sum_lines(self.matrix_element, '    ')
         out.append('  }')
         out.append('')
         out.append('  // LOOPCOEFS[group][squared order][coefficient] += the coefficients of one helicity and row')
