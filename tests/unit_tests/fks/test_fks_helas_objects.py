@@ -29,6 +29,7 @@ import madgraph.interface.master_interface as MGCmd
 import madgraph.fks.fks_base as fks_base
 import madgraph.fks.fks_common as fks_common
 import madgraph.fks.fks_helas_objects as fks_helas
+from madgraph import InvalidCmd
 import madgraph.core.base_objects as MG
 import madgraph.core.helas_objects as helas_objects
 import madgraph.core.color_algebra as color
@@ -40,6 +41,17 @@ import pickle
 from unittest.mock import patch
 import madgraph.models.import_ufo as import_ufo
 from madgraph import MG5DIR
+
+
+def physical_rows(flavor_map):
+    """Every physical row of a grouped FKS flavour map (K13).
+
+    An entry is one FKS configuration, a class of rows with identical matrix
+    elements, carrying its representative's fields; each row of
+    ``class_rows`` overrides the fields it has of its own.
+    """
+    return [dict(entry, **row) for entry in flavor_map
+            for row in entry['class_rows']]
 
 class testFKSHelasObjects(unittest.TestCase):
     """a class to test the module FKSHelasObjects"""
@@ -918,12 +930,15 @@ class testFKSHelasObjects(unittest.TestCase):
 
         flavor_map = helas_process.get_fks_flavor_map()
         self.assertIs(flavor_map, helas_process.get_fks_flavor_map())
-        self.assertEqual(len(flavor_map), 16)
+        # Four topologies, each with an up-type and a down-type class.
+        self.assertEqual(len(flavor_map), 8)
+        rows = physical_rows(flavor_map)
+        self.assertEqual(len(rows), 16)
         self.assertEqual(
             set(entry['fks_config_index'] for entry in flavor_map),
             {1, 2, 3, 4})
 
-        for entry in flavor_map:
+        for entry in rows:
             real = helas_process.real_processes[entry['n_me'] - 1]
             self.assertEqual(
                 real.matrix_element.get_external_flavor_index(
@@ -945,7 +960,7 @@ class testFKSHelasObjects(unittest.TestCase):
         # Check one crossed g q~ real row explicitly: the real and Born indices
         # are looked up in separate local tables even when their numeric values
         # happen to coincide for this process.
-        crossed = [entry for entry in flavor_map
+        crossed = [entry for entry in rows
                    if entry['real_pdgs'] == [21, -2, 24, -24, -2]]
         self.assertEqual(len(crossed), 1)
         self.assertEqual(crossed[0]['born_pdgs'], [2, -2, 24, -24])
@@ -1016,7 +1031,7 @@ class testFKSHelasObjects(unittest.TestCase):
         """Fixed particles inside merged groups stay fixed in NLO syntax."""
 
         interface = MGCmd.MasterCmd()
-        interface._experimental_nlo_flavor_grouping = True
+        interface.options['nlo_flavor_grouping'] = True
         interface.no_notification()
         interface.exec_cmd('import model loop_sm')
         interface.exec_cmd('generate e+ e- > d d~ [real=QCD]')
@@ -1036,7 +1051,7 @@ class testFKSHelasObjects(unittest.TestCase):
                             for entry in flavor_map))
 
         interface = MGCmd.MasterCmd()
-        interface._experimental_nlo_flavor_grouping = True
+        interface.options['nlo_flavor_grouping'] = True
         interface.no_notification()
         interface.exec_cmd('import model loop_sm')
         interface.exec_cmd('generate u u~ > w+ w- [real=QED]')
@@ -1045,6 +1060,542 @@ class testFKSHelasObjects(unittest.TestCase):
         self.assertTrue(matrix_element.born_me.get_color_amplitudes())
         self.assertTrue(all(entry['born_pdgs'] == [2, -2, 24, -24]
                             for entry in matrix_element.get_fks_flavor_map()))
+
+    def test_loonly_and_ewsudakov_use_physical_flavours(self):
+        """[LOonly=] and --ewsudakov have no grouped output: they use physical
+        flavours with nlo_flavor_grouping True too, and are refused after a
+        process with merged ones (K24, K40)."""
+        def generate(*processes):
+            interface = MGCmd.MasterCmd()
+            interface.options['nlo_flavor_grouping'] = True
+            interface.no_notification()
+            for line in ['set apply_flavor_grouping True --no_save',
+                         'set low_mem_multicore_nlo_generation False --no_save',
+                         'import model sm'] + [
+                             process if process.startswith('import') else
+                             'add process ' + process for process in processes]:
+                interface.exec_cmd(line, errorhandling=False)
+            elements = fks_helas.FKSHelasMultiProcess(
+                interface._fks_multi_proc).get_matrix_elements()
+            return (interface._curr_model.merged_particles,
+                    [[leg['id'] for leg in process['legs']] for element in elements
+                     for process in element.born_me['processes']])
+
+        grouped = 'u u~ > e+ e- [real=QCD]'
+        merged, legs = generate(grouped)
+        self.assertTrue(merged)
+        self.assertTrue(all(abs(pdg) in merged for pdg in legs[0]))
+        for process, option in [
+                ('%s %s > e+ e- [real=QCD] --ewsudakov', '--ewsudakov'),
+                ('%s %s > e+ e- [LOonly=QCD]', r'\[LOonly=\]')]:
+            with self.subTest(process=process):
+                merged, legs = generate(process % ('u', 'u~'))
+                self.assertFalse(merged)
+                self.assertEqual(legs, [[2, -2, 11, -11]])
+                self.assertRaisesRegex(
+                    InvalidCmd, option + ' needs physical flavours, and the '
+                    'processes generated so far have merged ones',
+                    generate, grouped, process % ('d', 'd~'))
+                # a new import gives the model its merged particles back, but
+                # the process before it has physical flavours
+                _, legs = generate(process % ('u', 'u~'), 'import model sm',
+                                   process % ('d', 'd~'))
+                self.assertEqual(sorted(legs), [[1, -1, 11, -11], [2, -2, 11, -11]])
+
+    @patch.object(helas_objects.HelasMatrixElement,
+                  'enumerate_all_flavors', False)
+    def test_grouped_fks_pairs_are_those_of_the_physical_row(self):
+        """The S-function pairs of a grouped sector are its physical ones.
+
+        fks_j_from_i of a grouped real is found on the merged process, which
+        pairs every final Q with the initial Q of Q Q~ > w+ Q Q~ whatever
+        their flavours. For u d~ > w+ s s~ only s and s~ can be collinear;
+        the extra pairs lowered every S function of such a row, and with it
+        the real contribution of p p > e+ e- j by 2% (dev/notes/
+        nlo_flavour_grouping_validation.md). Each physical real process must
+        have the pairs of its ungrouped output.
+
+        A pair must also have a physical Born (K32). For p p > t j $$ w+ w-,
+        g u > t d b~ has no pair (d, g), because d~ u > t b~ has no diagram:
+        the merged Q Q~ > t Q~ has some, and the NLO rate was 1.8% low. With
+        labels that leave out members of a merged group, the Born may not
+        have been asked for.
+        """
+        def canonical(pdgs, fks_j_from_i):
+            label = lambda leg: (pdgs[leg - 1], leg <= 2)
+            key = (tuple(pdgs[:2]), tuple(sorted(pdgs[2:])))
+            pairs = tuple(sorted(tuple(sorted((label(i), label(j))))
+                                 for i, js in fks_j_from_i.items()
+                                 for j in js))
+            return key, pairs
+
+        quarks = 'g u c d s b u~ c~ d~ s~ b~'
+        for partons, process, row, row_pairs in [
+                (quarks, 'p p > w+ j [real=QCD]', [2, -1, 24, 3, -3],
+                 {(((-3, False), (3, False)),)}),
+                (quarks, 'p p > t j $$ w+ w- [real=QCD]', [21, 2, 6, 1, -5],
+                 {(((-5, False), (21, True)),)}),
+                ('g u c u~', 'p p > z j [real=QCD]', [21, 21, 23, 4, -4],
+                 {(((-4, False), (21, True)),)*2})]:
+            pairs = {}
+            for grouped in (False, True):
+                interface = MGCmd.MasterCmd()
+                interface.options['nlo_flavor_grouping'] = True
+                interface.no_notification()
+                for line in [
+                        'set apply_flavor_grouping %s --no_save' % grouped,
+                        'set low_mem_multicore_nlo_generation False --no_save',
+                        'import model loop_sm-no_b_mass',
+                        'define p = ' + partons,
+                        'define j = p',
+                        'generate ' + process]:
+                    interface.exec_cmd(line, errorhandling=False)
+                elements = fks_helas.FKSHelasMultiProcess(
+                    interface._fks_multi_proc).get_matrix_elements()
+                found = {}
+                for element in elements:
+                    for real in element.real_processes:
+                        if grouped:
+                            rows = [(row['real_pdgs'],
+                                     fks_common.physical_fks_j_from_i(
+                                         real, {'flavor_class': row}))
+                                    for info in element.get_fks_info_list()
+                                    if element.real_processes[info['n_me'] - 1] is real
+                                    for row in info['flavor_class']['class_rows']]
+                        else:
+                            rows = [([leg['id'] for leg in proc.get_legs_with_decays()],
+                                     real.fks_j_from_i)
+                                    for proc in real.matrix_element['processes']]
+                        for pdgs, fks_j_from_i in rows:
+                            key, value = canonical(pdgs, fks_j_from_i)
+                            found.setdefault(key, set()).add(value)
+                pairs[grouped] = found
+            with self.subTest(process=process, partons=partons):
+                self.assertTrue(all(len(values) == 1 for values in pairs[True].values()))
+                self.assertEqual(pairs[True], pairs[False])
+                self.assertEqual(pairs[True][canonical(row, {})[0]], row_pairs)
+
+    def fks_configurations(self, commands, grouped):
+        """Sorted FKS configurations of a process, grouped or not (K13).
+
+        A configuration is the set of its physical rows, each with the FKS i
+        and j flavours, which compares between the two outputs.
+        """
+        def configuration(rows, info, n):
+            i, j = info['i'], info['j']
+            return frozenset(((tuple(pdgs[:n]), tuple(sorted(pdgs[n:]))),
+                              pdgs[i - 1], pdgs[j - 1], j <= n)
+                             for pdgs in rows)
+
+        interface = MGCmd.MasterCmd()
+        interface.options['nlo_flavor_grouping'] = True
+        interface.no_notification()
+        for line in ['set apply_flavor_grouping %s --no_save' % grouped,
+                     'set low_mem_multicore_nlo_generation False --no_save'
+                     ] + commands:
+            interface.exec_cmd(line, errorhandling=False)
+        elements = fks_helas.FKSHelasMultiProcess(
+            interface._fks_multi_proc).get_matrix_elements()
+        configurations = []
+        for element in elements:
+            for info in element.get_fks_info_list():
+                if grouped:
+                    rows = info['flavor_class']['class_rows']
+                    self.assertEqual(rows[0]['real_pdgs'], info['pdgs'])
+                    positions = [row['born_row_position'] for row in rows]
+                    self.assertEqual(positions, sorted(positions))
+                    self.assertEqual(
+                        set(positions),
+                        set(range(1, info['flavor_class'][
+                            'born_class_size'] + 1)))
+                    rows = [row['real_pdgs'] for row in rows]
+                else:
+                    rows = [[leg['id'] for leg in proc.get_legs_with_decays()]
+                            for proc in element.real_processes[
+                                info['n_me'] - 1].matrix_element['processes']]
+                configurations.append(configuration(
+                    rows, info['fks_info'], element.get_nexternal_ninitial()[1]))
+        return sorted(configurations, key=sorted)
+
+    def test_grouped_fks_configurations_are_the_ungrouped_ones(self):
+        """A grouped FKS configuration is an ungrouped one (K13).
+
+        Rows of one grouped FKS topology with identical matrix elements share
+        a configuration and sum their PDFs, as the processes of an ungrouped
+        real matrix element do. Each configuration must therefore hold the
+        physical rows of one ungrouped configuration, with the same FKS i and
+        j flavours. W+j has rows whose identical matrix elements differ only
+        in diagrams that vanish (u d~ > w+ s s~ and u d~ > w+ c c~, ungrouped
+        together); with one configuration per row, grouped had 152 against 56.
+        Rows are also ordered by their Born row in its Born class, so that a
+        soft configuration has the Born class order, which the event code
+        (iproc_map.f) relies on.
+
+        A u and a d quark have different couplings to the Z and the photon.
+        In q q~ > z b b~ some first enter in a diagram that vanishes for the
+        row, and u u~ and d d~ shared a configuration (K33). For p = g u c u~,
+        the reals g g > z u u~ and g g > z c c~ have different pairs, hence
+        the Borns g u > z u and g c > z c different configurations.
+        """
+        commands = ['import model loop_sm-no_b_mass',
+                    'define p = g u c d s b u~ c~ d~ s~ b~',
+                    'define j = p',
+                    'generate p p > w+ j [real=QCD]']
+        found = dict((grouped, self.fks_configurations(commands, grouped))
+                     for grouped in (False, True))
+        self.assertEqual(len(found[False]), 56)
+        self.assertEqual(found[True], found[False])
+
+        for labels, process, number in [
+                (['define q = u d c s b', 'define qx = u~ d~ c~ s~ b~'],
+                 'q qx > z b b~ [real=QCD]', 18),
+                (['define q = u d c s b', 'define qx = u~ d~ c~ s~ b~'],
+                 'e+ e- > q qx b b~ [real=QCD]', 10),
+                (['define p = g u c u~', 'define j = p'],
+                 'p p > z j [real=QCD]', 76)]:
+            pair = [self.fks_configurations(
+                        ['import model loop_sm-no_b_mass'] + labels +
+                        ['generate ' + process], grouped)
+                    for grouped in (False, True)]
+            with self.subTest(process=process):
+                self.assertEqual(len(pair[0]), number)
+                self.assertEqual(pair[1], pair[0])
+
+        # One configuration per physical row without the merge.
+        with patch.object(fks_helas, 'MERGE_IDENTICAL_FLAVOR_ROWS', False):
+            interface = MGCmd.MasterCmd()
+            interface.options['nlo_flavor_grouping'] = True
+            interface.no_notification()
+            for line in [
+                    'set apply_flavor_grouping True --no_save',
+                    'set low_mem_multicore_nlo_generation False --no_save',
+                    'import model loop_sm-no_b_mass',
+                    'define p = g u c d s b u~ c~ d~ s~ b~',
+                    'define j = p',
+                    'generate p p > w+ j [real=QCD]']:
+                interface.exec_cmd(line, errorhandling=False)
+            infos = [info for element in fks_helas.FKSHelasMultiProcess(
+                         interface._fks_multi_proc).get_matrix_elements()
+                     for info in element.get_fks_info_list()]
+        self.assertEqual(len(infos), sum(len(c) for c in found[True]))
+        self.assertTrue(all(len(info['flavor_class']['class_rows']) == 1
+                            for info in infos))
+
+    def test_grouped_reals_with_incomplete_labels(self):
+        """Labels that leave out members of a merged group lose no real (K25).
+
+        A leg of a real has the flavours of its label when it comes from the
+        Born, and every flavour when it comes from a splitting. The reals of
+        u g > z u, with any antiquark in the initial state, and of u u~ > z g
+        are both Q Q~ > z Q Q~: one took the amplitude of the other, and
+        u d~ > z u d~ had no configuration.
+        """
+        commands = ['import model loop_sm-no_b_mass',
+                    'define p = g u c u~ c~',
+                    'define j = p',
+                    'generate p p > z j [real=QCD]']
+        rows = dict((grouped, sorted(
+                        row for configuration in
+                        self.fks_configurations(commands, grouped)
+                        for row in configuration))
+                    for grouped in (False, True))
+        self.assertEqual(len(rows[False]), 152)
+        self.assertEqual(rows[True], rows[False])
+
+    def test_grouped_borns_without_new_flavours_are_left_out(self):
+        """A Born whose physical flavours others have, or that has none (K31).
+
+        The Borns of e+ e- > bb j with the quark from bb and from j both are
+        e+ e- > b b~, and stopped the output (two directories of one name).
+        With pp = g u d~, the Born Q Q~ > z g has no flavours (u d~ > z g): its
+        missing matrix element stopped the output too.
+
+        The flavours of two Borns may have another order of the final legs
+        (z > b b~ and z > b~ b, whose directories have different names: the
+        width was twice the ungrouped one), and a Born may have complete
+        labels: in g q > x jb with x = g b, g b > b g is also in g q > g q
+        (K35). A second process line may repeat flavours too (K36), with its
+        orders or forbidden particles written in another way.
+
+        The antiquark of the label aa can only be b~. Its quark had b~ among
+        its flavours, and e+ e- > aa qall lost the other quarks (K34).
+        """
+        labels = ['import model loop_sm-no_b_mass',
+                  'define q = u c d s b',
+                  'define qall = q u~ c~ d~ s~ b~',
+                  'define j = g qall',
+                  'define bb = b b~',
+                  'define aa = q b~',
+                  'define x = g b',
+                  'define pp = g u d~',
+                  'define j1 = c d b~',
+                  'define j2 = g c u d b d~ s']
+        for processes, number in [
+                (['e+ e- > bb j [real=QCD]'], 2),
+                (['z > bb j QED=1 QCD=0 [real=QCD]'], 2),
+                (['e+ e- > j1 j2 [real=QCD]'], 4),
+                (['pp pp > z pp [real=QCD]'], 56),
+                (['g d > bb d j [real=QCD]'], 16),
+                (['g q > x j [real=QCD]'], 100),
+                (['e+ e- > aa qall [real=QCD]'], 10),
+                (['e+ e- > j j [real=QCD]', 'e+ e- > b b~ [real=QCD]'], 10),
+                (['e+ e- > j j QED=2 QCD=0 [real=QCD]', 'e+ e- > b b~ [real=QCD]'], 10),
+                (['e+ e- > j j / h a [real=QCD]', 'e+ e- > b b~ / a h [real=QCD]'], 10)]:
+            commands = labels + ['add process ' + process for process in processes]
+            rows = dict((grouped, sorted(
+                            row for configuration in self.fks_configurations(commands, grouped)
+                            for row in configuration))
+                        for grouped in (False, True))
+            with self.subTest(processes=processes):
+                self.assertEqual(len(rows[False]), number)
+                self.assertEqual(rows[True], rows[False])
+        # each of two Borns has some flavours of the other and new ones
+        for processes in (['j j > bb j [real=QCD]'], ['e+ e- > qall aa [real=QCD]'],
+                          ['e+ e- > b b~ [real=QCD]', 'e+ e- > j j [real=QCD]']):
+            with self.subTest(processes=processes):
+                self.assertRaisesRegex(
+                    InvalidCmd, 'physical flavours of .* are those of a process before it',
+                    self.fks_configurations,
+                    labels + ['add process ' + process for process in processes], True)
+        # other flavours of the same groups: one directory name for both
+        self.assertRaisesRegex(
+            InvalidCmd, 'in the same merged groups',
+            self.fks_configurations,
+            labels + ['define q1 = u d', 'define q2 = u~ d~',
+                      'define q3 = c s', 'define q4 = c~ s~',
+                      'add process e+ e- > q1 q2 [real=QCD]',
+                      'add process e+ e- > q3 q4 [real=QCD]'], True)
+
+    def test_grouped_links_number_the_diagrams_of_the_rows(self):
+        """The Born and real configurations are linked with the numbers of the
+        diagrams that the physical rows keep (K27).
+
+        u d > d u has one of the two diagrams of Q Q > Q Q. The links had the
+        numbers of all diagrams: the H events took the resonances of another
+        diagram, and u u~ > e+ e- mu+ mu- stopped. The matrix elements in the
+        files of the low-memory mode still had all diagrams.
+        """
+        def matrix_elements(multi):
+            elements = multi.get_matrix_elements()
+            if isinstance(elements[0], str):
+                elements = [fks_helas.load_tmpfile(path) for path in elements]
+            return elements
+
+        def summary(element):
+            """The numbers of diagrams, and the links of each configuration"""
+            born = element.born_me.get('base_amplitude')
+            found = []
+            for info in element.get_fks_info_list():
+                real = element.real_processes[info['n_me'] - 1].matrix_element
+                self.assertEqual(len(real.get('diagrams')),
+                                 len(real.get('base_amplitude')['diagrams']))
+                fks_info = info['fks_info']
+                self.assertEqual(
+                    fks_info['rb_links'],
+                    fks_common.link_rb_configs(
+                        born, real.get('base_amplitude'),
+                        fks_info['i'], fks_info['j'], fks_info['ij']))
+                found.append((len(real.get('diagrams')),
+                              [link['real_conf'] for link in fks_info['rb_links']]))
+            return len(element.born_me.get('diagrams')), len(born['diagrams']), found
+
+        results = []
+        for low_mem in (False, True):
+            interface = MGCmd.MasterCmd()
+            interface.options['nlo_flavor_grouping'] = True
+            interface.no_notification()
+            for line in [
+                    'set apply_flavor_grouping True --no_save',
+                    'set nb_core 2 --no_save',
+                    'set low_mem_multicore_nlo_generation %s --no_save' % low_mem,
+                    'import model loop_sm',
+                    'generate u d > d u QED=0 [real=QCD]']:
+                interface.exec_cmd(line, errorhandling=False)
+            # a second output starts again from the same generation
+            for output in range(2):
+                multi = fks_helas.FKSHelasMultiProcess(interface._fks_multi_proc)
+                try:
+                    element, = matrix_elements(multi)
+                    results.append(summary(element))
+                finally:
+                    if low_mem:
+                        multi.remove_tmpdir()
+        n_helas, n_born, configurations = results[0]
+        self.assertEqual((n_helas, n_born), (1, 1))
+        self.assertEqual(len(configurations), 6)
+        for n_real, links in configurations:
+            self.assertEqual(len(links), 1)
+            self.assertLess(links[0], n_real)
+        for result in results[1:]:
+            self.assertEqual(result, results[0])
+
+    def test_grouped_reals_with_a_ckm_matrix(self):
+        """g u > w+ d has the real u~ u > w+ d c~, but its initial u~ does not
+        split into that c~ and the gluon of the Born: no FKS sector has it."""
+        rows = dict((grouped, sorted(
+                        row for configuration in self.fks_configurations(
+                            ['import model loop_sm-ckm', 'define j = d s',
+                             'generate g u > w+ j [real=QCD]'], grouped)
+                        for row in configuration))
+                    for grouped in (False, True))
+        self.assertEqual(len(rows[False]), 24)
+        self.assertEqual(rows[True], rows[False])
+
+    def test_grouped_ew_virtual_splits_rows_with_equal_borns(self):
+        """A row whose EW virtual differs keeps its own configurations (K13).
+
+        q q~ > z has one Born for d, s and b, but the W loops of its [QED]
+        virtual hold a top for b and an up or charm quark for d and s. The
+        loop couplings are therefore part of the Born class when the
+        perturbation goes beyond QCD. Without them b would share the
+        configurations, and the virtual, of d.
+        """
+        commands = ['import model loop_qcd_qed_sm',
+                    'define qq = u c d s b',
+                    'define qx = u~ c~ d~ s~ b~',
+                    'generate qq qx > z [QED]']
+        found = self.fks_configurations(commands, False)
+        self.assertEqual(len(found), 12)
+        self.assertEqual(self.fks_configurations(commands, True), found)
+        for configuration in found:
+            flavors = set(abs(flavor) for (incoming, _), _, _, _
+                          in configuration for flavor in incoming
+                          if abs(flavor) != 22)
+            self.assertIn(flavors, ({1, 3}, {2, 4}, {5}))
+
+    def test_grouped_extra_counterterm_has_its_own_legs(self):
+        """The process of an extra counterterm is a copy of the Born with
+        another mother (q q~ > a a for the Born q q~ > a g). It kept the
+        legs_with_decays that a grouped Born has cached: the mg7 output
+        stopped with a ColorBasisError."""
+        interface = MGCmd.MasterCmd()
+        interface.options['nlo_flavor_grouping'] = True
+        interface.no_notification()
+        for line in ['set low_mem_multicore_nlo_generation False --no_save',
+                     'import model sm', 'define q = u c', 'define qx = u~ c~',
+                     'define jj = g a',
+                     'generate q qx > a jj QED^2=6 QCD^2=2 [real=QCD]']:
+            interface.exec_cmd(line, errorhandling=False)
+        legs = []
+        for born in interface._fks_multi_proc['born_processes']:
+            for amplitude in born.extra_cnt_amp_list:
+                process = amplitude['process']
+                legs.append([leg['id'] for leg in process['legs']])
+                self.assertEqual(
+                    [leg['id'] for leg in process.get_legs_with_decays()], legs[-1])
+        self.assertTrue(any(row[2:] == [22, 22] for row in legs), legs)
+
+    def test_grouped_qed_corrections_of_two_processes(self):
+        """The loops of the first process register the vertices of physical
+        flavours in the model. The FKS splittings of the second one mixed them
+        with the merged vertices and stopped with TypeError."""
+        interface = MGCmd.MasterCmd()
+        interface.options['nlo_flavor_grouping'] = True
+        interface.no_notification()
+        for line in ['set low_mem_multicore_nlo_generation False --no_save',
+                     'import model loop_qcd_qed_sm_Gmu-no_widths',
+                     'generate u u~ > e+ e- [QED]']:
+            interface.exec_cmd(line, errorhandling=False)
+        model = interface._curr_model
+        self.assertTrue(model._loop_interactions)
+        found = fks_common.find_pert_particles_interactions(model, 'QED')
+        self.assertFalse([inter['id'] for inter in found['interactions']
+                          if inter['id'] in model._loop_interactions])
+        interface.exec_cmd('add process d d~ > e+ e- [QED]',
+                           errorhandling=False)
+        self.assertEqual(
+            len(interface._fks_multi_proc['born_processes']), 2)
+
+    def test_grouped_fks_sectors_with_two_flavours_of_one_merged_leg(self):
+        """Grouped FKS sectors are the ungrouped ones with mixed flavours (K17).
+
+        qb qb > e+ e- qb qb with qb = d~ s~ has two incoming and two final
+        legs of one merged particle. The NLO Born has no mirror process, so
+        it must keep both incoming orders (d~ s~ and s~ d~) as rows. The real
+        configurations with the gluon next to the first or the second final
+        qb are one merged FKS pair, but two physical ones for d~ s~ > d~ s~ g.
+        Without these, grouped lost 7 of the 22 ungrouped sectors; the LO
+        cross section was 0.1399 pb against 0.1839 pb.
+        """
+        def generate(grouped, process=['define qb = d~ s~',
+                                       'generate qb qb > e+ e- qb qb [QCD]']):
+            interface = MGCmd.MasterCmd()
+            interface.options['nlo_flavor_grouping'] = True
+            interface.no_notification()
+            for line in [
+                    'set apply_flavor_grouping %s --no_save' % grouped,
+                    'set low_mem_multicore_nlo_generation False --no_save',
+                    'import model loop_sm-no_b_mass'] + process:
+                interface.exec_cmd(line, errorhandling=False)
+            return fks_helas.FKSHelasMultiProcess(
+                interface._fks_multi_proc).get_matrix_elements()
+
+        def sectors(elements):
+            found = []
+            for element in elements:
+                for info in element.get_fks_info_list():
+                    if 'flavor_class' in info:
+                        rows = [row['real_pdgs'] for row in
+                                info['flavor_class']['class_rows']]
+                    else:
+                        rows = [[leg['id'] for leg in proc['legs']]
+                                for proc in element.real_processes[
+                                    info['n_me'] - 1].matrix_element[
+                                        'processes']]
+                    i, j = info['fks_info']['i'], info['fks_info']['j']
+                    found.extend(((tuple(pdgs[:2]), tuple(sorted(pdgs[2:]))),
+                                  pdgs[i - 1], pdgs[j - 1], j <= 2)
+                                 for pdgs in rows)
+            return sorted(found)
+
+        # One incoming leg with a part of the merged particle: q u > q u asks
+        # for d u, not for u d, whose sectors are not missing.
+        # The virtual has to have a row for each Born (K26).
+        for flavors, process in [('u d', 'q u > q u'), ('u d', 'u q > u q'),
+                                 ('u d s', 'q u > q u'), ('u d', 'u d > u d')]:
+            partial = ['define q = %s' % flavors, 'generate %s [QCD]' % process]
+            with self.subTest(process=process, q=flavors):
+                grouped = generate(True, partial)
+                self.assertEqual(sectors(grouped), sectors(generate(False, partial)))
+                for element in grouped:
+                    self.assertTrue(all(entry['virtual_flavor_index']
+                                        for entry in element.get_fks_flavor_map()))
+
+        ungrouped = sectors(generate(False))
+        self.assertEqual(len(ungrouped), 22)
+        grouped_elements = generate(True)
+        self.assertEqual(sectors(grouped_elements), ungrouped)
+        born_rows = [tuple(row[:2]) for element in grouped_elements
+                     for row in element.born_me.get_external_flavors(
+                         return_pdgs=True)[1]]
+        self.assertIn((-1, -3), born_rows)
+        self.assertIn((-3, -1), born_rows)
+        # Without merged_symmetric (the old merged-level dedup) or with the
+        # LO Born orientation, a sector has no configuration.
+        original = fks_base.FKSProcess.find_reals_to_integrate
+
+        def merged_dedup(process):
+            original(process)
+            process.real_amps = [
+                real for real in process.real_amps
+                if not real.fks_infos[0].get('merged_symmetric')]
+
+        with patch.object(fks_base.FKSProcess, 'find_reals_to_integrate',
+                          merged_dedup):
+            with self.assertRaisesRegex(fks_common.FKSProcessError,
+                                        'has no configuration'):
+                sectors(generate(True))
+        constructor = helas_objects.HelasMatrixElement.__init__
+
+        def lo_orientation(element, *args, **opts):
+            opts.pop('ordered_initial_flavors', None)
+            constructor(element, *args, **opts)
+
+        with patch.object(helas_objects.HelasMatrixElement, '__init__',
+                          lo_orientation):
+            with self.assertRaisesRegex(fks_common.FKSProcessError,
+                                        'has no configuration'):
+                sectors(generate(True))
 
     @patch.object(helas_objects.HelasMatrixElement,
                   'enumerate_all_flavors', False)
@@ -1088,7 +1639,7 @@ class testFKSHelasObjects(unittest.TestCase):
 
         for grouped in (False, True):
             interface = MGCmd.MasterCmd()
-            interface._experimental_nlo_flavor_grouping = True
+            interface.options['nlo_flavor_grouping'] = True
             interface.no_notification()
             for line in [
                     'set apply_flavor_grouping %s --no_save' % grouped,
@@ -1104,7 +1655,8 @@ class testFKSHelasObjects(unittest.TestCase):
             sector_rows = []
             for element in elements:
                 if grouped:
-                    for entry in element.get_fks_flavor_map(False):
+                    for entry in physical_rows(
+                            element.get_fks_flavor_map(False)):
                         sector_rows.append(normalized_sector(
                             element, element.real_processes[entry['n_me'] - 1],
                             entry['real_pdgs'], entry['born_pdgs'],
@@ -1134,7 +1686,8 @@ class testFKSHelasObjects(unittest.TestCase):
                         rows.extend(tuple(map(int, line.split()[3:]))
                                     for line in stream if line.startswith('I'))
                     if grouped:
-                        grouped_entries.extend(element.get_fks_flavor_map())
+                        grouped_entries.extend(
+                            physical_rows(element.get_fks_flavor_map()))
             coverage[grouped] = {
                 (tuple(sorted(row[:2])), tuple(sorted(row[2:])))
                 for row in rows}
@@ -1160,7 +1713,7 @@ class testFKSHelasObjects(unittest.TestCase):
         """Mixed QCD/QED W+j keeps only executable physical FKS classes."""
 
         interface = MGCmd.MasterCmd()
-        interface._experimental_nlo_flavor_grouping = True
+        interface.options['nlo_flavor_grouping'] = True
         interface.no_notification()
         interface.exec_cmd('set nlo_mixed_expansion True')
         interface.exec_cmd(
@@ -1178,7 +1731,7 @@ class testFKSHelasObjects(unittest.TestCase):
         self.assertTrue(all(flavor_map for flavor_map in maps))
         self.assertEqual(
             sorted(set(entry['extra_cnt_flavor_index']
-                       for entry in maps[0]
+                       for entry in physical_rows(maps[0])
                        if entry['extra_cnt_flavor_index'])),
             [1, 2])
         for flavor_map in maps:
@@ -1193,7 +1746,7 @@ class testFKSHelasObjects(unittest.TestCase):
         generation.
         """
         interface = MGCmd.MasterCmd()
-        interface._experimental_nlo_flavor_grouping = True
+        interface.options['nlo_flavor_grouping'] = True
         interface.no_notification()
         interface.exec_cmd('set nb_core 1')
         interface.exec_cmd('set low_mem_multicore_nlo_generation True')
@@ -1209,6 +1762,8 @@ class testFKSHelasObjects(unittest.TestCase):
                 with open(path, 'rb') as stream:
                     matrix_elements.append(pickle.load(stream))
             self.assertEqual([len(me.get_fks_flavor_map())
+                              for me in matrix_elements], [8, 8])
+            self.assertEqual([len(physical_rows(me.get_fks_flavor_map()))
                               for me in matrix_elements], [16, 16])
             self.assertTrue(all(me.virt_matrix_element is not None
                                 for me in matrix_elements))
@@ -1223,12 +1778,48 @@ class testFKSHelasObjects(unittest.TestCase):
                 if os.path.exists(path):
                     os.remove(path)
 
+    def test_grouped_virtual_has_the_rows_of_the_born(self):
+        """The virtual of a process with physical legs has the flavours that
+        its legs ask for, in their order (K26).
+
+        It had every row of the group, with its own order of the final quarks:
+        for u d > u d the output stopped, without a row for the Born.
+        """
+        for low_memory in (False, True):
+            for process, row in [('u d > u d', [2, 1, 2, 1]),
+                                 ('d u > d u', [1, 2, 1, 2]),
+                                 ('u u~ > d d~', [2, -2, 1, -1])]:
+                interface = MGCmd.MasterCmd()
+                interface.options['nlo_flavor_grouping'] = True
+                interface.no_notification()
+                for line in ['set nb_core 1',
+                             'set low_mem_multicore_nlo_generation %s' % low_memory,
+                             'import model loop_sm-no_b_mass',
+                             'generate %s [QCD]' % process]:
+                    interface.exec_cmd(line, errorhandling=False)
+                helas = fks_helas.FKSHelasMultiProcess(interface._fks_multi_proc)
+                [matrix_element] = helas.get_matrix_elements()
+                if low_memory:
+                    path = matrix_element
+                    try:
+                        with open(path, 'rb') as stream:
+                            matrix_element = pickle.load(stream)
+                    finally:
+                        os.remove(path)
+                with self.subTest(process=process, low_memory=low_memory):
+                    self.assertEqual(
+                        [list(r) for r in matrix_element.virt_matrix_element.
+                             get_external_flavors(return_pdgs=True)[1]], [row])
+                    self.assertEqual(
+                        set(entry['virtual_flavor_index']
+                            for entry in matrix_element.get_fks_flavor_map()), {1})
+
     def test_grouped_fks_qed_virtual_flavor_map(self):
         """Grouped QED virtuals retain every physical FKS charge and row."""
         model_path = os.path.abspath(os.path.join(
             root_path, os.pardir, 'input_files', 'LoopSMEWTest'))
         interface = MGCmd.MasterCmd()
-        interface._experimental_nlo_flavor_grouping = True
+        interface.options['nlo_flavor_grouping'] = True
         interface.no_notification()
         interface.exec_cmd('import model %s' % model_path)
         interface.exec_cmd('generate p p > w+ w- [QED]')
@@ -1236,8 +1827,11 @@ class testFKSHelasObjects(unittest.TestCase):
         matrix_elements = helas.get_matrix_elements()
         self.assertEqual(len(matrix_elements), 3)
         flavor_maps = [me.get_fks_flavor_map() for me in matrix_elements]
+        # QED links need the charges, so up- and down-type rows stay apart.
         self.assertEqual([len(mapping) for mapping in flavor_maps],
-                         [30, 30, 22])
+                         [18, 18, 14])
+        self.assertEqual([len(physical_rows(mapping))
+                          for mapping in flavor_maps], [30, 30, 22])
         for me, mapping in zip(matrix_elements, flavor_maps):
             self.assertIsNotNone(me.virt_matrix_element)
             self.assertTrue(all(entry['virtual_flavor_index'] > 0
@@ -1256,7 +1850,7 @@ class testFKSHelasObjects(unittest.TestCase):
         import madgraph.various.banner as banner_mod
         for grouping in (True, False):
             interface = MGCmd.MasterCmd()
-            interface._experimental_nlo_flavor_grouping = True
+            interface.options['nlo_flavor_grouping'] = True
             interface.no_notification()
             interface.exec_cmd('set apply_flavor_grouping %s' % grouping)
             interface.exec_cmd('import model loop_sm')
@@ -1276,7 +1870,7 @@ class testFKSHelasObjects(unittest.TestCase):
         model_path = os.path.abspath(os.path.join(
             root_path, os.pardir, 'input_files', 'LoopSMEWTest'))
         interface = MGCmd.MasterCmd()
-        interface._experimental_nlo_flavor_grouping = True
+        interface.options['nlo_flavor_grouping'] = True
         interface.no_notification()
         interface.exec_cmd('import model %s' % model_path)
         interface.exec_cmd('set include_lepton_initiated_processes True')
@@ -1289,7 +1883,7 @@ class testFKSHelasObjects(unittest.TestCase):
         merged_pdgs = set(interface._curr_model.get('merged_particles'))
         for me in helas.get_matrix_elements():
             extra_entries.extend(
-                entry for entry in me.get_fks_flavor_map()
+                entry for entry in physical_rows(me.get_fks_flavor_map())
                 if entry['extra_cnt_flavor_index'] > 0)
         self.assertEqual(len(extra_entries), 40)
         for entry in extra_entries:

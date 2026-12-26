@@ -15,6 +15,7 @@
 """Unit tests for the reweight interface helpers."""
 from __future__ import absolute_import
 
+import copy
 import itertools
 import os
 import shutil
@@ -23,6 +24,7 @@ import unittest
 
 import madgraph.interface.reweight_interface as rwgt_interface
 import madgraph.various.banner as banner
+import madgraph.various.lhe_parser as lhe_parser
 
 
 class FakeEvent(object):
@@ -352,6 +354,7 @@ class TestFindMatrixElement(unittest.TestCase):
         # __del__ calls do_quit; keep it a no-op on this bare instance
         self.obj.exitted = True
         self.obj.is_decay = False
+        self.obj.keep_ordering = False
         self.obj.revert_merged = dict((q, 81) for q in (1, 2, 3, 4))
         self.obj.id_to_path = {self.base_tag: self.base}
         self.obj.cross_resolve = {
@@ -367,6 +370,110 @@ class TestFindMatrixElement(unittest.TestCase):
                                          self.obj.id_to_path,
                                          self.obj.cross_resolve),
             self.folded)
+
+    def test_folded_crossing_with_decay(self):
+        """z > c c~ with d d~ and z > d d~ with c c~ are two flavors of one
+        matrix element, with the same physical PDGs"""
+        order = lhe_parser.LegOrder([[-81, 81], [81, -81, 81, -81]],
+                                    {'m0_': [(23, (2, 3))]})
+        candidates = [(order, 'rw_me/SubProcesses', {}, 1, index,
+                       [-2, 2, z, -z, q, -q])
+                      for index, (z, q) in enumerate(((1, 4), (4, 1)))]
+        tag = ((-81, 81), (-81, -81, 81, 81))
+        for z, q in ((1, 4), (4, 1)):
+            event = lhe_parser.Event('\n'.join(
+                ['<event>', ' 7 1 1. 100. 7.5e-3 0.12'] +
+                [' %d %d %d %d 0 0 0. 0. 0. 1. 0. 0. 1' % line for line in
+                 ((-2, -1, 0, 0), (2, -1, 0, 0), (q, 1, 1, 2), (-q, 1, 1, 2),
+                  (23, 2, 1, 2), (z, 1, 5, 5), (-z, 1, 5, 5))] + ['</event>']))
+            found = self.obj.find_matrix_element(
+                tag, event.get_tag_and_order(None)[0], {}, {tag: candidates},
+                event=event)
+            self.assertEqual(found[0], ([-2, 2], [z, -z, q, -q]))
+            self.assertEqual(found[4], 0 if z == 1 else 1)
+
+            # without the z it can be the one or the other: refused, but for
+            # events in the order of the matrix element
+            event = lhe_parser.Event('\n'.join(
+                ['<event>', ' 6 1 1. 100. 7.5e-3 0.12'] +
+                [' %d %d %d %d 0 0 0. 0. 0. 1. 0. 0. 1' % line for line in
+                 ((-2, -1, 0, 0), (2, -1, 0, 0), (z, 1, 1, 2), (-z, 1, 1, 2),
+                  (q, 1, 1, 2), (-q, 1, 1, 2))] + ['</event>']))
+            args = (tag, event.get_tag_and_order(None)[0], {},
+                    {tag: candidates}, None, event)
+            self.obj.keep_ordering = False
+            self.assertRaises(lhe_parser.AmbiguousDecays,
+                              self.obj.find_matrix_element, *args)
+            self.obj.keep_ordering = True
+            self.assertEqual(self.obj.find_matrix_element(*args), found)
+            self.obj.keep_ordering = False
+
+    def test_folded_crossing_order(self):
+        """the flavor index of c~ s~ > z s~ c~ fixes the flavor of each leg,
+        so each particle has to get the momentum and the helicity of its own
+        leg whatever the order of the event is. They used to be taken in the
+        order of the merged codes: c~ s~ > z c~ s~ had the ones of the final
+        c~ and s~ exchanged (weights wrong, or 0: 'Invalid matrix element')"""
+        merged = [[-81, -81], [23, -81, -81]]
+        self.obj.cross_resolve = {((-81, -81), (-81, -81, 23)): [
+            (merged, 'rw_me/SubProcesses', {}, 1, 59, [-4, -3, 23, -3, -4])]}
+        self.obj.keep_ordering = False
+        # 'change boost' reads the momenta again
+        self.obj.boost_event = lhe_parser.FourMomentum(5., 0., 0., 3.)
+        legs = {(-1, -4): (7., 0., 0., 7.), (-1, -3): (5., 0., 0., -5.),
+                (1, 23): (6., 1., 2., 3.), (1, -3): (4., 0., 4., 0.),
+                (1, -4): (2., -1., -6., -1.)}
+        helicity = {(-1, -4): 1, (-1, -3): -1, (1, 23): 0, (1, -3): 1,
+                    (1, -4): -1}
+        for initial in itertools.permutations([-4, -3]):
+            for final in itertools.permutations([23, -3, -4]):
+                event = lhe_parser.Event()
+                for key in [(-1, pdg) for pdg in initial] + \
+                           [(1, pdg) for pdg in final]:
+                    part = lhe_parser.Particle(event=event)
+                    part.status, part.pid = key
+                    part.E, part.px, part.py, part.pz = legs[key]
+                    part.helicity = helicity[key]
+                    part.mother1 = part.mother2 = 0
+                    event.append(part)
+                tag, _ = event.get_tag_and_order(self.obj.revert_merged)
+                phys, _ = event.get_tag_and_order(None)
+                order = self.obj.find_matrix_element(
+                    tag, phys, {}, self.obj.cross_resolve)[0]
+                wanted = [(-1, -4), (-1, -3), (1, 23), (1, -3), (1, -4)]
+                merged_map = self.obj.get_merged_map(order)
+                all_p = event.get_all_momenta(order, merged_map=merged_map,
+                                              decay_chain=True)
+                self.assertEqual(all_p, [[legs[key] for key in wanted]])
+                boosted = copy.deepcopy(event)
+                boosted.boost(self.obj.boost_event)
+                boosted = dict(((part.status, part.pid),
+                                (part.E, part.px, part.py, part.pz))
+                               for part in boosted)
+                self.assertEqual(
+                    self.obj.method_boost_event(event, all_p, order, 1),
+                    [[boosted[key] for key in wanted]])
+                self.assertEqual(
+                    event.get_helicity(order, merged_map=merged_map,
+                                       decay_chain=True),
+                    [helicity[key] for key in wanted])
+
+        # an order with merged codes still needs the map
+        self.assertEqual(self.obj.get_merged_map(merged),
+                         self.obj.revert_merged)
+
+    def test_keep_ordering_tag(self):
+        """'change keep_ordering True': the final state keeps the order of the
+        event, but has the codes of the matrix elements. It used to have its
+        physical PDGs, which are never in id_to_path."""
+        self.assertEqual(
+            self.obj.get_ordered_tag(((21, 81), (-81, 21, 23)),
+                                     [[2, 21], [23, -5, 21, -1]]),
+            ((21, 81), (23, -5, 21, -81)))
+        self.obj.revert_merged = None
+        self.assertEqual(
+            self.obj.get_ordered_tag(((2, 21), (-1, 23)), [[2, 21], [23, -1]]),
+            ((2, 21), (23, -1)))
 
     def test_direct_entry_and_legacy_fallback(self):
         self.assertEqual(
@@ -384,6 +491,68 @@ class TestFindMatrixElement(unittest.TestCase):
         """the legacy lookup searches the matrix elements it was given only"""
         self.assertIsNone(
             self.obj.find_matrix_element(self.tag, self.phys, {}, {}))
+
+
+class TestDecaysWithTheSameCodes(unittest.TestCase):
+    """p p > w+ j and p p > w- j, w > j j: with flavor grouping both are
+    81 81 > 81 -81 81 .., two matrix elements of one library with one entry in
+    id_to_path. The decays of the second one replaced those of the first."""
+
+    library = """
+class Config(object):
+    m0_nhel = m1_nhel = [[1], [-1], [1], [-1], [1], [1]]
+m0_process_nhel = m1_process_nhel = Config()
+def get_pdg_order():
+    return [[81, 81, 81, -81, 81, 81]] * 2, [1, 1]
+def get_prefix():
+    return [b'M0_', b'M1_']
+def m0_get_nhel_entry(): pass
+def m1_get_nhel_entry(): pass
+def py_m0_get_flavor_layout(): return 1, 6, 1
+def py_m1_get_flavor_layout(): return 1, 6, 1
+def py_m0_get_pdg_for_flavor(flavor): return [2, 4, 2, -1, 1, 4]
+def py_m1_get_pdg_for_flavor(flavor): return [1, 4, 1, -2, 2, 4]
+"""
+
+    def setUp(self):
+        self.path = tempfile.mkdtemp(prefix='rwgt_decays')
+        subproc = os.path.join(self.path, 'rw_me', 'SubProcesses')
+        os.makedirs(subproc)
+        for name, text in (('all_matrix2py.py', self.library),
+                           ('all_matrix3py.py', self.library),
+                           ('decay_legs.dat', '1 M0_ 24 3 4\n2 M1_ -24 3 4\n')):
+            with open(os.path.join(subproc, name), 'w') as fsock:
+                fsock.write(text)
+        self.obj = rwgt_interface.ReweightInterface.__new__(
+            rwgt_interface.ReweightInterface)
+        # __del__ calls do_quit; keep it a no-op on this bare instance
+        self.obj.exitted = True
+        self.obj.is_decay = self.obj.keep_ordering = False
+        self.obj.inc_sudakov = False
+        self.obj.second_model = self.obj.second_process = None
+        self.obj.dedicated_path = self.obj.model = None
+        self.obj.rwgt_dir = self.path
+        self.obj.nb_library = 1
+        self.obj.path2prefix = {}
+        self.obj.f2pylib = {}
+        self.obj.f2py_suffix = {}
+        self.obj.revert_merged = dict((q, 81) for q in (1, 2, 3, 4))
+
+    def tearDown(self):
+        shutil.rmtree(self.path)
+
+    def test_the_decays_of_both_are_kept(self):
+        self.obj.load_module()
+        [(order, _, _)] = self.obj.id_to_path.values()
+        self.assertEqual(order.decays, {'m0_': [(24, (2, 3))],
+                                        'm1_': [(-24, (2, 3))]})
+
+        # the flavors of each of them, with the beams in both orders
+        self.obj.set_order_flavors(order, self.obj.f2pylib['rw_me', 2],
+                                   self.obj.revert_merged)
+        self.assertEqual(order.flavors, {
+            'm0_': {(2, 4, 2, -1, 1, 4), (4, 2, 2, -1, 1, 4)},
+            'm1_': {(1, 4, 1, -2, 2, 4), (4, 1, 1, -2, 2, 4)}})
 
 
 class TestCrossingRecordsCoverTheFoldedSubprocesses(unittest.TestCase):
@@ -543,6 +712,22 @@ class TestFoldedCrossingHelicity(unittest.TestCase):
         self.assertEqual(len(hel), 32)
         for h in itertools.product([-1, 1], repeat=5):
             self.assertEqual(hel[h], own[h])
+
+    def test_flavors_of_a_row(self):
+        """a 'flav' line of crossed_flavors.dat lists the only flavors to use
+        with a crossing row: the others give processes nobody asked for"""
+        base = dict((row, i + 1) for i, row in
+                    enumerate(itertools.product([-1, 1], repeat=5)))
+        path = os.path.join(self.path, 'crossed_flavors.dat')
+        with open(path) as fsock:
+            text = fsock.read()
+        for line, nb_found in (('flav M0_ 1 1\n', 1), ('flav M0_ 1\n', 0),
+                               ('flav M0_ 1 2\n', 0)):
+            with open(path, 'w') as fsock:
+                fsock.write(text + line)
+            self.assertEqual(len(self.resolve(base)), nb_found)
+            self.assertEqual(self.obj.read_crossing_records(self.path),
+                             {'m0_': ([1], True)})
 
     def test_digits_follow_the_carried_leg_states(self):
         """A leg's digit runs over the states of the base leg it carries: with

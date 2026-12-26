@@ -147,6 +147,34 @@ c estimate stays unbiased. Waves without a sampled draw read no clock.
       wave_share=0d0
       end
 
+      subroutine timing_begin_stage()
+c The prepare stage of a cohort of the native MC driver works for all its
+c points before any is chosen for sampling: every stage is timed, and
+c timing_report multiplies by 100.
+      implicit none
+      include 'timing_variables.inc'
+      double precision stage_start
+      common/timing_stage/stage_start
+      if(timing_sampled)error stop 'Prepare stage inside a timing point'
+      call cpu_time(stage_start)
+      end
+
+      subroutine timing_end_stage(born)
+c Charge the stage to the Born, or to the phase space.
+      implicit none
+      include 'timing_variables.inc'
+      logical born
+      integer category
+      double precision elapsed(timing_ncategories),last_clock,now
+      common/timing_clocks/elapsed,last_clock
+      double precision stage_start
+      common/timing_stage/stage_start
+      category=timing_phase_space
+      if(born)category=timing_born
+      call cpu_time(now)
+      elapsed(category)=elapsed(category)+(now-stage_start)/100d0
+      end
+
       subroutine timing_enter(category)
 c Charge the previous category before switching. Reentrant use of the
 c same category only pushes the stack; it needs no additional clock read.

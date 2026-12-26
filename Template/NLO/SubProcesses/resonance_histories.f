@@ -35,17 +35,29 @@ c still covers the full physical real phase space.
 c Diagrams with the same recoil mask and beam share a native projection.
 c Born-channel weights are added, so no extra chart sampling or Jacobian
 c enters the native H density. With no resonances this is one group.
+c A diagram that vanishes for the flavour row of a grouped output belongs
+c to no group: it cannot stand for the others in the clustering.
       use mint_module, only: iconfig
       implicit none
       include 'genps.inc'
       include 'nexternal.inc'
       include 'born_conf.inc'
+      include 'nFKSconfigs.inc'
+      include 'row_topologies.inc'
+      integer nFKSprocess
+      common/c_nFKSprocess/nFKSprocess
+      integer irow,uborn_row
+      external uborn_row
       integer ngroups,group_config(lmaxconfigs),group_of(lmaxconfigs),
      $     i,g,recoil_beams(lmaxconfigs)
       logical masks(nexternal,lmaxconfigs)
       ngroups=0
       group_of=0
+      irow=uborn_row(nFKSprocess)
       do i=1,mapconfig(0)
+         if (irow.ne.0) then
+            if (uborn_vanishing(i,irow)) cycle
+         endif
          iconfig=i
          call select_native_recoil(i)
          do g=1,ngroups

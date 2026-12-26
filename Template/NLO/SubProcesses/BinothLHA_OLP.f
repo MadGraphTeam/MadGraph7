@@ -126,6 +126,10 @@ c======================================================================
       end
 
 
+C     BinothLHA_vec has no caller: the NLO drivers call BinothLHA for one
+C     point at a time. It is kept until fixed-order batching (Phase 3b of
+C     dev/plans/nlo_flavour_grouping_madmatrix_reactivation.md) decides
+C     how batched virtuals are evaluated.
       subroutine BinothLHA_vec(pin,born_wgt,virt_wgt,amp_split_born,loc_saveamp
      $    ,amp_split_finite,born_amp_split_cnt)
 c
@@ -330,4 +334,12 @@ c Particle types (=color) of i_fks, j_fks and fks_mother
       write (*,*) 'From DR to CDR conversion: ',octet,' octets and ',
      &     triplet,' triplets in Born (both massless), sum =',conversion
       return
+      end
+
+
+      logical function virtual_prefetchable()
+c The record pass of the virtual prefetch (driver_mintFO.f, driver_mintMC.f)
+c would evaluate this virtual and drop the result: no prefetch here
+      implicit none
+      virtual_prefetchable=.false.
       end

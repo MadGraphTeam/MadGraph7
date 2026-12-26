@@ -192,6 +192,9 @@ c        Look for matches
                   diff=abs((amp2(mapconfig(j))-saveamp(mapconfig(k)))
      &                 /(amp2(mapconfig(j))+1d-99))
                   if (diff .gt. 1d-8 ) cycle
+c Both vanish for the flavours of the first FKS configuration. For other
+c flavours of a grouped directory they may be different channels.
+                  if (saveamp(mapconfig(k)).eq.0d0) cycle
                   if (use_config(j) .lt. 0 ) exit ! already found
                   nmatch=nmatch+1
                   if (use_config(k) .gt. 0) then !Match is real config
@@ -235,12 +238,15 @@ c**************************************************************************
       implicit none
       include 'genps.inc'
       include 'nexternal.inc'
+      include 'nFKSconfigs.inc'
       include 'fks_info.inc'
-      integer ic(nexternal-1),i
+      integer ic(nexternal-1),i,this_nFKSprocess
       integer get_color
       integer idup(nexternal,maxproc),mothup(2,nexternal,maxproc),
      &     icolup(2,nexternal,maxflow),niprocs
       common /c_leshouche_inc/idup,mothup,icolup,niprocs
+      integer              nFKSprocess
+      common/c_nFKSprocess/nFKSprocess
       check_swap=.true.
       do i=1,nexternal-1
          if (i.eq.ic(i)) cycle ! no permutation. Check next particle
@@ -258,6 +264,20 @@ c**************************************************************************
             return
          endif
       enddo
+c The FKS configurations of a grouped output do not all have the same
+c flavours: e+ e- e+ e- and e+ e- mu+ mu- share a directory, and its
+c integration channels, but only the first has identical particles.
+      this_nFKSprocess=nFKSprocess
+      do nFKSprocess=1,fks_integrated
+         call leshouche_inc_chooser()
+         do i=1,nexternal-1
+            if ( any(idup(i,1:niprocs).ne.idup(ic(i),1:niprocs)) )
+     &           check_swap=.false.
+         enddo
+         if (.not.check_swap) exit
+      enddo
+      nFKSprocess=this_nFKSprocess
+      call leshouche_inc_chooser()
       end
 
       subroutine nexper(n,a,mtc,even)

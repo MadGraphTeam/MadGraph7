@@ -22,6 +22,12 @@ library of the base at an extended flavor index (cross * nmaxflavor + flavor),
 listed in the table with its pdg combinations; its momenta, open legs and
 helicities stay in its own leg order, as for the Fortran GET_DENSITY_IDX.
 
+A process whose couplings use the parameters that running.py evolves takes them
+to the extra scale of each point, given as the strong coupling g_extra there,
+once set_running has given its libraries the constants of the evolution
+(RunningEvolution.h); without g_extra they keep their param card values. The
+other processes ignore g_extra.
+
 Build the libraries first, with build_command() in SubProcesses: the scalar
 backend is the right one for a few points per call. Two outputs loaded into the
 same process must be built with different LIBTAGs (the loader identifies a
@@ -59,11 +65,11 @@ def is_output(path):
 
 
 def scale_dependence(output_dir):
-    """{subprocess: what depends on MU_R besides alpha_s} of the output: the
-    couplings, masses and widths the Fortran output re-evaluates at the event
-    scale (UPDATE_AS_PARAM2) and these libraries keep at the param card's MU_R.
-    Empty when alpha_s is all the scale enters through, i.e. when the alpha_s
-    passed with each point carries the whole scale dependence."""
+    """{subprocess: what depends on the scale besides alpha_s and g_extra} of
+    the output: the couplings, masses and widths the Fortran output
+    re-evaluates at the event scale (UPDATE_AS_PARAM2) and these libraries keep
+    at their param card values. Empty when the alpha_s and g_extra passed with
+    each point carry the whole scale dependence."""
     with open(os.path.join(output_dir, 'SubProcesses', PROCESSES_FILE)) as fsock:
         entries = json.load(fsock)['subprocesses']
     return dict((entry['path'], entry['scale_dependence']) for entry in entries
@@ -167,35 +173,41 @@ class _Subprocess(object):
         # all the arrays are passed as plain addresses: much cheaper per call
         # than ctypes pointer objects. The first argument is the UMAMI handle
         # (initialise), whose parameters the library evaluates with.
-        lib.madmatrix_density.argtypes = [ptr, size_t, ptr, ptr, ptr, cint, ptr, cint, ptr, ptr]
+        # (handle, count, momenta, [boosts,] alpha_s, g_extra, flavor, ...)
+        lib.madmatrix_density.argtypes = [ptr, size_t, ptr, ptr, ptr, ptr, cint, ptr, cint, ptr, ptr]
         lib.madmatrix_density.restype = cint
-        # absent from the libraries built before it was introduced
-        self.c_density_boosted = getattr(lib, 'madmatrix_density_boosted', None)
-        if self.c_density_boosted is not None:
-            self.c_density_boosted.argtypes = [ptr, size_t, ptr, ptr, ptr, ptr, cint, ptr, cint, ptr, ptr]
-            self.c_density_boosted.restype = cint
-        lib.madmatrix_matrix_element.argtypes = [ptr, size_t, ptr, ptr, ptr, ptr]
+        lib.madmatrix_density_boosted.argtypes = [ptr, size_t, ptr, ptr, ptr, ptr, ptr, cint, ptr,
+                                                  cint, ptr, ptr]
+        lib.madmatrix_density_boosted.restype = cint
+        lib.madmatrix_matrix_element.argtypes = [ptr, size_t, ptr, ptr, ptr, ptr, ptr]
         lib.madmatrix_matrix_element.restype = cint
         lib.madmatrix_set_beampol.argtypes = [ptr, ctypes.c_double, ctypes.c_double]
         lib.madmatrix_set_beampol.restype = None
+        lib.madmatrix_iden.argtypes = [ctypes.c_uint]
+        lib.madmatrix_iden.restype = ctypes.c_double
+        lib.madmatrix_running_blocks.argtypes = [ctypes.POINTER(ctypes.POINTER(ctypes.c_char_p))]
+        lib.madmatrix_running_blocks.restype = cint
+        # the param card blocks whose g0 the evolution of the parameters that
+        # running.py evolves needs (set_running): none if the couplings do not run
+        names = ctypes.POINTER(ctypes.c_char_p)()
+        self.scale_blocks = tuple(names[i].decode()
+                                  for i in range(lib.madmatrix_running_blocks(ctypes.byref(names))))
         info = (cint * len(self._info_names))()
         lib.madmatrix_process_info(info)
         for name, value in zip(self._info_names, info):
             setattr(self, name, value)
-        # a library built before ncross was reported leaves it 0: no crossing
-        self.ncross = max(1, self.ncross)
-        self.c_iden = getattr(lib, 'madmatrix_iden', None)
-        if self.c_iden is not None:
-            self.c_iden.argtypes = [ctypes.c_uint]
-            self.c_iden.restype = ctypes.c_double
         self.lib = lib
         self.c_density = lib.madmatrix_density
+        self.c_density_boosted = lib.madmatrix_density_boosted
         self.c_matrix_element = lib.madmatrix_matrix_element
+        self.c_iden = lib.madmatrix_iden
         self.handle = None
-        # one-point scratch: alpha_s and the flavor index
+        # one-point scratch: alpha_s, g_extra and the flavor index
         self.alphas = ctypes.c_double()
+        self.g_extra = ctypes.c_double()
         self.flavor = ctypes.c_uint()
         self.alphas_address = ctypes.addressof(self.alphas)
+        self.g_extra_address = ctypes.addressof(self.g_extra)
         self.flavor_address = ctypes.addressof(self.flavor)
 
     def initialise(self, param_card, beampol=None):
@@ -211,6 +223,20 @@ class _Subprocess(object):
 
     def set_beampol(self, pol1, pol2):
         self.lib.madmatrix_set_beampol(self.handle, float(pol1), float(pol2))
+
+    def evolves(self, g_extra):
+        """Whether this library evolves its couplings to g_extra, the strong
+        coupling at the extra scale (None: the param card values): not if they
+        use no parameter that running.py evolves."""
+        return g_extra is not None and bool(self.scale_blocks)
+
+    def point_g_extra(self, g_extra):
+        """The address of g_extra in the one-point scratch, None if this
+        library does not evolve to it (evolves)."""
+        if not self.evolves(g_extra):
+            return None
+        self.g_extra.value = g_extra
+        return self.g_extra_address
 
     def check_initialised(self):
         if self.handle is None:
@@ -270,9 +296,9 @@ class MadDensityLibrary(object):
                     '%s folds the crossed processes %s onto its base, but %s does '
                     'not list their flavor ids: write the output again'
                     % (entry['path'], entry['crossed'], PROCESSES_FILE))
-        # The libraries take alpha_s per point and nothing else of the scale:
-        # a process whose couplings depend on MU_R as well would silently be
-        # evaluated at the param card's MU_R
+        # The libraries take alpha_s and g_extra per point and nothing else of
+        # the scale: a process whose couplings depend on MU_R as well would
+        # silently be evaluated at the param card's MU_R
         dependent = dict((entry['path'], entry['scale_dependence'])
                          for entry in entries if entry.get('scale_dependence'))
         if dependent:
@@ -339,12 +365,6 @@ class MadDensityLibrary(object):
         self._card_alphas = 0.118
         self._beampol = None
 
-    @property
-    def supports_boost(self):
-        """Whether density() takes a boost: every library has
-        madmatrix_density_boosted (those built before it was added do not)."""
-        return all(sub.c_density_boosted is not None for sub in self.subprocesses)
-
     # ------------------------------------------------------------------
     # set-up, once per run
     # ------------------------------------------------------------------
@@ -359,6 +379,33 @@ class MadDensityLibrary(object):
                                       ['sminputs'].get(3).value)
         except Exception:
             pass
+
+    @property
+    def scale_blocks(self):
+        """The param card blocks (lower case) whose scales the parameters that
+        running.py evolves start from, in the libraries whose couplings use
+        them: the keys of the g0 of set_running, none if no coupling runs."""
+        return sorted(set(block for sub in self.subprocesses for block in sub.scale_blocks))
+
+    def set_running(self, nf, g0):
+        """The constants of the evolution of the parameters that running.py
+        evolves (RunningEvolution.h), in every library whose couplings use
+        them: nf, the number of flavours of beta0, and g0 {block: the strong
+        coupling at the scale of that param card block} for scale_blocks.
+        After initialise."""
+        for sub in self.subprocesses:
+            if not sub.scale_blocks:
+                continue
+            sub.check_initialised()
+            missing = [block for block in sub.scale_blocks if block not in g0]
+            if missing:
+                raise MadDensityError('%s: no g0 for the blocks %s' % (sub.path, ', '.join(missing)))
+            for name, value in ([('umami:running_flavours', nf)] +
+                                [('umami:running_g0:%s' % block, g0[block])
+                                 for block in sub.scale_blocks]):
+                if sub.lib.umami_set_parameter(sub.handle, name.encode(), float(value), 0.) != 0:
+                    raise MadDensityError('%s: umami_set_parameter refused %s = %s'
+                                          % (sub.path, name, value))
 
     def set_bwcutoff(self, value):
         """Window (in widths) of the $-syntax propagators."""
@@ -396,8 +443,6 @@ class MadDensityLibrary(object):
         |M|^2 of the process pdgs are divided by: the crossed process's own for
         a crossing (madmatrix_iden), as the Fortran PY_GET_NHEL_IDX reports it."""
         sub, iflavor, _ = self.dispatch(pdgs)
-        if sub.c_iden is None:
-            return sub.iden
         return int(round(sub.c_iden(iflavor)))
 
     # ------------------------------------------------------------------
@@ -487,11 +532,15 @@ class MadDensityLibrary(object):
     # ------------------------------------------------------------------
     # evaluation
     # ------------------------------------------------------------------
-    def density(self, pdgs, momenta, pos, allow_hel, alphas, boost=None):
+    def density(self, pdgs, momenta, pos, allow_hel, alphas, g_extra=None, boost=None):
         """The density at one point: momenta[npar][4] (E, px, py, pz) in the
         leg order of the process, pos the 1-based open legs, allow_hel the
         n_comb*len(pos) helicities they take (combination major). Returns the
         n_comb*(n_comb+1)/2 entries rho(I,J), I <= J, I outer.
+
+        g_extra: the strong coupling at the extra scale of the point, None for
+        the param card values of the parameters that running.py evolves; a
+        process whose couplings use none of them ignores it.
 
         boost: the lab momentum (E, px, py, pz) of the frame the momenta are
         given in -- a decay generated at rest and its parent -- to have them
@@ -507,33 +556,31 @@ class MadDensityLibrary(object):
         out = np.empty(hel.ninter, dtype=np.complex128)
         if boost is None:
             status = sub.c_density(sub.handle, 1, buf.buffer_info()[0], sub.alphas_address,
-                                   sub.flavor_address, hel.n_changing, hel.pos_address,
-                                   hel.n_comb, hel.allow_hel_address, _address(out))
+                                   sub.point_g_extra(g_extra), sub.flavor_address,
+                                   hel.n_changing, hel.pos_address, hel.n_comb,
+                                   hel.allow_hel_address, _address(out))
         else:
             boost = array.array('d', boost)
-            status = self._boosted(sub)(sub.handle, 1, buf.buffer_info()[0], boost.buffer_info()[0],
-                                        sub.alphas_address, sub.flavor_address,
-                                        hel.n_changing, hel.pos_address, hel.n_comb,
-                                        hel.allow_hel_address, _address(out))
+            status = sub.c_density_boosted(sub.handle, 1, buf.buffer_info()[0],
+                                           boost.buffer_info()[0], sub.alphas_address,
+                                           sub.point_g_extra(g_extra), sub.flavor_address,
+                                           hel.n_changing, hel.pos_address, hel.n_comb,
+                                           hel.allow_hel_address, _address(out))
         if status != 0:
             raise MadDensityError('%s: madmatrix_density refused the request (status %s)'
                                   % (sub.path, status))
         return out
 
-    @staticmethod
-    def _boosted(sub):
-        if sub.c_density_boosted is None:
-            raise MadDensityError('%s predates madmatrix_density_boosted: regenerate the '
-                                  'output to pass the momenta with a boost' % sub.path)
-        return sub.c_density_boosted
-
-    def density_batch(self, all_pdgs, momenta, pos, allow_hel, alphas):
+    def density_batch(self, all_pdgs, momenta, pos, allow_hel, alphas, g_extra=None):
         """density() for several points sharing the open legs and helicities.
-        all_pdgs and alphas are per point, momenta[npoint][npar][4]. Returns a
-        complex array [npoint][n_comb*(n_comb+1)/2], in input order."""
+        all_pdgs, alphas and g_extra (None: no evolution) are per point,
+        momenta[npoint][npar][4]. Returns a complex array
+        [npoint][n_comb*(n_comb+1)/2], in input order."""
         hel = self._helicities(pos, allow_hel)
         momenta = np.asarray(momenta, dtype=np.float64)
         alphas = np.asarray(alphas, dtype=np.float64)
+        if g_extra is not None:
+            g_extra = np.asarray(g_extra, dtype=np.float64)
         out = np.empty((len(all_pdgs), hel.ninter), dtype=np.complex128)
         groups = {}
         for k, pdgs in enumerate(all_pdgs):
@@ -552,8 +599,10 @@ class MadDensityLibrary(object):
             flavors = np.array([f for _, f in points], dtype=np.uint32)
             a_s = np.ascontiguousarray(np.where(alphas[index] > 0, alphas[index],
                                                 self._card_alphas))
+            g = np.ascontiguousarray(g_extra[index]) if sub.evolves(g_extra) else None
             inter = np.empty((len(index), hel.ninter), dtype=np.complex128)
-            status = sub.c_density(sub.handle, len(index), _address(p), _address(a_s), _address(flavors),
+            status = sub.c_density(sub.handle, len(index), _address(p), _address(a_s),
+                                   None if g is None else _address(g), _address(flavors),
                                    hel.n_changing, hel.pos_address, hel.n_comb,
                                    hel.allow_hel_address, _address(inter))
             if status != 0:
@@ -562,9 +611,10 @@ class MadDensityLibrary(object):
             out[index] = inter
         return out
 
-    def matrix_element(self, pdgs, momenta, alphas):
+    def matrix_element(self, pdgs, momenta, alphas, g_extra=None):
         """|M|^2 at one point, summed/averaged over helicities and colors as the
-        Fortran SMATRIX (identical-particle factor and beam polarisation in)."""
+        Fortran SMATRIX (identical-particle factor and beam polarisation in),
+        with g_extra as for density()."""
         sub, iflavor, perm = self.dispatch(pdgs)
         if sub.handle is None:
             sub.check_initialised()
@@ -573,7 +623,8 @@ class MadDensityLibrary(object):
         sub.flavor.value = iflavor
         me = ctypes.c_double()
         status = sub.c_matrix_element(sub.handle, 1, buf.buffer_info()[0], sub.alphas_address,
-                                      sub.flavor_address, ctypes.addressof(me))
+                                      sub.point_g_extra(g_extra), sub.flavor_address,
+                                      ctypes.addressof(me))
         if status != 0:
             raise MadDensityError('%s: madmatrix_matrix_element refused the request (status %s)'
                                   % (sub.path, status))
@@ -582,17 +633,18 @@ class MadDensityLibrary(object):
     # ------------------------------------------------------------------
     # the f2py module's evaluation entry points, Fortran momentum layout
     # P(0:3, npar), i.e. [4][npar]. scale2 is accepted and not needed: an
-    # output loads only when alpha_s is all it takes of the scale (the
-    # scale_dependence check of __init__), and alpha_s comes with each point.
+    # output loads only when alpha_s and g_extra are all it takes of the scale
+    # (the scale_dependence check of __init__), and they come with each point.
     # ------------------------------------------------------------------
-    def py_get_density(self, pdgs, procid, p, pos, allow_hel, alphas, scale2):
-        return self.density(pdgs, list(zip(*p)), pos, allow_hel, alphas)
+    def py_get_density(self, pdgs, procid, p, pos, allow_hel, alphas, scale2, g_extra=None):
+        return self.density(pdgs, list(zip(*p)), pos, allow_hel, alphas, g_extra)
 
-    def py_get_density_batch(self, pdgs, procid, p, pos, allow_hel, alphas, scale2, nbatch, next):
+    def py_get_density_batch(self, pdgs, procid, p, pos, allow_hel, alphas, scale2, nbatch, next,
+                             g_extra=None):
         momenta = np.transpose(np.asarray(p, dtype=np.float64), (2, 1, 0))
-        return self.density_batch(np.asarray(pdgs).T, momenta, pos, allow_hel, alphas).T
+        return self.density_batch(np.asarray(pdgs).T, momenta, pos, allow_hel, alphas, g_extra).T
 
-    def smatrixhel(self, pdgs, procid, p, alphas, scale2, nhel=-1):
+    def smatrixhel(self, pdgs, procid, p, alphas, scale2, nhel=-1, g_extra=None):
         if nhel not in (-1, 0):
             raise MadDensityError('smatrixhel: only the helicity sum (nhel = -1) is available')
-        return self.matrix_element(pdgs, list(zip(*p)), alphas)
+        return self.matrix_element(pdgs, list(zip(*p)), alphas, g_extra)

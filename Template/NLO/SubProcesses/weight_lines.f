@@ -13,6 +13,11 @@
          integer :: rejected_born_flow_points=0
          integer :: rejected_mc_kinematics_points=0
          integer :: rejected_nonfinite_points=0
+! Fixed order only: the points with a contribution, rejected ones
+! included (in a grouped process each Born class of a point counts), and
+! the type, sector and history of the first rejected one.
+         integer(8) :: contributing_points=0
+         integer :: first_nonfinite(3)=0
          logical, allocatable :: H_event(:)
          integer, allocatable :: itype(:),nFKS(:),fks_flavor_class(:)
      $        ,born_flavor_class(:),QCDpower(:),pdg(:,:)

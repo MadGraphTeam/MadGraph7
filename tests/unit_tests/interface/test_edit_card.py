@@ -22,8 +22,10 @@ import madgraph.interface.extended_cmd as ext_cmd
 import madgraph.interface.madevent_interface as mecmd
 import madgraph.interface.common_run_interface as runcmd
 import madgraph.iolibs.files as files
+import madgraph.various.banner as banner_mod
 import madgraph.various.misc as misc
 import os
+import re
 try:
     import readline
 except:
@@ -1178,3 +1180,88 @@ class TestEditCardCmd(unittest.TestCase):
         self.assertEqual(self.rwcmd.reweight_card['axis_referential'], [0])
         self.assertEqual(self.rwcmd.reweight_card['symmetrise_initial_state'], False)
         self.assertEqual(self.rwcmd.reweight_card['matrix_normalisation'], True)
+
+class TestMadSpinSpinmodeShortcut(unittest.TestCase):
+    """'set spinmode X' writes the spinmode in the madspin_card. An output
+    made with --me_exporter=mg7 (proc_characteristics me_exporter) has no
+    generated Fortran matrix elements: its question neither offers nor
+    accepts the spin modes that run them, and says why."""
+
+    REFUSAL = runcmd.MG7_FORTRAN_ME_REFUSAL
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        self.me_dir = tempfile.mkdtemp(prefix='edit_madspin_')
+        self.addCleanup(shutil.rmtree, self.me_dir)
+        os.mkdir(pjoin(self.me_dir, 'Cards'))
+        self.card = pjoin(self.me_dir, 'Cards', 'madspin_card.dat')
+
+    def question(self, me_exporter=None):
+        """The question of an output made with me_exporter; None for a run
+        interface whose proc_characteristics has no me_exporter (that of an
+        LO mg7 output)."""
+        import madgraph.various.banner as banner_mod
+        with open(self.card, 'w') as fsock:
+            fsock.write('decay t > w+ b\nlaunch\n')
+        mother = FakeInterface(self.me_dir)
+        if me_exporter:
+            mother.proc_characteristics = banner_mod.ProcCharacteristic()
+            mother.proc_characteristics['me_exporter'] = me_exporter
+        else:
+            mother.proc_characteristics = {'grouped_matrix': False,
+                                           'limitations': []}
+        return runcmd.AskforEditCard('', cards=['madspin_card.dat'],
+                                     mode='auto', mother_interface=mother)
+
+    def spinmodes(self):
+        """the spinmodes the madspin_card sets"""
+        with open(self.card) as fsock:
+            return [line.split()[2] for line in fsock
+                    if line.split()[:2] == ['set', 'spinmode']]
+
+    def test_mg7_output(self):
+        question = self.question('mg7')
+        self.assertTrue(question.special_shortcut_help['spinmode'].startswith(
+            'PA|madspin|onshell|none|full. '))
+        with self.assertLogs('madgraph.stdout', 'WARNING') as logs:
+            question.do_set('spinmode madspin_v1')
+        self.assertEqual(logs.output, [
+            'WARNING:madgraph.stdout:' +
+            self.REFUSAL % 'MadSpin with spinmode madspin_v1'])
+        question.mother_interface.inputfile = iter(['done'])
+        self.assertRaisesRegex(
+            runcmd.InvalidCmd,
+            '^%s$' % re.escape(self.REFUSAL % 'MadSpin with spinmode onshell_v1'),
+            question.do_set, 'spinmode onshell_v1')
+        self.assertEqual(self.spinmodes(), [])
+        question.do_set('spinmode onshell')
+        self.assertEqual(self.spinmodes(), ['onshell'])
+
+    def test_fortran_output(self):
+        for me_exporter in ('fortran', None):
+            with self.subTest(me_exporter=me_exporter):
+                question = self.question(me_exporter)
+                self.assertTrue(
+                    question.special_shortcut_help['spinmode'].startswith(
+                        'PA|madspin|onshell|none|full|madspin_v1|onshell_v1. '))
+                question.do_set('spinmode madspin_v1')
+                self.assertEqual(self.spinmodes(), ['madspin_v1'])
+
+
+class TestNLOCardsOutsideARun(unittest.TestCase):
+    """'launch' of an 'output standalone_fortran --fks --limits' edits a
+    run_card without the interface of the output nor its switch."""
+
+    def test_no_switch_and_no_process_characteristics(self):
+        question = object.__new__(runcmd.AskforEditCard)
+        question.run_card = banner_mod.RunCardNLO()
+        question.opt = {}
+        question.cards = ['param_card.dat', 'run_card.dat']
+        question.allow_arg = ['param', 'run_card']
+        question.has_shower = question.writting_card = False
+        question.mother_interface = object()
+        for beams in ((1, 1), (0, 0), (3, 3), (-3, 3), (4, 4), (-4, 4)):
+            with self.subTest(beams=beams):
+                question.run_card['lpp1'], question.run_card['lpp2'] = beams
+                question.check_card_consistency()

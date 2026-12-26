@@ -13,11 +13,16 @@
 #include "CPPProcess.h" // needed to construct/initProc the process object (umami_initialize)
 #include "SigmaKin.h" // sigmaKin_getGoodHel/setGoodHel
 #include "UmamiInstance.h"
+#if __has_include( "NloBornData.h" ) and !defined MADMATRIX_DOUBLEDOUBLE
+#include "NloBorn.h" // the library of an NLO Born: its colour links, spin correlations and helicities
+#define MADMATRIX_NLO_BORN 1
+#endif
 #include "MemoryAccessMomenta.h"
 #include "MemoryBuffers.h"
 #include "rambo.h" // the RAMBO points of choose_good_helicities
 
 #include <algorithm>
+#include <atomic>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
@@ -51,7 +56,7 @@ namespace
   // __host__ __device__ decoration in GPU builds. DBL_MIN is used rather than
   // std::numeric_limits<double>::min(), which is a host function and cannot be
   // called from device code.
-    // Unused for FPTYPE=dd (DW<double> overload in MadMatrixDouble.h).
+    // Unused for FPTYPE=dd (DW<double> overload in MadMatrixDouble.h) and DUAL=1 (MadMatrixDual.h).
     [[maybe_unused]] inline double
     channel_amp2( double numerator, double denominator )
   {
@@ -150,6 +155,25 @@ namespace
     instance->process.parameters().hrStale = false; // see hr_check_stale (SigmaKin.cc)
     instance->keep_every_helicity = no_phase_space( instance );
   }
+
+#ifdef MADMATRIX_DUAL
+  // Whether the matrix element has a derivative along the direction of the instance: not in
+  // the mass of an external particle that is massless at these parameters. The external
+  // wavefunctions of a massless particle are another branch of the code, in which the mass
+  // does not appear: the derivative would silently miss it.
+  bool derivative_defined( UmamiInstance* instance )
+  {
+    for( const fptype& mass : instance->process.getMasses() )
+      if( mass.val() == 0 && mass.tan() != 0 )
+      {
+        static std::atomic<bool> said{ false };
+        if( !said.exchange( true ) )
+          fprintf( stderr, "ERROR: madmatrix: no derivative of the matrix element in the mass of an external particle that is massless at these parameters\n" );
+        return false;
+      }
+    return true;
+  }
+#endif
 
     void
     transpose_momenta( const double* momenta_in, fptype_momenta* momenta_out, std::size_t i_event_in, std::size_t i_event_out, std::size_t stride )
@@ -324,6 +348,13 @@ namespace
       keep_all_helicities( instance );
       return true;
     }
+#ifdef MADMATRIX_RUNNING_PROCESS
+    // A helicity that vanishes with the running parameters at their param card
+    // values need not at the extra scale of an event (a coefficient that is zero
+    // at the card scale is not at another one): the first events, which bring
+    // their extra scale, choose
+    return false;
+#endif
     std::vector<double> momenta;
     std::vector<unsigned int> flavor_indices;
     std::size_t count = 0;
@@ -342,7 +373,8 @@ namespace
     const void* inputs[] = { momenta.data(), flavor_indices.data() };
     const UmamiOutputKey output_keys[] = { UMAMI_OUT_MATRIX_ELEMENT };
     void* outputs[] = { matrix_elements.data() };
-    umami_matrix_element( instance, count, count, 0, 2, input_keys, inputs, 1, output_keys, outputs );
+    if( umami_matrix_element( instance, count, count, 0, 2, input_keys, inputs, 1, output_keys, outputs ) != UMAMI_SUCCESS )
+      return false;
     instance->learned = nlearn;
     return true;
   }
@@ -404,7 +436,11 @@ extern "C"
         *static_cast<int*>( result ) = ProcessData::ncomb;
         break;
       case UMAMI_META_COLOR_COUNT:
+#ifdef MADMATRIX_NLO_BORN
+        return nloBornMeta( meta_key, result );
+#else
         return UMAMI_ERROR_UNSUPPORTED_META;
+#endif
       case UMAMI_META_MASSES:
       {
         if( g_externalMasses.size() != (size_t)ProcessData::npar ) return UMAMI_ERROR_UNINITIALIZED_META;
@@ -425,8 +461,21 @@ extern "C"
       case UMAMI_META_SQUARED_ORDER_COUNT:
         *static_cast<int*>( result ) = ProcessData::nsqampso;
         break;
+#ifdef MADMATRIX_DUAL
+      case UMAMI_META_PARAMETER_DERIVATIVES:
+        *static_cast<int*>( result ) = 1;
+        break;
+#endif
       default:
+#ifdef MADMATRIX_NLO_BORN
+        if( orderMetadata( meta_key, result ) == UMAMI_SUCCESS ) return UMAMI_SUCCESS;
+#ifdef MADMATRIX_EWSUDAKOV
+        if( EWSudakov::meta( meta_key, result ) == UMAMI_SUCCESS ) return UMAMI_SUCCESS;
+#endif
+        return nloBornMeta( meta_key, result );
+#else
         return orderMetadata( meta_key, result );
+#endif
     }
     return UMAMI_SUCCESS;
   }
@@ -440,6 +489,9 @@ extern "C"
                         UMAMI_IN_HELICITY_INDEX, UMAMI_IN_DIAGRAM_INDEX, UMAMI_IN_G_STRONG } )
         keys[key] = true;
       keys[UMAMI_IN_G_EW] = UmamiOrders::ewResolved;
+#ifdef MADMATRIX_RUNNING_PROCESS
+      keys[UMAMI_IN_G_STRONG_EXTRA_SCALE] = true;
+#endif
       return keys;
     }();
     *supported = data.data();
@@ -449,6 +501,8 @@ extern "C"
 
   UmamiStatus umami_required_inputs( bool const** required, int* count )
   {
+    // UMAMI_IN_G_STRONG_EXTRA_SCALE too is optional: without it, the parameters
+    // that running.py evolves keep their param card values
     static const bool data[UMAMI_INPUT_KEY_COUNT] = { true }; // MOMENTA only
     *required = data;
     *count = UMAMI_INPUT_KEY_COUNT;
@@ -463,6 +517,24 @@ extern "C"
                         UMAMI_OUT_COLOR_INDEX, UMAMI_OUT_HELICITY_INDEX, UMAMI_OUT_DIAGRAM_INDEX } )
         keys[key] = true;
       keys[UMAMI_OUT_SQUARED_ORDERS] = true;
+#ifdef MADMATRIX_NLO_BORN
+      for( auto key : { UMAMI_OUT_COLOR_CORRELATED, UMAMI_OUT_COLOR_FLOW_WEIGHTS, UMAMI_OUT_HELICITY_MATRIX_ELEMENTS,
+                        UMAMI_OUT_HELICITY_FLIP, UMAMI_OUT_COLOR_AMPLITUDES } )
+        keys[key] = nloBornOutput( key );
+#endif
+#ifdef MADMATRIX_DUAL
+      for( auto key : { UMAMI_OUT_MATRIX_ELEMENT_DERIVATIVE, UMAMI_OUT_SQUARED_ORDERS_DERIVATIVE } )
+        keys[key] = true;
+#endif
+#ifdef MADMATRIX_EWSUDAKOV
+      keys[UMAMI_OUT_EW_SUDAKOV_DIAGONAL] = true;
+      keys[UMAMI_OUT_EW_SUDAKOV_LO2] = true;
+#ifdef MADMATRIX_DUAL
+      keys[UMAMI_OUT_EW_SUDAKOV_DERIVATIVE] = true;
+#else
+      keys[UMAMI_OUT_EW_SUDAKOV_INTERFERENCE] = true;
+#endif
+#endif
       return keys;
     }();
     *supported = data.data();
@@ -479,6 +551,9 @@ extern "C"
     g_externalMasses.clear();
     for( const fptype& mass : masses ) g_externalMasses.push_back( static_cast<double>( mass ) );
     reset_good_helicities( instance.get() ); // keep_every_helicity
+#ifdef MADMATRIX_EWSUDAKOV
+    instance->sudakov = std::make_unique<EWSudakov>( instance->process.sharedModelParameters() );
+#endif
 
 #ifdef MG_HR_PROBE
     choose_good_helicities_for_probe( instance.get() );
@@ -494,6 +569,12 @@ extern "C"
     double parameter_imag )
   {
     UmamiInstance* instance = static_cast<UmamiInstance*>( handle );
+#ifdef MADMATRIX_RUNNING_PROCESS
+    // The constants of the evolution to the extra scale (RunningConstants)
+    const int running_index = RunningConstants::index( name );
+    if( running_index >= 0 )
+      return instance->running.set( running_index, parameter_real ) ? UMAMI_SUCCESS : UMAMI_ERROR;
+#endif
     // The run card bw_cutoff (the $-excluded propagator window). Per instance, like
     // the model parameters read by umami_initialize.
     if( std::string( name ) == "bwcutoff" )
@@ -522,6 +603,9 @@ extern "C"
     for( const fptype& mass : masses ) g_externalMasses.push_back( static_cast<double>( mass ) );
     // A helicity may vanish with some parameters and not with others: choose again
     reset_good_helicities( instance );
+#ifdef MADMATRIX_EWSUDAKOV
+    instance->sudakov->refresh();
+#endif
 #ifdef MG_HR_PROBE
     choose_good_helicities_for_probe( instance );
 #endif
@@ -534,6 +618,17 @@ extern "C"
     double* parameter_real,
     double* parameter_imag )
   {
+#ifdef MADMATRIX_RUNNING_PROCESS
+    const RunningConstants& running = static_cast<UmamiInstance*>( handle )->running;
+    const int running_index = RunningConstants::index( name );
+    if( running_index >= 0 )
+    {
+      if( !running.given[running_index] ) return UMAMI_ERROR;
+      *parameter_real = running.value[running_index];
+      if( parameter_imag ) *parameter_imag = 0.;
+      return UMAMI_SUCCESS;
+    }
+#endif
     if( !static_cast<UmamiInstance*>( handle )->process.modelParameters().getParameterByName( name, parameter_real, parameter_imag ) )
       return UMAMI_ERROR_UNKNOWN_PARAMETER;
     return UMAMI_SUCCESS;
@@ -569,6 +664,9 @@ extern "C"
     const double* alpha_s_in = nullptr;
     const double* g_strong_in = nullptr;
     const double* g_ew_in = nullptr;
+#ifdef MADMATRIX_RUNNING_PROCESS
+    const double* g_extra_in = nullptr;
+#endif
     const unsigned int* flavor_indices_in = nullptr;
     const double* random_color_in = nullptr;
     const double* random_helicity_in = nullptr;
@@ -594,6 +692,11 @@ extern "C"
         case UMAMI_IN_G_STRONG:
           g_strong_in = static_cast<const double*>( input );
           break;
+#ifdef MADMATRIX_RUNNING_PROCESS
+        case UMAMI_IN_G_STRONG_EXTRA_SCALE:
+          g_extra_in = static_cast<const double*>( input );
+          break;
+#endif
         case UMAMI_IN_FLAVOR_INDEX:
           flavor_indices_in = static_cast<const unsigned int*>( input );
           break;
@@ -617,6 +720,13 @@ extern "C"
       }
     }
     if( !momenta_in ) return UMAMI_ERROR_MISSING_INPUT;
+#ifdef MADMATRIX_RUNNING_PROCESS
+    // The couplings use parameters that running.py evolves: to the extra scale of
+    // each event when it is given, which needs the constants of the evolution;
+    // otherwise they keep their param card values (the values at the scale of
+    // their blocks), as the Fortran does where nothing sets the extra scale
+    if( g_extra_in && !static_cast<UmamiInstance*>( handle )->running.ready() ) return UMAMI_ERROR;
+#endif
     if( alpha_s_in && g_strong_in ) return UMAMI_ERROR;
     if( diagram_in )
     {
@@ -649,6 +759,16 @@ extern "C"
     int* diagram_out = nullptr;
     int* color_out = nullptr;
     int* helicity_out = nullptr;
+#ifdef MADMATRIX_DUAL
+    double* derivative_out = nullptr;
+    double* orders_derivative_out = nullptr;
+#endif
+#ifdef MADMATRIX_EWSUDAKOV
+    EWSudakovOutputs sudakov_out;
+#endif
+#ifdef MADMATRIX_NLO_BORN
+    NloBornOutputs born_out;
+#endif
     for( std::size_t i = 0; i < output_count; ++i )
     {
       void* output = outputs[i];
@@ -672,28 +792,116 @@ extern "C"
         case UMAMI_OUT_DIAGRAM_INDEX:
           diagram_out = static_cast<int*>( output );
           break;
+#ifdef MADMATRIX_NLO_BORN
+        case UMAMI_OUT_COLOR_CORRELATED:
+          // not that of an extra counterterm (no colour correlations)
+          if( !nloBornOutput( UMAMI_OUT_COLOR_CORRELATED ) ) return UMAMI_ERROR_UNSUPPORTED_OUTPUT;
+          born_out.correlated = static_cast<double*>( output );
+          break;
+        case UMAMI_OUT_COLOR_FLOW_WEIGHTS:
+          born_out.flows = static_cast<double*>( output );
+          break;
+        case UMAMI_OUT_HELICITY_MATRIX_ELEMENTS:
+          born_out.helicities = static_cast<double*>( output );
+          break;
+        case UMAMI_OUT_HELICITY_FLIP:
+          born_out.flip = static_cast<double*>( output );
+          break;
+        case UMAMI_OUT_COLOR_AMPLITUDES:
+          born_out.amplitudes = static_cast<double*>( output );
+          break;
+#endif
+#ifdef MADMATRIX_DUAL
+        case UMAMI_OUT_MATRIX_ELEMENT_DERIVATIVE:
+          derivative_out = static_cast<double*>( output );
+          break;
+        case UMAMI_OUT_SQUARED_ORDERS_DERIVATIVE:
+          orders_derivative_out = static_cast<double*>( output );
+          break;
+#endif
+#ifdef MADMATRIX_EWSUDAKOV
+        case UMAMI_OUT_EW_SUDAKOV_DIAGONAL:
+          sudakov_out.diagonal = static_cast<double*>( output );
+          break;
+        case UMAMI_OUT_EW_SUDAKOV_LO2:
+          sudakov_out.lo2 = static_cast<double*>( output );
+          break;
+#ifdef MADMATRIX_DUAL
+        case UMAMI_OUT_EW_SUDAKOV_DERIVATIVE:
+          sudakov_out.derivative = static_cast<double*>( output );
+          break;
+#else
+        case UMAMI_OUT_EW_SUDAKOV_INTERFERENCE:
+          sudakov_out.interference = static_cast<double*>( output );
+          break;
+#endif
+#endif
         default:
           return UMAMI_ERROR_UNSUPPORTED_OUTPUT;
       }
     }
+#ifdef MADMATRIX_NLO_BORN
+    // A call for an NLO Born output (NloBorn.h) gets every output from NloBorn.cc:
+    // sums over the helicities, colours and diagrams, none of them chosen or given.
+    // So does one for the EW Sudakov outputs, which EWSudakov.cc computes.
+#ifdef MADMATRIX_EWSUDAKOV
+    const bool born_outputs = born_out.born() || sudakov_out.any();
+#else
+    const bool born_outputs = born_out.born();
+#endif
+    if( born_outputs )
+    {
+      if( helicity_in || diagram_in || random_color_in || random_helicity_in || random_diagram_in )
+        return UMAMI_ERROR_UNSUPPORTED_INPUT;
+      if( color_out || helicity_out || diagram_out ) return UMAMI_ERROR_UNSUPPORTED_OUTPUT;
+      born_out.matrix_element = m2_out;
+      born_out.squared_orders = squared_orders_out;
+      born_out.diagram_amp2 = amp2_out;
+    }
+#else
+    constexpr bool born_outputs = false;
+#endif
 
     const double reference_ew = g_ew_in && UmamiOrders::hasQED ? static_cast<UmamiInstance*>( handle )->process.modelParameters().ewReference() : 1.;
     if( g_ew_in && !( reference_ew > 0. ) ) return UMAMI_ERROR_UNSUPPORTED_INPUT;
     if( count == 0 ) return UMAMI_SUCCESS;
     // The component API rejects invalid rows. Ordinary matrix-element calls
     // keep the kernel's per-event sentinel for IDs outside the crossing table.
-    if( squared_orders_out && flavor_indices_in )
+#ifdef MADMATRIX_DUAL
+    if( ( squared_orders_out || orders_derivative_out || born_outputs ) && flavor_indices_in )
+#else
+    if( ( squared_orders_out || born_outputs ) && flavor_indices_in )
+#endif
       for( std::size_t event = 0; event < count; ++event )
         if( flavor_indices_in[event + offset] >= ProcessTables::ncross * ProcessData::nmaxflavor ) return UMAMI_ERROR;
     // Components retain their physical helicity sum; the separate signed
     // interference-helicity estimator has no all-component output contract.
     // A change of relative order weights also changes sampling probabilities.
-    if( g_ew_in && ProcessData::nampso > 1 &&
+    if( !born_outputs && g_ew_in && ProcessData::nampso > 1 &&
         ( amp2_out || diagram_out || color_out || ( helicity_out && !helicity_in ) ) )
       return UMAMI_ERROR_UNSUPPORTED_OUTPUT;
     if( ( squared_orders_out || g_ew_in ) && ProcessData::nampso > 1 && random_helicity_in &&
         !helicity_in && !static_cast<UmamiInstance*>( handle )->summed_helicity )
       return UMAMI_ERROR_UNSUPPORTED_OUTPUT;
+#ifdef MADMATRIX_DUAL
+#ifdef MADMATRIX_EWSUDAKOV
+    if( derivative_out || orders_derivative_out || sudakov_out.derivative )
+#else
+    if( derivative_out || orders_derivative_out )
+#endif
+    {
+      // NloBorn.cc returns the values of its outputs only
+      if( born_outputs && ( derivative_out || orders_derivative_out ) ) return UMAMI_ERROR_UNSUPPORTED_OUTPUT;
+      UmamiInstance* seeded = static_cast<UmamiInstance*>( handle );
+      if( !derivative_defined( seeded ) ) return UMAMI_ERROR;
+      // UMAMI_IN_G_EW replaces the electric coupling of the card by the caller's, whose
+      // dependence on the parameters is not known here
+      if( g_ew_in ) return UMAMI_ERROR_UNSUPPORTED_INPUT;
+      // the signed helicity estimator of an interference is not the helicity sum
+      if( ProcessData::nampso > 1 && random_helicity_in && !helicity_in && !seeded->summed_helicity )
+        return UMAMI_ERROR_UNSUPPORTED_OUTPUT;
+    }
+#endif
     constexpr std::size_t vector_size = MemoryAccessMomentaBase::neppM;
     // The kernels run on one SIMD page of events at a time (neppM == neppV events,
     // a single event for the scalar backend), and on two pages at a time in mixed
@@ -752,7 +960,11 @@ extern "C"
     HostBufferBase<fptype, false> color_random( rounded_count );
     HostBufferBase<fptype, false> diagram_random( rounded_count );
     HostBufferBase<fptype, false> matrix_elements( rounded_count );
-    const bool capture_squared_orders = ( squared_orders_out || g_ew_in ) && ProcessData::nampso > 1;
+#ifdef MADMATRIX_DUAL
+    const bool capture_squared_orders = !born_outputs && ( squared_orders_out || orders_derivative_out || g_ew_in ) && ProcessData::nampso > 1;
+#else
+    const bool capture_squared_orders = !born_outputs && ( squared_orders_out || g_ew_in ) && ProcessData::nampso > 1;
+#endif
     HostBufferBase<fptype, false> squared_orders(
       capture_squared_orders ? rounded_count * ProcessData::nsqampso : 0 );
     HostBufferBase<unsigned int, false> diagram_index( rounded_count );
@@ -796,11 +1008,30 @@ extern "C"
     }
     UmamiInstance* instance = static_cast<UmamiInstance*>( handle );
     ProcessParameters& params = instance->process.parameters();
+#ifdef MADMATRIX_RUNNING_PROCESS
+    HostBufferBase<fptype, false> running( g_extra_in ? rounded_count * madmatrix::Parameters_dependentCouplings::nrunning : 0 );
+    if( g_extra_in && !evolveRunning( instance->running, instance->process.modelParameters(), &g_extra_in[offset], source.data(), rounded_count, running.data() ) )
+      return UMAMI_ERROR;
+    computeDependentCouplings( params, g_s.data(), couplings.data(), rounded_count, g_extra_in ? running.data() : nullptr );
+#else
     computeDependentCouplings( params, g_s.data(), couplings.data(), rounded_count );
+#endif
+
+#ifdef MADMATRIX_EWSUDAKOV
+    if( sudakov_out.any() )
+    {
+      instance->sudakov->evaluate( params, momenta.data(), couplings.data(), flavor_indices.data(), rounded_count,
+                                   sort_flavors ? permutation.data() : nullptr, count, stride, offset,
+                                   g_ew_in, reference_ew, sudakov_out );
+      // the Born outputs of the call, if there are some, need the good helicities
+      if( !born_out.any() ) return UMAMI_SUCCESS;
+    }
+#endif
 
     // A selected total can vanish while individual orders remain nonzero.
-    // Component requests (including EW reweighting) need the complete sum.
-    if( capture_squared_orders && count > 0 )
+    // Component requests (including EW reweighting) and the NLO Born outputs,
+    // which hold every order, need the complete sum.
+    if( ( capture_squared_orders || ( born_outputs && ProcessData::nampso > 1 ) ) && count > 0 )
     {
       // A recycling table can have omitted amplitudes at helicities that
       // vanished in its selected total. Component evaluations already use the
@@ -831,6 +1062,16 @@ extern "C"
       }
     }
 
+#ifdef MADMATRIX_NLO_BORN
+    if( born_outputs )
+    {
+      nloBornEvaluate( params, momenta.data(), couplings.data(), flavor_indices.data(),
+                       numerators.data(), denominators.data(), rounded_count,
+                       sort_flavors ? permutation.data() : nullptr, count, stride, offset,
+                       g_ew_in, reference_ew, born_out );
+      return UMAMI_SUCCESS;
+    }
+#endif
     if( capture_squared_orders )
       std::fill( squared_orders.data(), squared_orders.data() + rounded_count * ProcessData::nsqampso, fptype( 0 ) );
 
@@ -878,6 +1119,18 @@ extern "C"
         if( g_ew_in && m2_out ) m2_out[event + offset] = selected_total;
       }
     }
+
+#ifdef MADMATRIX_DUAL
+    for( std::size_t event = 0; event < count; ++event )
+    {
+      const std::size_t lane = sort_flavors ? permutation[event] : event;
+      if( derivative_out ) derivative_out[offset + event] = static_cast<double>( matrix_elements[lane].tan() );
+      if( orders_derivative_out )
+        for( int iso = 0; iso < ProcessData::nsqampso; ++iso )
+          orders_derivative_out[iso * stride + offset + event] =
+            static_cast<double>( ( capture_squared_orders ? squared_orders[iso * rounded_count + lane] : matrix_elements[lane] ).tan() );
+    }
+#endif
 
     if ( sort_flavors )
     {
@@ -948,6 +1201,49 @@ extern "C"
     }
     return UMAMI_SUCCESS;
   }
+
+#ifdef MADMATRIX_DUAL
+  // The derivatives of the matrix element (DUAL=1, see dev/notes/madmatrix_dual_numbers.md
+  // and UMAMI_META_PARAMETER_DERIVATIVES).
+  //
+  // One evaluation gives the matrix element and its derivative along one direction in the
+  // parameters that umami_set_parameter sets, at fixed momenta and fixed strong coupling:
+  //   sum_i t_i d/dp_i, with t_i the value given here for the parameter p_i (0 for the others).
+  // Every parameter and coupling the model derives from the p_i follows. The direction
+  // belongs to the instance, as the parameters do, and is kept when they change. As a
+  // parameter does, it decides which helicities contribute: they are chosen again.
+  //
+  // The outputs UMAMI_OUT_MATRIX_ELEMENT_DERIVATIVE and UMAMI_OUT_SQUARED_ORDERS_DERIVATIVE
+  // of umami_matrix_element are those derivatives; with UMAMI_IN_HELICITY_INDEX they are those
+  // of the helicity of each event. Not with UMAMI_IN_G_EW, nor, for an interference of split
+  // orders, with UMAMI_IN_RANDOM_HELICITY (unless interference_helicity_summed). UMAMI_ERROR
+  // where the derivative is not defined (derivative_defined).
+  UmamiStatus umami_set_parameter_derivative( UmamiHandle handle, char const* name, double derivative )
+  {
+    UmamiInstance* instance = static_cast<UmamiInstance*>( handle );
+    if( !instance->process.modelParameters().setDerivativeByName( name, derivative ) )
+      return UMAMI_ERROR_UNKNOWN_PARAMETER;
+    instance->process.refreshIndependentParams();
+    reset_good_helicities( instance );
+#ifdef MADMATRIX_EWSUDAKOV
+    instance->sudakov->refresh();
+#endif
+    return UMAMI_SUCCESS;
+  }
+
+  // A madmatrix extension, not part of UMAMI: the derivative of any parameter or coupling
+  // umami_get_parameter knows along that direction
+  UmamiStatus madmatrix_get_parameter_derivative(
+    UmamiHandle handle,
+    char const* name,
+    double* derivative_real,
+    double* derivative_imag )
+  {
+    if( !static_cast<UmamiInstance*>( handle )->process.modelParameters().getDerivativeByName( name, derivative_real, derivative_imag ) )
+      return UMAMI_ERROR_UNKNOWN_PARAMETER;
+    return UMAMI_SUCCESS;
+  }
+#endif
 
   UmamiStatus umami_free( UmamiHandle handle )
   {
@@ -1037,6 +1333,10 @@ extern "C"
   {
     UmamiInstance* instance = static_cast<UmamiInstance*>( handle );
     if( choice == nullptr || size < 1 ) return UMAMI_ERROR;
+#ifdef MADMATRIX_DUAL
+    // the choice of another instance did not look at the derivative along the direction of this one
+    return UMAMI_ERROR;
+#endif
     // flag 4: the rows of each flavor follow, as ncomb * ( 1 + iflavor ) + ihel
     const bool by_flavor = ( choice[0] & 4 ) != 0;
     const int nvalue = by_flavor ? ProcessData::ncomb * ( 1 + ProcessData::nmaxflavor ) : ProcessData::ncomb;

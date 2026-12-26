@@ -533,7 +533,7 @@
     vc.pvec[2] = pvec2_ * static_cast<fptype_momenta>(nsv);
     vc.pvec[3] = pvec3_ * static_cast<fptype_momenta>(nsv);
     vc.flv_index = flv;
-    const fptype_amp sqh = fpsqrt( 0.5 ); // AV this is > 0!
+    const fptype_amp sqh = fpsqrt( fptype_amp( 0.5 ) ); // AV this is > 0! (not a double's: FPTYPE=dd)
     const fptype_amp_sv hel = nhel;
     // BRANCHLESS HELICITY: |hel| is hel * hel for hel in { -1, 0, +1 }, so that the helicity can
     // differ from one SIMD lane or GPU thread to the next with no branch and no std::abs

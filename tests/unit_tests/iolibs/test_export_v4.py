@@ -16,9 +16,11 @@
 """Unit test library for the export v4 format routines"""
 
 from __future__ import absolute_import
+import cmath
 import collections
 import copy
 import fractions
+import math
 import os
 import random
 import re
@@ -11253,7 +11255,7 @@ class F2PYSplitterFlavorOrderTest(unittest.TestCase):
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
     def write(self, merged_particles, split_orders=False, crossed_rows=(),
-              output_options=None):
+              output_options=None, crossed_flavors=None):
         """Run write_f2py_splitter for a single `q q > z q q` matrix element
         (5 legs, 2 incoming, 12 tabulated flavors) and return all_matrix.f with
         the fortran continuations folded back into single lines. crossed_rows
@@ -11266,32 +11268,54 @@ class F2PYSplitterFlavorOrderTest(unittest.TestCase):
             exporter.crossing_records['M0_'] = (
                 list(crossed_rows), True,
                 dict((K, list(range(5))) for K in crossed_rows))
+        if crossed_flavors:
+            exporter.crossing_flavors['M0_'] = crossed_flavors
         exporter.model = self.FakeModel({'merged_particles': merged_particles,
                                          'parameters': {('external',): []},
                                          'running_elements': []})
         # [prefix, tag, ncomb, iden, ninitial, nflav]
         exporter.prefix_info = {((81, 81, 23, 81, 81), 1):
                                 ['M0_', 'tag0', 32, 36, 2, 12]}
+        # the two initial and the two final quarks can be exchanged
+        exporter.leg_exchanges = {'M0_': dict(
+            (K, ([1, 1, 2, 3, 3], [[0, 1, 2, 3, 4]]))
+            for K in (0,) + tuple(crossed_rows))}
         exporter.write_f2py_splitter()
         text = open(os.path.join(self.tmpdir, 'SubProcesses',
                                  'all_matrix.f')).read()
         text = re.sub(r'\n {5}[$&]', ' ', text)
         return re.sub(r'[ \t]+', ' ', text)
 
+    def test_crossing_flavors(self):
+        """The entries of the folded crossings skip the flavors of a crossing
+        row that give a process nobody asked for"""
+        merged = {81: [1, 2, 3, 4]}
+        self.assertNotIn('XUSE', self.write(merged, crossed_rows=[1, 2]))
+        text = self.write(merged, crossed_rows=[1, 2],
+                          crossed_flavors={2: [3, 5]})
+        # smatrixhel, density and get_all_inter
+        self.assertEqual(text.count('INTEGER M0_XUSE(24)'), 3)
+        self.assertEqual(text.count(
+            'IF (M0_XUSE((IK-1)*12 + F).EQ.0) CYCLE'), 3)
+        use = ''.join(re.findall(
+            r'DATA \(M0_XUSE\(IUSE\), *IUSE=\d+, *\d+\) */([^/]*)/', text)[:2])
+        self.assertEqual(re.sub('[ ,]', '', use), '1' * 12 + '001010000000')
+
     def test_repair_is_wired_into_every_entry_point(self):
         text = self.write({81: [1, 2, 3, 4]})
         # the shared routine is emitted once ...
         self.assertEqual(text.count('SUBROUTINE FLAVOR_ORDER_REPAIR('), 1)
         # ... and called from all three wrappers, with this ME's table shape
-        # (5 external legs, 2 of them incoming, 12 flavor columns).
+        # (5 external legs, 12 flavor columns) and its identical legs.
         calls = [re.sub(r' *, *', ',', c) for c in
                  re.findall(r'CALL FLAVOR_ORDER_REPAIR\([^)]*\)', text)]
         self.assertEqual(len(calls), 3)
         for call in calls:
-            self.assertIn('M0_GET_FLAVOR_INDEX,M0_GET_FLAVOR,5,2,12', call)
+            self.assertIn('M0_GET_FLAVOR_INDEX,M0_GET_FLAVOR,5,12,FLAVOR,'
+                          'M0_LEGCLS,1,M0_BLOCKS,', call)
+        self.assertEqual(text.count('DATA M0_LEGCLS /1,1,2,3,3/'), 3)
+        self.assertEqual(text.count('DATA M0_BLOCKS /1,2,3,4,5/'), 3)
         # no leg is frozen: every per-leg datum moves with its leg instead
-        for call in calls:
-            self.assertIn('M0_GET_FLAVOR,5,2,12,.TRUE.,FLAVOR,LPDGS,', call)
         self.assertNotIn('NOFROZEN', text)
         # the density's and get_all_inter's open legs (POS) follow their
         # legs, in the caller's order, so rho is not permuted; an ordering
@@ -11328,6 +11352,33 @@ class F2PYSplitterFlavorOrderTest(unittest.TestCase):
         self.assertIn('DO I = 1, NPDG HFIX(I) = LNHEL(LEGOF(I)) ENDDO'
                       ' DO I = 1, N_CHANGING POSFIX(I) = POS(I)', flat)
         self.assertIn('CALL M0_GET_ALL_INTER(PFIX, HFIX, POSFIX,', flat)
+
+    def test_second_definition_with_the_same_codes(self):
+        """Without process id (procid = -1), the matrix element of another
+        definition with the same merged codes is tried when the first has not
+        the flavor asked for (generate g q > z q g, add process g s > z s g)"""
+        exporter = export_v4.ProcessExporterFortranSA(self.tmpdir,
+                                                  opt={'output_options': {}})
+        exporter.model = self.FakeModel({'merged_particles': {81: [1, 2, 3]},
+                                         'parameters': {('external',): []},
+                                         'running_elements': []})
+        codes = (21, 81, 23, 81, 21)
+        for i, prefix in ((1, 'M0_'), (2, 'M1_')):
+            exporter.prefix_info[codes, i] = [prefix, 'tag%i' % i, 32, 36, 2, i]
+            exporter.leg_exchanges[prefix] = {0: ([1, 2, 3, 4, 5],
+                                                  [[0, 1, 2, 3, 4]])}
+        exporter.write_f2py_splitter()
+        text = open(os.path.join(self.tmpdir, 'SubProcesses',
+                                 'all_matrix.f')).read()
+        text = re.sub(r'\n {5}[$&]', '', text)
+        text = re.sub(r'[ \t\n]+', '', re.sub(r'!.*', '', text))
+        condition = ('IF(21.EQ.LPDGS(1).AND.81.EQ.LPDGS(2).AND.23.EQ.LPDGS(3)'
+                     '.AND.81.EQ.LPDGS(4).AND.21.EQ.LPDGS(5)'
+                     '.AND.(PROCID.LE.0.OR.PROCID.EQ.%i))THEN')
+        second = condition.replace('IF(', 'IF(.NOT.FOUND.AND.', 1) % 2
+        self.assertEqual(text.count(condition % 1), 3)
+        self.assertEqual(text.count('ELSEFOUND=.FALSE.ENDIF' + second +
+                    'FOUND=.TRUE.CALLFLAVOR_ORDER_REPAIR(M1_GET_FLAVOR_INDEX,'), 3)
 
     def test_per_process_f2py_entries_are_optional(self):
         """The combined f2py_wrapper.f carries every subprocess' own
@@ -11420,13 +11471,13 @@ class F2PYSplitterFlavorOrderTest(unittest.TestCase):
             # reached on a PDG miss and on a matched branch whose ordering
             # did not resolve
             self.assertIn('ELSEFOUND=.FALSE.ENDIFIF(.NOT.FOUND)CALL'
-                          'F77_CROSSED_DENSITY(PDGS,LPDGS,PROCID,NPDG,'
+                          'F77_CROSSED_DENSITY(PDGS,PROCID,NPDG,'
                           'P,POS,', text)
             self.assertIn('ELSEFOUND=.FALSE.ENDIFIF(.NOT.FOUND)CALL'
-                          'F77_CROSSED_GET_ALL_INTER(PDGS,LPDGS,'
+                          'F77_CROSSED_GET_ALL_INTER(PDGS,'
                           'PROCID,NPDG,P,LNHEL,POS,', text)
             self.assertIn('ELSEFOUND=.FALSE.ENDIFIF(.NOT.FOUND)CALL'
-                          'F77_CROSSED_SMATRIXHEL(PDGS,LPDGS,PROCID,'
+                          'F77_CROSSED_SMATRIXHEL(PDGS,PROCID,'
                           'NPDG,P,NHEL,ANS,FOUND)', text)
             # smatrixhel too: no SMATRIXHEL call at the 0 flavor index
             self.assertIn('IF(M0_GET_FLAVOR_INDEX(FLAVOR).EQ.0)THENFOUND='
@@ -11436,9 +11487,10 @@ class F2PYSplitterFlavorOrderTest(unittest.TestCase):
             self.assertNotIn('IF(NHEL.LT.1)NPASS=2', text)
             self.assertEqual(text.count('IF(.TRUE.)NPASS=2'), 3)
             self.assertEqual(text.count(
-                'LPDGS,IPASS.EQ.2,P,PFIX,LEGOF,SAME)'), 3)
+                'CALLF77_CROSSED_ORDER(NPDG,XPDGS,PDGS,M0_XCLS((IK-1)*5+1),1,'
+                'M0_XBLK((IK-1)*5*1+1),IPASS.EQ.2,P,PFIX,LEGOF,SAME)'), 3)
             self.assertNotIn('FROZEN', text)
-            self.assertIn('LEGOF(J)=PERM(J)', text)
+            self.assertEqual(text.count('SUBROUTINEFLAVOR_ORDER_MATCH('), 1)
             self.assertEqual(text.count('IF(.NOT.FOUND)CALLF77_NO_PROCESS('), 2)
             self.assertEqual(text.count(
                 "IF(.NOT.FOUND)CALLF77_NO_PROCESS_ANS('smatrixhel',"), 1)
@@ -11476,16 +11528,22 @@ class F2PYSplitterFlavorOrderTest(unittest.TestCase):
 # RunningModelLibraryTest
 #===============================================================================
 class RunningModelLibraryTest(unittest.TestCase):
-    """The model library of a model with running parameters (running.py) in
-    the formats linked as shared libraries (standalone_rw for the tree-level
-    and madloop for the virtual of the NLO reweighting): the evolution and
+    """The model library of a model with running parameters (running.py): the
+    evolution routines and the strong coupling at the extra scale. In the
+    formats linked as shared libraries (standalone_rw for the tree-level
+    and madloop for the virtual of the NLO reweighting) the evolution and
     alpha_s routines must be inside it, and the extra-scale setup in the
     common block the f2py setters write."""
 
-    def export(self, export_format):
+    running_model = pjoin(MG5DIR, 'tests', 'input_files', 'SMEFTatNLO_running-4f')
+
+    def export(self, export_format, model_name=running_model, running_elements=None):
+        """The model library of the model, with the running elements made by
+        running_elements(model) if given."""
         import madgraph.models.import_ufo as import_ufo
-        model = import_ufo.import_model(
-            pjoin(MG5DIR, 'tests', 'input_files', 'SMEFTatNLO_running-4f'))
+        model = import_ufo.import_model(model_name)
+        if running_elements:
+            model['running_elements'] = running_elements(model)
         tmpdir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmpdir)
         model_dir = pjoin(tmpdir, 'Source', 'MODEL')
@@ -11521,6 +11579,117 @@ class RunningModelLibraryTest(unittest.TestCase):
         for name in mg4_model.running_sources:
             self.assertNotIn(name.replace('.f', '.o'), makeinc)
 
+    def test_evolution_matrices_are_exact_doubles(self):
+        """C_RUNNING_<k> and MP_C_RUNNING_<k> hold the matrices of running.py
+        as double precision literals that read back to the exact doubles,
+        and compute beta0 in double precision"""
+
+        mg4_model, model_dir = self.export('FKS5_default')
+        couplings = open(pjoin(model_dir, 'couplings.f')).read()
+        routines = re.findall(r'SUBROUTINE (?:MP_)?C_RUNNING_\d+\(GMU\)\n.*?\n      END\n',
+                              couplings, re.S)
+        # two blocks of coefficients that mix, each with its MP twin
+        self.assertEqual(len(routines), 4)
+        for routine in routines:
+            names = re.findall(r'C0\(\d+\) = (?:MP__)?MDL_(\w+)', routine)
+            index = dict((name.lower(), i) for i, name in enumerate(names))
+            # every RGE of this model is proportional to alpha_s (matrix 2)
+            mat2 = [[0.0] * len(names) for _ in names]
+            for element in mg4_model.model['running_elements']:
+                for params in element.run_objects:
+                    pair = [p.name.lower() for p in params if p.name != 'aS']
+                    if pair[0] in index:
+                        mat2[index[pair[0]]][index[pair[1]]] = \
+                            eval(element.value, {'cmath': cmath}) * (4 * math.pi)
+            data = re.search(r'DATA MAT2 /([^/]*)/', re.sub(r'\n     \$ *', '', routine))
+            literals = data.group(1).split(',')
+            for literal in literals:
+                self.assertRegex(literal, r'^-?\d+\.\d+D0$')
+            self.assertEqual([float(literal[:-2]) for literal in literals],
+                             [row[j] for j in range(len(names)) for row in mat2])
+            self.assertIn('\n      BETA0 = 11D0 - 2D0/3D0*MAXJETFLAVOR\n', routine)
+
+        for value in [0, -12, 1 / 3., 1e-05, -1.5e+300]:
+            literal = mg4_model.fortran_double(value)
+            self.assertRegex(literal, r'^-?\d+(\.\d+)?d[-+]?\d+$')
+            self.assertEqual(float(literal.replace('d', 'e')), value)
+
+    def test_strong_coupling_at_extra_scale(self):
+        """UPDATE_AS_PARAM and UPDATE_AS_PARAM_VEC of a running model keep
+        the strong coupling at the extra scale in the couplings module,
+        GOTHER and GOTHER_VEC(VECID), also for a fixed extra scale, which
+        they compute at their first call only. A model without running
+        parameters has neither."""
+
+        for model_name, running in [(self.running_model, True), ('sm', False)]:
+            mg4_model, model_dir = self.export('FKS5_default', model_name)
+            coupl = open(pjoin(model_dir, 'coupl.f90')).read()
+            couplings = open(pjoin(model_dir, 'couplings.f')).read()
+            update, update_vec = [
+                re.search(r'SUBROUTINE %s\n.*?\n      END\n' % re.escape(header),
+                          couplings, re.S).group(0)
+                for header in ['UPDATE_AS_PARAM()', 'UPDATE_AS_PARAM_VEC(VECID)']]
+            makefile = open(pjoin(model_dir, 'makefile')).read()
+
+            for line in ['DOUBLE PRECISION :: GOTHER = 0D0\n',
+                         'DOUBLE PRECISION, ALLOCATABLE :: GOTHER_VEC(:)\n',
+                         'ALLOCATE(GOTHER_VEC(VECTOR_SIZE))\n',
+                         'GOTHER_VEC(:) = 0.D0\n',
+                         'IF(ALLOCATED(GOTHER_VEC)) DEALLOCATE(GOTHER_VEC)\n']:
+                self.assertEqual(line in coupl, running, line)
+            # the module variable replaces the local Gother
+            self.assertEqual('USE COUPLINGS, ONLY: GOTHER\n' in update, running)
+            self.assertEqual('DOUBLE PRECISION GOTHER\n' in update, not running)
+            self.assertEqual('USE COUPLINGS, ONLY: GOTHER_VEC\n' in update_vec,
+                             running)
+            self.assertEqual('SAVE GOTHER\n' in update_vec, running)
+            self.assertEqual('\n      ENDIF\n      GOTHER_VEC(VECID) = GOTHER\n'
+                             in update_vec, running)
+            # couplings.f is compiled after the couplings module
+            self.assertEqual('\ncouplings.o: | coupl.o\n' in makefile, running)
+
+    def test_running_block_forms(self):
+        """The forms of running.py besides a parameter times aS: times G (M1,
+        here off the diagonal), times G**2 (M2), and a value that is a
+        function of the parameters of the model. G is neither a parameter
+        of the block nor in a param_card block, any M1 entry selects the
+        routine with r1, and the function is written with the Fortran names
+        of the parameters and a double precision prefactor."""
+        from types import SimpleNamespace
+
+        class RunObject(SimpleNamespace):
+            def __str__(self):
+                return self.name
+
+        def running_elements(model):
+            ufo = dict((p.name, p) for element in model['running_elements']
+                       for objects in element.run_objects for p in objects)
+            ufo['G'] = RunObject(name='G', lhablock=None, lhacode=None)
+            return [SimpleNamespace(value=value, run_objects=[[ufo[name] for name in names]])
+                    for value, names in [('2.', ['cQq11', 'cQq13', 'G']),
+                                         ('3.', ['cQq13', 'cQq13', 'G', 'G']),
+                                         ('MT/(4.*cmath.pi)', ['cQq13', 'cQq11', 'aS'])]]
+
+        mg4_model, model_dir = self.export('FKS5_default', running_elements=running_elements)
+        couplings = open(pjoin(model_dir, 'couplings.f')).read()
+        routine = re.search(r'SUBROUTINE C_RUNNING_1\(GMU\)\n.*?\n      END\n',
+                            couplings, re.S).group(0)
+        self.assertNotIn('SUBROUTINE C_RUNNING_2(', couplings)
+        names = re.findall(r'C0\(\d+\) = MDL_(\w+)', routine)
+        self.assertEqual(sorted(names), ['CQQ11', 'CQQ13'])
+        row = dict((name, i) for i, name in enumerate(names))
+        self.assertNotIn('MDL__NONE__SCALE', couplings.upper())
+        self.assertIn('R1 = (1/GMU -1/G0)/ BETA0', routine)
+        routine = re.sub(r'\n     \$ *', '', routine)
+        for matrix, entry, value in (('MAT1', ('CQQ11', 'CQQ13'), 2 * 16 * math.pi ** 2),
+                                     ('MAT2', ('CQQ13', 'CQQ13'), 3 * 16 * math.pi ** 2)):
+            expected = [0.] * 4
+            expected[row[entry[0]] + 2 * row[entry[1]]] = value
+            data = re.search(r'DATA %s /([^/]*)/' % matrix, routine).group(1)
+            self.assertEqual([float(literal[:-2]) for literal in data.split(',')], expected)
+        self.assertIn('MAT2(%d,%d) = %sD0*(MDL_MT/(4.000000D+00*PI))'
+                      % (row['CQQ13'] + 1, row['CQQ11'] + 1, repr(4 * math.pi)), routine)
+
     def test_loop_f2py_running_setters(self):
         """the reweighting sets up the running on every module, also on the
         one of the virtual"""
@@ -11531,6 +11700,78 @@ class RunningModelLibraryTest(unittest.TestCase):
                      'MAXJETFLAVOR', 'ASMZ', 'NLOOP']:
             self.assertIn('SUBROUTINE SET_%s(' % name, wrapper)
             self.assertIn('SUBROUTINE F77_SET_%s(' % name, splitter)
+
+
+class RunningMatrixPrefactorTest(unittest.TestCase):
+    """The entries of MAT1 and MAT2 that C_RUNNING evolves the parameters of
+    running.py with. In running.py (UFO 2.0, arXiv:2304.09883, eq. 13)
+    dX/dlog(mu) = value * (product of the other run_objects) * Y, so
+    [X, Y, aS] with value v and [X, Y, G, G] with value v/(4 pi) are the same
+    equation (aS = G**2/(4 pi)) and must give the same entry."""
+
+    @staticmethod
+    def matrices(elements, runparams):
+        """MAT1 and MAT2 of the block of runparams for these running.py
+        terms, (value, [names of the run_objects]), as {(X, Y): entry}"""
+        from types import SimpleNamespace
+
+        class RunObject(SimpleNamespace):
+            def __str__(self):
+                return self.name
+
+        objects = {}
+        for _, names in elements:
+            for name in names:
+                if name not in objects:
+                    block = None if name in ('G', 'aS') else 'DIM6'
+                    objects[name] = RunObject(name=name, lhablock=block)
+        model = base_objects.Model({'name': 'running_prefactor'})
+        mg4_model = export_v4.UFO_model_to_mg4(model, tempfile.gettempdir())
+        mg4_model.model = {'running_elements':
+            [SimpleNamespace(value=value,
+                             run_objects=[[objects[name] for name in names]])
+             for value, names in elements]}
+        text = mg4_model.write_one_running_block(0, runparams)
+        size = len(runparams)
+        result = {}
+        for matrix in ('mat1', 'mat2'):
+            # the routine without M1 terms has no MAT1
+            data = re.search(r'data %s /([^/]*)/' % matrix, text)
+            entries = [float(entry.lower().replace('d', 'e'))
+                       for entry in data.group(1).split(',')] if data else [0.] * size ** 2
+            # column major: MAT(j,i) is entry j + size*i
+            result[matrix] = dict(((runparams[j], runparams[i]), entries[j + size * i])
+                                  for i in range(size) for j in range(size)
+                                  if entries[j + size * i])
+        return result
+
+    def assertEntries(self, found, expected):
+        self.assertEqual(sorted(found), sorted(expected))
+        for key in expected:
+            # the DATA statements have the shortest literal of the double
+            self.assertAlmostEqual(found[key] / expected[key], 1., delta=1e-15)
+
+    def test_g_squared_is_alpha_s_times_4pi(self):
+        gamma = -8.
+        found = self.matrices(
+            [('%r/(4.*cmath.pi)' % gamma, ['cX', 'cY', 'aS']),
+             ('%r/(16.*cmath.pi**2)' % gamma, ['cY', 'cX', 'G', 'G'])],
+            ['cX', 'cY'])
+        # both terms are dC/dlog(mu) = gamma alpha_s/(4 pi) C: the entry of
+        # MAT2, which multiplies log(G0/G)/beta0, is gamma for both
+        self.assertEntries(found['mat2'], {('cX', 'cY'): gamma, ('cY', 'cX'): gamma})
+        self.assertEqual(found['mat1'], {})
+
+    def test_prefactors(self):
+        found = self.matrices([('2.', ['cX', 'cX', 'G']),
+                               ('3.', ['cY', 'cY', 'G', 'G']),
+                               ('5.', ['cX', 'cY', 'aS'])],
+                              ['cX', 'cY'])
+        # MAT1 multiplies (1/G - 1/G0)/beta0, of derivative G/(16 pi**2)
+        self.assertEntries(found['mat1'], {('cX', 'cX'): 2. * 16 * math.pi ** 2})
+        # MAT2 multiplies log(G0/G)/beta0, of derivative G**2/(16 pi**2)
+        self.assertEntries(found['mat2'], {('cY', 'cY'): 3. * 16 * math.pi ** 2,
+                                           ('cX', 'cY'): 5. * 4 * math.pi})
 
 
 class DressedLeptonBeamTest(unittest.TestCase):

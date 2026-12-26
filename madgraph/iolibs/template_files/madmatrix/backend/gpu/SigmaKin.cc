@@ -220,7 +220,7 @@ namespace madmatrix
       bpid[k] = ( ic[k] == 1 ) ? ids_base[perm[k]] : antipid_base[perm[k]];
     bool used[npar];
     for( int k = 0; k < npar; k++ ) used[k] = false;
-    int fact = ident_resonance;
+    int fact = ident_resonance_tab[iflavor];
     for( int k = npari; k < npar; k++ )
     {
       if( used[k] || !countable_tab[perm[k]] ) continue;
@@ -537,6 +537,10 @@ namespace madmatrix
     const unsigned int iflavor_ext = F_ACCESS::kernelAccessConst( iflavorVec );
     const unsigned int iflavor = use_crossing ? iflavor_ext % (unsigned int)nmaxflavor
                                               : ( iflavor_ext < (unsigned int)nmaxflavor ? iflavor_ext : 0 );
+    // the flavour of the event as bits, for the flavour guards of EvaluateDiagrams.inc
+    constexpr int nflvwords = ( nmaxflavor + 63 ) / 64;
+    [[maybe_unused]] unsigned long long page_flv_bits[nflvwords] = {};
+    page_flv_bits[iflavor / 64] |= 1ULL << ( iflavor % 64 );
 #include "EvaluateDiagrams.inc"
 #include "ColorFlows.inc" // defines jampflow_sv[ncolor_flow], which is not jamp_sv on the DDM basis
 

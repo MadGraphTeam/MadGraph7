@@ -99,8 +99,16 @@ class TestSampledTiming(unittest.TestCase):
         for code in ('STOP 2', 'STOP 3', 'STOP 4'):
             self.assertNotIn(code, result.stdout + result.stderr)
 
+    def test_prepare_stage_counts_for_what_it_took(self):
+        output = self.check_mode('stage')
+        times = dict((name, float(value.replace('D', 'E'))) for name, value in re.findall(
+            r'Time spent in\s+(\w+)\s*:\s*([-+\d.EeDd]+)', output))
+        self.assertAlmostEqual(times['Born_matrix_elements'], 3.0)
+        self.assertAlmostEqual(times['Phase_space'], 5.0)
+
     def test_bad_nesting_is_detected(self):
-        for mode, message in [('mismatch', 'Mismatched timing category'),
+        for mode, message in [('stage_in_point', 'Prepare stage inside a timing point'),
+                              ('mismatch', 'Mismatched timing category'),
                               ('unclosed', 'Unclosed timing category')]:
             with self.subTest(mode=mode):
                 result = self.run_mode(mode)

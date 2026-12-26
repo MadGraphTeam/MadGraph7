@@ -3492,6 +3492,9 @@ class WriterFactory(object):
             pass
 
         if isinstance(data.expr, aloha_lib.SplitCoefficient):
+            # a writer class of loop routines (MadMatrix's C++ one)
+            if isinstance(language, type) and getattr(language, 'loop_writer', False):
+                return language(data, outputdir, options=options)
             assert language == 'fortran'
             if 'MP' in tags:
                 return ALOHAWriterForFortranLoopQP(data, outputdir, options=options)

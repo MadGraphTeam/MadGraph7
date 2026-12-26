@@ -138,6 +138,51 @@ module mint_module
   integer, private :: born_spread_nbreak=0,born_spread_capacity=0
   logical :: only_virt,new_point,pass_cuts_check
   integer,allocatable :: mint_schannel_order(:)
+  ! Fixed-order cohort (dev/notes/nlo_flavour_grouping_validation.md,
+  ! Phase 3b). Lane fo_cohort_lane is the draw whose prefetch pass or
+  ! integrand is running. Its FKS-sector pick is drawn once, by the
+  ! prefetch pass, and reused by the integrand (fo_MC_integer).
+  integer, public :: fo_cohort_lane=0
+  integer, parameter, public :: fo_hook_begin=0,fo_hook_draw=1, &
+       fo_hook_dispatch=2,fo_hook_point=3,fo_hook_end=4
+  integer, allocatable, private :: fo_lane_config(:,:),fo_lane_cells(:,:,:)
+  double precision, allocatable, private :: fo_lane_x(:,:),fo_lane_vol(:,:),fo_lane_rand(:,:)
+  double precision, allocatable, private :: fo_lane_virtual(:,:)
+  integer, allocatable, private :: fo_pick(:,:)
+  double precision, allocatable, private :: fo_pick_vol(:)
+  logical, allocatable, private :: fo_pick_set(:)
+  ! The order of the s-channel masses that the prefetch pass left (sChan_order)
+  type :: fo_lane_order
+     logical :: first=.true.
+     integer, allocatable :: order(:)
+  end type
+  type(fo_lane_order), allocatable, private :: fo_orders(:)
+  ! The random numbers of the virtual of a draw of a cohort, fixed order
+  ! or MC@NLO (Phase 3d, steps 5 and 6,
+  ! dev/notes/nlo_madmatrix_virtual_phase3d.md): per Born class whose
+  ! virtual the draw may evaluate (sigint's iflav_config at fixed order, 1
+  ! without physical FKS classes and in MC@NLO), the uniform of the virtual
+  ! trick's decision (fks_buffered.f, fks_singular.f) and that of the
+  ! helicity pick (PickHelicityMC). The draw stage of the cohort draws them
+  ! (draw_virtual_uniforms), whether the virtual is prefetched or not, so
+  ! that the draw and the record pass of the virtual's prefetch read the
+  ! same numbers and a prefetched virtual gives the bytes of one evaluated
+  ! alone. virtual_lane is the draw whose numbers are read (0: none, ran2()
+  ! as before), virtual_class the class whose virtual is asked for, and
+  ! virtual_record_pass is set by the record pass (driver_mintFO.f,
+  ! fo_virtual_prefetch_dispatch; mc_native_cohort.f90), in which the
+  ! virtual is recorded, not evaluated.
+  integer, public :: virtual_lane=0
+  integer, public :: virtual_class=1
+  logical, public :: virtual_record_pass=.false.
+  ! set by BinothLHA.f around its PickHelicityMC, which the EW Sudakov
+  ! amplitudes call too: theirs keep drawing ran2()
+  logical, public :: virtual_picking=.false.
+  ! the virtuals the record pass left to the integrand (BinothLHA.f: the
+  ! set-up of the run or of a flavour)
+  integer(8), public :: virtual_setup_calls=0
+  double precision, allocatable, private :: lane_vrand(:,:,:)
+  integer, allocatable, private :: lane_vclasses(:)
 
 ! private variables
   character(len=13), parameter, dimension(nintegrals), private :: title=(/ &
@@ -241,6 +286,14 @@ module mint_module
        import :: mint_draw
        type(mint_draw), intent(inout) :: draws(:)
      end subroutine
+     ! Called by the fixed-order cohort at each stage (fo_hook_*): begin,
+     ! the prefetch pass of each drawn lane, dispatch, before the integrand
+     ! of each lane, and end.
+     subroutine fo_cohort_hook(stage,lane,x,vol)
+       import :: ndimmax
+       integer, intent(in) :: stage,lane
+       double precision, intent(in) :: x(ndimmax),vol
+     end subroutine
   end interface
 
 ! Common blocks used elsewhere in the code
@@ -251,7 +304,8 @@ module mint_module
   common /c_fnlo_nlops/fixed_order,nlo_ps
 
 ! functions and subroutines:
-  public :: mint,gen,read_grids_from_file,mint_vec,get_ave_virt
+  public :: mint,gen,read_grids_from_file,mint_vec,get_ave_virt,fo_MC_integer
+  public :: draw_virtual_uniforms,clear_virtual_uniforms,virtual_uniform
   public :: get_mint_wgt
   public :: born_spread_configure,born_spread_set_point
   public :: born_spread_observe_sample,born_spread_get_factor
@@ -344,7 +398,7 @@ contains
          imode,issued_draws,calibration_draws,cohorts_evaluated,peak_cohort
   end subroutine
 
-  subroutine mint(fun,evaluate_cohort,capacity)
+  subroutine mint(fun,evaluate_cohort,capacity,fo_hook)
     implicit none
     integer kpoint
     double precision :: vol
@@ -353,6 +407,7 @@ contains
     double precision, external :: fun
     procedure(mc_evaluate_cohort), optional :: evaluate_cohort
     integer, optional, intent(in) :: capacity
+    procedure(fo_cohort_hook), optional :: fo_hook
     type(mint_draw), allocatable :: draws(:)
     integer :: active,lane
     logical :: enough_points,channel_loop_done
@@ -360,6 +415,12 @@ contains
        if (fixed_order.or..not.present(capacity)) error stop 'Native MC cohort requires an explicit capacity'
        if (capacity<1) error stop 'Invalid native MC cohort capacity'
        allocate(draws(capacity))
+    endif
+    if (present(fo_hook)) then
+       if (.not.fixed_order.or.present(evaluate_cohort).or..not.present(capacity)) &
+            error stop 'A fixed-order cohort requires fixed order and an explicit capacity'
+       if (capacity<2) error stop 'Invalid fixed-order cohort capacity'
+       call allocate_fo_lanes(capacity)
     endif
     call initialise_mint
 10  continue
@@ -381,6 +442,8 @@ contains
                 call trace_mc_draw('COMMIT')
              enddo
           enddo
+       elseif (present(fo_hook)) then
+          call evaluate_fo_cohorts(fun,fo_hook,capacity)
        else
         do kpoint=1,ncalls
           if (.not.fixed_order) call begin_mc_draw()
@@ -423,6 +486,196 @@ contains
     endif
     call finalise_mint
   end subroutine mint
+
+  ! One iteration's ncalls draws of a fixed-order run, in cohorts of
+  ! capacity draws. A draw is drawn exactly as in the width-one loop, then
+  ! its prefetch pass runs (hook stage fo_hook_draw). After the dispatch,
+  ! each draw's integrand runs and is accumulated with its own MINT state,
+  ! in draw order.
+  subroutine evaluate_fo_cohorts(fun,hook,capacity)
+    double precision, external :: fun
+    procedure(fo_cohort_hook) :: hook
+    integer, intent(in) :: capacity
+    integer :: kpoint,active,lane
+    integer, dimension(ndimmax) :: kfold
+    double precision :: x(ndimmax),vol
+    x=0d0
+    vol=0d0
+    do kpoint=1,ncalls,capacity
+       active=min(capacity,ncalls-kpoint+1)
+       call hook(fo_hook_begin,0,x,vol)
+       do lane=1,active
+          new_point=.true.
+          call get_channel
+          call get_random_x(x,vol,kfold)
+          call save_fo_lane(lane,x,vol)
+          fo_pick_set(lane)=.false.
+          call clear_virtual_uniforms(lane)
+          fo_cohort_lane=lane
+          virtual_lane=lane
+          call hook(fo_hook_draw,lane,x,vol)
+          fo_orders(lane)%first=new_point
+          if (allocated(mint_schannel_order)) fo_orders(lane)%order=mint_schannel_order
+          fo_cohort_lane=0
+          virtual_lane=0
+       enddo
+       call hook(fo_hook_dispatch,0,x,vol)
+       do lane=1,active
+          call restore_fo_lane(lane,x,vol)
+          ! The integrand resets the cuts only for a point without an order
+          pass_cuts_check=.false.
+          new_point=fo_orders(lane)%first
+          if (.not.new_point) mint_schannel_order=fo_orders(lane)%order
+          fo_cohort_lane=lane
+          virtual_lane=lane
+          call hook(fo_hook_point,lane,x,vol)
+          call compute_integrand(fun,x,vol)
+          call accumulate_the_point(x)
+          fo_cohort_lane=0
+          virtual_lane=0
+       enddo
+       call hook(fo_hook_end,0,x,vol)
+    enddo
+  end subroutine evaluate_fo_cohorts
+
+  subroutine allocate_fo_lanes(capacity)
+    integer, intent(in) :: capacity
+    if (allocated(fo_lane_x)) then
+       if (size(fo_lane_x,2).ge.capacity) return
+       deallocate(fo_lane_config,fo_lane_cells,fo_lane_x,fo_lane_vol,fo_lane_rand, &
+            fo_lane_virtual,fo_pick,fo_pick_vol,fo_pick_set,fo_orders)
+    endif
+    allocate(fo_lane_config(2,capacity),fo_lane_cells(ndimmax,2,capacity), &
+         fo_lane_x(ndimmax,capacity),fo_lane_vol(2,capacity),fo_lane_rand(ndimmax,capacity), &
+         fo_lane_virtual(0:n_ave_virt,capacity),fo_pick(3,capacity), &
+         fo_pick_vol(capacity),fo_pick_set(capacity),fo_orders(capacity))
+    fo_pick_set=.false.
+  end subroutine allocate_fo_lanes
+
+  ! The MINT state that get_channel and get_random_x leave for a draw and
+  ! that its integrand and accumulate_the_point read.
+  subroutine save_fo_lane(lane,x,vol)
+    integer, intent(in) :: lane
+    double precision, intent(in) :: x(ndimmax),vol
+    fo_lane_config(1,lane)=ichan
+    fo_lane_config(2,lane)=iconfig
+    fo_lane_cells(:ndim,1,lane)=icell(:ndim)
+    fo_lane_cells(:ndim,2,lane)=ncell(:ndim)
+    fo_lane_x(:,lane)=x
+    fo_lane_vol(1,lane)=vol
+    fo_lane_vol(2,lane)=vol_chan
+    fo_lane_rand(:ndim,lane)=rand(:ndim)
+    if (use_poly_virtual) then
+       fo_lane_virtual(0:n_ord_virt,lane)=polyfit(0:n_ord_virt)
+    else
+       fo_lane_virtual(0:n_ord_virt,lane)=average_virtual(0:n_ord_virt,ichan)
+    endif
+  end subroutine save_fo_lane
+
+  subroutine restore_fo_lane(lane,x,vol)
+    integer, intent(in) :: lane
+    double precision, intent(out) :: x(ndimmax),vol
+    ichan=fo_lane_config(1,lane)
+    iconfig=fo_lane_config(2,lane)
+    icell(:ndim)=fo_lane_cells(:ndim,1,lane)
+    ncell(:ndim)=fo_lane_cells(:ndim,2,lane)
+    rand(:ndim)=fo_lane_rand(:ndim,lane)
+    x=fo_lane_x(:,lane)
+    vol=fo_lane_vol(1,lane)
+    vol_chan=fo_lane_vol(2,lane)
+    if (use_poly_virtual) then
+       polyfit(0:n_ord_virt)=fo_lane_virtual(0:n_ord_virt,lane)
+    else
+       average_virtual(0:n_ord_virt,ichan)=fo_lane_virtual(0:n_ord_virt,lane)
+    endif
+  end subroutine restore_fo_lane
+
+  ! The uniforms of the virtuals of draw lane, two per Born class
+  ! (lane_vrand(1:2,class,lane): the decision, the helicity). The store
+  ! grows, keeping the numbers of the lanes already drawn.
+  subroutine draw_virtual_uniforms(lane,nclasses)
+    integer, intent(in) :: lane,nclasses
+    integer :: k,lanes,classes
+    double precision, allocatable :: rand(:,:,:)
+    integer, allocatable :: counts(:)
+    double precision, external :: ran2
+    lanes=0
+    classes=0
+    if (allocated(lane_vrand)) then
+       classes=size(lane_vrand,2)
+       lanes=size(lane_vrand,3)
+    endif
+    if (lane.gt.lanes.or.nclasses.gt.classes) then
+       allocate(rand(2,max(nclasses,classes,1),max(lane,2*lanes)), &
+            counts(max(lane,2*lanes)))
+       counts=0
+       if (lanes.gt.0) then
+          rand(:,:classes,:lanes)=lane_vrand
+          counts(:lanes)=lane_vclasses
+       endif
+       call move_alloc(rand,lane_vrand)
+       call move_alloc(counts,lane_vclasses)
+    endif
+    do k=1,nclasses
+       lane_vrand(1,k,lane)=ran2()
+       lane_vrand(2,k,lane)=ran2()
+    enddo
+    lane_vclasses(lane)=nclasses
+  end subroutine draw_virtual_uniforms
+
+  ! Lane has no numbers drawn (yet) in its cohort: its virtual draws ran2()
+  subroutine clear_virtual_uniforms(lane)
+    integer, intent(in) :: lane
+    if (.not.allocated(lane_vclasses)) return
+    if (lane.le.size(lane_vclasses)) lane_vclasses(lane)=0
+  end subroutine clear_virtual_uniforms
+
+  ! The uniform which (1: the decision, 2: the helicity) of the virtual of
+  ! Born class virtual_class: in a cohort that of the draw virtual_lane
+  ! (draw_virtual_uniforms), otherwise ran2() as before.
+  double precision function virtual_uniform(which)
+    integer, intent(in) :: which
+    double precision, external :: ran2
+    integer :: lane
+    lane=virtual_lane
+    if (lane.gt.0.and.allocated(lane_vclasses)) then
+       if (lane.le.size(lane_vclasses)) then
+          if (lane_vclasses(lane).gt.0) then
+             if (virtual_class.lt.1.or.virtual_class.gt.lane_vclasses(lane)) &
+                  error stop 'A draw has no virtual random numbers for its Born class'
+             virtual_uniform=lane_vrand(which,virtual_class,lane)
+             return
+          endif
+       endif
+    endif
+    virtual_uniform=ran2()
+  end function virtual_uniform
+
+  ! get_MC_integer, except in a fixed-order cohort: there the prefetch
+  ! pass of a draw makes the pick and its integrand reuses it, so both
+  ! passes see the same FKS sectors and the integrand draws no number.
+  subroutine fo_MC_integer(this_dim,niint,iint,vol)
+    integer, intent(in) :: this_dim,niint
+    integer, intent(out) :: iint
+    double precision, intent(out) :: vol
+    integer :: lane
+    lane=fo_cohort_lane
+    if (lane.le.0) then
+       call get_MC_integer(this_dim,niint,iint,vol)
+       return
+    endif
+    if (fo_pick_set(lane)) then
+       if (fo_pick(1,lane).ne.this_dim.or.fo_pick(2,lane).ne.niint) &
+            error stop 'A fixed-order draw changed its FKS-sector pick'
+       iint=fo_pick(3,lane)
+       vol=fo_pick_vol(lane)
+       return
+    endif
+    call get_MC_integer(this_dim,niint,iint,vol)
+    fo_pick(:,lane)=(/this_dim,niint,iint/)
+    fo_pick_vol(lane)=vol
+    fo_pick_set(lane)=.true.
+  end subroutine fo_MC_integer
 
   subroutine collect_mint_draw(point,stream)
     use mc_decision_ledger, only: current_draw
@@ -1829,8 +2082,19 @@ contains
     enddo
     
     if (.not.double_events) then
-! If not doubling the number of events for each iteration, nothing
-! needs to be done here.
+! If not doubling the number of events for each iteration, the only thing
+! to do here is to recognise an integral that is zero (e.g. a Born without
+! any of the requested orders): its iterations cannot be averaged (0/0).
+! Ask for as many points passing the cuts as the first iteration has when
+! doubling. With fewer of them, 'zero' cannot be trusted.
+       if (imode.eq.0 .and. nit.eq.1 .and. non_zero_point(1).eq.0 .and. &
+            pass_cuts_point.ge.80*ndim*(nchans/3+1)) then
+          write (*,*) 'THE INTEGRAL APPEARS TO BE ZERO: END THE RUN GRACEFULLY.'
+          write (*,*) 'TRIED',ntotcalls(1),'PS POINTS:',pass_cuts_point &
+               ,' PASSED THE CUTS, NONE GAVE A NON-ZERO INTEGRAND.'
+          call close_run_zero_res
+          stop 0
+       endif
        enough_points=.true.
        return
     endif
@@ -2954,6 +3218,12 @@ contains
     average_virtual(0,1:nchans)=0d0
     call write_grids_to_file
     call write_results
+    if (.not.fixed_order .and. imode.eq.0) then
+! The driver writes this file when mint returns, i.e. not in this case
+       open(unit=58,file='results.dat',status='unknown')
+       write(58,*)ans(1,1),unc(2,1),0d0,0,0,0,0,0d0,0d0,ans(2,1)
+       close(58)
+    endif
     call regrid_MC_integer
     open (unit=12, file='res.dat',status='unknown')
     do kchan=0,nchans
@@ -3378,6 +3648,45 @@ contains
 
   
 end module mint_module
+
+! The uniforms of the virtual (mint_module virtual_uniform) and the
+! record pass of its prefetch, for the fixed-form callers (fks_buffered.f,
+! BinothLHA.f, the PickHelicityMC of an mg7 output, virtual_madmatrix.f)
+double precision function virtual_decision_uniform()
+  use mint_module, only: virtual_uniform
+  implicit none
+  virtual_decision_uniform=virtual_uniform(1)
+end function virtual_decision_uniform
+
+double precision function virtual_helicity_uniform()
+  use mint_module, only: virtual_uniform,virtual_picking
+  implicit none
+  double precision, external :: ran2
+  if (virtual_picking) then
+     virtual_helicity_uniform=virtual_uniform(2)
+  else
+     virtual_helicity_uniform=ran2()
+  endif
+end function virtual_helicity_uniform
+
+subroutine virtual_helicity_pick(on)
+  use mint_module, only: virtual_picking
+  implicit none
+  logical, intent(in) :: on
+  virtual_picking=on
+end subroutine virtual_helicity_pick
+
+logical function virtual_recording()
+  use mint_module, only: virtual_record_pass
+  implicit none
+  virtual_recording=virtual_record_pass
+end function virtual_recording
+
+subroutine virtual_note_setup()
+  use mint_module, only: virtual_setup_calls
+  implicit none
+  virtual_setup_calls=virtual_setup_calls+1
+end subroutine virtual_note_setup
   
 ! Dummy subroutine (normally used with vegas when resuming plots)
 subroutine resume()

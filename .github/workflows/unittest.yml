@@ -48,7 +48,7 @@ jobs:
         run: ./tests/test_manager.py -t0 TestMCEventQueue
       - name: "Native MINT scheduling and real-provider ownership"
         if: ${{ !cancelled() }}
-        run: ./tests/test_manager.py -t0 TestMintChannels TestNativeScheduler TestNativeRealContinuation TestNativeWeightLines TestNativeContextMemory TestMCDecisionLedger NativeDispatchGate NativeProviderWave TestProviderPacking TestVirtualFiniteCommon TestNLOModelReload TestFlavourCouplingVectorScope TestLoopCheckFlavourDependencies TestBornHelicitySnapshot TestVirtualFoldCache TestNLOCouplingTimer TestHostBlasBuild TestNLORealDiagramRouting TestNLOAlphasWrapper TestProviderBufferedBorn TestProviderHelicitySampler
+        run: ./tests/test_manager.py -t0 TestMintChannels TestNativeScheduler TestSchannelOrder TestNativeRealContinuation TestNativeWeightLines TestNativeContextMemory TestMCDecisionLedger NativeDispatchGate NativeProviderWave TestProviderPacking TestVirtualFiniteCommon TestNLOModelReload TestFlavourCouplingVectorScope TestLoopCheckFlavourDependencies TestBornHelicitySnapshot TestVirtualFoldCache TestNLOCouplingTimer TestHostBlasBuild TestNLORealDiagramRouting TestNLOAlphasWrapper TestProviderBufferedBorn TestProviderHelicitySampler
 
   unittest_bundle_1:
     # former jobs, run one after the other: test_additional_unittest unittest_0
@@ -86,7 +86,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py -t0 TestMintChannels TestNativeScheduler TestNativeRealContinuation TestNativeWeightLines TestNativeContextMemory TestMCDecisionLedger NativeDispatchGate NativeProviderWave TestProviderPacking TestVirtualFiniteCommon TestNLOModelReload TestFlavourCouplingVectorScope TestLoopCheckFlavourDependencies TestBornHelicitySnapshot TestVirtualFoldCache TestNLOCouplingTimer TestHostBlasBuild TestNLORealDiagramRouting TestNLOAlphasWrapper TestProviderBufferedBorn TestProviderHelicitySampler
+            ./tests/test_manager.py -t0 TestMintChannels TestNativeScheduler TestSchannelOrder TestNativeRealContinuation TestNativeWeightLines TestNativeContextMemory TestMCDecisionLedger NativeDispatchGate NativeProviderWave TestProviderPacking TestVirtualFiniteCommon TestNLOModelReload TestFlavourCouplingVectorScope TestLoopCheckFlavourDependencies TestBornHelicitySnapshot TestVirtualFoldCache TestNLOCouplingTimer TestHostBlasBuild TestNLORealDiagramRouting TestNLOAlphasWrapper TestProviderBufferedBorn TestProviderHelicitySampler
       - name: "MadLoop NinjaRS interfaces, defaults, and reporting"
         if: ${{ !cancelled() }}
         run: |
@@ -462,6 +462,9 @@ jobs:
         run: |
             cd $GITHUB_WORKSPACE
             ./tests/test_manager.py tests.unit_tests.ewsudakov -t0
+            # the SIMD loads of its MadMatrix libraries (their other tests are in
+            # unittest_nlo_grouping_iolibs)
+            ./tests/test_manager.py TestVectorLoads -t0
 
       # ---- unittest_mg7_event_stream ----
       - name: "unittest_mg7_event_stream: run EventStream and cluster-combine tests with NumPy"
@@ -725,7 +728,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_plugin_diagram_filter test_tree_interference DDMColorBasisTest DDMColorSingletTest TestQuarticUnrolling TestSeedRule TestAsymmetricFlavorRestriction TestDiagramFlavorCheck TestDiagramFlavorCheckQQG TestDiagramFlavorCheckQQbarG TestExternalFlavorsQGTTXQG TestFlavorStore TestFlavorStoreDecayChain TestFlavorStoreNoMerged FLVCouplingTableTest test_depends_on_scale test_get_running_blocks test_rge_parameters_used test_running_coupling_indexed_by_event test_nice_string_offshell_and_polarization test_nice_string_offshell_last_leg test_color_basis_symmetry test_color_basis_symmetry_no_symmetry test_color_factor_simplify_merges_like_strings test_color_matrix_matches_direct_computation test_permute_immutable test_relabel_canonical test_spanning_generators test_spanning_tree_rebuilds_color_matrix test_born_basis_link_matrices -t0
+            ./tests/test_manager.py test_plugin_diagram_filter test_tree_interference DDMColorBasisTest DDMColorSingletTest TestQuarticUnrolling TestSeedRule TestAsymmetricFlavorRestriction TestDiagramFlavorCheck TestDiagramFlavorCheckQQG TestDiagramFlavorCheckQQbarG TestExternalFlavorsQGTTXQG TestFlavorStore TestFlavorStoreDecayChain TestFlavorStoreNoMerged TestIdenticalFlavorFactor FLVCouplingTableTest test_depends_on_scale test_get_running_blocks test_rge_parameters_used test_running_coupling_indexed_by_event test_nice_string_offshell_and_polarization test_nice_string_offshell_last_leg test_color_basis_symmetry test_color_basis_symmetry_no_symmetry test_color_factor_simplify_merges_like_strings test_color_matrix_matches_direct_computation test_permute_immutable test_relabel_canonical test_spanning_generators test_spanning_tree_rebuilds_color_matrix test_born_basis_link_matrices -t0
 
       - name: "unittest_interface_uncovered"
         if: ${{ !cancelled() }}
@@ -739,17 +742,37 @@ jobs:
             cd $GITHUB_WORKSPACE
             ./tests/test_manager.py test_madmatrix_writer test_mg7_gridpack_compression test_mg7_launcher_script AlohaModelPathTest DDMColorFlowMG7Test CPPTemplateWriterTest TestBornGscale F2PYSplitterFlavorOrderTest OptimiseJampTest AxialGaugeReferenceTest CombineNameHashTest test_flavor_mask_placeholders_present_in_nonstandalone_templates test_splitorders_entry_points_agree_with_their_callers test_standalone_files_next_to_matrix_file test_UFO_cpp_flavor_mask_prefix_uses_index_bits test_UFO_fortran_flavor_mask_prefix_uses_index_bits TestFlavorTableGuard -t0
 
+      # test_loop_numerator_tables compiles MadLoop's BROKEN_SYM with gfortran (a
+      # skip without it fails the step).
       - name: "unittest_loop_madevent_uncovered"
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_loop_induced_output test_loop_induced_x_tree test_loop_f2py_makefile test_hel_recycle test_transpole test_copy_events_no_blank_line test_combine_grid test_gen_ximprove_resubmit -t0
+            gfortran --version
+            ./tests/test_manager.py test_loop_induced_output test_loop_induced_x_tree test_loop_f2py_makefile test_hel_recycle test_transpole test_copy_events_no_blank_line test_combine_grid test_gen_ximprove_resubmit test_loop_numerator_tables -t0
 
       - name: "unittest_various_uncovered"
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_cluster test_collect_events test_make_opts test_mg7_plots test_systematics test_test_finder TestHistogramRegressions TestLorentzStructureCanonicalisation TestRestrictionDoesNotLeakIntoTheUFO TEST_pythia8_main164 TestPhotonPDFDefault TestRunCardLOResetSimd test_same_cpp_code TestPrecisionCheck test_write_inc_file_running_scale test_scan_summary_json test_collapse_duplicate_lorentz test_goldstone_mass_mismatches test_goldstone_merge_is_atomic test_goldstone_merge_keeps_coupling_orders_apart test_goldstone_phase_detects_a_rotated_convention test_goldstone_phase_of_the_sm_is_trivial test_lorentz_info_cache_refresh test_optimise_iden_coup_lorentz_added_after_cache test_optimise_iden_coup_unknown_lorentz_is_skipped test_parse_fermion_structure test_rotate_coupling test_fd_gauge_interaction_ids_stay_unique test_configure_gzip_resets_pigz_threads test_external_gzip_failure_removes_partial_archive test_external_gzip_keep_passes_thread_limit test_gzip_failure_keeps_source_and_leaves_no_archive test_gzip_keep_preserves_plain_source test_interrupted_gzip_removes_partial_archive -t0
+            ./tests/test_manager.py test_cluster test_cluster_job_scripts test_collect_events test_make_opts test_mg7_plots test_systematics test_test_finder TestHistogramRegressions TestLorentzStructureCanonicalisation TestRestrictionDoesNotLeakIntoTheUFO TEST_pythia8_main164 TestPhotonPDFDefault TestRunCardLOResetSimd test_same_cpp_code TestPrecisionCheck test_write_inc_file_running_scale test_scan_summary_json test_collapse_duplicate_lorentz test_goldstone_mass_mismatches test_goldstone_merge_is_atomic test_goldstone_merge_keeps_coupling_orders_apart test_goldstone_phase_detects_a_rotated_convention test_goldstone_phase_of_the_sm_is_trivial test_lorentz_info_cache_refresh test_optimise_iden_coup_lorentz_added_after_cache test_optimise_iden_coup_unknown_lorentz_is_skipped test_parse_fermion_structure test_rotate_coupling test_fd_gauge_interaction_ids_stay_unique test_configure_gzip_resets_pigz_threads test_external_gzip_failure_removes_partial_archive test_external_gzip_keep_passes_thread_limit test_gzip_failure_keeps_source_and_leaves_no_archive test_gzip_keep_preserves_plain_source test_interrupted_gzip_removes_partial_archive -t0
+
+      # / b, $$ b, > b > with flavor grouping. Named by module, so tests added
+      # to it later run too.
+      - name: "unittest_flavor_restrictions"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_flavor_restrictions -t0
+
+      # flavors that differ only by a renaming of the legs: decays, polarized
+      # legs, beams (needs gfortran: compiles the leg reordering of
+      # all_matrix.f). Named by module, so tests added to it later run too.
+      - name: "unittest_flavor_leg_symmetry"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_flavor_leg_symmetry -t0
 
       # gamma-UPC run_card labels, makefiles and exporters, plus the gamma-UPC
       # Fortran library compiled and checked directly (needs gfortran: the
@@ -852,7 +875,7 @@ jobs:
         run: |
             cd $GITHUB_WORKSPACE
             gfortran --version
-            ./tests/test_manager.py TestRealChannelExport TestBornGscale test_amcatnlo_real_channels test_real_channels_weights test_real_channels_phase_space test_born_spreading test_fks_explicit_sum test_mc_flow_sum test_born_flow_rejection test_tau_cut_cache test_mint_channels test_mint_uncertainty test_folding_virtual test_virtual_surrogate test_virtual_surrogate_mixed test_nlo_call_arguments test_real_channels_auto -t0
+            ./tests/test_manager.py TestRealChannelExport TestBornGscale test_amcatnlo_real_channels test_real_channels_weights test_real_channels_phase_space test_born_spreading test_fks_explicit_sum test_mc_flow_sum test_born_flow_rejection test_squared_order_selection test_tau_cut_cache test_mint_channels test_mint_uncertainty test_folding_virtual test_virtual_surrogate test_virtual_surrogate_mixed test_nlo_call_arguments test_real_channels_auto test_fixed_order_rejection -t0
       - name: Cancel the other CI runs of this commit (fail fast)
         if: ${{ failure() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-ci') }}
         env:
@@ -990,9 +1013,6 @@ jobs:
     # MG7_TEST_PYTHIA8), TestSudGen (needs $PYTHIA8) and
     # TEST_import_python_lhapdf.test_import_without_ld_library_path (needs the
     # HEPTools lhapdf6_py3 under the MG root): they would skip, which fails the step.
-    # Also not here: test_fxfx_fixed_order. Its fixture
-    # (tests/input_files/check_fxfx_fixed_order.f90) models sigint before the
-    # buffered rework of driver_mintFO.f in #512 and has to be ported to it.
     # Each step runs even when an earlier one failed.
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || fromJSON('["self-hosted", "alma10"]') }}
     if: ${{ (github.event_name != 'pull_request' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.fork == true)) || (github.event_name == 'pull_request') }}
@@ -1007,7 +1027,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py TestLowMemMap TestMeFrameCharacteristics test_FKSMultiProcess_add_other_mode test_FKSMultiProcess_loop_filter test_FKSMultiProcess_no_correction test_automatic_storage test_cluster_optimization test_colour_density_insertions test_find_real_amplitude test_fks_helas_process_eq_ewsudakov test_fks_sij_light_systems test_fxfx_clustering test_fxfx_sudakov test_ieee_scope test_initial_recoil test_isr_mapping_selection test_link_born_reals_error test_link_born_reals_qed test_low_mem_generation_error test_mc_born_cuts test_mc_momentum_permutation test_native_isr_threshold test_output_goldstone_color_data test_recoil_selection test_resonance_analysis test_resonance_recoil test_sampled_timing test_soft_eikonal test_sudakov_table test_warning_fixes -t0
+            ./tests/test_manager.py TestLowMemMap TestMeFrameCharacteristics test_FKSMultiProcess_add_other_mode test_FKSMultiProcess_loop_filter test_FKSMultiProcess_no_correction test_automatic_storage test_cluster_optimization test_colour_density_insertions test_find_real_amplitude test_fks_helas_process_eq_ewsudakov test_fks_sij_light_systems test_fxfx_clustering test_fxfx_fixed_order test_fxfx_sudakov test_grouped_borns_without_new_flavours_are_left_out test_grouped_ew_virtual_splits_rows_with_equal_borns test_grouped_links_number_the_diagrams_of_the_rows test_grouped_reals_with_a_ckm_matrix test_grouped_reals_with_incomplete_labels test_ieee_scope test_initial_recoil test_isr_mapping_selection test_link_born_reals_error test_link_born_reals_qed test_low_mem_generation_error test_mc_born_cuts test_mc_momentum_permutation test_native_isr_threshold test_output_goldstone_color_data test_recoil_selection test_resonance_analysis test_resonance_recoil test_row_topologies test_sampled_timing test_soft_eikonal test_sudakov_table test_warning_fixes -t0
 
       # alone: it imports its own copy of loop_qcd_qed_sm, which clashes with
       # the models/ one another fks test has already imported in the same process
@@ -1036,6 +1056,15 @@ jobs:
             cd $GITHUB_WORKSPACE
             ./tests/test_manager.py test_collier_cache_layout test_dp_terminal_export test_dp_terminal_wavefunctions test_factorized_wl_export test_loop_output_twice test_terminal_wavefunctions test_tir_cache_zero test_tirust_benchmark test_tirust_benchmark_cache test_tirust_benchmark_campaign test_tirust_benchmark_chain_probe test_tirust_benchmark_integrity test_tirust_benchmark_local test_tirust_benchmark_orchestration test_tirust_benchmark_points test_tirust_benchmark_poles test_tirust_benchmark_provisional test_tirust_benchmark_reuse test_tirust_benchmark_warmup test_tirust_fortran test_tirust_physical_card_origins test_tirust_pole_timing test_tirust_pole_timing_driver test_tirust_precision_stream test_tirust_profile_explicit_poles test_tirust_reduction_latch test_tirust_transport_cache  -t0
 
+      # the C++ virtual of an mg7 NLO output (madmatrix/loop_couplings.py, loop_aloha.py,
+      # nlo_virtual.py, LoopUmami.h): test_loop_couplings before test_loop_complex_mass, whose
+      # second parser once read the first's lexer; several compile with g++ or gfortran
+      - name: "unittest_madmatrix_virtual"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_loop_couplings test_loop_complex_mass test_loop_model_functions test_loop_running test_nlo_virtual test_virtual_helicity_filter_flag test_madmatrix_read_slha test_virtual_prefetchable test_check_poles_template test_w_nlo_standalone_fks_mg7_has_no_virtual -t0
+
       # -e: that test_tirust_capture test needs cargo, which some runners (cern2,
       # mgcism4) lack; there it skips, which fails this step. unittest_bundle_1
       # ("MadLoop NinjaRS interfaces") runs it under plain unittest, where a
@@ -1063,7 +1092,27 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_add_wgt_calls_pass_all_arguments test_bornsoftvirtual_recomputes_link_borns test_fks_wavefunction_calls_exist_without_loops test_tir_library_paths_are_available_at_runtime LoopCutFlavorTest PartonShowerGaugePropagatorTest test_UFO_fortran_direct_flavor_mask_uses_row_bits test_io_flavour_identifiers test_madmatrix_components test_madmatrix_invariants test_nlo_fo_born_reuse test_nlo_mc_born_partition test_nlo_mc_mapping_cache test_nlo_real_commonlib_once test_nlo_single_lane_preparation test_create_intparam_loop test_create_intparam_loop_vector -t0
+            ./tests/test_manager.py test_add_wgt_calls_pass_all_arguments test_bornsoftvirtual_recomputes_link_borns test_fks_wavefunction_calls_exist_without_loops test_tir_library_paths_are_available_at_runtime LoopCutFlavorTest PartonShowerGaugePropagatorTest test_UFO_fortran_direct_flavor_mask_uses_row_bits test_io_flavour_identifiers test_madmatrix_components test_madmatrix_flavor_pages test_madmatrix_invariants test_nlo_fo_born_reuse test_nlo_mc_born_partition test_nlo_mc_mapping_cache test_nlo_real_commonlib_once test_nlo_single_lane_preparation test_create_intparam_loop test_create_intparam_loop_vector -t0
+
+      # tests of the grouped NLO outputs and of the NLO outputs without Fortran
+      # matrix elements
+      - name: "unittest_nlo_grouping_fks_interface"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_grouped_fks_configurations_are_the_ungrouped_ones test_grouped_fks_pairs_are_those_of_the_physical_row test_grouped_fks_sectors_with_two_flavours_of_one_merged_leg test_grouped_qed_corrections_of_two_processes test_grouped_extra_counterterm_has_its_own_legs test_grouped_virtual_has_the_rows_of_the_born test_loonly_and_ewsudakov_use_physical_flavours test_fo_kinematics_reuse test_amcatnlo_test_input TestNLOCardsOutsideARun test_check_param_card test_toy_running_model test_wrapper_born_evaluation -t0
+
+      - name: "unittest_nlo_grouping_iolibs"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_nlo_mg7_no_fortran_reals test_madmatrix_dual test_w_nlo_gen_qcd_mg7 test_g_squared_is_alpha_s_times_4pi test_prefactors test_fortran_me_inventory test_me_journal -t0
+
+      - name: "unittest_nlo_grouping_loop_madspin"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_grouped_loop_groups_are_reduced_for_every_row GroupedLoopCkmFlavorTest test_grouped_rows_keep_the_loops_of_their_process test_collier_cache_sets_follow_the_virtual_flavour_row test_collier_global_cache_is_off_during_stability_rescue test_stability_rescue_switches_off_collier_global_cache test_madspin_running_density TestMadSpinSpinmodeShortcut test_single_row_gets_its_identical_particle_factor test_loop_induced_rows_define_their_broken_sym test_madevent_output_refuses_several_rows test_split_processes_keep_their_leg_flavors test_split_virtuals_have_the_rows_asked_for test_split_drops_processes_without_rows test_add_process_with_other_flavours test_split_keeps_polarizations_apart MixedLoopInducedCard MadLoopPrefixTest -t0
 
       - name: "unittest_loop_madspin_various_uncovered_3"
         if: ${{ !cancelled() }}

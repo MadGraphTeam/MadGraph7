@@ -53,14 +53,16 @@ class UFOExpressionParser(object):
         """Initialize the lex and yacc"""
 
         self.debugfile = os.path.devnull
-        lex.lex(module=self, debug=0)
+        self.lexer = lex.lex(module=self, debug=0)
         self.y=yacc.yacc(module=self, debug=0, debugfile=self.debugfile,
                   write_tables=0)
         
     def parse(self, buf):
         """Parse the string buf"""
         self.clean()
-        self.y.parse(buf)
+        # with this parser's own lexer: without one, ply takes the module's last
+        # lexer, that of whichever parser (an ALOHA one, say) was built last
+        self.y.parse(buf, lexer=self.lexer)
         return self.parsed_string
 
     # List of tokens and literals

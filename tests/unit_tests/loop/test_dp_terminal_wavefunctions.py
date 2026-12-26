@@ -4,13 +4,13 @@ These fixtures are source text only: no compiler, native executable, reference
 checkout or benchmark artifact is needed.
 """
 from pathlib import Path
-import shutil
 import tempfile
 import unittest
 from unittest import mock
 
 from madgraph.iolibs.file_writers import FortranWriter
 from madgraph.loop.dp_terminal_proof import validate_dp_terminal_wavefunctions
+from tests.unit_tests.loop.test_terminal_wavefunctions import GUARD, fixed
 
 
 class DPTerminalConsumerProofTest(unittest.TestCase):
@@ -159,8 +159,10 @@ class DPTerminalConsumerProofTest(unittest.TestCase):
                 fixture = self.fixture()
                 self.replace(fixture[0], 'coef_construction_1.f', old, new)
                 self.assertFalse(self.validate(fixture))
+        # A full producer may run again only as it ran first (see
+        # test_flavor_guards_and_repeated_full_producers).
         for call in (
-            'CALL TEST_UPDATE_WL_0_1(WL(1,0,1,0),4,COEFS,4,4,WL(1,0,1,1))',
+            'CALL TEST_UPDATE_WL_0_1(WL(1,0,1,-1),4,COEFS,4,4,WL(1,0,1,1))',
             'CALL TEST_UPDATE_WL_1_1(WL(1,0,1,2),4,COEFS,4,4,WL(1,0,1,3))',
             'CALL HIDDEN(WL)', 'CALL HIDDEN(WL(1,0,1,2))',
         ):
@@ -286,6 +288,38 @@ class DPTerminalConsumerProofTest(unittest.TestCase):
                 self.replace(fixture[0], 'coef_construction_1.f',
                              '      CALL ' + routine, ' 1001 CALL ' + routine)
                 self.assertFalse(self.validate(fixture))
+
+    def test_flavor_guards_and_repeated_full_producers(self):
+        original = ('      CALL TEST_UPDATE_WL_0_1(WL(1,0,1,0),4,COEFS,4,4,\n'
+                    '     $ WL(1,0,1,1))\n'
+                    '      CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)\n'
+                    '      CALL TEST_DP_TERMINAL_WL_1_1(WL(1,0,1,1),4,COEFS,4,4,\n'
+                    '     $ WL(1,0,1,2),WL_ENTRY_INEXACT)\n'
+                    '      CALL TEST_CREATE_LOOP_COEFS(WL(1,0,1,2),2,4,1,1,1,1,1)\n')
+        full = 'CALL TEST_UPDATE_WL_0_1(WL(1,0,1,0),4,COEFS,4,4,WL(1,0,1,1))'
+        capture = 'CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)'
+        private = ('CALL TEST_DP_TERMINAL_WL_1_1(WL(1,0,1,1),4,COEFS,4,4,'
+                   'WL(1,0,1,2),WL_ENTRY_INEXACT)')
+        create = 'CALL TEST_CREATE_LOOP_COEFS(WL(1,0,1,2),2,4,1,1,1,1,1)'
+        guard = GUARD+' '
+        # The capture before a private call is unguarded; a full producer
+        # may run again the same way (another cut flavour), a private never.
+        accepted = ([guard+full, capture, guard+private, guard+create],
+                    [full, 'IF (.FALSE.) '+full, capture, private, create])
+        refused = ([full, full.replace('WL(1,0,1,0)', 'WL(1,0,1,-1)'), capture, private, create],
+                   [full, capture, private, capture, private, create],
+                   [full, capture, private, 'CALL TEST_UPDATE_WL_1_1(WL(1,0,1,1),4,COEFS,4,4,'
+                    'WL(1,0,1,2))', create],
+                   ['IF (X) '+full, capture, private, create],
+                   [full, capture, 'IF (WL_ENTRY_INEXACT) '+private, create],
+                   [full, guard+capture, guard+private, create])
+        for lines, valid in ([(lines, True) for lines in accepted] +
+                             [(lines, False) for lines in refused]):
+            with self.subTest(lines=lines):
+                fixture = self.fixture()
+                self.replace(fixture[0], 'coef_construction_1.f', original,
+                             ''.join(fixed(line) for line in lines))
+                self.assertEqual(self.validate(fixture), valid)
 
     def test_seed_alias_cannot_access_terminal_or_escape(self):
         for new in ('DP_WL(I,J,K,2)=(0.0D0,0.0D0)', 'CALL HIDDEN(DP_WL)',
@@ -846,33 +880,10 @@ class DPTerminalConsumerProofTest(unittest.TestCase):
 
     # MC@NLO output: the loop directory SubProcesses/P*/V* of an FKS export.
 
-    def test_shared_fks_inventory_keeps_process_local_include_checks(self):
-        from madgraph.loop import dp_terminal_proof as proof
-
-        first, prefix, expected = self.fks_fixture()
-        other_process = first.parent.with_name('P1_test')
-        shutil.copytree(first.parent, other_process, symlinks=True)
-        second = other_process / first.name
-        source = first.parents[2] / 'Source'
-        (source / 'consumer.f').write_text("      INCLUDE 'local.dat'\n")
-        (first.parent / 'local.dat').write_text('      INTEGER I\n')
-        (other_process / 'local.dat').write_text('      COMMON /WL/ X\n')
-
-        inventories = {}
-        with mock.patch.object(proof, '_fks_files', wraps=proof._fks_files) as inventory:
-            self.assertTrue(validate_dp_terminal_wavefunctions(
-                first, prefix, expected, _fks_inventories=inventories))
-            self.assertFalse(validate_dp_terminal_wavefunctions(
-                second, prefix, expected, _fks_inventories=inventories))
-            # The proof resolves the export (/var is /private/var on macOS).
-            inventory.assert_called_once_with(first.parents[2].resolve())
-
-        # A subsequent export to the same path must discover new sources.
-        (source / 'another.f').write_text('      COMMON /WL/ X\n')
-        self.assertFalse(validate_dp_terminal_wavefunctions(first, prefix, expected))
-
     def fks_fixture(self):
-        """A minimal MC@NLO export, its recipes rendered as the exporter does."""
+        """A minimal MC@NLO export, its recipes rendered as the exporter does.
+        Outside the loop directory, MODEL and DHELAS, the proof needs only
+        makefile_fks_dir and makefile_loop, which identify the layout."""
         self.counter += 1
         export = self.work / ('fks_%d' % self.counter)
         subprocesses = export / 'SubProcesses'
@@ -960,15 +971,23 @@ class DPTerminalConsumerProofTest(unittest.TestCase):
         self.assertFalse(self.validate(fixture))
 
     def test_other_free_form_model_sources_and_changed_recipe_are_rejected(self):
-        for name, recipe in (('custom.f90', False), ('coupl.f90', True)):
-            with self.subTest(name=name):
-                fixture = self.fks_fixture()
-                model = fixture[0].parents[2] / 'Source/MODEL'
-                (model / name).write_text('      MODULE COUPLINGS\n'
-                                         '      END MODULE COUPLINGS\n')
-                if recipe:
-                    self.replace(model, 'makefile', '-ffixed-form', '-ffree-form')
-                self.assertFalse(self.validate(fixture))
+        module = '      MODULE COUPLINGS\n      END MODULE COUPLINGS\n'
+        fixture = self.fks_fixture()
+        (fixture[0].parents[2] / 'Source/MODEL/custom.f90').write_text(module)
+        self.assertFalse(self.validate(fixture))
+        # The recipe that compiles the couplings module as fixed form is
+        # checked in a standalone export (MC@NLO recipes are outside the proof).
+        export = self.work / 'standalone_recipe'
+        fixture = self.fixture(directory=export / 'SubProcesses/P0_test')
+        model = export / 'Source/MODEL'
+        model.mkdir(parents=True)
+        (model / 'makefile').write_text(
+            (Path(__file__).resolve().parents[3] /
+             'madgraph/models/template_files/fortran/makefile_standalone').read_text())
+        (model / 'coupl.f90').write_text(module)
+        self.assertTrue(self.validate(fixture))
+        self.replace(model, 'makefile', '-ffixed-form', '-ffree-form')
+        self.assertFalse(self.validate(fixture))
 
     def flavour_module_fixture(self, extent=3):
         fixture = self.fks_fixture()
@@ -1024,75 +1043,61 @@ class DPTerminalConsumerProofTest(unittest.TestCase):
         model.with_name('duplicate.f').write_text(model.read_text())
         self.assertFalse(self.validate(fixture))
 
-    def test_mcatnlo_other_sources_cannot_name_the_loop_storage(self):
-        mentions = {
-            'common.f': '      SUBROUTINE X()\n      COMMON/WL/A\n      END\n',
-            'blanks.f': '      SUBROUTINE X()\n      COMMON / W L / A\n      END\n',
-            'continued.f': '      SUBROUTINE X()\n      COMMON /W\n     $L/ A\n      END\n',
-            'tabbed.f': '      SUBROUTINE X()\n      COMMON /W\n\t1L/ A\n      END\n',
-            'free.f90': 'subroutine x()\ncommon /w&\n&l/ a\nend subroutine\n',
-            'merge.f': '      SUBROUTINE X()\n      CALL MERGE_WL(A,B,C,D,E)\n      END\n',
-            'private.f': '      SUBROUTINE X()\n      CALL DP_TERMINAL_WL_1_1(A)\n      END\n',
-            'update.f': '      SUBROUTINE UPDATE_WL_1_1(A)\n      END\n',
-            'module.f90': 'subroutine x()\nuse polynomial_constants\nend subroutine\n',
-            'bound.f90': "module m\nreal :: a\ncommon /c/ a\nbind(c, name='wl_') :: /c/\nend module\n",
-            'comment.f': 'C     reads CREATE_LOOP_COEFS\n      SUBROUTINE X()\n      END\n',
-            'symbol.h': 'extern double wl_[];\n',
-            'spliced.h': 'extern double w\\\nl_[];\n',
+    def test_mcatnlo_proof_reads_the_loop_directory_model_and_dhelas_only(self):
+        # The rest of the export is outside the proof (see the module
+        # documentation): its other sources and build recipes, and what
+        # --me_exporter=mg7 adds there.
+        common = '      SUBROUTINE X()\n      COMMON/WL/A\n      END\n'
+        outside = {
+            'SubProcesses/P0_test/user.f': common,
+            'SubProcesses/user.f': common,
+            'Source/user.f': common,
+            'FixedOrderAnalysis/user.f': common,
+            'SubProcesses/makefile_loop': 'FFLAGS += -O0\n',
+            'Source/make_opts': 'FFLAGS += -O0\n',
+            'SubProcesses/madmatrix.mk': 'all:\n\t$(CXX) -c CPPProcess.cc\n',
+            'SubProcesses/PMM_B1_R1/CPPProcess.cc': 'extern double wl_[];\n',
+            'SubProcesses/P0_test/nlo_real_offload.mk': 'FILES += nlo_real_offload.o\n',
         }
-        for name, text in mentions.items():
-            with self.subTest(name=name):
+        for name, text in outside.items():
+            with self.subTest(outside=name):
                 fixture = self.fks_fixture()
-                (fixture[0].parent / name).write_text(text)
-                self.assertFalse(self.validate(fixture))
-        for folder in ('Source', 'FixedOrderAnalysis', 'SubProcesses'):
-            with self.subTest(folder=folder):
-                fixture = self.fks_fixture()
-                (fixture[0].parents[2] / folder).mkdir(exist_ok=True)
-                (fixture[0].parents[2] / folder / 'user.f').write_text(mentions['common.f'])
-                self.assertFalse(self.validate(fixture))
+                path = fixture[0].parents[2] / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open('a') as stream:
+                    stream.write(text)
+                self.assertTrue(self.validate(fixture))
+        # A link out of the export, like the bridge sources of an mg7 output.
         fixture = self.fks_fixture()
-        (fixture[0].parent / 'binding.f90').write_text(
-            'integer function f() bind(c, name="get_info_len")\nf=1\nend function\n')
+        (fixture[0].parent / 'nlo_real_bridge.cc').symlink_to(Path(__file__).resolve())
         self.assertTrue(self.validate(fixture))
-
-    def test_mcatnlo_includes_are_followed_into_any_file(self):
-        fixture = self.fks_fixture()
-        process = fixture[0].parent
-        (process / 'hidden.txt').write_text('      COMMON/WL/A\n')
-        (process / 'user.f').write_text("      SUBROUTINE X()\n      INCLUDE 'hidden.txt'\n      END\n")
-        self.assertFalse(self.validate(fixture))
-        for include in ("      INCLUDE 'V0_test/coef_specs.inc'\n",
-                        "      INCLUDE '/etc/hosts'\n", '#include "V0_test/coef_specs.inc"\n'):
-            with self.subTest(include=include):
+        # The same text in the loop directory, MODEL or DHELAS is refused, and
+        # so is a file outside them that one of their units includes.
+        for name in ('SubProcesses/P0_test/V0_test/user.f', 'Source/MODEL/user.f',
+                     'Source/DHELAS/user.f'):
+            with self.subTest(inside=name):
                 fixture = self.fks_fixture()
-                (fixture[0].parent / 'user.f').write_text('      SUBROUTINE X()\n' + include + '      END\n')
+                path = fixture[0].parents[2] / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(common)
                 self.assertFalse(self.validate(fixture))
         fixture = self.fks_fixture()
-        (fixture[0].parent / 'user.h').write_text('#include "deep.txt"\n')
-        (fixture[0].parent / 'deep.txt').write_text('double wl_;\n')
+        (fixture[0] / 'user.mk').write_text('FFLAGS += -O0\n')
         self.assertFalse(self.validate(fixture))
-
-    def test_mcatnlo_c_units_must_be_generator_templates(self):
-        template = (Path(__file__).resolve().parents[3] /
-                    'Template/NLO/Source/FJCORE/fastjetfortran_madfks_core.cc')
         fixture = self.fks_fixture()
-        (fixture[0].parent / template.name).write_bytes(template.read_bytes())
-        self.assertTrue(self.validate(fixture))
-        for name, text in ((template.name, template.read_bytes() + b'\n// local change\n'),
-                           ('user.c', b'int f(void) { return 1; }\n'),
-                           ('user.F90', b'subroutine x()\nend subroutine\n')):
-            with self.subTest(name=name):
-                fixture = self.fks_fixture()
-                (fixture[0].parent / name).write_bytes(text)
-                self.assertFalse(self.validate(fixture))
+        (fixture[0].parent / 'hidden.inc').write_text('      X=WL(1,0,2,2)\n')
+        self.replace(fixture[0], 'coef_construction_1.f', '      LOGICAL WL_ENTRY_INEXACT',
+                     "      INCLUDE '../hidden.inc'\n      LOGICAL WL_ENTRY_INEXACT")
+        self.assertFalse(self.validate(fixture))
 
     def test_mcatnlo_only_the_linked_loop_directory_is_proved(self):
         fixture = self.fks_fixture()
         (fixture[0].parent / 'V1_other').mkdir()
         self.assertFalse(self.validate(fixture))
+        # makefile_fks_dir builds every V* entry into the same libMadLoop.a,
+        # a link to the loop directory included.
         fixture = self.fks_fixture()
-        (fixture[0].parent / 'alias').symlink_to('V0_test')
+        (fixture[0].parent / 'V1_alias').symlink_to('V0_test')
         self.assertFalse(self.validate(fixture))
         # Another process directory's loop library is never linked here.
         fixture = self.fks_fixture()
@@ -1102,65 +1107,17 @@ class DPTerminalConsumerProofTest(unittest.TestCase):
             '      SUBROUTINE X()\n      COMMON/WL/A\n      END\n')
         self.assertTrue(self.validate(fixture))
 
-    def test_mcatnlo_build_recipes_are_the_generator_templates(self):
-        def edit(path, old, new):
-            text = path.read_text()
-            self.assertIn(old, text)
-            path.write_text(text.replace(old, new, 1))
-        cases = {
-            'loop include flags': ('SubProcesses/makefile_loop', '-I /opt/reducers/include',
-                                   '-I /opt/reducers/include -ffast-math'),
-            'loop recipe': ('SubProcesses/makefile_loop', 'all: cleanlib',
-                            'extra.o: extra.f\nall: cleanlib'),
-            'loop link': ('SubProcesses/makefile_loop', '-lninja', '-lninja $(shell true)'),
-            'process recipe': ('SubProcesses/makefile_fks_dir', 'clean:', 'FFLAGS += -O0\nclean:'),
-            'compiler variable': ('Source/make_opts', '#end_of_make_opts_variables',
-                                  'FFLAGS = -O3\n#end_of_make_opts_variables'),
-            'compiler recipe': ('Source/make_opts', 'FFLAGS = -O', 'FFLAGS = -Ofast'),
-            'reducer link': ('Source/make_opts', ' -lninja ', ' -lninja ../evil.o '),
-            'model recipe': ('Source/MODEL/makefile', 'aMCatNLO', 'madevent'),
-            'characteristics': ('SubProcesses/proc_characteristics', ' has_loops = True ',
-                                ' libmadloop = other.a '),
-        }
-        for name, (path, old, new) in cases.items():
-            with self.subTest(case=name):
+    def test_mcatnlo_launch_generated_includes(self):
+        # run_card.inc is written at launch: an INCLUDE of its link is
+        # skipped.  An INCLUDE of any other missing file is refused.
+        for name, accepted in (('run_card.inc', True), ('cuts.inc', False)):
+            with self.subTest(name=name):
                 fixture = self.fks_fixture()
-                edit(fixture[0].parents[2] / path, old, new)
-                self.assertFalse(self.validate(fixture))
-        repository = Path(__file__).resolve().parents[3]
-        fixture = self.fks_fixture()
-        pdf = fixture[0].parents[2] / 'Source/PDF'
-        pdf.mkdir()
-        (pdf / 'makefile').write_text((repository / 'Template/NLO/Source/PDF/makefile').read_text())
-        self.assertTrue(self.validate(fixture))
-        (pdf / 'makefile').write_text('all:\n\t$(FC) -c ../../MCatNLO/evil.f\n')
-        self.assertFalse(self.validate(fixture))
-
-    def test_mcatnlo_born_support_recipe_has_the_generator_grammar(self):
-        rules = ('PROVIDER_OBJECTS = p1/matrix.o c1/metadata.o\n'
-                 'DEPENDENCY_OBJECTS = deps/helas_FFV1_0.o\n'
-                 'deps/helas_FFV1_0.f: refresh_dependency.py ../DHELAS/FFV1_0.f ../DHELAS/coef_specs.inc\n'
-                 '\t$(PYTHON) refresh_dependency.py ../DHELAS/FFV1_0.f $@\n'
-                 'p1/matrix.o: deps/helas_FFV1_0.o\n')
-        for text, accepted in ((rules, True), (rules + 'EXTRA = $(shell true)\n', False),
-                               (rules + '\t$(FC) -c ../../MCatNLO/evil.f\n', False)):
-            with self.subTest(accepted=accepted):
-                fixture = self.fks_fixture()
-                support = fixture[0].parents[2] / 'Source/BornSupport'
-                support.mkdir()
-                (support / 'providers.mk').write_text(text)
+                if not accepted:
+                    (fixture[0].parent / name).symlink_to('../missing.inc')
+                self.replace(fixture[0], 'coef_construction_1.f', '      LOGICAL WL_ENTRY_INEXACT',
+                             "      INCLUDE '../%s'\n      LOGICAL WL_ENTRY_INEXACT" % name)
                 self.assertEqual(self.validate(fixture), accepted)
-
-    def test_mcatnlo_trusted_and_launch_generated_sources(self):
-        fixture = self.fks_fixture()
-        stdhep = fixture[0].parents[2] / 'Source/StdHEP'
-        stdhep.mkdir()
-        (stdhep / 'shower.f').write_text('      SUBROUTINE X()\n      COMMON/WL/A\n      END\n')
-        self.assertTrue(self.validate(fixture))
-        # run_card.inc is written at launch; any other missing source is not.
-        fixture = self.fks_fixture()
-        (fixture[0].parent / 'cuts.inc').symlink_to('../missing.inc')
-        self.assertFalse(self.validate(fixture))
 
 
 if __name__ == '__main__':

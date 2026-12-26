@@ -163,7 +163,9 @@ class TestGroupedFKSMetadata(unittest.TestCase):
                 template_root, 'SubProcesses', 'makefile_fks_dir')) as stream:
             makefile = stream.read()
         self.assertIn('OPENMP_RECURSIVE_OBJS', makefile)
-        self.assertIn('driver_vec.o real_me_chooser.o born.o', makefile)
+        # born.o where the output has a Fortran Born (BORN_OBJECTS)
+        self.assertIn('driver_vec.o real_me_chooser.o $(filter born.o,$(BORN_OBJECTS))',
+                      makefile)
         self.assertIn('$(OMP_RECURSIVE_FFLAGS)', makefile)
 
         aloha_root = os.path.join(
@@ -279,15 +281,53 @@ class TestGroupedFKSMetadata(unittest.TestCase):
         self.assertIn('IF(HELFILTER_PER_VIRTUAL_FLAVOR.AND.NPOINTSCHECKED.LT.'
                       'NBORN_FLAVOR_CONFIGS)GOTO200', content)
 
+    def test_grouped_madloop_born_keeps_both_incoming_orders(self):
+        """MadLoop's Born has the flavour rows of its virtual (K17).
+
+        An NLO virtual keeps both incoming orders of two legs of one merged
+        particle (d~ s~ and s~ d~), as it has no mirror process. MadLoop
+        writes born_matrix.f from a copy of the virtual, whose
+        GET_FLAVOR_INDEX must find every virtual row: with the LO policy
+        (incoming legs sorted) it lacks s~ d~, and check_poles stopped on
+        'MadLoop: no Born row for virtual flavor'. Both have the four rows
+        that the process asks for (K26), not those of the whole group.
+        """
+        path = tempfile.mkdtemp('', 'TMPK17Test', None)
+        self.addCleanup(shutil.rmtree, path, True)
+        interface = MGCmd.MasterCmd()
+        interface.options['nlo_flavor_grouping'] = True
+        interface.no_notification()
+        for line in ['set low_mem_multicore_nlo_generation False --no_save',
+                     'import model loop_sm-no_b_mass',
+                     'define qb = d~ s~',
+                     'generate qb qb > e+ e- qb qb [QCD]',
+                     'output %s' % os.path.join(path, 'QB')]:
+            interface.exec_cmd(line, errorhandling=False, printcmd=False,
+                               precmd=True, postcmd=True)
+        virtual_dirs = glob.glob(os.path.join(path, 'QB', 'SubProcesses',
+                                              'P*', 'V*'))
+        self.assertEqual(len(virtual_dirs), 1)
+
+        def n_flavors(name):
+            with open(os.path.join(virtual_dirs[0], name)) as stream:
+                return set(int(n) for n in re.findall(
+                    r'PARAMETER \(NFLAV=(\d+)\)', stream.read()))
+
+        self.assertEqual(n_flavors('born_matrix.f'), {4})
+        self.assertEqual(n_flavors('loop_matrix.f'), {4})
+
     def test_grouped_virtual_rows_keep_their_own_madloop_filters(self):
         """MadLoop keeps filters for the virtual rows that a P directory uses.
 
-        The virtuals of e+ e- > t t~ and mu+ mu- > t t~ group e and mu, but
-        each P directory evaluates a single row: its filters describe that
-        row, as in an ungrouped output. The P directories of p p > e+ ve
-        evaluate two rows each: every row then gets its own filter slot
-        (FILTER_FLAV_IDX=-1), and only those rows. Without the rows of its
-        caller (standalone output) a grouped virtual keeps its filters off.
+        The virtuals of e+ e- > t t~ and mu+ mu- > t t~ have one row (K26):
+        its filters describe that row, as in an ungrouped output. So do
+        those of p p > e+ ve: u d~
+        and c s~ form one Born class, whose representative alone is
+        evaluated (K13). The P directories of p p > e+ e- evaluate two rows
+        each, one per Born class (up and down type): every row then gets its
+        own filter slot (FILTER_FLAV_IDX=-1), and only those rows. Without
+        the rows of its caller (standalone output) a grouped virtual keeps
+        its filters off.
         """
 
         template_dir = os.path.join(
@@ -307,12 +347,14 @@ class TestGroupedFKSMetadata(unittest.TestCase):
             get_virtual_evaluated_flavor_pdgs
         exporter_class = loop_exporters.LoopProcessExporterFortranSA
         expected = {'e+ e- > t t~ [QCD]': {'P0_epem_ttx': 1},
-                    'mu+ mu- > t t~ [QCD]': {'P0_mupmum_ttx': 2},
-                    'p p > e+ ve [QCD]': {'P0_QQx_veep': -1,
-                                          'P0_QxQ_veep': -1}}
+                    'mu+ mu- > t t~ [QCD]': {'P0_mupmum_ttx': 1},
+                    'p p > e+ ve [QCD]': {'P0_QQx_veep': 1,
+                                          'P0_QxQ_veep': 1},
+                    'p p > e+ e- [QCD]': {'P0_QQx_emep': -1,
+                                          'P0_QxQ_emep': -1}}
         for process, filters in expected.items():
             interface = MGCmd.MasterCmd()
-            interface._experimental_nlo_flavor_grouping = True
+            interface.options['nlo_flavor_grouping'] = True
             interface.no_notification()
             interface.exec_cmd('import model loop_sm')
             interface.exec_cmd('generate %s' % process)
@@ -324,12 +366,19 @@ class TestGroupedFKSMetadata(unittest.TestCase):
                 if not virtual._flavor_is_populated():
                     virtual.populate_flavor_validity()
                 n_flavors = len(virtual.get('allowed_flavors'))
-                self.assertGreater(n_flavors, 1)
-                # Without the rows of its caller the filters stay off.
+                self.assertEqual(n_flavors, len(matrix_element.born_me.
+                    get_external_flavors(return_pdgs=True)[1]))
+                # Without the rows of its caller the filters stay off,
+                # unless there is one row.
                 self.assertIsNone(exporter_class.get_virtual_filter_rows(
                     virtual))
                 self.assertEqual(exporter_class.get_virtual_filter_flavor(
-                    virtual, n_flavors), 0)
+                    virtual, n_flavors), 1 if n_flavors == 1 else 0)
+                # A caller that evaluates one row, not the first
+                rows = virtual.get_external_flavors(return_pdgs=True)[1]
+                virtual.evaluated_flavor_pdgs = [rows[-1]]
+                self.assertEqual(exporter_class.get_virtual_filter_flavor(
+                    virtual, n_flavors), n_flavors)
                 # The rows are set before the virtual is exported, as in
                 # generate_directories_fks.
                 virtual.evaluated_flavor_pdgs = get_rows(matrix_element)
@@ -535,7 +584,7 @@ class TestGroupedFKSMetadata(unittest.TestCase):
 
     def test_write_fks_info_uses_physical_flavor_classes(self):
         interface = MGCmd.MasterCmd()
-        interface._experimental_nlo_flavor_grouping = True
+        interface.options['nlo_flavor_grouping'] = True
         interface.no_notification()
         interface.exec_cmd('import model loop_sm')
         interface.exec_cmd('generate p p > w+ w- [QCD]')
@@ -544,7 +593,11 @@ class TestGroupedFKSMetadata(unittest.TestCase):
         matrix_element = helas.get_matrix_elements()[0]
 
         info_list = matrix_element.get_fks_info_list()
-        self.assertEqual(len(info_list), 16)
+        # Four FKS topologies, each with a down-type (d d~, s s~) and an
+        # up-type (u u~, c c~) configuration of two rows (K13).
+        self.assertEqual(len(info_list), 8)
+        self.assertEqual([len(info['flavor_class']['class_rows'])
+                          for info in info_list], [2] * 8)
         self.assertTrue(all('flavor_class' in info for info in info_list))
         self.assertTrue(all(abs(pdg) not in
                             interface._curr_model.get('merged_particles')
@@ -579,28 +632,40 @@ class TestGroupedFKSMetadata(unittest.TestCase):
             self.assertIn('PARAMETER (HELFILTER_PER_VIRTUAL_FLAVOR=%s)' % flag,
                           content)
 
-        self.assertIn('INTEGER REAL_FLAVOR_INDEX_D(16)', content)
-        self.assertIn('INTEGER BORN_FLAVOR_INDEX_D(16)', content)
-        self.assertIn('INTEGER VIRTUAL_FLAVOR_INDEX_D(16)', content)
-        self.assertIn('PARAMETER (MAX_VIRTUAL_FLAVOR_INDEX=16)', content)
-        self.assertIn('PARAMETER (N_VIRTUAL_FLAVOR_CONFIGS=4)', content)
+        self.assertIn('INTEGER REAL_FLAVOR_INDEX_D(8)', content)
+        self.assertIn('INTEGER BORN_FLAVOR_INDEX_D(8)', content)
+        self.assertIn('INTEGER VIRTUAL_FLAVOR_INDEX_D(8)', content)
+        # The virtual table has the rows of the two Born class
+        # representatives only (d d~ and u u~).
+        self.assertIn('PARAMETER (MAX_VIRTUAL_FLAVOR_INDEX=2)', content)
+        self.assertIn('PARAMETER (N_VIRTUAL_FLAVOR_CONFIGS=2)', content)
         self.assertIn('PARAMETER (HAS_PHYSICAL_FKS_CLASSES=.TRUE.)',
                       content)
         compact_content = ' '.join(content.lower().replace('$', '').split())
         compact_content = compact_content.replace(' ,', ',')
-        self.assertIn('PARAMETER (NBORN_FLAVOR_CONFIGS=4)', content)
-        self.assertIn('data born_fks_config_d / 1, 2, 3, 4 /',
+        self.assertIn('PARAMETER (NBORN_FLAVOR_CONFIGS=2)', content)
+        self.assertIn('data born_fks_config_d / 1, 2 /',
                       content.lower())
         self.assertIn(
-            'data born_fks_map_d / 1, 2, 3, 4, 1, 2, 3, 4, '
-            '1, 2, 3, 4, 1, 2, 3, 4 /', compact_content)
+            'data born_fks_map_d / 1, 2, 1, 2, 1, 2, 1, 2 /', compact_content)
         self.assertIn(
-            'data fks_topology_d / 1, 1, 1, 1, 2, 2, 2, 2, '
-            '3, 3, 3, 3, 4, 4, 4, 4 /', compact_content)
-        self.assertIn('data real_flavor_index_d / 1, 2, 3, 4,',
+            'data fks_topology_d / 1, 1, 2, 2, 3, 3, 4, 4 /', compact_content)
+        self.assertIn('data real_flavor_index_d / 1, 2, 1, 2,',
                       content.lower())
-        self.assertIn('data born_flavor_index_d / 1, 2, 3, 4,',
+        self.assertIn('data born_flavor_index_d / 1, 2, 1, 2,',
                       content.lower())
+        # The rows of each configuration: PDF flavours, position of the
+        # underlying Born row in its Born class, and its PDGs.
+        self.assertIn('PARAMETER (MAX_FKS_CLASS_ROWS=2)', content)
+        self.assertIn('data fks_nproc_d / 2, 2, 2, 2, 2, 2, 2, 2 /',
+                      compact_content)
+        self.assertIn('data ((fks_row_pdg_d(1, ipos, irow), ipos=1, 2), '
+                      'irow=1, 2) / 1, -1, 3, -3 /', compact_content)
+        self.assertIn('data (fks_born_row_d(1, irow), irow=1, 2) / 1, 2 /',
+                      compact_content)
+        self.assertIn('data ((fks_row_born_pdg_d(2, ipos, irow), '
+                      'ipos=1, nexternal-1), irow=1, 2) / 2, -2, 24, -24, '
+                      '4, -4, 24, -24 /', compact_content)
         self.assertNotIn(' 81,', content)
         self.assertNotIn('(-0.333', content)
         for index, info in enumerate(info_list, 1):
@@ -615,15 +680,22 @@ class TestGroupedFKSMetadata(unittest.TestCase):
         pdf_vars, pdf_data, pdf_lines, ee_vars = \
             exporter.get_pdf_lines_mir(real_me, 2)
         self.assertIn("INCLUDE 'fks_info.inc'", pdf_vars)
-        self.assertIn('PDG_TYPE_D(NFKSPROCESS,1)', pdf_lines)
-        self.assertIn('PDG_TYPE_D(NFKSPROCESS,2)', pdf_lines)
+        self.assertIn('DO FKS_ROW=1,FKS_NPROC_D(NFKSPROCESS)', pdf_lines)
+        self.assertIn('FKS_ROW_PDG_D(NFKSPROCESS,1,FKS_ROW)', pdf_lines)
+        self.assertIn('FKS_ROW_PDG_D(NFKSPROCESS,2,FKS_ROW)', pdf_lines)
         self.assertIn('PD(IPROC)=FKS_PDF1*FKS_PDF2', pdf_lines)
         self.assertNotIn('_QUARK', pdf_vars + pdf_data + pdf_lines + ee_vars)
+
+        # The width of a decay also sums the rows of a configuration.
+        pdf_vars, _, pdf_lines, _ = exporter.get_pdf_lines_mir(real_me, 1)
+        self.assertIn("INCLUDE 'fks_info.inc'", pdf_vars)
+        self.assertIn('IPROC=FKS_NPROC_D(NFKSPROCESS)', pdf_lines)
+        self.assertNotIn('LPP', pdf_lines)
 
         _, _, mirrored_pdf_lines, _ = exporter.get_grouped_pdf_lines_mir(
             mirror=True)
         self.assertIn(
-            'FKS_PDF_PDG1=PDG_TYPE_D(NFKSPROCESS,1)',
+            'FKS_PDF_PDG1=FKS_ROW_PDG_D(NFKSPROCESS,1,FKS_ROW)',
             mirrored_pdf_lines)
         self.assertIn('FKS_PDF1=PDG2PDF(LPP(2),', mirrored_pdf_lines)
         self.assertIn('FKS_PDF2=PDG2PDF(LPP(1),', mirrored_pdf_lines)
@@ -639,8 +711,10 @@ class TestGroupedFKSMetadata(unittest.TestCase):
         finally:
             if os.path.exists(path):
                 os.remove(path)
+        # One IDUP row per physical row of each configuration.
         self.assertEqual(idup_rows,
-                         [tuple(info['pdgs']) for info in info_list])
+                         [tuple(row['real_pdgs']) for info in info_list
+                          for row in info['flavor_class']['class_rows']])
         self.assertTrue(all(abs(pdg) not in
                             interface._curr_model.get('merged_particles')
                             for row in idup_rows for pdg in row))
@@ -902,7 +976,7 @@ class IOExportFKSTest(IOTests.IOTestManager):
         # The archived virtual loop sources include the guarded terminal updaters.
         interface.options['loop_optimized_tensor_ops'] = True
         # The archived exporter fixtures describe grouped physical-flavour tables.
-        interface._experimental_nlo_flavor_grouping = True
+        interface.options['nlo_flavor_grouping'] = True
         
         if model.endswith('CMS'):
             run_cmd('set complex_mass_scheme')
@@ -1096,12 +1170,14 @@ class TestFKSOutput(unittest.TestCase):
                      os.path.join('Cards', 'proc_card_mg5.dat')]
     ignored_patterns = [r'_debug\.log$', r'\.pkl$']
 
-    def output_both_modes(self, commands, name='PROC', output_options=''):
+    def output_both_modes(self, commands, name='PROC', output_options='',
+                          modes=('low_mem', 'serial'), output_format=''):
         """Run the commands (the generation) and the output, with the
         low_mem_multicore_nlo_generation mode and then without it. Returns
         the two output directories, in this order (they have the same name,
-        in different directories: {dir} in the commands), written with the
-        output_options"""
+        in different directories: {dir} in the commands), written in
+        output_format with the output_options. modes restricts the outputs
+        to some of the modes."""
         import multiprocessing
         path = tempfile.mkdtemp('', 'TMPLowMemTest', None)
         self.addCleanup(shutil.rmtree, path, True)
@@ -1114,10 +1190,11 @@ class TestFKSOutput(unittest.TestCase):
             run_cmd('set low_mem_multicore_nlo_generation %s' % (mode == 'low_mem'))
             for command in commands:
                 run_cmd(command.replace('{dir}', os.path.join(path, mode)))
-            run_cmd('output %s %s' % (os.path.join(path, mode, name), output_options))
+            run_cmd('output %s %s %s' % (output_format, os.path.join(path, mode, name),
+                                         output_options))
 
         outputs = []
-        for mode in ['low_mem', 'serial']:
+        for mode in modes:
             os.mkdir(os.path.join(path, mode))
             # each in a process of its own, forked from this one, so that both
             # start from the same state: a session keeps some traces of what it
@@ -1177,6 +1254,33 @@ class TestFKSOutput(unittest.TestCase):
                                     'serial/' + rel, 'low_mem/' + rel))[:40])
             self.fail('%s differ:\n%s' % (', '.join(different), ''.join(diffs)))
 
+    def assert_dp_terminal_proof(self, output):
+        """Every loop directory of the MC@NLO output keeps private DP
+        terminal updaters, and the rendered-source proof (the loop directory,
+        MODEL and DHELAS) accepts them."""
+        from madgraph.loop.dp_terminal_proof import validate_dp_terminal_wavefunctions
+        call = re.compile(r'CALLDP_TERMINAL_WL_(\d)_1\(WL\(1,0,1,(-?\d+)\),4,COEFS,4,4,'
+                          r'WL\(1,0,1,(\d+)\),WL_ENTRY_INEXACT\)')
+        loops = glob.glob(os.path.join(output, 'SubProcesses', 'P*', 'V*'))
+        self.assertTrue(loops)
+        for loop in loops:
+            batches = glob.glob(os.path.join(loop, 'coef_construction_*.f'))
+            self.assertTrue(batches, loop)
+            expected = {}
+            for batch in batches:
+                with open(batch) as stream:
+                    text = stream.read()
+                self.assertIn('CALL DP_TERMINAL_WL_1_1(', text, batch)
+                # Join the fixed-form continuations, drop the blanks.
+                statements = re.sub(r'\s+', '', text.replace('\n     $', ''))
+                for rank, mother, out in call.findall(statements):
+                    expected[int(out)] = dict(
+                        loop_mother_rank=int(rank), vertex_rank=1,
+                        loop_mother_number=int(mother), lcut_size=4, in_size=4,
+                        out_size=4, out=int(out))
+            self.assertTrue(expected, loop)
+            self.assertTrue(validate_dp_terminal_wavefunctions(loop, '', expected), loop)
+
     def test_w_nlo_gen_qcd(self):
         """check that the new (memory and cpu efficient) and old generation
         mode at NLO give the same results for p p > e+ ve [QCD], including
@@ -1186,35 +1290,44 @@ class TestFKSOutput(unittest.TestCase):
         that proof here, so that a template or writer change that adds a
         reader of the loop storage fails this test.
         """
-        from madgraph.loop.dp_terminal_proof import validate_dp_terminal_wavefunctions
         outputs = self.output_both_modes(
                 ['set loop_optimized_tensor_ops True --no_save',
                  'generate p p > e+ ve QED^2=4 QCD^2=0 [QCD]'], 'W')
-        call = re.compile(r'CALLDP_TERMINAL_WL_(\d)_1\(WL\(1,0,1,(-?\d+)\),4,COEFS,4,4,'
-                          r'WL\(1,0,1,(\d+)\),WL_ENTRY_INEXACT\)')
         for output in outputs:
-            loops = glob.glob(os.path.join(output, 'SubProcesses', 'P*', 'V*'))
-            self.assertTrue(loops)
-            inventories = {}
-            for loop in loops:
-                batches = glob.glob(os.path.join(loop, 'coef_construction_*.f'))
-                self.assertTrue(batches, loop)
-                expected = {}
-                for batch in batches:
-                    with open(batch) as stream:
-                        text = stream.read()
-                    self.assertIn('CALL DP_TERMINAL_WL_1_1(', text, batch)
-                    # Join the fixed-form continuations, drop the blanks.
-                    statements = re.sub(r'\s+', '', text.replace('\n     $', ''))
-                    for rank, mother, out in call.findall(statements):
-                        expected[int(out)] = dict(
-                            loop_mother_rank=int(rank), vertex_rank=1,
-                            loop_mother_number=int(mother), lcut_size=4, in_size=4,
-                            out_size=4, out=int(out))
-                self.assertTrue(expected, loop)
-                self.assertTrue(validate_dp_terminal_wavefunctions(
-                    loop, '', expected, _fks_inventories=inventories), loop)
+            self.assert_dp_terminal_proof(output)
         self.assert_same_output(*outputs)
+
+    def test_w_nlo_gen_qcd_mg7(self):
+        """An --me_exporter=mg7 output has no MadLoop loop directory (G7,
+        dev/notes/nlo_madmatrix_virtual_phase3d.md): its virtual is the
+        MadMatrix library of PMM_<n>_V, so the DP terminal proof, which reads
+        the loop directories, has nothing to check there."""
+        output, = self.output_both_modes(
+                ['set loop_optimized_tensor_ops True --no_save',
+                 'generate p p > e+ ve QED^2=4 QCD^2=0 [QCD]'], 'W',
+                output_options='--me_exporter=mg7', modes=('serial',))
+        self.assertTrue(glob.glob(os.path.join(output, 'SubProcesses', 'PMM_*')))
+        self.assertTrue(glob.glob(os.path.join(output, 'SubProcesses', 'PMM_*_V')))
+        self.assertTrue(glob.glob(os.path.join(output, 'SubProcesses', 'P*',
+                                               'nlo_real_offload.mk')))
+        self.assertEqual(glob.glob(os.path.join(output, 'SubProcesses', 'P*', 'V*')), [])
+
+    def test_w_nlo_standalone_fks_mg7_has_no_virtual(self):
+        """output standalone_fortran --fks --me_exporter=mg7: its checks
+        (check_fks, test_soft_col_limits) never call the virtual, so it
+        writes no C++ virtual (PMM_<n>_V) and no bridge to it, and a virtual
+        that the C++ cannot evaluate does not stop it."""
+        output, = self.output_both_modes(
+                ['set loop_optimized_tensor_ops True --no_save',
+                 'generate p p > e+ ve QED^2=4 QCD^2=0 [QCD]'], 'W',
+                output_format='standalone_fortran',
+                output_options='--fks --me_exporter=mg7', modes=('serial',))
+        subprocesses = os.path.join(output, 'SubProcesses')
+        self.assertTrue(glob.glob(os.path.join(subprocesses, 'PMM_*')))
+        self.assertEqual(glob.glob(os.path.join(subprocesses, 'PMM_*_V')), [])
+        for name in ('nlo_virtual.inc', 'nlo_virtual.mk', 'nlo_virtual_manifest.json'):
+            self.assertEqual(glob.glob(os.path.join(subprocesses, 'P*', name)), [], name)
+        self.assertTrue(glob.glob(os.path.join(subprocesses, 'P*', 'check_sa_fks.f')))
 
 
 #    @test_manager.bypass_for_py3

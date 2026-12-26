@@ -149,6 +149,23 @@ c The wave runs between draws, never inside a sampled one.
          clock=clock+1d0
          call timing_end_point()
          call timing_report(42.5d0)
+      elseif(arg.eq.'stage')then
+c Every prepare stage is timed, and the report multiplies by 100: a stage
+c counts for what it took, without a sampled point.
+         call timing_begin_stage()
+         clock=clock+3d0
+         call timing_end_stage(.true.)
+         call timing_begin_stage()
+         clock=clock+5d0
+         call timing_end_stage(.false.)
+         if(timing_sampled)stop 1
+         call select_point()
+         call timing_end_point()
+         call timing_report(42.5d0)
+      elseif(arg.eq.'stage_in_point')then
+         call select_point()
+         call timing_begin_stage()
+         stop 'Failed to reject a stage inside a point'
       elseif(arg.eq.'mismatch')then
          call select_point()
          call timing_enter(timing_born)

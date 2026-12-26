@@ -93,6 +93,36 @@ class TestMintChannels(unittest.TestCase):
         probability, = self.run_case('zero')
         self.assertEqual(list(map(float, probability)), [.5, .5])
 
+    def test_zero_integral_with_a_fixed_number_of_points(self):
+        # Iterations without any contribution cannot be averaged (0/0): the
+        # run has to end with a zero result instead of a NaN.
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run([str(self.path / 'check'), 'zero_integral'],
+                                    cwd=directory, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('THE INTEGRAL APPEARS TO BE ZERO', result.stdout)
+            rows = (pathlib.Path(directory) / 'res.dat').read_text().splitlines()
+            self.assertEqual(len(rows), 3) # the sum and the two channels
+            for row in rows:
+                self.assertEqual(list(map(float, row.split()[:4])), [0.] * 4)
+
+    def test_zero_integral_in_event_generation(self):
+        # The driver writes results.dat after mint: it does not get there
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run([str(self.path / 'check'), 'zero_generation'],
+                                    cwd=directory, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for name, rows in (('res.dat', 2), ('results.dat', 1)):
+                values = [list(map(float, row.split()))
+                          for row in (pathlib.Path(directory) / name).read_text().splitlines()]
+                self.assertEqual([row[:4] for row in values], [[0.] * 4] * rows)
+
+    def test_no_point_passing_the_cuts_is_not_a_zero_integral(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run([str(self.path / 'check'), 'no_points'],
+                                    cwd=directory, capture_output=True, text=True)
+            self.assertNotIn('THE INTEGRAL APPEARS TO BE ZERO', result.stdout)
+
     def test_automatic_pilot_updates_both_channels(self):
         with tempfile.TemporaryDirectory() as directory:
             result, _ = self.run_case('automatic', directory)
@@ -149,6 +179,7 @@ logical :: seed_only=.false.
 logical :: envelope_case=.false.,virtual_point=.false.
 integer :: virtual_calls=0
 logical :: saw_three=.false., saw_tail=.false.
+logical :: zero_integrand=.false., cut_all=.false.
 double precision :: virtual_share=0d0
 end module
 
@@ -361,6 +392,16 @@ case('zero')
  channel_moment=0d0
  call set_channel_probabilities
  write(*,*) 'CHECK ',channel_probability(1:2)
+case('zero_integral','zero_generation','no_points')
+ zero_integrand=.true.
+ cut_all=mode.eq.'no_points'
+ if(mode.eq.'zero_generation')then
+  fixed_order=.false.
+  nchans=1
+  ncalls0=-1
+  accuracy=.03d0
+ endif
+ call mint(integrand)
 case('seed','recover','automatic')
  seed_only=mode.eq.'seed'
  if(mode.eq.'recover') then
@@ -440,6 +481,7 @@ integer :: ifl
 double precision :: x(ndimmax),vol,f(nintegrals),point
 point=1d0+x(1)
 if(seed_only.and.ichan.eq.2) point=0d0
+if(zero_integrand) point=0d0
 f=0d0
 f(1)=point*vol
 f(2)=f(1)
@@ -457,7 +499,7 @@ if(envelope_case.and.imode.eq.1)then
   if(ifl.eq.2)virtual_calls=virtual_calls+1
  endif
 endif
-pass_cuts_check=.true.
+pass_cuts_check=.not.cut_all
 integrand=f(2)
 end function
 '''

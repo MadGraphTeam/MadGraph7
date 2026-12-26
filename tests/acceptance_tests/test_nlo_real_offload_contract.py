@@ -28,6 +28,7 @@ import hashlib
 import json
 import math
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -55,6 +56,9 @@ def native_bridge_link_flags(directory="."):
     if sys.platform == 'darwin':
         return ['-L'+str(directory), '-lnlo_real_bridge', '-Wl,-rpath,@loader_path', '-lc++', '-ldl']
     return ['-L'+str(directory), '-lnlo_real_bridge', '-Wl,-rpath,$ORIGIN', '-lstdc++', '-ldl']
+# The bridge wrapper of an mg7 output and the ME journal module it uses
+# (built with it, nlo_real_offload.mk).
+NLO_REAL_OFFLOAD_OBJECTS = ['nlo_real_offload.o', 'me_journal.o']
 ORACLE_PATH = pjoin(
     MG5DIR, 'tests', 'input_files', 'nlo_real_amplitudes_oracle.json')
 
@@ -109,11 +113,15 @@ class TestNLORealFortranOracle(unittest.TestCase):
                      precmd=True, postcmd=True)
 
     def _generate_case(self, name, madmatrix=False, low_memory=False,
-                       vector_size=None):
+                       vector_size=None, tag=''):
+        """Output the case with MadMatrix (--me_exporter=mg7) or with the
+        Fortran real matrix elements (--me_exporter=fortran), the reference
+        of an mg7 output, which has none. tag tells apart two outputs of a
+        case."""
         case = self.oracle['cases'][name]
-        output_path = pjoin(self.tmpdir, name)
+        output_path = pjoin(self.tmpdir, name + tag)
         cmd = self._new_cmd()
-        cmd._experimental_nlo_flavor_grouping = True
+        cmd.options['nlo_flavor_grouping'] = True
         self._run(cmd, 'set apply_flavor_grouping True --no_save')
         self._run(
             cmd, 'set low_mem_multicore_nlo_generation %s --no_save' %
@@ -130,8 +138,7 @@ class TestNLORealFortranOracle(unittest.TestCase):
         self._run(cmd, 'generate %s' % case['process'])
         output = 'output standalone_fortran --fks --limits %s -f' % \
             output_path
-        if madmatrix:
-            output += ' --me_exporter=mg7'
+        output += ' --me_exporter=%s' % ('mg7' if madmatrix else 'fortran')
         if vector_size is not None:
             output += ' --vector_size=%d' % vector_size
         self._run(cmd, output)
@@ -144,11 +151,11 @@ class TestNLORealFortranOracle(unittest.TestCase):
             run_card = banner.RunCardNLO(
                 pjoin(output_path, 'Cards', 'run_card.dat'))
             self.assertIn('nlo_real_backend', run_card.user_set)
-            self.assertEqual(run_card['nlo_real_backend'], 'fortran')
+            self.assertEqual(run_card['nlo_real_backend'], 'auto')
             subprocess_path = pjoin(output_path, 'SubProcesses',
                                     case['subprocess'])
             with open(pjoin(subprocess_path, 'nlo_real_offload.mk')) as stream:
-                self.assertIn('NLO_REAL_RUNTIME_BACKEND ?= fortran',
+                self.assertIn('NLO_REAL_RUNTIME_BACKEND ?= scalar',
                               stream.read())
             with open(pjoin(subprocess_path,
                             'nlo_real_offload.f90')) as stream:
@@ -168,76 +175,68 @@ class TestNLORealFortranOracle(unittest.TestCase):
     def _case_for_output(self, name, output_path):
         """Rebind transient row numbers without changing the trusted oracle.
 
+        A stored record is a physical real row: (real ME, topology, PDGs). An
+        FKS configuration of a grouped output stands for the class of
+        physical rows with identical matrix elements whose PDFs it sums, so
+        several records belong to one fks_row, and fortran_flavour_index
+        tells them apart. Every original numerical value remains a fixed
+        reference; only its generated row/local index is resolved anew, and
+        no physical row of the oracle or of the output may be left over.
+
         Ordered NLO-real flavours restore six W+j sectors that were absent
-        from the original fixture. Every original numerical value remains a
-        fixed reference; only its generated row/local index is resolved anew.
+        from the original fixture.
         Added sectors use a separately recorded native Fortran control on the
         same fixed points, in addition to independent all-sector QCD/limit tests.
+        An mg7 output has no Fortran real ME: its control comes from a
+        --me_exporter=fortran output of the same process, whose FKS rows must
+        be those of the mg7 output.
         """
         original = self.oracle['cases'][name]
-        if name != 'grouped_mixed_wj':
-            return original
+        subproc = pjoin(output_path, 'SubProcesses', original['subprocess'])
+        contract = self._fks_row_contract(subproc)
+        manifest = self._manifest(subproc)
+        if manifest is not None:
+            self.assertEqual(
+                {row['fks_row']: (row['real_me_id'], row['topology'],
+                                  row['fortran_flavour_index'],
+                                  tuple(row['pdgs']))
+                 for row in manifest['fks_rows']},
+                {row: members[0] for row, members in contract.items()})
+
         case = copy.deepcopy(original)
-        subproc = pjoin(output_path, 'SubProcesses', case['subprocess'])
-        with open(pjoin(subproc, 'fks_info.inc')) as stream:
-            flat = ' '.join(line[6:].strip() for line in stream
-                            if line and line[0].upper() != 'C')
-        def array_values(name):
-            match = re.search(r'DATA\s+' + name + r'\s*/([^/]+)/', flat, re.I)
-            if match:
-                return [int(x) for x in re.findall(r'-?\d+', match.group(1))]
-            # Native-context exports initialize each alias separately; the
-            # original physical real rows remain the leading entries.
-            indexed = {int(index): int(value) for index, value in re.findall(
-                r'DATA\s+' + name + r'\s*\(\s*(\d+)\s*\)\s*/\s*(-?\d+)\s*/',
-                flat, re.I)}
-            self.assertTrue(indexed, name)
-            self.assertEqual(sorted(indexed), list(range(1, max(indexed) + 1)))
-            return [indexed[index] for index in sorted(indexed)]
-        topology = array_values('FKS_TOPOLOGY_D')
-        flavours = array_values('REAL_FLAVOR_INDEX_D')
-        pdgs = {int(row): tuple(map(int, re.findall(r'-?\d+', values)))
-                for row, values in re.findall(
-                    r'DATA\s*\(PDG_TYPE_D\((\d+),\s*IPOS\).*?/([^/]+)/',
-                    flat, re.I)}
-        row_to_me, unused_counts = self._real_me_contract(subproc)
-        rows = {(me, topology[row - 1], pdgs[row]): row
-                for row, me in row_to_me.items()}
-        self.assertEqual(len(rows), len(row_to_me))
+        case['contract'] = contract
+        case['selected_rows'] = sorted(contract)
+        rows = {(me, top, physical): (row, flavour)
+                for row, members in contract.items()
+                for me, top, flavour, physical in members}
+        self.assertEqual(len(rows), sum(map(len, contract.values())))
         old_keys = {(r['real_me_id'], r['topology'], tuple(r['pdgs']))
                     for r in case['records']}
-        restored_pdgs = {(1, 4, 24, 3, 1), (2, 4, 24, 3, 2),
-                         (3, 2, 24, 1, 3), (4, 2, 24, 1, 4),
-                         (5, 2, 24, 1, 5), (5, 4, 24, 3, 5)}
-        restored_keys = {(3, 5, p) for p in restored_pdgs}
+        self.assertEqual(len(case['records']),
+                         len(old_keys) * len(case['points']))
+        restored_keys = set()
+        if name == 'grouped_mixed_wj':
+            restored_pdgs = {(1, 4, 24, 3, 1), (2, 4, 24, 3, 2),
+                             (3, 2, 24, 1, 3), (4, 2, 24, 1, 4),
+                             (5, 2, 24, 1, 5), (5, 4, 24, 3, 5)}
+            restored_keys = {(3, 5, p) for p in restored_pdgs}
         self.assertEqual(set(rows), old_keys | restored_keys)
-        self.assertEqual(len(row_to_me), 36)
+        self.assertEqual(
+            len(rows), {'grouped_qcd_ttx': 24, 'grouped_mixed_wj': 36}[name])
         for record in case['records']:
-            row = rows[(record['real_me_id'], record['topology'],
-                        tuple(record['pdgs']))]
-            record['fks_row'] = row
-            record['fortran_flavour_index'] = flavours[row - 1]
-            self.assertGreater(record['fortran_flavour_index'], 0)
-        case['selected_rows'] = sorted(row_to_me)
-        manifest_path = pjoin(subproc, 'nlo_real_manifest.json')
-        if os.path.isfile(manifest_path):
-            with open(manifest_path) as stream:
-                manifest = json.load(stream)
-            reals = {r['id']: r for r in manifest['real_matrix_elements']}
-            for row, me in row_to_me.items():
-                self.assertEqual(reals[me]['local_flavours'][flavours[row - 1] - 1],
-                                 list(pdgs[row]))
-        if os.path.isfile(pjoin(subproc, 'nlo_real_offload.f90')):
-            executable = self._compile_routed_driver(
-                output_path, case, backend='fortran')
-            output = subprocess.check_output([executable],
-                input=self._driver_input(case['points']), cwd=subproc,
-                stderr=subprocess.STDOUT).decode(errors='replace')
-            self.assertIn('using Fortran fallback', output)
-            self.assertNotIn('offload initialized', output)
-            native = self._parse_driver_output(output, len(case['split_order_names']))
-        else:
-            native = self._compile_and_run(output_path, case)
+            record['fks_row'], record['fortran_flavour_index'] = rows[
+                (record['real_me_id'], record['topology'],
+                 tuple(record['pdgs']))]
+        if not restored_keys:
+            return case
+
+        if manifest is not None:
+            reference_path = self._generate_case(name, tag='_fortran')
+            self.assertEqual(contract, self._fks_row_contract(pjoin(
+                reference_path, 'SubProcesses', original['subprocess'])))
+            return self._case_for_output(name, reference_path)
+
+        native = self._compile_and_run(output_path, case)
         retained = [r for r in native if
                     (r['real_me_id'], r['topology'], tuple(r['pdgs'])) in old_keys]
         self._assert_case(case, retained)
@@ -261,33 +260,160 @@ class TestNLORealFortranOracle(unittest.TestCase):
                        'records': added}, stream, indent=2)
         return case
 
-    def _real_me_contract(self, subproc):
-        """Read the authoritative FKS-row -> real-ME and local-size maps."""
+    def _fks_row_contract(self, subproc):
+        """{FKS configuration: its physical rows}, a physical row being (real
+        ME, topology, Fortran flavour of the real ME, PDGs).
 
-        chooser_path = pjoin(subproc, 'real_me_chooser.f')
-        with open(chooser_path) as stream:
-            chooser = stream.read()
-        scalar = chooser.split(
-            'RECURSIVE SUBROUTINE SMATRIX_REAL_VEC', 1)[0]
-        pairs = re.findall(
-            r'NFKSPROCESS\.EQ\.(\d+).*?SMATRIX(\d+)_AMP\(',
-            scalar, re.I | re.S)
-        row_to_me = {int(row): int(real_me) for row, real_me in pairs}
-        self.assertTrue(row_to_me, chooser_path)
+        The first row is the representative of the class, the one that a run
+        evaluates (REAL_FLAVOR_INDEX_D, PDG_TYPE_D). leshouche_info.dat lists
+        the PDGs of all of them."""
+        with open(pjoin(subproc, 'fks_info.inc')) as stream:
+            flat = ' '.join(line[6:].strip() for line in stream
+                            if line and line[0].upper() != 'C')
+        def array_values(name):
+            match = re.search(r'DATA\s+' + name + r'\s*/([^/]+)/', flat, re.I)
+            if match:
+                return [int(x) for x in re.findall(r'-?\d+', match.group(1))]
+            # Native-context exports initialize each alias separately; the
+            # original physical real rows remain the leading entries.
+            indexed = {int(index): int(value) for index, value in re.findall(
+                r'DATA\s+' + name + r'\s*\(\s*(\d+)\s*\)\s*/\s*(-?\d+)\s*/',
+                flat, re.I)}
+            self.assertTrue(indexed, name)
+            self.assertEqual(sorted(indexed), list(range(1, max(indexed) + 1)))
+            return [indexed[index] for index in sorted(indexed)]
+        topology = array_values('FKS_TOPOLOGY_D')
+        flavours = array_values('REAL_FLAVOR_INDEX_D')
+        class_sizes = array_values('FKS_NPROC_D')
+        pdgs = {int(row): tuple(map(int, re.findall(r'-?\d+', values)))
+                for row, values in re.findall(
+                    r'DATA\s*\(PDG_TYPE_D\((\d+),\s*IPOS\).*?/([^/]+)/',
+                    flat, re.I)}
+        class_pdgs = {}
+        with open(pjoin(subproc, 'leshouche_info.dat')) as stream:
+            for line in stream:
+                fields = line.split()
+                if fields and fields[0] == 'I':
+                    row, position = map(int, fields[1:3])
+                    members = class_pdgs.setdefault(row, [])
+                    members.append(tuple(map(int, fields[3:])))
+                    self.assertEqual(position, len(members), line)
+        row_to_me, unused_counts = self._real_me_contract(subproc)
+        flavour_rows = {me: self._real_flavour_rows(subproc, me)
+                        for me in set(row_to_me.values())}
+        contract = {}
+        for row, me in row_to_me.items():
+            index_of, key = flavour_rows[me]
+            contract[row] = [
+                (me, topology[row - 1], index_of[key(physical)], physical)
+                for physical in class_pdgs[row]]
+            self.assertEqual(len(contract[row]), class_sizes[row - 1])
+            self.assertEqual(
+                contract[row][0],
+                (me, topology[row - 1], flavours[row - 1], pdgs[row]))
+        return contract
+
+    def _real_flavour_rows(self, subproc, real_me):
+        """({flavour row: its Fortran flavour index}, the function that gives
+        the flavour row of a list of PDGs) of a real ME.
+
+        A flavour row is the PDGs in the manifest of an mg7 output. In
+        FLAV_TABLE of a Fortran real ME it is, per leg, the position of a
+        quark in its merged particle (d, u, s, c, b), and 1 for any other
+        particle."""
+        manifest = self._manifest(subproc)
+        if manifest is not None:
+            real, = [real for real in manifest['real_matrix_elements']
+                     if real['id'] == real_me]
+            table, key = list(map(tuple, real['local_flavours'])), tuple
+        else:
+            with open(pjoin(subproc, 'matrix_%d.f' % real_me)) as stream:
+                values = re.search(r'DATA\s+FLAV_TABLE\s*/([^/]+)/',
+                                   stream.read(), re.I)
+            self.assertIsNotNone(values, 'real ME %d' % real_me)
+            values = list(map(int, re.findall(r'\d+', values.group(1))))
+            with open(pjoin(subproc, 'nexternal.inc')) as stream:
+                nexternal = int(re.search(r'NEXTERNAL\s*=\s*(\d+)',
+                                          stream.read(), re.I).group(1))
+            self.assertEqual(len(values) % nexternal, 0)
+            table = [tuple(values[start:start + nexternal])
+                     for start in range(0, len(values), nexternal)]
+            def key(pdgs):
+                return tuple(abs(pdg) if abs(pdg) <= 5 else 1
+                             for pdg in pdgs)
+        index_of = {row: index for index, row in enumerate(table, 1)}
+        self.assertEqual(len(index_of), len(table), 'real ME %d' % real_me)
+        return index_of, key
+
+    def _name_class_members(self, case, records):
+        """Give the records of a driver the PDGs of the flavour they hold: the
+        driver prints those of the representative (PDG_TYPE_D)."""
+        contract = case.get('contract')
+        for record in records if contract else ():
+            members = {flavour: list(physical) for unused_me, unused_top,
+                       flavour, physical in contract[record['fks_row']]}
+            self.assertEqual(record['pdgs'],
+                             list(contract[record['fks_row']][0][3]))
+            record['pdgs'] = members[record['fortran_flavour_index']]
+        return records
+
+    @staticmethod
+    def _manifest(subproc):
+        """The nlo_real_manifest.json of an mg7 output, None for an output
+        made with --me_exporter=fortran."""
+        path = pjoin(subproc, 'nlo_real_manifest.json')
+        if not os.path.isfile(path):
+            return None
+        with open(path) as stream:
+            return json.load(stream)
+
+    def _real_me_contract(self, subproc):
+        """Read the authoritative FKS-row -> real-ME and local-size maps.
+
+        An mg7 output has no Fortran real ME (no matrix_N.f, no SMATRIX<N>_AMP
+        dispatch): its nlo_real_manifest.json holds both maps."""
+
+        manifest = self._manifest(subproc)
+        if manifest is not None:
+            row_to_me = {row['fks_row']: row['real_me_id']
+                         for row in manifest['fks_rows']}
+            local_counts = {real['id']: len(real['local_squared_orders'])
+                            for real in manifest['real_matrix_elements']}
+        else:
+            chooser_path = pjoin(subproc, 'real_me_chooser.f')
+            with open(chooser_path) as stream:
+                chooser = stream.read()
+            scalar = chooser.split(
+                'RECURSIVE SUBROUTINE SMATRIX_REAL_VEC', 1)[0]
+            pairs = re.findall(
+                r'NFKSPROCESS\.EQ\.(\d+).*?SMATRIX(\d+)_AMP\(',
+                scalar, re.I | re.S)
+            row_to_me = {int(row): int(real_me) for row, real_me in pairs}
+            local_counts = {}
+            for real_me in sorted(set(row_to_me.values())):
+                matrix_path = pjoin(subproc, 'matrix_%d.f' % real_me)
+                with open(matrix_path) as stream:
+                    matrix = stream.read()
+                match = re.search(
+                    r'PARAMETER\s*\(\s*NSQAMPSO\s*=\s*(\d+)\s*\)',
+                    matrix, re.I)
+                self.assertIsNotNone(match, matrix_path)
+                local_counts[real_me] = int(match.group(1))
+        self.assertTrue(row_to_me, subproc)
         self.assertEqual(sorted(row_to_me),
                          list(range(1, max(row_to_me) + 1)))
-
-        local_counts = {}
-        for real_me in sorted(set(row_to_me.values())):
-            matrix_path = pjoin(subproc, 'matrix_%d.f' % real_me)
-            with open(matrix_path) as stream:
-                matrix = stream.read()
-            match = re.search(
-                r'PARAMETER\s*\(\s*NSQAMPSO\s*=\s*(\d+)\s*\)',
-                matrix, re.I)
-            self.assertIsNotNone(match, matrix_path)
-            local_counts[real_me] = int(match.group(1))
+        self.assertTrue(set(row_to_me.values()) <= set(local_counts))
         return row_to_me, local_counts
+
+    @staticmethod
+    def _local_orders(subproc):
+        """{real ME: its local squared orders} of an mg7 output, None for an
+        output made with --me_exporter=fortran (GETORDPOWFROMINDEX<N>)."""
+        manifest = TestNLORealFortranOracle._manifest(subproc)
+        if manifest is None:
+            return None
+        return {real['id']: real['local_squared_orders']
+                for real in manifest['real_matrix_elements']}
 
     @staticmethod
     def _physical_scalar_name(subproc):
@@ -298,30 +424,66 @@ class TestNLORealFortranOracle(unittest.TestCase):
             else 'SMATRIX_REAL')
 
     def _driver_source(self, row_to_me, local_counts, vector=False,
-                       fortran_vector=False, scalar_name='SMATRIX_REAL'):
+                       fortran_vector=False, scalar_name='SMATRIX_REAL',
+                       local_orders=None, contract=None):
         """Build a fixed-form driver without modifying production wrappers.
 
         Physical real rows are distinct from the extra native Born/history
         aliases. Exercise the retained physical provider leaf (including its
         MadMatrix wrapper when generated), not the surrounding alias router.
 
-        With fortran_vector, the batched Fortran real ME of lane 1 is
-        recorded, after the scalar one on the same point and FKS row (which
-        sets the split-order and helicity filters, as set_goodhel does), for
-        an exact comparison."""
+        The raw local squared orders come from SMATRIX<N>_SPLITORDERS of an
+        output made with --me_exporter=fortran. An mg7 output has no Fortran
+        real ME: local_orders (_local_orders) gives the orders of each real
+        ME, and its values come from the bridge that the wrapper calls
+        (MG7_NLO_REAL_EVALUATE_EW), for the same event.
 
+        With contract (an mg7 output, _fks_row_contract), every physical row
+        of an FKS configuration gets a record. The bridge evaluates its own
+        flavour. The wrapper only evaluates the representative of the class:
+        its result is what a run uses for each of the rows.
+
+        With vector (an mg7 output), the wrapper is the batched chooser entry
+        SMATRIX_REAL_VEC_BATCH, for one event.
+
+        With fortran_vector (a Fortran output), the batched Fortran real ME
+        of lane 1 is recorded, after the scalar one on the same point and FKS
+        row (which sets the split-order and helicity filters, as set_goodhel
+        does), for an exact comparison."""
+
+        madmatrix = local_orders is not None
+        self.assertFalse(vector and not madmatrix,
+                         'SMATRIX_REAL_VEC_BATCH probes an mg7 output')
+        self.assertFalse(fortran_vector and madmatrix,
+                         'SMATRIX_REAL_VEC probes a Fortran output')
+        self.assertFalse(contract and not madmatrix,
+                         'a Fortran real ME takes its flavour from the FKS row')
         real_mes = sorted(local_counts)
-        vector = vector or fortran_vector
+        # (FKS row, flavour), None for the flavour of REAL_FLAVOR_INDEX_D
+        driver_rows = []
+        for row in sorted(row_to_me):
+            driver_rows.append((row, None))
+            if contract:
+                driver_rows.extend((row, member[2])
+                                   for member in contract[row][1:])
         lines = ['      PROGRAM CHECK_REAL_ORACLE']
         if fortran_vector:
             lines.append('      USE COUPLINGS')
+        if madmatrix:
+            lines.extend([
+                '      USE, INTRINSIC :: ISO_C_BINDING, ONLY: C_INT,',
+                '     $ C_INT32_T,C_SIZE_T',
+                '      USE MG7_NLO_REAL_OFFLOAD_STATE, ONLY: CONTEXT,',
+                '     $ INITIALIZE_BRIDGE,MG7_NLO_REAL_EVALUATE_EW',
+            ])
         lines.extend([
             '      IMPLICIT NONE',
             "      INCLUDE 'nexternal.inc'",
             "      INCLUDE 'orders.inc'",
             "      INCLUDE 'nFKSconfigs.inc'",
             "      INCLUDE 'coupl.inc'",
-            '      INTEGER I,J,K,IROW,NPOINTS,NME,NLOCAL,NFKSPROCESS',
+            '      INTEGER I,J,K,KROW,NPOINTS,NME,NLOCAL,NFKSPROCESS',
+            '      INTEGER NROW,NFLAV',
             '      DOUBLE PRECISION P(0:3,NEXTERNAL),GIN,WGT',
             '      DOUBLE PRECISION LOCAL(0:AMP_SPLIT_SIZE)',
             '      DOUBLE PRECISION GLOBAL(AMP_SPLIT_SIZE)',
@@ -329,9 +491,24 @@ class TestNLORealFortranOracle(unittest.TestCase):
             "      INCLUDE 'fks_info.inc'",
             "      INCLUDE 'amp_split_orders.inc'",
         ])
-        for real_me in real_mes:
-            lines.append(
-                '      INTEGER GETORDPOWFROMINDEX%d' % real_me)
+        if madmatrix:
+            lines.extend([
+                '      DOUBLE PRECISION BRIDGEP(4*NEXTERNAL)',
+                '      DOUBLE PRECISION BRIDGEG(1),BRIDGEGX(1)',
+                '      INTEGER(C_INT32_T) BRIDGEFL(1)',
+                '      DOUBLE PRECISION MG7_NLO_REAL_EXTRA_SCALE_G',
+                '      EXTERNAL MG7_NLO_REAL_EXTRA_SCALE_G',
+            ])
+        else:
+            for real_me in real_mes:
+                lines.append(
+                    '      INTEGER GETORDPOWFROMINDEX%d' % real_me)
+        if vector:
+            lines.extend([
+                '      DOUBLE PRECISION BATCHG(1),BATCHWGT(1)',
+                '      LOGICAL BATCHACTIVE(1)',
+                '      INTEGER BATCHCOUP(1)',
+            ])
         if fortran_vector:
             lines.append(
                 '      DOUBLE PRECISION SWGT,SGLOBAL(AMP_SPLIT_SIZE)')
@@ -351,11 +528,21 @@ class TestNLORealFortranOracle(unittest.TestCase):
         if fortran_vector:
             lines.append('        CALL UPDATE_AS_PARAM_VEC(1)')
         lines.extend([
-            '        DO IROW=1,%d' % max(row_to_me),
-            '          NFKSPROCESS=IROW',
+            '        DO KROW=1,%d' % len(driver_rows),
+            '          NROW=0',
             '          NME=0',
             '          NLOCAL=0',
         ])
+        for index, (row, unused_flavour) in enumerate(driver_rows, 1):
+            lines.append('          IF (KROW.EQ.%d) NROW=%d' % (index, row))
+        lines.extend([
+            '          NFKSPROCESS=NROW',
+            '          NFLAV=REAL_FLAVOR_INDEX_D(NROW)',
+        ])
+        for index, (unused_row, flavour) in enumerate(driver_rows, 1):
+            if flavour is not None:
+                lines.append(
+                    '          IF (KROW.EQ.%d) NFLAV=%d' % (index, flavour))
         for row, real_me in sorted(row_to_me.items()):
             lines.append(
                 '          IF (NFKSPROCESS.EQ.%d) NME=%d' %
@@ -366,26 +553,55 @@ class TestNLORealFortranOracle(unittest.TestCase):
                 (real_me, count))
         real_call = ['          CALL %s(P,GLOBAL,WGT)' % scalar_name]
         if vector:
+            # Coupling slot 0 is the scalar one of UPDATE_AS_PARAM: this
+            # probe allocates no coupling vector.
             real_call = [
+                '          BATCHG(1)=G',
+                '          BATCHACTIVE(1)=.TRUE.',
+                '          BATCHCOUP(1)=0',
+                '          CALL SMATRIX_REAL_VEC_BATCH(P,BATCHG,GLOBAL,',
+                '     $      BATCHWGT,BATCHACTIVE,BATCHCOUP,1,NFKSPROCESS,',
+                '     $      REAL_FLAVOR_INDEX_D(NFKSPROCESS))',
+                '          WGT=BATCHWGT(1)']
+        if fortran_vector:
+            real_call = [
+                '          CALL %s(P,SGLOBAL,SWGT)' % scalar_name,
                 '          CALL SMATRIX_REAL_VEC(P,GLOBAL,WGT,1,',
                 '     $      NFKSPROCESS,',
                 '     $      REAL_FLAVOR_INDEX_D(NFKSPROCESS))']
-        if fortran_vector:
-            real_call.insert(0, '          CALL %s(P,SGLOBAL,SWGT)' % scalar_name)
         lines.extend([
             '          GLOBAL(:)=0D0',
             '          LOCAL(:)=0D0',
-        ] + real_call + ['          NFKSPROCESS=IROW'])
-        for real_me in real_mes:
+        ] + real_call + ['          NFKSPROCESS=NROW'])
+        if madmatrix:
             lines.extend([
-                '          IF (NME.EQ.%d) THEN' % real_me,
-                '            CALL SMATRIX%d_SPLITORDERS(P,LOCAL)' %
-                real_me,
-                '          ENDIF',
+                '          CALL INITIALIZE_BRIDGE()',
+                '          DO J=1,NEXTERNAL',
+                '            DO I=0,3',
+                '              BRIDGEP(I*NEXTERNAL+J)=P(I,J)',
+                '            ENDDO',
+                '          ENDDO',
+                '          BRIDGEG(1)=G',
+                '          BRIDGEGX(1)=MG7_NLO_REAL_EXTRA_SCALE_G(0)',
+                '          BRIDGEFL(1)=INT(NFLAV-1,C_INT32_T)',
+                '          IF (MG7_NLO_REAL_EVALUATE_EW(CONTEXT,INT(NME,C_INT),',
+                '     $      INT(1,C_SIZE_T),BRIDGEP,BRIDGEG,BRIDGEGX,',
+                '     $      DBLE(GAL(1)),BRIDGEFL,LOCAL(1)).NE.0) STOP 2',
+                '          DO J=1,NLOCAL',
+                '            LOCAL(0)=LOCAL(0)+LOCAL(J)',
+                '          ENDDO',
             ])
+        else:
+            for real_me in real_mes:
+                lines.extend([
+                    '          IF (NME.EQ.%d) THEN' % real_me,
+                    '            CALL SMATRIX%d_SPLITORDERS(P,LOCAL)' %
+                    real_me,
+                    '          ENDIF',
+                ])
         lines.extend([
             "          WRITE(*,*) 'ORACLE_BEGIN',K,NFKSPROCESS,NME,",
-            '     $      REAL_FLAVOR_INDEX_D(NFKSPROCESS),NLOCAL,',
+            '     $      NFLAV,NLOCAL,',
             '     $      FKS_TOPOLOGY_D(NFKSPROCESS)',
             "          WRITE(*,*) 'ORACLE_G',G",
             "          WRITE(*,*) 'ORACLE_PDGS',",
@@ -397,16 +613,27 @@ class TestNLORealFortranOracle(unittest.TestCase):
             "          WRITE(*,*) 'ORACLE_LOCAL_SUM',LOCAL(0)",
         ])
         for real_me in real_mes:
-            lines.extend([
-                '          IF (NME.EQ.%d) THEN' % real_me,
-                '            DO J=1,%d' % local_counts[real_me],
-                "              WRITE(*,*) 'ORACLE_LOCAL',J,",
-                '     $          (GETORDPOWFROMINDEX%d(I,J),' %
-                real_me,
-                '     $          I=1,NSPLITORDERS),LOCAL(J)',
-                '            ENDDO',
-                '          ENDIF',
-            ])
+            lines.append('          IF (NME.EQ.%d) THEN' % real_me)
+            if madmatrix:
+                self.assertEqual(len(local_orders[real_me]),
+                                 local_counts[real_me])
+                for index, orders in enumerate(local_orders[real_me], 1):
+                    lines.extend([
+                        "            WRITE(*,*) 'ORACLE_LOCAL',%d," % index,
+                        '     $        %s,LOCAL(%d)' % (
+                            ','.join('%d' % power for power in orders),
+                            index),
+                    ])
+            else:
+                lines.extend([
+                    '            DO J=1,%d' % local_counts[real_me],
+                    "              WRITE(*,*) 'ORACLE_LOCAL',J,",
+                    '     $          (GETORDPOWFROMINDEX%d(I,J),' %
+                    real_me,
+                    '     $          I=1,NSPLITORDERS),LOCAL(J)',
+                    '            ENDDO',
+                ])
+            lines.append('          ENDIF')
         lines.extend([
             '          DO J=1,AMP_SPLIT_SIZE',
             "            WRITE(*,*) 'ORACLE_GLOBAL',J,",
@@ -442,8 +669,64 @@ class TestNLORealFortranOracle(unittest.TestCase):
                 for momentum in point['momenta'])
         return ('\n'.join(lines) + '\n').encode()
 
+    def _class_member_subproc(self, subproc, contract, position):
+        """The P directory of a Fortran output that evaluates the given row
+        (from 0) of every FKS class.
+
+        The Fortran real MEs read their flavour from REAL_FLAVOR_INDEX_D: the
+        representative of the class, row 0, in the output itself. Another row
+        takes its place in a copy of the directory."""
+        if position == 0:
+            return subproc
+        member_subproc = '%s_row%d' % (subproc, position + 1)
+        if os.path.isdir(member_subproc):
+            return member_subproc
+        # Without the objects: they hold the flavours of the output.
+        shutil.copytree(subproc, member_subproc, symlinks=True,
+                        ignore=shutil.ignore_patterns('*.o'))
+        path = pjoin(member_subproc, 'fks_info.inc')
+        self.assertFalse(os.path.islink(path))
+        with open(path) as stream:
+            text = stream.read()
+        for row, members in contract.items():
+            if position < len(members):
+                text, count = re.subn(
+                    r'(?i)(DATA\s+REAL_FLAVOR_INDEX_D\s*\(\s*%d\s*\)\s*/)'
+                    r'\s*%d\s*/' % (row, members[0][2]),
+                    r'\g<1>%d/' % members[position][2], text)
+                self.assertEqual(count, 1, 'FKS row %d' % row)
+        with open(path, 'w') as stream:
+            stream.write(text)
+        return member_subproc
+
     def _compile_and_run(self, output_path, case, fortran_vector=False):
+        """Record the native Fortran real MEs of an output made with
+        --me_exporter=fortran (an mg7 output has none), one record per point
+        and physical row."""
         subproc = pjoin(output_path, 'SubProcesses', case['subprocess'])
+        self.assertIsNone(self._manifest(subproc),
+                          'the Fortran reference needs --me_exporter=fortran')
+        misc.compile(cwd=pjoin(output_path, 'Source'))
+        contract = case.get('contract')
+        if not contract:
+            return self._compile_and_run_subproc(
+                output_path, subproc, case, fortran_vector)
+        records = []
+        for position in range(max(map(len, contract.values()))):
+            for record in self._compile_and_run_subproc(
+                    output_path,
+                    self._class_member_subproc(subproc, contract, position),
+                    case, fortran_vector):
+                members = contract[record['fks_row']]
+                if position < len(members):
+                    self.assertEqual(record['fortran_flavour_index'],
+                                     members[position][2])
+                    records.append(record)
+        return self._name_class_members(case, records)
+
+    def _compile_and_run_subproc(self, output_path, subproc, case,
+                                 fortran_vector):
+        """The records of the FKS rows of one P directory."""
         row_to_me, local_counts = self._real_me_contract(subproc)
         selected_rows = case['selected_rows']
         self.assertEqual(selected_rows, sorted(row_to_me))
@@ -456,7 +739,6 @@ class TestNLORealFortranOracle(unittest.TestCase):
         with open(driver_path, 'w') as stream:
             stream.write(driver)
 
-        misc.compile(cwd=pjoin(output_path, 'Source'))
         if fortran_vector:
             misc.compile(['couplmod'], cwd=subproc)
         matrix_objects = [
@@ -508,13 +790,18 @@ class TestNLORealFortranOracle(unittest.TestCase):
                 '-Wl,-rpath,'+pjoin(output_path, 'lib')]
 
     def _compile_routed_driver(self, output_path, case, vector=False,
-                               backend='scalar'):
+                               backend='scalar', library_backend=None):
         """Check the production physical-provider wrapper before alias routing.
 
         The backend is compiled into the wrapper exactly as the run-card
         nlo_real_backend is (there is no run-time override), so each backend
-        gets its own executable."""
+        gets its own executable. library_backend builds the MadMatrix
+        libraries for another backend than the wrapper's (NLO_REAL_BACKEND).
+        Only an mg7 output has this wrapper, and no Fortran real ME."""
         subproc = pjoin(output_path, 'SubProcesses', case['subprocess'])
+        self.assertIsNotNone(self._manifest(subproc),
+                             'the routed driver needs --me_exporter=mg7')
+        self.assertFalse(glob.glob(pjoin(subproc, 'matrix_*.f')))
         row_to_me, local_counts = self._real_me_contract(subproc)
         suffix = '_vec' if vector else ''
         source_name = 'check_real_oracle%s.f' % suffix
@@ -524,21 +811,23 @@ class TestNLORealFortranOracle(unittest.TestCase):
         with open(pjoin(subproc, source_name), 'w') as stream:
             stream.write(self._driver_source(
                 row_to_me, local_counts, vector=vector,
-                scalar_name=self._physical_scalar_name(subproc)))
+                scalar_name=self._physical_scalar_name(subproc),
+                local_orders=self._local_orders(subproc),
+                contract=case.get('contract')))
 
         misc.compile(cwd=pjoin(output_path, 'Source'))
-        backend_option = 'NLO_REAL_RUNTIME_BACKEND=%s' % backend
+        backend_options = ['NLO_REAL_RUNTIME_BACKEND=%s' % backend]
+        if library_backend:
+            backend_options.append('NLO_REAL_BACKEND=%s' % library_backend)
+        # The driver uses the module of nlo_real_offload.o: build it first.
         subprocess.check_call(
-            ['make', 'nlo_real_offload.o', backend_option, '-j2'],
+            ['make', 'nlo_real_offload.o', '-j2'] + backend_options,
             cwd=subproc)
-        matrix_objects = [
-            os.path.basename(path)[:-2] + '.o' for path in
-            sorted(glob.glob(pjoin(subproc, 'matrix_*.f')))]
-        objects = matrix_objects + [
-            'real_me_chooser.o', 'splitorders_stuff.o', object_name,
-            'nlo_real_offload.o']
+        objects = [
+            'real_me_chooser.o', 'splitorders_stuff.o', object_name
+        ] + NLO_REAL_OFFLOAD_OBJECTS
         objects += self._native_real_link_objects(output_path, subproc)
-        misc.compile(objects + [backend_option], cwd=subproc)
+        misc.compile(objects + backend_options, cwd=subproc)
         subprocess.check_call(
             ['gfortran', '-o', executable] + objects + [
                 '-L%s' % pjoin(output_path, 'lib'), '-ldhelas', '-lmodel']+
@@ -554,10 +843,25 @@ class TestNLORealFortranOracle(unittest.TestCase):
         text = output.decode(errors='replace')
         records = self._parse_driver_output(
             text, len(case['split_order_names']))
-        self._assert_case(case, records)
+        self._assert_case(case, self._name_class_members(case, records))
         return text
 
-    def _run_production_case(self, name, test_fallback=False):
+    def _run_stopped_driver(self, executable, case, message):
+        """Run a routed driver that must stop with message before its first
+        record: an mg7 output has no Fortran real ME to fall back to."""
+        result = subprocess.run(
+            [executable], input=self._driver_input(case['points']),
+            cwd=self.tmpdir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        text = result.stdout.decode(errors='replace')
+        self.assertNotEqual(result.returncode, 0, text)
+        self.assertIn(message, text)
+        self.assertNotIn('offload initialized', text)
+        self.assertEqual(
+            self._parse_driver_output(text, len(case['split_order_names'])),
+            [])
+        return text
+
+    def _run_production_case(self, name, check_stops=False):
         case = self.oracle['cases'][name]
         output_path = self._generate_case(name, madmatrix=True)
         case = self._case_for_output(name, output_path)
@@ -571,27 +875,32 @@ class TestNLORealFortranOracle(unittest.TestCase):
         self.assertIn('MG7 NLO real offload initialized: backend=scalar',
                       vector_output)
 
-        if test_fallback:
+        if check_stops:
+            # Backend fortran: the wrapper stops, even with the MadMatrix
+            # libraries built (launch refuses this backend first).
             fortran = self._compile_routed_driver(
-                output_path, case, backend='fortran')
-            fallback = self._run_routed_driver(fortran, case)
-            self.assertIn('using Fortran fallback', fallback)
-            self.assertNotIn('offload initialized', fallback)
+                output_path, case, backend='fortran',
+                library_backend='scalar')
+            self._run_stopped_driver(
+                fortran, case, 'MG7 NLO real backend fortran: an output '
+                'made with --me_exporter=mg7 has no Fortran real matrix '
+                'elements')
 
+            # Every real library must load: a missing one stops the run.
             process_path = pjoin(
                 output_path, 'SubProcesses', case['subprocess'])
-            with open(pjoin(process_path, 'nlo_real_manifest.json')) as stream:
-                manifest = json.load(stream)
+            manifest = self._manifest(process_path)
             real = manifest['real_matrix_elements'][1]
             library = self._library_path(output_path, manifest, real, 'scalar')
             missing = library + '.missing'
             os.rename(library, missing)
             try:
-                partial = self._run_routed_driver(scalar, case)
+                text = self._run_stopped_driver(
+                    scalar, case, 'MG7 NLO real bridge unavailable')
             finally:
                 os.rename(missing, library)
-            self.assertIn('real ME %d is unavailable' % real['id'], partial)
-            self.assertNotIn('real ME 1 is unavailable', partial)
+            self.assertIn(os.path.basename(library), text)
+            self._run_routed_driver(scalar, case)
 
             # The launched run takes its backend from the run card only.
             run_card_path = pjoin(output_path, 'Cards', 'run_card.dat')
@@ -686,11 +995,11 @@ class TestNLORealFortranOracle(unittest.TestCase):
         self.assertAlmostEqual(actual, expected, delta=delta, msg=label)
 
     def _assert_case(self, case, actual_records):
-        expected_records = sorted(
-            case['records'], key=lambda item: (item['point'], item['fks_row']))
-        actual_records = sorted(
-            actual_records,
-            key=lambda item: (item['point'], item['fks_row']))
+        def physical_row(item):
+            return (item['point'], item['fks_row'],
+                    item['fortran_flavour_index'])
+        expected_records = sorted(case['records'], key=physical_row)
+        actual_records = sorted(actual_records, key=physical_row)
         self.assertEqual(len(actual_records), len(expected_records))
         points = {point['id']: point for point in case['points']}
         tiny_filter_seen = False
@@ -699,8 +1008,8 @@ class TestNLORealFortranOracle(unittest.TestCase):
             'point', 'fks_row', 'real_me_id', 'fortran_flavour_index',
             'local_order_count', 'topology', 'pdgs')
         for actual, expected in zip(actual_records, expected_records):
-            label = 'point %d FKS row %d' % (
-                expected['point'], expected['fks_row'])
+            label = 'point %d FKS row %d PDGs %s' % (
+                expected['point'], expected['fks_row'], expected['pdgs'])
             for field in exact_fields:
                 self.assertEqual(actual[field], expected[field],
                                  '%s: %s' % (label, field))
@@ -799,8 +1108,8 @@ class TestNLORealFortranOracle(unittest.TestCase):
         for record in actual:
             if record['point'] == 1:
                 continue
-            label = 'point %d FKS row %d' % (
-                record['point'], record['fks_row'])
+            label = 'point %d FKS row %d PDGs %s' % (
+                record['point'], record['fks_row'], record['pdgs'])
             self.assertEqual(record['summed'], record['scalar_summed'],
                              label)
             self.assertEqual(
@@ -830,14 +1139,29 @@ class TestNLORealFortranOracle(unittest.TestCase):
         return bridge
 
     @staticmethod
-    def _host_simd_backends():
-        """Exercise every available split SIMD width, including odd batches."""
-        flags = ''
+    def _host_cpu_flags():
+        """Lower-case x86 feature flags of the host, empty if unknown."""
         try:
             with open('/proc/cpuinfo') as stream:
-                flags = stream.read()
+                return stream.read().lower()
         except IOError:
             pass
+        if sys.platform == 'darwin':
+            # macOS has no /proc: AVX2 and AVX512F are leaf-7 features.
+            result = subprocess.run(
+                ['sysctl', '-n', 'machdep.cpu.features',
+                 'machdep.cpu.leaf7_features'],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            return result.stdout.lower().replace('sse4.2', 'sse4_2')
+        return ''
+
+    @classmethod
+    def _host_simd_backends(cls):
+        """Exercise every available split SIMD width, including odd batches."""
+        if platform.machine().lower() in ('arm64', 'aarch64'):
+            # NEON: madmatrix.mk builds only simd_128 on ARM (two doubles).
+            return [('simd_128', 2)]
+        flags = cls._host_cpu_flags()
         backends = []
         if 'avx2' in flags:
             backends.append(('simd_256', 4))
@@ -904,13 +1228,11 @@ C     Initialize the native EW coupling for the caller-side order weights.
         subprocess.check_call([
             'make', 'nlo_real_offload.o',
             'NLO_REAL_RUNTIME_BACKEND=%s' % backend, '-j2'], cwd=subproc)
-        matrix_objects = [
-            os.path.basename(path)[:-2] + '.o' for path in
-            sorted(glob.glob(pjoin(subproc, 'matrix_*.f')))]
-        objects = matrix_objects + [
-            'real_me_chooser.o', 'splitorders_stuff.o',
-            'check_real_batch.o', 'nlo_real_offload.o']
-        misc.compile(objects[:-1], cwd=subproc)
+        # An mg7 output has no Fortran real ME (matrix_*.f) to link.
+        objects = [
+            'real_me_chooser.o', 'splitorders_stuff.o', 'check_real_batch.o']
+        misc.compile(objects, cwd=subproc)
+        objects += NLO_REAL_OFFLOAD_OBJECTS
         objects += self._native_real_link_objects(output_path, subproc)
         executable = pjoin(subproc, 'check_real_batch')
         subprocess.check_call(
@@ -945,6 +1267,25 @@ C     Initialize the native EW coupling for the caller-side order weights.
                 self._check_simd_case(output_path, case, backend, width,
                                       check_compaction)
 
+    def _records_by_physical_row(self, case, manifest):
+        """[(manifest FKS row, records of one physical row of its class)],
+        the representative of each class first."""
+        rows = []
+        for row in manifest['fks_rows']:
+            for me, unused_top, flavour, physical in case['contract'][
+                    row['fks_row']]:
+                real, = [real for real in manifest['real_matrix_elements']
+                         if real['id'] == me]
+                self.assertEqual(real['local_flavours'][flavour - 1],
+                                 list(physical))
+                rows.append((row, [
+                    record for record in case['records']
+                    if (record['fks_row'], record['fortran_flavour_index']) ==
+                    (row['fks_row'], flavour)]))
+        self.assertEqual(sum(len(records) for unused_row, records in rows),
+                         len(case['records']))
+        return rows
+
     def _check_simd_case(self, output_path, case, backend, width,
                          check_compaction=False):
         process_path = pjoin(
@@ -967,14 +1308,13 @@ C     Initialize the native EW coupling for the caller-side order weights.
         try:
             # Alternate physical rows sharing a real ME to catch stale SIMD
             # flavour pages, then cover short/full/nonmultiple page counts.
-            selected_rows = manifest['fks_rows']
+            selected_rows = self._records_by_physical_row(case, manifest)
             # Include restored four-quark sectors as well as the first real
             # ME; every physical row and all sixteen points need SIMD coverage.
             counts = sorted(set((1, max(1, width - 1), width,
                                  width + 1, 2 * width - 1, len(case['points']))))
-            for row in selected_rows:
-                row_records = [record for record in case['records']
-                               if record['fks_row'] == row['fks_row']]
+            for row, row_records in selected_rows:
+                self.assertEqual(len(row_records), len(case['points']))
                 for count in counts:
                     records = row_records[:count]
                     flat_momenta = []
@@ -989,7 +1329,8 @@ C     Initialize the native EW coupling for the caller-side order weights.
                         points[record['point']]['g_strong']
                         for record in records])
                     flavour = (ctypes.c_int32 * count)(*[
-                        row['madmatrix_flavour_index']] * count)
+                        record['fortran_flavour_index'] - 1
+                        for record in records])
                     nlocal = len(records[0]['local_squared_orders'])
                     output = (ctypes.c_double * (count * nlocal))()
                     self.assertEqual(
@@ -1006,15 +1347,17 @@ C     Initialize the native EW coupling for the caller-side order weights.
                             self._assert_close(
                                 output[count * order + event], expected,
                                 scale=scale,
-                                label='%s SIMD count %d event %d order %d' %
-                                (backend, count, event, order))
+                                label='%s SIMD FKS row %d PDGs %s count %d '
+                                'event %d order %d' %
+                                (backend, row['fks_row'], record['pdgs'],
+                                 count, event, order))
         finally:
             self.assertEqual(
                 bridge.mg7_nlo_real_finalize(ctypes.byref(context)), 0)
 
-        row = manifest['fks_rows'][0]
-        records = [record for record in case['records']
-                   if record['fks_row'] == row['fks_row']][:width + 1]
+        # The wrapper evaluates the representative of an FKS class only.
+        row, records = self._records_by_physical_row(case, manifest)[0]
+        records = records[:width + 1]
         active = [True] * len(records)
         if check_compaction and len(active) >= 3:
             active[1] = False
@@ -1182,9 +1525,9 @@ C     Initialize the native EW coupling for the caller-side order weights.
     def _run_cuda_qcd_case(self):
         """Execute every QCD flavour row and CUDA rounding boundaries."""
         self._require_cuda()
-        case = self.oracle['cases']['grouped_qcd_ttx']
         output_path = self._generate_case(
             'grouped_qcd_ttx', madmatrix=True, vector_size=5)
+        case = self._case_for_output('grouped_qcd_ttx', output_path)
         process_path = pjoin(
             output_path, 'SubProcesses', case['subprocess'])
         with open(pjoin(process_path, 'nlo_real_manifest.json')) as stream:
@@ -1213,7 +1556,7 @@ C     Initialize the native EW coupling for the caller-side order weights.
             g_strong = (ctypes.c_double * count)(*[
                 points[record['point']]['g_strong'] for record in records])
             flavour = (ctypes.c_int32 * count)(*[
-                row['madmatrix_flavour_index']] * count)
+                record['fortran_flavour_index'] - 1 for record in records])
             output = (ctypes.c_double * count)()
             self.assertEqual(
                 bridge.mg7_nlo_real_evaluate(
@@ -1227,13 +1570,11 @@ C     Initialize the native EW coupling for the caller-side order weights.
                     label='%s event %d' % (label, event))
 
         try:
-            for row in manifest['fks_rows']:
-                records = [record for record in case['records']
-                           if record['fks_row'] == row['fks_row']]
-                evaluate(row, records, 'CUDA row %d' % row['fks_row'])
-            row = manifest['fks_rows'][0]
-            base = [record for record in case['records']
-                    if record['fks_row'] == row['fks_row']]
+            physical_rows = self._records_by_physical_row(case, manifest)
+            for row, records in physical_rows:
+                evaluate(row, records, 'CUDA row %d PDGs %s' % (
+                    row['fks_row'], records[0]['pdgs']))
+            row, base = physical_rows[0]
             for count in (255, 256, 257, 513):
                 records = [base[index % len(base)]
                            for index in range(count)]
@@ -1244,9 +1585,9 @@ C     Initialize the native EW coupling for the caller-side order weights.
 
         self._check_cuda_dense_strided(output_path, case, manifest)
 
-        row = manifest['fks_rows'][0]
-        records = [record for record in case['records']
-                   if record['fks_row'] == row['fks_row']][:5]
+        # The wrapper evaluates the representative of an FKS class only.
+        row, records = physical_rows[0]
+        records = records[:5]
         packed = self._compile_batch_wrapper_driver(
             output_path, case, 'cuda', row, records,
             [True, False, True, True, False])
@@ -1272,35 +1613,45 @@ C     Initialize the native EW coupling for the caller-side order weights.
         for real in manifest['real_matrix_elements']:
             self.assertFalse(glob.glob(self._library_path(output_path, manifest, real, '*', fptype='*', libtag='*')))
 
-    def _run_cuda_mixed_case(self):
-        """Use CUDA only for one-order reals and log all split-order fallback."""
-        self._require_cuda()
-        case = self.oracle['cases']['grouped_mixed_wj']
-        output_path = self._generate_case('grouped_mixed_wj', madmatrix=True)
-        case = self._case_for_output('grouped_mixed_wj', output_path)
-        process_path = pjoin(
-            output_path, 'SubProcesses', case['subprocess'])
-        with open(pjoin(process_path, 'nlo_real_manifest.json')) as stream:
-            manifest = json.load(stream)
-        supported = [real for real in manifest['real_matrix_elements']
-                     if real['backend_capabilities']['cuda']]
-        unsupported = [real for real in manifest['real_matrix_elements']
-                       if not real['backend_capabilities']['cuda']]
-        self.assertTrue(supported)
-        self.assertTrue(unsupported)
+    def _run_gpu_refusal_case(self):
+        """A GPU backend is refused when a real ME has several squared
+        orders, which the GPU kernels do not return: an mg7 output has no
+        Fortran real ME to fall back to. The launch refuses it (gpu_refusal),
+        and a wrapper compiled for it stops before it loads a library.
+        Neither needs a GPU: the libraries are built for the scalar backend."""
+        from madgraph.interface.amcatnlo_run_interface import gpu_refusal
+        name = 'grouped_mixed_wj'
+        case = self.oracle['cases'][name]
+        output_path = self._generate_case(name, madmatrix=True)
+        p_dir = case['subprocess']
+        manifest = self._manifest(pjoin(output_path, 'SubProcesses', p_dir))
+        reals = manifest['real_matrix_elements']
+        self.assertFalse(any(real['running'] for real in reals))
+        self.assertIsNone(gpu_refusal(manifest, 'scalar', p_dir))
+        refused = {}
+        for backend in ('cuda', 'hip'):
+            refused[backend] = ','.join(
+                str(real['id']) for real in reals
+                if not real['backend_capabilities'][backend])
+            # Only the reals with several squared orders are refused.
+            self.assertEqual(refused[backend], ','.join(
+                str(real['id']) for real in reals
+                if len(real['local_squared_orders']) > 1))
+            self.assertTrue(refused[backend])
+            self.assertNotEqual(len(refused[backend].split(',')), len(reals))
+            self.assertEqual(
+                gpu_refusal(manifest, backend, p_dir),
+                'nlo_real_backend = %s: the real matrix elements %s of %s '
+                'have several squared orders, which the %s kernels do not '
+                'return. Choose a CPU backend.' % (
+                    backend, refused[backend].replace(',', ', '), p_dir,
+                    backend))
         executable = self._compile_routed_driver(
-            output_path, case, backend='cuda')
-        text = self._run_routed_driver(executable, case)
-        self.assertIn('MG7 NLO real offload initialized: backend=cuda', text)
-        for real in unsupported:
-            self.assertIn(
-                'MG7 NLO real GPU fallback: real_me_id=%d' % real['id'],
-                text)
-            library = self._library_path(output_path, manifest, real, 'cuda')
-            self.assertFalse(os.path.exists(library), library)
-        for real in supported:
-            library = self._library_path(output_path, manifest, real, 'cuda')
-            self.assertTrue(os.path.isfile(library), library)
+            output_path, case, backend='cuda', library_backend='scalar')
+        self._run_stopped_driver(
+            executable, case, 'MG7 NLO real MEs %s have several squared '
+            'orders, which the cuda backend does not return: use a CPU '
+            'backend' % refused['cuda'])
 
     def _run_madmatrix_case(self, name, low_memory=False):
         """Generate, build, relocate, and replay every scalar bridge row."""
@@ -1315,7 +1666,7 @@ C     Initialize the native EW coupling for the caller-side order weights.
         with open(manifest_path) as stream:
             manifest = json.load(stream)
 
-        self.assertEqual(manifest['version'], 2)
+        self.assertEqual(manifest['version'], 4)
         self.assertEqual(manifest['nexternal'], len(case['points'][0]['momenta']))
         self.assertEqual(manifest['split_order_names'],
                          case['split_order_names'])
@@ -1323,6 +1674,10 @@ C     Initialize the native EW coupling for the caller-side order weights.
         self.assertEqual(sorted(rows), case['selected_rows'])
         reals = {real['id']: real for real in
                  manifest['real_matrix_elements']}
+        for real in reals.values():
+            # the channel diagrams number the diagram weights of the library
+            self.assertTrue(set(real['channel_diagrams']) <=
+                            set(range(1, real['diagram_count'] + 1)))
         for row in rows.values():
             self.assertEqual(
                 row['madmatrix_flavour_index'],
@@ -1360,6 +1715,10 @@ C     Initialize the native EW coupling for the caller-side order weights.
                     key=lambda record: (record['point'], record['fks_row'])):
                 row = rows[expected['fks_row']]
                 real = reals[row['real_me_id']]
+                # each physical row of the class, not its representative only
+                flavour_index = expected['fortran_flavour_index'] - 1
+                self.assertEqual(real['local_flavours'][flavour_index],
+                                 expected['pdgs'])
                 local_orders = expected['local_squared_orders']
                 self.assertEqual(
                     real['local_squared_orders'],
@@ -1378,8 +1737,7 @@ C     Initialize the native EW coupling for the caller-side order weights.
                 momenta = (ctypes.c_double * len(flat_momenta))(
                     *flat_momenta)
                 g_strong = (ctypes.c_double * 1)(point['g_strong'])
-                flavour = (ctypes.c_int32 * 1)(
-                    row['madmatrix_flavour_index'])
+                flavour = (ctypes.c_int32 * 1)(flavour_index)
                 values = (ctypes.c_double * len(local_orders))()
                 status = bridge.mg7_nlo_real_evaluate(
                     context, row['real_me_id'], 1, momenta, g_strong,
@@ -1393,14 +1751,14 @@ C     Initialize the native EW coupling for the caller-side order weights.
                 for index, component in enumerate(local_orders):
                     self._assert_close(
                         values[index], component['value'], scale=scale,
-                        label='MadMatrix point %d FKS row %d order %s' % (
+                        label='MadMatrix point %d FKS row %d PDGs %s '
+                        'order %s' % (
                             expected['point'], expected['fks_row'],
-                            component['orders']))
+                            expected['pdgs'], component['orders']))
 
                 # Point one naturally alternates among real libraries. Retain
                 # the first value for each real and prove repeated calls agree.
-                key = (expected['point'], row['real_me_id'],
-                       row['madmatrix_flavour_index'])
+                key = (expected['point'], row['real_me_id'], flavour_index)
                 result = tuple(values)
                 if key in first_values:
                     for got, reference in zip(result, first_values[key]):
@@ -1436,10 +1794,9 @@ C     Initialize the native EW coupling for the caller-side order weights.
                 bridge.mg7_nlo_real_evaluate(
                     context, row['real_me_id'], 1, momenta, g_strong,
                     good_flavour, output), 0)
-            # Non-finite results are returned unchanged, as the retained
-            # Fortran real matrix element gives at degenerate points; the
-            # Fortran wrapper must never switch backends in a run because of
-            # them.
+            # Non-finite results are returned unchanged, as the Fortran real
+            # matrix element of a --me_exporter=fortran output gives at
+            # degenerate points; they are not an error of the bridge.
             nan_momenta = (ctypes.c_double * len(flat_momenta))(*flat_momenta)
             nan_momenta[0] = float('nan')
             self.assertEqual(
@@ -1512,9 +1869,11 @@ C     Initialize the native EW coupling for the caller-side order weights.
                     pjoin(output_path, 'lib').encode(),
                     b'unsupported-backend'), 0)
             self.assertFalse(invalid_context.value)
-            self.assertIn(
-                b'no NLO real libraries are available',
-                bridge.mg7_nlo_real_last_error(None))
+            # Every real library must load (there is no Fortran real ME to
+            # fall back to): the first one missing fails the initialization.
+            error = bridge.mg7_nlo_real_last_error(None)
+            self.assertIn(b'cannot load ', error)
+            self.assertIn(b'_unsupported-backend_d.so', error)
         finally:
             self.assertEqual(
                 bridge.mg7_nlo_real_finalize(ctypes.byref(context)), 0)
@@ -1628,25 +1987,37 @@ C     Initialize the native EW coupling for the caller-side order weights.
         case['subprocess'] = 'P0_uux_ttx'
         case['points'] = case['points'][:2]
         output_path = pjoin(self.tmpdir, 'restricted_orders')
-        cmd = self._new_cmd()
-        for line in ('import model loop_sm',
-                     'set apply_flavor_grouping False --no_save',
-                     'generate u u~ > t t~ QCD^2=2 QED^2=2 [real=QCD]',
-                     'output standalone_fortran --fks --limits %s --me_exporter=mg7' % output_path):
-            self._run(cmd, line)
+        # An mg7 output has no Fortran real ME: the reference is an output
+        # of the same process made with --me_exporter=fortran.
+        reference_path = pjoin(self.tmpdir, 'restricted_orders_fortran')
+        for path, exporter in ((output_path, 'mg7'),
+                               (reference_path, 'fortran')):
+            cmd = self._new_cmd()
+            for line in ('import model loop_sm',
+                         'set apply_flavor_grouping False --no_save',
+                         'generate u u~ > t t~ QCD^2=2 QED^2=2 [real=QCD]',
+                         'output standalone_fortran --fks --limits %s '
+                         '--me_exporter=%s' % (path, exporter)):
+                self._run(cmd, line)
         subproc = pjoin(output_path, 'SubProcesses', case['subprocess'])
-        records = {}
-        for backend in ('fortran', 'scalar'):
-            executable = self._compile_routed_driver(output_path, case, backend=backend)
-            raw = subprocess.check_output(
-                [executable], input=self._driver_input(case['points']),
-                cwd=subproc, stderr=subprocess.STDOUT).decode()
-            if backend == 'scalar':
-                self.assertIn('offload initialized: backend=scalar', raw)
-                self.assertNotIn('Fortran fallback', raw)
-            records[backend] = self._parse_driver_output(raw, 2)
+        case['selected_rows'] = sorted(self._real_me_contract(pjoin(
+            reference_path, 'SubProcesses', case['subprocess']))[0])
+        records = {'fortran': self._compile_and_run(reference_path, case)}
+        executable = self._compile_routed_driver(output_path, case)
+        raw = subprocess.check_output(
+            [executable], input=self._driver_input(case['points']),
+            cwd=subproc, stderr=subprocess.STDOUT).decode()
+        self.assertIn('offload initialized: backend=scalar', raw)
+        records['scalar'] = self._parse_driver_output(raw, 2)
         self.assertEqual(len(records['fortran']), 24)
         self.assertEqual(len(records['scalar']), 24)
+        # Both outputs have the same FKS rows, real MEs and flavours.
+        def row_key(record):
+            return tuple(record[field] for field in (
+                'point', 'fks_row', 'real_me_id', 'fortran_flavour_index',
+                'topology', 'pdgs'))
+        self.assertEqual([row_key(r) for r in records['scalar']],
+                         [row_key(r) for r in records['fortran']])
         for reference, actual in zip(records['fortran'], records['scalar']):
             scale = max(abs(c['value']) for c in reference['local_squared_orders'])
             self.assertNotEqual(reference['local_squared_orders'][0]['value'], 0.)
@@ -1674,7 +2045,6 @@ C     Initialize the native EW coupling for the caller-side order weights.
             output_path, case, 'scalar', row, reference, [True, False, True])
         self.assertIn('backend=scalar', text)
         self.assertIn('event_count=2', text)
-        self.assertNotIn('Fortran fallback', text)
         weights, components = {}, {}
         for line in text.splitlines():
             fields = line.split()
@@ -1711,8 +2081,8 @@ C     Initialize the native EW coupling for the caller-side order weights.
     def test_grouped_qcd_ttx_madmatrix_low_memory(self):
         self._run_madmatrix_case('grouped_qcd_ttx', low_memory=True)
 
-    def test_grouped_qcd_ttx_production_scalar_and_fallback(self):
-        self._run_production_case('grouped_qcd_ttx', test_fallback=True)
+    def test_grouped_qcd_ttx_production_scalar_and_stops(self):
+        self._run_production_case('grouped_qcd_ttx', check_stops=True)
 
     def test_grouped_mixed_wj_production_scalar_components(self):
         self._run_production_case('grouped_mixed_wj')
@@ -1726,8 +2096,8 @@ C     Initialize the native EW coupling for the caller-side order weights.
     def test_grouped_qcd_ttx_madmatrix_cuda_batches(self):
         self._run_cuda_qcd_case()
 
-    def test_grouped_mixed_wj_madmatrix_cuda_fallback(self):
-        self._run_cuda_mixed_case()
+    def test_grouped_mixed_wj_madmatrix_gpu_refusal(self):
+        self._run_gpu_refusal_case()
 
 
 if __name__ == '__main__':

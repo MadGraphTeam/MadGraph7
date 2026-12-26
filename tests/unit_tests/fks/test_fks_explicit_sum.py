@@ -12,26 +12,48 @@ from tests.unit_tests.fks.test_momentum_maps import ROOT, TEMPLATE, fortran_rout
 
 @unittest.skipUnless(shutil.which('gfortran'), 'requires gfortran')
 class TestFKSExplicitSum(unittest.TestCase):
+    UNGROUPED_FKS_INFO = (
+        'logical,parameter :: has_physical_fks_classes=.false.\n'
+        'integer,parameter :: nborn_flavor_configs=1\n'
+        'integer,parameter :: born_flavor_index_d(fks_configs)=1')
+    # Two physical Born classes, interleaved over the integrated sectors.
+    GROUPED_FKS_INFO = (
+        'logical,parameter :: has_physical_fks_classes=.true.\n'
+        'integer,parameter :: nborn_flavor_configs=2\n'
+        'integer,parameter :: born_flavor_index_d(fks_configs)=(/1,2,1,2,1,2,1/)')
+
     @classmethod
-    def setUpClass(cls):
-        cls.tempdir = tempfile.TemporaryDirectory(prefix='mg5_fks_sum_')
-        cls.addClassCleanup(cls.tempdir.cleanup)
-        cls.work = work = Path(cls.tempdir.name)
+    def build_checker(cls, work, fks_info):
         includes = {
             'nexternal.inc': 'integer nexternal,nincoming\nparameter(nexternal=5,nincoming=2)',
             'nFKSconfigs.inc': 'integer fks_configs,fks_integrated\n'
                                'parameter(fks_configs=7,fks_integrated=6)',
-            'fks_info.inc': 'logical,parameter :: has_physical_fks_classes=.false.\n'
-                            'integer,parameter :: nborn_flavor_configs=1',
+            'fks_info.inc': fks_info,
             'genps.inc': 'integer maxproc\nparameter(maxproc=1)',
             'run.inc': 'integer ickkw\ndouble precision xbk(2)\ncommon/test_run/xbk,ickkw',
             'orders.inc': 'integer nsplitorders\nparameter(nsplitorders=1)',
         }
+        work.mkdir(exist_ok=True)
         for name, source in includes.items():
             (work / name).write_text(''.join('      ' + line + '\n'
                                            for line in source.splitlines()))
         (work / 'map.f').write_text(fortran_routine(
             TEMPLATE / 'driver_mintMC.f', 'setup_proc_map'))
+        result = subprocess.run([
+            shutil.which('gfortran'), '-O2', '-fcheck=all',
+            '-ffixed-line-length-132', '-I', str(work), '-J', str(work),
+            str(TEMPLATE / 'FKSParams.f90'), str(work / 'map.f'),
+            str(TEMPLATE / 'MC_integer.f'),
+            str(ROOT / 'tests/input_files/check_fks_explicit_sum.f90'),
+            '-o', str(work / 'check')], cwd=work, capture_output=True, text=True)
+        if result.returncode:
+            raise RuntimeError(result.stdout + result.stderr)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tempdir = tempfile.TemporaryDirectory(prefix='mg5_fks_sum_')
+        cls.addClassCleanup(cls.tempdir.cleanup)
+        cls.work = work = Path(cls.tempdir.name)
         (work / 'explicit.dat').write_text('#FKSExplicitSum\n.true.\n')
         (work / 'sampled.dat').write_text('#FKSExplicitSum\n.false.\n')
         (work / 'old.dat').write_text('#MCExplicitKLSum\n.true.\n')
@@ -40,19 +62,14 @@ class TestFKSExplicitSum(unittest.TestCase):
         (work / 'missing_keys.dat').write_text('! Both matching controls omitted.\n')
         # A stale multi-bin grid must never supply a nonunit explicit-sum weight.
         (work / 'grid.MC_integer').write_text('AVE 0 0.25 0.75 1\n' * 50)
-        result = subprocess.run([
-            shutil.which('gfortran'), '-O2', '-fcheck=all',
-            '-ffixed-line-length-132', '-I', str(work),
-            str(TEMPLATE / 'FKSParams.f90'), str(work / 'map.f'),
-            str(TEMPLATE / 'MC_integer.f'),
-            str(ROOT / 'tests/input_files/check_fks_explicit_sum.f90'),
-            '-o', str(work / 'check')], cwd=work, capture_output=True, text=True)
-        if result.returncode:
-            raise RuntimeError(result.stdout + result.stderr)
+        cls.build_checker(work, cls.UNGROUPED_FKS_INFO)
+        cls.grouped_work = work / 'grouped'
+        cls.build_checker(cls.grouped_work, cls.GROUPED_FKS_INFO)
 
-    def run_mode(self, *args):
-        return subprocess.run([str(self.work / 'check'), *map(str, args)],
-                              cwd=self.work, capture_output=True, text=True, timeout=30)
+    def run_mode(self, *args, work=None):
+        work = work or self.work
+        return subprocess.run([str(work / 'check'), *map(str, args)],
+                              cwd=work, capture_output=True, text=True, timeout=30)
 
     def test_card_defaults_and_overrides(self):
         result = self.run_mode('card', TEMPLATE.parent / 'Cards/FKS_params.dat')
@@ -66,6 +83,12 @@ class TestFKSExplicitSum(unittest.TestCase):
                 result = self.run_mode('map', channel)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn('PASS map and sampling', result.stdout)
+
+    def test_grouped_explicit_sum_stays_within_born_class(self):
+        """With physical Born classes, sum within each class and sample it."""
+        result = self.run_mode('grouped', work=self.grouped_work)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('PASS grouped explicit lists', result.stdout)
 
     def test_common_born_chart_with_jet_cuts(self):
         """Share outer charts while retaining auxiliary recoil and physical bounds."""

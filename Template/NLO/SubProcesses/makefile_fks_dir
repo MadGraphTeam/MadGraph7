@@ -61,6 +61,22 @@ endif
 
 
 
+# The Born: generated Fortran (born.f, born_hel.f, sborn_sf.f,
+# extra_cnt_wrapper.f, b_sf_*.f, born_cnt_*.f) in a --me_exporter=fortran
+# output; in an --me_exporter=mg7 output, the facades of its MadMatrix Born
+# libraries (born_facades.f, written by madgraph/iolibs/born_support.py).
+ifneq ("$(wildcard born_facades.f)","")
+BORN_OBJECTS = born_facades.o
+BORN_HEL_OBJECTS =
+BORN_SUD_OBJECTS = born_facades.o
+BORN_SA_OBJECTS = born_facades.o
+else
+BORN_OBJECTS = born.o sborn_sf.o extra_cnt_wrapper.o
+BORN_HEL_OBJECTS = born_hel.o
+BORN_SUD_OBJECTS = born.o born_hel.o
+BORN_SA_OBJECTS = born.o sborn_sf.o
+endif
+
 # Active point data, entry points, sampling, radiation maps and kernels.
 GENPS_OBJECTS = fks_phase_space_data.o genps_fks_helpers.o genps_fks_sampling.o \
                 genps_fks_radiation.o genps_fks.o
@@ -74,7 +90,7 @@ FILES= $(patsubst %.f,%.o,$(wildcard parton_lum_*.f)) 			\
 	 $(GENPS_OBJECTS) resonance_recoil.o initial_recoil.o		\
 	 recoil_selection.o resonance_histories.o setcuts.o setscales.o	\
 	 $(patsubst %.f,%.o,$(wildcard b_sf_???.f)) 			\
-	 born.o sborn_sf.o extra_cnt_wrapper.o $(BORN_SUPPORT_OBJECTS) \
+	 $(BORN_OBJECTS) $(BORN_SUPPORT_OBJECTS) \
 	 $(patsubst %.f,%.o,$(wildcard born_cnt_*.f))			\
          $(patsubst %.f,%.o,$(wildcard  ewsudakov*.f)) 			\
          $(patsubst %.f,%.o,$(wildcard  numder*.f)) 			\
@@ -91,14 +107,14 @@ FILES= $(patsubst %.f,%.o,$(wildcard parton_lum_*.f)) 			\
 FILESSUD= driver.o fks_phase_space_data.o \
          $(patsubst %.f,%.o,$(wildcard  ewsudakov*.f)) 			\
          $(patsubst %.f,%.o,$(wildcard  numder*.f)) 			\
-	 born.o born_hel.o momentum_reshuffling.o			\
+	 $(BORN_SUD_OBJECTS) momentum_reshuffling.o			\
 	 splitorders_stuff.o sa_ewsudakov_dummyfcts.o $(BORN_SUPPORT_EWSUD_OBJECTS) \
 	 density_matrix_wrapper.o
 
 
 # Files needed for mintFO & mintMC
 RUN= $(FO_ANALYSE) $(FILES) cuts.o dummy_fct.o 		\
-	fill_MC_mshell.o born_hel.o open_output_files.o mc_context_memory.o mc_event_records.o	\
+	fill_MC_mshell.o $(BORN_HEL_OBJECTS) open_output_files.o mc_context_memory.o mc_event_records.o	\
 	add_write_info.o madfks_plot.o
 
 # Files for mintFO
@@ -120,7 +136,7 @@ EWSUDLIB = $(FILESSUD)
 # Files for the FKS Born building-block standalone (output standalone_fortran --fks).
 # The driver embeds its own get_lo2_orders, so the EW-Sudakov object
 # chain is deliberately left out to keep the link minimal.
-FKSSA = driver.o check_sa_fks.o born.o sborn_sf.o				\
+FKSSA = driver.o check_sa_fks.o $(BORN_SA_OBJECTS)				\
 	$(patsubst %.f,%.o,$(wildcard b_sf_???.f))			\
 	splitorders_stuff.o orderstags_glob.o $(BORN_SUPPORT_EWSUD_OBJECTS)
 
@@ -140,7 +156,7 @@ RWGFILES=driver.o fks_phase_space_data.o FKSParams.o reweight_xsec_events.o mc_c
 	$(reweight_xsec_events_pdf_dummy) fill_MC_mshell.o cluster.o	\
 	iproc_map.o chooser_functions.o 		\
 	splitorders_stuff.o reweight_xsec.o \
-	weight_lines.o orderstags_glob.o $(BORN_SUPPORT_OBJECTS) $(BORN_SUPPORT_REWEIGHT_OBJECTS) born.o sborn_sf.o extra_cnt_wrapper.o
+	weight_lines.o orderstags_glob.o $(BORN_SUPPORT_OBJECTS) $(BORN_SUPPORT_REWEIGHT_OBJECTS) $(BORN_OBJECTS)
 
 %.o: %.f
 	$(FC) $(FFLAGS) -c -I. -I$(LIBDIR) $<
@@ -151,10 +167,16 @@ RWGFILES=driver.o fks_phase_space_data.o FKSParams.o reweight_xsec_events.o mc_c
 %.o: %.for
 	$(FC) $(FFLAGS) -c -I. -I$(ANADIR) $<
 ifeq ($(openmp),true)
-OPENMP_RECURSIVE_OBJS = driver_vec.o real_me_chooser.o born.o \
-	$(patsubst %.f,%.o,$(wildcard matrix_*.f))
+OPENMP_RECURSIVE_OBJS = driver_vec.o real_me_chooser.o $(filter born.o,$(BORN_OBJECTS))
+# begin Fortran real matrix elements
+# The marked rules compile the matrix_<N>.f of a --me_exporter=fortran output.
+# An --me_exporter=mg7 output has none: export_fks.remove_fortran_real_rules
+# removes them from it.
+OPENMP_RECURSIVE_OBJS += $(patsubst %.f,%.o,$(wildcard matrix_*.f))
+# end Fortran real matrix elements
 $(OPENMP_RECURSIVE_OBJS): %.o: %.f
 	$(FC) $(OMP_RECURSIVE_FFLAGS) -c -I. -I$(LIBDIR) $<
+# begin Fortran real matrix elements
 else
 # The real-emission matrix elements keep their local arrays (wavefunctions,
 # amplitudes, colour flows of MATRIX_<N>_VEC, which is not RECURSIVE for this
@@ -167,6 +189,7 @@ else
 REAL_ME_OBJS = $(patsubst %.f,%.o,$(wildcard matrix_*.f))
 $(REAL_ME_OBJS): %.o: %.f
 	$(FC) $(FFLAGS) -fno-automatic -c -I. -I$(LIBDIR) $<
+# end Fortran real matrix elements
 endif
 %.o: $(ANADIR)/%.for
 	$(FC) $(FFLAGS) -c -I. -I$(ANADIR) $(FO_INCLUDEPATHS) $<
@@ -197,7 +220,8 @@ ewsudakov_sa: $(EWSUDSA)
 	$(FC) -o ewsudakov_sa $(EWSUDSA) $(LINKLIBS)  $(LDFLAGS)
 	strip ewsudakov_sa
 
-check_fks: $(FKSSA) $(BORN_SUPPORT_LIB)
+# libmodel.a holds the parameters of the card: link again when it changes
+check_fks: $(FKSSA) $(BORN_SUPPORT_LIB) $(wildcard $(LIBDIR)libmodel.a)
 	$(FC) $(FFLAGS) -o check_fks $(FKSSA) $(LINKLIBSSUD) $(BORN_SUPPORT_LINK) $(LDFLAGS) $(BORN_SUPPORT_GC)
 
 $(LIBDIR)/libdhelas.$(dylibext):
@@ -217,19 +241,27 @@ check_sudakov_angle2: $(EWSUD2) $(libmadloop)
 	$(FC) -o check_sudakov_angle2 $(EWSUD2) $(NLOLIBS) $(APPLLIBS) $(LINKLIBS) $(FJLIBS) $(LDFLAGS)
 	strip check_sudakov_angle2
 
-check_poles: $(POLES) $(libmadloop)
+check_poles: $(POLES) $(libmadloop) makefile $(LIBS)
 	$(FC) -o check_poles $(POLES) $(NLOLIBS) $(APPLLIBS) $(LINKLIBS) $(FJLIBS) $(FO_EXTRAPATHS) $(FO_EXTRALIBS) $(LDFLAGS)
 	strip check_poles
+
+# The card that an executable is compiled with, for a run with --nocompile
+# (restore_compiled_card in amcatnlo_run_interface.py). None if Source was not
+# made since that card was written: libmodel.a has another one.
+KEEP_CARD = if [ ../../Source/param_card.inc -nt $(LIBDIR)libmodel.a ]; then rm -f $@.param_card.dat; \
+	elif [ -f ../../Source/param_card_linked.dat ]; then cp -f ../../Source/param_card_linked.dat $@.param_card.dat; fi
 
 madevent_mintMC: $(MINTMC) $(libmadloop) makefile $(LIBS)
 	$(FC) -o madevent_mintMC $(MINTMC) $(NLOLIBS) $(APPLLIBS) $(LINKLIBS) $(FJLIBS) $(FO_EXTRAPATHS) $(FO_EXTRALIBS) $(LDFLAGS)
 	rm handling_lhe_events.o
 	strip madevent_mintMC
+	@$(KEEP_CARD)
 
 madevent_mintFO: $(MINTFO) $(libmadloop) makefile $(LIBS)
 	$(FC) -o madevent_mintFO $(MINTFO) $(NLOLIBS) $(APPLLIBS) $(LINKLIBS) $(FJLIBS) $(FO_EXTRAPATHS) $(FO_EXTRALIBS) $(LDFLAGS)
 	rm handling_lhe_events.o
 	strip madevent_mintFO
+	@$(KEEP_CARD)
 
 reweight_xsec_events: $(RWGFILES) makefile $(LIBS)
 	$(FC) -o reweight_xsec_events $(RWGFILES) $(LINKLIBS) $(FJLIBS) $(LDFLAGS) $(BORN_SUPPORT_GC)
@@ -284,7 +316,8 @@ native_real_me_chooser.o: mc_decision_ledger.o mc_batch_trace.o
 real_me_chooser.o: mc_batch_trace.o
 virtual_approximation.o : weight_lines.o mint_module.o
 fks_singular.o genps_fks.o setscales.o cuts.o fastjet_wrapper.o \
-    cluster.o mc_native_runtime.o born_support.o: timing_variables.inc
+    cluster.o mc_native_runtime.o born_support.o driver_mintFO.o: \
+    timing_variables.inc
 BinothLHA_OLP.o: FKSParams.o
 BinothLHA.o: FKSParams.o
 reweight_xsec_events.o: weight_lines.o
@@ -328,7 +361,7 @@ $(LIBDIR)aloha_object.mod: ../../Source/DHELAS/aloha_functions.f
 # from these objects. Separate the other frame, helicity and colour-linked
 # routines so those links can drop references to the native runtime, virtual,
 # Sudakov and subtraction matrix elements.
-boost_to_frame.o born.o sborn_sf.o: FFLAGS += -ffunction-sections
+boost_to_frame.o born.o sborn_sf.o born_facades.o: FFLAGS += -ffunction-sections
 
 clean:
 	@rm -f *.o write_ajob_basic reweight_xsec_events madevent_* check_poles\
@@ -336,8 +369,8 @@ clean:
 	for dir in `ls -d V*`; do cd $$dir; make clean; cd ../; done
 
 ifneq ("$(wildcard born_support.f)","")
-born.o born_hel.o sborn_sf.o extra_cnt_wrapper.o born_support.o $(patsubst %.f,%.o,$(wildcard matrix_*.f)): $(LIBDIR)mc_born_types.mod $(LIBDIR)mc_born_support.mod
-born.o born_hel.o sborn_sf.o extra_cnt_wrapper.o born_support.o: FFLAGS += -ffixed-line-length-none
+born.o born_hel.o sborn_sf.o extra_cnt_wrapper.o born_facades.o born_support.o $(patsubst %.f,%.o,$(wildcard matrix_*.f)): $(LIBDIR)mc_born_types.mod $(LIBDIR)mc_born_support.mod
+born.o born_hel.o sborn_sf.o extra_cnt_wrapper.o born_facades.o born_support.o: FFLAGS += -ffixed-line-length-none
 gensym test_soft_col_limits check_poles: $(BORN_SUPPORT_LIB)
 endif
 
@@ -365,11 +398,21 @@ endif
 couplmod:
 	ln -sf ../../Source/MODEL/couplings.mod .
 driver.o: | couplmod
-born.o born_hel.o extra_cnt_wrapper.o: driver.o
+born.o born_hel.o extra_cnt_wrapper.o born_facades.o: driver.o
 $(patsubst %.f,%.o,$(wildcard matrix_*.f)): driver.o
 fks_buffered.o: weight_lines.o mint_module.o fks_phase_space_data.o driver.o
 native_real_me_chooser.o: mc_native_context.o nFKSconfigs.inc fks_info.inc orders.inc
-setscales.o: | couplmod
+# born_support.o reads g' of a running Born (GOTHER) in an mg7 output
+setscales.o born_support.o: | couplmod
+
+# The batches of the fixed-order runs of an mg7 output: here for a P directory
+# without real emission, in its bridge for the others. Not in the fragment below:
+# a P directory that uses the Born library of another one has none.
+ifneq ($(wildcard nlo_born_prefetch.f),)
+FILES += nlo_born_prefetch.o
+gensym test_soft_col_limits check_poles madevent_mintFO madevent_mintMC: nlo_born_prefetch.o
+nlo_born_prefetch.o: $(LIBDIR)mc_born_support.mod
+endif
 
 -include nlo_real_offload.mk
 # The fragment extends FILES/FKSSA after make has expanded the prerequisites

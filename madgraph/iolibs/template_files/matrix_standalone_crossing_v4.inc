@@ -341,7 +341,7 @@ C     IDENT_RESONANCE is 1, so this is the plain leaf count it
 C     always was.
       INTEGER COUNTABLE(0:NEXTERNAL-1)
       INTEGER IDENT_RESONANCE
-      PARAMETER (IDENT_RESONANCE=%(ident_resonance)d)
+      PARAMETER (IDENT_RESONANCE=%(ident_resonance)d)%(ident_resonance_decl)s
 %(iden_cross_lines)s
       INTEGER NFLAV
       PARAMETER (NFLAV=%(nflav)d)
@@ -376,7 +376,7 @@ C     skipped, its symmetry already inside IDENT_RESONANCE.
       DO K = 1, NEXTERNAL
         USED(K) = .FALSE.
       ENDDO
-      FACT = IDENT_RESONANCE
+      FACT = IDENT_RESONANCE%(ident_resonance_flavor)s
       DO K = NINCOMING+1, NEXTERNAL
         IF (USED(K)) CYCLE
         IF (COUNTABLE(PINV(K)-1).EQ.0) CYCLE
@@ -395,7 +395,7 @@ C     skipped, its symmetry already inside IDENT_RESONANCE.
       %(proc_prefix)sGET_IDENT_CROSS = FACT
 
       RETURN
-      END
+      END%(ident_resonance_function)s
 
       SUBROUTINE %(proc_prefix)sCROSS_HELCODE(FLAV_IDX_IN, CODE, BCODE)
 C     BCODE: the base helicity code SMATRIX evaluates for the

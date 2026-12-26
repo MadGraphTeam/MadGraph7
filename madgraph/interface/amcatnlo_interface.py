@@ -1011,10 +1011,18 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
         if len(me_exporters) > 1:
             raise self.InvalidCmd('Only one --me_exporter option is allowed')
         me_exporter = me_exporters[0] if me_exporters else None
-        if me_exporter and me_exporter != 'mg7':
+        if me_exporter not in (None, 'mg7', 'fortran'):
             raise self.InvalidCmd(
-                'NLO real offloading supports only the built-in '
-                '--me_exporter=mg7')
+                'NLO output takes --me_exporter=mg7 (MadMatrix matrix '
+                'elements) or --me_exporter=fortran (generated Fortran)')
+        # --me_exporter=fortran is the generated-Fortran output, today's
+        # default (dev/notes/nlo_mg7_fortran_free_phase3e.md).
+        madmatrix_reals = me_exporter == 'mg7'
+        if madmatrix_reals and self.options['OLP'] != 'MadLoop':
+            raise self.InvalidCmd(
+                'The virtuals of an OLP (%s) need the generated Fortran '
+                'matrix elements: use --me_exporter=fortran'
+                % self.options['OLP'])
         # Check Argument validity
         self.check_output(args)
         
@@ -1037,8 +1045,10 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
             if 'vector_size' in output_options:
                 self._curr_exporter.opt['nlo_real_vector_size'] = \
                     output_options['vector_size']
-            if me_exporter:
+            if madmatrix_reals:
                 self._curr_exporter.opt['nlo_real_offload'] = True
+                # no MadLoop, so no quadruple-precision model or HELAS (G7)
+                self._curr_exporter.opt['mp'] = False
 
             self._curr_exporter.pass_information_from_cmd(self)
 
@@ -1074,12 +1084,22 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
             # Make a Template Copy
             if self._export_format in ['NLO', 'ewsudsa', 'NLO_SA']:
                 self._curr_exporter.copy_fkstemplate(self._curr_model)
-            if me_exporter:
+            # The MadMatrix real and Born libraries of an mg7 output. A
+            # process without real emission ([LOonly]) has no real library,
+            # manifest or bridge, but its NLO output has Born libraries
+            # (generate_real_processes)
+            if madmatrix_reals and (self._export_format == 'NLO' or any(
+                    born.real_amps for born in self._fks_multi_proc['born_processes'])):
                 from madmatrix import output as madmatrix_output
                 exporter_class = madmatrix_output.MadMatrixExporterFactory.\
                     get_exporter_class('nlo_real')
                 exporter_options = dict(self.options)
                 exporter_options['output_options'] = output_options
+                if self._fks_multi_proc['ewsudakov']:
+                    # the parameter renormalisation of the EW Sudakov
+                    # approximation needs derivatives (DUAL=1)
+                    exporter_options['output_options'] = dict(
+                        output_options, derivatives='True')
                 self._me_curr_exporter = exporter_class(
                     self._export_dir, exporter_options)
                 self._me_curr_exporter.pass_information_from_cmd(self)
@@ -1166,7 +1186,8 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
             self._me_curr_helas_model = None
         if self._fks_multi_proc['ncores_for_proc_gen']:
             #new NLO generation
-            if self._curr_matrix_elements['has_loops']:
+            if self._curr_matrix_elements['has_loops'] and \
+                    not self._curr_exporter.opt.get('nlo_real_offload'):
                 self._curr_exporter.opt['mp'] = True
             self._curr_exporter.model = self._curr_model
 
@@ -1280,7 +1301,9 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
             for ime, mefile in enumerate(matrix_elements):
                 me = fks_helas.load_matrix_element(mefile, ime + 1)
                 self._me_curr_exporter.prime_nlo_tree_dependencies(
-                    me, self._me_curr_helas_model)
+                    me, self._me_curr_helas_model,
+                    born_registry=getattr(self._curr_exporter,
+                                          'born_support_registry', None))
                 del me
         diroutputmap = fks_common.low_mem_map(generate_directories_fks_async,
                 [(self._curr_exporter, mefile, self._curr_helas_model, ime,
