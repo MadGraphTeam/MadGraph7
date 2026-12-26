@@ -293,8 +293,15 @@ c its FKS sectors: the draw stage of a cohort draws it, before any pass
 c samples a Born point of the draw, and it is parked with the draw. All
 c passes then sample the same Born point, whether a pass that only
 c prepares library calls ran or not. Outside a cohort the first Born
-c point draws it. A Born with a single order takes no random number. The
-c Born tree, and so the order, does not depend on the FKS sector.
+c point draws it. A Born with a single order takes no random number.
+c The Born tree is the same in all sectors of this subprocess. But
+c c_configurations holds that of the active native context, which can
+c be the Born of another subprocess when no sector was selected since a
+c native history or a loop over all FKS configurations. Its tree has
+c other channels, so activate the local one first (alias 1). The sector
+c is selected later, by the pass that uses it.
+      use mc_native_context, only: active_context,local_context,
+     $     activate_native_context
       implicit none
       include 'nFKSconfigs.inc'
       integer,intent(in) :: iconfig
@@ -309,6 +316,8 @@ c Born tree, and so the order, does not depend on the FKS sector.
       integer itree(2,-max_branch:-1),iconf
       common/to_itree/itree,iconf
 
+      if(active_context.ne.local_context)
+     $     call activate_native_context(1)
       iconf=iconfig
       itree=iforest(:,:,iconfig,0)
       call initialize_born_chart(itree)

@@ -3,7 +3,8 @@
 A Born with two independent s-channel branchings (at least four final-state
 particles) can generate their masses in two orders, which give two different
 Born points for the same coordinates. Every pass over a draw has to use the
-same one: the passes that prepare library calls (mc_native_cohort.f90,
+same one, drawn from the Born tree of this subprocess even if the Born of
+another one is active (native histories): the passes that prepare library calls (mc_native_cohort.f90,
 evaluate_fo_cohorts of mint_module.f90) and the integrand, in every sector.
 
 The scheduler, the MINT module and the Born sampler are those of the template.
@@ -26,6 +27,7 @@ TEMPLATE = ROOT / 'Template/NLO/SubProcesses'
 # Born trees of a 2 -> 4 process, s-channel branchings only
 PAIRS = [(3, 4), (5, 6), (-1, -2)]
 NESTED = [(3, 4), (-1, 5), (-2, 6)]
+NO_TREE = [(0, 0)] * 3  # a channel the Born does not have
 
 
 @unittest.skipUnless(shutil.which('gfortran'), 'requires gfortran')
@@ -99,14 +101,20 @@ class TestSchannelOrder(unittest.TestCase):
         if result.returncode:
             raise AssertionError(result.stdout + result.stderr)
 
-    def run_draws(self, mode, tree, prefetch='1', width=8):
-        """The Born points of the draws, the number of draws that took the
-        second order, and the random numbers used."""
+    def execute(self, mode, tree, prefetch='1', width=8, foreign=None):
+        """Integrate with these Born trees. foreign is the tree of the Born
+        of another subprocess, which is then active before each draw."""
+        legs = [str(leg) for pair in tree + (foreign or []) for leg in pair]
         with tempfile.TemporaryDirectory(dir=self.path) as work:
-            result = subprocess.run(
-                [self.path / 'check', mode, str(width), *[str(leg) for pair in tree for leg in pair]],
+            return subprocess.run(
+                [self.path / 'check', mode, str(width), *legs],
                 cwd=work, capture_output=True, text=True,
                 env={**os.environ, 'MG7_MC_BORN_PREFETCH': prefetch, 'MG7_MC_VIRTUAL_PREFETCH': prefetch})
+
+    def run_draws(self, *args, **opts):
+        """The Born points of the draws, the number of draws that took the
+        second order, and the random numbers used."""
+        result = self.execute(*args, **opts)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         points = [line for line in result.stdout.splitlines() if line.startswith(' POINT')]
         swapped, used = [line.split()[1:] for line in result.stdout.splitlines()
@@ -139,6 +147,23 @@ class TestSchannelOrder(unittest.TestCase):
                 self.assertEqual(len(points), len(pairs))
                 self.assertEqual(more, used + len(pairs))
 
+    def test_the_order_is_that_of_the_local_born(self):
+        """The Born of another subprocess can be active when a draw starts. It
+        can have fewer channels (no tree here) or another tree."""
+        for mode in ('mc', 'fo'):
+            for tree in (PAIRS, NESTED):
+                expected = self.run_draws(mode, tree)
+                for foreign in (NO_TREE, NESTED if tree is PAIRS else PAIRS):
+                    for prefetch in '10':
+                        with self.subTest(mode=mode, tree=tree, foreign=foreign, prefetch=prefetch):
+                            self.assertEqual(
+                                self.run_draws(mode, tree, prefetch=prefetch, foreign=foreign), expected)
+
+    def test_a_channel_without_a_tree_stops(self):
+        result = self.execute('mc', NO_TREE)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('ERROR in sChan_order: incomplete tree', result.stdout)
+
 
 # The parts of a native point the scheduler reads. provider stays unused: no
 # draw of this test asks for a real amplitude.
@@ -154,10 +179,34 @@ end subroutine
 module mc_native_context
   implicit none
   logical :: native_mapping=.false.
+  integer,parameter :: local_context=1
+  integer :: active_context=0
+  logical :: foreign_first=.false.
+  integer :: trees(2,-3:-1,2)=0
   type native_provider_request
      integer :: key=0
   end type
 contains
+  ! As mc_sync_native_tables: slot 0 holds the trees of the active Born
+  subroutine activate_native_context(sector)
+    include 'genps.inc'
+    include 'nexternal.inc'
+    include 'nFKSconfigs.inc'
+    integer,intent(in) :: sector
+    double precision pmass(-nexternal:0,lmaxconfigs,0:fks_configs),pwidth(-nexternal:0,lmaxconfigs,0:fks_configs)
+    integer iforest(2,-max_branch:-1,lmaxconfigs,0:fks_configs),sprop(-max_branch:-1,lmaxconfigs,0:fks_configs), &
+         tprid(-max_branch:-1,lmaxconfigs,0:fks_configs),mapconfig(0:lmaxconfigs,0:fks_configs)
+    common/c_configurations/pmass,pwidth,iforest,sprop,tprid,mapconfig
+    integer i
+    active_context=sector
+    do i=1,lmaxconfigs
+       iforest(:,-3:-1,i,0)=trees(:,:,sector)
+    enddo
+  end subroutine
+  ! What a native history or a loop over all configurations leaves active
+  subroutine leave_foreign_context()
+    if (foreign_first) call activate_native_context(2)
+  end subroutine
   subroutine mc_dispatch_provider_wave(requests)
     type(native_provider_request) :: requests(:)
     error stop 'No draw waits for a real amplitude here'
@@ -229,8 +278,9 @@ module born_points
   include 'nFKSconfigs.inc'
 contains
   ! What initialize_fks_phase_space and sample_fks_born_point do for the
-  ! active draw, at a fixed energy
+  ! active draw, at a fixed energy, once a sector is selected
   subroutine sample_born(x,p)
+    use mc_native_context, only: activate_native_context
     use fks_born_sampling, only: initialize_born_chart,generate_momenta_born
     use fks_phase_space_data, only: p_born_l
     use mint_module, only: iconfig
@@ -246,6 +296,7 @@ contains
     common/to_phase_space_s_channel/s_mass
     double precision y(99),m(-max_branch:max_particles),s(-max_branch:max_particles)
     double precision qmass(-nexternal:0),qwidth(-nexternal:0),m_born(nexternal-1),wgt,jac
+    call activate_native_context(1)
     itree=iforest(:,:,iconfig,0)
     iconf=iconfig
     call initialize_born_chart(itree)
@@ -274,11 +325,13 @@ end module
 
 subroutine choose_native_group(sample,sector)
   use mc_native_points, only: sample_fixture
+  use mc_native_context, only: leave_foreign_context
   type(sample_fixture) :: sample
   integer :: sector
   double precision,external :: ran2
   sample%group=1+int(2*ran2())
   sector=sample%group
+  call leave_foreign_context()
 end subroutine
 
 subroutine draw_native_order()
@@ -369,9 +422,11 @@ subroutine fo_stage(stage,lane,x,vol)
   use orders_seen, only: collected,collecting
   use fks_phase_space, only: draw_schannel_order
   use born_points, only: sample_born
+  use mc_native_context, only: leave_foreign_context
   integer,intent(in) :: stage,lane
   double precision,intent(in) :: x(ndimmax),vol
   if (stage/=fo_hook_draw) return
+  call leave_foreign_context()
   call draw_schannel_order(iconfig)
   if (collecting) call sample_born(x,collected(:,:,lane))
 end subroutine
@@ -407,28 +462,26 @@ program check
   use orders_seen, only: swapped,collecting
   use random_count, only: used
   use mc_native_cohort, only: evaluate_native_cohort
-  use born_points, only: max_branch,lmaxconfigs,fks_configs,nexternal
+  use mc_native_context, only: trees,foreign_first,activate_native_context
   implicit none
-  double precision pmass(-nexternal:0,lmaxconfigs,0:fks_configs),pwidth(-nexternal:0,lmaxconfigs,0:fks_configs)
-  integer iforest(2,-max_branch:-1,lmaxconfigs,0:fks_configs),sprop(-max_branch:-1,lmaxconfigs,0:fks_configs), &
-       tprid(-max_branch:-1,lmaxconfigs,0:fks_configs),mapconfig(0:lmaxconfigs,0:fks_configs)
-  common/c_configurations/pmass,pwidth,iforest,sprop,tprid,mapconfig
   character(16) :: mode,text
-  integer :: width,i,j,n
+  integer :: width,i,j,n,tree
   integer,allocatable :: seed(:)
   double precision,external :: fo_integrand
   external :: fo_stage
   call get_command_argument(1,mode)
   call get_command_argument(2,text)
   read(text,*) width
-  iforest=0
-  do i=1,3
-     do j=1,2
-        call get_command_argument(2*i+j,text)
-        read(text,*) n
-        iforest(j,-i,:,:)=n
+  foreign_first=command_argument_count()>8
+  do tree=1,merge(2,1,foreign_first)
+     do i=1,3
+        do j=1,2
+           call get_command_argument(6*(tree-1)+2*i+j,text)
+           read(text,*) trees(j,-i,tree)
+        enddo
      enddo
   enddo
+  call activate_native_context(1)
   call random_seed(size=n)
   allocate(seed(n))
   seed=12345

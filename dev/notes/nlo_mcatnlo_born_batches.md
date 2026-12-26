@@ -42,7 +42,9 @@ A Born with two independent s-channel branchings (at least four final-state part
 
 Until this was fixed, the stage sampled the Borns with the order of whichever draw was active, and parked no draw. The n-body sector then reused the Born of the stage, and the next FKS sector drew another order: MC@NLO runs at `vector_size` > 1 stopped with "Incompatible Born points in FKSExplicitSum". Now:
 
-- The order is a choice of the draw, made in step 1 (`draw_schannel_order`, `genps_fks.f`). It depends on the Born tree of the integration channel only, so no sector has to be selected first. A Born with one order takes no random number.
+- The order is a choice of the draw, made in step 1 (`draw_schannel_order`, `genps_fks.f`). A Born with one order takes no random number.
+- It is drawn from the Born tree of this subprocess, which is the same in all its sectors. The tables of the Born trees (`c_configurations`, configuration 0) follow the active native context, though, and in a grouped output that can be the Born of another subprocess: a native history or a loop over all FKS configurations leaves it active. `draw_schannel_order` therefore activates the local context if another one is active. Otherwise it costs one comparison, and no sector is selected for the draw.
+- `sChan_order` stops when no branching is ready. A complete tree always has one, so only a wrong tree gets there. It used to print an error and go on with an unset entry.
 - The draw is parked with its choices, and activated again before its Born is sampled. The same holds for the record pass of the virtuals.
 - Drawing it in step 1, not when the Born is sampled, is what keeps the events the same with `MG7_MC_BORN_PREFETCH=0`.
 - At `vector_size` 1 the first Born point still draws it, so nothing moves there.
@@ -69,18 +71,44 @@ Not covered: a real-channel job (`real_channel_type` 1) draws a new order at eac
 | 1 lane, after | 9.456e-06 ± 3.3e-08 pb (seed 43), the digits of the previous code and of the Fortran output (both from earlier runs) |
 | `MG7_MC_BORN_PREFETCH=0`, 16 lanes | byte-identical events, seeds 42 and 43 |
 | `MG7_MC_VIRTUAL_PREFETCH=0`, 16 lanes | byte-identical events, seed 42 |
-| four leptons (l = e, μ), 16 lanes, after | completes: 2.392e-02 ± 1.1e-04 pb (seed 42). Fortran, seed 42: 2.394e-02 ± 1.0e-04; mean of its 12 grouped and ungrouped runs 2.419e-02 ± 0.3e-04, 2.4 standard deviations higher |
+| four leptons (l = e, μ), 16 lanes, after | completes, 7 seeds; see below |
+| the same with `MG7_MC_BORN_PREFETCH=0` | byte-identical events, seed 42 |
 | pp→e⁺e⁻ and pp→tt̄, MC@NLO, 16 lanes and 1 lane, before and after | byte-identical events (seed 42) |
 | the same, 16 lanes, `MG7_MC_BORN_PREFETCH=0`, after | byte-identical events |
 | the same, fixed order, 16 lanes, before and after | the same results in every job |
 
-Time of one grid job at 16 lanes, user instructions, before and after: pp→e⁺e⁻ +0.47 % (3 repetitions each), pp→tt̄ +0.03 % (2 each). This is the cost of parking and activating each draw once more. Cycles scatter by 1-2 % between repetitions, and are between -0.5 % and +1.1 % in the pairs.
+Time of one grid job at 16 lanes, user instructions, before and after: pp→e⁺e⁻ +0.47 % (3 repetitions each), pp→tt̄ +0.03 % (3 each). This is the cost of parking and activating each draw once more. Cycles scatter by 1-2 % between repetitions, and are between -0.5 % and +1.1 % in the pairs.
 
-Fixed order, pp→W⁺W⁻hh, 16 lanes, before: 1,808,768 Borns evaluated alone and 29,028 prefetched virtuals unused, sum over 32 jobs.
+Fixed order, pp→W⁺W⁻hh, 16 lanes, sum over the jobs of a run:
 
-`tests/unit_tests/fks/test_schannel_order.py` runs the scheduler, the MINT module and the Born sampler of the template on a 2→4 Born with two independent pairs. With the previous `mc_native_cohort.f90` or `mint_module.f90` it fails with "Incompatible Born points".
+| | Before | After |
+|---|---|---|
+| Cross section (pb) | 9.493e-06 ± 2.8e-08 | 9.492e-06 ± 3.6e-08 |
+| Borns evaluated alone | 1,808,768 | 0 |
+| Prefetched Borns unused | 0 of 10,431,416 | 0 of 17,603,512 |
+| Prefetched virtuals unused | 29,028 of 237,968 | 0 of 407,098 |
 
-**Still running when this was written:** four leptons at seeds 43 and 44 and with `MG7_MC_BORN_PREFETCH=0` (seed 42); fixed order for pp→W⁺W⁻hh after the change, which has to show that no Born is evaluated alone and no virtual is wasted; the third timing repetition of pp→tt̄.
+The two runs have different numbers of jobs and points (32 and 48 jobs), so their times cannot be compared.
+
+`tests/unit_tests/fks/test_schannel_order.py` runs the scheduler, the MINT module and the Born sampler of the template on a 2→4 Born with two independent pairs. With the previous `mc_native_cohort.f90` or `mint_module.f90` it fails with "Incompatible Born points". It also makes the Born of another subprocess active before each draw, with another tree or none; `draw_schannel_order` of `9c4b2f3f13` fails there.
+
+Four leptons: the mean of seven seeds (42 to 48) is 2.410e-02 ± 0.5e-04 pb (χ² 12.9 for 6 degrees of freedom), that of 12 Fortran runs (grouped and ungrouped) 2.419e-02 ± 0.3e-04 (16.3 for 11), 1.7 standard deviations higher.
+
+**The first cohort of a grouped output.** The first version of this change (`9c4b2f3f13`) read the tree of whatever Born was active. In MC@NLO, `find_iproc_map` loops over all FKS configurations at the first call of the integrand, and in a grouped output it returned with the last one active, which can be the Born of another subprocess. It now selects a local sector at its end, and `draw_schannel_order` does not rely on it. pp→tt̄j, grouped, 16 lanes, grid set-up jobs of 2 iterations of 1,000 points; `gg→tt̄g` has 15 channels, the other Borns 5:
+
+| Channels | `9c4b2f3f13` | Now |
+|---|---|---|
+| `gg→tt̄g` 8, 10 | "ERROR in sChan_order 0" for the 16 draws of the first cohort, then goes on | the same result, no error |
+| `gg→tt̄g` 6, 12, 15 | segmentation fault | completes |
+| `gg→tt̄g` 1, 5; `gQ→tt̄Q` 1, 4; `QQ̄→tt̄g` 3 | completes | the same result |
+
+A counter in `draw_schannel_order`, without the change to `find_iproc_map`, found another Born active at the first draw of each of these ten jobs and at none of the next 1,023. At fixed order (five of the channels) it found none: there `find_iproc_map` is called only with PineAPPL, and the other loops over all configurations select the previous sector again.
+
+pp→e⁺e⁻jj, grouped, twelve channels of three directories: the other Born had a tree in each of them, so `sChan_order` reported no error. The first draws still took the order of another Born: with the same seed, four set-up jobs gave another result (`gg→e⁺e⁻QQ̄` 1, `QQ̄→e⁺e⁻gg` 1 and 14, `QQ̄→QQ̄e⁺e⁻` 9) and eight the same one. All complete with both versions.
+
+With the final code the events are byte-identical to those of `9c4b2f3f13` for pp→W⁺W⁻hh (16 lanes, seed 42), pp→e⁺e⁻ and pp→tt̄ (16 lanes and 1 lane). Those of pp→tt̄j, 16 lanes, 10,000 events, are byte-identical to the ones before the whole change: 4.052e+02 ± 7.7 and 3.859e+02 ± 4.5 pb (seeds 42 and 43), mean 390.8 ± 3.9, against 395.0 ± 1.8 for three runs of the grouped Fortran output.
+
+For such comparisons compile MC@NLO last: `gensym` writes `channels.txt` for the mode of the compilation, and `launch -x` takes it as it is. After a fixed-order compilation an MC@NLO run gets channels split into initial- and final-state FKS sectors, which `symmetry_fks_v3.f` excludes for event generation.
 
 ### Switch and counters
 
