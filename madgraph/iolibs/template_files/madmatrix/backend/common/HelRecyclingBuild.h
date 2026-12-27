@@ -27,4 +27,10 @@
 #define MADMATRIX_MIXED_FLAVOR_PAGES 1
 #endif
 
+// MADMATRIX_NLO_BORN: the library of an NLO Born, whose outputs (NloBorn.h) take
+// the amplitudes of every helicity row. Not on GPUs, nor with FPTYPE=dd.
+#if __has_include( "NloBornData.h" ) and !defined MADMATRIX_GPUIMPL and !defined MADMATRIX_DOUBLEDOUBLE
+#define MADMATRIX_NLO_BORN 1
+#endif
+
 #endif // HELRECYCLINGBUILD_H

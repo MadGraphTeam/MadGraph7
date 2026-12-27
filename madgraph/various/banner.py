@@ -3460,7 +3460,7 @@ class RunCard(ConfigFile):
                 mapping = {}
                 for b in self.blocks:
                     mapping[b.name] =  b.get_template(self)
-                    if "$%s" % b.name not in text:
+                    if mapping[b.name] and "$%s" % b.name not in text:
                         text += "\n$%s\n" % b.name
                 text = string.Template(text).substitute(mapping)
             if not self.list_parameter:
@@ -6359,13 +6359,30 @@ template_on = \
  %(mue_over_ref)s   =  mue_over_ref  ! ratio to mur if dynamical scale
 """
 running_block_nlo = RunBlock('RUNNING', template_on=template_on, template_off="")
+
+# Helicity recycling at NLO ------------------------------------------------------------------------
+template_on = \
+"""#***********************************************************************
+# Helicity recycling of the matrix elements of an output made with     *
+#   --me_exporter=mg7: the wavefunctions that several helicities share *
+#   are computed once, and the amplitudes that vanish are skipped.     *
+#   The results do not change. The first run after a change of these   *
+#   two or of the param_card measures what vanishes, and recompiles    *
+#   the matrix elements for which that changed.                        *
+#***********************************************************************
+ %(hel_recycling_real)s = hel_recycling_real ! real emission
+ %(hel_recycling_born)s = hel_recycling_born ! Born, with its colour links and spin
+                              ! correlations, and the other counterterms
+"""
+hel_recycling_block_nlo = RunBlock('hel_recycling', template_on=template_on, template_off="")
     
 class RunCardNLO(RunCard):
     """A class object for the run_card for a (aMC@)NLO process"""
      
     LO = False
     
-    blocks = [heavy_ion_block, frame_block_nlo, running_block_nlo]
+    blocks = [heavy_ion_block, frame_block_nlo, running_block_nlo,
+              hel_recycling_block_nlo]
 
     dummy_fct_file = {"dummy_cuts": pjoin("SubProcesses","dummy_fct.f"),
                       "user_dynamical_scale": pjoin("SubProcesses","dummy_fct.f"),
@@ -6405,6 +6422,17 @@ class RunCardNLO(RunCard):
                     'CPU backend of the machine) or a MadMatrix backend for '
                     'an output made with --me_exporter=mg7, auto or fortran '
                     'for one made with --me_exporter=fortran')
+        self.add_param(
+            'hel_recycling_real', False, include=False, hidden=True,
+            comment='real-emission matrix elements of an output made with '
+                    '--me_exporter=mg7: compute once the wavefunctions that '
+                    'several helicities share, and skip the amplitudes that '
+                    'vanish. The results do not change. CPU backends only')
+        self.add_param(
+            'hel_recycling_born', False, include=False, hidden=True,
+            comment='as hel_recycling_real, for the Born matrix elements (with '
+                    'their colour links and spin correlations) and the other '
+                    'counterterms')
         self.add_param("time_of_flight", -1.0, include=False)
         self.add_param('event_norm', 'average')
         #FO parameter

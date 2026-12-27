@@ -33,6 +33,7 @@ import madgraph.iolibs.born_support as born_support
 import madgraph.iolibs.export_v4 as export_v4
 import madgraph.iolibs.export_cpp as export_cpp
 import madgraph.iolibs.helas_call_writers as helas_call_writers
+import madgraph.madevent.hel_recycle as hel_recycle
 import madgraph.various.misc as misc
 
 
@@ -587,13 +588,44 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         cpp_helas_call_writer.physical_flavor_indices = True
         cpp_helas_call_writer.zero_width_parameters = self.nlo_zero_widths(
             matrix_element.get('processes')[0])
-        cpp_helas_call_writer.cmd_options = self.opt.get('output_options', {})
+        cpp_helas_call_writer.cmd_options = self.nlo_output_options(**options)
         options.setdefault('evolves_running', True)
         return self.oneprocessclass(
             matrix_element, cpp_helas_call_writer,
             merge_same_topologies=self.opt.get('merge_same_topologies', True),
             physical_flavor_indices=True, nlo_real_order_blocks=True,
             **options)
+
+    def nlo_output_options(self, library_unit=False, **_options):
+        """The output options of an NLO matrix element. Its directory carries
+        the recipe of the recycled build, as in an LO output ('auto',
+        madgraph_interface.do_output), unless --hel_recycling=False: the run
+        card (hel_recycling_real, hel_recycling_born) decides at launch whether
+        it is built (madmatrix/nlo_hel_recycling.py). An EW Sudakov unit has no
+        build of its own and is compiled for the derivatives too, which are
+        never recycled: it stays plain."""
+        output_options = dict(self.opt.get('output_options') or {})
+        model = getattr(self, '_nlo_tree_model', None)
+        if library_unit or (model and any(spin > 3 for spin in model.get_all_spin())):
+            # no amplitude split for spin 3/2 and 2, as in an LO output
+            output_options['hel_recycling'] = False
+        else:
+            output_options.setdefault('hel_recycling', 'auto')
+        return output_options
+
+    @staticmethod
+    def _defer_hel_recycling(process_exporter, write=True):
+        """Record the recipe of the recycled build of the directory that
+        process_exporter has just written (hel_recycling_filter.defer_at_output),
+        now and not in a pass over every directory at the end: the low-memory
+        generation writes the directories in worker processes. Without write,
+        only forget it (prime_nlo_tree_dependencies writes no directory)."""
+        warmups = model_handling.OneProcessExporterMadMatrix._hr_warmups
+        if process_exporter not in warmups:
+            return
+        warmups.remove(process_exporter)
+        if write:
+            hel_recycling_filter.defer_directory(process_exporter)
 
     def nlo_zero_widths(self, process):
         """The widths that an NLO run compiles as zero (zero_nlo_widths) in
@@ -643,6 +675,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                 process_exporter.write_process_cc_file(False)
             finally:
                 process_exporter.restore_original_numbering()
+                self._defer_hel_recycling(process_exporter, write=False)
             self._collect_couplings(cpp_helas_call_writer)
 
     def _generate_real_directory(self, matrix_element, cpp_helas_call_writer,
@@ -663,6 +696,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                         'Born' if 'nlo_born_data' in options else 'real', dirpath)
             process_exporter.path = dirpath
             process_exporter.generate_process_files()
+            self._defer_hel_recycling(process_exporter)
             # a unit is built by the makefile of the library it belongs to
             for name in self.to_link_in_P if not unit else ():
                 files.ln(pjoin(self.dir_path, 'SubProcesses', name), '.',
@@ -2834,9 +2868,26 @@ C     slot, which the model sets for the active events only
                 # UFO model's ordinary coupling dictionary. Give the isolated
                 # conversion pass its own copy of the exact generated object.
                 tree_couplings.append(copy.deepcopy(coupling))
-        self.convert_model(tree_model, self._wanted_lorentz,
-                           tree_couplings)
+        wanted_lorentz = list(self._wanted_lorentz)
+        if self._finalize_hel_recycling():
+            self._append_unique(
+                wanted_lorentz,
+                hel_recycle.amplitude_split_lorentz(self._wanted_lorentz))
+        self.convert_model(tree_model, wanted_lorentz, tree_couplings)
         self.finalize_nlo_virtuals(model)
+
+    def _finalize_hel_recycling(self):
+        """Give the output the sources of the probe that measures the filters of
+        its recycled builds at launch. Returns whether a directory of the output
+        has a recipe (_defer_hel_recycling)."""
+        if not glob.glob(pjoin(self.dir_path, 'SubProcesses', 'PMM_*',
+                               hel_recycling_filter.RECIPE)):
+            return False
+        self._write_hr_probe_sources()
+        if str((self.opt.get('output_options') or {}).get('hel_recycling')).lower() in ('true', '1', 'yes'):
+            logger.info('--hel_recycling=True: at NLO the run card turns recycling on '
+                        '(hel_recycling_real and hel_recycling_born, False by default).')
+        return True
 
     def finalize_nlo_virtuals(self, model):
         """The loop routines of the C++ virtuals of the output,

@@ -49,7 +49,7 @@
 #include <type_traits>
 #include <vector>
 
-#include "HelRecyclingBuild.h" // MADMATRIX_HR_BUILD
+#include "HelRecyclingBuild.h" // MADMATRIX_HR_BUILD, MADMATRIX_NLO_BORN
 #ifdef MADMATRIX_HR_BUILD
 #include "HelRecyclingScratch.h" // --hel_recycling: the per-thread tables, shared by the subprocess libraries
 #endif
@@ -786,9 +786,10 @@ namespace madmatrix
     if( nalive > 0 && !hrStaleSaid.exchange( true ) )
       printf( "WARNING: --hel_recycling: %d (helicity, amplitude) pair(s) that the recycled build skips\n"
               "WARNING: do not vanish at these parameters (helicity %d, amplitude %d, ...): the build was\n"
-              "WARNING: measured at other parameters (a coupling that was zero there, typically). The matrix\n"
-              "WARNING: element is computed WITHOUT recycling: complete, but slower. Regenerate the output\n"
-              "WARNING: at these parameters to recycle it (an mg7 launch measures them again itself).\n",
+              "WARNING: measured at other parameters (a coupling that was zero there, typically), or for beams\n"
+              "WARNING: along z. The matrix element is computed WITHOUT recycling: complete, but slower.\n"
+              "WARNING: Regenerate the output at these parameters to recycle it (an mg7 or an NLO launch\n"
+              "WARNING: measures them again itself).\n",
               nalive, firstHel, firstAmp );
     return nalive > 0;
   }
@@ -876,6 +877,15 @@ namespace madmatrix
     mgDebug( 1, __FUNCTION__ );
   }
 
+  // What calculate_all_jamps leaves for the color flows of one event page
+  struct HrTables
+  {
+    cxtype_amp_sv* ampAll_sv = nullptr;  // rows mode: every amplitude of every row
+    cxtype_amp_sv* jampAll_sv = nullptr; // fold, expanded: the color flows of every row
+    fptype_amp_sv* numAll_sv = nullptr;  // fold, expanded: its multichannel numerators
+    char* extra = nullptr;               // extraBytes of scratch for the caller
+  };
+
   // One helicity of the page, out of the tables above: its color flows
   // (allJamp_sv[nParity][njampso], zero on input), its multichannel numerators
   // added to the event's and its color flows for the choice of color -- the
@@ -946,9 +956,7 @@ namespace madmatrix
                    const fptype_momenta* allmomenta,
                    const fptype* allcouplings,
                    const unsigned int* iflavorVec,
-                   const cxtype_amp_sv* ampAll_sv,
-                   const cxtype_amp_sv* jampAll_sv,
-                   const fptype_amp_sv* numAll_sv,
+                   const HrTables& tables,
                    cxtype_amp_sv* allJamp_sv,
                    bool storeChannelWeights,
                    fptype_amp* allNumerators,
@@ -958,7 +966,7 @@ namespace madmatrix
   {
     if( cHrRow[ihel] >= 0 )
     {
-      hr_row( ihel, iflavorVec, ampAll_sv, jampAll_sv, numAll_sv, allJamp_sv, storeChannelWeights, allNumerators, jamp2_sv, ievt00 );
+      hr_row( ihel, iflavorVec, tables.ampAll_sv, tables.jampAll_sv, tables.numAll_sv, allJamp_sv, storeChannelWeights, allNumerators, jamp2_sv, ievt00 );
       return;
     }
     hr_unbaked_row( ihel );
@@ -977,6 +985,57 @@ namespace madmatrix
     // (stale amplitudes of another subprocess in the slots of the
     // (helicity, amplitude) pairs this one drops).
     const char hrOwnerTag = 0;
+  }
+
+  // Run the recycled block for one event page (two in mixed precision). The
+  // tables, the wavefunction slots and what the caller asks for on top are MBs
+  // for a big process, in this thread's scratch area (HelRecyclingScratch.h),
+  // which every recycled subprocess library of the output shares rather than
+  // each keeping its own per thread: they are valid until the next call. The
+  // rows mode relies on its table being zero where a page stores nothing: the
+  // area gives it zeroed whenever this library takes it over.
+  inline HrTables
+  hr_tables( const ProcessParameters& params,
+             const fptype_momenta* allmomenta,
+             const fptype* allcouplings,
+             const unsigned int* iflavorVec,
+             const bool storeChannelWeights,
+             const size_t extraBytes,
+             const int ievt00 )
+  {
+    HrTables tables;
+    constexpr auto hr_round = []( size_t bytes ) { return ( bytes + 63 ) / 64 * 64; };
+#ifdef MADMATRIX_HR_ROWS
+    constexpr size_t ampBytes = hr_round( (size_t)nHrRows * nParity * hrNamp * sizeof( cxtype_amp_sv ) );
+    constexpr size_t tableBytes = ampBytes;
+    constexpr size_t zeroedBytes = tableBytes;
+#else
+    constexpr size_t tmpBytes = hr_round( (size_t)nHrRows * nParity * ( hrNtmp > 0 ? hrNtmp : 1 ) * sizeof( cxtype_amp_sv ) );
+    constexpr size_t jampBytes = hr_round( (size_t)nHrRows * nParity * njampso * sizeof( cxtype_amp_sv ) );
+    constexpr size_t numBytes = hr_round( (size_t)nHrRows * nParity * ndiagrams * sizeof( fptype_amp_sv ) );
+    constexpr size_t tableBytes = tmpBytes + jampBytes + numBytes;
+    constexpr size_t zeroedBytes = 0; // the fold and expanded modes clear their tables every page
+#endif
+    constexpr size_t pvecBytes = hr_round( (size_t)hrNwf * np4 * sizeof( fptype_momenta_sv ) );
+    constexpr size_t wBytes = hr_round( (size_t)hrNwf * nw6 * sizeof( cxtype_amp_sv ) );
+    char* scratch = static_cast<char*>( hr_thread_scratch( tableBytes + pvecBytes + wBytes + extraBytes, zeroedBytes, &hrOwnerTag ) );
+#ifdef MADMATRIX_HR_ROWS
+    tables.ampAll_sv = reinterpret_cast<cxtype_amp_sv*>( scratch );
+    cxtype_amp_sv* jampTmpAll_sv = nullptr;
+    tables.jampAll_sv = nullptr;
+    tables.numAll_sv = nullptr;
+#else
+    tables.ampAll_sv = nullptr;
+    cxtype_amp_sv* jampTmpAll_sv = reinterpret_cast<cxtype_amp_sv*>( scratch );
+    tables.jampAll_sv = reinterpret_cast<cxtype_amp_sv*>( scratch + tmpBytes );
+    tables.numAll_sv = reinterpret_cast<fptype_amp_sv*>( scratch + tmpBytes + jampBytes );
+#endif
+    fptype_momenta_sv* pvec_sv = reinterpret_cast<fptype_momenta_sv*>( scratch + tableBytes );
+    cxtype_amp_sv* w_sv = reinterpret_cast<cxtype_amp_sv*>( scratch + tableBytes + pvecBytes );
+    calculate_all_jamps( params, allmomenta, allcouplings, iflavorVec, tables.ampAll_sv, jampTmpAll_sv, tables.jampAll_sv, tables.numAll_sv,
+                         pvec_sv, w_sv, storeChannelWeights, ievt00 );
+    tables.extra = scratch + tableBytes + pvecBytes + wBytes;
+    return tables;
   }
 
   // The whole page: the recycled block (calculate_all_jamps), then the helicity
@@ -1005,59 +1064,24 @@ namespace madmatrix
     using E_ACCESS = HostAccessMatrixElements;
     const int cNGoodHel = params.nGoodHel;
     const int* cGoodHel = params.goodHel;
-    // The tables of the page, the wavefunction slots and the jamps of every
-    // helicity for BLAS: MBs for a big process, in this thread's scratch area
-    // (HelRecyclingScratch.h), which every recycled subprocess library of the
-    // output shares rather than each keeping its own per thread. The rows mode
-    // relies on its table being zero where a page stores nothing: the area
-    // gives it zeroed whenever this library takes it over.
-    constexpr auto hr_round = []( size_t bytes ) { return ( bytes + 63 ) / 64 * 64; };
-#ifdef MADMATRIX_HR_ROWS
-    constexpr size_t ampBytes = hr_round( (size_t)nHrRows * nParity * hrNamp * sizeof( cxtype_amp_sv ) );
-    constexpr size_t tableBytes = ampBytes;
-    constexpr size_t zeroedBytes = tableBytes;
-#else
-    constexpr size_t tmpBytes = hr_round( (size_t)nHrRows * nParity * ( hrNtmp > 0 ? hrNtmp : 1 ) * sizeof( cxtype_amp_sv ) );
-    constexpr size_t jampBytes = hr_round( (size_t)nHrRows * nParity * njampso * sizeof( cxtype_amp_sv ) );
-    constexpr size_t numBytes = hr_round( (size_t)nHrRows * nParity * ndiagrams * sizeof( fptype_amp_sv ) );
-    constexpr size_t tableBytes = tmpBytes + jampBytes + numBytes;
-    constexpr size_t zeroedBytes = 0; // the fold and expanded modes clear their tables every page
-#endif
-    constexpr size_t pvecBytes = hr_round( (size_t)hrNwf * np4 * sizeof( fptype_momenta_sv ) );
-    constexpr size_t wBytes = hr_round( (size_t)hrNwf * nw6 * sizeof( cxtype_amp_sv ) );
 #if defined MADMATRIX_CPP_HAS_BLAS and !defined MADMATRIX_HR_NO_BLAS
-    constexpr size_t blasBytes = ColorMatrixData::shouldUseBlas ? hr_round( (size_t)ncomb * nParity * ncolor * sizeof( cxtype_sv ) ) : 0;
+    constexpr size_t blasBytes = ColorMatrixData::shouldUseBlas ? (size_t)ncomb * nParity * ncolor * sizeof( cxtype_sv ) : 0;
 #else
     constexpr size_t blasBytes = 0;
 #endif
-    char* scratch = static_cast<char*>( hr_thread_scratch( tableBytes + pvecBytes + wBytes + blasBytes, zeroedBytes, &hrOwnerTag ) );
-#ifdef MADMATRIX_HR_ROWS
-    cxtype_amp_sv* ampAll_sv = reinterpret_cast<cxtype_amp_sv*>( scratch );
-    cxtype_amp_sv* jampTmpAll_sv = nullptr;
-    cxtype_amp_sv* jampAll_sv = nullptr;
-    fptype_amp_sv* numAll_sv = nullptr;
-#else
-    cxtype_amp_sv* ampAll_sv = nullptr;
-    cxtype_amp_sv* jampTmpAll_sv = reinterpret_cast<cxtype_amp_sv*>( scratch );
-    cxtype_amp_sv* jampAll_sv = reinterpret_cast<cxtype_amp_sv*>( scratch + tmpBytes );
-    fptype_amp_sv* numAll_sv = reinterpret_cast<fptype_amp_sv*>( scratch + tmpBytes + jampBytes );
-#endif
-    fptype_momenta_sv* pvec_sv = reinterpret_cast<fptype_momenta_sv*>( scratch + tableBytes );
-    cxtype_amp_sv* w_sv = reinterpret_cast<cxtype_amp_sv*>( scratch + tableBytes + pvecBytes );
-    calculate_all_jamps( params, allmomenta, allcouplings, iflavorVec, ampAll_sv, jampTmpAll_sv, jampAll_sv, numAll_sv,
-                         pvec_sv, w_sv, storeChannelWeights, ievt00 );
+    const HrTables tables = hr_tables( params, allmomenta, allcouplings, iflavorVec, storeChannelWeights, blasBytes, ievt00 );
 #if defined MADMATRIX_CPP_HAS_BLAS and !defined MADMATRIX_HR_NO_BLAS
     // The color matrix does not depend on the helicity: for a large-enough one
     // the jamps of every good helicity go to BLAS in one call (see sigmaKin).
     if( ColorMatrixData::shouldUseBlas )
     {
-      cxtype_sv* ghelJamp_sv = reinterpret_cast<cxtype_sv*>( scratch + tableBytes + pvecBytes + wBytes );
+      cxtype_sv* ghelJamp_sv = reinterpret_cast<cxtype_sv*>( tables.extra );
       for( int ighel = 0; ighel < cNGoodHel; ighel++ )
       {
         cxtype_sv* jamp_sv = ghelJamp_sv + (size_t)ighel * nParity * ncolor;
         for( int i = 0; i < nParity * ncolor; i++ ) jamp_sv[i] = cxzero_sv<cxtype_sv>();
         if( !helMask.has( ighel ) ) continue; // a row of another flavor: zero jamps
-        hr_row_or_plain( params, cGoodHel[ighel], allmomenta, allcouplings, iflavorVec, ampAll_sv, jampAll_sv, numAll_sv, jamp_sv,
+        hr_row_or_plain( params, cGoodHel[ighel], allmomenta, allcouplings, iflavorVec, tables, jamp_sv,
                          storeChannelWeights, allNumerators, allDenominators, jamp2_sv, ievt00 );
       }
       color_sum_cpu_blas( allMEs, MEs_ighel, MEs_ighel2, ghelJamp_sv, cNGoodHel, ievt00,
@@ -1075,7 +1099,7 @@ namespace madmatrix
       }
       const fptype_sv me1before = E_ACCESS::kernelAccess( E_ACCESS::ieventAccessRecord( allMEs, ievt00 ) );
       cxtype_amp_sv jamp_sv[nParity * njampso] = {};
-      hr_row_or_plain( params, cGoodHel[ighel], allmomenta, allcouplings, iflavorVec, ampAll_sv, jampAll_sv, numAll_sv, jamp_sv,
+      hr_row_or_plain( params, cGoodHel[ighel], allmomenta, allcouplings, iflavorVec, tables, jamp_sv,
                        storeChannelWeights, allNumerators, allDenominators, jamp2_sv, ievt00 );
       color_sum_cpu( allMEs, jamp_sv, ievt00 );
       // the C-parity weight, as in the plain loop of sigmaKin
@@ -1085,6 +1109,42 @@ namespace madmatrix
     }
   }
 #endif // HelRecycling.inc
+
+#ifdef MADMATRIX_NLO_BORN
+  // The color flows of `nrows` helicity rows of one event page (two in mixed
+  // precision), jamps[nrows][nParity][njampso]: for the outputs that take the
+  // amplitudes of every row and not only their sum (NloBorn.cc). They are those
+  // of calculate_jamps, out of the recycled tables where the build has them.
+  void
+  calculate_jamps_of_rows( const ProcessParameters& params,
+                           const int* rows,
+                           const int nrows,
+                           const fptype_momenta* allmomenta,
+                           const fptype* allcouplings,
+                           const unsigned int* iflavorVec,
+                           cxtype_amp_sv* jamps,
+                           const bool storeChannelWeights,
+                           fptype_amp* allNumerators,
+                           fptype_amp* allDenominators,
+                           const int ievt00 )
+  {
+    for( int i = 0; i < nrows * nParity * njampso; i++ ) jamps[i] = cxzero_sv<cxtype_amp_sv>();
+#ifdef MADMATRIX_HEL_RECYCLING
+    if( !hrUseRecycling ) hr_declined();
+    if( hrUseRecycling && !params.hrStale )
+    {
+      const HrTables tables = hr_tables( params, allmomenta, allcouplings, iflavorVec, storeChannelWeights, 0, ievt00 );
+      for( int i = 0; i < nrows; i++ )
+        hr_row_or_plain( params, rows[i], allmomenta, allcouplings, iflavorVec, tables, jamps + (size_t)i * nParity * njampso,
+                         storeChannelWeights, allNumerators, allDenominators, nullptr, ievt00 );
+      return;
+    }
+#endif
+    for( int i = 0; i < nrows; i++ )
+      calculate_jamps( params, cHel[rows[i]], nullptr, allmomenta, allcouplings, iflavorVec, jamps + (size_t)i * nParity * njampso,
+                       storeChannelWeights, allNumerators, allDenominators, nullptr, ievt00 );
+  }
+#endif
 
   //--------------------------------------------------------------------------
 
@@ -1424,16 +1484,26 @@ namespace madmatrix
     // The rows the helicity loop reads: after the C-parity reduction above,
     // only the representatives (params.goodHel), as madevent bakes them; a row
     // the run time asks for and the table lacks is computed without recycling.
+    // The outputs of an NLO Born (NloBorn.cc) take the amplitudes of every row:
+    // its mirror rows are baked too.
     if( getenv( "MG_DUMP_GOODHEL" ) != nullptr )
     {
-      for( int cross : hrProbeOffShell )
-        printf( "HEL/OFFSHELL: %d\n", cross );
-      for( int ighel = 0; ighel < params.nGoodHel; ighel++ )
-        printf( "Matrix Element/Good Helicity: %d %d\n", 1, params.goodHel[ighel] + 1 );
+      bool baked[ncomb] = {};
       for( int ighel = 0; ighel < params.nGoodHel; ighel++ )
       {
-        const int ihel = params.goodHel[ighel];
+        baked[params.goodHel[ighel]] = true;
+#ifdef MADMATRIX_NLO_BORN
+        if( params.csymOk ) baked[cFlip[params.goodHel[ighel]]] = true;
+#endif
+      }
+      for( int cross : hrProbeOffShell )
+        printf( "HEL/OFFSHELL: %d\n", cross );
+      for( int ihel = 0; ihel < ncomb; ihel++ )
+        if( baked[ihel] ) printf( "Matrix Element/Good Helicity: %d %d\n", 1, ihel + 1 );
+      for( int ihel = 0; ihel < ncomb; ihel++ )
+      {
         if( hrProbeSeen.empty() ) break;
+        if( !baked[ihel] ) continue;
         for( size_t namp = 0; namp < hrProbeSeen[ihel].size(); namp++ )
           if( hrProbeSeen[ihel][namp] and !hrProbeAlive[ihel][namp] )
             printf( "HEL/ZEROAMP: %d %d %d\n", 1, ihel + 1, (int)namp );

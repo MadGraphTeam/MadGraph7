@@ -1108,7 +1108,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_nlo_mg7_no_fortran_reals test_madmatrix_dual test_w_nlo_gen_qcd_mg7 test_g_squared_is_alpha_s_times_4pi test_prefactors test_fortran_me_inventory test_me_journal -t0
+            ./tests/test_manager.py test_nlo_mg7_no_fortran_reals test_nlo_hel_recycling test_madmatrix_dual test_w_nlo_gen_qcd_mg7 test_g_squared_is_alpha_s_times_4pi test_prefactors test_fortran_me_inventory test_me_journal -t0
 
       - name: "unittest_nlo_grouping_loop_madspin"
         if: ${{ !cancelled() }}

@@ -41,6 +41,24 @@ limit test. A manual build can set `NLO_REAL_RUNTIME_BACKEND` (and
 optionally `NLO_REAL_BACKEND` for the libraries built) on the `make` command
 line.
 
+Two hidden run-card entries turn on helicity recycling (each wavefunction is
+computed once for all the helicities that share it, and the amplitudes that
+vanish are skipped), for the CPU backends:
+
+```text
+  True = hel_recycling_real   ! real emission
+  True = hel_recycling_born   ! Born, colour links, spin correlations, other counterterms
+```
+
+`update hel_recycling`, in the question that edits the cards, shows them. The
+results do not change. What vanishes is measured at launch, at the parameters
+of the run, and only the libraries for which that (or an entry) changed are
+built again; `--nocompile` refuses a run card whose entries are not those of the
+last build. A process that cannot be recycled (several amplitude orders,
+parameters that `running.py` evolves, particles of spin 3/2 or 2) keeps the plain
+code. `output --hel_recycling=False` leaves the recycled code out altogether.
+See `dev/notes/nlo_madmatrix_helicity_recycling.md`.
+
 `MG7_NLO_REAL_PARAM_CARD` and `MG7_NLO_REAL_LIBRARY_DIR` override the default
 locations. Otherwise they are resolved relative to `libnlo_real_bridge.so`, which
 keeps a moved generated tree usable. The default card is

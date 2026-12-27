@@ -113,6 +113,21 @@ namespace madmatrix
                    fptype_amp* allDenominators,      // input/output: multichannel denominators[nevt]
                    fptype_amp_sv* jamp2_sv,          // output: jamp2 for the color choice (nullptr if disabled)
                    const int ievt00 );               // input: first event number in the event page
+  // An NLO Born library: the jamps of nrows helicity rows (indices of cHel) of one
+  // event page, jamps[nrows][nParity][njampso], and with storeChannelWeights their
+  // |amp|^2 added to the numerators, as one calculate_jamps call per row gives them
+  void
+  calculate_jamps_of_rows( const ProcessParameters& params,
+                           const int* rows,
+                           const int nrows,
+                           const fptype_momenta* allmomenta,
+                           const fptype* allcouplings,
+                           const unsigned int* iflavorVec,
+                           cxtype_amp_sv* jamps,
+                           const bool storeChannelWeights,
+                           fptype_amp* allNumerators,
+                           fptype_amp* allDenominators,
+                           const int ievt00 );
   const short* getHelicities();
   int broken_symmetry_factor( const int iflavor );
   // With crossing (ProcessTables::use_crossing): the identical-final-state

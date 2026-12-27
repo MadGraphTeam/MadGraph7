@@ -2564,6 +2564,15 @@ def get_called_function(line):
         return None
     return after_call.split('(', 1)[0].strip().split()[-1]
 
+def amplitude_split_lorentz(wanted_lorentz):
+    """The P1N routines that the amplitude split calls, as (name, tags, outgoing)
+    entries of the wanted Lorentz structures of an output: one per amplitude
+    routine (outgoing 0) of `wanted_lorentz`."""
+
+    return [(name, tuple(flag) + ('P1N',), -1)
+            for (name, flag, out) in wanted_lorentz if out == 0]
+
+
 def plan_amp_split(new_amps, is_wavefunction):
     """How to split a set of unfolded amplitudes into partial contractions.
 
