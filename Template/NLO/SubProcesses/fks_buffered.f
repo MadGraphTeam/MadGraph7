@@ -1286,8 +1286,8 @@ c For tests of virtuals
       common/cxnormsv/xnormsv
       double precision vrat
 
-      double precision virt_wgt,ran2
-      external ran2
+      double precision virt_wgt,ran2,virtual_decision_uniform
+      external ran2,virtual_decision_uniform
 
       character*4 abrv
       common /to_abrv/ abrv
@@ -1658,7 +1658,9 @@ CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC
       enddo
 
       if (fold.eq.0) then
-         if ((ran2().le.virtual_fraction(ichan) .and.
+c The uniform of the virtual trick: in a cohort drawn with the draw
+c (mint_module draw_virtual_uniforms), otherwise ran2()
+         if ((virtual_decision_uniform().le.virtual_fraction(ichan) .and.
      $        abrv(1:3).ne.'nov').or.abrv(1:4).eq.'virt') then
             if(timing_sampled)call timing_enter(timing_virtual)
             Call binothlha_amp_frame(p_born,born_wgt,virt_wgt,

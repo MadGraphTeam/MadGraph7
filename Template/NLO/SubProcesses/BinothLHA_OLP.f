@@ -335,3 +335,11 @@ c Particle types (=color) of i_fks, j_fks and fks_mother
      &     triplet,' triplets in Born (both massless), sum =',conversion
       return
       end
+
+
+      logical function virtual_prefetchable()
+c The record pass of the virtual prefetch (driver_mintFO.f, driver_mintMC.f)
+c would evaluate this virtual and drop the result: no prefetch here
+      implicit none
+      virtual_prefetchable=.false.
+      end

@@ -8,6 +8,7 @@ c uses only the tree setup, beam sampler and Born-momentum generator.
       include 'nexternal.inc'
       private
       public generate_momenta_born,initialize_born_chart,
+     $     draw_born_chart_order,
      $     generate_tau_y_wrapper,sample_real_channel
 
 c The initialized channel supplies this private Born sampling chart.
@@ -361,6 +362,16 @@ c Set one_body to true if it's a 2->1 process at the Born (i.e. 2->2 for the n+1
 
       return
       end subroutine initialize_born_chart
+
+
+      subroutine draw_born_chart_order()
+c Draw the order of the s-channel masses of the active point in the
+c initialized chart, unless it has one. Every Born point sampled for the
+c active point afterwards uses it (sChan_order).
+      implicit none
+      integer order(-nexternal:0)
+      if(ns_channel.gt.0) call sChan_order(ns_channel,order)
+      end subroutine draw_born_chart_order
 
 
       subroutine generate_inv_mass_sch(ns_channel,itree,m,sqrtshat_born

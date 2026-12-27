@@ -1906,6 +1906,76 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
         self.assertEqual(support.madmatrix_colour_links(record, manifest), [[1, 2]])
         self.assertIsNone(support.madmatrix_born_mismatch(record, manifest))
 
+    def test_a_colour_link_does_not_rebuild_the_born(self):
+        """sborn_sf reads the colour link only: the Born, its channel weights
+        and its flows are left out. A charge link is made of the Born."""
+        lines = self.provider_lines(self.manifest(), [('g', 'real', '1')])
+        start = lines.index('if(.not.(request%links_only.and.request%colour))then')
+        link = lines.index('if(request%colour)then', start)
+        depth, end = 0, None
+        for position in range(start, link):
+            if re.match(r'if\(.*\)then$', lines[position]):
+                depth += 1
+            elif lines[position] == 'endif':
+                depth -= 1
+                if depth == 0:
+                    end = position
+                    break
+        self.assertIsNotNone(end)
+        for statement in ('result%born=mm_sum', 'result%diagrams=mm_diagrams',
+                          'result%flows=mm_flows', 'result%flow_orders=mm_flow_orders'):
+            self.assertTrue(start < lines.index(statement) < end, statement)
+        # what the link reads is set before
+        for statement in ('mm_w(mm_i)=mm_gs**mm_qcd(mm_i)*mm_e**mm_qed(mm_i)',
+                          'mm_lib=>mmb_libraries(2)'):
+            self.assertLess(lines.index(statement), start)
+
+    @unittest.skipUnless(shutil.which('gfortran'), 'requires gfortran')
+    def test_a_result_answers_its_own_point_only(self):
+        """The result of a reusable request (sborn) is taken again for the
+        same momenta, model state and sector, and not after another request
+        or a recorded one."""
+        source = Path(support.__file__).resolve().parents[2]/'Template/NLO/Source/BornSupport'
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            (work/'check.f90').write_text('''program check
+  use mc_born_types
+  implicit none
+  type(BornResult) :: result
+  type(BornModelState) :: state,other
+  real(8) :: p(0:3,4),q(0:3,4)
+  p=1d0
+  q=p
+  q(3,4)=nearest(1d0,1d0)
+  state%real_values=[1.2d0]
+  state%complex_values=[(0.3d0,0d0)]
+  state%configuration_epoch=1
+  if(born_answers(result,p,state,2))stop 1
+  call born_reset_result(result)
+  result%born=7d0
+  call born_set_point(result,p,state,2)
+  if(.not.born_answers(result,p,state,2))stop 2
+  if(born_answers(result,q,state,2))stop 3
+  if(born_answers(result,p,state,1))stop 4
+  other=state
+  other%real_values=[1.3d0]
+  if(born_answers(result,p,other,2))stop 5
+  other=state
+  other%configuration_epoch=2
+  if(born_answers(result,p,other,2))stop 6
+  if(result%born.ne.7d0)stop 7
+  call born_reset_result(result)
+  if(born_answers(result,p,state,2))stop 8
+  call born_set_point(result,p,state,2)
+  call born_recorded_result(result,1,2,3,2,1)
+  if(born_answers(result,p,state,2))stop 9
+end program
+''')
+            subprocess.run(['gfortran', '-O2', '-fcheck=all', str(source/'mc_born_types.f90'),
+                            'check.f90', '-o', 'check'], cwd=work, check=True)
+            result = subprocess.run([str(work/'check')], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_provider_orders_beyond_the_born(self):
         """The Born leaves out a squared order without amp_split position
         (test_order_tables)."""

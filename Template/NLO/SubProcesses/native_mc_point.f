@@ -43,6 +43,9 @@ c Saved state precisely at the existing inner native H real return.
          integer(int64) :: draw_id=0
          logical :: batched=.true.
          integer :: sequence=0,status=mc_fold_complete,resume_ifl=-1
+c The prepare stage of the cohort chose the FKS group of the draw, and
+c sampled its Born point if it asked for its Borns.
+         logical :: prepared=.false.
          type(native_fold_sample) sample
          type(native_flow_cursor) flow
          type(native_history_cursor) history
@@ -71,6 +74,7 @@ c Live COMMONs with readers after the real return or during closing.
          double precision,allocatable :: coordinates(:,:)
       end type
       public :: park_native_point,activate_native_point,native_flow_cursor
+      public :: begin_native_stage
       public :: recycle_native_point,settle_native_points,
      $     release_native_points
       contains
@@ -233,6 +237,15 @@ c ordinary sector with native_mapping temporarily disabled.
       granny=point%granny
       write_granny=point%write_granny
       point%parked=.false.
+      end subroutine
+
+      subroutine begin_native_stage()
+c The state of a point that has not started, for the prepare stage of a
+c cohort, which visits its draws before any of them starts.
+      call materialize_native_shower()
+      native_mapping=.false.
+      shared_real_active=.false.
+      call mc_set_history(0)
       end subroutine
 
       subroutine settle_native_points()

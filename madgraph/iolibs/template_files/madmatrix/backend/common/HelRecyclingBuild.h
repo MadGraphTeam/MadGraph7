@@ -1,0 +1,30 @@
+// Copyright (C) 2020-2026 CERN and UCLouvain.
+// Licensed under the GNU Lesser General Public License (version 3 or later).
+//==========================================================================
+// What this build evaluates, decided here only: the kernels
+// (HelAmps_<model>.h, JampsPreamble.h, SigmaKin.cc) and the code that lays out
+// their events (umami.cc) must agree.
+//==========================================================================
+#ifndef HELRECYCLINGBUILD_H
+#define HELRECYCLINGBUILD_H 1
+
+#include "MadMatrixConfig.h" // MADMATRIX_SIMD, MADMATRIX_GPUIMPL
+
+// MADMATRIX_HR_BUILD: the build has the recycled calls of --hel_recycling.
+// Not on GPUs. Not the warm-up probe, which measures the plain calls. Not
+// FPTYPE=dd: the recycled calls skip the amplitudes the FP64 warm-up judged
+// vanishing, an error of up to ~1e-14 on a double-double result.
+// Not DUAL=1: the warm-up did not look at the derivative of what they skip.
+#if __has_include( "HelRecycling.inc" ) and !defined MADMATRIX_GPUIMPL and !defined MG_HR_PROBE and !defined MADMATRIX_DOUBLEDOUBLE and !defined MADMATRIX_DUAL
+#define MADMATRIX_HR_BUILD 1
+#endif
+
+// MADMATRIX_MIXED_FLAVOR_PAGES: the events of a SIMD page may have different
+// flavors. The recycled calls test the flavor of their page once, so every
+// kernel of their build takes pages of one flavor, and has no code to look at
+// the flavor of each lane: that would cost up to 5 % of the matrix element.
+#if defined MADMATRIX_SIMD and !defined MADMATRIX_HR_BUILD
+#define MADMATRIX_MIXED_FLAVOR_PAGES 1
+#endif
+
+#endif // HELRECYCLINGBUILD_H

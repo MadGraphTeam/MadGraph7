@@ -923,6 +923,65 @@ endif
 endif
 endif
 
+# The C++ virtual of an NLO output (madmatrix/nlo_virtual.py), in the P directories that hold
+# LoopNumerator.h: the kernel and its UMAMI entry point (LoopUmami.cc), the reductions
+# (backend/common/LoopVirtual.cc and the Fortran shims of LoopBuild.mk) and the couplings
+# (LoopModelValues.cc), these two with strict arithmetic whatever the kernel's, every symbol
+# hidden but the entry points (LoopExports). With a reduction in quadruple precision, the
+# double-double rescue library (LoopRescue.cc) next to it, which the library loads when an event
+# needs it: the kernel with CompleXDW's default modes (dev/notes/nlo_madmatrix_virtual_phase3d.md,
+# plan change 12), at -O2 and without clang's SLP vectorizer in the scalar build.
+ifneq ($(wildcard LoopNumerator.h),)
+  ifneq ($(GPUCC),)
+    $(error the C++ virtual has no GPU build (BACKEND=$(BACKEND)))
+  endif
+  ifneq ($(FPTYPE)$(DUALTAG),d)
+    $(error the C++ virtual is built with FPTYPE=d, not FPTYPE=$(FPTYPE)$(if $(DUALTAG), DUAL=1))
+  endif
+  include LoopBuild.mk
+  override LOOP_STRICTFLAGS = $(filter-out -ffast-math,$(CXXFLAGS)) -fno-fast-math -ffp-contract=off
+  override objects_lib = $(BUILDDIR)/LoopUmami.o $(BUILDDIR)/LoopVirtual.o $(BUILDDIR)/LoopModelValues.o \
+    $(patsubst %%.f90,$(BUILDDIR)/%%.o,$(LOOP_SHIMS))
+  # the Fortran runtime of the shims and of the reductions, and the compiler's support library
+  # (the software quadruple precision of CutTools under clang++)
+  override LOOP_FCLIBDIR := $(dir $(shell $(FC) -print-file-name=libgfortran.$(if $(filter Darwin,$(UNAME_S)),dylib,so)))
+  override LOOP_FCLIBS = -L$(LOOP_FCLIBDIR) -Wl,-rpath,$(LOOP_FCLIBDIR) -lgfortran $(if $(wildcard $(LOOP_FCLIBDIR)libquadmath.*),-lquadmath) \
+    $(shell $(FC) -print-libgcc-file-name)
+  ifeq ($(UNAME_S),Darwin)
+    override LOOP_EXPORTS = -Wl,-exported_symbols_list,LoopExports.txt
+    override LOOP_RESCUE_EXPORTS = -Wl,-exported_symbols_list,LoopRescueExports.txt
+  else
+    override LOOP_EXPORTS = -Wl,--version-script=LoopExports.map
+    override LOOP_RESCUE_EXPORTS = -Wl,--version-script=LoopRescueExports.map
+  endif
+  override LOOP_LIBFLAGS = $(LOOP_LINK) $(LOOP_FCLIBS) $(LOOP_EXPORTS)
+  ifeq ($(LOOP_RESCUE),1)
+    override LOOP_RESCUE_LIB = lib$(MADMATRIX_LIB)_rescue.so
+    override LOOP_RESCUE_OBJECTS = $(BUILDDIR)/rescue/LoopRescue.o $(BUILDDIR)/rescue/LoopVirtual.o \
+      $(patsubst %%.f90,$(BUILDDIR)/rescue/%%.o,$(LOOP_RESCUE_SHIMS))
+    # CompleXDW's division mode 3 takes an FMA: the backend's, the host's, or its exact software one
+    override LOOP_DDFLAGS = $(OPTFLAGS:-O3=-O2) -std=c++20 -fPIC $(AVXFLAGS) -fno-fast-math -ffp-contract=off \
+      -DMADMATRIX_FPTYPE_DOUBLE -DMADMATRIX_FPTYPE2_DOUBLE -DMADMATRIX_DOUBLEDOUBLE -fvisibility=hidden -fvisibility-inlines-hidden
+    ifeq ($(UNAME_M),x86_64)
+      ifneq ($(filter scalar simd_128,$(BACKEND)),)
+        ifeq ($(shell grep -m1 -cw fma /proc/cpuinfo 2>/dev/null),1)
+          override LOOP_DDFLAGS += -mfma
+        else
+          override LOOP_DDFLAGS += -DXDW_ALLOW_SOFTWARE_FMA
+        endif
+      endif
+    endif
+    ifeq ($(BACKEND),scalar)
+      ifneq ($(shell $(CXX) --version | grep -c clang),0)
+        override LOOP_DDFLAGS += -fno-slp-vectorize
+      endif
+    endif
+    ifneq ($(shell $(CXX) --version | egrep '^Apple clang'),)
+      override LOOP_DDFLAGS += -mmacosx-version-min=11.3
+    endif
+  endif
+endif
+
 # --hel_recycling: the chunks of a big recycled block, in translation units of
 # their own so that they build in parallel (see HelRecyclingChunks.h). CPU only:
 # the GPU backend ignores the recycled build, and so does the warm-up probe.
@@ -972,7 +1031,7 @@ vpath %%.cc ../../src/rambo
 .DEFAULT_GOAL := all.$(TAG)
 
 # First target (default goal): build the process library (which also builds the common library as a dependency)
-all.$(TAG): $(BUILDDIR)/.build.$(TAG) $(LIBDIR)/lib$(MADMATRIX_LIB).so
+all.$(TAG): $(BUILDDIR)/.build.$(TAG) $(LIBDIR)/lib$(MADMATRIX_LIB).so $(if $(LOOP_RESCUE_LIB),$(LIBDIR)/$(LOOP_RESCUE_LIB))
 
 # Target: the process library alone, whatever the default goal of the makefile
 # including this one (the standalone one adds check_sa.exe to it)
@@ -1029,6 +1088,29 @@ $(BUILDDIR)/EWSudakovUnit_%%.o : ../../backend/common/EWSudakovUnit.cc EWSudakov
 	$(CXX) $(CPPFLAGS) -IEWSudakov/$* $(filter-out -I.,$(INCFLAGS)) $(CXXFLAGS) $(PCHFLAGS) -DMADMATRIX_EWSUDAKOV_UNIT=$* -c $< -o $@
 endif
 
+# The C++ virtual (see above): its strict objects, its shims, and its rescue library
+ifneq ($(wildcard LoopNumerator.h),)
+$(BUILDDIR)/LoopUmami.o: CXXFLAGS += $(if $(LOOP_RESCUE_LIB),-DMADMATRIX_LOOP_RESCUE_LIBRARY='"$(LOOP_RESCUE_LIB)"')
+$(BUILDDIR)/LoopVirtual.o: ../../backend/common/LoopVirtual.cc ../../backend/common/*.h LoopBuild.mk $(BUILDDIR)/.build.$(TAG)
+	$(CXX) $(CPPFLAGS) $(INCFLAGS) $(LOOP_STRICTFLAGS) $(LOOP_DEFINES) -c $< -o $@
+$(BUILDDIR)/LoopModelValues.o: ../../backend/common/LoopModelValues.cc LoopCouplings.h ../../backend/common/*.h $(wildcard $(SRC)/Arithmetics/CompleXDW/*.h $(SRC)/Arithmetics/CompleXDW/src/*.h) $(BUILDDIR)/.build.$(TAG)
+	$(CXX) $(CPPFLAGS) $(INCFLAGS) $(LOOP_STRICTFLAGS) -DMADMATRIX_LOOP_MODEL_DOUBLEDOUBLE -c $< -o $@
+$(BUILDDIR)/Loop%%.o: ../../backend/common/Loop%%.f90 LoopBuild.mk $(BUILDDIR)/.build.$(TAG)
+	$(FC) -O2 -fPIC $(LOOP_SHIM_INCLUDE_Loop$*) -J$(BUILDDIR) -c $< -o $@
+ifeq ($(LOOP_RESCUE),1)
+$(BUILDDIR)/rescue/.dir: $(BUILDDIR)/.build.$(TAG)
+	@mkdir -p $(BUILDDIR)/rescue && touch $@
+$(BUILDDIR)/rescue/LoopRescue.o: LoopRescue.cc LoopNumerator.h ../../backend/$(BACKENDDIR)/*.h ../../backend/common/*.h $(SRC)/*.h $(wildcard $(SRC)/Arithmetics/*.h $(SRC)/Arithmetics/CompleXDW/*.h $(SRC)/Arithmetics/CompleXDW/src/*.h) $(BUILDDIR)/rescue/.dir
+	$(CXX) $(CPPFLAGS) $(INCFLAGS) $(LOOP_DDFLAGS) -c $< -o $@
+$(BUILDDIR)/rescue/LoopVirtual.o: ../../backend/common/LoopVirtual.cc ../../backend/common/*.h LoopBuild.mk $(BUILDDIR)/rescue/.dir
+	$(CXX) $(CPPFLAGS) $(INCFLAGS) $(LOOP_STRICTFLAGS) $(LOOP_RESCUE_DEFINES) -fvisibility=hidden -fvisibility-inlines-hidden -c $< -o $@
+$(BUILDDIR)/rescue/Loop%%.o: ../../backend/common/Loop%%.f90 LoopBuild.mk $(BUILDDIR)/rescue/.dir
+	$(FC) -O2 -fPIC $(LOOP_SHIM_INCLUDE_Loop$*) -J$(BUILDDIR)/rescue -c $< -o $@
+$(LIBDIR)/$(LOOP_RESCUE_LIB): $(LOOP_RESCUE_OBJECTS) LoopRescueExports.txt LoopRescueExports.map
+	$(CXX) -shared -o $@ $(LOOP_RESCUE_OBJECTS) $(LOOP_RESCUE_LINK) $(LOOP_FCLIBS) $(LOOP_RESCUE_EXPORTS)
+endif
+endif
+
 #-------------------------------------------------------------------------------
 
 # Target (and build rules): common (src) library
@@ -1063,7 +1145,7 @@ endif
 # Target (and build rules): process shared library (C++ or CUDA/HIP, selected by GPUCC)
 ifeq ($(GPUCC),)
 $(LIBDIR)/lib$(MADMATRIX_LIB).so: $(LIBDIR)/lib$(MADMATRIX_COMMONLIB).so $(objects_lib)
-	$(CXX) -shared -o $@ $(objects_lib) $(CXXLIBFLAGSNAME) $(CXXLIBFLAGSRPATH2) -L$(LIBDIR) -l$(MADMATRIX_COMMONLIB) $(CPPBLASLIBFLAGS)
+	$(CXX) -shared -o $@ $(objects_lib) $(CXXLIBFLAGSNAME) $(CXXLIBFLAGSRPATH2) -L$(LIBDIR) -l$(MADMATRIX_COMMONLIB) $(CPPBLASLIBFLAGS) $(LOOP_LIBFLAGS)
 else
 $(LIBDIR)/lib$(MADMATRIX_LIB).so: $(LIBDIR)/lib$(MADMATRIX_COMMONLIB).so $(objects_lib)
 	$(GPUCC) --shared -o $@ $(objects_lib) $(GPULIBFLAGSNAME) $(GPULIBFLAGSRPATH2) -L$(LIBDIR) -l$(MADMATRIX_COMMONLIB) $(BLASLIBFLAGS)

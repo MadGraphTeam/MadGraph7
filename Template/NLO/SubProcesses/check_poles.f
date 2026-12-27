@@ -18,6 +18,10 @@ C
       double precision tolerance, tolerance_default
       double precision, allocatable :: accuracies(:)
       double precision ren_scale, energy
+c The scale of the running parameters of the model (setscales.f): the
+c extra scale of update_as_param is mue_over_ref times it
+      double precision model_scale
+      common /model_scale/model_scale
       include 'genps.inc'
       include 'nexternal.inc'
       include 'nFKSconfigs.inc'
@@ -128,6 +132,7 @@ c     not equal to it so as to be sensitive to all logs in the check.
 
       mu_r = ren_scale
       qes2 = ren_scale**2
+      model_scale = ren_scale
 
       do i = nincoming+1, nexternal-1
           pmass_rambo(i-nincoming) = pmass(i)

@@ -278,6 +278,28 @@ class TestRealFiles(unittest.TestCase):
                                             'born_facades.f')):
                     self.assertNotIn('born_helicity_state_equal', read(path))
 
+    def test_repeated_borns_are_answered_by_their_result(self):
+        """In an mg7 output sborn takes the result of its last request again
+        when it repeats it, except in record mode, and sborn_sf asks for the
+        link alone. A Fortran provider sees every request."""
+        for pdir in pdirs(output('dy_mg7')):
+            facades = read(pjoin(pdir, 'born_facades.f')).lower()
+            sborn = facades[facades.index('subroutine sborn('):]
+            sborn = sborn[:sborn.index('\n      end\n')]
+            self.assertIn('request%reusable=.true.', sborn)
+            links = facades[facades.index('subroutine sborn_sf('):]
+            links = links[:links.index('\n      end\n')]
+            self.assertIn('request%links_only=.true.', links)
+            self.assertEqual(facades.count('reusable'), 1)
+            local = re.sub(r'\s*\n     \$\s*', '', read(pjoin(pdir, 'born_support.f')).lower())
+            self.assertIn('if(request%reusable.and..not.born_recording)then', local)
+            self.assertIn('born_answers(result,p,state,nfksprocess)', local)
+        for pdir in pdirs(output('dy_ref')):
+            for name in ('born.f', 'sborn_sf.f', 'born_support.f'):
+                text = read(pjoin(pdir, name)).lower()
+                self.assertNotIn('reusable', text)
+                self.assertNotIn('links_only', text)
+
 
 class TestEWSudakovWrapper(unittest.TestCase):
     """A process without EW Sudakov terms has no Sudakov wrapper (and no

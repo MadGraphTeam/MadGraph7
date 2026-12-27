@@ -6,7 +6,7 @@ Status (2026-12-22):
 - Step 0 (measurements) is done; results below.
 - The design was approved with the colour and spin algebra in C++. Decision 9 of the plan kept that algebra in Fortran; the numbers behind the change are in "Colour and spin algebra: C++ or Fortran".
 - Items 1–5 are built (uncommitted on the branch) and validated: see "Validation results". FO with the Born prefetched is byte-identical to evaluated alone for all eight outputs, and cross sections agree with the Fortran Born (W+j: see the Fortran Born helicity-filter bug in "Findings on the way").
-- Item 6 (MC@NLO) is not built. An MC@NLO Born is evaluated alone, at width 1 (see "6. MC@NLO").
+- Item 6 (MC@NLO) was built later: `dev/notes/nlo_mcatnlo_born_batches.md`. The text and the timings below describe the state before it, when an MC@NLO Born was evaluated alone, at width 1.
 - The UMAMI 1.6 keys are a local draft. They are not published: the #512 author must agree to them first.
 
 Base: branch `claude/nlo-phase3c-madmatrix-born-bfae15` at `c15f9b2768`. The benchmark kit is outside the repository (see "Reproduction").
@@ -374,7 +374,7 @@ Built differently from the design: there is no C++ bridge and there are no `mg7_
 
 ### 6. MC@NLO
 
-Not built. In `mc_native_cohort` the lanes advance until they wait for a real, and the Born is evaluated inline, never suspended. Batching it needs one of:
+Not built in 3c; `dev/notes/nlo_mcatnlo_born_batches.md` records what was built instead of the two options below. In `mc_native_cohort` the lanes advance until they wait for a real, and the Born is evaluated inline, never suspended. Batching it needs one of:
 - Born suspension points in `sigintF_advance`;
 - recording a lane's Born requests at its first real wait, so that only the Borns after that wait batch.
 

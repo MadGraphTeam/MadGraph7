@@ -407,14 +407,17 @@ _Static_assert(UMAMI_META_COLOR_BASIS==27,"1.6 draft Born metadata");
 _Static_assert(UMAMI_META_EW_SUDAKOV_INTERFERENCES==28,"1.6 draft Sudakov metadata");
 _Static_assert(UMAMI_META_PARAMETER_DERIVATIVES==29,"1.6 draft derivative metadata");
 _Static_assert(UMAMI_IN_G_STRONG_EXTRA_SCALE==21,"running.py extra scale");
-_Static_assert(UMAMI_INPUT_KEY_COUNT==22,"1.6 draft inputs");
+_Static_assert(UMAMI_IN_EXTRA_SCALE==22,"running.py extra scale itself");
+_Static_assert(UMAMI_INPUT_KEY_COUNT==23,"1.6 draft inputs");
 _Static_assert(UMAMI_OUT_HELICITY_MATRIX_ELEMENTS==23,"1.6 draft Born outputs");
 _Static_assert(UMAMI_OUT_HELICITY_FLIP==24,"1.6 draft Born outputs");
 _Static_assert(UMAMI_OUT_COLOR_AMPLITUDES==25,"1.6 draft Born outputs");
 _Static_assert(UMAMI_OUT_MATRIX_ELEMENT_DERIVATIVE==26,"1.6 draft derivative outputs");
 _Static_assert(UMAMI_OUT_SQUARED_ORDERS_DERIVATIVE==27,"1.6 draft derivative outputs");
 _Static_assert(UMAMI_OUT_EW_SUDAKOV_DERIVATIVE==28,"1.6 draft Sudakov outputs");
-_Static_assert(UMAMI_OUTPUT_KEY_COUNT==29,"1.6 draft outputs");
+_Static_assert(UMAMI_OUT_LOOP_ACCURACY==29,"1.6 draft loop outputs");
+_Static_assert(UMAMI_OUT_LOOP_RETURN_CODE==30,"1.6 draft loop outputs");
+_Static_assert(UMAMI_OUTPUT_KEY_COUNT==31,"1.6 draft outputs");
 '''
         for path in self._umami_headers():
             compiled = subprocess.run(['gcc', '-std=c11', '-x', 'c',
@@ -426,9 +429,16 @@ _Static_assert(UMAMI_OUTPUT_KEY_COUNT==29,"1.6 draft outputs");
     @unittest.skipUnless(shutil.which('gcc'), 'requires a C11 compiler')
     def test_fortran_born_loader_uses_the_umami_enumerators(self):
         """The NLO Born loader of libmc_born_support (mc_born_madmatrix.f90)
-        repeats the UMAMI enumerators it uses: each must be the header's."""
+        and that of the C++ virtual (mc_virtual_madmatrix.f90) repeat the
+        UMAMI enumerators they use: each must be the header's."""
+        for name, key in (('mc_born_madmatrix.f90', 'out_helicity_flip'),
+                          ('mc_virtual_madmatrix.f90', 'out_loop_return_code')):
+            with self.subTest(loader=name):
+                self._check_loader_enumerators(name, key)
+
+    def _check_loader_enumerators(self, filename, expected):
         path = os.path.join(MG5DIR, 'Template', 'NLO', 'Source', 'BornSupport',
-                            'mc_born_madmatrix.f90')
+                            filename)
         with open(path) as stream:
             source = re.sub(r'&\s*\n\s*', ' ', stream.read())
         names = {'umami_success': 'UMAMI_SUCCESS',
@@ -439,7 +449,7 @@ _Static_assert(UMAMI_OUTPUT_KEY_COUNT==29,"1.6 draft outputs");
                 r'integer\(c_int\),\s*parameter\s*::([^\n]*)', source):
             for name, value in re.findall(r'(\w+)\s*=\s*(\d+)', statement):
                 values[name] = int(value)
-        self.assertIn('out_helicity_flip', values)
+        self.assertIn(expected, values)
         asserts = []
         for name, value in sorted(values.items()):
             prefix = name.split('_', 1)[0]

@@ -5,7 +5,7 @@ c interfaces come from contained procedures, not repeated declarations.
 c Sampling and radiation kernels live in their own lower-level modules.
       use fks_born_sampling, only: generate_momenta_born,
      $     initialize_born_chart,generate_tau_y_wrapper,
-     $     sample_real_channel
+     $     sample_real_channel,draw_born_chart_order
       use fks_radiation_maps, only: generate_momenta_massless_final,
      $     generate_momenta_massive_final,generate_momenta_initial,
      $     generate_momenta_massless_final_inverse,
@@ -26,7 +26,7 @@ c Sampling and radiation kernels live in their own lower-level modules.
      $     generate_born_contribution,generate_born_event,
      $     generate_real_phase_space,generate_prepared_fks_point,
      $     generate_momenta,generate_native_momenta,invert_fks_radiation,
-     $     generate_momenta_real_channels
+     $     generate_momenta_real_channels,draw_schannel_order
 
 c A reusable Born point is an input to radiation generation. Its
 c sampling measure and provenance remain independent of any radiation
@@ -145,11 +145,13 @@ c cnbody is true, so this entry must not mean "Born momenta only".
 c Born/virtual integration still uses the regulated FKS soft-endpoint
 c measure and massive-branch support. Keep that adapter distinct from
 c sampling a plain Born point, whose measure contains no radiation.
+c A Born point already sampled in point (prepare_native_borns) is reused
+c on the conditions of fks_born_matches.
       implicit none
       include 'timing_variables.inc'
       integer ndim,iconfig
       double precision wgt,x(99)
-      type(fks_phase_space_point),intent(out) :: point
+      type(fks_phase_space_point),intent(inout) :: point
 
       if(timing_sampled)call timing_enter(timing_phase_space)
       call initialize_fks_phase_space(iconfig)
@@ -282,6 +284,45 @@ c This routine neither samples momenta nor applies an integration weight.
       call initialize_fks_recoil()
       call initialize_born_chart(itree)
       end subroutine initialize_fks_phase_space
+
+
+      subroutine draw_schannel_order(iconfig)
+c The random order in which the s-channel masses of the Born of the
+c active point are generated (sChan_order). It belongs to the draw, like
+c its FKS sectors: the draw stage of a cohort draws it, before any pass
+c samples a Born point of the draw, and it is parked with the draw. All
+c passes then sample the same Born point, whether a pass that only
+c prepares library calls ran or not. Outside a cohort the first Born
+c point draws it. A Born with a single order takes no random number.
+c The Born tree is the same in all sectors of this subprocess. But
+c c_configurations holds that of the active native context, which can
+c be the Born of another subprocess when no sector was selected since a
+c native history or a loop over all FKS configurations. Its tree has
+c other channels, so activate the local one first (alias 1). The sector
+c is selected later, by the pass that uses it.
+      use mc_native_context, only: active_context,local_context,
+     $     activate_native_context
+      implicit none
+      include 'nFKSconfigs.inc'
+      integer,intent(in) :: iconfig
+      double precision pmass(-nexternal:0,lmaxconfigs,0:fks_configs),
+     $     pwidth(-nexternal:0,lmaxconfigs,0:fks_configs)
+      integer iforest(2,-max_branch:-1,lmaxconfigs,0:fks_configs),
+     $     sprop(-max_branch:-1,lmaxconfigs,0:fks_configs),
+     $     tprid(-max_branch:-1,lmaxconfigs,0:fks_configs),
+     $     mapconfig(0:lmaxconfigs,0:fks_configs)
+      common/c_configurations/pmass,pwidth,iforest,sprop,tprid,
+     $     mapconfig
+      integer itree(2,-max_branch:-1),iconf
+      common/to_itree/itree,iconf
+
+      if(active_context.ne.local_context)
+     $     call activate_native_context(1)
+      iconf=iconfig
+      itree=iforest(:,:,iconfig,0)
+      call initialize_born_chart(itree)
+      call draw_born_chart_order()
+      end subroutine draw_schannel_order
 
 
       subroutine initialize_fks_recoil()

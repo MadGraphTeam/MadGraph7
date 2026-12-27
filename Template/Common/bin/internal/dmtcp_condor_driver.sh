@@ -19,8 +19,10 @@ else
     fi
 fi
 
+# MadLoopParams.dat is in the archive of every output with a virtual (see
+# ajob_template)
 tarCounter=0
-while [[ (-f MadLoop5_resources.tar.gz) && (! -f MadLoop5_resources/HelConfigs.dat) && ($tarCounter < 10) ]]; do
+while [[ (-f MadLoop5_resources.tar.gz) && (! -f MadLoop5_resources/MadLoopParams.dat) && ($tarCounter < 10) ]]; do
     if [[ $tarCounter > 0 ]]; then
 	sleep 2s
     fi
@@ -28,7 +30,7 @@ while [[ (-f MadLoop5_resources.tar.gz) && (! -f MadLoop5_resources/HelConfigs.d
     tarCounter=$[$tarCounter+1]
 done
 
-if [[ (-e MadLoop5_resources.tar.gz) && (! -e MadLoop5_resources/HelConfigs.dat) ]]; then
+if [[ (-e MadLoop5_resources.tar.gz) && (! -e MadLoop5_resources/MadLoopParams.dat) ]]; then
     echo "Cannot untar and unzip file `pwd`/MadLoop5_resources.tar.gz." > log.txt
     exit
 fi

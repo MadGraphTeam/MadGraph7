@@ -863,7 +863,11 @@ c selection is requested outside an active inner-history evaluation.
             mint_schannel_order(j)=pos(npos)
             done(pos(npos))=.true.
          else
-            write (*,*) 'ERROR in sChan_order',npos
+c Impossible in a complete tree: a branching is ready once its daughters
+c are done. Going on would use an unset entry as an index.
+            write (*,*) 'ERROR in sChan_order: incomplete tree',iconf,
+     $           ns_channel,itree(1:2,-ns_channel:-1)
+            stop 1
          endif
          order(j)=mint_schannel_order(j)
       enddo

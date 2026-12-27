@@ -82,21 +82,28 @@ class TestSingleLanePreparation(unittest.TestCase):
       type native_point
          integer status
          type(phase_space) outer
-         logical has_chart
+         logical has_chart,prepared
       end type
       type(native_point) point
       integer ifl,status,mc_wait_real
       parameter(mc_wait_real=1)
-      logical expected
+      logical expected,prepared
+      integer stage
+      do stage=0,1
       do status=0,1
       do ifl=0,2
          point%status=status
+c The prepare stage of a cohort samples the Born of the first fold
+         point%prepared=stage.eq.1
          point%has_chart=.true.
          point%outer%born%valid=.true.
 ''' + source[start:end] + '''      endif
          expected=status==mc_wait_real.or.ifl==2
          if(point%has_chart.neqv.expected)stop 1
+         if(stage.eq.1.and.ifl.eq.0)expected=.true.
          if(point%outer%born%valid.neqv.expected)stop 2
+         if(status.ne.mc_wait_real.and.point%prepared)stop 3
+      enddo
       enddo
       enddo
       print *, 'PASS'

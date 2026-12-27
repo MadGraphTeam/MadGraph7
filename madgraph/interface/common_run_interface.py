@@ -5776,6 +5776,9 @@ class AskforEditCard(cmd.OneLinePathCompletion):
         self.param_consistency = True
         if 'param_consistency' in opt:
             self.param_consistency = opt['param_consistency']
+        # alphas_from_pdf=False: 'update dependent' keeps the alpha_s of the
+        # param_card instead of setting it to the one of the run_card's PDF
+        self.alphas_from_pdf = opt.get('alphas_from_pdf', True)
 
         cmd.OneLinePathCompletion.__init__(self, question, *args, **opt)
 
@@ -7861,9 +7864,11 @@ class AskforEditCard(cmd.OneLinePathCompletion):
                       "You can NOT run with FxFx matching/merging. Please check if merging outside MadGraph7 are suitable or refrain to use merging with this model")
             
             # FxFx requires shower matching, so it cannot be used at fixed order.
-            # (The FKS standalone launch has no such switch, and no proc_charac.)
-            if 'shower_cards' not in self.cards and \
-               self.opt.get('switch', {}).get('fixed_order') == 'ON':
+            # A card question without run switches (the FKS standalone check
+            # of 'output standalone_fortran --fks --limits', which asks for the
+            # run_card) has no run mode to check.
+            switch = self.opt.get('switch') or {}
+            if 'shower_cards' not in self.cards and switch.get('fixed_order') == 'ON':
                 if self.run_card['ickkw'] == 3:
                     raise Exception("You are running in fixed order mode but ICKKW is set to 3 (FxFx). This does not make sense. Please fix and retry")
 
@@ -8093,8 +8098,11 @@ class AskforEditCard(cmd.OneLinePathCompletion):
                 self.param_card = param_card_mod.ParamCard(self.paths['param'])
                 
             # calling the routine doing the work    
+            run_card = self.run_card
+            if not getattr(self, 'alphas_from_pdf', True):
+                run_card = None # the run_card only sets alpha_s from the PDF
             self.update_dependent(self.mother_interface, self.me_dir, self.param_card,
-                                   self.paths['param'], timer, run_card=self.run_card,
+                                   self.paths['param'], timer, run_card=run_card,
                                    lhapdfconfig=self.lhapdf)
             self.update_dependent_done = True
             

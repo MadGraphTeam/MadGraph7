@@ -115,14 +115,16 @@ def _run_installer(name, source_dir, interactive, jobs) -> None:
     print()
 
     install_cmd = [sys.executable, str(source_dir / "install.py")]
-    # When the run is non-interactive (scripted / piped), install
-    # non-interactively with a source build and default options
-    # (--source --yes), and keep the installer away from our stdin (which
-    # may carry the run's scripted card-editing commands); when
-    # interactive, let it share the terminal so the user can answer.
+    # When the run is non-interactive (scripted / piped), install with
+    # --yes and keep the installer away from our stdin (which may carry the
+    # run's scripted card-editing commands); when interactive, let it share
+    # the terminal so the user can answer. --yes alone lets the installer
+    # pick the mode as its interactive default would: the pre-compiled wheel
+    # of a release tarball when one matches this platform and Python, a
+    # source build otherwise (always in a git checkout).
     install_stdin = None if interactive else subprocess.DEVNULL
     if not interactive:
-        install_cmd += ["--source", "--yes"]
+        install_cmd += ["--yes"]
     if jobs:
         install_cmd += ["-j", str(jobs)]
     # Expose madgraph on PYTHONPATH so the installer subprocess can import

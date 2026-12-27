@@ -187,6 +187,16 @@ end function
 integer function ml_get_ret_code_library()
 ml_get_ret_code_library=0
 end function
+! The record pass of a cohort's virtual prefetch (mint_module): never here
+logical function virtual_recording()
+virtual_recording=.false.
+end function
+subroutine virtual_note_setup()
+error stop 'unexpected record pass'
+end subroutine
+subroutine virtual_helicity_pick(on)
+logical on
+end subroutine
 ''')
             self.compile_and_run(work, work / 'params.f90', work / 'virtual.f',
                                  work / 'driver.f90')

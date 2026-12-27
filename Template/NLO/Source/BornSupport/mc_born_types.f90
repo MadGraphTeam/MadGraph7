@@ -15,7 +15,7 @@ module mc_born_types
   ! Lanes of the caller's native MC cohort. Each provider keeps an LRU of
   ! Born points per lane, up to born_cache_bytes of entries per provider.
   integer, save :: born_cache_lanes=1
-  ! Record mode of the fixed-order prefetch (mc_born_madmatrix): a provider
+  ! Record mode of the prefetch (mc_born_madmatrix): a provider
   ! records the request of its MadMatrix library and answers nothing
   logical, save :: born_recording=.false.
   integer(8), parameter :: born_cache_bytes=67108864_8
@@ -67,11 +67,20 @@ module mc_born_types
     integer :: single_helicity=0
     integer, allocatable :: helicity(:)
     logical :: helicities=.false., colour=.false., charge=.false.
+    ! What the caller leaves out, so that a repeated request is cheap (mg7
+    ! outputs): the same result object answers the preceding request
+    ! (born_answers), or a colour link needs nothing else of the Born
+    logical :: reusable=.false., links_only=.false.
     ! The EW Sudakov sums of an mg7 output (ewsudakov_madmatrix.f)
     logical :: sudakov=.false.
     real(8), allocatable :: charges(:)
   end type
   type BornResult
+    ! The point of a reusable request that this result answers; no sector:
+    ! none
+    integer :: point_sector=0
+    real(8), allocatable :: point_p(:,:)
+    type(BornModelState) :: point_state
     real(8) :: born=0d0, correlation=0d0
     real(8) :: single_helicity=0d0
     ! Storage can survive a request; these flags describe the current result.
@@ -172,8 +181,33 @@ contains
     if (.not.allocated(state%complex_values)) allocate(state%complex_values(ncomplex))
   end subroutine
 
+  ! The point of a reusable request that was just answered
+  subroutine born_set_point(result,p,state,sector)
+    type(BornResult),intent(inout) :: result
+    real(8),intent(in) :: p(0:,:)
+    type(BornModelState),intent(in) :: state
+    integer,intent(in) :: sector
+    result%point_p=p
+    result%point_state=state
+    result%point_sector=sector
+  end subroutine
+
+  ! Whether result still answers a reusable request. The Born of a sector
+  ! depends on the momenta and on the model state only.
+  logical function born_answers(result,p,state,sector)
+    type(BornResult),intent(in) :: result
+    real(8),intent(in) :: p(0:,:)
+    type(BornModelState),intent(in) :: state
+    integer,intent(in) :: sector
+    born_answers=.false.
+    if (result%point_sector.ne.sector) return
+    if (.not.born_model_state_equal(result%point_state,state)) return
+    born_answers=all(result%point_p.eq.p)
+  end function
+
   subroutine born_reset_result(result)
     type(BornResult),intent(inout) :: result
+    result%point_sector=0
     result%born=0d0
     result%correlation=0d0
     result%single_helicity=0d0
@@ -193,7 +227,7 @@ contains
     if (allocated(result%sudakov)) result%sudakov=0d0
   end subroutine
 
-  ! The result of a request recorded by the fixed-order prefetch: nothing is
+  ! The result of a request recorded by the prefetch: nothing is
   ! evaluated, but every array that the Born and linked-Born callers (sborn,
   ! sborn_sf) copy has its shape and is zero; they evaluate the Born again
   ! before using it

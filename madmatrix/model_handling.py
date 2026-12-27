@@ -2093,6 +2093,17 @@ Parameters::getDerivativeByName( std::string, double*, double* )
         return "\n  ".join(def_flv)
 
     # AV - overload export_cpp.UFOModelConverterCPP method (improve formatting)
+    def drop_real_conj(self, expr):
+        """The C++ expression without the conj of its real parameters: every
+        external parameter is declared as a real number, also when the UFO model
+        says type='complex', because the param_card holds reals, and the conj of
+        the cxsmpl class does not accept a real argument (unlike std::conj)."""
+
+        real_names = set(p.name for p in self.params_indep + self.params_dep
+                         if p.type == 'real')
+        return re.sub(r'\bconj\((\w+)\)', lambda match: match.group(1)
+                      if match.group(1) in real_names else match.group(0), expr)
+
     def write_set_parameters(self, params):
         # Independent, SLHA-card-level parameters (self.params_ext_names) get
         # an inline check for a runtime override (e.g. set by name via the
@@ -2115,7 +2126,7 @@ Parameters::getDerivativeByName( std::string, double*, double* )
                     res_strings.append('seedDerivative("%s", %s);' %
                                        (param.name, param.name))
             else:
-                res_strings.append(param.expr)
+                res_strings.append(self.drop_real_conj(param.expr))
         res = "\n".join(res_strings)
         res = res.replace('ABS(','std::abs(') # for SMEFT #614 and #616
         res = res.replace('(','( ')
@@ -2145,7 +2156,7 @@ Parameters::getDerivativeByName( std::string, double*, double* )
     def write_dependent_assignments(self, params):
         """'name = expr;' per aS-dependent parameter or coupling, as written in
         computeDependentCouplings_fromG (the caller prepends the declaration)."""
-        res = '\n'.join(param.expr for param in params)
+        res = '\n'.join(self.drop_real_conj(param.expr) for param in params)
         res = res.replace('ABS(','std::abs(') # for SMEFT #614 and #616
         res = res.replace('std::complex<','cxsmpl<') # custom simplex complex class (with constexpr arithmetics)
         res = res.replace('sqrt(','constexpr_sqrt(') # constexpr sqrt (based on iterative Newton-Raphson approximation)
@@ -4457,7 +4468,7 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
                 "    __device__ constexpr int ids_base[ProcessData::npar] = {};\n"
                 "    __device__ constexpr int antipid_base[ProcessData::npar] = {};\n"
                 "    __device__ constexpr int countable_tab[ProcessData::npar] = {};\n"
-                "    constexpr int ident_resonance = 1;\n"
+                "    __device__ constexpr int ident_resonance_tab[ProcessData::nmaxflavor] = {};\n"
                 "    constexpr int xhel_maxhel = 1;\n"
                 "    __device__ constexpr int xhel_nhstate[ProcessData::npar] = {};\n"
                 "    __device__ constexpr int xhel_states[ProcessData::npar * xhel_maxhel] = {};\n"
@@ -4533,9 +4544,11 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
             "    __device__ constexpr int ids_base[ProcessData::npar] = %(ids_base)s;\n"
             "    __device__ constexpr int antipid_base[ProcessData::npar] = %(antipid_base)s;\n"
             "    // 1 for a single external leg, 0 for a decay-block leaf (whose symmetry\n"
-            "    // is resonance-level: the constant ident_resonance, see ident_cross)\n"
+            "    // is resonance-level: ident_resonance_tab, see ident_cross)\n"
             "    __device__ constexpr int countable_tab[ProcessData::npar] = %(countable)s;\n"
-            "    constexpr int ident_resonance = %(ident_resonance)d;\n"
+            "    // identical-particle factor of the decays, for each flavor: a crossing\n"
+            "    // does not change it\n"
+            "    __device__ constexpr int ident_resonance_tab[ProcessData::nmaxflavor] = %(ident_resonance)s;\n"
             "    // per crossing row and slot, the helicity states of the reported\n"
             "    // (crossed) code: xhel_states[(K*npar+k)*xhel_maxhel + d] is digit d of\n"
             "    // slot k, the slot's first digit the most significant (allow_reverse=True\n"
@@ -4551,7 +4564,9 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
              'ids_base': arr(tables['ids_base']),
              'antipid_base': arr(tables['antipid_base']),
              'countable': arr(tables['countable']),
-             'ident_resonance': tables['ident_resonance'],
+             'ident_resonance': arr(
+                 me.get_identical_flavor_factor(flavors[0], decays_only=True)
+                 for flavors in self.runtime_flavor_groups(me)),
              'maxhel': maxhel, 'xnhstate': arr(xnhstate),
              'xstates': arr(states_flat)}
 

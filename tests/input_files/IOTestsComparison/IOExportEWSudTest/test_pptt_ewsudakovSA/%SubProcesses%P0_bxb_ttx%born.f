@@ -1186,7 +1186,7 @@ C
       COMMON/CCALCULATEDBORN/CALCULATEDBORN
       INTEGER NFKSPROCESS
       COMMON/C_NFKSPROCESS/NFKSPROCESS
-      LOGICAL COND_IJ
+      LOGICAL COND_IJ,LEARNHEL
 C     ----------
 C     BEGIN CODE
 C     ----------
@@ -1197,6 +1197,11 @@ C     ----------
         NHEL_VEC(:,1:NCOMB,I)=NHEL(:,:)
       ENDDO
       NTRY(NFKSPROCESS)=NTRY(NFKSPROCESS)+1
+C     The filter is learned only at valid momenta (every energy
+C      positive).
+C     A counter-event that is not set has zero momenta, at which every
+C     helicity vanishes: learning there would drop every helicity.
+      LEARNHEL=ALL(P1(0,1:NEXTERNAL-1).GT.0D0)
       IF (GLU_IJ.EQ.0) THEN
         SKIP(NFKSPROCESS)=0
       ELSE
@@ -1252,12 +1257,12 @@ C       .0) then
               ANS(1,I)=ANS(1,I)+T(1,I)
               ANS(2,I)=ANS(2,I)+T(2,I)
             ENDDO
-            IF ( BORNS(1,0).NE.0D0 .AND. .NOT. GOODHEL(IHEL
-     $       ,NFKSPROCESS) ) THEN
+            IF ( LEARNHEL .AND. BORNS(1,0).NE.0D0 .AND. .NOT.
+     $        GOODHEL(IHEL,NFKSPROCESS) ) THEN
               GOODHEL(IHEL,NFKSPROCESS)=.TRUE.
             ENDIF
-            IF ( BORNS(2,0).NE.0D0 .AND. .NOT. GOODHEL(IHEL
-     $       +SKIP(NFKSPROCESS),NFKSPROCESS) ) THEN
+            IF ( LEARNHEL .AND. BORNS(2,0).NE.0D0 .AND. .NOT.
+     $        GOODHEL(IHEL+SKIP(NFKSPROCESS),NFKSPROCESS) ) THEN
               GOODHEL(IHEL+SKIP(NFKSPROCESS),NFKSPROCESS)=.TRUE.
             ENDIF
           ENDIF
@@ -1269,6 +1274,11 @@ C       .0) then
         ANS(1,0)=ANS(1,0)+ANS(1,I)
         ANS(2,0)=ANS(2,0)+ANS(2,I)
       ENDDO
+C     A call that found no good helicity (invalid momenta, or a Born
+C      that
+C     vanishes at this point) does not count: learn again at the next
+C      one.
+      IF (.NOT.ANY(GOODHEL(:,NFKSPROCESS))) NTRY(NFKSPROCESS)=0
       CALCULATEDBORN=.TRUE.
       IF(NTRY(NFKSPROCESS).GE.MAX_TRY) THEN
         DO_TRY=.FALSE.
@@ -1358,13 +1368,18 @@ C
       COMMON/CCALCULATEDBORN/CALCULATEDBORN
       INTEGER NFKSPROCESS
       COMMON/C_NFKSPROCESS/NFKSPROCESS
-      LOGICAL COND_IJ
+      LOGICAL COND_IJ,LEARNHEL
 C     ----------
 C     BEGIN CODE
 C     ----------
       IDEN=IDEN_VALUES(IFKS)
       GLU_IJ = IJ_VALUES(IFKS)
       NTRY(IFKS)=NTRY(IFKS)+1
+C     The filter is learned only at valid momenta (every energy
+C      positive).
+C     A counter-event that is not set has zero momenta, at which every
+C     helicity vanishes: learning there would drop every helicity.
+      LEARNHEL=ALL(P1(0,1:NEXTERNAL-1).GT.0D0)
       IF (GLU_IJ.EQ.0) THEN
         SKIP(IFKS)=0
       ELSE
@@ -1418,12 +1433,12 @@ C        then
               ANS(1,I)=ANS(1,I)+T(1,I)
               ANS(2,I)=ANS(2,I)+T(2,I)
             ENDDO
-            IF ( BORNS(1,0).NE.0D0 .AND. .NOT. GOODHEL(IHEL,IFKS) )
-     $        THEN
+            IF ( LEARNHEL .AND. BORNS(1,0).NE.0D0 .AND. .NOT.
+     $        GOODHEL(IHEL,IFKS) ) THEN
               GOODHEL(IHEL,IFKS)=.TRUE.
             ENDIF
-            IF ( BORNS(2,0).NE.0D0 .AND. .NOT. GOODHEL(IHEL+SKIP(IFKS)
-     $       ,IFKS) ) THEN
+            IF ( LEARNHEL .AND. BORNS(2,0).NE.0D0 .AND. .NOT.
+     $        GOODHEL(IHEL+SKIP(IFKS),IFKS) ) THEN
               GOODHEL(IHEL+SKIP(IFKS),IFKS)=.TRUE.
             ENDIF
           ENDIF
@@ -1435,6 +1450,11 @@ C        then
         ANS(1,0)=ANS(1,0)+ANS(1,I)
         ANS(2,0)=ANS(2,0)+ANS(2,I)
       ENDDO
+C     A call that found no good helicity (invalid momenta, or a Born
+C      that
+C     vanishes at this point) does not count: learn again at the next
+C      one.
+      IF (.NOT.ANY(GOODHEL(:,IFKS))) NTRY(IFKS)=0
 C     calculatedBorn=.true.
       IF(NTRY(IFKS).GE.MAX_TRY) THEN
         DO_TRY=.FALSE.

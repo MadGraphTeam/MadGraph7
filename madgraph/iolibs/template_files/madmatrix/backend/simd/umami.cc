@@ -11,6 +11,8 @@
 #include "ColorData.h" // diagram-to-color configuration map
 #include "ProcessTables.h" // the crossing rows (choose_good_helicities)
 #include "CPPProcess.h" // needed to construct/initProc the process object (umami_initialize)
+#include "FlavorPages.h"
+#include "HelRecyclingBuild.h" // MADMATRIX_MIXED_FLAVOR_PAGES
 #include "SigmaKin.h" // sigmaKin_getGoodHel/setGoodHel
 #include "UmamiInstance.h"
 #if __has_include( "NloBornData.h" ) and !defined MADMATRIX_DOUBLEDOUBLE
@@ -913,59 +915,23 @@ extern "C"
 #else
     constexpr std::size_t page_size2 = vector_size;
 #endif
-    std::vector<std::size_t> permutation;
-    std::size_t rounded_count;
-
-    // The SIMD grouping key is the REDUCED flavor (id % nmaxflavor), not the
-    // full extended flavorID. The extended id encodes both a reduced flavor and
-    // a crossing (id = cross*nmaxflavor + flavor). Under --hel_recycling,
-    // calculate_jamps requires the reduced flavor to be constant across a SIMD
-    // vector (the recycled amplitude calls test the flavor bits of the page);
-    // the crossing is applied per event by the momentum gather, so one vector
-    // may legitimately mix crossings. Indexing
-    // the grouping arrays by the full id (as an earlier version did) overflowed
-    // them whenever a crossing was present (id >= nmaxflavor), corrupting the
-    // stack and crashing (SIGABRT/SIGSEGV).
-    constexpr std::size_t flavor_count = ProcessData::nmaxflavor;
-    HostBufferBase<unsigned int, false> flavor_indices( ((count + page_size2 - 1) / page_size2 + flavor_count) * page_size2 );
-    // The kernels take a flavour per lane (JampsPreamble.h), so the events need
-    // no sorting, and no flavour pads a page of its own: a batch of several
-    // flavours costs the pages of its events. --hel_recycling keeps the sorted
-    // pages: its amplitude calls test the flavour bits of the page.
-#if __has_include( "HelRecycling.inc" ) and !defined MG_HR_PROBE and !defined MADMATRIX_DOUBLEDOUBLE and !defined MADMATRIX_DUAL
-    bool sort_flavors = vector_size > 1 && flavor_count > 1 && flavor_indices_in;
+    // The kernels of a --hel_recycling build need pages of one flavor. The others
+    // take a flavor per lane, and pages of one flavor are only faster.
+#ifdef MADMATRIX_MIXED_FLAVOR_PAGES
+    constexpr bool one_flavor_only = false;
 #else
-    bool sort_flavors = false;
+    constexpr bool one_flavor_only = true;
 #endif
-    if ( sort_flavors )
-    {
-      permutation.resize(count);
-      std::size_t voffset = 0;
-      std::size_t vector_indices[flavor_count] = {};
-      std::size_t vector_counts[flavor_count] = {};
-      // determine permutation of inputs such that all entries in a SIMD vector
-      // share the same reduced flavor (they may still carry different crossings)
-      for( std::size_t i_event = 0; i_event < count; ++i_event )
-      {
-        unsigned int flav = flavor_indices_in[i_event + offset];
-        unsigned int rflav = flav % (unsigned int)ProcessData::nmaxflavor;
-        auto& vcount = vector_counts[rflav];
-        auto& vindex = vector_indices[rflav];
-        if ( vcount == 0 )
-        {
-          vindex = voffset * page_size2;
-          // no pre-fill: a padding lane copies the first event of its page,
-          // extended id included (see the lane loop below)
-          voffset += 1;
-        }
-        permutation[i_event] = vindex + vcount;
-        vcount = (vcount + 1) % page_size2;
-      }
-      rounded_count = voffset * page_size2;
-    } else {
-      rounded_count = ( count + page_size2 - 1 ) / page_size2 * page_size2;
-    }
+    std::vector<std::size_t> permutation;
+    const std::size_t rounded_count = assign_pages<ProcessData::nmaxflavor>(
+      flavor_indices_in ? flavor_indices_in + offset : nullptr,
+      count,
+      page_size2,
+      one_flavor_only,
+      permutation );
+    const bool sort_flavors = !permutation.empty();
 
+    HostBufferBase<unsigned int, false> flavor_indices( rounded_count );
     HostBufferBase<fptype_momenta, false> momenta( rounded_count * ProcessData::npar * 4 );
     HostBufferBase<fptype, false> couplings( rounded_count * madmatrix::Parameters_dependentCouplings::ndcoup * 2 );
     HostBufferBase<fptype, false> g_s( rounded_count );

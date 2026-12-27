@@ -16,6 +16,7 @@
 #define HelAmps_%(model_name)s_H 1
 
 #include "MadMatrixConfig.h"
+#include "HelRecyclingBuild.h" // MADMATRIX_MIXED_FLAVOR_PAGES
 
 #ifdef MADMATRIX_HAS_VECTORS_H // the simd backend (see its MadMatrixConfig.h)
 #include "MadMatrixVectors.h"
@@ -44,7 +45,7 @@ namespace madmatrix
       fptype_momenta_sv * pvec;
       fptype_amp * w;
       int flv_index;
-#ifdef MADMATRIX_SIMD
+#ifdef MADMATRIX_MIXED_FLAVOR_PAGES
       // The flavour of each lane, read only when flv_index is flv_mixed_id:
       // the lanes of one SIMD page then carry different flavours.
       int flv_lane[neppV];
@@ -55,16 +56,17 @@ namespace madmatrix
           : pvec(pvec_sv), w(reinterpret_cast<fptype_amp*>(w_sv)), flv_index(flv) {}
   };
 
-  // Flavours per lane (SIMD only; dev/notes/nlo_flavour_grouping_validation.md,
+  // Flavours per lane (MADMATRIX_MIXED_FLAVOR_PAGES; dev/notes/nlo_flavour_grouping_validation.md,
   // Phase 3). A page whose lanes share one flavour keeps it in flv_index and
   // runs the scalar flavour checks of the routines. A page of several
   // flavours sets flv_index to flv_mixed_id and the routines take the branch
   // that reads each lane: a 0/1 mask on the output of a vertex without
   // flavour matrix couplings, a coupling built lane by lane (0 where the pair
-  // has no entry) for one with them. The GPU runs one event per thread and
-  // the scalar backend one event per page, so neither has mixed pages.
+  // has no entry) for one with them. The GPU runs one event per thread, the
+  // scalar backend one event per page and --hel_recycling pages of one
+  // flavour: there flv_mixed is false at compile time.
+#ifdef MADMATRIX_MIXED_FLAVOR_PAGES
   constexpr int flv_mixed_id = -2;
-#ifdef MADMATRIX_SIMD
   inline int flv_at( const ALOHAOBJ& o, const int l ) { return o.flv_index == flv_mixed_id ? o.flv_lane[l] : o.flv_index; }
   inline bool flv_mixed( const ALOHAOBJ& a, const ALOHAOBJ& b ) { return a.flv_index == flv_mixed_id || b.flv_index == flv_mixed_id; }
   inline void flv_copy( ALOHAOBJ& d, const ALOHAOBJ& s )
@@ -106,7 +108,7 @@ namespace madmatrix
 #define MADMATRIX_FLV_LANES( obj, leg )
   __host__ __device__ constexpr bool flv_mixed( const ALOHAOBJ&, const ALOHAOBJ& ) { return false; }
   __host__ __device__ inline void flv_copy( ALOHAOBJ& d, const ALOHAOBJ& s ) { d.flv_index = s.flv_index; }
-  __host__ __device__ inline fptype_amp_sv flv_diag_keep( const ALOHAOBJ&, const ALOHAOBJ& ) { return fptype_amp_sv( 1 ); }
+  __host__ __device__ inline fptype_amp_sv flv_diag_keep( const ALOHAOBJ&, const ALOHAOBJ& ) { return fptype_amp_sv{}; } // never called
 #endif
 
   // Sum two currents standing for the same off shell line: the four gluon
@@ -153,7 +155,7 @@ namespace madmatrix
       : partner1(p1), partner2(p2), value(v) {}
   };
 
-#ifdef MADMATRIX_SIMD
+#ifdef MADMATRIX_MIXED_FLAVOR_PAGES
   // The coupling of each lane of a mixed page for the pair (a, b) of fermion
   // flavours, read at the slot of a's flavour; 0 where the table has no entry
   // for the pair. The amplitude is linear in it, so a zero needs no mask.
@@ -207,12 +209,12 @@ namespace madmatrix
     flv_set_lanes( Fout, out );
     return keep;
   }
-#else
+#else // never called
   template<class C_ACCESS>
   __host__ __device__ inline cxtype_sv flv_lane_coupling( const FLV_COUPLING_VIEW&, const ALOHAOBJ&, const ALOHAOBJ& ) { return cxzero_sv(); }
   template<class C_ACCESS, int NCOUP>
   __host__ __device__ inline fptype_amp_sv flv_lane_current( const FLV_COUPLING_VIEW* const ( & )[NCOUP], cxtype_sv* const ( & )[NCOUP],
-                                                             const bool, const ALOHAOBJ&, const bool, ALOHAOBJ& ) { return fptype_amp_sv( 0 ); }
+                                                             const bool, const ALOHAOBJ&, const bool, ALOHAOBJ& ) { return fptype_amp_sv{}; }
 #endif
 
   // FSTRIDE is the number of fptype's used to store one flavor slot of the value buffer:

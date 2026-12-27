@@ -10,6 +10,7 @@ import sys
 import subprocess
 import json
 import copy
+import glob
 
 PLUGIN_NAME = __name__.rsplit('.',1)[0]
 PLUGINDIR = os.path.dirname( __file__ )
@@ -43,6 +44,8 @@ NLO_REAL_MANIFEST_VERSION = 4
 # nlo_born_manifest.json, the NLO Born library of a Born provider
 # (ProcessExporterMadMatrixNLOReal.generate_born_process)
 NLO_BORN_MANIFEST_VERSION = 1
+# nlo_virtual_manifest.json, the C++ virtual of a P directory (generate_virtual_process)
+NLO_VIRTUAL_MANIFEST_VERSION = 1
 NLO_REAL_MANIFEST_TOP_LEVEL_KEYS = (
     'version', 'library_model', 'process_id', 'nexternal', 'split_order_names',
     'global_squared_orders', 'real_matrix_elements', 'fks_rows')
@@ -503,6 +506,8 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         self._nlo_model_prepared = False
         self._wanted_lorentz = []
         self._wanted_couplings = []
+        # the loop routines of the C++ virtuals (src/LoopHelAmps_<model>.h)
+        self._wanted_loop_lorentz = []
 
     @staticmethod
     def _append_unique(destination, values):
@@ -533,6 +538,11 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             for source in self.from_template.get(destination, []):
                 files.cp(source, pjoin(self.dir_path, destination,
                                        os.path.basename(source)))
+        # the Fortran shims of the reductions of the C++ virtual and the
+        # kinematics of its rescue (madmatrix/nlo_virtual.py)
+        common = pjoin(self.backend_template_dir, 'common')
+        for name in template_sources(common, ('.f90', '.inc')):
+            files.cp(pjoin(common, name), pjoin(self.dir_path, 'backend', 'common', name))
         replacements = self.get_makefile_replace_dict(model)
         self.lib_model_name = replacements['model']
         src_make = self.read_template_file(self.template_src_make) % replacements
@@ -554,6 +564,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         return {
             'lorentz': self._wanted_lorentz,
             'couplings': self._wanted_couplings,
+            'loop_lorentz': self._wanted_loop_lorentz,
         }
 
     def merge_nlo_tree_dependencies(self, dependencies):
@@ -564,6 +575,8 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                             dependencies.get('lorentz', []))
         self._append_unique(self._wanted_couplings,
                             dependencies.get('couplings', []))
+        self._append_unique(self._wanted_loop_lorentz,
+                            dependencies.get('loop_lorentz', []))
 
     def _configure_nlo_process_exporter(self, matrix_element,
                                         cpp_helas_call_writer, **options):
@@ -572,17 +585,8 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         self.check_split_orders(matrix_element)
         cpp_helas_call_writer.use_flavor_mask = self.use_flavor_mask
         cpp_helas_call_writer.physical_flavor_indices = True
-        process = matrix_element.get('processes')[0]
-        model = process.get('model')
-        # The widths that an NLO run compiles as zero (zero_nlo_widths): those
-        # of the external particles, but only of the coloured ones without the
-        # mixed expansion.
-        externals = [model.get_particle(leg.get('id'))
-                     for leg in process.get('legs_with_decays')]
-        mixed = self.opt.get('nlo_mixed_expansion', True)
-        cpp_helas_call_writer.zero_width_parameters = set(
-            particle.get('width') for particle in externals
-            if mixed or particle.get('color') != 1) - {'ZERO'}
+        cpp_helas_call_writer.zero_width_parameters = self.nlo_zero_widths(
+            matrix_element.get('processes')[0])
         cpp_helas_call_writer.cmd_options = self.opt.get('output_options', {})
         options.setdefault('evolves_running', True)
         return self.oneprocessclass(
@@ -590,6 +594,17 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             merge_same_topologies=self.opt.get('merge_same_topologies', True),
             physical_flavor_indices=True, nlo_real_order_blocks=True,
             **options)
+
+    def nlo_zero_widths(self, process):
+        """The widths that an NLO run compiles as zero (zero_nlo_widths) in
+        the matrix elements of process: those of the external particles, but
+        only of the coloured ones without the mixed expansion."""
+        model = process.get('model')
+        externals = [model.get_particle(leg.get('id'))
+                     for leg in process.get('legs_with_decays')]
+        mixed = self.opt.get('nlo_mixed_expansion', True)
+        return set(particle.get('width') for particle in externals
+                   if mixed or particle.get('color') != 1) - {'ZERO'}
 
     def prime_nlo_tree_dependencies(self, fks_matrix_element,
                                     cpp_helas_call_writer, born_registry=None):
@@ -676,22 +691,30 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
     def generate_real_processes(self, fks_matrix_element,
                                 cpp_helas_call_writer, born_number,
                                 process_id, global_squared_orders,
-                                born_registry=None):
+                                born_registry=None, quad_libraries=None,
+                                virtual=True):
         """Write all distinct real MEs and the exact physical-row manifest,
         then the NLO Born library of the P directory, if it writes one
         (generate_born_process: born_registry is born_support's). A process
         without real emission ([LOonly]) has no real library, no manifest and
         no bridge: its Fortran chooser returns zero (None). Its P directory
-        still builds its Born library (_write_nlo_born_build)."""
+        still builds its Born library (_write_nlo_born_build). Without
+        virtual (output standalone_fortran --fks, whose checks never call
+        it), no C++ virtual is written."""
         if not fks_matrix_element.real_processes:
             born = self.generate_born_process(
                 fks_matrix_element, cpp_helas_call_writer, born_number,
                 process_id, born_registry)
-            if born and born['library_process_id']:
+            virtual = self.generate_virtual_process(
+                fks_matrix_element, born_number, process_id,
+                quad_libraries) if virtual else None
+            if (born and born['library_process_id']) or \
+                    self.virtual_library_directories(virtual):
                 self._write_nlo_born_build(
                     pjoin(self.dir_path, 'SubProcesses', process_id),
                     self.born_library_directories(born),
-                    self.sudakov_library_directories(born))
+                    self.sudakov_library_directories(born),
+                    self.virtual_library_directories(virtual))
             return None
         reals = []
         local_orders = {}
@@ -784,14 +807,21 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         born = self.generate_born_process(
             fks_matrix_element, cpp_helas_call_writer, born_number,
             process_id, born_registry)
-        # The P directory's build makes its Born libraries with its reals
+        virtual = self.generate_virtual_process(
+            fks_matrix_element, born_number, process_id,
+            quad_libraries) if virtual else None
+        # The P directory's build makes its Born and virtual libraries with
+        # its reals
         born_directories = self.born_library_directories(born)
+        virtual_directories = self.virtual_library_directories(virtual)
         self._write_bridge_config(manifest, os.path.dirname(manifest_path),
                                   born_directories,
-                                  self.sudakov_library_directories(born))
+                                  self.sudakov_library_directories(born),
+                                  virtual_directories)
         self._write_fortran_routing(manifest, os.path.dirname(manifest_path),
                                     born_directories,
-                                    born_prefetch=born_registry is not None)
+                                    born_prefetch=born_registry is not None,
+                                    virtual_directories=virtual_directories)
         return manifest
 
     @staticmethod
@@ -1106,6 +1136,138 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             for extra in manifest.get('extra_counterterms') or ()]
 
     @staticmethod
+    def virtual_library_directories(manifest):
+        """The library directory of an nlo_virtual_manifest.json: none for
+        None or a virtual that keeps the Fortran."""
+        if not manifest or not manifest.get('library_process_id'):
+            return []
+        return [manifest['library_process_id']]
+
+    def generate_virtual_process(self, fks_matrix_element, born_number,
+                                 process_id, quad_libraries=None):
+        """The C++ virtual of the P directory process_id, PMM_B<born>_V
+        (madmatrix/nlo_virtual.py), and its nlo_virtual_manifest.json: its
+        kernel, couplings, UMAMI entry point and rescue, and the reductions
+        that MadLoop would link (LoopBuild.mk, from the link line of
+        SubProcesses/makefile_loop and quad_libraries, the loop exporter's
+        quad_precision_libraries). Its loop routines are those of
+        src/LoopHelAmps_<model>.h, its tree routines among those of the
+        output's tree model (finalize_nlo_model). The output has no
+        MadLoop virtual (G7, dev/notes/nlo_madmatrix_virtual_phase3d.md): a
+        virtual that the C++ cannot evaluate stops it, pointing to
+        --me_exporter=fortran. Returns the manifest, None without a
+        virtual."""
+        loop_me = fks_matrix_element.virt_matrix_element
+        if not loop_me:
+            return None
+        from madmatrix import loop_numerator, loop_couplings, nlo_virtual
+        process_path = pjoin(self.dir_path, 'SubProcesses', process_id)
+        process = loop_me.get('processes')[0]
+        model = process.get('model')
+        directory = 'PMM_B%d_V' % (born_number + 1)
+        struct = 'LoopNumerator_%s' % directory
+        complex_mass = bool(self.opt.get('complex_mass_scheme'))
+        try:
+            if quad_libraries is None:
+                raise loop_numerator.LoopNumeratorError(
+                    'the loop exporter gives no quadruple-precision libraries '
+                    '(loop_optimized_output is off)')
+            text, writer = loop_numerator.write_loop_numerator(
+                loop_me, struct, complex_mass)
+            # the parameters that running.py evolves, which the couplings of
+            # the virtual follow to the extra scale of each event as the
+            # Born's and the reals' do (MadLoop's, through C_RUNNING)
+            try:
+                running = model_handling.running_blocks(
+                    model, set(writer.coupling_names))
+            except InvalidCmd as error:
+                raise loop_couplings.LoopCouplingsError(str(error))
+            couplings_text, _, extra_scale = loop_couplings.write_loop_couplings(
+                model, directory, writer.coupling_names,
+                writer.parameter_names, self.nlo_zero_widths(process), running)
+            fc = self.opt.get('fortran_compiler') or 'gfortran'
+            libdir = pjoin(self.dir_path, 'lib') + os.sep
+            words = nlo_virtual.madloop_link_words(
+                pjoin(self.dir_path, 'SubProcesses', 'makefile_loop'), libdir)
+            libraries = nlo_virtual.loop_libraries(words, self.dir_path,
+                                                   quad_libraries, fc)
+        except (loop_numerator.LoopNumeratorError,
+                loop_couplings.LoopCouplingsError,
+                nlo_virtual.NloVirtualError) as error:
+            raise InvalidCmd('MadMatrix cannot evaluate the virtual of %s (%s): '
+                             'use --me_exporter=fortran' % (process_id, error))
+        dirpath = pjoin(self.dir_path, 'SubProcesses', directory)
+        if os.path.exists(dirpath):
+            raise RuntimeError('duplicate MadMatrix NLO directory %s' % dirpath)
+        os.makedirs(dirpath)
+        logger.info('Creating NLO virtual files in directory %s', dirpath)
+        tag = nlo_virtual.model_tag(model)
+        numerator = nlo_virtual.numerator_header(
+            text, writer, ['HelAmps_%s.h' % tag, 'LoopHelAmps_%s.h' % tag])
+        fingerprint = nlo_virtual.fingerprint(numerator + couplings_text)
+        # the start of the paths of the filter files in MadLoop5_resources,
+        # empty as MadLoop's in an NLO output
+        filter_prefix = ''
+        rescue = nlo_virtual.has_rescue(libraries)
+        written = {
+            'LoopNumerator.h': numerator,
+            'LoopCouplings.h': couplings_text,
+            'LoopUmami.cc': nlo_virtual.umami_main(
+                process_id, struct, filter_prefix, fingerprint),
+            'LoopBuild.mk': nlo_virtual.build_fragment(
+                process_id, libraries,
+                nlo_virtual.double_link_words(words, self.dir_path),
+                fc, self.dir_path, dirpath),
+        }
+        if rescue:
+            written['LoopRescue.cc'] = nlo_virtual.rescue_main(process_id, struct)
+        for name, content in written.items():
+            with open(pjoin(dirpath, name), 'w') as stream:
+                stream.write(content)
+        nlo_virtual.write_export_lists(dirpath, rescue)
+        for name in self.to_link_in_P:
+            files.ln(pjoin(self.dir_path, 'SubProcesses', name), dirpath,
+                     name=name)
+        files.ln(pjoin(self.dir_path, 'SubProcesses', self.p_makefiles[0]),
+                 dirpath, name='makefile')
+        self._append_unique(self._wanted_loop_lorentz,
+                            nlo_virtual.loop_routine_infos(loop_me))
+        self._append_unique(self._wanted_lorentz,
+                            nlo_virtual.tree_routine_infos(loop_me))
+        manifest = {
+            'version': NLO_VIRTUAL_MANIFEST_VERSION,
+            'library_model': self.lib_model_name,
+            'process_id': process_id,
+            'library_process_id': directory,
+            'fingerprint': fingerprint,
+            'filter_prefix': filter_prefix,
+            'split_order_names': list(writer.split_orders),
+            'squared_order_count': len(writer.sqso),
+            'flavour_count': len(writer.flavour_rows),
+            'reductions': sorted(set(
+                m for macros, _, _ in libraries for m in macros)),
+            'rescue': rescue,
+            'loop_routines': sorted(writer.used_routines()),
+            'tree_routines': sorted(writer.used_tree_routines()),
+            'running': self.running_entry(running),
+            # the extra scale of running.py that its couplings read for each event
+            'extra_scale': extra_scale,
+        }
+        # the Fortran bridge (virtual_madmatrix.f) in place of MadLoop
+        with open(pjoin(process_path, 'nlo_virtual.inc'), 'w') as stream:
+            stream.write(nlo_virtual.bridge_include(manifest, writer.nsqso_born))
+        with open(pjoin(process_path, nlo_virtual.RUNNING_SOURCE), 'w') as stream:
+            stream.write(nlo_virtual.running_source(manifest))
+        with open(pjoin(process_path, 'nlo_virtual.mk'), 'w') as stream:
+            stream.write(nlo_virtual.bridge_fragment(manifest))
+        files.ln(pjoin(self.dir_path, 'SubProcesses', nlo_virtual.BRIDGE_SOURCE),
+                 process_path)
+        with open(pjoin(process_path, 'nlo_virtual_manifest.json'), 'w') as stream:
+            json.dump(manifest, stream, sort_keys=True, indent=2)
+            stream.write('\n')
+        return manifest
+
+    @staticmethod
     def sudakov_library_directories(manifest):
         """Those of born_library_directories with EW Sudakov amplitudes."""
         if not manifest or not manifest.get('ewsudakov'):
@@ -1256,7 +1418,8 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         return scales
 
     def _write_bridge_config(self, manifest, process_path,
-                             born_directories=(), sudakov_directories=()):
+                             born_directories=(), sudakov_directories=(),
+                             virtual_directories=()):
         """Materialize checked compile-time identities for the generic bridge
         (and the build of the reals and of born_directories, the NLO Born
         libraries the P directory writes: CPU backends only;
@@ -1307,25 +1470,29 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         self._write_nlo_dispatcher(
             process_path,
             [real['library_process_id']
-             for real in manifest['real_matrix_elements']] + list(born_directories),
+             for real in manifest['real_matrix_elements']] + list(born_directories)
+            + list(virtual_directories),
             [real['library_process_id']
              for real in manifest['real_matrix_elements']
              if real['backend_capabilities']['cuda']],
             born_directories=born_directories,
-            sudakov_directories=sudakov_directories)
+            sudakov_directories=sudakov_directories,
+            virtual_directories=virtual_directories)
 
     def _write_nlo_born_build(self, process_path, born_directories,
-                              sudakov_directories):
+                              sudakov_directories, virtual_directories=()):
         """The build of the NLO Born libraries of a P directory without real
         emission ([LOonly]): nlo_real.mk without bridge, and the fragment
         that makefile_fks_dir includes (nlo_real_offload.mk), which builds
         them before the executables. They are found at run time by the Born
         loader (mc_born_madmatrix), with the backend of the run card
         (NLO_REAL_RUNTIME_BACKEND in Source/make_opts)."""
-        self._write_nlo_dispatcher(process_path, born_directories, [],
-                                   bridge=False,
+        self._write_nlo_dispatcher(process_path,
+                                   list(born_directories) + list(virtual_directories),
+                                   [], bridge=False,
                                    born_directories=born_directories,
-                                   sudakov_directories=sudakov_directories)
+                                   sudakov_directories=sudakov_directories,
+                                   virtual_directories=virtual_directories)
         fragment = [
             '# Generated build of the MadMatrix NLO Born libraries of a P',
             '# directory without real emission: no real library, no bridge.',
@@ -1339,7 +1506,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             'HELINL ?= 0',
             'HRDCOD ?= 0',
             'NLO_REAL_LIBTAG ?= $(LIBTAG)',
-            'NLO_REAL_DIRS := %s' % ' '.join(born_directories),
+            'NLO_REAL_DIRS := %s' % ' '.join(list(born_directories) + list(virtual_directories)),
             'NLO_REAL_STAMP := .nlo_real_$(NLO_REAL_BACKEND)_born$(NLO_BORN_BACKEND)_$(NLO_REAL_FPTYPE)$(NLO_REAL_LIBTAG)_cpp$(CPPBLAS).stamp',
             'NLO_REAL_INPUTS := nlo_real_offload.mk nlo_real.mk '
             '$(foreach directory,$(NLO_REAL_DIRS),$(wildcard ../$(directory)/* ../$(directory)/EWSudakov/*/*)) '
@@ -1377,7 +1544,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
 
     def _write_nlo_dispatcher(self, process_path, directories, gpu_directories,
                               bridge=True, born_directories=(),
-                              sudakov_directories=()):
+                              sudakov_directories=(), virtual_directories=()):
         """nlo_real.mk, the build of the MadMatrix NLO libraries of a P
         directory (directories: its reals and the Born libraries it writes;
         gpu_directories: the reals a GPU backend builds; born_directories:
@@ -1389,7 +1556,9 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         no GPU Born library (mc_born_madmatrix). Without NLO_BORN_BACKEND
         it is BACKEND, or auto (the best CPU backend) for a GPU one. Those
         with EW Sudakov amplitudes (sudakov_directories) are built with DUAL=1
-        too, for the derivative of the parameter renormalisation."""
+        too, for the derivative of the parameter renormalisation. The
+        libraries of the C++ virtual (virtual_directories) are built for the
+        same CPU backend, in double (FPTYPE=d), with their reductions."""
 
         def born_loop(directories, options):
             """The recipe lines that make the target options of Born libraries"""
@@ -1398,6 +1567,15 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                 '\t  $(MAKE) -C ../$$directory USEBUILDDIR=1 BACKEND=$(NLO_BORN_BUILD_BACKEND) '
                 'FPTYPE=$(FPTYPE) LIBTAG=$(LIBTAG) HELINL=$(HELINL) HRDCOD=$(HRDCOD) '
                 'NLO_REAL_STRICT=1%s; \\' % options,
+                '\tdone']
+
+        def virtual_loop():
+            """The recipe lines that make the virtual's libraries"""
+            return [
+                '\t@set -e; for directory in $(NLO_VIRTUAL_DIRS); do \\',
+                '\t  $(MAKE) -C ../$$directory USEBUILDDIR=1 BACKEND=$(NLO_BORN_BUILD_BACKEND) '
+                'FPTYPE=d LIBTAG=$(LIBTAG) HELINL=$(HELINL) HRDCOD=$(HRDCOD) '
+                'NLO_REAL_STRICT=1; \\',
                 '\tdone']
         makefile = [
             '# Generated MadMatrix NLO-real build dispatcher.',
@@ -1410,10 +1588,12 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             'NLO_REAL_DIRS := %s' % ' '.join(directories),
             'NLO_REAL_GPU_DIRS := %s' % ' '.join(gpu_directories),
             'NLO_BORN_DIRS := %s' % ' '.join(born_directories),
+            *(['NLO_VIRTUAL_DIRS := %s' % ' '.join(virtual_directories)]
+              if virtual_directories else []),
             *(['NLO_SUDAKOV_DIRS := %s' % ' '.join(sudakov_directories)]
               if sudakov_directories else []),
             'NLO_BORN_BACKEND ?= $(BACKEND)',
-            'NLO_REAL_BUILD_DIRS := $(filter-out $(NLO_BORN_DIRS),$(NLO_REAL_DIRS))',
+            'NLO_REAL_BUILD_DIRS := $(filter-out $(NLO_BORN_DIRS) $(NLO_VIRTUAL_DIRS),$(NLO_REAL_DIRS))',
             'ifneq (,$(filter $(BACKEND),cuda hip))',
             'NLO_REAL_BUILD_DIRS := $(NLO_REAL_GPU_DIRS)',
             'endif',
@@ -1458,6 +1638,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '\tdone',
             *born_loop('$(NLO_BORN_DIRS)', ''),
             *(born_loop('$(NLO_SUDAKOV_DIRS)', ' DUAL=1') if sudakov_directories else []),
+            *(virtual_loop() if virtual_directories else []),
             '',
             *(['# The identity header first: it removes a bridge of another',
                '# identity before make reads the bridge timestamp.',
@@ -1507,11 +1688,13 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                 'mv $@.new $@; fi']
 
     def _write_fortran_routing(self, manifest, process_path,
-                               born_directories=(), born_prefetch=False):
+                               born_directories=(), born_prefetch=False,
+                               virtual_directories=()):
         """The Fortran side of the MadMatrix reals of a P directory: the bridge
         module (nlo_real_offload.f90), the real chooser and its diagram
         weights (_write_real_chooser) and the build fragment
-        (born_directories: see _write_bridge_config). born_prefetch: the
+        (born_directories, virtual_directories: see _write_bridge_config;
+        the build of the P directory depends on them). born_prefetch: the
         output has Born providers (born_support.f in every P directory),
         whose MadMatrix NLO Born the fixed-order cohorts prefetch too."""
         def born_use(name):
@@ -2421,7 +2604,8 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
 
         self._write_real_chooser(manifest, process_path)
         self._write_nlo_build_fragment(manifest, process_path,
-                                       born_directories, born_prefetch)
+                                       list(born_directories) + list(virtual_directories),
+                                       born_prefetch)
 
     @staticmethod
     def _write_real_chooser(manifest, process_path):
@@ -2652,6 +2836,37 @@ C     slot, which the model sets for the active events only
                 tree_couplings.append(copy.deepcopy(coupling))
         self.convert_model(tree_model, self._wanted_lorentz,
                            tree_couplings)
+        self.finalize_nlo_virtuals(model)
+
+    def finalize_nlo_virtuals(self, model):
+        """The loop routines of the C++ virtuals of the output,
+        src/LoopHelAmps_<model>.h, written once for all of them, and the check
+        that each virtual (nlo_virtual_manifest.json) finds its loop and tree
+        routines there and in src/HelAmps_<model>.h."""
+        from madmatrix import nlo_virtual
+        manifests = []
+        for path in sorted(glob.glob(pjoin(self.dir_path, 'SubProcesses', 'P*',
+                                           'nlo_virtual_manifest.json'))):
+            with open(path) as stream:
+                manifest = json.load(stream)
+            if manifest.get('library_process_id'):
+                manifests.append(manifest)
+        if not manifests:
+            return
+        tag = nlo_virtual.model_tag(model)
+        loop_text, shapes = nlo_virtual.write_loop_helamps(
+            model, self._wanted_loop_lorentz,
+            bool(self.opt.get('complex_mass_scheme')))
+        with open(pjoin(self.dir_path, 'src', 'LoopHelAmps_%s.h' % tag), 'w') as stream:
+            stream.write(loop_text)
+        with open(pjoin(self.dir_path, 'src', 'HelAmps_%s.h' % tag)) as stream:
+            tree_text = stream.read()
+        for manifest in manifests:
+            missing = sorted(set(manifest['loop_routines']) - set(shapes))
+            missing += nlo_virtual.undefined_routines(tree_text, manifest['tree_routines'])
+            if missing:
+                raise RuntimeError('the C++ virtual of %s calls routines without a C++ form: %s'
+                                   % (manifest['process_id'], ', '.join(missing)))
 
 
 MADMATRIX_EXPORTER_REGISTRY = {

@@ -37,8 +37,9 @@ extern "C" {
  * spin-correlated matrix elements, loop, EW Sudakov blocks, colour-flow
  * weights), then appends the keys of the NLO Born of MadMatrix: per-helicity
  * squares, helicity-flip interferences and colour amplitudes, with the metadata
- * that gives their shapes, and the input of the strong coupling at the extra
- * scale of running parameters.
+ * that gives their shapes, the input of the strong coupling at the extra
+ * scale of running parameters, and the accuracy and return code of a one-loop
+ * provider.
  */
 #define UMAMI_MINOR_VERSION 6
 
@@ -227,10 +228,15 @@ typedef enum {
      * evolution may overflow; umami_set_parameter returns UMAMI_ERROR for an
      * invalid constant, UMAMI_ERROR_UNKNOWN_PARAMETER for another block. */
     UMAMI_IN_G_STRONG_EXTRA_SCALE,
+    /** 1.6 draft: the extra scale mu' of running.py itself, in GeV, type: `double`,
+     * shape: `()`. Supported by a library whose couplings read it (the parameter of
+     * param card block LOOP, code 2, as the UV counterterms of SMEFTatNLO_running do
+     * in log(mu'^2/MU_R^2)), which requires it; another library may ignore it. */
+    UMAMI_IN_EXTRA_SCALE,
 } UmamiInputKey;
 
 /** Number of values in `UmamiInputKey` */
-#define UMAMI_INPUT_KEY_COUNT (UMAMI_IN_G_STRONG_EXTRA_SCALE + 1)
+#define UMAMI_INPUT_KEY_COUNT (UMAMI_IN_EXTRA_SCALE + 1)
 
 typedef enum {
     /** value of the matrix element, type: `double`, shape: `()` */
@@ -361,10 +367,19 @@ typedef enum {
      * shape: `(helicity count)`. One evaluation gives the combination of
      * `UMAMI_OUT_EW_SUDAKOV_DERIVATIVES` that the parameter renormalization takes. */
     UMAMI_OUT_EW_SUDAKOV_DERIVATIVE,
+    /** 1.6 draft: the accuracy that the one-loop provider estimates for
+     * `UMAMI_OUT_LOOP`, relative to the size of the finite part (MadLoop's
+     * PREC_FOUND), the first for the sum over the squared orders, then one per
+     * squared order, type: `double`, shape: `(squared-order count + 1)` */
+    UMAMI_OUT_LOOP_ACCURACY,
+    /** 1.6 draft: the one-loop provider's return code of the event (MadLoop's
+     * 100 H + 10 T + U: the stability, the precision and the reduction library
+     * of the answer), type: `int`, shape: `()` */
+    UMAMI_OUT_LOOP_RETURN_CODE,
 } UmamiOutputKey;
 
 /** Number of values in `UmamiOutputKey` */
-#define UMAMI_OUTPUT_KEY_COUNT (UMAMI_OUT_EW_SUDAKOV_DERIVATIVE + 1)
+#define UMAMI_OUTPUT_KEY_COUNT (UMAMI_OUT_LOOP_RETURN_CODE + 1)
 
 /** Implementation-defined pointer to a matrix element instance */
 typedef void* UmamiHandle;

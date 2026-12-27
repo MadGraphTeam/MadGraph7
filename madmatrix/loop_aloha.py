@@ -175,6 +175,17 @@ class MadMatrixALOHALoopWriter(MadMatrixALOHAWriter):
                     leg, ', '.join('%s%s%d.pvec[%d]' % (sign, spin, leg, j) for j in range(4))))
         for j in range(4):
             out.write('    P%d[%d] = %s;\n' % (self.outgoing, j, ''.join(terms) % {'j': j}))
+        # 1/M^2 of the massive vector line out, of its propagator's P P / M^2, 0 for a massless
+        # one: ALOHAWriterForFortranLoop's OM, complex in the complex-mass scheme
+        name = 'OM%d' % self.outgoing
+        if self.declaration.is_used(name):
+            mass = 'M%d' % self.outgoing
+            if aloha.complex_mass:
+                out.write('    const cxtype %s = ( cxreal( %s ) == 0 && cximag( %s ) == 0 ) ? cxmake( fptype( 0 ), fptype( 0 ) ) '
+                          ': fptype( 1 ) / ( %s * %s );\n' % (name, mass, mass, mass, mass))
+            else:
+                out.write('    const fptype %s = ( %s == 0 ) ? fptype( 0 ) : fptype( 1 ) / ( %s * %s );\n'
+                          % (name, mass, mass, mass))
         return out.getvalue()
 
     def get_foot_txt(self, **opt):
@@ -184,7 +195,10 @@ class MadMatrixALOHALoopWriter(MadMatrixALOHAWriter):
         """The routine and its two updaters, as one text"""
         self.mode = mode
         core = self.define_expression()
-        unsupported = sorted(name for _, name in self.declaration if name.startswith(('OM', 'PSN')))
+        # the axial gauge's PSN, and 1/M^2 of a line other than the one out (no mass of it here)
+        unsupported = sorted(name for _, name in self.declaration
+                             if name.startswith('PSN') or
+                             (name.startswith('OM') and name != 'OM%d' % self.outgoing))
         if unsupported:
             raise MadGraph5Error('Loop routine %s reads %s, which its C++ writer does not define'
                                  % (self.name, ', '.join(unsupported)))

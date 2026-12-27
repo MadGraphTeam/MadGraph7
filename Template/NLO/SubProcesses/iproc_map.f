@@ -84,6 +84,11 @@ c where every configuration carries all subprocess rows.
                endif
             enddo
          enddo
+c The last configurations can belong to the Born of another subprocess
+c (native aliases): leave a local one active, as below.
+         nFKSprocess=1
+         call fks_inc_chooser()
+         call leshouche_inc_chooser()
          return
       endif
       

@@ -210,6 +210,52 @@ class TestGroupedFKSMetadata(unittest.TestCase):
             self.assertNotIn('DATA FLAVOR', content)
             self.assertIn('FLAVOR(:) = 1', content)
 
+    def test_born_cnt_divides_by_denom_after_helicity_loop(self):
+        """BORN_CNT divides BORNS by DENOM once, after the glu_ij loop.
+
+        Inside the loop, the ihel=-1 slot was divided again by the ihel=+1
+        pass, so ANS(1,:) was wrong whenever DENOM.ne.1: e.g. the extra
+        counterterms a g > t t~ g and g g > t t~ a (DENOM=3) of
+        g g > t t~ g QCD^2=6 QED^2=2 [real=QCD QED] failed the collinear
+        test at QCD^4 QED^4, the real over the counterterm going to 1.44.
+        """
+
+        template = os.path.join(
+            root_path, os.path.pardir, os.path.pardir,
+            'madgraph', 'iolibs', 'template_files',
+            'born_cnt_splitorders_fks.inc')
+        # Executable statements only (comment lines as FortranWriter reads
+        # them, trailing ! comments), upper case and without blanks.
+        code = []
+        with open(template) as stream:
+            for line in stream:
+                if re.match(r'([cC*](\s|$)|\s*!)', line):
+                    continue
+                statement = re.sub(r'\s+', '', line.split('!')[0]).upper()
+                if statement:
+                    code.append(statement)
+        start = next(i for i, statement in enumerate(code)
+                     if statement.startswith('SUBROUTINEBORN_CNT%(PROC_PREFIX)S('))
+        body = code[start:code.index('END', start)]
+        # Last statement of the helicity loop over glu_ij.
+        loop_end = body.index('DOIHEL=-1,1,2')
+        depth = 0
+        for loop_end in range(loop_end, len(body)):
+            if re.match(r'DO([A-Z_]\w*=|WHILE\()', body[loop_end]):
+                depth += 1
+            elif body[loop_end] == 'ENDDO':
+                depth -= 1
+                if depth == 0:
+                    break
+        self.assertEqual(depth, 0)
+        divisions = [i for i, statement in enumerate(body)
+                     if statement.startswith('BORNS(') and '/DENOM' in statement]
+        self.assertEqual([body[i] for i in divisions],
+                         ['BORNS(:,:)=BORNS(:,:)/DENOM'])
+        self.assertGreater(divisions[0], loop_end)
+        self.assertLess(divisions[0],
+                        body.index('ANS(1,I)=BORNS(1,I)+BORNS(2,I)'))
+
     def test_sudakov_virtual_calls_use_fks_flavor(self):
         """Sudakov diagnostics must not fall back to virtual row one."""
 
@@ -1171,12 +1217,13 @@ class TestFKSOutput(unittest.TestCase):
     ignored_patterns = [r'_debug\.log$', r'\.pkl$']
 
     def output_both_modes(self, commands, name='PROC', output_options='',
-                          modes=('low_mem', 'serial')):
+                          modes=('low_mem', 'serial'), output_format=''):
         """Run the commands (the generation) and the output, with the
         low_mem_multicore_nlo_generation mode and then without it. Returns
         the two output directories, in this order (they have the same name,
-        in different directories: {dir} in the commands), written with the
-        output_options. modes restricts the outputs to some of the modes."""
+        in different directories: {dir} in the commands), written in
+        output_format with the output_options. modes restricts the outputs
+        to some of the modes."""
         import multiprocessing
         path = tempfile.mkdtemp('', 'TMPLowMemTest', None)
         self.addCleanup(shutil.rmtree, path, True)
@@ -1189,7 +1236,8 @@ class TestFKSOutput(unittest.TestCase):
             run_cmd('set low_mem_multicore_nlo_generation %s' % (mode == 'low_mem'))
             for command in commands:
                 run_cmd(command.replace('{dir}', os.path.join(path, mode)))
-            run_cmd('output %s %s' % (os.path.join(path, mode, name), output_options))
+            run_cmd('output %s %s %s' % (output_format, os.path.join(path, mode, name),
+                                         output_options))
 
         outputs = []
         for mode in modes:
@@ -1296,17 +1344,36 @@ class TestFKSOutput(unittest.TestCase):
         self.assert_same_output(*outputs)
 
     def test_w_nlo_gen_qcd_mg7(self):
-        """The same proof on an --me_exporter=mg7 output. Its MadMatrix files
-        (C++ sources, make programs, links into the installation) are outside
-        the proof, which reads the loop directories, MODEL and DHELAS only."""
+        """An --me_exporter=mg7 output has no MadLoop loop directory (G7,
+        dev/notes/nlo_madmatrix_virtual_phase3d.md): its virtual is the
+        MadMatrix library of PMM_<n>_V, so the DP terminal proof, which reads
+        the loop directories, has nothing to check there."""
         output, = self.output_both_modes(
                 ['set loop_optimized_tensor_ops True --no_save',
                  'generate p p > e+ ve QED^2=4 QCD^2=0 [QCD]'], 'W',
                 output_options='--me_exporter=mg7', modes=('serial',))
         self.assertTrue(glob.glob(os.path.join(output, 'SubProcesses', 'PMM_*')))
+        self.assertTrue(glob.glob(os.path.join(output, 'SubProcesses', 'PMM_*_V')))
         self.assertTrue(glob.glob(os.path.join(output, 'SubProcesses', 'P*',
                                                'nlo_real_offload.mk')))
-        self.assert_dp_terminal_proof(output)
+        self.assertEqual(glob.glob(os.path.join(output, 'SubProcesses', 'P*', 'V*')), [])
+
+    def test_w_nlo_standalone_fks_mg7_has_no_virtual(self):
+        """output standalone_fortran --fks --me_exporter=mg7: its checks
+        (check_fks, test_soft_col_limits) never call the virtual, so it
+        writes no C++ virtual (PMM_<n>_V) and no bridge to it, and a virtual
+        that the C++ cannot evaluate does not stop it."""
+        output, = self.output_both_modes(
+                ['set loop_optimized_tensor_ops True --no_save',
+                 'generate p p > e+ ve QED^2=4 QCD^2=0 [QCD]'], 'W',
+                output_format='standalone_fortran',
+                output_options='--fks --me_exporter=mg7', modes=('serial',))
+        subprocesses = os.path.join(output, 'SubProcesses')
+        self.assertTrue(glob.glob(os.path.join(subprocesses, 'PMM_*')))
+        self.assertEqual(glob.glob(os.path.join(subprocesses, 'PMM_*_V')), [])
+        for name in ('nlo_virtual.inc', 'nlo_virtual.mk', 'nlo_virtual_manifest.json'):
+            self.assertEqual(glob.glob(os.path.join(subprocesses, 'P*', name)), [], name)
+        self.assertTrue(glob.glob(os.path.join(subprocesses, 'P*', 'check_sa_fks.f')))
 
 
 #    @test_manager.bypass_for_py3
