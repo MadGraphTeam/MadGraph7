@@ -14,15 +14,15 @@ program check_cluster_optimization
   include 'maxparticles.inc'
   include 'nFKSconfigs.inc'
   include 'row_topologies.inc'
-  integer :: lpp(2),builds(2),sudakov_calls,this_config,nFKSprocess
+  integer :: lpp(2),ickkw,builds(2),sudakov_calls,clusterings,this_config,nFKSprocess
   double precision :: bwcutoff,d,bmass,gmass,hmass
   double precision :: pmass(-6:0,lmaxconfigs,0:2),pwidth(-6:0,lmaxconfigs,0:2)
   integer :: iforest(2,-4:-1,lmaxconfigs,0:2),sprop(-4:-1,lmaxconfigs,0:2)
   integer :: tprid(-4:-1,lmaxconfigs,0:2),mapconfig(0:lmaxconfigs,0:2)
-  common /test_run/ bwcutoff,lpp
+  common /test_run/ bwcutoff,lpp,ickkw
   common /to_dj/ d
   common /test_model/ bmass,gmass,hmass
-  common /test_counts/ builds,sudakov_calls
+  common /test_counts/ builds,sudakov_calls,clusterings
   common /to_mconfigs/ this_config
   common /c_nFKSprocess/ nFKSprocess
   common /c_configurations/ pmass,pwidth,iforest,sprop,tprid,mapconfig
@@ -33,6 +33,8 @@ program check_cluster_optimization
   call get_command_argument(1,mode)
   lpp=1
   bwcutoff=15d0
+  ickkw=0
+  clusterings=0
   d=1d0
   bmass=4.7d0
   gmass=0d0
@@ -120,6 +122,8 @@ program check_cluster_optimization
         call compare(context,.false.)
      enddo
      call check_scale_bookkeeping()
+  case ('kept')
+     call check_kept_scales()
   case ('candidates')
      call check_candidates(4)
   case ('words')
@@ -219,6 +223,53 @@ contains
     double precision, intent(in) :: r1(0:6),r2(0:6),f1,f2
     if (n1.ne.n2.or.any(m1.ne.m2)) error stop 'clustering labels changed'
     if (any(r1(0:n1).ne.r2(0:n2)).or.f1.ne.f2) error stop 'clustering scales changed'
+  end subroutine
+
+  subroutine check_kept_scales()
+    ! The draws of a cohort take turns, each with its own Born, channel and
+    ! contexts. Only the first request for a Born may cluster it.
+    integer,parameter :: ndraw=16
+    integer :: draw,turn,ctx
+    do turn=1,3
+       do draw=1,ndraw
+          call kept_draw(draw)
+          do ctx=1,2
+             call born_tables(ctx)
+             call compare(-ctx,.true.)
+          enddo
+       enddo
+       if (clusterings.ne.2*ndraw) error stop 'the kept shower scales were not used'
+    enddo
+    ! The resonance of the channel and the masses belong to the Born.
+    do turn=1,4
+       call kept_draw(1)
+       call born_tables(1)
+       if (turn.eq.1) pwidth(-1,:,0)=1d0
+       if (turn.eq.1) pmass(-1,:,0)=sqrt((p_born(0,3)+p_born(0,4))**2-sum((p_born(1:3,3)+p_born(1:3,4))**2))
+       if (turn.eq.2) pwidth=0d0
+       if (turn.eq.3) gmass=10d0
+       if (turn.eq.4) hmass=150d0
+       call compare(-1,.true.)
+    enddo
+    if (clusterings.ne.2*ndraw+4) error stop 'the kept shower scales are stale'
+    ! More Borns than are kept, then FxFx, which keeps none.
+    do turn=1,2
+       do draw=1,100
+          call kept_draw(draw)
+          call compare(-1,.true.)
+       enddo
+    enddo
+    clusterings=0
+    ickkw=3
+    call compare(-1,.true.)
+    call compare(-1,.true.)
+    if (clusterings.ne.2) error stop 'FxFx used kept scales'
+  end subroutine
+
+  subroutine kept_draw(draw)
+    integer, intent(in) :: draw
+    this_config=1+mod(draw,2)
+    call momenta(1+mod(draw/2,2),1d0+draw/40d0)
   end subroutine
 
   subroutine check_scale_bookkeeping()
@@ -504,6 +555,13 @@ subroutine count_cluster_builds(tag)
   integer :: tag,builds(2),sudakov_calls
   common /test_counts/ builds,sudakov_calls
   builds(tag)=builds(tag)+1
+end subroutine
+
+subroutine count_clusterings()
+  implicit none
+  integer :: builds(2),sudakov_calls,clusterings
+  common /test_counts/ builds,sudakov_calls,clusterings
+  clusterings=clusterings+1
 end subroutine
 
 subroutine set_pdg(dummy,proc)

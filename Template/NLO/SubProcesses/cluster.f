@@ -15,6 +15,7 @@ C common block.
       use weight_lines
       implicit none
       include 'timing_variables.inc'
+      include 'run.inc'         ! contains 'ickkw'
       include 'nexternal.inc'
       include 'maxconfigs.inc'
       include 'maxparticles.inc'
@@ -34,6 +35,12 @@ C common block.
       integer iproc,iproc_input,nFKSprocess,ncontexts
       common/c_nFKSprocess/nFKSprocess
       parameter (ncontexts=size(context_providers))
+c The FKS sectors and the folds of a draw share the Born, and the draws
+c of a cohort take turns: keep the MC@NLO scales of the last Borns.
+      integer maxkept,nkey,k
+      parameter (maxkept=32)
+      double precision key(7*nexternal)
+      logical keep_scales
       type clustering_table
          integer,allocatable::sprop(:,:),tprid(:,:)
          logical,allocatable::vanishing(:)
@@ -43,6 +50,9 @@ C common block.
          integer,allocatable::type_pdg(:)
          double precision,allocatable::type_mass(:)
          integer ntypes
+         integer::nkept=0,last=0
+         double precision,allocatable::kept_key(:,:),kept_scales(:,:)
+         integer,allocatable::kept_labels(:,:)
       end type clustering_table
       type(clustering_table),target,save::tables(ncontexts+2*fks_configs)
       type(clustering_table),pointer::table
@@ -218,6 +228,35 @@ c cluster_ij) with scales (in cluster_scales)
       else
          iconfig=real_from_born_conf(this_config,iproc)
       endif
+      keep_scales=iproc.eq.0 .and. for_mcatnlo_scale .and. ickkw.ne.3
+      if (keep_scales) then
+         if (.not.allocated(table%kept_key)) allocate(
+     $        table%kept_key(size(key),maxkept),
+     $        table%kept_scales(-1:nexternal,maxkept),
+     $        table%kept_labels(0:nexternal,maxkept))
+         if (refresh_types) table%nkept=0
+c Everything but the table that the scales depend on
+         nkey=5*next+2*nbr+1
+         key(1:4*next)=reshape(pcl(:,1:next),[4*next])
+         do i=1,next
+            key(4*next+i)=get_mass_from_id(table%ipdg(i))
+         enddo
+         key(5*next+1:5*next+nbr)=pmass(-nbr:-1,iconfig,0)
+         key(5*next+nbr+1:5*next+2*nbr)=pwidth(-nbr:-1,iconfig,0)
+         key(nkey)=iconfig
+         do k=1,table%nkept
+            if (key(1).ne.table%kept_key(1,k)) cycle
+            if (any(key(2:nkey).ne.table%kept_key(2:nkey,k))) cycle
+            sudakov=1d0
+            expanded_sudakov=0d0
+            nqcdrenscale=table%kept_labels(0,k)
+            need_matching=table%kept_labels(1:,k)
+            qcd_fac_scale=table%kept_scales(-1,k)
+            qcd_ren_scale(0:nqcdrenscale)=table%kept_scales(0:nqcdrenscale,k)
+            if(timing_sampled)call timing_leave(timing_clustering)
+            return
+         enddo
+      endif
       call cluster(next,pcl,mapconfig(0,iproc),nbr
      $     ,table%cluster_list,table%config_masks,table%cluster_pdg,
      $     table%qcd_mask,
@@ -237,6 +276,16 @@ c form factor and renormalisation and factorisation scales.
       need_matching(1:nexternal)=-99
       call reweighting(next,nbr,skip_first,cluster_ij,table%ipdg,table%cluster_pdg(:,:,cluster_conf),cluster_scales,iord,
      $     qcd_count,sudakov,expanded_sudakov,nqcdrenscale,qcd_ren_scale,qcd_fac_scale,need_matching(1),for_mcatnlo_scale)
+      if (keep_scales) then
+         table%nkept=min(table%nkept+1,maxkept)
+         k=mod(table%last,maxkept)+1
+         table%last=k
+         table%kept_key(1:nkey,k)=key(1:nkey)
+         table%kept_labels(0,k)=nqcdrenscale
+         table%kept_labels(1:,k)=need_matching
+         table%kept_scales(-1,k)=qcd_fac_scale
+         table%kept_scales(0:nqcdrenscale,k)=qcd_ren_scale(0:nqcdrenscale)
+      endif
 c Clustering history for the LHE event record (FxFx weight calls only;
 c the clustering-only MC@NLO scale calls must not overwrite it):
 c  <clustering type="born|real" iproc="n" step_k="legs;scale;mom=pdg"

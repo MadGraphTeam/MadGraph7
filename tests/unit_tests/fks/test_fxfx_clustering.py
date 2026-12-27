@@ -31,9 +31,9 @@ class TestFxFxClustering(unittest.TestCase):
         cls.addClassCleanup(cls.tempdir.cleanup)
         work = Path(cls.tempdir.name)
         includes = {
-            'run.inc': ('      integer lpp(2)\n'
+            'run.inc': ('      integer lpp(2),ickkw\n'
                         '      double precision bwcutoff\n'
-                        '      common/test_run/bwcutoff,lpp\n'),
+                        '      common/test_run/bwcutoff,lpp,ickkw\n'),
             'cuts.inc': ('      integer maxjetflavor\n'
                          '      parameter(maxjetflavor=5)\n'),
             'nexternal.inc': ('      integer nexternal,nincoming\n'
