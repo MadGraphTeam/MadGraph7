@@ -3459,6 +3459,54 @@ and `test_dp_terminal_wavefunctions`. These tests fail on a clean copy of `d322e
 Not changed here: csc and sec are swapped in the shared parsers, and the complex/real compile error
 with `FPTYPE=v`. Both exist in v1.0.1.
 
+### The SMEFT u u~ > t t~ rate with a dynamic extra scale (2026-12-27)
+
+u u~ > t t~ QED=0 NP^2<=2 [QCD] in SMEFTatNLO_running-4f, fixed order, `fixed_extra_scale`
+False and `mue_over_ref` 2, so mu' = 2 MU_R event by event. mg7 is the simd_256 cell with
+vector_size 16, against the Fortran output (F) with vector_size 1. Flavour grouping is off: the
+model refuses it. manneback, SkyLake nodes (Xeon Silver 4116).
+
+**First run, job 12482493, `req_acc_FO` 0.01.** Both runs reached the 4 h run limit (rc 124)
+in refine step 2. Before that, at seed 11:
+
+| step | mg7 | F |
+|---|---|---|
+| grid step | 192.8 ± 7.1 pb | 189.6 ± 7.0 pb |
+| refine step 1 | 283.8 ± 31 pb | 276.9 ± 24 pb |
+
+The two codes agree. Both are slow for the same reason: the reals dominate, and the
+high-energy tail of the four-fermion operators makes the error grow from one step to the next.
+
+**The defect it showed.** The prefetch took none of its requests: in every channel the counters
+read "taken 0, unused = recorded" (all_G1: recorded 1993, taken 0, unused 1993, evaluated alone
+2009). Every virtual was evaluated twice, once in the batch and once alone. The rate was right.
+- Cause: `fo_virtual_prefetch_dispatch` (`driver_mintFO.f`) replays each request in record
+  mode. It restored g and the Ellis-Sexton scale, but not the model state that
+  `UPDATE_AS_PARAM` sets from `MODEL_SCALE`: GOTHER and, in running.py, `mdl_muprime`. Every
+  request was recorded at the last lane's values, so `mmv_evaluate` found none of them.
+- With a dynamic extra scale, GOTHER was already wrong before mu' became an input
+  (`0a724352ac`), for any running model. The MC@NLO path (`record_native_virtual`) records
+  right after `set_alphaS`, so it was not affected.
+- Fix (`435dbf663b`): each request keeps `MODEL_SCALE`. The replay restores g and the model
+  scale, and calls `UPDATE_AS_PARAM` when either differs from the current state.
+- Test: `test_virtual_record_pass_scale` (`tests/unit_tests/fks`). It compiles the module and
+  the two routines from `driver_mintFO.f` with stubs, requests three lanes at three scales and
+  checks each lane's mu' in the record pass. Without the fix every lane gets the last state. It
+  is in the `unittest_madmatrix_virtual` step; that step's 43 tests pass.
+
+**Rerun with the fix, jobs 12490245 to 12490248, `req_acc_FO` 0.03.** One job per run, so the
+wall times compare nothing.
+
+| run | seed 11 | seed 12 | both seeds |
+|---|---|---|---|
+| mg7 | 227.2 ± 5.8 pb | 233.7 ± 6.7 pb | 230.0 ± 4.4 pb |
+| F | 230.4 ± 6.2 pb | 235.5 ± 7.0 pb | 232.6 ± 4.6 pb |
+
+The difference of the combined rates is 2.7 ± 6.4 pb. The prefetch now takes its requests:
+seed 11 recorded 2282 and left none unused (all_G1: recorded 1993, taken 1993, evaluated alone
+16, the 16 points of the set-up), seed 12 recorded 2269 and left none. The library takes 4.3
+and 4.6 % of the CPU the logs count.
+
 ## Changes to the plan's Phase 3d
 
 The plan's Phase 3d was written on 2026-12-19, before the goal of 2026-12-22. It keeps generated Fortran
