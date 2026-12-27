@@ -32,6 +32,10 @@ module history_test_state
   double precision :: test_p,test_gsoft,test_gcoll
   integer :: real_calls,degenerate_calls
   logical :: sampling_check=.false.
+  ! Momenta of the last alpha_s update; the event has its own.
+  double precision :: alphas_momenta(0:3,nexternal)=0d0
+  double precision :: wgt_me_born,wgt_me_real
+  common/c_wgt_ME_tree/wgt_me_born,wgt_me_real
 contains
   subroutine check_sampling_weights()
     ! Compare densities at the same physical ISR point in three charts.
@@ -358,9 +362,12 @@ subroutine compute_MC_subt_term(p,p_cms,probne)
   use history_test_state
   use extra_weights
   use mc_counterterms, only: gfactsf,gfactcl
+  use weight_lines, only: mc_H_only
   implicit none
   double precision :: p(0:3,5),p_cms(0:3,5),probne
   integer :: i,orders(2)
+  if(any(alphas_momenta.ne.p))error stop 'MC counterterms at the coupling of other momenta'
+  if(.not.mc_H_only.and.wgt_me_born.ne.20d0)error stop 'MC counterterms with the Born of another contribution'
   probne=test_p
   gfactsf=test_gsoft
   gfactcl=test_gcoll
@@ -470,7 +477,9 @@ subroutine resonance_subtraction_scales(total,resonance,sister,direction, &
 end subroutine
 
 subroutine set_alphaS(p)
+  use history_test_state, only: alphas_momenta
   double precision :: p(0:3,5)
+  alphas_momenta=p
 end subroutine
 
 subroutine set_FxFx_scale(i,p)
@@ -478,17 +487,35 @@ subroutine set_FxFx_scale(i,p)
   double precision :: p(0:3,5)
 end subroutine
 
-subroutine include_multichannel_enhance(i)
+subroutine include_multichannel_enhance(i,weight)
   integer :: i
+  double precision :: weight
+  if(weight.ne.merge(3d0,2d0,i.eq.2))error stop 'channel weight of another contribution'
+end subroutine
+
+subroutine native_channel_weights(counter,emission,born_counter,born_emission)
+  use history_test_state, only: alphas_momenta,wgt_me_born
+  double precision :: counter,emission,born_counter,born_emission
+  counter=2d0
+  emission=3d0
+  born_counter=20d0
+  born_emission=30d0
+  ! Like the production routine: the coupling and the Born of other momenta.
+  alphas_momenta=-1d0
+  wgt_me_born=-1d0
 end subroutine
 
 ! This fixture supplies controlled, already regulated real and analytic
 ! terms. The native request/limit classifier has its own boundary test.
 subroutine sreal_prepare(p,xi,y,ans,request)
   use mc_point_state, only: native_real_request,real_idle
+  use history_test_state, only: alphas_momenta,wgt_me_born
+  use weight_lines, only: mc_H_only
   implicit none
   type(native_real_request) request
   real(8) p(0:3,5),xi,y,ans
+  if(any(alphas_momenta.ne.p))error stop 'real emission at the coupling of other momenta'
+  if(.not.mc_H_only.and.wgt_me_born.ne.30d0)error stop 'real emission with the Born of another contribution'
   if(request%status/=real_idle) error stop 'Outstanding controlled amplitude'
   call sreal(p,xi,y,ans)
 end subroutine

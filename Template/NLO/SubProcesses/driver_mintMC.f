@@ -798,6 +798,8 @@ c     Older native event jobs continue directly with the integer pair.
       integer             ini_fin_fks
       common/fks_channels/ini_fin_fks
       external passcuts,passcuts_native_born
+      double precision channel_weight
+      external channel_weight
       parameter (izero=0,mohdr=-100)
 c fold is unused; it keeps the /cfl/ layout shared with other files.
       integer     fold,ifold_counter
@@ -990,7 +992,8 @@ c 1/proc_map(0,0)*point%sample%group_probability)
             call set_born_spread_point(x_local(ndim-2),
      $           x_local(ndim-1),ifold_counter)
             call set_alphaS(p1_cnt(0,1,0))
-            call include_multichannel_enhance(1)
+            call include_multichannel_enhance(1,
+     $           channel_weight(p_born))
             if (abrv.eq.'born') then
                ! Doing only the Born contribution.
                call compute_born

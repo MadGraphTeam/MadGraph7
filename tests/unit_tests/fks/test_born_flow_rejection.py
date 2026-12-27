@@ -57,7 +57,9 @@ class NativeIntegrandFixture(unittest.TestCase):
                  'include_bias_wgt', 'sum_identical_contributions',
                  'apply_born_spread_weight','resolve_native_real_scalar','compute_real_emission_finish')
         (work / 'noops.f90').write_text('\n'.join(
-            'subroutine '+name+'\nend subroutine' for name in noops))
+            'subroutine '+name+'\nend subroutine' for name in noops) +
+            '\ndouble precision function channel_weight(p)\ndouble precision p(*)\n'
+            'channel_weight=1d0\nend function\n')
         cls.executable = work / 'check_rejection'
         result = subprocess.run([
             shutil.which('gfortran'), '-O2', '-std=legacy', '-fcheck=all',

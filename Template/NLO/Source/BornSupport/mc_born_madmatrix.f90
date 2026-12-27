@@ -220,7 +220,10 @@ module mc_born_madmatrix
      procedure(umami_set_parameter_t), pointer, nopass :: set_parameter => null()
      ! The cache: entries 1:nentries, in a hash table of size mask+1; an entry
      ! is pending between its record and its evaluation
-     integer :: nentries = 0, capacity = 0, mask = 0, last = 0
+     integer :: nentries = 0, capacity = 0, mask = 0
+     ! the entries used last, the latest first (0: none). An event asks for
+     ! the same few points many times: find tries these before the table
+     integer :: recent(4) = 0
      integer, allocatable :: table(:), flavour(:)
      integer(8), allocatable :: key_epoch(:)
      ! g of a physical_g Born and g' of a running one (0 otherwise)
@@ -439,7 +442,8 @@ contains
   ! running Born, 0 otherwise.
   integer function mmb_point(pid, p, flavour, epoch, g, gx) result(entry)
     integer, intent(in) :: pid, flavour
-    real(8), intent(in) :: p(:,:), g, gx
+    real(8), intent(in) :: p(0:3,*)
+    real(8), intent(in) :: g, gx
     integer(8), intent(in) :: epoch
     type(MMBornLibrary), pointer :: lib
     integer :: batch(1)
@@ -469,7 +473,8 @@ contains
   ! Record mode: remember a point for the next dispatch
   subroutine mmb_record(pid, p, flavour, epoch, g, gx)
     integer, intent(in) :: pid, flavour
-    real(8), intent(in) :: p(:,:), g, gx
+    real(8), intent(in) :: p(0:3,*)
+    real(8), intent(in) :: g, gx
     integer(8), intent(in) :: epoch
     type(MMBornLibrary), pointer :: lib
     integer :: entry
@@ -696,14 +701,14 @@ contains
     integer :: entry, slot
     lib%table = 0
     do entry = 1, lib%nentries
-       slot = hash(lib, lib%p(:,:,entry), lib%flavour(entry), lib%key_epoch(entry), &
+       slot = hash(lib, lib%p(0,1,entry), lib%flavour(entry), lib%key_epoch(entry), &
             lib%key_g(entry), lib%key_gx(entry))
        do while (lib%table(slot) /= 0)
           slot = iand(slot, lib%mask) + 1
        end do
        lib%table(slot) = entry
     end do
-    lib%last = 0
+    lib%recent = 0
   end subroutine rehash
 
   subroutine count_unused(lib)
@@ -720,13 +725,14 @@ contains
     call count_unused(lib)
     lib%nentries = 0
     lib%nrecorded = 0
-    lib%last = 0
+    lib%recent = 0
     if (allocated(lib%table)) lib%table = 0
   end subroutine clear
 
   integer function hash(lib, p, flavour, epoch, g, gx) result(slot)
     type(MMBornLibrary), intent(in) :: lib
-    real(8), intent(in) :: p(0:,:), g, gx
+    real(8), intent(in) :: p(0:3,*)
+    real(8), intent(in) :: g, gx
     integer, intent(in) :: flavour
     integer(8), intent(in) :: epoch
     integer(8) :: h
@@ -734,7 +740,7 @@ contains
     h = ieor(epoch, int(flavour, 8))
     h = ieor(ishftc(h, 9), transfer(g + 0d0, 0_8))
     h = ieor(ishftc(h, 9), transfer(gx + 0d0, 0_8))
-    do j = 1, size(p, 2)
+    do j = 1, lib%npar
        do i = 0, 3
           ! +0d0: the same slot for -0d0 and 0d0, which compare equal
           h = ieor(ishftc(h, 9), transfer(p(i,j) + 0d0, 0_8))
@@ -747,47 +753,77 @@ contains
 
   integer function find(lib, p, flavour, epoch, g, gx) result(entry)
     type(MMBornLibrary), intent(inout) :: lib
-    real(8), intent(in) :: p(0:,:), g, gx
+    real(8), intent(in) :: p(0:3,*)
+    real(8), intent(in) :: g, gx
     integer, intent(in) :: flavour
     integer(8), intent(in) :: epoch
-    integer :: slot
-    entry = lib%last
-    if (entry > 0) then
-       if (same(lib, entry, p, flavour, epoch, g, gx)) return
-    end if
+    integer :: slot, k
+    do k = 1, size(lib%recent)
+       entry = lib%recent(k)
+       if (entry == 0) exit
+       if (same(lib, entry, p, flavour, epoch, g, gx)) then
+          if (k > 1) call remember(lib, entry, k)
+          return
+       end if
+    end do
     slot = hash(lib, p, flavour, epoch, g, gx)
     do
        entry = lib%table(slot)
        if (entry == 0) return
        if (same(lib, entry, p, flavour, epoch, g, gx)) then
-          lib%last = entry
+          call remember(lib, entry, size(lib%recent))
           return
        end if
        slot = iand(slot, lib%mask) + 1
     end do
   end function find
 
+  ! Put entry first in lib%recent; the first k-1 move down, over the k-th
+  subroutine remember(lib, entry, k)
+    type(MMBornLibrary), intent(inout) :: lib
+    integer, intent(in) :: entry, k
+    integer :: i
+    do i = k, 2, -1
+       lib%recent(i) = lib%recent(i-1)
+    end do
+    lib%recent(1) = entry
+  end subroutine remember
+
   logical function same(lib, entry, p, flavour, epoch, g, gx)
     type(MMBornLibrary), intent(in) :: lib
     integer, intent(in) :: entry, flavour
-    real(8), intent(in) :: p(0:,:), g, gx
+    real(8), intent(in) :: p(0:3,*)
+    real(8), intent(in) :: g, gx
     integer(8), intent(in) :: epoch
-    same = lib%flavour(entry) == flavour .and. lib%key_epoch(entry) == epoch .and. &
-         lib%key_g(entry) == g .and. lib%key_gx(entry) == gx
-    if (same) same = all(lib%p(:,:,entry) == p)
+    same = lib%flavour(entry) == flavour
+    if (same) same = equal(4*lib%npar, p, lib%p(0,1,entry)) .and. &
+         lib%key_epoch(entry) == epoch .and. lib%key_g(entry) == g .and. lib%key_gx(entry) == gx
   end function same
+
+  ! The first difference decides, most often in the last momentum
+  pure logical function equal(n, a, b)
+    integer, intent(in) :: n
+    real(8), intent(in) :: a(n), b(n)
+    integer :: i
+    equal = .false.
+    do i = n, 1, -1
+       if (.not. a(i) == b(i)) return
+    end do
+    equal = .true.
+  end function equal
 
   ! A new pending entry; a full cache starts again (outside record mode)
   integer function add(lib, p, flavour, epoch, g, gx) result(entry)
     type(MMBornLibrary), intent(inout) :: lib
-    real(8), intent(in) :: p(0:,:), g, gx
+    real(8), intent(in) :: p(0:3,*)
+    real(8), intent(in) :: g, gx
     integer, intent(in) :: flavour
     integer(8), intent(in) :: epoch
     integer :: slot
     if (lib%nentries >= lib%capacity) call clear(lib)
     lib%nentries = lib%nentries + 1
     entry = lib%nentries
-    lib%p(:,:,entry) = p
+    lib%p(:,:,entry) = p(:,1:lib%npar)
     lib%flavour(entry) = flavour
     lib%key_epoch(entry) = epoch
     lib%key_g(entry) = g
@@ -800,7 +836,7 @@ contains
        slot = iand(slot, lib%mask) + 1
     end do
     lib%table(slot) = entry
-    lib%last = entry
+    call remember(lib, entry, size(lib%recent))
   end function add
 
   ! ---- library ----
