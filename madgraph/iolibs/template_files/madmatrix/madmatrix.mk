@@ -976,6 +976,12 @@ ifneq ($(wildcard LoopNumerator.h),)
         override LOOP_DDFLAGS += -fno-slp-vectorize
       endif
     endif
+    # GCC inlines up to a share of the unit's size: a kernel without explicit colour sums is too small
+    # for CompleXDW's operations, and runs 1.6 times slower without these limits ("The size of the
+    # kernel" in the note)
+    ifneq ($(shell $(CXX) --version | grep -c 'Free Software Foundation'),0)
+      override LOOP_DDFLAGS += --param inline-unit-growth=1000 --param large-function-growth=1000
+    endif
     ifneq ($(shell $(CXX) --version | egrep '^Apple clang'),)
       override LOOP_DDFLAGS += -mmacosx-version-min=11.3
     endif

@@ -140,7 +140,7 @@ class MadMatrixALOHALoopWriter(MadMatrixALOHAWriter):
         return ('  // The coefficients of the loop line %(lin)d -> %(lout)d, rank %(rank)d:'
                 ' COEFF[k][m][j], k < %(nin)d, m < %(nb)d, j < %(nout)d\n'
                 '  template<class W_ACCESS>\n'
-                '  __host__ __device__ inline void\n'
+                '  __host__ __device__ MADMATRIX_LOOP_NOINLINE inline void\n'
                 '  %(name)s( %(args)s )\n  {\n') % {
                     'lin': self.l_helas_id, 'lout': self.outgoing, 'rank': self.rank,
                     'nin': self.in_size, 'nb': self.ncoef, 'nout': self.out_size,
@@ -223,7 +223,7 @@ class MadMatrixALOHALoopWriter(MadMatrixALOHAWriter):
         out = StringIO()
         out.write('  // %s_UPDATE<RA, LCUT>: loop::update_wl<RA, %d, LCUT, %d, %d> without the zeros of %s\n'
                   % (self.name, rb, nin, nout, self.name))
-        out.write('  template<int RA, int LCUT>\n  __host__ __device__ inline void\n')
+        out.write('  template<int RA, int LCUT>\n  __host__ __device__ MADMATRIX_LOOP_NOINLINE inline void\n')
         out.write('  %s_UPDATE( const cxtype_sv* __restrict__ A, const cxtype_sv* __restrict__ B, '
                   'cxtype_sv* __restrict__ W )\n  {\n' % self.name)
         out.write('    constexpr int NA = loop::ncoef( RA ), NW = loop::ncoef( RA + %d );\n' % rb)
@@ -254,7 +254,7 @@ class MadMatrixALOHALoopWriter(MadMatrixALOHAWriter):
         out = StringIO()
         out.write('  // %s_TERMINAL<RA>: loop::terminal_wl<RA, %d, %d, %d> without the zeros of %s\n'
                   % (self.name, rb, nout, nin, self.name))
-        out.write('  template<int RA>\n  __host__ __device__ inline void\n')
+        out.write('  template<int RA>\n  __host__ __device__ MADMATRIX_LOOP_NOINLINE inline void\n')
         out.write('  %s_TERMINAL( const cxtype_sv* __restrict__ A, const cxtype_sv* __restrict__ B, '
                   'cxtype_sv* __restrict__ T )\n  {\n' % self.name)
         out.write('    constexpr int NA = loop::ncoef( RA ), NT = loop::ncoef( RA + %d );\n' % rb)

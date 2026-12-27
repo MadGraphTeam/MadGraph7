@@ -34,6 +34,17 @@
 #include "MadMatrixCxtypes.h"
 #endif
 
+// The loop routines, their updaters and the functions of a kernel are compiled once and called: a
+// kernel has thousands of calls, whose inlined copies multiply its compile time and its code size
+// (dev/notes/nlo_madmatrix_virtual_phase3d.md, "The size of the kernel")
+#ifndef MADMATRIX_LOOP_NOINLINE
+#if defined( __CUDACC__ ) || defined( __HIPCC__ )
+#define MADMATRIX_LOOP_NOINLINE
+#else
+#define MADMATRIX_LOOP_NOINLINE __attribute__( ( noinline ) )
+#endif
+#endif
+
 namespace madmatrix
 {
   namespace loop

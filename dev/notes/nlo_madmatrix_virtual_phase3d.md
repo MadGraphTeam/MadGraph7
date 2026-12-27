@@ -3507,6 +3507,167 @@ seed 11 recorded 2282 and left none unused (all_G1: recorded 1993, taken 1993, e
 16, the 16 points of the set-up), seed 12 recorded 2269 and left none. The library takes 4.3
 and 4.6 % of the CPU the logs count.
 
+### The size of the kernel (2026-12-27)
+
+`p p > t t~ j j [QCD]` with `--me_exporter=mg7` did not compile: one `cc1plus` ran over 13 hours and held
+53 GB on `PMM_B1_V/LoopUmami.cc`, the virtual of g g > t t~ g g (found by phase 4b). Lowering the
+optimisation does not help: phase 4b's trial at `-O0` (job 12494825) ran out of memory at 93 GB after
+1 h 07.
+
+**Cause.** The generator wrote MadLoop's colour sum, sum_J CF(I, J) conj(AMP(J)), as text for each loop
+amplitude and each counterterm amplitude I. That is (loops + counterterms) x Born amplitudes terms:
+19 422 x 159 in g g > t t~ g g, almost all of the 142 MB of its `LoopNumerator.h`. All the loops were also in one
+function, with the loop routines inlined at each call.
+
+**What the kernel does now** (`madmatrix/loop_numerator.py`):
+
+- **The colour goes through the colour flows of the Born** (`ColourSums`). CF(I, J) is
+  sum_{i,b} c(I, i) CM(i, b) conj(d(b, J)), so the sum is sum_b L(I, b) conj(JAMP(b)) with L = c CM: 24
+  flows instead of 159 amplitudes. Most amplitudes share their row L(I, .) up to a factor: the 19 422
+  need 1641 distinct sums. The kernel computes each sum once per helicity, from a table of integers
+  (`colour_rows`), and a loop takes one of them times an exact constant. The arithmetic is exact in
+  Python (fractions), so nothing is rounded in the tables, in dd either.
+- **The counterterm sum is a loop over a table** (`counterterm_terms`, `counterterm_factors`), and the
+  Born's own colour sum is one over its colour matrix (`born_colour`).
+- **A counterterm amplitude is computed once.** MadLoop calls the same routine with the same arguments
+  again for each colour: 10 683 calls in g g > t t~ g g, 4914 distinct. A repeated one is copied, and the
+  table adds its factors to those of the first.
+- **The functions have a bounded size.** `loop_coefficients` is cut into functions of at most 64 loop
+  vertices (`function_vertices`), `tree_amplitudes` into functions of 256 calls
+  (`tree_function_calls`), in the same evaluation order. The loop routines and their updaters are
+  compiled once and called (`MADMATRIX_LOOP_NOINLINE`, `LoopPolynomial.h`; empty for CUDA and HIP).
+- **GCC's inlining limits, dd only** (`LOOP_DDFLAGS`, `madmatrix.mk`). GCC lets inlining grow a unit by a
+  share of its size. The old text was so large that this never limited CompleXDW's operations. In the new
+  kernel many of them stayed calls, and the dd kernel of g g > t t~ g was 1.6 times slower. The rescue is
+  therefore compiled with `--param inline-unit-growth=1000 --param large-function-growth=1000`.
+
+**Size and compilation** (manneback, CascadeLake, GCC 13.3, the flags of `madmatrix.mk` for `simd_256`,
+one compiler process per file; several ran on the node at once, so times vary by up to a third):
+
+| Virtual | `LoopNumerator.h` | double, before | double, now | dd, before | dd, now |
+|---|---|---|---|---|---|
+| u u~ > t t~ | 31 -> 25 kB | 9 s, 0.3 GB | 9 s, 0.3 GB | 11 s, 0.3 GB | 9 s, 0.3 GB |
+| e⁺e⁻jj, q q~ class | 1.13 -> 0.31 MB | 119 s, 0.8 GB | 84 s, 0.4 GB | 196 s, 1.4 GB | 62 s, 0.5 GB |
+| e⁺e⁻jj, g g class | 1.39 -> 0.35 MB | 134 s, 1.2 GB | 80 s, 0.5 GB | 224 s, 1.6 GB | 84 s, 0.5 GB |
+| g g > t t~ g | 1.87 -> 0.47 MB | 124 s, 1.7 GB | 30 s, 0.4 GB | 260 s, 2.0 GB | 54 s, 0.4 GB |
+| g q > t t~ g q class | 9.2 -> 1.2 MB | 715 s, 6.1 GB | 56 s, 0.5 GB | 3733 s, 8.8 GB | 68 s, 0.5 GB |
+| **g g > t t~ g g** | **142 -> 6.1 MB** | **over 13 h, 53 GB, not finished** | **232 s, 1.1 GB** | not tried | 167 s, 1.4 GB |
+
+**The whole output** of `p p > t t~ j j [QCD]`, grouped, compiles for fixed order in 1173 s on 32 cores
+(job 12495004, backend `auto`, before the dd limits were added): 12 directories, all 240 points of
+`check_poles` pass, no soft or collinear limit fails, and no compiler process holds more than 1.3 GB. The
+same output with `--me_exporter=fortran` takes 850 s (job 12495896).
+
+**The forms compared**, on g g > t t~ g in double (AVX2, job 12495006):
+
+| Vertices per function | loop routines | compile | memory | numerator |
+|---|---|---|---|---|
+| 16 | called | 37 s | 0.41 GB | 413 µs |
+| **64** | **called** | **37 s** | **0.41 GB** | **416 µs** |
+| 256 | called | 44 s | 0.50 GB | 415 µs |
+| one function | called | 53 s | 0.56 GB | 420 µs |
+| 64 | the compiler chooses | 43 s | 0.42 GB | 417 µs |
+| one function | the compiler chooses | 69 s | 0.62 GB | 419 µs |
+
+The speed does not depend on the cut. The colour alone removes most of the text. The cut keeps memory and
+time linear in the number of loops. Several translation units, which this note proposed before, are not
+needed.
+
+**Speed**, before and now, in µs per point and helicity (minimum of 4 to 8 runs, old and new alternated on one
+core; "AVX2" is built with `-mno-avx512f`, "VL" with AVX-512VL, both four lanes):
+
+| Virtual | AVX2, before | AVX2, now | VL, before | VL, now | MadLoop |
+|---|---|---|---|---|---|
+| g g > t t~ g | 321 | 307 | 341 | 326 | 3437 |
+| q q~ > t t~ g | 52.9 | 52.6 | 57.5 | 56.4 | 473 |
+| g q > t t~ q | 59.7 | 58.1 | | | 476 |
+| q q~ > e⁺e⁻ q q~ | 116 | 111 | 123 | 118 | 1141 |
+| g g > e⁺e⁻ q q~ | 328 | 316 | 348 | 338 | 2286 |
+| g q > e⁺e⁻ g q | 316 | 304 | | | 2200 |
+| q q~ > e⁺e⁻ g g | 291 | 278 | 305 | 297 | 2175 |
+| g g > t t~ g g | | 5273 | | | 137890 |
+
+Later runs on the AVX2 node were up to 1.4 times slower, for old, new and MadLoop alike; the minimum is
+from the early ones. With the scalar backend g g > t t~ g takes 858 µs, against 939 (job 12497796).
+
+The dd kernel, with the inlining limits (AVX2, job 12497920; without them job 12495731, in ms):
+
+| Virtual | before | now | now, without the limits |
+|---|---|---|---|
+| g g > t t~ g | 10.66 | 9.41 | 16.8 |
+| g q > t t~ q | 2.68 | 1.84 | 3.59 |
+| q q~ > e⁺e⁻ g g | 9.69 | 8.55 | 14.0 |
+
+**Values.**
+
+- **Exact.** Rebuilt from the tables, the colour numbers are those of `get_color_matrix`, as fractions,
+  for every loop-type and Born amplitude of g g > t t~ g (`test_colour_sums`).
+- **Old C++ against new**, 10 pages of random points, relative to the largest number of the
+  point: loop coefficients within 2.2e-15, counterterm sums within 2.7e-14, the Born
+  identical to the last bit (t t~ j: three classes; e⁺e⁻jj: three classes, one with 28 flavour rows; job
+  12494996).
+- **Against MadLoop** (`loop_numerator_harness.py`, on manneback with `simd_256` and a flavour row per lane,
+  and scalar): u u~ > t t~, d d~ > e⁺e⁻g, grouped t t~ j, e⁺e⁻jj grouped and not, W⁺j with a complex CKM,
+  polarised W, u u~ > e⁺e⁻ and grouped u q > u q [QCD QED], the complex-mass scheme and HEFT. The
+  coefficients agree as before, and every finite part and pole passes on 40 points. Three checks miss a
+  bound, for reasons that this note already gives:
+  - the small groups of W⁺j (1.1e-14 against 1e-14 in double, 1.13e-30 against 1.1e-30 in dd), less than
+    step 3 found (1.37e-14 and 1.24e-30);
+  - the polarised W in double (counterterm sums 1.25e-12 against 1e-12; 1.26e-12 with the old kernel).
+    Against quadruple precision, the C++ is at 4.3e-14 and MadLoop's double at 1.2e-12;
+  - dd in the grouped e⁺e⁻jj and u q > u q, whose reference MadLoop rounds to double (plan change 13). The
+    old kernel gives the same figures for u q > u q. Ungrouped, u u~ > e⁺e⁻ g g and u d > e⁺e⁻ u d pass at 1.4e-30.
+- **g g > t t~ g g against MadLoop** (jobs 12495003, 12495022):
+  - double, 3 points, 512 625 coefficient groups: the worst differs by 1.7e-12, over the harness's
+    bound of 1e-12. Against quadruple precision the C++'s worst group is at 1.1e-12, MadLoop's own at
+    1.9e-12, with 2 and 3 groups above the bound; the counterterm sums are at 1.5e-14 and 6.3e-14;
+  - dd, 1 point, 177 152 groups: 4.4e-29 (bound 1.1e-28);
+  - the finite part and poles of 20 points, each within MadLoop's own accuracy estimate.
+- **The whole virtual** (`loop_virtual_harness.py`, with the rescue library): four lanes with mixed
+  flavours and helicities, jobs 12497773, 12497847 and 12497920. "Forced" sets MLStabThres to 1e-16, so
+  that the points go to the dd rescue. Every return code and answer passes for u u~ > t t~, d d~ > e⁺e⁻g,
+  g g > t t~ g, g q > t t~ q and HEFT g g > x0 g, with the default threshold and forced, and for the
+  complex-mass u u~ > t t~, q q~ > e⁺e⁻ g g and g g > t t~ g g (20 points) with the default one. Four
+  cases miss a check, and the old kernel misses the same ones, with the same numbers unless given:
+  - the forced complex-mass case (1 of 20 codes) and the forced q q~ > e⁺e⁻ g g (3 of 8). The answers agree,
+    but the C++ returns 328, a stable rescue, where MadLoop returns 216 or 420;
+  - W⁺j with the CKM matrix, at one point whose helicity vanishes: both answers are rounding, 1e-20. Forced
+    (job 12498434 for the old kernel), its codes and answers pass, but the rescue's small groups are at
+    2.2e-30 (1.7e-30 with the old kernel, bound 1.1e-30), and its counterterm sums miss at 1.4e3 of the
+    largest sum of the helicity, the same number with the old kernel;
+  - u u~ > e⁺e⁻ [QCD QED]: the harness stops at its check of the couplings (4.1e-13 against 1e-13), so its
+    virtual was not compared here; its numerator and finite part are, above.
+
+  g g > t t~ g g forced, 4 points: every code and answer passes, and a rescued point takes 23 s against
+  MadLoop's 281 s. Its check of the dd coefficients **misses the bound**: 626 of 708 608 groups are above
+  1.1e-28, the worst at 2.8e-27, and the counterterm sums are at 1.9e-28. 625 of the 626 are at one point
+  with large cancellations, where MadLoop's double is wrong by up to 4e-11. Counted in the epsilon of each
+  precision, the C++ loses fewer digits than MadLoop's double in 546 of the 626; two groups lose 6.6 times
+  more, over the harness's limit of 4.9. The old kernel cannot be compared, since it does not compile. The
+  bound was set on smaller processes, and an error of 3e-27 does not matter to a rescue.
+- **Backends.** t t~ j [QCD] compiles with `scalar`, `simd_128`, `simd_256`, `avx512y` and `simd_512` (job
+  12495025): 140 of 140 points of `check_poles` pass in each, and a short fixed-order run at one seed gives
+  the same cross section to the digits printed.
+
+**A run of t t~ j j** at fixed order (seeds 11 and 12, 2000 and 5000 points per channel and iteration, 32
+cores): mg7 gives 106 ± 35 and 120 ± 12 pb (job 12495863), Fortran 109 ± 12 and
+106 ± 13 pb (job 12495896): 119 ± 11 against 107 ± 9 pb together. This shows that the run goes through and
+that nothing is grossly wrong; it is not a test of the rate at the per-cent level. With the 800 points per channel of the first trial the total was 2.3 ± 0.4 pb with
+mg7 and 2.4 ± 0.6 pb with Fortran: the grids had not found the peaks yet, and the error of such a run means
+nothing.
+
+**Tests**: `TestKernelSize` (`tests/unit_tests/loop/test_loop_numerator_tables.py`, in the
+`unittest_loop_madevent_uncovered` step), on g g > t t~ g: the colour numbers against
+`get_color_matrix`; the size of the header, at most 250 bytes per loop wavefunction, loop, tree call and
+counterterm (146 now, 581 with the old form), with the Born amplitudes read in one function only; and the
+bound on every function. `test_written_colour` compiles the colour functions of the header and compares, for
+random amplitudes, the constant of every loop, the counterterm sum per order in epsilon and squared order,
+and the Born with those of MadLoop's colour numbers; it also checks the low halves of the constants, which
+only dd reads. It runs on g g > t t~ g and, in `TestBornOrders`, on u u~ > c c~ with the QCD and electroweak
+Born, whose tables `test_colour_sums_of_each_born_order` also checks exactly. `check_poles` does not see a
+mistake in the finite counterterms; these tests do. Of 19 deliberate mistakes in the generator, each fails at
+least one of them.
+
 ## Changes to the plan's Phase 3d
 
 The plan's Phase 3d was written on 2026-12-19, before the goal of 2026-12-22. It keeps generated Fortran

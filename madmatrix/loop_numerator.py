@@ -17,8 +17,17 @@ What changes with respect to the Fortran (coef_construction_<n>.f):
     and the trace are one routine (<vertex>_TERMINAL), which writes the loop
     polynomial;
   - each vertex has its own updater, without its zero coefficients
-    (madmatrix/loop_aloha.py).
-These change the rounding only.
+    (madmatrix/loop_aloha.py);
+  - the colour goes through the colour flows of the Born: the sums of them
+    that the loop-type amplitudes need are computed once per helicity from a
+    table (ColourSums), and a loop takes one of them times a constant, instead
+    of a sum over the Born amplitudes for each loop;
+  - a counterterm amplitude that MadLoop computes again with the same
+    arguments, for another colour, is copied (tree_call_lines).
+These change the rounding only. The kernel is cut into functions of a bounded
+size (function_vertices, tree_function_calls), so that a compiler's time and
+memory grow with the number of loops and not faster ("The size of the kernel"
+in the note).
 
 It also writes the tree part of one helicity, in MadLoop's order
 (helas_calls_ampb_<n>.f and helas_calls_uvct_<n>.f): the external and Born
@@ -55,6 +64,7 @@ caller does (the note's plan change 15). Majorana conjugation is not ported.
 
 import collections
 import fractions
+import math
 
 import aloha.aloha_writers as aloha_writers
 import madgraph.core.base_objects as base_objects
@@ -96,36 +106,107 @@ def exact_constant(value):
     return 'fpconstant( %r, %r )' % (hi, lo)
 
 
-def colour_term(factor, imaginary, born):
-    """factor (a Fraction, times i where imaginary) times conj( AMP[born - 1] ),
-    the constant written exactly (MadLoop's quadruple-precision colour sums take
-    CF_N / CF_D exactly too)"""
-    amp = 'cxconj( AMP[%d] )' % (born - 1)
-    if imaginary:
-        return 'cxmake( fptype( 0 ), %s ) * %s' % (exact_constant(factor), amp)
-    if factor == 1:
-        return amp
-    return '%s * %s' % (amp, exact_constant(factor))
+def colour_coefficient(coefficient):
+    """The real and imaginary parts, one of them zero, of a colour coefficient
+    of generate_color_amplitudes: (fermion factor, fraction, imaginary, power
+    of Nc)"""
+    fermion, frac, imaginary, nc_power = coefficient
+    value = fractions.Fraction(fermion) * fractions.Fraction(frac) * fractions.Fraction(3) ** nc_power
+    return (0, value) if imaginary else (value, 0)
 
 
-def loop_color_factors(matrix_element):
-    """MadLoop's colour factors of each loop-type amplitude (counterterms and
-    loops, by amplitude number) with each Born amplitude, as Fractions times
-    1 or 1j (loop_exporters.LoopExporterFortran.get_color_matrix)"""
-    import madgraph.loop.loop_exporters as loop_exporters
-    import logging
-    exporter = object.__new__(loop_exporters.LoopProcessOptimizedExporterFortranSA)
-    logger = logging.getLogger('madgraph.loop_exporter')
-    level = logger.level
-    logger.setLevel(logging.WARNING)
-    try:
-        numerators, denominators = exporter.get_color_matrix(matrix_element)
-    finally:
-        logger.setLevel(level)
-    table = []
-    for nums, dens in zip(numerators, denominators):
-        table.append([(fractions.Fraction(n, abs(d)), d < 0) for n, d in zip(nums, dens)])
-    return table
+def primitive_row(row):
+    """(factor, integers) with row = factor * integers, the integers coprime
+    and the first that is not zero positive; None for a row of zeros. Two rows
+    have the same integers when, and only when, they are proportional"""
+    denominator = math.lcm(*[value.denominator for value in row])
+    integers = [int(value * denominator) for value in row]
+    divisor = math.gcd(*integers)
+    if not divisor:
+        return None
+    if next(n for n in integers if n) < 0:
+        divisor = -divisor
+    return fractions.Fraction(divisor, denominator), tuple(n // divisor for n in integers)
+
+
+class ColourSums(object):
+    """The colour sums of the Born amplitudes that multiply the loop-type
+    amplitudes (counterterms and loops).
+
+    MadLoop multiplies the loop-type amplitude I by
+        sum_J CF(I, J) conj( AMP(J) ),
+    with one colour number per pair of amplitudes, (loops + counterterms) x
+    Born amplitudes of them. Those numbers are products through the colour flows
+        CF(I, J) = sum_i sum_b c(I, i) CM(i, b) conj( d(b, J) ),
+    c the coefficients of the loop colour flows i, d those of the Born ones b,
+    CM their colour matrix. So the sum is
+        sum_b L(I, b) conj( JAMP(b) ), L(I, b) = sum_i c(I, i) CM(i, b),
+    over the colour flows of the Born, fewer than its amplitudes; and most
+    amplitudes share their row L(I, .) up to a factor: g g > t t~ g g has
+    19422 loop-type amplitudes, 159 Born amplitudes and 24 flows.
+
+    sums: the distinct sums that the kernel computes once per helicity, as
+      (index of the Born amplitude order, imaginary, integers): the integers'
+      row of conj( JAMP ) of that order, times i where imaginary;
+    terms[I - 1]: [(index of the Born amplitude order, index in sums, factor)]
+      of the amplitude I, the sums that are identically zero left out."""
+
+    def __init__(self, matrix_element, born_orders):
+        """born_orders: for each Born amplitude order, its amplitudes' numbers"""
+        matrix = matrix_element.get('color_matrix')
+        if matrix:
+            denominators = matrix.get_line_denominators()
+            rows = [[fractions.Fraction(n) / d for n in matrix.get_line_numerators(i, d)]
+                    for i, d in enumerate(denominators)]
+        else:
+            # no colour: MadLoop's get_color_matrix
+            rows = [[fractions.Fraction(1)]]
+        self.nflows = len(rows[0])
+        born_flows = matrix_element.get_born_color_amplitudes()
+        if len(born_flows) != self.nflows:
+            raise LoopNumeratorError('%d Born colour flows, a colour matrix of %d' % (len(born_flows), self.nflows))
+        # d(b, J), by amplitude: {J: [(b, real, imaginary)]}
+        born = collections.defaultdict(list)
+        for flow, amplitudes in enumerate(born_flows):
+            for coefficient, number in amplitudes:
+                born[number].append((flow,) + colour_coefficient(coefficient))
+        namplitudes = matrix_element.get_number_of_loop_amplitudes()
+        flows = [collections.defaultdict(lambda: [0, 0]) for _ in range(namplitudes)]
+        for i, amplitudes in enumerate(matrix_element.get_loop_color_amplitudes()):
+            for coefficient, number in amplitudes:
+                real, imaginary = colour_coefficient(coefficient)
+                flows[number - 1][i][0] += real
+                flows[number - 1][i][1] += imaginary
+        self.sums, self.terms = [], []
+        index, vanishing, known = {}, {}, {}
+        for amplitude in flows:
+            # the real and the imaginary part of the row L(I, .), each a primitive row
+            # times a factor (computed once for the amplitudes with the same loop flows)
+            key = tuple(sorted((i, re, im) for i, (re, im) in amplitude.items()))
+            if key not in known:
+                known[key] = [primitive_row([sum((c[part] * rows[i][b] for i, c in amplitude.items()),
+                                                 fractions.Fraction(0)) for b in range(self.nflows)])
+                              for part in (0, 1)]
+            terms = []
+            for imaginary, row in enumerate(known[key]):
+                if row is None:
+                    continue
+                factor, integers = row
+                if max(abs(n) for n in integers) > 2 ** 53:
+                    raise LoopNumeratorError('a colour number beyond the integers of a double: %s' % (integers,))
+                for order, amplitudes in enumerate(born_orders):
+                    if (order, integers) not in vanishing:
+                        vanishing[(order, integers)] = not any(
+                            sum(integers[b] * part[k] for b, *part in born[number])
+                            for number in amplitudes for k in (0, 1))
+                    if vanishing[(order, integers)]:
+                        continue
+                    entry = (order, bool(imaginary), integers)
+                    if entry not in index:
+                        index[entry] = len(self.sums)
+                        self.sums.append(entry)
+                    terms.append((order, index[entry], factor))
+            self.terms.append(terms)
 
 
 def loop_flavor_mother(wf):
@@ -313,6 +394,12 @@ class LoopNeumeratorNumbering(LoopNumeratorError):
 class LoopNumeratorWriter(object):
     """Writes the C++ loop-coefficient kernel of one LoopHelasMatrixElement"""
 
+    # The loop vertices of one function of the kernel, at most (sibling_lines): the
+    # compile time of a function grows faster than its size
+    function_vertices = 64
+    # and the calls of one function of its tree part (tree_amplitude_lines)
+    tree_function_calls = 256
+
     def __init__(self, matrix_element, name, complex_mass=False):
         self.matrix_element = matrix_element
         self.name = name
@@ -404,16 +491,14 @@ class LoopNumeratorWriter(object):
         self.split_orders = list(split_orders)
         basis = overall_split_order_basis(matrix_element, amps_orders, split_orders)
         self.amp_so_basis = basis
-        self.born_so = {}
-        for so, amps in amps_orders['born_amp_orders']:
-            for number in amps:
-                self.born_so[number] = basis.index(so) + 1
+        # the amplitude orders of the Born: the index in the basis (1-based) and the amplitudes of each
+        self.born_orders = [(basis.index(so) + 1, list(amps)) for so, amps in amps_orders['born_amp_orders']]
         self.loop_so = {}
         for so, amps in amps_orders['loop_amp_orders']:
             for number in amps:
                 self.loop_so[number] = basis.index(so) + 1
-        self.nborn = len(self.born_so)
-        self.colors = loop_color_factors(matrix_element)
+        self.nborn = len(set(number for _, amps in self.born_orders for number in amps))
+        self.colours = ColourSums(matrix_element, [amps for _, amps in self.born_orders])
         # the tree part, in MadLoop's order (helas_call_writers.
         # HelasCallWriter.get_born_ct_helas_calls)
         self.tree_calls = []
@@ -436,6 +521,11 @@ class LoopNumeratorWriter(object):
         borns = sorted(c.number for c in self.tree_calls if c.kind == 'born')
         if borns != list(range(1, self.nborn + 1)):
             raise LoopNumeratorError('the Born amplitudes are not numbered 1 to %d' % self.nborn)
+        # each wavefunction is written once: the loops read them all after the tree part, and two calls
+        # with the same arguments give the same amplitude (tree_call_lines)
+        numbers = [c.number for c in self.tree_calls if c.kind in ('external', 'wavefunction')]
+        if len(set(numbers)) != len(numbers):
+            raise LoopNumeratorError('two Born wavefunctions share a number')
         self.nexternal = len([c for c in self.tree_calls if c.kind == 'external'])
         for call in self.tree_calls:
             call.mask = row_mask(call.obj)
@@ -523,10 +613,7 @@ class LoopNumeratorWriter(object):
         for closing in self.closings:
             if closing['group'] != number:
                 continue
-            row = self.colors[closing['color_id'] - 1]
-            for born in range(1, self.nborn + 1):
-                if row[born - 1][0] != 0:
-                    sqso.add(self.sqso_index(self.born_so[born], self.loop_so[closing['color_id']]))
+            sqso.update(target for target, _, _ in self.colour_terms(closing['color_id']))
         group = dict(sqso=sorted(sqso), heft=loop_exporters.loop_group_has_HEFT_vertex(lamps))
         reductions = []
         for lamp, rows in loop_helas_objects.loop_group_reductions(lamps, self.n_mask):
@@ -662,6 +749,13 @@ class LoopNumeratorWriter(object):
         if orders not in [tuple(o) for o in self.sqso]:
             raise LoopNumeratorError('squared orders %s are not among %s' % (orders, self.sqso))
         return [tuple(o) for o in self.sqso].index(orders) + 1
+
+    def colour_terms(self, number):
+        """[(squared order (1-based), colour sum, factor)] of the loop-type
+        amplitude number: it is multiplied by factor * CST[colour sum] in that
+        squared order"""
+        return [(self.sqso_index(self.born_orders[order][0], self.loop_so[number]), index, factor)
+                for order, index, factor in self.colours.terms[number - 1]]
 
     #---------------------------------------------------------------------------
     # flavours
@@ -922,6 +1016,11 @@ class LoopNumeratorWriter(object):
         else:
             # AMPL[3 * (n - 1) + order in epsilon]: MadLoop's AMPL(order + 1, n)
             target = 'AMPL[%d]' % (3 * (call.number - 1) + call.epsilon)
+        known = self.amplitude_calls.setdefault((call.routine, tuple(args), tuple(call.uv_factor), call.mask), target)
+        if known != target:
+            # MadLoop computes it once per colour or flavour of the loops it renormalises
+            self.repeated_amplitudes[target] = known
+            return ['%s = %s;' % (target, known)]
         lines = ['%s<W_ACCESS, A_ACCESS, C_ACCESS>( %s );'
                  % (call.routine, ', '.join(args + ['A( %s )' % target]))]
         if call.uv_factor:
@@ -935,126 +1034,187 @@ class LoopNumeratorWriter(object):
             lines.append('%s = loop::flv_select( %s, %s );' % (target, self.mask_keep(call.mask), target))
         return self.guard(call.mask, lines, '')
 
-    def counterterm_sum_lines(self, indent):
-        """ANS[k][sqso] += 2 hel_mult Re( AMPL(k, I) sum_J CF(I, J) conj(AMP(J)) ),
-        k the order in epsilon, sqso 0 the sum (loop_matrix.f)"""
-        lines = []
-        nsqso = len(self.sqso)
-        for number in range(1, self.nctamps + 1):
-            row = self.colors[number - 1]
-            per_so = collections.defaultdict(list)
-            for born in range(1, self.nborn + 1):
-                factor, imaginary = row[born - 1]
-                if factor != 0:
-                    per_so[self.born_so[born]].append((born, factor, imaginary))
-            for so, terms in sorted(per_so.items()):
-                target = self.sqso_index(so, self.loop_so[number])
-                expr = [colour_term(factor, imaginary, born) for born, factor, imaginary in terms]
-                lines.append('{')
-                lines.append('  const cxtype_sv cst = %s; // counterterm amplitude %d' % (' + '.join(expr), number))
-                lines.append('  for( int k = 0; k < 3; k++ )')
-                lines.append('  {')
-                lines.append('    const fptype_sv v = two_mult * cxreal( AMPL[%d + k] * cst );' % (3 * (number - 1)))
-                lines.append('    ANS[k * %d + %d] += v;' % (nsqso + 1, target))
-                lines.append('    ANS[k * %d] += v;' % (nsqso + 1))
-                lines.append('  }')
-                lines.append('}')
-        return [indent + line for line in lines]
+    @staticmethod
+    def counterterm_index(target):
+        """n of a target AMPL[n]"""
+        return int(target[len('AMPL['):-1])
 
-    def born_sum_lines(self, me, indent):
+    def colour_lines(self):
+        """The colour of the kernel as tables, and the functions that read them:
+        the Born's colour flows (born_flows), the sums of them that multiply the
+        loop-type amplitudes (colour_sums) and those of the counterterms"""
+        nflows, norders = self.colours.nflows, max(1, len(self.born_orders))
+        sums = self.colours.sums
+        order_of = dict((number, order) for order, (_, amps) in enumerate(self.born_orders) for number in amps)
+        out = ['',
+               '  // The colour flows of the Born: JAMP[m * nbornflows + b] for its amplitude order m',
+               '  static constexpr int nbornorders = %d, nbornflows = %d;' % (norders, nflows),
+               '  static void born_flows( const cxtype_sv* AMP, cxtype_sv* JAMP )',
+               '  {',
+               '    for( int i = 0; i < nbornorders * nbornflows; i++ ) JAMP[i] = cxzero_sv();']
+        for flow, amplitudes in enumerate(self.matrix_element.get_born_color_amplitudes()):
+            for coefficient, number in amplitudes:
+                real, imaginary = colour_coefficient(coefficient)
+                amp = 'AMP[%d]' % (number - 1)
+                if imaginary:
+                    term = 'cxmake( fptype( 0 ), %s ) * %s' % (exact_constant(imaginary), amp)
+                elif abs(real) == 1:
+                    term = amp if real == 1 else '-' + amp
+                else:
+                    term = '%s * %s' % (amp, exact_constant(real))
+                out.append('    JAMP[%d] += %s;' % (order_of.get(number, 0) * nflows + flow, term))
+        out += ['  }',
+                '',
+                '  // The colour sums that multiply the loops and counterterms, each once per helicity:',
+                '  // CST[n] = sum_b colour_rows[n][b] conj( JAMP[colour_orders[n] * nbornflows + b] ), times i',
+                '  // where colour_imaginary[n]. The integers are exact in every precision. MadLoop\'s colour',
+                '  // numbers CF(I, J), one per loop-type and Born amplitude, are these rows times the flows',
+                '  // (madmatrix/loop_numerator.py, ColourSums)',
+                '  static constexpr int ncoloursums = %d;' % len(sums),
+                '  static constexpr int colour_orders[%d] = { %s };'
+                % (max(1, len(sums)), ', '.join('%d' % order for order, _, _ in sums) or '0'),
+                '  static constexpr bool colour_imaginary[%d] = { %s };'
+                % (max(1, len(sums)), ', '.join('true' if i else 'false' for _, i, _ in sums) or 'false'),
+                '  static constexpr double colour_rows[%d][nbornflows] = {' % max(1, len(sums))]
+        out += ['    { %s },' % ', '.join('%d' % n for n in row) for _, _, row in sums] or ['    { 0 }']
+        out += ['  };',
+                '  static void colour_sums( const cxtype_sv* AMP, cxtype_sv* CST )',
+                '  {',
+                '    cxtype_sv JAMP[nbornorders * nbornflows];',
+                '    born_flows( AMP, JAMP );',
+                '    for( int n = 0; n < ncoloursums; n++ )',
+                '    {',
+                '      const cxtype_sv* jamp = JAMP + colour_orders[n] * nbornflows;',
+                '      fptype_sv re{}, im{};',
+                '      for( int b = 0; b < nbornflows; b++ )',
+                '      {',
+                '        const fptype c( colour_rows[n][b] );',
+                '        re += c * cxreal( jamp[b] );',
+                '        im += c * cximag( jamp[b] );',
+                '      }',
+                '      CST[n] = colour_imaginary[n] ? cxmake( im, re ) : cxmake( re, -im );',
+                '    }',
+                '  }']
+        # the counterterms: AMPL is zero but at the order in epsilon of each amplitude. The factors of
+        # the amplitudes that tree_amplitudes copies from another are added to that one's
+        epsilon = dict((c.number, c.epsilon) for c in self.tree_calls if c.kind == 'counterterm')
+        first = dict((self.counterterm_index(copy), self.counterterm_index(known))
+                     for copy, known in self.repeated_amplitudes.items() if known.startswith('AMPL['))
+        factors = collections.defaultdict(int)
+        for number in range(1, self.nctamps + 1):
+            amplitude = 3 * (number - 1) + epsilon[number]
+            for target, index, factor in self.colour_terms(number):
+                factors[(first.get(amplitude, amplitude), index, epsilon[number], target)] += factor
+        terms = [key + (factor,) for key, factor in factors.items() if factor]
+        out += ['',
+                '  // The counterterms: AMPL[term[0]] times CST[term[1]] and the factor (hi + lo, fpconstant), at the',
+                '  // order in epsilon term[2] and in the squared order term[3]',
+                '  static constexpr int ncounterterms = %d;' % len(terms),
+                '  static constexpr int counterterm_terms[%d][4] = {' % max(1, len(terms))]
+        out += ['    { %d, %d, %d, %d },' % term[:4] for term in terms] or ['    { 0, 0, 0, 0 }']
+        out += ['  };',
+                '  static constexpr double counterterm_factors[%d][2] = {' % max(1, len(terms))]
+        out += ['    { %r, %r },' % double_double(term[4]) for term in terms] or ['    { 0., 0. }']
+        out += ['  };',
+                '  // ANS[k * (nsqso + 1) + s] += the counterterms of one helicity: k the order in epsilon,',
+                '  // s the squared split order (0: their sum), weighted by hel_mult (loop_matrix.f)',
+                '  static void counterterm_sum( const cxtype_sv* AMP, const cxtype_sv* AMPL, const fptype hel_mult, fptype_sv* ANS )',
+                '  {',
+                '    const fptype two_mult = 2 * hel_mult;',
+                '    cxtype_sv CST[ncoloursums + 1];',
+                '    colour_sums( AMP, CST );',
+                '    for( int n = 0; n < ncounterterms; n++ )',
+                '    {',
+                '      const int* term = counterterm_terms[n];',
+                '      const fptype factor = two_mult * fpconstant( counterterm_factors[n][0], counterterm_factors[n][1] );',
+                '      const fptype_sv v = factor * cxreal( AMPL[term[0]] * CST[term[1]] );',
+                '      ANS[term[2] * ( nsqso + 1 ) + term[3]] += v;',
+                '      ANS[term[2] * ( nsqso + 1 )] += v;',
+                '    }',
+                '  }']
+        return out
+
+    def born_sum_lines(self):
         """ANSB[s] += hel_mult sum_{M,N} Re( sum_I conj(JAMP(I, N)) sum_J CF(I, J) JAMP(J, M) ) / DENOM(I)
         for s the Born squared order of the amplitude orders M and N (0: their sum), the colour sum
         of born_matrix.f's MATRIX on the Born amplitudes AMP, before its IDEN, BROKEN_SYM and
         HELAVGFACTOR (the caller's): the Born that MadLoop's call returns in ANS(0, :)"""
-        import fractions
         import madgraph.core.color_amp as color_amp
-        born_orders = [(so, amps) for so, amps in me.get_split_orders_mapping()[1]['born_amp_orders']]
-        if born_orders:
-            amp_order = {}
-            for index, (so, amps) in enumerate(born_orders):
-                for number in amps:
-                    amp_order[number] = index
-            squared = []
-            for i, (a, _) in enumerate(born_orders):
-                for b, _ in born_orders[:i + 1]:
-                    key = tuple(x + y for x, y in zip(a, b))
-                    if key not in squared:
-                        squared.append(key)
-            norders = len(born_orders)
-            sqso = [[squared.index(tuple(x + y for x, y in zip(born_orders[m][0], born_orders[n][0]))) + 1
-                     for n in range(norders)] for m in range(norders)]
-        else:
-            amp_order = collections.defaultdict(int)
-            norders, sqso = 1, [[1]]
+        me = self.matrix_element
+        orders = [so for so, _ in me.get_split_orders_mapping()[1]['born_amp_orders']]
+        squared = []
+        for i, a in enumerate(orders):
+            for b in orders[:i + 1]:
+                key = tuple(x + y for x, y in zip(a, b))
+                if key not in squared:
+                    squared.append(key)
+        sqso = [[squared.index(tuple(x + y for x, y in zip(a, b))) + 1 for b in orders] for a in orders] or [[1]]
         if len(set(v for row in sqso for v in row)) != self.nsqso_born:
             raise LoopNumeratorError('the Born has %d squared orders, its sum %d'
                                      % (self.nsqso_born, len(set(v for row in sqso for v in row))))
-        jamps = me.get_born_color_amplitudes()
         matrix = color_amp.ColorMatrix(me.get('born_color_basis'))
         denominators = matrix.get_line_denominators()
-        ncolor = len(jamps)
-        if len(denominators) != ncolor:
-            raise LoopNumeratorError('%d Born colour flows, a colour matrix of %d' % (ncolor, len(denominators)))
-        lines = ['cxtype_sv jamp[%d][%d];' % (norders, ncolor),
-                 'for( int m = 0; m < %d; m++ )' % norders,
-                 '  for( int i = 0; i < %d; i++ ) jamp[m][i] = cxzero_sv();' % ncolor]
-        for i, flow in enumerate(jamps):
-            for coefficient, number in flow:
-                fermion, frac, imaginary, nc_power = coefficient
-                value = fractions.Fraction(fermion) * fractions.Fraction(frac) * fractions.Fraction(3) ** nc_power
-                amp = 'AMP[%d]' % (number - 1)
-                if imaginary:
-                    term = 'cxmake( fptype( 0 ), %s ) * %s' % (exact_constant(value), amp)
-                elif value == 1:
-                    term = amp
-                elif value == -1:
-                    term = '-' + amp
-                else:
-                    term = '%s * %s' % (amp, exact_constant(value))
-                lines.append('jamp[%d][%d] += %s;' % (amp_order[number], i, term))
-        for i in range(ncolor):
-            numerators = matrix.get_line_numerators(i, denominators[i])
-            terms = ['%s * jamp[m][%d]' % (exact_constant(fractions.Fraction(n)), j)
-                     for j, n in enumerate(numerators) if n != 0]
-            if not terms:
-                continue
-            lines.append('{')
-            lines.append('  cxtype_sv ztemp[%d];' % norders)
-            lines.append('  for( int m = 0; m < %d; m++ ) ztemp[m] = %s;' % (norders, ' + '.join(terms)))
-            for m in range(norders):
-                for n in range(norders):
-                    lines.append('  ANSB[%d] += hel_mult * cxreal( ztemp[%d] * cxconj( jamp[%d][%d] ) ) / fptype( %d );'
-                                 % (sqso[m][n], m, n, i, denominators[i]))
-            lines.append('}')
-        return [indent + line for line in lines]
+        if len(denominators) != self.colours.nflows:
+            raise LoopNumeratorError('%d Born colour flows, a colour matrix of %d'
+                                     % (self.colours.nflows, len(denominators)))
+        out = ['',
+               '  // The colour matrix of the Born, a denominator per line, and the squared order of each pair of',
+               '  // its amplitude orders',
+               '  static constexpr double born_colour[nbornflows][nbornflows] = {']
+        for i, denominator in enumerate(denominators):
+            numerators = [fractions.Fraction(n) for n in matrix.get_line_numerators(i, denominator)]
+            if any(n.denominator != 1 for n in numerators):
+                raise LoopNumeratorError('line %d of the Born\'s colour matrix is not integers over %d' % (i, denominator))
+            out.append('    { %s },' % ', '.join('%d' % n for n in numerators))
+        out += ['  };',
+                '  static constexpr int born_colour_denominators[nbornflows] = { %s };' % ', '.join('%d' % d for d in denominators),
+                '  static constexpr int born_squared[nbornorders][nbornorders] = { %s };'
+                % ', '.join('{ %s }' % ', '.join('%d' % v for v in row) for row in sqso),
+                '  // ANSB[s] += the Born of one helicity, weighted by hel_mult: s its squared split order,',
+                '  // 1..nsqsoborn in born_matrix.f\'s order (ANSB[0] is the caller\'s), the colour sum of',
+                '  // born_matrix.f before its IDEN, BROKEN_SYM and HELAVGFACTOR',
+                '  static void born_sum( const cxtype_sv* AMP, const fptype hel_mult, fptype_sv* ANSB )',
+                '  {',
+                '    cxtype_sv JAMP[nbornorders * nbornflows];',
+                '    born_flows( AMP, JAMP );',
+                '    for( int i = 0; i < nbornflows; i++ )',
+                '      for( int m = 0; m < nbornorders; m++ )',
+                '      {',
+                '        fptype_sv re{}, im{};',
+                '        for( int j = 0; j < nbornflows; j++ )',
+                '        {',
+                '          const fptype c( born_colour[i][j] );',
+                '          re += c * cxreal( JAMP[m * nbornflows + j] );',
+                '          im += c * cximag( JAMP[m * nbornflows + j] );',
+                '        }',
+                '        for( int n = 0; n < nbornorders; n++ )',
+                '        {',
+                '          const cxtype_sv& flow = JAMP[n * nbornflows + i];',
+                '          ANSB[born_squared[m][n]] += hel_mult * ( re * cxreal( flow ) + im * cximag( flow ) ) /',
+                '                                      fptype( born_colour_denominators[i] );',
+                '        }',
+                '      }',
+                '  }']
+        return out
 
     #---------------------------------------------------------------------------
     def closing_lines(self, index, T, NW, indent):
-        """C += CONST * T for one loop amplitude"""
+        """C += CONST * T for one loop amplitude, CONST the colour sum of the
+        conjugate Born amplitudes with the loop (colour_terms)"""
         closing = self.closings[index]
-        row = self.colors[closing['color_id'] - 1]
-        # CONST(SO of the Born amplitude) = sum_I CF(colour id, I) conj(AMP(I))
-        per_so = collections.defaultdict(list)
-        for born in range(1, self.nborn + 1):
-            factor, imaginary = row[born - 1]
-            if factor == 0:
-                continue
-            per_so[self.born_so[born]].append((born, factor, imaginary))
+        # the loop's multiplier over its symmetry factor
+        weight = fractions.Fraction(closing['multiplier'], closing['symfact'])
         lines = []
-        for so, terms in sorted(per_so.items()):
-            target = self.sqso_index(so, self.loop_so[closing['color_id']])
-            # the loop's multiplier over its symmetry factor, folded into each colour factor
-            weight = fractions.Fraction(closing['multiplier'], closing['symfact'])
-            value = ' + '.join(colour_term(factor * weight, imaginary, born) for born, factor, imaginary in terms)
+        for target, colour, factor in self.colour_terms(closing['color_id']):
+            value = 'CST[%d]' % colour
+            if factor * weight != 1:
+                value += ' * %s' % exact_constant(factor * weight)
             if closing['mask'] is not None:
                 # nothing on the lanes whose row skips the loop
                 value = 'loop::flv_select( %s, %s )' % (self.mask_keep(closing['mask']), value)
-            lines.append('{')
-            lines.append('  const cxtype_sv cst = %s; // loop amplitude %d, group %d'
-                         % (value, closing['color_id'], closing['group']))
-            lines.append('  loop::add_coefs<%d>( LOOPCOEFS + %d, %s, cst );'
-                         % (NW, ((closing['group'] - 1) * len(self.sqso) + target - 1) * self.loop_max_coefs, T))
-            lines.append('}')
+            lines.append('loop::add_coefs<%d>( LOOPCOEFS + %d, %s, %s ); // loop amplitude %d, group %d'
+                         % (NW, ((closing['group'] - 1) * len(self.sqso) + target - 1) * self.loop_max_coefs, T, value,
+                            closing['color_id'], closing['group']))
         return self.guard(closing['mask'], lines, indent)
 
     def vertex_call(self, node, momentum_in, B):
@@ -1078,31 +1238,124 @@ class LoopNumeratorWriter(object):
         args += ['PL%d' % node.number, B]
         return '%s<W_ACCESS>( %s );' % (node.routine, ', '.join(args))
 
-    def node_lines(self, number, indent, seed=None):
-        """The block of one loop wavefunction and its subtree. seed: the cut
-        flavour LF0 of this branch, for the loops whose cut has that flavour
-        only; None before the first vertex that reads it"""
+    def tree_amplitude_lines(self, tables):
+        """tree_amplitudes, and the functions of tree_function_calls calls that
+        it is cut into. tables: flavour_tables"""
+        self.amplitude_calls, self.repeated_amplitudes = {}, {}
+        lines = [self.tree_call_lines(call) for call in self.tree_calls]
+        parts = [lines[i:i + self.tree_function_calls] for i in range(0, len(lines), self.tree_function_calls)]
+        masks = self.mask_preamble([c.mask for c in self.tree_calls if c.mask is not None], '    ')
+        flavoured = any(c.flavour_couplings for c in self.tree_calls)
+        accesses = ['    using C_ACCESS = loop::CouplingAccess;',
+                    '    [[maybe_unused]] const auto C = [COUP]( int i ) { return reinterpret_cast<const fptype*>( COUP + i ); };',
+                    '    [[maybe_unused]] const auto A = []( cxtype_sv& a ) { return reinterpret_cast<fptype_amp*>( &a ); };']
+        template = '  template<class M_ACCESS, class W_ACCESS, class A_ACCESS>'
+        out = []
+        if len(parts) > 1:
+            fields = (('fptype_momenta*', 'momenta'), ('fptype_amp_sv*', 'hel_sv'), ('int*', 'flavors'),
+                      ('cxtype_sv*', 'COUP'), ('fptype*', 'PARAM')) + \
+                ((('FLV_COUPLING_VIEW*', 'FLV'),) if flavoured else ()) + \
+                ((('bool_sv*', 'row_keep'), ('bool*', 'row_any')) if masks else ())
+            results = (('ALOHAOBJ*', 'W'), ('cxtype_sv*', 'AMP'), ('cxtype_sv*', 'AMPL'))
+            fields = [('const ' + kind, name) for kind, name in fields] + list(results)
+            struct = ['  // What the functions of tree_amplitudes read, and what they write (W, AMP, AMPL)',
+                      '  struct TreeInputs', '  {'] + ['    %s %s;' % field for field in fields] + ['  };']
+            for index, part in enumerate(parts, 1):
+                struct += ['', template,
+                           '  static MADMATRIX_LOOP_NOINLINE void tree_part_%d( const TreeInputs& inputs )' % index, '  {']
+                struct += ['    [[maybe_unused]] %s %s = inputs.%s;' % (kind, name, name) for kind, name in fields]
+                struct += accesses + ['    ' + line for call in part for line in call] + ['  }']
+            out += struct + ['']
+        out += TREE_AMPLITUDES_COMMENT + [
+            template,
+            '  static void tree_amplitudes( const fptype_momenta* momenta, const fptype_amp_sv* hel_sv, const int* flavors,',
+            '                               [[maybe_unused]] const int* rows, [[maybe_unused]] const cxtype_sv* COUP,',
+            '                               [[maybe_unused]] const fptype* PARAM, ALOHAOBJ* W, cxtype_sv* AMP,',
+            '                               cxtype_sv* AMPL )',
+            '  {']
+        out += masks
+        if flavoured:
+            out += ['    // the flavour couplings as MadMatrix\'s vertices read them',
+                    '    cxtype_sv flv_values[nflvcouplings][nmaxflavor];',
+                    '    for( int i = 0; i < nflvcouplings; i++ )',
+                    '      for( int k = 0; k < nmaxflavor; k++ )',
+                    '        flv_values[i][k] = flv_coupling[i][k] < 0 ? cxzero_sv() : COUP[flv_coupling[i][k]];',
+                    '    const FLV_COUPLING_VIEW FLV[nflvcouplings] = {']
+            out += ['      FLV_COUPLING_VIEW( flv_partner1[%d], flv_partner2[%d], reinterpret_cast<const fptype*>( flv_values[%d] ) ),'
+                    % (i, i, i) for i in range(len(tables))]
+            out.append('    };')
+        out += ['    for( int i = 0; i < %d; i++ ) AMP[i] = cxzero_sv();' % self.nborn,
+                '    for( int i = 0; i < %d; i++ ) AMPL[i] = cxzero_sv();' % (3 * self.nctamps)]
+        if len(parts) > 1:
+            out.append('    const TreeInputs inputs = { %s };' % ', '.join(name for _, name in fields))
+            out += ['    tree_part_%d<M_ACCESS, W_ACCESS, A_ACCESS>( inputs );' % (i + 1) for i in range(len(parts))]
+        else:
+            out += accesses + ['    ' + line for part in parts for call in part for line in call]
+        return out + ['  }', '']
+
+    def subtree_seeds(self, number):
+        return misc.make_unique([self.closings[i]['seed'] for i in self.subtree_closings(number)])
+
+    def sibling_lines(self, numbers, mother, seed=None):
+        """(lines, vertices) of the loop wavefunctions numbers, all of loop
+        mother mother (0: the cut), with their subtrees. More than
+        function_vertices vertices are cut into functions, of consecutive
+        siblings (loop_part_<n>, in self.functions): the evaluation order is
+        the same, and the size of a function does not grow with the process.
+        seed: the cut flavour LF0 of this branch, for the loops whose cut has
+        that flavour only; None before the first vertex that reads it"""
+        blocks = []
+        for number in numbers:
+            if seed is None and self.node_reads_cut(self.nodes[number]):
+                # MadLoop rebuilds such a chain for each loop amplitude with the
+                # flavour its cut takes: here once per seed, for the loops with it
+                seeds = self.subtree_seeds(number)
+                if None in seeds:
+                    raise LoopNumeratorError('loop wavefunction %d reads the flavour of a cut that no loop '
+                                             'amplitude sets' % number)
+                for value in seeds:
+                    lines, vertices = self.node_lines(number, value)
+                    blocks.append((['{', '  const loop::flv_sv LF0 = %s; // the flavour of the cut' % value] +
+                                   ['  ' + line for line in lines] + ['}'], vertices))
+            else:
+                blocks.append(self.node_lines(number, seed))
+        if sum(vertices for _, vertices in blocks) <= self.function_vertices:
+            return [line for lines, _ in blocks for line in lines], sum(vertices for _, vertices in blocks)
+        calls, part, size = [], [], 0
+        for lines, vertices in blocks + [([], None)]:
+            if part and (vertices is None or size + vertices > self.function_vertices):
+                calls.append(self.function_call(part, mother, seed))
+                part, size = [], 0
+            if vertices:
+                part += lines
+                size += vertices
+        return calls, len(calls)
+
+    def function_call(self, lines, mother, seed):
+        """The call of a new function of the kernel with the given lines, which
+        read the loop wavefunction mother and, with a seed, the cut's flavour"""
+        name = 'loop_part_%d' % (len(self.functions) + 1)
+        parameters, arguments = ['const LoopInputs& inputs'], ['inputs']
+        if mother:
+            parameters += ['const fptype_sv* PL%d' % mother, 'const cxtype_sv* WL%d' % mother]
+            arguments += ['PL%d' % mother, 'WL%d' % mother]
+        if seed is not None:
+            parameters.append('const loop::flv_sv& LF0')
+            arguments.append('LF0')
+        self.functions.append((name, parameters, lines))
+        return '%s<W_ACCESS>( %s );' % (name, ', '.join(arguments))
+
+    def node_lines(self, number, seed=None):
+        """(lines, vertices) of the block of one loop wavefunction and its
+        subtree; vertices counts those that are not in functions of their own,
+        whose calls count as one each"""
         node = self.nodes[number]
         if not node.children and not node.closings:
             raise LoopNumeratorError('loop wavefunction %d is read by nothing' % number)
-        if seed is None and self.node_reads_cut(node):
-            # MadLoop rebuilds such a chain for each loop amplitude with the
-            # flavour its cut takes: here once per seed, for the loops with it
-            seeds = misc.make_unique([self.closings[i]['seed'] for i in self.subtree_closings(number)])
-            if None in seeds:
-                raise LoopNumeratorError('loop wavefunction %d reads the flavour of a cut that no loop amplitude sets'
-                                         % number)
-            lines = []
-            for value in seeds:
-                lines += [indent + '{', indent + '  const loop::flv_sv LF0 = %s; // the flavour of the cut' % value]
-                lines += self.node_lines(number, indent + '  ', value)
-                lines.append(indent + '}')
-            return lines
         closings = [i for i in node.closings if seed is None or self.closings[i]['seed'] == seed]
-        children = [c for c in sorted(node.children)
-                    if seed is None or seed in [self.closings[i]['seed'] for i in self.subtree_closings(c)]]
+        children = [c for c in sorted(node.children) if seed is None or seed in self.subtree_seeds(c)]
         if not closings and not children:
-            return []
+            return [], 0
         nb = ncoef(node.vertex_rank)
         nw = ncoef(node.rank)
         lines = ['// loop wavefunction %d: %s, rank %d+%d' % (number, node.routine, node.mother_rank,
@@ -1130,13 +1383,66 @@ class LoopNumeratorWriter(object):
                 lines.append('  loop::trace_wl<%d, %d>( WL%d, T%d );' % (node.rank, node.lcut, number, number))
             for index in closings:
                 lines += self.closing_lines(index, 'T%d' % number, nw, '  ')
-        for child in children:
-            lines += self.node_lines(child, '  ', seed)
+        below, vertices = self.sibling_lines(children, number, seed)
+        lines += ['  ' + line for line in below]
         lines.append('}')
         if node.mask is not None:
             # MadLoop guards the vertex; the rest of the block reads it only
             lines = ['if( %s )' % self.mask_any(node.mask)] + lines
-        return [indent + line for line in lines]
+        return lines, vertices + 1
+
+    def loop_coefficient_lines(self):
+        """loop_coefficients and the functions it is cut into"""
+        self.functions = []
+        roots, _ = self.sibling_lines(self.roots, 0)
+        out = ['',
+               '  // What the functions of loop_coefficients read, and LOOPCOEFS',
+               '  struct LoopInputs',
+               '  {',
+               '    const ALOHAOBJ* W;',
+               '    const cxtype_sv* CST;',
+               '    const cxtype_sv* COUP;',
+               '    const fptype* PARAM;',
+               '    const bool_sv* row_keep;',
+               '    const bool* row_any;',
+               '    cxtype_sv* LOOPCOEFS;',
+               '  };']
+        preamble = ['    [[maybe_unused]] const ALOHAOBJ* W = inputs.W;',
+                    '    [[maybe_unused]] const cxtype_sv* CST = inputs.CST;',
+                    '    [[maybe_unused]] const cxtype_sv* COUP = inputs.COUP;',
+                    '    [[maybe_unused]] const fptype* PARAM = inputs.PARAM;',
+                    '    [[maybe_unused]] const bool_sv* row_keep = inputs.row_keep;',
+                    '    [[maybe_unused]] const bool* row_any = inputs.row_any;',
+                    '    [[maybe_unused]] cxtype_sv* LOOPCOEFS = inputs.LOOPCOEFS;']
+        zero = '    const fptype_sv PL0[4] = { fptype_sv{}, fptype_sv{}, fptype_sv{}, fptype_sv{} };'
+        for name, parameters, lines in self.functions:
+            out += ['',
+                    '  template<class W_ACCESS>',
+                    '  static MADMATRIX_LOOP_NOINLINE void %s( %s )' % (name, ', '.join(parameters)),
+                    '  {']
+            out += preamble + ([zero] if len(parameters) == 1 else []) + ['    ' + line for line in lines] + ['  }']
+        out += ['',
+                '  // LOOPCOEFS[group][squared order][coefficient] += the coefficients of one helicity and row',
+                '  // W: the Born wavefunctions (W[n-1] is MadLoop\'s W(n), with their flavours), AMP: the Born',
+                '  // amplitudes, rows[l]: the 0-based flavour row of lane l, COUP: the couplings of coupling_names,',
+                '  // PARAM: the masses and widths of parameter_names. In functions of %d loop vertices at most' % self.function_vertices,
+                '  template<class W_ACCESS>',
+                '  static void loop_coefficients( const ALOHAOBJ* W, const cxtype_sv* AMP, [[maybe_unused]] const int* rows,',
+                '                                 const cxtype_sv* COUP, [[maybe_unused]] const fptype* PARAM,',
+                '                                 cxtype_sv* LOOPCOEFS )',
+                '  {']
+        masks = self.mask_preamble([n.mask for n in self.nodes.values() if n.mask is not None] +
+                                   [c['mask'] for c in self.closings if c['mask'] is not None], '    ')
+        out += masks
+        out += ['    cxtype_sv CST[ncoloursums + 1];',
+                '    colour_sums( AMP, CST );']
+        if self.functions:
+            out.append('    const LoopInputs inputs = { W, CST, COUP, PARAM, %s, LOOPCOEFS };'
+                       % ('row_keep, row_any' if masks else 'nullptr, nullptr'))
+        if any(self.nodes[n].mother == 0 for n in self.nodes) and any('PL0' in line for line in roots):
+            out.append(zero)
+        out += ['    ' + line for line in roots] + ['  }']
+        return out
 
     def driver_table_lines(self):
         """The tables of set_driver_tables and group_reduction, in C++"""
@@ -1321,73 +1627,25 @@ class LoopNumeratorWriter(object):
             out.append('  }')
         out += self.driver_table_lines()
         out.append('')
-        out.append('  // The Born wavefunctions W[n-1] (MadLoop\'s W(n)), the Born amplitudes AMP and the counterterm')
-        out.append('  // amplitudes AMPL[3 * (n - 1) + order in epsilon] (MadLoop\'s AMPL(order + 1, n)) of one helicity')
-        out.append('  // configuration and one flavour row per lane: hel_sv[i] the helicity of leg i in each lane,')
-        out.append('  // flavors[l * nexternal + i] the 0-based flavour index of leg i in lane l, rows[l] the 0-based')
-        out.append('  // flavour row of lane l, which the masks test (neither is checked: the caller keeps them in')
-        out.append('  // range). W holds nwavefuncs objects with their storage (a')
-        out.append('  // wavefunction that no lane\'s row needs keeps its value); AMP and AMPL, with nbornamps and')
-        out.append('  // 3 * nctamps amplitudes, are zeroed here.')
-        out.append('  template<class M_ACCESS, class W_ACCESS, class A_ACCESS>')
-        out.append('  static void tree_amplitudes( const fptype_momenta* momenta, const fptype_amp_sv* hel_sv, const int* flavors,')
-        out.append('                               [[maybe_unused]] const int* rows, [[maybe_unused]] const cxtype_sv* COUP,')
-        out.append('                               [[maybe_unused]] const fptype* PARAM, ALOHAOBJ* W, cxtype_sv* AMP,')
-        out.append('                               cxtype_sv* AMPL )')
-        out.append('  {')
-        out += self.mask_preamble([c.mask for c in self.tree_calls if c.mask is not None], '    ')
-        out.append('    using C_ACCESS = loop::CouplingAccess;')
-        out.append('    [[maybe_unused]] const auto C = [COUP]( int i ) { return reinterpret_cast<const fptype*>( COUP + i ); };')
-        out.append('    const auto A = []( cxtype_sv& a ) { return reinterpret_cast<fptype_amp*>( &a ); };')
-        if any(c.flavour_couplings for c in self.tree_calls):
-            out.append('    // the flavour couplings as MadMatrix\'s vertices read them')
-            out.append('    cxtype_sv flv_values[nflvcouplings][nmaxflavor];')
-            out.append('    for( int i = 0; i < nflvcouplings; i++ )')
-            out.append('      for( int k = 0; k < nmaxflavor; k++ )')
-            out.append('        flv_values[i][k] = flv_coupling[i][k] < 0 ? cxzero_sv() : COUP[flv_coupling[i][k]];')
-            out.append('    const FLV_COUPLING_VIEW FLV[nflvcouplings] = {')
-            out += ['      FLV_COUPLING_VIEW( flv_partner1[%d], flv_partner2[%d], reinterpret_cast<const fptype*>( flv_values[%d] ) ),'
-                    % (i, i, i) for i in range(len(tables))]
-            out.append('    };')
-        out.append('    for( int i = 0; i < %d; i++ ) AMP[i] = cxzero_sv();' % self.nborn)
-        out.append('    for( int i = 0; i < %d; i++ ) AMPL[i] = cxzero_sv();' % (3 * self.nctamps))
-        for call in self.tree_calls:
-            out += ['    ' + line for line in self.tree_call_lines(call)]
-        out.append('  }')
-        out.append('')
-        out.append('  // ANS[k * (nsqso + 1) + s] += the counterterms of one helicity: k the order in epsilon,')
-        out.append('  // s the squared split order (0: their sum), weighted by hel_mult (loop_matrix.f)')
-        out.append('  static void counterterm_sum( const cxtype_sv* AMP, const cxtype_sv* AMPL, const fptype hel_mult, fptype_sv* ANS )')
-        out.append('  {')
-        out.append('    const fptype two_mult = 2 * hel_mult;')
-        out += self.counterterm_sum_lines('    ')
-        out.append('  }')
-        out.append('')
-        out.append('  // ANSB[s] += the Born of one helicity, weighted by hel_mult: s its squared split order,')
-        out.append('  // 1..nsqsoborn in born_matrix.f\'s order (ANSB[0] is the caller\'s), the colour sum of')
-        out.append('  // born_matrix.f before its IDEN, BROKEN_SYM and HELAVGFACTOR')
-        out.append('  static void born_sum( const cxtype_sv* AMP, const fptype hel_mult, fptype_sv* ANSB )')
-        out.append('  {')
-        out += self.born_sum_lines(self.matrix_element, '    ')
-        out.append('  }')
-        out.append('')
-        out.append('  // LOOPCOEFS[group][squared order][coefficient] += the coefficients of one helicity and row')
-        out.append('  // W: the Born wavefunctions (W[n-1] is MadLoop\'s W(n), with their flavours), AMP: the Born')
-        out.append('  // amplitudes, rows[l]: the 0-based flavour row of lane l, COUP: the couplings of coupling_names,')
-        out.append('  // PARAM: the masses and widths of parameter_names')
-        out.append('  template<class W_ACCESS>')
-        out.append('  static void loop_coefficients( const ALOHAOBJ* W, const cxtype_sv* AMP, [[maybe_unused]] const int* rows,')
-        out.append('                                 const cxtype_sv* COUP, [[maybe_unused]] const fptype* PARAM,')
-        out.append('                                 cxtype_sv* LOOPCOEFS )')
-        out.append('  {')
-        out += self.mask_preamble([n.mask for n in self.nodes.values() if n.mask is not None] +
-                                  [c['mask'] for c in self.closings if c['mask'] is not None], '    ')
-        out.append('    const fptype_sv PL0[4] = { fptype_sv{}, fptype_sv{}, fptype_sv{}, fptype_sv{} };')
-        for root in self.roots:
-            out += self.node_lines(root, '    ')
-        out.append('  }')
+        out += self.tree_amplitude_lines(tables)
+        out += self.colour_lines()[1:]
+        out += self.born_sum_lines()
+        out += self.loop_coefficient_lines()
         out.append('};')
         return '\n'.join(out) + '\n'
+
+
+# What tree_amplitudes computes, in the kernel
+TREE_AMPLITUDES_COMMENT = [
+    '  // The Born wavefunctions W[n-1] (MadLoop\'s W(n)), the Born amplitudes AMP and the counterterm',
+    '  // amplitudes AMPL[3 * (n - 1) + order in epsilon] (MadLoop\'s AMPL(order + 1, n)) of one helicity',
+    '  // configuration and one flavour row per lane: hel_sv[i] the helicity of leg i in each lane,',
+    '  // flavors[l * nexternal + i] the 0-based flavour index of leg i in lane l, rows[l] the 0-based',
+    '  // flavour row of lane l, which the masks test (neither is checked: the caller keeps them in',
+    '  // range). W holds nwavefuncs objects with their storage (a',
+    '  // wavefunction that no lane\'s row needs keeps its value); AMP and AMPL, with nbornamps and',
+    '  // 3 * nctamps amplitudes, are zeroed here.',
+]
 
 
 def write_loop_numerator(matrix_element, name, complex_mass=False):

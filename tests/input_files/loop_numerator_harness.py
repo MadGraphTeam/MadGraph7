@@ -2292,6 +2292,13 @@ DD_FLAGS = ['-fno-fast-math', '-ffp-contract=off', '-DMADMATRIX_FPTYPE_DOUBLE', 
             '-DMADMATRIX_DOUBLEDOUBLE']
 
 
+def dd_inlining(cxx, cwd):
+    """GCC's inlining limits of the double-double library (LOOP_DDFLAGS in madmatrix.mk)"""
+    if 'Free Software Foundation' not in run([cxx, '--version'], cwd):
+        return []
+    return ['--param', 'inline-unit-growth=1000', '--param', 'large-function-growth=1000']
+
+
 
 def double_sum_flavour_vertices(output, pdir):
     """MadLoop's quadruple-precision flavour vertices (Source/DHELAS/MP_*M_*.f) hold their couplings
@@ -2320,7 +2327,7 @@ def build_rescue(cdir, pname, backend, cxx, fc, exe, libraries):
     hidden = ['-fPIC', '-fvisibility=hidden', '-fvisibility-inlines-hidden']
     includes = ['-I', cdir, '-I', pjoin(cdir, 'src'), '-I', pjoin(cdir, 'backend', backend), '-I',
                 pjoin(cdir, 'backend', 'common')]
-    flags = ['-std=c++20', '-O2'] + DD_FLAGS + hidden
+    flags = ['-std=c++20', '-O2'] + DD_FLAGS + dd_inlining(cxx, cdir) + hidden
     if platform.machine() in ('x86_64', 'AMD64'):
         # CompleXDW's division mode 3 takes an FMA: the host's, or its exact software one
         cpuinfo = open('/proc/cpuinfo').read() if os.path.isfile('/proc/cpuinfo') else ''
@@ -2425,7 +2432,7 @@ def build(directory, output, pname, cxxflags=('-O3', '-ffast-math'), backend='cp
     if fptype == 'dd':
         add, norm, div = xdw.split(',')
         cxxflags = ['-O2' if f == '-O3' else f for f in cxxflags if f != '-ffast-math'] + DD_FLAGS + [
-            '-DXDW_ADD_MODE=%s' % add, '-DXDW_NORM_MODE=%s' % norm, '-DXDW_DIV_MODE=%s' % div]
+            '-DXDW_ADD_MODE=%s' % add, '-DXDW_NORM_MODE=%s' % norm, '-DXDW_DIV_MODE=%s' % div] + dd_inlining(cxx, cdir)
         if backend == 'cpu' and 'clang' in run([cxx, '--version'], cdir):
             cxxflags.append('-fno-slp-vectorize')
     cxxflags = list(cxxflags) + list(extra)
