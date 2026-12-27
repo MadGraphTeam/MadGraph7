@@ -363,7 +363,7 @@ c Two gluons or photons are listed in both orders: count the first only.
       if(setsijzero)return
 
       if(energy.gt.0.d0)then
-        energy=energy**fks_a
+        energy=fks_power(energy,fks_a)
       elseif(energy.lt.0.d0)then
         write(*,*)'Error #3 in dkl_Sij',energy
         stop
@@ -379,7 +379,7 @@ c Two gluons or photons are listed in both orders: count the first only.
       angle=1-beta*costhfks
       setsijzero=setsijzero.or.angle.lt.vtiny
       if(angle.gt.0.d0)then
-        angle=angle**fks_b
+        angle=fks_power(angle,fks_b)
       elseif(angle.lt.0.d0)then
         write(*,*)'Error #4 in dkl_Sij',angle
         stop
@@ -393,6 +393,16 @@ c Two gluons or photons are listed in both orders: count the first only.
       endif
 
       return
+      contains
+c The default power, 1.5, needs no call to the library.
+      double precision function fks_power(x,a)
+      double precision x,a
+      if(a.eq.1.5d0)then
+        fks_power=x*sqrt(x)
+      else
+        fks_power=x**a
+      endif
+      end function fks_power
       end
 
 
