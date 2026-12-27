@@ -513,11 +513,18 @@ The answers are the same bits in both. All the pole checks pass: 60 in `p p > t 
 | `p p > t t~` [QCD], seed 43 | 9.8 / 95.3 | 8.7 / 93.2 | 660.0 pb in both |
 | `p p > e+ e- j` [QCD], seed 42 | 41.8 / 1082.5 | 37.8 / 1077.8 | 161.6 pb in both |
 | `p p > e+ e- j` [QCD], seed 43 | 48.2 / 1416.3 | 43.7 / 1411.9 | 160.9 pb in both |
+| `p p > t t~ j` [QCD], seed 42 | 1600.6 / 3457.3 | 1361.4 / 3225.9 | 392.2(3.7) and 392.4(3.7) pb |
+| `p p > t t~ j` [QCD], seed 43 | 1032.8 / 2176.7 | 870.7 / 2016.0 | 394.7 pb in both |
 
-So the virtual takes 9 to 11 % less CPU in these runs, and the whole run about 1 % less or below: the virtual is 10 to 12 % of `p p > t t~` and
-3 to 4 % of `p p > e+ e- j`.
+**In `p p > t t~ j` the virtual takes 15 to 16 % less CPU and the whole run 7 %** (per event; wall time 302 s against 354 s and 285 s against
+318 s, one run each), because the virtual is 46 to 47 % of the run there. In the two simpler processes it takes 9 to 11 % less, which is about
+1 % of the whole run or below: the virtual is 10 to 12 % of `p p > t t~` and 3 to 4 % of `p p > e+ e- j`.
 
-**Not covered:** AMD CPUs with AVX-512 (Zen 4 and 5), event generation (MC@NLO), the fixed-order run of `p p > t t~ j` (its library is in the table above), and an event-dependent extra scale that the couplings read directly (SMEFTatNLO_running)
+The two cross sections of seed 42 differ because the runs were not split in the same way: `split_jobs_fixed_order` decides from the measured
+time, and one channel of `Q~ g > t t~ Q~` ran as two jobs with the batches and as one without (257412 events against 256574). In all the
+other channels, and in all of seed 43, the logs of the integrator are the same apart from times and the order of a few lines.
+
+**Not covered:** AMD CPUs with AVX-512 (Zen 4 and 5), event generation (MC@NLO), and an event-dependent extra scale that the couplings read directly (SMEFTatNLO_running)
 in these new checks.
 
 ## Reproducing
