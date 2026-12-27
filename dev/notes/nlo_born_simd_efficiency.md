@@ -112,7 +112,9 @@ About two thirds of the gain is α_s, not the Born.
 | u d→u d, QCD and electroweak orders | Fortran | 6e-15 | same, two events with `<rwgt>` numbers at 4e-12 |
 
 - The mixed-order Borns stop in MC@NLO today, with and without this change (`cluster_scale`: "more than one possibility for clustering", for a pair that can come from a gluon or from a photon or Z). The test copies skipped that stop, old and new alike.
-- In none of these processes did the real emission have Born momenta of its own. That case, and running without event projection, are covered by `test_resonance_recoil.py` only.
+- In none of these processes did the real emission have Born momenta of its own. The review of this change compared one that does, u d̄→Z c s̄: integrals and events are the same as before. Running without event projection is covered by `test_resonance_recoil.py` only.
+- In that process, seed 34 stops with "Invalid resonance subtraction scales" (`fks_singular.f`). It does so without this change too (reported by the review, not investigated).
+- `test_mc_history_weights.py` fails if one of the two later `set_alphaS(p)` calls in `prepare_native_NLOPS_weights`, or one of the two `wgt_me_born` assignments, is lost. Without the second call the cross section of u d̄→W⁺ changes by 0.5 % (found by the review).
 - Unit tests: 3005 tests in the 157 files that cover FKS or the Born. The failures (among them eight IOTests with outdated or missing references) are the same without the change.
 
 ## The SIMD algebra
