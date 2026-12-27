@@ -176,6 +176,18 @@ class TestFxFxLheIO(unittest.TestCase):
                                      if line.startswith('SCALE:'))
                         self.assertEqual(float(value), 50.)
 
+    def test_delta_scales_of_the_previous_event_are_reset(self):
+        # The reweighting relies on it: it no longer clears the whole array.
+        first = event(ordinary_scales=True)
+        second = first.replace(" scalup_1_2='%14.8E'" % 50., '')
+        self.assertNotEqual(first, second)
+        for reader in ('normal', 'catch'):
+            with self.subTest(reader=reader):
+                result, _ = self.run_io('read', reader, first + second + first, delta=True, count=3)
+                self.assert_success(result)
+                self.assertEqual([float(line[6:]) for line in result.stdout.splitlines()
+                                  if line.startswith('SCALE:')], [50., -1., 50.])
+
     def test_writer_rejects_missing_or_invalid_metadata_before_writing_event(self):
         for metadata in ('', HISTORY, '<scales></scales>',
                          '<scales pt_clust_3="100">'):

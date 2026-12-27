@@ -157,7 +157,8 @@ c Reuse the large event-scale workspace without using the call stack.
       double precision shower_scale_a(-nexternal+3:2
      $     *nexternal-3,-nexternal+3:2*nexternal-3)
 c
-      scalup_a=-1d0
+c Only the corner of the particles of this event is ever written.
+      scalup_a(1:npart,1:npart)=-1d0
       if (iSorH_lhe.eq.1.and.scalar_S_scales()) then
 c The scalar is the damped hard scale. The shower applies its dipole
 c limits; Delta additionally records the effective directed scales.
@@ -170,7 +171,6 @@ c limits; Delta additionally records the effective directed scales.
          else
             SCALUP=showerscaleH(1,1)
          endif
-         scalup_a(1:npart,1:npart)=-1d0
       else
          ! use array of scale for MC@NLO-Delta
          SCALUP=-1d0
