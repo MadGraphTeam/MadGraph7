@@ -41,6 +41,7 @@ The previous major version, MadGraph5_aMC@NLO, remains available from the
    :hidden:
 
    real_channels
+   nlo_hel_recycling
    loop_pole_selection
    madloop_return_codes
    ninjars_benchmarks
