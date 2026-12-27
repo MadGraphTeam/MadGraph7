@@ -2970,41 +2970,91 @@ fluctuation. This is left for phase 4b. The v16 t t̄ j errors (3.0-3.7 pb) are 
 
 #### Time per run and the virtual's share (AVX2)
 
-The mg7 outputs of P2 (e⁺e⁻ j, 2 virtual rows per P directory), P5 (W⁺ j, 4) and e⁺e⁻ j j (2 and
-10) ran with `HELFILTER_PER_VIRTUAL_FLAVOR = .FALSE.` (fix 9 of the review below), so their virtual
-summed over the helicities: their mg7 virtual times and shares below are too high. The Fortran
-outputs pick a helicity (".TRUE.", "Do MC over helicities" in their logs). P3 (t t̄) and t t̄ j
-have one row per P directory and are not affected.
+The first mg7 outputs of P2 (e⁺e⁻ j, 2 virtual rows per P directory), P5 (W⁺ j, 4) and e⁺e⁻ j j
+(2 and 10) ran with `HELFILTER_PER_VIRTUAL_FLAVOR = .FALSE.` (fix 9 of the review below), so their
+virtual summed over the helicities. The Fortran outputs pick a helicity (".TRUE.", "Do MC over
+helicities" in their logs). Those three rows below are therefore from a rerun on an output of
+`11cfd52f47` (the NLO branch with this phase merged, fix 9 included), with the Fortran output in
+the same job:
+- job 12482487: P2 and P5, seeds 42 to 44, mb-cas206;
+- job 12482492: e⁺e⁻ j j, seeds 42 and 43, mb-cas203.
+
+These are Silver 4214 nodes, like those of the t t̄ and t t̄ j rows (jobs 12476009 and 12476010).
+P3 (t t̄) and t t̄ j have one row per P directory and were not affected.
 
 | process | v16 on | v16 voff | v1 | F | virtual, on / voff / v1 |
 |---|---|---|---|---|---|
 | t t̄ (s) | 9.7, 9.0, 8.3 | 12.7, 10.1, 8.7 | 12.1, 11.3, 11.3 | 13.0, 14.8, 11.3 | 9.0-9.9 / 9.5-10.4 / 9.3-10.2 % |
-| e⁺e⁻ j (s) | ~~77.6, 70.3, 98.6~~ * | ~~76.5, 76.3, 95.1~~ * | ~~95.7, 67.7, 71.8~~ * | 79.4, 72.6, 85.4 | ~~5.8-6.0 / 7.2-7.5 / 6.4-7.3 %~~ * |
-| W⁺ j (s) | ~~73.8, 55.9, 59.6~~ * | ~~80.8, 64.2, 60.6~~ * | ~~67.8, 76.6, 84.9~~ * | 62.5, 60.1, 69.1 | ~~3.8-4.3 / 4.7-5.5 / 5.7-6.2 %~~ * |
+| e⁺e⁻ j (s) | 58.3, 71.4, 238 ‡ | 57.2, 70.2, 246 ‡ | 73.4, 74.1, 76.9 | 71.5, 74.5, 74.6 | 1.8-2.6 / 1.9-3.0 / 2.4-2.5 % |
+| W⁺ j (s) | 57.3, 52.9, 69.3 | 58.3, 53.9, 69.9 | 68.3, 64.3, 70.6 | 61.5, 60.7, 66.2 | 2.4-2.8 / 2.7-3.2 / 4.0-4.5 % |
 | t t̄ j (s) | 301, 267 | 313, 282 | 366, 361 | 429, 431 | 49.2-50.8 / 50.2-52.3 / 33.6-37.3 % |
-| e⁺e⁻ j j (s) | ~~1853~~ * | ~~2219~~ * | ~~2625~~ * | running | ~~60.7 / 70.0 / 58.8 %~~ * |
+| e⁺e⁻ j j (s) | 1411, 1509 | 1441, 1561 | 1660, 1863 | 2228, 2504 | 31.3-32.3 / 34.2-35.5 / 27.1-29.9 % |
 
-\* Not valid: these mg7 outputs summed the virtual over the helicities (fix 9). The Fortran times
-and all the rates stay valid. The mg7 rows of e⁺e⁻ j, W⁺ j and e⁺e⁻ j j are to be rerun with an
-output after `546dfa36b5`, and so are the e⁺e⁻ j j figures in the list below.
+‡ Seed 44, v16 on and voff only: the refine step evaluated more points there (245600 virtuals
+against 90000 to 100000 at the other seeds), and the error is 0.41 against 0.58-0.62 pb. These
+two times are not comparable with the others.
+
+The rerun's rates agree with the first run's and with the Fortran output:
+- e⁺e⁻ j, v16: 161.6(6), 160.9(6), 161.5(4) pb; v1 160.9 to 161.6; F 160.6(6), 161.1(6),
+  161.4(6).
+- W⁺ j, v16: 16020(60), 16210(68), 16070(49) pb; v1 16060 to 16150; F 16150(60), 16050(53),
+  16120(50). The v16 rates agree with phase 4a, 16104(31), so the low v16 values of the first
+  run (above) look like a fluctuation.
+- e⁺e⁻ j j: 41.2 to 43.3 pb, errors 0.53 to 0.71 pb. F at seed 42 gives 41.71 ± 0.61 pb in
+  2228 s, as in the first run (41.71 pb, 2236 s).
+
+In both runs, v16 voff gives the same rate as v16 on at each seed.
+
+The first run's mg7 times (summed over helicities) were:
+- e⁺e⁻ j: v16 on 77.6, 70.3, 98.6 s;
+- W⁺ j: v16 on 73.8, 55.9, 59.6 s;
+- e⁺e⁻ j j: v16 on 1853 and 1883 s, voff 2219 and 2418 s, v1 2625 and 3054 s; F 2236 and
+  2442 s.
 
 - **t t̄ j.** mg7 v16 on takes 284 s against 430 s for F, 1.51 times faster.
   - Batching the virtual gains 4.5 % of the wall time (297.5 s voff): it saves 4-6.5 % of the
     library's CPU (1423 against 1483 s, 912 against 976 s).
   - The virtual is half the CPU. Even a free virtual would make the whole run at most 2 times
     faster.
-- **e⁺e⁻ j j** (seed 42, the job is still running).
-  - Batched: 1853 s against 2219 s one by one, 16.5 % less wall time.
-  - The library's CPU drops by 34 % (12963 against 19736 s).
-  - The virtual is 61 % of the CPU, so the bound on a whole run is 2.5 times.
-- **The 2 → 2 and 2 → 2+1 cells.** The virtual is 4-10 % of the CPU, so its batching cannot
+- **e⁺e⁻ j j, rerun** (job 12482492, 4 h 58 min, every run rc 0, poles 220 of 220).
+  - mg7 v16 on takes 1411 and 1509 s against 2228 and 2504 s for F: 1.58 and 1.66 times faster.
+    v1 takes 1660 and 1863 s.
+  - Batching the virtual gains 2-3 % of the wall time (1441 and 1561 s one by one). It saves
+    13-14 % of the library's CPU: 4071 against 4678 s, and 3971 against 4608 s.
+  - The virtual is a third of the CPU (31-32 % batched), so even a free virtual would make the
+    run at most 1.5 times faster.
+  - 2.5 % of the recorded requests went unused again (56209 of 2206527, 51026 of 2191344).
+  - The per-call timing of P0_gg_emQQxep reproduces job 12476011's (next subsection): 1.33 per
+    helicity, 2.97 summed.
+- **e⁺e⁻ j j, first run** (job 12476011, mb-cas216, done after 13 h 18 min, every run rc 0).
+  - The rates of all 14 runs agree: 41.7 to 42.8 pb, with errors of 0.5 to 0.8 pb.
+  - Its mg7 times summed the virtual over the helicities (see above); the library took 61 % of
+    the CPU batched and 70 % one by one.
+  - Batched and one by one are not identical, at either seed or backend:
+    - AVX2: 42.71 against 42.76 pb at seed 42, 42.61 against 42.59 pb at seed 43;
+    - AVX-512: 42.01 against 42.76 pb, 42.63 against 42.59 pb.
+
+    One by one gives the same rate with both backends; batched does not. All are within the
+    errors.
+  - The difference is explained. A fixed-order total is not reproducible even at one seed:
+    the refine steps split their jobs by the CPU time they measure (found by phase 4b). Only
+    the grid step ("Setting up grids") can be compared digit by digit.
+    - At AVX2 seed 42, that step gives 41.17 ± 0.91 pb in both modes.
+    - In all 22 channels (`log_MINT0.txt`), every grid iteration's integral, absolute integral,
+      virtual, Born and χ² are the same in both modes, digit for digit.
+    - What differs is only print-outs: the scale and alpha_s of the first point, the virtual's
+      first-point lines (the record pass evaluates them in another order), the prefetch
+      counters and the times.
+- **The 2 → 2 and 2 → 2+1 cells.** The virtual is 2-10 % of the CPU, so its batching cannot
   gain more than that. The wall times (10-100 s on 24 cores) differ between seeds by more than
   between modes. The run-level differences there (F against mg7 in e⁺e⁻ j and W⁺ j) are noise
   and overhead, not the virtual.
 - **AVX-512 is slower** for every whole run on these Silver 4214 nodes:
   - t t̄ j v16 on: 347 and 323 s against 301 and 267 s for AVX2;
   - v1: 597 and 623 s;
-  - e⁺e⁻ j v16 on: 93.5 against 77.6 s.
+  - e⁺e⁻ j v16 on: 93.5 against 77.6 s (first run, both summed over the helicities);
+  - e⁺e⁻ j j: 1.30 times AVX2's time batched, 1.63-1.78 one by one, 2.01-2.09 at vector size
+    1 (first run, all summed over the helicities). The rerun has no AVX-512 block.
 
   The virtual's share rises with AVX-512 (t t̄ 10.4-11.5 %, e⁺e⁻ j 9.2-9.6 %), so the vector
   units run slower there (frequency) rather than the rest of the code.
@@ -3135,6 +3185,11 @@ Each figure is ms per event one by one, then in one call, then their ratio.
 | g q → W⁺ q, AVX-512 | 0.22 / 0.13, 1.67 | 1.66 | 1.67 | 0.50 / 0.17, 3.01 |
 | g g → t t̄ g, AVX2 | 10.0 / 8.9, 1.13 | 1.13 | 1.13 | 49.5 / 18.4, 2.69 |
 | g g → t t̄ g, AVX-512 | 11.7 / 8.6, 1.36 | 1.36 | 1.36 | 101.8 / 19.8, 5.13 |
+| g g → e⁻ Q Q̄ e⁺ (e⁺e⁻ j j), AVX2 | 4.26 / 3.19, 1.33 | 1.33 | 1.32 | 24.9 / 8.34, 2.98 |
+| g g → e⁻ Q Q̄ e⁺ (e⁺e⁻ j j), AVX-512 | 6.22 / 3.30, 1.89 | 1.87 | 1.90 | 51.7 / 8.98, 5.76 |
+
+These timings call the library directly with the helicities given, so the helicity flag of the
+e⁺e⁻ j j output (fix 9) does not affect them (job 12476011, 16 good helicities).
 
 - **The per-lane kernel (step 5)** makes mixed pages as fast as pages of one helicity.
   - On the step-4 code (union of helicities, job 12475416's cells), mixed pages gave 1.03 (t t̄,
@@ -3403,6 +3458,54 @@ and `test_dp_terminal_wavefunctions`. These tests fail on a clean copy of `d322e
 
 Not changed here: csc and sec are swapped in the shared parsers, and the complex/real compile error
 with `FPTYPE=v`. Both exist in v1.0.1.
+
+### The SMEFT u u~ > t t~ rate with a dynamic extra scale (2026-12-27)
+
+u u~ > t t~ QED=0 NP^2<=2 [QCD] in SMEFTatNLO_running-4f, fixed order, `fixed_extra_scale`
+False and `mue_over_ref` 2, so mu' = 2 MU_R event by event. mg7 is the simd_256 cell with
+vector_size 16, against the Fortran output (F) with vector_size 1. Flavour grouping is off: the
+model refuses it. manneback, SkyLake nodes (Xeon Silver 4116).
+
+**First run, job 12482493, `req_acc_FO` 0.01.** Both runs reached the 4 h run limit (rc 124)
+in refine step 2. Before that, at seed 11:
+
+| step | mg7 | F |
+|---|---|---|
+| grid step | 192.8 ± 7.1 pb | 189.6 ± 7.0 pb |
+| refine step 1 | 283.8 ± 31 pb | 276.9 ± 24 pb |
+
+The two codes agree. Both are slow for the same reason: the reals dominate, and the
+high-energy tail of the four-fermion operators makes the error grow from one step to the next.
+
+**The defect it showed.** The prefetch took none of its requests: in every channel the counters
+read "taken 0, unused = recorded" (all_G1: recorded 1993, taken 0, unused 1993, evaluated alone
+2009). Every virtual was evaluated twice, once in the batch and once alone. The rate was right.
+- Cause: `fo_virtual_prefetch_dispatch` (`driver_mintFO.f`) replays each request in record
+  mode. It restored g and the Ellis-Sexton scale, but not the model state that
+  `UPDATE_AS_PARAM` sets from `MODEL_SCALE`: GOTHER and, in running.py, `mdl_muprime`. Every
+  request was recorded at the last lane's values, so `mmv_evaluate` found none of them.
+- With a dynamic extra scale, GOTHER was already wrong before mu' became an input
+  (`0a724352ac`), for any running model. The MC@NLO path (`record_native_virtual`) records
+  right after `set_alphaS`, so it was not affected.
+- Fix (`435dbf663b`): each request keeps `MODEL_SCALE`. The replay restores g and the model
+  scale, and calls `UPDATE_AS_PARAM` when either differs from the current state.
+- Test: `test_virtual_record_pass_scale` (`tests/unit_tests/fks`). It compiles the module and
+  the two routines from `driver_mintFO.f` with stubs, requests three lanes at three scales and
+  checks each lane's mu' in the record pass. Without the fix every lane gets the last state. It
+  is in the `unittest_madmatrix_virtual` step; that step's 43 tests pass.
+
+**Rerun with the fix, jobs 12490245 to 12490248, `req_acc_FO` 0.03.** One job per run, so the
+wall times compare nothing.
+
+| run | seed 11 | seed 12 | both seeds |
+|---|---|---|---|
+| mg7 | 227.2 ± 5.8 pb | 233.7 ± 6.7 pb | 230.0 ± 4.4 pb |
+| F | 230.4 ± 6.2 pb | 235.5 ± 7.0 pb | 232.6 ± 4.6 pb |
+
+The difference of the combined rates is 2.7 ± 6.4 pb. The prefetch now takes its requests:
+seed 11 recorded 2282 and left none unused (all_G1: recorded 1993, taken 1993, evaluated alone
+16, the 16 points of the set-up), seed 12 recorded 2269 and left none. The library takes 4.3
+and 4.6 % of the CPU the logs count.
 
 ## Changes to the plan's Phase 3d
 
