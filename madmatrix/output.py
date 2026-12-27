@@ -1370,7 +1370,12 @@ C     component result does not carry this native scalar side effect.
             'HRDCOD ?= 0',
             'NLO_REAL_LIBTAG ?= $(LIBTAG)',
             'NLO_REAL_DIRS := %s' % directories,
-            'NLO_REAL_STAMP := .nlo_real_$(NLO_REAL_BACKEND)_$(NLO_REAL_FPTYPE)$(NLO_REAL_LIBTAG)_cpp$(CPPBLAS).stamp',
+            '# The name carries every option of nlo_real_build_identity.h: make',
+            '# reads the stamp timestamp before the identity rule removes it, so',
+            '# only a stamp that did not exist is sure to be rebuilt.',
+            'NLO_REAL_STAMP := .nlo_real_$(NLO_REAL_BACKEND)_$(NLO_REAL_FPTYPE)$(NLO_REAL_LIBTAG)_cpp$(CPPBLAS)'
+            '$(if $(filter-out 0,$(HELINL)),_inl$(HELINL))'
+            '$(if $(filter-out 0,$(HRDCOD)),_hrd$(HRDCOD)).stamp',
             'NLO_REAL_INPUTS := nlo_real_offload.mk nlo_real.mk nlo_real_bridge.cc '
             'nlo_real_bridge.h nlo_real_bridge_config.h umami.h '
             '$(foreach directory,$(NLO_REAL_DIRS),$(wildcard ../$(directory)/*)) '

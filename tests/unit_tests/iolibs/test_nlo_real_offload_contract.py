@@ -536,6 +536,16 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
                 self.assertIn('MG7_NLO_REAL_FPTYPE "%s"' % fptype, identity)
                 self.assertIn('MG7_NLO_REAL_LIBTAG "%s"' % tag, identity)
                 not_older_than_header()
+            # Options of the identity that are not in the library name.
+            with open(os.path.join(directory, 'stamp.mk'), 'w') as stream:
+                stream.write('current_stamp: $(NLO_REAL_STAMP)\n')
+            for helinl, hrdcod in ((1, 0), (0, 1), (0, 0)):
+                options = ['HELINL=%d' % helinl, 'HRDCOD=%d' % hrdcod]
+                identity = build(['make', '-f', 'nlo_real_offload.mk',
+                                  '-f', 'stamp.mk', 'current_stamp',
+                                  'NLO_REAL_LIBTAG=_a'] + options)
+                self.assertIn(' '.join(options), identity)
+                not_older_than_header()
             # A serial build of the bridge alone, through nlo_real.mk.
             identity = build(['make', '-j1', '-f', 'nlo_real.mk', 'FPTYPE=f',
                               'LIBTAG=_c', 'bridge'])
