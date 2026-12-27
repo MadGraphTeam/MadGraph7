@@ -7,6 +7,7 @@ matrix element at once (compute_real_emission_finish): the same ones, in the
 same order.
 """
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -80,6 +81,19 @@ class TestGatheredReals(unittest.TestCase):
 
     def test_the_requests_of_a_rejected_draw_are_not_evaluated(self):
         self.assertIn('STATE', self.lines('drop', 'plain')[-1])
+
+    def test_every_field_of_a_line_moves_with_it(self):
+        """remove_weight_lines closes gaps: it must know all that add_wgt sets."""
+        code = '\n'.join(line for name, source in (('add_wgt', 'fks_singular.f'),
+                                                   ('set_pdg', 'chooser_functions.f'))
+                         for line in fortran_routine((TEMPLATE / source).read_text(), name).split('\n')
+                         if not re.match('[cC*!]', line)).lower()
+        assigned = set(re.findall(r'(\w+)\((?:[^()]*,)?(?:icontr|ict)\)\s*=[^=]', code))
+        self.assertTrue({'wgt', 'momenta_m', 'pdg', 'pdg_uborn', 'itype'} <= assigned, assigned)
+        lines = (TEMPLATE / 'weight_lines.f').read_text().lower()
+        moved = lines[lines.index('subroutine remove_weight_lines'):
+                      lines.index('end subroutine remove_weight_lines')]
+        self.assertEqual(assigned, set(re.findall(r'(\w+)\((?:[^()]*,)?j\)=', moved)))
 
     def test_switch_and_matching_options(self):
         """The draws wait for the value of each real with a sum over the
