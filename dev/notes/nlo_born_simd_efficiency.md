@@ -43,12 +43,24 @@ The `lookups=` counter in the log is higher than before (gg→tt̄j: 211,248 ins
 
 This is less than the prototype gave (3.69 % for gg→tt̄j `simd_256`), which also evaluated the channel weight once per sector. What is left is mostly the number of requests: `include_multichannel_enhance`, its own loops included, is still 1.6 % (gg→tt̄j) to 3.7 % (gQ→tt̄j, e⁺e⁻j) of the job.
 
+**Complete tt̄j run** (MadFlame `nlo_ttj`: 7 FKS P directories, 45 channels, 30,000 events, `simd_512`), nic6 Turin node (EPYC 9655), old and new at the same time on 16 cores each, `perf` at 49 Hz. MadFlame sets `ttj_turin_before2` and `ttj_turin_direct`:
+
+| CPU s | before | direct lookup | ratio |
+|---|---|---|---|
+| Born, Fortran around the library | 112.9 | 61.7 | 0.55 |
+| Born, library | 37.8 | 40.6 | 1.07 |
+| Born, % of the run | 7.3 | 4.9 | |
+| everything else (same code) | 1909 | 1974 | 1.034 |
+
+The code that did not change took 3.4 % more CPU time on the cores of the new run, so the totals (2060 and 2076 s) do not show the gain. Corrected for that factor the Born takes 34 % less, 2.5 % of the run. In an earlier pair of runs the prototype (library changes and one channel weight per sector, no direct lookup) went from 7.3 to 5.5 %.
+
 **Checks**, old against new:
 
 - Bit-identical, `simd_128` (arm64): Born, squared orders, counterterm amplitudes, diagram weights, flows, colour and charge links, helicity sum and extra counterterms, at 6 points × 4 couplings per FKS sector, and the full `test_ME` log. 22 P directories: tt̄j (7), e⁺e⁻j (12), d d̄→h g in heft (physical g), u ū→d d̄ with QCD and QED, g u→tt̄u with extra counterterms.
 - Grid jobs from the same grids: integrals identical in all digits, 200 events byte-identical, for gg→tt̄j (`vector_size` 1 and 16, `simd_256`; 16, `simd_512`), gQ→tt̄j and gQ→e⁺e⁻j (1 and 16, `simd_256`). Fixed order: gg→tt̄j `simd_256`, same integral.
 - The same for a Born at the physical g, d d̄→h g in heft (`simd_128`, `vector_size` 1 and 16): integrals and 200 events identical, and the grid set-up over 3.4 million points.
-- Not run: a complete run through the interface, from grids to a merged event file (only its single jobs), GPU, an EW Sudakov run, a run with a boosted `me_frame` (only the unit test of the kept momenta).
+- Complete tt̄j run through the interface (above): all printed cross sections, before and after event generation, are the same as without the change. The merged event files were not compared.
+- Not run: GPU, an EW Sudakov run, a run with a boosted `me_frame` (only the unit test of the kept momenta).
 
 ## Where the Born time goes
 
