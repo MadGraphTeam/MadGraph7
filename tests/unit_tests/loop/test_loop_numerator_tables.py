@@ -19,8 +19,10 @@ in its exporter: the identical-particle correction of each flavour row
 (BROKEN_SYM) and the loop groups with a Higgs effective vertex (CutTools' rank
 allowance)."""
 
+import fractions
 import itertools
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -276,7 +278,6 @@ class TestLoopGroupReductions(unittest.TestCase):
         rank for rank, and the header is written (before K49's port it
         stopped with 'loop amplitude ... reads loop wavefunction ... on rows
         it skips')"""
-        import re
         from madgraph.interface.master_interface import MasterCmd
         output = tempfile.mkdtemp(prefix='loop_tables_')
         self.addCleanup(shutil.rmtree, output, True)
@@ -293,7 +294,8 @@ class TestLoopGroupReductions(unittest.TestCase):
         # the Born of the call (born_matrix.f's colour sum): one colour flow, one squared order
         self.assertIn('static void born_sum( const cxtype_sv* AMP, const fptype hel_mult, fptype_sv* ANSB )', header)
         self.assertIn('static constexpr bool chosen_sqso_born[nsqsoborn] = { true };', header)
-        self.assertIn('ANSB[1] += hel_mult * cxreal( ztemp[0] * cxconj( jamp[0][0] ) )', header)
+        self.assertIn('static constexpr int nbornorders = 1, nbornflows = 1;', header)
+        self.assertIn('static constexpr int born_squared[nbornorders][nbornorders] = { { 1 } };', header)
         # the loop's squared orders and their powers, for the bridge's metadata (GETORDPOWFROMINDEX_ML5)
         self.assertIn('static constexpr int nsplitorders = %d;' % len(writer.split_orders), header)
         self.assertIn('static constexpr int sqso_powers[nsqso][%d] = { %s };' % (
@@ -324,6 +326,118 @@ class TestLoopGroupReductions(unittest.TestCase):
         self.assertEqual(ours, madloop)
         # the W is attached by two wavefunctions: some groups have two calls
         self.assertGreater(len(writer.reductions), writer.ngroups)
+
+
+class TestKernelSize(unittest.TestCase):
+    """The kernel of a virtual with many Born amplitudes (g g > t t~ g: 18 of
+    them and 6 colour flows): its colour sums are MadLoop's, and its size does
+    not grow like loops x Born amplitudes, which made g g > t t~ g g (19422
+    loop-type amplitudes, 159 Born ones) a header of 142 MB that no compiler
+    finished"""
+
+    @classmethod
+    def setUpClass(cls):
+        from madgraph.interface.master_interface import MasterCmd
+        output = tempfile.mkdtemp(prefix='loop_size_')
+        cls.addClassCleanup(shutil.rmtree, output, True)
+        cmd = MasterCmd()
+        for line in ('set automatic_html_opening False', 'import model loop_sm',
+                     'generate g g > t t~ g [virt=QCD]',
+                     'output standalone_fortran %s -f' % os.path.join(output, 'ttg')):
+            cmd.exec_cmd(line, errorhandling=False)
+        [cls.me] = cmd._curr_matrix_elements.get_matrix_elements()
+        cls.writer = loop_numerator.LoopNumeratorWriter(cls.me, 'ttg')
+        cls.header = cls.writer.write()
+
+    def functions(self):
+        """{name: lines of the body} of the functions of the kernel"""
+        found, name = {}, None
+        for line in self.header.split('\n'):
+            start = re.match(r'  static .*?(\w+)\(', line)
+            if start and ';' not in line:
+                name = start.group(1)
+                found[name] = []
+            elif line == '  }':
+                name = None
+            elif name:
+                found[name].append(line)
+        return found
+
+    def test_colour_sums(self):
+        """The sums and factors of ColourSums are, Born amplitude by Born
+        amplitude, the colour numbers CF(I, J) that MadLoop reads from its
+        ColorNumFactors.dat and ColorDenomFactors.dat (get_color_matrix)"""
+        F = fractions.Fraction
+        exporter = loop_exporters.LoopProcessOptimizedExporterFortranSA.__new__(
+            loop_exporters.LoopProcessOptimizedExporterFortranSA)
+        numerators, denominators = exporter.get_color_matrix(self.me)
+        colours = self.writer.colours
+        nborn = self.me.get_number_of_born_amplitudes()
+        self.assertEqual((nborn, colours.nflows), (18, 6))
+        self.assertEqual(len(numerators), len(colours.terms))
+        born = [[] for _ in range(nborn)]
+        for flow, amplitudes in enumerate(self.me.get_born_color_amplitudes()):
+            for coefficient, number in amplitudes:
+                born[number - 1].append((flow,) + loop_numerator.colour_coefficient(coefficient))
+        compared = 0
+        for terms, nums, dens in zip(colours.terms, numerators, denominators):
+            for j in range(nborn):
+                real, imaginary = F(0), F(0)
+                for _, index, factor in terms:
+                    _, times_i, integers = colours.sums[index]
+                    # factor * integers * conj( d ), times i or not
+                    re_, im_ = (sum(factor * integers[b] * d[k] for b, *d in born[j]) for k in (0, 1))
+                    real, imaginary = ((real + im_, imaginary + re_) if times_i else (real + re_, imaginary - im_))
+                # get_color_matrix: a negative denominator marks an imaginary number
+                value = F(int(nums[j]), abs(int(dens[j])))
+                self.assertEqual((real, imaginary), (0, value) if dens[j] < 0 else (value, 0))
+                compared += bool(value)
+        self.assertGreater(compared, 1000)
+
+    def test_size_does_not_grow_with_loops_times_born(self):
+        """The Born amplitudes are read once per colour flow, and a loop or a
+        counterterm amplitude takes its colour from one sum: one line per
+        loop amplitude, one entry of a table per counterterm"""
+        writer, functions = self.writer, self.functions()
+        nborn, nloops = writer.nborn, len(writer.closings)
+        self.assertGreater(nloops * nborn, 5000)
+        reads = [name for name, lines in functions.items() if not name.startswith('tree_')
+                 for line in lines for _ in re.findall(r'\bAMP\[', line)]
+        self.assertEqual(set(reads), {'born_flows'})
+        self.assertLessEqual(len(reads), nborn * writer.colours.nflows)
+        # the sums are shared by the loop-type amplitudes
+        self.assertLess(5 * len(writer.colours.sums), nloops + writer.nctamps)
+        closings = [line for line in self.header.split('\n') if 'loop::add_coefs<' in line]
+        self.assertEqual(len(closings), nloops)
+        for line in closings:
+            self.assertEqual(line.count('CST['), 1, line)
+            self.assertLess(len(line), 250, line)
+        self.assertLess(len(functions['counterterm_sum']), 20)
+        self.assertLess(len(functions['born_sum']), 30)
+        # the whole header, in bytes per loop wavefunction, loop amplitude, call of the tree part and
+        # counterterm: 146 here, 178 for g g > t t~; 581 here with a colour number per Born amplitude
+        items = len(writer.nodes) + nloops + len(writer.tree_calls) + writer.nctamps
+        self.assertLess(len(self.header) / items, 250)
+
+    def test_functions_are_bounded(self):
+        """No function of the kernel grows with the process: a compiler takes
+        more than linear time and memory in the size of one"""
+        writer, functions = self.writer, self.functions()
+        self.assertGreater(len(writer.functions), 3)
+        self.assertGreater(len(writer.nodes), 4 * writer.function_vertices)
+        for name, lines in functions.items():
+            vertices = sum(line.lstrip().startswith('// loop wavefunction') for line in lines)
+            calls = sum('loop_part_' in line for line in lines)
+            self.assertLessEqual(vertices, writer.function_vertices, name)
+            if name == 'loop_coefficients':
+                self.assertLessEqual(vertices + calls, max(writer.function_vertices, len(writer.roots)))
+            elif name.startswith('loop_part_'):
+                self.assertLessEqual(vertices + calls, 2 * writer.function_vertices, name)
+        # every loop wavefunction and every loop amplitude is written once
+        self.assertEqual(sum(line.lstrip().startswith('// loop wavefunction')
+                             for line in self.header.split('\n')), len(writer.nodes))
+        self.assertEqual(sorted(int(n) for n in re.findall(r'// loop amplitude (\d+),', self.header)),
+                         sorted(c['color_id'] for c in writer.closings))
 
 
 if __name__ == '__main__':
