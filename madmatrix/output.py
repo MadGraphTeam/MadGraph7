@@ -11,6 +11,8 @@ import subprocess
 import json
 import copy
 import glob
+import hashlib
+import re
 
 PLUGIN_NAME = __name__.rsplit('.',1)[0]
 PLUGINDIR = os.path.dirname( __file__ )
@@ -425,24 +427,12 @@ class ProcessExporterMadMatrix(export_cpp.ProcessExporterMG7):
         # unmeasured (the launch measures it, CPU/SIMD only)
         self._hel_recycling_at_output()
 
-    # The --hel_recycling probe runs through the standalone driver check_sa.exe,
-    # which only `output standalone` ships. Any other output keeps a copy of it
-    # (with the standalone makefile, under another name) in SubProcesses/hrprobe,
-    # which the probe tree lends each P* directory it measures at launch
-    # (madmatrix/hel_recycling_filter.py).
-    _hr_probe_files = ['check_sa.cc', 'nvtx.h', 'timer.h', 'timermap.h']
-    _hr_probe_makefile = hel_recycling_filter.PROBE_MAKEFILE
-
     def _write_hr_probe_sources(self):
-        """SubProcesses/hrprobe: the driver and makefile of the probe build."""
-        target = pjoin(self.dir_path, 'SubProcesses', hel_recycling_filter.PROBE_SOURCES)
-        os.makedirs(target, exist_ok=True)
-        for name in self._hr_probe_files:
-            files.cp(pjoin(self.madmatrix_templates, name), pjoin(target, name))
-        rendered = self.read_template_file(pjoin(self.madmatrix_templates,
-                        'madmatrix_standalone.mk')) % self._p_makefile_replace
-        with open(pjoin(target, self._hr_probe_makefile), 'w') as fsock:
-            fsock.write(rendered)
+        """SubProcesses/hrprobe.mk, the makefile of the probe builds. The probe
+        itself is backend/cpu/HelRecyclingProbe.cc."""
+        files.cp(pjoin(self.madmatrix_templates, 'madmatrix_hrprobe.mk'),
+                 pjoin(self.dir_path, 'SubProcesses',
+                       hel_recycling_filter.PROBE_MAKEFILE))
 
     # Whether an output measures the --hel_recycling filter itself. An mg7
     # output does not: its launch measures it at the parameters of the run
@@ -501,6 +491,17 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
     evolves_running = True
 
     format_name = 'mg7 NLO real'
+
+    # the build rules of the libraries (nlo_libraries.mk, P*/nlo_real.mk)
+    from_template = dict(ProcessExporterMadMatrix.from_template)
+    from_template['SubProcesses'] = (
+        ProcessExporterMadMatrix.from_template['SubProcesses'] +
+        relative_path_list(ProcessExporterMadMatrix.madmatrix_templates,
+                           ['madmatrix_nlo.mk']))
+
+    # the lists of libraries in these makefiles
+    library_lists = ('NLO_REAL_DIRS', 'NLO_REAL_GPU_DIRS', 'NLO_BORN_DIRS',
+                     'NLO_VIRTUAL_DIRS', 'NLO_SUDAKOV_DIRS')
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -833,11 +834,8 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             'fks_rows': rows,
         }
         self.check_manifest_rows(manifest)
-        manifest_path = pjoin(self.dir_path, 'SubProcesses', process_id,
-                              'nlo_real_manifest.json')
-        with open(manifest_path, 'w') as stream:
-            json.dump(manifest, stream, sort_keys=True, indent=2)
-            stream.write('\n')
+        process_path = pjoin(self.dir_path, 'SubProcesses', process_id)
+        self._write_real_manifest(manifest, process_path)
         born = self.generate_born_process(
             fks_matrix_element, cpp_helas_call_writer, born_number,
             process_id, born_registry)
@@ -846,16 +844,12 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             quad_libraries) if virtual else None
         # The P directory's build makes its Born and virtual libraries with
         # its reals
-        born_directories = self.born_library_directories(born)
-        virtual_directories = self.virtual_library_directories(virtual)
-        self._write_bridge_config(manifest, os.path.dirname(manifest_path),
-                                  born_directories,
+        self._write_bridge_config(manifest, process_path,
+                                  self.born_library_directories(born),
                                   self.sudakov_library_directories(born),
-                                  virtual_directories)
-        self._write_fortran_routing(manifest, os.path.dirname(manifest_path),
-                                    born_directories,
-                                    born_prefetch=born_registry is not None,
-                                    virtual_directories=virtual_directories)
+                                  self.virtual_library_directories(virtual))
+        self._write_fortran_routing(manifest, process_path,
+                                    born_prefetch=born_registry is not None)
         return manifest
 
     @staticmethod
@@ -1181,10 +1175,10 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                                  process_id, quad_libraries=None):
         """The C++ virtual of the P directory process_id, PMM_B<born>_V
         (madmatrix/nlo_virtual.py), and its nlo_virtual_manifest.json: its
-        kernel, couplings, UMAMI entry point and rescue, and the reductions
-        that MadLoop would link (LoopBuild.mk, from the link line of
+        kernel, couplings, UMAMI entry point and rescue. The reductions are
+        those that MadLoop would link, from the link line of
         SubProcesses/makefile_loop and quad_libraries, the loop exporter's
-        quad_precision_libraries). Its loop routines are those of
+        quad_precision_libraries (_write_virtual_common). Its loop routines are those of
         src/LoopHelAmps_<model>.h, its tree routines among those of the
         output's tree model (finalize_nlo_model). The output has no
         MadLoop virtual (G7, dev/notes/nlo_madmatrix_virtual_phase3d.md): a
@@ -1248,10 +1242,6 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             'LoopCouplings.h': couplings_text,
             'LoopUmami.cc': nlo_virtual.umami_main(
                 process_id, struct, filter_prefix, fingerprint),
-            'LoopBuild.mk': nlo_virtual.build_fragment(
-                process_id, libraries,
-                nlo_virtual.double_link_words(words, self.dir_path),
-                fc, self.dir_path, dirpath),
         }
         if rescue:
             written['LoopRescue.cc'] = nlo_virtual.rescue_main(process_id, struct)
@@ -1259,11 +1249,9 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             with open(pjoin(dirpath, name), 'w') as stream:
                 stream.write(content)
         nlo_virtual.write_export_lists(dirpath, rescue)
-        for name in self.to_link_in_P:
-            files.ln(pjoin(self.dir_path, 'SubProcesses', name), dirpath,
-                     name=name)
-        files.ln(pjoin(self.dir_path, 'SubProcesses', self.p_makefiles[0]),
-                 dirpath, name='makefile')
+        self._link_library_files(dirpath)
+        self._write_virtual_common(
+            libraries, nlo_virtual.double_link_words(words, self.dir_path), fc)
         self._append_unique(self._wanted_loop_lorentz,
                             nlo_virtual.loop_routine_infos(loop_me))
         self._append_unique(self._wanted_lorentz,
@@ -1282,6 +1270,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                 m for macros, _, _ in libraries for m in macros)),
             'rescue': rescue,
             'loop_routines': sorted(writer.used_routines()),
+            'loop_updaters': nlo_virtual.updater_calls(numerator),
             'tree_routines': sorted(writer.used_tree_routines()),
             'running': self.running_entry(running),
             # the extra scale of running.py that its couplings read for each event
@@ -1300,6 +1289,36 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             json.dump(manifest, stream, sort_keys=True, indent=2)
             stream.write('\n')
         return manifest
+
+    def _link_library_files(self, dirpath):
+        """The links that a library directory without a process exporter needs
+        for madmatrix.mk."""
+        for name in self.to_link_in_P:
+            files.ln(pjoin(self.dir_path, 'SubProcesses', name), dirpath,
+                     name=name)
+        files.ln(pjoin(self.dir_path, 'SubProcesses', self.p_makefiles[0]),
+                 dirpath, name='makefile')
+
+    def _write_virtual_common(self, libraries, link_words, fc):
+        """The directory of what the C++ virtuals share, with their reductions
+        (nlo_virtual.loop_libraries, double_link_words), which are the same
+        for all of them. finalize_nlo_virtuals adds the loop routines."""
+        from madmatrix import nlo_virtual
+        dirpath = pjoin(self.dir_path, 'SubProcesses', nlo_virtual.COMMON_DIRECTORY)
+        text = nlo_virtual.build_fragment(libraries, link_words, fc,
+                                          self.dir_path, dirpath)
+        path = pjoin(dirpath, 'LoopBuild.mk')
+        if os.path.exists(path):
+            with open(path) as stream:
+                if stream.read() != text:
+                    raise RuntimeError('two C++ virtuals with other reductions')
+            return
+        os.makedirs(dirpath, exist_ok=True)
+        # the workers of a low-memory generation may write it at the same time
+        partial = '%s.%d' % (path, os.getpid())
+        with open(partial, 'w') as stream:
+            stream.write(text)
+        os.replace(partial, path)
 
     @staticmethod
     def sudakov_library_directories(manifest):
@@ -1530,51 +1549,53 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         fragment = [
             '# Generated build of the MadMatrix NLO Born libraries of a P',
             '# directory without real emission: no real library, no bridge.',
-            '# NLO_REAL_RUNTIME_BACKEND is the run-card nlo_real_backend, auto',
-            '# resolved (set in Source/make_opts by the run interface).',
-            'NLO_REAL_RUNTIME_BACKEND ?= scalar',
-            'NLO_REAL_BACKEND ?= $(NLO_REAL_RUNTIME_BACKEND)',
-            'NLO_BORN_RUNTIME_BACKEND ?= $(NLO_REAL_BACKEND)',
-            'NLO_BORN_BACKEND ?= $(NLO_BORN_RUNTIME_BACKEND)',
-            'NLO_REAL_FPTYPE ?= d',
-            'HELINL ?= 0',
-            'HRDCOD ?= 0',
-            'NLO_REAL_LIBTAG ?= $(LIBTAG)',
-            'NLO_REAL_DIRS := %s' % ' '.join(list(born_directories) + list(virtual_directories)),
-            'NLO_REAL_STAMP := .nlo_real_$(NLO_REAL_BACKEND)_born$(NLO_BORN_BACKEND)_$(NLO_REAL_FPTYPE)$(NLO_REAL_LIBTAG)_cpp$(CPPBLAS).stamp',
-            'NLO_REAL_INPUTS := nlo_real_offload.mk nlo_real.mk '
-            '$(foreach directory,$(NLO_REAL_DIRS),$(wildcard ../$(directory)/* ../$(directory)/EWSudakov/*/*)) '
-            '$(wildcard ../../src/*.h ../../src/*.cc ../../src/Arithmetics/*.h '
-            '../../src/Arithmetics/CompleXDW/*.h ../../src/Arithmetics/CompleXDW/src/*.h '
-            '../../backend/common/* ../../backend/cpu/* ../../backend/simd/*)',
-            '',
-            *self._bridge_build_identity_rules(
-                '$(NLO_REAL_FPTYPE)', '$(NLO_REAL_LIBTAG)', '$(NLO_REAL_BACKEND)'),
-            '',
-            '$(NLO_REAL_STAMP): $(NLO_REAL_INPUTS) nlo_real_build_identity.h',
-            '\t$(MAKE) -f nlo_real.mk BACKEND=$(NLO_REAL_BACKEND) '
-            'NLO_BORN_BACKEND=$(NLO_BORN_BACKEND) '
-            'FPTYPE=$(NLO_REAL_FPTYPE) LIBTAG=$(NLO_REAL_LIBTAG) all',
-            '\ttouch $@',
-            '',
-            '.PHONY: nlo_real_commonlib',
-            'nlo_real_commonlib:',
-            '\t$(MAKE) -f nlo_real.mk BACKEND=$(NLO_REAL_BACKEND) '
-            'NLO_BORN_BACKEND=$(NLO_BORN_BACKEND) '
-            'FPTYPE=$(NLO_REAL_FPTYPE) LIBTAG=$(NLO_REAL_LIBTAG) commonlib',
+            *self._library_options(),
             '',
             '# The executables evaluate the Born with these libraries',
             'gensym test_soft_col_limits check_poles check_fks madevent_mintFO '
-            'madevent_mintMC reweight_xsec_events: $(NLO_REAL_STAMP)',
+            'madevent_mintMC reweight_xsec_events: | nlo_libraries',
             '',
             '.PHONY: nlo_real_clean',
             'clean: nlo_real_clean',
             'nlo_real_clean:',
             '\t$(MAKE) -f nlo_real.mk clean',
-            '\trm -f .nlo_real_*.stamp',
         ]
         with open(pjoin(process_path, 'nlo_real_offload.mk'), 'w') as stream:
             stream.write('\n'.join(fragment) + '\n')
+
+    @staticmethod
+    def _library_options():
+        """The lines of nlo_real_offload.mk that make the MadMatrix libraries
+        of a P directory with the options of the run card.
+
+        No file of the P directory depends on their content: the executables
+        open them at run time (umami.h). So the libraries are an order-only
+        prerequisite, up to date by the rules of nlo_real.mk, and the launch
+        builds them itself, next to the executables
+        (NLO_LIBRARIES_EXTERNAL=1, SubProcesses/build.mk)."""
+        return [
+            '# NLO_REAL_RUNTIME_BACKEND is the run-card nlo_real_backend, auto',
+            '# resolved (set in Source/make_opts by the run interface).',
+            '# NLO_REAL_BACKEND is the MadMatrix backend built.',
+            '# NLO_BORN_RUNTIME_BACKEND, the CPU backend of the Born libraries,',
+            '# is the same but for a GPU backend.',
+            'NLO_REAL_RUNTIME_BACKEND ?= scalar',
+            'NLO_REAL_BACKEND ?= $(NLO_REAL_RUNTIME_BACKEND)',
+            'NLO_BORN_RUNTIME_BACKEND ?= $(NLO_REAL_BACKEND)',
+            'NLO_BORN_BACKEND ?= $(NLO_BORN_RUNTIME_BACKEND)',
+            'NLO_REAL_FPTYPE ?= d',
+            'NLO_REAL_LIBTAG ?= $(LIBTAG)',
+            'NLO_LIBRARY_MAKE = $(MAKE) --no-print-directory -f nlo_real.mk '
+            'BACKEND=$(NLO_REAL_BACKEND) NLO_BORN_BACKEND=$(NLO_BORN_BACKEND) '
+            'FPTYPE=$(NLO_REAL_FPTYPE) LIBTAG=$(NLO_REAL_LIBTAG)',
+            '',
+            '# SubProcesses/build.mk builds the libraries of all the P*',
+            '# directories itself (NLO_LIBRARIES_EXTERNAL=1)',
+            '.PHONY: nlo_libraries',
+            'nlo_libraries:',
+            'ifneq ($(NLO_LIBRARIES_EXTERNAL),1)',
+            '\t+@$(NLO_LIBRARY_MAKE) libraries',
+            'endif']
 
     def _write_nlo_dispatcher(self, process_path, directories, gpu_directories,
                               bridge=True, born_directories=(),
@@ -1594,47 +1615,52 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         libraries of the C++ virtual (virtual_directories) are built for the
         same CPU backend, in double (FPTYPE=d), with their reductions."""
 
-        def born_loop(directories, options):
-            """The recipe lines that make the target options of Born libraries"""
-            return [
-                '\t@set -e; for directory in %s; do \\' % directories,
-                '\t  $(MAKE) -C ../$$directory USEBUILDDIR=1 BACKEND=$(NLO_BORN_BUILD_BACKEND) '
-                'FPTYPE=$(FPTYPE) LIBTAG=$(LIBTAG) HELINL=$(HELINL) HRDCOD=$(HRDCOD) '
-                'NLO_REAL_STRICT=1%s; \\' % options,
-                '\tdone']
-
-        def virtual_loop():
-            """The recipe lines that make the virtual's libraries"""
-            return [
-                '\t@set -e; for directory in $(NLO_VIRTUAL_DIRS); do \\',
-                '\t  $(MAKE) -C ../$$directory USEBUILDDIR=1 BACKEND=$(NLO_BORN_BUILD_BACKEND) '
-                'FPTYPE=d LIBTAG=$(LIBTAG) HELINL=$(HELINL) HRDCOD=$(HRDCOD) '
-                'NLO_REAL_STRICT=1; \\',
-                '\tdone']
+        lists = zip(self.library_lists, (directories, gpu_directories, born_directories,
+                                         virtual_directories, sudakov_directories))
         makefile = [
-            '# Generated MadMatrix NLO-real build dispatcher.',
+            '# Generated: the MadMatrix libraries that the executables of this',
+            '# directory open%s (../madmatrix_nlo.mk).' % (
+                ', and the bridge to its reals' if bridge else ''),
             'CXX ?= g++',
-            'BACKEND ?= scalar',
-            'FPTYPE ?= d',
-            'LIBTAG ?=',
-            'HELINL ?= 0',
-            'HRDCOD ?= 0',
-            'NLO_REAL_DIRS := %s' % ' '.join(directories),
-            'NLO_REAL_GPU_DIRS := %s' % ' '.join(gpu_directories),
-            'NLO_BORN_DIRS := %s' % ' '.join(born_directories),
-            *(['NLO_VIRTUAL_DIRS := %s' % ' '.join(virtual_directories)]
-              if virtual_directories else []),
-            *(['NLO_SUDAKOV_DIRS := %s' % ' '.join(sudakov_directories)]
-              if sudakov_directories else []),
-            'NLO_BORN_BACKEND ?= $(BACKEND)',
-            'NLO_REAL_BUILD_DIRS := $(filter-out $(NLO_BORN_DIRS) $(NLO_VIRTUAL_DIRS),$(NLO_REAL_DIRS))',
-            'ifneq (,$(filter $(BACKEND),cuda hip))',
-            'NLO_REAL_BUILD_DIRS := $(NLO_REAL_GPU_DIRS)',
-            'endif',
-            'NLO_BORN_BUILD_BACKEND := $(NLO_BORN_BACKEND)',
-            'ifneq (,$(filter $(NLO_BORN_BUILD_BACKEND),cuda hip))',
-            'NLO_BORN_BUILD_BACKEND := auto',
-            'endif',
+            'SUBPROCESSES := ..',
+            # once each: reals of a P directory can share a library
+            *('%s := %s' % (name, ' '.join(dict.fromkeys(values))) for name, values in lists),
+            '',
+            '.DEFAULT_GOAL := all',
+            '.PHONY: all bridge clean',
+            'all: libraries%s' % (' bridge' if bridge else ''),
+            'include ../madmatrix_nlo.mk',
+            '',
+            *self._bridge_rules(bridge),
+            'clean: clean_libraries',
+            '\trm -f libnlo_real_bridge.so nlo_real_build_identity.h',
+        ]
+        with open(pjoin(process_path, 'nlo_real.mk'), 'w') as stream:
+            stream.write('\n'.join(makefile) + '\n')
+
+    @staticmethod
+    def _bridge_rules(bridge=True):
+        """The rules of nlo_real.mk that build the bridge of a P directory
+        (none without bridge).
+
+        The header with the identity of the build (precision, library tag,
+        backends) is checked in every build. The bridge has a fixed name and is
+        built from this header, so a new identity removes it before the header
+        is replaced: a newer header alone is not enough, as make 3.81
+        (/usr/bin/make on macOS) compares mtimes to the whole second, and a
+        header rewritten in the second the bridge was linked looked up to date.
+        The bridge kept loading the library of the previous identity. Its mtime
+        is then read by a make of its own, after the header is settled, whatever
+        the number of jobs."""
+        if not bridge:
+            return ['bridge:', '']
+        definitions = [
+            '#define MG7_NLO_REAL_FPTYPE "$(FPTYPE)"',
+            '#define MG7_NLO_REAL_LIBTAG "$(LIBTAG)"',
+            '// backend=$(BACKEND) born_backend=$(NLO_BORN_BACKEND) CPPBLAS=$(CPPBLAS) '
+            'HELINL=$(HELINL) HRDCOD=$(HRDCOD) NLO_REAL_STRICT=1']
+        quoted = ' '.join("'"+line+"'" for line in definitions)
+        return [
             'NLO_REAL_BRIDGE := libnlo_real_bridge.so',
             'ifeq ($(shell uname -s),Darwin)',
             'NLO_REAL_BRIDGE_SONAME := -Wl,-install_name,@rpath/libnlo_real_bridge.so',
@@ -1642,94 +1668,30 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             'NLO_REAL_BRIDGE_SONAME :=',
             'endif',
             '',
-            '.PHONY: all libraries bridge clean commonlib',
-            '# One target at a time (the makes of the libraries keep their jobs)',
-            '.NOTPARALLEL:',
-            'all: libraries%s' % (' bridge' if bridge else ''),
+            '# The identity of the build first: a new one removes the bridge,',
+            '# which a make of its own then builds',
+            'bridge: nlo_real_identity',
+            '\t+@$(MAKE) --no-print-directory -f nlo_real.mk $(NLO_REAL_BRIDGE)',
             '',
-            '# The common library (../../src) is shared by every P* directory.',
-            '# The run interface builds it once with this target, before',
-            '# compiling the P* directories in parallel with',
-            '# MADMATRIX_COMMONLIB_EXTERNAL=1, so that they do not all rebuild',
-            '# it at the same time. Any real-emission directory can build it,',
-            '# and a Born one for the Born backend (the same one but with a GPU',
-            '# backend: then nothing is left to do).',
-            'commonlib:',
-            '\t@set -e; for directory in $(firstword $(NLO_REAL_BUILD_DIRS)); do \\',
-            '\t  $(MAKE) -C ../$$directory USEBUILDDIR=1 BACKEND=$(BACKEND) '
-            'FPTYPE=$(FPTYPE) LIBTAG=$(LIBTAG) HELINL=$(HELINL) HRDCOD=$(HRDCOD) '
-            'NLO_REAL_STRICT=1 commonlib; \\',
-            '\tdone',
-            *born_loop('$(firstword $(NLO_BORN_DIRS))', ' commonlib'),
-            *(born_loop('$(firstword $(NLO_SUDAKOV_DIRS))', ' DUAL=1 commonlib')
-              if sudakov_directories else []),
+            '.PHONY: nlo_real_identity',
+            'nlo_real_identity:',
+            "\t@printf '%s\\n' "+quoted+' > nlo_real_build_identity.h.new',
+            '\t@if cmp -s nlo_real_build_identity.h.new nlo_real_build_identity.h; '
+            'then rm -f nlo_real_build_identity.h.new; else \\',
+            '\t  rm -f $(NLO_REAL_BRIDGE); '
+            'mv nlo_real_build_identity.h.new nlo_real_build_identity.h; fi',
             '',
-            'libraries:',
-            '\t@set -e; for directory in $(NLO_REAL_BUILD_DIRS); do \\',
-            '\t  $(MAKE) -C ../$$directory USEBUILDDIR=1 BACKEND=$(BACKEND) '
-            'FPTYPE=$(FPTYPE) LIBTAG=$(LIBTAG) HELINL=$(HELINL) HRDCOD=$(HRDCOD) '
-            'NLO_REAL_STRICT=1; \\',
-            '\tdone',
-            *born_loop('$(NLO_BORN_DIRS)', ''),
-            *(born_loop('$(NLO_SUDAKOV_DIRS)', ' DUAL=1') if sudakov_directories else []),
-            *(virtual_loop() if virtual_directories else []),
-            '',
-            *(['# The identity header first: it removes a bridge of another',
-               '# identity before make reads the bridge timestamp.',
-               'bridge: nlo_real_build_identity.h $(NLO_REAL_BRIDGE)',
-               '',
-               *self._bridge_build_identity_rules(),
-               '',
-               '$(NLO_REAL_BRIDGE): nlo_real_bridge.cc nlo_real_bridge.h '
-               'nlo_real_bridge_config.h nlo_real_build_identity.h umami.h',
-               '\t$(CXX) -O2 -std=c++17 -Wall -Wextra -fPIC -shared -I. '
-               'nlo_real_bridge.cc -ldl $(NLO_REAL_BRIDGE_SONAME) -o $@',
-               ''] if bridge else []),
-            'clean:',
-            '\trm -f $(NLO_REAL_BRIDGE) nlo_real_build_identity.h',
-            '\t@set -e; for directory in $(NLO_REAL_DIRS); do \\',
-            '\t  $(MAKE) -C ../$$directory cleanall; \\',
-            '\tdone',
-        ]
-        with open(pjoin(process_path, 'nlo_real.mk'), 'w') as stream:
-            stream.write('\n'.join(makefile) + '\n')
+            '$(NLO_REAL_BRIDGE): nlo_real_bridge.cc nlo_real_bridge.h '
+            'nlo_real_bridge_config.h nlo_real_build_identity.h umami.h',
+            '\t$(CXX) -O2 -std=c++17 -Wall -Wextra -fPIC -shared -I. '
+            'nlo_real_bridge.cc -ldl $(NLO_REAL_BRIDGE_SONAME) -o $@',
+            '']
 
-    @staticmethod
-    def _bridge_build_identity_rules(fptype='$(FPTYPE)', libtag='$(LIBTAG)',
-                                     backend='$(BACKEND)'):
-        # Both dispatchers check the active content. A previous per-option
-        # stamp can still exist when toggling A -> B -> A; it cannot prove the
-        # fixed-name bridge and process DSOs currently implement A. The Born
-        # libraries are built for NLO_BORN_BACKEND (a CPU backend when the
-        # reals run on a GPU), which both makefiles define.
-        # So a new identity removes the fixed-name bridge and every
-        # per-identity stamp before the header is replaced. A newer header
-        # alone is not enough: make 3.81 (/usr/bin/make on macOS) compares
-        # mtimes to the whole second, so a header rewritten in the second the
-        # bridge was linked looked up to date, and the bridge kept loading
-        # the library of the previous identity.
-        definitions = [
-            '#define MG7_NLO_REAL_FPTYPE "'+fptype+'"',
-            '#define MG7_NLO_REAL_LIBTAG "'+libtag+'"',
-            '// backend='+backend+' born_backend=$(NLO_BORN_BACKEND) CPPBLAS=$(CPPBLAS) '
-            'HELINL=$(HELINL) HRDCOD=$(HRDCOD) NLO_REAL_STRICT=1']
-        quoted = ' '.join("'"+line+"'" for line in definitions)
-        return ['.PHONY: nlo_real_identity_force',
-                'nlo_real_build_identity.h: nlo_real_identity_force',
-                "\t@printf '%s\\n' "+quoted+' > $@.new',
-                '\t@if cmp -s $@.new $@; then rm -f $@.new; else \\',
-                '\t  rm -f libnlo_real_bridge.so .nlo_real_*.stamp; '
-                'mv $@.new $@; fi']
-
-    def _write_fortran_routing(self, manifest, process_path,
-                               born_directories=(), born_prefetch=False,
-                               virtual_directories=()):
+    def _write_fortran_routing(self, manifest, process_path, born_prefetch=False):
         """The Fortran side of the MadMatrix reals of a P directory: the bridge
         module (nlo_real_offload.f90), the real chooser and its diagram
-        weights (_write_real_chooser) and the build fragment
-        (born_directories, virtual_directories: see _write_bridge_config;
-        the build of the P directory depends on them). born_prefetch: the
-        output has Born providers (born_support.f in every P directory),
+        weights (_write_real_chooser) and the build fragment. born_prefetch:
+        the output has Born providers (born_support.f in every P directory),
         whose MadMatrix NLO Born the fixed-order cohorts prefetch too."""
         def born_use(name):
             # A stage of the MadMatrix NLO Born prefetch (mc_born_support)
@@ -2637,9 +2599,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             stream.write('\n'.join(source) + '\n')
 
         self._write_real_chooser(manifest, process_path)
-        self._write_nlo_build_fragment(manifest, process_path,
-                                       list(born_directories) + list(virtual_directories),
-                                       born_prefetch)
+        self._write_nlo_build_fragment(manifest, process_path, born_prefetch)
 
     @staticmethod
     def _write_real_chooser(manifest, process_path):
@@ -2752,9 +2712,9 @@ C     slot, which the model sets for the active events only
         with open(pjoin(process_path, 'nlo_real_running.f'), 'w') as stream:
             stream.write('\n'.join(lines) + '\n')
 
-    def _write_nlo_build_fragment(self, manifest, process_path,
-                                  born_directories=(), born_prefetch=False):
-        """Bind the production build to its current selected library identity
+    def _write_nlo_build_fragment(self, manifest, process_path, born_prefetch=False):
+        """nlo_real_offload.mk, which makefile_fks_dir includes: the objects of
+        the routing, the bridge and the MadMatrix libraries of a P directory
         (born_prefetch: the routing uses the Born providers' mc_born_support)."""
         # The reals whose couplings use parameters that running.py evolves
         # read the extra scale from the model's couplings module, and the
@@ -2763,35 +2723,10 @@ C     slot, which the model sets for the active events only
         # fragment through nlo_real_offload.o (makefile_fks_dir).
         running = bool(self.running_scales(manifest))
         running_object = ' nlo_real_running.o' if running else ''
-        directories = ' '.join(
-            [real['library_process_id']
-             for real in manifest['real_matrix_elements']] +
-            list(born_directories))
         fragment = [
             '# Generated NLO-real production routing.',
-            '# NLO_REAL_RUNTIME_BACKEND is the run-card nlo_real_backend, auto',
-            '# resolved (set in Source/make_opts by the run interface); it is',
-            '# compiled into the wrapper. NLO_REAL_BACKEND is the MadMatrix',
-            '# backend built. NLO_BORN_RUNTIME_BACKEND, the CPU backend of the',
-            '# Born libraries, is the same but for a GPU backend.',
-            'NLO_REAL_RUNTIME_BACKEND ?= scalar',
-            'NLO_REAL_BACKEND ?= $(NLO_REAL_RUNTIME_BACKEND)',
-            'NLO_BORN_RUNTIME_BACKEND ?= $(NLO_REAL_BACKEND)',
-            'NLO_BORN_BACKEND ?= $(NLO_BORN_RUNTIME_BACKEND)',
-            'NLO_REAL_FPTYPE ?= d',
-            'HELINL ?= 0',
-            'HRDCOD ?= 0',
-            'NLO_REAL_LIBTAG ?= $(LIBTAG)',
-            'NLO_REAL_DIRS := %s' % directories,
-            'NLO_REAL_STAMP := .nlo_real_$(NLO_REAL_BACKEND)_born$(NLO_BORN_BACKEND)_$(NLO_REAL_FPTYPE)$(NLO_REAL_LIBTAG)_cpp$(CPPBLAS).stamp',
-            'NLO_REAL_INPUTS := nlo_real_offload.mk nlo_real.mk nlo_real_bridge.cc '
-            'nlo_real_bridge.h nlo_real_bridge_config.h umami.h '
-            '$(foreach directory,$(NLO_REAL_DIRS),$(wildcard ../$(directory)/* ../$(directory)/EWSudakov/*/*)) '
-            '$(wildcard ../../src/*.h ../../src/*.cc ../../src/Arithmetics/*.h '
-            '../../src/Arithmetics/CompleXDW/*.h ../../src/Arithmetics/CompleXDW/src/*.h '
-            '../../src/rambo/*.h ../../src/rambo/*.cc '
-            '../../backend/common/* ../../backend/cpu/* '
-            '../../backend/simd/* ../../backend/gpu/*)',
+            *self._library_options(),
+            '',
             'FILES += nlo_real_offload.o me_journal.o' + running_object,
             'FKSSA += nlo_real_offload.o mc_batch_trace.o me_journal.o' + running_object,
             'ifeq ($(shell uname -s),Darwin)',
@@ -2803,32 +2738,23 @@ C     slot, which the model sets for the active events only
             'LINKLIBS += $(NLO_REAL_LINKLIBS)',
             'LINKLIBSSUD += $(NLO_REAL_LINKLIBS)',
             '',
-            *self._bridge_build_identity_rules(
-                '$(NLO_REAL_FPTYPE)', '$(NLO_REAL_LIBTAG)', '$(NLO_REAL_BACKEND)'),
+            '# The bridge that the wrapper calls: linked with it, so built first',
+            '.PHONY: nlo_real_bridge',
+            'nlo_real_bridge:',
+            '\t+@$(NLO_LIBRARY_MAKE) bridge',
             '',
-            '$(NLO_REAL_STAMP): $(NLO_REAL_INPUTS) nlo_real_build_identity.h',
-            '\t$(MAKE) -f nlo_real.mk BACKEND=$(NLO_REAL_BACKEND) '
-            'NLO_BORN_BACKEND=$(NLO_BORN_BACKEND) '
-            'FPTYPE=$(NLO_REAL_FPTYPE) LIBTAG=$(NLO_REAL_LIBTAG) all',
-            '\ttouch $@',
-            '',
-            '.PHONY: nlo_real_commonlib',
-            'nlo_real_commonlib:',
-            '\t$(MAKE) -f nlo_real.mk BACKEND=$(NLO_REAL_BACKEND) '
-            'NLO_BORN_BACKEND=$(NLO_BORN_BACKEND) '
-            'FPTYPE=$(NLO_REAL_FPTYPE) LIBTAG=$(NLO_REAL_LIBTAG) commonlib',
-            '',
+            '# The run-card backend is compiled into the wrapper',
             '.PHONY: nlo_real_backend_force',
             'nlo_real_backend.inc: nlo_real_backend_force',
             '\t@echo \'character(len=*), parameter :: default_backend = '
             '"$(NLO_REAL_RUNTIME_BACKEND)"\' > $@.new',
             '\t@cmp -s $@.new $@ || mv $@.new $@; rm -f $@.new',
             '',
-            'nlo_real_offload.o: nlo_real_offload.f90 $(NLO_REAL_STAMP) '
+            'nlo_real_offload.o: nlo_real_offload.f90 '
             'nlo_real_backend.inc mc_batch_trace.o me_journal.o' +
             running_object +
             (' $(LIBDIR)mc_born_support.mod' if born_prefetch else '') +
-            (' | couplmod' if running else ''),
+            ' | nlo_real_bridge nlo_libraries' + (' couplmod' if running else ''),
             '\t$(FC) $(FFLAGS) -ffree-line-length-none -c' +
             (' -I$(LIBDIR)' if born_prefetch else '') + ' $< -o $@',
             '',
@@ -2836,13 +2762,102 @@ C     slot, which the model sets for the active events only
             'clean: nlo_real_clean',
             'nlo_real_clean:',
             '\t$(MAKE) -f nlo_real.mk clean',
-            '\trm -f .nlo_real_*.stamp nlo_real_backend.inc',
+            '\trm -f nlo_real_backend.inc',
         ]
         with open(pjoin(process_path, 'nlo_real_offload.mk'), 'w') as stream:
             stream.write('\n'.join(fragment) + '\n')
 
+    @classmethod
+    def read_library_lists(cls, process_path):
+        """The library_lists of the nlo_real.mk of a P directory: {name: values}"""
+        with open(pjoin(process_path, 'nlo_real.mk')) as stream:
+            found = [line.partition(':=') for line in stream]
+        values = {name.strip(): value.split() for name, _, value in found}
+        return {name: values[name] for name in cls.library_lists}
+
+    @staticmethod
+    def _directory_digest(path):
+        """A digest of the files of a library directory: names and contents
+        (the targets of links)."""
+        digest = hashlib.sha256()
+        for root, directories, names in os.walk(path):
+            directories.sort()
+            for name in sorted(names):
+                file = pjoin(root, name)
+                if os.path.islink(file):
+                    content = os.readlink(file).encode()
+                else:
+                    with open(file, 'rb') as stream:
+                        content = stream.read()
+                for part in (os.path.relpath(file, path).encode(), content):
+                    digest.update(b'%d:' % len(part) + part)
+        return digest.hexdigest()
+
+    def _share_identical_reals(self):
+        """Keep one directory of the reals whose libraries are the same.
+
+        P directories can have the same real matrix element: g g > t t~ j j is
+        a real of four of the P directories of p p > t t~ j, with the same
+        legs in the same order. Each wrote its own PMM_B<n>_R<m>. The directory
+        does not name itself, so identical ones have the same files. The first
+        one serves them all: the others are removed, and their manifests and
+        build files name it. Returns {directory removed: the one kept}."""
+        subprocesses = pjoin(self.dir_path, 'SubProcesses')
+        manifests = {}
+        for path in sorted(glob.glob(pjoin(subprocesses, 'P*', 'nlo_real_manifest.json'))):
+            with open(path) as stream:
+                manifests[os.path.dirname(path)] = json.load(stream)
+        names = dict.fromkeys(real['library_process_id'] for manifest in manifests.values()
+                              for real in manifest['real_matrix_elements'])
+        kept, shared = {}, {}
+        for name in sorted(names, key=lambda name: [int(n) for n in re.findall(r'\d+', name)]):
+            first = kept.setdefault(self._directory_digest(pjoin(subprocesses, name)), name)
+            if first != name:
+                shared[name] = first
+        if not shared:
+            return shared
+        for process_path, manifest in manifests.items():
+            reals = [real for real in manifest['real_matrix_elements']
+                     if real['library_process_id'] in shared]
+            if not reals:
+                continue
+            for real in reals:
+                real['library_process_id'] = shared[real['library_process_id']]
+            self._write_real_manifest(manifest, process_path)
+            lists = self.read_library_lists(process_path)
+            self._write_bridge_config(manifest, process_path, lists['NLO_BORN_DIRS'],
+                                      lists['NLO_SUDAKOV_DIRS'], lists['NLO_VIRTUAL_DIRS'])
+        for name in shared:
+            shutil.rmtree(pjoin(subprocesses, name))
+        logger.info('%d of the %d real matrix elements are the same as another one: '
+                    'they share its library', len(shared), len(names))
+        return shared
+
+    @staticmethod
+    def _write_real_manifest(manifest, process_path):
+        with open(pjoin(process_path, 'nlo_real_manifest.json'), 'w') as stream:
+            json.dump(manifest, stream, sort_keys=True, indent=2)
+            stream.write('\n')
+
+    def _write_library_lists(self):
+        """SubProcesses/nlo_libraries.mk: the libraries of all the P
+        directories, which SubProcesses/build.mk makes together."""
+        lists = {name: [] for name in self.library_lists}
+        for path in sorted(glob.glob(pjoin(self.dir_path, 'SubProcesses', 'P*', 'nlo_real.mk'))):
+            for name, values in self.read_library_lists(os.path.dirname(path)).items():
+                self._append_unique(lists[name], values)
+        with open(pjoin(self.dir_path, 'SubProcesses', 'nlo_libraries.mk'), 'w') as stream:
+            stream.write('# Generated: the MadMatrix libraries of this output, for build.mk\n'
+                         'SUBPROCESSES := .\n')
+            for name in self.library_lists:
+                stream.write('%s := %s\n' % (name, ' '.join(lists[name])))
+            stream.write('include madmatrix_nlo.mk\n')
+
     def finalize_nlo_model(self, model):
-        """Run the one shared tree-level model/common conversion pass."""
+        """Run the one shared tree-level model/common conversion pass, once all
+        the P directories are written."""
+        self._share_identical_reals()
+        self._write_library_lists()
         # MadLoop's preceding virtual generation leaves loop-specific ALOHA
         # variables in the process-global symbolic kernel. A tree-only second
         # exporter must start from a clean kernel, just as a fresh LO output
@@ -2891,10 +2906,11 @@ C     slot, which the model sets for the active events only
 
     def finalize_nlo_virtuals(self, model):
         """The loop routines of the C++ virtuals of the output,
-        src/LoopHelAmps_<model>.h, written once for all of them, and the check
-        that each virtual (nlo_virtual_manifest.json) finds its loop and tree
-        routines there and in src/HelAmps_<model>.h."""
-        from madmatrix import nlo_virtual
+        src/LoopHelAmps_<model>.h and the units that compile them once for all
+        of the virtuals, and the check that each virtual
+        (nlo_virtual_manifest.json) finds its loop and tree routines there and
+        in src/HelAmps_<model>.h."""
+        from madmatrix import loop_aloha, nlo_virtual
         manifests = []
         for path in sorted(glob.glob(pjoin(self.dir_path, 'SubProcesses', 'P*',
                                            'nlo_virtual_manifest.json'))):
@@ -2907,9 +2923,18 @@ C     slot, which the model sets for the active events only
         tag = nlo_virtual.model_tag(model)
         loop_text, shapes = nlo_virtual.write_loop_helamps(
             model, self._wanted_loop_lorentz,
-            bool(self.opt.get('complex_mass_scheme')))
+            bool(self.opt.get('complex_mass_scheme')),
+            sorted(set(name for manifest in manifests
+                       for name in manifest['loop_updaters'])))
         with open(pjoin(self.dir_path, 'src', 'LoopHelAmps_%s.h' % tag), 'w') as stream:
             stream.write(loop_text)
+        common = pjoin(self.dir_path, 'SubProcesses', nlo_virtual.COMMON_DIRECTORY)
+        for name, text in loop_aloha.routine_units(loop_text, tag).items():
+            with open(pjoin(common, name), 'w') as stream:
+                stream.write(text)
+        nlo_virtual.write_export_list(common, 'LoopReductions',
+                                      nlo_virtual.REDUCTIONS_SYMBOLS)
+        self._link_library_files(common)
         with open(pjoin(self.dir_path, 'src', 'HelAmps_%s.h' % tag)) as stream:
             tree_text = stream.read()
         for manifest in manifests:
@@ -3089,10 +3114,6 @@ class ProcessExporterMadMatrixStandalone(ProcessExporterMadMatrix):
     # who edits the param_card relies on the build's run-time check
     # (hr_check_stale), which falls back to the plain code
     _hr_measure_at_output = True
-
-    def _write_hr_probe_sources(self):
-        # check_sa.exe is part of a standalone output already
-        pass
 
     def write_processes_file(self):
         """SubProcesses/madmatrix_processes.json: per subprocess, its library

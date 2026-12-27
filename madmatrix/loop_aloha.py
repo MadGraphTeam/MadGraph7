@@ -15,6 +15,10 @@ the coefficients that are zero whatever the inputs:
   (MadLoop's DP_TERMINAL_WL followed by the trace of MERGE_WL).
 loop::update_wl and loop::terminal_wl of LoopPolynomial.h are the dense
 versions they are checked against.
+
+They are most of the code of a kernel, and the same for every kernel of an
+output: the header declares the instantiations that the kernels call extern
+templates, for units of their own to define (routine_units).
 """
 
 from io import StringIO
@@ -119,9 +123,8 @@ class MadMatrixALOHALoopWriter(MadMatrixALOHAWriter):
                 constants.write('    constexpr fptype %s( %s );\n' % (name, value))
         return constants.getvalue() + text
 
-    def get_header_txt(self, name=None, couplings=None, mode='', **opt):
-        if name is None:
-            name = self.name
+    def arguments(self):
+        """The arguments of the routine, with their types"""
         args = []
         for kind, argname in self.call_arg:
             if kind == 'loop_momentum':
@@ -136,11 +139,27 @@ class MadMatrixALOHALoopWriter(MadMatrixALOHAWriter):
                 args.append('[[maybe_unused]] const fptype %s' % argname)
         args.append('fptype_sv P%d[4]' % self.outgoing)
         args.append('cxtype_sv COEFF[]')
+        return args
+
+    def instantiations(self, updaters):
+        """The declarations of the routine and of its updaters among updaters
+        ('<NAME>_UPDATE<RA, LCUT>', '<NAME>_TERMINAL<RA>') with the template
+        arguments of a kernel"""
+        args = ', '.join(self.arguments()).replace('[[maybe_unused]] ', '')
+        return (['void %s<KernelAccessWavefunctions<false>>( %s )' % (self.name, args)] +
+                ['void %s( const cxtype_sv* __restrict__ A, const cxtype_sv* __restrict__ B, '
+                 'cxtype_sv* __restrict__ C )' % updater for updater in sorted(updaters)
+                 if updater.startswith((self.name + '_UPDATE<', self.name + '_TERMINAL<'))])
+
+    def get_header_txt(self, name=None, couplings=None, mode='', **opt):
+        if name is None:
+            name = self.name
+        args = self.arguments()
         indent = ' ' * len('  %s( ' % name)
         return ('  // The coefficients of the loop line %(lin)d -> %(lout)d, rank %(rank)d:'
                 ' COEFF[k][m][j], k < %(nin)d, m < %(nb)d, j < %(nout)d\n'
                 '  template<class W_ACCESS>\n'
-                '  __host__ __device__ MADMATRIX_LOOP_NOINLINE inline void\n'
+                '  __host__ __device__ MADMATRIX_LOOP_NOINLINE void\n'
                 '  %(name)s( %(args)s )\n  {\n') % {
                     'lin': self.l_helas_id, 'lout': self.outgoing, 'rank': self.rank,
                     'nin': self.in_size, 'nb': self.ncoef, 'nout': self.out_size,
@@ -223,7 +242,7 @@ class MadMatrixALOHALoopWriter(MadMatrixALOHAWriter):
         out = StringIO()
         out.write('  // %s_UPDATE<RA, LCUT>: loop::update_wl<RA, %d, LCUT, %d, %d> without the zeros of %s\n'
                   % (self.name, rb, nin, nout, self.name))
-        out.write('  template<int RA, int LCUT>\n  __host__ __device__ MADMATRIX_LOOP_NOINLINE inline void\n')
+        out.write('  template<int RA, int LCUT>\n  __host__ __device__ MADMATRIX_LOOP_NOINLINE void\n')
         out.write('  %s_UPDATE( const cxtype_sv* __restrict__ A, const cxtype_sv* __restrict__ B, '
                   'cxtype_sv* __restrict__ W )\n  {\n' % self.name)
         out.write('    constexpr int NA = loop::ncoef( RA ), NW = loop::ncoef( RA + %d );\n' % rb)
@@ -254,7 +273,7 @@ class MadMatrixALOHALoopWriter(MadMatrixALOHAWriter):
         out = StringIO()
         out.write('  // %s_TERMINAL<RA>: loop::terminal_wl<RA, %d, %d, %d> without the zeros of %s\n'
                   % (self.name, rb, nout, nin, self.name))
-        out.write('  template<int RA>\n  __host__ __device__ MADMATRIX_LOOP_NOINLINE inline void\n')
+        out.write('  template<int RA>\n  __host__ __device__ MADMATRIX_LOOP_NOINLINE void\n')
         out.write('  %s_TERMINAL( const cxtype_sv* __restrict__ A, const cxtype_sv* __restrict__ B, '
                   'cxtype_sv* __restrict__ T )\n  {\n' % self.name)
         out.write('    constexpr int NA = loop::ncoef( RA ), NT = loop::ncoef( RA + %d );\n' % rb)
@@ -272,12 +291,13 @@ class MadMatrixALOHALoopWriter(MadMatrixALOHAWriter):
         return out.getvalue()
 
 
-def write_loop_routines(abstract_routines):
+def write_loop_routines(abstract_routines, updaters=()):
     """The C++ loop-vertex routines and updaters of the given ALOHA loop
-    routines (computed with explicit_combine, the MadMatrix default), and the
-    shape of each: {name: (rank, in_size, out_size, nonzero)}"""
+    routines (computed with explicit_combine, the MadMatrix default), the
+    shape of each: {name: (rank, in_size, out_size, nonzero)}, and the
+    instantiations (declarations) of the routines with those updaters"""
     saved = aloha.loop_mode
-    texts, shapes = [], {}
+    texts, shapes, instantiations = [], {}, []
     try:
         aloha.loop_mode = True
         for routine in abstract_routines:
@@ -285,9 +305,10 @@ def write_loop_routines(abstract_routines):
             texts.append(writer.write(mode='no_include'))
             shapes[writer.name] = (writer.rank, writer.in_size, writer.out_size,
                                    frozenset(writer.nonzero))
+            instantiations += writer.instantiations(updaters)
     finally:
         aloha.loop_mode = saved
-    return ''.join(texts), shapes
+    return ''.join(texts), shapes, instantiations
 
 
 LOOP_HELAMPS_HEADER = """// The C++ loop-vertex routines of model %(model)s and their updaters,
@@ -329,7 +350,61 @@ namespace madmatrix
 """
 
 
-def write_loop_helamps_header(abstract_routines, model_name):
-    """The text of LoopHelAmps_<model>.h and the shapes of its routines"""
-    routines, shapes = write_loop_routines(abstract_routines)
-    return LOOP_HELAMPS_HEADER % {'model': model_name, 'routines': routines}, shapes
+# The instantiations of the routines that the kernels call, in a header whose output defines them in units
+# of their own (routine_units). A GPU build has no such units: it compiles them with each kernel.
+LOOP_INSTANTIATIONS = """#if !defined( __CUDACC__ ) && !defined( __HIPCC__ )
+#include "MemoryAccessWavefunctions.h"
+
+namespace madmatrix
+{
+  // The instantiations that the kernels of this output call, compiled once for
+  // all of them (LoopRoutines_<n>.cc)
+%s} // end namespace madmatrix
+#endif
+
+"""
+EXTERN_TEMPLATE = '  extern template %s;\n'
+
+ROUTINE_UNIT = """// Generated by madmatrix/loop_aloha.py: some of the loop routines that the C++ virtuals of this
+// output call, compiled once for all of them
+#include "LoopHelAmps_%(model)s.h"
+
+namespace madmatrix
+{
+%(instantiations)s}
+"""
+
+# The instantiations of one unit: enough for the units not to spend their time in the headers, few
+# enough for a parallel build
+INSTANTIATIONS_PER_UNIT = 10
+
+
+def write_loop_helamps_header(abstract_routines, model_name, updaters=None):
+    """The text of LoopHelAmps_<model>.h and the shapes of its routines. With
+    updaters, those that the kernels of the output call ('<NAME>_UPDATE<RA,
+    LCUT>', '<NAME>_TERMINAL<RA>'), their instantiations and those of the
+    routines are extern templates, which the units of routine_units define."""
+    routines, shapes, instantiations = write_loop_routines(abstract_routines, updaters or ())
+    text = LOOP_HELAMPS_HEADER % {'model': model_name, 'routines': routines}
+    if updaters is not None and instantiations:
+        end = '#endif // LoopHelAmps_%s_H\n' % model_name
+        text = text.replace(end, LOOP_INSTANTIATIONS % ''.join(
+            EXTERN_TEMPLATE % name for name in instantiations) + end)
+    return text, shapes
+
+
+def routine_units(header, model_name):
+    """The units that define the extern templates of header
+    (write_loop_helamps_header with updaters), {file name: text}:
+    LoopRoutines_<n>.cc, and LoopRoutines.cc, which is all of them in one
+    unit, for the double-precision build, where they take less time than the
+    headers. The double-double one takes longer."""
+    prefix, suffix = EXTERN_TEMPLATE.split('%s')
+    names = [line[len(prefix):-len(suffix)] for line in header.splitlines(True) if line.startswith(prefix)]
+    count = -(-len(names) // INSTANTIATIONS_PER_UNIT)
+    units = {'LoopRoutines_%d.cc' % (k + 1): ROUTINE_UNIT % {
+        'model': model_name, 'instantiations': ''.join('  template %s;\n' % name for name in names[k::count])}
+        for k in range(count)}
+    units['LoopRoutines.cc'] = ('// Generated by madmatrix/loop_aloha.py: LoopRoutines_<n>.cc in one unit\n' +
+                                ''.join('#include "%s"\n' % name for name in sorted(units)))
+    return units

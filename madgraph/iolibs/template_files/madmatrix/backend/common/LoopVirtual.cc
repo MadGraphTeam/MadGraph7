@@ -134,7 +134,7 @@ extern "C"
 
 namespace madmatrix
 {
-  namespace loop
+  namespace loop::inline MADMATRIX_LOOP_REDUCTIONS
   {
     namespace
     {

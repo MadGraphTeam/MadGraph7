@@ -595,10 +595,12 @@ UmamiStatus umami_free(UmamiHandle) { return UMAMI_SUCCESS; }
         os.makedirs(directory)
         exporter._write_bridge_config(manifest, directory)
         exporter._write_nlo_build_fragment(manifest, directory)
+        shutil.copy(os.path.join(exporter.madmatrix_templates, 'madmatrix_nlo.mk'),
+                    os.path.join(root, 'SubProcesses'))
         process = os.path.join(root, 'SubProcesses', 'PMM_B1_R1')
         os.makedirs(process)
         with open(os.path.join(process, 'makefile'), 'w') as stream:
-            stream.write('.PHONY: all\nall:\n\t@:\n')
+            stream.write('.PHONY: all commonlib\nall commonlib:\n\t@:\n')
         with open(os.path.join(directory, 'fixture.cc'), 'w') as stream:
             stream.write(TestNLORealOffloadContract.FIXTURE_LIBRARY + matrix_element + '}\n')
         return directory
@@ -612,8 +614,7 @@ UmamiStatus umami_free(UmamiHandle) { return UMAMI_SUCCESS; }
         subprocess.run(['g++', '-std=c++17', '-shared', '-fPIC', '-I.',
                         '-DFIXTURE_VALUE=%d' % value, 'fixture.cc', '-o', library],
                        cwd=directory, check=True, capture_output=True)
-        command = ['make', '-f', 'nlo_real_offload.mk',
-                   '.nlo_real_scalar_bornscalar_%s%s_cpp.stamp' % (fptype, tag),
+        command = ['make', '-f', 'nlo_real_offload.mk', 'nlo_real_bridge',
                    'CXX=g++', 'NLO_REAL_FPTYPE='+fptype,
                    'NLO_REAL_LIBTAG='+tag]
         built = subprocess.run(command, cwd=directory, text=True,
@@ -700,8 +701,8 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
 
         make 3.81 (/usr/bin/make on macOS) compares mtimes to the whole
         second, so an identity header written in the second the bridge was
-        linked is not newer than the bridge. Bridge and stamps moved into
-        the future reproduce that tie every time."""
+        linked is not newer than the bridge. A bridge moved into the future
+        reproduces that tie every time."""
         with tempfile.TemporaryDirectory() as root:
             directory = self.fixture_directory(root, '')
             bridge = os.path.join(directory, 'libnlo_real_bridge.so')
@@ -717,16 +718,11 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
 
             def not_older_than_header():
                 future = time.time() + 30
-                for name in os.listdir(directory):
-                    if name == 'libnlo_real_bridge.so' or \
-                            name.startswith('.nlo_real_'):
-                        os.utime(os.path.join(directory, name),
-                                 (future, future))
+                os.utime(bridge, (future, future))
 
             for fptype, tag in (('d', '_a'), ('m', '_b'), ('d', '_a')):
                 identity = build([
-                    'make', '-f', 'nlo_real_offload.mk',
-                    '.nlo_real_scalar_bornscalar_%s%s_cpp.stamp' % (fptype, tag),
+                    'make', '-f', 'nlo_real_offload.mk', 'nlo_real_bridge',
                     'NLO_REAL_FPTYPE='+fptype, 'NLO_REAL_LIBTAG='+tag])
                 self.assertIn('MG7_NLO_REAL_FPTYPE "%s"' % fptype, identity)
                 self.assertIn('MG7_NLO_REAL_LIBTAG "%s"' % tag, identity)

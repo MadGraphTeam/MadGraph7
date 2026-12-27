@@ -8,9 +8,10 @@
 // runs the double-double kernel there (MP_COMPUTE_LOOP_COEFS), and runs MadLoop's stability test
 // with the libraries that have a quadruple-precision mode (Virtual::rescue).
 //
-// The two builds share only the C interface below. Every other symbol of the rescue library has
-// the double build's name, so the library is compiled with -fvisibility=hidden
-// -fvisibility-inlines-hidden and linked with a list that exports only these functions (D1).
+// The two builds share only the C interface below. Most other symbols of the rescue library have
+// the double build's names, so the library is compiled with -fvisibility=hidden
+// -fvisibility-inlines-hidden and linked with a list that exports only these functions (D1); the
+// reductions, which it takes from a shared library, have names of their own (LoopVirtual.h).
 //
 // The rescue takes the kernel's couplings and parameters in double-double from its caller:
 // MadMatrix computes its model in double only. A test passes MadLoop's quadruple-precision values.

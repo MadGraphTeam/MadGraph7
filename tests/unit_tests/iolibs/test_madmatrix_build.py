@@ -101,7 +101,8 @@ class TestHostBlasBuild(unittest.TestCase):
                 (folder/'fixture.h').write_text('// Dependency fixture\n')
             for name in ('CPPProcess.cc', 'CPPProcess.h'):
                 (process/name).write_text('// Compile-command fixture\n')
-            (root/'src/fixture.cc').write_text('// Shared model fixture\n')
+            for name in ('fixture', 'read_slha', 'Parameters', 'HelRecyclingScratch'):
+                (root/('src/%s.cc' % name)).write_text('// Shared model fixture\n')
             source_template = (Path(__file__).resolve().parents[3] /
                 'madgraph/iolibs/template_files/madmatrix/madmatrix_src.mk').read_text()
             (root/'src/makefile').write_text(source_template % {'model': 'test'})
@@ -120,6 +121,8 @@ class TestHostBlasBuild(unittest.TestCase):
 
             native = root/'SubProcesses/P0_test'
             native.mkdir()
+            shutil.copy(Path(__file__).resolve().parents[3] /
+                'madgraph/iolibs/template_files/madmatrix/madmatrix_nlo.mk', root/'SubProcesses')
             exporter = object.__new__(output.ProcessExporterMadMatrixNLOReal)
             exporter._write_bridge_config({
                 'library_model': 'test', 'nexternal': 2,

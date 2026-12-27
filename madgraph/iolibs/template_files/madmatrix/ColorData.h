@@ -14,7 +14,7 @@
 
 namespace ColorMatrixData
 {
-  constexpr int ncolor = ProcessData::ncolor;
+  using ProcessData::ncolor;
 
   // Whether this process' color matrix is large enough for the CPU BLAS color
   // sum to be worth it (see OneProcessExporterMadMatrix.cpp_blas_wanted): the

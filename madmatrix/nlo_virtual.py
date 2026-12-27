@@ -10,10 +10,15 @@ madmatrix.mk builds when it finds LoopNumerator.h:
 - LoopCouplings.h, its couplings, masses and widths from the card (madmatrix/loop_couplings.py);
 - LoopUmami.cc, the library's UMAMI entry point (backend/common/LoopUmami.h);
 - LoopRescue.cc, the double-double rescue library, when a reduction library has a quadruple
-  precision (backend/common/LoopRescue.h);
-- LoopBuild.mk, the reductions that the library and its rescue link: those that MadLoop's
-  virtual of the same P directory links (its makefile's LINKLIBS), with the shims of
-  backend/common (loop_libraries).
+  precision (backend/common/LoopRescue.h).
+
+What is the same for all the virtuals of the output is in COMMON_DIRECTORY, and built once:
+
+- LoopBuild.mk, the reductions that the virtuals and their rescues call: those that MadLoop's
+  virtual links (the LINKLIBS of its makefile), with the shims of backend/common
+  (loop_libraries). Each of the two has them in a shared library;
+- LoopRoutines_<n>.cc, the loop routines of src/LoopHelAmps_<model>.h that the kernels call
+  (loop_aloha.routine_units).
 
 The rescue reads the flavour couplings at their double values, as MadLoop's rescue does
 (MP_GET_FLV_COUPLING_VALUE promotes the DOUBLE COMPLEX of FLV_COUPLING): the kernel's flavour
@@ -29,6 +34,9 @@ pjoin = os.path.join
 # The macro under which the kernel reads its flavour couplings from the second block
 QP_FLAVOUR_MACRO = 'MADMATRIX_LOOP_QP_FLAVOUR_COUPLINGS'
 
+# The directory of what the virtuals of an output share (LOOP_COMMON in madmatrix.mk)
+COMMON_DIRECTORY = 'PMM_V'
+
 # What the libraries export (backend/common/LoopUmami.h and LoopRescue.h)
 LIBRARY_ENTRY_POINTS = ('umami_get_meta', 'umami_supported_inputs', 'umami_required_inputs',
                         'umami_supported_outputs', 'umami_initialize', 'umami_set_parameter',
@@ -36,6 +44,8 @@ LIBRARY_ENTRY_POINTS = ('umami_get_meta', 'umami_supported_inputs', 'umami_requi
                         'madmatrix_loop_set_paths', 'madmatrix_loop_ninjars_retry', 'madmatrix_loop_error')
 RESCUE_ENTRY_POINTS = ('madmatrix_loop_rescue_new', 'madmatrix_loop_rescue_run',
                        'madmatrix_loop_rescue_coefficients', 'madmatrix_loop_rescue_delete')
+# and what the reductions do: madmatrix::loop of LoopVirtual.h
+REDUCTIONS_SYMBOLS = ('_ZN9madmatrix4loop*', '_ZNK9madmatrix4loop*')
 
 # The reduction libraries of the C++ virtual, by their number in MLReductionLib
 REDUCTIONS = {1: 'CutTools', 6: 'Ninja', 7: 'COLLIER', 8: 'NinjaRS', 9: 'TIRust'}
@@ -66,10 +76,17 @@ def tree_routine_infos(matrix_element):
             if info and not any(t.startswith('L') for t in info[1])]
 
 
-def write_loop_helamps(model, wanted, complex_mass):
-    """The header of the loop routines wanted ((name, tags, outgoing), loop_routine_infos) and the
-    names of the routines it defines. ALOHA's symbolic kernel and its loop and complex-mass modes
-    are global: they are restored, and the kernel cleaned, before and after"""
+def updater_calls(numerator):
+    """The updaters of the loop routines that a kernel (its text) calls, with their template
+    arguments: '<NAME>_UPDATE<RA, LCUT>' and '<NAME>_TERMINAL<RA>' (madmatrix/loop_aloha.py)"""
+    return sorted(set(re.findall(r'\b(\w+_(?:UPDATE|TERMINAL)<[\d, ]+>)\(', numerator)))
+
+
+def write_loop_helamps(model, wanted, complex_mass, updaters=None):
+    """The header of the loop routines wanted ((name, tags, outgoing), loop_routine_infos), with
+    the updaters (updater_calls) of the kernels that call them, and the names of the routines it
+    defines. ALOHA's symbolic kernel and its loop and complex-mass modes are global: they are
+    restored, and the kernel cleaned, before and after"""
     import aloha
     import aloha.aloha_lib as aloha_lib
     import aloha.create_aloha as create_aloha
@@ -82,7 +99,7 @@ def write_loop_helamps(model, wanted, complex_mass):
         aloha_model.add_Lorentz_object(model.get('lorentz'))
         aloha_model.compute_subset([(name, list(tags), outgoing) for name, tags, outgoing in wanted])
         routines = [r for r in dict(aloha_model).values() if any(t.startswith('L') for t in r.tag)]
-        return loop_aloha.write_loop_helamps_header(routines, model_tag(model))
+        return loop_aloha.write_loop_helamps_header(routines, model_tag(model), updaters)
     finally:
         aloha.complex_mass, aloha.loop_mode = saved
         aloha_lib.KERNEL.clean()
@@ -294,10 +311,10 @@ def relative_words(words, output, dirpath):
     return out
 
 
-def build_fragment(process_id, libraries, double_words, fc, output, dirpath):
-    """LoopBuild.mk, which madmatrix.mk includes in the directory of a C++ virtual: the reductions
-    (libraries: loop_libraries) of the double library and of the rescue, and the words that link
-    them (double_words: double_link_words; those of the rescue from libraries)"""
+def build_fragment(libraries, double_words, fc, output, dirpath):
+    """LoopBuild.mk of COMMON_DIRECTORY (dirpath), which madmatrix.mk includes for every C++
+    virtual: the reductions (libraries: loop_libraries) of the virtuals and of their rescues, and
+    the words that link them (double_words: double_link_words; those of the rescue from libraries)"""
     import shlex
 
     def words(values):
@@ -309,8 +326,8 @@ def build_fragment(process_id, libraries, double_words, fc, output, dirpath):
     rescue_libraries = [entry for entry in libraries if entry[2] is not None]
     rescue_shims = [shim for _, entries, _ in rescue_libraries for shim in entries]
     lines = [
-        '# Generated by madmatrix/nlo_virtual.py: the reductions of the C++ virtual of %s, from' % process_id,
-        '# the link line of MadLoop (SubProcesses/makefile_loop)',
+        '# Generated by madmatrix/nlo_virtual.py: the reductions of the C++ virtuals, from the link',
+        '# line of MadLoop (SubProcesses/makefile_loop)',
         '# the Fortran compiler of the reductions\' modules',
         'ifeq ($(origin FC),default)',
         'FC = %s' % fc,
@@ -329,17 +346,21 @@ def build_fragment(process_id, libraries, double_words, fc, output, dirpath):
     return '\n'.join(lines) + '\n'
 
 
+def write_export_list(dirpath, name, symbols):
+    """The symbols that a library exports (a trailing * for any end): the list <name>.txt for ld64
+    and the version script <name>.map for GNU ld"""
+    with open(pjoin(dirpath, name + '.txt'), 'w') as stream:
+        stream.write(''.join('_%s\n' % s for s in symbols))
+    with open(pjoin(dirpath, name + '.map'), 'w') as stream:
+        stream.write('{\n  global: %s;\n  local: *;\n};\n' % '; '.join(symbols))
+
+
 def write_export_lists(dirpath, rescue):
-    """The symbols that the virtual's library (LoopExports) and its rescue (LoopRescueExports)
-    export: a list for ld64 (.txt) and a version script for GNU ld (.map)"""
-    lists = [('LoopExports', LIBRARY_ENTRY_POINTS)]
+    """The export lists of the virtual's library (LoopExports) and of its rescue
+    (LoopRescueExports)"""
+    write_export_list(dirpath, 'LoopExports', LIBRARY_ENTRY_POINTS)
     if rescue:
-        lists.append(('LoopRescueExports', RESCUE_ENTRY_POINTS))
-    for name, symbols in lists:
-        with open(pjoin(dirpath, name + '.txt'), 'w') as stream:
-            stream.write(''.join('_%s\n' % s for s in symbols))
-        with open(pjoin(dirpath, name + '.map'), 'w') as stream:
-            stream.write('{\n  global: %s;\n  local: *;\n};\n' % '; '.join(symbols))
+        write_export_list(dirpath, 'LoopRescueExports', RESCUE_ENTRY_POINTS)
 
 
 # The Fortran bridge of the virtual (Template/NLO/SubProcesses/virtual_madmatrix.f,

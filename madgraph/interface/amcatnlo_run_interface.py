@@ -202,38 +202,26 @@ def nlo_born_dirs(subprocesses, p_dir, variable='NLO_BORN_DIRS'):
     return []
 
 
-def compilation_batches(subprocesses, p_dirs):
-    """p_dirs, in the groups to compile one after the other. P* directories
-    with the same Born (the same process under two process numbers) share its
-    MadMatrix library, which only one of them builds: the directories that
-    build one come first. The tests, gensym and the integrands of the others
-    load it."""
-    builders = [p_dir for p_dir in p_dirs if nlo_born_dirs(subprocesses, p_dir)]
-    others = [p_dir for p_dir in p_dirs if p_dir not in builders]
-    return [batch for batch in (builders, others) if batch]
+def has_poles_check(p_dir):
+    """Whether check_poles is for the P* directory of this path: not without a
+    virtual, [LOonly] or with neither MadLoop's (a V directory) nor the C++ one
+    of an mg7 output, which both have MadLoop5_resources. The makefile that
+    compiles it (SubProcesses/build.mk) has the same rule."""
+    return not os.path.exists(pjoin(p_dir, 'parton_lum_0.f')) and \
+        os.path.isdir(pjoin(p_dir, 'MadLoop5_resources'))
 
 
-def nlo_real_commonlib_dir(subprocesses, p_dirs, backend):
-    """The first P* directory of a --me_exporter=mg7 output that builds a
-    MadMatrix NLO library for this run-card backend (nlo_library_dirs), or
-    None if no directory builds one."""
-    for p_dir in p_dirs:
-        if nlo_library_dirs(subprocesses, p_dir, backend):
-            return p_dir
-    return None
-
-
-def nlo_commonlib_dirs(subprocesses, p_dirs, backend):
-    """The P* directories whose nlo_real_commonlib target builds, together,
-    every MadMatrix common library of the output: nlo_real_commonlib_dir,
-    and the first one with EW Sudakov amplitudes. Only its target builds the
-    library with derivatives (DUAL=1), which the other processes of the
-    output may not need."""
-    sudakov = [p_dir for p_dir in p_dirs
-               if nlo_born_dirs(subprocesses, p_dir, 'NLO_SUDAKOV_DIRS')]
-    first = nlo_real_commonlib_dir(subprocesses, p_dirs, backend)
-    dirs = [first] if first else []
-    return dirs + [p_dir for p_dir in sudakov[:1] if p_dir != first]
+def build_output(me_dir, targets, nb_core, **variables):
+    """Compile targets of SubProcesses/build.mk, which has one pool of nb_core
+    jobs for the libraries of Source, the executables of the P* directories and
+    the MadMatrix libraries. variables: those of the makefile, lists or
+    strings. The output of the compilers is shown if it fails."""
+    arguments = ['%s=%s' % (name, value if isinstance(value, str) else ' '.join(value))
+                 for name, value in sorted(variables.items())]
+    # -s: with the commands of all the directories in it the message of a failed
+    # compilation would hide the reason
+    misc.compile(['-s', '-f', 'build.mk'] + list(targets) + arguments,
+                 cwd=pjoin(me_dir, 'SubProcesses'), nb_core=nb_core)
 
 
 def nlo_real_manifests(subprocesses, p_dirs):
@@ -333,7 +321,8 @@ def built_hel_recycling(me_dir):
     return built
 
 
-def update_hel_recycling(me_dir, run_card, gpu_reals, mg5_path=None, nb_core=None):
+def update_hel_recycling(me_dir, run_card, gpu_reals, mg5_path=None, nb_core=None,
+                         build_probes=None):
     """Write the code of the MadMatrix libraries of an mg7 output as the run
     card asks for: with helicity recycling (hel_recycling_real for the real
     emission, hel_recycling_born for the Borns and the other counterterms), for
@@ -345,7 +334,11 @@ def update_hel_recycling(me_dir, run_card, gpu_reals, mg5_path=None, nb_core=Non
     recycled. That code is made by MadGraph (mg5_path, when it is not the
     caller). Without it the libraries stay as they are, which is right for any
     parameters: they check at run time that what they skip vanishes. Only
-    switching recycling off is then refused."""
+    switching recycling off is then refused.
+
+    build_probes, if given, compiles the programs that measure what vanishes,
+    from (their directory, the names of theirs in it): the launch does it with
+    the rest of the output. It is not called if there is nothing to measure."""
     flags = {flag: bool(run_card[flag]) for flag in HEL_RECYCLING_FLAGS}
     built = built_hel_recycling(me_dir)
     if not built:
@@ -384,7 +377,8 @@ def update_hel_recycling(me_dir, run_card, gpu_reals, mg5_path=None, nb_core=Non
     # in the rest frame of final-state particles the beams are not along z
     legs = run_card.get_me_frame_legs()
     nlo_hel_recycling.update(me_dir, flags, card, nb_core=nb_core, log=logger,
-                             generic_frame=bool(legs) and sorted(legs) != [1, 2])
+                             generic_frame=bool(legs) and sorted(legs) != [1, 2],
+                             build_probes=build_probes)
 
 
 def max_fks_configs(subprocesses, default=50):
@@ -405,98 +399,75 @@ def max_fks_configs(subprocesses, default=50):
     return nconfs
 
 
-def compile_dir(*arguments):
-    """compile the directory p_dir
-    arguments is the tuple (me_dir, p_dir, mode, options, tests, exe, run_mode)
-    this function needs not to be a class method in order to do
-    the compilation on multicore"""
+# the program of each test
+TEST_PROGRAMS = {'test_ME': 'test_soft_col_limits', 'test_MC': 'test_soft_col_limits',
+                 'check_poles': 'check_poles'}
 
-    if len(arguments) == 1:
-        (me_dir, p_dir, mode, options, tests, exe, run_mode) = arguments[0]
-    elif len(arguments)==7:
-        (me_dir, p_dir, mode, options, tests, exe, run_mode) = arguments
-    else:
-        raise aMCatNLOError('Wrong number of arguments')
-    logger.info(' Compiling %s...' % p_dir)
 
-    this_dir = pjoin(me_dir, 'SubProcesses', p_dir) 
-    # The run interface built the MadMatrix common library shared by every
-    # P* directory (see nlo_real_commonlib_dir): directories compiled in
-    # parallel must not all rebuild it at the same time.
-    external = []
-    if os.path.isfile(pjoin(this_dir, 'nlo_real_offload.mk')):
-        external = ['MADMATRIX_COMMONLIB_EXTERNAL=1']
+def channel_markers(this_dir, exe):
+    """The two files with the setting that the real-emission channels of the P*
+    directory this_dir are compiled for: the one gensym writes, and its copy for
+    the executable exe. None if the directory has no such channels."""
+    if not os.path.exists(pjoin(this_dir, 'real_channels.inc')):
+        return None
+    return (pjoin(this_dir, 'real_channels_x0.dat'),
+            pjoin(this_dir, exe + '.real_channels_x0.dat'))
 
-    try:
-        #compile everything
-        # compile and run tests
-        for test in tests:
-            # skip check_poles for LOonly dirs
-            if test == 'check_poles' and os.path.exists(pjoin(this_dir, 'parton_lum_0.f')):
-                continue
-            # skip check_poles for no virtual: MadLoop's (a V directory) or
-            # the C++ one of an mg7 output both have MadLoop5_resources
-            if test == 'check_poles' and \
-                    not os.path.isdir(pjoin(this_dir, 'MadLoop5_resources')):
-                continue
-            if test == 'test_ME' or test == 'test_MC':
-                test_exe='test_soft_col_limits'
-            else:
-                test_exe=test
-            misc.compile([test_exe] + external, cwd = this_dir, job_specs = False)
-            input = pjoin(me_dir, '%s_input.txt' % test)
-            log = pjoin(this_dir, '%s.log' % test)
-            with open(input) as stdin, open(log, 'w') as stdout:
-                status = misc.call(['./%s' % (test_exe)], cwd=this_dir,
-                                   stdin=stdin, stdout=stdout, close_fds=True)
-            # The log parsers only look for failed checks: a test that stops
-            # early (e.g. on an ERROR STOP) must not be reported as passed.
-            if status:
-                raise aMCatNLOError('%s stopped with exit status %s in %s; see %s'
-                                    % (test, status, p_dir, log))
-            if test == 'check_poles' and os.path.exists(pjoin(this_dir,'MadLoop5_resources')) :
-                tf=tarfile.open(pjoin(this_dir,'MadLoop5_resources.tar.gz'),'w:gz',
-                                                                 dereference=True)
-                tf.add(pjoin(this_dir,'MadLoop5_resources'),arcname='MadLoop5_resources')
-                tf.close()
-            
-        if not options['reweightonly']:
-            # Publish the compiled setting only after both binaries and their
-            # channel catalogues are ready. A failed rebuild must not permit
-            # --nocompile to reuse an executable with stale channel metadata.
-            has_real_channels = os.path.exists(pjoin(this_dir, 'real_channels.inc'))
-            marker = pjoin(this_dir, 'real_channels_x0.dat')
-            executable_marker = pjoin(this_dir, exe + '.real_channels_x0.dat')
-            if has_real_channels:
-                for path in (marker, executable_marker):
-                    with open(path, 'w') as stream:
-                        stream.write('compilation incomplete\n')
-            misc.compile(['gensym'] + external, cwd=this_dir, job_specs = False)
-            #compile madevent_mintMC/mintFO
-            misc.compile([exe] + external, cwd=this_dir, job_specs = False)
-            # Without open phase space gensym stops (exit status 0) before it
-            # writes them: do not keep the channels of an earlier launch.
-            for name in ('channels.txt', 'channels_hard.txt'):
-                if os.path.exists(pjoin(this_dir, name)):
-                    os.remove(pjoin(this_dir, name))
-            log = pjoin(this_dir, 'gensym.log')
-            with open(log, 'w') as stdout:
-                status = misc.call(['./gensym', mode], cwd=this_dir,
-                                   stdout=stdout, close_fds=True)
-            # It writes the integration channels. Without them this directory
-            # would be left out of the cross section, with only a warning.
-            if status:
-                raise aMCatNLOError('gensym stopped with exit status %s in %s; see %s'
-                                    % (status, p_dir, log))
-            if has_real_channels:
-                shutil.copyfile(marker, executable_marker)
-        if mode in ['aMC@NLO', 'aMC@LO', 'noshower', 'noshowerLO']:
-            misc.compile(['reweight_xsec_events'] + external, cwd=this_dir, job_specs = False)
 
-        logger.info('    %s done.' % p_dir) 
-        return 0
-    except MadGraph5Error as msg:
-        raise aMCatNLOError(msg)
+def reset_channel_markers(this_dir, exe):
+    """To call before exe is compiled in the P* directory this_dir. The compiled
+    setting is published (test_directory) only after both binaries and their
+    channel catalogues are ready: a failed rebuild must not permit --nocompile
+    to reuse an executable with stale channel metadata."""
+    for path in channel_markers(this_dir, exe) or ():
+        with open(path, 'w') as stream:
+            stream.write('compilation incomplete\n')
+
+
+def test_directory(me_dir, p_dir, mode, options, tests, exe):
+    """Run the tests of the P* directory p_dir, once it is compiled, then
+    gensym, which writes its integration channels. This function needs not to
+    be a class method in order to do it on multicore."""
+    this_dir = pjoin(me_dir, 'SubProcesses', p_dir)
+    for test in tests:
+        if test == 'check_poles' and not has_poles_check(this_dir):
+            continue
+        input = pjoin(me_dir, '%s_input.txt' % test)
+        log = pjoin(this_dir, '%s.log' % test)
+        with open(input) as stdin, open(log, 'w') as stdout:
+            status = misc.call(['./%s' % TEST_PROGRAMS[test]], cwd=this_dir,
+                               stdin=stdin, stdout=stdout, close_fds=True)
+        # The log parsers only look for failed checks: a test that stops
+        # early (e.g. on an ERROR STOP) must not be reported as passed.
+        if status:
+            raise aMCatNLOError('%s stopped with exit status %s in %s; see %s'
+                                % (test, status, p_dir, log))
+        if test == 'check_poles':
+            tf=tarfile.open(pjoin(this_dir,'MadLoop5_resources.tar.gz'),'w:gz',
+                                                             dereference=True)
+            tf.add(pjoin(this_dir,'MadLoop5_resources'),arcname='MadLoop5_resources')
+            tf.close()
+
+    if not options['reweightonly']:
+        # Without open phase space gensym stops (exit status 0) before it
+        # writes them: do not keep the channels of an earlier launch.
+        for name in ('channels.txt', 'channels_hard.txt'):
+            if os.path.exists(pjoin(this_dir, name)):
+                os.remove(pjoin(this_dir, name))
+        log = pjoin(this_dir, 'gensym.log')
+        with open(log, 'w') as stdout:
+            status = misc.call(['./gensym', mode], cwd=this_dir,
+                               stdout=stdout, close_fds=True)
+        # It writes the integration channels. Without them this directory
+        # would be left out of the cross section, with only a warning.
+        if status:
+            raise aMCatNLOError('gensym stopped with exit status %s in %s; see %s'
+                                % (status, p_dir, log))
+        markers = channel_markers(this_dir, exe)
+        if markers:
+            shutil.copyfile(*markers)
+    logger.info('    %s done.' % p_dir)
+    return 0
 
 
 def check_compiler(options, block=False):
@@ -6624,20 +6595,6 @@ RESTART = %(mint_mode)s
         # create param_card.inc and run_card.inc
         self.do_treatcards('', amcatnlo=True, mode=mode)
 
-        # the MadMatrix libraries of an mg7 output, with or without helicity
-        # recycling, for the param_card just written
-        if misc.glob(pjoin(self.me_dir, 'SubProcesses', 'PMM_*')) or \
-                any(self.run_card[flag] for flag in HEL_RECYCLING_FLAGS):
-            try:
-                nb_core = int(self.options['nb_core'])
-            except (KeyError, TypeError, ValueError):
-                nb_core = None
-            update_hel_recycling(
-                self.me_dir, self.run_card,
-                gpu_reals=self.nlo_real_backend() in ('cuda', 'hip'),
-                mg5_path=self.options.get('mg5_path'),
-                nb_core=nb_core)
-
         # read the run_card to find if PineAPPL is used or not
         if self.run_card['pineappl']:
             self.make_opts_var['pineappl'] = 'True'
@@ -6685,18 +6642,6 @@ RESTART = %(mint_mode)s
 
         # add the make_opts_var to make_opts
         self.update_make_opts()
-        
-        # make Source
-        self.update_status('Compiling source...', level=None)
-        misc.compile(['clean4pdf'], cwd = sourcedir)
-        misc.compile(cwd = sourcedir)
-        if os.path.exists(pjoin(libdir, 'libdhelas.a')) \
-          and os.path.exists(pjoin(libdir, 'libgeneric.a')) \
-          and os.path.exists(pjoin(libdir, 'libmodel.a')) \
-          and os.path.exists(pjoin(libdir, 'libpdf.a')):
-            logger.info('          ...done, continuing with P* directories')
-        else:
-            raise aMCatNLOError('Compilation failed')
         
         # StdHEP (HERWIG6 and PYTHIA6 event files) is compiled when such a
         # shower is run: see ensure_stdhep.
@@ -6766,26 +6711,12 @@ RESTART = %(mint_mode)s
                     " the one specified in MadGraph7. Please recompile it by typing"+\
                     " 'install cuttools_iregi' in the MadGraph7 interface.")
 
-        # Every P* directory of a --me_exporter=mg7 output links the same
-        # MadMatrix common library (src/). Build it once here: the P*
-        # directories compiled in parallel below would otherwise all rebuild
-        # it at the same time and link half-written objects.
-        for commonlib_dir in nlo_commonlib_dirs(
-                pjoin(self.me_dir, 'SubProcesses'), p_dirs,
-                self.nlo_real_backend()):
-            logger.info('Compiling the MadMatrix common library...')
-            misc.compile(['nlo_real_commonlib'],
-                         cwd=pjoin(self.me_dir, 'SubProcesses', commonlib_dir))
-
         # check if MadLoop virtuals have been generated
         if self.proc_characteristics['has_loops'] and \
                           not os.path.exists(pjoin(self.me_dir,'OLP_virtuals')):
             if mode in ['NLO', 'aMC@NLO', 'noshower']:
                 tests.append('check_poles')
             pass
-
-        # make and run tests (if asked for), gensym and make madevent in each dir
-        self.update_status('Compiling directories...', level=None)
 
         for test in tests:
             self.write_test_input(test)
@@ -6800,23 +6731,37 @@ RESTART = %(mint_mode)s
         except ImportError: 
             self.nb_core = 1
 
+        # the libraries of Source, and the programs of each P* directory: the
+        # tests, gensym and the integrand
+        executables = list(dict.fromkeys(TEST_PROGRAMS[test] for test in tests))
+        if not options['reweightonly']:
+            executables += ['gensym', exe]
+            for p_dir in p_dirs:
+                reset_channel_markers(pjoin(self.me_dir, 'SubProcesses', p_dir), exe)
+        if exe == 'madevent_mintMC':
+            executables.append('reweight_xsec_events')
+        self.update_status('Compiling on %d cores...' % self.nb_core, level=None)
+        misc.compile(['clean4pdf'], cwd = sourcedir)
+        self.compile_output(p_dirs, executables)
+        if not all(os.path.exists(pjoin(libdir, 'lib%s.a' % name))
+                   for name in ('dhelas', 'generic', 'model', 'pdf')):
+            raise aMCatNLOError('Compilation failed')
+
+        # run the tests (if asked for) and gensym in each dir
+        self.update_status('Testing the directories...', level=None)
         compile_options = copy.copy(self.options)
         compile_options['nb_core'] = self.nb_core
         compile_cluster = cluster.MultiCore(**compile_options)
-        logger.info('Compiling on %d cores' % self.nb_core)
-
         update_status = lambda i, r, f: self.donothing(i,r,f)
-        for batch in compilation_batches(pjoin(self.me_dir, 'SubProcesses'), p_dirs):
-            for p_dir in batch:
-                compile_cluster.submit(prog = compile_dir, 
-                               argument = [self.me_dir, p_dir, mode, options, 
-                    tests, exe, self.options['run_mode']])
-            try:
-                compile_cluster.wait(self.me_dir, update_status)
-            except Exception as  error:
-                logger.warning("Compilation of the Subprocesses failed")
-                compile_cluster.remove()
-                raise aMCatNLOError(error)
+        for p_dir in p_dirs:
+            compile_cluster.submit(prog = test_directory,
+                                   argument = [self.me_dir, p_dir, mode, options, tests, exe])
+        try:
+            compile_cluster.wait(self.me_dir, update_status)
+        except Exception as  error:
+            logger.warning("The tests of the Subprocesses failed")
+            compile_cluster.remove()
+            raise aMCatNLOError(error)
 
         logger.info('Checking test output:')
         for p_dir in p_dirs:
@@ -6828,6 +6773,48 @@ RESTART = %(mint_mode)s
                 #check that none of the tests failed
                 self.check_tests(test, this_dir)
 
+
+    def compile_output(self, p_dirs, executables):
+        """Compile the libraries of Source, the executables of the P*
+        directories p_dirs and, in an output made with --me_exporter=mg7, the
+        MadMatrix libraries, all on the same self.nb_core cores
+        (SubProcesses/build.mk).
+
+        With helicity recycling (hel_recycling_real, hel_recycling_born) the
+        code of the MadMatrix libraries depends on the parameters, which are
+        those of the param_card just written (treatcards). It is known once
+        programs of the output, the probes, have run. They are compiled with
+        everything that does not depend on it, then the libraries."""
+        variables = dict(P_DIRS=p_dirs, EXECUTABLES=executables)
+        todo = ['virtual_libraries', 'executables', 'library_objects']
+        errors = []
+
+        def build_probes(tree, names):
+            # hel_recycling_filter takes any failure for that of a probe, and
+            # goes on without recycling
+            targets = ['probes'] + todo
+            del todo[:]
+            try:
+                build_output(self.me_dir, targets, self.nb_core, PROBE_TREE=tree,
+                             PROBE_DIRS=names, **variables)
+            except Exception as error:
+                errors.append(error)
+                raise
+
+        try:
+            if misc.glob(pjoin(self.me_dir, 'SubProcesses', 'PMM_*')) or \
+                    any(self.run_card[flag] for flag in HEL_RECYCLING_FLAGS):
+                update_hel_recycling(
+                    self.me_dir, self.run_card,
+                    gpu_reals=self.nlo_real_backend() in ('cuda', 'hip'),
+                    mg5_path=self.options.get('mg5_path'), nb_core=self.nb_core,
+                    build_probes=build_probes)
+            if errors:
+                raise errors[0]
+            build_output(self.me_dir, ['all'] if todo else ['libraries'], self.nb_core,
+                         **variables)
+        except MadGraph5Error as error:
+            raise aMCatNLOError(error)
 
     def donothing(*args):
         pass

@@ -36,7 +36,6 @@ import glob
 import logging
 import os
 import re
-import time
 
 from madmatrix import hel_recycling_filter
 
@@ -86,35 +85,40 @@ class _DirectoryLog(object):
         self.warning = log.warning
 
 
-def update(me_dir, flags, card, generic_frame=False, nb_core=None, log=None):
+def update(me_dir, flags, card, generic_frame=False, nb_core=None, log=None,
+           build_probes=None):
     """Write the code that the libraries of the NLO output me_dir are built
     from: for the entries that are true in flags ({run-card entry: value}), the
     recycled one for the filter of the param_card card, else the plain one.
     Nothing is written, and so nothing rebuilt, for a directory that is right
     already. generic_frame: the beams of the matrix elements are not along z.
-    Returns the directories whose code changed."""
+    build_probes: what compiles the probes (builder in
+    hel_recycling_filter.ProbeTree), called once for the two groups of
+    libraries together. Returns the directories whose code changed."""
     log = log or logger
+    groups = {flag: directories(me_dir, flag) for flag in GROUPS}
+    recycle = [pdir for flag in GROUPS if flags.get(flag) for pdir in groups[flag]]
+    plain = [pdir for flag in GROUPS if not flags.get(flag) for pdir in groups[flag]]
+    if recycle:
+        log.info('Helicity recycling: looking for the helicities and the amplitudes that '
+                 'vanish in %d matrix-element libraries...', len(recycle))
     changed = []
-    for flag in GROUPS:
-        pdirs = directories(me_dir, flag)
-        if not pdirs:
-            continue
-        start = time.time()
-        if flags.get(flag):
-            log.info('%s: looking for the helicities and the amplitudes that vanish...', flag)
-        new = hel_recycling_filter.update(
-            me_dir, [card] if flags.get(flag) else None, pdirs, nb_core=nb_core,
-            log=_DirectoryLog(log), generic_frame=generic_frame, library_tags=False)
-        changed += new
-        if flags.get(flag):
+    for cards, pdirs in (([card], recycle), (None, plain)):
+        if pdirs:
+            changed += hel_recycling_filter.update(
+                me_dir, cards, pdirs, nb_core=nb_core, log=_DirectoryLog(log),
+                generic_frame=generic_frame, library_tags=False, build_probes=build_probes)
+    for flag, pdirs in groups.items():
+        new = [pdir for pdir in pdirs if pdir in changed]
+        if pdirs and flags.get(flag):
             log.info('%s: %d of %d matrix-element libraries use helicity recycling, '
-                     '%d to compile again (%.0f s)', flag, len(recycled(me_dir, flag)),
-                     len(pdirs), len(new), time.time() - start)
-            plain = not_recyclable(me_dir, flag)
-            if plain:
+                     '%d to compile again', flag, len(recycled(me_dir, flag)),
+                     len(pdirs), len(new))
+            refused = not_recyclable(me_dir, flag)
+            if refused:
                 log.info('%s: not used by %d other libraries, which cannot be recycled '
                          '(several amplitude orders, or parameters that running.py '
-                         'evolves)', flag, plain)
+                         'evolves)', flag, refused)
         elif new:
             log.info('%s = False: %d matrix-element libraries to compile again without '
                      'helicity recycling', flag, len(new))
