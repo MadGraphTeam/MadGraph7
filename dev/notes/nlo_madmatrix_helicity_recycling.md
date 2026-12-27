@@ -233,20 +233,22 @@ the CPU outside the reals, the Borns and the virtual library. Mean of the two ru
 | processor | process | setting | AVX2 | `avx512y` | `simd_512` | `simd_512` against `avx512y` |
 |---|---|---|---|---|---|---|
 | Ice Lake (Gold 6326) | `t t~ j` | 00 | 1220 | 1204 | 1260 | +5 % |
-| | | 11 (one run so far) | 1117 | 1106 | 1193 | +8 % |
+| | | 11 | 1117 | 1106 | 1193 | +8 % |
+| | `e+ e- j` grouped | 00 | 905 | 905 | 974 | +8 % |
+| | | 11 | 863 | 860 | 931 | +8 % |
 | Turin (EPYC 9655) | `t t~ j` | 00 | 917 | 899 | 886 | -2 % |
 | | | 11 | 899 | 854 | 912 | +7 % |
 | | `e+ e- j` grouped | 00 | 724 | 697 | 692 | -1 % |
 | | | 11 | 667 | 644 | 653 | +1 % |
 
-The two runs of a setting agree to 0.2 % on Ice Lake. On Turin they differ by up to 6 %, and by 17 % in one case
+The two runs of a setting agree to 0.4 % on Ice Lake. On Turin they differ by up to 6 %, and by 17 % in one case
 (`t t~ j`, AVX2, 11): there only a difference near 10 % means something.
 
 By part, `t t~ j` on Ice Lake: the plain reals and Borns gain from the wider registers (268 s with `avx512y`, 240 s with
 `simd_512`), the virtual library loses more (619 s, 687 s), and the rest loses a little (317 s, 332 s). Once recycled, the
-reals and Borns take the same time with both (157 s, 159 s), so nothing is left to pay for the slower virtual. The pages times
-page cost of "Newer processors: the libraries alone" had given `simd_512` an advantage of 1.26x here, which the runs do not
-show. Why the virtual is slower was not looked into.
+reals and Borns take the same time with both (157 s, 159 s), so nothing is left to pay for the slower virtual. In grouped
+`e+ e- j` there everything is slower with `simd_512`: the reals and Borns (plain 154 s, 186 s; recycled 105 s, 139 s) and
+the rest (732 s, 764 s). "Newer processors: the libraries alone" had promised faster reals and Borns. Why was not looked into.
 
 ### Cost of compiling (same jobs, wall time of the step that switches the setting, checks of the poles included)
 
@@ -477,9 +479,10 @@ in seconds, plain > recycled:
 | | Turin | 9.1 > 5.2 | 8.3 > 4.8 | 7.4 > 4.4 | 1.10 | 0.91x |
 
 The method flatters `simd_512` on the newer processors. For the ratio in the last column but one, the batch timer of the
-whole runs gives 0.99 instead of 1.26 for `t t~ j` on Ice Lake, 1.03 instead of 1.29 for `t t~ j` on Turin and 0.97 instead
-of 1.10 for grouped `e+ e- j` there. On CascadeLake it was right (0.60 against 0.61). It also says nothing about the rest of
-a run (Fortran, virtual). "Whole runs on newer processors" above decides.
+whole runs gives 0.99 instead of 1.26 for `t t~ j` on Ice Lake, 1.03 instead of 1.29 for `t t~ j` on Turin and 0.97
+instead of 1.10 for grouped `e+ e- j` there, and 0.76 instead of 1.06 for grouped `e+ e- j` on Ice Lake. On CascadeLake
+it was right (0.60 against 0.61). It also says nothing about the rest of a run (Fortran, virtual). "Whole runs on newer
+processors" above decides.
 
 ### Do the rates agree?
 
@@ -521,18 +524,13 @@ measurements say on this choice:
   pages). The number of flavours alone is no criterion: the 45-flavour libraries of `t t~ j` gain.
 - Not about recycling: on CascadeLake (Silver 4214) `auto` takes the slowest SIMD choice, `simd_512`, which costs 20 to
   47 % more CPU for the whole run than AVX2. `avx512y` costs the same as AVX2 there (-2 to +1 %). For grouped `e+ e- j`
-  with everything recycled, `avx512y` takes 4983 s and `simd_512` 6022 s. On Ice Lake and Turin the whole runs show no gain
-  from `simd_512` once everything is recycled, and a loss of about 8 % for `t t~ j` on Ice Lake. No whole run was done on
-  Genoa; its libraries alone give 0.86x to 1.05x. This session proposed `avx512y` for NLO outputs. **The user decided on
-  2026-12-27 to keep `simd_512`:** `auto` does not change. Who wants the other width sets `nlo_real_backend = avx512y`.
+  with everything recycled, `avx512y` takes 4983 s and `simd_512` 6022 s. On Ice Lake and Turin the whole runs show no
+  gain from `simd_512` once everything is recycled, and a loss of 8 % on Ice Lake (`t t~ j` and grouped `e+ e- j`). No
+  whole run was done on Genoa; its libraries alone give 0.86x to 1.05x. This session proposed `avx512y` for NLO outputs.
+  **The user decided on 2026-12-27 to keep `simd_512`:** `auto` does not change. Who wants the other width sets
+  `nlo_real_backend = avx512y`.
 - A short run of a light process loses time with either, because the compilation costs more than it saves. Such a user
   sets the entries to `False`.
-
-### Timings still to come
-
-| what | job | state on 2026-12-27, 23:45 |
-|---|---|---|
-| grouped `e+ e- j` whole runs with AVX2, `avx512y` and `simd_512` on Ice Lake | 12499625 | running |
 
 ## Not covered
 
