@@ -13,7 +13,8 @@ Numbers are measured unless marked as estimated. The prototype of the library op
 - **Direct lookup: done, for every provider.** The Born falls from 5.0 to 4.2 % of a gg→tt̄j job, from 8.0 to 5.5 % for gQ→tt̄j and from 7.0 to 5.2 % for gQ→e⁺e⁻j, with byte-identical events.
 - **Channel weight: done, for both exporters.** It is computed once per FKS sector instead of three times (option 1a), which saves 0.9 % of a gg→tt̄j job, 2.2 % for gQ→tt̄j and 1.6 % for gQ→e⁺e⁻j, and about 2 % of a complete tt̄j run on Turin.
 - **SIMD algebra: done.** The Born library is 1.4 times faster for gg→tt̄g (18.1 to 12.9 µs per event with `simd_256`), 1.2–1.3 times for gQ→tt̄Q and 1.1 times for gQ→Qe⁺e⁻. The Born falls by a sixth in gg→tt̄j jobs, with byte-identical events.
-- **Next**: merge with the helicity recycling for NLO outputs (branch `claude/hel-recycling-review`), then the parity mirror.
+- **Recycling: merged, and it works together with the SIMD algebra.** gg→tt̄g takes 4.3 µs per event instead of 17.1 (`simd_256`) and 3.8 instead of 21.4 (`simd_512`). The Born falls from 3.9 to 2.3 % of a gg→tt̄j job, from 5.0 to 4.3 % for gQ→tt̄j and from 4.5 to 4.3 % for gQ→e⁺e⁻j (`simd_256`), with byte-identical events.
+- **Next**: the parity mirror, and `avx512y` or `simd_512` for the Borns on Genoa and Turin.
 
 ## The direct lookup, as implemented
 
@@ -116,8 +117,6 @@ About two thirds of the gain is α_s, not the Born.
 - **Less work as well**: the Born colour matrix is applied once per helicity row (`ColorVector`), and the Born, the squares of the helicities and the spin terms all use the result. Links and spin terms are computed only if the call asks for them.
 - **Bad points**: a lane with a point that is not a number, or with no event, does not change the others.
 
-**Merging with the recycling branch**: three small conflicts, a comment, a list in `unittest.yml`, and the loop over `calculate_jamps`. Take `calculate_jamps_of_rows` from that branch and keep `for( int step = 0; ... )` from here; both use the same layout of the amplitudes. A trial merge with `df7b0c58b2`, resolved this way, passes the new test and the 14 tests of `test_nlo_hel_recycling.py` (arm64). The two together were not timed.
-
 **Library**, µs per event, one pinned core, manneback mb-cas212 (Xeon 4214, job 12495007), old → new, best of 28 repetitions:
 
 | | 1 event per call | 4 | 8 | 32 |
@@ -151,6 +150,68 @@ At 8 events or more this is as fast as the prototype or faster. In gg→tt̄g (`
 - Grid jobs from the same grids: 200 events byte-identical and integrals equal to 2e-15, for gg→tt̄j (`simd_256` with `vector_size` 1 and 16, `simd_512` with 16), gQ→tt̄j and gQ→e⁺e⁻j (`simd_256`, 1 and 16).
 - `tests/unit_tests/iolibs/test_nlo_born_library.py` (new): u d→u d g with QCD and electroweak orders. It repeats the algebra in Python on the colour amplitudes the library returns, for the scalar and every SIMD backend of the machine, with `FPTYPE` `d` and `v`, partly filled pages and a bad point. It passes with the old code and fails when the lanes, the sign of the spin terms or the interference are broken on purpose.
 - `DUAL=1` is only tested in the scalar library (`test_madmatrix_dual.py`).
+
+## With helicity recycling
+
+`hel_recycling_born` (`nlo_madmatrix_helicity_recycling.md`, merged as `5c574c66e4`) makes the colour amplitudes of all helicity rows at once. `row_algebra` runs on what `calculate_jamps_of_rows` returns, recycled or not, so there is one algebra and one recycling. A recycled page holds one flavour; its empty lanes are copies of its first event, and `NloBorn.cc` skips them (`eventOfLane`). Borns with several amplitude orders are not recycled.
+
+**Library**, µs per event, Xeon 4214 (mb-cas205, job 12496233), one pinned core, best of 28 repetitions. "Before" is recycling with the scalar algebra (`5c574c66e4`):
+
+| | flavours | n | plain, before | plain, SIMD algebra | recycled, before | **recycled, SIMD algebra** |
+|---|---|---|---|---|---|---|
+| gg→tt̄g `simd_256` | 1 | 1 | 56.28 | 53.99 | 22.13 | 18.91 |
+| | | 8 | 18.45 | 13.34 | 9.60 | 4.52 |
+| | | 32 | 17.06 | 13.11 | 9.37 | **4.27** |
+| gg→tt̄g `avx512y` | 1 | 32 | 17.25 | 12.23 | 8.66 | **3.84** |
+| gg→tt̄g `simd_512` | 1 | 8 | 21.70 | 13.87 | 12.04 | 4.13 |
+| | | 32 | 21.37 | 13.56 | 11.70 | **3.82** |
+| gQ→tt̄Q `simd_256` | 5 | 8 | 5.06 | 4.14 | 3.65 | 2.90 |
+| | | 16 | 4.89 | 4.02 | 2.38 | 1.50 |
+| | | 32 | 4.81 | 3.93 | 2.30 | **1.44** |
+| gQ→tt̄Q `avx512y` | 5 | 8 | 4.93 | 3.96 | 3.61 | 2.86 |
+| | | 16 | 4.85 | 3.80 | 2.34 | 1.47 |
+| | | 32 | 4.80 | 3.72 | 2.27 | **1.42** |
+| gQ→tt̄Q `simd_512` | 5 | 8 | 6.17 | 5.03 | 7.59 | *6.55* |
+| | | 16 | 5.35 | 4.79 | 4.71 | 3.35 |
+| | | 32 | 5.25 | 4.68 | 3.27 | **1.76** |
+| gQ→Qe⁺e⁻ `simd_256` | 5 | 8 | 1.85 | 1.76 | 1.83 | 1.71 |
+| | | 32 | 1.65 | 1.55 | 0.98 | **0.85** |
+| gQ→Qe⁺e⁻ `simd_512` | 5 | 8 | 2.63 | 2.38 | 4.08 | *3.91* |
+| | | 32 | 2.31 | 2.08 | 1.35 | **1.14** |
+
+Together they make gg→tt̄g 4.0 times faster (`simd_256`) and 5.6 times (`simd_512`). The algebra counts for more once the amplitudes are recycled: 1.3 times without, 2.2 times with (3.1 times with `simd_512`).
+
+**Small batches of several flavours with `simd_512`** stay slower than the plain code: 0.77 times for gQ→tt̄Q and 0.61 for gQ→Qe⁺e⁻ at n = 8 (italics), where eight events of five flavours fill five pages of eight lanes. The events go through the flavours in turn here, the worst case. Two ways out:
+
+- **Pages of several flavours in the recycled code**: not cheap. The calls test the flavour of the page once, and the currents shared between helicities (P1N) carry one flavour for all lanes, so the generator would have to change.
+- **`avx512y` for the Borns where `auto` gives `simd_512`**: one line in `resolve_nlo_born_backend`, as the Born libraries already have their own backend. On this processor `avx512y` is as fast or faster (to 1 %) for the recycled gg→tt̄g and gQ→tt̄Q at every n measured, and 2.3 times faster in the bad one (2.86 against 6.55). It is not changed here: Zen 5 has full 512-bit units and may prefer `simd_512`, and no Turin or Genoa node was free to measure it.
+
+**In the job**, Born share of the cycles of `madevent_mintMC` (cohorts of 16, about 5e10 cycles, 2 runs each, mb-cas201, job 12496764):
+
+| | plain, before | plain, SIMD algebra | **recycled, SIMD algebra** |
+|---|---|---|---|
+| gg→tt̄j `simd_256` | 3.92 | 3.32 | **2.25 %** |
+| gg→tt̄j `simd_512` | 3.53 | 2.94 | **2.22 %** |
+| gQ→tt̄j `simd_256` | 5.00 | 4.86 | **4.30 %** |
+| gQ→e⁺e⁻j `simd_256` | 4.52 | 4.45 | **4.31 %** |
+
+gQ→tt̄j with `simd_512`, the weak point, is **not measured in a job**: the test executable for it stops at the start ("Born support evaluation failed 3"), with the old library as well. It was put together from objects of several dates; the cause was not found. A run of `t t~ j` with this version and `simd_512` is still needed.
+
+What is left in the quark channels is the Fortran around the library, not the library.
+
+**Same events**: old plain and new recycled libraries give 200 of 200 byte-identical events for gg→tt̄j (`simd_256`, `simd_512`), gQ→tt̄j and gQ→e⁺e⁻j (`simd_256`) at `vector_size` 16, and for the two tt̄j channels at `vector_size` 1. The events are printed with fewer digits than the 1e-14 by which recycled amplitudes differ, so this is not a proof of identical bits.
+
+**Complete launch** on this Mac: `p p > t t~ j [LOonly=QCD]`, grouped, `vector_size = 8`, fixed number of points, one core, `hel_recycling_born` `False` and `True`. The launch pass recycles 7 of 7 Borns in 20 s, and the 8 channels agree to 1.6e-12.
+
+**Checks**
+
+- Four libraries (plain and recycled, algebra before and after) for the same points, every output, calls of 1 to 512 events that go through all the flavours, a placeholder point in the page, one output at a time. Relative to the largest entry of the output, against the plain library with the old algebra:
+  - new algebra, plain: at most 1e-15 (spin terms 5.5e-15);
+  - recycled, either algebra: at most 4e-14 for single colour amplitudes and 2e-14 for all other outputs.
+  - arm64, `scalar` and `simd_128`: gg→tt̄g, gQ→tt̄Q, QQ̄→tt̄g, gg→gg, gQ→Qg, QQ→QQ (25 flavours), QQ̄→QQ̄ (45 flavours); `simd_128` only: gg→QQ̄, Q̄Q̄→Q̄Q̄. Also `FPTYPE=v` and `m` for gQ→tt̄Q: 7e-6 for `v`, whose amplitudes are in single precision.
+  - x86, `simd_256`, `avx512y`, `simd_512`: gg→tt̄g, gQ→tt̄Q; `simd_256` and `simd_512`: gQ→Qe⁺e⁻, and QQ→QQ and QQ̄→QQ̄ (recycled with the new algebra only).
+- `test_nlo_born_library.py` has a second test: q q→q q g with q = u, d in QCD, without and with recycling. It fails if the lanes of a sorted page are mixed up on purpose.
+- `test_nlo_hel_recycling.py` and the acceptance test `test_grouped_qcd_ttx_madmatrix_simd_hel_recycling` (against Fortran) pass.
 
 ## Where the Born time goes
 
@@ -237,7 +298,7 @@ The three parts:
 
 1. **SIMD algebra.** `event_algebra` in `backend/common/NloBorn.cc` works lane by lane in scalar code. On whole pages most of its cost disappears.
 2. **Parity mirror.** Phase 3c could not use the C-parity dedup, because the spin terms need the relative phase of the two rows. That phase turns out to be trivial: A_j(−h) = η(h)·conj(A_j(h)), with η = ±1 independent of the momenta. The prototype learns η on the first page and computes all rows if the relation does not hold there. A check of every lane on 1,500 fixed-order and 1,000 MC@NLO pages of gg→tt̄g found no failure. It does not apply to parity-violating Borns (W, Z).
-3. **Helicity recycling.** With the mirror, the recipe written today (dedup representatives only) is enough; none over all helicities is needed. NLO Borns are currently exported without recycling.
+3. **Helicity recycling.** With the mirror, the recipe written today (dedup representatives only) is enough; none over all helicities is needed. (This was written before the recycling was merged.)
 
 Today `simd_512` is slower than `simd_256` on this CPU. With the prototype they are equal.
 
@@ -303,7 +364,7 @@ The last line is the floor of these options. It needs a lookup by handle rather 
 | 1a | **One channel weight per sector** (implemented, see above) | 0.9–2.2 % of the job (measured) | small | low | `fks_singular.f` |
 | 2 | **SIMD algebra** in the Born library (implemented, see above) | gg→tt̄g library 1.4 times faster (measured) | small to medium | low | `NloBorn.cc` |
 | 3 | **Parity mirror** | a further 1.8 times (measured), QCD-like Borns only | small once 2 is done | low to medium: see "Traps" | `NloBorn.cc` |
-| 4 | **Recycling** for NLO Borns | a further 2.2 times for gg→tt̄g (measured) | medium: export the recipe and the recycled routines | medium: rows outside the recipe, one flavour per page | `export_fks.py`, the madmatrix exporter, `SigmaKin.cc`, `NloBorn.cc` |
+| 4 | **Recycling** for NLO Borns (implemented and merged, `hel_recycling_born`, see above) | a further 3.1 times for gg→tt̄g on top of 2 (measured, `simd_256`) | done | one flavour per page: slower than plain with `simd_512` in small batches of several flavours | `madmatrix/nlo_hel_recycling.py`, `SigmaKin.cc`, `NloBorn.cc` |
 | 5 | **Default `vector_size`** of 8 or 16 | none for those who set it. Otherwise the largest: the gg→tt̄j job is 1.8 times faster, mostly from the reals (measured, one run) | very small | the events of a given seed change | `banner.py` or the run interface |
 | 6 | Fast-math, `FPTYPE=v` | 1.05–1.5 times on today's library (measured) | small | accuracy of the subtraction | not recommended |
 | 7 | Outputs on demand, larger cohorts, merged flavour rows | 7 % / 0–2 % / none on the library | medium | low | not recommended |
@@ -313,8 +374,9 @@ Options 2–4 matter most at fixed order and in gluon channels.
 ## Recommendation
 
 1. **Direct lookup first** (1): done. **1a: done** too. It removes requests instead of making them cheaper.
-2. **SIMD algebra** (2): done. **Recycling** (4) exists for reals and Borns on the branch `claude/hel-recycling-review`. **The mirror** (3) comes after the two are merged, since it decides which rows the recycled routines compute.
-3. **Decide the default `vector_size`** (5) together with making `--me_exporter=mg7` the default. Without it, users get none of the batching.
+2. **SIMD algebra** (2) and **recycling** (4): done, and they work together. **The mirror** (3) is next. Its gain was measured on the plain library and has to be measured again on the recycled one.
+3. **Choose the Born backend on AVX-512**: measure `avx512y` against `simd_512` on Genoa and Turin before `hel_recycling_born` becomes the default.
+4. **Decide the default `vector_size`** (5) together with making `--me_exporter=mg7` the default. Without it, users get none of the batching.
 
 ## Checks of the prototype
 
