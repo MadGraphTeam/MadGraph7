@@ -351,9 +351,12 @@ def update_hel_recycling(me_dir, run_card, gpu_reals, mg5_path=None, nb_core=Non
     if not built:
         asked = [flag for flag in flags if flags[flag] and flag in run_card.user_set]
         if asked:
-            logger.warning('%s: this output has no MadMatrix library with helicity '
-                           'recycling (it needs --me_exporter=mg7): not used.'
-                           % ', '.join(asked))
+            logger.warning('%s: not used. %s' % (', '.join(asked), (
+                'The matrix elements of this output cannot be recycled (several '
+                'amplitude orders, parameters that running.py evolves, a particle of '
+                'spin 3/2 or 2, or an output made with --hel_recycling=False).'
+                if misc.glob(pjoin('SubProcesses', 'PMM_*'), me_dir) else
+                'It needs an output made with --me_exporter=mg7.')))
         return
     if gpu_reals and flags['hel_recycling_real']:
         logger.info('hel_recycling_real: not used on a GPU backend.')

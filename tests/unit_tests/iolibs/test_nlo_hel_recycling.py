@@ -135,6 +135,11 @@ class TestLaunchPass(unittest.TestCase):
         # and the objects of the other build are not linked into it
         self.assertFalse(build.exists())
 
+    def test_libraries_that_cannot_be_recycled(self):
+        output = self.output()
+        self.assertEqual([nlo_hel_recycling.not_recyclable(str(output.root), flag)
+                          for flag in (REAL, BORN)], [1, 0])
+
     def test_the_frame_is_part_of_the_filter(self):
         output = self.output()
         output.update(True, False)
@@ -230,6 +235,11 @@ class TestRunCardEntries(unittest.TestCase):
         with self.assertLogs(run_interface.logger, 'WARNING') as logs:
             self.assertIsNone(self.launch(self.card(**{REAL: True})))
         self.assertIn('--me_exporter=mg7', logs.output[0])
+        # an mg7 output of mixed orders: no library has a recipe
+        os.makedirs(os.path.join(self.root, 'SubProcesses', 'PMM_B1_R1'))
+        with self.assertLogs(run_interface.logger, 'WARNING') as logs:
+            self.assertIsNone(self.launch(self.card(**{REAL: True})))
+        self.assertIn('several amplitude orders', logs.output[0])
         with mock.patch.object(run_interface.logger, 'warning') as warning:
             self.assertIsNone(self.launch(self.card()))
         warning.assert_not_called()

@@ -60,6 +60,16 @@ def directories(me_dir, flag):
     return [pjoin('SubProcesses', name) for name in names if GROUPS[flag].match(name)]
 
 
+def not_recyclable(me_dir, flag):
+    """The number of libraries of flag that have no recipe: several amplitude
+    orders, parameters that running.py evolves (hel_recycling_refusal), EW
+    Sudakov amplitudes or a particle of spin 3/2 or 2 (nlo_output_options)."""
+    names = [os.path.basename(path) for path in
+             glob.glob(pjoin(me_dir, 'SubProcesses', 'PMM_*'))]
+    return len([name for name in names if GROUPS[flag].match(name)]) - \
+        len(directories(me_dir, flag))
+
+
 def recycled(me_dir, flag):
     """The directories of flag whose files are those of a recycled build."""
     states = {pdir: hel_recycling_filter.read_state(pjoin(me_dir, pdir))
@@ -100,6 +110,11 @@ def update(me_dir, flags, card, generic_frame=False, nb_core=None, log=None):
             log.info('%s: %d of %d matrix-element libraries use helicity recycling, '
                      '%d to compile again (%.0f s)', flag, len(recycled(me_dir, flag)),
                      len(pdirs), len(new), time.time() - start)
+            plain = not_recyclable(me_dir, flag)
+            if plain:
+                log.info('%s: not used by %d other libraries, which cannot be recycled '
+                         '(several amplitude orders, or parameters that running.py '
+                         'evolves)', flag, plain)
         elif new:
             log.info('%s = False: %d matrix-element libraries to compile again without '
                      'helicity recycling', flag, len(new))
