@@ -258,8 +258,10 @@ int main()
         from madmatrix.model_handling import MadMatrixUFOModelConverter
         directory = tempfile.mkdtemp(prefix='coupling_arithmetic_')
         self.addCleanup(shutil.rmtree, directory)
+        # no wanted_couplings: keep every parameter of the model, since the
+        # expressions put below use some that GC_11 alone does not need
         converter = MadMatrixUFOModelConverter(import_ufo.import_model('sm'),
-                        directory, wanted_lorentz=[], wanted_couplings=['GC_11'])
+                        directory, wanted_lorentz=[], wanted_couplings=[])
         names = ['GC_T%d' % i for i in range(len(self.expressions))]
         converter.coups_dep = dict(
             (name, base_objects.ModelVariable(name, '%s = %s;' % (name, expr), 'complex', ('aS',)))
