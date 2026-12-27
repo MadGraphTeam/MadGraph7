@@ -431,7 +431,7 @@ class TestCallSites(unittest.TestCase):
 
     def test_generation_commands_use_the_helper(self):
         tree = self.tree("madgraph/interface/reweight_interface.py")
-        self.assertEqual(len(self.calls(tree, "first_add_process_to_generate")), 3)
+        self.assertEqual(len(self.calls(tree, "first_add_process_to_generate")), 4)
         # the single-prefix test that skipped 'define ...; add process' commands
         for call in self.calls(tree, "startswith"):
             for arg in call.args:

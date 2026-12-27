@@ -17,7 +17,7 @@ from madgraph import MG5DIR
 ROOT = Path(MG5DIR)
 LIVE = ROOT / "madgraph/iolibs/template_files/loop_optimized/loop_matrix_standalone.inc"
 FIXTURE = ROOT / "tests/input_files/tirust_reduction_latch/stub_check.py"
-FIXTURE_SHA256 = "167c6d1948419a09b7701abf765ce7f9fd894c268c37dd6fc1e0336227c71e46"
+FIXTURE_SHA256 = "a45ca974230ffab1e461b62c17f28412d61bb79787b7709d3b4a1bfaac94291d"
 
 
 @unittest.skipUnless(shutil.which("gfortran"), "GNU Fortran is required")

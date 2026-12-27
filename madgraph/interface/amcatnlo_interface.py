@@ -152,6 +152,9 @@ def generate_directories_fks_async(args):
                 getattr(curr_exporter, '_dp_terminal_pending', {}).items() \
                 if directory not in dp_terminal}}
 
+# the run modes of 'launch [DIR] [MODE]'
+LAUNCH_MODES = ['LO', 'NLO', 'aMC@NLO', 'aMC@LO', 'auto']
+
 class CheckFKS(mg_interface.CheckValidForCmd):
 
 
@@ -304,11 +307,11 @@ class CheckFKS(mg_interface.CheckValidForCmd):
             return self.InvalidCmd, 'Invalid Syntax: Too many argument'
 
         elif len(args) == 2:
-            if not args[1] in ['LO', 'NLO', 'aMC@NLO', 'aMC@LO', 'auto']:
+            if not args[1] in LAUNCH_MODES:
                 raise self.InvalidCmd('%s is not a valid mode, please use "LO", "NLO", "aMC@NLO" or "aMC@LO"' % args[1])
         else:
             #check if args[0] is path or mode
-            if args[0] in ['LO', 'NLO', 'aMC@NLO', 'aMC@LO', 'auto'] and self._done_export:
+            if args[0] in LAUNCH_MODES and self._done_export:
                 args.insert(0, self._done_export[0])
             elif os.path.isdir(args[0]) or os.path.isdir(pjoin(MG5DIR, args[0]))\
                     or os.path.isdir(pjoin(MG4DIR, args[0])):
@@ -376,14 +379,30 @@ class CompleteFKS(mg_interface.CompleteForCmd):
                 except Exception as error:
                     print(error)
             # Directory continuation
-            if args[-1].endswith(os.path.sep):
+            if self.continues_directory(args, text, line, begidx):
                 return [name for name in self.path_completion(text,
                         pjoin(*[a for a in args if a.endswith(os.path.sep)]),
                         only_dirs = True) if name not in forbidden_names]
 
-            # directory names
-            content = [name for name in self.path_completion(text, '.', only_dirs = True) \
-                       if name not in forbidden_names]
+            # what check_output reads: [standalone_fortran] [DIR] [options],
+            # with --fks and --limits (of standalone_fortran only) anywhere
+            words = [a for a in args[1:] if a not in ['--fks', '--limits']]
+            content = []
+            if len(args) == 1:
+                content.append('standalone_fortran')
+            if words[:1] == ['standalone_fortran']:
+                words.pop(0)
+                if '--fks' not in args:
+                    content.append('--fks')
+                elif '--limits' not in args:
+                    content.append('--limits')
+            if not words:
+                # directory names
+                content += [name for name in self.path_completion(text, '.', only_dirs = True) \
+                            if name not in forbidden_names]
+                content.append('auto')
+            content += [opt for opt in ['-f', '-noclean', '-nojpeg']
+                        if opt not in args]
             return self.list_completion(text, content)
 
 
@@ -1340,11 +1359,38 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
             aloha_model.get_info(info, lorentz, outgoing, tag, cached=True)
 
 
+    def is_fks_standalone(self, path):
+        """True if path is an 'output standalone_fortran --fks' directory."""
+        try:
+            return self.find_output_type(path) == 'amcatnlo_fks_sa'
+        except self.InvalidCmd:
+            return False
+
     def do_launch(self, line):
         """Main commands: Ask for editing the parameters and then execute the code (NLO or aMC@(N)LO)
         """
         old_cwd = os.getcwd()
         argss = self.split_arg(line)
+        # An 'output standalone_fortran --fks [--limits]' directory is not an
+        # aMC@NLO run directory, even if a --limits output ships bin/aMCatNLO
+        # and Events/: launch its FKS standalone check (FKSSALauncher) through
+        # the MadGraph launch, as a session that did not generate an NLO
+        # process does. Decide this before parsing the line, since that check
+        # takes options (--points, --energy, ...) unknown to the aMC@NLO launch.
+        path = mg_interface.find_launch_dir(argss, [_launch_parser])
+        if not path and self._done_export and \
+                not mg_interface.launch_positionals(argss, [_launch_parser]):
+            path = self._done_export[0]
+            line = ('%s %s' % (path, line)).strip()
+        if path and self.is_fks_standalone(path):
+            # the generated NLO process stays with this interface (for a
+            # later 'output' of it) once the check is done
+            previous = self.current_interface
+            self.do_switch('MadGraph')
+            try:
+                return mg_interface.MadGraphCmd.do_launch(self, line)
+            finally:
+                self.do_switch(previous)
         # check argument validity and normalise argument
         (options, argss) = _launch_parser.parse_args(argss)
         options = options.__dict__
