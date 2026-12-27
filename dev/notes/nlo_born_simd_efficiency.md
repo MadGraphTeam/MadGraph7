@@ -11,7 +11,8 @@ Numbers are measured unless marked as estimated. The prototype of the library op
 - **The library can be 5.6–7.4 times faster** for gg→tt̄g and 2.1–2.2 times for qq̄→tt̄g (8 to 32 events per call), with results equal to today's to 1.5e-14.
 - **Library plus a direct lookup** lower the Born of a gg→tt̄j MC@NLO job from 4.99 to 2.09 % (`simd_256`) and from 4.75 to 2.11 % (`simd_512`), with byte-identical events. Real/Born goes from 4.8 to 12.2 and from 4.4 to 10.2: the expected factor of ten is reached in this channel.
 - **Direct lookup: done, for every provider.** The Born falls from 5.0 to 4.2 % of a gg→tt̄j job, from 8.0 to 5.5 % for gQ→tt̄j and from 7.0 to 5.2 % for gQ→e⁺e⁻j, with byte-identical events.
-- **Next**: ask for the channel weight once instead of three times per sector (option 1a), then the library: SIMD algebra, parity mirror, recycling.
+- **Channel weight: done, for both exporters.** It is computed once per FKS sector instead of three times (option 1a), which saves 0.9 % of a gg→tt̄j job, 2.2 % for gQ→tt̄j and 1.6 % for gQ→e⁺e⁻j, and about 2 % of a complete tt̄j run on Turin.
+- **Next**: the library: SIMD algebra, parity mirror, recycling.
 
 ## The direct lookup, as implemented
 
@@ -41,7 +42,7 @@ The `lookups=` counter in the log is higher than before (gg→tt̄j: 211,248 ins
 | gQ→tt̄j `simd_256` | 7.99, 7.94 | 5.63, 5.44 | 6.3 → 3.9 |
 | gQ→e⁺e⁻j `simd_256` | 6.87, 7.20 | 5.12, 5.21 | 5.3 → 3.4 |
 
-This is less than the prototype gave (3.69 % for gg→tt̄j `simd_256`), which also evaluated the channel weight once per sector. What is left is mostly the number of requests: `include_multichannel_enhance`, its own loops included, is still 1.6 % (gg→tt̄j) to 3.7 % (gQ→tt̄j, e⁺e⁻j) of the job.
+This is less than the prototype gave (3.69 % for gg→tt̄j `simd_256`), which also evaluated the channel weight once per sector. What was left was mostly the number of requests, see the next section.
 
 **Complete tt̄j run** (MadFlame `nlo_ttj`: 7 FKS P directories, 45 channels, 30,000 events, `simd_512`), nic6 Turin node (EPYC 9655), old and new at the same time on 16 cores each, `perf` at 49 Hz. MadFlame sets `ttj_turin_before2` and `ttj_turin_direct`:
 
@@ -61,6 +62,50 @@ The code that did not change took 3.4 % more CPU time on the cores of the new ru
 - The same for a Born at the physical g, d d̄→h g in heft (`simd_128`, `vector_size` 1 and 16): integrals and 200 events identical, and the grid set-up over 3.4 million points.
 - Complete tt̄j run through the interface (above): all printed cross sections, before and after event generation, are the same as without the change. The merged event files were not compared.
 - Not run: GPU, an EW Sudakov run, a run with a boosted `me_frame` (only the unit test of the kept momenta).
+
+## The channel weight, once per sector
+
+`prepare_native_NLOPS_weights` (`fks_singular.f`) multiplies the MC counterterms, the FKS counterterms and the real emission of a sector by the weight of the integration channel. `include_multichannel_enhance` computed it for each of them: four Born requests and four changes of α_s per sector, nearly always for the same Born momenta. Now:
+
+- `channel_weight(p)`: the weight at the Born momenta p and the current α_s.
+- `native_channel_weights`: called once per sector, before α_s is set for the event. It returns the weight of the counterterms and that of the real emission. The second one needs its own Born only when its momenta differ (the global projection of final-state recoil maps with resonances, or no Born for the counterterms without event projection).
+- `include_multichannel_enhance(imode,weight)` only multiplies the prefactors.
+
+**The stored Born.** Every `sborn` call writes `wgt_me_born`, and `add_wgt` keeps the last value in the event file for the reweighting. The real emission relied on the Born request of its channel weight for this. `prepare_native_NLOPS_weights` now sets it explicitly. Removing any other Born request needs the same care: the integrals do not show the mistake, only the `<rwgt>` lines of the events do.
+
+**What can change.** With several amplitude orders and without event projection (only sectors of lepton beams with initial-state radiation), the real emission now takes its weight, and its stored Born, at the α_s of the Born and not of the event. Both are valid partitions of unity. Everywhere else the results agree to rounding.
+
+**Time**, % of the job, old and new at the same time in one Slurm job (manneback mb-cas201, Xeon 4214, `simd_256`, `vector_size` 16, two rounds):
+
+| MC@NLO job | channel weight before | after |
+|---|---|---|
+| gg→tt̄j | 1.64, 1.79 | 0.76, 0.86 |
+| gQ→tt̄j | 3.83, 4.15 | 1.71, 1.87 |
+| gQ→e⁺e⁻j | 4.04, 3.68 | 2.29, 2.29 |
+
+About two thirds of the gain is α_s, not the Born.
+
+**On Turin** (MadFlame, tt̄j, `simd_512`, nic6 job 228178, both versions side by side on 16 cores each of one EPYC 9655): the channel weight goes from 3.08 to 1.06 % of the run, all α_s updates from 3.56 to 2.16 %, the Born from 4.9 to 4.5 %. So the change saves about 2 % of the run. The cross sections of the two runs are the same to the printed digits (679.6 ± 23 pb). Do not compare the total times: the new version ran on faster cores (the virtual and the real matrix elements, untouched, took 11 to 12 % less time there).
+
+**Checks**, old against new from the same grids (integral, 200 events; the old weights computed next to the new ones, 10⁴ to 5×10⁵ comparisons per process):
+
+| process | exporter | weights, max. relative difference | events |
+|---|---|---|---|
+| gg→tt̄j `simd_256` (`vector_size` 1, 16), `simd_512` | mg7 | 3e-16 | identical |
+| gQ→tt̄j (1, 16) | mg7 | 4e-16 | identical |
+| gQ→e⁺e⁻j (1, 16) | mg7 | 4e-16 | identical |
+| u ū→tt̄g | mg7 | 4e-16 | identical |
+| u ū→tt̄g, FxFx (`ickkw=3`) | mg7 | 7e-16 | identical |
+| d d̄→h g, heft (Born at the physical g) | mg7 | 0 | identical |
+| u d̄→c s̄ (W resonance) | mg7 | 0 | identical |
+| u ū→d d̄, QCD and electroweak orders | mg7 | 1e-15 | identical |
+| u d→u d, QCD and electroweak orders | mg7 | 2e-14 | same, one `<rwgt>` number at 4e-12 |
+| u ū→tt̄g | Fortran | 1e-15 | same, two events with `<rwgt>` numbers at 5e-12 |
+| u d→u d, QCD and electroweak orders | Fortran | 6e-15 | same, two events with `<rwgt>` numbers at 4e-12 |
+
+- The mixed-order Borns stop in MC@NLO today, with and without this change (`cluster_scale`: "more than one possibility for clustering", for a pair that can come from a gluon or from a photon or Z). The test copies skipped that stop, old and new alike.
+- In none of these processes did the real emission have Born momenta of its own. That case, and running without event projection, are covered by `test_resonance_recoil.py` only.
+- Unit tests: 3005 tests in the 157 files that cover FKS or the Born. The failures (among them eight IOTests with outdated or missing references) are the same without the change.
 
 ## Where the Born time goes
 
@@ -210,7 +255,7 @@ The last line is the floor of these options. It needs a lookup by handle rather 
 | | option | gain | work | risk | touches |
 |---|---|---|---|---|---|
 | 1 | **Direct lookup** (implemented, see above). As studied: keep the cache entry with the draw and its sector, read only what the caller asked for, no model-state capture, reset or copy per call | Born −26 % in gg→tt̄j (measured); about −40 % in gQ→tt̄j and e⁺e⁻j, −55 to −65 % at the floor (estimated) | medium | medium: the entry must be dropped when momenta, flavour, model or α_s change. Byte-identical events test it well | `born_support.py`, `mc_born_madmatrix.f90`, `boost_to_frame.f` |
-| 1a | One channel weight per sector and draw; part of 1, can go first | −3 to −12 % (measured) | small | low; the prototype assumes one amplitude order. With several, the weight depends on α_s | `fks_singular.f` |
+| 1a | **One channel weight per sector** (implemented, see above) | 0.9–2.2 % of the job (measured) | small | low | `fks_singular.f` |
 | 2 | **SIMD algebra** in the Born library | gg→tt̄g library 1.3 times faster (`simd_256`), 1.7 (`simd_512`) (measured) | small to medium | low | `NloBorn.cc` |
 | 3 | **Parity mirror** | a further 1.8 times (measured), QCD-like Borns only | small once 2 is done | low to medium: see "Traps" | `NloBorn.cc` |
 | 4 | **Recycling** for NLO Borns | a further 2.2 times for gg→tt̄g (measured) | medium: export the recipe and the recycled routines | medium: rows outside the recipe, one flavour per page | `export_fks.py`, the madmatrix exporter, `SigmaKin.cc`, `NloBorn.cc` |
@@ -222,7 +267,7 @@ Options 2–4 matter most at fixed order and in gluon channels.
 
 ## Recommendation
 
-1. **Direct lookup first** (1): done. **1a is next**: it removes requests instead of making them cheaper, and is what still separates the implementation from the prototype. It changes `fks_singular.f`, which Fortran outputs share.
+1. **Direct lookup first** (1): done. **1a: done** too. It removes requests instead of making them cheaper.
 2. **Then SIMD algebra and mirror** (2 and 3) in one change to `NloBorn.cc`, **then recycling** (4). The NLO reals are also exported without recycling, so the exporter work of 4 could serve them too. That gain was not measured here.
 3. **Decide the default `vector_size`** (5) together with making `--me_exporter=mg7` the default. Without it, users get none of the batching.
 

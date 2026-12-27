@@ -131,6 +131,9 @@ class TestResonancePartition(unittest.TestCase):
                 (work / name).write_text("".join("      " + line + "\n" for line in source.splitlines()))
             shutil.copyfile(TEMPLATE / "timing_variables.inc", work / "timing_variables.inc")
             routines = [fortran_routine(TEMPLATE / filename, name) for filename, name in (
+                ("fks_singular.f", "channel_weight"),
+                ("fks_singular.f", "native_channel_weights"),
+                ("fks_singular.f", "set_born_alphas"),
                 ("fks_singular.f", "include_multichannel_enhance"),
                 ("mc_native_runtime.f", "mc_outer_channel_weight"),
                 ("resonance_histories.f", "native_recoil_weight"))]

@@ -478,8 +478,18 @@ subroutine set_FxFx_scale(i,p)
   double precision :: p(0:3,5)
 end subroutine
 
-subroutine include_multichannel_enhance(i)
+subroutine include_multichannel_enhance(i,weight)
   integer :: i
+  double precision :: weight
+  if(weight.ne.merge(3d0,2d0,i.eq.2))error stop 'channel weight of another contribution'
+end subroutine
+
+subroutine native_channel_weights(counter,emission,born_counter,born_emission)
+  double precision :: counter,emission,born_counter,born_emission
+  counter=2d0
+  emission=3d0
+  born_counter=20d0
+  born_emission=30d0
 end subroutine
 
 ! This fixture supplies controlled, already regulated real and analytic
