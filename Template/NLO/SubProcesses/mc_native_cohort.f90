@@ -8,6 +8,7 @@ module mc_native_cohort
   use mc_born_support, only: born_prefetch_begin,born_prefetch_recording,born_prefetch_dispatch, &
        born_prefetch_available
   use mc_context_memory, only: enter_context,release_contexts
+  use mc_gathered_reals, only: begin_gathered_reals,dispatch_gathered_reals
   implicit none
   private
   public :: evaluate_native_cohort, restore_generation_draw, park_generation_draw, release_native_cohort
@@ -202,7 +203,11 @@ contains
     do i=1,size(draws)
        lanes(i)%physics%draw_id=draws(i)%id
     enddo
+    call begin_gathered_reals()
     call prepare_native_borns(draws)
+    ! A draw that gathers its reals runs through all its folds at once. One
+    ! that needs their values (gather_native_reals) stops at each of them,
+    ! and a wave evaluates one real per draw.
     do
        count=0
        do i=1,size(draws)
@@ -229,6 +234,11 @@ contains
           lanes(owners(j))%physics%provider=waiting(j)
        enddo
     enddo
+    sampled=0
+    do i=1,size(draws)
+       if (allocated(lanes(i)%timing_stack)) sampled=sampled+lanes(i)%physics%gathered%n
+    enddo
+    call dispatch_gathered_reals(sampled)
     do i=1,size(draws)
        call enter_context(i)
        if (draws(i)%ifl/=2) error stop 'Native scheduler lost an unfinished fold'

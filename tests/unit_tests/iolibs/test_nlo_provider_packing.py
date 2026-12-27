@@ -48,8 +48,9 @@ class TestProviderPacking(unittest.TestCase):
             # writes real_me_chooser.f from scratch
             exporter = object.__new__(ProcessExporterMadMatrixNLOReal)
             exporter._write_fortran_routing(manifest, str(root), born_prefetch=born_prefetch)
-            (root/'nexternal.inc').write_text('integer, parameter :: nexternal=2\n')
-            (root/'orders.inc').write_text('integer, parameter :: amp_split_size=4, nsplitorders=1, nlo_orders(1)=[3]\n')
+            (root/'nexternal.inc').write_text('      integer, parameter :: nexternal=2,nincoming=2\n')
+            (root/'orders.inc').write_text(
+                '      integer, parameter :: amp_split_size=4, nsplitorders=1, nlo_orders(1)=[3]\n')
             (root/'nlo_real_backend.inc').write_text(
                 'character(*), parameter :: default_backend="%s"\n' % backend)
             (root/'provider.c').write_text("""
@@ -156,6 +157,7 @@ contains
 end module
 """)
             sources = [templates/'mc_batch_trace.f90', templates/'me_journal.f90',
+                       templates/'mc_point_state.f',
                        *born, 'nlo_real_offload.f90', 'probe.f90', 'provider.o']
             if running:
                 # the extra scale of the events, the scales of the param_card
@@ -174,7 +176,7 @@ end module
             env = {k: v for k, v in os.environ.items() if not k.startswith('MG7_')}
             for cmd in (['cc','-c','-DRUNNING_ME=%d' % running,
                          '-DBLOCKS=%d' % len(blocks),'provider.c'],
-                        ['gfortran','-fcheck=all','-ffree-line-length-none',
+                        ['gfortran','-I.','-fcheck=all','-ffree-line-length-none','-ffixed-line-length-132',
                          *sources,'-o','probe']):
                 result = subprocess.run(cmd, cwd=root, capture_output=True, text=True, env=env)
                 self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
@@ -194,6 +196,7 @@ end module
         self.run_probe("""
 program probe
   use iso_c_binding
+  use mc_point_state, only: real_component_possible
   implicit none
   integer :: i,j,k,n,stage,rows(9),flavs(9)
   real(8) :: p(0:3,2,9), g(9), gx(9), ew, weights(9), amplitudes(4,9)
@@ -205,7 +208,14 @@ program probe
     end function
   end interface
   if (.not.mc_provider_can_batch(7,2).or..not.mc_provider_can_batch(8,3)) stop 2
+  ! A row that has not come to the bridge yet can have every component
+  if (.not.all([(real_component_possible(i,9),i=1,4)])) stop 17
   if (.not.mc_provider_can_batch(9,1)) stop 15
+  ! Position 2 is not in the order map, position 4 is above the NLO orders
+  do j=7,8
+    if (any([(real_component_possible(i,j),i=1,4)].neqv.[.true.,.false.,.true.,.false.])) stop 18
+  enddo
+  if (any([(real_component_possible(i,9),i=1,4)].neqv.[.true.,.false.,.false.,.false.])) stop 19
   rows=7
   flavs=2
   do i=1,9

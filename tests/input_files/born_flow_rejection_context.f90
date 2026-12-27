@@ -206,3 +206,34 @@ end module
 integer(8) function native_provider_result_bytes()
   native_provider_result_bytes=0_8
 end function
+
+! The list of the reals of a cohort (mc_gathered_reals.f90). The points of
+! this check are not in a cohort: they have no list.
+module mc_gathered_reals
+  type gathered_reals
+     integer :: n=0,latest=0
+  end type
+contains
+  logical function gather_native_reals()
+    gather_native_reals=.false.
+  end function
+  subroutine gather_native_real(list,emission,owner,sequence,fold)
+    use iso_fortran_env, only: int64
+    use mc_point_state, only: native_real_emission
+    type(gathered_reals) :: list
+    type(native_real_emission) :: emission
+    integer(int64) :: owner
+    integer :: sequence,fold
+    error stop 'A real was gathered outside a cohort'
+  end subroutine
+  subroutine fill_gathered_reals(list,owner)
+    use iso_fortran_env, only: int64
+    type(gathered_reals) :: list
+    integer(int64) :: owner
+    if (list%n/=0) error stop 'A list outside a cohort'
+  end subroutine
+  subroutine drop_gathered_reals(list)
+    type(gathered_reals) :: list
+    if (list%n/=0) error stop 'A list outside a cohort'
+  end subroutine
+end module

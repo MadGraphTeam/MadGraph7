@@ -14,6 +14,11 @@ class TestNativeScheduler(unittest.TestCase):
     def test_waiting_lanes_close_in_order_and_queues_keep_their_stream(self):
         self.check('all')
 
+    def test_gathered_reals_are_evaluated_once_before_any_draw_closes(self):
+        """A draw that gathers its reals never waits: it is activated once
+        for its sectors and once to close, and one dispatch comes between."""
+        self.check('gather')
+
     def test_prepare_stage_records_each_draw_and_selects_each_sector_once(self):
         """The FKS group of every draw is chosen in the order of the draws,
         before any starts, then its order of the s-channel masses and the
@@ -70,9 +75,34 @@ contains
   end subroutine
 end module
 
+! The list of the reals of a cohort (mc_gathered_reals.f90)
+module mc_gathered_reals
+  implicit none
+  type gathered_reals
+     integer :: n=0
+  end type
+  logical :: gathering=.false.,open=.false.
+  integer :: recorded=0,evaluated=0,dispatches=0
+contains
+  subroutine begin_gathered_reals()
+    recorded=0
+    evaluated=0
+    open=.true.
+  end subroutine
+  subroutine dispatch_gathered_reals(sampled)
+    integer,intent(in) :: sampled
+    if (sampled<0.or.sampled>recorded) error stop 'Wrong share of the timer'
+    if (.not.open) error stop 'Second dispatch of a cohort'
+    open=.false.
+    evaluated=recorded
+    dispatches=dispatches+1
+  end subroutine
+end module
+
 module mc_native_points
   use iso_fortran_env, only: int64
   use mc_native_context
+  use mc_gathered_reals, only: gathered_reals
   implicit none
   integer,parameter :: mc_wait_real=1,mc_fold_complete=0
   type sample_fixture
@@ -91,7 +121,9 @@ module mc_native_points
      type(sample_fixture) :: sample
      type(outer_fixture) :: outer
      type(native_provider_request) :: provider
+     type(gathered_reals) :: gathered
   end type
+  integer :: activated=0
   integer :: active=0,closed=0,recycled=0,settled=0,released=0,stages=0
 contains
   subroutine begin_native_stage()
@@ -115,6 +147,7 @@ contains
   subroutine activate_native_point(point)
     type(native_mc_point) :: point
     if (active/=0) error stop 'Interfering active point'
+    activated=activated+1
     active=point%draw_id
   end subroutine
   subroutine park_native_point(point)
@@ -298,6 +331,7 @@ end subroutine
 
 subroutine sigintF_advance(point,x,vol,ifl,f)
   use mc_native_points
+  use mc_gathered_reals, only: gathering,open,recorded,evaluated
   use mint_module, only: virtual_lane,order
   type(native_mc_point) :: point
   real(8) :: x(3),vol,f(2)
@@ -310,7 +344,16 @@ subroutine sigintF_advance(point,x,vol,ifl,f)
   if (ifl==2) then
      closed=closed+1
      if (closed/=active) error stop 'Out-of-order fit'
+     if (open.or.evaluated/=recorded) error stop 'Closed a draw before its reals were evaluated'
      f(2)=point%received
+     if (gathering) f(2)=point%gathered%n
+     return
+  endif
+  if (gathering) then
+     ! draw i leaves i-1 reals in the list and goes on
+     if (.not.open) error stop 'A real after the dispatch'
+     point%gathered%n=int(active)-1
+     recorded=recorded+point%gathered%n
      return
   endif
   if (point%status==mc_wait_real) then
@@ -335,6 +378,7 @@ program check
   use mint_module
   use mc_decision_ledger, only: current_draw
   use mc_born_support, only: trace,available
+  use mc_gathered_reals, only: gathering,dispatches,evaluated
   implicit none
   type(mint_draw) :: draws(3)
   type(mint_draw) :: many(5)
@@ -344,6 +388,21 @@ program check
   integer :: i,stream
   call timing_reset()
   call get_command_argument(1,mode)
+  if (mode=='gather') then
+     gathering=.true.
+     do i=1,5
+        many(i)%id=i
+        many(i)%coordinates=i
+     enddo
+     call prepare(many)
+     if (any(calls/=0)) error stop 'A draw waited for a real'
+     if (dispatches/=1.or.evaluated/=10) error stop 'Not one dispatch of all the reals'
+     do i=1,5
+        if (many(i)%integrals(2)/=i-1) error stop 'A draw lost its reals'
+     enddo
+     if (activated/=10) error stop 'More than two activations per draw'
+     stop
+  endif
   if (mode/='all') then
      available=mode/='stage-unavailable'
      do i=1,5
