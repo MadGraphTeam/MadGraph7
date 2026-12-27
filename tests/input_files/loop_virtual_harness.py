@@ -79,6 +79,7 @@ namespace
     int nrs[4] = { 0, 0, 0, 0 };
     double nrs_acc[2] = { -1., -1. };
     double ml_time = 0; // MadLoop's time for the point
+    std::vector<double> dd_coup; // --energy-spread: the rescue's couplings at the point's scale
   };
   // The slowest events of a run, slowest first: their time, point and return code
   struct Slow
@@ -288,8 +289,20 @@ int main( int argc, char** argv )
     note_slow( slow_ml, pt.ml_time, i, pt.ret );
   }
   const double t_ml = std::chrono::duration<double>( clock::now() - t0 ).count();
-  // --energy-spread: MadLoop back to the card's scale, at which the checks of the couplings read it
-  if( spread > 0 ) ml_harness_scale( points[0].mur );
+  // --energy-spread: the couplings that MadLoop's rescue computes from each point's scale
+  // (MP_UPDATE_AS_PARAM), for the C++'s; then MadLoop back to the card's scale, at which the checks
+  // of the couplings read it
+  if( spread > 0 )
+  {
+    std::vector<double> unused( 2 * Kernel::nparameters + 2 );
+    for( Point& pt: points )
+    {
+      ml_harness_scale( pt.mur );
+      pt.dd_coup.assign( 8 * Kernel::ncouplings + 4, 0. );
+      ml_harness_mp_inputs( pt.dd_coup.data(), unused.data() );
+    }
+    ml_harness_scale( points[0].mur );
+  }
   Virtual virt( process, params, false, filters ); // after MadLoop, which sets COLLIER up when it first uses it
   if( ml_harness_ct_done() ) madmatrix_cuttools_initialised(); // the same CutTools, initialised by MadLoop
   // the couplings and parameters of the kernel (fixed in a standalone output), as MadLoop has them
@@ -396,6 +409,8 @@ int main( int argc, char** argv )
       dd_coup[4 * ( Kernel::ncouplings + n )] = cdp[n].real();
       dd_coup[4 * ( Kernel::ncouplings + n ) + 2] = cdp[n].imag();
     }
+    if( spread > 0 ) // the flavour couplings are MadLoop's double ones, of the card's scale
+      for( Point& pt: points ) std::copy( dd_coup.begin() + 4 * Kernel::ncouplings, dd_coup.end(), pt.dd_coup.begin() + 4 * Kernel::ncouplings );
   }
   int rescued = 0, rescued_stable = 0;
   double t_rescue = 0;
@@ -506,7 +521,7 @@ int main( int argc, char** argv )
       ev.p_user = &pt.p[0][0];
     }
     // the rescue of an event that Virtual flagged, with what its answer holds for the rescue
-    auto rescueEvent = [&]( const Event& ev, Answer& a ) {
+    auto rescueEvent = [&]( const int l, const Event& ev, Answer& a ) {
       madmatrix_loop_rescue_event r{};
       r.row = ev.row;
       r.hel = ev.hel;
@@ -524,7 +539,7 @@ int main( int argc, char** argv )
       r.evaluations = a.evaluations.data();
       r.dd_parameters = dd_param.data();
       r.dd_ncouplings = 2 * Kernel::ncouplings;
-      r.dd_couplings = dd_coup.data();
+      r.dd_couplings = spread > 0 ? points[first + l].dd_coup.data() : dd_coup.data();
       r.ans = a.ans.data();
       r.prec = a.prec.data();
       r.ret_code = &a.ret_code;
@@ -568,7 +583,7 @@ int main( int argc, char** argv )
         done[l] = evaluated[l];
         if( !done[l] && rescue_handle )
         {
-          flagged.push_back( rescueEvent( events[l], answers[l] ) );
+          flagged.push_back( rescueEvent( l, events[l], answers[l] ) );
           done[l] = 1;
           rescued_points.push_back( first + l );
         }
@@ -592,7 +607,7 @@ int main( int argc, char** argv )
             done[l] = 0;
             return;
           }
-          std::vector<madmatrix_loop_rescue_event> one( 1, rescueEvent( ev, a ) );
+          std::vector<madmatrix_loop_rescue_event> one( 1, rescueEvent( l, ev, a ) );
           rescueRun( one );
           rescued_points.push_back( first + l );
         };

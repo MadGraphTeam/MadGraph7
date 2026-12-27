@@ -35,24 +35,29 @@ def meta(name, size=1):
 
 
 count = {name: meta(name)[0] for name in ('PARTICLE_COUNT', 'HELICITY_COUNT', 'COLOR_COUNT', 'COLOR_LINK_COUNT',
-                                          'SPIN_LEG_COUNT', 'SQUARED_ORDER_COUNT', 'AMPLITUDE_ORDER_COUNT')}
-legs, rows, colors, links, spins, squares, orders = count.values()
+                                          'SPIN_LEG_COUNT', 'SQUARED_ORDER_COUNT', 'AMPLITUDE_ORDER_COUNT', 'DIAGRAM_COUNT')}
+legs, rows, colors, links, spins, squares, orders, diagrams = count.values()
 sizes = {'MATRIX_ELEMENT': 1, 'SQUARED_ORDERS': squares, 'COLOR_CORRELATED': squares * links,
          'HELICITY_FLIP': 2 * squares * spins, 'HELICITY_MATRIX_ELEMENTS': orders * rows,
-         'COLOR_FLOW_WEIGHTS': colors, 'COLOR_AMPLITUDES': 2 * rows * orders * colors}
+         'COLOR_FLOW_WEIGHTS': colors, 'COLOR_AMPLITUDES': 2 * rows * orders * colors,
+         'DIAGRAM_AMP2': diagrams}
 sizes = {name: size for name, size in sizes.items() if size}
 pointers = lambda arrays: (c_void_p * len(arrays))(*[ctypes.cast(a, c_void_p).value for a in arrays])
 inputs = ('UMAMI_IN_MOMENTA', 'UMAMI_IN_ALPHA_S', 'UMAMI_IN_FLAVOR_INDEX')
 
 
-def call(events, names):
+def call(events, names, e=None):
     points, flavours = zip(*events)
     n = len(points)
+    keys_in = inputs + ('UMAMI_IN_G_EW',) * (e is not None)
     given = [(c_double * (4 * legs * n))(*[p[i][k] for k in range(4) for i in range(legs) for p in points]),
              (c_double * n)(*[0.11 + 0.001 * i for i in range(n)]), (c_int * n)(*flavours)]
+    if e is not None:
+        given.append((c_double * n)(*e))
     arrays = [(c_double * (sizes[name] * n))() for name in names]
     code = lib.umami_matrix_element(
-        handle, c_size_t(n), c_size_t(n), c_size_t(0), c_size_t(3), (c_int * 3)(*[keys[i] for i in inputs]),
+        handle, c_size_t(n), c_size_t(n), c_size_t(0), c_size_t(len(given)),
+        (c_int * len(given))(*[keys[i] for i in keys_in]),
         pointers(given), c_size_t(len(names)), (c_int * len(names))(*[keys['UMAMI_OUT_' + i] for i in names]),
         pointers(arrays))
     assert code == 0, code
@@ -66,6 +71,14 @@ report = {'counts': count, 'helicities': meta('HELICITIES', rows * legs), 'spin_
           'all': call(points, list(sizes)), 'with_bad': call(points[:2] + [bad] + points[3:], list(sizes)),
           'three': call(points[:3], list(sizes)), 'one': call(points[:1], list(sizes)),
           'alone': {name: call(points, [name]) for name in sizes}}
+if squares > 1:
+    # the electric coupling of the card times another factor for every event
+    alpha = c_double()
+    assert lib.umami_get_parameter(handle, b'aEWM1', byref(alpha), None) == 0
+    report['e_factors'] = [2. - 0.3 * i for i in range(len(points))]
+    report['e_powers'] = meta('SQUARED_ORDER_POWERS', 2 * squares)[squares:]
+    report['at_e'] = call(points, list(sizes), [f * (4 * 3.141592653589793 / alpha.value)**0.5
+                                                for f in report['e_factors']])
 print('\nREPORT' + json.dumps(report), flush=True)
 '''
 
@@ -223,14 +236,21 @@ class TestNloBornLibrary(unittest.TestCase):
             self.assertEqual((counts['SQUARED_ORDER_COUNT'], report['spin_legs']), (squares, [5]))
             self.assertGreaterEqual(counts['COLOR_COUNT'], 4)
             for i, event in enumerate(report['all']):
-                expected = self.expected(report, event, data)
-                norm = event['SQUARED_ORDERS'][0] / expected['SQUARED_ORDERS'][0]
-                expected = {name: [norm * values[k] for k in range(len(event[name]))]
-                            for name, values in expected.items() if name != 'COLOR_AMPLITUDES'}
-                self.compare({name: event[name] for name in expected}, expected, 1e-12, message)
+                for values in [event] + report.get('at_e', [])[i:i + 1]:
+                    expected = self.expected(report, values, data)
+                    norm = values['SQUARED_ORDERS'][0] / expected['SQUARED_ORDERS'][0]
+                    expected = {name: [norm * numbers[k] for k in range(len(event[name]))]
+                                for name, numbers in expected.items() if name not in ('COLOR_AMPLITUDES', 'DIAGRAM_AMP2')}
+                    self.compare({name: values[name] for name in expected}, expected, 1e-12, message)
+                    self.assertAlmostEqual(sum(values['DIAGRAM_AMP2']), 1., 12, message)
+                if 'at_e' in report:
+                    scaled = [value * report['e_factors'][i]**power
+                              for value, power in zip(event['SQUARED_ORDERS'], report['e_powers'])]
+                    for value, correct in zip(report['at_e'][i]['SQUARED_ORDERS'], scaled):
+                        self.assertAlmostEqual(value / correct, 1., 12, message)
                 # the same event in other company, and one output at a time
-                same = {'d': 1e-13, 'v': 1e-5}[precision]
-                self.compare(event, reference[i], {'d': 1e-11, 'v': 1e-3}[precision], message + ' against scalar d')
+                same = {'d': 1e-13, 'm': 1e-5, 'v': 1e-5}[precision]
+                self.compare(event, reference[i], {'d': 1e-11, 'm': 1e-11, 'v': 1e-3}[precision], message + ' against scalar d')
                 if i != 2:
                     self.compare(report['with_bad'][i], event, same, message + ' next to a bad point')
                 if i < 3:
@@ -244,7 +264,7 @@ class TestNloBornLibrary(unittest.TestCase):
 
     def test_algebra(self):
         """u d > u d g with QCD and electroweak amplitudes"""
-        self.check('u d > u d g QCD^2<=6 QED^2<=4', 3, 'dv')
+        self.check('u d > u d g QCD^2<=6 QED^2<=4', 3, 'dmv')
 
     def test_algebra_of_recycled_amplitudes(self):
         """q q > q q g, q = u d, in QCD, with and without helicity recycling: the
