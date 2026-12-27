@@ -15630,10 +15630,9 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                 not 'no_helrecycling' in flaglist and \
                 not (self._curr_amps and isinstance(
                     self._curr_amps[0], loop_diagram_generation.LoopAmplitude)):
-                for (name, flag, out) in wanted_lorentz[:]:
-                    if out == 0:
-                        newflag = list(flag) + ['P1N']
-                        wanted_lorentz.append((name, tuple(newflag), -1))
+                import madgraph.madevent.hel_recycle as hel_recycle
+                wanted_lorentz.extend(
+                    hel_recycle.amplitude_split_lorentz(wanted_lorentz))
                 
             # For a unique output of multiple type of exporter need to store this
             # information.             

@@ -675,7 +675,8 @@ class TestCompiledCardOfEachExecutable(unittest.TestCase):
         command.options, command.nb_core = {'run_mode': 2}, 1
         command.run_card = {'pdlabel': 'nn23nlo', 'lpp1': 1, 'lpp2': 1, 'pineappl': False,
                             'vector_size': 1, 'nlo_gen_vector_size': 0,
-                            'nlo_real_backend': 'auto'}
+                            'nlo_real_backend': 'auto', 'hel_recycling_real': False,
+                            'hel_recycling_born': False}
         with mock.patch.object(amcatnlo_run_interface.cluster, 'MultiCore', Cluster), \
                 mock.patch.object(amcatnlo_run_interface.misc, 'compile'), \
                 mock.patch.object(amcatnlo_run_interface, 'nlo_real_commonlib_dir',

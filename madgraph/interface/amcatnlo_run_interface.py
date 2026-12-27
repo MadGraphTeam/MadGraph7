@@ -314,6 +314,76 @@ def resolve_nlo_born_backend(subprocesses, p_dirs, real_backend):
     return 'scalar'
 
 
+HEL_RECYCLING_FLAGS = ('hel_recycling_real', 'hel_recycling_born')
+
+
+def built_hel_recycling(me_dir):
+    """The run-card entries hel_recycling_real and hel_recycling_born that the
+    code of the MadMatrix libraries of an mg7 output is for, from the state that
+    madmatrix/hel_recycling_filter.py keeps in each library directory. Without
+    the entry of a group that the output has no library of."""
+    built = {}
+    for path in misc.glob(pjoin('SubProcesses', 'PMM_*', 'HelRecyclingFilter.json'), me_dir):
+        name = os.path.basename(os.path.dirname(path))
+        flag = HEL_RECYCLING_FLAGS[0 if re.match(r'PMM_B\d+_R\d+$', name) else 1]
+        with open(path) as stream:
+            cards = json.load(stream).get('cards')
+        # None: no launch has measured the filter yet; ['plain']: the entry was off
+        built[flag] = built.get(flag, False) or cards not in (None, ['plain'])
+    return built
+
+
+def update_hel_recycling(me_dir, run_card, gpu_reals, mg5_path=None, nb_core=None):
+    """Write the code of the MadMatrix libraries of an mg7 output as the run
+    card asks for: with helicity recycling (hel_recycling_real for the real
+    emission, hel_recycling_born for the Borns and the other counterterms), for
+    the helicities and the amplitudes that vanish at the parameters of this run,
+    or without. To call once the parameters are known and before anything is
+    built (madmatrix/nlo_hel_recycling.py).
+
+    gpu_reals: the real matrix elements run on a GPU, whose code is never
+    recycled. That code is made by MadGraph (mg5_path, when it is not the
+    caller). Without it the libraries stay as they are, which is right for any
+    parameters: they check at run time that what they skip vanishes. Only
+    switching recycling off is then refused."""
+    flags = {flag: bool(run_card[flag]) for flag in HEL_RECYCLING_FLAGS}
+    built = built_hel_recycling(me_dir)
+    if not built:
+        asked = [flag for flag in flags if flags[flag] and flag in run_card.user_set]
+        if asked:
+            logger.warning('%s: this output has no MadMatrix library with helicity '
+                           'recycling (it needs --me_exporter=mg7): not used.'
+                           % ', '.join(asked))
+        return
+    if gpu_reals and flags['hel_recycling_real']:
+        logger.info('hel_recycling_real: not used on a GPU backend.')
+        flags['hel_recycling_real'] = False
+    if not any(flags.values()) and not any(built.values()):
+        return
+    if aMCatNLO and mg5_path and mg5_path not in sys.path:
+        sys.path.append(mg5_path)
+    try:
+        from madmatrix import nlo_hel_recycling
+    except ImportError as error:
+        stale = [flag for flag in built if built[flag] and not flags[flag]]
+        if stale:
+            raise aMCatNLOError('%s = False: the libraries of this output are built with '
+                                'helicity recycling, and MadGraph7, which writes the code '
+                                'without it, cannot be loaded (%s). Set mg5_path in '
+                                'Cards/amcatnlo_configuration.txt.' % (', '.join(stale), error))
+        logger.warning('Helicity recycling needs MadGraph7, which cannot be loaded (%s; '
+                       'mg5_path in Cards/amcatnlo_configuration.txt): the matrix elements '
+                       'stay as they were last built.' % error)
+        return
+    card = pjoin(me_dir, 'Source', 'param_card_compiled.dat')
+    if not os.path.isfile(card):
+        card = pjoin(me_dir, 'Cards', 'param_card.dat')
+    # in the rest frame of final-state particles the beams are not along z
+    legs = run_card.get_me_frame_legs()
+    nlo_hel_recycling.update(me_dir, flags, card, nb_core=nb_core, log=logger,
+                             generic_frame=bool(legs) and sorted(legs) != [1, 2])
+
+
 def max_fks_configs(subprocesses, default=50):
     """The largest number of FKS configurations of the P* directories in
     subprocesses (read from their nFKSconfigs.inc), and at least default.
@@ -2468,6 +2538,19 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                                           'in %s. Rerun without --nocompile to update the '
                                           'executable and integration channels.' % p_dir)
 
+    def check_hel_recycling_nocompile(self):
+        """--nocompile: refuse a run card that asks for other libraries than
+        those that were built last."""
+        for flag, built in built_hel_recycling(self.me_dir).items():
+            wanted = bool(self.run_card[flag])
+            if flag == 'hel_recycling_real' and self.nlo_real_backend() in ('cuda', 'hip'):
+                wanted = False
+            if wanted != built:
+                raise aMCatNLOError(
+                    '%s = %s in the run card, but the matrix elements were compiled %s '
+                    'helicity recycling. Rerun without --nocompile.'
+                    % (flag, self.run_card[flag], 'with' if built else 'without'))
+
     def restore_compiled_card(self, p_dirs, exe):
         """--nocompile: give the MadMatrix libraries the card that the
         executables exe were compiled with.
@@ -2517,7 +2600,9 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
         operational = {'iseed', 'nevents', 'nevt_job', 'run_tag', 'req_acc',
                        'req_acc_fo', 'npoints_fo_grid', 'niters_fo_grid', 'npoints_fo',
                        'niters_fo', 'fo_lhe_weight_ratio', 'fo_lhe_postprocessing',
-                       'vector_size', 'nlo_gen_vector_size', 'nlo_real_backend'}
+                       'vector_size', 'nlo_gen_vector_size', 'nlo_real_backend',
+                       # what they change is in the libraries, bound below
+                       'hel_recycling_real', 'hel_recycling_born'}
         physics_card = {key: copy.deepcopy(value) for key, value in self.run_card.items()
                         if key.lower() not in operational}
 
@@ -6449,6 +6534,7 @@ RESTART = %(mint_mode)s
         if all([os.path.exists(pjoin(self.me_dir, 'SubProcesses', p_dir, exe)) \
                 for p_dir in p_dirs]) and options['nocompile']:
             self.check_real_channels_nocompile(p_dirs,exe)
+            self.check_hel_recycling_nocompile()
             self.restore_compiled_card(p_dirs, exe)
             return
 
@@ -6530,6 +6616,20 @@ RESTART = %(mint_mode)s
 
         # create param_card.inc and run_card.inc
         self.do_treatcards('', amcatnlo=True, mode=mode)
+
+        # the MadMatrix libraries of an mg7 output, with or without helicity
+        # recycling, for the param_card just written
+        if misc.glob(pjoin(self.me_dir, 'SubProcesses', 'PMM_*')) or \
+                any(self.run_card[flag] for flag in HEL_RECYCLING_FLAGS):
+            try:
+                nb_core = int(self.options['nb_core'])
+            except (KeyError, TypeError, ValueError):
+                nb_core = None
+            update_hel_recycling(
+                self.me_dir, self.run_card,
+                gpu_reals=self.nlo_real_backend() in ('cuda', 'hip'),
+                mg5_path=self.options.get('mg5_path'),
+                nb_core=nb_core)
 
         # read the run_card to find if PineAPPL is used or not
         if self.run_card['pineappl']:

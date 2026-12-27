@@ -2052,8 +2052,10 @@ class TestHelRecyclingFilter(unittest.TestCase):
         def write_build(pdir, recipe, good, zeros):
             written.append((good, zeros))
             return None if good is None else len(good)
-        with mock.patch.object(self.hrf.ProbeTree, 'measure',
-                               return_value=measured) as measure, \
+        with mock.patch.object(self.hrf.ProbeTree, 'measure_all',
+                               side_effect=lambda pdirs, cards:
+                               dict.fromkeys(pdirs, measured or RuntimeError('no filter'))
+                               ) as measure, \
              mock.patch.object(self.hrf, 'write_build', side_effect=write_build):
             result = self.hrf.update(
                 root, cards, ['SubProcesses/P1_x'],
@@ -2109,8 +2111,9 @@ class TestHelRecyclingFilter(unittest.TestCase):
         root2 = os.path.join(self.tmp, 'out')
         from unittest import mock
         self.hrf.write_state(pdir, dict(self.hrf.read_state(pdir), cards=['x']))
-        with mock.patch.object(self.hrf.ProbeTree, 'measure',
-                               side_effect=RuntimeError('no build')), \
+        with mock.patch.object(self.hrf.ProbeTree, 'measure_all',
+                               side_effect=lambda pdirs, cards:
+                               dict.fromkeys(pdirs, RuntimeError('no build'))), \
              mock.patch.object(self.hrf, 'write_build', return_value=None) as write:
             self.hrf.update(root2, [self.cards['b']], ['SubProcesses/P1_x'])
         write.assert_called_once()

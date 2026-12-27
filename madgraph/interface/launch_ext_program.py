@@ -653,6 +653,7 @@ class FKSSALauncher(ExtLauncher):
         logger.info(
             'Compiling Source libraries for the FKS standalone check...')
         misc.compile(cwd=pjoin(me_dir, 'Source'))
+        self._set_hel_recycling(me_dir)
 
         sub_path = pjoin(me_dir, 'SubProcesses')
         born_dirs = sorted(pjoin(sub_path, p) for p in os.listdir(sub_path)
@@ -742,6 +743,21 @@ class FKSSALauncher(ExtLauncher):
                  subprocesses, p_dirs, backend)})
         logger.info('NLO real-emission backend (run_card nlo_real_backend): '
                     '%s' % backend)
+
+    @staticmethod
+    def _set_hel_recycling(me_dir):
+        """For an output made with --me_exporter=mg7, write its MadMatrix
+        libraries with or without helicity recycling, as the run_card asks for
+        (hel_recycling_real, hel_recycling_born) and as the aMC@NLO run
+        interface does (update_hel_recycling)."""
+        if not misc.glob(pjoin(me_dir, 'SubProcesses', 'PMM_*')):
+            return
+        import madgraph.interface.amcatnlo_run_interface as amcatnlo_run
+        run_card_path = pjoin(me_dir, 'Cards', 'run_card.dat')
+        run_card = banner_mod.RunCardNLO(
+            run_card_path if os.path.isfile(run_card_path) else None)
+        amcatnlo_run.update_hel_recycling(
+            me_dir, run_card, gpu_reals=run_card['nlo_real_backend'] in ('cuda', 'hip'))
 
     def _run_limits(self, born_path):
         """build and run test_soft_col_limits; True if no check FAILED."""

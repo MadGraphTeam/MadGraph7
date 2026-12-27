@@ -3,11 +3,11 @@
 // Integrated with the MadGraph7 project in Feb 2026.
 //
 // The NLO Born outputs (NloBorn.h). The colour amplitudes of every helicity row
-// that contributes come from the backend's calculate_jamps, one event page at a
-// time; the colour and spin algebra is done here, per event, in double
-// precision. It is the algebra of the Fortran FKS Born (born.f of a MadFKS P
-// directory, and the colour density of madgraph/iolibs/born_support.py), term by
-// term:
+// that contributes come from the backend's calculate_jamps_of_rows (recycled or
+// not), one event page at a time; the colour and spin algebra is done here, per
+// event, in double precision. It is the algebra of the Fortran FKS Born (born.f
+// of a MadFKS P directory, and the colour density of
+// madgraph/iolibs/born_support.py), term by term:
 //  - the colour density D(s, p): for every helicity row and every ordered pair
 //    (m, n) of amplitude orders of squared order s, Re(A_m,j A*_n,i) for the
 //    colour pair p = (i <= j);
@@ -36,7 +36,7 @@
 #include "ProcessData.h"
 #include "ProcessParameters.h"
 #include "ProcessTables.h"
-#include "SigmaKin.h"            // calculate_jamps, getHelicities, broken_symmetry_factor
+#include "SigmaKin.h"            // calculate_jamps_of_rows, broken_symmetry_factor
 #include "process_fingerprint.h" // UmamiOrders
 
 #include <algorithm>
@@ -389,7 +389,6 @@ namespace madmatrix
     static thread_local Scratch s;
     select_rows( params, s );
     const int nrows = (int)s.rows.size();
-    const short* hels = getHelicities();
     const bool wantAmp2 = out.diagram_amp2 != nullptr;
     s.jamps.resize( (size_t)std::max( nrows, 1 ) * nParity * njampso );
     s.jl.resize( (size_t)std::max( nrows, 1 ) * njampso );
@@ -401,14 +400,9 @@ namespace madmatrix
       bool used = false;
       for( int l = 0; l < npage && !used; l++ ) used = s.eventOfLane[ievt00 + l] >= 0;
       if( !used ) continue; // a page of padding only
-      // calculate_jamps adds the |amp|^2 of every row to the numerators of the page
+      // the |amp|^2 of every row is added to the numerators of the page
       if( wantAmp2 ) std::fill( numerators + ievt00 * ndiagrams, numerators + ( ievt00 + npage ) * ndiagrams, fptype_amp( 0 ) );
-      for( int i = 0; i < nrows; i++ )
-      {
-        cxtype_amp_sv* jamp_sv = &s.jamps[(size_t)i * nParity * njampso];
-        for( int j = 0; j < nParity * njampso; j++ ) jamp_sv[j] = cxzero_sv<cxtype_amp_sv>();
-        calculate_jamps( params, hels + (size_t)s.rows[i] * npar, nullptr, allmomenta, allcouplings, allflavors, jamp_sv, wantAmp2, numerators, denominators, nullptr, (int)ievt00 );
-      }
+      calculate_jamps_of_rows( params, s.rows.data(), nrows, allmomenta, allcouplings, allflavors, s.jamps.data(), wantAmp2, numerators, denominators, (int)ievt00 );
       for( int iParity = 0; iParity < nParity; iParity++ )
       {
         for( int ieppV = 0; ieppV < neppV; ieppV++ )
