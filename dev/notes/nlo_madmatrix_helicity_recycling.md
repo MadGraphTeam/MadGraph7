@@ -1,7 +1,7 @@
 # Helicity recycling in the MadMatrix libraries of NLO outputs
 
-Status (2026-12-27): built and validated on the branch of the draft NLO PR. Off by default: the two run-card
-entries are `False` until the default is decided.
+Status (2026-12-27): built and validated on the branch of the draft NLO PR. Off for now: the two run-card
+entries are `False`, and both become `True` in phase 5 of the reactivation plan, with the other defaults (decision 25).
 
 An NLO output of `--me_exporter=mg7` evaluates its real emission and everything at a Born point with MadMatrix
 libraries (`SubProcesses/PMM_*`). Until now they were all plain code. They can now use the helicity recycling of the
@@ -17,7 +17,8 @@ is not computed. The numbers do not change.
 
 - The user can add the lines to the card, use `set`, or show the section with `update hel_recycling`.
 - The entries are independent. A change goes through the compile step of the next launch.
-- `--nocompile` (`-x`) refuses a card whose entries are not those of the last build.
+- `--nocompile` (`-x`) refuses an entry that is off when the last build was recycled. For an entry that is on, plain
+  libraries are right: a warning says that it has no effect.
 - `output --hel_recycling=False` leaves the recycled code out of the output; the entries then only give a warning.
 
 ## Why it was plain before
@@ -60,7 +61,8 @@ along z keeps these zeros, a transverse boost does not.
 ### Checks at run time
 
 - The good-helicity scan of the first events compares the skipped pairs with the parameters in use. If one is alive,
-  the library uses its plain code and prints a WARNING ("WITHOUT the helicity..."). No run below printed it.
+  the library uses its plain code and prints a WARNING ("WITHOUT recycling"), which the launch repeats if it
+  finds it in the log of `test_ME` or `test_MC`. No run below printed it.
 - A helicity row that is not in the tables is computed with the plain code.
 - The probe scans many points at several energies, so nothing is dropped for vanishing at one point.
 
@@ -71,7 +73,8 @@ along z keeps these zeros, a transverse boost does not.
 | several amplitude orders (QCD and EW mixed, SMEFT interference) | no recipe; plain, and the launch says so |
 | parameters evolved by `running.py` | no recipe; plain, and the launch says so |
 | particles of spin 3/2 or 2 | no recipe; plain |
-| EW Sudakov amplitudes (`library_unit`) | plain: they are also compiled for derivatives |
+| EW Sudakov amplitudes (`library_unit`) | plain: they are also compiled for derivatives. The Born of the same library is recycled; its probe is built without them |
+| the probes stop with any error | plain at these parameters, with a warning |
 | C++ virtual (`PMM_B<n>_V`) | not concerned |
 | GPU reals | plain; the launch says so |
 | polarised Born legs | the mg7 exporter refuses them already |
@@ -146,7 +149,147 @@ output of `--me_exporter=fortran` differs only in `bin/internal`.
 
 ## Timings
 
-TIMINGS_PENDING
+Measured with the code of `df7b0c58b2`.
+
+`--me_exporter=mg7`, flavour grouping on, `vector_size = 16`. The settings are written real/Born: 10 is real recycled, Born plain.
+
+### Whole runs (Xeon Silver 4214, CascadeLake, 24 jobs on an exclusive node)
+
+CPU summed over the channels and seeds. "ME" is the time of the reals and Borns: in fixed order the batch timer, which
+covers both and not the virtual library; in MC@NLO the two sampled timers.
+
+| run | plain CPU | ME share | virtual share | 10 | 01 | 11 | ME time, 11 | plain run repeated |
+|---|---|---|---|---|---|---|---|---|
+| `t t~ j` fixed order, AVX2, 2 seeds | 4682 s | 24.9 % | 49.6 % | -7.6 % | -3.1 % | -11.1 % | 1.91x less | -0.3 % |
+| `t t~ j` MC@NLO, AVX2, 1 seed | 3783 s | 29.2 % | 20.5 % | -10.4 % | -1.2 % | -11.7 % | 1.78x less | not done |
+| `e+ e- j` fixed order, AVX2, 3 seeds | 2866 s | 16.7 % | 2.7 % | -5.1 % | -0.5 % | -5.8 % | 1.64x less | 0.0 % (single seeds: up to 1.3 %) |
+| `e+ e- j` MC@NLO, AVX2, 1 seed | 1516 s | 18.5 % | 1.5 % | -3.6 % | +0.3 % | -4.4 % | 1.44x less | not done |
+| `e+ e- j` fixed order, AVX-512, 3 seeds | 3872 s | 20.2 % | 3.4 % | -7.3 % | -1.5 % | -8.5 % | 1.74x less | -0.3 % |
+
+Every part of the AVX-512 run of `e+ e- j` is slower than in the AVX2 run, the phase space included, so compare the
+settings within one row, not the two instruction sets. The wall times of `e+ e- j` (40 to 165 s a run) scatter more than
+the effect. For `t t~ j` in fixed order the wall time follows the CPU: -7.7 %, -2.9 %, -10.1 %.
+
+### Cost of compiling (same jobs, wall time of the step that switches the setting, checks of the poles included)
+
+| | recycled reals | plain reals | recycled Borns | plain Borns | library size, reals | library size, Borns |
+|---|---|---|---|---|---|---|
+| `t t~ j`, AVX2 (30 + 7 libraries) | 168 s (probes 53 s) | 87 s | 53 s (probes 17 s) | 50 s | 4.7 > 9.1 MB | 1.1 > 1.5 MB |
+| `e+ e- j`, AVX2 (88 + 12) | 260 s (probes 130 s) | 107 s | 60 s (probes 22 s) | 36 s | 12.3 > 15.6 MB | 1.6 > 1.9 MB |
+| `e+ e- j`, AVX-512 (88 + 12) | 341 s (probes 209 s) | 126 s | 75 s (probes 28 s) | 99 s | 14.4 > 18.6 MB | 1.8 > 2.3 MB |
+
+The plain Borns of `e+ e- j` on AVX-512 took longer than the recycled ones: steps this short scatter by tens of seconds.
+When the filter of the same `param_card` is known, the probes take 0 to 3 s instead.
+
+So the reals are paid back after about 17 minutes of running for `t t~ j` (81 s against 7.7 %) and about 50 minutes for
+`e+ e- j` (153 s against 5.1 %). The Borns of `t t~ j` cost nothing measurable (3 s, below
+the scatter of this step). Those of `e+ e- j` do not pay on AVX2: 24 s against 0.5 %, which is within the scatter.
+
+### Libraries alone (EPYC 7452, Rome, AVX2, one core, `t t~ j` and `e+ e- j`)
+
+µs per event, plain > recycled, in batches of n events of all the flavours of the library.
+
+| library | flavours | n = 1 | n = 8 | n = 16 | n = 64 | kB | compile s |
+|---|---|---|---|---|---|---|---|
+| `t t~ j` B1_B | 1 | 53.65 > 19.80 (2.71x) | 16.93 > 8.47 (2.00x) | 16.77 > 8.33 (2.01x) | 16.67 > 7.95 (2.10x) | 170 > 306 | 18 > 14 |
+| `t t~ j` B2_B | 5 | 15.32 > 5.96 (2.57x) | 4.38 > 3.21 (1.37x) | 4.19 > 2.07 (2.02x) | 4.11 > 1.93 (2.13x) | 150 > 206 | 15 > 16 |
+| `t t~ j` B1_R1 | 1 | 274 > 119 (2.30x) | 68.7 > 29.5 (2.33x) | 69.5 > 29.3 (2.37x) | 69.6 > 29.3 (2.38x) | 190 > 1131 | 13 > 32 |
+| `t t~ j` B1_R4 | 5 | 53.6 > 20.8 (2.58x) | 13.16 > 11.69 (1.13x) | 13.02 > 5.86 (2.22x) | 12.94 > 5.48 (2.36x) | 161 > 323 | 13 > 18 |
+| `t t~ j` B1_R3 | 5 | 46.8 > 18.8 (2.50x) | 11.55 > 10.74 (1.07x) | 11.48 > 5.38 (2.13x) | 11.38 > 5.02 (2.27x) | 161 > 322 | 12 > 16 |
+| `t t~ j` B2_R2 | 45 | 12.83 > 5.70 (2.25x) | 5.00 > 4.00 (1.25x) | 4.88 > 3.85 (1.27x) | 4.79 > 2.66 (1.80x) | 145 > 191 | 12 > 14 |
+| `t t~ j` B3_R2 | 45 | 12.78 > 5.47 (2.34x) | 5.64 > 3.83 (1.47x) | 5.55 > 3.67 (1.51x) | 5.43 > 2.53 (2.15x) | 145 > 195 | 13 > 15 |
+| `e+ e- j` B10_B | 1 | 7.77 > 3.89 (1.99x) | 1.92 > 0.96 (2.00x) | 1.80 > 0.83 (2.17x) | 1.71 > 0.74 (2.31x) | 133 > 159 | 19 > 13 |
+| `e+ e- j` B11_B | 1 | 5.96 > 3.58 (1.66x) | 1.47 > 0.87 (1.69x) | 1.36 > 0.74 (1.84x) | 1.30 > 0.65 (2.01x) | 137 > 159 | 15 > 12 |
+| `e+ e- j` B11_R3 | 1 | 19.65 > 8.00 (2.46x) | 4.75 > 1.85 (2.57x) | 4.62 > 1.72 (2.69x) | 4.53 > 1.62 (2.80x) | 145 > 170 | 11 > 12 |
+| `e+ e- j` B1_R1 | 1 | 29.48 > 10.51 (2.81x) | 7.18 > 2.48 (2.89x) | 7.06 > 2.34 (3.01x) | 6.99 > 2.26 (3.09x) | 132 > 216 | 11 > 14 |
+| `e+ e- j` B8_R1 | 1 | 23.44 > 10.88 (2.15x) | 5.75 > 2.56 (2.25x) | 5.65 > 2.45 (2.31x) | 5.55 > 2.35 (2.36x) | 141 > 225 | 14 > 14 |
+| `e+ e- j` B3_R7 | 1 | 9.68 > 5.44 (1.78x) | 2.26 > 1.18 (1.92x) | 2.16 > 1.09 (1.98x) | 2.07 > 1.00 (2.06x) | 140 > 158 | 11 > 12 |
+| `e+ e- j` B9_R8 | 1 | 9.66 > 5.46 (1.77x) | 2.25 > 1.19 (1.90x) | 2.15 > 1.08 (1.99x) | 2.06 > 1.00 (2.06x) | 140 > 158 | 11 > 14 |
+
+The scalar build gains 2.3x to 3.05x for `t t~ j`, and 1.5x to 2.7x for `e+ e- j`. A library with several flavours gains
+least in small batches, because a recycled build takes SIMD pages of one flavour only. A whole run sees less than the
+table for the same reason: a batch of reals holds 5.4 events on average for `t t~ j`
+and 3.2 for `e+ e- j` (fixed order, AVX2).
+
+### Libraries alone, AVX2 and AVX-512 (Xeon Silver 4214, CascadeLake, one core, `t t~ j`)
+
+`avx512y`: AVX-512 instructions on 256-bit registers. `simd_512`: 512-bit registers, which `nlo_real_backend = auto`
+takes on every machine with AVX-512. Each cell is µs per event, plain > recycled.
+
+| library | flavours | n | simd_256 | avx512y | simd_512 |
+|---|---|---|---|---|---|
+| B1_B | 1 | 8 | 16.18 > 9.03 (1.79x) | 15.65 > 8.30 (1.89x) | 21.11 > 11.47 (1.84x) |
+| B1_B | 1 | 16 | 15.99 > 8.87 (1.80x) | 15.47 > 8.13 (1.90x) | 20.90 > 11.27 (1.85x) |
+| B1_B | 1 | 64 | 15.99 > 8.75 (1.83x) | 15.35 > 8.48 (1.81x) | 20.75 > 11.08 (1.87x) |
+| B2_B | 5 | 8 | 4.43 > 3.28 (1.35x) | 4.28 > 3.18 (1.35x) | **5.52 > 6.46 (0.86x)** |
+| B2_B | 5 | 16 | 4.30 > 2.14 (2.01x) | 4.14 > 2.08 (1.99x) | 5.30 > 4.00 (1.33x) |
+| B2_B | 5 | 64 | 4.40 > 1.98 (2.22x) | 4.05 > 1.93 (2.10x) | 5.16 > 2.71 (1.90x) |
+| B1_R1 | 1 | 8 | 63.30 > 30.89 (2.05x) | 58.77 > 28.27 (2.08x) | 73.25 > 31.70 (2.31x) |
+| B1_R1 | 1 | 16 | 63.07 > 30.70 (2.05x) | 58.58 > 28.13 (2.08x) | 73.07 > 31.39 (2.33x) |
+| B1_R1 | 1 | 64 | 63.00 > 30.84 (2.04x) | 58.69 > 28.20 (2.08x) | 73.24 > 31.64 (2.32x) |
+| B1_R4 | 5 | 8 | 13.82 > 11.66 (1.18x) | 11.79 > 10.91 (1.08x) | **14.88 > 24.77 (0.60x)** |
+| B1_R4 | 5 | 16 | 13.68 > 5.84 (2.34x) | 11.62 > 5.47 (2.13x) | 14.63 > 12.46 (1.17x) |
+| B1_R4 | 5 | 64 | 13.56 > 5.77 (2.35x) | 11.53 > 5.10 (2.26x) | 14.51 > 6.19 (2.35x) |
+| B1_R3 | 5 | 8 | 11.22 > 10.79 (1.04x) | 10.42 > 9.71 (1.07x) | **12.93 > 20.62 (0.63x)** |
+| B1_R3 | 5 | 16 | 11.07 > 5.43 (2.04x) | 10.27 > 4.89 (2.10x) | 12.69 > 10.37 (1.22x) |
+| B1_R3 | 5 | 64 | 11.00 > 5.05 (2.18x) | 10.17 > 4.53 (2.24x) | 12.54 > 5.19 (2.42x) |
+| B2_R2 | 45 | 8 | 5.01 > 4.17 (1.20x) | 4.65 > 3.77 (1.23x) | **6.51 > 8.87 (0.73x)** |
+| B2_R2 | 45 | 16 | 5.17 > 3.99 (1.30x) | 4.48 > 3.60 (1.24x) | **6.27 > 8.70 (0.72x)** |
+| B2_R2 | 45 | 64 | 5.04 > 2.75 (1.83x) | 4.32 > 2.50 (1.73x) | 6.08 > 6.01 (1.01x) |
+| B3_R2 | 45 | 8 | 5.59 > 4.03 (1.39x) | 5.16 > 3.79 (1.36x) | **6.50 > 8.88 (0.73x)** |
+| B3_R2 | 45 | 16 | 5.43 > 3.85 (1.41x) | 5.01 > 3.62 (1.38x) | **6.29 > 8.69 (0.72x)** |
+| B3_R2 | 45 | 64 | 5.30 > 2.65 (2.00x) | 4.85 > 2.49 (1.95x) | 6.08 > 6.04 (1.01x) |
+
+**With `simd_512`, recycled libraries of several flavours are slower than the plain ones in small batches** (bold): 0.60x to
+0.86x at n = 8, and still 0.72x at n = 16 for 45 flavours. A recycled build takes pages of one flavour, and a page of
+eight lanes with one or two events costs as much as a full one. The reals of a whole `t t~ j` run come in batches of
+5.4 events on average. Libraries of one flavour gain 1.8x to 2.3x. With 256-bit registers nothing gets slower (1.04x at worst).
+The `e+ e- j` whole runs on AVX-512 above do not show this: all its 88 real libraries have one flavour.
+The timing cycles through the flavours of a library event by event, the worst case; the batches of a real run may be less
+mixed. Whole runs of `t t~ j` with `simd_512` and `avx512y` measure it (12494989, 12494990).
+
+The plain code is also slower with `simd_512` than with `avx512y` on this processor, by 1.2x to 1.4x at n = 16.
+
+### Do the rates agree?
+
+The totals agree within a small part of their error at the same seed: `t t~ j` 392.2 or 392.3(3.7) and 394.5 or 394.6(3.0) pb,
+`e+ e- j` 162.0(6), 161.5 or 161.7(6), 160.8 to 161.0(5) pb. No run-time fallback to the plain code, and all poles pass.
+
+Single channels are not identical. Recycled reals move a third to a half of the `e+ e- j` channel results by more
+than 1e-6, the first
+adaptive step by up to 3e-4 and the last step by up to 1.7e-2 where a run then takes another number of points. It is
+rounding, checked in two ways:
+
+- Reals of `p p > e+ e- j` near the soft and collinear limits (20 libraries, 3 limits, 6000 points each): recycled and
+  plain differ by at most 4e-8, at angles of 1e-7 to a beam. Moving the momenta by one unit in the last place there
+  changes the plain result by its own size or more (this also breaks the mass shell by a rounding unit). At the generic end of the scan (1e-1 to 1e-2) recycling changes at most 2e-13.
+- Same process, one seed, fixed order: plain scalar against plain SIMD moves a channel by up to 6.1e-4 (median 1.4e-6 in
+  the last step), recycled against plain SIMD by up to 5.8e-4 (median 1.0e-5).
+
+### Defaults
+
+Both entries are `False` for now. The user decided on 2026-12-27 that `hel_recycling_real` and `hel_recycling_born` both
+become `True` in phase 5 of the reactivation plan (decision 25), where all the defaults change together. What the
+measurements say on this choice:
+
+- Reals: 4 to 10 % less CPU in every run measured, for 1.4 (`t t~ j`), 2.6 (`e+ e- j`, AVX2) and 3.6 (`e+ e- j`,
+  AVX-512) more minutes of compilation.
+- Borns: 1 to 3 % for `t t~ j`, 1.5 % for `e+ e- j` on AVX-512, nothing measurable for `e+ e- j` on AVX2. The compilation
+  costs at most some tens of seconds more.
+- Open point for phase 5: with `simd_512`, the choice of `auto` on AVX-512, recycled libraries of several flavours are
+  slower in small batches (table above). Grouped `t t~ j` may lose there; the whole runs will tell.
+- A short run of a light process loses time with either, because the compilation costs more than it saves. Such a user
+  sets the entries to `False`.
+
+### Timings still to come
+
+| what | job | state on 2026-12-27 |
+|---|---|---|
+| `t t~ j` fixed order with `simd_512` and with `avx512y`, CascadeLake, 1 seed | 12494989, 12494990 | starting |
+| `e+ e- j` MC@NLO on AVX-512 (10, 01, 11); its libraries; all of `w+ j` | 12494739 | running |
+| `t t~ j` whole runs with `simd_512`, SkyLake | 12494740 | queued, start estimated 28 Dec 16:20 |
+| `e+ e- j j`, all | 12494741 | queued, start estimated 28 Dec 16:30 |
+| libraries on Genoa | 12494772 | queued, no estimate |
 
 ## Not covered
 

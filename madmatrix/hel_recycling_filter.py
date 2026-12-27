@@ -165,8 +165,10 @@ def read_state(pdir):
 
 
 def write_state(pdir, state):
-    with open(pjoin(pdir, STATE), 'w') as fsock:
+    path = pjoin(pdir, STATE)
+    with open(path + '.tmp', 'w') as fsock:
         json.dump(state, fsock, indent=1)
+    os.replace(path + '.tmp', path) # never half a file
 
 
 def launch_param_cards(base_card, launches, out_dir):
@@ -253,10 +255,13 @@ class ProbeTree(object):
             return None
         shutil.rmtree(target, ignore_errors=True)
         # the plain code: the probe build ignores the recycled files anyway
-        # (MG_HR_PROBE, HRPROBE=1), and it must not carry another's library tag
+        # (MG_HR_PROBE, HRPROBE=1), and it must not carry another's library tag.
+        # The probe never evaluates the EW Sudakov amplitudes: without
+        # EWSudakovData.h the library is built without their units
         shutil.copytree(pjoin(self.root, 'SubProcesses', name), target, symlinks=True,
                         ignore=shutil.ignore_patterns(
-                            *(_BUILD_ARTEFACTS + GENERATED + (CHUNKS, RECIPE, STATE, TAG_MK))))
+                            *(_BUILD_ARTEFACTS + GENERATED + (CHUNKS, RECIPE, STATE, TAG_MK,
+                                                              'EWSudakov', 'EWSudakovData.h'))))
         makeargs = []
         sources = pjoin(self.path, 'SubProcesses', PROBE_SOURCES)
         if os.path.isdir(sources):
@@ -343,7 +348,8 @@ class ProbeTree(object):
 
     def set_card(self, card):
         """The card the probes of the tree read."""
-        shutil.copy(card, pjoin(self.path, 'Cards', 'param_card.dat'))
+        # the contents only: the next card overwrites a copy of a read-only one
+        shutil.copyfile(card, pjoin(self.path, 'Cards', 'param_card.dat'))
 
     def measure_all(self, pdirs, cards):
         """The filter of each of `pdirs` at all of `cards` (see combine), or
@@ -360,7 +366,7 @@ class ProbeTree(object):
                 def one(pdir, card=card):
                     try:
                         return self.run(pdir, card)
-                    except (RuntimeError, OSError) as error:
+                    except Exception as error:
                         return error
                 with ThreadPoolExecutor(self.nb_core) as pool:
                     for pdir, result in zip(todo, pool.map(one, todo)):
@@ -429,10 +435,12 @@ def set_tag(pdir, tag):
 
 
 def drop_objects(pdir):
-    """The objects of `pdir`, of every backend: the build has no dependency on
-    the recycled files, which have just changed."""
+    """The CPU objects of `pdir`: the build has no dependency on the recycled
+    files, which have just changed. A GPU build is the plain code whatever the
+    filter (backend/gpu/SigmaKin.cc) and stays."""
     for path in glob.glob(pjoin(pdir, 'build.*')):
-        shutil.rmtree(path, ignore_errors=True)
+        if not os.path.basename(path).startswith(('build.cuda', 'build.hip')):
+            shutil.rmtree(path, ignore_errors=True)
     for path in glob.glob(pjoin(pdir, '*.o')) + glob.glob(pjoin(pdir, '.build.*')):
         os.remove(path)
 
@@ -560,7 +568,11 @@ def update(root, cards, pdirs, nb_core=None, subprocesses_json=None, log=None,
     filters = {}
     if cards is not None and states and tree.available():
         paths = [pjoin(root, pdir) for pdir in states]
-        filters = dict(zip(states, map(tree.measure_all(paths, cards).get, paths)))
+        try:
+            filters = dict(zip(states, map(tree.measure_all(paths, cards).get, paths)))
+        except Exception as error:
+            # whatever stops the probes, the plain code is right
+            filters = dict.fromkeys(states, error)
     for pdir, state in states.items():
         path = pjoin(root, pdir)
         name = os.path.basename(os.path.normpath(pdir))
@@ -588,6 +600,10 @@ def update(root, cards, pdirs, nb_core=None, subprocesses_json=None, log=None,
                 continue
         with open(pjoin(path, RECIPE)) as fsock:
             recipe = json.load(fsock)
+        # Until the last write_state, a filter that no measurement gives: an
+        # interrupted rewrite is done again, never taken for a finished one
+        write_state(path, dict(state, cards=['incomplete'], recycled=True,
+                               good_hels=[], zero_perhel=[]))
         nrows = write_build(path, recipe, good, zeros)
         if nrows is None:
             new = dict(state, cards=key, recycled=False)

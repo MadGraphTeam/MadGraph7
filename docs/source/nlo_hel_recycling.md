@@ -19,8 +19,9 @@ of the same output.
   run, and compiles the matrix elements with that. This takes about one more
   compilation of each matrix element. A later launch repeats it only if the
   `param_card` or `me_frame` changed.
-- A launch with `--nocompile` stops if these parameters are not those of the
-  last compilation.
+- A launch with `--nocompile` stops if one of these parameters is `False` and the
+  matrix elements were last compiled with recycling. If it is `True` and they were
+  compiled without, a warning says that it has no effect.
 - The result stays right at any parameters. If an amplitude that was skipped
   turns out not to vanish, the matrix element prints a warning and uses the
   complete code.

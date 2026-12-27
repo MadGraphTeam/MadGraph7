@@ -2542,17 +2542,21 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                                           'executable and integration channels.' % p_dir)
 
     def check_hel_recycling_nocompile(self):
-        """--nocompile: refuse a run card that asks for other libraries than
-        those that were built last."""
+        """--nocompile: refuse recycled libraries when the run card turns
+        recycling off. Plain libraries are right for an entry that is on:
+        warn that it has no effect."""
         for flag, built in built_hel_recycling(self.me_dir).items():
             wanted = bool(self.run_card[flag])
             if flag == 'hel_recycling_real' and self.nlo_real_backend() in ('cuda', 'hip'):
                 wanted = False
-            if wanted != built:
+            if built and not wanted:
                 raise aMCatNLOError(
-                    '%s = %s in the run card, but the matrix elements were compiled %s '
-                    'helicity recycling. Rerun without --nocompile.'
-                    % (flag, self.run_card[flag], 'with' if built else 'without'))
+                    '%s = %s in the run card, but the matrix elements were compiled with '
+                    'helicity recycling. Rerun without --nocompile.' % (flag, self.run_card[flag]))
+            if wanted and not built:
+                logger.warning('%s = %s is not used: the matrix elements were compiled without '
+                               'helicity recycling. Rerun without --nocompile to use it.'
+                               % (flag, self.run_card[flag]))
 
     def restore_compiled_card(self, p_dirs, exe):
         """--nocompile: give the MadMatrix libraries the card that the
@@ -6843,6 +6847,10 @@ RESTART = %(mint_mode)s
     def parse_test_mx_log(self, log):
         """read and parse the test_ME/MC.log file"""
         content = open(log).read()
+        if 'is computed WITHOUT recycling' in content:
+            logger.warning('Some matrix elements run without the helicity recycling that they '
+                           'were built with, which is not right at these parameters: the '
+                           'results are right, but slower (see %s).' % log)
         if 'FAILED' in content:
             logger.info('Output of the failing test:\n%s', content.rstrip())
             raise aMCatNLOError('Some tests failed, run cannot continue. Please report the problem on https://github.com/MadGraphTeam/MadGraph7/issues')
