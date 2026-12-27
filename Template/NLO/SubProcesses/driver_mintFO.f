@@ -1768,7 +1768,9 @@ c The virtuals of a fixed-order cohort (Phase 3d, step 5,
 c dev/notes/nlo_madmatrix_virtual_phase3d.md): the prefetch pass of each
 c draw lists the virtuals its integrand will evaluate (fo_virtual_request),
 c with the state BinothLHA.f reads (the Born point, its FKS configuration,
-c g and the Ellis-Sexton scale); after the Born dispatch, the record pass
+c g, the Ellis-Sexton scale and the scale of the model's UPDATE_AS_PARAM,
+c which sets what a running model's virtual reads: GOTHER and the extra
+c scale of running.py); after the Born dispatch, the record pass
 c (fo_virtual_prefetch_dispatch) calls the integrand's binothlha_amp_frame
 c for each, which picks its helicity from the Born and records its call of
 c the virtual (mc_virtual_madmatrix) instead of making it.
@@ -1777,7 +1779,7 @@ c the virtual (mc_virtual_madmatrix) instead of making it.
       integer, public :: nvirtuals=0
       integer, allocatable, public :: v_lane(:),v_class(:),v_fks(:)
       double precision, allocatable, public :: v_p(:,:,:),v_g(:),
-     $     v_qes2(:)
+     $     v_qes2(:),v_scale(:)
       integer*8, public :: n_virtual_requests=0
       public :: fo_virtual_reserve
       contains
@@ -1807,6 +1809,9 @@ c the virtual (mc_virtual_madmatrix) instead of making it.
       allocate(r1(capacity))
       if (nvirtuals.gt.0) r1(:nvirtuals)=v_qes2(:nvirtuals)
       call move_alloc(r1,v_qes2)
+      allocate(r1(capacity))
+      if (nvirtuals.gt.0) r1(:nvirtuals)=v_scale(:nvirtuals)
+      call move_alloc(r1,v_scale)
       end subroutine fo_virtual_reserve
       end module fo_virtual_prefetch
 
@@ -1893,6 +1898,8 @@ c A virtual of the prefetch pass of the cohort's current lane
       double precision p_born(0:3,nexternal-1)
       double precision qes2
       common /coupl_es/ qes2
+      double precision model_scale
+      common /model_scale/ model_scale
       call fo_virtual_reserve(nvirtuals+1,nexternal-1)
       nvirtuals=nvirtuals+1
       v_lane(nvirtuals)=fo_cohort_lane
@@ -1901,6 +1908,7 @@ c A virtual of the prefetch pass of the cohort's current lane
       v_p(:,:,nvirtuals)=p_born
       v_g(nvirtuals)=g
       v_qes2(nvirtuals)=qes2
+      v_scale(nvirtuals)=model_scale
       n_virtual_requests=n_virtual_requests+1
       end
 
@@ -1922,6 +1930,8 @@ c (mc_virtual_madmatrix). The first virtual of the integrand evaluates them.
       include 'timing_variables.inc'
       double precision qes2
       common /coupl_es/ qes2
+      double precision model_scale
+      common /model_scale/ model_scale
       double precision born_wgt,virt_wgt,ret_amp_split(amp_split_size),
      $     finite(amp_split_size)
       double complex ret_saveamp(ngraphs,max_bhel),
@@ -1932,7 +1942,13 @@ c (mc_virtual_madmatrix). The first virtual of the integrand evaluates them.
       virtual_record_pass=.true.
       do i=1,nvirtuals
          call update_fks_dir_FO(v_fks(i))
-         g=v_g(i)
+c the model's parameters at the scale of the request (set_ren_scale): a
+c running model's GOTHER and extra scale are not those of the last lane
+         if (v_g(i).ne.g.or.v_scale(i).ne.model_scale) then
+            g=v_g(i)
+            model_scale=v_scale(i)
+            call update_as_param()
+         endif
          qes2=v_qes2(i)
          virtual_lane=v_lane(i)
          virtual_class=v_class(i)

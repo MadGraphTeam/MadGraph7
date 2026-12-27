@@ -677,13 +677,45 @@ class TestCompiledCardOfEachExecutable(unittest.TestCase):
         command.options, command.nb_core = {'run_mode': 2}, 1
         command.run_card = {'pdlabel': 'nn23nlo', 'lpp1': 1, 'lpp2': 1, 'pineappl': False,
                             'vector_size': 1, 'nlo_gen_vector_size': 0,
-                            'nlo_real_backend': 'auto'}
+                            'nlo_real_backend': 'auto', 'hel_recycling_real': False,
+                            'hel_recycling_born': False}
         with mock.patch.object(amcatnlo_run_interface.cluster, 'MultiCore', Cluster), \
                 mock.patch.object(amcatnlo_run_interface.misc, 'compile'), \
                 mock.patch.object(amcatnlo_run_interface, 'nlo_real_commonlib_dir',
                                   return_value=None):
             command.compile(mode, dict({'nocompile': False, 'reweightonly': False}, **options))
         return read(pjoin(path, 'Source', 'param_card_compiled.dat'))
+
+    def test_launches_write_the_recycled_libraries(self):
+        """hel_recycling_real and hel_recycling_born: the libraries are written
+        once the card is, before anything is compiled, and --nocompile checks
+        them. A standalone launch writes them too."""
+        from madgraph.interface.launch_ext_program import FKSSALauncher
+        path = self.output(mg7=True)
+        os.makedirs(pjoin(path, 'SubProcesses', 'PMM_B1_R1'))
+        calls = []
+
+        def update(me_dir, *args, **opts):
+            calls.append((read(pjoin(me_dir, 'Source', 'param_card_compiled.dat')),
+                          list(self.events)))
+
+        with mock.patch.object(amcatnlo_run_interface, 'update_hel_recycling', side_effect=update):
+            self.compile(path, 'NLO', 'card 1')
+        self.assertEqual(calls, [('card 1', [])])
+
+        with open(pjoin(path, 'SubProcesses', 'PMM_B1_R1', 'HelRecyclingFilter.json'), 'w') as stream:
+            stream.write('{"cards": ["x"], "recycled": true}')
+        with self.assertRaisesRegex(amcatnlo_run_interface.aMCatNLOError, 'hel_recycling_real'):
+            self.compile(path, 'NLO', 'card 1', nocompile=True)
+
+        launcher = FKSSALauncher.__new__(FKSSALauncher)
+        launcher.running_dir = path
+        with mock.patch.object(FKSSALauncher, '_set_hel_recycling') as recycling, \
+                mock.patch.object(FKSSALauncher, '_set_nlo_real_backend'), \
+                mock.patch('madgraph.interface.launch_ext_program.misc.compile'):
+            with self.assertRaisesRegex(Exception, 'No FKS standalone'):
+                launcher.launch_program()
+        recycling.assert_called_once()
 
     def test_card_of_the_reused_executables(self):
         path = self.output(mg7=True)

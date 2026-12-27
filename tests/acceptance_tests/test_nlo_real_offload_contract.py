@@ -41,6 +41,7 @@ from madgraph import MG5DIR
 import madgraph.interface.master_interface as MGCmd
 import madgraph.various.misc as misc
 from madgraph.various import banner
+from madmatrix import nlo_hel_recycling
 
 
 pjoin = os.path.join
@@ -1258,10 +1259,17 @@ C     Initialize the native EW coupling for the caller-side order weights.
             cwd=self.tmpdir, env=environment, stderr=subprocess.STDOUT)
         return output.decode(errors='replace')
 
-    def _run_simd_case(self, name, check_compaction=False):
+    def _run_simd_case(self, name, check_compaction=False, hel_recycling=False):
         case = self.oracle['cases'][name]
         output_path = self._generate_case(name, madmatrix=True)
         case = self._case_for_output(name, output_path)
+        if hel_recycling:
+            # what a launch with "True = hel_recycling_real" does before it builds
+            flag = 'hel_recycling_real'
+            nlo_hel_recycling.update(output_path, {flag: True}, os.path.realpath(
+                pjoin(output_path, 'Cards', 'param_card.dat')))
+            self.assertEqual(nlo_hel_recycling.recycled(output_path, flag),
+                             nlo_hel_recycling.directories(output_path, flag))
         for backend, width in self._host_simd_backends():
             with self.subTest(backend=backend):
                 self._check_simd_case(output_path, case, backend, width,
@@ -2092,6 +2100,10 @@ C     Initialize the native EW coupling for the caller-side order weights.
 
     def test_grouped_mixed_wj_madmatrix_cpu_simd_components(self):
         self._run_simd_case('grouped_mixed_wj')
+
+    def test_grouped_qcd_ttx_madmatrix_simd_hel_recycling(self):
+        self._run_simd_case('grouped_qcd_ttx', check_compaction=True,
+                            hel_recycling=True)
 
     def test_grouped_qcd_ttx_madmatrix_cuda_batches(self):
         self._run_cuda_qcd_case()

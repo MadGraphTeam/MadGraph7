@@ -12,12 +12,11 @@
 #include "ProcessTables.h" // the crossing rows (choose_good_helicities)
 #include "CPPProcess.h" // needed to construct/initProc the process object (umami_initialize)
 #include "FlavorPages.h"
-#include "HelRecyclingBuild.h" // MADMATRIX_MIXED_FLAVOR_PAGES
+#include "HelRecyclingBuild.h" // MADMATRIX_MIXED_FLAVOR_PAGES, MADMATRIX_NLO_BORN
 #include "SigmaKin.h" // sigmaKin_getGoodHel/setGoodHel
 #include "UmamiInstance.h"
-#if __has_include( "NloBornData.h" ) and !defined MADMATRIX_DOUBLEDOUBLE
+#ifdef MADMATRIX_NLO_BORN
 #include "NloBorn.h" // the library of an NLO Born: its colour links, spin correlations and helicities
-#define MADMATRIX_NLO_BORN 1
 #endif
 #include "MemoryAccessMomenta.h"
 #include "MemoryBuffers.h"
@@ -28,6 +27,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 #include <array>
@@ -217,8 +217,11 @@ namespace
   // sqrt_s/100. The partonic system of a lab-frame point moves by a random rapidity
   // of at most max_boost, or, if max_boost is negative, of at most
   // log( sqrt_s / energy ), the most that the beams boost a system of that energy.
-  // Without `spread`, every point is at sqrt_s.
-  std::vector<double> collider_scan_points( const std::vector<double>& masses, std::size_t nevt, double sqrt_s, double rapidity, bool spread, double max_boost )
+  // Without `spread`, every point is at sqrt_s. With `generic_frame` the lab-frame
+  // points are in no frame of the beams: a transverse boost follows the one along
+  // the beams, as for a matrix element evaluated in the rest frame of final-state
+  // particles (me_frame).
+  std::vector<double> collider_scan_points( const std::vector<double>& masses, std::size_t nevt, double sqrt_s, double rapidity, bool spread, double max_boost, bool generic_frame = false )
   {
     constexpr int npar = ProcessData::npar;
     constexpr int npari = 2;
@@ -265,6 +268,19 @@ namespace
           const double e = q[0], pz = q[3];
           q[0] = e * ch + pz * sh;
           q[3] = pz * ch + e * sh;
+        }
+      }
+      if( generic_frame && ievt % 2 == 1 )
+      {
+        const double yt = 0.2 + 1.3 * draw( 0 ), phi = 2 * M_PI * draw( 0 );
+        const double ch = std::cosh( yt ), sh = std::sinh( yt ), cphi = std::cos( phi ), sphi = std::sin( phi );
+        for( std::vector<double>& q : p )
+        {
+          const double e = q[0], pt = q[1] * cphi + q[2] * sphi;
+          const double shift = ( ch - 1 ) * pt + sh * e;
+          q[0] = e * ch + pt * sh;
+          q[1] += shift * cphi;
+          q[2] += shift * sphi;
         }
       }
       for( int ipar = 0; ipar < npar; ++ipar )
@@ -340,7 +356,7 @@ namespace
   // kept. Returns false, and chooses nothing, where it has some but the points do
   // not reach it (closed at sqrt_s, RAMBO did not converge): the first events
   // choose then.
-  bool choose_good_helicities( UmamiInstance* instance, double sqrt_s, double rapidity, bool spread, double max_boost )
+  bool choose_good_helicities( UmamiInstance* instance, double sqrt_s, double rapidity, bool spread, double max_boost, bool generic_frame = false )
   {
     const std::vector<fptype>& instanceMasses = instance->process.getMasses();
     const std::vector<double> masses( instanceMasses.begin(), instanceMasses.end() );
@@ -362,7 +378,7 @@ namespace
     std::size_t count = 0;
     if( ProcessData::npari == 2 && ProcessData::npar > 3 )
       count = scan_points(
-        masses, [&]( const std::vector<double>& m ) { return collider_scan_points( m, nlearn, sqrt_s, rapidity, spread, max_boost ); },
+        masses, [&]( const std::vector<double>& m ) { return collider_scan_points( m, nlearn, sqrt_s, rapidity, spread, max_boost, generic_frame ); },
         momenta, flavor_indices );
     else
       count = scan_points(
@@ -410,7 +426,11 @@ namespace
   {
     double mtotal = 0;
     for( fptype mass : instance->process.getMasses() ) mtotal += mass;
-    choose_good_helicities( instance, std::max( 1500., 2 * mtotal ), 0, true, has_pdf_beams() ? 2 : 0 );
+    // MG_HR_GENERIC_FRAME: the run evaluates the matrix element in a frame whose
+    // beams are not along z (me_frame), where the amplitudes that vanish for beams
+    // along z do not (hel_recycling_filter.py)
+    const bool generic_frame = std::getenv( "MG_HR_GENERIC_FRAME" ) != nullptr;
+    choose_good_helicities( instance, std::max( 1500., 2 * mtotal ), 0, true, has_pdf_beams() ? 2 : 0, generic_frame );
   }
 #endif
 
