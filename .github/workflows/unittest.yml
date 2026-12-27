@@ -1054,7 +1054,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_loop_couplings test_loop_complex_mass test_loop_model_functions test_loop_running test_nlo_virtual test_virtual_helicity_filter_flag test_madmatrix_read_slha test_virtual_prefetchable test_check_poles_template test_w_nlo_standalone_fks_mg7_has_no_virtual -t0
+            ./tests/test_manager.py test_loop_couplings test_loop_complex_mass test_loop_model_functions test_loop_running test_nlo_virtual test_virtual_helicity_filter_flag test_madmatrix_read_slha test_virtual_prefetchable test_virtual_record_pass_scale test_check_poles_template test_w_nlo_standalone_fks_mg7_has_no_virtual -t0
 
       # -e: that test_tirust_capture test needs cargo, which some runners (cern2,
       # mgcism4) lack; there it skips, which fails this step. unittest_bundle_1
