@@ -1935,27 +1935,35 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
         self.assertIn(' mcb_direct_*;', (source/'exports.map').read_text())
         self.assertIn('_mcb_direct_*', (source/'exports.list').read_text().split())
 
-    def born_program(self, program):
+    def born_program(self, program, manifest={}, amp_orders=((4, 0), (6, 0)),
+                     born_orders='4, 0', nlo_orders='6, 0', stopped=None):
         """Run program with the loader (its private routines open) and the
         g g > t t~ provider, whose library is never loaded: the program fills
-        the cache itself."""
+        the cache itself. manifest, amp_orders, born_orders and nlo_orders
+        change its coupling orders. stopped: the message the program stops
+        with."""
         source = Path(support.__file__).resolve().parents[2]/'Template/NLO/Source/BornSupport'
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
             (work/'orders.inc').write_text(
                 '      INTEGER NSPLITORDERS, AMP_SPLIT_SIZE, QCD_POS, QED_POS\n'
-                '      PARAMETER (NSPLITORDERS=2, AMP_SPLIT_SIZE=2, QCD_POS=1, QED_POS=2)\n'
+                '      PARAMETER (NSPLITORDERS=2, AMP_SPLIT_SIZE=%d, QCD_POS=1, QED_POS=2)\n'
                 '      INTEGER BORN_ORDERS(NSPLITORDERS), NLO_ORDERS(NSPLITORDERS)\n'
-                '      DATA BORN_ORDERS / 4, 0 /\n      DATA NLO_ORDERS / 6, 0 /\n')
+                '      DATA BORN_ORDERS / %s /\n      DATA NLO_ORDERS / %s /\n'
+                % (len(amp_orders), born_orders, nlo_orders))
             (work/'coupl.inc').write_text(
                 '      DOUBLE PRECISION G\n      COMMON/STRONG/ G\n')
             record = dict(self.record(), source='P2_gg_ttx', nincoming=2,
-                          amp_orders=[[4, 0], [6, 0]])
+                          amp_orders=[list(orders) for orders in amp_orders])
+            record['sectors'][0]['fks']['splitting_type'] = [
+                name for name, limit in zip(record['orders'], nlo_orders.split(','))
+                if int(limit)]
             manifest = dict(self.manifest(), sectors=[dict(s, madmatrix_flavour_index=0)
-                                                      for s in self.manifest()['sectors']])
+                                                      for s in self.manifest()['sectors']],
+                            **manifest)
             support.write_fortran(work/'adapter.f', support.madmatrix_provider(
                 record, manifest, work, [('g', 'real', '1'), ('gal', 'complex', '1')]))
-            support.write_madmatrix_table(work, {2: self.manifest()}, {1: {}, 2: record})
+            support.write_madmatrix_table(work, {2: manifest}, {1: {}, 2: record})
             (work/'mc_born_madmatrix_build.inc').write_text(
                 "  character(len=*), parameter :: mmb_default_backend = 'simd_128'\n"
                 "  character(len=*), parameter :: mmb_fptype = 'd'\n"
@@ -1973,7 +1981,127 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
                 cwd=work, capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             result = subprocess.run([str(work/'check')], capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+            if stopped:
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(stopped, result.stdout)
+            else:
+                self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+
+    @unittest.skipUnless(shutil.which('gfortran'), 'requires gfortran')
+    def test_direct_born_of_several_orders(self):
+        """The same for a Born of amplitude orders g**2 and e**2 with QCD and
+        QED counterterms: each squared order with its couplings at its
+        amp_split position, the ones each counterterm and link keeps, the
+        charge links, and the couplings of the call when e alone changes.
+        Another model configuration stops the run."""
+        orders = dict(
+            manifest=dict(amplitude_orders=[[2, 0], [0, 2]],
+                          squared_orders=[[4, 0], [2, 2], [0, 4]],
+                          diagram_amplitude_orders=[0, 1, 1]),
+            # QCD keeps (4,0) and (2,2), QED (4,0); (0,4) is in none
+            amp_orders=((4, 0), (2, 2), (6, 0), (4, 2)),
+            born_orders='4, 2', nlo_orders='6, 2')
+        program = '''program check
+  use mc_born_types
+  use mc_born_madmatrix
+  implicit none
+  type(BornModelState) :: state
+  type(BornRequest) :: request
+  type(BornResult) :: result
+  type(MMBornLibrary), pointer :: lib
+  real(8) :: p(0:3,4),ans,split(4),amp2(3),flows(2),soft(4),g,e,w(3),charge
+  complex(8) :: split_cnt(4,2,2),cnt(2,2)
+  integer :: entry,status,pass,m,n
+  call register()
+  lib=>mmb_libraries(2)
+  lib%status=1
+  lib%epoch=1
+  state%configuration_epoch=1
+  state%real_values=[1.2d0]
+  state%complex_values=[(0.3d0,0d0)]
+  request%sector=1
+  request%helicities=.true.
+  request%charges=[2d0,3d0,5d0,7d0]
+  call random_number(p)
+  do entry=1,2
+    m=add(lib,p,0,int(entry,8),0d0,0d0)
+    lib%pending(m)=.false.
+    lib%so(:,m)=[2d0,3d0,5d0]
+    lib%links(:,:,m)=0d0
+    lib%links(:,5,m)=[7d0,11d0,13d0]
+    lib%spin(:,:,m)=0d0
+    lib%spin(:,1,m)=[0.1d0,0.2d0,0.3d0]
+    lib%spin(:,3,m)=[0.4d0,0.5d0,0.6d0]
+    lib%flows(:,1,m)=[1d0,2d0]
+    lib%flows(:,2,m)=[3d0,4d0]
+    lib%amp2(:,m)=[1d0,2d0,3d0]
+    lib%hel(1,:,m)=1d0
+    lib%hel(2,:,m)=2d0
+  end do
+  ! g alone, then e alone
+  do pass=1,3
+    if(pass.eq.2)state%real_values(1)=1.4d0
+    if(pass.eq.3)state%complex_values(1)=(0.6d0,0d0)
+    g=state%real_values(1)
+    e=dble(state%complex_values(1))
+    lib%ew_reference=e
+    w=[g**4,g**2*e**2,e**4]
+    call mcb_direct_born_2(p,1,state,ans,split,split_cnt,cnt,amp2,flows,status)
+    if(status.ne.0)stop 1
+    call agree(1,[ans],[2*w(1)+3*w(2)])
+    call agree(2,split,[2*w(1),3*w(2),0d0,0d0])
+    call agree(3,dble(cnt(1,:)),[2*w(1)+3*w(2),2*w(1)])
+    call agree(4,dble(cnt(2,:)),[0.1d0*w(1)+0.2d0*w(2),0.1d0*w(1)])
+    call agree(5,dimag(cnt(2,:)),[0.4d0*w(1)+0.5d0*w(2),0.4d0*w(1)])
+    call agree(6,dble(split_cnt(:,1,1)),[0d0,0d0,2*w(1),3*w(2)])
+    call agree(7,dble(split_cnt(:,1,2)),[0d0,0d0,0d0,2*w(1)])
+    call agree(8,dimag(split_cnt(:,2,1)),[0d0,0d0,0.4d0*w(1),0.5d0*w(2)])
+    call agree(9,dimag(split_cnt(:,2,2)),[0d0,0d0,0d0,0.4d0*w(1)])
+    call agree(10,amp2,[w(1),2*w(3),3*w(3)])
+    call agree(11,flows,[w(1)+2*w(3),3*w(1)+4*w(3)])
+    call mcb_direct_link_2(p,1,state,4,2,ans,soft,split_cnt,status)
+    if(status.ne.0)stop 2
+    call agree(12,[ans],[(7*w(1)+11*w(2))*g**2])
+    call agree(13,soft,[0d0,0d0,7*w(1)*g**2,11*w(2)*g**2])
+    call mcb_direct_link_2(p,1,state,3,3,ans,soft,split_cnt,status)
+    if(status.ne.0)stop 3
+    call agree(14,[ans],[2d0/3d0*(2*w(1)+3*w(2))*g**2])
+    ! the charge links: of an initial with a final leg, of the two initial
+    ! legs, and of a leg with itself
+    request%charge=.true.
+    do m=1,3
+      n=merge(3,4,m.eq.3)
+      if(m.eq.2)n=1
+      request%m=m
+      request%n=n
+      charge=merge(-1d0,1d0,m.le.2.neqv.n.le.2)*request%charges(m)*request%charges(n)
+      if(m.eq.n)charge=charge/2d0
+      call mcb_provider_2(1,p,state,request,result,status)
+      if(status.ne.0.or..not.result%has_soft)stop 4
+      call agree(15,[result%correlation],[2*w(1)*charge*e**2])
+      call agree(16,result%soft,[0d0,0d0,0d0,2*w(1)*charge*e**2])
+    end do
+    call agree(17,[result%flow_orders],[w(1),3*w(1),2*w(3),4*w(3)])
+    call agree(18,result%helicity_orders(:,1),[w(1),0d0,2*w(3)])
+  end do
+  if(lib%n_calls.ne.0)stop 5
+  if(CONFIGURATION.eq.1)stop
+  state%configuration_epoch=2
+  call mcb_direct_born_2(p,1,state,ans,split,split_cnt,cnt,amp2,flows,status)
+contains
+  subroutine agree(k,a,b)
+    integer,intent(in) :: k
+    real(8),intent(in) :: a(:),b(:)
+    if(any(abs(a-b).gt.1d-12*maxval(abs(b))))then
+      write(*,*)'check',k,'pass',pass,a,b
+      stop 9
+    endif
+  end subroutine
+end program
+'''
+        self.born_program(program.replace('CONFIGURATION', '1'), **orders)
+        self.born_program(program.replace('CONFIGURATION', '2'),
+                          stopped='the model configuration differs', **orders)
 
     @unittest.skipUnless(shutil.which('gfortran'), 'requires gfortran')
     def test_direct_born_and_link(self):
