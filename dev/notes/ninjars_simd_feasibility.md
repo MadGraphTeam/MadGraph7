@@ -26,7 +26,7 @@ master integrals**, which are scalar in this table. They have a cheaper cure tha
 
 All factors are against the bridge as it is installed today (built for SSE2). The estimates apply the
 measured reduction gain to phase 3d's measured time per point. "The cache" also uses the symmetries of C0 and D0, which
-changes the rounding of some masters: its accuracy is **not checked yet**. The cache by exact arguments does not have
+changes the rounding of some masters: its accuracy was **not checked** here. It was on 2026-12-28 (`vninja_replay.md`): safe if the cache is emptied between the two loop directions. The cache by exact arguments does not have
 this question. The timed build differs from the bit-for-bit one in one function (`hypot`, section 5).
 
 **The masters can run in vectors too, but they come last** (section 8). Tadpoles, bubbles and most triangles gain 1.5 to

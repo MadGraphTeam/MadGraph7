@@ -1,0 +1,413 @@
+diff --git a/vendor/ninjars/src/cache.rs b/vendor/ninjars/src/cache.rs
+--- a/vendor/ninjars/src/cache.rs	2026-12-27 23:19:00
++++ b/vendor/ninjars/src/cache.rs	2026-12-28 00:05:39
+@@ -14,6 +14,117 @@
+ /// masters; the time was the same with 1024, 4096 and 16384 slots, and 7 %
+ /// longer with 256.
+ const SLOTS: usize = 2048;
++/// REPLAY VARIANT (dev/notes/vninja_replay): the cache chosen by NINJARS_REPLAY_CACHE, exact (as
++/// installed, the default), none, or sym: after a miss by exact arguments, look for a C0 or D0 with the
++/// same masses and the same invariants within 1e-12 (relative) for any order of the propagators, as
++/// vNinja's vmicache.hh does (4 ways, the same hash rounded to 2^-30), or check: evaluate what sym would
++/// have found, and count the relative differences of the two values. NINJARS_REPLAY_TOLERANCE replaces 1e-12.
++#[derive(Clone, Copy, PartialEq)]
++enum Mode {
++    None,
++    Exact,
++    Sym,
++    Check,
++}
++const WAYS: usize = 4;
++
++/// Raised to forget every value: a slot of another epoch is empty.
++pub static EPOCH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
++
++/// Counters of a family (A0, bubbles of rank 2 and 3, C0, D0): requests, found by exact arguments,
++/// found by symmetry, evaluated; then the clock ticks in the cache and the provider, and in the provider;
++/// then, for C0 and D0 with check, the relative differences: none, below 1e-16, 1e-15, ... 1e-1, the rest.
++pub const NSTATS: usize = 22 + 2 * BINS;
++pub const BINS: usize = 18;
++pub static mut STATS: [u64; NSTATS] = [0; NSTATS];
++fn count(i: usize, n: usize) {
++    // one thread, a test program
++    unsafe { *(&raw mut STATS as *mut u64).add(i) += n as u64 }
++}
++#[cfg(target_arch = "x86_64")]
++fn ticks() -> u64 {
++    unsafe { core::arch::x86_64::_rdtsc() }
++}
++#[cfg(not(target_arch = "x86_64"))]
++fn ticks() -> u64 {
++    0
++}
++
++/// The pairs of propagators (0 1), (0 2), (0 3), (1 2), (1 3), (2 3) in the invariants of a D0, and
++/// (0 1), (0 2), (1 2) in those of a C0.
++const D0_PAIRS: [usize; 6] = [0, 4, 3, 1, 5, 2];
++const C0_PAIRS: [usize; 3] = [0, 2, 1];
++
++/// The values found by symmetry, for one family.
++struct Symmetric {
++    n: usize,
++    key: usize,
++    width: usize,
++    tags: Vec<u64>,
++    epochs: Vec<u32>,
++    pending: Vec<u32>,
++    data: Vec<f64>,
++    tolerance: f64,
++}
++impl Symmetric {
++    fn new(n: usize, key: usize, triples: usize, slots: usize) -> Self {
++        let stride = key + 6 * triples;
++        let all = slots * WAYS;
++        let tolerance = std::env::var("NINJARS_REPLAY_TOLERANCE").ok().and_then(|x| x.parse().ok()).unwrap_or(1e-12);
++        Self { n, key, width: stride, tags: vec![0; all], epochs: vec![0; all], pending: vec![NONE; all], data: vec![0.; all * stride], tolerance }
++    }
++    fn pair(&self, key: &[f64], i: usize, j: usize) -> f64 {
++        let (i, j) = if i < j { (i, j) } else { (j, i) };
++        let at = i * self.n - i * (i + 1) / 2 + j - i - 1;
++        key[if self.n == 4 { D0_PAIRS[at] } else { C0_PAIRS[at] }]
++    }
++    /// A hash that does not depend on the order of the propagators.
++    fn tag(&self, key: &[f64]) -> u64 {
++        let ns = self.n * (self.n - 1) / 2;
++        let mut sum = 0u64;
++        for s in &key[..ns] {
++            sum = sum.wrapping_add(mix((s.to_bits().wrapping_add(1 << 21) >> 22) + 1));
++        }
++        for i in 0..self.n {
++            sum = sum.wrapping_add(mix(key[ns + 2 * i].to_bits().wrapping_add(7)));
++        }
++        mix(mix(key[self.key - 1].to_bits() ^ sum)) | 1
++    }
++    fn equivalent(&self, a: &[f64], b: &[f64]) -> bool {
++        let ns = self.n * (self.n - 1) / 2;
++        if a[self.key - 1] != b[self.key - 1] {
++            return false;
++        }
++        let mass = |k: &[f64], i: usize| (k[ns + 2 * i], k[ns + 2 * i + 1]);
++        let mut used = [false; 4];
++        let mut order = [0usize; 4];
++        self.permute(0, &mut used, &mut order, &|i, p, order: &[usize; 4]| {
++            mass(a, p) == mass(b, i)
++                && (0..i).all(|j| {
++                    let (x, y) = (self.pair(a, order[j], p), self.pair(b, j, i));
++                    (x - y).abs() <= self.tolerance * x.abs().max(y.abs())
++                })
++        })
++    }
++    fn permute(&self, i: usize, used: &mut [bool; 4], order: &mut [usize; 4], fits: &dyn Fn(usize, usize, &[usize; 4]) -> bool) -> bool {
++        if i == self.n {
++            return true;
++        }
++        for p in 0..self.n {
++            if used[p] || !fits(i, p, order) {
++                continue;
++            }
++            used[p] = true;
++            order[i] = p;
++            if self.permute(i + 1, used, order, fits) {
++                return true;
++            }
++            used[p] = false;
++        }
++        false
++    }
++}
++
+ /// Real numbers in the largest key: six invariants, four complex masses, mu².
+ const KEY: usize = 15;
+ const NONE: u32 = u32::MAX;
+@@ -26,21 +137,22 @@
+     tags: Vec<u64>,
+     /// The place in the evaluation under way of a slot without its value yet.
+     pending: Vec<u32>,
++    epochs: Vec<u32>,
+     data: Vec<f64>,
+ }
+ 
+ impl Table {
+     fn new(key: usize, triples: usize, slots: usize) -> Self {
+         let stride = key + 6 * triples;
+-        Self { key, stride, tags: vec![0; slots], pending: vec![NONE; slots], data: vec![0.; slots * stride] }
++        Self { key, stride, tags: vec![0; slots], pending: vec![NONE; slots], epochs: vec![0; slots], data: vec![0.; slots * stride] }
+     }
+     fn slot(&self, tag: u64) -> usize {
+         // from the high bits, the best mixed
+         (((tag >> 32) * self.tags.len() as u64) >> 32) as usize
+     }
+-    fn holds(&self, slot: usize, tag: u64, key: &[f64]) -> bool {
++    fn holds(&self, slot: usize, tag: u64, epoch: u32, key: &[f64]) -> bool {
+         let stored = &self.data[slot * self.stride..][..self.key];
+-        self.tags[slot] == tag && stored.iter().zip(key).all(|(a, b)| a.to_bits() == b.to_bits())
++        self.tags[slot] == tag && self.epochs[slot] == epoch && stored.iter().zip(key).all(|(a, b)| a.to_bits() == b.to_bits())
+     }
+     fn values(&self, slot: usize, out: &mut [[C64; 3]]) {
+         let stored = &self.data[slot * self.stride + self.key..(slot + 1) * self.stride];
+@@ -105,6 +217,12 @@
+     /// The slot of each row evaluated, and the rows that wait for one.
+     owned: Vec<Option<usize>>,
+     waiting: Vec<(usize, usize)>,
++    mode: Mode,
++    symmetric: [Option<Symmetric>; 2],
++    /// The place in the symmetric table of each row evaluated.
++    places: Vec<Option<usize>>,
++    /// check: the rows evaluated that have a value in the symmetric table.
++    twins: Vec<(usize, usize, [f64; KEY])>,
+ }
+ 
+ impl<M: FastMasters> CachedMasters<M> {
+@@ -123,6 +241,15 @@
+             ok: vec![],
+             owned: vec![],
+             waiting: vec![],
++            mode: match std::env::var("NINJARS_REPLAY_CACHE").as_deref() {
++                Ok("none") => Mode::None,
++                Ok("sym") => Mode::Sym,
++                Ok("check") => Mode::Check,
++                _ => Mode::Exact,
++            },
++            symmetric: [None, None],
++            places: vec![],
++            twins: vec![],
+         }
+     }
+ }
+@@ -133,13 +260,50 @@
+     }
+ 
+     fn evaluate(&mut self, family: FastMaster, args: &[C64], out: &mut [[C64; 3]], ok: &mut [bool]) -> Result<()> {
++        let start = ticks();
++        let result = self.evaluate_cached(family, args, out, ok);
++        count(20, (ticks() - start) as usize);
++        result
++    }
++
++    fn evaluate_rescue(
++        &mut self,
++        family: FastMaster,
++        args: &[ninjars::fast::dd::Cd],
++        out: &mut [[ninjars::fast::dd::Cd; 3]],
++        ok: &mut [bool],
++    ) -> Result<bool> {
++        self.provider.evaluate_rescue(family, args, out, ok)
++    }
++}
++
++impl<M: FastMasters> CachedMasters<M> {
++    fn provide(provider: &mut M, family: FastMaster, args: &[C64], out: &mut [[C64; 3]], ok: &mut [bool]) -> Result<()> {
++        let start = ticks();
++        let result = provider.evaluate(family, args, out, ok);
++        count(21, (ticks() - start) as usize);
++        result
++    }
++
++    fn evaluate_cached(&mut self, family: FastMaster, args: &[C64], out: &mut [[C64; 3]], ok: &mut [bool]) -> Result<()> {
+         let (arity, width) = (family.arity(), family.outputs());
+         let consistent = args.len() == ok.len() * arity && out.len() == ok.len() * width;
+-        let Some(invariants) = invariants(family).filter(|_| consistent) else {
+-            return self.provider.evaluate(family, args, out, ok);
++        let stat = 4 * match family {
++            FastMaster::A0 | FastMaster::BubbleRank4 => 0,
++            FastMaster::BubbleRank2 => 1,
++            FastMaster::BubbleRank3 => 2,
++            FastMaster::C0 => 3,
++            FastMaster::D0 => 4,
+         };
++        count(stat, ok.len());
++        let Some(invariants) = invariants(family).filter(|_| consistent && self.mode != Mode::None) else {
++            count(stat + 3, ok.len());
++            return Self::provide(&mut self.provider, family, args, out, ok);
++        };
++        let epoch = EPOCH.load(std::sync::atomic::Ordering::Relaxed);
+         if self.unfinished {
+             self.tables = [None, None, None, None];
++            self.symmetric = [None, None];
+             self.unfinished = false;
+         }
+         let place = match family {
+@@ -152,6 +316,10 @@
+         let length = 2 * arity - invariants - 1;
+         let slots = self.slots;
+         let table = self.tables[place].get_or_insert_with(|| Table::new(length, width, slots));
++        let mut symmetric = (matches!(self.mode, Mode::Sym | Mode::Check) && place >= 2)
++            .then(|| self.symmetric[place - 2].get_or_insert_with(|| Symmetric::new(place + 1, length, width, slots)));
++        self.places.clear();
++        self.twins.clear();
+         self.args.clear();
+         self.owned.clear();
+         self.waiting.clear();
+@@ -161,7 +329,8 @@
+             let mut slot = None;
+             if let Some(tag) = key_of(point, invariants, key) {
+                 let at = table.slot(tag);
+-                if table.holds(at, tag, key) {
++                if table.holds(at, tag, epoch, key) {
++                    count(stat + 1, 1);
+                     if table.pending[at] == NONE {
+                         table.values(at, &mut out[row * width..(row + 1) * width]);
+                         ok[row] = true;
+@@ -170,11 +339,62 @@
+                     }
+                     continue;
+                 }
++                if let Some(sym) = symmetric.as_mut() {
++                    let stag = sym.tag(key);
++                    let bucket = WAYS * ((((stag >> 32) * slots as u64) >> 32) as usize);
++                    let mut way = 0;
++                    let mut found = None;
++                    while way < WAYS && sym.epochs[bucket + way] == epoch {
++                        let e = bucket + way;
++                        if sym.tags[e] == stag && sym.equivalent(&sym.data[e * sym.width..][..length], key) {
++                            found = Some(e);
++                            break;
++                        }
++                        way += 1;
++                    }
++                    if let Some(e) = found.filter(|_| self.mode == Mode::Check) {
++                        count(stat + 2, 1);
++                        let mut copy = [0.; KEY];
++                        copy[..length].copy_from_slice(key);
++                        self.twins.push((self.owned.len(), e, copy));
++                        self.places.push(None);
++                    } else if let Some(e) = found {
++                        count(stat + 2, 1);
++                        if sym.pending[e] == NONE {
++                            let stored = &sym.data[e * sym.width + length..(e + 1) * sym.width];
++                            for (z, v) in out[row * width..(row + 1) * width].iter_mut().flatten().zip(stored.as_chunks::<2>().0) {
++                                *z = C64::new(v[0], v[1]);
++                            }
++                            ok[row] = true;
++                            if table.pending[at] == NONE {
++                                table.tags[at] = tag;
++                                table.epochs[at] = epoch;
++                                table.data[at * table.stride..][..length].copy_from_slice(key);
++                                table.store(at, &out[row * width..(row + 1) * width]);
++                            }
++                        } else {
++                            self.waiting.push((row, sym.pending[e] as usize));
++                        }
++                        continue;
++                    } else {
++                        let e = bucket + if way < WAYS { way } else { 0 };
++                        sym.tags[e] = stag;
++                        sym.epochs[e] = epoch;
++                        sym.pending[e] = self.owned.len() as u32;
++                        sym.data[e * sym.width..][..length].copy_from_slice(key);
++                        self.places.push(Some(e));
++                    }
++                } else {
++                    self.places.push(None);
++                }
+                 self.unfinished = true;
++                table.epochs[at] = epoch;
+                 table.tags[at] = tag;
+                 table.pending[at] = self.owned.len() as u32;
+                 table.data[at * table.stride..][..length].copy_from_slice(key);
+                 slot = Some(at);
++            } else {
++                self.places.push(None);
+             }
+             self.waiting.push((row, self.owned.len()));
+             self.owned.push(slot);
+@@ -188,7 +408,8 @@
+         self.out.resize(rows * width, [C64::ZERO; 3]);
+         self.ok.clear();
+         self.ok.resize(rows, false);
+-        self.provider.evaluate(family, &self.args, &mut self.out, &mut self.ok)?;
++        count(stat + 3, rows);
++        Self::provide(&mut self.provider, family, &self.args, &mut self.out, &mut self.ok)?;
+         for (i, slot) in self.owned.iter().enumerate() {
+             // a later row of this evaluation may have taken the slot
+             if let Some(at) = slot.filter(|&at| table.pending[at] == i as u32) {
+@@ -200,22 +421,40 @@
+                 }
+             }
+         }
++        if let Some(sym) = symmetric {
++            for (i, place) in self.places.iter().enumerate() {
++                if let Some(e) = place.filter(|&e| sym.pending[e] == i as u32) {
++                    sym.pending[e] = NONE;
++                    if self.ok[i] {
++                        let stored = &mut sym.data[e * sym.width + length..(e + 1) * sym.width];
++                        for (v, z) in stored.as_chunks_mut::<2>().0.iter_mut().zip(self.out[i * width..(i + 1) * width].iter().flatten()) {
++                            *v = [z.re, z.im];
++                        }
++                    } else {
++                        sym.tags[e] = 0;
++                    }
++                }
++            }
++            for &(i, e, ref asked) in &self.twins {
++                if !self.ok[i] || sym.tags[e] == 0 || !sym.equivalent(&sym.data[e * sym.width..][..length], &asked[..length]) {
++                    continue;
++                }
++                let stored = &sym.data[e * sym.width + length..(e + 1) * sym.width];
++                let (mut size, mut difference) = (0f64, 0f64);
++                for (z, v) in self.out[i * width..(i + 1) * width].iter().flatten().zip(stored.as_chunks::<2>().0) {
++                    size = size.max(z.re.hypot(z.im));
++                    difference = difference.max((z.re - v[0]).hypot(z.im - v[1]));
++                }
++                let bin = if difference == 0. { 0 } else { ((difference / size).log10().floor() + 18.).clamp(1., BINS as f64 - 1.) as usize };
++                count(22 + (place - 2) * BINS + bin, 1);
++            }
++        }
+         self.unfinished = false;
+         for &(row, i) in &self.waiting {
+             out[row * width..(row + 1) * width].copy_from_slice(&self.out[i * width..(i + 1) * width]);
+             ok[row] = self.ok[i];
+         }
+         Ok(())
+-    }
+-
+-    fn evaluate_rescue(
+-        &mut self,
+-        family: FastMaster,
+-        args: &[ninjars::fast::dd::Cd],
+-        out: &mut [[ninjars::fast::dd::Cd; 3]],
+-        ok: &mut [bool],
+-    ) -> Result<bool> {
+-        self.provider.evaluate_rescue(family, args, out, ok)
+     }
+ }
+ 
+diff --git a/vendor/ninjars/src/lib.rs b/vendor/ninjars/src/lib.rs
+--- a/vendor/ninjars/src/lib.rs	2026-12-27 23:19:00
++++ b/vendor/ninjars/src/lib.rs	2026-12-28 00:05:39
+@@ -198,7 +198,34 @@
+ /// Silver 4116; one lane is as fast or faster in scalar code. The values are
+ /// the same bit for bit at every width.
+ fn limit_simd(lanes: usize) {
+-    set_simd_limit(if lanes > 1 { SimdLevel::Avx2 } else { SimdLevel::Scalar });
++    // REPLAY VARIANT: NINJARS_REPLAY_SIMD=avx512
++    static WIDE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    let wide = *WIDE.get_or_init(|| std::env::var("NINJARS_REPLAY_SIMD").as_deref() == Ok("avx512"));
++    set_simd_limit(if lanes > 1 {
++        if wide { SimdLevel::Avx512 } else { SimdLevel::Avx2 }
++    } else {
++        SimdLevel::Scalar
++    });
++}
++
++/// REPLAY VARIANT: forget every cached master.
++#[unsafe(no_mangle)]
++pub extern "C" fn ninjars_replay_clear() {
++    cache::EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++}
++/// REPLAY VARIANT: copy the counters of cache.rs and set them to zero.
++///
++/// # Safety
++/// out holds cache::NSTATS (58) numbers.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ninjars_replay_stats(out: *mut u64) {
++    let stats = &raw mut cache::STATS as *mut u64;
++    for i in 0..cache::NSTATS {
++        unsafe {
++            *out.add(i) = *stats.add(i);
++            *stats.add(i) = 0;
++        }
++    }
+ }
+ 
+ struct DpEntry {
