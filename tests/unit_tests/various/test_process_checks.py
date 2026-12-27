@@ -982,6 +982,37 @@ class TestFlavorCheck(unittest.TestCase):
                          process_checks.output_flavor(result))
 
 
+    def test_check_flavor_chargino_pair(self):
+        """check_flavor for f f~ > x1+ x1- in the MSSM.
+
+        A down-type quark or a charged lepton and the x1+ of a sfermion vertex
+        are both incoming, or both outgoing. The merged vertex must take the
+        flavor from the quark or the lepton, not from the chargino.
+        """
+        model = import_ufo.import_model(
+            'MSSM_SLHA2', options={'apply_flavor_grouping': True})
+        self.assertTrue(model.get('merged_particles'))
+
+        for f_id in sorted(model.get('merged_particles')):
+            proc_def = base_objects.ProcessDefinition({
+                'legs': base_objects.MultiLegList([
+                    base_objects.MultiLeg({'ids': [f_id],  'state': False}),
+                    base_objects.MultiLeg({'ids': [-f_id], 'state': False}),
+                    base_objects.MultiLeg({'ids': [1000024],  'state': True}),
+                    base_objects.MultiLeg({'ids': [-1000024], 'state': True}),
+                ]),
+                'model': model,
+            })
+
+            result = process_checks.check_flavor(proc_def, cmd=process_checks.FakeInterface())
+            # one entry for each of the merged flavors
+            self.assertEqual(len(result), len(model.get('merged_particles')[f_id]))
+
+            fail_count = process_checks.output_flavor(result, output='fail')
+            self.assertEqual(fail_count, 0,
+                             "check_flavor: some flavor subprocesses disagree.\n" +
+                             process_checks.output_flavor(result))
+
     def test_check_language_proclist_merged_expansion(self):
         """check_language with a merged-particle ProcessDefinition.
 

@@ -4522,7 +4522,7 @@ CALL FSIXXX(W(5),W(2),GT1GOM,MGO,WGO,W(7))
 CALL IOSXXX(W(7),W(4),W(9),GT1GOP,AMP(1))
 CALL OXXXXX(P(0,5),TMASS,NHEL(5),+1, FLAVOR(5),W(7))
 CALL IXXXXX(P(0,7),MX1,NHEL(7),-1, FLAVOR(7),W(10))
-CALL HIOCXX(W(10),W(4),GB1X1P,MB1,WB1,W(11))
+CALL HIOXXX(W(10),W(4),GB1X1P,MB1,WB1,W(11))
 CALL FSIXXX(W(8),W(2),GT1X1M,MX1,WX1,W(12))
 # Amplitude(s) for diagram number 2
 CALL IOSCXX(W(12),W(7),W(11),GB1X1M,AMP(2))
@@ -4531,7 +4531,7 @@ CALL FVOCXX(W(12),W(1),GG,BMASS,ZERO,W(13))
 CALL FSOCXX(W(13),W(11),GB1GOM,MGO,WGO,W(12))
 # Amplitude(s) for diagram number 3
 CALL IOSXXX(W(5),W(12),W(2),GT1GOM,AMP(3))
-CALL HIOCXX(W(10),W(3),GB1X1P,MB1,WB1,W(12))
+CALL HIOXXX(W(10),W(3),GB1X1P,MB1,WB1,W(12))
 CALL HIOXXX(W(6),W(4),GT1N1P,MT1,WT1,W(10))
 CALL FSOCXX(W(13),W(12),GB1GOM,MGO,WGO,W(6))
 # Amplitude(s) for diagram number 4
@@ -6453,14 +6453,14 @@ CALL OXXXXX(P(0,4),MT,NHEL(4),+1, FLAVOR(4),W(4))
 CALL VXXXXX(P(0,5),zero,NHEL(5),+1,W(5))
 CALL FFV1_2(W(1),W(5),GG,zero,zero,W(6))
 # Amplitude(s) for diagram number 1
-CALL FFFF1C1C2_0(W(6),W(2),W(3),W(4),GEFF,AMP(1))
-CALL FFFF1C1C2_4(W(1),W(2),W(3),GEFF,MT,WT,W(6))
+CALL FFFF1_0(W(6),W(2),W(3),W(4),GEFF,AMP(1))
+CALL FFFF1C2_4(W(1),W(2),W(3),GEFF,MT,WT,W(6))
 # Amplitude(s) for diagram number 2
 CALL FFV1_0(W(6),W(4),W(5),GG,AMP(2))
-CALL FFFF1C1C2_3(W(1),W(2),W(4),GEFF,MT,WT,W(6))
+CALL FFFF1_3(W(1),W(2),W(4),GEFF,MT,WT,W(6))
 # Amplitude(s) for diagram number 3
 CALL FFV1C1_0(W(3),W(6),W(5),GG,AMP(3))
-CALL FFFF1C1C2_2(W(1),W(3),W(4),GEFF,zero,zero,W(6))
+CALL FFFF1C1_2(W(1),W(3),W(4),GEFF,zero,zero,W(6))
 # Amplitude(s) for diagram number 4
 CALL FFV1C1_0(W(6),W(2),W(5),GG,AMP(4))""".split('\n')
 
@@ -6757,7 +6757,7 @@ CALL FFS3_4C1_0(W(2),W(1),W(3),GC_108,GC_111,AMP(1))""".split('\n'))
                          """CALL SXXXXX(P(0,1),-1,W(1))
 CALL OXXXXX(P(0,2),zero,NHEL(2),+1, FLAVOR(2),W(2))
 CALL IXXXXX(P(0,3),MT,NHEL(3),-1, FLAVOR(3),W(3))
-CALL FFS3_4C1_3(W(3),W(2),GC_108,GC_111,Msix1,Wsix1,W(4))
+CALL FFS3_4_3(W(3),W(2),GC_108,GC_111,Msix1,Wsix1,W(4))
 # Amplitude(s) for diagram number 1
 #""".split('\n'))
 
@@ -6771,7 +6771,7 @@ CALL FFS3_4C1_3(W(3),W(2),GC_108,GC_111,Msix1,Wsix1,W(4))
 CALL IXXXXX(P(0,2),MT,NHEL(2),+1, FLAVOR(2),W(2))
 CALL OXXXXX(P(0,3),zero,NHEL(3),+1, FLAVOR(3),W(3))
 CALL IXXXXX(P(0,4),MT,NHEL(4),-1, FLAVOR(4),W(4))
-CALL FFS3_4C1_3(W(4),W(3),GC_108,GC_111,Msix1,Wsix1,W(5))
+CALL FFS3_4_3(W(4),W(3),GC_108,GC_111,Msix1,Wsix1,W(5))
 # Amplitude(s) for diagram number 1
 CALL FFS3_4C1_0(W(2),W(1),W(5),GC_108,GC_111,AMP(1))""".split('\n')
 

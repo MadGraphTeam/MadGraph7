@@ -2534,6 +2534,9 @@ class HelasMatrixElementTest(unittest.TestCase):
         self.assertEqual(wfn2.get_conjugate_index(), (2,))
         wfxm.set('fermionflow', 1)
 
+        # x1- is an antiparticle, so its state is incoming
+        wfxm.set('state', 'incoming')
+
         # Test amplitudes with mothers
         mothers = helas_objects.HelasWavefunctionList([wfn1, wfn2, wfxm, wfxp])
         amp.set('mothers', mothers)
@@ -2558,6 +2561,90 @@ class HelasMatrixElementTest(unittest.TestCase):
         # neg. fermion flow
         self.assertEqual(amp.get_conjugate_index(), (1,2))
         wfxm.set('fermionflow', 1)
+
+    def test_get_conjugate_index_fermion_number_violation(self):
+        """Test the get_conjugate_index for vertices with two Dirac fermions
+        with the same state, like the leptoquark vertices u l v~ and u~ l~ v.
+
+        One of the two fermions gets negative fermion flow. The vertex needs
+        the conjugate only if this leaves its fermions in O, I order. If they
+        are in the I, O order of the Lorentz structure, conjugating exchanges
+        the left- and right-handed couplings, and makes a vertex with merged
+        particles read the flavor of the wrong leg."""
+
+        def particle(name, antiname, spin, color, mass, pdg_code):
+            part = base_objects.Particle({'name': name,
+                      'antiname': antiname,
+                      'spin': spin,
+                      'color': color,
+                      'mass': mass,
+                      'width': 'zero',
+                      'pdg_code': pdg_code,
+                      'propagating': True,
+                      'is_part': True,
+                      'self_antipart': name == antiname})
+            antipart = copy.copy(part)
+            antipart.set('is_part', part.get('self_antipart'))
+            return part, antipart
+
+        # Some models have fermions with a negative pdg code (e.g. charginos)
+        for l_id in (11, -1000024):
+            u, antiu = particle('u', 'u~', 2, 3, 'zero', 2)
+            l, antil = particle('l', 'l~', 2, 1, 'zero', l_id)
+            v, antiv = particle('v', 'v~', 3, 3, 'MV', 9000002)
+            g = particle('g', 'g', 3, 8, 'zero', 21)[0]
+
+            mymodel = base_objects.Model()
+            mymodel.set('particles', base_objects.ParticleList([u, l, v, g]))
+            mymodel.set('interactions', base_objects.InteractionList([
+                base_objects.Interaction({
+                      'id': i + 1,
+                      'particles': base_objects.ParticleList(particles),
+                      'color': [],
+                      'lorentz': [lorentz],
+                      'couplings': {(0, 0): coupling},
+                      'orders': {'QED': 1}})
+                for i, (particles, lorentz, coupling) in enumerate([
+                      ([u, l, antiv], 'FFV2', 'GC_1'),
+                      ([antiu, antil, v], 'FFV3', 'GC_2'),
+                      ([antiu, u, g], 'FFV1', 'GG')])]))
+            helas_writer = helas_call_writers.FortranUFOHelasCallWriter(mymodel)
+
+            for initial, final, wf_index, amp_index, calls in (
+                # u l > v > u l: I, I flipped to O, I, then O, O to I, O
+                ((2, l_id), (2, l_id), (1,), (),
+                 ['CALL FFV3C1_3(W(2),W(1),GC_2,MV,zero,W(5))',
+                  'CALL FFV2_0(W(3),W(4),W(5),GC_1,AMP(1))']),
+                # u~ l~ > v~ > u~ l~: O, O flipped to I, O, then I, I to O, I
+                ((-2, -l_id), (-2, -l_id), (), (1,),
+                 ['CALL FFV2_3(W(1),W(2),GC_1,MV,zero,W(5))',
+                  'CALL FFV3C1_0(W(4),W(3),W(5),GC_2,AMP(1))']),
+                # l~ v > u* > u g: the second fermion (l~) is flipped, O, I
+                ((-l_id, 9000002), (2, 21), (1,), (),
+                 ['CALL FFV2C1_2(W(1),W(2),GC_1,zero,zero,W(5))',
+                  'CALL FFV1_0(W(5),W(3),W(4),GG,AMP(1))']),
+                # l v~ > u~* > u~ g: the second fermion (l) is flipped, I, O
+                ((l_id, -9000002), (-2, 21), (), (),
+                 ['CALL FFV3_1(W(1),W(2),GC_2,zero,zero,W(5))',
+                  'CALL FFV1_0(W(3),W(5),W(4),GG,AMP(1))'])):
+
+                myleglist = base_objects.LegList(
+                    [base_objects.Leg({'id': i, 'state': False}) for i in initial] + \
+                    [base_objects.Leg({'id': i, 'state': True}) for i in final])
+                myproc = base_objects.Process({'legs': myleglist,
+                                               'model': mymodel})
+                me = helas_objects.HelasMatrixElement(
+                    diagram_generation.Amplitude({'process': myproc}),
+                    gen_color=False)
+
+                self.assertEqual([wf.get_conjugate_index() for wf in \
+                                  me.get_all_wavefunctions() if wf.get('mothers')],
+                                 [wf_index])
+                self.assertEqual([amp.get_conjugate_index() for amp in \
+                                  me.get_all_amplitudes()], [amp_index])
+                self.assertEqual([call for call in \
+                                  helas_writer.get_matrix_element_calls(me) \
+                                  if 'FFV' in call], calls)
 
 #===============================================================================
 # HelasDecayChainProcessTest
