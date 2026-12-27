@@ -57,6 +57,12 @@ This is less than the prototype gave (3.69 % for gg→tt̄j `simd_256`), which a
 
 The code that did not change took 3.4 % more CPU time on the cores of the new run, so the totals (2060 and 2076 s) do not show the gain. Corrected for that factor the Born takes 34 % less, 2.5 % of the run. In an earlier pair of runs the prototype (library changes and one channel weight per sector, no direct lookup) went from 7.3 to 5.5 %.
 
+**These Turin runs had two jobs per core.** Each version was pinned to 16 cores but ran up to 32 jobs at once, and its set records `threads=32`. MadFlame takes the number of jobs from `nproc`, which follows `OMP_NUM_THREADS` when it is set, even beyond the pinned cores; Slurm sets it to the cores of the whole job, here 32. This holds for all six `ttj_turin_*` sets (jobs 226941, 227845, 228178).
+
+- The wall times of these sets are not those of 16 jobs on 16 cores. This note quotes none.
+- Both versions of a pair ran the same way, so the CPU shares can be compared. The absolute CPU seconds may be too high, because two jobs shared the caches of a core. That sharing may also be part of the differences between the two halves of the node (3.4 % here, 11–12 % in the next pair).
+- For new runs: `export OMP_NUM_THREADS=<cores of the version>` before `MadFlame.sh`.
+
 **Checks**, old against new:
 
 - Bit-identical, `simd_128` (arm64): Born, squared orders, counterterm amplitudes, diagram weights, flows, colour and charge links, helicity sum and extra counterterms, at 6 points × 4 couplings per FKS sector, and the full `test_ME` log. 22 P directories: tt̄j (7), e⁺e⁻j (12), d d̄→h g in heft (physical g), u ū→d d̄ with QCD and QED, g u→tt̄u with extra counterterms.
@@ -87,7 +93,7 @@ The code that did not change took 3.4 % more CPU time on the cores of the new ru
 
 About two thirds of the gain is α_s, not the Born.
 
-**On Turin** (MadFlame, tt̄j, `simd_512`, nic6 job 228178, both versions side by side on 16 cores each of one EPYC 9655): the channel weight goes from 3.08 to 1.06 % of the run, all α_s updates from 3.56 to 2.16 %, the Born from 4.9 to 4.5 %. So the change saves about 2 % of the run. The cross sections of the two runs are the same to the printed digits (679.6 ± 23 pb). Do not compare the total times: the new version ran on faster cores (the virtual and the real matrix elements, untouched, took 11 to 12 % less time there).
+**On Turin** (MadFlame, tt̄j, `simd_512`, nic6 job 228178, both versions side by side on 16 cores each of one EPYC 9655): the channel weight goes from 3.08 to 1.06 % of the run, all α_s updates from 3.56 to 2.16 %, the Born from 4.9 to 4.5 %. So the change saves about 2 % of the run. The cross sections of the two runs are the same to the printed digits (679.6 ± 23 pb). Do not compare the total times: the virtual and the real matrix elements, untouched, took 11 to 12 % less CPU time on the cores of the new version. As in the run above, each core had two jobs.
 
 **Checks**, old against new from the same grids (integral, 200 events; the old weights computed next to the new ones, 10⁴ to 5×10⁵ comparisons per process):
 
