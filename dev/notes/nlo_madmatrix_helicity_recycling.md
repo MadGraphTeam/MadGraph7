@@ -216,8 +216,8 @@ clock when fewer 512-bit instructions run). The processor also has a single AVX-
 sheet of the Silver 4214), so 512-bit registers bring no more arithmetic per cycle than 256-bit ones. This costs more
 than recycling saves: `simd_512` with everything recycled (1978 s for `t t~ j`) is still slower than plain AVX2. It says
 nothing about processors with two such units or with another design. The SkyLake nodes (Silver 4116) have
-a single unit too, so the jobs queued there cannot tell. The libraries on Ice Lake (Gold 6326), Genoa and Turin are
-being timed; no whole run compares the two widths there.
+a single unit too, so the jobs queued there cannot tell. "Newer processors" below has the libraries on Ice Lake (Gold
+6326), Genoa and Turin; whole runs with the three widths on Ice Lake and Turin are submitted.
 
 ### Cost of compiling (same jobs, wall time of the step that switches the setting, checks of the poles included)
 
@@ -398,6 +398,44 @@ libraries, because a recycled page skips what its flavour does not need. For the
 
 A call of one event includes the fixed cost of a call, so these limits are a little too low for light libraries.
 
+### Newer processors: the libraries alone
+
+The libraries of grouped `t t~ j` and grouped `e+ e- j` on Ice Lake (Gold 6326), Genoa (EPYC 9354) and Turin (EPYC 9655),
+one core on shared nodes (2026-12-27). Gain of the recycled code in batches of 16 events of all the flavours, smallest to
+largest; on Genoa the libraries of ungrouped `e+ e- j` too:
+
+| processor | flavours | simd_256 | avx512y | simd_512 |
+|---|---|---|---|---|
+| Ice Lake | 1 | 1.92x to 1.96x | 1.90x to 2.00x | 1.63x to 1.76x |
+| | 5 | 1.73x to 2.28x | 1.68x to 2.30x | 1.02x to 1.32x |
+| | 45 | 1.03x to 1.38x | 1.02x to 1.39x | **0.62x to 0.68x** |
+| Genoa | 1 | 1.62x to 2.72x | 1.70x to 2.66x | 1.88x to 2.80x |
+| | 5 | 1.72x to 2.26x | 1.67x to 2.33x | 1.15x to 1.52x |
+| | 45 | 1.03x to 1.44x | 1.06x to 1.48x | **0.60x to 0.75x** |
+| Turin | 1 | 2.02x to 2.12x | 2.01x to 2.29x | 1.71x to 1.96x |
+| | 5 | 1.63x to 2.40x | 1.58x to 2.45x | 1.03x to 1.41x |
+| | 45 | 1.10x to 1.31x | 1.12x to 1.36x | **0.69x to 0.73x** |
+
+Recycling behaves as on CascadeLake. The SIMD width does not: the plain code of a full batch is faster with `simd_512` than
+with `avx512y`, by 1.2x to 1.6x on Ice Lake, 1.3x to 1.7x on Turin and 0.9x to 1.2x on Genoa.
+
+With the pages of a real run (table above) times the cost of a page, the reals and Borns of one fixed-order run would take,
+in seconds, plain > recycled:
+
+| process | processor | AVX2 | `avx512y` | `simd_512` | `avx512y` / `simd_512`, recycled | four-quark reals, `simd_512` |
+|---|---|---|---|---|---|---|
+| `t t~ j` | Ice Lake | 76.6 > 33.0 | 73.7 > 31.4 | 60.2 > 24.9 | 1.26 | 2.06x |
+| | Genoa | 61.1 > 24.3 | 57.2 > 22.3 | 62.4 > 21.2 | 1.05 | 2.42x |
+| | Turin | 53.5 > 21.8 | 50.6 > 19.3 | 39.2 > 15.0 | 1.29 | 2.12x |
+| `e+ e- j` grouped | CascadeLake | 16.1 > 9.8 | 15.6 > 9.4 | 24.3 > 15.7 | 0.60 | 0.84x |
+| | Ice Lake | 12.7 > 7.4 | 12.2 > 7.3 | 11.0 > 6.9 | 1.06 | 0.87x |
+| | Genoa | 10.3 > 5.9 | 9.4 > 5.5 | 10.7 > 6.4 | 0.86 | 0.92x |
+| | Turin | 9.1 > 5.2 | 8.3 > 4.8 | 7.4 > 4.4 | 1.10 | 0.91x |
+
+The method gives the ratio between the widths to about 10 % where a whole run exists: grouped `e+ e- j` on CascadeLake, `avx512y`
+over `simd_512`, 0.64 plain and 0.60 recycled here, 0.71 and 0.61 in the batch timer of the runs. It says nothing about the
+rest of a run (Fortran, virtual), which `simd_512` slows down too on CascadeLake.
+
 ### Do the rates agree?
 
 The totals agree within a small part of their error at the same seed: `t t~ j` 392.2 or 392.3(3.7) and 394.5 or
@@ -433,18 +471,19 @@ measurements say on this choice:
   pages). The number of flavours alone is no criterion: the 45-flavour libraries of `t t~ j` gain.
 - Not about recycling: on CascadeLake (Silver 4214) `auto` takes the slowest SIMD choice, `simd_512`, which costs 20 to
   47 % more CPU for the whole run than AVX2. `avx512y` costs the same as AVX2 there (-2 to +1 %). For grouped `e+ e- j`
-  with everything recycled, `avx512y` takes 4983 s and `simd_512` 6022 s. Whether `auto` should take `avx512y` depends on
-  newer processors too.
+  with everything recycled, `avx512y` takes 4983 s and `simd_512` 6022 s. On Ice Lake and Turin the recycled reals and
+  Borns alone are 1.06x to 1.29x faster with `simd_512` (estimate from the libraries), on Genoa 0.86x to 1.05x. So the best
+  choice depends on the processor; whole runs on Ice Lake and Turin have to show what the rest of the run does.
 - A short run of a light process loses time with either, because the compilation costs more than it saves. Such a user
   sets the entries to `False`.
 
 ### Timings still to come
 
-| what | job | state on 2026-12-27, 15:00 |
+| what | job | state on 2026-12-27, 15:10 |
 |---|---|---|
 | `t t~ j` whole runs with `simd_512` and its libraries on three backends, SkyLake | 12494740 | queued, start estimated 28 Dec 20:00 |
 | `e+ e- j j`, AVX2 whole runs, libraries on three backends, SkyLake | 12494741 | queued, start estimated 28 Dec 20:00 |
-| `t t~ j` and grouped `e+ e- j` libraries on Ice Lake, Turin and Genoa (Genoa with ungrouped `e+ e- j` too) | 12499318 to 12499320 | submitted |
+| `t t~ j` and grouped `e+ e- j` whole runs with AVX2, `avx512y` and `simd_512`, plain and all recycled: Turin, Ice Lake | 12499624, 12499625 | submitted |
 
 ## Not covered
 
