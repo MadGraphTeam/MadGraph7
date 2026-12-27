@@ -3553,10 +3553,12 @@ one compiler process per file; several ran on the node at once, so times vary by
 | g q > t t~ g q class | 9.2 -> 1.2 MB | 715 s, 6.1 GB | 56 s, 0.5 GB | 3733 s, 8.8 GB | 68 s, 0.5 GB |
 | **g g > t t~ g g** | **142 -> 6.1 MB** | **over 13 h, 53 GB, not finished** | **232 s, 1.1 GB** | not tried | 167 s, 1.4 GB |
 
-**The whole output** of `p p > t t~ j j [QCD]`, grouped, compiles for fixed order in 1173 s on 32 cores
-(job 12495004, backend `auto`, before the dd limits were added): 12 directories, all 240 points of
-`check_poles` pass, no soft or collinear limit fails, and no compiler process holds more than 1.3 GB. The
-same output with `--me_exporter=fortran` takes 850 s (job 12495896).
+**The whole output** of `p p > t t~ j j [QCD]`, grouped, compiles for fixed order in 882 s on 32 cores of an
+AMD Rome node (job 12499424, backend `auto`, the final code): 12 directories, all 240 points of `check_poles`
+pass, no soft or collinear limit fails, and no compiler process seen holds more than 1.4 GB. Before the dd
+limits were added it took 1173 s on a CascadeLake node (job 12495004), and the same output with
+`--me_exporter=fortran` 850 s on another one (job 12495896). The short run gives the same 2.252 ± 0.42 pb at
+the same seed with and without the limits.
 
 **The forms compared**, on g g > t t~ g in double (AVX2, job 12495006):
 
