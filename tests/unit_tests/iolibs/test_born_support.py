@@ -1690,7 +1690,7 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
                              ([1, 0, 0], [[True, True], [True, False], [False, False]],
                               [[3, 4], [4, 0], [0, 0]]))
         lines = self.provider_lines(self.manifest(), [('g', 'real', '1')])
-        start = lines.index('mm_sum=mm_sum+dble(mm_ans(1,mm_i))')
+        start = lines.index('ans=ans+mm_ans(mm_i)')
         self.assertEqual(lines[start-2:start], ['do mm_i=1,mm_nsq', 'if(mm_pos(mm_i).eq.0)cycle'])
 
     def test_split_types_with_counterterms(self):
@@ -1897,7 +1897,7 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
                       'reshape([0,1,2,3,1,0,4,5,2,4,0,6,3,5,6,0],[4,4])', lines)
         self.assertIn('double precision,parameter::mm_half_casimir(4)='
                       '[3d0/2d0,3d0/2d0,2d0/3d0,2d0/3d0]', lines)
-        self.assertIn('mm_link_ans(mm_i)=mm_half_casimir(request%m)*'
+        self.assertIn('mm_ans(mm_i)=mm_half_casimir(mm_m)*'
                       'mm_lib%so(mm_i,mm_entry)*mm_w(mm_i)', lines)
         # u u~ > e+ e- with QED corrections: a link between every two
         # charged legs, of which only (1, 2) has colour
@@ -1907,81 +1907,241 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
         self.assertIsNone(support.madmatrix_born_mismatch(record, manifest))
 
     def test_a_colour_link_does_not_rebuild_the_born(self):
-        """sborn_sf reads the colour link only: the Born, its channel weights
-        and its flows are left out. A charge link is made of the Born."""
+        """The colour link of sborn_sf reads the entry of its point: neither
+        the Born, nor its channel weights and flows, nor a BornResult."""
         lines = self.provider_lines(self.manifest(), [('g', 'real', '1')])
-        start = lines.index('if(.not.(request%links_only.and.request%colour))then')
-        link = lines.index('if(request%colour)then', start)
-        depth, end = 0, None
-        for position in range(start, link):
-            if re.match(r'if\(.*\)then$', lines[position]):
-                depth += 1
-            elif lines[position] == 'endif':
-                depth -= 1
-                if depth == 0:
-                    end = position
-                    break
-        self.assertIsNotNone(end)
-        for statement in ('result%born=mm_sum', 'result%diagrams=mm_diagrams',
-                          'result%flows=mm_flows', 'result%flow_orders=mm_flow_orders'):
-            self.assertTrue(start < lines.index(statement) < end, statement)
-        # what the link reads is set before
-        for statement in ('mm_w(mm_i)=mm_gs**mm_qcd(mm_i)*mm_e**mm_qed(mm_i)',
-                          'mm_lib=>mmb_libraries(2)'):
-            self.assertLess(lines.index(statement), start)
 
-    @unittest.skipUnless(shutil.which('gfortran'), 'requires gfortran')
-    def test_a_result_answers_its_own_point_only(self):
-        """The result of a reusable request (sborn) is taken again for the
-        same momenta, model state and sector, and not after another request
-        or a recorded one."""
+        def body(name):
+            start = next(k for k, line in enumerate(lines)
+                         if line.startswith('subroutine %s(' % name))
+            return lines[start:lines.index('end', start)]
+        link = body('mcb_direct_link_2')
+        self.assertEqual([line.split('(')[0] for line in link if line.startswith('call ')],
+                         ['call mcb_lookup_2', 'call mcb_link_2'])
+        for name in ('mcb_direct_link_2', 'mcb_link_2', 'mcb_direct_born_2', 'mcb_born_2',
+                     'mcb_lookup_2'):
+            self.assertFalse(any(re.search('BornResult|allocat|amp2|flows', line, re.I)
+                                 for line in body(name) if 'link' in name))
+            self.assertFalse(any('BornResult' in line for line in body(name)), name)
+        # any request goes through the same routines
+        general = body('mcb_provider_2')
+        for name in ('mcb_lookup_2', 'mcb_born_2', 'mcb_link_2'):
+            self.assertEqual(sum(line.startswith('call %s(' % name) for line in general), 1)
+
+    def test_direct_routines_are_exported(self):
+        """The P directories call mcb_direct_* of the Born library, which
+        exports only what these lists name."""
+        source = Path(support.__file__).resolve().parents[2]/'Template/NLO/Source/BornSupport'
+        self.assertIn(' mcb_direct_*;', (source/'exports.map').read_text())
+        self.assertIn('_mcb_direct_*', (source/'exports.list').read_text().split())
+
+    def born_program(self, program):
+        """Run program with the loader (its private routines open) and the
+        g g > t t~ provider, whose library is never loaded: the program fills
+        the cache itself."""
         source = Path(support.__file__).resolve().parents[2]/'Template/NLO/Source/BornSupport'
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
-            (work/'check.f90').write_text('''program check
+            (work/'orders.inc').write_text(
+                '      INTEGER NSPLITORDERS, AMP_SPLIT_SIZE, QCD_POS, QED_POS\n'
+                '      PARAMETER (NSPLITORDERS=2, AMP_SPLIT_SIZE=2, QCD_POS=1, QED_POS=2)\n'
+                '      INTEGER BORN_ORDERS(NSPLITORDERS), NLO_ORDERS(NSPLITORDERS)\n'
+                '      DATA BORN_ORDERS / 4, 0 /\n      DATA NLO_ORDERS / 6, 0 /\n')
+            (work/'coupl.inc').write_text(
+                '      DOUBLE PRECISION G\n      COMMON/STRONG/ G\n')
+            record = dict(self.record(), source='P2_gg_ttx', nincoming=2,
+                          amp_orders=[[4, 0], [6, 0]])
+            manifest = dict(self.manifest(), sectors=[dict(s, madmatrix_flavour_index=0)
+                                                      for s in self.manifest()['sectors']])
+            support.write_fortran(work/'adapter.f', support.madmatrix_provider(
+                record, manifest, work, [('g', 'real', '1'), ('gal', 'complex', '1')]))
+            support.write_madmatrix_table(work, {2: self.manifest()}, {1: {}, 2: record})
+            (work/'mc_born_madmatrix_build.inc').write_text(
+                "  character(len=*), parameter :: mmb_default_backend = 'simd_128'\n"
+                "  character(len=*), parameter :: mmb_fptype = 'd'\n"
+                "  character(len=*), parameter :: mmb_libtag = ''\n"
+                "  integer(c_int), parameter :: mmb_rtld_local = 4\n")
+            text = (source/'mc_born_madmatrix.f90').read_text()
+            self.assertEqual(text.count('\n  private\n'), 1)
+            (work/'mc_born_madmatrix.f90').write_text(text.replace('\n  private\n', '\n'))
+            (work/'check.f90').write_text(program)
+            built = subprocess.run(
+                ['gfortran', '-O1', '-fcheck=all', '-ffree-line-length-none',
+                 '-ffixed-line-length-none', '-I.', str(source/'mc_born_types.f90'),
+                 'mc_born_madmatrix.f90', 'adapter.f', 'check.f90', '-o', 'check'] +
+                ([] if sys.platform == 'darwin' else ['-ldl']),
+                cwd=work, capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            result = subprocess.run([str(work/'check')], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+
+    @unittest.skipUnless(shutil.which('gfortran'), 'requires gfortran')
+    def test_direct_born_and_link(self):
+        """mcb_direct_born and mcb_direct_link give the Born, its counterterms,
+        channel weights and flows, and a colour link, of the cache entry of
+        the point of the call at the g of the call; a general request gives
+        the same numbers. A recorded point gives zeros."""
+        self.born_program('''program check
   use mc_born_types
+  use mc_born_madmatrix
   implicit none
+  type(BornModelState) :: state
+  type(BornRequest) :: request
   type(BornResult) :: result
-  type(BornModelState) :: state,other
-  real(8) :: p(0:3,4),q(0:3,4)
-  p=1d0
-  q=p
-  q(3,4)=nearest(1d0,1d0)
+  type(MMBornLibrary), pointer :: lib
+  real(8) :: p(0:3,4,6),ans,split(2),amp2(3),flows(2),soft(2),g4,expected
+  complex(8) :: split_cnt(2,2,2),cnt(2,2),flip
+  integer :: k,entry,status,pass
+  call register()
+  lib=>mmb_libraries(2)
+  lib%status=1
+  lib%epoch=1
+  state%configuration_epoch=1
   state%real_values=[1.2d0]
   state%complex_values=[(0.3d0,0d0)]
-  state%configuration_epoch=1
-  if(born_answers(result,p,state,2))stop 1
-  call born_reset_result(result)
-  result%born=7d0
-  call born_set_point(result,p,state,2)
-  if(.not.born_answers(result,p,state,2))stop 2
-  if(born_answers(result,q,state,2))stop 3
-  if(born_answers(result,p,state,1))stop 4
-  other=state
-  other%real_values=[1.3d0]
-  if(born_answers(result,p,other,2))stop 5
-  other=state
-  other%configuration_epoch=2
-  if(born_answers(result,p,other,2))stop 6
-  if(result%born.ne.7d0)stop 7
-  call born_reset_result(result)
-  if(born_answers(result,p,state,2))stop 8
-  call born_set_point(result,p,state,2)
-  call born_recorded_result(result,1,2,3,2,1)
-  if(born_answers(result,p,state,2))stop 9
+  request%charges=[0d0,0d0,0d0,0d0]
+  call random_number(p)
+  do k=1,6
+    entry=add(lib,p(:,:,k),0,1_8,0d0,0d0)
+    lib%pending(entry)=.false.
+    lib%so(:,entry)=10d0*k
+    lib%links(1,:,entry)=[1d0,2d0,3d0,4d0,5d0,6d0]*k
+    lib%spin(1,:,entry)=[0.1d0,0.2d0,0.3d0,0.4d0]*k
+    lib%flows(1,:,entry)=[0.5d0,0.25d0]*k
+    lib%amp2(:,entry)=[1d0,2d0,3d0]*k
+    lib%hel(:,:,entry)=1d0*k
+  end do
+  ! every point several times, more points than recent entries, two couplings
+  do pass=1,3
+    state%real_values(1)=1d0+0.1d0*pass
+    g4=state%real_values(1)**4
+    do k=1,6
+      call mcb_direct_born_2(p(:,:,k),1,state,ans,split,split_cnt,cnt,amp2,flows,status)
+      if(status.ne.0)stop 1
+      if(abs(ans-10d0*k*g4).gt.1d-12*ans)stop 2
+      if(split(1).ne.ans.or.split(2).ne.0d0)stop 3
+      flip=cmplx(0.1d0,0.3d0,8)*k*g4
+      if(abs(cnt(2,1)-flip).gt.1d-12*ans.or.dble(cnt(1,1)).ne.ans)stop 4
+      if(split_cnt(2,1,1).ne.cnt(1,1).or.split_cnt(2,2,1).ne.cnt(2,1))stop 5
+      if(any(split_cnt(:,:,2).ne.0d0).or.any(cnt(:,2).ne.0d0))stop 6
+      if(any(abs(amp2-[1d0,2d0,3d0]*k*g4).gt.1d-12*ans))stop 7
+      if(any(abs(flows-[0.5d0,0.25d0]*k*g4).gt.1d-12*ans))stop 8
+      call mcb_provider_2(1,p(:,:,k),state,at(1,0,0),result,status)
+      if(status.ne.0.or.result%born.ne.ans.or.any(result%amplitudes.ne.split))stop 9
+      if(any(result%counterterms.ne.cnt).or.any(result%split_counterterms.ne.split_cnt))stop 10
+      if(any(result%diagrams.ne.amp2).or.any(result%flows.ne.flows))stop 11
+      if(any(result%flow_orders(:,1).ne.flows))stop 12
+      ! no spin correlation in sector 2, the other gluon in sector 3
+      call mcb_direct_born_2(p(:,:,k),2,state,ans,split,split_cnt,cnt,amp2,flows,status)
+      if(status.ne.0.or.any(cnt(2,:).ne.0d0))stop 13
+      call mcb_direct_born_2(p(:,:,k),3,state,ans,split,split_cnt,cnt,amp2,flows,status)
+      if(status.ne.0.or.abs(cnt(2,1)-cmplx(0.2d0,0.4d0,8)*k*g4).gt.1d-12*ans)stop 14
+      ! the pair (4,2) is the fifth; (3,3) is C_F/2 times the Born
+      call mcb_direct_link_2(p(:,:,k),1,state,4,2,ans,soft,split_cnt,status)
+      expected=5d0*k*state%real_values(1)**6
+      if(status.ne.0.or.abs(ans-expected).gt.1d-12*expected)stop 15
+      if(abs(soft(2)-expected).gt.1d-12*expected.or.soft(1).ne.0d0)stop 16
+      call mcb_provider_2(1,p(:,:,k),state,at(1,4,2),result,status)
+      if(status.ne.0.or.result%correlation.ne.ans.or.any(result%soft.ne.soft))stop 17
+      if(any(result%split_counterterms.ne.split_cnt).or..not.result%has_soft)stop 18
+      call mcb_direct_link_2(p(:,:,k),1,state,3,3,ans,soft,split_cnt,status)
+      expected=2d0/3d0*10d0*k*state%real_values(1)**6
+      if(status.ne.0.or.abs(ans-expected).gt.1d-12*expected)stop 19
+    end do
+  end do
+  if(lib%n_calls.ne.0)stop 20
+  ! errors: no such sector, no such link
+  call mcb_direct_born_2(p(:,:,1),4,state,ans,split,split_cnt,cnt,amp2,flows,status)
+  if(status.eq.0)stop 21
+  call mcb_direct_link_2(p(:,:,1),1,state,1,1,ans,soft,split_cnt,status)
+  if(status.eq.0)stop 22
+  ! record mode: zeros, whatever the cache holds
+  born_recording=.true.
+  call mcb_direct_born_2(p(:,:,1),1,state,ans,split,split_cnt,cnt,amp2,flows,status)
+  if(status.ne.0.or.ans.ne.0d0.or.any(split.ne.0d0).or.any(cnt.ne.0d0))stop 23
+  if(any(split_cnt.ne.0d0).or.any(amp2.ne.0d0).or.any(flows.ne.0d0))stop 24
+  if(lib%nrecorded.ne.0)stop 25
+  call mcb_direct_link_2(2d0*p(:,:,1),1,state,1,2,ans,soft,split_cnt,status)
+  if(status.ne.0.or.ans.ne.0d0.or.any(soft.ne.0d0).or.any(split_cnt.ne.0d0))stop 26
+  if(lib%nrecorded.ne.1)stop 27
+  call mcb_provider_2(1,2d0*p(:,:,1),state,at(1,1,2),result,status)
+  if(status.ne.0.or.result%correlation.ne.0d0.or.any(result%soft.ne.0d0))stop 28
+contains
+  function at(sector,m,n) result(asked)
+    integer,intent(in) :: sector,m,n
+    type(BornRequest) :: asked
+    asked=request
+    asked%sector=sector
+    asked%m=m
+    asked%n=n
+    asked%colour=m.gt.0
+  end function
 end program
 ''')
-            subprocess.run(['gfortran', '-O2', '-fcheck=all', str(source/'mc_born_types.f90'),
-                            'check.f90', '-o', 'check'], cwd=work, check=True)
-            result = subprocess.run([str(work/'check')], capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which('gfortran'), 'requires gfortran')
+    def test_recent_entries(self):
+        """A point found among the entries used last is the one of its key:
+        momenta, flavour row, model epoch and couplings; and none is left when
+        the cache starts again or moves to a larger table."""
+        self.born_program('''program check
+  use mc_born_madmatrix
+  implicit none
+  type(MMBornLibrary), pointer :: lib
+  real(8) :: p(0:3,4,8),q(0:3,4)
+  integer :: k,entries(8),pass
+  call register()
+  lib=>mmb_libraries(2)
+  call random_number(p)
+  do k=1,8
+    entries(k)=add(lib,p(:,:,k),0,1_8,0d0,0d0)
+  end do
+  do pass=1,3
+    do k=1,8
+      if(find(lib,p(:,:,k),0,1_8,0d0,0d0).ne.entries(k))stop 1
+      if(lib%recent(1).ne.entries(k))stop 2
+      ! again, and the one before it
+      if(find(lib,p(:,:,k),0,1_8,0d0,0d0).ne.entries(k))stop 3
+      if(k.gt.1)then
+        if(find(lib,p(:,:,k-1),0,1_8,0d0,0d0).ne.entries(k-1))stop 4
+      endif
+      if(count(lib%recent.eq.entries(k)).ne.1)stop 5
+    end do
+  end do
+  ! every part of the key counts
+  q=p(:,:,8)
+  q(0,1)=nearest(q(0,1),1d0)
+  if(find(lib,q,0,1_8,0d0,0d0).ne.0)stop 6
+  if(find(lib,p(:,:,8),1,1_8,0d0,0d0).ne.0)stop 7
+  if(find(lib,p(:,:,8),0,2_8,0d0,0d0).ne.0)stop 8
+  if(find(lib,p(:,:,8),0,1_8,1d0,0d0).ne.0)stop 9
+  if(find(lib,p(:,:,8),0,1_8,0d0,1d0).ne.0)stop 10
+  q=p(:,:,8)
+  q(3,4)=ieee_nan()
+  if(find(lib,q,0,1_8,0d0,0d0).ne.0)stop 11
+  call size_cache(lib,4*lib%capacity)
+  if(any(lib%recent.ne.0))stop 12
+  if(find(lib,p(:,:,3),0,1_8,0d0,0d0).ne.entries(3))stop 13
+  call clear(lib)
+  do k=1,8
+    if(find(lib,p(:,:,k),0,1_8,0d0,0d0).ne.0)stop 14
+  end do
+  if(add(lib,p(:,:,5),0,1_8,0d0,0d0).ne.1)stop 15
+  if(find(lib,p(:,:,5),0,1_8,0d0,0d0).ne.1)stop 16
+contains
+  real(8) function ieee_nan()
+    use, intrinsic :: ieee_arithmetic
+    ieee_nan=ieee_value(0d0,ieee_quiet_nan)
+  end function
+end program
+''')
 
     def test_provider_orders_beyond_the_born(self):
         """The Born leaves out a squared order without amp_split position
         (test_order_tables)."""
         lines = self.provider_lines(self.manifest(), [('g', 'real', '1')])
         self.assertEqual(lines[lines.index('if(mm_pos(mm_i).eq.0)cycle') + 1],
-                         'mm_sum=mm_sum+dble(mm_ans(1,mm_i))')
+                         'ans=ans+mm_ans(mm_i)')
 
     def test_provider_diagram_weights_at_first_amplitudes(self):
         """The channel weight of library diagram d goes to the number of its

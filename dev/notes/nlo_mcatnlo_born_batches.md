@@ -128,11 +128,10 @@ For such comparisons compile MC@NLO last: `gensym` writes `channels.txt` for the
 
 For Drell-Yan (`simd_256`, 8 lanes) `sborn_frame` took 13.3 % of an integration job, of which 6.9 % was the evaluation. The other 6.4 % was spent on requests whose answer was known:
 
-- `sborn` keeps the result of its last request and takes it again when the momenta, the model state and the sector are the same (`born_answers`), except in record mode. About 40 % of the Drell-Yan requests stop there.
-- A colour link (`sborn_sf`, `request%links_only`) no longer rebuilds the Born, its channel weights and its flows.
+- `sborn` and the colour links of `sborn_sf` read the cached Born directly, without a request or a result structure, and the loader tries its last entries first. A colour link does not rebuild the Born, its channel weights and its flows. See "The direct lookup, as implemented" in `nlo_born_simd_efficiency.md`. (It replaced a first version that kept the result of the last request.)
 - `born_evaluate` checks a request against constants instead of filling a `BornMetadata`, which allocated memory at each request.
 
-The first two apply to mg7 outputs only. A Fortran provider counts its requests to learn its helicities, and its generated files stay as they were.
+The first applies to mg7 outputs only. A Fortran provider counts its requests to learn its helicities, and its generated files stay as they were.
 
 ## Checks
 

@@ -278,27 +278,29 @@ class TestRealFiles(unittest.TestCase):
                                             'born_facades.f')):
                     self.assertNotIn('born_helicity_state_equal', read(path))
 
-    def test_repeated_borns_are_answered_by_their_result(self):
-        """In an mg7 output sborn takes the result of its last request again
-        when it repeats it, except in record mode, and sborn_sf asks for the
-        link alone. A Fortran provider sees every request."""
+    def test_borns_are_read_from_the_cache_directly(self):
+        """In an mg7 output sborn and the colour links of sborn_sf read the
+        cache entry of their point through the provider's direct routines;
+        charge links, helicities and extra counterterms remain requests. A
+        Fortran output has requests only."""
         for pdir in pdirs(output('dy_mg7')):
-            facades = read(pjoin(pdir, 'born_facades.f')).lower()
-            sborn = facades[facades.index('subroutine sborn('):]
-            sborn = sborn[:sborn.index('\n      end\n')]
-            self.assertIn('request%reusable=.true.', sborn)
-            links = facades[facades.index('subroutine sborn_sf('):]
-            links = links[:links.index('\n      end\n')]
-            self.assertIn('request%links_only=.true.', links)
-            self.assertEqual(facades.count('reusable'), 1)
-            local = re.sub(r'\s*\n     \$\s*', '', read(pjoin(pdir, 'born_support.f')).lower())
-            self.assertIn('if(request%reusable.and..not.born_recording)then', local)
-            self.assertIn('born_answers(result,p,state,nfksprocess)', local)
+            facades = re.sub(r'\s*\n     [$&]\s*', '',
+                             read(pjoin(pdir, 'born_facades.f')).lower())
+
+            def body(name):
+                text = facades[facades.index('subroutine %s(' % name):]
+                return text[:text.index('\n      end\n')]
+            self.assertRegex(body('sborn'), r'call mcb_direct_born_\d+\(p,nfksprocess,state,')
+            self.assertNotIn('mc_born_local', body('sborn'))
+            links = body('sborn_sf')
+            self.assertRegex(links, r'call mcb_direct_link_\d+\(p,nfksprocess,state,m,n,')
+            self.assertLess(links.index('if(need_color_links.and..not.need_charge_links)then'),
+                            links.index('call mc_born_local(p,request,result)'))
+            for name in ('sborn_hel', 'extra_cnt'):
+                self.assertIn('call mc_born_local(p,request,result)', body(name))
         for pdir in pdirs(output('dy_ref')):
             for name in ('born.f', 'sborn_sf.f', 'born_support.f'):
-                text = read(pjoin(pdir, name)).lower()
-                self.assertNotIn('reusable', text)
-                self.assertNotIn('links_only', text)
+                self.assertNotIn('mcb_direct', read(pjoin(pdir, name)).lower())
 
 
 class TestEWSudakovWrapper(unittest.TestCase):

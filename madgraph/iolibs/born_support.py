@@ -1284,8 +1284,53 @@ def write_native_frame_bridge(path, mg7=False):
                 raise MadGraph5Error('Missing frame wrapper: '+name)
     source = re.sub(r'(?i)\bcall\s+(sborn|sborn_sf|extra_cnt)\s*\(',
                     lambda match: 'call '+match[1]+'_native(', source)
-    for name in ('sborn_frame', 'sborn_onehel_frame', 'sborn_sf_frame',
-                 'extra_cnt_frame', 'binothlha_frame'):
+    wrappers = ('sborn_frame', 'sborn_onehel_frame', 'sborn_sf_frame',
+                'extra_cnt_frame', 'binothlha_frame')
+    if mg7:
+        # Most of the Born and link requests repeat the point of the request
+        # before: its momenta in the frame of me_frame are kept. (The
+        # helicity frame below is for the filters of the Fortran Born.)
+        kept = ['sborn_frame', 'sborn_sf_frame', 'extra_cnt_frame']
+        wrappers = [name for name in wrappers if name not in kept]
+        for name in kept:
+            body, calls = [], 0
+            for line in routine(source, name):
+                if re.match(r'(?i)\s*(call\s+get_frame_mask_born\(|integer\s+ids\()', line):
+                    continue
+                if re.match(r'(?i)\s*double\s+precision\s+p_f\(', line):
+                    line += '\n      common/c_mc_born_frame/p_f'
+                elif re.match(r'(?i)\s*call\s+boost_to_me_frame\(', line):
+                    line = 'call mc_born_frame(p_in)'
+                    calls += 1
+                body += line.split('\n')
+            if calls != 1:
+                raise MadGraph5Error('%s no longer calls boost_to_me_frame once' % name)
+            write(temporary, body)
+            source, count = re.subn(
+                r'^\s{6}subroutine\s+'+name+r'\b[\s\S]*?^\s{6}end\s*$',
+                lambda _: temporary.read_text().rstrip('\n'), source, flags=re.I | re.M)
+            if count != 1:
+                raise MadGraph5Error('Missing frame wrapper: '+name)
+        write(temporary, [
+            'subroutine mc_born_frame(p_in)',
+            'use mc_native_context,only:ensure_native_context,native_epoch',
+            'implicit none', "include 'nexternal.inc'", "include 'run.inc'",
+            'double precision p_in(4*(nexternal-1)),p_f(0:3,nexternal-1)',
+            'common/c_mc_born_frame/p_f',
+            'double precision,save::p_last(4*(nexternal-1))',
+            'integer,save::last_frame=-1,last_epoch=-1',
+            'integer ids(nexternal-1),i',
+            'call ensure_native_context()',
+            # what the mask depends on (get_frame_mask_born)
+            'if(frame_id.eq.last_frame.and.native_epoch.eq.last_epoch)then',
+            'do i=4*(nexternal-1),1,-1',
+            'if(.not.p_in(i).eq.p_last(i))exit',
+            'enddo', 'if(i.eq.0)return', 'endif',
+            'call get_frame_mask_born(ids)',
+            'call boost_to_me_frame(p_in,nexternal-1,ids,p_f)',
+            'p_last=p_in', 'last_frame=frame_id', 'last_epoch=native_epoch', 'end'])
+        source = source.rstrip('\n')+'\n\n'+temporary.read_text()
+    for name in wrappers:
         result = []
         for line in routine(source, name):
             if line.strip().lower() == 'implicit none':
@@ -1779,6 +1824,14 @@ def madmatrix_provider(r, m, source, members):
     g' (GOTHER, the dynamic member gother) of the request, which key its
     cache, and is scaled by e**qed only.
 
+    The routines: mcb_lookup_<n> finds or evaluates the cache entry of a point
+    and gives the couplings that scale it; mcb_born_<n> and mcb_link_<n> turn
+    an entry into the Born of a sector and into a colour link;
+    mcb_direct_born_<n> and mcb_direct_link_<n> do both steps for sborn and
+    sborn_sf, which ask for the same few points many times per event
+    (dev/notes/nlo_born_simd_efficiency.md); mcb_provider_<n> answers any
+    request.
+
     result%diagrams holds the channel weight of diagram d (the square of
     its first amplitude) at the number of its first amplitude, as the
     Fortran Born accumulates them: the Born multi-channel reads it there
@@ -1821,63 +1874,236 @@ def madmatrix_provider(r, m, source, members):
 
     def logicals(values):
         return '[%s]' % ','.join('.true.' if v else '.false.' for v in values)
-    lines = ['subroutine mcb_provider_%d(context,p,state,request,result,status)' % pid,
-             'use mc_born_types', 'use mc_born_madmatrix', 'implicit none']
-    lines += expand(source/'orders.inc')
-    lines += coupl
-    lines += ['integer context,status', 'type(BornModelState) state',
-              'type(BornRequest) request', 'type(BornResult) result',
-              'double precision p(0:3,%d)' % n,
-              'integer,parameter::mm_nsq=%d,mm_namp=%d,mm_nh=%d,mm_nc=%d,mm_ng=%d,mm_nd=%d'
-              % (nsq, namp, nh, nc, ng, nd),
-              'integer,parameter::mm_flavour(%d)=%s' % (len(sectors), ints(flavours)),
-              'integer,parameter::mm_spin(%d)=%s' % (len(sectors), ints(spins)),
-              'integer,parameter::mm_hel(mm_nh)=%s' % ints(m['fortran_helicity_rows']),
-              'integer,parameter::mm_square(mm_namp)=%s' % ints(squares),
-              'integer,parameter::mm_diagram_order(mm_nd)=%s'
-              % ints(o+1 for o in m['diagram_amplitude_orders']),
-              'integer,parameter::mm_diagram_amplitude(mm_nd)=%s'
-              % ints(m['diagram_amplitudes']),
+    orders = expand(source/'orders.inc')
+    modules = ['use mc_born_types', 'use mc_born_madmatrix', 'implicit none']
+    sizes = ['integer,parameter::mm_nsq=%d,mm_namp=%d,mm_nh=%d,mm_nc=%d,mm_ng=%d,mm_nd=%d'
+             % (nsq, namp, nh, nc, ng, nd)]
+    flavour_table = ['integer,parameter::mm_flavour(%d)=%s' % (len(sectors), ints(flavours))]
+    square_table = ['integer,parameter::mm_square(mm_namp)=%s' % ints(squares)]
+    order_tables = [
+        # The order tables of sborn_amp and sb_sf_density
+        # (madmatrix_order_tables)
+        'logical,parameter::mm_keep(nsplitorders,mm_nsq)=reshape(%s,[nsplitorders,mm_nsq])'
+        % logicals(keep[i][j] for i in range(nsq) for j in range(nsplit)),
+        'integer,parameter::mm_pos_cnt(mm_nsq,nsplitorders)=reshape(%s,[mm_nsq,nsplitorders])'
+        % ints(shifted[i][j] for j in range(nsplit) for i in range(nsq)),
+        'double precision,parameter::mm_tiny=1d-12']
+    bad_sector = ['if(mm_sector.lt.1.or.mm_sector.gt.%d)then' % len(sectors),
+                  'status=2', 'return', 'endif']
+    # The colour links that the library serves
+    if links:
+        no_link = 'if(.not.(%s))then' % '.or.'.join(
+            '((mm_m.eq.%d.and.mm_n.eq.%d).or.(mm_m.eq.%d.and.mm_n.eq.%d))' % (a, b, b, a)
+            for a, b in links)
+    else:
+        no_link = 'if(.true.)then'
+    key = ('mm_gs,mm_gx' if running else 'mm_gs,0d0') if physical else '0d0,0d0'
+    # The entry of a point and what scales it
+    lookup = ['subroutine mcb_lookup_%d(p,mm_sector,state,mm_entry,mm_w,mm_gs,mm_e,status)' % pid,
+              *modules, *coupl, 'integer mm_sector,mm_entry,status',
+              'type(BornModelState) state',
+              'integer,parameter::mm_nsq=%d' % nsq,
+              'double precision p(0:3,%d),mm_w(mm_nsq),mm_gs,mm_e,mm_gx' % n,
+              *flavour_table,
               'integer,parameter::mm_qcd(mm_nsq)=%s' % ints(qcd),
               'integer,parameter::mm_qed(mm_nsq)=%s' % ints(qed),
-              'integer,parameter::mm_link(%d,%d)=reshape(%s,[%d,%d])'
-              % (n, n, ints(link[a][b] for b in range(n) for a in range(n)), n, n),
-              'double precision,parameter::mm_half_casimir(%d)=[%s]'
-              % (n, ','.join('%dd0/%dd0' % (h.numerator, h.denominator) for h in halves)),
-              'logical,parameter::mm_split_used(nsplitorders)=%s' % logicals(used),
-              # The order tables of sborn_amp and sb_sf_density
-              # (madmatrix_order_tables)
-              'integer,parameter::mm_pos(mm_nsq)=%s' % ints(positions),
-              'logical,parameter::mm_keep(nsplitorders,mm_nsq)=reshape(%s,[nsplitorders,mm_nsq])'
-              % logicals(keep[i][j] for i in range(nsq) for j in range(nsplit)),
-              'integer,parameter::mm_pos_cnt(mm_nsq,nsplitorders)=reshape(%s,[mm_nsq,nsplitorders])'
-              % ints(shifted[i][j] for j in range(nsplit) for i in range(nsq)),
-              'double precision,parameter::mm_tiny=1d-12',
-              'integer mm_entry,mm_i,mm_j,mm_k,mm_l,mm_slot',
-              'double precision mm_w(mm_nsq),mm_gs,mm_gx,mm_e,mm_max,mm_sum,mm_charge',
-              'double precision mm_link_ans(mm_nsq)',
-              'double complex mm_ans(2,mm_nsq),mm_cnt(2,nsplitorders)',
-              'double precision mm_split(amp_split_size)',
-              'double complex mm_split_cnt(amp_split_size,2,nsplitorders)',
-              'double complex mm_link_cnt(amp_split_size,2,nsplitorders)',
-              'double precision mm_diagrams(mm_ng),mm_flows(mm_nc),mm_flow_orders(mm_nc,mm_namp)',
-              'double precision mm_hel_split(mm_nsq,mm_nh)',
-              'type(MMBornLibrary),pointer::mm_lib',
-              'status=0',
-              'if(request%%sector.lt.1.or.request%%sector.gt.%d)then' % len(sectors),
-              'status=2', 'return', 'endif']
+              'integer mm_i',
+              'logical,save::mm_known=.false.',
+              'integer(8),save::mm_last_epoch',
+              'double precision,save::mm_last_gs,mm_last_e,mm_last_w(mm_nsq)',
+              'status=0', 'mm_entry=0', *bad_sector, e, gs,
+              # The model and its couplings rarely change from one request to
+              # the next: what depends on them alone is kept
+              'if(.not.(mm_known.and.mm_gs.eq.mm_last_gs.and.mm_e.eq.mm_last_e'
+              '.and.state%configuration_epoch.eq.mm_last_epoch))then',
+              # mmb_ready and mmb_point stop the run when the library cannot
+              # serve the request; mmb_ready checks that the e of the
+              # electroweak powers is that of the library's model
+              'if(.not.mmb_ready(%d,state%%configuration_epoch,%s))'
+              'error stop "MG7 NLO Born: no MadMatrix library for provider %d"'
+              % (pid, 'mm_e' if any(qed) else '0d0', pid),
+              'do mm_i=1,mm_nsq',
+              # a Born evaluated at the physical g is not rescaled by g
+              'mm_w(mm_i)=mm_e**mm_qed(mm_i)' if physical else
+              'mm_w(mm_i)=mm_gs**mm_qcd(mm_i)*mm_e**mm_qed(mm_i)',
+              'enddo',
+              'mm_last_epoch=state%configuration_epoch',
+              'mm_last_gs=mm_gs', 'mm_last_e=mm_e', 'mm_last_w=mm_w', 'mm_known=.true.',
+              'endif',
+              # Prefetch: record the point; there is no entry to read. A Born
+              # evaluated at the physical g is not prefetched: the prefetch
+              # pass of a fixed-order cohort (fo_prefetch_draw) or of an MC one
+              # (prepare_native_borns) does not set the scales the integrand
+              # evaluates it at, which its g (and g' if running) depend on. It
+              # is evaluated alone, with the g and g' of the request in its
+              # cache key.
+              'if(born_recording)then',
+              *([] if physical else
+                ['call mmb_record(%d,p,mm_flavour(mm_sector),state%%configuration_epoch,0d0,0d0)'
+                 % pid]),
+              'return', 'endif', *([gx] if running else []),
+              'mm_entry=mmb_point(%d,p,mm_flavour(mm_sector),state%%configuration_epoch,%s)'
+              % (pid, key), 'mm_w=mm_last_w', 'end']
+    # The Born and its spin-correlated form per squared order (sborn_amp)
+    born = ['subroutine mcb_born_%d(mm_entry,mm_sector,mm_w,ans,mm_split,mm_split_cnt,mm_cnt,'
+            'mm_diagrams,mm_flows)' % pid,
+            *modules, *orders, *sizes, 'integer mm_entry,mm_sector',
+            'double precision mm_w(mm_nsq),ans,mm_split(amp_split_size)',
+            'double complex mm_split_cnt(amp_split_size,2,nsplitorders),mm_cnt(2,nsplitorders)',
+            'double precision mm_diagrams(mm_ng),mm_flows(mm_nc)',
+            'integer,parameter::mm_spin(%d)=%s' % (len(sectors), ints(spins)),
+            *square_table,
+            'integer,parameter::mm_diagram_order(mm_nd)=%s'
+            % ints(o+1 for o in m['diagram_amplitude_orders']),
+            'integer,parameter::mm_diagram_amplitude(mm_nd)=%s' % ints(m['diagram_amplitudes']),
+            'logical,parameter::mm_split_used(nsplitorders)=%s' % logicals(used),
+            'integer,parameter::mm_pos(mm_nsq)=%s' % ints(positions), *order_tables,
+            'integer mm_i,mm_j,mm_k,mm_slot',
+            'double precision mm_ans(mm_nsq),mm_small,mm_re,mm_im',
+            'double complex mm_flip(mm_nsq)', 'logical mm_flips(mm_nsq)',
+            'type(MMBornLibrary),pointer::mm_lib',
+            'mm_lib=>mmb_libraries(%d)' % pid,
+            'mm_small=0d0',
+            'do mm_i=1,mm_nsq',
+            'mm_ans(mm_i)=mm_lib%so(mm_i,mm_entry)*mm_w(mm_i)',
+            'mm_small=max(mm_small,abs(mm_ans(mm_i)))',
+            'enddo',
+            'mm_small=mm_small*mm_tiny',
+            # mm_flips: abs(mm_flip) above mm_small; the modulus itself is
+            # needed only when neither part decides
+            'mm_flip=(0d0,0d0)', 'mm_flips=.false.',
+            'mm_slot=mm_spin(mm_sector)',
+            'if(mm_slot.gt.0)then',
+            'do mm_i=1,mm_nsq',
+            'mm_flip(mm_i)=dcmplx(mm_lib%spin(mm_i,mm_slot,mm_entry),'
+            'mm_lib%spin(mm_i,mm_slot+mm_lib%nspin,mm_entry))*mm_w(mm_i)',
+            'mm_re=abs(dble(mm_flip(mm_i)))', 'mm_im=abs(dimag(mm_flip(mm_i)))',
+            'if(mm_re.gt.mm_small.or.mm_im.gt.mm_small)then',
+            'mm_flips(mm_i)=.true.',
+            'elseif(mm_re.gt.0d0.or.mm_im.gt.0d0)then',
+            'mm_flips(mm_i)=abs(mm_flip(mm_i)).gt.mm_small',
+            'endif',
+            'enddo', 'endif',
+            'ans=0d0', 'mm_split=0d0', 'mm_split_cnt=(0d0,0d0)', 'mm_cnt=(0d0,0d0)',
+            'do mm_i=1,mm_nsq',
+            'if(mm_pos(mm_i).eq.0)cycle',
+            'ans=ans+mm_ans(mm_i)',
+            'if(abs(mm_ans(mm_i)).gt.mm_small)mm_split(mm_pos(mm_i))=mm_ans(mm_i)',
+            'enddo',
+            'if(abs(ans).lt.mm_small)ans=0d0',
+            'do mm_j=1,nsplitorders',
+            'if(.not.mm_split_used(mm_j))cycle',
+            'do mm_i=1,mm_nsq',
+            'if(.not.mm_keep(mm_j,mm_i))cycle',
+            'mm_cnt(1,mm_j)=mm_cnt(1,mm_j)+mm_ans(mm_i)',
+            'mm_cnt(2,mm_j)=mm_cnt(2,mm_j)+mm_flip(mm_i)',
+            'if(abs(mm_ans(mm_i)).gt.mm_small)mm_split_cnt(mm_pos_cnt(mm_i,mm_j),1,mm_j)=mm_ans(mm_i)',
+            'if(mm_flips(mm_i))mm_split_cnt(mm_pos_cnt(mm_i,mm_j),2,mm_j)=mm_flip(mm_i)',
+            'enddo',
+            'if(abs(dble(mm_cnt(1,mm_j))).lt.mm_small)mm_cnt(1,mm_j)=(0d0,0d0)',
+            'if(mm_slot.gt.0)then',
+            'mm_re=abs(dble(mm_cnt(2,mm_j)))', 'mm_im=abs(dimag(mm_cnt(2,mm_j)))',
+            'if(mm_re.lt.mm_small.and.mm_im.lt.mm_small)then',
+            'if(abs(mm_cnt(2,mm_j)).lt.mm_small)mm_cnt(2,mm_j)=(0d0,0d0)',
+            'endif', 'endif',
+            'enddo',
+            # Channel weights, each diagram with the couplings of its order
+            'mm_diagrams=0d0',
+            'do mm_i=1,mm_nd',
+            'mm_diagrams(mm_diagram_amplitude(mm_i))=mm_lib%amp2(mm_i,mm_entry)*'
+            'mm_w(mm_square(mm_diagram_order(mm_i)))',
+            'enddo',
+            # Colour flows summed over the amplitude orders (jamp2), up to a
+            # positive factor of the point (mc_born_madmatrix averages those of
+            # one amplitude order as the Born), which their users divide out
+            # (get_born_flow_weights)
+            'do mm_k=1,mm_nc',
+            'mm_flows(mm_k)=0d0',
+            'do mm_j=1,mm_namp',
+            'mm_flows(mm_k)=mm_flows(mm_k)+mm_lib%flows(mm_j,mm_k,mm_entry)*mm_w(mm_square(mm_j))',
+            'enddo', 'enddo', 'end']
+    # A colour link (sb_sf_density and sborn_sf): the colour correlation of
+    # its pair, or C/2 times the Born for a massive leg with itself
+    link_lines = [
+        'subroutine mcb_link_%d(mm_entry,mm_m,mm_n,mm_w,mm_gs,ans,mm_soft,mm_split_cnt)' % pid,
+        *modules, *orders, 'integer mm_entry,mm_m,mm_n',
+        'integer,parameter::mm_nsq=%d' % nsq,
+        'double precision mm_w(mm_nsq),mm_gs,ans,mm_soft(amp_split_size)',
+        'double complex mm_split_cnt(amp_split_size,2,nsplitorders)',
+        'integer,parameter::mm_link(%d,%d)=reshape(%s,[%d,%d])'
+        % (n, n, ints(link[a][b] for b in range(n) for a in range(n)), n, n),
+        'double precision,parameter::mm_half_casimir(%d)=[%s]'
+        % (n, ','.join('%dd0/%dd0' % (h.numerator, h.denominator) for h in halves)),
+        *order_tables,
+        'integer mm_i,mm_l', 'double precision mm_ans(mm_nsq),mm_small',
+        'type(MMBornLibrary),pointer::mm_lib',
+        'mm_lib=>mmb_libraries(%d)' % pid,
+        'mm_l=mm_link(mm_m,mm_n)',
+        'mm_small=0d0',
+        'do mm_i=1,mm_nsq',
+        'if(mm_l.gt.0)then',
+        'mm_ans(mm_i)=mm_lib%links(mm_i,mm_l,mm_entry)*mm_w(mm_i)',
+        'else',
+        'mm_ans(mm_i)=mm_half_casimir(mm_m)*mm_lib%so(mm_i,mm_entry)*mm_w(mm_i)',
+        'endif',
+        'mm_small=max(mm_small,abs(mm_ans(mm_i)))',
+        'enddo',
+        'mm_small=mm_small*mm_tiny',
+        'ans=0d0', 'mm_split_cnt=(0d0,0d0)',
+        'do mm_i=1,mm_nsq',
+        'if(.not.mm_keep(qcd_pos,mm_i))cycle',
+        'ans=ans+mm_ans(mm_i)',
+        'if(abs(mm_ans(mm_i)).gt.mm_small)'
+        'mm_split_cnt(mm_pos_cnt(mm_i,qcd_pos),1,qcd_pos)=mm_ans(mm_i)',
+        'enddo',
+        'if(abs(ans).lt.mm_small)ans=0d0',
+        'ans=ans*mm_gs**2',
+        'mm_soft=dble(mm_split_cnt(:,1,qcd_pos))*mm_gs**2', 'end']
+    # What sborn and sborn_sf call: the results go from the cache entry to
+    # their arguments. Zero in record mode: the caller asks again.
+    answer = ['integer mm_sector,status,mm_entry', 'type(BornModelState) state',
+              'double precision p(0:3,%d),ans' % n,
+              'double precision mm_w(%d),mm_gs,mm_e' % nsq,
+              'double complex mm_split_cnt(amp_split_size,2,nsplitorders)']
+    find = ['call mcb_lookup_%d(p,mm_sector,state,mm_entry,mm_w,mm_gs,mm_e,status)' % pid,
+            'if(status.ne.0)return', 'if(mm_entry.eq.0)then', 'ans=0d0',
+            'mm_split_cnt=(0d0,0d0)']
+    direct = ['subroutine mcb_direct_born_%d(p,mm_sector,state,ans,mm_split,mm_split_cnt,mm_cnt,'
+              'mm_diagrams,mm_flows,status)' % pid,
+              'use mc_born_types', 'implicit none', *orders, *answer,
+              'double precision mm_split(amp_split_size),mm_diagrams(%d),mm_flows(%d)' % (ng, nc),
+              'double complex mm_cnt(2,nsplitorders)', *find,
+              'mm_split=0d0', 'mm_cnt=(0d0,0d0)', 'mm_diagrams=0d0', 'mm_flows=0d0',
+              'return', 'endif',
+              'call mcb_born_%d(mm_entry,mm_sector,mm_w,ans,mm_split,mm_split_cnt,mm_cnt,'
+              'mm_diagrams,mm_flows)' % pid, 'end',
+              'subroutine mcb_direct_link_%d(p,mm_sector,state,mm_m,mm_n,ans,mm_soft,'
+              'mm_split_cnt,status)' % pid,
+              'use mc_born_types', 'implicit none', *orders, 'integer mm_m,mm_n', *answer,
+              'double precision mm_soft(amp_split_size)',
+              'status=4', no_link, 'return', 'endif', *find, 'mm_soft=0d0', 'return', 'endif',
+              'call mcb_link_%d(mm_entry,mm_m,mm_n,mm_w,mm_gs,ans,mm_soft,mm_split_cnt)' % pid,
+              'end']
+    # Any request (born_evaluate)
+    extras = m.get('extra_counterterms') or []
+    lines = ['subroutine mcb_provider_%d(context,p,state,request,result,status)' % pid,
+             *modules, *orders, *coupl,
+             'integer context,status', 'type(BornModelState) state',
+             'type(BornRequest) request', 'type(BornResult) result',
+             'double precision p(0:3,%d)' % n, *sizes, *flavour_table,
+             'integer,parameter::mm_hel(mm_nh)=%s' % ints(m['fortran_helicity_rows']),
+             *square_table,
+             'integer mm_entry,mm_i,mm_j,mm_k,mm_sector,mm_m,mm_n',
+             'double precision mm_w(mm_nsq),mm_gs,mm_e,mm_charge',
+             'double precision mm_hel_split(mm_nsq,mm_nh)',
+             'type(MMBornLibrary),pointer::mm_lib',
+             'status=0', 'mm_sector=request%sector', 'mm_m=request%m', 'mm_n=request%n',
+             *bad_sector]
     if not r['sectors']:
         # A Born without FKS sector has no colour or charge link
         lines += ['if(request%colour.or.request%charge)then', 'status=4', 'return', 'endif']
-    if links:
-        checks = ['((request%%m.eq.%d.and.request%%n.eq.%d).or.(request%%m.eq.%d.and.request%%n.eq.%d))' %
-                  (a, b, b, a) for a, b in links]
-        lines += ['if(request%colour.and..not.(' + '.or.'.join(checks)+'))then',
-                  'status=4', 'return', 'endif']
-    else:
-        lines += ['if(request%colour)then', 'status=4', 'return', 'endif']
-    extras = m.get('extra_counterterms') or []
-    lines += [# The single-helicity Born of the Fortran EW Sudakov: an mg7
+    lines += ['if(request%colour)then', no_link, 'status=4', 'return', 'endif', 'endif',
+              # The single-helicity Born of the Fortran EW Sudakov: an mg7
               # output has request%sudakov instead
               'if(request%single_helicity.gt.0)then',
               'status=4', 'return', 'endif',
@@ -1891,94 +2117,20 @@ def madmatrix_provider(r, m, source, members):
                  'call mcb_extra_%d_%d(p,state,request,result,status)'
                  % (pid, x['counterterm']))],
               'case default', 'status=4', 'end select', 'return', 'endif',
-              # mmb_ready and mmb_point stop the run when the library cannot
-              # serve the request; mmb_ready checks that the e of the
-              # electroweak powers is that of the library's model
-              e,
-              'if(.not.mmb_ready(%d,state%%configuration_epoch,%s))'
-              'error stop "MG7 NLO Born: no MadMatrix library for provider %d"'
-              % (pid, 'mm_e' if any(qed) else '0d0', pid),
-              ]
-    # Prefetch: record the point; the caller gets zeros of the shapes it
-    # copies (born_recorded_result). A Born evaluated at the physical g is
-    # not prefetched: the prefetch pass of a fixed-order cohort
-    # (fo_prefetch_draw) or of an MC one (prepare_native_borns) does not set
-    # the scales the integrand evaluates it at, which its g (and g' if
-    # running) depend on. It is evaluated alone, with the g and g' of the
-    # request in its cache key.
-    lines += ['if(born_recording)then',
-              *([] if physical else
-                ['call mmb_record(%d,p,mm_flavour(request%%sector),state%%configuration_epoch,0d0,0d0)'
-                 % pid]),
-              'call born_recorded_result(result,amp_split_size,nsplitorders,%d,%d,%d)'
-              % (ng, nc, r['namps']),
-              'return', 'endif']
-    lines += [gs] + ([gx] if running else [])
-    key = ('mm_gs,mm_gx' if running else 'mm_gs,0d0') if physical else '0d0,0d0'
-    lines += [
-              'mm_entry=mmb_point(%d,p,mm_flavour(request%%sector),state%%configuration_epoch,%s)'
-              % (pid, key),
+              'call mcb_lookup_%d(p,mm_sector,state,mm_entry,mm_w,mm_gs,mm_e,status)' % pid,
+              'if(status.ne.0)return',
+              # Recorded by the prefetch: zeros of the shapes the caller copies
+              'if(mm_entry.eq.0)then',
+              'call born_recorded_result(result,amp_split_size,nsplitorders,mm_ng,mm_nc,mm_namp)',
+              'return', 'endif',
+              'call born_shape_result(result,amp_split_size,nsplitorders,mm_ng,mm_nc,mm_namp)',
+              'call mcb_born_%d(mm_entry,mm_sector,mm_w,result%%born,result%%amplitudes,'
+              'result%%split_counterterms,result%%counterterms,result%%diagrams,result%%flows)' % pid,
               'mm_lib=>mmb_libraries(%d)' % pid,
-              'do mm_i=1,mm_nsq',
-              # a Born evaluated at the physical g is not rescaled by g
-              'mm_w(mm_i)=mm_e**mm_qed(mm_i)' if physical else
-              'mm_w(mm_i)=mm_gs**mm_qcd(mm_i)*mm_e**mm_qed(mm_i)',
-              'enddo',
-              # sborn_sf reads the link only, a charge link that of the Born
-              'if(.not.(request%links_only.and.request%colour))then',
-              # The Born and its spin-correlated form per squared order (sborn_amp)
-              'mm_slot=mm_spin(request%sector)',
-              'mm_max=0d0',
-              'do mm_i=1,mm_nsq',
-              'mm_ans(1,mm_i)=mm_lib%so(mm_i,mm_entry)*mm_w(mm_i)',
-              'mm_ans(2,mm_i)=(0d0,0d0)',
-              'if(mm_slot.gt.0)mm_ans(2,mm_i)=dcmplx(mm_lib%spin(mm_i,mm_slot,mm_entry),'
-              'mm_lib%spin(mm_i,mm_slot+mm_lib%nspin,mm_entry))*mm_w(mm_i)',
-              'mm_max=max(mm_max,abs(mm_ans(1,mm_i)))',
-              'enddo',
-              'mm_sum=0d0', 'mm_split=0d0', 'mm_split_cnt=(0d0,0d0)',
-              'do mm_i=1,mm_nsq',
-              'if(mm_pos(mm_i).eq.0)cycle',
-              'mm_sum=mm_sum+dble(mm_ans(1,mm_i))',
-              'if(abs(mm_ans(1,mm_i)).gt.mm_max*mm_tiny)mm_split(mm_pos(mm_i))=dble(mm_ans(1,mm_i))',
-              'enddo',
-              'if(abs(mm_sum).lt.mm_max*mm_tiny)mm_sum=0d0',
-              'do mm_j=1,nsplitorders',
-              'mm_cnt(1:2,mm_j)=(0d0,0d0)',
-              'if(.not.mm_split_used(mm_j))cycle',
-              'do mm_i=1,mm_nsq',
-              'if(.not.mm_keep(mm_j,mm_i))cycle',
-              'mm_cnt(1,mm_j)=mm_cnt(1,mm_j)+mm_ans(1,mm_i)',
-              'mm_cnt(2,mm_j)=mm_cnt(2,mm_j)+mm_ans(2,mm_i)',
-              'if(abs(mm_ans(1,mm_i)).gt.mm_max*mm_tiny)'
-              'mm_split_cnt(mm_pos_cnt(mm_i,mm_j),1,mm_j)=mm_ans(1,mm_i)',
-              'if(abs(mm_ans(2,mm_i)).gt.mm_max*mm_tiny)'
-              'mm_split_cnt(mm_pos_cnt(mm_i,mm_j),2,mm_j)=mm_ans(2,mm_i)',
-              'enddo',
-              'if(abs(mm_cnt(1,mm_j)).lt.mm_max*mm_tiny)mm_cnt(1,mm_j)=(0d0,0d0)',
-              'if(abs(mm_cnt(2,mm_j)).lt.mm_max*mm_tiny)mm_cnt(2,mm_j)=(0d0,0d0)',
-              'enddo',
-              'result%born=mm_sum', 'result%amplitudes=mm_split',
-              'result%counterterms=mm_cnt', 'result%split_counterterms=mm_split_cnt',
-              # Channel weights, each diagram with the couplings of its order
-              'mm_diagrams=0d0',
-              'do mm_i=1,mm_nd',
-              'mm_diagrams(mm_diagram_amplitude(mm_i))=mm_lib%amp2(mm_i,mm_entry)*'
-              'mm_w(mm_square(mm_diagram_order(mm_i)))',
-              'enddo',
-              'result%diagrams=mm_diagrams',
-              # Colour flows per amplitude order (jamp2b) and summed (jamp2),
-              # up to a positive factor of the point (mc_born_madmatrix
-              # averages those of one amplitude order as the Born), which
-              # their users divide out (get_born_flow_weights)
-              'do mm_k=1,mm_nc',
-              'mm_flows(mm_k)=0d0',
-              'do mm_j=1,mm_namp',
-              'mm_flow_orders(mm_k,mm_j)=mm_lib%flows(mm_j,mm_k,mm_entry)*mm_w(mm_square(mm_j))',
-              'mm_flows(mm_k)=mm_flows(mm_k)+mm_flow_orders(mm_k,mm_j)',
+              # The colour flows per amplitude order (jamp2b)
+              'do mm_k=1,mm_nc', 'do mm_j=1,mm_namp',
+              'result%flow_orders(mm_k,mm_j)=mm_lib%flows(mm_j,mm_k,mm_entry)*mm_w(mm_square(mm_j))',
               'enddo', 'enddo',
-              'result%flows=mm_flows', 'result%flow_orders=mm_flow_orders',
-              'endif',
               # Helicity squares per squared order of an amplitude order with
               # itself, in the rows of the Fortran Born (sborn_hel)
               'if(request%helicities)then',
@@ -1991,50 +2143,28 @@ def madmatrix_provider(r, m, source, members):
               'result%helicities=sum(mm_hel_split,dim=1)',
               'result%helicity_orders=mm_hel_split',
               'endif',
-              # A colour link (sb_sf_density and sborn_sf): the colour
-              # correlation of its pair, or C/2 times the Born for a massive
-              # leg with itself
               'if(request%colour)then',
               'result%has_soft=.true.',
-              'mm_l=mm_link(request%m,request%n)',
-              'mm_max=0d0',
-              'do mm_i=1,mm_nsq',
-              'if(mm_l.gt.0)then',
-              'mm_link_ans(mm_i)=mm_lib%links(mm_i,mm_l,mm_entry)*mm_w(mm_i)',
-              'else',
-              'mm_link_ans(mm_i)=mm_half_casimir(request%m)*mm_lib%so(mm_i,mm_entry)*mm_w(mm_i)',
-              'endif',
-              'mm_max=max(mm_max,abs(mm_link_ans(mm_i)))',
-              'enddo',
-              'mm_sum=0d0', 'mm_link_cnt=(0d0,0d0)',
-              'do mm_i=1,mm_nsq',
-              'if(.not.mm_keep(qcd_pos,mm_i))cycle',
-              'mm_sum=mm_sum+mm_link_ans(mm_i)',
-              'if(abs(mm_link_ans(mm_i)).gt.mm_max*mm_tiny)'
-              'mm_link_cnt(mm_pos_cnt(mm_i,qcd_pos),1,qcd_pos)=mm_link_ans(mm_i)',
-              'enddo',
-              'if(abs(mm_sum).lt.mm_max*mm_tiny)mm_sum=0d0',
-              'result%correlation=mm_sum*mm_gs**2',
-              'result%soft=dble(mm_link_cnt(:,1,qcd_pos))*mm_gs**2',
-              'result%split_counterterms=mm_link_cnt',
+              'call mcb_link_%d(mm_entry,mm_m,mm_n,mm_w,mm_gs,result%%correlation,result%%soft,'
+              'result%%split_counterterms)' % pid,
               'endif',
               # A charge link (sborn_sf), from the QED counterterm of the Born
               'if(request%charge)then',
               'result%has_soft=.true.',
-              'mm_charge=request%charges(request%m)*request%charges(request%n)',
-              'if((request%%m.le.%d.and.request%%n.gt.%d).or.(request%%n.le.%d.and.request%%m.gt.%d))'
+              'mm_charge=request%charges(mm_m)*request%charges(mm_n)',
+              'if((mm_m.le.%d.and.mm_n.gt.%d).or.(mm_n.le.%d.and.mm_m.gt.%d))'
               'mm_charge=-mm_charge' % ((r['nincoming'],)*4),
-              'if(request%m.eq.request%n)mm_charge=mm_charge/2d0',
-              'result%correlation=dble(mm_cnt(1,qed_pos))*mm_charge*mm_e**2',
-              'result%soft=dble(mm_split_cnt(:,1,qed_pos))*mm_charge*mm_e**2',
+              'if(mm_m.eq.mm_n)mm_charge=mm_charge/2d0',
+              'result%correlation=dble(result%counterterms(1,qed_pos))*mm_charge*mm_e**2',
+              'result%soft=dble(result%split_counterterms(:,1,qed_pos))*mm_charge*mm_e**2',
               'endif',
-              'status=0',
               'end']
     if 'QED' not in names:
         # No QED split type: no charge links (sborn_sf would index QED_POS=-1)
         start = lines.index('if(request%charge)then')
         end = lines.index('endif', start)
         lines[start:end+1] = ['if(request%charge)then', 'status=4', 'return', 'endif']
+    lines = lookup+born+link_lines+direct+lines
     for x in extras:
         lines += madmatrix_extra(r, x, source, members)
     return lines
@@ -3109,27 +3239,20 @@ def write_wrappers(root, r, members, model_layout=None, full_model=None, staged=
              ]
     lines += ['if(timing_sampled)call timing_enter(timing_born)',
               'call mc_capture_model_state(state)']
-    # Consecutive requests often repeat a Born (sborn): its result still holds
-    # it. Never while recording, where each request must reach the library.
-    # A Fortran provider counts its requests to learn its helicities.
-    repeated = (['if(request%reusable.and..not.born_recording)then',
-                 'if(born_answers(result,p,state,nfksprocess))then',
-                 'if(timing_sampled)call timing_leave(timing_born)', 'return',
-                 'endif', 'endif'] if mg7 else [])
-    answered = (['if(request%reusable.and..not.born_recording)'
-                 'call born_set_point(result,p,state,nfksprocess)'] if mg7 else [])
-    lines += [*repeated, 'request%sector=nfksprocess', 'request%charges=charges',
+    lines += ['request%sector=nfksprocess', 'request%charges=charges',
               'request%helicity_frame=born_active_helicity_frame',
               'call born_evaluate(%d,%d,p,state,request,result,status)' % (r['provider'],r['context']),
               'if(status.ne.0)then', "write(*,*)'Born support evaluation failed',status", 'stop 1',
-              'endif', *answered, 'if(timing_sampled)call timing_leave(timing_born)', 'end']
+              'endif', 'if(timing_sampled)call timing_leave(timing_born)', 'end']
     capture = ['subroutine mc_capture_model_state(state)',
                'use mc_born_support','use mc_born_types',*use_gother,'implicit none',
                "include 'coupl.inc'",'type(BornModelState) state','integer nr,nc']
     capture += expand(root/'Source'/'MODEL'/'input.inc')
-    capture += ['call mc_prepare_model_configuration(state%configuration_epoch)',
-                'call born_model_dimensions(nr,nc)',
-                'call born_resize_model_state(state,nr,nc)']
+    size = ['call born_model_dimensions(nr,nc)', 'call born_resize_model_state(state,nr,nc)']
+    if mg7:
+        # the sizes are those of the output: once per state is enough
+        size = ['if(.not.allocated(state%complex_values))then', *size, 'endif']
+    capture += ['call mc_prepare_model_configuration(state%configuration_epoch)', *size]
     capture += ['state%%%s_values(%s)=%s' % (kind,index,name) for name,kind,index in members]
     # The compact Born key remains the hot path. The full caller snapshot is
     # touched only at a native suspension boundary. Put the active registered
@@ -3214,17 +3337,32 @@ def write_wrappers(root, r, members, model_layout=None, full_model=None, staged=
     declarations = ['use mc_born_types', 'implicit none', "include 'nexternal.inc'",
                     "include 'orders.inc'", 'double precision p(0:3,nexternal-1),ans',
                     'type(BornRequest),save::request', 'type(BornResult),save::result']
-    lines = ['subroutine sborn(p,ans)']+declarations+[
-        'double precision amp2(%d),jamp2(0:%d)' % (r['ngraphs'],r['ncolor']),
-        'common/to_amps/amp2,jamp2', 'double complex ans_cnt(2,nsplitorders)',
-        'common/c_born_cnt/ans_cnt', 'double precision wgt_ME_born,wgt_ME_real',
-        'common/c_wgt_ME_tree/wgt_ME_born,wgt_ME_real',
-        *(['request%reusable=.true.'] if mg7 else []),
-        'call mc_born_local(p,request,result)', 'ans=result%born',
-        'wgt_ME_born=ans', 'amp_split=result%amplitudes',
-        'amp_split_cnt=result%split_counterterms', 'ans_cnt=result%counterterms',
-        'amp2=result%diagrams', 'jamp2(0)=%dd0' % r['ncolor'],
-        'jamp2(1:%d)=result%%flows' % r['ncolor'], 'end']
+    # In an mg7 output, sborn and the colour links of sborn_sf read the cache
+    # entry of their point directly (madmatrix_provider): most requests repeat
+    # a Born already evaluated, and a request and its result cost more than
+    # they read.
+    state = ['type(BornModelState),save::state', 'integer status,nfksprocess',
+             'common/c_nfksprocess/nfksprocess', "include 'timing_variables.inc'"]
+    enter = ['if(timing_sampled)call timing_enter(timing_born)',
+             'call mc_capture_model_state(state)']
+    leave = ['if(status.ne.0)then', "write(*,*)'Born support evaluation failed',status", 'stop 1',
+             'endif', 'if(timing_sampled)call timing_leave(timing_born)']
+    commons = ['double precision amp2(%d),jamp2(0:%d)' % (r['ngraphs'],r['ncolor']),
+               'common/to_amps/amp2,jamp2', 'double complex ans_cnt(2,nsplitorders)',
+               'common/c_born_cnt/ans_cnt', 'double precision wgt_ME_born,wgt_ME_real',
+               'common/c_wgt_ME_tree/wgt_ME_born,wgt_ME_real']
+    if mg7:
+        lines = ['subroutine sborn(p,ans)']+declarations[:-2]+commons+state+enter+[
+            'call mcb_direct_born_%d(p,nfksprocess,state,ans,amp_split,amp_split_cnt,ans_cnt,'
+            'amp2,jamp2(1),status)' % r['provider'], *leave,
+            'wgt_ME_born=ans', 'jamp2(0)=%dd0' % r['ncolor'], 'end']
+    else:
+        lines = ['subroutine sborn(p,ans)']+declarations+commons+[
+            'call mc_born_local(p,request,result)', 'ans=result%born',
+            'wgt_ME_born=ans', 'amp_split=result%amplitudes',
+            'amp_split_cnt=result%split_counterterms', 'ans_cnt=result%counterterms',
+            'amp2=result%diagrams', 'jamp2(0)=%dd0' % r['ncolor'],
+            'jamp2(1:%d)=result%%flows' % r['ncolor'], 'end']
     lines += ['subroutine sborn_onehel(p,nhel,hell,ans)']+declarations+[
         'integer nhel(nexternal-1),hell',
         'double complex amp_split_ewsud(amp_split_size)',
@@ -3287,8 +3425,10 @@ def write_wrappers(root, r, members, model_layout=None, full_model=None, staged=
         'common/c_need_links/need_color_links,need_charge_links',
         'double precision amp_split_soft(amp_split_size)',
         'common/to_amp_split_soft/amp_split_soft',
+        *([*state, 'if(need_color_links.and..not.need_charge_links)then', *enter,
+           'call mcb_direct_link_%d(p,nfksprocess,state,m,n,ans,amp_split_soft,amp_split_cnt,'
+           'status)' % r['provider'], *leave, 'return', 'endif'] if mg7 else []),
         'request%colour=need_color_links', 'request%charge=need_charge_links',
-        *(['request%links_only=.true.'] if mg7 else []),
         'request%m=m', 'request%n=n', 'call mc_born_local(p,request,result)',
         'ans=result%correlation', 'amp_split_soft=result%soft',
         'amp_split_cnt=result%split_counterterms', 'end']
