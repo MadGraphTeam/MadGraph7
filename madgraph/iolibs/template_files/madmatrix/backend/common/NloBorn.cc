@@ -4,10 +4,10 @@
 //
 // The NLO Born outputs (NloBorn.h). The colour amplitudes of every helicity row
 // that contributes come from the backend's calculate_jamps, one event page at a
-// time; the colour and spin algebra is done here, per event, in double
-// precision. It is the algebra of the Fortran FKS Born (born.f of a MadFKS P
-// directory, and the colour density of madgraph/iolibs/born_support.py), term by
-// term:
+// time; the colour and spin algebra is done here, on one SIMD register of events
+// at a time, in double precision. It is the algebra of the Fortran FKS Born
+// (born.f of a MadFKS P directory, and the colour density of
+// madgraph/iolibs/born_support.py), term by term:
 //  - the colour density D(s, p): for every helicity row and every ordered pair
 //    (m, n) of amplitude orders of squared order s, Re(A_m,j A*_n,i) for the
 //    colour pair p = (i <= j);
@@ -42,8 +42,6 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
-#include <complex>
-#include <cstring>
 #include <limits>
 #include <vector>
 
@@ -52,13 +50,48 @@ namespace madmatrix
   namespace
   {
     using namespace ProcessData;
-    using cplx = std::complex<double>;
     using ColorMatrixData::sqSoIndex;
 
     using EventPage::lane;
     using EventPage::nParity;
     using EventPage::npage;
     static_assert( !ProcessTables::use_crossing, "an NLO Born library is written without crossing" );
+
+    // The events of one step of the algebra, one double each: the lanes of an
+    // amplitude in double precision, half of them in single precision (as many
+    // doubles as fit in a register), one event without SIMD
+#ifndef MADMATRIX_SIMD
+    constexpr int nlanes = 1;
+    typedef double double_sv;
+#else
+#ifdef MADMATRIX_FPTYPE_FLOAT
+    constexpr int nlanes = neppV / 2;
+#else
+    constexpr int nlanes = neppV;
+#endif
+#ifdef __clang__
+    typedef double double_sv __attribute__( ( ext_vector_type( nlanes ) ) );
+#else
+    typedef double double_sv __attribute__( ( vector_size( nlanes * sizeof( double ) ) ) );
+#endif
+#endif
+    static_assert( neppV % nlanes == 0 && sizeof( double_sv ) == nlanes * sizeof( double ) );
+
+    // The nlanes events from lane first of a component of an amplitude
+    template<typename V>
+    inline double_sv lanes( const V& v, const int first )
+    {
+#ifndef MADMATRIX_SIMD
+      return lane( v, first );
+#elif defined MADMATRIX_FPTYPE_FLOAT or defined MADMATRIX_DUAL
+      double_sv out{};
+      for( int i = 0; i < nlanes; i++ ) out[i] = lane( v, first + i );
+      return out;
+#else
+      (void)first; // the whole register
+      return v;
+#endif
+    }
 
     constexpr int npairs = ncolor * ( ncolor + 1 ) / 2;
     static_assert( NloBornData::npairs == npairs, "NloBornData.h was written for another colour basis" );
@@ -103,26 +136,28 @@ namespace madmatrix
     constexpr int nlinkRows = nlinks > 0 ? nlinks : 1;
     constexpr int nspinRows = nspin > 0 ? nspin : 1;
 
-    // The packed colour matrices in double precision, in the order of the
-    // Fortran CF: pair p runs over i <= j, j fastest, and an off-diagonal entry
-    // stands for (i, j) and (j, i)
-    struct PackedMatrices
+    // The colour matrices in double precision: that of the Born, and those of the
+    // colour pairs in the packed order of the Fortran CF, where pair p runs over
+    // i <= j, j fastest, and an off-diagonal entry stands for (i, j) and (j, i)
+    struct ColorMatrices
     {
-      double born[npairs];
+      double born[ncolor][ncolor];
       double link[nlinkRows][npairs];
-      PackedMatrices()
+      ColorMatrices()
         : born(), link()
       {
-        for( int p = 0; p < npairs; p++ )
-          born[p] = double( NloBornData::bornNumerator[p] ) / double( NloBornData::bornDenominator[p] );
+        int q = 0;
+        for( int i = 0; i < ncolor; i++ )
+          for( int j = i; j < ncolor; j++, q++ )
+            born[i][j] = born[j][i] = double( NloBornData::bornNumerator[q] ) / double( NloBornData::bornDenominator[q] ) * ( i == j ? 1. : 0.5 );
         for( int l = 0; l < nlinks; l++ )
           for( int p = 0; p < npairs; p++ )
             link[l][p] = double( NloBornData::linkNumerator[l][p] ) / double( NloBornData::linkDenominator[l][p] );
       }
     };
-    const PackedMatrices& packed()
+    const ColorMatrices& colorMatrices()
     {
-      static const PackedMatrices matrices;
+      static const ColorMatrices matrices;
       return matrices;
     }
 
@@ -181,6 +216,15 @@ namespace madmatrix
       return tables;
     }
 
+    // The colour amplitudes A of one amplitude order at one helicity row, and the
+    // Born colour matrix C on them
+    struct ColorVector
+    {
+      double_sv re[ncolor], im[ncolor];
+      double_sv cre[ncolor], cim[ncolor];
+      double_sv square; // A^+ C A
+    };
+
     // What a call needs, kept from one call to the next of the same thread
     struct Scratch
     {
@@ -188,18 +232,17 @@ namespace madmatrix
       std::vector<int> position;  // position[h]: the index of row h in rows, -1 if it is not evaluated
       std::vector<cxtype_amp_sv> jamps;
       std::vector<long> eventOfLane;
-      std::vector<cplx> jl;       // the jamps of one lane, [rows][njampso]
+      std::vector<ColorVector> colors; // [rows][nampso], for the events of one step
     };
 
-    // The outputs of one event, before they are written out
-    struct EventResult
+    // The sums over the helicity rows, for the events of one step. The links and
+    // the spin terms are set only if the call asks for them.
+    struct RowSums
     {
-      double density[nsqampso][npairs];
-      double born[nsqampso];
-      double links[nsqampso][nlinkRows];
-      cplx spin[nsqampso][nspinRows];
-      double flows[nampso][ncolor];
-      double amp2[ndiagrams];
+      double_sv born[nsqampso];
+      double_sv links[nsqampso][nlinkRows];
+      double_sv spinRe[nsqampso][nspinRows], spinIm[nsqampso][nspinRows];
+      double_sv flows[nampso][ncolor];
     };
 
     // The rows to evaluate: the good helicities of the parameters and, where the
@@ -227,45 +270,81 @@ namespace madmatrix
       }
     }
 
-    // The algebra of one event, on the jamps of its rows (jl[row][njampso])
-    void event_algebra( const Scratch& s, EventResult& r )
+    // The algebra of the nlanes events from lane first of parity page iParity, on
+    // the jamps of the rows. A lane that holds no event, or a point where an
+    // amplitude is not a number, does not touch the others.
+    void row_algebra( Scratch& s, const int iParity, const int first, const bool wantLinks, const bool wantSpin, RowSums& r )
     {
-      const PackedMatrices& cf = packed();
-      const RowTables& tables = rowTables();
+      const ColorMatrices& cf = colorMatrices();
       const int nrows = (int)s.rows.size();
-      std::memset( r.density, 0, sizeof( r.density ) );
-      for( int m = 0; m < nampso; m++ )
-        for( int c = 0; c < ncolor; c++ ) r.flows[m][c] = 0.;
-      for( int i = 0; i < nrows; i++ )
-      {
-        const cplx* a = &s.jl[(size_t)i * njampso];
-        for( int m = 0; m < nampso; m++ )
-        {
-          for( int n = 0; n < nampso; n++ )
-          {
-            double* d = r.density[sqSoIndex[m][n]];
-            int p = 0;
-            for( int ic = 0; ic < ncolor; ic++ )
-              for( int jc = ic; jc < ncolor; jc++ ) d[p++] += std::real( a[m * ncolor + jc] * std::conj( a[n * ncolor + ic] ) );
-          }
-          for( int c = 0; c < ncolor; c++ ) r.flows[m][c] += std::norm( a[m * ncolor + c] );
-        }
-      }
+      const double_sv zero{};
+      double_sv density[nsqampso][npairs];
       for( int so = 0; so < nsqampso; so++ )
       {
-        double born = 0.;
-        for( int p = 0; p < npairs; p++ ) born += cf.born[p] * r.density[so][p];
-        r.born[so] = born;
-        for( int l = 0; l < nlinks; l++ )
-        {
-          double link = 0.;
-          for( int p = 0; p < npairs; p++ ) link += cf.link[l][p] * r.density[so][p];
-          r.links[so][l] = link;
-        }
-        for( int k = 0; k < nspin; k++ ) r.spin[so][k] = 0.;
+        r.born[so] = zero;
+        for( int p = 0; p < npairs; p++ ) density[so][p] = zero;
       }
+      for( int m = 0; m < nampso; m++ )
+        for( int c = 0; c < ncolor; c++ ) r.flows[m][c] = zero;
+      for( int i = 0; i < nrows; i++ )
+      {
+        const cxtype_amp_sv* jamp_sv = &s.jamps[( (size_t)i * nParity + iParity ) * njampso];
+        ColorVector* row = &s.colors[(size_t)i * nampso];
+        for( int m = 0; m < nampso; m++ )
+        {
+          ColorVector& a = row[m];
+          for( int c = 0; c < ncolor; c++ )
+          {
+            a.re[c] = lanes( cxreal( jamp_sv[m * ncolor + c] ), first );
+            a.im[c] = lanes( cximag( jamp_sv[m * ncolor + c] ), first );
+            r.flows[m][c] += a.re[c] * a.re[c] + a.im[c] * a.im[c];
+          }
+          a.square = zero;
+          for( int ic = 0; ic < ncolor; ic++ )
+          {
+            double_sv re = zero, im = zero;
+            for( int jc = 0; jc < ncolor; jc++ )
+            {
+              re += cf.born[ic][jc] * a.re[jc];
+              im += cf.born[ic][jc] * a.im[jc];
+            }
+            a.cre[ic] = re;
+            a.cim[ic] = im;
+            a.square += re * a.re[ic] + im * a.im[ic];
+          }
+          // the Born: the square, and twice the interference with the earlier orders
+          r.born[sqSoIndex[m][m]] += a.square;
+          for( int n = 0; n < m; n++ )
+          {
+            double_sv z = zero;
+            for( int c = 0; c < ncolor; c++ ) z += a.cre[c] * row[n].re[c] + a.cim[c] * row[n].im[c];
+            r.born[sqSoIndex[m][n]] += 2. * z;
+          }
+        }
+        if( !wantLinks ) continue;
+        for( int m = 0; m < nampso; m++ )
+          for( int n = 0; n < nampso; n++ )
+          {
+            const ColorVector &a = row[m], &b = row[n];
+            double_sv* d = density[sqSoIndex[m][n]];
+            int p = 0;
+            for( int ic = 0; ic < ncolor; ic++ )
+              for( int jc = ic; jc < ncolor; jc++ ) d[p++] += a.re[jc] * b.re[ic] + a.im[jc] * b.im[ic];
+          }
+      }
+      if( wantLinks )
+        for( int so = 0; so < nsqampso; so++ )
+          for( int l = 0; l < nlinks; l++ )
+          {
+            double_sv link = zero;
+            for( int p = 0; p < npairs; p++ ) link += cf.link[l][p] * density[so][p];
+            r.links[so][l] = link;
+          }
+      if( !wantSpin ) return;
+      const RowTables& tables = rowTables();
       for( int k = 0; k < nspin; k++ )
       {
+        for( int so = 0; so < nsqampso; so++ ) r.spinRe[so][k] = r.spinIm[so][k] = zero;
         for( int i = 0; i < nrows; i++ )
         {
           const int h = s.rows[i];
@@ -273,37 +352,21 @@ namespace madmatrix
           const int partner = tables.partner[k][h];
           const int j = partner >= 0 ? s.position[partner] : -1;
           if( j < 0 ) continue; // the partner row vanishes
-          const cplx* ah = &s.jl[(size_t)i * njampso];
-          const cplx* ap = &s.jl[(size_t)j * njampso];
           for( int m = 0; m < nampso; m++ )
-          {
             for( int n = 0; n < nampso; n++ )
             {
-              cplx z = 0.;
-              int p = 0;
-              for( int ic = 0; ic < ncolor; ic++ )
-                for( int jc = ic; jc < ncolor; jc++, p++ )
-                  z += cf.born[p] * ( ap[m * ncolor + jc] * std::conj( ah[n * ncolor + ic] ) + ap[m * ncolor + ic] * std::conj( ah[n * ncolor + jc] ) );
-              r.spin[sqSoIndex[m][n]][k] += 0.5 * z;
+              const ColorVector &a = s.colors[(size_t)j * nampso + m], &b = s.colors[(size_t)i * nampso + n];
+              double_sv re = zero, im = zero;
+              for( int c = 0; c < ncolor; c++ )
+              {
+                re += a.cre[c] * b.re[c] + a.cim[c] * b.im[c];
+                im += a.cim[c] * b.re[c] - a.cre[c] * b.im[c];
+              }
+              r.spinRe[sqSoIndex[m][n]][k] += re;
+              r.spinIm[sqSoIndex[m][n]][k] += im;
             }
-          }
         }
       }
-    }
-
-    // The square of amplitude order m alone at one row, as the Fortran SBORN_HEL
-    inline double helicity_square( const cplx* a, const int m )
-    {
-      const PackedMatrices& cf = packed();
-      cplx z = 0.;
-      int p = 0;
-      for( int ic = 0; ic < ncolor; ic++ )
-      {
-        cplx row = 0.;
-        for( int jc = ic; jc < ncolor; jc++ ) row += cf.born[p++] * a[m * ncolor + jc];
-        z += row * std::conj( a[m * ncolor + ic] );
-      }
-      return std::real( z );
     }
   }
 
@@ -392,10 +455,12 @@ namespace madmatrix
     const short* hels = getHelicities();
     const bool wantAmp2 = out.diagram_amp2 != nullptr;
     s.jamps.resize( (size_t)std::max( nrows, 1 ) * nParity * njampso );
-    s.jl.resize( (size_t)std::max( nrows, 1 ) * njampso );
+    s.colors.resize( (size_t)std::max( nrows, 1 ) * nampso );
     s.eventOfLane.assign( nevt, -1 );
     for( std::size_t i = 0; i < count; i++ ) s.eventOfLane[laneOfEvent ? laneOfEvent[i] : i] = (long)i;
-    EventResult r;
+    const bool wantLinks = out.correlated && nlinks > 0;
+    const bool wantSpin = out.flip && nspin > 0;
+    RowSums r;
     for( std::size_t ievt00 = 0; ievt00 < nevt; ievt00 += npage )
     {
       bool used = false;
@@ -409,11 +474,16 @@ namespace madmatrix
         for( int j = 0; j < nParity * njampso; j++ ) jamp_sv[j] = cxzero_sv<cxtype_amp_sv>();
         calculate_jamps( params, hels + (size_t)s.rows[i] * npar, nullptr, allmomenta, allcouplings, allflavors, jamp_sv, wantAmp2, numerators, denominators, nullptr, (int)ievt00 );
       }
-      for( int iParity = 0; iParity < nParity; iParity++ )
+      for( int step = 0; step < npage; step += nlanes )
       {
-        for( int ieppV = 0; ieppV < neppV; ieppV++ )
+        used = false;
+        for( int l = 0; l < nlanes && !used; l++ ) used = s.eventOfLane[ievt00 + step + l] >= 0;
+        if( !used ) continue;
+        const int iParity = step / neppV;
+        row_algebra( s, iParity, step % neppV, wantLinks, wantSpin, r );
+        for( int l = 0; l < nlanes; l++ )
         {
-          const std::size_t lane0 = ievt00 + iParity * neppV + ieppV;
+          const std::size_t lane0 = ievt00 + step + l;
           const long event = s.eventOfLane[lane0];
           if( event < 0 ) continue; // padding
           const std::size_t e = (std::size_t)event + offset;
@@ -421,13 +491,6 @@ namespace madmatrix
           const bool valid = flavor < (unsigned int)nmaxflavor;
           const double norm = valid ? double( broken_symmetry_factor( (int)flavor ) ) / double( helcolDenominators[0] )
                                     : std::numeric_limits<double>::quiet_NaN();
-          for( int i = 0; i < nrows; i++ )
-          {
-            const cxtype_amp_sv* jamp_sv = &s.jamps[( (size_t)i * nParity + iParity ) * njampso];
-            for( int j = 0; j < njampso; j++ )
-              s.jl[(size_t)i * njampso + j] = cplx( lane( cxreal( jamp_sv[j] ), ieppV ), lane( cximag( jamp_sv[j] ), ieppV ) );
-          }
-          event_algebra( s, r );
           // The powers of e of every squared order over the card coupling (UMAMI_IN_G_EW)
           double ew[nsqampso];
           for( int so = 0; so < nsqampso; so++ )
@@ -435,16 +498,16 @@ namespace madmatrix
           double total = 0.;
           for( int so = 0; so < nsqampso; so++ )
           {
-            const double born = r.born[so] * norm * ew[so];
+            const double born = lane( r.born[so], l ) * norm * ew[so];
             if( UmamiOrders::selected[so] ) total += born;
             if( out.squared_orders ) out.squared_orders[so * stride + e] = born;
             if( out.correlated )
-              for( int l = 0; l < nlinks; l++ ) out.correlated[( so + nsqampso * l ) * stride + e] = r.links[so][l] * norm * ew[so];
+              for( int k = 0; k < nlinks; k++ ) out.correlated[( so + nsqampso * k ) * stride + e] = lane( r.links[so][k], l ) * norm * ew[so];
             if( out.flip )
               for( int k = 0; k < nspin; k++ )
               {
-                out.flip[( so + nsqampso * k ) * stride + e] = std::real( r.spin[so][k] ) * norm * ew[so];
-                out.flip[( so + nsqampso * ( k + nspin ) ) * stride + e] = std::imag( r.spin[so][k] ) * norm * ew[so];
+                out.flip[( so + nsqampso * k ) * stride + e] = lane( r.spinRe[so][k], l ) * norm * ew[so];
+                out.flip[( so + nsqampso * ( k + nspin ) ) * stride + e] = lane( r.spinIm[so][k], l ) * norm * ew[so];
               }
           }
           if( out.matrix_element ) out.matrix_element[e] = total;
@@ -452,7 +515,7 @@ namespace madmatrix
             for( int c = 0; c < ncolor; c++ )
             {
               double flow = 0.;
-              for( int m = 0; m < nampso; m++ ) flow += r.flows[m][c] * ew[sqSoIndex[m][m]];
+              for( int m = 0; m < nampso; m++ ) flow += lane( r.flows[m][c], l ) * ew[sqSoIndex[m][m]];
               out.flows[c * stride + e] = flow * norm;
             }
           if( out.helicities )
@@ -462,7 +525,7 @@ namespace madmatrix
               const int i = s.position[h];
               for( int m = 0; m < nampso; m++ )
                 out.helicities[( m + nampso * h ) * stride + e] =
-                  i < 0 ? 0. : helicity_square( &s.jl[(size_t)i * njampso], m ) * norm * ew[sqSoIndex[m][m]];
+                  i < 0 ? 0. : lane( s.colors[(size_t)i * nampso + m].square, l ) * norm * ew[sqSoIndex[m][m]];
             }
           }
           if( out.amplitudes )
@@ -475,9 +538,15 @@ namespace madmatrix
                 const double scale = std::sqrt( ew[sqSoIndex[m][m]] );
                 for( int c = 0; c < ncolor; c++ )
                 {
-                  const cplx a = i < 0 ? cplx( 0. ) : s.jl[(size_t)i * njampso + m * ncolor + c] * scale;
-                  out.amplitudes[( h + ncomb * ( m + nampso * c ) ) * stride + e] = std::real( a );
-                  out.amplitudes[( h + ncomb * ( m + nampso * ( c + ncolor ) ) ) * stride + e] = std::imag( a );
+                  double re = 0., im = 0.;
+                  if( i >= 0 )
+                  {
+                    const ColorVector& a = s.colors[(size_t)i * nampso + m];
+                    re = lane( a.re[c], l ) * scale;
+                    im = lane( a.im[c], l ) * scale;
+                  }
+                  out.amplitudes[( h + ncomb * ( m + nampso * c ) ) * stride + e] = re;
+                  out.amplitudes[( h + ncomb * ( m + nampso * ( c + ncolor ) ) ) * stride + e] = im;
                 }
               }
             }
@@ -488,16 +557,16 @@ namespace madmatrix
             // each at its own power of e, over their sum
             const std::size_t ipage = lane0 / MemoryAccessMomentaBase::neppM;
             const std::size_t ivec = lane0 % MemoryAccessMomentaBase::neppM;
-            double sum = 0.;
+            double amp2[ndiagrams], sum = 0.;
             for( int d = 0; d < ndiagrams; d++ )
             {
               const int m = NloBornData::diagramAmplitudeOrder[d];
               const double weight = double( numerators[ipage * MemoryAccessMomentaBase::neppM * ndiagrams + d * MemoryAccessMomentaBase::neppM + ivec] ) *
                                     ( m >= 0 ? ew[sqSoIndex[m][m]] : 1. );
-              r.amp2[d] = weight;
+              amp2[d] = weight;
               sum += weight;
             }
-            for( int d = 0; d < ndiagrams; d++ ) out.diagram_amp2[d * stride + e] = r.amp2[d] / ( sum + DBL_MIN );
+            for( int d = 0; d < ndiagrams; d++ ) out.diagram_amp2[d * stride + e] = amp2[d] / ( sum + DBL_MIN );
           }
         }
       }

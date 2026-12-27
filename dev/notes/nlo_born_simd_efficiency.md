@@ -12,7 +12,8 @@ Numbers are measured unless marked as estimated. The prototype of the library op
 - **Library plus a direct lookup** lower the Born of a gg→tt̄j MC@NLO job from 4.99 to 2.09 % (`simd_256`) and from 4.75 to 2.11 % (`simd_512`), with byte-identical events. Real/Born goes from 4.8 to 12.2 and from 4.4 to 10.2: the expected factor of ten is reached in this channel.
 - **Direct lookup: done, for every provider.** The Born falls from 5.0 to 4.2 % of a gg→tt̄j job, from 8.0 to 5.5 % for gQ→tt̄j and from 7.0 to 5.2 % for gQ→e⁺e⁻j, with byte-identical events.
 - **Channel weight: done, for both exporters.** It is computed once per FKS sector instead of three times (option 1a), which saves 0.9 % of a gg→tt̄j job, 2.2 % for gQ→tt̄j and 1.6 % for gQ→e⁺e⁻j, and about 2 % of a complete tt̄j run on Turin.
-- **Next**: the library: SIMD algebra, parity mirror, recycling.
+- **SIMD algebra: done.** The Born library is 1.4 times faster for gg→tt̄g (18.1 to 12.9 µs per event with `simd_256`), 1.2–1.3 times for gQ→tt̄Q and 1.1 times for gQ→Qe⁺e⁻. The Born falls by a sixth in gg→tt̄j jobs, with byte-identical events.
+- **Next**: merge with the helicity recycling for NLO outputs (branch `claude/hel-recycling-review`), then the parity mirror.
 
 ## The direct lookup, as implemented
 
@@ -106,6 +107,50 @@ About two thirds of the gain is α_s, not the Born.
 - The mixed-order Borns stop in MC@NLO today, with and without this change (`cluster_scale`: "more than one possibility for clustering", for a pair that can come from a gluon or from a photon or Z). The test copies skipped that stop, old and new alike.
 - In none of these processes did the real emission have Born momenta of its own. That case, and running without event projection, are covered by `test_resonance_recoil.py` only.
 - Unit tests: 3005 tests in the 157 files that cover FKS or the Born. The failures (among them eight IOTests with outdated or missing references) are the same without the change.
+
+## The SIMD algebra
+
+`NloBorn.cc` computed the colour and spin algebra one event at a time. `row_algebra` now does it on one register of events, always in double precision:
+
+- **Events per step** (`nlanes`): all the lanes of a page with `FPTYPE` `d` and `m`, half of them with `v` and `f` (as many doubles as fit in a register), one without SIMD. There is one version of the algebra for every CPU backend, precision and `DUAL`.
+- **Less work as well**: the Born colour matrix is applied once per helicity row (`ColorVector`), and the Born, the squares of the helicities and the spin terms all use the result. Links and spin terms are computed only if the call asks for them.
+- **Bad points**: a lane with a point that is not a number, or with no event, does not change the others.
+
+**Merging with the recycling branch**: three small conflicts, a comment, a list in `unittest.yml`, and the loop over `calculate_jamps`. Take `calculate_jamps_of_rows` from that branch and keep `for( int step = 0; ... )` from here; both use the same layout of the amplitudes. A trial merge with `df7b0c58b2`, resolved this way, passes the new test and the 14 tests of `test_nlo_hel_recycling.py` (arm64). The two together were not timed.
+
+**Library**, µs per event, one pinned core, manneback mb-cas212 (Xeon 4214, job 12495007), old → new, best of 28 repetitions:
+
+| | 1 event per call | 4 | 8 | 32 |
+|---|---|---|---|---|
+| gg→tt̄g `simd_256` | 58.0 → 54.6 | 18.7 → 13.7 | 18.4 → 12.9 | 18.1 → 12.9 |
+| gg→tt̄g `avx512y` | 57.7 → 52.5 | 18.0 → 13.2 | 17.7 → 12.9 | 17.5 → 12.7 |
+| gg→tt̄g `simd_512` | 128 → 119 | 38.8 → 34.5 | 23.6 → 17.3 | 23.2 → 17.0 |
+| gQ→tt̄Q `simd_256` | 16.8 → 16.5 | 5.0 → 4.2 | 4.8 → 3.9 | 4.5 → 3.7 |
+| gQ→tt̄Q `simd_512` | 41.0 → 41.8 | 12.0 → 10.5 | 6.9 → 5.3 | 6.5 → 5.0 |
+| gQ→Qe⁺e⁻ `simd_256` | 8.8 → 8.7 | 2.4 → 2.3 | 2.1 → 1.9 | 1.8 → 1.7 |
+
+At 8 events or more this is as fast as the prototype or faster. In gg→tt̄g (`simd_256`) `nloBornEvaluate` was 31 % of the library time and is now below 6.3 %. What is left is the helicity amplitudes, which recycling and the mirror reduce.
+
+**Born, % of the job**, old and new library in the same Slurm job (12495001), two rounds with the cores swapped, `vector_size` 16:
+
+| job | old library | new library |
+|---|---|---|
+| gg→tt̄j MC `simd_256` | 3.85, 3.92 | 3.11, 3.33 |
+| gg→tt̄j MC `simd_512` | 3.52, 3.54 | 2.95, 2.84 |
+| gQ→tt̄j MC `simd_256` | 5.12, 4.86 | 4.78, 4.59 |
+| gQ→e⁺e⁻j MC `simd_256` | 4.47, 4.33 | 4.10, 4.51 (no significant change) |
+| gg→tt̄j FO `simd_256` (virtual included, 96 % of this job) | 0.71, 0.68 | 0.51, 0.49 |
+
+**Checks**
+
+- Old against new library: every output, random points and couplings, calls of 1 to 512 events from the first call on, one output at a time, and with a placeholder point (first energy −99, as fixed order has) in the page. At most 5.5e-15 for the spin terms and 1e-15 for the others, relative to the largest entry of the output.
+  - arm64, `simd_128` (and `scalar` for uū→tt̄g and u d→u d): gg→tt̄g, gu→tt̄u with and without electroweak orders, uū→tt̄g, d d̄→h g (heft), u d̄→c s̄, u d→u d and uū→d d̄ with several amplitude orders, two e⁺e⁻j Borns.
+  - x86 (gcc 13.3): gg→tt̄g with `scalar`, `simd_256`, `avx512y`, `simd_512`; gQ→tt̄Q and gQ→Qe⁺e⁻.
+  - `FPTYPE` `d`, `m` and `v`.
+- Against the Fortran Born, through `sborn` and `sborn_sf`: Born and colour links agree to 4e-14 for uū→tt̄g (108 points, 12 links; the old library gives the same) and to 1.3e-15 for u d→u d with QCD and electroweak orders (72 points).
+- Grid jobs from the same grids: 200 events byte-identical and integrals equal to 2e-15, for gg→tt̄j (`simd_256` with `vector_size` 1 and 16, `simd_512` with 16), gQ→tt̄j and gQ→e⁺e⁻j (`simd_256`, 1 and 16).
+- `tests/unit_tests/iolibs/test_nlo_born_library.py` (new): u d→u d g with QCD and electroweak orders. It repeats the algebra in Python on the colour amplitudes the library returns, for the scalar and every SIMD backend of the machine, with `FPTYPE` `d` and `v`, partly filled pages and a bad point. It passes with the old code and fails when the lanes, the sign of the spin terms or the interference are broken on purpose.
+- `DUAL=1` is only tested in the scalar library (`test_madmatrix_dual.py`).
 
 ## Where the Born time goes
 
@@ -256,7 +301,7 @@ The last line is the floor of these options. It needs a lookup by handle rather 
 |---|---|---|---|---|---|
 | 1 | **Direct lookup** (implemented, see above). As studied: keep the cache entry with the draw and its sector, read only what the caller asked for, no model-state capture, reset or copy per call | Born −26 % in gg→tt̄j (measured); about −40 % in gQ→tt̄j and e⁺e⁻j, −55 to −65 % at the floor (estimated) | medium | medium: the entry must be dropped when momenta, flavour, model or α_s change. Byte-identical events test it well | `born_support.py`, `mc_born_madmatrix.f90`, `boost_to_frame.f` |
 | 1a | **One channel weight per sector** (implemented, see above) | 0.9–2.2 % of the job (measured) | small | low | `fks_singular.f` |
-| 2 | **SIMD algebra** in the Born library | gg→tt̄g library 1.3 times faster (`simd_256`), 1.7 (`simd_512`) (measured) | small to medium | low | `NloBorn.cc` |
+| 2 | **SIMD algebra** in the Born library (implemented, see above) | gg→tt̄g library 1.4 times faster (measured) | small to medium | low | `NloBorn.cc` |
 | 3 | **Parity mirror** | a further 1.8 times (measured), QCD-like Borns only | small once 2 is done | low to medium: see "Traps" | `NloBorn.cc` |
 | 4 | **Recycling** for NLO Borns | a further 2.2 times for gg→tt̄g (measured) | medium: export the recipe and the recycled routines | medium: rows outside the recipe, one flavour per page | `export_fks.py`, the madmatrix exporter, `SigmaKin.cc`, `NloBorn.cc` |
 | 5 | **Default `vector_size`** of 8 or 16 | none for those who set it. Otherwise the largest: the gg→tt̄j job is 1.8 times faster, mostly from the reals (measured, one run) | very small | the events of a given seed change | `banner.py` or the run interface |
@@ -268,7 +313,7 @@ Options 2–4 matter most at fixed order and in gluon channels.
 ## Recommendation
 
 1. **Direct lookup first** (1): done. **1a: done** too. It removes requests instead of making them cheaper.
-2. **Then SIMD algebra and mirror** (2 and 3) in one change to `NloBorn.cc`, **then recycling** (4). The NLO reals are also exported without recycling, so the exporter work of 4 could serve them too. That gain was not measured here.
+2. **SIMD algebra** (2): done. **Recycling** (4) exists for reals and Borns on the branch `claude/hel-recycling-review`. **The mirror** (3) comes after the two are merged, since it decides which rows the recycled routines compute.
 3. **Decide the default `vector_size`** (5) together with making `--me_exporter=mg7` the default. Without it, users get none of the batching.
 
 ## Checks of the prototype
