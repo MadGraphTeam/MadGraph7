@@ -1217,6 +1217,8 @@ class OneProcessExporterCPP(object):
         process_string = process_string.replace('|', '_or_')
         if proc_number != 0:
             process_string = "%d_%s" % (proc_number, process_string)
+        # same particles as another process, see Process.shell_string
+        process_string += self.processes[0].get_flavor_suffix()
 
         #process_string = "Sigma_%s_%s" % (self.model_name,
                                           #process_string)
@@ -2775,10 +2777,7 @@ class ProcessExporterCPP(VirtualExporter):
         proc_dir_name = "P%d_%s" % (process_exporter_cpp.process_number, 
                                     process_exporter_cpp.process_name)
         dirpath = pjoin(self.dir_path, 'SubProcesses', proc_dir_name)
-        try:
-            os.mkdir(dirpath)
-        except os.error as error:
-            logger.warning(error.strerror + " " + dirpath)
+        self.make_subprocess_directory(dirpath)
     
         with misc.chdir(dirpath):
             logger.info('Creating files in directory %s' % dirpath)
@@ -2963,10 +2962,7 @@ class ProcessExporterMG7(ProcessExporterCPP):
         # substituted from too (via copy_template()'s model parameter).
         model = matrix_element.get('processes')[0].get('model')
 
-        try:
-            os.mkdir(dirpath)
-        except os.error as error:
-            logger.warning(error.strerror + " " + dirpath)
+        self.make_subprocess_directory(dirpath)
         with misc.chdir(dirpath):
             logger.info('Creating files in directory %s' % dirpath)
             process_exporter_mg7.path = dirpath
@@ -3205,6 +3201,8 @@ class ProcessExporterMG7(ProcessExporterCPP):
             merged_subproc_info.append({
                 "incoming": subproc_info["incoming"],
                 "outgoing": subproc_info["outgoing"],
+                # none in the [amplicol] entries, which have real pdg ids
+                "merged_particles": subproc_info.get("merged_particles", {}),
                 "subprocesses": subproc_indices,
                 "channels": channels,
                 "flavors": flavors,
@@ -3681,6 +3679,11 @@ class ProcessExporterMG7(ProcessExporterCPP):
                                 for pid in pc['pdg_initial1'] + pc['pdg_initial2'])
             pc['has_fsr'] = any(abs(fid) in colored
                                 for p in procs for fid in p.get_final_ids())
+            # the codes the readers of proc_characteristics know (81, 82, 83)
+            for beam in (1, 2):
+                pc['pdg_initial%d' % beam] = [
+                    banner_mod.conventional_pdg(p, p.get_initial_pdg(beam))
+                    for p in procs if p.get_initial_pdg(beam)]
             # the max_jet_flavor the MLM clustering needs (enforced at launch,
             # RunCardMG7.check_mlm_max_jet_flavor): the same value as the
             # run_card default, unknown (0) for a model with no flavour scheme

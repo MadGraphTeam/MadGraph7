@@ -115,9 +115,8 @@ C
       COMPLEX*16 ANS(2,0:NSQAMPSO)
       LOGICAL KEEP_ORDER(NSQAMPSO), KEEP_ORDER_CNT(NSPLITORDERS,
      $  NSQAMPSO), FIRSTTIME
-      DATA KEEP_ORDER / NSQAMPSO * .TRUE. /
-      LOGICAL KEEP_ORDER_BORN(NSQAMPSO)
-      COMMON /C_KEEP_ORDER_B/ KEEP_ORDER_BORN
+C     both filters are filled by FIRSTTIME_SETUP
+      COMMON /C_KEEP_ORDER_B/ KEEP_ORDER
       COMMON /C_KEEP_ORDER_CNT/ KEEP_ORDER_CNT
       INTEGER ORD_SUBTRACT
       DATA FIRSTTIME / .TRUE. /
@@ -275,9 +274,8 @@ C
       COMPLEX*16 ANS(2,0:NSQAMPSO)
       LOGICAL KEEP_ORDER(NSQAMPSO), KEEP_ORDER_CNT(NSPLITORDERS,
      $  NSQAMPSO), FIRSTTIME
-      DATA KEEP_ORDER / NSQAMPSO * .TRUE. /
-      LOGICAL KEEP_ORDER_BORN(NSQAMPSO)
-      COMMON /C_KEEP_ORDER_B/ KEEP_ORDER_BORN
+C     both filters are filled by FIRSTTIME_SETUP
+      COMMON /C_KEEP_ORDER_B/ KEEP_ORDER
       COMMON /C_KEEP_ORDER_CNT/ KEEP_ORDER_CNT
       INTEGER ORD_SUBTRACT
       DATA FIRSTTIME / .TRUE. /
@@ -1186,7 +1184,7 @@ C
       COMMON/CCALCULATEDBORN/CALCULATEDBORN
       INTEGER NFKSPROCESS
       COMMON/C_NFKSPROCESS/NFKSPROCESS
-      LOGICAL COND_IJ
+      LOGICAL COND_IJ,LEARNHEL
 C     ----------
 C     BEGIN CODE
 C     ----------
@@ -1197,6 +1195,11 @@ C     ----------
         NHEL_VEC(:,1:NCOMB,I)=NHEL(:,:)
       ENDDO
       NTRY(NFKSPROCESS)=NTRY(NFKSPROCESS)+1
+C     The filter is learned only at valid momenta (every energy
+C      positive).
+C     A counter-event that is not set has zero momenta, at which every
+C     helicity vanishes: learning there would drop every helicity.
+      LEARNHEL=ALL(P1(0,1:NEXTERNAL-1).GT.0D0)
       IF (GLU_IJ.EQ.0) THEN
         SKIP(NFKSPROCESS)=0
       ELSE
@@ -1252,13 +1255,24 @@ C       .0) then
               ANS(1,I)=ANS(1,I)+T(1,I)
               ANS(2,I)=ANS(2,I)+T(2,I)
             ENDDO
-            IF ( BORNS(1,0).NE.0D0 .AND. .NOT. GOODHEL(IHEL
-     $       ,NFKSPROCESS) ) THEN
-              GOODHEL(IHEL,NFKSPROCESS)=.TRUE.
+C           Keep a helicity as soon as one of its diagrams is not
+C            zero, even if
+C           they cancel in its squared sum (rounding noise at most
+C            points, exactly
+C           0 at some): the diagrams enter AMP2, the weights of the
+C            integration
+C           channels. Each channel job learns its own filter, and the
+C            weights of
+C           the jobs add up to one only if they all sum the same
+C            helicities.
+            IF ( LEARNHEL .AND. .NOT. GOODHEL(IHEL,NFKSPROCESS) ) THEN
+              GOODHEL(IHEL,NFKSPROCESS)=ANY(RET_SAVEAMP(:,IHEL)
+     $         .NE.(0D0,0D0))
             ENDIF
-            IF ( BORNS(2,0).NE.0D0 .AND. .NOT. GOODHEL(IHEL
-     $       +SKIP(NFKSPROCESS),NFKSPROCESS) ) THEN
-              GOODHEL(IHEL+SKIP(NFKSPROCESS),NFKSPROCESS)=.TRUE.
+            IF ( LEARNHEL .AND. .NOT. GOODHEL(IHEL+SKIP(NFKSPROCESS)
+     $       ,NFKSPROCESS) ) THEN
+              GOODHEL(IHEL+SKIP(NFKSPROCESS),NFKSPROCESS)
+     $         =ANY(RET_SAVEAMP(:,IHEL+SKIP(NFKSPROCESS)).NE.(0D0,0D0))
             ENDIF
           ENDIF
         ENDIF
@@ -1269,6 +1283,11 @@ C       .0) then
         ANS(1,0)=ANS(1,0)+ANS(1,I)
         ANS(2,0)=ANS(2,0)+ANS(2,I)
       ENDDO
+C     A call that found no good helicity (invalid momenta, or a Born
+C      that
+C     vanishes at this point) does not count: learn again at the next
+C      one.
+      IF (.NOT.ANY(GOODHEL(:,NFKSPROCESS))) NTRY(NFKSPROCESS)=0
       CALCULATEDBORN=.TRUE.
       IF(NTRY(NFKSPROCESS).GE.MAX_TRY) THEN
         DO_TRY=.FALSE.
@@ -1358,13 +1377,18 @@ C
       COMMON/CCALCULATEDBORN/CALCULATEDBORN
       INTEGER NFKSPROCESS
       COMMON/C_NFKSPROCESS/NFKSPROCESS
-      LOGICAL COND_IJ
+      LOGICAL COND_IJ,LEARNHEL
 C     ----------
 C     BEGIN CODE
 C     ----------
       IDEN=IDEN_VALUES(IFKS)
       GLU_IJ = IJ_VALUES(IFKS)
       NTRY(IFKS)=NTRY(IFKS)+1
+C     The filter is learned only at valid momenta (every energy
+C      positive).
+C     A counter-event that is not set has zero momenta, at which every
+C     helicity vanishes: learning there would drop every helicity.
+      LEARNHEL=ALL(P1(0,1:NEXTERNAL-1).GT.0D0)
       IF (GLU_IJ.EQ.0) THEN
         SKIP(IFKS)=0
       ELSE
@@ -1418,13 +1442,15 @@ C        then
               ANS(1,I)=ANS(1,I)+T(1,I)
               ANS(2,I)=ANS(2,I)+T(2,I)
             ENDDO
-            IF ( BORNS(1,0).NE.0D0 .AND. .NOT. GOODHEL(IHEL,IFKS) )
-     $        THEN
-              GOODHEL(IHEL,IFKS)=.TRUE.
+C           On the diagrams, not on their sum: see
+C            SBORN_SPLITORDERS_NTRY.
+            IF ( LEARNHEL .AND. .NOT. GOODHEL(IHEL,IFKS) ) THEN
+              GOODHEL(IHEL,IFKS)=ANY(RET_SAVEAMP(:,IHEL).NE.(0D0,0D0))
             ENDIF
-            IF ( BORNS(2,0).NE.0D0 .AND. .NOT. GOODHEL(IHEL+SKIP(IFKS)
-     $       ,IFKS) ) THEN
-              GOODHEL(IHEL+SKIP(IFKS),IFKS)=.TRUE.
+            IF ( LEARNHEL .AND. .NOT. GOODHEL(IHEL+SKIP(IFKS),IFKS) )
+     $        THEN
+              GOODHEL(IHEL+SKIP(IFKS),IFKS)=ANY(RET_SAVEAMP(:,IHEL
+     $         +SKIP(IFKS)).NE.(0D0,0D0))
             ENDIF
           ENDIF
         ENDIF
@@ -1435,6 +1461,11 @@ C        then
         ANS(1,0)=ANS(1,0)+ANS(1,I)
         ANS(2,0)=ANS(2,0)+ANS(2,I)
       ENDDO
+C     A call that found no good helicity (invalid momenta, or a Born
+C      that
+C     vanishes at this point) does not count: learn again at the next
+C      one.
+      IF (.NOT.ANY(GOODHEL(:,IFKS))) NTRY(IFKS)=0
 C     calculatedBorn=.true.
       IF(NTRY(IFKS).GE.MAX_TRY) THEN
         DO_TRY=.FALSE.

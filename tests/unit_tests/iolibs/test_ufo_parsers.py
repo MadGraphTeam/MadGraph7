@@ -16,6 +16,8 @@
 """Unit test library for the UFO parsing"""
 
 from __future__ import absolute_import
+import cmath
+import re
 import tests.unit_tests as unittest
 import aloha
 import madgraph.interface.master_interface as Cmd
@@ -285,3 +287,101 @@ class UFOParserTest(unittest.TestCase):
 
         for toParse, sol in tests:
             self.assertEqual(self.mp_calc.parse(toParse), sol)
+
+
+#===============================================================================
+# UFOParserFunctionValues
+#===============================================================================
+class UFOParserFunctionValues(unittest.TestCase):
+    """Check the value (and not only the text) of the functions written by each
+    parser, against the FeynRules definition of these functions in Python."""
+
+    variables = {'a': 3.7, 'x': 1.2, 'z': 1.3 + 0.4j}
+
+    # definitions of the FeynRules function_library.py
+    ufo_functions = {'csc': lambda z: 1. / cmath.sin(z),
+                     'sec': lambda z: 1. / cmath.cos(z),
+                     'acsc': lambda z: cmath.asin(1. / z),
+                     'asec': lambda z: cmath.acos(1. / z),
+                     'tan': cmath.tan,
+                     'atan': cmath.atan,
+                     're': lambda z: complex(z).real,
+                     'im': lambda z: complex(z).imag,
+                     'arg': cmath.phase,
+                     'complexconjugate': lambda z: complex(z).conjugate(),
+                     'abs': abs,
+                     'cmath': cmath}
+
+    # the functions of the generated codes, in lower case
+    code_functions = dict([(name, getattr(cmath, name)) for name in
+                           ['sin', 'cos', 'tan', 'asin', 'acos', 'atan',
+                            'sqrt', 'exp', 'log']],
+                          dble=lambda z: complex(z).real,
+                          real=lambda z, kind=None: complex(z).real,
+                          dimag=lambda z: complex(z).imag,
+                          imag=lambda z: complex(z).imag,
+                          dcmplx=complex,
+                          cmplx=lambda z, kind=None: complex(z),
+                          conj=lambda z: complex(z).conjugate(),
+                          conjg=lambda z: complex(z).conjugate(),
+                          arg=cmath.phase,
+                          mp_arg=cmath.phase,
+                          abs=abs)
+
+    real_calls = ['%s(x)' % name for name in
+                  ['csc', 'sec', 'acsc', 'asec', 'tan', 'atan', 'abs',
+                   'cmath.sin', 'cmath.cos', 'cmath.tan', 'cmath.asin',
+                   'cmath.acos', 'cmath.atan', 'cmath.sqrt', 'cmath.exp',
+                   'cmath.log']] + \
+                 ['(1./cmath.tan(x))', '(cmath.atan(1./x))'] # cot and acot
+    complex_calls = ['%s(z)' % name for name in
+                     ['csc', 'sec', 'acsc', 'asec', 're', 'im', 'arg', 'abs',
+                      'complexconjugate', 'cmath.sin', 'cmath.cos',
+                      'cmath.sqrt', 'cmath.exp', 'cmath.log']]
+    # what surrounds the call: the precedence has to be kept as well
+    contexts = ['%s', 'a*%s', 'a/%s', '%s/a', '%s**2', 'a/%s**2', '-%s', 'a-%s']
+
+    def evaluate(self, code):
+        """value of an expression in Fortran or C++. These have the same operator
+        precedence as Python, only the literals and the names are different."""
+
+        code = code.lower().replace('mp__', '')
+        code = re.sub(r'(?<=[\d.])d(?=[-+]?\d)', 'e', code)
+        code = code.replace('_16', '')
+        return eval(code, dict(self.code_functions, **self.variables))
+
+    def check_parser(self, parse, evaluate):
+        """compare to Python all the functions in all the contexts"""
+
+        namespace = dict(self.ufo_functions, **self.variables)
+        for call in self.real_calls + self.complex_calls:
+            for context in self.contexts:
+                expr = context % call
+                code = parse(expr)
+                value, target = evaluate(code), eval(expr, dict(namespace))
+                self.assertTrue(abs(value - target) < 1e-12 * abs(target),
+                    '%s is written %s: %s instead of %s' %
+                                                 (expr, code, value, target))
+
+    def test_function_values_fortran(self):
+        """the functions have the correct value in double precision Fortran"""
+        self.check_parser(parsers.UFOExpressionParserFortran(None).parse,
+                          self.evaluate)
+
+    def test_function_values_mp_fortran(self):
+        """the functions have the correct value in quadruple precision Fortran"""
+        self.check_parser(parsers.UFOExpressionParserMPFortran(None).parse,
+                          self.evaluate)
+
+    def test_function_values_cpp(self):
+        """the functions have the correct value in C++"""
+        self.check_parser(parsers.UFOExpressionParserCPP().parse, self.evaluate)
+
+    def test_function_values_python_if(self):
+        """the parser of the conditional expressions keeps the functions"""
+        parser = parsers.UFOExpressionParserPythonIF({})
+        # this parser removes the 'cmath.' of the functions
+        namespace = dict(self.code_functions, **self.ufo_functions)
+        namespace.update(self.variables)
+        self.check_parser(lambda expr: parser.parse(expr)[0],
+                          lambda code: eval(code, dict(namespace)))

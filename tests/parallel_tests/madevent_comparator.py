@@ -46,6 +46,18 @@ import tests
 from madgraph import MadGraph5Error, MG5DIR
 from . import me_comparator
 
+def is_cross_section(prop):
+    """True if this entry of a runner's results is a rate, and not a count."""
+    return prop.startswith('cross_')
+
+def has_missing_rate(values):
+    """True if one of these cross-sections is not a finite, positive number.
+
+    A run that stopped before the integration reports 0 (see
+    MG5Runner.get_values), so runners that all report 0 compared nothing.
+    """
+    return not all(0. < float(value) < float('inf') for value in values)
+
 class MadEventComparator(me_comparator.MEComparator):
     """Base object to run comparison tests. Take standard Runner objects and
     a list of proc as an input and return detailed comparison tables in various
@@ -146,11 +158,14 @@ class MadEventComparator(me_comparator.MEComparator):
                 if type == 'int':
                     if any(detect_type(loc)=='float' for loc in loc_results):
                         type = 'float'
+                if is_cross_section(prop):
+                    type = 'float'
                 if type == 'float':
-                    if max(loc_results) == 0.0 and min(loc_results) == 0.0:
-                        res_str += self._fixed_string_length("0", col_size)
-                        res_str += 'passed'
-                        pass_test +=1
+                    if is_cross_section(prop) and has_missing_rate(loc_results):
+                        res_str += self._fixed_string_length("no rate", col_size)
+                        res_str += 'failed'
+                        failed_prop_list.append(prop)
+                        fail_test += 1
                     else:
                         loc_results = [float(d) for d in loc_results]
                         diff = (max(loc_results) - min(loc_results)) / \
@@ -300,12 +315,18 @@ class MadEventComparatorGauge(me_comparator.MEComparatorGauge):
             else:
                 # check the type (integer/float/string)
                 type = detect_type(loc_results[0])
+                if is_cross_section(proc):
+                    type = 'float'
                 if type == 'float':
-                    if max(loc_results) == 0.0 and min(loc_results) == 0.0:
-                        res_str += self._fixed_string_length("0", col_size)
-                        res_str += 'passed'
-                        pass_test +=1
+                    if is_cross_section(proc) and has_missing_rate(loc_results):
+                        res_str += self._fixed_string_length("no rate", col_size)
+                        res_str += 'failed'
+                        failed_proc_list.append(proc)
+                        fail_test += 1
                     else:
+                        # the runners are ordered as in GaugeComparator:
+                        # cms unitary, cms Feynman, fixed-width Feynman,
+                        # fixed-width unitary
                         loc_results = [float(d) for d in loc_results]                        
                         diff_feyn = abs(loc_results[1] - loc_results[2]) / \
                           (loc_results[1] + loc_results[2] + 1e-99)
@@ -882,7 +903,11 @@ class MG5gaugeRunner(MG5Runner):
         v5_string += "launch \n"
         v5_string += "set SDE_strategy 1\n"
         v5_string += "set nevents 1k\n"
-        
+        # Close the card question: without this, the next lines are read as
+        # further card edits and the launch stops on the unknown parameter.
+        v5_string += "done\n"
+
+        # Back to the defaults (these options are global to the process).
         v5_string += 'set complex_mass_scheme False \n'
         v5_string += 'set gauge unitary'
         return v5_string
