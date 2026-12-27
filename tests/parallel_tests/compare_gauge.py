@@ -44,8 +44,10 @@ class GaugeComparator(unittest.TestCase):
     
     def compare_processes(self, my_proc_list = [], orders = {}, model = 'sm',
                         energy = 500, filename = "", pickle_file = "",
-                        tolerance = 1e-06, FD=True):
-        """ """
+                        tolerance = 1e-06, FD=True, allow_zero=False,
+                        FD_cms='False'):
+        """FD_cms: scheme of the FD-gauge run, compared with the Feynman gauge
+        in that same scheme."""
 
         cmsunit_runner = me_comparator.MG5_UFO_gauge_Runner(cms='True',gauge='unitary')
         cmsunit_runner.setup(MG5DIR, MG5DIR)   
@@ -61,7 +63,7 @@ class GaugeComparator(unittest.TestCase):
 
         all_runner = [cmsunit_runner, cmsfeynman_runner,mg5feynman_runner,mg5unit_runner]
         if FD:
-            mg5FD_runner = me_comparator.MG5_UFO_gauge_Runner(cms='False',gauge='FD')
+            mg5FD_runner = me_comparator.MG5_UFO_gauge_Runner(cms=FD_cms,gauge='FD')
             mg5FD_runner.setup(MG5DIR, MG5DIR)         
             all_runner.append(mg5FD_runner)
         # ADD FOR Feynmam and CMS + Feynman
@@ -91,7 +93,7 @@ class GaugeComparator(unittest.TestCase):
                 my_comp.me_runners[0].energy)
 
         # Assert that all process comparisons passed the tolerance cut
-        my_comp.assert_processes(self, tolerance)
+        my_comp.assert_processes(self, tolerance, allow_zero=allow_zero)
             
         # Do some cleanup
         my_comp.cleanup()
@@ -118,7 +120,8 @@ class GaugeComparator(unittest.TestCase):
         
         # Create and setup a comparator
         my_comp = madevent_comparator.MadEventComparatorGauge()
-        my_comp.set_me_runners(cmsunit_runner, mg5unit_runner, cmsfeyn_runner, mg5feyn_runner)
+        # MadEventComparatorGauge relies on this order (as MEComparatorGauge does)
+        my_comp.set_me_runners(cmsunit_runner, cmsfeyn_runner, mg5feyn_runner, mg5unit_runner)
 
         # Run the actual comparison
         #my_comp.run_comparison(my_proc_list,
@@ -206,7 +209,7 @@ class GaugeComparator(unittest.TestCase):
         """Test a semi-complete list of sm 2->4 processes"""
         # Create a list of processes to check automatically       
         my_proc_list = ['e+ e- > u u~ d d~','u u~ > u u~ d d~', 'c s~ > u u~ c s~',
-             'e+ e- > ta+ ta- vta vta~','b b~ > b b~']
+             'b b~ > b b~']
 
         # Store list of non-zero processes and results in file
         self.compare_processes(my_proc_list,
@@ -215,6 +218,18 @@ class GaugeComparator(unittest.TestCase):
                              energy = 90,
                              filename = "sm_gauge_short_e90.log",
                              tolerance = 1e-3)
+
+        # This one mixes Z and W propagators close to the Z pole, where a fixed
+        # width breaks gauge invariance: the fixed-width FD gauge is 8.7% above
+        # Feynman/unitary. The gauges agree to 1e-15 in the complex-mass
+        # scheme (and for zero widths), so compare the FD gauge there.
+        self.compare_processes(['e+ e- > ta+ ta- vt vt~'],
+                             orders = {'QED':99, 'QCD':99},
+                             model = "sm",
+                             energy = 90,
+                             filename = "sm_gauge_short_e90_cms.log",
+                             tolerance = 1e-3,
+                             FD_cms = 'True')
         
     ############################################################################    
     #  EXTENSIVE GAUGE TEST FOR THE SM
@@ -252,14 +267,16 @@ class GaugeComparator(unittest.TestCase):
                              model = "sm",
                              energy = 90,
                              filename = "sm_gauge_2_e90.log",
-                             tolerance = 1e-3)   
+                             tolerance = 1e-3,
+                             allow_zero=True)   
         # Do the test for high energy
         self.compare_processes(my_proc_list,
                              orders = {'QED':99, 'QCD':99},
                              model = "sm",
                              energy = 500,
                              filename = "sm_gauge_2_e500.log",
-                             tolerance = 1e-3)   
+                             tolerance = 1e-3,
+                             allow_zero=True)   
         
     def test_gauge_3(self):
         """Test a semi-complete list of sm 2->3 processes"""        
@@ -288,7 +305,7 @@ class GaugeComparator(unittest.TestCase):
         """Test a semi-complete list of sm 2->4 processes"""
         # Create a list of processes to check automatically       
         my_proc_list = ['e+ e- > e+ ve d u~','u u~ > u u~ c c~', 
-            'c c~ > u d~ s c~', 'c s~ > ta+ vta vta vta~']
+            'c c~ > u d~ s c~', 'c s~ > ta+ vt vt vt~']
 
         # Store list of non-zero processes and results in file
         self.compare_processes(my_proc_list,

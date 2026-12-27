@@ -59,7 +59,14 @@ external get_xxc_diag, get_xxc_nondiag
 double complex GET_QCD_LO2
 external GET_QCD_LO2
 
-%(born_cache_declarations)s
+C SBORN_ONEHEL is the Born kernel of born.f, linked in this executable. It
+C reuses its saved amplitudes when CALCULATEDBORN is set, whatever the
+C couplings, and it keeps only the orders selected by FIRSTTIME_SETUP.
+LOGICAL CALCULATEDBORN
+COMMON/CCALCULATEDBORN/CALCULATEDBORN
+logical select_born_orders
+data select_born_orders /.true./
+save select_born_orders
 
 integer ewsud_helselect
 common/to_ewsud_helselect/ewsud_helselect
@@ -114,7 +121,11 @@ else
  hel_max = hel_min
 endif
 
-%(reset_born_cache)s
+C The caller may have taken its Born from elsewhere (the native provider)
+if (select_born_orders) call firsttime_setup(select_born_orders)
+C The parameter renormalisation varies the couplings at fixed momenta:
+C every Born below must be evaluated, never read back from SAVEAMP
+CALCULATEDBORN=.FALSE.
 
 C Main loop over the helicities
 DO IHEL=hel_min, hel_max
@@ -171,8 +182,8 @@ DO IAMP = 1, AMP_SPLIT_SIZE
 ENDDO
 
 
-
-%(reset_born_cache)s
+C SAVEAMP now holds amplitudes with varied parameters: do not reuse them
+CALCULATEDBORN=.FALSE.
 
 return
 end

@@ -582,26 +582,26 @@ class SubProcessGroupList(base_objects.PhysicsObjectList):
 
     def get_matrix_elements(self):
         """Extract the list of matrix elements"""
-        # before was now handling special error when flavor drop subset
-        #return helas_objects.HelasMatrixElementList(\
-        #    sum([group.get('matrix_elements') for group in self], []))
+
+        return helas_objects.HelasMatrixElementList(
+            [me for group in self for me in group.get('matrix_elements')])
+
+    def remove_groups_without_flavor(self):
+        """Remove the groups whose processes allow no flavor at all: with
+        bb = b b~, g d > bb j j also has the legs of g _quark > _quark g g.
+        (Inside a group HelasMultiProcess removes such matrix elements.)"""
 
         last_error = None
-        to_sum = helas_objects.HelasMatrixElementList()
-        for group in self:       
-            try: 
-                to_add = group.get('matrix_elements')
+        for group in list(self):
+            try:
+                group.get('matrix_elements')
             except helas_objects.HelasMatrixElement.NoFlavorError as error:
-                misc.sprint("Warning: no diagram left for group %s after flavor restriction, skipping group"%(group.get('name')))
+                logger.debug('No allowed flavor for the group %s: removed' %
+                             group.get('name'))
+                self[:] = [g for g in self if g is not group]
                 last_error = error
-                continue
-            except Exception as error:
-                raise error
-            to_sum+= to_add
-        if not to_sum and last_error:
+        if last_error and not self:
             raise last_error
-
-        return to_sum
 
     def get_used_lorentz(self):
         """Return the list of ALOHA routines used in these matrix elements"""

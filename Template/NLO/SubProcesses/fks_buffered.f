@@ -162,13 +162,16 @@ c returns no per-helicity amplitudes; the Sudakov kernel needs them.
         orders_qcd(:) = orders_ew(:)
         ! we have two arrays of orders, one for the contributions
         ! of EW origin (from LO1) and one for those of QCD origin
-        ! (from LO2)
+        ! (from LO2). Each is added at the position of its own LO
+        ! only: elsewhere it vanishes, and its orders (e.g. those of
+        ! LO1 with two more powers of g) may not exist in amp_split,
+        ! as for [LOonly], in which case get_orders_tag stops
 
         !!!! first the contribution of EW origin
         ! increase the EW-coupling of 2, since until here
         ! the EW sudakov amp_split has the same positions of 
         ! those for the Born
-        if (has_lo1) then
+        if (has_lo1.and.iamp.eq.lo1_pos) then
           orders_ew(qed_pos)=orders_ew(qed_pos)+2
           QCD_power=orders_ew(qcd_pos)
           wgtcpower=0d0
@@ -188,7 +191,7 @@ c returns no per-helicity amplitudes; the Sudakov kernel needs them.
         ! increase the QCD-coupling of 2, since until here
         ! the EW sudakov amp_split has the same positions of 
         ! those for the Born, and for QCD this is LO2
-        if (has_lo2) then
+        if (has_lo2.and.iamp.eq.lo2_pos) then
           orders_qcd(qcd_pos)=orders_qcd(qcd_pos)+2
           QCD_power=orders_qcd(qcd_pos)
           !!wgtcpower=0d0

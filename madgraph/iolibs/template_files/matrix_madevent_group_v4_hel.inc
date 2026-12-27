@@ -163,7 +163,7 @@ c         Set right sign for ANS, based on sign of chosen helicity
 	      if (sde_strat.eq.1)then
 	         AMP2(J) = AMP2(J) * GET_CHANNEL_CUT(P, I)
                else
-	     	         AMP2(J) = GET_CHANNEL_CUT(P, I)
+	     	         AMP2(J) = GET_CHANNEL_CUT(P, I)%(me_channel_flavor_cut)s
 	       endif
              XTOT=XTOT+AMP2(J)
 

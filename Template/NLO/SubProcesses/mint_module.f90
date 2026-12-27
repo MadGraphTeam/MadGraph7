@@ -1829,8 +1829,19 @@ contains
     enddo
     
     if (.not.double_events) then
-! If not doubling the number of events for each iteration, nothing
-! needs to be done here.
+! If not doubling the number of events for each iteration, the only thing
+! to do here is to recognise an integral that is zero (e.g. a Born without
+! any of the requested orders): its iterations cannot be averaged (0/0).
+! Ask for as many points passing the cuts as the first iteration has when
+! doubling. With fewer of them, 'zero' cannot be trusted.
+       if (imode.eq.0 .and. nit.eq.1 .and. non_zero_point(1).eq.0 .and. &
+            pass_cuts_point.ge.80*ndim*(nchans/3+1)) then
+          write (*,*) 'THE INTEGRAL APPEARS TO BE ZERO: END THE RUN GRACEFULLY.'
+          write (*,*) 'TRIED',ntotcalls(1),'PS POINTS:',pass_cuts_point &
+               ,' PASSED THE CUTS, NONE GAVE A NON-ZERO INTEGRAND.'
+          call close_run_zero_res
+          stop 0
+       endif
        enough_points=.true.
        return
     endif
@@ -2954,6 +2965,12 @@ contains
     average_virtual(0,1:nchans)=0d0
     call write_grids_to_file
     call write_results
+    if (.not.fixed_order .and. imode.eq.0) then
+! The driver writes this file when mint returns, i.e. not in this case
+       open(unit=58,file='results.dat',status='unknown')
+       write(58,*)ans(1,1),unc(2,1),0d0,0,0,0,0,0d0,0d0,ans(2,1)
+       close(58)
+    endif
     call regrid_MC_integer
     open (unit=12, file='res.dat',status='unknown')
     do kchan=0,nchans
