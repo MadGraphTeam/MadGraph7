@@ -7,7 +7,7 @@
 !
 ! In double precision the C++ builds NINJARS_LOOP's inputs (the momenta of the denominators, the
 ! kinematic matrix and the coefficients for q -> -q, as for Ninja) and this calls the reduction,
-! plain or compensated (MadLoop's retry). In quadruple precision this does all of
+! plain or compensated (MadLoop's retry), or the plain one for a batch of them. In quadruple precision this does all of
 ! MP_NINJARS_LOOP in real*16, from the double-double loop momenta and coefficients of the
 ! rescue's page.
 
@@ -46,6 +46,19 @@ contains
     res = nrs_res
     status = st
   end subroutine mm_ninjars_dp
+
+  ! mm_ninjars_dp, plain, for lanes integrals with the same n and rank: the last dimension of every
+  ! argument. Each has the results and status of a call of its own, to the bit
+  subroutine mm_ninjars_dp_batch(n, rank, lanes, coefs, s, p, m2, mur2, pole_mode, res, statuses) &
+      bind(C, name='madmatrix_ninjars_dp_batch')
+    integer(c_int), value :: n, rank, lanes, pole_mode
+    complex(c_double_complex), intent(in) :: coefs((rank + 1) * (rank + 2) * (rank + 3) * (rank + 4) / 24, lanes), m2(n, lanes)
+    real(c_double), intent(in) :: s(n, n, lanes), p(0:3, n, lanes), mur2(lanes)
+    complex(c_double_complex), intent(out) :: res(0:2, lanes)
+    integer(c_int), intent(out) :: statuses(lanes)
+    complex(KI_NRS) :: r1(lanes)
+    call ninjars_tensor_evaluate_batch(coefs, n, rank, lanes, s, p, m2, mur2, res, r1, statuses, pole_mode)
+  end subroutine mm_ninjars_dp_batch
 
   ! MP_NINJARS_LOOP for the integral of group g in CTMode ctmode (4 or 5): n lines, rank rank,
   ! wdd(1:2, 0:3, *) the double-double momenta of the wavefunctions, mothers and pairing the

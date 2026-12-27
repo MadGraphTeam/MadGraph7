@@ -18,7 +18,9 @@
 
 #include <complex>
 #include <functional>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace madmatrix
@@ -193,6 +195,14 @@ namespace madmatrix
       // The rescue of one event as LoopRescue.h runs it (Virtual::rescue in the rescue library):
       // the event, Answer::evaluations, and the answer with its ans and prec sized, filled
       typedef std::function<void( const Event& event, const double* evaluations, Answer& out )> RescueRun;
+      // NinjaRS's compensated retry in one call, as MadLoop's NRS_RETRY_STATS and NRS_RETRY_ACC give
+      // it to its callers: the retries, those that passed, failed and were skipped (an evaluation
+      // not finite), and the largest accuracy before and after the retry (-1 for none)
+      struct NinjaRSRetry
+      {
+        int count, pass, fail, hard_skip;
+        double native_acc, comp_acc;
+      };
       // The multipliers mult[ncomb] of the next call of row (0-based) with helicity hel (USERHEL),
       // when that call is one evaluation with them whatever the calls before it in the page
       // compute: true then. False for a call that goes through call: the filters of its row not
@@ -202,6 +212,11 @@ namespace madmatrix
       // them: true when out holds the answer, false when the event needs the quadruple-precision
       // rescue (out.evaluations then holds what the rescue takes besides the event)
       bool evaluate( const Event& event, Answer& out );
+      // evaluate for the nevents events of a page, in turn: done[l] what it returns for event l, and
+      // retries[l] its ninjarsRetry (when not null). The answers are the same to the bit; where
+      // NinjaRS is the first library of a loop, the reductions of the whole page reach it in
+      // batches, which it evaluates faster than one by one
+      void evaluate( const Event* events, int nevents, Answer* out, bool* done, NinjaRSRetry* retries = nullptr );
       // The return code and accuracies that a call leaves to the next (MadLoop's COMMON ACC, which a
       // call for a helicity the filter drops or a row the process lacks returns): those of out,
       // the answer of the last call of a page that went through evaluate, once rescued if it was
@@ -232,15 +247,7 @@ namespace madmatrix
       // promotes the double-precision coefficients and counterterms, which the rescue then takes
       bool quadIntegrand() const;
       const Params& params() const { return m_params; }
-      // NinjaRS's compensated retry in the last call that evaluate or call made, as MadLoop's
-      // NRS_RETRY_STATS and NRS_RETRY_ACC give it to its callers: the retries, those that passed,
-      // failed and were skipped (an evaluation not finite), and the largest accuracy before and
-      // after the retry (-1 for none)
-      struct NinjaRSRetry
-      {
-        int count, pass, fail, hard_skip;
-        double native_acc, comp_acc;
-      };
+      // NinjaRSRetry of the last call that evaluate or call made
       NinjaRSRetry ninjarsRetry() const
       {
         return { m_nrs_retry_count, m_nrs_retry_pass, m_nrs_retry_fail, m_nrs_retry_hard_skip, m_nrs_native_acc, m_nrs_comp_acc };
@@ -375,6 +382,28 @@ namespace madmatrix
       bool m_nrs_retry_mode = false, m_nrs_retry_used = false;
       int m_nrs_retry_count = 0, m_nrs_retry_pass = 0, m_nrs_retry_fail = 0, m_nrs_retry_hard_skip = 0;
       double m_nrs_native_acc = -1., m_nrs_comp_acc = -1.;
+      // NinjaRS's plain double-precision reductions of the page that evaluate takes, computed in
+      // batches before its events: [event][CTMode 1, 2][ngroups][nsqso]. collectBatches makes them,
+      // reduce queues them (queueBatch) and then reads them
+      struct Batch // the queued integrals of one number of lines and rank, one after the other
+      {
+        std::vector<std::complex<double>> coefs, m2;
+        std::vector<double> s, p, mur2;
+        std::vector<std::size_t> where; // the place of each in m_batched
+      };
+      struct Batched
+      {
+        std::complex<double> res[3];
+        int status = -1; // NinjaRS's, -1 for a reduction not computed
+      };
+      static constexpr int batchLanes = 32; // the integrals of a full batch
+      void collectBatches( const Event* events, int nevents );
+      void queueBatch( int n, int rank, std::size_t where, const std::complex<double>* m2, const double* s, const double* p, double mur2 );
+      void runBatch( int n, int rank, Batch& batch );
+      std::map<std::pair<int, int>, Batch> m_batches;
+      std::vector<Batched> m_batched;
+      int m_batch_event = -1;                    // the event of the page under way, -1 for none
+      bool m_collecting = false;                 // reduce queues, and computes nothing
       std::vector<std::complex<double>> m_tn;    // scratch: COLLIER's tensors
       int m_collier_base = 0;                    // this process's first cache, less 1
       int m_collier_open = -1;                   // the event of the call: -1 none, 0 open without a cache, 1 with its cache

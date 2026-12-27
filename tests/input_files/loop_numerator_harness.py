@@ -580,6 +580,29 @@ C     code, and the renormalisation scale
       MUR = MU_R
       END
 
+      SUBROUTINE ML_HARNESS_SCALE(MUR) BIND(C, NAME='ml_harness_scale')
+C     The renormalisation scale of MadLoop's next calls (the couplings
+C     stay as they are)
+      USE ISO_C_BINDING
+      IMPLICIT NONE
+      REAL(C_DOUBLE), VALUE :: MUR
+      INCLUDE 'coupl.inc'
+      MU_R = MUR
+      END
+
+      SUBROUTINE ML_HARNESS_EVENT(MUR, ALPHAS_IN)
+     $ BIND(C, NAME='ml_harness_event')
+C     The renormalisation scale and alpha_s of MadLoop's next calls, with
+C     the couplings that follow from them, as MadFKS sets them for an event
+      USE ISO_C_BINDING
+      IMPLICIT NONE
+      REAL(C_DOUBLE), VALUE :: MUR, ALPHAS_IN
+      REAL*8 MUR2, AS2
+      MUR2 = MUR**2
+      AS2 = ALPHAS_IN
+      CALL UPDATE_AS_PARAM2(MUR2, AS2)
+      END
+
       SUBROUTINE ML_HARNESS_NRS(STATS, ACC) BIND(C, NAME='ml_harness_nrs')
 C     NinjaRS's compensated retry in MadLoop's last call (its wrapper
 C     resets these for every call): the retries, those that passed,
@@ -771,7 +794,47 @@ C     rounded to double: the reference of both double-precision computations
 """
 
 
-def write_fortran_harness(pdir, sizes, writer):
+# The Fortran side of the parameters that running.py evolves (write_fortran_harness), for a process
+# with them and for one without
+RUNNING_HARNESS = """
+      SUBROUTINE ML_HARNESS_RUNNING(NFLAV, G0) BIND(C, NAME='ml_harness_running')
+C     The running of MadLoop's parameters (running.py), as a run sets it:
+C     alpha_s is the card's at the Z mass, and UPDATE_AS_PARAM evolves the
+C     parameters to the G of the event. NFLAV and G0: the constants of the
+C     evolution, the strong coupling at the scale of each block
+      USE ISO_C_BINDING
+      IMPLICIT NONE
+      REAL(C_DOUBLE) NFLAV, G0(*)
+      DOUBLE PRECISION PI
+      PARAMETER (PI=3.141592653589793D0)
+      INCLUDE '../../Source/cuts.inc'
+      INCLUDE '../../Source/MODEL/alfas.inc'
+      INCLUDE '../../Source/MODEL/input.inc'
+      INCLUDE 'coupl.inc'
+      DOUBLE PRECISION ALPHAS
+      EXTERNAL ALPHAS
+      ASMZ = AS
+      NLOOP = 2
+      MAXJETFLAVOR = 5
+      FIXED_EXTRA_SCALE = .FALSE.
+      MUE_OVER_REF = 1D0
+      NFLAV = MAXJETFLAVOR
+%s
+      END
+"""
+NO_RUNNING_HARNESS = """
+      SUBROUTINE ML_HARNESS_RUNNING(NFLAV, G0) BIND(C, NAME='ml_harness_running')
+C     No parameter of this process runs (running.py)
+      USE ISO_C_BINDING
+      IMPLICIT NONE
+      REAL(C_DOUBLE) NFLAV, G0(*)
+      NFLAV = 0D0
+      G0(1) = 0D0
+      END
+"""
+
+
+def write_fortran_harness(pdir, sizes, writer, running=()):
     calls = []
     for stem in ('HELAS_CALLS_AMPB', 'HELAS_CALLS_UVCT', 'COEF_CONSTRUCTION'):
         for n in numbered(pdir, stem.lower()):
@@ -814,6 +877,10 @@ def write_fortran_harness(pdir, sizes, writer):
         raise RuntimeError('the virtual has %d flavour rows with masks, loop_matrix.f none' % writer.n_mask)
     with open(pjoin(pdir, 'ml_harness.f'), 'w') as stream:
         stream.write(FORTRAN_HARNESS % values)
+        blocks = list(dict.fromkeys(block.scale_block for block in running))
+        stream.write(RUNNING_HARNESS % '\n'.join('      G0(%d) = SQRT(4D0*PI*ALPHAS(MDL__%s__SCALE))' % (k, block.upper())
+                                                for k, block in enumerate(blocks, start=1))
+                     if blocks else NO_RUNNING_HARNESS)
     write_loop_matrix_hook(pdir)
 
 
@@ -2142,10 +2209,12 @@ def generate(directory, output, pname, mg_root, madmatrix_output, model_name=Non
             ['LoopHelAmps_%s.h' % model_tag(model), 'LoopTreeHelAmps_%s.h' % model_tag(model)]))
     # the couplings, masses and widths of the bridge (madmatrix/loop_couplings.py), from the card's
     # external parameters, at its strong coupling and scale (MadLoop's standalone output keeps them)
-    from madmatrix import loop_couplings
+    from madmatrix import loop_couplings, model_handling
     import madgraph.models.check_param_card as check_param_card
+    # the parameters that running.py evolves, as the mg7 output has them (madmatrix/output.py)
+    running = model_handling.running_blocks(model, set(writer.coupling_names))
     couplings_text, externals, extra_scale = loop_couplings.write_loop_couplings(
-        model, pname, writer.coupling_names, writer.parameter_names)
+        model, pname, writer.coupling_names, writer.parameter_names, running=running)
     card = check_param_card.ParamCard(pjoin(output, 'Cards', 'param_card.dat'))
     by_name = dict((p.name, p) for p in model['parameters'][('external',)])
 
@@ -2162,6 +2231,10 @@ def generate(directory, output, pname, mg_root, madmatrix_output, model_name=Non
         # the extra scale of running.py, the card's in a standalone output (MadLoop reads it there)
         stream.write('static const double harness_card_mux = %r;\n'
                      % float(card_value(extra_scale) if extra_scale else card_value('MU_R')))
+        # the names of the parameters that running.py evolves, in the order of ModelValues::evolve
+        running_names = [name for block in running for name in block.parameters]
+        stream.write('static const char* const harness_running[%d] = { %s };\n'
+                     % (max(1, len(running_names)), ', '.join('"%s"' % n for n in running_names) or '""'))
     values = dict(sizes)
     values['name'] = pname
     # the components of each Born wavefunction that both sides compute
@@ -2175,7 +2248,7 @@ def generate(directory, output, pname, mg_root, madmatrix_output, model_name=Non
             stream.write('#define HARNESS_VIRTUAL 1\n' + DRIVER % values + virtual_main % values)
         else:
             stream.write(DRIVER % values)
-    write_fortran_harness(pdir, sizes, writer)
+    write_fortran_harness(pdir, sizes, writer, running)
     return writer
 
 
@@ -2302,6 +2375,24 @@ def build_rescue(cdir, pname, backend, cxx, fc, exe, libraries):
     return lib
 
 
+def quad_libraries(pdir):
+    """The reduction libraries whose quadruple precision MadLoop calls, by their number in
+    MLReductionLib: LOOPLIBS_QPAVAILABLE in the loop_matrix.f of its directory pdir (the loop
+    exporter's quad_precision_libraries, for an output that is already written)"""
+    with open(pjoin(pdir, 'loop_matrix.f')) as stream:
+        text = stream.read()
+    available = {}
+    for first, values in re.findall(r'DATA LOOPLIBS_QPAVAILABLE\((\d+)(?::\d+)?\)\s*/([^/]*)/', text):
+        flags = []
+        for item in values.replace(' ', '').split(','):
+            count, _, value = item.rpartition('*')
+            flags += [value.upper() == '.TRUE.'] * (int(count) if count else 1)
+        available.update(enumerate(flags, int(first)))
+    if not available:
+        raise RuntimeError('no LOOPLIBS_QPAVAILABLE in %s' % pjoin(pdir, 'loop_matrix.f'))
+    return {library for library, flag in available.items() if flag}
+
+
 def build(directory, output, pname, cxxflags=('-O3', '-ffast-math'), backend='cpu', fptype='d', xdw='S,U,2',
           extra=(), virtual=False, rescue=True):
     """Compile MadLoop (make check in the P directory), the Fortran entry
@@ -2371,7 +2462,9 @@ def build(directory, output, pname, cxxflags=('-O3', '-ffast-math'), backend='cp
         if '-lninja' not in words:
             raise RuntimeError('MadLoop does not link Ninja: %s' % link)
         from madmatrix.nlo_virtual import loop_libraries
-        libraries = loop_libraries(words, output, pdir, fc)
+        # loop_libraries takes absolute library directories; MadLoop's make runs in pdir
+        absolute = ['-L' + os.path.abspath(pjoin(pdir, w[2:])) if w.startswith('-L') else w for w in words]
+        libraries = loop_libraries(absolute, output, quad_libraries(pdir), fc)
         defines = []
         for macros, shims, _ in libraries:
             defines += macros
