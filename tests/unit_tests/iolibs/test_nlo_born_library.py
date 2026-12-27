@@ -1,4 +1,5 @@
 """The colour and spin algebra of an NLO Born library (backend/common/NloBorn.cc)."""
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import json
 import shutil
@@ -9,8 +10,9 @@ import unittest
 
 from tests.unit_tests.iolibs.test_madmatrix_dual import cpu_backends
 
-# Every output of the library for the points of a request, called one, three and all
-# of them at a time, the last time with a point that is not a number in the middle
+# Every output of the library for the points of a request and their flavours, called
+# one, three and all of them at a time, the last time with a point that is not a
+# number in the middle
 EVALUATE = r'''
 import ctypes, json, re, sys
 from ctypes import byref, c_double, c_int, c_size_t, c_void_p
@@ -38,14 +40,16 @@ legs, rows, colors, links, spins, squares, orders = count.values()
 sizes = {'MATRIX_ELEMENT': 1, 'SQUARED_ORDERS': squares, 'COLOR_CORRELATED': squares * links,
          'HELICITY_FLIP': 2 * squares * spins, 'HELICITY_MATRIX_ELEMENTS': orders * rows,
          'COLOR_FLOW_WEIGHTS': colors, 'COLOR_AMPLITUDES': 2 * rows * orders * colors}
+sizes = {name: size for name, size in sizes.items() if size}
 pointers = lambda arrays: (c_void_p * len(arrays))(*[ctypes.cast(a, c_void_p).value for a in arrays])
 inputs = ('UMAMI_IN_MOMENTA', 'UMAMI_IN_ALPHA_S', 'UMAMI_IN_FLAVOR_INDEX')
 
 
-def call(points, names):
+def call(events, names):
+    points, flavours = zip(*events)
     n = len(points)
     given = [(c_double * (4 * legs * n))(*[p[i][k] for k in range(4) for i in range(legs) for p in points]),
-             (c_double * n)(*[0.11 + 0.01 * i for i in range(n)]), (c_int * n)()]
+             (c_double * n)(*[0.11 + 0.001 * i for i in range(n)]), (c_int * n)(*flavours)]
     arrays = [(c_double * (sizes[name] * n))() for name in names]
     code = lib.umami_matrix_element(
         handle, c_size_t(n), c_size_t(n), c_size_t(0), c_size_t(3), (c_int * 3)(*[keys[i] for i in inputs]),
@@ -56,22 +60,22 @@ def call(points, names):
 
 
 points = json.load(open(request))
-bad = [[float('nan')] * 4] * legs
+bad = [[float('nan')] * 4] * legs, points[2][1]
 report = {'counts': count, 'helicities': meta('HELICITIES', rows * legs), 'spin_legs': meta('SPIN_LEGS', spins),
           'diagonal': meta('AMPLITUDE_ORDER_SQUARES', orders),
           'all': call(points, list(sizes)), 'with_bad': call(points[:2] + [bad] + points[3:], list(sizes)),
           'three': call(points[:3], list(sizes)), 'one': call(points[:1], list(sizes)),
           'alone': {name: call(points, [name]) for name in sizes}}
-print('REPORT' + json.dumps(report))
+print('\nREPORT' + json.dumps(report), flush=True)
 '''
 
 
-def massless_points():
-    """Five points of a 2 > 3 process of massless particles, at 500 GeV"""
+def massless_points(number):
+    """Points of a 2 > 3 process of massless particles, at 500 GeV"""
     import math
     import random
     generator, points = random.Random(3), []
-    while len(points) < 5:
+    while len(points) < number:
         # two energies and an orientation
         x1, x2 = generator.uniform(0.35, 0.9), generator.uniform(0.35, 0.9)
         x3 = 2 - x1 - x2
@@ -92,10 +96,9 @@ def massless_points():
 
 class TestNloBornLibrary(unittest.TestCase):
     """The Born, its colour correlations and helicity-flip interferences, the
-    squares of every helicity and the colour flows of u d > u d g with QCD and
-    electroweak amplitudes, against the same sums done here on the colour
-    amplitudes the library returns; in the scalar library and in one for every
-    SIMD backend of this machine"""
+    squares of every helicity and the colour flows of a library, against the same
+    sums done here on the colour amplitudes the library returns; in the scalar
+    library and in one for every SIMD backend of this machine"""
 
     def expected(self, report, event, data):
         """The outputs of an event, from its colour amplitudes, up to the normalisation"""
@@ -152,46 +155,72 @@ class TestNloBornLibrary(unittest.TestCase):
             worst = max(abs(a - b) for a, b in zip(values, reference[name])) / scale
             self.assertLess(worst, tolerance, '%s: %s' % (message, name))  # false for a NaN
 
-    def test_algebra(self):
+    def evaluate(self, root, process, backend, precisions, recycled):
+        """Build the library of a backend in each precision and evaluate the
+        points: {(backend, precision): report}"""
+        reports = {}
+        for precision in precisions:
+            built = subprocess.run(['make', '-j4', 'lib', 'USEBUILDDIR=1', 'BACKEND=' + backend, 'FPTYPE=' + precision,
+                                    'NLO_REAL_STRICT=1'], cwd=process, capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stdout[-2000:] + built.stderr[-4000:])
+            library, = [path for path in (root / 'lib').glob('libmadmatrix_*_%s_%s.so' % (backend, precision))
+                        if 'common' not in path.name]
+            run = subprocess.run([sys.executable, '-c', EVALUATE, str(library), str(process / 'umami.h'),
+                                  str(root / 'Cards' / 'param_card.dat'), str(root / 'points.json')],
+                                 capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            line, = [line for line in run.stdout.splitlines() if line.startswith('REPORT')]
+            # the recycled code is there if asked for, and never says it was not used
+            self.assertEqual(b'calculate_all_jamps' in library.read_bytes(), recycled)
+            self.assertNotIn('recycling', run.stdout.replace(line, '') + run.stderr)
+            reports[backend, precision] = json.loads(line[len('REPORT'):])
+        return reports
+
+    def check(self, process_line, squares, precisions, flavours=1, recycling=(False,)):
+        """The libraries of a process for each value of recycling, on events that
+        go through its flavours; squares: the number of its squared orders"""
         from madgraph.interface.master_interface import MasterCmd
-        from madmatrix import nlo_born
-        make = shutil.which('make')
-        if not make or not shutil.which('g++'):
+        from madmatrix import hel_recycling_filter, nlo_born
+        if not shutil.which('make') or not shutil.which('g++'):
             self.skipTest('needs make and g++')
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / 'output'
             interface = MasterCmd()
-            for command in ('set automatic_html_opening False --no_save', 'import model sm',
-                            'generate u d > u d g QCD^2<=6 QED^2<=4', 'output standalone %s -nojpeg' % root):
+            for command in ('set automatic_html_opening False --no_save', 'import model sm', 'define q = u d',
+                            'generate ' + process_line, 'output standalone %s -nojpeg --hel_recycling=%s'
+                            % (root, True in recycling)):
                 interface.exec_cmd(command, errorhandling=False, printcmd=False, precmd=True, postcmd=True)
             matrix_element, = interface._curr_matrix_elements.get_matrix_elements()
             process, = [path for path in (root / 'SubProcesses').glob('P*') if path.is_dir()]
             (process / 'NloBornData.h').write_text(
                 nlo_born.header_text(nlo_born.library_data(matrix_element, correlated=True)))
+            # the probe of the output was built without this header: it only knows one
+            # helicity of each parity pair
+            hel_recycling_filter.ProbeTree(str(root)).reset()
             data = {'born': [a / b for a, b in nlo_born.born_matrix(matrix_element)]}
             pairs = nlo_born.colour_pairs(nlo_born.leg_colours(matrix_element.get('processes')[0]))
             data['links'] = [[a / b for a, b in matrix] for matrix in
                              nlo_born.colour_correlation_matrices(matrix_element, pairs)]
-            (root / 'points.json').write_text(json.dumps(massless_points()))
+            card = str(root / 'Cards' / 'param_card.dat')
+            points = [(point, i % flavours) for i, point in enumerate(massless_points(max(5, 3 * flavours)))]
+            (root / 'points.json').write_text(json.dumps(points))
             reports = {}
-            for backend in [name for name, _, _ in cpu_backends()]:
-                for precision in 'dv':
-                    built = subprocess.run([make, '-j2', 'lib', 'USEBUILDDIR=1', 'BACKEND=' + backend, 'FPTYPE=' + precision,
-                                            'NLO_REAL_STRICT=1'], cwd=process, capture_output=True, text=True)
-                    self.assertEqual(built.returncode, 0, built.stdout[-2000:] + built.stderr[-4000:])
-                    library, = [path for path in (root / 'lib').glob('libmadmatrix_*_%s_%s.so' % (backend, precision))
-                                if 'common' not in path.name]
-                    run = subprocess.run([sys.executable, '-c', EVALUATE, str(library), str(process / 'umami.h'),
-                                          str(root / 'Cards' / 'param_card.dat'), str(root / 'points.json')],
-                                         capture_output=True, text=True)
-                    self.assertEqual(run.returncode, 0, run.stderr)
-                    reports[backend, precision] = json.loads(run.stdout.split('REPORT')[1])
-        reference = reports['scalar', 'd']['all']
-        for (backend, precision), report in reports.items():
-            message = '%s %s' % (backend, precision)
+            for recycled in recycling:
+                if True in recycling:
+                    hel_recycling_filter.update(str(root), [card] if recycled else None,
+                                                [str(process.relative_to(root))], library_tags=False)
+                self.assertEqual((process / 'HelRecycling.inc').exists(), recycled)
+                backends = [name for name, _, _ in cpu_backends()]
+                with ThreadPoolExecutor(2) as pool:
+                    for part in pool.map(lambda backend: self.evaluate(root, process, backend, precisions, recycled),
+                                         backends):
+                        reports.update({(recycled,) + key: report for key, report in part.items()})
+        reference = reports[recycling[0], 'scalar', 'd']['all']
+        self.assertEqual(len({'%.8e' % event['MATRIX_ELEMENT'][0] for event in reference}), len(points))
+        for (recycled, backend, precision), report in reports.items():
+            message = '%s%s %s' % ('recycled ' if recycled else '', backend, precision)
             counts = report['counts']
-            self.assertEqual((counts['AMPLITUDE_ORDER_COUNT'], counts['SQUARED_ORDER_COUNT'], report['spin_legs']),
-                             (2, 3, [5]))
+            self.assertEqual((counts['SQUARED_ORDER_COUNT'], report['spin_legs']), (squares, [5]))
             self.assertGreaterEqual(counts['COLOR_COUNT'], 4)
             for i, event in enumerate(report['all']):
                 expected = self.expected(report, event, data)
@@ -212,6 +241,16 @@ class TestNloBornLibrary(unittest.TestCase):
                     self.compare(events[i], event, same, message + ' one output')
             bad = report['with_bad'][2]
             self.assertNotEqual(bad['MATRIX_ELEMENT'][0], bad['MATRIX_ELEMENT'][0], message)
+
+    def test_algebra(self):
+        """u d > u d g with QCD and electroweak amplitudes"""
+        self.check('u d > u d g QCD^2<=6 QED^2<=4', 3, 'dv')
+
+    def test_algebra_of_recycled_amplitudes(self):
+        """q q > q q g, q = u d, in QCD, with and without helicity recycling: the
+        SIMD pages of the plain library hold several flavours, those of the
+        recycled one a single flavour and lanes without an event"""
+        self.check('q q > q q g QCD=3 QED=0', 1, 'd', flavours=2, recycling=(False, True))
 
 
 if __name__ == '__main__':
