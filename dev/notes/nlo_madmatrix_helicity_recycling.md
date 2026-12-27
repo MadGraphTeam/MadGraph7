@@ -514,17 +514,17 @@ measurements say on this choice:
 - Borns: 1 to 3 % for `t t~ j`, about 1 % for grouped `e+ e- j` and for `e+ e- j` at fixed order with `simd_512`, nothing
   measurable elsewhere. The compilation costs at most some tens of seconds more.
 - `e+ e-`: 1 to 4 % at fixed order, within the scatter of these short runs, and nothing in MC@NLO.
-- No run on an exclusive node loses with `simd_512`. Grouped `t t~ j` saves as much as with 256-bit registers, and grouped `e+ e- j` nearly as
-  much (-4.5 % against -5.4 % with AVX2 at fixed order), although its four-quark reals get slower. So the defaults of
-  decision 25 need no exception for a backend or for a library.
+- No run on an exclusive node loses with `simd_512`. Grouped `t t~ j` saves as much as with 256-bit registers, and
+  grouped `e+ e- j` nearly as much (-4.5 % against -5.4 % with AVX2 at fixed order), although its four-quark reals get
+  slower. So the defaults of decision 25 need no exception for a backend or for a library.
 - Keeping those four-quark reals plain with `simd_512` would save about 1 % of the run, 3 % at most (estimated from the
   pages). The number of flavours alone is no criterion: the 45-flavour libraries of `t t~ j` gain.
 - Not about recycling: on CascadeLake (Silver 4214) `auto` takes the slowest SIMD choice, `simd_512`, which costs 20 to
   47 % more CPU for the whole run than AVX2. `avx512y` costs the same as AVX2 there (-2 to +1 %). For grouped `e+ e- j`
   with everything recycled, `avx512y` takes 4983 s and `simd_512` 6022 s. On Ice Lake and Turin the whole runs show no gain
-  from `simd_512` once everything is recycled, and a loss of about 8 % for `t t~ j` on Ice Lake. So `auto` should take
-  `avx512y` for NLO outputs on every processor with AVX-512. No whole run was done on Genoa; its libraries alone give 0.86x
-  to 1.05x.
+  from `simd_512` once everything is recycled, and a loss of about 8 % for `t t~ j` on Ice Lake. No whole run was done on
+  Genoa; its libraries alone give 0.86x to 1.05x. This session proposed `avx512y` for NLO outputs. **The user decided on
+  2026-12-27 to keep `simd_512`:** `auto` does not change. Who wants the other width sets `nlo_real_backend = avx512y`.
 - A short run of a light process loses time with either, because the compilation costs more than it saves. Such a user
   sets the entries to `False`.
 
