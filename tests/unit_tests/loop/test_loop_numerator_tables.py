@@ -19,10 +19,13 @@ in its exporter: the identical-particle correction of each flavour row
 (BROKEN_SYM) and the loop groups with a Higgs effective vertex (CutTools' rank
 allowance)."""
 
+import collections
 import fractions
 import itertools
 import os
+import random
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -30,6 +33,7 @@ import unittest
 from unittest.mock import Mock
 
 import madgraph.core.base_objects as base_objects
+import madgraph.core.color_amp as color_amp
 import madgraph.iolibs.export_v4 as export_v4
 import madgraph.loop.loop_exporters as loop_exporters
 from madmatrix import loop_numerator
@@ -328,26 +332,160 @@ class TestLoopGroupReductions(unittest.TestCase):
         self.assertGreater(len(writer.reductions), writer.ngroups)
 
 
-class TestKernelSize(unittest.TestCase):
+class WrittenColour(object):
+    """The colour that the header of the virtual of PROCESS computes"""
+
+    PROCESS = None
+
+    @classmethod
+    def setUpClass(cls):
+        from madgraph.interface.master_interface import MasterCmd
+        output = tempfile.mkdtemp(prefix='loop_colour_')
+        cls.addClassCleanup(shutil.rmtree, output, True)
+        cmd = MasterCmd()
+        for line in ('set automatic_html_opening False', 'import model loop_sm', 'generate %s' % cls.PROCESS,
+                     'output standalone_fortran %s -f' % os.path.join(output, 'virtual')):
+            cmd.exec_cmd(line, errorhandling=False)
+        [cls.me] = cmd._curr_matrix_elements.get_matrix_elements()
+        cls.writer = loop_numerator.LoopNumeratorWriter(cls.me, 'virtual')
+        cls.header = cls.writer.write()
+
+    def madloop_colour(self):
+        """MadLoop's colour numbers CF(I, J) (get_color_matrix), exactly: for each loop-type amplitude I,
+        {(J, squared order of I and J): (real, imaginary)}, those that are not zero"""
+        exporter = loop_exporters.LoopProcessOptimizedExporterFortranSA.__new__(
+            loop_exporters.LoopProcessOptimizedExporterFortranSA)
+        order_of = dict((j, so) for so, amplitudes in self.writer.born_orders for j in amplitudes)
+        colour = []
+        for i, (nums, dens) in enumerate(zip(*exporter.get_color_matrix(self.me)), 1):
+            colour.append({})
+            for j, (num, den) in enumerate(zip(nums, dens), 1):
+                # a negative denominator marks an imaginary number
+                value = fractions.Fraction(int(num), abs(int(den)))
+                if value:
+                    target = self.writer.sqso_index(order_of[j], self.writer.loop_so[i]) if order_of else 1
+                    colour[-1][j, target] = (0, value) if den < 0 else (value, 0)
+        return colour
+
+    def test_written_colour(self):
+        """What the header computes, compiled, for random Born and counterterm amplitudes: the constant of
+        every loop amplitude in every squared order, the counterterms' sum (from get_color_matrix) and the
+        Born (from its colour matrix)"""
+        compiler = shlex.split(os.environ.get('CXX') or 'g++')
+        if shutil.which(compiler[0]) is None:
+            self.skipTest('no C++ compiler')
+        writer, draw = self.writer, random.Random(1)
+        nsqso, nsqso_born = len(writer.sqso), writer.nsqso_born
+        amplitudes = dict((name, [complex(draw.uniform(-1, 1), draw.uniform(-1, 1)) for _ in range(n)])
+                          for name, n in (('AMP', writer.nborn), ('AMPL', 3 * writer.nctamps)))
+        # a copied amplitude is the same call as the one it is copied from
+        calls = dict((('AMP', c.number - 1) if c.kind == 'born' else ('AMPL', 3 * (c.number - 1) + c.epsilon), c)
+                     for c in writer.tree_calls if c.kind in ('born', 'counterterm'))
+        copies = re.findall(r'^ +(AMPL?)\[(\d+)\] = (AMPL?)\[(\d+)\];$', self.header, re.M)
+        self.assertGreater(len(copies), 10)
+        for name, n, source_name, source in copies:
+            copy, known = calls[name, int(n)], calls[source_name, int(source)]
+            for attribute in ('kind', 'routine', 'mothers', 'couplings', 'uv_factor', 'epsilon', 'mask'):
+                self.assertEqual(getattr(copy, attribute), getattr(known, attribute), (name, n, source, attribute))
+            amplitudes[name][int(n)] = amplitudes[source_name][int(source)]
+        amp, ampl = amplitudes['AMP'], amplitudes['AMPL']
+        constants = []
+        for colour in self.madloop_colour():
+            constants.append(collections.defaultdict(complex))
+            for (j, target), (real, imaginary) in colour.items():
+                constants[-1][target] += complex(real, imaginary) * amp[j - 1].conjugate()
+        # the loops: each once per squared order, at the place of its group and order, with MadLoop's
+        # colour number, multiplier and symmetry factor
+        expected = collections.defaultdict(list)
+        for closing in writer.closings:
+            for target, constant in constants[closing['color_id'] - 1].items():
+                offset = ((closing['group'] - 1) * nsqso + target - 1) * writer.loop_max_coefs
+                expected[closing['color_id'], offset].append(constant * closing['multiplier'] / closing['symfact'])
+        lines = re.findall(r'add_coefs<\d+>\( LOOPCOEFS \+ (\d+), \w+, (.*) \); // loop amplitude (\d+), group \d+',
+                           self.header)
+        self.assertEqual(len(lines), self.header.count('add_coefs<'))
+        self.assertEqual(collections.Counter((int(number), int(offset)) for offset, _, number in lines),
+                         collections.Counter(dict((key, len(values)) for key, values in expected.items())))
+        references = []
+        for offset, _, number in lines:
+            values = expected[int(number), int(offset)]
+            self.assertEqual(len(set(values)), 1)
+            references.append(values[0])
+        # the counterterms, per order in epsilon and squared order, 0 the sum of the squared orders (loop_matrix.f)
+        sums = [0.] * (3 * (nsqso + 1))
+        for (name, n), call in calls.items():
+            if name == 'AMPL':
+                for target, constant in constants[call.number - 1].items():
+                    for so in (0, target):
+                        sums[call.epsilon * (nsqso + 1) + so] += 2 * (ampl[n] * constant).real
+        # the Born, per squared order in the order of born_matrix.f (get_split_orders_mapping)
+        matrix = color_amp.ColorMatrix(self.me.get('born_color_basis'))
+        orders = [so for so, _ in self.me.get_split_orders_mapping()[1]['born_amp_orders']] or [()]
+        order_of = dict((j, m) for m, (_, members) in enumerate(writer.born_orders) for j in members)
+        flows = [[0.] * len(orders) for _ in range(writer.colours.nflows)]
+        for flow, members in zip(flows, self.me.get_born_color_amplitudes()):
+            for coefficient, j in members:
+                flow[order_of.get(j, 0)] += complex(*loop_numerator.colour_coefficient(coefficient)) * amp[j - 1]
+        squared, born = [], [0.] * (nsqso_born + 1)
+        for m, a in enumerate(orders):
+            for n, b in enumerate(orders[:m + 1]):
+                order = tuple(x + y for x, y in zip(a, b))
+                if order not in squared:
+                    squared.append(order)
+                born[squared.index(order) + 1] += (1 if m == n else 2) * sum(
+                    (flows[i][m].conjugate() * complex(value[0]) * flows[j][n]).real
+                    for (i, j), value in matrix.col_matrix_fixed_Nc.items())
+        start, end = (self.header.index(text) for text in ('  // The colour flows of the Born',
+                                                           '  // What the functions of loop_coefficients read'))
+        source = ['#include <complex>', '#include <cstdio>',
+                  'typedef double fptype, fptype_sv;', 'typedef std::complex<double> cxtype_sv;',
+                  'static cxtype_sv cxzero_sv() { return 0.; }',
+                  'static cxtype_sv cxmake( double a, double b ) { return { a, b }; }',
+                  'static double cxreal( const cxtype_sv& z ) { return z.real(); }',
+                  'static double cximag( const cxtype_sv& z ) { return z.imag(); }',
+                  'static double fpconstant( double hi, double lo ) { return hi + lo; }',
+                  'struct Kernel', '{', '  static constexpr int nsqso = %d;' % nsqso, self.header[start:end], '};',
+                  'int main()', '{',
+                  '  const cxtype_sv AMP[] = { %s };' % ', '.join('{ %r, %r }' % (a.real, a.imag) for a in amp),
+                  '  const cxtype_sv AMPL[] = { %s };' % ', '.join('{ %r, %r }' % (a.real, a.imag) for a in ampl),
+                  '  cxtype_sv CST[Kernel::ncoloursums];',
+                  '  double ANS[%d] = {}, ANSB[%d] = {};' % (len(sums), len(born)),
+                  '  Kernel::colour_sums( AMP, CST );', '  Kernel::counterterm_sum( AMP, AMPL, 1., ANS );',
+                  '  Kernel::born_sum( AMP, 1., ANSB );',
+                  '  const cxtype_sv constants[] = { %s };' % ', '.join(value for _, value, _ in lines),
+                  '  for( const cxtype_sv& c : constants ) printf( "%.17g %.17g\\n", c.real(), c.imag() );',
+                  '  for( const double x : ANS ) printf( "%.17g 0\\n", x );',
+                  '  for( const double x : ANSB ) printf( "%.17g 0\\n", x );', '}', '']
+        directory = tempfile.mkdtemp(prefix='loop_colour_')
+        self.addCleanup(shutil.rmtree, directory, True)
+        with open(os.path.join(directory, 'test.cc'), 'w') as stream:
+            stream.write('\n'.join(source))
+        subprocess.run(compiler + ['-std=c++20', 'test.cc', '-o', 'test'], cwd=directory, check=True)
+        output = subprocess.run([os.path.join(directory, 'test')], check=True, capture_output=True, text=True).stdout
+        values = [complex(*map(float, line.split())) for line in output.splitlines()]
+        references += sums + born
+        self.assertEqual(len(values), len(references))
+        for n, (value, reference) in enumerate(zip(values, references)):
+            self.assertLess(abs(value - reference), 1e-11 * max(1., abs(reference)), n)
+        # the rescue reads the constants as hi + lo, in double-double: fractions to 2^-100, not to a double
+        pairs = re.findall(r'fpconstant\( ([-\d.e+]+), ([-\d.e+]+) \)',
+                           self.header[start:end] + ' '.join(value for _, value, _ in lines))
+        table = re.search(r' counterterm_factors\[\d+\]\[2\] = \{(.*?)\};', self.header, re.S).group(1)
+        pairs += re.findall(r'\{ ([-\d.e+]+), ([-\d.e+]+) \}', table)
+        self.assertGreater(len([low for _, low in pairs if float(low)]), 0)
+        for pair in pairs:
+            value = sum(fractions.Fraction(float(part)) for part in pair)
+            self.assertLessEqual(abs(value - value.limit_denominator(10 ** 6)), abs(value) / 2 ** 100, pair)
+
+
+class TestKernelSize(WrittenColour, unittest.TestCase):
     """The kernel of a virtual with many Born amplitudes (g g > t t~ g: 18 of
     them and 6 colour flows): its colour sums are MadLoop's, and its size does
     not grow like loops x Born amplitudes, which made g g > t t~ g g (19422
     loop-type amplitudes, 159 Born ones) a header of 142 MB that no compiler
     finished"""
 
-    @classmethod
-    def setUpClass(cls):
-        from madgraph.interface.master_interface import MasterCmd
-        output = tempfile.mkdtemp(prefix='loop_size_')
-        cls.addClassCleanup(shutil.rmtree, output, True)
-        cmd = MasterCmd()
-        for line in ('set automatic_html_opening False', 'import model loop_sm',
-                     'generate g g > t t~ g [virt=QCD]',
-                     'output standalone_fortran %s -f' % os.path.join(output, 'ttg')):
-            cmd.exec_cmd(line, errorhandling=False)
-        [cls.me] = cmd._curr_matrix_elements.get_matrix_elements()
-        cls.writer = loop_numerator.LoopNumeratorWriter(cls.me, 'ttg')
-        cls.header = cls.writer.write()
+    PROCESS = 'g g > t t~ g [virt=QCD]'
 
     def functions(self):
         """{name: lines of the body} of the functions of the kernel"""
@@ -442,3 +580,48 @@ class TestKernelSize(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestBornOrders(WrittenColour, unittest.TestCase):
+    """A Born with two amplitude orders: a gluon, or a photon or a Z. Not d d~: with it,
+    one of the mistakes that this class is for is not seen"""
+
+    PROCESS = 'u u~ > c c~ QCD=2 QED=2 [virt=QCD]'
+
+    def test_colour_sums_of_each_born_order(self):
+        """Exactly, from the tables of the header: CF(I, J) for the Born amplitudes J of each order, in the
+        squared order of I and J"""
+        writer, header = self.writer, self.header
+        self.assertEqual(len(writer.born_orders), 2)
+        nflows = writer.colours.nflows
+
+        def table(name):
+            text = re.search(r' %s(?:\[\w+\])+ = \{(.*?)\};' % name, header, re.S).group(1)
+            return re.findall(r'[\w.+-]+', text)
+        orders = [int(n) for n in table('colour_orders')]
+        imaginary = [n == 'true' for n in table('colour_imaginary')]
+        rows = [int(n) for n in table('colour_rows')]
+        # JAMP[m * nbornflows + b] of the header: the Born amplitudes it adds
+        entries = set((int(jamp), int(amp) + 1) for jamp, amp in
+                      re.findall(r'JAMP\[(\d+)\] \+= .*?AMP\[(\d+)\]', header))
+        flows = {}
+        for b, amplitudes in enumerate(self.me.get_born_color_amplitudes()):
+            for coefficient, j in amplitudes:
+                flows[b, j] = loop_numerator.colour_coefficient(coefficient)
+        self.assertEqual(sorted((jamp % nflows, j) for jamp, j in entries), sorted(flows))
+        compared = set()
+        for i, expected in enumerate(self.madloop_colour(), 1):
+            found = {}
+            for target, index, factor in writer.colour_terms(i):
+                for jamp, j in entries:
+                    m, b = divmod(jamp, nflows)
+                    if m != orders[index]:
+                        continue
+                    re_, im_ = (factor * rows[index * nflows + b] * part for part in flows[b, j])
+                    value = found.setdefault((j, target), [0, 0])
+                    value[0] += im_ if imaginary[index] else re_
+                    value[1] += re_ if imaginary[index] else -im_
+            self.assertEqual(dict((key, tuple(value)) for key, value in found.items() if any(value)), expected)
+            compared.update((j in writer.born_orders[0][1], target) for j, target in expected)
+        # both orders of the Born, each with loop-type amplitudes of more than one order
+        self.assertGreater(len(compared), 2)

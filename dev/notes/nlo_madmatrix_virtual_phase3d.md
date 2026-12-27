@@ -3660,7 +3660,13 @@ nothing.
 `unittest_loop_madevent_uncovered` step), on g g > t t~ g: the colour numbers against
 `get_color_matrix`; the size of the header, at most 250 bytes per loop wavefunction, loop, tree call and
 counterterm (146 now, 581 with the old form), with the Born amplitudes read in one function only; and the
-bound on every function.
+bound on every function. `test_written_colour` compiles the colour functions of the header and compares, for
+random amplitudes, the constant of every loop, the counterterm sum per order in epsilon and squared order,
+and the Born with those of MadLoop's colour numbers; it also checks the low halves of the constants, which
+only dd reads. It runs on g g > t t~ g and, in `TestBornOrders`, on u u~ > c c~ with the QCD and electroweak
+Born, whose tables `test_colour_sums_of_each_born_order` also checks exactly. `check_poles` does not see a
+mistake in the finite counterterms; these tests do. Of 19 deliberate mistakes in the generator, each fails at
+least one of them.
 
 ## Changes to the plan's Phase 3d
 
