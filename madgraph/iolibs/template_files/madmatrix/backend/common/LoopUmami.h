@@ -53,6 +53,7 @@
 
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <dlfcn.h>
@@ -68,6 +69,15 @@ namespace madmatrix
 {
   namespace loop
   {
+    // NaN by its bits: this file is compiled with -ffast-math, where the compiler takes
+    // std::isnan( x ) for false and any comparison with a NaN for true
+    inline bool isNaN( const double& x )
+    {
+      std::uint64_t bits;
+      std::memcpy( &bits, &x, sizeof( bits ) );
+      return ( bits & 0x7fffffffffffffffull ) > 0x7ff0000000000000ull;
+    }
+
     // the momenta of one page, buffer[( ipar * 4 + ip4 ) * pageLanes + lane]
     struct UmamiPageMomenta
     {
@@ -114,7 +124,7 @@ namespace madmatrix
           const double value = card.get_block_entry( block, std::vector<int>( codes, codes + ncodes ), ModelValues::cardFallback( i ) );
           // the strong coupling and the scale: the defaults of the events that do not give them, which
           // an NLO output's card lacks (its run sets them)
-          if( std::isnan( value ) && i < ModelValues::nexternal() )
+          if( isNaN( value ) && i < ModelValues::nexternal() )
             throw std::runtime_error( "MadMatrix virtual: the card " + std::string( param_card ) + " lacks block " + block + " entry " +
                                       std::to_string( codes[0] ) );
           if( i < ModelValues::nexternal() )
@@ -150,7 +160,7 @@ namespace madmatrix
           // a number of flavours is an integer of [0,6], a g0 positive (RunningConstants::set)
           if( running_index == 0 ? !( value >= 0 && value <= 6 && value == std::floor( value ) ) : !( value > 0 ) ) return UMAMI_ERROR;
           m_running_constants[running_index] = value;
-          m_last_g = std::nan( "" ); // the couplings of the next event again
+          m_last_known = false; // the couplings of the next event again
           return UMAMI_SUCCESS;
         }
         std::optional<bool>* option = name == "umami:loop_forbid_helicity_double_check" ? &m_forbid_double_check
@@ -235,7 +245,7 @@ namespace madmatrix
         if( !momenta_in ) return UMAMI_ERROR_MISSING_INPUT;
         if( g_strong_in && alpha_s_in ) return UMAMI_ERROR;
         // a card without the strong coupling or the scale (an NLO output's): the events give them
-        if( ( std::isnan( m_card_mur ) && !scale_in ) || ( std::isnan( m_card_as ) && !g_strong_in && !alpha_s_in ) )
+        if( ( isNaN( m_card_mur ) && !scale_in ) || ( isNaN( m_card_as ) && !g_strong_in && !alpha_s_in ) )
         {
           m_error = "MadMatrix virtual: the card has no strong coupling or scale, and the call does not give them";
           return UMAMI_ERROR_MISSING_INPUT;
@@ -315,13 +325,13 @@ namespace madmatrix
         std::vector<std::complex<double>> c( Kernel::ncouplings + 1 );
         std::vector<double> cq( 4 * Kernel::ncouplings + 4 );
         // the masses and widths do not depend on the strong coupling or the scale (parametersPerEvent)
-        const double as = std::isnan( m_card_as ) ? 0.118 : m_card_as, mur = std::isnan( m_card_mur ) ? 91.188 : m_card_mur;
+        const double as = isNaN( m_card_as ) ? 0.118 : m_card_as, mur = isNaN( m_card_mur ) ? 91.188 : m_card_mur;
         const double g = std::sqrt( 4 * M_PI * as );
         // nor on the extra scale: any finite one
         m_model->event( g, as, mur, mur, c.data(), m_parameters.data() );
         m_model->eventQuad( g, as, mur, mur, cq.data(), m_dd_parameters.data() );
         m_fparameters.assign( m_parameters.begin(), m_parameters.end() );
-        m_last_g = m_last_as = m_last_mur = m_last_gx = m_last_mux = std::nan( "" );
+        m_last_known = false;
       }
 
       // the index of umami:running_flavours (0) or umami:running_g0:<block> (1 + k) in
@@ -342,7 +352,7 @@ namespace madmatrix
       {
         if( ModelValues::nrunning() == 0 || !( gx > 0 ) ) return nullptr;
         for( const double constant: m_running_constants )
-          if( std::isnan( constant ) )
+          if( isNaN( constant ) )
             throw std::runtime_error( "MadMatrix virtual: an event at the extra scale of running.py, before umami:running_flavours and "
                                       "umami:running_g0 of every block are set" );
         m_last_running.resize( ModelValues::nrunning() );
@@ -367,7 +377,7 @@ namespace madmatrix
       // extra scale, m_last_running; mux: the extra scale itself (0 where the couplings do not read it)
       const std::complex<double>* couplings( const double g, const double as, const double mu_r, const double gx, const double mux )
       {
-        if( !( g == m_last_g && as == m_last_as && mu_r == m_last_mur && gx == m_last_gx && mux == m_last_mux ) )
+        if( !( m_last_known && g == m_last_g && as == m_last_as && mu_r == m_last_mur && gx == m_last_gx && mux == m_last_mux ) )
         {
           m_couplings.resize( Kernel::ncouplings + 1 );
           std::vector<double> p( Kernel::nparameters + 1 );
@@ -379,6 +389,7 @@ namespace madmatrix
           m_last_mur = mu_r;
           m_last_gx = gx;
           m_last_mux = mux;
+          m_last_known = true;
         }
         return m_couplings.data();
       }
@@ -546,11 +557,13 @@ namespace madmatrix
         {
           m_page.run( m_momenta.data(), rows.data(), m_ccoup.data(), m_fparameters.data(), mult.data() );
           std::vector<madmatrix_loop_rescue_event> flagged;
+          for( int l = 0; l < lanes; l++ ) m_page.lane( l, m_lcs[l].data(), m_cts[l].data(), m_pws[l].data() );
+          // the events of the page together, whose reductions NinjaRS takes in batches (the same bits
+          // as one event after the other)
+          bool done[nl];
+          virt.evaluate( events.data(), lanes, m_answers.data(), done );
           for( int l = 0; l < lanes; l++ )
-          {
-            m_page.lane( l, m_lcs[l].data(), m_cts[l].data(), m_pws[l].data() );
-            if( !virt.evaluate( events[l], m_answers[l] ) ) flagged.push_back( rescueEvent( l, events[l], m_answers[l] ) );
-          }
+            if( !done[l] ) flagged.push_back( rescueEvent( l, events[l], m_answers[l] ) );
           if( !flagged.empty() ) rescueRun( flagged );
           virt.remember( m_answers[lanes - 1] );
         }
@@ -577,6 +590,7 @@ namespace madmatrix
       std::unique_ptr<ModelValues> m_model;
       std::vector<double> m_parameters, m_dd_parameters;
       std::vector<fptype> m_fparameters;
+      bool m_last_known = false; // whether m_couplings holds the couplings of the values below
       double m_last_g = 0, m_last_as = 0, m_last_mur = 0, m_last_gx = 0, m_last_mux = 0;
       std::vector<std::complex<double>> m_couplings, m_lane_couplings;
       // the constants of the running (runningIndex: nf, then g0 of each scale block), NaN until set;

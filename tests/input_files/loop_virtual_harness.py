@@ -15,7 +15,8 @@ its own files: MadLoop in MadLoop5_resources (whose filter files the run deletes
 --filters keep), the C++ in <directory>/cpp_filters; the check compares them byte for byte.
 
 The criteria (the step 4 plan): the same return code at every point, except where an accuracy
-estimate of either side is within a factor 10 of the threshold; where both agree, the finite
+estimate of either side (the answer's, or that of NinjaRS's retry, whose library may have failed
+before) is within a factor 10 of the threshold; where both agree, the finite
 part and the poles of every squared order within max(1e-9, MadLoop's accuracy) of the sum of
 their sizes.
 """
@@ -54,6 +55,8 @@ VIRTUAL_MAIN = r"""
 
 extern "C" void ml_harness_virt( const double* p, int flav_idx, int hel, double* ans, double* prec, int* ret, double* mur );
 extern "C" void ml_harness_scale( double mur );
+extern "C" void ml_harness_event( double mur, double alpha_s );
+extern "C" void ml_harness_running( double* nf, double* g0 );
 extern "C" void ml_harness_nrs( int* stats, double* acc );
 extern "C" void ml_harness_improve( const double* p, double* pout );
 extern "C" int ml_harness_ct_done();
@@ -88,6 +91,15 @@ namespace
     top.push_back( { t, point, code } );
     std::sort( top.begin(), top.end(), []( const Slow& a, const Slow& b ) { return a.t > b.t; } );
     if( top.size() > 3 ) top.pop_back();
+  }
+  // One of the accuracies is within a factor 10 of the threshold: rounding may then decide whether a
+  // library passes. They are those of the answers and of NinjaRS's retry (-1 for none), whose library
+  // may have failed at the threshold before another one gave the answer
+  bool near_threshold( const std::initializer_list<double> accuracies, const double threshold )
+  {
+    for( const double a: accuracies )
+      if( a >= threshold / 10 && a <= threshold * 10 ) return true;
+    return false;
   }
   // the largest accuracy of the squared orders: what MadLoop compares with its threshold
   double largest( const double* prec )
@@ -215,6 +227,10 @@ int main( int argc, char** argv )
   ml_harness_set_hook( 0 );
   double pm[NEXTERNAL];
   ml_harness_pmass( pm );
+  // MadLoop's running of the parameters of running.py, before anything asks it for alpha_s (the card is read above)
+  double running_nf = 0;
+  std::vector<double> running_g0( madmatrix::loop::ModelValues::nrunningScales() + 1, 0. );
+  ml_harness_running( &running_nf, running_g0.data() );
   std::mt19937_64 rng( 2026 );
   std::vector<Point> points( npoints );
   const bool paged = hel_mode == "paged" || hel_mode == "filtered";
@@ -272,6 +288,8 @@ int main( int argc, char** argv )
     note_slow( slow_ml, pt.ml_time, i, pt.ret );
   }
   const double t_ml = std::chrono::duration<double>( clock::now() - t0 ).count();
+  // --energy-spread: MadLoop back to the card's scale, at which the checks of the couplings read it
+  if( spread > 0 ) ml_harness_scale( points[0].mur );
   Virtual virt( process, params, false, filters ); // after MadLoop, which sets COLLIER up when it first uses it
   if( ml_harness_ct_done() ) madmatrix_cuttools_initialised(); // the same CutTools, initialised by MadLoop
   // the couplings and parameters of the kernel (fixed in a standalone output), as MadLoop has them
@@ -635,7 +653,7 @@ int main( int argc, char** argv )
       {
         differ++;
         // a different path is allowed when an accuracy is within a factor 10 of the threshold
-        const bool near = ( acc_ml >= thres / 10 && acc_ml <= thres * 10 ) || ( acc_cpp >= thres / 10 && acc_cpp <= thres * 10 );
+        const bool near = near_threshold( { acc_ml, acc_cpp, pt.nrs_acc[0], pt.nrs_acc[1], retries[l].native_acc, retries[l].comp_acc }, thres );
         if( near ) differ_near++;
         std::printf( "point %%d (row %%d, hel %%d): return code MadLoop %%d C++ %%d, accuracy MadLoop %%.3e C++ %%.3e, threshold %%.1e%%s\n",
                      i, pt.row, pt.hel, pt.ret, a.ret_code, acc_ml, acc_cpp, thres, near ? " (near the threshold)" : "" );
@@ -1062,7 +1080,7 @@ int main( int argc, char** argv )
       if( code[e] != pt.ret )
       {
         u_differ++;
-        if( ( acc_ml >= thres / 10 && acc_ml <= thres * 10 ) || ( acc_um >= thres / 10 && acc_um <= thres * 10 ) ) u_near++;
+        if( near_threshold( { acc_ml, acc_um, pt.nrs_acc[0], pt.nrs_acc[1] }, thres ) ) u_near++;
         continue;
       }
       u_same++;
@@ -1087,6 +1105,162 @@ int main( int argc, char** argv )
                  "%%.1f us per point\n",
                  umami_ok ? "PASSED" : "FAILED", n, u_same, u_differ, u_near, u_compared, u_worst, u_born, u_identical, n, u_cpp,
                  1e6 * t_umami / n );
+    // Events that each have their own scale and strong coupling, as MadFKS's do: in one call of
+    // umami_matrix_element (pages of events that differ in both) against MadLoop with the couplings of
+    // each event, and against a call per event, bit for bit. The filters are settled by the calls above.
+    // MadLoop evolves the parameters of running.py to the strong coupling of the event: so do these
+    using madmatrix::loop::ModelValues;
+    const std::size_t m = std::min<std::size_t>( n, 1000 );
+    std::mt19937_64 event_rng( 20261227 );
+    std::uniform_real_distribution<double> event_draw( 0., 1. );
+    std::vector<double> gx( m, 0. ), mux( m );
+    for( std::size_t e = 0; e < m; e++ )
+    {
+      scale[e] = points[e].mur * ( 0.5 + 1.5 * event_draw( event_rng ) );
+      g[e] = harness_card_as * ( 0.7 + 0.6 * event_draw( event_rng ) );
+      mux[e] = harness_card_mux;
+      if( ModelValues::nrunning() > 0 ) gx[e] = std::sqrt( 4 * M_PI * g[e] );
+    }
+    struct Result
+    {
+      std::vector<double> loop, acc, born;
+      std::vector<int> code;
+      bool operator==( const Result& r ) const
+      {
+        const auto same = []( const std::vector<double>& a, const std::vector<double>& b ) {
+          return a.size() == b.size() && std::memcmp( a.data(), b.data(), a.size() * sizeof( double ) ) == 0;
+        };
+        return same( loop, r.loop ) && same( acc, r.acc ) && same( born, r.born ) && code == r.code;
+      }
+    };
+    bool called = true;
+    const auto setRunning = [&]( const double nf, const double* g0 ) {
+      called = called && umami_set_parameter( h, "umami:running_flavours", nf, 0. ) == UMAMI_SUCCESS;
+      for( int k = 0; k < ModelValues::nrunningScales(); k++ )
+        called = called && umami_set_parameter( h, ( std::string( "umami:running_g0:" ) + ModelValues::runningScaleBlock( k ) ).c_str(),
+                                                g0[k], 0. ) == UMAMI_SUCCESS;
+    };
+    if( ModelValues::nrunning() > 0 ) setRunning( running_nf, running_g0.data() );
+    // the m events in calls of size events each
+    const auto run = [&]( const std::size_t size ) {
+      Result r{ std::vector<double>( n * 3 * NSQSO ), std::vector<double>( n * ( NSQSO + 1 ) ), std::vector<double>( n ),
+                std::vector<int>( n ) };
+      const UmamiInputKey keys[] = { UMAMI_IN_MOMENTA, UMAMI_IN_FLAVOR_INDEX, UMAMI_IN_HELICITY_INDEX, UMAMI_IN_SCALE,
+                                     UMAMI_IN_ALPHA_S, UMAMI_IN_G_STRONG_EXTRA_SCALE, UMAMI_IN_EXTRA_SCALE };
+      const void* values[] = { mom.data(), flavor.data(), helicity.data(), scale.data(), g.data(), gx.data(), mux.data() };
+      void* results[] = { r.loop.data(), r.acc.data(), r.code.data(), r.born.data() };
+      for( std::size_t e = 0; e < m; e += size )
+        if( umami_matrix_element( h, std::min( size, m - e ), n, e, 7, keys, values, 4, out_keys, results ) != UMAMI_SUCCESS )
+        {
+          std::printf( "FAILED umami events: %%s\n", madmatrix_loop_error( h ) );
+          called = false;
+          break;
+        }
+      return r;
+    };
+    const Result batch = run( m ), single = run( 1 ), odd = run( NL + 1 ); // odd: pages that are not full
+    int e_same = 0, e_differ = 0, e_near = 0, e_moved = 0;
+    double e_worst = 0, e_born = 0;
+    for( std::size_t e = 0; e < m; e++ )
+    {
+      double a[NCOLS][4], prec[NSQSO + 1], mur = 0, acc_ml = 0, acc_um = 0;
+      int ret = 0;
+      ml_harness_event( scale[e], g[e] );
+      ml_harness_virt( &points[e].p[0][0], points[e].row + 1, points[e].hel, &a[0][0], prec, &ret, &mur );
+      int nrs[4];
+      double nrs_acc[2];
+      ml_harness_nrs( nrs, nrs_acc );
+      if( std::abs( mur / scale[e] - 1 ) > 1e-14 ) called = false;
+      for( int s = 0; s <= NSQSO; s++ )
+      {
+        acc_ml = std::max( acc_ml, prec[s] );
+        acc_um = std::max( acc_um, batch.acc[s * n + e] );
+      }
+      if( batch.loop[e] != loop[e] ) e_moved++;
+      if( batch.code[e] != ret )
+      {
+        e_differ++;
+        if( near_threshold( { acc_ml, acc_um, nrs_acc[0], nrs_acc[1] }, thres ) )
+          e_near++;
+        else
+          std::printf( "umami events: event %%zu (row %%d, helicity %%d): return code %%d with the accuracy %%.3e, MadLoop %%d with %%.3e\n", e,
+                       points[e].row, points[e].hel, batch.code[e], acc_um, ret, acc_ml );
+        continue;
+      }
+      e_same++;
+      for( int s = 1; s <= NSQSO; s++ )
+      {
+        const double size = std::abs( a[s][1] ) + std::abs( a[s][2] ) + std::abs( a[s][3] );
+        for( int k = 1; k <= 3; k++ )
+        {
+          const double u = batch.loop[( s - 1 + NSQSO * ( k - 1 ) ) * n + e], d = std::abs( u - a[s][k] );
+          e_worst = std::max( e_worst, harness_isnan( u ) ? 1e300 : ( size > 0 ? d / size : d ) / std::max( 1e-9, prec[s] ) );
+        }
+      }
+      if( a[0][0] != 0 || batch.born[e] != 0 )
+        e_born = std::max( e_born, std::abs( batch.born[e] - a[0][0] ) / std::max( std::abs( a[0][0] ), std::abs( batch.born[e] ) ) );
+    }
+    ml_harness_event( points[0].mur, harness_card_as );
+    const bool events_ok = called && batch == single && batch == odd && e_differ == e_near && e_same > 0 && e_worst <= 1. &&
+                           e_born <= 1e-10 && e_moved > 0;
+    std::printf( "%%s umami events: %%zu events with a scale and an alpha_s of their own: one call %%s a call per event, and %%s calls of %%d; "
+                 "return codes %%d the same as MadLoop's, %%d differ (%%d near the threshold); answers within %%.3e of max(1e-9, MadLoop's "
+                 "accuracy); Born within %%.3e (bound 1e-10); %%d answers are not those of the card's scale\n",
+                 events_ok ? "PASSED" : "FAILED", m, batch == single ? "gives the bits of" : "DIFFERS from",
+                 batch == odd ? "of" : "DIFFERS from", NL + 1, e_same, e_differ, e_near, e_worst, e_born, e_moved );
+    umami_ok = umami_ok && events_ok;
+    // The parameters that running.py evolves: events at different extra scales in one page, with one set of
+    // constants of the running and then, in the same instance, another. Against a call per event, and
+    // against the instance with the evolved values in place of the card's and no running
+    if( ModelValues::nrunning() > 0 )
+    {
+      const double extra[4] = { 0., 1.05, 1.17, 1.3 };
+      std::vector<int> which( m );
+      for( std::size_t e = 0; e < m; e++ ) which[e] = int( 4 * event_draw( event_rng ) ) %% 4;
+      const ModelValues values( harness_card );
+      std::vector<double> card( ModelValues::nrunning() );
+      for( int i = 0; i < ModelValues::nrunning(); i++ ) called = called && umami_get_parameter( h, harness_running[i], &card[i], nullptr ) == UMAMI_SUCCESS;
+      std::vector<Result> of_constants;
+      for( int c = 0; c < 2; c++ )
+      {
+        std::vector<double> constants( 1 + ModelValues::nrunningScales(), c ? 1.10 : 1.2177 );
+        constants[0] = c ? 4. : 5.;
+        setRunning( constants[0], constants.data() + 1 );
+        for( std::size_t e = 0; e < m; e++ ) gx[e] = extra[which[e]];
+        const Result together = run( m ), apart = run( 1 );
+        of_constants.push_back( together );
+        double worst = 0, moved = 0;
+        for( int x = 0; x < 4; x++ )
+        {
+          std::vector<double> evolved( card );
+          if( x > 0 ) called = called && values.evolve( constants.data(), extra[x], evolved.data() );
+          for( int i = 0; i < ModelValues::nrunning(); i++ ) called = called && umami_set_parameter( h, harness_running[i], evolved[i], 0. ) == UMAMI_SUCCESS;
+          std::fill( gx.begin(), gx.end(), 0. );
+          const Result fixed = run( m );
+          for( std::size_t e = 0; e < m; e++ )
+          {
+            double size = 0, d = 0, shift = 0;
+            for( int j = 0; j < 3; j++ )
+            {
+              const std::size_t at = NSQSO * j * n + e; // the first squared order
+              size += std::abs( fixed.loop[at] );
+              d = std::max( d, std::abs( together.loop[at] - fixed.loop[at] ) );
+              shift = std::max( shift, std::abs( batch.loop[at] - fixed.loop[at] ) );
+            }
+            if( which[e] == x && size > 0 ) worst = std::max( worst, d / size );
+            if( x > 0 && size > 0 ) moved = std::max( moved, shift / size );
+          }
+        }
+        for( int i = 0; i < ModelValues::nrunning(); i++ ) called = called && umami_set_parameter( h, harness_running[i], card[i], 0. ) == UMAMI_SUCCESS;
+        const bool other = c == 0 || !( of_constants[0] == of_constants[1] );
+        const bool running_ok = called && together == apart && worst <= 1e-12 && moved > 1e-6 && other;
+        std::printf( "%%s umami running, constants %%d: %%zu events at four extra scales: one call %%s a call per event; within %%.3e of the answers "
+                     "with the evolved parameters as the card's (bound 1e-12), which change the answers by up to %%.3e%%s\n",
+                     running_ok ? "PASSED" : "FAILED", c + 1, m, together == apart ? "gives the bits of" : "DIFFERS from", worst, moved,
+                     c == 0 ? "" : other ? "; not the answers of the first constants" : "; THE ANSWERS OF THE FIRST CONSTANTS" );
+        umami_ok = umami_ok && running_ok;
+      }
+    }
     umami_free( h );
   }
   if( dump ) std::fclose( dump );
@@ -1221,6 +1395,11 @@ if __name__ == '__main__':
         else:
             shutil.copy(pjoin(ml_filters, name), pjoin(cpp_filters, name))
             shutil.copy(pjoin(ml_filters, name), pjoin(umami_filters, name))
+    # not with --energy-spread, whose points keep the couplings of the card's scale while an instance
+    # takes those of each event's, nor with a COLLIER cache that is not the card's, which it refuses
+    umami = not options.energy_spread and options.cpp_collier_cache == '-'
+    if not umami:
+        print('note: no UMAMI check with --energy-spread or --cpp-collier-cache')
     settings = dict(SETTINGS, MLStabThres=options.threshold, MLReductionLib=options.libraries)
     settings.update(item.split('=', 1) for item in options.set)
     path, original = set_params(pdir, settings)
@@ -1234,7 +1413,7 @@ if __name__ == '__main__':
                                  options.perturb, rescue[0] if rescue and not options.no_rescue else '-',
                                  'double' if combined else '-', pjoin(cpp_filters, prefix), options.show_points,
                                  os.path.abspath(options.dump) if options.dump != '-' else '-', options.rows,
-                                 pjoin(umami_filters, prefix)],
+                                 pjoin(umami_filters, prefix) if umami else '-'],
                                 cwd=pdir, capture_output=True, text=True)
     finally:
         with open(path, 'w') as stream:
@@ -1246,7 +1425,7 @@ if __name__ == '__main__':
         sys.exit(1)
     # the filter files of both, byte for byte, and those of the UMAMI check's instance
     differ_any = False
-    for label, cpp_dir in (('', cpp_filters), (' (umami)', umami_filters)):
+    for label, cpp_dir in (('', cpp_filters),) + (((' (umami)', umami_filters),) if umami else ()):
         names = sorted(set(filter_files(ml_filters)) | set(filter_files(cpp_dir)))
         differ = []
         for name in names:

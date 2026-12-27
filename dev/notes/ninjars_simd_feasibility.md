@@ -49,7 +49,11 @@ makes MadLoop's Fortran 5 to 8 % slower; it is kept, because runs switch to the 
 **Step 3 is written and tested (section 11).** It brings another 1.22 in `g g > t t~ g`, 1.05 in two other processes and nothing
 in `d d~ > e+ e- g`.
 
-**Next step:** a question to the authors of NinjaRS and oneloopmaster:
+**Step 4 was written, and is slower in three of four processes (section 12): left out.**
+
+**The mg7 runs use the batches since 2026-12-27 (section 13)**: the UMAMI library of the virtual hands the events of a page together.
+
+**If step 4 is taken up again,** first a profile, then a question to the authors of NinjaRS and oneloopmaster:
 would they take an engine and kernels generic over the number type (`f64` or a vector of `f64`)? That avoids a second
 copy, here or there. Nobody has contacted them yet.
 
@@ -403,8 +407,7 @@ Linux (34 tests, 7 ignored). On macOS three of its tests cannot pass: the compen
 - The batch call is most of the gain, and works with the old pin, which has no vectors over the lanes. Why it gains there was not
   profiled; less set-up per numerator is the likely reason.
 - The new pin adds 4 to 11 % on the three larger processes and loses 6 % on `u u~ > t t~`.
-- MadLoop's Fortran calls NinjaRS with one event, so it only sees the slower scalar path of the new pin. It is what runs use today: only
-  the test harness calls the C++ virtual so far.
+- MadLoop's Fortran calls NinjaRS with one event, so it only sees the slower scalar path of the new pin.
 
 **Decision (2026-12-25): the new pin.** This work is merged together with the switch of the runs to MadMatrix, hence to the C++ virtual, so
 the slower scalar path does not reach them. What still calls MadLoop's Fortran after that keeps the 5 to 8 %.
@@ -421,7 +424,8 @@ the C interface nor MG7 changes. MadLoop's Fortran gets it too. Tadpoles (one lo
 
 **Checks.** One executable with the cache, without it, and with a single slot gives the same bits in all five processes of section 10, at
 the thresholds 1e-3 and 1e-12 (1e-3 only for `g g > t t~ g` and `g g > e+ e- q q~`). `make check` passes on Linux (37 tests, 7 ignored).
-These runs had 4096 slots; the size does not enter the values.
+These runs had 4096 slots. With the 2048 of the commit (`f5105c5f53`), `make check` passes on a Xeon Silver 4214 and an EPYC 7452
+(37 tests, 7 ignored), and the 18 cases give the same bits as with 4096 (jobs 12476309 and 12476310, 2026-12-26).
 
 **Two builds are not comparable bit for bit** when the process has grouped flavours: `LoopTreeHelAmps_loop_sm.h` lists the same coupling
 lines in another order at each generation, and the last digits change. Compare with one executable.
@@ -446,6 +450,75 @@ These are with 4096 slots. In `g g > t t~ g` the C++ takes 6560 µs with 256 slo
 
 Jobs: 12469788 (bridges, `make check`, validation), 12469829 (one executable with and without), 12469830 (timing), in
 `/globalscratch/ucl/cp3/omatt/ninjars_simd/step13`.
+
+## 12. Step 4 tried: the vector engine (measured, 2026-12-27)
+
+The engine of section 5, with one event per lane for cuts, residues and subtractions, was put in the bridge behind the batch call. It is correct:
+the bridge's 41 tests pass on Intel and AMD (jobs 12489563 and 12489569). It is not faster (Xeon Silver 4214, 4 lanes, median of 3, job
+12489570):
+
+| C++ virtual, µs per point | Steps 1 to 3 | With step 4 |
+|---|---|---|
+| `u u~ > t t~` | 74.2 | 92.8 (x0.80) |
+| `d d~ > e+ e- g` | 136.9 | 140.6 (x0.97) |
+| `g g > e+ e- q q~` | 2386 | 2176 (x1.10) |
+| `g g > t t~ g` | 6177 | 7493 (x0.82) |
+
+The estimates of the "Answer" section compared the prototype with one numerator per call at the old pin. Steps 1 to 3 have since taken part of that gain.
+Why the engine loses was not profiled. It is not in the repository: the patch, on `f5105c5f53`, is
+`ninjars-simd-kit/step4-vector-engine/step4-on-f5105c5f53.patch` in the shared notes of the phase 3 sessions.
+
+## 13. The batches in the mg7 runs (2026-12-27)
+
+**What changed.** `LoopUmami.h` gives the events of a page to `Virtual::evaluate` in one call, so NinjaRS takes their reductions in batches. An event that fails
+the stability test goes to the rescue as before. NaN is now recognised by its bits there: the file is compiled with
+`-ffast-math`, where gcc takes `std::isnan` for false.
+
+**NinjaRS must be installed again** from this tree (`install ninjars --update`): the bridge has ABI 5, and an older one is refused with that message.
+
+**Checks** at 4 and 8 lanes, on the four processes of section 12, the grouped `e+ e- j` rows, and the toy model `loop_sm_runningZe`
+(jobs 12494863, 12494864 and 12494981, Xeon Silver 4214; the final runs of the toy model were steps in the last job):
+
+- UMAMI gives the bits of the direct C++ call, with the batches and without them.
+- New: up to 1000 events, each with its own scale and alpha_s. One call gives the bits of a call per event, and of calls that leave
+  pages partly filled. Against MadLoop, which computes each event at its scale and alpha_s, every return code is the same at 1e-3, and the answers are within
+  MadLoop's accuracy. In the toy model MadLoop evolves `cZe` for each event, and so does UMAMI.
+- New: the constants of the running changed in one library instance, with events at four extra scales. The answers are exactly those with the evolved
+  `cZe` given as the card's; the evolution moves them by up to 28 %.
+- **One event in 1000 fails the check of the return codes at the threshold 1e-12**, in the `e+ e- j` rows, and the harness reports FAILED there. In event 69
+  (4 lanes) and event 684 (8 lanes) one code accepts a library that the other rejects, and no estimate the check can see is within a
+  factor 10 of the threshold. The batches are not the cause: a call per event gives the same codes (job 12495017), and
+  section 10 has point 69 already before this work. With COLLIER's cache off for the C++ both cases pass (job 12495002). The production threshold is 1e-3.
+- The harness now counts the estimates of NinjaRS's retry as estimates along the path, the reading accepted on 2026-12-25 for phase 3d.
+  This passes point 1881 of the rows at 8 lanes, whose retry ends at 1.3e-12 in both codes. It does not explain that point: the codes
+  part at COLLIER, which only the C++ accepts (6.1e-14); MadLoop's estimate for COLLIER there was not read.
+
+**The production library**, built by an output's own makefile (simd_512, g++ 13.3, Xeon Silver 4214), against the same output with the
+events one at a time (jobs 12494865 and 12494866):
+
+| ms per event, 128 events per call | One at a time | Batches |
+|---|---|---|
+| `g g > t t~`, one helicity | 0.427 | 0.336 (x1.27) |
+| `g g > t t~`, sum | 0.543 | 0.465 (x1.17) |
+| `g q > e+ e- q`, one helicity | 0.181 | 0.149 (x1.22) |
+| `g q > e+ e- q`, sum | 0.349 | 0.313 (x1.12) |
+| `g g > t t~ g`, one helicity | 7.70 | 5.99 (x1.29) |
+| `g g > t t~ g`, sum | 19.1 | 17.4 (x1.10) |
+
+The answers are the same bits in both. All the pole checks pass: 60 in `p p > t t~`, 120 in `p p > e+ e- j`, 140 in `p p > t t~ j`.
+
+| Fixed-order run, CPU s of the virtual library / total | One at a time | Batches | Cross section |
+|---|---|---|---|
+| `p p > t t~` [QCD], seed 42 | 13.5 / 115.9 | 12.1 / 115.3 | 659.8 pb in both |
+| `p p > t t~` [QCD], seed 43 | 9.8 / 95.3 | 8.7 / 93.2 | 660.0 pb in both |
+| `p p > e+ e- j` [QCD], seed 42 | 41.8 / 1082.5 | 37.8 / 1077.8 | 161.6 pb in both |
+| `p p > e+ e- j` [QCD], seed 43 | 48.2 / 1416.3 | 43.7 / 1411.9 | 160.9 pb in both |
+
+So the virtual takes 9 to 11 % less CPU in these runs, and the whole run about 1 % less or below: the virtual is 10 to 12 % of `p p > t t~` and
+3 to 4 % of `p p > e+ e- j`.
+
+**Not covered:** AMD CPUs with AVX-512 (Zen 4 and 5), event generation (MC@NLO), the fixed-order run of `p p > t t~ j` (its library is in the table above), and an event-dependent extra scale that the couplings read directly (SMEFTatNLO_running)
+in these new checks.
 
 ## Reproducing
 
