@@ -1928,7 +1928,7 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
             # For simplicity, compute these parameters directly from G, rather than from another such parameter
             # (e.g. do not compute mdl_sqrt__aS as sqrt of aS, which would require defining aS first)
             gparameters = { 'aS' : 'G * G / 4. / M_PI',
-                            'mdl_sqrt__aS' : 'G / 2. / static_cast<fptype>(constexpr_sqrt( M_PI ))' }
+                            'mdl_sqrt__aS' : 'G / 2. / static_cast<fptype_coup>(constexpr_sqrt( M_PI ))' }
             gparamcoded = set()
             foundG = False
             for pdep in self.params_dep:
@@ -1941,7 +1941,7 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
                     # Comment out the default UFO assignment of mdl_sqrt__aS (from aS) and of G (from mdl_sqrt__aS), but keep them for reference
                     # (WARNING! This Python CODEGEN code essentially assumes that this refers precisely and only to mdl_sqrt__aS and G)
                     # (complex-mass scheme: both are complex there)
-                    dcoupsetdpar.append( '        //const fptype_sv ' + line )
+                    dcoupsetdpar.append( '        //const fptype_coup ' + line )
                 ###elif pdep.name == 'mdl_G__exp__2' : # added for UFO mg5amcnlo#89 (complex in susy, should be double as in heft/smeft), now fixed
                 ###    # Hardcode a custom assignment (valid for both SUSY and SMEFT) instead of replacing double or complex by fptype in 'line'
                 ###    dcoupsetdpar.append('        const fptype_sv ' + pdep.name + ' = G * G;' )
@@ -1957,10 +1957,10 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
                     for gpar in gparameters:
                         if ' ' + gpar + ' ' in line and not gpar in gparamcoded:
                             gparamcoded.add(gpar)
-                            dcoupsetdpar.append('        const fptype_sv ' + gpar + ' = ' + gparameters[gpar] + ';' )
+                            dcoupsetdpar.append('        const fptype_coup ' + gpar + ' = ' + gparameters[gpar] + ';' )
                     # Complex parameters (including the complex-mass scheme)
-                    # retain the backend complex type and imaginary unit.
-                    dcoupsetdpar.append( '        const %s ' % ( 'fptype_sv' if pdep.type == 'real' else 'cxtype_sv' )
+                    # retain the complex type and imaginary unit.
+                    dcoupsetdpar.append( '        const %s ' % ( 'fptype_coup' if pdep.type == 'real' else 'cxtype_coup' )
                                          + line.replace('mdl_complexi', 'cI') )
                 if pdep.name == 'G':
                     foundG = True
@@ -1971,29 +1971,30 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
                                     ' '.join(coup.expr for coup in self.coups_dep.values())))
             for gpar, expression in gparameters.items():
                 if gpar in direct_references and gpar not in gparamcoded:
-                    dcoupsetdpar.append('        const fptype_sv %s = %s;' % (gpar, expression))
+                    dcoupsetdpar.append('        const fptype_coup %s = %s;' % (gpar, expression))
             replace_dict['dcoupsetdpar'] = '\n'.join( dcoupsetdpar )
             dcoupassign = [ line.replace('mdl_complexi', 'cI') for line in self.write_dependent_assignments(list(self.coups_dep.values())) ]
-            replace_dict['dcoupsetdcoup'] = '\n'.join( '        out.' + line for line in dcoupassign )
+            # computed in fptype_coup/cxtype_coup (double), then converted (cpp_model_parameters_h.inc)
+            dcoupvalues = [ '        const cxtype_coup ' + line for line in dcoupassign ]
+            replace_dict['dcoupsetdcoup'] = '\n'.join( dcoupvalues +
+                [ '        out.%s = cxmake( (fptype)%s.real(), (fptype)%s.imag() );'%(name,name,name) for name in self.coups_dep ] )
             dcoupaccessbuffer = [ '    fptype* %ss = C_ACCESS::idcoupAccessBuffer( couplings, idcoup_%s );'%( name, name ) for name in self.coups_dep ]
             replace_dict['dcoupaccessbuffer'] = '\n'.join( dcoupaccessbuffer ) + '\n'
             dcoupkernelaccess = [ '    cxtype_sv_ref %ss_sv = C_ACCESS::kernelAccess( %ss );'%( name, name ) for name in self.coups_dep ]
             replace_dict['dcoupkernelaccess'] = '\n'.join( dcoupkernelaccess ) + '\n'
             dcoupcompute = [ '    %ss_sv = couplings_sv.%s;'%( name, name ) for name in self.coups_dep ]
             replace_dict['dcoupcompute'] = '\n'.join( dcoupcompute )
-            # Special handling in EFT for fptype=float using SIMD
+            # SIMD: one event of the vector at a time
             dcoupoutfptypev2 = [ '      fptype_v %sr_v;\n      fptype_v %si_v;'%(name,name) for name in self.coups_dep ]
             replace_dict['dcoupoutfptypev2'] = ( '\n' if len(self.coups_dep) > 0 else '' ) + '\n'.join( dcoupoutfptypev2 )
-            replace_dict['dcoupsetdpar2'] = replace_dict['dcoupsetdpar'].replace('fptype_sv','fptype').replace('cxtype_sv', 'cxtype')
-            dcoupsetdcoup2 = [ '        const cxtype ' + line for line in dcoupassign ]
-            dcoupsetdcoup2 += [ '        %sr_v[i] = cxreal( %s );\n        %si_v[i] = cximag( %s );'%(name,name,name,name) for name in self.coups_dep ]
-            replace_dict['dcoupsetdcoup2'] = '\n'.join( dcoupsetdcoup2 )
+            replace_dict['dcoupsetdcoup2'] = '\n'.join( dcoupvalues +
+                [ '        %sr_v[i] = (fptype)%s.real();\n        %si_v[i] = (fptype)%s.imag();'%(name,name,name,name) for name in self.coups_dep ] )
             dcoupoutdcoup2 = [ '      out.%s = cxtype_v( %sr_v, %si_v );'%(name,name,name) for name in self.coups_dep ]
             replace_dict['dcoupoutdcoup2'] = '\n' + '\n'.join( dcoupoutdcoup2 )
             for par in bsmparam_indep_complex_used:
                 identifier = re.compile(r'\b%s\b' % re.escape(par))
-                for key in ('dcoupsetdpar', 'dcoupsetdpar2', 'dcoupsetdcoup', 'dcoupsetdcoup2'):
-                    replace_dict[key] = identifier.sub('(cxtype)' + par, replace_dict[key])
+                for key in ('dcoupsetdpar', 'dcoupsetdcoup', 'dcoupsetdcoup2'):
+                    replace_dict[key] = identifier.sub('(cxtype_coup)' + par, replace_dict[key])
         else:
             replace_dict['idcoup'] = '    // NB: there are no aS-dependent couplings in this physics process'
             replace_dict['dcoupdecl'] = '      // (none)'
@@ -2002,26 +2003,23 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
             replace_dict['dcoupaccessbuffer'] = ''
             replace_dict['dcoupkernelaccess'] = ''
             replace_dict['dcoupcompute'] = '    // NB: there are no aS-dependent couplings in this physics process'
-            # Special handling in EFT for fptype=float using SIMD
             replace_dict['dcoupoutfptypev2'] = ''
-            replace_dict['dcoupsetdpar2'] = '        // (none)'
             replace_dict['dcoupsetdcoup2'] = '        // (none)'
             replace_dict['dcoupoutdcoup2'] = ''
-        # Special handling in EFT for fptype=float using SIMD
         nbsmparam_indep_all_used = len( bsmparam_indep_real_used ) + 2 * len( bsmparam_indep_complex_used )
         replace_dict['max_flavor'] = max((len(ids) for ids in self.model['merged_particles'].values()), default=1)
         replace_dict['bsmdefine'] = '#define MADMATRIX_NBSMINDEPPARAM_GT_0 1' if nbsmparam_indep_all_used > 0 else '#undef MADMATRIX_NBSMINDEPPARAM_GT_0'
         replace_dict['nbsmip'] = nbsmparam_indep_all_used # NB this is now done also for 'sm' processes (no check on model name, see PR #824)
         replace_dict['hasbsmip'] = '' if nbsmparam_indep_all_used > 0 else '//'
-        # BSM params for aS-dependent couplings as fptype/cxtype
+        # BSM params for aS-dependent couplings, at the precision these are computed with
         replace_dict['eftspecial0'] = ''
         if len( bsmparam_indep_real_used ) + len( bsmparam_indep_complex_used ) == 0:
             replace_dict['eftspecial0'] = '\n      // No special handling of BSM parameters (no additional BSM parameters needed in constant memory)'
         for ipar, par in enumerate( bsmparam_indep_real_used ):
-            replace_dict['eftspecial0'] += '\n      const fptype %s = bsmIndepParamPtr[%i];' % ( par, ipar )
+            replace_dict['eftspecial0'] += '\n      const fptype_coup %s = bsmIndepParamPtr[%i];' % ( par, ipar )
         for ipar, par in enumerate( bsmparam_indep_complex_used ):
             ire = len( bsmparam_indep_real_used ) + 2 * ipar
-            replace_dict['eftspecial0'] += '\n      const cxtype %s = cxtype( bsmIndepParamPtr[%i], bsmIndepParamPtr[%i] );' % ( par, ire, ire + 1 )
+            replace_dict['eftspecial0'] += '\n      const cxtype_coup %s = cxtype_coup( bsmIndepParamPtr[%i], bsmIndepParamPtr[%i] );' % ( par, ire, ire + 1 )
         file_h = self.read_template_file(self.param_template_h) % replace_dict
         file_cc = self.read_template_file(self.param_template_cc) % replace_dict
         return file_h, file_cc
