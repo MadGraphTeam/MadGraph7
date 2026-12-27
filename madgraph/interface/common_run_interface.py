@@ -1030,15 +1030,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
 
             # add the conversion from the lhaid to the pdf set names
             if amcatnlo and run_card['pdlabel']=='lhapdf':
-                pdfsetsdir=self.get_lhapdf_pdfsetsdir()
-                pdfsets=self.get_lhapdf_pdfsets_list(pdfsetsdir)
-                lhapdfsetname=[]
-                for lhaid in run_card['lhaid']:
-                    if lhaid in pdfsets:
-                        lhapdfsetname.append(pdfsets[lhaid]['filename'])
-                    else:
-                        raise MadGraph5Error("lhaid %s is not a valid PDF identification number. This can be due to the use of an outdated version of LHAPDF, or %s is not a LHAGlue number corresponding to a central PDF set (but rather one of the error sets)." % (lhaid,lhaid))
-                run_card['lhapdfsetname']=lhapdfsetname
+                self.set_lhapdf_set_names(run_card)
             run_card.write_include_file(opt['output_dir'])
 
         if mode in ['MadLoop', 'all']:
@@ -5449,6 +5441,17 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
                     % (filename, pdfsets_dir))
 
 
+
+    def set_lhapdf_set_names(self, run_card):
+        """add the names of the PDF sets in lhaid to the run card"""
+        pdfsets=self.get_lhapdf_pdfsets_list(self.get_lhapdf_pdfsetsdir())
+        lhapdfsetname=[]
+        for lhaid in run_card['lhaid']:
+            if lhaid in pdfsets:
+                lhapdfsetname.append(pdfsets[lhaid]['filename'])
+            else:
+                raise MadGraph5Error("lhaid %s is not a valid PDF identification number. This can be due to the use of an outdated version of LHAPDF, or %s is not a LHAGlue number corresponding to a central PDF set (but rather one of the error sets)." % (lhaid,lhaid))
+        run_card['lhapdfsetname']=lhapdfsetname
 
     def get_lhapdf_pdfsets_list(self, pdfsets_dir):
         """read the PDFsets.index file, which should be located in the same

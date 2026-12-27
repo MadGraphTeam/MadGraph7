@@ -2348,7 +2348,7 @@ class Cmd(CheckCmd, HelpCmd, CompleteCmd, BasicCmd):
             if '_path' in key or '-config' in key or key in ['fastjet', 'lhapdf', 'lhapdf_py3', 'f2py_compiler', 'f2py_compiler_py3']:       
                 # special case need to update path
                 # check if absolute path
-                if not os.path.isabs(value):
+                if value != 'None' and not os.path.isabs(value):
                     value = os.path.realpath(os.path.join(basedir, value))
             new_line = '%s = %s # %s \n' % (key, value, comment)
             if new_line not in already_written: 

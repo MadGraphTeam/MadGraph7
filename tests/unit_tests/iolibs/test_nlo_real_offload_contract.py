@@ -30,7 +30,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from madgraph import MG5DIR
 from madgraph.interface import amcatnlo_run_interface
@@ -632,6 +632,56 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
                 (custom/'my_card.dat').write_text('different model')
                 with self.assertRaisesRegex(error, 'checkpoint differs'):
                     command.bind_native_mint_checkpoint([job], verify=True)
+
+    def test_only_generation_reuses_the_program_of_the_grids(self):
+        """'launch -o' must not compile: run_card.inc contains the seed, so for
+        new events the program would differ from the one that made the grids.
+        Compiling also completes the run card, and the grids must be accepted
+        without that."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pdir = root / 'SubProcesses/P0'
+            grid = pdir / 'GF1.0'
+            grid.mkdir(parents=True)
+            cards = root / 'Cards'
+            cards.mkdir()
+            (root / 'Events').mkdir()
+            for p in [pdir/'madevent_mintMC', grid/'mint_grids', grid/'grid.MC_integer',
+                      cards/'param_card.dat', cards/'MadLoopParams.dat', cards/'FKS_params.dat']:
+                p.write_text(p.name)
+            (root / 'SubProcesses/randinit').write_text('r=42')
+            (root / 'SubProcesses/subproc.mg').write_text('P0\n')
+            command = amcatnlo_run_interface.aMCatNLOCmd.__new__(amcatnlo_run_interface.aMCatNLOCmd)
+            command.me_dir = str(root)
+            command.stop_for_runweb = True
+            command.force_run = False
+            command.run_name, command.run_tag = 'run_01', 'tag_1'
+            command.banner = Mock()
+            command.update_status = Mock()
+            command.get_characteristics = Mock()
+            command.proc_characteristics = {'has_loops': False, 'has_fsr': False}
+            command.do_treatcards = Mock(side_effect=AssertionError('nothing may be compiled'))
+
+            # the integration, with a run card as it is after compiling
+            command.run_card = banner.RunCardNLO()
+            command.run_card.check_validity()
+            command.run_card['lhapdfsetname'] = ['NNPDF40_nlo_as_01180']
+            command.run_card['me_frame_ninitial'] = 2
+            job = dict(p_dir='P0', dirname=str(grid), channel='1.0', vecsize=1)
+            command.bind_native_mint_checkpoint([job])
+
+            for nocompile in (False, True):
+                command.run_card = banner.RunCardNLO()
+                command.run_card['iseed'] = 43
+                command.compile('aMC@NLO', {'nocompile': nocompile, 'only_generation': True})
+                command.bind_native_mint_checkpoint([job], verify=True)
+
+            # a scale that was set by hand is still compared
+            command.run_card = banner.RunCardNLO()
+            command.run_card['muf1_over_ref'] = 2.0
+            command.compile('aMC@NLO', {'nocompile': False, 'only_generation': True})
+            with self.assertRaisesRegex(amcatnlo_run_interface.aMCatNLOError, 'checkpoint differs'):
+                command.bind_native_mint_checkpoint([job], verify=True)
 
     def test_nlo_generation_width_keeps_integration_batch_and_gpu_default(self):
         """Only MC generation uses the capped CPU width in native input."""

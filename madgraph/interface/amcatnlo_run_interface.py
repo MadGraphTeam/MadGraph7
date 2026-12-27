@@ -2211,6 +2211,9 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                        'req_acc_fo', 'npoints_fo_grid', 'niters_fo_grid', 'npoints_fo',
                        'niters_fo', 'fo_lhe_weight_ratio', 'fo_lhe_postprocessing',
                        'vector_size', 'nlo_gen_vector_size', 'nlo_real_backend'}
+        # The system values follow from the rest of the card and from the process,
+        # and most of them are only filled when the code is compiled.
+        operational.update(self.run_card.system_only)
         physics_card = {key: copy.deepcopy(value) for key, value in self.run_card.items()
                         if key.lower() not in operational}
 
@@ -5593,8 +5596,12 @@ RESTART = %(mint_mode)s
                                    "LHAPDF library location to LD_LIBRARY_PATH (linux) or DYLD_LIBRARY_PATH (mac os x).")
                 use_lhapdf=False                
             
-        # turn off lhapdf printing any messages
-        if any(self.run_card['reweight_pdf']) and use_lhapdf: lhapdf.setVerbosity(0)
+        if any(self.run_card['reweight_pdf']) and use_lhapdf:
+            # turn off lhapdf printing any messages
+            lhapdf.setVerbosity(0)
+            # do_treatcards has not filled in the names if nothing was compiled
+            if self.run_card['lhapdfsetname'] == ['internal_use_only']:
+                self.set_lhapdf_set_names(self.run_card)
 
         pdf_info=[]
         for j,pdfset in enumerate(pdfs):
@@ -6078,9 +6085,19 @@ RESTART = %(mint_mode)s
 
         # if --nocompile option is specified, check here that all exes exists. 
         # If they exists, return
+        # The same for --only_generation of events: the grids are only accepted
+        # with the program that made them. run_card.inc contains the seed and the
+        # number of events, so for new events a recompiled program would differ.
+        reuse = options['nocompile'] or \
+                (options.get('only_generation') and exe == 'madevent_mintMC')
         if all([os.path.exists(pjoin(self.me_dir, 'SubProcesses', p_dir, exe)) \
-                for p_dir in p_dirs]) and options['nocompile']:
-            self.check_real_channels_nocompile(p_dirs,exe)
+                for p_dir in p_dirs]) and reuse:
+            if options['nocompile']:
+                self.check_real_channels_nocompile(p_dirs,exe)
+            else:
+                logger.info('Using the program that made the grids, without compiling it again')
+            # do_treatcards, below, also fills in the scales that are not set
+            self.run_card.check_validity()
             return
 
         # rm links to lhapdflib/ PDFsets if exist
