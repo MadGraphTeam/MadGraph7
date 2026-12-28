@@ -546,11 +546,16 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
                                   'NLO_REAL_LIBTAG=_a'] + options)
                 self.assertIn(' '.join(options), identity)
                 not_older_than_header()
-            # A serial build of the bridge alone, through nlo_real.mk.
-            identity = build(['make', '-j1', '-f', 'nlo_real.mk', 'FPTYPE=f',
-                              'LIBTAG=_c', 'bridge'])
-            self.assertIn('MG7_NLO_REAL_FPTYPE "f"', identity)
-            self.assertIn('MG7_NLO_REAL_LIBTAG "_c"', identity)
+            # nlo_real.mk called directly, serial and parallel. In parallel
+            # the bridge must not be judged before the identity rule ends.
+            for jobs, target, fptype, tag in (
+                    ('-j1', 'bridge', 'f', '_c'), ('-j2', 'bridge', 'd', '_d'),
+                    ('-j2', 'all', 'm', '_e'), ('-j1', 'all', 'f', '_c')):
+                identity = build(['make', jobs, '-f', 'nlo_real.mk',
+                                  'FPTYPE='+fptype, 'LIBTAG='+tag, target])
+                self.assertIn('MG7_NLO_REAL_FPTYPE "%s"' % fptype, identity)
+                self.assertIn('MG7_NLO_REAL_LIBTAG "%s"' % tag, identity)
+                not_older_than_header()
 
     def test_run_card_selects_nlo_real_backend(self):
         """The real-ME backend is a run-card setting (design section 4.1)
