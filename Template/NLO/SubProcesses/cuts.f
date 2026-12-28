@@ -487,8 +487,8 @@ c Second apply the actual ptj cut on the minimum FxFx_ren_scales(i)
       integer j
 
 
-      logical two_partons_have_jet
-      external two_partons_have_jet
+      REAL*8 pt,eta
+      external pt,eta
 
       passcuts_jets=.true.
 
@@ -506,12 +506,6 @@ c no possible divergence related to it (e.g. t-channel single top)
          enddo
          if(mm.gt.1)then
             passcuts_jets=.false.
-            return
-         endif
-
-c Two partons need no clustering: one jet is enough here.
-         if (nQCD.eq.2) then
-            passcuts_jets=two_partons_have_jet(pQCD)
             return
          endif
 
@@ -551,61 +545,6 @@ c Apply the jet cuts
       endif
 
       return
-      end
-
-
-
-      logical function two_partons_have_jet(p)
-c Does the generalised-kT clustering of two partons, with the radius
-c JETRADIUS, give at least one jet with pt>=ptj and, if etaj>0,
-c |eta|<=etaj? Same definitions as FastJet: two partons closer than the
-c radius are summed whatever the algorithm, since both beam distances
-c are then larger than their mutual distance. The distance matters only
-c if the sum and the separate partons give different answers.
-      implicit none
-      double precision p(0:3,2)
-      include 'cuts.inc'
-      double precision psum(0:3),rap(2),phi(2),dphi,kt2,m2
-      double precision pi,rapmax
-      parameter (pi=3.141592653589793238d0,rapmax=1d5)
-      logical separate,merged
-      integer i
-      psum(:)=p(:,1)+p(:,2)
-      merged=is_jet(psum)
-      separate=is_jet(p(0,1)).or.is_jet(p(0,2))
-      two_partons_have_jet=separate
-      if (merged.eqv.separate) return
-      do i=1,2
-         kt2=p(1,i)**2+p(2,i)**2
-         phi(i)=0d0
-         if (kt2.ne.0d0) phi(i)=atan2(p(2,i),p(1,i))
-         if (phi(i).lt.0d0) phi(i)=phi(i)+2d0*pi
-         if (kt2.eq.0d0.and.p(0,i).eq.abs(p(3,i))) then
-            rap(i)=sign(rapmax+abs(p(3,i)),p(3,i))
-         else
-            m2=max(0d0,(p(0,i)+p(3,i))*(p(0,i)-p(3,i))-kt2)
-            rap(i)=0.5d0*log((kt2+m2)/(p(0,i)+abs(p(3,i)))**2)
-            if (p(3,i).gt.0d0) rap(i)=-rap(i)
-         endif
-      enddo
-      dphi=abs(phi(1)-phi(2))
-      if (dphi.gt.pi) dphi=2d0*pi-dphi
-      if (dphi**2+(rap(1)-rap(2))**2.lt.JETRADIUS**2)
-     $     two_partons_have_jet=merged
-      return
-      contains
-      logical function is_jet(q)
-      double precision q(0:3),theta
-      is_jet=q(1)**2+q(2)**2.ge.ptj**2
-      if (etaj.le.0d0.or..not.is_jet) return
-      if (q(1).eq.0d0.and.q(2).eq.0d0) then
-         is_jet=rapmax.le.etaj
-      elseif (q(3).ne.0d0) then
-         theta=atan(sqrt(q(1)**2+q(2)**2)/q(3))
-         if (theta.lt.0d0) theta=theta+pi
-         is_jet=abs(log(tan(theta/2d0))).le.etaj
-      endif
-      end function is_jet
       end
 
 
