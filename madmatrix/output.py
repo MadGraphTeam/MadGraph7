@@ -542,8 +542,9 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         ordered, one-matrix-element-at-a-time pass each copy would number its
         first coupling from zero while the shared model library retains one
         global coupling table. Building the C++ replacement dictionary is
-        sufficient to discover the exact production order and does not write a
-        second process tree.
+        sufficient to discover the exact production order. It writes no file:
+        the exporters are priming ones (OneProcessExporterMadMatrix.priming),
+        whose path is no directory of the output.
         """
         for fksreal in fks_matrix_element.real_processes:
             matrix_element = fksreal.matrix_element
@@ -551,6 +552,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                                 matrix_element.get_used_lorentz())
             process_exporter = self._configure_nlo_process_exporter(
                 matrix_element, cpp_helas_call_writer)
+            process_exporter.priming = True
             try:
                 process_exporter.write_process_cc_file(False)
             finally:

@@ -2489,6 +2489,13 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
     _hr_warmups = []
     HR_CALLS_MARK = '//HR_CALLS'
 
+    # Set on the exporters of
+    # ProcessExporterMadMatrixNLOReal.prime_nlo_tree_dependencies,
+    # which build the C++ replacement dictionary only to learn the coupling
+    # order: such an exporter has no directory (its path is the import-time
+    # cwd), so it writes no EvaluateDiagrams.inc and asks for no warm-up.
+    priming = False
+
     # One function holding the whole unrolled block is what makes a big process
     # unbuildable: the compiler's per-function cost is superlinear, so the
     # recycled block of g g > g g g g in one body takes longer to compile than any
@@ -2999,7 +3006,8 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
                 # a scalar's value is that fifth one, which the amplitude split
                 # has to know (CppDialect.peel_components)
                 self._hr_gauge = 'FD' if aloha.unitary_gauge == 3 else 'U'
-                if self not in OneProcessExporterMadMatrix._hr_warmups:
+                if not self.priming and \
+                   self not in OneProcessExporterMadMatrix._hr_warmups:
                     OneProcessExporterMadMatrix._hr_warmups.append(self)
         # Crossing symmetry: tell the helas writer to emit the per-event
         # momentum-permutation preamble + NSF-blended external calls. Read at
@@ -3024,9 +3032,9 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         self.couporderflv = self.helas_call_writer.couporderflv
         self.couporderflv_dep = self.helas_call_writer.couporderflv_dep
         self.params2order = self.helas_call_writer.params2order
-        ff = open(pjoin(self.path, 'EvaluateDiagrams.inc'), 'w')
-        ff.write('\n'.join(helas_calls))
-        ff.close()
+        if not self.priming:
+            with open(pjoin(self.path, 'EvaluateDiagrams.inc'), 'w') as ff:
+                ff.write('\n'.join(helas_calls))
         return ''
 
     # AV - modify export_cpp.OneProcessExporterCPP method (replace '# Process' by '// Process')

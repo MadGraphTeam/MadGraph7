@@ -60,6 +60,8 @@
        parameter renormalization was missing, and the generation of events never finished
        (both since v0.4.0). The reweighting (change include_sudakov True) was not affected.
    VD: density mode of the reweighting:it was helding the complex conjugate of the density matrix 
+   OM: NLO output with --me_exporter=mg7 and low_mem_multicore_nlo_generation True: a stray file
+       EvaluateDiagrams.inc was written in the directory MadGraph was started from.
        
 - 1.0.0 (16/12/26)
    MG7: First release of MG7

@@ -26,7 +26,9 @@ import madgraph.interface.amcatnlo_interface as mecmd
 import madgraph.interface.amcatnlo_run_interface as run_interface
 import madgraph.interface.amcatnlo_run_interface as amcatnlo_run
 import madgraph.various.misc as misc
+import glob
 import os
+import sys
 import re
 import shutil
 import tempfile
@@ -187,6 +189,55 @@ class TestMadEventCmd(unittest.TestCase):
         self.assertFalse(check_message("p p > t t~ QED=99 QCD=1 [QCD]"))
 
 
+class record_writes(object):
+    """Record, with an audit hook, the paths (made real) opened for writing
+    while the context is active, also by the processes forked meanwhile (the
+    hook writes to a descriptor they inherit). The paths are read back as a
+    list, the value of the context."""
+
+    _fd = None
+    _installed = False
+
+    @classmethod
+    def install(cls):
+        # an audit hook can never be removed: install one, active only in
+        # the context
+        if not cls._installed:
+            sys.addaudithook(cls._hook)
+            cls._installed = True
+
+    @classmethod
+    def _hook(cls, event, args):
+        if event != 'open' or cls._fd is None:
+            return
+        path, mode, flags = args
+        if isinstance(mode, str):
+            writing = any(c in mode for c in 'wax+')
+        else:
+            writing = bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT))
+        if writing and isinstance(path, (str, bytes, os.PathLike)):
+            path = os.path.abspath(os.fsdecode(path))
+            os.write(cls._fd, os.fsencode(path) + b'\n')
+
+    def __init__(self, logfile):
+        self.logfile = logfile
+        self.paths = []
+
+    def __enter__(self):
+        self.install()
+        type(self)._fd = os.open(self.logfile,
+                                 os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+        return self.paths
+
+    def __exit__(self, *exc):
+        fd, type(self)._fd = type(self)._fd, None
+        os.close(fd)
+        with open(self.logfile) as stream:
+            self.paths.extend(os.path.realpath(line.rstrip('\n'))
+                              for line in stream if line.strip())
+        return False
+
+
 class TestNoFileOutsideOutputDir(unittest.TestCase):
     """Running NLO from the prompt must not write in the directory MG was
     started from: only the output directory belongs to MG."""
@@ -273,6 +324,50 @@ class TestNoFileOutsideOutputDir(unittest.TestCase):
         interface.change_principal_cmd('MadGraph')
 
         self.assertEqual(os.listdir(self.startdir), [])
+
+    def test_mg7_nlo_output_leaves_no_file(self):
+        """An NLO output with --me_exporter=mg7 writes nothing in the
+        directory MG runs from. The low-memory mode primes the coupling order
+        of the reals with exporters that have no directory (their path is the
+        cwd when export_cpp was imported); priming wrote EvaluateDiagrams.inc
+        there, once per output."""
+        import inspect
+        import madgraph.iolibs.export_cpp as export_cpp
+        record_writes.install()
+        default_path = inspect.signature(
+            export_cpp.OneProcessExporterCPP.__init__).parameters['path'].default
+        # where a cwd-relative file lands: the cwd now, the cwd of the test
+        # runner, and the cwd export_cpp was imported from
+        cwds = set(os.path.realpath(path) for path in
+                   (self.startdir, self.old_cwd, default_path))
+        for low_mem in [True, False]:
+            with self.subTest(low_mem=low_mem):
+                outdir = pjoin(self.tmpdir, 'out_%s' % low_mem)
+                interface = master_cmd.MasterCmd()
+                interface.no_notification()
+                lines = ['set automatic_html_opening False --no_save',
+                         'set low_mem_multicore_nlo_generation %s --no_save' % low_mem,
+                         'import model sm',
+                         'generate u u~ > e+ e- [real=QCD]',
+                         'output %s --me_exporter=mg7 -nojpeg' % outdir]
+                with record_writes(pjoin(self.tmpdir, 'writes_%s' % low_mem)) as writes:
+                    try:
+                        for line in lines:
+                            interface.exec_cmd(line, errorhandling=False,
+                                               printcmd=False, precmd=True,
+                                               postcmd=True)
+                    finally:
+                        interface.exec_cmd(
+                            'set low_mem_multicore_nlo_generation False --no_save',
+                            errorhandling=False, printcmd=False)
+                # the output was written, and seen by the hook
+                self.assertTrue(glob.glob(pjoin(outdir, 'SubProcesses', 'PMM_*')))
+                self.assertTrue(any(path.startswith(os.path.realpath(outdir))
+                                    for path in writes))
+                self.assertEqual(os.listdir(self.startdir), [])
+                stray = [path for path in writes
+                         if os.path.dirname(path) in cwds]
+                self.assertEqual(stray, [])
 
 
 class TestGenerateInfoWithoutModel(unittest.TestCase):
