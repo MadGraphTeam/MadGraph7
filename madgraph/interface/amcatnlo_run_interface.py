@@ -4204,6 +4204,8 @@ RESTART = %(mint_mode)s
             workers=self.nb_core,
             mode="auto",
             prefer_pigz=True,
+            # nb_core is 0 if the run is not in multicore mode
+            pigz_threads=self.nb_core or self.compilation_jobs(),
             gzip_level=6,
             verbose=False,
         )
@@ -5146,7 +5148,8 @@ RESTART = %(mint_mode)s
         return contract
 
     def compilation_jobs(self):
-        """Number of parallel jobs for compiling the shower: the nb_core
+        """Number of parallel jobs for compiling the shower, and of threads for
+        compressing the events outside of the multicore mode: the nb_core
         option, or the number of cores available to this process if it is not set."""
         try:
             jobs = int(self.options.get('nb_core') or 0)
