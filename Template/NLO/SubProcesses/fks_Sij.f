@@ -32,8 +32,14 @@ c soft parton (xi_i_fks>tiny) of a light system, e.g. M=3 GeV, has
 c smaller products with the beams, which would put it on the beam axis
 c and set S_ij to one or zero while its soft counterterm keeps the true
 c value. Use the exact product, as eikonal_reduced does.
+c
+c The MC subtraction and the real emission ask for the same S function of
+c the event. The last one is kept, with everything it depends on: the
+c draws of a cohort alternate, and sectors can share the momenta and
+c (ii_fks,jj_fks) but not the FKS pairs.
       use fks_phase_space_helpers, only: dot
-      use fks_phase_space_data,only: shat,p_i_fks_cnt
+      use fks_phase_space_data,only: shat,p_i_fks_cnt,sqrtshat,
+     $     ybst_til_tocm
       implicit none
 
       include "nexternal.inc"
@@ -59,14 +65,13 @@ c      include "fks.inc"
 
 
 
-      logical firsttime
       real*8 hfact,h_damp,z
-      real*8 phat_ii(0:3),E_ii_resc,xnum,xden,inverseSij
-      integer i,j,k,l,kk,ll,ihdamp,isorsc,ijskip(nexternal,nexternal)
+      real*8 phat_ii(0:3),E_ii_resc,xnum,xden,inverseSij,xnums(2)
+      integer i,j,kk,ll,ihdamp,isorsc
       integer ione,itwo
       parameter (ione=1)
       parameter (itwo=2)
-      save ijskip
+      logical have_num(2),keep
 
       logical setsijzero
 
@@ -76,9 +81,18 @@ c      include "fks.inc"
       parameter (one=1d0)
 
       double precision pmass(nexternal)
-      include "pmass.inc"
 
-      data firsttime/.true./
+      logical kept
+      double precision kept_p(0:3,nexternal),kept_point(5),
+     $     kept_mass(nexternal),kept_Sij
+      integer kept_pair(3),kept_partners(nexternal,0:nexternal),
+     $     kept_types(nexternal)
+      logical kept_aorg(nexternal)
+      save kept,kept_p,kept_point,kept_mass,kept_Sij,kept_pair,
+     $     kept_partners,kept_types,kept_aorg
+      data kept/.false./
+
+      include "pmass.inc"
 
       if(p(0,1).le.0.d0)then
 c Unphysical kinematics: set S function equal to zero
@@ -104,6 +118,23 @@ c entering this function
         write(*,*)'Error in fks_Sij: inconsistent shat #1'
         write(*,*)shattmp,shat
         stop
+      endif
+
+c Resolved event kinematics only: the counterterms, whose soft direction
+c comes from elsewhere, would replace the value before it is used again.
+      keep=xi_i_fks.gt.tiny.and.y_ij_fks.lt.one
+      if (keep.and.kept) then
+         if (all(kept_point.eq.[xi_i_fks,y_ij_fks,shat,sqrtshat,
+     $        ybst_til_tocm]).and.
+     $       all(kept_pair.eq.[ii_fks,jj_fks,i_fks]).and.
+     $       all(kept_p.eq.p).and.
+     $       all(kept_partners.eq.fks_j_from_i).and.
+     $       all(kept_types.eq.particle_type).and.
+     $       all(kept_aorg.eqv.is_aorg).and.
+     $       all(kept_mass.eq.pmass)) then
+            fks_Sij=kept_Sij
+            return
+         endif
       endif
 
       setsijzero=.false.
@@ -145,44 +176,10 @@ c entering this function
      #     ii_fks,i_fks,xi_i_fks
       endif
       
-      if (firsttime) then
-C can be optimized using firsttime configuration by configuration 
-c         firsttime=.false.
-         do k = 1,nexternal
-           do l = 1,nexternal
-             ijskip(k,l) = 0
-           enddo
-         enddo
-         do i=1,nexternal
-          if (fks_j_from_i(i,0).ne.0) then
-           do j=1,fks_j_from_i(i,0)
-            kk = i
-            ll = fks_j_from_i(i,j)
-            if (nincoming.ne.2 .and. ll.le.nincoming) cycle
-            if     ( ijskip(kk,ll).eq.0 .and. ijskip(ll,kk).eq.0 ) then
-               ijskip(kk,ll) = 1
-            elseif ( ijskip(kk,ll).eq.0 .and. ijskip(ll,kk).eq.1 ) then
-               ijskip(kk,ll) = 2
-               if(.not.is_aorg(kk).or..not.is_aorg(ll))then
-                 write(*,*)'Error #1 in fks_Sij',kk,ll,
-     #             is_aorg(kk),is_aorg(ll)
-                 do k=1,nexternal
-                    write (*,*) k,(ijskip(k,l),l=1,nexternal)
-                 enddo
-                 stop
-               endif
-            else
-               write (*,*)'Error #2 in fks_Sij',kk,ll
-               stop
-            endif
-           enddo
-          endif
-         enddo
-      endif
-
       inverseSij=0d0
       ihdamp=0
       hfact=1.d0
+      have_num=.false.
       
       do i=1,nexternal
        if (fks_j_from_i(i,0).ne.0) then
@@ -190,7 +187,19 @@ c         firsttime=.false.
          kk = i
          ll = fks_j_from_i(i,j)
          if (nincoming.ne.2 .and. ll.le.nincoming) cycle
-         if(ijskip(kk,ll).ne.1)goto 222
+         if(any(fks_j_from_i(i,1:j-1).eq.ll))then
+           write (*,*)'Error #2 in fks_Sij',kk,ll
+           stop
+         endif
+c Two gluons or photons are listed in both orders: count the first only.
+         if(any(fks_j_from_i(ll,1:fks_j_from_i(ll,0)).eq.kk))then
+           if(.not.is_aorg(kk).or..not.is_aorg(ll))then
+             write(*,*)'Error #1 in fks_Sij',kk,ll,
+     #         is_aorg(kk),is_aorg(ll)
+             stop
+           endif
+           if(ll.lt.kk)cycle
+         endif
          if(is_aorg(ll).and..not.is_aorg(kk).and.
      #      ll.gt.nincoming)then
            write(*,*)'Error #3 in fks_Sij',kk,ll,
@@ -214,8 +223,13 @@ c         firsttime=.false.
               ihdamp=ihdamp+1
             endif
          elseif ( kk.eq.ii_fks .and. ll.ne.jj_fks )then
-            call get_dkl_Sij(phat_ii,p(0,jj_fks),p(0,ione),p(0,itwo),one,ii_fks,particle_type(ii_fks),jj_fks,
-     $     particle_type(jj_fks),ione,xnum,setsijzero)
+            if(.not.have_num(ione))then
+              call get_dkl_Sij(phat_ii,p(0,jj_fks),p(0,ione),p(0,itwo),
+     $             one,ii_fks,particle_type(ii_fks),jj_fks,
+     $             particle_type(jj_fks),ione,xnums(ione),setsijzero)
+              have_num(ione)=.true.
+            endif
+            xnum=xnums(ione)
             call get_dkl_Sij(phat_ii,p(0,ll),p(0,ione),p(0,itwo),one,ii_fks,particle_type(ii_fks),ll,particle_type(ll),ione,
      $     xden,setsijzero)
             if(setsijzero)then
@@ -224,8 +238,13 @@ c         firsttime=.false.
             endif
             inverseSij=inverseSij+xnum/xden
          elseif ( ll.eq.ii_fks .and. kk.ne.jj_fks )then
-            call get_dkl_Sij(phat_ii,p(0,jj_fks),p(0,ione),p(0,itwo),one,ii_fks,particle_type(ii_fks),jj_fks,
-     $     particle_type(jj_fks),ione,xnum,setsijzero)
+            if(.not.have_num(ione))then
+              call get_dkl_Sij(phat_ii,p(0,jj_fks),p(0,ione),p(0,itwo),
+     $             one,ii_fks,particle_type(ii_fks),jj_fks,
+     $             particle_type(jj_fks),ione,xnums(ione),setsijzero)
+              have_num(ione)=.true.
+            endif
+            xnum=xnums(ione)
             call get_dkl_Sij(phat_ii,p(0,kk),p(0,ione),p(0,itwo),one,ii_fks,particle_type(ii_fks),kk,particle_type(kk),ione,
      $     xden,setsijzero)
             if(setsijzero)then
@@ -234,8 +253,13 @@ c         firsttime=.false.
             endif
             inverseSij=inverseSij+xnum/xden
          else
-            call get_dkl_Sij(phat_ii,p(0,jj_fks),p(0,ione),p(0,itwo),E_ii_resc,ii_fks,particle_type(ii_fks),jj_fks,
-     $     particle_type(jj_fks),itwo,xnum,setsijzero)
+            if(.not.have_num(itwo))then
+              call get_dkl_Sij(phat_ii,p(0,jj_fks),p(0,ione),p(0,itwo),
+     $             E_ii_resc,ii_fks,particle_type(ii_fks),jj_fks,
+     $             particle_type(jj_fks),itwo,xnums(itwo),setsijzero)
+              have_num(itwo)=.true.
+            endif
+            xnum=xnums(itwo)
             call get_dkl_Sij(p(0,kk),p(0,ll),p(0,ione),p(0,itwo),one,kk,particle_type(kk),ll,particle_type(ll),itwo,xden,
      $     setsijzero)
             if(setsijzero)then
@@ -244,7 +268,6 @@ c         firsttime=.false.
             endif
             inverseSij=inverseSij+xnum/xden
          endif
- 222     continue
         enddo
        endif
       enddo
@@ -259,6 +282,18 @@ c         firsttime=.false.
       if(fks_Sij.lt.0.d0.or.fks_Sij.gt.1.d0)then
         write(*,*)'Error #6 in fks_Sij',fks_Sij
         stop
+      endif
+
+      if (keep) then
+         kept=.true.
+         kept_point=[xi_i_fks,y_ij_fks,shat,sqrtshat,ybst_til_tocm]
+         kept_pair=[ii_fks,jj_fks,i_fks]
+         kept_p=p
+         kept_partners=fks_j_from_i
+         kept_types=particle_type
+         kept_aorg=is_aorg
+         kept_mass=pmass
+         kept_Sij=fks_Sij
       endif
 
       return
@@ -328,7 +363,7 @@ c         firsttime=.false.
       if(setsijzero)return
 
       if(energy.gt.0.d0)then
-        energy=energy**fks_a
+        energy=fks_power(energy,fks_a)
       elseif(energy.lt.0.d0)then
         write(*,*)'Error #3 in dkl_Sij',energy
         stop
@@ -344,7 +379,7 @@ c         firsttime=.false.
       angle=1-beta*costhfks
       setsijzero=setsijzero.or.angle.lt.vtiny
       if(angle.gt.0.d0)then
-        angle=angle**fks_b
+        angle=fks_power(angle,fks_b)
       elseif(angle.lt.0.d0)then
         write(*,*)'Error #4 in dkl_Sij',angle
         stop
@@ -358,6 +393,16 @@ c         firsttime=.false.
       endif
 
       return
+      contains
+c The default power, 1.5, needs no call to the library.
+      double precision function fks_power(x,a)
+      double precision x,a
+      if(a.eq.1.5d0)then
+        fks_power=x*sqrt(x)
+      else
+        fks_power=x**a
+      endif
+      end function fks_power
       end
 
 

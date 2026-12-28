@@ -16955,6 +16955,7 @@ class UFO_model_to_mg4(object):
             self.opt.update(opt)
             
         self.coups_dep = []    # (name, expression, type)
+        self.coups_dep_loop = set() # those of coups_dep that only the virtual reads
         self.coups_indep_noloop = []  # (name, expression, type)
         self.coups_indep_loop = []  # (name, expression, type)
         self.coups_flv_dep = []    # (name, object, [couplings])
@@ -17109,6 +17110,20 @@ class UFO_model_to_mg4(object):
                                       or c.name in wanted_couplings \
                                       or f"-{c.name}" in wanted_couplings) and \
                                       any([tag in c.name.lower() for tag in ['uv', 'r2']])]
+
+        # At NLO the virtual (BinothLHA.f) updates the couplings itself, with
+        # updateloop set: its R2 and UV couplings need no other update.
+        if self.opt['export_format'].startswith('FKS5'):
+            tree = set()
+            for inter in self.model['interactions']:
+                if inter.is_R2() or inter.is_UV():
+                    continue
+                for coup in inter['couplings'].values():
+                    names = [coup] if isinstance(coup, str) else coup.get_all_couplings()
+                    tree.update(name.lstrip('-') for name in names)
+            self.coups_dep_loop = set(
+                c.name for c in self.coups_dep if c.name not in tree and
+                any(tag in c.name.lower() for tag in ['uv', 'r2']))
 
         # keep track of all couplings (for backward compatibility and/or tests
         self.coups_indep = self.coups_indep_noloop + self.coups_indep_loop
@@ -18944,6 +18959,28 @@ c     zero until then
             
         return text
 
+    def write_couplings_dp(self, fsock, data, name, index):
+        """write the double precision couplings in data; name and index give
+        the array element of a coupling. Those that only the virtual reads are
+        computed only when it asks for them."""
+
+        for loop in (False, True):
+            part = [c for c in data if (c.name in self.coups_dep_loop) == loop]
+            if loop and part:
+                fsock.writelines('if (updateloop) then')
+            for coupling in part:
+                fsock.writelines('%s%s = %s' % (name % coupling.name, index,
+                                                self.p_to_f.parse(coupling.expr)))
+            if loop and part:
+                fsock.writelines('endif')
+
+    def declare_updateloop(self, fsock, data):
+        """declare the flag used by write_couplings_dp, if it is"""
+
+        if any(c.name in self.coups_dep_loop for c in data):
+            fsock.writelines("""logical updateloop
+                                common /to_updateloop/updateloop""")
+
     def create_couplings_part(self, nb_file, data, dp=True, mp=False, vec=False):
         """ create couplings[nb_file].f containing information coming from data.
         Outputs the computation of the double precision and/or the multiple
@@ -18976,6 +19013,7 @@ c     zero until then
               parameter  (ZERO=0d0)
               include 'input.inc'""")
             fsock.writelines("""include 'coupl.inc'""")
+            self.declare_updateloop(fsock, data)
         if mp:
             fsock.writelines("""%s MP__PI, MP__ZERO
                                 parameter (MP__PI=3.1415926535897932384626433832795e0_16)
@@ -18984,12 +19022,9 @@ c     zero until then
                                 include \'mp_coupl.inc\'
                         """%self.mp_real_format) 
 
+        if dp:
+            self.write_couplings_dp(fsock, data, '%s', '(vecid)' if vec else '')
         for coupling in data:
-            if dp:  
-
-                fsock.writelines('%(name)s%(index)s = %(expr)s' % {'name': coupling.name,
-                                          'index': '(vecid)' if vec else '',
-                                          'expr': self.p_to_f.parse(coupling.expr)})
             if mp:
                 fsock.writelines('%(mp)s%(name)s%(index)s = %(expr)s' % {'mp': self.mp_prefix,
                                           'name': coupling.name,
@@ -19027,6 +19062,7 @@ c     zero until then
               parameter  (ZERO=0d0)
               include 'input.inc'""")
             fsock.writelines("""include 'coupl.inc'""")
+            self.declare_updateloop(fsock, data)
         if mp:
             fsock.writelines("""%s MP__PI, MP__ZERO
                                 parameter (MP__PI=3.1415926535897932384626433832795e0_16)
@@ -19035,11 +19071,9 @@ c     zero until then
                                 include \'mp_coupl.inc\'
                         """%self.mp_real_format) 
 
+        if dp:
+            self.write_couplings_dp(fsock, data, '%s_vec', '(vecid)')
         for coupling in data:
-            if dp:  
-                fsock.writelines('%(name)s%(index)s = %(expr)s' % {'name': coupling.name+'_vec',
-                                          'index': '(vecid)',
-                                          'expr': self.p_to_f.parse(coupling.expr)})
             if mp:
                 fsock.writelines('%(mp)s%(name)s%(index)s = %(expr)s' % {'mp': self.mp_prefix,
                                           'name': coupling.name,

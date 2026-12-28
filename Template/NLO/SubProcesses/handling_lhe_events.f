@@ -1025,9 +1025,12 @@ c Write the <scales> block only for scales related to valid colour lines
          call emit_event_line(ifile,"  </scales>")
       endif
       call emit_event_line(ifile,'  </event>')
-      do cid = 0, MAXFKSLOC
-         clusterstrings(cid) = ''
-      enddo
+c Only FxFx events carry clustering records.
+      if (ickkw.eq.3) then
+         do cid = 0, MAXFKSLOC
+            clusterstrings(cid) = ''
+         enddo
+      endif
  503  format(1x,i2,1x,i6,4(1x,e14.8))
  504  format(1x,i8,1x,i2,4(1x,i4),5(1x,e24.17),2(1x,e10.4))
  601  format(a12,i4,a2,1x,e11.5,a7)

@@ -1,12 +1,13 @@
 program check_fxfx_clustering
   implicit none
-  integer :: lpp(2)
+  integer :: lpp(2),ickkw
   double precision :: bwcutoff,d
-  common /test_run/ bwcutoff,lpp
+  common /test_run/ bwcutoff,lpp,ickkw
   common /to_dj/ d
   character(len=32) :: mode
   call get_command_argument(1,mode)
   lpp=1
+  ickkw=3
   bwcutoff=15d0
   d=1d0
   select case (mode)

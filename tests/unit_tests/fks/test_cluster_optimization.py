@@ -18,8 +18,8 @@ class TestClusterOptimization(unittest.TestCase):
         cls.addClassCleanup(cls.tempdir.cleanup)
         cls.work = work = Path(cls.tempdir.name)
         includes = {
-            'run.inc': 'integer lpp(2)\ndouble precision bwcutoff\n'
-                       'common/test_run/bwcutoff,lpp',
+            'run.inc': 'integer lpp(2),ickkw\ndouble precision bwcutoff\n'
+                       'common/test_run/bwcutoff,lpp,ickkw',
             'cuts.inc': 'integer maxjetflavor\nparameter(maxjetflavor=5)',
             'nexternal.inc': 'integer nexternal,nincoming\nparameter(nexternal=6,nincoming=2)',
             'maxconfigs.inc': 'integer lmaxconfigs\nparameter(lmaxconfigs=70)',
@@ -51,6 +51,13 @@ class TestClusterOptimization(unittest.TestCase):
             '     $ table%sprop,table%tprid,\n'
             '     $ table%type_pdg,table%type_mass)\n'
             '      if (.not.allocated(table%ipdg)) then')
+        # Nor may it keep the shower scales of an earlier Born.
+        keep = 'keep_scales=iproc.eq.0 .and.'
+        if keep not in fresh:
+            raise RuntimeError('cluster_and_reweight does not keep Born scales')
+        fresh = fresh.replace(keep, 'keep_scales=.false. .and.')
+        cached = cached.replace('      call cluster(next,',
+                                '      call count_clusterings()\n      call cluster(next,')
         for name, source, tag in [('cached.f', cached, 1), ('fresh.f', fresh, 2)]:
             source = source.replace('            call iforest_to_list(',
                 '            call count_cluster_builds(%d)\n' % tag +
@@ -102,3 +109,9 @@ class TestClusterOptimization(unittest.TestCase):
 
     def test_rows_of_a_grouped_output_cluster_like_ungrouped_ones(self):
         self.check_clustering('rows')
+
+    def test_shower_scales_of_a_shared_born_are_computed_once(self):
+        self.check_clustering('kept')
+
+    def test_an_internal_mass_change_forgets_the_kept_scales(self):
+        self.check_clustering('kept_mass')

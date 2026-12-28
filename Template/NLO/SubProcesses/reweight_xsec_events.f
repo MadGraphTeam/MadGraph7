@@ -122,7 +122,6 @@ c     start with central member of the first set
      &     XSECUP,XERRUP,XMAXUP,LPRUP)
 
       do i=1,min(10,maxevt)
-         SCALUP_a=-1d0
          call read_lhef_event(ifile,
      &        NUP,IDPRUP,XWGTUP,SCALUP,AQEDUP,AQCDUP,
      &        IDUP,ISTUP,MOTHUP,ICOLUP,PUP,VTIMUP,SPINUP,buff,SCALUP_a)
@@ -198,7 +197,6 @@ c     To keep track of the accumulated results:
 c     Determine the flavor map between the NLO and Born
       call find_iproc_map()
       do i=1,maxevt
-         SCALUP_a=-1d0
          call read_lhef_event(ifile,
      &        NUP,IDPRUP,XWGTUP,SCALUP,AQEDUP,AQCDUP,
      &        IDUP,ISTUP,MOTHUP,ICOLUP,PUP,VTIMUP,SPINUP,buff,SCALUP_a)
