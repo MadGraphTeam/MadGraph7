@@ -9,7 +9,7 @@ DEFAULT_CPP_COMPILER = g++
 # Rest of the makefile
 ifeq ($(origin FFLAGS),undefined)
   #FFLAGS= -O -w
-  FFLAGS = -O
+  FFLAGS = -O2
   #FFLAGS+= -g -fbounds-check -ffpe-trap=invalid,zero,overflow,underflow,denormal -Wall
 endif
 
@@ -27,12 +27,12 @@ endif
 
 ifeq ($(origin CXXFLAGS),undefined)
   #CXXFLAGS= -g 
-  CXXFLAGS = -O $(STDLIB_FLAG) $(MACFLAG)
+  CXXFLAGS = -O2 $(STDLIB_FLAG) $(MACFLAG)
 endif
 
 ifeq ($(origin CFLAGS),undefined)
   #CFLAGS= -g 
-  CFLAGS = -O  $(STDLIB_FLAG) $(MACFLAG)
+  CFLAGS = -O2 $(STDLIB_FLAG) $(MACFLAG)
 endif
 
 # REMOVE MACFLAG IF IN F2PY mode
