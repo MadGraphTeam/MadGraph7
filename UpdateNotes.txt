@@ -79,6 +79,8 @@
    RW+OM: EW Sudakov corrections in aMC@NLO outputs with --ewsudakov: at fixed order the
        parameter renormalization was missing, and the generation of events never finished
        (both since v0.4.0). The reweighting (change include_sudakov True) was not affected.
+   OM: MC@NLO events with FxFx merging and the hidden vector_size > 1 (default 1): the <clustering>
+       line of an H event could be that of another event. Rates and momenta were right.
    VD: density mode of the reweighting:it was helding the complex conjugate of the density matrix 
        
 - 1.0.0 (16/12/26)
