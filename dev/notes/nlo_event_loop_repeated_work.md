@@ -101,6 +101,24 @@ Measured on Cascade Lake Xeons with AVX-512, `--me_exporter=mg7`, 16 draws per c
 | `p p > e+ e- j` | 2.7 s | 2.3 s | -13.9% |
 | `p p > t t~ j` | 1.8 s | 1.6 s | -8.5% |
 
+### A complete run, profiled with MadFlame
+
+`p p > t t~ j [QCD]`, 10000 events, `vector_size` 16, no folding, 12 cores: `daa421bbb6` and `385d2dd1b5` side by side
+on the two sockets of one Cascade Lake node, then a second round with the sockets swapped. The number of matrix element
+calls is the same up to one call in 1.34 million.
+
+| | before | after | change | second round |
+|---|---|---|---|---|
+| wall time | 561 s | 502 s | -10.5% | -10.0% |
+| CPU time, whole run | 5458 s | 4907 s | -10.1% | -10.0% |
+| setting up grids | 2680 s | 2459 s | -8.3% | -8.2% |
+| upper envelope | 2299 s | 2029 s | -11.7% | -11.9% |
+| event generation | 476 s | 415 s | -12.8% | -11.0% |
+| `madevent_mintMC`, cycles | 9.48e12 | 8.30e12 | -12.4% | -12.4% |
+
+CPU times come from the context switches that perf records, not from the samples. The grids gain less because the
+virtual takes a larger share there.
+
 ### Fortran exporter
 
 Checked on `p p > e+ e- j` only.
