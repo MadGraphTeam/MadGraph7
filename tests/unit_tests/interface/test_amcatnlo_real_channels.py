@@ -191,80 +191,77 @@ class TestRealChannelJobs(unittest.TestCase):
         with self.assertRaisesRegex(self.command.InvalidCmd, 'Cannot determine'):
             self.command.check_real_channels_nocompile(['P0_test'])
 
-    def test_compile_finishes_executable_before_publishing_marker(self):
-        marker = os.path.join(self.subprocess, 'real_channels_x0.dat')
-        with open(os.path.join(self.subprocess, 'real_channels.inc'), 'w'):
-            pass
-        completed = []
-
-        def compile(targets, **kwargs):
-            completed.extend(targets)
-            with open(marker) as stream:
-                self.assertEqual(stream.read(), 'compilation incomplete\n')
-
-        def call(args, **kwargs):
-            self.assertEqual(args, ['./gensym', 'NLO'])
-            self.assertEqual(completed, ['gensym', 'madevent_mintFO'])
-            with open(marker, 'w') as stream:
-                stream.write('0.1\n')
-            return 0
-
-        with mock.patch.object(amcatnlo.misc, 'compile', side_effect=compile), \
-                mock.patch.object(amcatnlo.misc, 'call', side_effect=call):
-            amcatnlo.compile_dir(self.directory.name, 'P0_test', 'NLO',
-                                {'reweightonly': False}, [], 'madevent_mintFO', 0)
-        self.command.check_real_channels_nocompile(['P0_test'])
-
-    def test_failed_rebuild_invalidates_markers(self):
+    def test_marker_is_published_once_gensym_has_run(self):
+        """compile() takes the markers away before it compiles the directory
+        (reset_channel_markers); test_directory puts them back at its end."""
         self.write_compiled_setting('0.1')
         with open(os.path.join(self.subprocess, 'real_channels.inc'), 'w'):
             pass
-        with mock.patch.object(amcatnlo.misc, 'compile',
-                               side_effect=amcatnlo.MadGraph5Error('build failed')), \
-                mock.patch.object(amcatnlo.misc, 'call') as call:
-            with self.assertRaisesRegex(amcatnlo.aMCatNLOError, 'build failed'):
-                amcatnlo.compile_dir(self.directory.name, 'P0_test', 'NLO',
-                                    {'reweightonly': False}, [], 'madevent_mintFO', 0)
-            call.assert_not_called()
+        amcatnlo.reset_channel_markers(self.subprocess, 'madevent_mintFO')
         with self.assertRaisesRegex(self.command.InvalidCmd, 'Cannot determine'):
             self.command.check_real_channels_nocompile(['P0_test'])
+
+        def call(args, **kwargs):
+            self.assertEqual(args, ['./gensym', 'NLO'])
+            for marker in amcatnlo.channel_markers(self.subprocess, 'madevent_mintFO'):
+                with open(marker) as stream:
+                    self.assertEqual(stream.read(), 'compilation incomplete\n')
+            with open(os.path.join(self.subprocess, 'real_channels_x0.dat'), 'w') as stream:
+                stream.write('0.1\n')
+            return 0
+
+        with mock.patch.object(amcatnlo.misc, 'call', side_effect=call):
+            self.run_tests([])
+        self.command.check_real_channels_nocompile(['P0_test'])
+
+    def run_tests(self, tests, reweightonly=False):
+        amcatnlo.test_directory(self.directory.name, 'P0_test', 'NLO',
+                                {'reweightonly': reweightonly}, tests, 'madevent_mintFO')
 
     def test_crashed_test_executable_is_not_reported_as_passed(self):
         with open(os.path.join(self.directory.name, 'test_MC_input.txt'), 'w'):
             pass
-        with mock.patch.object(amcatnlo.misc, 'compile'), \
-                mock.patch.object(amcatnlo.misc, 'call', return_value=2):
+        with mock.patch.object(amcatnlo.misc, 'call', return_value=2) as call:
             with self.assertRaisesRegex(amcatnlo.aMCatNLOError,
                                         'test_MC stopped with exit status 2 in P0_test'):
-                amcatnlo.compile_dir(self.directory.name, 'P0_test', 'NLO',
-                                    {'reweightonly': False}, ['test_MC'],
-                                    'madevent_mintFO', 0)
+                self.run_tests(['test_MC'])
+        self.assertEqual(call.call_args[0][0], ['./test_soft_col_limits'])
 
     def test_crashed_gensym_does_not_drop_the_directory(self):
         """Without channels.txt the run goes on without this contribution."""
-        with mock.patch.object(amcatnlo.misc, 'compile'), \
-                mock.patch.object(amcatnlo.misc, 'call', return_value=1):
+        with mock.patch.object(amcatnlo.misc, 'call', return_value=1):
             with self.assertRaisesRegex(amcatnlo.aMCatNLOError,
                                         'gensym stopped with exit status 1 in P0_test'):
-                amcatnlo.compile_dir(self.directory.name, 'P0_test', 'NLO',
-                                    {'reweightonly': False}, [],
-                                    'madevent_mintFO', 0)
+                self.run_tests([])
+
+    def test_poles_only_with_a_virtual(self):
+        """[LOonly] and a directory without loop resources have no check_poles:
+        the same rule as in SubProcesses/build.mk, which does not compile it"""
+        with open(os.path.join(self.directory.name, 'check_poles_input.txt'), 'w'):
+            pass
+        for loops, lo_only, expected in ((False, False, 0), (True, False, 1), (True, True, 0)):
+            resources = os.path.join(self.subprocess, 'MadLoop5_resources')
+            if loops:
+                os.makedirs(resources, exist_ok=True)
+            if lo_only:
+                with open(os.path.join(self.subprocess, 'parton_lum_0.f'), 'w'):
+                    pass
+            with self.subTest(loops=loops, lo_only=lo_only), \
+                    mock.patch.object(amcatnlo.misc, 'call', return_value=0) as call:
+                self.run_tests(['check_poles'], reweightonly=True)
+                self.assertEqual(call.call_count, expected)
 
     def test_reweight_only_preserves_compiled_markers(self):
         self.write_compiled_setting('0.1')
-        with mock.patch.object(amcatnlo.misc, 'compile') as compile, \
-                mock.patch.object(amcatnlo.misc, 'call') as call:
-            amcatnlo.compile_dir(self.directory.name, 'P0_test', 'NLO',
-                                {'reweightonly': True}, [], 'madevent_mintFO', 0)
-            compile.assert_not_called()
+        with mock.patch.object(amcatnlo.misc, 'call') as call:
+            self.run_tests([], reweightonly=True)
             call.assert_not_called()
         self.command.check_real_channels_nocompile(['P0_test'])
 
     def test_legacy_rebuild_does_not_create_incomplete_markers(self):
-        with mock.patch.object(amcatnlo.misc, 'compile'), \
-                mock.patch.object(amcatnlo.misc, 'call', return_value=0):
-            amcatnlo.compile_dir(self.directory.name, 'P0_test', 'NLO',
-                                {'reweightonly': False}, [], 'madevent_mintFO', 0)
+        amcatnlo.reset_channel_markers(self.subprocess, 'madevent_mintFO')
+        with mock.patch.object(amcatnlo.misc, 'call', return_value=0):
+            self.run_tests([])
         self.command.run_card['real_channels_x0'] = -1.
         self.command.check_real_channels_nocompile(['P0_test'])
 

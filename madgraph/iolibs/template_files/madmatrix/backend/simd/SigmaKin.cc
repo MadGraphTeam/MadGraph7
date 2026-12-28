@@ -1620,6 +1620,16 @@ namespace madmatrix
   //--------------------------------------------------------------------------
 
   bool
+  sigmaKin_oneFlavorPages()
+  {
+#ifdef MADMATRIX_MIXED_FLAVOR_PAGES
+    return false;
+#else
+    return true;
+#endif
+  }
+
+  bool
   sigmaKin_csymScanBad()
   {
     return cCsymBad;

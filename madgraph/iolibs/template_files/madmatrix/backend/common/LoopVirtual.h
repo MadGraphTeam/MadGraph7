@@ -23,9 +23,18 @@
 #include <utility>
 #include <vector>
 
+// The rescue library calls a LoopVirtual.cc of its own (MADMATRIX_LOOP_RESCUE), in a shared library
+// that one process loads besides that of the double-precision virtuals: neither can be taken for the
+// other, as their names differ.
+#ifdef MADMATRIX_LOOP_RESCUE
+#define MADMATRIX_LOOP_REDUCTIONS rescue_reductions
+#else
+#define MADMATRIX_LOOP_REDUCTIONS double_reductions
+#endif
+
 namespace madmatrix
 {
-  namespace loop
+  namespace loop::inline MADMATRIX_LOOP_REDUCTIONS
   {
     // MadLoop's reduction libraries, by their number in MLReductionLib
     enum Library : int

@@ -62,6 +62,12 @@ namespace madmatrix
   // sigmaKin_getGoodHel, which then leaves it out of the good-helicity scan.
   void sigmaKin_setNoPhaseSpace( const int cross );
 
+  // Whether every event of a page must have the same flavor (HelRecyclingBuild.h).
+  // A function, not the macro: it leaves SigmaKin.cc and its chunks the only
+  // sources that depend on the recycled code (madmatrix/hel_recycling_filter.py,
+  // drop_objects).
+  bool sigmaKin_oneFlavorPages();
+
   // The C-parity verdict of the last sigmaKin_getGoodHel scan of this thread (true:
   // a pair differed), and the verdict the next sigmaKin_setGoodHel of this thread
   // uses instead of a scan of its own: an instance that chose its good helicities

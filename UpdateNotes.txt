@@ -17,6 +17,8 @@
        v = z w+) lost all but one. One without any diagram stops with a clear message.
    OM: LO flavour grouping: "generate u u~ > v v" with "define v = z w+ w-" stopped "output
        madevent" with NoFlavorError.
+   OM: NLO: the launch compiles the output with one pool of jobs. On 12 cores the Fortran code of
+       p p > t t~ [QCD] takes 32 s instead of 93 s.
 
 - 1.0.1 (XX/XX/XX):
    OM: wrong matrix elements for vertices of two Dirac fermions that violate fermion number

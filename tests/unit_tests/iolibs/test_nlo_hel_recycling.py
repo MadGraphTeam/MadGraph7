@@ -132,16 +132,35 @@ class TestLaunchPass(unittest.TestCase):
     def test_the_library_keeps_its_name(self):
         """The bridges of the NLO executables look for one name"""
         output = self.output()
-        build, gpu = [output.root / 'SubProcesses' / 'PMM_B1_R1' / name
-                      for name in ('build.scalar_d', 'build.cuda_d')]
-        build.mkdir()
-        gpu.mkdir()
         output.update(True, True)
         self.assertEqual(list(output.root.glob('SubProcesses/PMM_*/' + hel_recycling_filter.TAG_MK)), [])
-        # and the objects of the other build are not linked into it
-        self.assertFalse(build.exists())
-        # a GPU build is always the plain code
-        self.assertTrue(gpu.exists())
+
+    def test_objects_of_the_other_build(self):
+        """The objects that depend on the recycled code are removed from a
+        library that changes. Its others stay, and so does a GPU build, which
+        is always the plain code."""
+        output = self.output()
+        pdir = output.root / 'SubProcesses' / 'PMM_B1_R1'
+        names = ['SigmaKin.o', 'HelRecyclingChunks_1.o', 'umami.o', 'CPPProcess.o', '.build.d']
+        directories = [pdir / name for name in ('build.scalar_d', 'build.simd_256_m', 'build.cuda_d')]
+        for directory in directories:
+            directory.mkdir()
+
+        def fill():
+            for directory in directories + [pdir]:
+                for name in names:
+                    (directory / name).write_text('')
+
+        def left(directory):
+            return [name for name in names if (directory / name).exists()]
+        fill()
+        for flag, removed in ((True, True), (True, False), (False, True), (False, False)):
+            output.update(flag, flag)
+            with self.subTest(flag=flag, removed=removed):
+                for directory in directories[:2] + [pdir]:
+                    self.assertEqual(left(directory), names[2:] if removed else names)
+                self.assertEqual(left(directories[2]), names)
+            fill()
 
     def test_interrupted_launch(self):
         """Files that were half written are written again, also when the next
@@ -213,25 +232,45 @@ class TestLaunchPass(unittest.TestCase):
                     self.assertIn(str(error), str(log.warning.call_args))
                     self.assertEqual(output.recycled(), [])
 
-    def test_probe_of_a_born_with_ew_sudakov_amplitudes(self):
-        """Their units do not compile in a probe, which has no use for them"""
+    def test_probe_of_a_born(self):
+        """It is built as a Born (NloBornData.h), whose helicities are all kept,
+        but without its EW Sudakov amplitudes, whose units do not compile in a
+        probe and which it has no use for"""
         output = self.output(names=['PMM_B1_B'])
         directory = output.root / 'SubProcesses' / 'PMM_B1_B'
         (directory / 'EWSudakov').mkdir()
-        for name in ('EWSudakov/unit.h', 'EWSudakovData.h', 'CPPProcess.h'):
+        for name in ('EWSudakov/unit.h', 'EWSudakovData.h', 'NloBornData.h', 'CPPProcess.h'):
             (directory / name).write_text('')
-        tree = hel_recycling_filter.ProbeTree(str(output.root))
         found = []
 
-        def make(command, cwd, **options):
-            found.extend(os.listdir(cwd))
-            return mock.Mock(returncode=1, stdout=b'')
+        def builder(tree, names):
+            self.assertEqual(names, ['PMM_B1_B'])
+            found.extend(os.listdir(os.path.join(tree, names[0])))
 
-        with mock.patch.object(hel_recycling_filter.subprocess, 'run', side_effect=make), \
-                mock.patch.object(hel_recycling_filter.ProbeTree, '_skeleton'):
-            tree.build(str(directory))
-        self.assertIn('CPPProcess.h', found)
-        self.assertEqual([name for name in found if name.startswith('EWSudakov')], [])
+        tree = hel_recycling_filter.ProbeTree(str(output.root), builder=builder)
+        with mock.patch.object(hel_recycling_filter.ProbeTree, '_skeleton'):
+            errors = tree.build_all([str(directory)])
+        self.assertEqual(sorted(found), ['CPPProcess.h', 'NloBornData.h'])
+        # nothing was compiled
+        self.assertIn('the probe build failed', errors[str(directory)])
+
+    def test_probes_of_both_entries_are_built_together(self):
+        """One call of the caller's build for the reals and the Borns, none
+        when every filter is known"""
+        output = self.output()
+        calls = []
+
+        def build(tree, names):
+            calls.append(sorted(names))
+
+        def launch():
+            with mock.patch.object(hel_recycling_filter.ProbeTree, 'available', return_value=True):
+                nlo_hel_recycling.update(str(output.root), {REAL: True, BORN: True}, str(output.card),
+                                         log=mock.Mock(), build_probes=build)
+        launch()
+        self.assertEqual(calls, [sorted(self.BORNS + self.REALS)])
+        launch()  # nothing was built: the plain code is what this card has
+        self.assertEqual(len(calls), 1)
 
     def test_read_only_card(self):
         """The card of a run that the user protected, at two launches"""

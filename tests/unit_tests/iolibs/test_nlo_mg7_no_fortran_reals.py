@@ -350,7 +350,9 @@ class TestEWSudakovWrapper(unittest.TestCase):
             # the derivatives come from the dual-number build of the library
             rules = read(pjoin(pdir, 'nlo_real.mk'))
             self.assertIn('NLO_SUDAKOV_DIRS := %s\n' % library, rules)
-            self.assertIn('DUAL=1', rules)
+            self.assertIn('include ../madmatrix_nlo.mk\n', rules)
+        self.assertRegex(read(pjoin(path, 'SubProcesses', 'madmatrix_nlo.mk')),
+                         r'\$\(NLO_DUAL_TARGETS\): .*\n.*DUAL=1')
         table = read(pjoin(path, 'Source', 'BornSupport', 'mc_born_madmatrix_table.inc'))
         self.assertIn('call describe_sudakov(', table)
 
@@ -638,12 +640,19 @@ class TestCompiledCardOfEachExecutable(unittest.TestCase):
             subprocess.check_call(['make', '-s', '-f', pjoin(path, 'link.mk'), exe],
                                   cwd=pjoin(path, 'SubProcesses', p_dir))
 
+    @staticmethod
+    def read_marker(path, p_dir):
+        """What --nocompile would read for the channels of madevent_mintFO"""
+        name = pjoin(path, 'SubProcesses', p_dir, 'madevent_mintFO.real_channels_x0.dat')
+        return read(name) if os.path.exists(name) else None
+
     def compile(self, path, mode, card, fail=False, **options):
         """Run compile() with card as the param_card, and return the card that
         the libraries read afterwards. If it fails, only the first P* directory
-        is compiled."""
+        is compiled. events: what is compiled and tested, in order."""
         test = self
-        events = self.events = []
+        events, self.markers = [], []
+        self.events = events
 
         class Command(amcatnlo_run_interface.aMCatNLOCmd):
             nothing = lambda self, *args, **opts: None
@@ -658,16 +667,20 @@ class TestCompiledCardOfEachExecutable(unittest.TestCase):
         class Cluster(object):
             __init__ = remove = Command.nothing
 
-            def submit(self, prog, argument):
-                p_dir, exe = argument[1], argument[5]
-                events.append(p_dir)
-                if not options.get('reweightonly') and not (fail and p_dir != test.p_dirs[0]):
-                    test.link(path, exe, [p_dir])
+            wait = Command.nothing
 
-            def wait(self, *args):
-                events.append('wait')
-                if fail:
-                    raise RuntimeError('a compilation that fails')
+            def submit(self, prog, argument):
+                events.append('test ' + argument[1])
+
+        def build_output(me_dir, targets, nb_core, P_DIRS, EXECUTABLES):
+            for p_dir in P_DIRS[:1] if fail else P_DIRS:
+                events.append('compile ' + p_dir)
+                test.markers.append(test.read_marker(path, p_dir))
+                for exe in EXECUTABLES:
+                    if exe.startswith('madevent_mint'):
+                        test.link(path, exe, [p_dir])
+            if fail:
+                raise amcatnlo_run_interface.MadGraph5Error('a compilation that fails')
 
         command = Command()
         command.me_dir, command.run_name, command.run_tag = path, 'run_01', 'tag_1'
@@ -681,8 +694,7 @@ class TestCompiledCardOfEachExecutable(unittest.TestCase):
                             'hel_recycling_born': False}
         with mock.patch.object(amcatnlo_run_interface.cluster, 'MultiCore', Cluster), \
                 mock.patch.object(amcatnlo_run_interface.misc, 'compile'), \
-                mock.patch.object(amcatnlo_run_interface, 'nlo_real_commonlib_dir',
-                                  return_value=None):
+                mock.patch.object(amcatnlo_run_interface, 'build_output', build_output):
             command.compile(mode, dict({'nocompile': False, 'reweightonly': False}, **options))
         return read(pjoin(path, 'Source', 'param_card_compiled.dat'))
 
@@ -728,13 +740,26 @@ class TestCompiledCardOfEachExecutable(unittest.TestCase):
         self.assertEqual(self.compile(path, 'aMC@NLO', 'card 3', reweightonly=True), 'card 3')
         self.assertEqual(self.compile(path, 'aMC@NLO', 'card 3', nocompile=True), 'card 2')
 
-    def test_shared_born_library_is_built_before_it_is_loaded(self):
-        """The directory that builds it is waited for before the others start."""
+    def test_directories_are_tested_once_everything_is_built(self):
+        """The programs of a P* directory load libraries that another one
+        lists too: none runs before all of them are there."""
         path = self.output(mg7=True)
-        with open(pjoin(path, 'SubProcesses', 'P0_uxu_epem', 'nlo_real.mk'), 'w') as stream:
-            stream.write('NLO_BORN_DIRS := PMM_B1_B\n')
         self.compile(path, 'NLO', 'card 1')
-        self.assertEqual(self.events, ['P0_uxu_epem', 'wait', 'P0_dxd_epem', 'wait'])
+        self.assertEqual(self.events, [event + p_dir for event in ('compile ', 'test ')
+                                       for p_dir in self.p_dirs])
+
+    def test_channels_of_a_failed_rebuild(self):
+        """The setting that the channels are compiled for is taken away before
+        the compilation, and not put back if it fails."""
+        path = self.output(mg7=True)
+        p_dir = pjoin(path, 'SubProcesses', self.p_dirs[0])
+        for name in ('real_channels.inc', 'madevent_mintFO.real_channels_x0.dat'):
+            with open(pjoin(p_dir, name), 'w') as stream:
+                stream.write('0.1')
+        self.assertRaises(amcatnlo_run_interface.aMCatNLOError, self.compile,
+                          path, 'NLO', 'card 1', fail=True)
+        self.assertEqual(self.markers, ['compilation incomplete\n'])
+        self.assertEqual(self.read_marker(path, self.p_dirs[0]), 'compilation incomplete\n')
 
     def test_executables_made_by_hand(self):
         """They have the card of the last treatcards, whatever the executables

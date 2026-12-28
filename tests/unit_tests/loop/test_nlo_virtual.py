@@ -6,6 +6,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 from madmatrix import nlo_virtual
 
@@ -95,13 +96,13 @@ class TestNloVirtual(unittest.TestCase):
         """LoopBuild.mk: the macros, shims and link words of the library and of its rescue, which
         takes only the libraries with a rescue (COLLIER has none)"""
         output = pjoin(self.tmp, 'out')
-        dirpath = pjoin(output, 'SubProcesses', 'PMM_B1_V')
+        dirpath = pjoin(output, 'SubProcesses', nlo_virtual.COMMON_DIRECTORY)
         libraries = [(['-DMADMATRIX_LOOP_NINJA'], [], None),
                      (['-DMADMATRIX_LOOP_COLLIER'], [('LoopCollier.f90', '/h/include')], None),
                      (['-DMADMATRIX_LOOP_CUTTOOLS'], [('LoopCutTools.f90', None)], ['%s/lib/libcts.a' % output])]
         self.assertTrue(nlo_virtual.has_rescue(libraries))
         self.assertFalse(nlo_virtual.has_rescue(libraries[:2]))
-        text = nlo_virtual.build_fragment('P0_x', libraries, ['-L/h', '-lninja'], 'gfortran-14', output, dirpath)
+        text = nlo_virtual.build_fragment(libraries, ['-L/h', '-lninja'], 'gfortran-14', output, dirpath)
         lines = text.splitlines()
         self.assertIn('FC = gfortran-14', lines)
         self.assertIn('LOOP_DEFINES = -DMADMATRIX_LOOP_NINJA -DMADMATRIX_LOOP_COLLIER -DMADMATRIX_LOOP_CUTTOOLS', lines)
@@ -182,6 +183,38 @@ class TestNloVirtual(unittest.TestCase):
                 self.assertIn('FFV2L1_3', ' '.join(names))
                 self.assertIn(line, text)
                 self.assertEqual(text.count('const fptype OM3') + text.count('const cxtype OM3'), 1)
+
+    def test_shared_routines(self):
+        """The routines that the kernels of an output call are compiled once for all of them: extern
+        templates in the header, each defined by one unit. A header for a kernel alone has none"""
+        import madgraph.models.import_ufo as import_ufo
+        from madmatrix import loop_aloha
+        calls = nlo_virtual.updater_calls(
+            'FFV1L1_2<W_ACCESS>( PL0, W[1], P, B0 );\n  FFV1L1_2_UPDATE<1, 4>( WL0, B0, WL1 );\n'
+            'FFV1L1_2_TERMINAL<2>( WL1, B0, T2 );\nFFV1L1_2_TERMINAL<2>( WL3, B0, T4 );\n'
+            'loop::add_coefs<35>( LOOPCOEFS, T2, CST[0] );\nVVV1L2P0_1_UPDATE<0, 4>( WL0, B0, WL1 );\n')
+        self.assertEqual(calls, ['FFV1L1_2_TERMINAL<2>', 'FFV1L1_2_UPDATE<1, 4>', 'VVV1L2P0_1_UPDATE<0, 4>'])
+        model = import_ufo.import_model('loop_sm', prefix=True)
+        wanted = [(('FFV1',), ('L1',), 2), (('VVV1',), ('L2', 'P0'), 1)]
+        plain, _ = nlo_virtual.write_loop_helamps(model, wanted, False)
+        self.assertNotIn('extern template', plain)
+        self.assertNotIn('inline void\n  FFV1L1_2', plain)
+        text, names = nlo_virtual.write_loop_helamps(model, wanted, False, calls)
+        self.assertEqual(sorted(names), ['FFV1L1_2', 'VVV1L2P0_1'])
+        declared = [line.strip()[len('extern '):] for line in text.splitlines() if 'extern template' in line]
+        self.assertEqual(sorted(line.split('(')[0] for line in declared), sorted(
+            'template void ' + name for name in calls + ['%s<KernelAccessWavefunctions<false>>' % n for n in names]))
+        # what a unit defines, whatever the number of units
+        for size in (1, 2, 10):
+            with mock.patch.object(loop_aloha, 'INSTANTIATIONS_PER_UNIT', size):
+                units = loop_aloha.routine_units(text, 'loop_sm')
+            together = units.pop('LoopRoutines.cc')
+            self.assertEqual(sorted(units), sorted('LoopRoutines_%d.cc' % (n + 1) for n in range(-(-5 // size))))
+            self.assertEqual([line for line in together.splitlines() if line.startswith('#')],
+                             ['#include "%s"' % name for name in sorted(units)])
+            defined = [line.strip() for unit in units.values() for line in unit.splitlines()
+                       if line.strip().startswith('template ')]
+            self.assertEqual(sorted(defined), sorted(declared))
 
     def test_undefined_routines(self):
         header = 'inline void FFV1_0( const int a ) {}\nvoid VVV1P0_1(int b);\n'

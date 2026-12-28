@@ -12,7 +12,7 @@
 #include "ProcessTables.h" // the crossing rows (choose_good_helicities)
 #include "CPPProcess.h" // needed to construct/initProc the process object (umami_initialize)
 #include "FlavorPages.h"
-#include "HelRecyclingBuild.h" // MADMATRIX_MIXED_FLAVOR_PAGES, MADMATRIX_NLO_BORN
+#include "HelRecyclingBuild.h" // MADMATRIX_NLO_BORN
 #include "SigmaKin.h" // sigmaKin_getGoodHel/setGoodHel
 #include "UmamiInstance.h"
 #ifdef MADMATRIX_NLO_BORN
@@ -937,11 +937,7 @@ extern "C"
 #endif
     // The kernels of a --hel_recycling build need pages of one flavor. The others
     // take a flavor per lane, and pages of one flavor are only faster.
-#ifdef MADMATRIX_MIXED_FLAVOR_PAGES
-    constexpr bool one_flavor_only = false;
-#else
-    constexpr bool one_flavor_only = true;
-#endif
+    const bool one_flavor_only = sigmaKin_oneFlavorPages();
     std::vector<std::size_t> permutation;
     const std::size_t rounded_count = assign_pages<ProcessData::nmaxflavor>(
       flavor_indices_in ? flavor_indices_in + offset : nullptr,

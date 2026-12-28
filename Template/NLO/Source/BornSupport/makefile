@@ -19,9 +19,16 @@ MODULE_TARGETS = ../../lib/mc_born_types.mod ../../lib/mc_born_support.mod \
   $(if $(filter mc_virtual_madmatrix.o,$(MADMATRIX_OBJECTS)),../../lib/mc_virtual_madmatrix.mod)
 OBJECTS = mc_born_types.o $(DEPENDENCY_OBJECTS) $(MADMATRIX_OBJECTS) $(PROVIDER_OBJECTS) mc_born_support.o
 
-.PHONY: all clean
-# The loader's build identity first: see mc_born_madmatrix_build.inc below.
-all: $(if $(MADMATRIX_OBJECTS),mc_born_madmatrix_build.inc) $(TARGET) $(MODULE_TARGETS)
+.PHONY: all library clean
+ifneq (,$(MADMATRIX_OBJECTS))
+# The loader's build identity, then the library in a make of its own, so that the
+# identity comes first with several jobs too: see mc_born_madmatrix_build.inc below.
+all: mc_born_madmatrix_build.inc
+	+@$(MAKE) --no-print-directory library
+else
+all: library
+endif
+library: $(TARGET) $(MODULE_TARGETS)
 
 $(TARGET): $(OBJECTS) makefile exports.map exports.list
 	$(FC) $(SUPPORT_SHARED_FLAGS) -o $@ $(OBJECTS) $(SUPPORT_LIBS)
@@ -47,8 +54,8 @@ mc_born_support.o: $(MADMATRIX_OBJECTS)
 # replaced. A newer include alone is not enough: make 3.81 (/usr/bin/make on
 # macOS) compares mtimes to the whole second, so an include rewritten in the
 # second the loader was compiled looks up to date, and the loader would open
-# the library of the previous identity. `all` updates the include before it
-# reads their mtimes (as the NLO real bridge's identity rule does).
+# the library of the previous identity. `all` updates the include before the make
+# that reads their mtimes (as the NLO real bridge's identity rule does).
 NLO_REAL_RUNTIME_BACKEND ?= fortran
 NLO_BORN_RUNTIME_BACKEND ?= $(NLO_REAL_RUNTIME_BACKEND)
 NLO_REAL_FPTYPE ?= d
