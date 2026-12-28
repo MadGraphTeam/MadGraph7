@@ -360,6 +360,61 @@ def test_threads(name):
         np.testing.assert_array_equal(one, several)
 
 
+def child_processes():
+    """The pids of the child processes of this process, zombies included."""
+    command = ["ps", "-A", "-o", "ppid=,pid="]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as ps:
+        rows = [line.split() for line in ps.stdout]
+    return {int(pid) for parent, pid in rows if int(parent) == os.getpid()} - {ps.pid}
+
+
+@pytest.mark.parametrize("name", ["epem_jjj", "pp_epem"])
+def test_close(name):
+    """close ends the worker processes of the libraries, while their context lives
+    on, and leaves no zombie. The libraries give the same values afterwards."""
+    threads = 6
+    context = ms.Context(device=ms.cpu_device(), thread_count=threads)
+    with fks_setup(name) as run:
+        calls = []
+        for integrand in run.integrands:
+            libraries = ProviderLibraries(integrand.provider, integrand.name)
+            api = libraries.add_to(context)["born_plain"]
+            out, _, _, _ = kinematics(integrand, np.random.default_rng(29))
+            momenta = np.asarray(out["born_momenta"])
+            momenta = momenta[np.asarray(out["born_weight"]) != 0]
+            # enough points for every thread
+            momenta = np.resize(momenta, (100 * threads, *momenta.shape[1:]))
+            values = (
+                momenta,
+                np.full(len(momenta), ALPHA_S),
+                np.full(len(momenta), libraries.e),
+            )
+            calls.append((libraries, api, values))
+
+        def evaluate():
+            inputs = [ME.momenta_in, ME.alpha_s_in, ME.g_ew_in]
+            return [
+                np.array(call(context, api, inputs, [ME.squared_orders_out], *v)[0])
+                for _, api, v in calls
+            ]
+
+        def close():
+            for libraries, _, _ in calls:
+                libraries.close()
+
+        # those of other tests with the same output
+        close()
+        # the providers of the run have processes of their own
+        others = child_processes()
+        first = evaluate()
+        assert len(child_processes() - others) >= len(calls)
+        close()
+        assert not child_processes() - others
+        for ours, theirs in zip(evaluate(), first):
+            np.testing.assert_array_equal(ours, theirs)
+        close()
+
+
 def test_statistics(context):
     """The calls of the libraries are counted per block."""
     with fks_setup("epem_jjj") as run:

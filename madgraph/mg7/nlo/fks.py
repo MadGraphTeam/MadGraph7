@@ -496,7 +496,9 @@ class SubprocessIntegrand:
         return generator
 
     def close(self):
-        self.provider.close()
+        from madgraph.mg7.nlo.libraries import close_matrix_elements
+
+        close_matrix_elements(self.provider, getattr(self, "_libraries", None))
 
 
 def ew_sudakov_order(configurations):
