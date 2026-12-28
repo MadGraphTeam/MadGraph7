@@ -224,13 +224,13 @@ c Two gluons or photons are listed in both orders: count the first only.
             endif
          elseif ( kk.eq.ii_fks .and. ll.ne.jj_fks )then
             if(.not.have_num(ione))then
-              call get_dkl_Sij(phat_ii,p(0,jj_fks),p(0,ione),p(0,itwo),
+              call get_dkl_Sij(pmass,phat_ii,p(0,jj_fks),p(0,ione),p(0,itwo),
      $             one,ii_fks,particle_type(ii_fks),jj_fks,
      $             particle_type(jj_fks),ione,xnums(ione),setsijzero)
               have_num(ione)=.true.
             endif
             xnum=xnums(ione)
-            call get_dkl_Sij(phat_ii,p(0,ll),p(0,ione),p(0,itwo),one,ii_fks,particle_type(ii_fks),ll,particle_type(ll),ione,
+            call get_dkl_Sij(pmass,phat_ii,p(0,ll),p(0,ione),p(0,itwo),one,ii_fks,particle_type(ii_fks),ll,particle_type(ll),ione,
      $     xden,setsijzero)
             if(setsijzero)then
               fks_Sij=0d0
@@ -239,13 +239,13 @@ c Two gluons or photons are listed in both orders: count the first only.
             inverseSij=inverseSij+xnum/xden
          elseif ( ll.eq.ii_fks .and. kk.ne.jj_fks )then
             if(.not.have_num(ione))then
-              call get_dkl_Sij(phat_ii,p(0,jj_fks),p(0,ione),p(0,itwo),
+              call get_dkl_Sij(pmass,phat_ii,p(0,jj_fks),p(0,ione),p(0,itwo),
      $             one,ii_fks,particle_type(ii_fks),jj_fks,
      $             particle_type(jj_fks),ione,xnums(ione),setsijzero)
               have_num(ione)=.true.
             endif
             xnum=xnums(ione)
-            call get_dkl_Sij(phat_ii,p(0,kk),p(0,ione),p(0,itwo),one,ii_fks,particle_type(ii_fks),kk,particle_type(kk),ione,
+            call get_dkl_Sij(pmass,phat_ii,p(0,kk),p(0,ione),p(0,itwo),one,ii_fks,particle_type(ii_fks),kk,particle_type(kk),ione,
      $     xden,setsijzero)
             if(setsijzero)then
               fks_Sij=0d0
@@ -254,13 +254,13 @@ c Two gluons or photons are listed in both orders: count the first only.
             inverseSij=inverseSij+xnum/xden
          else
             if(.not.have_num(itwo))then
-              call get_dkl_Sij(phat_ii,p(0,jj_fks),p(0,ione),p(0,itwo),
+              call get_dkl_Sij(pmass,phat_ii,p(0,jj_fks),p(0,ione),p(0,itwo),
      $             E_ii_resc,ii_fks,particle_type(ii_fks),jj_fks,
      $             particle_type(jj_fks),itwo,xnums(itwo),setsijzero)
               have_num(itwo)=.true.
             endif
             xnum=xnums(itwo)
-            call get_dkl_Sij(p(0,kk),p(0,ll),p(0,ione),p(0,itwo),one,kk,particle_type(kk),ll,particle_type(ll),itwo,xden,
+            call get_dkl_Sij(pmass,p(0,kk),p(0,ll),p(0,ione),p(0,itwo),one,kk,particle_type(kk),ll,particle_type(ll),itwo,xden,
      $     setsijzero)
             if(setsijzero)then
               fks_Sij=0d0
@@ -300,7 +300,8 @@ c Two gluons or photons are listed in both orders: count the first only.
       end
 
 
-      subroutine get_dkl_Sij(p1,p2,ka,kb,E1resc,i1,itype1,i2,itype2,ioneortwo,dkl_Sij,setsijzero)
+      subroutine get_dkl_Sij(pmass,p1,p2,ka,kb,E1resc,i1,itype1,i2,itype2,ioneortwo,dkl_Sij,setsijzero)
+c pmass are the masses of the active sector, which fks_Sij looks up once.
       use fks_phase_space_data, only: sqrtshat
       implicit none
       real*8 p1(0:3),p2(0:3),ka(0:3),kb(0:3),E1resc,dkl_Sij
@@ -309,7 +310,6 @@ c Two gluons or photons are listed in both orders: count the first only.
 
       include "nexternal.inc"
       include "fks_powers.inc"
-      include "coupl.inc"
 
 
       real*8 energy,E1,E2,beta,beta1,beta2,angle,costhfks,vtiny
@@ -319,7 +319,6 @@ c Two gluons or photons are listed in both orders: count the first only.
 
       double precision pmass(nexternal),zero
       parameter (zero=0d0)
-      include "pmass.inc"
 
       if(E1resc.lt.0.d0)then
         write(*,*)'Error #0 in dkl_Sij',E1resc,i1,i2
