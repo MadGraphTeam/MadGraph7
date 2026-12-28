@@ -148,7 +148,8 @@ def ensure_madspace(interactive=None, jobs=None) -> None:
     should pass the value explicitly.
 
     ``jobs`` is the number of parallel compilation jobs for the source build
-    (MG5's ``nb_core``); ``None`` lets the installer use every core.
+    (MG5's ``nb_core``); ``None`` lets the installer use every
+    available core.
     """
     if not madspace_is_installed():
         _run_installer("madspace", MADSPACE_DIR, interactive, jobs)

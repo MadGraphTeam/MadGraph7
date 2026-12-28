@@ -5448,10 +5448,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         import multiprocessing as mp
         import json
         budget = self._resolve_nb_core()
-        try:
-            budget = min(budget, mp.cpu_count())
-        except NotImplementedError:
-            pass
+        budget = min(budget, misc.available_cores())
         per = max(1, 2 * budget // len(gen_jobs))
         logger.info("MadSpin: generating the decay events of %s particles at "
                     "once, %s core(s) each", len(gen_jobs), per)

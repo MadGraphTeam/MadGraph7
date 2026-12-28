@@ -105,7 +105,7 @@ most ``parallel_jobs`` at once, instead of submitting them. It is not the same a
 ordinary run, which trains the subprocesses one after the other in one process and only
 parallelizes inside it with ``cpu_thread_pool_size`` threads. The jobs of ``local_parallel``
 are separate processes, so ``cpu_thread_pool_size`` is the number of threads of each of
-them: if it is ``-1``, the cores are divided between the jobs. It is mostly useful for
+them: if it is ``-1``, the available cores are divided between the jobs. It is mostly useful for
 testing cluster mode without a scheduler, and can pay off when one process does not keep
 the machine busy (many small subprocesses, or a GPU that idles during the MadNIS
 training). It adds work compared to an ordinary run, since the gridpacks are merged and

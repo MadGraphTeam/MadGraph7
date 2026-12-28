@@ -13885,8 +13885,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         Example: set nb_core 4
         """
         if args[0] in ['None', None, '0', 0]:
-            import multiprocessing
-            self.options['nb_core'] = multiprocessing.cpu_count()
+            self.options['nb_core'] = misc.available_cores()
         else:
             self.options['nb_core'] = int(args[0])
 
@@ -13929,7 +13928,8 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
            - 0: sequential execution of all steps
            - 1: use a job scheduler for cluster execution (set via the cluster_type parameter)
            - 2: parallel execution on the current machine (multi-core) [default]
-                use nb_core option to set the number of cores (default is all)
+                use nb_core option to set the number of cores (default is
+                all the cores this process may use)
         """
         return self.set_default('run_mode', args, log=log)
         
@@ -16279,7 +16279,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
             if sig not in [signatures[first] for first in unique]:
                 unique.append(number)
         workers = max(1, min(len(unique), 4))
-        cores = max(1, (self.options['nb_core'] or os.cpu_count() or 1) // workers)
+        cores = max(1, (self.options['nb_core'] or misc.available_cores()) // workers)
 
         logger_mg.info('NLO %s width of %d two-body decay(s) with MC@NLO (%d run(s)) ...',
                        '+'.join(corrections), len(channels), len(unique))

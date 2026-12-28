@@ -29,7 +29,6 @@ madspace is not installed.
 from __future__ import absolute_import
 
 import logging
-import multiprocessing
 import json
 import os
 import shutil
@@ -46,6 +45,7 @@ import madgraph.interface.extended_cmd as ext_cmd
 import madgraph.interface.master_interface as mgcmd
 from madgraph.mg7 import bootstrap as mg7_bootstrap
 import madgraph.various.banner as bannermod
+import madgraph.various.misc as misc
 
 LAUNCH_MODULE = 'madgraph.mg7.launch'
 _MG_ROOT = str(mg7_bootstrap.MG_ROOT)
@@ -327,12 +327,12 @@ class MG7LaunchWiringTest(unittest.TestCase):
         self.launch('')
         self.assertEqual(self.bootstrap_jobs, [3])
 
-        # `set nb_core None` resolves to the machine's core count
+        # `set nb_core None` resolves to the number of available cores
         self.bootstrap_jobs[:] = []
         self.cmd.do_set('nb_core None --no_save')
         self.launch('')
         self.assertEqual(self.bootstrap_jobs,
-                         [multiprocessing.cpu_count()])
+                         [misc.available_cores()])
 
 
 class MG7BootstrapTest(unittest.TestCase):
@@ -496,10 +496,10 @@ class MadspaceInstallCommandTest(unittest.TestCase):
         self.assertIn('install.py', args[1])
         self.assertEqual(args[-2:], ['-j', '5'])
 
-    def test_unset_nb_core_uses_every_core(self):
+    def test_unset_nb_core_uses_every_available_core(self):
         self.cmd.do_set('nb_core None --no_save')
         args = self.installer_args('madspace --source -y')
-        self.assertEqual(args[-2:], ['-j', str(multiprocessing.cpu_count())])
+        self.assertEqual(args[-2:], ['-j', str(misc.available_cores())])
 
     def test_an_explicit_job_count_is_left_alone(self):
         self.cmd.do_set('nb_core 5 --no_save')

@@ -10,6 +10,10 @@
        fermions or fermion number violation (g u~ > ul~ go in the MSSM, e+ e- > u u~ with a
        leptoquark): loops cut on a fermion with flipped fermion flow had the wrong sign. With
        'loop_optimized_output False' they were wrong for more processes (g u > ul go).
+   OM: if 'nb_core' is not set, use the cores available to the process (the allocation of a batch
+       job, the CPU quota of a container) and not all those of the machine: a job of 16 cores on
+       a node with 192 cores started up to 192 processes. The same for the default -1 of
+       cluster.parallel_jobs, and for the threads of pigz.
    OM: The first launch of a scripted run (./bin/madgraph FILE) use precompiled wheel instead 
        of compiling from source
    OM: LO flavour grouping (the default): a restriction that names only some of the grouped
