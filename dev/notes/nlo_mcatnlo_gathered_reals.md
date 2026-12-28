@@ -129,7 +129,7 @@ The comparison with FxFx merging (p p > e+ e- j, `ptj` 10) found a defect of the
 | `vector_size` 16, gathered reals, without the fix | 662 | 207 |
 | `vector_size` 16, both codes with the fix | 663 | 658 |
 
-The records are now swapped with the draw (`mc_shower_state.f`), as the colour and the shower scales of the event already were. S events, momenta, weights and rates were not affected. The fix is a commit of its own and is needed without the gathered reals too.
+The records are now swapped with the draw (`mc_shower_state.f`), as the colour and the shower scales of the event already were. S events, momenta, weights and rates were not affected. The fix is a commit of its own and is needed without the gathered reals too. `main` and the releases since v0.4.0 have the same table outside the draws (read in the code, not run there).
 
 With the fix in both codes, the replay gives the same grids, rate (460.2 pb), particles, momenta, weights and scales. 2 of 2000 events have another label for the lepton pair in the `<clustering>` line, photon instead of Z. When several diagrams fit a clustering equally well, `set_cluster_conf` picks one with a counter of its calls. That is not a recorded random number, so it follows the order of the draws. At `vector_size` 1 the two codes are byte-identical with FxFx too.
 
