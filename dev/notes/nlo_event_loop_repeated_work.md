@@ -11,9 +11,10 @@ With the reals, the Borns and the virtual numerator in MadMatrix, the Fortran ar
 | 1 | `c2e045b48b` | reset only the scales and strings that an event uses |
 | 2 | `6185ba62de` | S functions: one value per event, one numerator per call |
 | 2b | `54ad379aa1` | S functions: `x*sqrt(x)` instead of `x**1.5d0` |
-| 3 | `28dff0f0ae` | jet cuts: no FastJet call for two partons |
 | 4a | `8cabbaae0d` | shower scales: cluster a Born once per draw |
 | 4b | `24f1b55168` | R2 and UV couplings computed only for the virtual |
+
+Item 3, a formula that replaced FastJet for two partons in the jet cuts (`28dff0f0ae`), was dropped in `18607891e1`: the cuts always use FastJet. See "Dropped" below.
 
 ### 1. Resets per event
 
@@ -34,12 +35,6 @@ Inside the routine:
 - The table of the pairs to skip was rebuilt at every call. A direct test replaces it: a pair listed in both orders counts once.
 
 The square-root form of the power is a separate commit because it can change the last digit. Other values of `fks_a` and `fks_b` still use the general power.
-
-### 3. Two partons in the jet cuts
-
-`passcuts_jets` only asks for at least one jet. For two partons, FastJet's generalised-kT algorithms merge them if their distance is below the radius, whatever the power: both beam distances are then larger than the mutual one. So the cut looks at the two partons and at their sum. The distance is computed only if these give different answers.
-
-Three partons or more still use FastJet, and so does FxFx.
 
 ### 4a. Shower scales of the Born
 
@@ -63,22 +58,27 @@ Readers checked:
 
 So an NLO output now computes them only when `updateloop` is set. That was already the rule for the loop parameters and couplings that do not depend on alpha_s. A coupling is skipped only if its name marks it as R2 or UV and no tree-level vertex uses it. The other outputs (MadLoop, loop-induced, reweighting) are unchanged.
 
+### Dropped: two partons in the jet cuts (item 3)
+
+`passcuts_jets` only asks for at least one jet. For two partons, FastJet's generalised-kT algorithms merge them if their distance is below the radius, whatever the power, so a direct test gives the same answer. It agreed with FastJet on all random points and saved 5.9% of the integration of `p p > e+ e- j` and 2.3% of `p p > t t~ j`. It was dropped by choice, not because of a wrong result: the cuts always run FastJet. `cuts.f` is the same as at the baseline.
+
 ## CPU before and after
 
 Measured on Cascade Lake Xeons with AVX-512, `--me_exporter=mg7`, 16 draws per cohort, no folding. Each version is the executable of the same output with commits 1 to N applied. Eight pinned jobs ran at a time and each version ran 8 to 24 times, in rotated order. Instructions reproduce to better than 0.1%, CPU cycles to 0.3 to 1%, so the steps are given in instructions and the totals in both.
 
+The first runs included item 3. The totals of `e+ e- j` and `t t~ j` were measured again without it, in jobs of three versions; the other processes never have two partons in the cuts, so theirs stand.
+
 ### Integration (MINT step 1, fixed number of points)
 
-| process | CPU before | 1 | 2 | 2b sqrt | 3 | 4a | 4b | all, instructions | all, cycles |
-|---|---|---|---|---|---|---|---|---|---|
-| `e+ e- > j j` | 15.5 s | 0 | -0.9% | -1.1% | 0 | +0.2% | -0.3% | -2.1% | +0.5 ± 0.3% |
-| `p p > e+ e-` | 12.4 s | 0 | -0.6% | -0.6% | 0 | -1.0% | -0.4% | -2.6% | -0.5 ± 0.4% |
-| `p p > t t~` | 11.9 s | 0 | -3.1% | -1.7% | 0 | -1.7% | -3.0% | -9.6% | -8.4 ± 0.7% |
-| `p p > e+ e- j` | 20.9 s | 0 | -2.3% | -1.8% | -5.9% | -1.8% | -1.6% | -13.3% | -14.7 ± 0.4% |
-| `p p > t t~ j` | 8.1 s | 0 | -3.7% | -1.8% | -2.3% | -1.2% | -1.2% | -10.2% | -11.5 ± 0.6% |
+| process | CPU before | 1 | 2 | 2b sqrt | 4a | 4b | all, instructions | all, cycles |
+|---|---|---|---|---|---|---|---|---|
+| `e+ e- > j j` | 15.5 s | 0 | -0.9% | -1.1% | +0.2% | -0.3% | -2.1% | +0.5 ± 0.3% |
+| `p p > e+ e-` | 12.4 s | 0 | -0.6% | -0.6% | -1.0% | -0.4% | -2.6% | -0.5 ± 0.4% |
+| `p p > t t~` | 11.9 s | 0 | -3.1% | -1.7% | -1.7% | -3.0% | -9.6% | -8.4 ± 0.7% |
+| `p p > e+ e- j` | 20.9 s | 0 | -2.3% | -1.8% | -1.8% | -1.6% | -7.4% | -7.5 ± 0.5% |
+| `p p > t t~ j` | 8.1 s | 0 | -3.7% | -1.8% | -1.2% | -1.2% | -7.9% | -7.7 ± 0.5% |
 
 - `e+ e- > j j` and `p p > e+ e-` do not get measurably faster here. The code layout alone moves the cycles by 1 to 2% between versions, as much as these steps.
-- The formula for two partons (3) acts only when the Born has one light parton. `t t~` and `e+ e-` never have two. `e+ e- > j j` always has three, because the cuts also count the parton of zero momentum of the counterterms, so it still uses FastJet.
 - One call of `fks_Sij` takes 126 ns instead of 281 ns, and 25 ns when the value is found (laptop, five particles, with 2b).
 
 ### Event generation (MINT step 2) and `reweight_xsec_events`
@@ -88,8 +88,8 @@ Measured on Cascade Lake Xeons with AVX-512, `--me_exporter=mg7`, 16 draws per c
 | `e+ e- > j j` | 8000 | 11.2 s | 8.3 s | 8.4 s | -29.7% | -30.0% | -27.0 ± 1.0% |
 | `p p > e+ e-` | 6000 | 13.8 s | 11.4 s | 11.5 s | -21.6% | -22.5% | -19.2 ± 0.7% |
 | `p p > t t~` | 2500 | 16.7 s | 15.2 s | 14.6 s | -7.6% | -11.8% | -13.7 ± 0.6% |
-| `p p > e+ e- j` | 1000 | 30.9 s | 30.3 s | 26.7 s | -2.1% | -13.4% | -14.2 ± 0.3% |
-| `p p > t t~ j` | 400 | 34.8 s | 34.6 s | 31.2 s | -0.7% | -10.4% | -11.0 ± 0.5% |
+| `p p > e+ e- j` | 1000 | 27.0 s | | 24.8 s | -2.1% | -8.7% | -9.0 ± 0.5% |
+| `p p > t t~ j` | 400 | 33.8 s | | 31.1 s | -0.7% | -8.1% | -8.6 ± 0.5% |
 
 `reweight_xsec_events` changes only with item 1:
 
@@ -102,6 +102,8 @@ Measured on Cascade Lake Xeons with AVX-512, `--me_exporter=mg7`, 16 draws per c
 | `p p > t t~ j` | 1.8 s | 1.6 s | -8.5% |
 
 ### A complete run, profiled with MadFlame
+
+This run still included item 3, which is now dropped. FastJet in the jet cuts was 2.1% of the run, so about 8% of the CPU time is saved without it (estimate, the complete run was not repeated).
 
 `p p > t t~ j [QCD]`, 10000 events, `vector_size` 16, no folding, 12 cores: `daa421bbb6` and `385d2dd1b5` side by side
 on the two sockets of one Cascade Lake node, then a second round with the sockets swapped. The number of matrix element
@@ -123,25 +125,25 @@ virtual takes a larger share there.
 
 Checked on `p p > e+ e- j` only.
 
-- **Integration:** -8.3% instructions, -10.6 ± 1.4% cycles. Per item: 0, -1.5%, -1.1%, -3.6%, -1.1%, -1.0%.
-- **Event generation:** -9.2% instructions, -10.4 ± 0.5% cycles, of which item 1 is -1.6%.
+- **Integration:** -4.7% instructions, -4.3 ± 0.6% cycles. Items 1, 2, 2b, 4a and 4b: 0, -1.5%, -1.1%, -1.1%, -1.0%.
+- **Event generation:** -6.0% instructions, -6.3 ± 0.5% cycles. Item 1 gives -1.6% instructions.
 - **`reweight_xsec_events`:** -14.2% instructions.
 
 ## Validation
+
+The checks below were made with item 3 included. Without it, the integration grids and 4800 events (`p p > e+ e- j` with both exporters, `p p > t t~ j` with `--me_exporter=mg7`) are identical to those with it.
 
 - **Events:** full MC@NLO runs (generation, grids, integration, events with scale weights, seed 42) give the same event file, byte for byte, before and after all commits except 2b. Ten outputs: `e+ e- > j j`, `p p > e+ e-`, `p p > t t~`, `p p > e+ e- j` and `p p > t t~ j`, each with `--me_exporter=mg7` (grouped) and with the Fortran exporter; 2000, 2000, 2000, 1000 and 500 events.
 - **Each commit alone:** in the timing runs, the integrals and grids of commits 1 and 2 are identical to the baseline, and those of 3, 4a and 4b to those of 2b.
 - **Fixed order:** the same runs before and after (all commits except 2b, seed 42) give identical integration grids and histogram files, for `p p > t t~` with both exporters, `p p > e+ e- j` with `--me_exporter=mg7` and `e+ e- > j j` with the Fortran exporter.
 - **What 2b changes:** the last digits of the grids. With the same grids, none of 11900 events in four processes changes its particles, weight or scales. In 13 of them the reweighting record differs, in contributions that cancel to about 1e-17 or in the last printed digit.
 - **S function:** old and new routine agree bit for bit on 60000 random calls that change every part of the key (before 2b).
-- **Two partons:** the formula and FastJet agree on all random points, for the three algorithms, with and without an eta cut.
 
-New unit tests: `test_fks_sij_kept_value.py`, `test_two_parton_jets.py`, `test_nlo_loop_couplings.py`, and new cases in `test_fxfx_lhe_io.py` and `test_cluster_optimization.py`.
+New unit tests: `test_fks_sij_kept_value.py`, `test_nlo_loop_couplings.py`, and new cases in `test_fxfx_lhe_io.py` and `test_cluster_optimization.py`.
 
 No IOTest golden drifts because of these commits. Two were already out of date at the baseline and fail in the same way there: `testIO_test_pptt_ewsudakovSA` and `testIO_test_ppzz_ewsudakov`.
 
 ## Limits
 
-- For Borns with two light partons, dropping the parton of zero momentum before the jet cut would give the counterterms the two-parton formula as well. Not done: three partons were to stay with FastJet.
-- FxFx keeps its own path: no stored scales, FastJet for every multiplicity, strings blanked per event.
+- FxFx keeps its own path: no stored scales, strings blanked per event.
 - With two threads in one process, the kept S function would need one copy per thread, like the other saved variables of these routines. The event loop runs in one thread.
