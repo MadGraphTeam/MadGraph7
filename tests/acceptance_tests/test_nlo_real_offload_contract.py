@@ -57,9 +57,9 @@ def native_bridge_link_flags(directory="."):
     if sys.platform == 'darwin':
         return ['-L'+str(directory), '-lnlo_real_bridge', '-Wl,-rpath,@loader_path', '-lc++', '-ldl']
     return ['-L'+str(directory), '-lnlo_real_bridge', '-Wl,-rpath,$ORIGIN', '-lstdc++', '-ldl']
-# The bridge wrapper of an mg7 output and the ME journal module it uses
-# (built with it, nlo_real_offload.mk).
-NLO_REAL_OFFLOAD_OBJECTS = ['nlo_real_offload.o', 'me_journal.o']
+# The bridge wrapper of an mg7 output and the modules it uses, the ME journal
+# and the state of the reals (built with it, nlo_real_offload.mk).
+NLO_REAL_OFFLOAD_OBJECTS = ['nlo_real_offload.o', 'me_journal.o', 'mc_point_state.o']
 ORACLE_PATH = pjoin(
     MG5DIR, 'tests', 'input_files', 'nlo_real_amplitudes_oracle.json')
 

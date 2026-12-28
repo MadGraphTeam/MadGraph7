@@ -6787,19 +6787,12 @@ RESTART = %(mint_mode)s
         everything that does not depend on it, then the libraries."""
         variables = dict(P_DIRS=p_dirs, EXECUTABLES=executables)
         todo = ['virtual_libraries', 'executables', 'library_objects']
-        errors = []
 
         def build_probes(tree, names):
-            # hel_recycling_filter takes any failure for that of a probe, and
-            # goes on without recycling
             targets = ['probes'] + todo
             del todo[:]
-            try:
-                build_output(self.me_dir, targets, self.nb_core, PROBE_TREE=tree,
-                             PROBE_DIRS=names, **variables)
-            except Exception as error:
-                errors.append(error)
-                raise
+            build_output(self.me_dir, targets, self.nb_core, PROBE_TREE=tree,
+                         PROBE_DIRS=names, **variables)
 
         try:
             if misc.glob(pjoin(self.me_dir, 'SubProcesses', 'PMM_*')) or \
@@ -6809,8 +6802,6 @@ RESTART = %(mint_mode)s
                     gpu_reals=self.nlo_real_backend() in ('cuda', 'hip'),
                     mg5_path=self.options.get('mg5_path'), nb_core=self.nb_core,
                     build_probes=build_probes)
-            if errors:
-                raise errors[0]
             build_output(self.me_dir, ['all'] if todo else ['libraries'], self.nb_core,
                          **variables)
         except MadGraph5Error as error:

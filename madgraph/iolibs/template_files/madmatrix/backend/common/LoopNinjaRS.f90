@@ -54,7 +54,7 @@ contains
     complex(c_double_complex), intent(out) :: res(0:2, lanes)
     integer(c_int), intent(out) :: statuses(lanes)
     complex(KI_NRS) :: r1(lanes)
-    call ninjars_tensor_evaluate_batch(coefs, n, rank, lanes, s, p, m2, mur2, res, r1, statuses, pole_mode, direction)
+    call ninjars_tensor_evaluate_lanes(coefs, n, rank, lanes, s, p, m2, mur2, res, r1, statuses, pole_mode, direction)
   end subroutine mm_ninjars_dp_batch
 
   ! MP_NINJARS_LOOP for the integral of group g in CTMode ctmode (4 or 5): n lines, rank rank,

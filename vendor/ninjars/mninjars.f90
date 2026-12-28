@@ -18,7 +18,7 @@ module mninjars
   integer, parameter, public :: NINJARS_POLES_NONE = 3
   integer, parameter :: record_size = 64
   type(c_ptr), save :: context = c_null_ptr
-  public :: ninjars_tensor_evaluate_compensated, ninjars_tensor_evaluate_batch
+  public :: ninjars_tensor_evaluate_compensated, ninjars_tensor_evaluate_lanes
   public :: ninjars_tensor_evaluate, ninjars_error_message, ninjars_finalize
 
   interface ninjars_tensor_evaluate
@@ -132,7 +132,9 @@ contains
   ! ninjars_tensor_evaluate in double precision for lanes numerators with the same
   ! n and rank, each with its own kinematics, masses and scale: the last dimension
   ! of every argument. Each lane has the results and status of a call of its own.
-  subroutine ninjars_tensor_evaluate_batch(coeff,n,rank,lanes,s,p,m,mu2,res,r1,statuses,pole_mode,direction)
+  ! (Until ABI 5 ninjars_tensor_evaluate_batch, without direction: an object compiled
+  ! for that one must not link with this library.)
+  subroutine ninjars_tensor_evaluate_lanes(coeff,n,rank,lanes,s,p,m,mu2,res,r1,statuses,pole_mode,direction)
     integer, intent(in) :: n,rank,lanes
     complex(KI_NRS), intent(in) :: coeff(coefficient_count(rank),lanes),m(n,lanes)
     real(KI_NRS), intent(in) :: s(n,n,lanes),p(0:3,n,lanes),mu2(lanes)

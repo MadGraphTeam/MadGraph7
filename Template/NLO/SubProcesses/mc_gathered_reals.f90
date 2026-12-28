@@ -10,6 +10,7 @@ module mc_gathered_reals
        mc_consume_provider_result,mc_dispatch_provider_wave
   use mc_point_state, only: native_real_emission,real_idle,complete_native_real,consume_native_real
   use mc_context_memory, only: reserve_context,real_store,memory_enabled
+  use mc_batch_trace, only: trace_drop
   implicit none
   private
   include 'orders.inc'
@@ -138,7 +139,10 @@ contains
     type(gathered_reals),intent(inout) :: list
     integer :: i
     do i=1,list%n
-       requests(list%real(i)%request)%ready=.true.
+       associate(request=>requests(list%real(i)%request))
+         request%ready=.true.
+         call trace_drop(request%owner,request%trace_id)
+       end associate
     enddo
     list%n=0
     list%latest=0

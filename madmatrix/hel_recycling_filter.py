@@ -205,7 +205,8 @@ class ProbeTree(object):
     builder, if given, compiles the probes of the directories it is called with
     (the directory they are in, their names there) instead of a make of their
     own: an NLO launch builds them with the rest of the output, on the same
-    cores."""
+    cores. What it raises (output_error) is an error of the output: a probe
+    that does not compile is only absent afterwards."""
 
     def __init__(self, root, nb_core=None, generic_frame=False, builder=None):
         self.root = os.path.realpath(root)
@@ -213,6 +214,7 @@ class ProbeTree(object):
         self.nb_core = nb_core or os.cpu_count() or 1
         self.generic_frame = generic_frame
         self.builder = builder or self._make
+        self.output_error = None
 
     def reset(self):
         shutil.rmtree(self.path, ignore_errors=True)
@@ -278,8 +280,13 @@ class ProbeTree(object):
         self._skeleton()
         for pdir in todo:
             self._copy(pdir)
-        self.builder(pjoin(self.path, 'SubProcesses'),
-                     [os.path.basename(self._target(pdir)) for pdir in todo])
+        try:
+            self.builder(pjoin(self.path, 'SubProcesses'),
+                         [os.path.basename(self._target(pdir)) for pdir in todo])
+        except Exception as error:
+            if self.builder != self._make:
+                self.output_error = error
+            raise
         errors = {}
         for pdir in todo:
             target = self._target(pdir)
@@ -547,7 +554,8 @@ def update(root, cards, pdirs, nb_core=None, subprocesses_json=None, log=None,
     the matrix elements are evaluated in a frame whose beams are not along z
     (see the module docstring). Without library_tags every filter is built
     under the name of the output's own library: for callers that load it in a
-    new process each time (NLO). build_probes: see builder in ProbeTree."""
+    new process each time (NLO). build_probes: see builder in ProbeTree; what
+    it raises is raised here, before anything is written."""
     log = log or logger
     key = ['plain'] if cards is None else cards_key(cards, generic_frame)
     tree = ProbeTree(root, nb_core, generic_frame, build_probes)
@@ -564,6 +572,10 @@ def update(root, cards, pdirs, nb_core=None, subprocesses_json=None, log=None,
         try:
             filters = dict(zip(states, map(tree.measure_all(paths, cards).get, paths)))
         except Exception as error:
+            if tree.output_error:
+                # the output does not build: nothing was measured, and the
+                # next launch must do it
+                raise
             # whatever stops the probes, the plain code is right
             filters = dict.fromkeys(states, error)
     for pdir, state in states.items():

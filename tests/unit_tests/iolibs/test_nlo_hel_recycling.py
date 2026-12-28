@@ -232,6 +232,27 @@ class TestLaunchPass(unittest.TestCase):
                     self.assertIn(str(error), str(log.warning.call_args))
                     self.assertEqual(output.recycled(), [])
 
+    def test_an_output_that_does_not_build(self):
+        """The build of the caller has more than the probes. Its error stops the
+        launch and leaves no filter behind: the next launch with the same cards
+        measures again"""
+        output = self.output(names=['PMM_B1_R1'])
+        states = lambda: {str(path): path.read_text() for path in
+                          output.root.glob('SubProcesses/*/%s' % hel_recycling_filter.STATE)}
+        before, calls = states(), []
+
+        def build(tree, names):
+            calls.append(names)
+            raise RuntimeError('a Fortran error')
+
+        for launch in (1, 2):
+            with mock.patch.object(hel_recycling_filter.ProbeTree, 'available', return_value=True), \
+                    self.assertRaisesRegex(RuntimeError, 'a Fortran error'):
+                nlo_hel_recycling.update(str(output.root), {REAL: True, BORN: True}, str(output.card),
+                                         log=mock.Mock(), build_probes=build)
+            self.assertEqual(calls, [['PMM_B1_R1']] * launch)
+            self.assertEqual(states(), before)
+
     def test_probe_of_a_born(self):
         """It is built as a Born (NloBornData.h), whose helicities are all kept,
         but without its EW Sudakov amplitudes, whose units do not compile in a

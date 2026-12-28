@@ -264,7 +264,7 @@ reweight_xsec_events: $(RWGFILES) makefile $(LIBS)
 	strip reweight_xsec_events
 
 libMadLoop.a:
-	for dir in `ls -d V*`; do cd $$dir; make; cd ../; done
+	+for dir in `ls -d V*`; do $(MAKE) -C $$dir || exit 1; done
 
 # Each reader and writer of the active point needs the module interface.
 # Keep this below executable targets so it does not change the default goal.
@@ -302,7 +302,7 @@ mc_event_records.o weight_lines.o mc_native_cohort.o: mc_context_memory.o
 handling_lhe_events.o write_event.o: mc_event_records.o
 # the header of the event files repeats the run card, compiled in
 handling_lhe_events.o: run_card.inc
-mc_gathered_reals.o: mc_native_context.o mc_point_state.o mc_context_memory.o weight_lines.o FKSParams.o orders.inc
+mc_gathered_reals.o: mc_native_context.o mc_batch_trace.o mc_point_state.o mc_context_memory.o weight_lines.o FKSParams.o orders.inc
 native_mc_point.o: mc_gathered_reals.o mc_point_state.o genps_fks.o weight_lines.o mc_native_context.o mc_shower_state.o mint_module.o
 mc_native_cohort.o: mint_module.o native_mc_point.o mc_native_context.o mc_gathered_reals.o
 mc_event_queues.o: mc_event_records.o mc_decision_ledger.o mint_module.o

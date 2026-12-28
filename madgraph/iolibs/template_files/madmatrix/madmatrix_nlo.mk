@@ -116,7 +116,9 @@ $(NLO_BORN_OBJECTS): objects@%: commonlib_born
 	+@$(NLO_BORN_SUBMAKE) -C $(SUBPROCESSES)/$* MADMATRIX_COMMONLIB_EXTERNAL=1 unrecycled_objects
 endif
 
+# cleanall removes the builds of every backend and precision. A virtual has no
+# other precision than d, and a GPU backend may not be installed here.
 clean_libraries:
 	+@set -e; for directory in $(NLO_REAL_DIRS) $(NLO_VIRTUAL_COMMON); do \
-	  $(NLO_SUBMAKE) -C $(SUBPROCESSES)/$$directory cleanall; \
+	  $(NLO_SUBMAKE) BACKEND=scalar FPTYPE=d -C $(SUBPROCESSES)/$$directory cleanall; \
 	done

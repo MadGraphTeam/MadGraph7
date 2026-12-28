@@ -6,12 +6,14 @@ The lines must be, bit for bit, those that the draw writes when it has the
 matrix element at once (compute_real_emission_finish): the same ones, in the
 same order.
 """
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 from tests.unit_tests.fks.test_real_channels_phase_space import fortran_routine
 
@@ -45,7 +47,7 @@ class TestGatheredReals(unittest.TestCase):
             (cls.work / name).write_text(contents)
         result = subprocess.run(
             ['gfortran', '-O', '-fcheck=all', '-I.', '-ffixed-line-length-132', '-o', 'check',
-             TEMPLATE / 'mc_context_memory.f90', 'support.f90', TEMPLATE / 'mc_point_state.f',
+             TEMPLATE / 'mc_context_memory.f90', TEMPLATE / 'mc_batch_trace.f90', 'support.f90', TEMPLATE / 'mc_point_state.f',
              TEMPLATE / 'weight_lines.f', TEMPLATE / 'mc_gathered_reals.f90', 'routines.f', 'check.f90'],
             cwd=cls.work, capture_output=True, text=True)
         if result.returncode:
@@ -80,7 +82,11 @@ class TestGatheredReals(unittest.TestCase):
         self.assertEqual(self.lines('gather', 'nan')[-1], direct)
 
     def test_the_requests_of_a_rejected_draw_are_not_evaluated(self):
-        self.assertIn('STATE', self.lines('drop', 'plain')[-1])
+        """The trace of the batches says that they are given up."""
+        trace = self.work / 'drop.trace'
+        with mock.patch.dict(os.environ, MG7_MC_BATCH_TRACE=str(trace)):
+            self.assertIn('STATE', self.lines('drop', 'plain')[-1])
+        self.assertEqual(trace.read_text().splitlines()[1:], ['DROP 7 %d' % i for i in range(1, 5)])
 
     def test_every_field_of_a_line_moves_with_it(self):
         """remove_weight_lines closes gaps: it must know all that add_wgt sets."""
@@ -138,7 +144,7 @@ module mc_native_context
      complex(8),allocatable :: complex_values(:)
   end type
   type native_provider_request
-     integer(8) :: owner=0
+     integer(8) :: owner=0,trace_id=0
      integer :: sequence=0,fold=0,row=0
      real(8) :: momenta(0:3,5),total,components(3)
      type(model_state) :: model
@@ -160,6 +166,7 @@ contains
     integer(8),intent(in) :: owner
     integer,intent(in) :: sequence,fold
     req%owner=owner
+    req%trace_id=sequence
     req%sequence=sequence
     req%fold=fold
     req%row=sector

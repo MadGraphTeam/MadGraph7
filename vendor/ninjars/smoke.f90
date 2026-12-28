@@ -51,7 +51,7 @@ program smoke
   mb(1,2) = cmplx(9,1,kind=KI_NRS)
   pb = 0
   sb = 0
-  call ninjars_tensor_evaluate_batch(cb,1,0,3,sb,pb,mb,[4.0_KI_NRS,4.0_KI_NRS,4.0_KI_NRS],rb,r1b,lane_status)
+  call ninjars_tensor_evaluate_lanes(cb,1,0,3,sb,pb,mb,[4.0_KI_NRS,4.0_KI_NRS,4.0_KI_NRS],rb,r1b,lane_status)
   if (any(lane_status /= [NINJARS_SUCCESS,NINJARS_ERROR,NINJARS_SUCCESS])) stop 20
   if (any(rb(:,1)/=r) .or. any(rb(:,3)/=r) .or. any(rb(:,2)/=0)) stop 21
   delta = 2.0_KI_QNRS**(-100)

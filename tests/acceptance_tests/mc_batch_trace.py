@@ -6,7 +6,10 @@ draw and request numbers. Each job must preserve its own issue/commit order.
 Only the traces of an mg7 output (--me_exporter=mg7) qualify: it evaluates
 every real through UMAMI, with no Fortran fallback, so a PROVIDER line of
 another backend and a CANCEL line (a call given back to the Fortran real
-matrix elements, which an mg7 output no longer has) are errors
+matrix elements, which an mg7 output no longer has) are errors. A draw may ask
+for the reals of all its FKS sectors before the call that evaluates them
+(dev/notes/nlo_mcatnlo_gathered_reals.md), so a packed call can have several of
+its requests, and a draw rejected in between drops its own
 (dev/notes/nlo_mg7_fortran_free_phase3e.md). A Fortran output writes no
 PROVIDER lines.
 """
@@ -72,7 +75,6 @@ def read_job(lines):
                 owner, req, fold, sector, flavour = map(int, args[:5])
                 sample = tuple(args[5:])
                 require(owner in live and req == last_request + 1, "invalid request owner or sequence")
-                require(not live[owner], "multiple outstanding requests for one owner")
                 require(fold >= 0 and sector > 0 and flavour > 0, "invalid FKS routing")
                 require(len(sample) >= 6 and (len(sample) - 2) % 4 == 0, "invalid physical momentum count")
                 for word in sample:
@@ -85,7 +87,6 @@ def read_job(lines):
                 require(call == last_call + 1 and ids and len(ids) == len(set(ids)), "bad packed IDs")
                 require(all(req in requests and req not in bound for req in ids), "bound unknown or repeated request")
                 bound.update(ids)
-                require(len({requests[req][0] for req in ids}) == len(ids), "repeated MINT owner")
                 last_call = call
                 calls[call] = dict(ids=ids, inputs={}, outputs={}, scatter={}, mapping={}, flavours=set())
             elif tag == "CANCEL":
@@ -160,6 +161,15 @@ def read_job(lines):
                 live[owner].remove(req)
                 del requests[req]
                 bound.remove(req)
+            elif tag == "DROP":
+                # a rejected draw gives up a request, usually before the
+                # packed call that would have evaluated it
+                owner, req = map(int, args)
+                require(owner in live and req in live[owner], "dropped the request of another owner")
+                require(req not in bound or len(requests[req]) == 2, "dropped a request during its call")
+                live[owner].remove(req)
+                bound.discard(req)
+                del requests[req]
             else:
                 raise TraceError("unknown event "+tag)
             counts[tag] += 1

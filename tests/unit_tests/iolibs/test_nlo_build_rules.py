@@ -211,8 +211,10 @@ class TestLibraries(BuildRules):
     def test_clean(self):
         self.write_output(self.TWO)
         log = self.make('-f', 'nlo_real.mk', 'clean', cwd=pjoin(self.subprocesses, 'P0_b'))
-        self.assertEqual(sorted(line.split()[1] for line in log),
-                         ['PMM_B1_B', 'PMM_B1_R1', 'PMM_B2_R1', 'PMM_B2_V', 'PMM_V'])
+        # with the precision of the virtual, the only one its makefile takes
+        self.assertEqual(sorted(line.split(' ', 1)[1] for line in log),
+                         ['%s scalar d own' % name for name in
+                          ('PMM_B1_B', 'PMM_B1_R1', 'PMM_B2_R1', 'PMM_B2_V', 'PMM_V')])
 
 
 class TestIdenticalReals(BuildRules):
@@ -306,10 +308,7 @@ class TestLaunch(BuildRules):
 
         def update(me_dir, run_card, build_probes, **options):
             if probes:
-                try:
-                    build_probes('tree', probes)
-                except Exception:
-                    pass  # as hel_recycling_filter.update, which then writes the plain code
+                build_probes('tree', probes)
 
         class Command(run_interface.aMCatNLOCmd):
             __init__ = __del__ = lambda self: None

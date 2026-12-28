@@ -466,7 +466,8 @@ Recycling behaves as on CascadeLake. The SIMD width does not: the plain code of 
 with `avx512y`, by 1.2x to 1.6x on Ice Lake, 1.3x to 1.7x on Turin and 0.9x to 1.2x on Genoa.
 
 With the pages of a real run (table above) times the cost of a page, the reals and Borns of one fixed-order run would take,
-in seconds, plain > recycled:
+in seconds, plain > recycled. The pages are those of the counting runs, which are much smaller than the timed ones: only
+the ratios can be compared with "Whole runs on newer processors", not the seconds.
 
 | process | processor | AVX2 | `avx512y` | `simd_512` | `avx512y` / `simd_512`, recycled | four-quark reals, `simd_512` |
 |---|---|---|---|---|---|---|

@@ -62,6 +62,27 @@ class NativeDispatchGate(unittest.TestCase):
                 with self.assertRaisesRegex(TraceError,message):
                     read_job(io.StringIO(good.replace(before,after)))
 
+    def test_draws_that_ask_for_several_reals(self):
+        """All the reals of a draw are requested before the packed call, and a
+        draw rejected in between drops its own."""
+        lines = trace(0).splitlines()
+        second = [line.replace("REQUEST 2 2 1 3", "REQUEST 1 2 1 4") for line in lines
+                  if line != "DRAW 0 2" and line != "COMMIT 0 2"]
+        gathered = "\n".join(second).replace("CONSUME 2 2", "CONSUME 1 2")
+        counts = read_job(io.StringIO(gathered))["counts"]
+        self.assertEqual((counts["REQUEST"], counts["BIND"]), (2, 1))
+        with self.assertRaisesRegex(TraceError, "consumed"):
+            read_job(io.StringIO("\n".join(line for line in gathered.splitlines()
+                                           if not line.startswith("CONSUME 1 2"))))
+        extra = lines[2].replace("REQUEST 1 1 1 3", "REQUEST 3 3 1 3")
+        dropped = "\n".join(lines[:5] + ["DRAW 0 3", extra, "DROP 3 3"] + lines[5:] + ["COMMIT 0 3"])
+        self.assertEqual(read_job(io.StringIO(dropped))["counts"]["DROP"], 1)
+        for before, after, message in (
+                ("DROP 3 3\n", "", "consumed"), ("DROP 3 3", "DROP 2 3", "another owner"),
+                ("DROP 3 3", "DROP 3 3\nDROP 3 3", "another owner")):
+            with self.subTest(after=after), self.assertRaisesRegex(TraceError, message):
+                read_job(io.StringIO(dropped.replace(before, after)))
+
     def test_only_umami_providers_and_no_fallback(self):
         """An mg7 output evaluates every real through UMAMI and gives no call
         back to Fortran real matrix elements (it has none)."""

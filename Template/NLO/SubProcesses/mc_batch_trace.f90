@@ -6,7 +6,7 @@ module mc_batch_trace
   use iso_fortran_env, only: int64, real64
   implicit none
   private
-  public :: batch_trace_unit, trace_request, trace_bind, trace_result, trace_consume
+  public :: batch_trace_unit, trace_request, trace_bind, trace_result, trace_consume, trace_drop
   public :: trace_umami_input, trace_umami_output, trace_mapping
   public :: real_profile_active, mc_real_profile_open, mc_real_profile_close, mc_real_profile_step
   logical, protected, save :: real_profile_active=.false.
@@ -105,6 +105,13 @@ contains
     request=next_request
     write(unit,'(a,5(1x,i0),*(1x,z16.16))') 'REQUEST',draw,request,fold,sector,flavour, &
       transfer(g,0_int64),transfer(ew,0_int64),((transfer(p(mu,leg),0_int64),leg=1,size(p,2)),mu=1,size(p,1))
+  end subroutine
+
+  ! A rejected draw does not need the results of its open requests
+  subroutine trace_drop(draw,request)
+    integer(int64), intent(in) :: draw,request
+    if(batch_trace_unit()==-1 .or. request==0) return
+    write(unit,'(a,2(1x,i0))') 'DROP',draw,request
   end subroutine
 
   ! Called directly before dispatch with the densely packed request IDs.
