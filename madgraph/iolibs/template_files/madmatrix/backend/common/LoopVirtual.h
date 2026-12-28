@@ -394,7 +394,7 @@ namespace madmatrix
       // NinjaRS's plain double-precision reductions of the page that evaluate takes, computed in
       // batches before its events: [event][CTMode 1, 2][ngroups][nsqso]. collectBatches makes them,
       // reduce queues them (queueBatch) and then reads them
-      struct Batch // the queued integrals of one number of lines and rank, one after the other
+      struct Batch // the queued integrals of one number of lines and rank, in one CTMode, one after the other
       {
         std::vector<std::complex<double>> coefs, m2;
         std::vector<double> s, p, mur2;
@@ -407,12 +407,14 @@ namespace madmatrix
       };
       static constexpr int batchLanes = 32; // the integrals of a full batch
       void collectBatches( const Event* events, int nevents );
-      void queueBatch( int n, int rank, std::size_t where, const std::complex<double>* m2, const double* s, const double* p, double mur2 );
-      void runBatch( int n, int rank, Batch& batch );
+      void queueBatch( int n, int rank, int ctmode, std::size_t where, const std::complex<double>* m2, const double* s, const double* p,
+                       double mur2 );
+      void runBatch( int n, int rank, int ctmode, Batch& batch );
       std::map<std::pair<int, int>, Batch> m_batches;
       std::vector<Batched> m_batched;
       int m_batch_event = -1;                    // the event of the page under way, -1 for none
       bool m_collecting = false;                 // reduce queues, and computes nothing
+      std::vector<double> m_invariants;          // the invariants of the pass under way (shareInvariants)
       std::vector<std::complex<double>> m_tn;    // scratch: COLLIER's tensors
       int m_collier_base = 0;                    // this process's first cache, less 1
       int m_collier_open = -1;                   // the event of the call: -1 none, 0 open without a cache, 1 with its cache

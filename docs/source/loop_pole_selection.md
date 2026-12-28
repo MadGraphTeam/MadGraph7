@@ -11,7 +11,7 @@ from the MG7 prompt:
 install ninjars --update
 ```
 
-This version requires bridge ABI 5. Older installations are rejected
+This version requires bridge ABI 6. Older installations are rejected
 before export/linking, with instructions to update. Generate a new process
 output to obtain the corresponding Fortran interface and card option.
 

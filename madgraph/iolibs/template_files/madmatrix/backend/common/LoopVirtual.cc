@@ -101,13 +101,13 @@ extern "C"
 #ifdef MADMATRIX_LOOP_NINJARS
 extern "C"
 {
-  // LoopNinjaRS.f90: NINJARS_LOOP's reduction (plain or compensated; plain for a batch) and MP_NINJARS_LOOP
-  void madmatrix_ninjars_dp( int n, int rank, const std::complex<double>* coefs, const double* s, const double* p,
-                             const std::complex<double>* m2, double mur2, int compensated, int pole_mode,
-                             std::complex<double>* res, int* status );
+  // LoopNinjaRS.f90: NINJARS_LOOP's reductions (a batch of plain ones, a compensated one) and MP_NINJARS_LOOP
   void madmatrix_ninjars_dp_batch( int n, int rank, int lanes, const std::complex<double>* coefs, const double* s, const double* p,
-                                   const std::complex<double>* m2, const double* mur2, int pole_mode,
+                                   const std::complex<double>* m2, const double* mur2, int pole_mode, int direction,
                                    std::complex<double>* res, int* statuses );
+  void madmatrix_ninjars_dp_compensated( int n, int rank, const std::complex<double>* coefs, const double* s, const double* p,
+                                         const std::complex<double>* m2, double mur2, int pole_mode,
+                                         std::complex<double>* res, int* status );
   void madmatrix_ninjars_qp( int ctmode, int n, int rank, const double* wdd, const int* mothers, const int* pairing,
                              const std::complex<double>* m2l, const double* dd, double mu_r, double osthres, int pole_mode,
                              double* res, int* stable );
@@ -440,6 +440,23 @@ namespace madmatrix
               if( ref != 0. && std::abs( diffsq / ref ) < osthres ) s = -( m2l[i] + m2l[j] );
             }
             real_s[i + n * j] = ( s + m2l[i] + m2l[j] ).real();
+          }
+      }
+
+      // The invariants of a kinematic matrix, each replaced by the first one of the pass that it
+      // equals up to rounding (seen has those). Two loops with the same invariant add its momenta in
+      // different orders; with the same bits, they share the master integrals that NinjaRS keeps
+      [[maybe_unused]] void shareInvariants( const int n, double* real_s, std::vector<double>& seen )
+      {
+        constexpr double tolerance = 1e-12; // relative; the stability test's is 1e-3
+        for( int j = 1; j < n; j++ )
+          for( int i = 0; i < j; i++ )
+          {
+            const double v = real_s[i + n * j], margin = tolerance * std::abs( v );
+            std::size_t k = 0;
+            while( k < seen.size() && seen[k] != v && !( std::abs( v - seen[k] ) < margin ) ) k++;
+            if( k == seen.size() ) seen.push_back( v );
+            real_s[i + n * j] = real_s[j + n * i] = seen[k];
           }
       }
 
@@ -1221,9 +1238,10 @@ namespace madmatrix
           const std::size_t where = ( ( 2 * std::max( m_batch_event, 0 ) + ctmode - 1 ) * std::size_t( P.ngroups ) + g ) * P.nsqso + s - 1;
           cplx out[3];
           int status = -1;
-          if( m_batch_event >= 0 && !m_collecting && !m_nrs_retry_mode )
+          if( m_batch_event >= 0 && lib == 0 && !m_collecting && !m_nrs_retry_mode )
           {
-            // the page's batches have it, unless its loop does not conserve momentum
+            // the page's batches, of the first library's passes, have it, unless its loop does not
+            // conserve momentum
             const Batched& ready = m_batched[where];
             status = ready.status;
             for( int k = 0; k < 3; k++ ) out[k] = ready.res[k];
@@ -1240,13 +1258,19 @@ namespace madmatrix
             invertCoefficients( rank, coefs, m_coefs.data() );
             double smat[16 * 16];
             kinematicMatrix( n, pn, m2l, m_params.os_thres, smat );
-            if( m_collecting )
+            const double mur2 = ev.mu_r * ev.mu_r;
+            if( m_nrs_retry_mode )
+              madmatrix_ninjars_dp_compensated( n, rank, m_coefs.data(), smat, &pn[0][0], m2l, mur2, pole_mode, out, &status );
+            else
             {
-              queueBatch( n, rank, where, m2l, smat, &pn[0][0], ev.mu_r * ev.mu_r );
-              return;
+              shareInvariants( n, smat, m_invariants );
+              if( m_collecting )
+              {
+                queueBatch( n, rank, ctmode, where, m2l, smat, &pn[0][0], mur2 );
+                return;
+              }
+              madmatrix_ninjars_dp_batch( n, rank, 1, m_coefs.data(), smat, &pn[0][0], m2l, &mur2, pole_mode, ctmode, out, &status );
             }
-            madmatrix_ninjars_dp( n, rank, m_coefs.data(), smat, &pn[0][0], m2l, ev.mu_r * ev.mu_r, m_nrs_retry_mode ? 1 : 0,
-                                  pole_mode, out, &status );
           }
           bool stable = status == 0; // NINJARS_SUCCESS
           for( int k = 0; k < 3; k++ ) stable = stable && std::isfinite( out[k].real() ) && std::isfinite( out[k].imag() );
@@ -1719,6 +1743,7 @@ namespace madmatrix
       // one the loop filter drops (GOODAMP), which MadLoop does not reduce.
       std::vector<double>& lr = m_lr;
       std::fill( lr.begin(), lr.end(), 0. );
+      m_invariants.clear();
       for( int g = 0; g < P.ngroups; g++ )
       {
         if( P.group_reduction( g, ev.row ) < 0 ) continue;
@@ -2031,23 +2056,26 @@ namespace madmatrix
       std::vector<double> unused( 3 * ( P.nsqso + 1 ) );
       bool fpe = false;
       const bool rerun = m_params.ctmode_run != -1; // evaluate's: one CTMode, without the filters
-      for( int l = 0; l < nevents; l++ )
+      for( int ctmode = 1; ctmode <= 2; ctmode++ )
       {
-        const Event& ev = events[l];
-        if( ev.row < 0 || ev.row >= P.nflavors ) continue; // evaluate refuses it
-        m_batch_event = l;
-        // the passes that evaluateCall makes with the first library, whatever the event is
-        const char* goodamp = m_filters_on && !rerun && m_params.use_loop_filter ? slot( ev.row ).goodamp.data() : nullptr;
-        for( int ctmode = 1; ctmode <= 2; ctmode++ )
-          if( !rerun || ctmode == m_params.ctmode_run ) pass( ev, 0, ctmode, unused.data(), fpe, goodamp );
+        if( rerun && ctmode != m_params.ctmode_run ) continue;
+        for( int l = 0; l < nevents; l++ )
+        {
+          const Event& ev = events[l];
+          if( ev.row < 0 || ev.row >= P.nflavors ) continue; // evaluate refuses it
+          m_batch_event = l;
+          // the pass that evaluateCall makes with the first library, whatever the event is
+          const char* goodamp = m_filters_on && !rerun && m_params.use_loop_filter ? slot( ev.row ).goodamp.data() : nullptr;
+          pass( ev, 0, ctmode, unused.data(), fpe, goodamp );
+        }
+        for( auto& b: m_batches ) runBatch( b.first.first, b.first.second, ctmode, b.second ); // one CTMode in a batch
       }
-      for( auto& b: m_batches ) runBatch( b.first.first, b.first.second, b.second );
 #endif
     }
 
-    void Virtual::queueBatch( [[maybe_unused]] const int n, [[maybe_unused]] const int rank, [[maybe_unused]] const std::size_t where,
-                              [[maybe_unused]] const cplx* m2, [[maybe_unused]] const double* s, [[maybe_unused]] const double* p,
-                              [[maybe_unused]] const double mur2 )
+    void Virtual::queueBatch( [[maybe_unused]] const int n, [[maybe_unused]] const int rank, [[maybe_unused]] const int ctmode,
+                              [[maybe_unused]] const std::size_t where, [[maybe_unused]] const cplx* m2, [[maybe_unused]] const double* s,
+                              [[maybe_unused]] const double* p, [[maybe_unused]] const double mur2 )
     {
 #ifdef MADMATRIX_LOOP_NINJARS
       Batch& b = m_batches[{ n, rank }];
@@ -2057,11 +2085,12 @@ namespace madmatrix
       b.p.insert( b.p.end(), p, p + 4 * n );
       b.mur2.push_back( mur2 );
       b.where.push_back( where );
-      if( b.where.size() == batchLanes ) runBatch( n, rank, b );
+      if( b.where.size() == batchLanes ) runBatch( n, rank, ctmode, b );
 #endif
     }
 
-    void Virtual::runBatch( [[maybe_unused]] const int n, [[maybe_unused]] const int rank, [[maybe_unused]] Batch& b )
+    void Virtual::runBatch( [[maybe_unused]] const int n, [[maybe_unused]] const int rank, [[maybe_unused]] const int ctmode,
+                            [[maybe_unused]] Batch& b )
     {
 #ifdef MADMATRIX_LOOP_NINJARS
       const int lanes = static_cast<int>( b.where.size() );
@@ -2069,7 +2098,7 @@ namespace madmatrix
       cplx res[3 * batchLanes];
       int statuses[batchLanes];
       madmatrix_ninjars_dp_batch( n, rank, lanes, b.coefs.data(), b.s.data(), b.p.data(), b.m2.data(), b.mur2.data(),
-                                  std::max( 0, m_params.loop_pole_mode ), res, statuses );
+                                  std::max( 0, m_params.loop_pole_mode ), ctmode, res, statuses );
       for( int l = 0; l < lanes; l++ )
       {
         Batched& r = m_batched[b.where[l]];

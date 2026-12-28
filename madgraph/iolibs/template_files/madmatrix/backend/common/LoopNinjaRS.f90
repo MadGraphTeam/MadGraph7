@@ -7,9 +7,9 @@
 !
 ! In double precision the C++ builds NINJARS_LOOP's inputs (the momenta of the denominators, the
 ! kinematic matrix and the coefficients for q -> -q, as for Ninja) and this calls the reduction,
-! plain or compensated (MadLoop's retry), or the plain one for a batch of them. In quadruple precision this does all of
-! MP_NINJARS_LOOP in real*16, from the double-double loop momenta and coefficients of the
-! rescue's page.
+! the plain one for a batch of them, or the compensated one (MadLoop's retry). In quadruple
+! precision this does all of MP_NINJARS_LOOP in real*16, from the double-double loop momenta and
+! coefficients of the rescue's page.
 
 module madmatrix_loop_ninjars
   use iso_c_binding
@@ -22,14 +22,13 @@ contains
 
   include 'LoopQuadKinematics.inc'
 
-  ! NINJARS_LOOP's call of NINJARS_TENSOR_EVALUATE (compensated /= 0: _COMPENSATED, MadLoop's
-  ! retry) for n lines and rank rank: coefs the ncoef(rank) coefficients for q -> -q, s the real
-  ! kinematic matrix (n, n), p(0:3, n) the momenta of the denominators, m2 the squared masses,
-  ! mur2 the squared scale, pole_mode MAX(0, LoopPoleMode). res: NinjaRS's finite part and poles;
-  ! status: NinjaRS's
-  subroutine mm_ninjars_dp(n, rank, coefs, s, p, m2, mur2, compensated, pole_mode, res, status) &
-      bind(C, name='madmatrix_ninjars_dp')
-    integer(c_int), value :: n, rank, compensated, pole_mode
+  ! NINJARS_LOOP's call of NINJARS_TENSOR_EVALUATE_COMPENSATED (MadLoop's retry) for n lines and
+  ! rank rank: coefs the ncoef(rank) coefficients for q -> -q, s the real kinematic matrix (n, n),
+  ! p(0:3, n) the momenta of the denominators, m2 the squared masses, mur2 the squared scale,
+  ! pole_mode MAX(0, LoopPoleMode). res: NinjaRS's finite part and poles; status: NinjaRS's
+  subroutine mm_ninjars_dp_compensated(n, rank, coefs, s, p, m2, mur2, pole_mode, res, status) &
+      bind(C, name='madmatrix_ninjars_dp_compensated')
+    integer(c_int), value :: n, rank, pole_mode
     complex(c_double_complex), intent(in) :: coefs(*), m2(n)
     real(c_double), intent(in) :: s(n, n), p(0:3, n)
     real(c_double), value :: mur2
@@ -38,26 +37,24 @@ contains
     complex(KI_NRS) :: nrs_res(0:2), r1
     integer :: nc, st
     nc = (rank + 1) * (rank + 2) * (rank + 3) * (rank + 4) / 24
-    if (compensated /= 0) then
-      call ninjars_tensor_evaluate_compensated(coefs(1:nc), n, rank, s, p, m2, mur2, nrs_res, r1, st, pole_mode)
-    else
-      call ninjars_tensor_evaluate(coefs(1:nc), n, rank, s, p, m2, mur2, nrs_res, r1, st, pole_mode)
-    end if
+    call ninjars_tensor_evaluate_compensated(coefs(1:nc), n, rank, s, p, m2, mur2, nrs_res, r1, st, pole_mode)
     res = nrs_res
     status = st
-  end subroutine mm_ninjars_dp
+  end subroutine mm_ninjars_dp_compensated
 
-  ! mm_ninjars_dp, plain, for lanes integrals with the same n and rank: the last dimension of every
-  ! argument. Each has the results and status of a call of its own, to the bit
-  subroutine mm_ninjars_dp_batch(n, rank, lanes, coefs, s, p, m2, mur2, pole_mode, res, statuses) &
+  ! The plain reduction for lanes integrals with the same n and rank: the last dimension of every
+  ! argument, each as for mm_ninjars_dp_compensated. direction is 1 or 2, the loop direction of all
+  ! of them: the masters that its loops share are evaluated once (ninjars.h). Each has the results
+  ! and status of a batch of its own, to the bit
+  subroutine mm_ninjars_dp_batch(n, rank, lanes, coefs, s, p, m2, mur2, pole_mode, direction, res, statuses) &
       bind(C, name='madmatrix_ninjars_dp_batch')
-    integer(c_int), value :: n, rank, lanes, pole_mode
+    integer(c_int), value :: n, rank, lanes, pole_mode, direction
     complex(c_double_complex), intent(in) :: coefs((rank + 1) * (rank + 2) * (rank + 3) * (rank + 4) / 24, lanes), m2(n, lanes)
     real(c_double), intent(in) :: s(n, n, lanes), p(0:3, n, lanes), mur2(lanes)
     complex(c_double_complex), intent(out) :: res(0:2, lanes)
     integer(c_int), intent(out) :: statuses(lanes)
     complex(KI_NRS) :: r1(lanes)
-    call ninjars_tensor_evaluate_batch(coefs, n, rank, lanes, s, p, m2, mur2, res, r1, statuses, pole_mode)
+    call ninjars_tensor_evaluate_batch(coefs, n, rank, lanes, s, p, m2, mur2, res, r1, statuses, pole_mode, direction)
   end subroutine mm_ninjars_dp_batch
 
   ! MP_NINJARS_LOOP for the integral of group g in CTMode ctmode (4 or 5): n lines, rank rank,
