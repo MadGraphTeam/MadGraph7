@@ -258,6 +258,15 @@ subroutine fixture_props(pmass,pwidth,pow)
   enddo
 end subroutine
 
+subroutine mc_native_config_props(iconf,pmass,pwidth)
+  implicit none
+  integer :: iconf,pow(-7:0,2)
+  real(8) :: pmass(-7:0),pwidth(-7:0),masses(-7:0,2),widths(-7:0,2)
+  call fixture_props(masses,widths,pow)
+  pmass=masses(:,iconf)
+  pwidth=widths(:,iconf)
+end subroutine
+
 subroutine count_tau_builds(tag)
   use tau_cache_fixture,only:builds
   implicit none

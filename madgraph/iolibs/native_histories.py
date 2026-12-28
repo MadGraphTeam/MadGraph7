@@ -92,6 +92,26 @@ def dat_sector(text, old, new):
     return result
 
 
+def config_props(lines):
+    """The masses and widths of born_props.inc, as a selection of the
+    configuration iconf."""
+
+    configs = {}
+    for line in lines:
+        match = re.match(r'(?i)\s*(pmass|pwidth)\(\s*(-?\d+)\s*,\s*(\d+)\s*\)\s*=(.*)$', line)
+        if match:
+            configs.setdefault(int(match[3]), []).append(
+                '%s(%s)=%s' % (match[1].lower(), match[2], match[4].strip()))
+        elif not re.match(r'(?i)\s*pow\(', line):
+            raise MadGraph5Error('Unknown line in born_props.inc: %s' % line)
+    if not configs:
+        return []
+    result = ['select case(iconf)']
+    for config, assignments in sorted(configs.items()):
+        result += ['case(%d)' % config]+assignments
+    return result+['end select']
+
+
 def export(root, records, histories):
     # Snapshot before altering any subprocess: a later directory may need the
     # original metadata, PDF routine or mapping properties of an earlier one.
@@ -226,6 +246,18 @@ def write_context(root, outer, records, tables, sources):
              'call ensure_native_context()', 'pmass=0d0','pwidth=0d0','pow=0','select case(active_context)']
     for c in reachable:
         props += ['case(%d)' % c]+list(born.statements(sources[c]['born_props.inc']))
+    props += ['end select','end']
+    # The phase-space bounds need one configuration at every change of sector
+    # (set_tau_min): do not fill the tables of all of them for it.
+    props += ['subroutine mc_native_config_props(iconf,pmass,pwidth)',
+              'use mc_native_context, only: active_context,ensure_native_context',
+              'implicit none', "include 'nexternal.inc'", "include 'coupl.inc'",
+              'double precision zero','parameter(zero=0d0)','integer iconf',
+              'double precision pmass(-nexternal:0),pwidth(-nexternal:0)',
+              'call ensure_native_context()', 'pmass=0d0','pwidth=0d0',
+              'select case(active_context)']
+    for c in reachable:
+        props += ['case(%d)' % c]+config_props(born.statements(sources[c]['born_props.inc']))
     props += ['end select','end']
     write(directory/'mc_native_props.f',props)
     write(directory/'born_props.inc',['call mc_native_props(pmass,pwidth,pow)'])
