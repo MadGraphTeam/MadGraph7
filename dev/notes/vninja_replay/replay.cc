@@ -13,9 +13,15 @@
 // options: --page N (events per page, 8), --first N, --events N, --repeat N, --clear page|pass|event|never (when the cache of
 //   masters is emptied: the default is each library's own), --no-hard (skip the events kept only because they are
 //   unstable), --out <file> (a line per event and squared order), --calls <file> (binary: the results of every call),
+//   --direction (ninjars, ninjars1; a bridge of ABI 6): with the symmetric cache, as LoopVirtual.cc since then: each loop
+//   direction in batches of its own, and the invariants of a pass that are equal up to rounding made equal,
 //   --class (time per class of integral, one integral at a time: ninja, ninjars1), --timers (time in the masters;
 //   for ninja through a wrapper of its integral library, for vninja with the library *_tm), --replan (vninja: form the
 //   batches inside the timing)
+// -DNINJARS_ABI=5 for a bridge from before the symmetric cache
+#ifndef NINJARS_ABI
+#define NINJARS_ABI 6
+#endif
 #include <dlfcn.h>
 #include <x86intrin.h>
 
@@ -49,11 +55,17 @@ extern "C"
 #ifndef NO_NINJARS
   struct ninjars_context;
   int32_t ninjars_context_create( uint32_t version, ninjars_context** );
+  int32_t ninjars_context_destroy( ninjars_context* );
   int32_t ninjars_evaluate_dp( ninjars_context*, int32_t n, int32_t rank, size_t count, const cplx*, const double* s, size_t,
                                const double* p, size_t, const cplx* m, size_t, double mu2, cplx* laurent, size_t, cplx* rational, size_t );
   int32_t ninjars_evaluate_dp_batch( ninjars_context*, int32_t n, int32_t rank, size_t lanes, size_t count, const cplx*,
                                      const double* s, size_t, const double* p, size_t, const cplx* m, size_t, const double* mu2,
-                                     cplx* laurent, size_t, cplx* rational, size_t, int32_t* statuses, int32_t pole_mode );
+                                     cplx* laurent, size_t, cplx* rational, size_t, int32_t* statuses, int32_t pole_mode
+#if NINJARS_ABI >= 6
+                                     ,
+                                     int32_t direction
+#endif
+  );
   // the replay variant of the bridge only (ninjars_variants.patch)
   __attribute__( ( weak ) ) void ninjars_replay_clear();
   __attribute__( ( weak ) ) void ninjars_replay_stats( uint64_t* );
@@ -288,14 +300,52 @@ namespace
     std::vector<double> s, p, mur2;
     std::vector<std::size_t> where;
   };
-  void runQueue( const int n, const int rank, Queue& b )
+  bool directions = false; // --direction
+  // LoopVirtual.cc's
+  void shareInvariants( const int n, double* real_s, std::vector<double>& seen )
+  {
+    constexpr double tolerance = 1e-12;
+    for( int j = 1; j < n; j++ )
+      for( int i = 0; i < j; i++ )
+      {
+        const double v = real_s[i + n * j], margin = tolerance * std::abs( v );
+        std::size_t k = 0;
+        while( k < seen.size() && seen[k] != v && !( std::abs( v - seen[k] ) < margin ) ) k++;
+        if( k == seen.size() ) seen.push_back( v );
+        real_s[i + n * j] = real_s[j + n * i] = seen[k];
+      }
+  }
+  std::vector<double> seen;
+  std::size_t seen_calls = 0; // the next integral of the pass of seen
+  // the kinematic matrix of integral i, in s; the integrals come in order
+  void matrix( const std::size_t i, double* s )
+  {
+    const Call& c = calls[i];
+    std::copy( c.smat, c.smat + c.n * c.n, s );
+    if( !directions ) return;
+    if( i != seen_calls || i == 0 || calls[i - 1].ctmode != c.ctmode ) seen.clear();
+    seen_calls = i + 1;
+    shareInvariants( c.n, s, seen );
+  }
+  int batch( const int n, const int rank, const std::size_t lanes, const std::size_t nc, const cplx* coefs, const double* s,
+             const double* p, const cplx* m2, const double* mur2, cplx* res, cplx* r1, int32_t* status, const int direction )
+  {
+    return ninjars_evaluate_dp_batch( context, n, rank, lanes, nc, coefs, s, lanes * n * n, p, lanes * 4 * n, m2, lanes * n, mur2, res,
+                                      3 * lanes, r1, lanes, status, 0
+#if NINJARS_ABI >= 6
+                                      ,
+                                      direction
+#endif
+    );
+  }
+  void runQueue( const int n, const int rank, const int direction, Queue& b )
   {
     const std::size_t lanes = b.where.size();
     if( lanes == 0 ) return;
     cplx res[3 * 32], r1[32];
     int32_t status[32];
-    if( ninjars_evaluate_dp_batch( context, n, rank, lanes, b.coefs.size(), b.coefs.data(), b.s.data(), b.s.size(), b.p.data(), b.p.size(),
-                                   b.m2.data(), b.m2.size(), b.mur2.data(), res, 3 * lanes, r1, lanes, status, 0 ) != 0 )
+    if( batch( n, rank, lanes, b.coefs.size(), b.coefs.data(), b.s.data(), b.p.data(), b.m2.data(), b.mur2.data(), res, r1, status,
+               direction ) != 0 )
       for( std::size_t l = 0; l < lanes; l++ ) status[l] = 2;
     for( std::size_t l = 0; l < lanes; l++ )
     {
@@ -314,31 +364,42 @@ namespace
   void runNinjars( const std::size_t first, const std::size_t last, const Clear clear )
   {
     static std::map<std::pair<int, int>, Queue> queues;
+    double s[16 * 16];
     const auto forget = []() { if( ninjars_replay_clear ) ninjars_replay_clear(); };
     if( clear == PAGE ) forget();
-    // the passes apart: each loop direction in batches of its own, with a cache of its own
-    for( int part = 1; part <= ( clear == PASS ? 2 : 1 ); part++ )
+    // the passes apart: each loop direction in batches of its own, and with PASS a cache of its own
+    const bool apart = clear == PASS || directions;
+    for( int part = 1; part <= ( apart ? 2 : 1 ); part++ )
     {
+      const int direction = directions ? part : 0;
       if( clear == PASS ) forget();
       for( std::size_t e = first; e < last; e++ )
         for( std::size_t i = events[e].first; i < events[e].first + events[e].ncalls; i++ )
         {
           const Call& c = calls[i];
-          if( clear == PASS && c.ctmode != part ) continue;
+          if( apart && c.ctmode != part ) continue;
           Queue& b = queues[{ c.n, c.rank }];
+          matrix( i, s );
           b.coefs.insert( b.coefs.end(), c.coefs, c.coefs + c.ncoef );
           b.m2.insert( b.m2.end(), c.m2, c.m2 + c.n );
-          b.s.insert( b.s.end(), c.smat, c.smat + c.n * c.n );
+          b.s.insert( b.s.end(), s, s + c.n * c.n );
           b.p.insert( b.p.end(), c.p, c.p + 4 * c.n );
           b.mur2.push_back( c.mur2 );
           b.where.push_back( i );
-          if( b.where.size() == 32 ) runQueue( c.n, c.rank, b );
+          if( b.where.size() == 32 ) runQueue( c.n, c.rank, direction, b );
         }
-      for( auto& b: queues ) runQueue( b.first.first, b.first.second, b.second );
+      for( auto& b: queues ) runQueue( b.first.first, b.first.second, direction, b.second );
     }
   }
   void oneNinjars( const Call& c, Result& r )
   {
+    if( directions )
+    {
+      double s[16 * 16];
+      matrix( &c - calls.data(), s );
+      if( batch( c.n, c.rank, 1, c.ncoef, c.coefs, s, c.p, c.m2, &c.mur2, r.tot, &r.tot[3], &r.status, c.ctmode ) != 0 ) r.status = 2;
+      return;
+    }
     r.status = ninjars_evaluate_dp( context, c.n, c.rank, c.ncoef, c.coefs, c.smat, c.n * c.n, c.p, 4 * c.n, c.m2, c.n, c.mur2, r.tot, 3,
                                     &r.tot[3], 1 );
   }
@@ -451,6 +512,9 @@ int main( int argc, char** argv )
     else if( a == "--out" ) out = next();
     else if( a == "--calls" ) call_file = next();
     else if( a == "--no-hard" ) hard_too = false;
+#if !defined NO_NINJARS && NINJARS_ABI >= 6
+    else if( a == "--direction" ) directions = true;
+#endif
     else if( a == "--class" ) by_class = true;
     else if( a == "--timers" ) timers = true;
     else if( a == "--replan" ) replan = true;
@@ -512,7 +576,7 @@ int main( int argc, char** argv )
   }
 #ifndef NO_NINJARS
   if( mode == "ninjars" || mode == "ninjars1" )
-    if( ninjars_context_create( 5, &context ) != 0 ) fail( "no NinjaRS context" );
+    if( ninjars_context_create( NINJARS_ABI, &context ) != 0 ) fail( "no NinjaRS context" );
 #endif
   if( mode == "ninja" && timers ) ninja::setDefaultIntegralLibrary( timed_library );
 
@@ -584,9 +648,10 @@ int main( int argc, char** argv )
   for( int r = 0; r < repeat; r++ )
   {
 #ifndef NO_NINJARS
-    // the masters of the previous repetition must not be found again (the installed bridge cannot forget them:
-    // compare it with the exact cache of the variant)
+    // the masters of the previous repetition must not be found again
     if( ninjars_replay_clear ) ninjars_replay_clear();
+    else if( context && ( ninjars_context_destroy( context ) != 0 || ninjars_context_create( NINJARS_ABI, &context ) != 0 ) )
+      fail( "no NinjaRS context" );
 #endif
     const double t0 = now();
     run();

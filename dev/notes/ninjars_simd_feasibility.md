@@ -26,8 +26,8 @@ master integrals**, which are scalar in this table. They have a cheaper cure tha
 
 All factors are against the bridge as it is installed today (built for SSE2). The estimates apply the
 measured reduction gain to phase 3d's measured time per point. "The cache" also uses the symmetries of C0 and D0, which
-changes the rounding of some masters: its accuracy was **not checked** here. It was on 2026-12-28 (`vninja_replay.md`): safe if the cache is emptied between the two loop directions. The cache by exact arguments does not have
-this question. The timed build differs from the bit-for-bit one in one function (`hypot`, section 5).
+changes the rounding of some masters: its accuracy was **not checked** here. It was on 2026-12-28 (`vninja_replay.md`): safe if the two loop directions do not share them, and it is built that way (section 14).
+The cache by exact arguments does not have this question. The timed build differs from the bit-for-bit one in one function (`hypot`, section 5).
 
 **The masters can run in vectors too, but they come last** (section 8). Tadpoles, bubbles and most triangles gain 1.5 to
 3.4 at 4 lanes. Boxes with three massive propagators lose. On top of the cache by exact arguments, vector masters
@@ -52,6 +52,9 @@ in `d d~ > e+ e- g`.
 **Step 4 was written, and is slower in three of four processes (section 12): left out.**
 
 **The mg7 runs use the batches since 2026-12-27 (section 13)**: the UMAMI library of the virtual hands the events of a page together.
+
+**The cache uses the symmetries of the triangles and boxes since 2026-12-28 (section 14)**: `g g > t t~ g` evaluates 120 boxes per event instead of 267. The C++ virtual takes
+18 % less time there (x1.22), 9 % less in `g g > e+ e- q q~`, and about the same in the simple processes (-2 to +3 %). NinjaRS must be installed again (bridge ABI 6).
 
 **If step 4 is taken up again,** first a profile, then a question to the authors of NinjaRS and oneloopmaster:
 would they take an engine and kernels generic over the number type (`f64` or a vector of `f64`)? That avoids a second
@@ -527,6 +530,84 @@ other channels, and in all of seed 43, the logs of the integrator are the same a
 **Not covered:** AMD CPUs with AVX-512 (Zen 4 and 5), event generation (MC@NLO), and an event-dependent extra scale that the couplings read directly (SMEFTatNLO_running)
 in these new checks.
 
+## 14. The symmetric cache as built (measured, 2026-12-28)
+
+Two loops can need the same box and count its propagators from another one, or the other way round. The arguments are then permuted, and the cache of
+section 11 computes the box again. `vninja_replay.md` measured with a patch what recognising them is worth. This is the version in the code.
+
+**What changed.**
+
+- `LoopVirtual.cc`: an invariant of an event that comes out of two loops differs in the last digits, because the momenta are added in another
+  order. `shareInvariants` gives it the bits of the first one, if they agree to 1e-12. It works on one event in one loop direction, so an answer does not
+  depend on the page. The page is reduced one loop direction after the other, and a batch holds one of them.
+- `vendor/ninjars/src/cache.rs`: for a batch with a loop direction, a triangle or a box is evaluated at one of its equivalent argument lists (6 and 8),
+  the smallest in the first direction and the largest in the second. The value is a function of the request alone, so the cache is still never emptied, and
+  a value has the bits of its own evaluation. The patch of `vninja_replay.md` gave every loop the box of the first one that asked.
+- **The two loop directions evaluate their triangles and boxes apart**: with common values, the stability test would not see their errors.
+- MadLoop's Fortran, the compensated retry and the quadruple precision are as before, to the bit.
+
+**NinjaRS must be installed again** from this tree (`install ninjars --update`): the batch call has a new argument, the bridge has ABI 6, and an older one is
+refused with that message.
+
+| Computed per event, both directions | `g g > t t~` | `g g > t t~ g` | `g g > t t~ g g` |
+|---|---|---|---|
+| Boxes: asked for / exact arguments / symmetric | 12 / 12 / 10 | 378 / 267 / 120 | 9516 / 5014 / 840 |
+| Triangles: asked for / exact arguments / symmetric | 74 / 32 / 16 | 1203 / 435 / 100 | 21124 / 5554 / 410 |
+
+The first two are from `vninja_replay.md`; the symmetric ones count the distinct arguments. All 24 orders of a box find no more than its 8 rotations and reflections.
+
+**Time of the reduction**, the recorded integrals of `vninja_replay.md`, µs per integral, median of 3 runs. The Xeon was alone on its node, the EPYC's node was shared:
+
+| | Xeon Silver 4214, before | Now | EPYC 9534 (Zen 4), before | Now |
+|---|---|---|---|---|
+| `g g > t t~` | 5.25 | 5.08 (x1.03) | 3.59 | 3.53 (x1.02) |
+| `g g > t t~ g` | 10.99 | 8.79 (x1.25) | 7.67 | 6.32 (x1.21) |
+| `g g > t t~ g g` | 18.55 | 13.24 (x1.40) | 13.13 | 9.27 (x1.42) |
+
+**Time of the whole C++ virtual**, µs per point, as in section 11 (Xeon Silver 4214, alone on the node, 4 lanes, an energy and a scale per event, median of 3 runs):
+
+| | Before | Now |
+|---|---|---|
+| `u u~ > t t~` | 80.6 | 78.9 (x1.02) |
+| `d d~ > e+ e- g` | 147.9 | 151.9 (x0.97) |
+| grouped `e+ e- j` rows | 140.3 | 140.7 (x1.00) |
+| `g g > e+ e- q q~` | 2391 | 2168 (x1.10) |
+| `g g > t t~ g` | 6723 | 5522 (x1.22) |
+
+- `d d~ > e+ e- g` loses 3 %. Its loops probably share too few masters to repay the comparisons, as with the first cache.
+- A first version filled a queue for each loop direction, event by event. The small processes were 1 to 2 % slower than with one direction after the other, and the profile showed twice the time in filling the queues.
+- In `t t~ g g` the patch gained x1.48 and x1.52 with the same number of boxes and triangles, so the lookups are dearer here. This was not examined further. A table of 4096 to 32768 slots instead of 2048 changed nothing beyond the noise.
+
+**The production library** (as in section 13, simd_512, 128 events per call, node shared with other work): `g g > t t~ g` takes 5.1 to 5.5 ms per event for one helicity
+(6.9 to 7.0 before) and 18.4 for the sum (18.9). `g g > t t~` and `g q > e+ e- q` are the same to within the noise.
+
+| Fixed-order run, seed 42: CPU s of the virtual library / total | Before | Now | Cross section, before and now |
+|---|---|---|---|
+| `p p > t t~` [QCD] | 7.4 / 65.8 | 7.2 / 62.1 | 660.2 pb in both |
+| `p p > e+ e- j` [QCD] | 49.7 / 1558 | 49.3 / 1492 | 161.2(6) and 161.4(6) pb |
+| `p p > t t~ j` [QCD] | 1805 / 3772 | 1531 / 3455 | 393.9(3.6) and 394.6(3.6) pb |
+
+**In `p p > t t~ j` the virtual takes 16 % less CPU per event and the whole run 10 %** (one run of each, at the same time on a node shared with other work). In the two simpler processes the difference is within the
+noise. In `e+ e- j` and `t t~ j` one channel was split into other numbers of jobs, as in section 13, so the numbers of events differ by 3 and 2 %. The channels of `p p > t t~` agree to 1e-9, those of
+`t t~ j` with the same split to 1e-3 or better.
+
+**Checks.**
+
+- `make check` of the bridge: 39 tests pass, 7 ignored. New: in a direction a triangle or a box is evaluated once for its permutations, and every lane has the bits of its own batch.
+- On the recorded integrals, pages of 8 events, pages of 3 and one integral at a time give the same bits. Without a direction the bridge gives those of ABI 5.
+- The C++ virtual against MadLoop, five processes (`u u~ > t t~`, `d d~ > e+ e- g`, `g g > t t~ g`, `g g > e+ e- q q~`, the grouped `e+ e- j` rows): the return codes are the
+  same and the answers within MadLoop's accuracy, by page and one event at a time, with the same bits. With 60,000 and 30,000 points the first two exceed the bound of the Born, 1e-10, by a factor
+  1.1 and 2.2, before and after alike.
+- The pole checks, the production library and the fixed-order runs above had the queues filled event by event. The final code gives the same bits: the five processes were run with both, the two grouped ones
+  with the same generated sources.
+- All pole checks pass before and after: 60 in `p p > t t~`, 120 in `p p > e+ e- j`, 140 in `p p > t t~ j`.
+- **Accuracy** against quadruple precision, on 5471 recorded events of `g g > t t~ + n g`. The error moves both ways: smaller in 1449 events and larger in 1408. Its mean ratio after / before (of the
+  logarithms) is 1.00, 1.01 and 0.79 with 0, 1 and 2 gluons. Accepted with an error above the threshold of 1e-3: one event before, the same one after.
+  In `t t~ g g` two of 37 unstable events are now stable and another one became unstable; in the other samples they are the same.
+- **One of 1000 points of `g g > e+ e- q q~` is outside MadLoop's own accuracy**, and the harness reports FAILED for that sample. At point 613 MadLoop is 5.1e-10 off (its estimate 5.9e-10), the C++ is now 8.1e-10
+  off (its estimate 1.8e-9), and the two differ by 1.3e-9. The harness has a second line, against the larger of the two estimates, and there it passes (0.74).
+
+**Not covered:** event generation (MC@NLO), ARM, and processes with other massive particles than the top and the Z.
 ## Reproducing
 
 The prototype, the benchmark, the capture shim and the job files are in the shared notes of the phase 3 sessions

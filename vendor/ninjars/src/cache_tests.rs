@@ -20,6 +20,8 @@ fn rows(ok: &[bool], out: &[[C64; 3]]) -> Vec<Row> {
 struct Counted {
     masters: OneLoopNativeMasters,
     rows: usize,
+    /// The arguments of the last evaluation.
+    last: Vec<C64>,
     stop: bool,
 }
 impl FastMasters for Counted {
@@ -29,12 +31,13 @@ impl FastMasters for Counted {
         }
         if invariants(family).is_some() {
             self.rows += ok.len();
+            self.last = args.to_vec();
         }
         self.masters.evaluate(family, args, out, ok)
     }
 }
 fn counted() -> Counted {
-    Counted { masters: OneLoopNativeMasters::new().unwrap(), rows: 0, stop: false }
+    Counted { masters: OneLoopNativeMasters::new().unwrap(), rows: 0, last: vec![], stop: false }
 }
 
 /// Answers from the cache, each compared with the provider's.
@@ -99,6 +102,64 @@ fn ask(cached: &mut CachedMasters<Counted>, args: &[C64]) -> Result<Vec<Row>> {
     let (mut out, mut ok) = (vec![[C64::ZERO; 3]; 3 * n], vec![false; n]);
     cached.evaluate(FastMaster::BubbleRank2, args, &mut out, &mut ok)?;
     Ok(rows(&ok, &out))
+}
+
+/// A triangle or a box from each of its propagators, both ways round.
+fn equivalent(family: FastMaster, point: &[C64]) -> Vec<Vec<C64>> {
+    let list = |places: &[usize]| places.iter().map(|&i| point[i]).collect();
+    if family == FastMaster::C0 { TRIANGLES.iter().map(|l| list(l)).collect() } else { BOXES.iter().map(|l| list(l)).collect() }
+}
+
+#[test]
+fn a_direction_evaluates_a_triangle_or_a_box_once() {
+    let point = |x: &[f64]| x.iter().map(|&x| C64::real(x)).collect::<Vec<_>>();
+    // q² of the sides and diagonals, m² and mu²
+    let triangle = point(&[29929., 1200., 250000., 0., 29929., 8100., 40000.]);
+    let square = point(&[29929., 1200., 300., 40000., 250000., -60000., 0., 29929., 8100., 400., 40000.]);
+    for (family, point) in [(FastMaster::C0, &triangle), (FastMaster::D0, &square)] {
+        let all = equivalent(family, point);
+        assert!(all.iter().enumerate().all(|(i, a)| all[..i].iter().all(|b| a != b)), "{family:?}");
+        assert_eq!(&all[0], point);
+        let ask = |cached: &mut CachedMasters<Counted>, args: &[C64]| {
+            let n = args.len() / point.len();
+            let (mut out, mut ok) = (vec![[C64::ZERO; 3]; n], vec![false; n]);
+            cached.evaluate(family, args, &mut out, &mut ok).unwrap();
+            assert!(ok.iter().all(|ok| *ok));
+            out
+        };
+        // the same function, up to rounding
+        let mut cached = CachedMasters::new(counted());
+        let asked = ask(&mut cached, &all.concat());
+        assert_eq!(cached.provider.rows, all.len());
+        for value in &asked {
+            for (a, b) in value.iter().zip(&asked[0]) {
+                assert!((a.re - b.re).abs() + (a.im - b.im).abs() < 1e-10 * asked[0][0].abs(), "{asked:?}");
+            }
+        }
+        // one evaluation per direction, one of those above, whatever is asked first
+        let mut chosen = vec![];
+        for (k, order) in [Order::Smallest, Order::Largest].into_iter().enumerate() {
+            cached.order = order;
+            for one_by_one in [true, false] {
+                let mut fresh = CachedMasters::new(counted());
+                fresh.order = order;
+                let out = if one_by_one {
+                    all.iter().rev().flat_map(|args| ask(&mut fresh, args)).collect()
+                } else {
+                    ask(&mut fresh, &all.concat())
+                };
+                assert_eq!(fresh.provider.rows, 1, "{family:?} {order:?}");
+                let ok = vec![true; out.len()];
+                assert!(rows(&ok, &out).iter().all(|row| *row == rows(&ok, &out)[0]));
+                assert_eq!(rows(&ok, &out), rows(&ok, &ask(&mut cached, &all.concat())));
+                chosen.push(fresh.provider.last[..].to_vec());
+            }
+            assert_eq!(chosen[2 * k], chosen[2 * k + 1]);
+            assert!(all.contains(&chosen[2 * k]));
+        }
+        assert_ne!(chosen[0], chosen[2], "the two directions share {family:?}");
+        assert_eq!(cached.provider.rows, all.len());
+    }
 }
 
 #[test]

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build the libraries and the replay programs of the comparison (x86-64 Linux, GCC, and Rust for the variant of the bridge).
 #
-# MG7=<this repository> HEPTOOLS=<HEPTools with ninja 1.2.1, its quadninja, and oneloop> NINJARS=<prefix of the installed
+# MG7=<this repository at 1fc710ccda, which ninjars_variants.patch is for> HEPTOOLS=<HEPTools with ninja 1.2.1, its quadninja, and oneloop> NINJARS=<prefix of the installed
 # vendor/ninjars> WORK=<new directory> build.sh
 #
 # HEPTOOLS and NINJARS are only read; what WORK already has of vNinja is kept.
@@ -53,7 +53,7 @@ rm -rf variant; mkdir -p variant/vendor; cp -a $MG7/vendor/ninjars variant/vendo
 # the replay programs: Ninja shared, so that vNinja finds it, and NinjaRS as the C++ virtual links it
 replay() {
   local n=$1 l=$HEPTOOLS/ninja/lib; eval "set -- $(cat $n/lib/ninjars-link-before.txt)"
-  g++ -std=gnu++17 -O2 -g -fno-rtti -fcx-fortran-rules -I$HEPTOOLS/ninja/include $here/replay.cc -o $out -rdynamic "$@" -L$l \
+  g++ -DNINJARS_ABI=$(sed -n 's/^#define NINJARS_ABI_VERSION //p' $n/include/ninjars.h) -std=gnu++17 -O2 -g -fno-rtti -fcx-fortran-rules -I$HEPTOOLS/ninja/include $here/replay.cc -o $out -rdynamic "$@" -L$l \
     -Wl,-rpath,$l -lninja -L$n/lib -lninjars $(cat $n/lib/ninjars-native-libs.txt) -lgfortran -lquadmath -ldl
 }
 out=replay_installed replay $NINJARS; out=replay_variant replay $WORK/variant/install

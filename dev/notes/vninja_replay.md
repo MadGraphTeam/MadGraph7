@@ -4,6 +4,10 @@ vNinja is the SIMD version of Ninja of the MadVfold project (arXiv:2609.23500, s
 `valassi_vninja_for_ninja1.2.1_vfold7on20261208`). This note compares it with what the C++ virtual uses today, NinjaRS in batches over events (`ninjars_simd_feasibility.md`, sections 10 to 13), and
 with plain Ninja. All three get the same recorded integrals on the same CPU core. Nothing is integrated.
 
+**Decided on 2026-12-28: only the symmetric cache is taken, for NinjaRS; vNinja is not integrated.** The cache is in the code since then (`ninjars_simd_feasibility.md`, section 14). It is not the patch of
+section 3: the invariants are made equal in `LoopVirtual.cc`, and the bridge evaluates a master at one of its equivalent argument lists, another one for each loop direction, so that nothing has to be
+emptied. The text below is the comparison as it was made before, with "today" for the code of `1fc710ccda`.
+
 ## Answer
 
 **Integrate vNinja, as an optional library for x86, with its symmetric cache and with the lanes filled from the events of a page.** It does the reduction of `g g > t t~ g` 1.9 to 2.1 times
@@ -219,7 +223,9 @@ vNinja takes the arguments that `Virtual::queueBatch` already collects, as one p
 | `time.sh`, `table.py` | sections 2 and 3: about 8 minutes per process, three processes at a time on a quiet node |
 | `check.sh`, `accuracy.py` | section 4 and the agreement of the masters: about 2 minutes for all samples |
 | `replay.cc` | the replay itself |
-| `ninjars_variants.patch` | the caches of section 3, for the bridge in `vendor/ninjars` |
+| `ninjars_variants.patch` | the caches of section 3, for the bridge in `vendor/ninjars` at `1fc710ccda` |
+
+`build.sh` needs `MG7` to be the repository at `1fc710ccda`. With a newer bridge as `NINJARS`, `replay ninjars --direction` is the symmetric cache as built.
 
 NinjaRS never empties its cache, so a repeated event could find its own masters: `replay.cc` empties the cache of the variant before each repetition. The installed bridge has no call for that; its times are those of the
 variant with the same cache to within 2 %.

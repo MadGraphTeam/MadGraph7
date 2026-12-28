@@ -96,5 +96,5 @@ program smoke
   if (status /= NINJARS_SUCCESS .or. any(abs(qr)>1e-32_KI_QNRS)) stop 19
   call ninjars_finalize(status)
   if (status /= NINJARS_SUCCESS) stop 7
-  print *, 'NinjaRS ABI5 DP and batches, binary128-input rescue and separated UV/IR poles passed'
+  print *, 'NinjaRS ABI6 DP and batches, binary128-input rescue and separated UV/IR poles passed'
 end program
