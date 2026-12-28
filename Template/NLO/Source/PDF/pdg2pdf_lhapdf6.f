@@ -42,16 +42,17 @@ C
       integer ipart,iset,imem,i,k
 c Values are kept per parton: one phase-space point asks for all flavours
 c of both beams, at the few scales of its events and counterevents. The
-c last nkeep points of each parton are searched, latest one first.
+c last nkeep points of each parton are searched, latest one first: enough
+c for both beams with three muF and three dynamical scales (reweighting).
       integer nkeep
-      parameter (nkeep=8)
+      parameter (nkeep=20)
       integer ihlast(nkeep,-7:7),imemlast(nkeep,-7:7)
      $     ,isetlast(nkeep,-7:7),last(-7:7)
       double precision xlast(nkeep,-7:7),xmulast(nkeep,-7:7)
      $     ,pdflast(nkeep,-7:7)
       save ihlast,imemlast,isetlast,last,xlast,xmulast,pdflast
 c x is positive: no entry matches before it is filled
-      data xlast/120*-99d9/
+      data xlast/300*-99d9/
       data last/15*nkeep/
 
       if (ih.eq.0) then

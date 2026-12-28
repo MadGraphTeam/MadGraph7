@@ -54,8 +54,23 @@ program check_pdg2pdf_cache
   ! points calls the PDF library for none of them.
   call all_flavours(1)
   call all_flavours(0)
+
+  ! Two gluon beams, three muF and three dynamical scales: a reweighting
+  ! that asks the same 18 values again must find them all.
+  call gluon_scales(1)
+  call gluon_scales(0)
   write(*,*)'PASS pdg2pdf cache'
 contains
+  subroutine gluon_scales(misses)
+    integer,intent(in) :: misses
+    integer beam,scale
+    do scale=1,9
+       do beam=1,2
+          call check(1,21,beam,0.1d0*beam,500d0+scale,0,misses)
+       enddo
+    enddo
+  end subroutine
+
   subroutine all_flavours(misses)
     integer,intent(in) :: misses
     integer beam,part,scale
