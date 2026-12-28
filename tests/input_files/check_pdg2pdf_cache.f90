@@ -49,8 +49,25 @@ program check_pdg2pdf_cache
   enddo
   call check(1,2,1,1d0/64d0,300d0,2,1)
   call check(1,2,1,21d0/64d0,300d0,2,0)
+
+  ! All flavours of both beams at four scales: a second pass over the same
+  ! points calls the PDF library for none of them.
+  call all_flavours(1)
+  call all_flavours(0)
   write(*,*)'PASS pdg2pdf cache'
 contains
+  subroutine all_flavours(misses)
+    integer,intent(in) :: misses
+    integer beam,part,scale
+    do scale=1,4
+       do beam=1,2
+          do part=-5,5
+             call check(1,part,beam,0.1d0*beam,400d0+scale,part,misses)
+          enddo
+       enddo
+    enddo
+  end subroutine
+
   subroutine check(ih,pdg,beam,x,mu,part,misses)
     integer,intent(in) :: ih,pdg,beam,part,misses
     double precision,intent(in) :: x,mu

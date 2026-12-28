@@ -190,7 +190,7 @@ c leshouche.inc information
       implicit none
       include 'nexternal.inc'
       include 'genps.inc'
-      integer i,j
+      integer i,n
       INTEGER NFKSPROCESS
       COMMON/C_NFKSPROCESS/NFKSPROCESS
       integer idup(nexternal,maxproc),mothup(2,nexternal,maxproc),
@@ -201,7 +201,11 @@ c leshouche.inc information
       include 'leshouche_decl.inc'
       common/c_leshouche_idup_d/ idup_d
       save mothup_d, icolup_d, niprocs_d
-      
+c The same tables with the sector as last index: every change of sector
+c copies three contiguous blocks. The *_D tables keep the layout that
+c their other readers use.
+      integer, allocatable, save :: idup_s(:,:,:),mothup_s(:,:,:,:)
+     $     ,icolup_s(:,:,:,:)
 c
       if (maxproc_used.gt.maxproc) then
          write (*,*) 'ERROR in leshouche_inc_chooser: increase maxproc',
@@ -217,24 +221,22 @@ c
 
       if (firsttime) then
         call read_leshouche_info(idup_d,mothup_d,icolup_d,niprocs_d)
+        n=size(niprocs_d)
+        allocate(idup_s(nexternal,maxproc_used,n)
+     $       ,mothup_s(2,nexternal,maxproc_used,n)
+     $       ,icolup_s(2,nexternal,maxflow_used,n))
+        do i=1,n
+           idup_s(:,:,i)=idup_d(i,:,:)
+           mothup_s(:,:,:,i)=mothup_d(i,:,:,:)
+           icolup_s(:,:,:,i)=icolup_d(i,:,:,:)
+        enddo
         firsttime = .false.
       endif
 
       niprocs=niprocs_d(nFKSprocess)
-      do j=1,niprocs
-         do i=1,nexternal
-            IDUP(i,j)=IDUP_D(nFKSprocess,i,j)
-            MOTHUP(1,i,j)=MOTHUP_D(nFKSprocess,1,i,j)
-            MOTHUP(2,i,j)=MOTHUP_D(nFKSprocess,2,i,j)
-         enddo
-      enddo
-c
-      do j=1,maxflow_used
-         do i=1,nexternal
-            ICOLUP(1,i,j)=ICOLUP_D(nFKSprocess,1,i,j)
-            ICOLUP(2,i,j)=ICOLUP_D(nFKSprocess,2,i,j)
-         enddo
-      enddo
+      idup(:,1:niprocs)=idup_s(:,1:niprocs,nFKSprocess)
+      mothup(:,:,1:niprocs)=mothup_s(:,:,1:niprocs,nFKSprocess)
+      icolup(:,:,1:maxflow_used)=icolup_s(:,:,:,nFKSprocess)
 c
       return
       end

@@ -4020,7 +4020,6 @@ c instead.
 
 
       subroutine fill_mint_function_NLOPS(f,n1body_wgt)
-      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
 c Fills the function that is returned to the MINT integrator. Depending
 c on the imode we should or should not include the virtual corrections.
       use weight_lines
@@ -4058,7 +4057,7 @@ c on the imode we should or should not include the virtual corrections.
          enddo
 ! Check before the consistency test: overflow is a rejected numerical
 ! point, not evidence of an inconsistent subtraction prescription.
-         if (.not.all(ieee_is_finite([sigint,sigint1,sigint_ABS])))
+         if (.not.all(abs([sigint,sigint1,sigint_ABS]).le.huge(1d0)))
      $        goto 900
 c check the consistency of the results up to machine precision (10^-10 here)
          if (imode.ne.1 .or. only_virt) then
@@ -4077,7 +4076,7 @@ c check the consistency of the results up to machine precision (10^-10 here)
             endif
          else
             sigint1=sigint1+virt_wgt_mint(0)
-            if (.not.ieee_is_finite(sigint1)) goto 900
+            if (.not.abs(sigint1).le.huge(1d0)) goto 900
             if (abs((sigint-sigint1)/max_weight).gt.1d-10) then
                write (*,*) 'ERROR: inconsistent integrals #1',sigint
      $              ,sigint1,max_weight,abs((sigint-sigint1)/max_weight)
@@ -4126,8 +4125,8 @@ c n1body_wgt is used for the importance sampling over FKS directories
          endif
       enddo
 ! Reject before the Born-spreading observations as well as before MINT.
-      if (.not.all(ieee_is_finite(f)).or.
-     $    .not.ieee_is_finite(n1body_wgt)) goto 900
+      if (.not.all(abs(f).le.huge(1d0)).or.
+     $    .not.abs(n1body_wgt).le.huge(1d0)) goto 900
       if (born_spread_phase.eq.1.or.born_spread_phase.eq.2) then
          found_s_sample=.false.
          do i=1,icontr
@@ -8682,7 +8681,6 @@ c     reset the default dynamical_scale_choice
       subroutine get_born_flow_weights(flow_weights,sumborn)
 ! Shared validation for sampled and explicitly summed Born flows.
 ! Return unnormalised weights; sumborn=0 rejects the entire point.
-      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
       use fks_phase_space_data, only: p_born
       use weight_lines, only: rejected_born_flow_points
       implicit none
@@ -8697,13 +8695,13 @@ c     reset the default dynamical_scale_choice
       do i=1,max_bcol
          if(is_leading_cflow(i))flow_weights(i)=mc_born_flow_weight(i)
       enddo
-      if(.not.all(ieee_is_finite(flow_weights)))goto 900
+      if(.not.all(abs(flow_weights).le.huge(1d0)))goto 900
       if(any(flow_weights.lt.0d0))goto 900
       sumborn=0.d0
       do i=1,max_bcol
          if(is_leading_cflow(i)) sumborn=sumborn+flow_weights(i)
       enddo
-      if(.not.ieee_is_finite(sumborn))goto 900
+      if(.not.abs(sumborn).le.huge(1d0))goto 900
       if(sumborn.le.0d0)goto 900
       return
  900  continue

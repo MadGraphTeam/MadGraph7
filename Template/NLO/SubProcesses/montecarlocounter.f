@@ -191,6 +191,25 @@ c
       common /c_configurations/pmass,pwidth,iforest,sprop,tprid
      $     ,mapconfig
       include 'born_coloramps.inc'
+      integer nFKSprocess
+      common/c_nFKSprocess/nFKSprocess
+c The colour flows, the splitting type and the Born tables above belong
+c to the FKS sector (fks_inc_chooser activates its Born). Every change of
+c sector comes here: compute the result once per sector.
+      type kept_flows
+         logical :: known=.false.,qed
+         logical :: leading(max_bcol),special(max_bcol)
+         integer :: num_leading
+      end type
+      type(kept_flows),save :: kept(fks_configs)
+
+      if (kept(nFKSprocess)%known) then
+         qed_matching=kept(nFKSprocess)%qed
+         is_leading_cflow=kept(nFKSprocess)%leading
+         num_leading_cflows=kept(nFKSprocess)%num_leading
+         isspecial=kept(nFKSprocess)%special
+         return
+      endif
 c
       ipartners=0
       colorflow=0
@@ -387,7 +406,11 @@ c so that the two connections can be restored when evaluating kernels.
         continue
       endif
       call check_QCD_flows(notagluon,ipartners,colorflow)
-      return
+      kept(nFKSprocess)%qed=qed_matching
+      kept(nFKSprocess)%leading=is_leading_cflow
+      kept(nFKSprocess)%num_leading=num_leading_cflows
+      kept(nFKSprocess)%special=isspecial
+      kept(nFKSprocess)%known=.true.
       end subroutine set_QCD_flows
 
 

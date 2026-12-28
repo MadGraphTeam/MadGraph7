@@ -172,9 +172,8 @@ c variable ptj
       LOGICAL  IS_A_PH(NEXTERNAL)
       COMMON /TO_SPECISA/IS_A_J,IS_A_LP,IS_A_LM,IS_A_PH
 c
-      integer pow(-nexternal:0,lmaxconfigs)
-      double precision pmass(-nexternal:0,lmaxconfigs)
-      double precision pwidth(-nexternal:0,lmaxconfigs)
+c Masses and widths of the propagators of the current configuration
+      double precision pmass(-nexternal:0),pwidth(-nexternal:0)
       integer itree(2,-max_branch:-1),iconf
       common /to_itree/itree,iconf
       INTEGER NFKSPROCESS
@@ -262,9 +261,7 @@ c inputs; running couplings and sampled momenta do not enter these bounds.
       parameter(nprint=fks_configs*maxchannels)
       logical printed(fks_configs,maxchannels)
       data printed/nprint*.false./
-      pmass=0d0
-      pwidth=0d0
-      include "born_props.inc"
+      call mc_native_config_props(iconf,pmass,pwidth)
 c Scalar stores avoid compiler-allocated array-constructor temporaries.
       key_i(1)=nFKSprocess
       key_i(2)=active_context
@@ -332,8 +329,8 @@ c and evicted entries still go through the complete input comparison.
       cache(slot)%tree=itree
       cache(slot)%ids=idup(:,1)
       cache(slot)%masses=emass
-      cache(slot)%pole_masses=pmass(:,iconf)
-      cache(slot)%pole_widths=pwidth(:,iconf)
+      cache(slot)%pole_masses=pmass
+      cache(slot)%pole_widths=pwidth
       cache(slot)%etmin=etmin
       cache(slot)%mxxmin=mxxmin
       cache(slot)%jets=is_a_j(nincoming+1:nexternal)
@@ -557,9 +554,9 @@ c skipped. [This is already done above; also for the leptons]
                   xw1=xw(d1)
                   xw2=xw(d2)
 c On-shell mass of the intermediate resonance
-                  xmi=pmass(i,iconf)
+                  xmi=pmass(i)
 c Width of the intermediate resonance
-                  xwi=pwidth(i,iconf)
+                  xwi=pwidth(i)
 c Set the intermediate mass equal to the max of its actual mass and
 c the sum of the masses of the two daugters.
                   if (xmi.gt.xm1+xm2) then
@@ -623,14 +620,14 @@ c mass of the BW
      $                 ,xm(i),mass_min(i,ichan)
                   stop
                endif
-               if (pmass(i,iconf).lt.xm(i) .and.
-     $              pwidth(i,iconf).gt.0d0) then
+               if (pmass(i).lt.xm(i) .and.
+     $              pwidth(i).gt.0d0) then
 c     Possible conflict in BW
-                  if (pmass(i,iconf).lt.mass_min(i,ichan)) then
+                  if (pmass(i).lt.mass_min(i,ichan)) then
 c     Resonance can never go on-shell due to the kinematics of the event
                      cBW_FKS(iFKS,i,ichan)=2
                      cBW_FKS_level(iFKS,i,ichan)=0
-                  elseif(pmass(i,iconf).lt.xm(i)) then
+                  elseif(pmass(i).lt.xm(i)) then
 c     Conflicting Breit-Wigner
                      cBW_FKS(iFKS,i,ichan)=1
                      cBW_FKS_level(iFKS,i,ichan)=1
@@ -643,8 +640,8 @@ c     alternative mass is LARGER than the resonance mass).
                      cBW_FKS_width(iFKS,1,i,ichan)=xw(i)
                   endif
 c     set the daughters also as conflicting (recursively)
-                  masslow(i)=pmass(i,iconf)
-                  widthlow(i)=pwidth(i,iconf)
+                  masslow(i)=pmass(i)
+                  widthlow(i)=pwidth(i)
                   do j=i,-1
                      if (cBW_FKS(iFKS,j,ichan).eq.0) cycle
                      do k=1,2   ! loop over the 2 daughters
@@ -664,9 +661,9 @@ c     resonance mass).
      &                       max(masslow(j)-xm(itree(3-k,j)),0d0)) ! mass difference
                         widthlow(itree(k,j))=max(widthlow(itree(k,j)),
      &                       widthlow(j)+xw(itree(3-k,j))) ! sum of widths
-                        if (pwidth(itree(k,j),iconf).eq.0d0 .or.
-     $                       masslow(itree(k,j)).ge.pmass(itree(k,j)
-     $                       ,iconf)) cycle
+                        if (pwidth(itree(k,j)).eq.0d0 .or.
+     $                       masslow(itree(k,j)).ge.pmass(itree(k,j)))
+     $                       cycle
                         cBW_FKS_mass(iFKS,-1,itree(k,j),ichan)=
      $                       masslow(itree(k,j))
                         cBW_FKS_width(iFKS,-1,itree(k,j),ichan)=
@@ -685,8 +682,8 @@ c s-channel masses
                do i=t_channel,-(nexternal-3),-1
 c Breit-wigner can never go on-shell:
                   if (itree(2,i).gt.0) cycle
-                  if ( pmass(itree(2,i),iconf).gt.sqrt(stot) .and.
-     $                 pwidth(itree(2,i),iconf).gt.0d0) then
+                  if ( pmass(itree(2,i)).gt.sqrt(stot) .and.
+     $                 pwidth(itree(2,i)).gt.0d0) then
                      cBW_FKS(iFKS,itree(2,i),ichan)=2
                   endif
 c     s-channel is always 2nd argument of itree, sum it to sum_all_s
@@ -801,8 +798,8 @@ c selection is requested outside an active inner-history evaluation.
       if(any(key_i.ne.cache(index)%key_i))return
       if(any(key_l.neqv.cache(index)%key_l))return
       if(any(key_r.ne.cache(index)%key_r))return
-      if(any(pmass(:,iconf).ne.cache(index)%pole_masses))return
-      if(any(pwidth(:,iconf).ne.cache(index)%pole_widths))return
+      if(any(pmass.ne.cache(index)%pole_masses))return
+      if(any(pwidth.ne.cache(index)%pole_widths))return
       if(any(emass.ne.cache(index)%masses))return
       if(any(itree.ne.cache(index)%tree))return
       if(any(idup(:,1).ne.cache(index)%ids))return
