@@ -151,7 +151,10 @@ output of `--me_exporter=fortran` differs only in `bin/internal`.
 
 Measured with the code of `df7b0c58b2`.
 
-`--me_exporter=mg7`, flavour grouping on, `vector_size = 16`. The settings are written real/Born: 10 is real recycled, Born plain.
+`--me_exporter=mg7`, `vector_size = 16`. Flavour grouping is on for `t t~ j` and `e+ e-`, and off for
+`e+ e- j` and `w+ j` where a row does not say "grouped". (An earlier version of this section said on for all.) With
+grouping off every library has one flavour.
+The settings are written real/Born: 10 is real recycled, Born plain.
 
 ### Whole runs (Xeon Silver 4214, CascadeLake, 24 jobs on an exclusive node)
 
@@ -164,11 +167,88 @@ covers both and not the virtual library; in MC@NLO the two sampled timers.
 | `t t~ j` MC@NLO, AVX2, 1 seed | 3783 s | 29.2 % | 20.5 % | -10.4 % | -1.2 % | -11.7 % | 1.78x less | not done |
 | `e+ e- j` fixed order, AVX2, 3 seeds | 2866 s | 16.7 % | 2.7 % | -5.1 % | -0.5 % | -5.8 % | 1.64x less | 0.0 % (single seeds: up to 1.3 %) |
 | `e+ e- j` MC@NLO, AVX2, 1 seed | 1516 s | 18.5 % | 1.5 % | -3.6 % | +0.3 % | -4.4 % | 1.44x less | not done |
-| `e+ e- j` fixed order, AVX-512, 3 seeds | 3872 s | 20.2 % | 3.4 % | -7.3 % | -1.5 % | -8.5 % | 1.74x less | -0.3 % |
+| `e+ e- j` grouped, fixed order, AVX2, 2 seeds | 5274 s | 16.4 % | 1.9 % | -4.2 % | -1.0 % | -5.4 % | 1.54x less | -0.1 % |
+| `e+ e- j` grouped, MC@NLO, AVX2, 1 seed | 897 s | 19.4 % | 1.2 % | -4.5 % | -0.7 % | -4.7 % | 1.38x less | not done |
+| `e+ e- j` grouped, fixed order, `avx512y`, 2 seeds | 5241 s | 15.9 % | 1.9 % | -4.1 % | -1.1 % | -4.9 % | 1.54x less | -0.1 % |
+| `e+ e- j` grouped, MC@NLO, `avx512y`, 1 seed | 891 s | 19.0 % | 1.2 % | -4.5 % | +0.1 % | -3.5 % | 1.42x less | not done |
+| `e+ e- j` grouped, fixed order, `simd_512`, 2 seeds | 6306 s | 18.8 % | 2.7 % | -3.3 % | -1.1 % | -4.5 % | 1.33x less | -0.7 % |
+| `e+ e- j` grouped, MC@NLO, `simd_512`, 1 seed | 1265 s | 22.4 % | 1.3 % | -4.7 % | -0.6 % | -4.2 % | 1.33x less | not done |
+| `e+ e-` fixed order, AVX2, 2 seeds | 346 s | 8.7 % | 0.6 % | -0.1 % | +2.2 % | -0.7 % | 1.25x less | -2.0 % |
+| `w+ j` fixed order, AVX2, 3 seeds | 814 s | 11.1 % | 2.2 % | -5.7 % | -0.8 % | -4.0 % | 1.58x less | +0.1 % (single seeds: up to 1.5 %) |
+| `t t~ j` fixed order, `avx512y`, 1 seed | 1762 s | 21.9 % | 50.7 % | -6.1 % | -1.9 % | -8.9 % | 1.90x less | +0.3 % |
+| `t t~ j` fixed order, `simd_512`, 1 seed | 2218 s | 25.4 % | 48.5 % | -7.7 % | -2.8 % | -10.8 % | 1.92x less | -0.2 % |
+| `t t~ j` MC@NLO, `simd_512`, 1 seed | 4617 s | 30.4 % | 19.1 % | -11.1 % | -1.1 % | -11.9 % | 1.77x less | not done |
+| `e+ e- j` fixed order, `simd_512`, 3 seeds | 3872 s | 20.2 % | 3.4 % | -7.3 % | -1.5 % | -8.5 % | 1.74x less | -0.3 % |
+| `e+ e- j` MC@NLO, `simd_512`, 1 seed | 2116 s | 20.7 % | 1.6 % | -4.7 % | -0.3 % | -4.4 % | 1.37x less | not done |
+| `w+ j` fixed order, `simd_512`, 3 seeds | 1066 s | 13.1 % | 2.6 % | -4.4 % | -0.2 % | -5.7 % | 1.63x less | -0.1 % (single seeds: up to 2.2 %) |
+| `e+ e-` fixed order, `avx512y`, 2 seeds | 350 s | 8.3 % | 0.6 % | -0.9 % | +0.6 % | -2.9 % | 1.21x less | +2.3 % |
+| `e+ e-` fixed order, `simd_512`, 2 seeds | 431 s | 10.1 % | 0.5 % | -2.3 % | -1.2 % | -3.7 % | 1.24x less | -2.3 % |
 
-Every part of the AVX-512 run of `e+ e- j` is slower than in the AVX2 run, the phase space included, so compare the
-settings within one row, not the two instruction sets. The wall times of `e+ e- j` (40 to 165 s a run) scatter more than
-the effect. For `t t~ j` in fixed order the wall time follows the CPU: -7.7 %, -2.9 %, -10.1 %.
+`avx512y`: AVX-512 instructions on 256-bit registers. `simd_512`: 512-bit registers, which `nlo_real_backend = auto` takes
+on every machine with AVX-512. The one-seed rows of `t t~ j` have the seed 43, for which AVX2 gives -6.5 %, -3.0 %, -9.3 %
+of 1792 s. For `w+ j` one run of 20 to 40 s scatters by 2 % and more: read its rows as "4 to 6 %", not 10 against 11.
+The `e+ e-` runs last 10 to 25 s and scatter as much as recycling changes. In MC@NLO (20,000 events,
+49 s of CPU with AVX2, 72 s with `simd_512`) recycling changes nothing that can be measured, in either direction.
+
+The wall times of `e+ e- j` (40 to 165 s a run) scatter more than the effect. For `t t~ j` in fixed order (AVX2) the
+wall time follows the CPU: -7.7 %, -2.9 %, -10.1 %.
+
+On SkyLake (Xeon Silver 4116, 24 jobs on an exclusive node), both with grouping:
+
+| run | plain CPU | ME share | virtual share | 10 | 01 | 11 | ME time, 11 | plain run repeated |
+|---|---|---|---|---|---|---|---|---|
+| `t t~ j` fixed order, `simd_512`, 2 seeds | 6492 s | 27.7 % | 47.9 % | -9.4 % | -3.2 % | -12.6 % | 1.93x less | +0.5 % |
+| `e+ e- j j` fixed order, AVX2, 1 seed | 13429 s | 23.9 % | 32.0 % | -9.9 % | -0.1 % | -10.9 % | 2.01x less | +0.1 % |
+
+### `simd_512` makes the whole run slower on this processor, with or without recycling
+
+Plain code, CPU of the whole run:
+
+| run | AVX2 | `avx512y` | `simd_512` | `simd_512` against AVX2 |
+|---|---|---|---|---|
+| `t t~ j` fixed order, seed 43 (AVX2 and `avx512y` on one node, `simd_512` on another of the same type) | 1792 s | 1762 s | 2218 s | +24 % |
+| `e+ e- j` fixed order, 3 seeds (one node) | 2866 s | not done | 3872 s | +35 % |
+| `e+ e- j` MC@NLO (one node) | 1516 s | not done | 2116 s | +40 % |
+| `e+ e- j` grouped, fixed order, 2 seeds (one node) | 5274 s | 5241 s | 6306 s | +20 % |
+| `e+ e- j` grouped, MC@NLO (one node) | 897 s | 891 s | 1265 s | +41 % |
+| `w+ j` fixed order, 3 seeds (one node) | 814 s | not done | 1066 s | +31 % |
+| `t t~ j` MC@NLO (two nodes of the same type) | 3783 s | not done | 4617 s | +22 % |
+| `e+ e-` grouped, fixed order, 2 seeds (one node) | 346 s | 350 s | 431 s | +25 % |
+| `e+ e-` grouped, MC@NLO (one node) | 49 s | 49 s | 72 s | +47 % |
+
+Everything slows down, the Fortran included (phase space of `t t~ j`: 33 to 35 s with AVX2 and `avx512y`, 48 s with
+`simd_512`), so it is not only the matrix elements. The likely cause is that this processor lowers its clock for 512-bit
+instructions; the clock was not measured, but `dev/notes/nlo_mcatnlo_born_batches.md` saw a sign of it too (a higher
+clock when fewer 512-bit instructions run). The processor also has a single AVX-512 multiply-add unit (Intel's data
+sheet of the Silver 4214), so 512-bit registers bring no more arithmetic per cycle than 256-bit ones. This costs more
+than recycling saves: `simd_512` with everything recycled (1978 s for `t t~ j`) is still slower than plain AVX2. The next
+section has other processors.
+
+### Whole runs on newer processors: `avx512y` is as good or better
+
+Fixed order, seed 43, plain (00) and all recycled (11). The nodes are shared: each setting ran twice, and the runs alternate
+between the widths. Turin: 24 jobs, with the node heavily loaded by others. Ice Lake: 12 jobs, node nearly empty. "Rest" is
+the CPU outside the reals, the Borns and the virtual library. Mean of the two runs, in seconds:
+
+| processor | process | setting | AVX2 | `avx512y` | `simd_512` | `simd_512` against `avx512y` |
+|---|---|---|---|---|---|---|
+| Ice Lake (Gold 6326) | `t t~ j` | 00 | 1220 | 1204 | 1260 | +5 % |
+| | | 11 | 1117 | 1106 | 1193 | +8 % |
+| | `e+ e- j` grouped | 00 | 905 | 905 | 974 | +8 % |
+| | | 11 | 863 | 860 | 931 | +8 % |
+| Turin (EPYC 9655) | `t t~ j` | 00 | 917 | 899 | 886 | -2 % |
+| | | 11 | 899 | 854 | 912 | +7 % |
+| | `e+ e- j` grouped | 00 | 724 | 697 | 692 | -1 % |
+| | | 11 | 667 | 644 | 653 | +1 % |
+
+The two runs of a setting agree to 0.4 % on Ice Lake. On Turin they differ by up to 6 %, and by 17 % in one case
+(`t t~ j`, AVX2, 11): there only a difference near 10 % means something.
+
+By part, `t t~ j` on Ice Lake: the plain reals and Borns gain from the wider registers (268 s with `avx512y`, 240 s with
+`simd_512`), the virtual library loses more (619 s, 687 s), and the rest loses a little (317 s, 332 s). Once recycled, the
+reals and Borns take the same time with both (157 s, 159 s), so nothing is left to pay for the slower virtual. In grouped
+`e+ e- j` there everything is slower with `simd_512`: the reals and Borns (plain 154 s, 186 s; recycled 105 s, 139 s) and
+the rest (732 s, 764 s). "Newer processors: the libraries alone" had promised faster reals and Borns. Why was not looked into.
 
 ### Cost of compiling (same jobs, wall time of the step that switches the setting, checks of the poles included)
 
@@ -176,14 +256,24 @@ the effect. For `t t~ j` in fixed order the wall time follows the CPU: -7.7 %, -
 |---|---|---|---|---|---|---|
 | `t t~ j`, AVX2 (30 + 7 libraries) | 168 s (probes 53 s) | 87 s | 53 s (probes 17 s) | 50 s | 4.7 > 9.1 MB | 1.1 > 1.5 MB |
 | `e+ e- j`, AVX2 (88 + 12) | 260 s (probes 130 s) | 107 s | 60 s (probes 22 s) | 36 s | 12.3 > 15.6 MB | 1.6 > 1.9 MB |
-| `e+ e- j`, AVX-512 (88 + 12) | 341 s (probes 209 s) | 126 s | 75 s (probes 28 s) | 99 s | 14.4 > 18.6 MB | 1.8 > 2.3 MB |
+| `e+ e- j j`, AVX2 (47 + 11), SkyLake | 321 s (probes 94 s) | 166 s | 156 s (probes 35 s) | 87 s | 9.8 > 28.3 MB | 1.9 > 2.6 MB |
+| `w+ j`, AVX2 (44 + 6) | 186 s (probes 64 s) | 108 s | 112 s (probes 57 s) | 41 s | 5.3 > 6.2 MB | 0.7 > 0.9 MB |
+| `e+ e- j` grouped, AVX2 (24 + 6) | 104 s (probes 34 s) | 66 s | 61 s (probes 19 s) | 32 s | 3.8 > 5.1 MB | 0.9 > 1.0 MB |
+| `e+ e- j` grouped, `avx512y` (24 + 6) | 100 s (probes 32 s) | 66 s | 50 s (probes 16 s) | 37 s | 3.8 > 5.2 MB | 0.9 > 1.0 MB |
+| `e+ e- j` grouped, `simd_512` (24 + 6) | 132 s (probes 46 s) | 91 s | 71 s (probes 20 s) | 54 s | 4.3 > 6.0 MB | 1.0 > 1.2 MB |
+| `e+ e-`, AVX2 (6 + 2) | 73 s (probes 25 s) | 64 s | 46 s (probes 13 s) | 36 s | 0.8 > 0.9 MB | 0.3 > 0.3 MB |
+| `t t~ j`, `avx512y` (30 + 7) | 205 s (probes 65 s) | 110 s | 70 s (probes 21 s) | 45 s | 4.8 > 9.2 MB | 1.1 > 1.5 MB |
+| `t t~ j`, `simd_512` (30 + 7) | 196 s (probes 61 s) | 115 s | 77 s (probes 23 s) | 51 s | 5.7 > 10.4 MB | 1.3 > 1.8 MB |
+| `w+ j`, `simd_512` (44 + 6) | 183 s (probes 63 s) | 106 s | 58 s (probes 17 s) | 43 s | 6.0 > 7.6 MB | 0.8 > 1.0 MB |
+| `e+ e- j`, `simd_512` (88 + 12) | 341 s (probes 209 s) | 126 s | 75 s (probes 28 s) | 99 s | 14.4 > 18.6 MB | 1.8 > 2.3 MB |
 
 The plain Borns of `e+ e- j` on AVX-512 took longer than the recycled ones: steps this short scatter by tens of seconds.
 When the filter of the same `param_card` is known, the probes take 0 to 3 s instead.
 
-So the reals are paid back after about 17 minutes of running for `t t~ j` (81 s against 7.7 %) and about 50 minutes for
-`e+ e- j` (153 s against 5.1 %). The Borns of `t t~ j` cost nothing measurable (3 s, below
-the scatter of this step). Those of `e+ e- j` do not pay on AVX2: 24 s against 0.5 %, which is within the scatter.
+So with AVX2 the reals are paid back after about 17 minutes of running for `t t~ j` (81 s against 7.7 %), about 50
+minutes for `e+ e- j` (153 s against 5.1 %) and about 23 minutes for `w+ j` (78 s against 5.7 %), whose runs here last
+half a minute. The Borns of `t t~ j` cost 3 to 26 s more, near the scatter of this step. Those of `e+ e- j` and `w+ j`
+do not pay on AVX2: 24 s and more against less than 1 %, which is within the scatter.
 
 ### Libraries alone (EPYC 7452, Rome, AVX2, one core, `t t~ j` and `e+ e- j`)
 
@@ -213,8 +303,7 @@ and 3.2 for `e+ e- j` (fixed order, AVX2).
 
 ### Libraries alone, AVX2 and AVX-512 (Xeon Silver 4214, CascadeLake, one core, `t t~ j`)
 
-`avx512y`: AVX-512 instructions on 256-bit registers. `simd_512`: 512-bit registers, which `nlo_real_backend = auto`
-takes on every machine with AVX-512. Each cell is µs per event, plain > recycled.
+Each cell is µs per event, plain > recycled.
 
 | library | flavours | n | simd_256 | avx512y | simd_512 |
 |---|---|---|---|---|---|
@@ -240,29 +329,180 @@ takes on every machine with AVX-512. Each cell is µs per event, plain > recycle
 | B3_R2 | 45 | 16 | 5.43 > 3.85 (1.41x) | 5.01 > 3.62 (1.38x) | **6.29 > 8.69 (0.72x)** |
 | B3_R2 | 45 | 64 | 5.30 > 2.65 (2.00x) | 4.85 > 2.49 (1.95x) | 6.08 > 6.04 (1.01x) |
 
-**With `simd_512`, recycled libraries of several flavours are slower than the plain ones in small batches** (bold): 0.60x to
-0.86x at n = 8, and still 0.72x at n = 16 for 45 flavours. A recycled build takes pages of one flavour, and a page of
-eight lanes with one or two events costs as much as a full one. The reals of a whole `t t~ j` run come in batches of
-5.4 events on average. Libraries of one flavour gain 1.8x to 2.3x. With 256-bit registers nothing gets slower (1.04x at worst).
-The `e+ e- j` whole runs on AVX-512 above do not show this: all its 88 real libraries have one flavour.
-The timing cycles through the flavours of a library event by event, the worst case; the batches of a real run may be less
-mixed. Whole runs of `t t~ j` with `simd_512` and `avx512y` measure it (12494989, 12494990).
+**With `simd_512`, recycled libraries of several flavours are slower than the plain ones in small batches** (bold):
+0.60x to 0.86x at n = 8, and still 0.72x at n = 16 for 45 flavours. A recycled build takes pages of one flavour, and a
+page of eight lanes with one or two events costs as much as a full one. The reals of a whole `t t~ j` run come in
+batches of 5.4 events on average. Libraries of one flavour gain 1.8x to 2.3x. With 256-bit registers nothing gets slower
+(1.04x at worst).
+
+**It does not happen in a real run of `t t~ j`.** In the whole runs the batch timer (reals and Borns, fixed order, seed
+43) falls as much with `simd_512` as with 256-bit registers, in every process directory, those with quarks in the
+initial state included:
+
+| directory | `simd_512`, 00 > 11 | `avx512y`, 00 > 11 | AVX2, 00 > 11 |
+|---|---|---|---|
+| P0_gg_ttxg | 424.1 > 218.5 s (1.94x) | 291.4 > 152.9 s (1.91x) | 304.0 > 159.8 s (1.90x) |
+| P0_gQ_ttxQ | 40.2 > 22.1 s (1.82x) | 27.7 > 14.8 s (1.87x) | 28.7 > 15.3 s (1.88x) |
+| P0_Qg_ttxQ | 37.5 > 20.8 s (1.80x) | 26.2 > 14.1 s (1.86x) | 27.2 > 14.8 s (1.83x) |
+| P0_Qxg_ttxQx | 20.2 > 10.9 s (1.85x) | 13.5 > 7.1 s (1.90x) | 13.8 > 7.4 s (1.86x) |
+| P0_gQx_ttxQx | 17.5 > 9.4 s (1.85x) | 11.2 > 6.3 s (1.78x) | 11.7 > 6.1 s (1.92x) |
+| P0_QQx_ttxg | 12.1 > 6.5 s (1.86x) | 7.5 > 4.1 s (1.82x) | 8.0 > 4.3 s (1.87x) |
+| P0_QxQ_ttxg | 12.0 > 6.1 s (1.98x) | 6.9 > 3.9 s (1.78x) | 7.8 > 4.1 s (1.90x) |
+
+"How many flavours a real batch holds" below says why.
+
+**Grouped `e+ e- j` gains less with `simd_512`, but still gains in every directory** (fixed order, seeds 43 and 44, batch
+timer, 00 > 11):
+
+| directory | `simd_512` | `avx512y` | AVX2 |
+|---|---|---|---|
+| P0_Qg_Qemep | 618.4 > 445.8 s (1.39x) | 439.8 > 272.5 s (1.61x) | 454.1 > 280.7 s (1.62x) |
+| P0_gQx_Qxemep | 174.0 > 131.1 s (1.33x) | 124.6 > 82.0 s (1.52x) | 129.2 > 84.5 s (1.53x) |
+| P0_QxQ_emepg | 131.2 > 102.0 s (1.29x) | 85.3 > 60.5 s (1.41x) | 88.4 > 61.7 s (1.43x) |
+| P0_gQ_Qemep | 125.3 > 101.4 s (1.24x) | 89.8 > 62.0 s (1.45x) | 93.2 > 64.1 s (1.45x) |
+| P0_Qxg_Qxemep | 73.4 > 59.6 s (1.23x) | 52.4 > 35.5 s (1.48x) | 54.3 > 37.2 s (1.46x) |
+| P0_QQx_emepg | 65.6 > 51.8 s (1.27x) | 43.8 > 31.3 s (1.40x) | 45.5 > 32.1 s (1.42x) |
+
+Its libraries, all of several flavours; time of the plain code over that of the recycled code:
+
+| libraries | flavours | n | simd_256 | avx512y | simd_512 |
+|---|---|---|---|---|---|
+| 2 Borns | 5 | 8 | 0.99x to 1.08x | 1.03x to 1.06x | **0.64x to 0.65x** |
+| | | 16 | 1.60x to 1.74x | 1.65x to 1.68x | 1.06x to 1.07x |
+| 3 reals of two quarks | 5 | 8 | 1.02x to 1.29x | 1.12x to 1.22x | **0.58x to 0.64x** |
+| | | 16 | 1.98x to 2.30x | 2.09x to 2.34x | 1.15x to 1.23x |
+| 2 reals of four quarks | 45 | 8 | 1.01x to 1.09x | 1.02x to 1.04x | **0.60x to 0.61x** |
+| | | 16 | 1.02x to 1.10x | 1.02x to 1.04x | **0.59x** |
+| | | 64 | 1.42x to 1.55x | 1.44x to 1.46x | **0.82x** |
 
 The plain code is also slower with `simd_512` than with `avx512y` on this processor, by 1.2x to 1.4x at n = 16.
 
+`e+ e- j` and `w+ j` on the same processor: seven libraries each, all of one flavour. Gain of the recycled code, smallest
+to largest:
+
+| process | n | scalar | simd_256 | avx512y | simd_512 |
+|---|---|---|---|---|---|
+| `e+ e- j` | 8 | 1.62x to 2.85x | 1.48x to 2.42x | 1.53x to 2.58x | 1.56x to 2.46x |
+| `e+ e- j` | 16 | 1.64x to 2.88x | 1.57x to 2.58x | 1.65x to 2.56x | 1.64x to 2.56x |
+| `w+ j` | 8 | 1.52x to 2.84x | 1.48x to 2.53x | 1.47x to 2.49x | 1.46x to 2.40x |
+| `w+ j` | 16 | 1.57x to 3.05x | 1.65x to 2.78x | 1.68x to 2.88x | 1.66x to 2.62x |
+
+Recycled and plain code agree to 2e-15 there, and to 2e-14 for `t t~ j`.
+
+On SkyLake (Silver 4116) the libraries of `t t~ j` give the same picture: 1.8x to 2.3x for one flavour, 0.60x to 0.86x with
+`simd_512` for several flavours at n = 8. The libraries of `e+ e- j j` there, gain of the recycled code:
+
+| libraries | flavours | n | simd_256 | avx512y | simd_512 |
+|---|---|---|---|---|---|
+| 2 Borns, 3 reals | 28 | 8 | 0.91x to 1.08x | 0.89x to 1.08x | **0.61x to 0.66x** |
+| | | 16 | 0.91x to 1.07x | 0.91x to 1.08x | **0.61x to 0.66x** |
+| | | 64 | 1.90x to 2.39x | 2.05x to 2.25x | 1.27x to 1.52x |
+| 2 reals | 4 | 8 | 1.21x to 1.27x | 1.25x | **0.72x to 0.76x** |
+| | | 16 | 2.07x to 2.16x | 2.15x to 2.16x | 1.42x to 1.51x |
+
+In the whole run its reals and Borns take 2.01x less time (AVX2), so real batches hold few of the 28 flavours; they were not
+counted.
+
+### How many flavours a real batch holds
+
+A recycled build already sorts a batch by flavour and gives each flavour its own pages (`FlavorPages.h`). What it costs is
+the number of pages against a plain build, which mixes flavours in a page. Counted in fixed-order runs of outputs with
+grouping on (`[real=QCD]`, five flavours in the proton, `vector_size = 16`; a counter in a scratch copy of `umami.cc`):
+
+| process | libraries | events per batch | flavours per batch | pages, recycled / plain, 4 lanes | 8 lanes |
+|---|---|---|---|---|---|
+| `t t~ j` | all reals | 5.8 | 1.2 | 1.09 | 1.14 |
+| | reals of four quarks (45 flavours) | 2.3 to 3.3 | 2 | 1.7 to 2.0 | 2.0 |
+| | Borns | 20 | 1 | 1 | 1 |
+| `w+ j` | all reals | 5.5 | 1.6 | 1.25 | 1.45 |
+| | reals of four quarks (32 flavours) | 3.6 to 5.3 | 3 | 1.8 to 2.5 | 2.5 to 2.9 |
+| | Borns | 17 | 1 | 1 | 1 |
+| `e+ e-` | all reals | 7.5 | 2 | 1.25 | 1.52 |
+| | Borns | 28 | 2 | 1.07 | 1.09 |
+| `e+ e- j` | all reals | 7.8 | 3.0 | 1.62 | 2.21 |
+| | reals of four quarks (45 flavours) | 7.0 to 8.8 | 6 | 2.3 to 2.8 | **4.1 to 5.2** |
+| | Borns | 20 | 2 | 1.09 | 1.20 |
+
+A recycled library loses when this ratio is larger than the time of a plain page over the time of a recycled one. From
+the timings of `t t~ j` on CascadeLake (plain: n = 8; recycled: n = 1) that limit is 2.8 to 4.3 with `simd_512` and 2.3 to
+3.5 with `avx512y` for the libraries of several flavours. The largest limits, 4.2 and 4.3, are those of the four-quark
+libraries, because a recycled page skips what its flavour does not need. For the one-flavour libraries of `e+ e- j` and
+`w+ j` it is 1.6 to 2.5.
+
+- `t t~ j`: at most 2 pages for 1, so every library should gain with `simd_512` too. The libraries that lose in the
+  table above needed 5 to 8 pages for 1.
+- Grouped `e+ e- j`: the limit of its four-quark reals is 3.7 to 3.8 with `simd_512` and 2.9 with `avx512y`. They need
+  4.1 to 5.2 and 2.3 to 2.8 pages for 1, so recycling makes them slower with `simd_512` (about 0.84x) and a little faster
+  with `avx512y` (1.15x) or AVX2 (1.19x). The other libraries gain 1.5x to 1.9x and are 83 % of the plain time of the
+  reals and Borns, so the sum still gains. Pages times page cost gives 1.55x for the sum with `simd_512` and 1.65x with
+  AVX2; the whole runs give 1.33x and 1.54x. The loss of the four-quark reals may therefore be larger than 0.84x; no timer
+  separates them in a run.
+- `e+ e-`: with `simd_512` a plain page costs 1.7 (Borns) and 2.0 to 2.2 (reals) recycled ones, so the count gives a gain of
+  about 1.3x; the whole runs give 1.24x. The library timing with all five flavours in a batch of 8 gives 0.54x to 0.60x.
+- MC@NLO was not counted, but `t t~ j` gains there as at fixed order, and `e+ e-` does not lose. The Phase 0 traces of
+  `nlo_flavour_grouping_validation.md` have 2.2 lanes per event at 8 lanes for grouped Drell-Yan and 1.1 for `t t~`.
+
+A call of one event includes the fixed cost of a call, so these limits are a little too low for light libraries.
+
+### Newer processors: the libraries alone
+
+The libraries of grouped `t t~ j` and grouped `e+ e- j` on Ice Lake (Gold 6326), Genoa (EPYC 9354) and Turin (EPYC 9655),
+one core on shared nodes (2026-12-27). Gain of the recycled code in batches of 16 events of all the flavours, smallest to
+largest; on Genoa the libraries of ungrouped `e+ e- j` too:
+
+| processor | flavours | simd_256 | avx512y | simd_512 |
+|---|---|---|---|---|
+| Ice Lake | 1 | 1.92x to 1.96x | 1.90x to 2.00x | 1.63x to 1.76x |
+| | 5 | 1.73x to 2.28x | 1.68x to 2.30x | 1.02x to 1.32x |
+| | 45 | 1.03x to 1.38x | 1.02x to 1.39x | **0.62x to 0.68x** |
+| Genoa | 1 | 1.62x to 2.72x | 1.70x to 2.66x | 1.88x to 2.80x |
+| | 5 | 1.72x to 2.26x | 1.67x to 2.33x | 1.15x to 1.52x |
+| | 45 | 1.03x to 1.44x | 1.06x to 1.48x | **0.60x to 0.75x** |
+| Turin | 1 | 2.02x to 2.12x | 2.01x to 2.29x | 1.71x to 1.96x |
+| | 5 | 1.63x to 2.40x | 1.58x to 2.45x | 1.03x to 1.41x |
+| | 45 | 1.10x to 1.31x | 1.12x to 1.36x | **0.69x to 0.73x** |
+
+Recycling behaves as on CascadeLake. The SIMD width does not: the plain code of a full batch is faster with `simd_512` than
+with `avx512y`, by 1.2x to 1.6x on Ice Lake, 1.3x to 1.7x on Turin and 0.9x to 1.2x on Genoa.
+
+With the pages of a real run (table above) times the cost of a page, the reals and Borns of one fixed-order run would take,
+in seconds, plain > recycled:
+
+| process | processor | AVX2 | `avx512y` | `simd_512` | `avx512y` / `simd_512`, recycled | four-quark reals, `simd_512` |
+|---|---|---|---|---|---|---|
+| `t t~ j` | Ice Lake | 76.6 > 33.0 | 73.7 > 31.4 | 60.2 > 24.9 | 1.26 | 2.06x |
+| | Genoa | 61.1 > 24.3 | 57.2 > 22.3 | 62.4 > 21.2 | 1.05 | 2.42x |
+| | Turin | 53.5 > 21.8 | 50.6 > 19.3 | 39.2 > 15.0 | 1.29 | 2.12x |
+| `e+ e- j` grouped | CascadeLake | 16.1 > 9.8 | 15.6 > 9.4 | 24.3 > 15.7 | 0.60 | 0.84x |
+| | Ice Lake | 12.7 > 7.4 | 12.2 > 7.3 | 11.0 > 6.9 | 1.06 | 0.87x |
+| | Genoa | 10.3 > 5.9 | 9.4 > 5.5 | 10.7 > 6.4 | 0.86 | 0.92x |
+| | Turin | 9.1 > 5.2 | 8.3 > 4.8 | 7.4 > 4.4 | 1.10 | 0.91x |
+
+The method flatters `simd_512` on the newer processors. For the ratio in the last column but one, the batch timer of the
+whole runs gives 0.99 instead of 1.26 for `t t~ j` on Ice Lake, 1.03 instead of 1.29 for `t t~ j` on Turin and 0.97
+instead of 1.10 for grouped `e+ e- j` there, and 0.76 instead of 1.06 for grouped `e+ e- j` on Ice Lake. On CascadeLake
+it was right (0.60 against 0.61). It also says nothing about the rest of a run (Fortran, virtual). "Whole runs on newer
+processors" above decides.
+
 ### Do the rates agree?
 
-The totals agree within a small part of their error at the same seed: `t t~ j` 392.2 or 392.3(3.7) and 394.5 or 394.6(3.0) pb,
-`e+ e- j` 162.0(6), 161.5 or 161.7(6), 160.8 to 161.0(5) pb. No run-time fallback to the plain code, and all poles pass.
+The totals agree within a small part of their error at the same seed: `t t~ j` 392.2 or 392.3(3.7) and 394.5 or
+394.6(3.0) pb, `e+ e- j` 162.0(6), 161.5 or 161.7(6), 160.8 to 161.0(5) pb, `w+ j` 16070(58), 16040(51), 16150(69) pb.
+No run-time fallback to the plain code, and all poles pass.
+
+One total of `e+ e- j j` differs more: 43.15(60) pb with only the Borns recycled, 43.51 to 43.54(60) pb with the other three
+settings. That run split three channels into two jobs each, the others did not. The split follows the time a channel took
+(`split_jobs_fixed_order`), and other jobs mean other random numbers. The three channels agree within 1.3 standard
+deviations. So the same seed does not guarantee the same points when the timing changes.
 
 Single channels are not identical. Recycled reals move a third to a half of the `e+ e- j` channel results by more
-than 1e-6, the first
-adaptive step by up to 3e-4 and the last step by up to 1.7e-2 where a run then takes another number of points. It is
-rounding, checked in two ways:
+than 1e-6, the first adaptive step by up to 3e-4 and the last step by up to 1.7e-2 where a run then takes another number
+of points. It is rounding, checked in two ways:
 
 - Reals of `p p > e+ e- j` near the soft and collinear limits (20 libraries, 3 limits, 6000 points each): recycled and
   plain differ by at most 4e-8, at angles of 1e-7 to a beam. Moving the momenta by one unit in the last place there
-  changes the plain result by its own size or more (this also breaks the mass shell by a rounding unit). At the generic end of the scan (1e-1 to 1e-2) recycling changes at most 2e-13.
+  changes the plain result by its own size or more (this also breaks the mass shell by a rounding unit). At the generic
+  end of the scan (1e-1 to 1e-2) recycling changes at most 2e-13.
 - Same process, one seed, fixed order: plain scalar against plain SIMD moves a channel by up to 6.1e-4 (median 1.4e-6 in
   the last step), recycled against plain SIMD by up to 5.8e-4 (median 1.0e-5).
 
@@ -272,24 +512,25 @@ Both entries are `False` for now. The user decided on 2026-12-27 that `hel_recyc
 become `True` in phase 5 of the reactivation plan (decision 25), where all the defaults change together. What the
 measurements say on this choice:
 
-- Reals: 4 to 10 % less CPU in every run measured, for 1.4 (`t t~ j`), 2.6 (`e+ e- j`, AVX2) and 3.6 (`e+ e- j`,
-  AVX-512) more minutes of compilation.
-- Borns: 1 to 3 % for `t t~ j`, 1.5 % for `e+ e- j` on AVX-512, nothing measurable for `e+ e- j` on AVX2. The compilation
-  costs at most some tens of seconds more.
-- Open point for phase 5: with `simd_512`, the choice of `auto` on AVX-512, recycled libraries of several flavours are
-  slower in small batches (table above). Grouped `t t~ j` may lose there; the whole runs will tell.
+- Reals: 3 to 11 % less CPU in every run with a jet, for 0.6 to 0.7 (grouped `e+ e- j`), 1.3 to 1.8 (`t t~ j`, `w+ j`), 2.6
+  (`e+ e- j j`, and `e+ e- j` with AVX2) and 3.6 (`e+ e- j`, `simd_512`) more minutes of compilation.
+- Borns: 1 to 3 % for `t t~ j`, about 1 % for grouped `e+ e- j` and for `e+ e- j` at fixed order with `simd_512`, nothing
+  measurable elsewhere. The compilation costs at most some tens of seconds more.
+- `e+ e-`: 1 to 4 % at fixed order, within the scatter of these short runs, and nothing in MC@NLO.
+- No run on an exclusive node loses with `simd_512`. Grouped `t t~ j` saves as much as with 256-bit registers, and
+  grouped `e+ e- j` nearly as much (-4.5 % against -5.4 % with AVX2 at fixed order), although its four-quark reals get
+  slower. So the defaults of decision 25 need no exception for a backend or for a library.
+- Keeping those four-quark reals plain with `simd_512` would save about 1 % of the run, 3 % at most (estimated from the
+  pages). The number of flavours alone is no criterion: the 45-flavour libraries of `t t~ j` gain.
+- Not about recycling: on CascadeLake (Silver 4214) `auto` takes the slowest SIMD choice, `simd_512`, which costs 20 to
+  47 % more CPU for the whole run than AVX2. `avx512y` costs the same as AVX2 there (-2 to +1 %). For grouped `e+ e- j`
+  with everything recycled, `avx512y` takes 4983 s and `simd_512` 6022 s. On Ice Lake and Turin the whole runs show no
+  gain from `simd_512` once everything is recycled, and a loss of 8 % on Ice Lake (`t t~ j` and grouped `e+ e- j`). No
+  whole run was done on Genoa; its libraries alone give 0.86x to 1.05x. This session proposed `avx512y` for NLO outputs.
+  **The user decided on 2026-12-27 to keep `simd_512`:** `auto` does not change. Who wants the other width sets
+  `nlo_real_backend = avx512y`.
 - A short run of a light process loses time with either, because the compilation costs more than it saves. Such a user
   sets the entries to `False`.
-
-### Timings still to come
-
-| what | job | state on 2026-12-27 |
-|---|---|---|
-| `t t~ j` fixed order with `simd_512` and with `avx512y`, CascadeLake, 1 seed | 12494989, 12494990 | starting |
-| `e+ e- j` MC@NLO on AVX-512 (10, 01, 11); its libraries; all of `w+ j` | 12494739 | running |
-| `t t~ j` whole runs with `simd_512`, SkyLake | 12494740 | queued, start estimated 28 Dec 16:20 |
-| `e+ e- j j`, all | 12494741 | queued, start estimated 28 Dec 16:30 |
-| libraries on Genoa | 12494772 | queued, no estimate |
 
 ## Not covered
 
