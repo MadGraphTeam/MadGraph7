@@ -2229,6 +2229,12 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                 digests[path] = result.hexdigest()
             return digests[path]
 
+        # The program is not compiled again for new events: a change in the
+        # files where the user puts cuts and scales has to be found here.
+        sources = [path for path in (pjoin(self.me_dir, 'SubProcesses', name) for name in
+                                     ('cuts.f', 'setcuts.f', 'setscales.f', 'dummy_fct.f'))
+                   if os.path.exists(path)]
+
         for job in jobs:
             old = job.get('native_mc_checkpoint')
             if verify and old is None and integration == job.get('vecsize', 1) == 1:
@@ -2242,7 +2248,7 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
             directory = pjoin(self.me_dir, 'SubProcesses', job['p_dir'])
             grid = job['dirname']
             paths = [pjoin(directory, 'madevent_mintMC'), pjoin(grid, 'mint_grids'),
-                     pjoin(grid, 'grid.MC_integer')]
+                     pjoin(grid, 'grid.MC_integer')] + sources
             spread = pjoin(grid, 'born_spreading.dat')
             if os.path.exists(spread):
                 paths.append(spread)
@@ -2269,13 +2275,16 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
             binding = dict(version=1, phase='envelopes complete; queues empty', backend=backend,
                            integration_width=integration, generation_capacity=generation,
                            run_card=physics_card, channel=job['channel'],
-                           files={os.path.relpath(p, self.me_dir): digest(p) for p in paths})
+                           files={os.path.relpath(p, self.me_dir): digest(p) for p in paths},
+                           # the run_card only has the names of these files
+                           custom_fcts={p: digest(p) for p in self.run_card['custom_fcts']})
             if overrides:
                 binding['bridge_overrides'] = overrides
             if verify:
                 if old.get('binding') != binding or not isinstance(old.get('integration_seed'), int):
-                    raise aMCatNLOError('Native MC checkpoint differs from the grids, code, '
-                                        'backend, widths or physics cards. Start a fresh integration.')
+                    raise aMCatNLOError('Native MC checkpoint differs from the grids, code '
+                                        '(including cuts, scales and custom_fcts), backend, '
+                                        'widths or physics cards. Start a fresh integration.')
             else:
                 # --only_generation starts a new seeded event sample from this
                 # drained boundary. There is no partially consumed RNG stream.
@@ -5927,6 +5936,35 @@ RESTART = %(mint_mode)s
             input_files.append(pdfinput)            
         return input_files, output_files, required_output,  args
 
+    def set_pdf_environment(self):
+        """Make the PDF sets of the run_card available to a program that is
+        reused without compiling it. compile() does it along with the linking of
+        the PDF libraries: the search path of LHAPDF is only kept in the
+        environment, so a new session has to set it again, and the shower may
+        have removed the sets of the run from lib/PDFsets."""
+
+        pdlabel = self.run_card['pdlabel']
+        lpps = [abs(self.run_card['lpp1']), abs(self.run_card['lpp2'])]
+        try:
+            if pdlabel == 'lhapdf' and any(lpp not in [0, 3, 4] for lpp in lpps):
+                os.makedirs(pjoin(self.me_dir, 'lib', 'PDFsets'), exist_ok=True)
+                self.copy_lhapdf_set(self.run_card['lhaid'], self.get_lhapdf_pdfsetsdir())
+            elif pdlabel.startswith('emela') and lpps[0] == lpps[1] in [3, 4]:
+                self.set_epdf_data_path()
+        except Exception as error:
+            # the program can still find the set by itself
+            logger.warning('Could not set up the PDF sets for the existing program: %s' % error)
+
+    def set_epdf_data_path(self):
+        """add the PDF sets of eMELA to the LHAPDF data path, and return their directory"""
+
+        epdfdatadir = subprocess.Popen([self.options['eMELA'], '--data'],
+                 stdout = subprocess.PIPE).stdout.read().decode().strip()
+        paths = [p for p in os.environ.get('LHAPDF_DATA_PATH', '').split(':')
+                 if p and p != epdfdatadir]
+        os.environ['LHAPDF_DATA_PATH'] = ':'.join([epdfdatadir] + paths)
+        return epdfdatadir
+
     def link_and_copy_epdf(self, pdlabel, lhaid, libdir):
         """links and copies the libraries/PDFs from ePDF/eMELA
         pdlabel is in the form epdf:setname
@@ -5939,15 +5977,7 @@ RESTART = %(mint_mode)s
         epdflibdir = subprocess.Popen([self.options['eMELA'], '--libdir'],
                  stdout = subprocess.PIPE).stdout.read().decode().strip()
 
-        epdfdatadir = subprocess.Popen([self.options['eMELA'], '--data'],
-                 stdout = subprocess.PIPE).stdout.read().decode().strip()
-
-        # update the LHAPDF data path
-
-        if 'LHAPDF_DATA_PATH' in os.environ and os.environ['LHAPDF_DATA_PATH']:
-            os.environ['LHAPDF_DATA_PATH'] = '%s:%s' % (epdfdatadir, os.environ['LHAPDF_DATA_PATH'])
-        else:
-            os.environ['LHAPDF_DATA_PATH'] = epdfdatadir
+        epdfdatadir = self.set_epdf_data_path()
 
         pdfsets = self.get_lhapdf_pdfsets_list_static(epdfdatadir, '6.2')
         pdfsetname = [pdfsets[i]['filename'] for i in lhaid]
@@ -6098,6 +6128,7 @@ RESTART = %(mint_mode)s
                 logger.info('Using the program that made the grids, without compiling it again')
             # do_treatcards, below, also fills in the scales that are not set
             self.run_card.check_validity()
+            self.set_pdf_environment()
             return
 
         # rm links to lhapdflib/ PDFsets if exist

@@ -661,6 +661,8 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
             command.get_characteristics = Mock()
             command.proc_characteristics = {'has_loops': False, 'has_fsr': False}
             command.do_treatcards = Mock(side_effect=AssertionError('nothing may be compiled'))
+            command.get_lhapdf_pdfsetsdir = Mock(return_value='pdfsets')
+            command.copy_lhapdf_set = Mock()
 
             # the integration, with a run card as it is after compiling
             command.run_card = banner.RunCardNLO()
@@ -675,6 +677,9 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
                 command.run_card['iseed'] = 43
                 command.compile('aMC@NLO', {'nocompile': nocompile, 'only_generation': True})
                 command.bind_native_mint_checkpoint([job], verify=True)
+                # the program still needs to find its PDF set
+                command.copy_lhapdf_set.assert_called_once_with(command.run_card['lhaid'], 'pdfsets')
+                command.copy_lhapdf_set.reset_mock()
 
             # a scale that was set by hand is still compared
             command.run_card = banner.RunCardNLO()
@@ -682,6 +687,72 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
             command.compile('aMC@NLO', {'nocompile': False, 'only_generation': True})
             with self.assertRaisesRegex(amcatnlo_run_interface.aMCatNLOError, 'checkpoint differs'):
                 command.bind_native_mint_checkpoint([job], verify=True)
+
+    def test_native_checkpoint_detects_changed_user_fortran(self):
+        """The program is not compiled again by 'launch -o': changed cuts must
+        be refused and not ignored."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subproc = root / 'SubProcesses'
+            grid = subproc / 'P0/GF1.0'
+            grid.mkdir(parents=True)
+            (root / 'Cards').mkdir()
+            custom = root / 'my_cuts.f'
+            sources = [custom] + [subproc / name for name in ('cuts.f', 'setscales.f', 'dummy_fct.f')]
+            for p in sources + [subproc/'P0/madevent_mintMC', grid/'mint_grids', grid/'grid.MC_integer',
+                                root/'Cards/param_card.dat', root/'Cards/MadLoopParams.dat',
+                                root/'Cards/FKS_params.dat']:
+                p.write_text(p.name)
+            (subproc / 'randinit').write_text('r=42')
+            command = amcatnlo_run_interface.aMCatNLOCmd.__new__(amcatnlo_run_interface.aMCatNLOCmd)
+            command.me_dir = str(root)
+            command.stop_for_runweb = True
+            command.force_run = False
+            command.run_card = banner.RunCardNLO()
+            command.run_card['custom_fcts'] = [str(custom)]
+            job = dict(p_dir='P0', dirname=str(grid), channel='1.0', vecsize=1)
+            command.bind_native_mint_checkpoint([job])
+            for path in sources:
+                path.write_text('another cut')
+                with self.assertRaisesRegex(amcatnlo_run_interface.aMCatNLOError, 'checkpoint differs'):
+                    command.bind_native_mint_checkpoint([job], verify=True)
+                path.write_text(path.name)
+                command.bind_native_mint_checkpoint([job], verify=True)
+
+    def test_reused_program_finds_a_shared_pdf_set(self):
+        """The search path of LHAPDF is only in the environment: a new session
+        that does not compile has to set it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'mirror/SETA').mkdir(parents=True)
+            (root / 'data').mkdir()
+            command = amcatnlo_run_interface.aMCatNLOCmd.__new__(amcatnlo_run_interface.aMCatNLOCmd)
+            command.me_dir = str(root)
+            command.stop_for_runweb = True
+            command.force_run = False
+            command.options = {'cvmfs_lhapdf_path': str(root/'mirror'), 'run_mode': 2,
+                               'eMELA': 'eMELA-config'}
+            command.lhapdf_pdfsets = {1: {'filename': 'SETA'}}
+            command.get_lhapdf_pdfsetsdir = Mock(return_value=str(root/'data'))
+            command.run_card = banner.RunCardNLO()
+            command.run_card['pdlabel'] = 'lhapdf'
+            command.run_card['lhaid'] = [1]
+            clean = {k: v for k, v in os.environ.items()
+                     if k not in ('LHAPATH', 'CLUSTER_LHAPATH', 'LHAPDF_DATA_PATH')}
+            with patch.dict(os.environ, clean, clear=True):
+                command.set_pdf_environment()
+                self.assertIn(str(root/'mirror'), os.environ['LHAPATH'].split(':'))
+                self.assertEqual(os.environ['CLUSTER_LHAPATH'], os.environ['LHAPATH'])
+
+            command.run_card['lpp1'], command.run_card['lpp2'] = -3, 3
+            command.run_card['pdlabel'] = 'emela'
+            process = Mock()
+            process.stdout.read.return_value = b'/emela/data\n'
+            with patch.dict(os.environ, dict(clean, LHAPDF_DATA_PATH='/other'), clear=True), \
+                 patch.object(amcatnlo_run_interface.subprocess, 'Popen', return_value=process):
+                command.set_pdf_environment()
+                command.set_pdf_environment()
+                self.assertEqual(os.environ['LHAPDF_DATA_PATH'], '/emela/data:/other')
 
     def test_nlo_generation_width_keeps_integration_batch_and_gpu_default(self):
         """Only MC generation uses the capped CPU width in native input."""
