@@ -760,7 +760,6 @@ c     Older native event jobs continue directly with the integer pair.
       use mc_point_state, only: real_waiting,complete_native_real
       use mc_native_context, only: mc_prepare_provider_request,
      $     mc_consume_provider_result,native_epoch
-      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
       use fks_phase_space_data, only: p_born,p1_cnt
       use fks_phase_space, only: fks_phase_space_point,
      $     generate_born_contribution,generate_real_phase_space
@@ -1282,8 +1281,10 @@ c lines of the real are filled when the draw closes.
          call apply_born_spread_weight(ifold_counter)
  12      continue
 ! Also catch overflow in history/flow rescaling after add_wgt returned.
+! abs(x).le.huge(x) is false for NaN and infinity. The IEEE module would
+! save and restore the floating-point state at every entry of this routine.
          if (icontr.gt.0) then
-            if (.not.all(ieee_is_finite(wgt(:,1:icontr))))
+            if (.not.all(abs(wgt(:,1:icontr)).le.huge(1d0)))
      $           nonfinite_contribution=.true.
          endif
          if(nonfinite_contribution)goto 900
@@ -1314,8 +1315,8 @@ c Include the weight from the bias_function
 ! PDF, coupling and bias factors are applied after all folds. Check the
 ! central and flavour weights before combining events or fitting grids.
          do i=1,icontr
-            if (.not.ieee_is_finite(wgts(1,i)).or.
-     $          .not.all(ieee_is_finite(parton_iproc(1:niproc(i),i))))
+            if (.not.abs(wgts(1,i)).le.huge(1d0).or.
+     $          .not.all(abs(parton_iproc(1:niproc(i),i)).le.huge(1d0)))
      $           nonfinite_contribution=.true.
          enddo
          if(nonfinite_contribution)goto 900
@@ -1681,7 +1682,6 @@ c call of bornsoftvirtual, on a copy of the draw's point
       subroutine advance_native_histories(h,flow,emission,first_native,p,p_lab,p_cms,
      $     jacPS,vegas_wgt,sampling_wgt,born_flow_factor,outer_point,
      $     weights_valid)
-      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
       use mc_native_points, only: native_history_cursor,native_flow_cursor
       use mc_point_state, only: native_real_emission,real_waiting
       use fks_phase_space_data,only: p_born,xi_i_fks_ev,y_ij_fks_ev,xinorm_ev,p1_cnt,ybst_til_tolab
@@ -1873,7 +1873,7 @@ c call of bornsoftvirtual, on a copy of the draw's point
             endif
             native_measure=xinorm_ev*xi_i_fks_ev*h%jac_native*
      $           fkssymmetryfactor
-            if (.not.ieee_is_finite(native_measure).or.
+            if (.not.abs(native_measure).le.huge(1d0).or.
      $           native_measure.le.0d0) then
                rejection_reason='invalid native MC H measure'
                goto 890
